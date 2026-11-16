@@ -103,8 +103,5 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def _heartbeat_inside_stale_threshold(self) -> "Settings":
         if self.worker_heartbeat_seconds * 2 > self.stale_claim_threshold_seconds:
-            raise ValueError(
-                "worker_heartbeat_seconds must be at most half of "
-                "stale_claim_threshold_seconds"
-            )
+            raise ValueError("worker_heartbeat_seconds must be at most half of stale_claim_threshold_seconds")
         return self

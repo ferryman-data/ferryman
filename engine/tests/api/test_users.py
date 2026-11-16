@@ -2,12 +2,12 @@ import uuid
 
 import pytest
 from sqlalchemy.orm import Session
+from tests.api.conftest import login
 
+from ferryman.api.security import hash_password
 from ferryman.db.models.tenant import Tenant
 from ferryman.db.models.user import User
-from ferryman.api.security import hash_password
 from ferryman.enums import UserRole
-from tests.api.conftest import login
 
 
 def test_admin_routes_require_auth(client):
@@ -18,9 +18,9 @@ def test_admin_routes_require_auth(client):
 def test_members_are_forbidden_from_every_admin_route(client, member, user):
     login(client, member)
     assert client.get("/users").status_code == 403
-    assert client.post(
-        "/users", json={"email": "x@y.com", "password": "password-1", "role": "MEMBER"}
-    ).status_code == 403
+    assert (
+        client.post("/users", json={"email": "x@y.com", "password": "password-1", "role": "MEMBER"}).status_code == 403
+    )
     assert client.patch(f"/users/{user.id}", json={"password": "new-password"}).status_code == 403
     assert client.delete(f"/users/{user.id}").status_code == 403
 
@@ -35,10 +35,15 @@ def test_admin_lists_only_their_own_tenant(client, user, member, api_engine):
         other = Tenant(id=uuid.uuid4(), name="other")
         s.add(other)
         s.flush()
-        s.add(User(
-            id=uuid.uuid4(), tenant_id=other.id, email="elsewhere@x.com",
-            password_hash=hash_password("pw"), role=UserRole.ADMIN,
-        ))
+        s.add(
+            User(
+                id=uuid.uuid4(),
+                tenant_id=other.id,
+                email="elsewhere@x.com",
+                password_hash=hash_password("pw"),
+                role=UserRole.ADMIN,
+            )
+        )
         s.commit()
 
     login(client, user)
@@ -48,38 +53,35 @@ def test_admin_lists_only_their_own_tenant(client, user, member, api_engine):
 
 def test_create_user_can_then_log_in(client, user):
     login(client, user)
-    created = client.post(
-        "/users", json={"email": "new@b.com", "password": "s3cret-pass", "role": "MEMBER"}
-    )
+    created = client.post("/users", json={"email": "new@b.com", "password": "s3cret-pass", "role": "MEMBER"})
     assert created.status_code == 201
     assert created.json()["role"] == "MEMBER"
 
     client.post("/auth/logout")
-    assert client.post(
-        "/auth/login", json={"email": "new@b.com", "password": "s3cret-pass"}
-    ).status_code == 200
+    assert client.post("/auth/login", json={"email": "new@b.com", "password": "s3cret-pass"}).status_code == 200
 
 
 def test_create_duplicate_email_conflicts(client, user):
     login(client, user)
-    assert client.post(
-        "/users", json={"email": "a@b.com", "password": "password-1", "role": "MEMBER"}
-    ).status_code == 409
+    assert (
+        client.post("/users", json={"email": "a@b.com", "password": "password-1", "role": "MEMBER"}).status_code == 409
+    )
 
 
 def test_an_email_is_stored_trimmed_and_lowercase_so_case_makes_no_second_user(client, user):
     login(client, user)
-    created = client.post(
-        "/users", json={"email": " New.Person@B.com ", "password": "password-1", "role": "MEMBER"}
-    )
+    created = client.post("/users", json={"email": " New.Person@B.com ", "password": "password-1", "role": "MEMBER"})
     assert created.status_code == 201, created.text
     assert created.json()["email"] == "new.person@b.com"
-    assert client.post(
-        "/users", json={"email": "new.person@b.com", "password": "password-1", "role": "MEMBER"}
-    ).status_code == 409
-    assert client.post(
-        "/users", json={"email": "A@B.COM", "password": "password-1", "role": "MEMBER"}
-    ).status_code == 409
+    assert (
+        client.post(
+            "/users", json={"email": "new.person@b.com", "password": "password-1", "role": "MEMBER"}
+        ).status_code
+        == 409
+    )
+    assert (
+        client.post("/users", json={"email": "A@B.COM", "password": "password-1", "role": "MEMBER"}).status_code == 409
+    )
 
 
 def test_an_admin_resets_a_password_and_sets_a_role(client, user, member):
@@ -91,17 +93,16 @@ def test_an_admin_resets_a_password_and_sets_a_role(client, user, member):
     assert res.json()["role"] == "ADMIN" and res.json()["role_name"] == "Admin"
 
     client.post("/auth/logout")
-    assert client.post(
-        "/auth/login", json={"email": member.email, "password": "new-password"}
-    ).status_code == 200
+    assert client.post("/auth/login", json={"email": member.email, "password": "new-password"}).status_code == 200
 
 
 def test_an_unknown_role_is_refused(client, user, member):
     login(client, user)
     assert client.put(f"/users/{member.id}/role", json={"role": "SUPERUSER"}).status_code == 400
-    assert client.post(
-        "/users", json={"email": "x@b.com", "password": "password-1", "role": "SUPERUSER"}
-    ).status_code == 400
+    assert (
+        client.post("/users", json={"email": "x@b.com", "password": "password-1", "role": "SUPERUSER"}).status_code
+        == 400
+    )
 
 
 def test_cannot_change_your_own_role(client, user, member):
@@ -150,8 +151,11 @@ def test_patch_and_delete_are_tenant_scoped(client, user, api_engine):
         s.add(other)
         s.flush()
         outsider = User(
-            id=uuid.uuid4(), tenant_id=other.id, email="outsider@x.com",
-            password_hash=hash_password("pw"), role=UserRole.MEMBER,
+            id=uuid.uuid4(),
+            tenant_id=other.id,
+            email="outsider@x.com",
+            password_hash=hash_password("pw"),
+            role=UserRole.MEMBER,
         )
         s.add(outsider)
         s.commit()
@@ -163,12 +167,15 @@ def test_patch_and_delete_are_tenant_scoped(client, user, api_engine):
     assert client.delete(f"/users/{outsider_id}").status_code == 404
 
 
-@pytest.mark.parametrize("body", [
-    {"email": "", "password": "password-1"},
-    {"email": "not-an-email", "password": "password-1"},
-    {"email": "ok@b.com", "password": ""},
-    {"email": "ok@b.com", "password": "short"},
-])
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"email": "", "password": "password-1"},
+        {"email": "not-an-email", "password": "password-1"},
+        {"email": "ok@b.com", "password": ""},
+        {"email": "ok@b.com", "password": "short"},
+    ],
+)
 def test_create_user_rejects_an_unusable_email_or_password(client, user, body):
     # L-10: an empty email and password were accepted (201).
     login(client, user)

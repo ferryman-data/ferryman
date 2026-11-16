@@ -3,14 +3,14 @@ from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import update
 from sqlalchemy.orm import Session
+from tests.api.conftest import login
 
+from ferryman.api import flow as flow_service
 from ferryman.db.models.connection import Connection
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.tenant import Tenant
 from ferryman.enums import DeleteStrategy, PipelineStatus, ReadStrategy, RunStatus, ScheduleType, WriteMode
-from ferryman.api import flow as flow_service
-from tests.api.conftest import login
 
 
 def _pipeline(api_engine, tenant_id, name="orders", status=PipelineStatus.ACTIVE):
@@ -19,16 +19,28 @@ def _pipeline(api_engine, tenant_id, name="orders", status=PipelineStatus.ACTIVE
             is_source=True, id=uuid.uuid4(), tenant_id=tenant_id, name=f"{name}-src", connector="postgres", config={}
         )
         dst = Connection(
-            is_destination=True, id=uuid.uuid4(), tenant_id=tenant_id, name=f"{name}-dst", connector="postgres",
+            is_destination=True,
+            id=uuid.uuid4(),
+            tenant_id=tenant_id,
+            name=f"{name}-dst",
+            connector="postgres",
             config={},
         )
         s.add_all([src, dst])
         s.flush()
         p = Pipeline(
-            id=uuid.uuid4(), tenant_id=tenant_id, name=name, source_config_id=src.id,
-            destination_config_id=dst.id, stream=name, read_strategy=ReadStrategy.FULL_LOAD,
-            primary_key_columns=["id"], write_mode=WriteMode.MERGE, delete_strategy=DeleteStrategy.IGNORE,
-            schedule_type=ScheduleType.MANUAL, status=status,
+            id=uuid.uuid4(),
+            tenant_id=tenant_id,
+            name=name,
+            source_config_id=src.id,
+            destination_config_id=dst.id,
+            stream=name,
+            read_strategy=ReadStrategy.FULL_LOAD,
+            primary_key_columns=["id"],
+            write_mode=WriteMode.MERGE,
+            delete_strategy=DeleteStrategy.IGNORE,
+            schedule_type=ScheduleType.MANUAL,
+            status=status,
         )
         s.add(p)
         s.commit()
@@ -39,10 +51,16 @@ def _runs(api_engine, tenant_id, pipeline_id, *runs):
     now = datetime.now(timezone.utc)
     with Session(api_engine) as s:
         for hours_ago, status, rows in runs:
-            s.add(PipelineRun(
-                id=uuid.uuid4(), tenant_id=tenant_id, pipeline_id=pipeline_id, status=status,
-                queued_at=now - timedelta(hours=hours_ago), records_extracted=rows,
-            ))
+            s.add(
+                PipelineRun(
+                    id=uuid.uuid4(),
+                    tenant_id=tenant_id,
+                    pipeline_id=pipeline_id,
+                    status=status,
+                    queued_at=now - timedelta(hours=hours_ago),
+                    records_extracted=rows,
+                )
+            )
             s.flush()
         s.commit()
 
@@ -60,10 +78,12 @@ def test_flow_requires_auth(client):
 def test_flow_counts_rows_read_by_successful_runs_in_the_window(client, user, api_engine):
     pid = _pipeline(api_engine, user.tenant_id)
     _runs(
-        api_engine, user.tenant_id, pid,
-        (48, RunStatus.SUCCEEDED, 1000),   # before the last 24 hours
+        api_engine,
+        user.tenant_id,
+        pid,
+        (48, RunStatus.SUCCEEDED, 1000),  # before the last 24 hours
         (5, RunStatus.SUCCEEDED, 70),
-        (3, RunStatus.FAILED, 999),        # partial, and read again by its retry
+        (3, RunStatus.FAILED, 999),  # partial, and read again by its retry
         (1, RunStatus.SUCCEEDED, 30),
     )
     login(client, user)
@@ -146,8 +166,12 @@ def test_flow_says_where_purging_stopped_though_an_idle_pipeline_keeps_an_older_
     _runs(api_engine, user.tenant_id, idle, (40 * 24, RunStatus.SUCCEEDED, 10))
     busy = _pipeline(api_engine, user.tenant_id, name="busy")
     _runs(
-        api_engine, user.tenant_id, busy,
-        (5 * 24, RunStatus.SUCCEEDED, 1), (3 * 24, RunStatus.SUCCEEDED, 1), (24, RunStatus.SUCCEEDED, 1),
+        api_engine,
+        user.tenant_id,
+        busy,
+        (5 * 24, RunStatus.SUCCEEDED, 1),
+        (3 * 24, RunStatus.SUCCEEDED, 1),
+        (24, RunStatus.SUCCEEDED, 1),
     )
     login(client, user)
     started = datetime.fromisoformat(_flow(client, "30d")["history_from"])

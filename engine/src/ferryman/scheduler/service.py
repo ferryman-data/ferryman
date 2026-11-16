@@ -7,13 +7,13 @@ from prometheus_client import Counter, Gauge, Histogram
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from ferryman.alerts import check_key_expiry, check_sla
 from ferryman.db.models.alert import AlertDelivery
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.run_claim import RunClaim
 from ferryman.db.session import database_now
 from ferryman.enums import ACTIVE_RUN_STATUSES, PipelineStatus, RunStatus
-from ferryman.alerts import check_key_expiry, check_sla
 from ferryman.ops import Progress
 from ferryman.retention import PURGE_BATCH, purge_audit, purge_deliveries, purge_runs
 from ferryman.scheduler.evaluator import upcoming_run
@@ -149,14 +149,11 @@ class SchedulerService:
         # together. From its beginning, so a tick that itself sat blocked on the database
         # counts; past the interval, so ticks spaced wider than the grace still sweep.
         if waits and (
-            self._last_good_start is None
-            or now - self._last_good_start > self._interval + self._sweep_grace
+            self._last_good_start is None or now - self._last_good_start > self._interval + self._sweep_grace
         ):
             self._reaching_since = None
         try:
-            if not waits or (
-                self._reaching_since is not None and now - self._reaching_since >= self._sweep_grace
-            ):
+            if not waits or (self._reaching_since is not None and now - self._reaching_since >= self._sweep_grace):
                 self._sweep_stale_claims()
             self._enqueue_due_runs()
         except Exception:
@@ -189,9 +186,7 @@ class SchedulerService:
             oldest = oldest.replace(tzinfo=timezone.utc)
         OLDEST_QUEUED_SECONDS.set(max((now - oldest).total_seconds(), 0) if oldest else 0)
         pending, oldest_alert = self._session.execute(
-            sa.select(sa.func.count(), sa.func.min(AlertDelivery.created_at)).where(
-                AlertDelivery.status == "pending"
-            )
+            sa.select(sa.func.count(), sa.func.min(AlertDelivery.created_at)).where(AlertDelivery.status == "pending")
         ).one()
         if oldest_alert is not None and oldest_alert.tzinfo is None:
             oldest_alert = oldest_alert.replace(tzinfo=timezone.utc)
@@ -228,7 +223,9 @@ class SchedulerService:
         # short deletes without holding up scheduling; an hour's rest once a table is caught up.
         now = time.monotonic() if now is None else now
         purges = {
-            "pipeline_runs": purge_runs, "audit_events": purge_audit, "alert_deliveries": purge_deliveries,
+            "pipeline_runs": purge_runs,
+            "audit_events": purge_audit,
+            "alert_deliveries": purge_deliveries,
         }
         for table, days in self._retention.items():
             if days <= 0 or now < self._next_purge[table]:
@@ -249,9 +246,7 @@ class SchedulerService:
         # One pass, and one latest-run query (indexed) per active pipeline: upcoming_run alone
         # says what comes next, a retry, a capped read's next part or a scheduled run. Bounded by
         # pipelines, never by run history.
-        pipelines = self._session.scalars(
-            sa.select(Pipeline).where(Pipeline.status == PipelineStatus.ACTIVE)
-        ).all()
+        pipelines = self._session.scalars(sa.select(Pipeline).where(Pipeline.status == PipelineStatus.ACTIVE)).all()
 
         for pipeline in pipelines:
             try:
@@ -283,16 +278,16 @@ class SchedulerService:
         self._refused[pipeline.id] = (plan.at, times)
         if times == _REFUSALS_BEFORE_WARNING:
             log.warning(
-                "Pipeline %s: the run planned for %s was refused %d ticks in a row; it is not "
-                "being scheduled", pipeline.id, plan.at.isoformat(), times,
+                "Pipeline %s: the run planned for %s was refused %d ticks in a row; it is not being scheduled",
+                pipeline.id,
+                plan.at.isoformat(),
+                times,
             )
 
     def _sweep_stale_claims(self) -> None:
         cutoff = datetime.now(timezone.utc) - timedelta(seconds=self._stale_threshold)
         # Ids, not rows: a rollback after one failed claim expires everything loaded.
-        stale_run_ids = self._session.scalars(
-            sa.select(RunClaim.run_id).where(RunClaim.claimed_at < cutoff)
-        ).all()
+        stale_run_ids = self._session.scalars(sa.select(RunClaim.run_id).where(RunClaim.claimed_at < cutoff)).all()
 
         for run_id in stale_run_ids:
             # Each claim commits on its own: one whose reclaim raises must not abort the rest
@@ -331,9 +326,7 @@ class SchedulerService:
             .limit(1)
         )
 
-    def _try_insert_run(
-        self, pipeline: Pipeline, scheduled_for: datetime, attempt: int
-    ) -> bool:
+    def _try_insert_run(self, pipeline: Pipeline, scheduled_for: datetime, attempt: int) -> bool:
         try:
             with self._session.begin_nested():
                 run = PipelineRun(

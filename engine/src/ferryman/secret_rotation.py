@@ -32,9 +32,7 @@ class RotationReport:
         return self.remaining == 0 and not self.unreadable
 
 
-def rotate_secrets(
-    session_factory, secret_key: str, *, write: bool = True, batch: int = BATCH
-) -> RotationReport:
+def rotate_secrets(session_factory, secret_key: str, *, write: bool = True, batch: int = BATCH) -> RotationReport:
     keys = secret_keys(secret_key)
     primary, every = keys[0], MultiFernet(keys)
     report = RotationReport()
@@ -97,18 +95,25 @@ def main(argv: list[str] | None = None) -> int:
     for secret_id, tenant_id, name in report.unreadable:
         log.error(
             "Secret %s (%s, tenant %s) can't be decrypted with any key in FERRYMAN_SECRET_KEY",
-            secret_id, name, tenant_id,
+            secret_id,
+            name,
+            tenant_id,
         )
     if args.check:
         log.info(
             "%d secrets under the first key, %d under an older key, %d unreadable",
-            report.current, report.remaining, len(report.unreadable),
+            report.current,
+            report.remaining,
+            len(report.unreadable),
         )
     else:
         log.info(
             "%d secrets re-encrypted, %d already under the first key, %d changed during the run "
             "(run it again), %d unreadable",
-            report.rotated, report.current, report.remaining, len(report.unreadable),
+            report.rotated,
+            report.current,
+            report.remaining,
+            len(report.unreadable),
         )
     if report.done:
         log.info("Every secret is under the first key: the other keys can be removed")

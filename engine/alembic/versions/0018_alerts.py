@@ -9,8 +9,9 @@ Revision ID: 0018
 Revises: 0017
 Create Date: 2026-10-24
 """
-from alembic import op
+
 import sqlalchemy as sa
+from alembic import op
 
 revision = "0018"
 down_revision = "0017"
@@ -48,11 +49,11 @@ def upgrade() -> None:
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
         sa.Column("sent_at", sa.DateTime(timezone=True), nullable=True),
     )
+    op.create_index("ix_alert_deliveries_tenant_created", "alert_deliveries", ["tenant_id", "created_at"])
     op.create_index(
-        "ix_alert_deliveries_tenant_created", "alert_deliveries", ["tenant_id", "created_at"]
-    )
-    op.create_index(
-        "ix_alert_deliveries_pending", "alert_deliveries", ["next_attempt_at"],
+        "ix_alert_deliveries_pending",
+        "alert_deliveries",
+        ["next_attempt_at"],
         postgresql_where=sa.text("status = 'pending'"),
     )
     op.add_column("pipelines", sa.Column("alert_failure_at", sa.DateTime(timezone=True), nullable=True))

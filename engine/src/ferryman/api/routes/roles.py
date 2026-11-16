@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, Response
 
-from ferryman.api import audit, roles as svc
+from ferryman.api import audit
+from ferryman.api import roles as svc
 from ferryman.api.deps import get_session, require
 from ferryman.api.schemas import PermissionOut, RoleCreate, RoleOut, RoleUpdate
 
@@ -25,9 +26,7 @@ def create_role(body: RoleCreate, actor=Depends(require("roles:create")), db=Dep
 
 
 @router.patch("/roles/{role_id}", response_model=RoleOut)
-def update_role(
-    role_id: str, body: RoleUpdate, actor=Depends(require("roles:update")), db=Depends(get_session)
-):
+def update_role(role_id: str, body: RoleUpdate, actor=Depends(require("roles:update")), db=Depends(get_session)):
     out = svc.update_role(db, actor.user, role_id, body)
     audit.record(db, actor, "role.update", "role", out["id"], out["name"], audit.changed_fields(body))
     return out

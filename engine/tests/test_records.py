@@ -11,7 +11,9 @@ def test_record_defaults_operation_none():
 
 def test_record_carries_operation():
     r = Record(
-        stream="s", data={"id": 1}, extracted_at=datetime.now(timezone.utc),
+        stream="s",
+        data={"id": 1},
+        extracted_at=datetime.now(timezone.utc),
         operation=Operation.DELETE,
     )
     assert r.operation is Operation.DELETE

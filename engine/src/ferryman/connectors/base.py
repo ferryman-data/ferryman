@@ -1,6 +1,6 @@
 from abc import ABC, abstractmethod
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
-from typing import Callable, Iterator
 
 from ferryman.enums import DeleteStrategy, DiscoveryMode, TypeChangePolicy, WriteMode
 from ferryman.errors import PipelineConfigError
@@ -264,7 +264,7 @@ class BaseSource(ABC):
         # dropped a slot of its own says so. Default: nothing (most sources have no slots).
         return {}
 
-    def cancel(self) -> None:
+    def cancel(self) -> None:  # noqa: B027 (optional: the default does nothing)
         # Called from another thread when the run is past its time limit or no longer this
         # worker's (canceled, reclaimed), to abort the call
         # the run's thread is blocked in (it then raises there). Must be safe to call
@@ -379,7 +379,7 @@ class BaseDestination(ABC):
     def drop_staging_table(self, staging_table: str) -> None:
         raise NotImplementedError
 
-    def cancel(self) -> None:
+    def cancel(self) -> None:  # noqa: B027 (optional: the default does nothing)
         # As BaseSource.cancel: abort the destination call a timed-out run is blocked in.
         pass
 

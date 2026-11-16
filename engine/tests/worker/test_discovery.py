@@ -40,7 +40,9 @@ class _FindingSource(BaseSource):
     def discover(self, stream):
         self.given.append(self.discovery_position)
         return SourceSchema(
-            stream=stream, columns={"id": "integer", "updated_at": "timestamp with time zone"}, not_null={"id", "updated_at"},
+            stream=stream,
+            columns={"id": "integer", "updated_at": "timestamp with time zone"},
+            not_null={"id", "updated_at"},
         )
 
     def extract(self, stream, state):
@@ -57,17 +59,25 @@ class _FindingSource(BaseSource):
         pass
 
 
-
 def _pipeline(session, tenant):
     sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=tenant.id, name="s", connector="fake", config={})
     dc = Connection(is_destination=True, id=uuid.uuid4(), tenant_id=tenant.id, name="d", connector="fake", config={})
     session.add_all([sc, dc])
     session.flush()
     p = Pipeline(
-        id=uuid.uuid4(), tenant_id=tenant.id, name="found", source_config_id=sc.id, destination_config_id=dc.id,
-        stream="users", read_strategy=ReadStrategy.INCREMENTAL, primary_key_columns=["id"],
-        write_mode=WriteMode.MERGE, delete_strategy=DeleteStrategy.IGNORE,
-        read_config={"cursor_column": "updated_at"}, schedule_type=ScheduleType.MANUAL, status=PipelineStatus.ACTIVE,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="found",
+        source_config_id=sc.id,
+        destination_config_id=dc.id,
+        stream="users",
+        read_strategy=ReadStrategy.INCREMENTAL,
+        primary_key_columns=["id"],
+        write_mode=WriteMode.MERGE,
+        delete_strategy=DeleteStrategy.IGNORE,
+        read_config={"cursor_column": "updated_at"},
+        schedule_type=ScheduleType.MANUAL,
+        status=PipelineStatus.ACTIVE,
     )
     session.add(p)
     session.commit()
@@ -76,8 +86,13 @@ def _pipeline(session, tenant):
 
 def _run_once(session, pipeline, source, dst=None, queued_at=None):
     run = PipelineRun(
-        id=uuid.uuid4(), tenant_id=pipeline.tenant_id, pipeline_id=pipeline.id, status=RunStatus.CLAIMED,
-        queued_at=queued_at or datetime.now(timezone.utc), worker_id="w0", claim_token=uuid.uuid4(),
+        id=uuid.uuid4(),
+        tenant_id=pipeline.tenant_id,
+        pipeline_id=pipeline.id,
+        status=RunStatus.CLAIMED,
+        queued_at=queued_at or datetime.now(timezone.utc),
+        worker_id="w0",
+        claim_token=uuid.uuid4(),
     )
     session.add(run)
     session.commit()
@@ -119,7 +134,8 @@ def test_a_restart_starts_without_the_place(session, tenant):
     source = _FindingSource([PLACE_1, PLACE_2])
     _run_once(session, pipeline, source)
     session.execute(
-        sa.update(Pipeline).where(Pipeline.id == pipeline.id)
+        sa.update(Pipeline)
+        .where(Pipeline.id == pipeline.id)
         .values(restart_from={"from": "start"}, restart_id=uuid.uuid4())
     )
     session.commit()
@@ -131,9 +147,7 @@ def test_a_new_cursor_column_starts_without_the_place(session, tenant):
     pipeline = _pipeline(session, tenant)
     source = _FindingSource([PLACE_1, PLACE_2])
     _run_once(session, pipeline, source)
-    session.execute(
-        sa.update(Pipeline).where(Pipeline.id == pipeline.id).values(read_config={"cursor_column": "id"})
-    )
+    session.execute(sa.update(Pipeline).where(Pipeline.id == pipeline.id).values(read_config={"cursor_column": "id"}))
     session.commit()
     _run_once(session, pipeline, source)
     assert source.given == [None, None]
@@ -157,8 +171,13 @@ def test_the_place_waits_for_a_run_that_succeeds(session, tenant):
     failing = fake_destination()
     failing.merge_to_final.side_effect = ConnectionError("lost")
     run = PipelineRun(
-        id=uuid.uuid4(), tenant_id=pipeline.tenant_id, pipeline_id=pipeline.id, status=RunStatus.CLAIMED,
-        queued_at=datetime.now(timezone.utc) + timedelta(seconds=1), worker_id="w0", claim_token=uuid.uuid4(),
+        id=uuid.uuid4(),
+        tenant_id=pipeline.tenant_id,
+        pipeline_id=pipeline.id,
+        status=RunStatus.CLAIMED,
+        queued_at=datetime.now(timezone.utc) + timedelta(seconds=1),
+        worker_id="w0",
+        claim_token=uuid.uuid4(),
     )
     session.add(run)
     session.commit()
@@ -200,8 +219,13 @@ def test_a_run_that_fails_leaves_the_last_place_whole(session, tenant):
     failing = fake_destination()
     failing.merge_to_final.side_effect = ConnectionError("lost")
     run = PipelineRun(
-        id=uuid.uuid4(), tenant_id=pipeline.tenant_id, pipeline_id=pipeline.id, status=RunStatus.CLAIMED,
-        queued_at=datetime.now(timezone.utc) + timedelta(seconds=1), worker_id="w0", claim_token=uuid.uuid4(),
+        id=uuid.uuid4(),
+        tenant_id=pipeline.tenant_id,
+        pipeline_id=pipeline.id,
+        status=RunStatus.CLAIMED,
+        queued_at=datetime.now(timezone.utc) + timedelta(seconds=1),
+        worker_id="w0",
+        claim_token=uuid.uuid4(),
     )
     session.add(run)
     session.commit()
@@ -221,7 +245,8 @@ def test_a_run_without_the_place_drops_the_last_one_too(session, tenant):
     source = _FindingSource([PLACE_1, PLACE_2])
     first = _run_once(session, pipeline, source)
     session.execute(
-        sa.update(Pipeline).where(Pipeline.id == pipeline.id)
+        sa.update(Pipeline)
+        .where(Pipeline.id == pipeline.id)
         .values(restart_from={"from": "start"}, restart_id=uuid.uuid4())
     )
     session.commit()
@@ -274,8 +299,13 @@ def test_a_run_that_loses_its_claim_leaves_the_last_place_whole(session, tenant)
     source = _FindingSource([PLACE_1, PLACE_2])
     first = _run_once(session, pipeline, source)
     run = PipelineRun(
-        id=uuid.uuid4(), tenant_id=pipeline.tenant_id, pipeline_id=pipeline.id, status=RunStatus.CLAIMED,
-        queued_at=datetime.now(timezone.utc) + timedelta(seconds=1), worker_id="w0", claim_token=uuid.uuid4(),
+        id=uuid.uuid4(),
+        tenant_id=pipeline.tenant_id,
+        pipeline_id=pipeline.id,
+        status=RunStatus.CLAIMED,
+        queued_at=datetime.now(timezone.utc) + timedelta(seconds=1),
+        worker_id="w0",
+        claim_token=uuid.uuid4(),
     )
     session.add(run)
     session.commit()

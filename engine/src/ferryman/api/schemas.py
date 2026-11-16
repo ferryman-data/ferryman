@@ -1,7 +1,6 @@
-from datetime import datetime
 import unicodedata
 import uuid
-
+from datetime import datetime
 from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, Field, StringConstraints, TypeAdapter, model_validator
@@ -19,9 +18,7 @@ OfferedPassword = Annotated[str, Field(max_length=1024)]
 # without one that works.
 Email = Annotated[
     str,
-    StringConstraints(
-        strip_whitespace=True, to_lower=True, min_length=3, max_length=320, pattern=r"^[^@\s]+@[^@\s]+$"
-    ),
+    StringConstraints(strip_whitespace=True, to_lower=True, min_length=3, max_length=320, pattern=r"^[^@\s]+@[^@\s]+$"),
 ]
 
 
@@ -62,9 +59,7 @@ Stream = Annotated[str, Field(min_length=1, max_length=255), AfterValidator(_no_
 ColumnName = Annotated[
     str, Field(min_length=1, max_length=255), AfterValidator(_not_blank), AfterValidator(_no_control)
 ]
-Namespace = Annotated[
-    str, Field(min_length=1, max_length=255), AfterValidator(_not_blank), AfterValidator(_no_control)
-]
+Namespace = Annotated[str, Field(min_length=1, max_length=255), AfterValidator(_not_blank), AfterValidator(_no_control)]
 # For a column named inside read_config, which is a dict: strict, so 5 is not a name.
 COLUMN_NAME = TypeAdapter(ColumnName)
 RoleDescription = Annotated[str, Field(max_length=255), AfterValidator(_no_nul)]
@@ -75,6 +70,7 @@ Description = Annotated[str, Field(max_length=2000), AfterValidator(_no_nul)]
 class LoginRequest(BaseModel):
     email: SignInEmail
     password: OfferedPassword
+
 
 NewPassword = Annotated[str, Field(min_length=8, max_length=1024)]
 # A run's time limit: at least a minute (it is checked once per heartbeat, every 30 s by
@@ -282,18 +278,24 @@ class PipelineUpdate(BaseModel):
     def _no_null_for_required_fields(self):
         # None here means "not sent"; an explicit null for a field the pipeline can't be
         # without is a client error (schedule_type: null was a 500).
-        nulled = sorted(
-            f for f in self.model_fields_set & _UPDATE_REQUIRED if getattr(self, f) is None
-        )
+        nulled = sorted(f for f in self.model_fields_set & _UPDATE_REQUIRED if getattr(self, f) is None)
         if nulled:
             raise ValueError(f"cannot be null: {', '.join(nulled)}")
         return self
 
 
-_UPDATE_REQUIRED = frozenset({
-    "name", "read_strategy", "write_mode", "delete_strategy", "primary_key_columns",
-    "schedule_type", "max_retries", "retry_delay_seconds",
-})
+_UPDATE_REQUIRED = frozenset(
+    {
+        "name",
+        "read_strategy",
+        "write_mode",
+        "delete_strategy",
+        "primary_key_columns",
+        "schedule_type",
+        "max_retries",
+        "retry_delay_seconds",
+    }
+)
 
 
 class LastRunOut(BaseModel):

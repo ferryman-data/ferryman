@@ -2,12 +2,11 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 import sqlalchemy as sa
-import pytest
 
-from ferryman.worker.cleanup import startup_cleanup
-from ferryman.db.models.run_claim import RunClaim
 from ferryman.db.models.pipeline_run import PipelineRun
+from ferryman.db.models.run_claim import RunClaim
 from ferryman.enums import RunStatus
+from ferryman.worker.cleanup import startup_cleanup
 from tests.test_db_models import _make_pipeline
 
 
@@ -120,10 +119,13 @@ def test_startup_cleanup_requeues_a_run_whose_claim_went_stale(session, tenant, 
     # heartbeat stopped, and its claim aged past the grace period.
     p = _make_pipeline(session, tenant, source_config, dest_config, name="cleanup-dead")
     r = _make_run(session, p, status=RunStatus.RUNNING)
-    session.add(RunClaim(
-        run_id=r.id, worker_id="batch-worker-0",
-        claimed_at=datetime.now(timezone.utc) - timedelta(seconds=300),
-    ))
+    session.add(
+        RunClaim(
+            run_id=r.id,
+            worker_id="batch-worker-0",
+            claimed_at=datetime.now(timezone.utc) - timedelta(seconds=300),
+        )
+    )
     session.commit()
 
     startup_cleanup(session, worker_id="batch-worker-0", grace_seconds=60)

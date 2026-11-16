@@ -7,8 +7,9 @@ Revision ID: 0014
 Revises: 0013
 Create Date: 2026-10-18
 """
-from alembic import op
+
 import sqlalchemy as sa
+from alembic import op
 
 revision = "0014"
 down_revision = "0013"
@@ -24,9 +25,7 @@ def upgrade() -> None:
         sa.Column("name", sa.String(60), nullable=False),
         sa.Column("description", sa.String(255), nullable=True),
         sa.Column("permissions", sa.JSON(), nullable=False),
-        sa.Column(
-            "created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()
-        ),
+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
         sa.UniqueConstraint("tenant_id", "name", name="uq_roles_tenant_name"),
     )
 

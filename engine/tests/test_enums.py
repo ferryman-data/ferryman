@@ -1,7 +1,11 @@
 from ferryman.enums import (
-    ReadStrategy, WriteMode, DeleteStrategy,
-    ScheduleType, PipelineStatus, RunStatus, Operation,
-    TERMINAL_RUN_STATUSES, ACTIVE_RUN_STATUSES,
+    ACTIVE_RUN_STATUSES,
+    TERMINAL_RUN_STATUSES,
+    Operation,
+    ReadStrategy,
+    RunStatus,
+    ScheduleType,
+    WriteMode,
 )
 
 
@@ -25,9 +29,14 @@ def test_run_status_is_string():
 
 
 def test_terminal_statuses():
-    assert TERMINAL_RUN_STATUSES == frozenset({
-        RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELED, RunStatus.CONFIG_ERROR,
-    })
+    assert TERMINAL_RUN_STATUSES == frozenset(
+        {
+            RunStatus.SUCCEEDED,
+            RunStatus.FAILED,
+            RunStatus.CANCELED,
+            RunStatus.CONFIG_ERROR,
+        }
+    )
     assert RunStatus.QUEUED not in TERMINAL_RUN_STATUSES
 
 
@@ -38,10 +47,15 @@ def test_config_error_is_terminal_and_not_active():
 
 
 def test_active_statuses():
-    assert ACTIVE_RUN_STATUSES == frozenset({
-        RunStatus.QUEUED, RunStatus.CLAIMED, RunStatus.RUNNING,
-        RunStatus.STAGED, RunStatus.MERGING,
-    })
+    assert ACTIVE_RUN_STATUSES == frozenset(
+        {
+            RunStatus.QUEUED,
+            RunStatus.CLAIMED,
+            RunStatus.RUNNING,
+            RunStatus.STAGED,
+            RunStatus.MERGING,
+        }
+    )
     assert RunStatus.SUCCEEDED not in ACTIVE_RUN_STATUSES
 
 

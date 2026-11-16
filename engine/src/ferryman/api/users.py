@@ -30,16 +30,12 @@ def _not_more_powerful(session, actor: User, target: User) -> None:
     # Resetting an administrator's password is taking the account: a user may only act on
     # someone whose role allows no more than their own.
     if not roles.permissions_of(session, target) <= roles.permissions_of(session, actor):
-        raise HTTPException(
-            status_code=403, detail="You can't change a user whose role allows more than yours"
-        )
+        raise HTTPException(status_code=403, detail="You can't change a user whose role allows more than yours")
     roles.reaches_no_further(session, actor, str(target.role))
 
 
 def list_users(session, tenant_id) -> list[dict]:
-    rows = session.scalars(
-        select(User).where(User.tenant_id == tenant_id).order_by(User.email)
-    )
+    rows = session.scalars(select(User).where(User.tenant_id == tenant_id).order_by(User.email))
     return [_serialize(session, u) for u in rows]
 
 

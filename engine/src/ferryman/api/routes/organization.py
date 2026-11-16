@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends
 
-from ferryman.api import audit, organization as svc
+from ferryman.api import audit
+from ferryman.api import organization as svc
 from ferryman.api.deps import get_session, require
 from ferryman.api.schemas import OrganizationOut, OrganizationUpdate
 

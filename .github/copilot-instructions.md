@@ -28,4 +28,4 @@ The rules are in `CLAUDE.md` (everywhere), `engine/CLAUDE.md` and `web/CLAUDE.md
 - US English in code, UI, API messages and the guide.
 - Commits are conventional (`fix:`, `feat:` …), one per change; a pull request's title is a plain sentence.
 
-Comment on what is wrong and why, with the rule or the failure path. Skip style points the formatters (Prettier, ESLint, Stylelint) already enforce.
+Comment on what is wrong and why, with the rule or the failure path. Skip style points the formatters and linters (Prettier, ESLint, Stylelint, ruff) already enforce.

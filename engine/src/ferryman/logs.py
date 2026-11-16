@@ -12,7 +12,7 @@ LogFormat = Literal["text", "json"]
 # Fields every log line carries while they are bound: the worker's id for its whole life, a
 # run's id and pipeline's id while it executes. A ContextVar, so a thread started inside the
 # binding with copy_context() (the claim heartbeat) carries them too.
-_context: ContextVar[dict[str, str]] = ContextVar("ferryman_log_context", default={})
+_context: ContextVar[dict[str, str]] = ContextVar("ferryman_log_context", default={})  # noqa: B039 (never mutated: each set makes a new dict)
 
 
 @contextlib.contextmanager

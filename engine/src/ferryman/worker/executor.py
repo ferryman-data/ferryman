@@ -12,6 +12,7 @@ from prometheus_client import Counter, Histogram
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from ferryman.alerts import record_run_finished
 from ferryman.checkpoints import since_move
 from ferryman.connectors.base import ServerText
 from ferryman.connectors.registry import ConnectorRegistry
@@ -22,21 +23,25 @@ from ferryman.connectors.validation import (
     chosen_columns,
     validate_capabilities,
     validate_chosen_columns,
-    validate_row_cap,
     validate_connector_config,
+    validate_row_cap,
     validate_source_stream,
     validate_target_config,
 )
-from ferryman.errors import PipelineConfigError
+from ferryman.db.models.connection import Connection
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.run_claim import RunClaim
-from ferryman.db.models.connection import Connection
-from ferryman.alerts import record_run_finished
 from ferryman.enums import (
-    ACTIVE_RUN_STATUSES, CHANGE_READS, TERMINAL_RUN_STATUSES, PipelineStatus, ReadStrategy, RunStatus,
+    ACTIVE_RUN_STATUSES,
+    CHANGE_READS,
+    TERMINAL_RUN_STATUSES,
+    PipelineStatus,
+    ReadStrategy,
+    RunStatus,
     WriteMode,
 )
+from ferryman.errors import PipelineConfigError
 from ferryman.logs import bind_log_context, log_context
 from ferryman.ops import Progress
 from ferryman.records import Record
@@ -207,9 +212,7 @@ class RunExecutor:
         if pipeline is not None:
             # A copy outside the session, so the commits below can't expire it: the run
             # validates, stages and applies under one config even if an edit commits mid-run.
-            pipeline = Pipeline(
-                **{c.key: getattr(pipeline, c.key) for c in sa.inspect(Pipeline).column_attrs}
-            )
+            pipeline = Pipeline(**{c.key: getattr(pipeline, c.key) for c in sa.inspect(Pipeline).column_attrs})
         source = None
         destination = None
         finished = False
@@ -231,8 +234,7 @@ class RunExecutor:
                 on_beat=self._progress.beat if self._progress else None,
                 deadline=started + limit if limit else None,
                 timeout_message=(
-                    f"The run exceeded its time limit of {_duration(limit)} and was stopped."
-                    if limit else ""
+                    f"The run exceeded its time limit of {_duration(limit)} and was stopped." if limit else ""
                 ),
                 on_timeout=lambda: _cancel_calls(connectors),
                 on_lost=lambda: _cancel_calls(connectors),
@@ -254,9 +256,7 @@ class RunExecutor:
             source_cfg = self._session.get(Connection, pipeline.source_config_id)
             dest_cfg = self._session.get(Connection, pipeline.destination_config_id)
             if source_cfg is None or dest_cfg is None:
-                raise PipelineConfigError(
-                    f"Source or destination config missing for pipeline {pipeline.id}"
-                )
+                raise PipelineConfigError(f"Source or destination config missing for pipeline {pipeline.id}")
             for cfg, role in ((source_cfg, "source"), (dest_cfg, "destination")):
                 if role not in cfg.roles:
                     raise PipelineConfigError(f"Connection '{cfg.name}' is no longer a {role}")
@@ -277,16 +277,22 @@ class RunExecutor:
             staging_table = staging_table_name(pipeline.id)
 
             resolved_source = resolve_connection(
-                source_cfg.config, source_cfg.cloud_credential_id, self._secret_resolver, self._session,
-                connector=source, tenant_id=source_cfg.tenant_id,
+                source_cfg.config,
+                source_cfg.cloud_credential_id,
+                self._secret_resolver,
+                self._session,
+                connector=source,
+                tenant_id=source_cfg.tenant_id,
             )
             resolved_dest = resolve_connection(
-                dest_cfg.config, dest_cfg.cloud_credential_id, self._secret_resolver, self._session,
-                connector=destination, tenant_id=dest_cfg.tenant_id,
+                dest_cfg.config,
+                dest_cfg.cloud_credential_id,
+                self._secret_resolver,
+                self._session,
+                connector=destination,
+                tenant_id=dest_cfg.tenant_id,
             )
-            resolved_source = apply_namespace(
-                source, resolved_source, (pipeline.read_config or {}).get("namespace")
-            )
+            resolved_source = apply_namespace(source, resolved_source, (pipeline.read_config or {}).get("namespace"))
             resolved_dest = apply_namespace(destination, resolved_dest, target.get("namespace"))
             validate_connector_config(source, resolved_source)
             validate_connector_config(destination, resolved_dest)
@@ -306,7 +312,10 @@ class RunExecutor:
             source.copied_columns = list(copied.columns) if keep is not None else None
             check_column_names(destination, copied.columns)
             prepared = destination.prepare_staging_table(
-                staging_table, target_table, copied, pipeline.primary_key_columns,
+                staging_table,
+                target_table,
+                copied,
+                pipeline.primary_key_columns,
                 type_change=pipeline.type_change,
             )
             # A column left out is still the source's: not one it no longer has.
@@ -319,8 +328,7 @@ class RunExecutor:
                 source.discovery_position = None
             known_missing = set(pipeline.columns_not_in_source or [])
             schema_changes = list(prepared.changes) + [
-                {"column": c, "change": "no_longer_in_source"}
-                for c in gone if c not in known_missing
+                {"column": c, "change": "no_longer_in_source"} for c in gone if c not in known_missing
             ]
             if set(gone) != known_missing:
                 # Committed with the run's RUNNING status below, and rolled back with it if the
@@ -341,8 +349,12 @@ class RunExecutor:
             )
 
             self._set_run(
-                run_id, token, status=RunStatus.RUNNING, started_at=datetime.now(timezone.utc),
-                records_extracted=0, schema_changes=schema_changes or None,
+                run_id,
+                token,
+                status=RunStatus.RUNNING,
+                started_at=datetime.now(timezone.utc),
+                records_extracted=0,
+                schema_changes=schema_changes or None,
             )
 
             records_extracted = 0
@@ -386,17 +398,17 @@ class RunExecutor:
             resume = source.resume_position() if state and state.get("row_limit") else None
 
             self._set_run(
-                run_id, token, status=RunStatus.STAGED,
-                staged_at=datetime.now(timezone.utc), records_extracted=records_extracted,
+                run_id,
+                token,
+                status=RunStatus.STAGED,
+                staged_at=datetime.now(timezone.utc),
+                records_extracted=records_extracted,
             )
             watermark = None
             if pipeline.read_strategy not in CHANGE_READS and cursor_column is not None:
                 watermark = {
                     "cursor_column": cursor_column,
-                    "cursor_value": (
-                        _serialize_cursor(max_cursor) if max_cursor is not None
-                        else prior_cursor_value
-                    ),
+                    "cursor_value": (_serialize_cursor(max_cursor) if max_cursor is not None else prior_cursor_value),
                 }
                 if resume is not None:
                     watermark["resume"] = {
@@ -558,9 +570,7 @@ class RunExecutor:
                 try:
                     destination.close()
                 except Exception:
-                    log.warning(
-                        "Run %s: could not close the destination connection", run_id, exc_info=True
-                    )
+                    log.warning("Run %s: could not close the destination connection", run_id, exc_info=True)
             try:
                 self._session.rollback()
                 # Only a recorded terminal status releases the claim. Without one the claim
@@ -570,7 +580,8 @@ class RunExecutor:
             except Exception:
                 log.warning(
                     "Run %s: could not release the claim; it stays until the stale-claim sweep",
-                    run_id, exc_info=True,
+                    run_id,
+                    exc_info=True,
                 )
 
     def _stop_if_shutting_down(self) -> None:
@@ -642,14 +653,15 @@ class RunExecutor:
             record_run_finished(self._session, run_id)
         self._session.commit()
 
-    def _finish(
-        self, run_id: uuid.UUID, token: uuid.UUID | None, status: RunStatus, message: str
-    ) -> bool:
+    def _finish(self, run_id: uuid.UUID, token: uuid.UUID | None, status: RunStatus, message: str) -> bool:
         for attempt in range(1, _FINISH_ATTEMPTS + 1):
             self._session.rollback()
             try:
                 self._set_run(
-                    run_id, token, status=status, error_message=message,
+                    run_id,
+                    token,
+                    status=status,
+                    error_message=message,
                     completed_at=datetime.now(timezone.utc),
                 )
                 return True
@@ -661,7 +673,8 @@ class RunExecutor:
                     time_module.sleep(_FINISH_RETRY_DELAY)
         log.error(
             "Run %s: could not record %s; leaving its claim for the stale-claim sweep",
-            run_id, status.value,
+            run_id,
+            status.value,
         )
         return False
 
@@ -693,9 +706,7 @@ class RunExecutor:
 
         cursor_column = (pipeline.read_config or {}).get("cursor_column")
         if not cursor_column:
-            raise PipelineConfigError(
-                "read_config.cursor_column is required for INCREMENTAL pipelines"
-            )
+            raise PipelineConfigError("read_config.cursor_column is required for INCREMENTAL pipelines")
 
         checkpoint = self._load_checkpoint(pipeline, run_id) if restart is None else None
         if restart is None:
@@ -735,9 +746,7 @@ class RunExecutor:
             partial = bool(restart.get("partial_watermark"))
         else:
             partial = bool(
-                checkpoint
-                and checkpoint.get("resume") is not None
-                and checkpoint.get("cursor_column") == cursor_column
+                checkpoint and checkpoint.get("resume") is not None and checkpoint.get("cursor_column") == cursor_column
             )
         if partial and "resume" not in state:
             state["inclusive"] = True
@@ -815,8 +824,6 @@ class RunExecutor:
 
     def _get_active_pipeline_ids(self) -> list[str]:
         rows = self._session.scalars(
-            sa.select(PipelineRun.pipeline_id).where(
-                PipelineRun.status.in_(list(ACTIVE_RUN_STATUSES))
-            ).distinct()
+            sa.select(PipelineRun.pipeline_id).where(PipelineRun.status.in_(list(ACTIVE_RUN_STATUSES))).distinct()
         ).all()
         return [str(pid) for pid in rows]

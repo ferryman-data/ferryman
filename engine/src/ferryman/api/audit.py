@@ -47,10 +47,16 @@ def changed_fields(body) -> dict:
     return {"fields": sorted(body.model_dump(exclude_unset=True))}
 
 
-
-
 _FIELDS = (
-    "id", "actor_kind", "actor_name", "action", "target_type", "target_id", "target_name", "detail", "created_at",
+    "id",
+    "actor_kind",
+    "actor_name",
+    "action",
+    "target_type",
+    "target_id",
+    "target_name",
+    "detail",
+    "created_at",
 )
 # The targets that have a page of their own, and where to ask whether one is still there.
 _PAGED_TARGETS = {"pipeline": Pipeline, "connection": Connection, "role": Role}
@@ -87,15 +93,23 @@ def _usable(db, viewer, events) -> dict[str, bool]:
     if not ids:
         return {}
     rows = db.execute(
-        select(Connection.id, Connection.access_roles)
-        .where(Connection.tenant_id == viewer.tenant_id, Connection.id.in_(ids))
+        select(Connection.id, Connection.access_roles).where(
+            Connection.tenant_id == viewer.tenant_id, Connection.id.in_(ids)
+        )
     )
     return {str(cid): can_use(viewer, cid, access_roles) for cid, access_roles in rows}
 
 
 def list_events(
-    db, tenant_id: uuid.UUID, limit=DEFAULT_LIMIT, offset=0, action: str | None = None,
-    actor: str | None = None, since=None, until=None, viewer=None,
+    db,
+    tenant_id: uuid.UUID,
+    limit=DEFAULT_LIMIT,
+    offset=0,
+    action: str | None = None,
+    actor: str | None = None,
+    since=None,
+    until=None,
+    viewer=None,
 ) -> dict:
     limit, offset = page(limit, offset)
     filters = [AuditEvent.tenant_id == tenant_id]
@@ -122,9 +136,7 @@ def list_events(
         {
             **{f: getattr(e, f) for f in _FIELDS},
             "target_usable": usable.get(e.target_id) if e.target_type == "connection" else None,
-            "target_exists": (
-                (e.target_type, e.target_id) in existing if e.target_type in _PAGED_TARGETS else None
-            ),
+            "target_exists": ((e.target_type, e.target_id) in existing if e.target_type in _PAGED_TARGETS else None),
         }
         for e in events
     ]

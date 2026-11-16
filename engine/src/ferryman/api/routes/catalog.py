@@ -8,9 +8,7 @@ from ferryman.connectors.registry import get_registry
 router = APIRouter()
 
 
-@router.get(
-    "/catalog/connectors", response_model=list[CatalogConnectorOut], response_model_exclude_none=True
-)
+@router.get("/catalog/connectors", response_model=list[CatalogConnectorOut], response_model_exclude_none=True)
 def connectors(actor=Depends(current_principal)):
     return build_connectors(get_registry())
 

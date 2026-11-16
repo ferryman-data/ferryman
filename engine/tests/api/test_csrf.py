@@ -10,8 +10,7 @@ def bare_client(new_client):
 
 
 def _login(c, user):
-    return c.post("/auth/login", json={"email": user.email, "password": user.password},
-                  headers={CSRF_HEADER: "1"})
+    return c.post("/auth/login", json={"email": user.email, "password": user.password}, headers={CSRF_HEADER: "1"})
 
 
 def test_a_state_change_without_the_header_is_refused(bare_client, user):
@@ -19,7 +18,8 @@ def test_a_state_change_without_the_header_is_refused(bare_client, user):
     # posts; SameSite=Lax was the only defense, and it admits any same-site origin.
     assert _login(bare_client, user).status_code == 200
     for method, path in [
-        ("POST", "/auth/logout"), ("POST", "/pipelines/00000000-0000-0000-0000-000000000000/pause"),
+        ("POST", "/auth/logout"),
+        ("POST", "/pipelines/00000000-0000-0000-0000-000000000000/pause"),
         ("PATCH", "/users/00000000-0000-0000-0000-000000000000"),
         ("DELETE", "/connections/00000000-0000-0000-0000-000000000000"),
     ]:

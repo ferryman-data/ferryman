@@ -3,9 +3,10 @@ import uuid
 from fastapi import APIRouter, Depends, Query, Response
 from fastapi.responses import JSONResponse
 
-from ferryman.api import audit, connection_access as access, pipelines as svc
+from ferryman.api import audit
+from ferryman.api import connection_access as access
+from ferryman.api import pipelines as svc
 from ferryman.api.deps import get_fernet, get_session, require
-from ferryman.enums import PipelineStatus
 from ferryman.api.schemas import (
     PipelineCreate,
     PipelineOut,
@@ -13,12 +14,15 @@ from ferryman.api.schemas import (
     PipelineValidateRequest,
     ValidationOut,
 )
+from ferryman.enums import PipelineStatus
 
 router = APIRouter()
 
 
 @router.post("/pipelines", response_model=PipelineOut, status_code=201)
-def create(body: PipelineCreate, actor=Depends(require("connections:use", "pipelines:create")), db=Depends(get_session)):
+def create(
+    body: PipelineCreate, actor=Depends(require("connections:use", "pipelines:create")), db=Depends(get_session)
+):
     svc.lock_connections(db, [body.source_connection_id, body.destination_connection_id])
     access.require_use(db, actor, body.source_connection_id, referenced=True)
     access.require_use(db, actor, body.destination_connection_id, referenced=True)
@@ -64,9 +68,7 @@ def update_pipeline(
     db=Depends(get_session),
 ):
     out = svc.update_pipeline(db, actor, pipeline_id, body)
-    audit.record(
-        db, actor, "pipeline.update", "pipeline", out["id"], out["name"], audit.changed_fields(body)
-    )
+    audit.record(db, actor, "pipeline.update", "pipeline", out["id"], out["name"], audit.changed_fields(body))
     return out
 
 
@@ -110,11 +112,14 @@ def delete_pipeline(
     if drop_destination_table:
         # Dropping the table is done with the destination's credentials.
         access.require_use(db, actor, uuid.UUID(before["destination_connection_id"]))
-    warnings = svc.delete_pipeline(
-        db, fernet, actor.tenant_id, pipeline_id, drop_destination_table
-    )
+    warnings = svc.delete_pipeline(db, fernet, actor.tenant_id, pipeline_id, drop_destination_table)
     audit.record(
-        db, actor, "pipeline.delete", "pipeline", pipeline_id, before["name"],
+        db,
+        actor,
+        "pipeline.delete",
+        "pipeline",
+        pipeline_id,
+        before["name"],
         {"drop_destination_table": drop_destination_table},
     )
     if warnings:

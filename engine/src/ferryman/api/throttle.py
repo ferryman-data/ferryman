@@ -3,7 +3,6 @@ import threading
 import time
 from collections import deque
 
-
 # The most keys either limit keeps. Past it the oldest go: a flood of new keys must cost its
 # sender memory no more than this, and the few guesses it frees elsewhere cost it thousands of
 # requests each.

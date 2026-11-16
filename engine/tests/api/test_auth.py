@@ -186,7 +186,8 @@ def test_a_password_change_that_an_admin_reset_overtook_writes_nothing(client, m
         ok = checked(stored, given)
         with Session(api_engine) as s:
             s.execute(
-                sa.update(User).where(User.id == member.id)
+                sa.update(User)
+                .where(User.id == member.id)
                 .values(password_hash=hash_password("set-by-admin"), session_version=User.session_version + 1)
             )
             s.commit()

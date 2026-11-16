@@ -8,8 +8,9 @@ Revision ID: 0019
 Revises: 0018
 Create Date: 2026-10-24
 """
-from alembic import op
+
 import sqlalchemy as sa
+from alembic import op
 
 revision = "0019"
 down_revision = "0018"

@@ -10,8 +10,9 @@ Revision ID: 0031
 Revises: 0030
 Create Date: 2026-10-29
 """
-from alembic import op
+
 import sqlalchemy as sa
+from alembic import op
 
 revision = "0031"
 down_revision = "0030"
@@ -25,9 +26,11 @@ _NORMALIZED = r"lower(regexp_replace(email, '^\s+|\s+$', '', 'g'))"
 
 def upgrade() -> None:
     conn = op.get_bind()
-    clashes = conn.execute(
-        sa.text(f"SELECT {_NORMALIZED} FROM users GROUP BY {_NORMALIZED} HAVING count(*) > 1 ORDER BY 1")
-    ).scalars().all()
+    clashes = (
+        conn.execute(sa.text(f"SELECT {_NORMALIZED} FROM users GROUP BY {_NORMALIZED} HAVING count(*) > 1 ORDER BY 1"))
+        .scalars()
+        .all()
+    )
     if clashes:
         raise RuntimeError(
             "These emails belong to more than one user, differing only in case or spaces: "

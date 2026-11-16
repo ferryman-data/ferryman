@@ -2,7 +2,9 @@ import uuid
 
 from fastapi import APIRouter, Depends, Query, Response
 
-from ferryman.api import audit, cloud_credentials, connection_access as access, connections as svc
+from ferryman.api import audit, cloud_credentials
+from ferryman.api import connection_access as access
+from ferryman.api import connections as svc
 from ferryman.api.deps import get_fernet, get_session, require
 from ferryman.api.schemas import (
     AccessRoleOut,
@@ -15,10 +17,10 @@ from ferryman.api.schemas import (
     ConnectionUpdatedOut,
     DestinationTableInfoOut,
     DestinationTablesOut,
-    StreamSchemaOut,
     NamespaceCreate,
     NamespacesOut,
     StreamFoldersOut,
+    StreamSchemaOut,
     StreamsOut,
     TargetsOut,
 )

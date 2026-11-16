@@ -22,17 +22,11 @@ class Pipeline(Base):
     __tablename__ = "pipelines"
 
     id: Mapped[uuid.UUID] = mapped_column(sa.Uuid, primary_key=True, default=uuid.uuid4)
-    tenant_id: Mapped[uuid.UUID] = mapped_column(
-        sa.Uuid, sa.ForeignKey("tenants.id"), nullable=False
-    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(sa.Uuid, sa.ForeignKey("tenants.id"), nullable=False)
     name: Mapped[str] = mapped_column(sa.String(255), nullable=False)
     description: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
-    source_config_id: Mapped[uuid.UUID] = mapped_column(
-        sa.Uuid, sa.ForeignKey("connections.id"), nullable=False
-    )
-    destination_config_id: Mapped[uuid.UUID] = mapped_column(
-        sa.Uuid, sa.ForeignKey("connections.id"), nullable=False
-    )
+    source_config_id: Mapped[uuid.UUID] = mapped_column(sa.Uuid, sa.ForeignKey("connections.id"), nullable=False)
+    destination_config_id: Mapped[uuid.UUID] = mapped_column(sa.Uuid, sa.ForeignKey("connections.id"), nullable=False)
     stream: Mapped[str] = mapped_column(sa.String(255), nullable=False)
     read_strategy: Mapped[ReadStrategy] = mapped_column(
         sa.Enum(ReadStrategy, name="read_strategy", native_enum=False, length=50),
@@ -57,9 +51,7 @@ class Pipeline(Base):
     )
     # The destination's columns the source no longer has, as the latest run to prepare the
     # destination found them (its own kept columns aside). NULL when there are none.
-    columns_not_in_source: Mapped[list | None] = mapped_column(
-        sa.JSON(none_as_null=True), nullable=True
-    )
+    columns_not_in_source: Mapped[list | None] = mapped_column(sa.JSON(none_as_null=True), nullable=True)
     schedule_type: Mapped[ScheduleType] = mapped_column(
         sa.Enum(ScheduleType, name="schedule_type", native_enum=False, length=50),
         nullable=False,
@@ -71,7 +63,9 @@ class Pipeline(Base):
         sa.Integer, nullable=False, default=DEFAULT_MAX_RETRIES, server_default=str(DEFAULT_MAX_RETRIES)
     )
     retry_delay_seconds: Mapped[int] = mapped_column(
-        sa.Integer, nullable=False, default=DEFAULT_RETRY_DELAY_SECONDS,
+        sa.Integer,
+        nullable=False,
+        default=DEFAULT_RETRY_DELAY_SECONDS,
         server_default=str(DEFAULT_RETRY_DELAY_SECONDS),
     )
     # How long one run may take before it is stopped and failed; NULL = the deployment's
@@ -125,6 +119,4 @@ class Pipeline(Base):
         onupdate=lambda: datetime.now(timezone.utc),
     )
 
-    __table_args__ = (
-        sa.UniqueConstraint("tenant_id", "name", name="uix_pipeline_tenant_name"),
-    )
+    __table_args__ = (sa.UniqueConstraint("tenant_id", "name", name="uix_pipeline_tenant_name"),)

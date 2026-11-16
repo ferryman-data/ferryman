@@ -1,8 +1,6 @@
 import threading
 import uuid
-from datetime import datetime, timezone
 
-import pytest
 import sqlalchemy as sa
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
@@ -17,7 +15,11 @@ from ferryman.db.models.secret import Secret  # noqa: F401
 from ferryman.db.models.tenant import Tenant
 from ferryman.db.models.user import User  # noqa: F401
 from ferryman.enums import (
-    DeleteStrategy, PipelineStatus, ReadStrategy, ScheduleType, WriteMode,
+    DeleteStrategy,
+    PipelineStatus,
+    ReadStrategy,
+    ScheduleType,
+    WriteMode,
 )
 
 
@@ -27,10 +29,17 @@ def _seed(engine):
         sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=t.id, name="s", connector="fake", config={})
         dc = Connection(is_destination=True, id=uuid.uuid4(), tenant_id=t.id, name="d", connector="fake", config={})
         p = Pipeline(
-            id=uuid.uuid4(), tenant_id=t.id, name="p", source_config_id=sc.id,
-            destination_config_id=dc.id, stream="users", read_strategy=ReadStrategy.FULL_LOAD,
-            primary_key_columns=["id"], write_mode=WriteMode.MERGE,
-            delete_strategy=DeleteStrategy.IGNORE, schedule_type=ScheduleType.MANUAL,
+            id=uuid.uuid4(),
+            tenant_id=t.id,
+            name="p",
+            source_config_id=sc.id,
+            destination_config_id=dc.id,
+            stream="users",
+            read_strategy=ReadStrategy.FULL_LOAD,
+            primary_key_columns=["id"],
+            write_mode=WriteMode.MERGE,
+            delete_strategy=DeleteStrategy.IGNORE,
+            schedule_type=ScheduleType.MANUAL,
             status=PipelineStatus.ACTIVE,
         )
         # In FK order: with no relationship() declared, add_all doesn't order the inserts.

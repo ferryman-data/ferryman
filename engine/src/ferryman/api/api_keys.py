@@ -75,7 +75,10 @@ def _allowed_from(client_host: str | None, allowed_ips) -> bool:
 
 
 def authenticate(
-    db, token: str, limit: KeyRateLimit | None = None, now: datetime | None = None,
+    db,
+    token: str,
+    limit: KeyRateLimit | None = None,
+    now: datetime | None = None,
     client_host: str | None = None,
 ) -> Principal:
     now = now or datetime.now(timezone.utc)
@@ -114,7 +117,10 @@ def authenticate(
         )
         db.commit()
     return Principal(
-        kind=API_KEY, id=key.id, tenant_id=key.tenant_id, name=key.name,
+        kind=API_KEY,
+        id=key.id,
+        tenant_id=key.tenant_id,
+        name=key.name,
         permissions=frozenset(key.permissions) & KEY_GRANTABLE,
         connection_ids=frozenset(key.connection_ids or ()),
     )
@@ -201,10 +207,17 @@ def create_key(db, actor: Principal, payload) -> dict:
     now = datetime.now(timezone.utc)
     token = generate()
     key = ApiKey(
-        id=uuid.uuid4(), tenant_id=actor.tenant_id, name=name, prefix=token[:PREFIX_LENGTH],
-        secret_hash=hash_token(token), permissions=permissions, connection_ids=connection_ids,
+        id=uuid.uuid4(),
+        tenant_id=actor.tenant_id,
+        name=name,
+        prefix=token[:PREFIX_LENGTH],
+        secret_hash=hash_token(token),
+        permissions=permissions,
+        connection_ids=connection_ids,
         allowed_ips=allowed_ips,
-        created_by_id=actor.id, created_by_email=actor.name, created_at=now,
+        created_by_id=actor.id,
+        created_by_email=actor.name,
+        created_at=now,
         expires_at=now + timedelta(days=payload.expires_in_days),
     )
     db.add(key)

@@ -99,10 +99,13 @@ def test_extract_incremental_no_value_returns_all(pg_config):
 
 def test_extract_incremental_timestamp_cursor(pg_config):
     _exec(pg_config, "CREATE TABLE events (id int PRIMARY KEY, v int, updated_at timestamptz)")
-    _exec(pg_config, "INSERT INTO events VALUES "
-                     "(1, 10, '2026-01-01T00:00:00+00'), "
-                     "(2, 20, '2026-01-02T00:00:00+00'), "
-                     "(3, 30, '2026-01-03T00:00:00+00')")
+    _exec(
+        pg_config,
+        "INSERT INTO events VALUES "
+        "(1, 10, '2026-01-01T00:00:00+00'), "
+        "(2, 20, '2026-01-02T00:00:00+00'), "
+        "(3, 30, '2026-01-03T00:00:00+00')",
+    )
     state = {"cursor_column": "updated_at", "cursor_value": "2026-01-02T00:00:00+00:00", "inclusive": False}
     assert _extract_vs(pg_config, state) == [30]
 
@@ -180,8 +183,7 @@ def test_has_unique_key_missing_relation_returns_none(pg_config):
 
 
 def test_discover_preserves_type_fidelity(pg_config):
-    _exec(pg_config, "CREATE TABLE t (id int PRIMARY KEY, name varchar(10), "
-                     "price numeric(10,2), tags int[])")
+    _exec(pg_config, "CREATE TABLE t (id int PRIMARY KEY, name varchar(10), price numeric(10,2), tags int[])")
     src = PostgresSource()
     src.connect(pg_config)
     try:
@@ -201,7 +203,7 @@ def test_discover_captures_not_null(pg_config):
         schema = src.discover("t")
     finally:
         src.close()
-    assert "id" in schema.not_null     # PK is implicitly NOT NULL
+    assert "id" in schema.not_null  # PK is implicitly NOT NULL
     assert "name" in schema.not_null
     assert "bio" not in schema.not_null
 
@@ -239,8 +241,7 @@ def test_discover_reports_a_single_column_key(pg_config):
 
 
 def test_a_table_without_a_primary_key_reports_none_even_with_a_unique_index(pg_config):
-    _exec(pg_config, "CREATE TABLE loose (id int, name text); "
-          "CREATE UNIQUE INDEX loose_id ON loose (id)")
+    _exec(pg_config, "CREATE TABLE loose (id int, name text); CREATE UNIQUE INDEX loose_id ON loose (id)")
     assert _primary_key(pg_config, "loose") == []
 
 
@@ -250,15 +251,17 @@ def test_included_columns_are_not_part_of_the_key(pg_config):
 
 
 def test_a_view_has_no_primary_key(pg_config):
-    _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY); "
-          "CREATE VIEW v_users AS SELECT id FROM users")
+    _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY); CREATE VIEW v_users AS SELECT id FROM users")
     assert _primary_key(pg_config, "v_users") == []
 
 
 def test_the_key_is_read_from_the_schema_the_source_is_set_to(pg_config):
-    _exec(pg_config, "CREATE SCHEMA sales; CREATE SCHEMA other; "
-          "CREATE TABLE sales.t (id int PRIMARY KEY, x int); "
-          "CREATE TABLE other.t (x int PRIMARY KEY, id int)")
+    _exec(
+        pg_config,
+        "CREATE SCHEMA sales; CREATE SCHEMA other; "
+        "CREATE TABLE sales.t (id int PRIMARY KEY, x int); "
+        "CREATE TABLE other.t (x int PRIMARY KEY, id int)",
+    )
     src = PostgresSource()
     src.connect({**pg_config, "schema": "sales"})
     try:
@@ -290,7 +293,7 @@ def test_list_namespaces_leaves_out_a_schema_the_user_cannot_use(pg_config):
     _exec(pg_config, "CREATE SCHEMA hidden")
     _exec(pg_config, "CREATE ROLE reader LOGIN PASSWORD 'r'")
     _exec(pg_config, "GRANT USAGE ON SCHEMA sales TO reader")
-    _exec(pg_config, "GRANT CONNECT ON DATABASE %s TO reader" % pg_config["dbname"])
+    _exec(pg_config, f"GRANT CONNECT ON DATABASE {pg_config['dbname']} TO reader")
     src = PostgresSource()
     src.connect({**pg_config, "user": "reader", "password": "r"})
     try:
@@ -322,15 +325,17 @@ def test_replica_identity_default_without_primary_key_is_empty(pg_config):
 
 
 def test_replica_identity_full_is_every_column(pg_config):
-    _exec(pg_config, "CREATE TABLE u (id int PRIMARY KEY, email text); "
-                     "ALTER TABLE u REPLICA IDENTITY FULL")
+    _exec(pg_config, "CREATE TABLE u (id int PRIMARY KEY, email text); ALTER TABLE u REPLICA IDENTITY FULL")
     assert _identity(pg_config, "u") == {"id", "email"}
 
 
 def test_replica_identity_using_index(pg_config):
-    _exec(pg_config, "CREATE TABLE u (id int PRIMARY KEY, email text NOT NULL); "
-                     "CREATE UNIQUE INDEX u_email ON u (email); "
-                     "ALTER TABLE u REPLICA IDENTITY USING INDEX u_email")
+    _exec(
+        pg_config,
+        "CREATE TABLE u (id int PRIMARY KEY, email text NOT NULL); "
+        "CREATE UNIQUE INDEX u_email ON u (email); "
+        "ALTER TABLE u REPLICA IDENTITY USING INDEX u_email",
+    )
     assert _identity(pg_config, "u") == {"email"}
 
 
@@ -347,8 +352,7 @@ def test_replica_identity_of_a_view_is_unknown(pg_config):
 def test_has_unique_key_ignores_include_columns(pg_config):
     # M-09: INCLUDE columns counted as key columns, so UNIQUE (a) INCLUDE (b) didn't
     # cover PK [a] and the pipeline was refused as not unique.
-    _exec(pg_config, "CREATE TABLE inc (a int NOT NULL, b int); "
-                     "CREATE UNIQUE INDEX inc_a ON inc (a) INCLUDE (b)")
+    _exec(pg_config, "CREATE TABLE inc (a int NOT NULL, b int); CREATE UNIQUE INDEX inc_a ON inc (a) INCLUDE (b)")
     assert _has_uk(pg_config, "inc", ["a"]) is True
 
 
@@ -377,14 +381,18 @@ def _read_capped(pg_config, state):
     finally:
         src.close()
     if resume is not None:
-        resume = {"cursor": _serialize_cursor(resume["cursor"]),
-                  "key": [_serialize_cursor(v) for v in resume["key"]]}
+        resume = {"cursor": _serialize_cursor(resume["cursor"]), "key": [_serialize_cursor(v) for v in resume["key"]]}
     return rows, resume
 
 
 def _capped_state(cursor_value=None, inclusive=True, resume=None, limit=3):
-    state = {"cursor_column": "t", "cursor_value": cursor_value, "inclusive": inclusive,
-             "row_limit": limit, "key_columns": ["id"]}
+    state = {
+        "cursor_column": "t",
+        "cursor_value": cursor_value,
+        "inclusive": inclusive,
+        "row_limit": limit,
+        "key_columns": ["id"],
+    }
     if resume is not None:
         state["resume"] = resume
     return state
@@ -393,9 +401,12 @@ def _capped_state(cursor_value=None, inclusive=True, resume=None, limit=3):
 def test_a_capped_read_goes_in_cursor_then_key_order_with_nulls_last(pg_config):
     # Ties on the cursor straddle the cap: the key orders them, so none is read twice or lost.
     _exec(pg_config, "CREATE TABLE events (id int PRIMARY KEY, t timestamptz)")
-    _exec(pg_config, """INSERT INTO events VALUES
+    _exec(
+        pg_config,
+        """INSERT INTO events VALUES
         (5, '2026-01-01'), (2, '2026-01-01'), (9, '2026-01-01'), (1, '2026-01-01'),
-        (4, '2026-01-02'), (3, NULL), (7, '2026-01-03'), (8, NULL), (6, '2026-01-02')""")
+        (4, '2026-01-02'), (3, NULL), (7, '2026-01-03'), (8, NULL), (6, '2026-01-02')""",
+    )
     chunks, resume = [], None
     for _ in range(20):  # a position that doesn't move would read the same rows forever
         rows, resume = _read_capped(pg_config, _capped_state(resume=resume))
@@ -534,7 +545,6 @@ def test_drop_slots_counts_a_slot_another_cleanup_dropped_first_as_dropped(pg_co
         _drop_all_slots(pg_config)
 
 
-
 def test_a_run_reads_only_the_columns_it_copies(pg_config):
     # The rest never leave the database (#210): a full read, an incremental one and a capped one.
     _exec(pg_config, "CREATE TABLE people (id int PRIMARY KEY, name text, secret text, updated_at int)")
@@ -546,7 +556,8 @@ def test_a_run_reads_only_the_columns_it_copies(pg_config):
         full = [r.data for r in src.extract("people", None)]
         since = [r.data for r in src.extract("people", {"cursor_column": "updated_at", "cursor_value": 15})]
         capped = [
-            r.data for r in src.extract(
+            r.data
+            for r in src.extract(
                 "people",
                 {"cursor_column": "updated_at", "cursor_value": None, "row_limit": 1, "key_columns": ["id"]},
             )
@@ -554,7 +565,8 @@ def test_a_run_reads_only_the_columns_it_copies(pg_config):
     finally:
         src.close()
     assert sorted(full, key=lambda d: d["id"]) == [
-        {"id": 1, "name": "Alice", "updated_at": 10}, {"id": 2, "name": "Bob", "updated_at": 20},
+        {"id": 1, "name": "Alice", "updated_at": 10},
+        {"id": 2, "name": "Bob", "updated_at": 20},
     ]
     assert since == [{"id": 2, "name": "Bob", "updated_at": 20}]
     assert capped == [{"id": 1, "name": "Alice", "updated_at": 10}]
@@ -581,8 +593,10 @@ def test_an_empty_schema_setting_is_the_default_schema(pg_config):
 def test_a_read_that_has_ended_holds_no_lock_on_the_source_table(pg_config, state):
     # #259: the read's transaction stayed open until close(), after the destination's merge, so
     # the session held ACCESS SHARE on the table all that time and an ALTER TABLE waited behind it.
-    _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY, name text); "
-                     "INSERT INTO users VALUES (1, 'a'), (2, 'b'), (3, 'c')")
+    _exec(
+        pg_config,
+        "CREATE TABLE users (id int PRIMARY KEY, name text); INSERT INTO users VALUES (1, 'a'), (2, 'b'), (3, 'c')",
+    )
     src = PostgresSource()
     src.connect(pg_config)
     try:
@@ -654,7 +668,8 @@ def test_a_change_of_the_pipeline_s_key_still_deletes_the_old_row():
     full = _update({"id": "2", "name": "a", "note": "n"}, {"id": "1", "name": "a", "note": "n"})
     records, _ = _parsed(["id"], full)
     assert records[:2] == [
-        ("DELETE", {"id": "1", "name": "a", "note": "n"}), ("UPDATE", {"id": "2", "name": "a", "note": "n"}),
+        ("DELETE", {"id": "1", "name": "a", "note": "n"}),
+        ("UPDATE", {"id": "2", "name": "a", "note": "n"}),
     ]
 
     # The default identity logs only the old key, and only when it changed: the table's columns

@@ -1,9 +1,9 @@
 from datetime import datetime, timezone
 
 import sqlalchemy as sa
-from sqlalchemy import create_engine, Engine
+from sqlalchemy import Engine, create_engine
 from sqlalchemy.engine import make_url
-from sqlalchemy.orm import sessionmaker, Session
+from sqlalchemy.orm import Session, sessionmaker
 
 # Bounds on a control-plane connection whose server has gone (a failover, a dropped network
 # path): with none, a query on one blocked for over 400 seconds in a test and a scheduler

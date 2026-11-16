@@ -9,8 +9,9 @@ Revision ID: 0032
 Revises: 0031
 Create Date: 2026-10-30
 """
-from alembic import op
+
 import sqlalchemy as sa
+from alembic import op
 
 revision = "0032"
 down_revision = "0031"
@@ -44,18 +45,14 @@ def upgrade() -> None:
     for row_id, tenant_id, name in rows:
         if tenant_id not in taken:
             taken[tenant_id] = set(
-                conn.execute(
-                    sa.text("SELECT name FROM connections WHERE tenant_id = :t"), {"t": tenant_id}
-                ).scalars()
+                conn.execute(sa.text("SELECT name FROM connections WHERE tenant_id = :t"), {"t": tenant_id}).scalars()
             )
         if (tenant_id, name) not in kept:
             kept.add((tenant_id, name))
             continue
         new_name = _free_name(name, taken[tenant_id])
         taken[tenant_id].add(new_name)
-        conn.execute(
-            sa.text("UPDATE connections SET name = :n WHERE id = :id"), {"n": new_name, "id": row_id}
-        )
+        conn.execute(sa.text("UPDATE connections SET name = :n WHERE id = :id"), {"n": new_name, "id": row_id})
     op.create_unique_constraint("uix_connection_tenant_name", "connections", ["tenant_id", "name"])
 
 

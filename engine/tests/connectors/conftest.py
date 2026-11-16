@@ -42,10 +42,7 @@ def _drop_slots(cur) -> None:
     # every later CDC test, depending on timing. End the holder, then drop.
     deadline = time.monotonic() + 30
     while True:
-        cur.execute(
-            "SELECT slot_name, active_pid FROM pg_replication_slots "
-            "WHERE slot_name LIKE 'dr_slot_%'"
-        )
+        cur.execute("SELECT slot_name, active_pid FROM pg_replication_slots WHERE slot_name LIKE 'dr_slot_%'")
         slots = cur.fetchall()
         if not slots:
             return
@@ -69,8 +66,7 @@ def _reset_database(config, drop_slots=False) -> None:
         if drop_slots:
             _drop_slots(cur)
         cur.execute(
-            "SELECT nspname FROM pg_namespace "
-            "WHERE nspname NOT LIKE 'pg_%' AND nspname <> 'information_schema'"
+            "SELECT nspname FROM pg_namespace WHERE nspname NOT LIKE 'pg_%' AND nspname <> 'information_schema'"
         )
         for (schema,) in cur.fetchall():
             cur.execute(f'DROP SCHEMA IF EXISTS "{schema.replace(chr(34), chr(34) * 2)}" CASCADE')

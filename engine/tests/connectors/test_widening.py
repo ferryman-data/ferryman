@@ -24,12 +24,12 @@ def test_char_family():
 
 
 def test_numeric_capacity():
-    assert _is_widening("numeric(10,2)", "numeric(12,2)")      # more integer digits
-    assert _is_widening("numeric(10,2)", "numeric(12,4)")      # both grow
-    assert _is_widening("numeric(10,2)", "numeric")            # unbounded target
+    assert _is_widening("numeric(10,2)", "numeric(12,2)")  # more integer digits
+    assert _is_widening("numeric(10,2)", "numeric(12,4)")  # both grow
+    assert _is_widening("numeric(10,2)", "numeric")  # unbounded target
     assert not _is_widening("numeric(10,2)", "numeric(10,4)")  # integer digits shrink 8->6
     assert not _is_widening("numeric(10,2)", "numeric(10,1)")  # scale shrinks
-    assert not _is_widening("numeric", "numeric(10,2)")        # unbounded -> bounded
+    assert not _is_widening("numeric", "numeric(10,2)")  # unbounded -> bounded
 
 
 def test_float_family():
@@ -78,12 +78,26 @@ def test_cross_family_is_not_widening():
 # --- Property tests -------------------------------------------------------
 
 _TYPES = [
-    "smallint", "integer", "bigint",
-    "numeric", "numeric(10,2)", "numeric(12,4)",
-    "real", "double precision",
-    "character varying(10)", "character varying(50)", "character varying", "text",
-    "character(5)", "boolean", "date", "timestamp with time zone",
-    "uuid", "jsonb", "integer[]", "text[]",
+    "smallint",
+    "integer",
+    "bigint",
+    "numeric",
+    "numeric(10,2)",
+    "numeric(12,4)",
+    "real",
+    "double precision",
+    "character varying(10)",
+    "character varying(50)",
+    "character varying",
+    "text",
+    "character(5)",
+    "boolean",
+    "date",
+    "timestamp with time zone",
+    "uuid",
+    "jsonb",
+    "integer[]",
+    "text[]",
 ]
 
 
@@ -96,15 +110,13 @@ def test_widening_is_boolean_and_antisymmetric(a, b):
         assert not (_is_widening(a, b) and _is_widening(b, a))
 
 
-@given(n=st.integers(min_value=1, max_value=10_000_000),
-       m=st.integers(min_value=1, max_value=10_000_000))
+@given(n=st.integers(min_value=1, max_value=10_000_000), m=st.integers(min_value=1, max_value=10_000_000))
 def test_varchar_widens_iff_length_grows(n, m):
     a, b = f"character varying({n})", f"character varying({m})"
     assert _is_widening(a, b) is (m >= n)
 
 
-@given(cp=st.integers(1, 100), cs=st.integers(0, 100),
-       tp=st.integers(1, 100), ts=st.integers(0, 100))
+@given(cp=st.integers(1, 100), cs=st.integers(0, 100), tp=st.integers(1, 100), ts=st.integers(0, 100))
 def test_numeric_widens_iff_capacity_and_scale_do_not_shrink(cp, cs, tp, ts):
     assume(cs <= cp and ts <= tp)
     a, b = f"numeric({cp},{cs})", f"numeric({tp},{ts})"

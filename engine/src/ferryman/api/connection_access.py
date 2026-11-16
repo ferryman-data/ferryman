@@ -26,9 +26,7 @@ def require_use(db, actor: Principal, conn_id: uuid.UUID, *, referenced: bool = 
     row = db.get(Connection, conn_id)
     if row is not None and row.tenant_id == actor.tenant_id:
         if not can_use(actor, row.id, row.access_roles):
-            raise HTTPException(
-                status_code=403, detail=f"You don't have access to the connection '{row.name}'"
-            )
+            raise HTTPException(status_code=403, detail=f"You don't have access to the connection '{row.name}'")
         return
     if not referenced:
         raise HTTPException(status_code=404, detail="Connection not found")
@@ -42,9 +40,7 @@ def connection_exists(db, tenant_id, conn_id) -> bool:
 def role_options(db, tenant_id) -> list[dict]:
     # The roles a connection can be restricted to: Admin always has access, so it is not one.
     custom = db.scalars(select(Role).where(Role.tenant_id == tenant_id).order_by(Role.name))
-    return [{"key": UserRole.MEMBER.value, "name": "Member"}] + [
-        {"key": str(r.id), "name": r.name} for r in custom
-    ]
+    return [{"key": UserRole.MEMBER.value, "name": "Member"}] + [{"key": str(r.id), "name": r.name} for r in custom]
 
 
 def check_access_roles(db, tenant_id, access_roles: list | None, stored: list | None = None) -> list | None:

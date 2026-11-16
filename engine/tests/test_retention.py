@@ -9,7 +9,12 @@ from ferryman.db.models.connection import Connection
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.enums import (
-    DeleteStrategy, PipelineStatus, ReadStrategy, RunStatus, ScheduleType, WriteMode,
+    DeleteStrategy,
+    PipelineStatus,
+    ReadStrategy,
+    RunStatus,
+    ScheduleType,
+    WriteMode,
 )
 from ferryman.retention import purge_audit, purge_runs
 from ferryman.worker.executor import RunExecutor
@@ -20,15 +25,24 @@ CUTOFF = NOW - timedelta(days=90)
 
 def _pipeline(session, tenant, name="p"):
     sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=tenant.id, name=f"s-{name}", connector="f", config={})
-    dc = Connection(is_destination=True, id=uuid.uuid4(), tenant_id=tenant.id, name=f"d-{name}", connector="f", config={})
+    dc = Connection(
+        is_destination=True, id=uuid.uuid4(), tenant_id=tenant.id, name=f"d-{name}", connector="f", config={}
+    )
     session.add_all([sc, dc])
     session.flush()
     p = Pipeline(
-        id=uuid.uuid4(), tenant_id=tenant.id, name=name,
-        source_config_id=sc.id, destination_config_id=dc.id, stream="t",
-        read_strategy=ReadStrategy.INCREMENTAL, read_config={"cursor_column": "u"},
-        primary_key_columns=["id"], write_mode=WriteMode.MERGE,
-        delete_strategy=DeleteStrategy.IGNORE, schedule_type=ScheduleType.MANUAL,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name=name,
+        source_config_id=sc.id,
+        destination_config_id=dc.id,
+        stream="t",
+        read_strategy=ReadStrategy.INCREMENTAL,
+        read_config={"cursor_column": "u"},
+        primary_key_columns=["id"],
+        write_mode=WriteMode.MERGE,
+        delete_strategy=DeleteStrategy.IGNORE,
+        schedule_type=ScheduleType.MANUAL,
         status=PipelineStatus.ACTIVE,
     )
     session.add(p)
@@ -38,10 +52,12 @@ def _pipeline(session, tenant, name="p"):
 
 def _run(session, pipeline, days_ago, status=RunStatus.SUCCEEDED, checkpoint=None):
     r = PipelineRun(
-        id=uuid.uuid4(), pipeline_id=pipeline.id, tenant_id=pipeline.tenant_id,
-        status=status, queued_at=NOW - timedelta(days=days_ago),
-        completed_at=None if status not in (RunStatus.SUCCEEDED, RunStatus.FAILED)
-        else NOW - timedelta(days=days_ago),
+        id=uuid.uuid4(),
+        pipeline_id=pipeline.id,
+        tenant_id=pipeline.tenant_id,
+        status=status,
+        queued_at=NOW - timedelta(days=days_ago),
+        completed_at=None if status not in (RunStatus.SUCCEEDED, RunStatus.FAILED) else NOW - timedelta(days=days_ago),
     )
     # Only when there is one, as the executor does: an explicit None is stored as JSON null,
     # which IS NOT NULL (here and in _load_checkpoint) would take for a checkpoint.
@@ -53,9 +69,7 @@ def _run(session, pipeline, days_ago, status=RunStatus.SUCCEEDED, checkpoint=Non
 
 
 def _left(session, pipeline):
-    return set(session.scalars(
-        sa.select(PipelineRun.id).where(PipelineRun.pipeline_id == pipeline.id)
-    ))
+    return set(session.scalars(sa.select(PipelineRun.id).where(PipelineRun.pipeline_id == pipeline.id)))
 
 
 def test_purges_old_runs_and_keeps_recent_ones(session, tenant):
@@ -99,9 +113,14 @@ def test_keeps_the_run_holding_the_checkpoint_the_next_run_reads(session, tenant
     purge_runs(session, CUTOFF)
 
     assert _left(session, p) == {holder, latest}
-    assert executor._load_checkpoint(p, uuid.uuid4()) == before == {
-        "cursor_column": "u", "cursor_value": "2",
-    }
+    assert (
+        executor._load_checkpoint(p, uuid.uuid4())
+        == before
+        == {
+            "cursor_column": "u",
+            "cursor_value": "2",
+        }
+    )
 
 
 def test_a_checkpoint_from_before_a_move_is_not_kept(session, tenant):
@@ -159,8 +178,12 @@ def test_deletes_at_most_one_batch(session, tenant):
 def test_purges_old_audit_events(session, tenant):
     def event(days_ago):
         e = AuditEvent(
-            id=uuid.uuid4(), tenant_id=tenant.id, actor_name="a@b.c", action="pipeline.create",
-            target_type="pipeline", created_at=NOW - timedelta(days=days_ago),
+            id=uuid.uuid4(),
+            tenant_id=tenant.id,
+            actor_name="a@b.c",
+            action="pipeline.create",
+            target_type="pipeline",
+            created_at=NOW - timedelta(days=days_ago),
         )
         session.add(e)
         return e.id
@@ -179,9 +202,15 @@ def test_purges_old_sent_alerts_and_keeps_pending_ones(session, tenant):
 
     def delivery(days_ago, status):
         d = AlertDelivery(
-            id=uuid.uuid4(), tenant_id=tenant.id, channel_name="ops", event="run_failed",
-            payload={"text": "t"}, status=status, attempts=1,
-            next_attempt_at=NOW, created_at=NOW - timedelta(days=days_ago),
+            id=uuid.uuid4(),
+            tenant_id=tenant.id,
+            channel_name="ops",
+            event="run_failed",
+            payload={"text": "t"},
+            status=status,
+            attempts=1,
+            next_attempt_at=NOW,
+            created_at=NOW - timedelta(days=days_ago),
         )
         session.add(d)
         return d.id

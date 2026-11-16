@@ -1,7 +1,8 @@
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy.orm import Session
 
-from ferryman.api import audit, auth as svc, principal
+from ferryman.api import audit, principal
+from ferryman.api import auth as svc
 from ferryman.api.deps import current_user, get_session
 from ferryman.api.schemas import LoginRequest, MeOut, OwnPasswordChange
 

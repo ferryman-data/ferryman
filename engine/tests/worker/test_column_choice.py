@@ -60,16 +60,30 @@ def _run(session, tenant, read_config, source=None, dst=None, read_strategy=Read
     session.add_all([sc, dc])
     session.flush()
     pipeline = Pipeline(
-        id=uuid.uuid4(), tenant_id=tenant.id, name="chosen", source_config_id=sc.id, destination_config_id=dc.id,
-        stream="users", read_strategy=read_strategy, primary_key_columns=["id"],
-        write_mode=WriteMode.MERGE, delete_strategy=DeleteStrategy.IGNORE, read_config=read_config,
-        schedule_type=ScheduleType.MANUAL, status=PipelineStatus.ACTIVE,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="chosen",
+        source_config_id=sc.id,
+        destination_config_id=dc.id,
+        stream="users",
+        read_strategy=read_strategy,
+        primary_key_columns=["id"],
+        write_mode=WriteMode.MERGE,
+        delete_strategy=DeleteStrategy.IGNORE,
+        read_config=read_config,
+        schedule_type=ScheduleType.MANUAL,
+        status=PipelineStatus.ACTIVE,
     )
     session.add(pipeline)
     session.flush()
     run = PipelineRun(
-        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id, status=RunStatus.CLAIMED,
-        queued_at=datetime.now(timezone.utc), worker_id="w0", claim_token=uuid.uuid4(),
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        pipeline_id=pipeline.id,
+        status=RunStatus.CLAIMED,
+        queued_at=datetime.now(timezone.utc),
+        worker_id="w0",
+        claim_token=uuid.uuid4(),
     )
     session.add(run)
     session.commit()

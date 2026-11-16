@@ -2,7 +2,8 @@ import uuid
 
 from fastapi import APIRouter, Depends
 
-from ferryman.api import audit, restarts as svc
+from ferryman.api import audit
+from ferryman.api import restarts as svc
 from ferryman.api.deps import get_session, require
 from ferryman.api.schemas import PipelineOut, RestartPointOut, RestartRequest
 

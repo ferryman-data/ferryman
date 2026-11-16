@@ -3,7 +3,6 @@ import hashlib
 import json
 import uuid
 from contextlib import contextmanager
-from datetime import datetime, timezone
 
 from fastapi import HTTPException
 from sqlalchemy import delete as sa_delete
@@ -14,9 +13,17 @@ from ferryman import cloud
 from ferryman.api.cloud_credentials import can_attach
 from ferryman.api.connection_access import check_access_roles, require_use
 from ferryman.api.places import (
-    assert_not_its_source, lock_database, moved, others_writing, same_name, target_label, targets_on,
+    assert_not_its_source,
+    lock_database,
+    moved,
+    others_writing,
+    same_name,
+    target_label,
+    targets_on,
 )
 from ferryman.api.principal import Principal
+from ferryman.api.queued import cancel_queued
+from ferryman.checkpoints import since_move
 from ferryman.connectors.base import BaseSource
 from ferryman.connectors.registry import get_registry
 from ferryman.connectors.validation import (
@@ -31,17 +38,15 @@ from ferryman.connectors.validation import (
     effective_target,
     validate_connector_config,
 )
-from ferryman.db.session import database_now
 from ferryman.db.models.cloud_credential import CloudCredential
 from ferryman.db.models.connection import Connection
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.secret import Secret
+from ferryman.db.session import database_now
 from ferryman.enums import ACTIVE_RUN_STATUSES, CHANGE_READS, DeleteStrategy, DiscoveryMode, ReadStrategy
 from ferryman.errors import PipelineConfigError
 from ferryman.secrets import check_sign_in, db_then_env_resolver, resolve_connection, secret_fields
-from ferryman.api.queued import cancel_queued
-from ferryman.checkpoints import since_move
 from ferryman.slots import unused_slots
 
 
@@ -69,9 +74,7 @@ def _settings(config: dict, config_schema: dict) -> dict:
     return {k: v for k, v in config.items() if k in declared and v not in (None, "")}
 
 
-def _store_secrets(
-    config: dict, config_schema: dict, tenant_id, fernet, session, existing: dict | None = None
-) -> dict:
+def _store_secrets(config: dict, config_schema: dict, tenant_id, fernet, session, existing: dict | None = None) -> dict:
     # Replace x-secret plaintext values with kv:<secret-id-hex>; the ciphertext lives in
     # the secrets table. A kv: value is accepted only as this connection's own unchanged
     # ref: a client-chosen ref would let anyone point a connection at a secret they
@@ -79,9 +82,7 @@ def _store_secrets(
     # whoever can edit the connection repoints host (or sslmode, driver, ...) and the
     # stored secret is sent wherever they chose.
     secrets = secret_fields(config_schema)
-    settings_changed = existing is not None and (
-        _settings(config, config_schema) != _settings(existing, config_schema)
-    )
+    settings_changed = existing is not None and (_settings(config, config_schema) != _settings(existing, config_schema))
     out = dict(config)
     for name in secrets:
         val = out.get(name)
@@ -111,7 +112,7 @@ def _secret_refs(config: dict) -> set[uuid.UUID]:
     for value in config.values():
         if isinstance(value, str) and value.startswith("kv:"):
             try:
-                refs.add(uuid.UUID(value[len("kv:"):]))
+                refs.add(uuid.UUID(value[len("kv:") :]))
             except ValueError:
                 pass  # a legacy kv:<name> env reference, not a secrets row
     return refs
@@ -129,9 +130,7 @@ def _drop_unreferenced_secrets(session, tenant_id, candidates: set[uuid.UUID]) -
         in_use |= _secret_refs(config)
     orphaned = candidates - in_use
     if orphaned:
-        session.execute(
-            sa_delete(Secret).where(Secret.tenant_id == tenant_id, Secret.id.in_(orphaned))
-        )
+        session.execute(sa_delete(Secret).where(Secret.tenant_id == tenant_id, Secret.id.in_(orphaned)))
 
 
 def _database_key(row) -> str:
@@ -179,7 +178,8 @@ def _serialize(row, credential: CloudCredential | None = None) -> dict:
         "access_roles": row.access_roles,
         "cloud_credential": (
             {"id": str(credential.id), "name": credential.name, "provider": credential.provider}
-            if credential is not None else None
+            if credential is not None
+            else None
         ),
     }
 
@@ -223,14 +223,16 @@ def create_connection(session, fernet, actor: Principal, payload) -> dict:
         validate_connector_config(connector, payload.config, schema)
     except PipelineConfigError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    credential = _cloud_sign_in(
-        session, actor, connector, payload.config, payload.cloud_credential_id, changed=True
-    )
+    credential = _cloud_sign_in(session, actor, connector, payload.config, payload.cloud_credential_id, changed=True)
     stored = _store_secrets(payload.config, schema, tenant_id, fernet, session)
     row = Connection(
-        id=uuid.uuid4(), tenant_id=tenant_id, name=payload.name,
-        connector=payload.connector, config=stored,
-        is_source="source" in connectors, is_destination="destination" in connectors,
+        id=uuid.uuid4(),
+        tenant_id=tenant_id,
+        name=payload.name,
+        connector=payload.connector,
+        config=stored,
+        is_source="source" in connectors,
+        is_destination="destination" in connectors,
         access_roles=check_access_roles(session, tenant_id, payload.access_roles),
         cloud_credential_id=credential.id if credential else None,
     )
@@ -298,8 +300,7 @@ def update_connection(session, fernet, actor: Principal, conn_id, payload, dry_r
     secrets = secret_fields(schema)
     # Omitted keeps the credential; an explicit null goes back to a password.
     credential_id = (
-        payload.cloud_credential_id if "cloud_credential_id" in payload.model_fields_set
-        else row.cloud_credential_id
+        payload.cloud_credential_id if "cloud_credential_id" in payload.model_fields_set else row.cloud_credential_id
     )
     if credential_id is None:
         # An omitted secret field means "keep the stored one" (it was deleted). It is merged as
@@ -312,9 +313,7 @@ def update_connection(session, fernet, actor: Principal, conn_id, payload, dry_r
         validate_connector_config(connector, config, schema)
     except PipelineConfigError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    changed = credential_id != row.cloud_credential_id or (
-        _settings(config, schema) != _settings(row.config, schema)
-    )
+    changed = credential_id != row.cloud_credential_id or (_settings(config, schema) != _settings(row.config, schema))
     credential = _cloud_sign_in(session, actor, connector, config, credential_id, changed=changed)
     stored = _store_secrets(config, schema, tenant_id, fernet, session, existing=row.config)
     replaced = _secret_refs(row.config) - _secret_refs(stored)
@@ -342,7 +341,9 @@ def update_connection(session, fernet, actor: Principal, conn_id, payload, dry_r
     )
     restarted = [
         {
-            "id": str(p.id), "name": p.name, "ends": ends,
+            "id": str(p.id),
+            "name": p.name,
+            "ends": ends,
             "drops_slot": p.id in slots_left and p.read_strategy == ReadStrategy.CDC,
             # Its restart snapshots the new source whole, and HARD_DELETE then deletes the rows
             # the destination has that it doesn't.
@@ -512,8 +513,12 @@ def _old_slots(session, fernet, row, slots_left, restarted):
     src = _connector_for("source", row.connector)
     try:
         resolved = resolve_connection(
-            row.config, row.cloud_credential_id, db_then_env_resolver(session, fernet), session,
-            connector=src, tenant_id=row.tenant_id,
+            row.config,
+            row.cloud_credential_id,
+            db_then_env_resolver(session, fernet),
+            session,
+            connector=src,
+            tenant_id=row.tenant_id,
         )
     except Exception as exc:
         return src, None, hexes, cdc, exc
@@ -555,9 +560,9 @@ def _drop_old_slots(session, old) -> list[str]:
 def pipelines_using(session, tenant_id, conn_id=None) -> dict[str, list[dict]]:
     # The pipelines that read or write through each connection, by connection id, in one query:
     # never one per connection for a list.
-    query = select(
-        Pipeline.id, Pipeline.name, Pipeline.source_config_id, Pipeline.destination_config_id
-    ).where(Pipeline.tenant_id == tenant_id)
+    query = select(Pipeline.id, Pipeline.name, Pipeline.source_config_id, Pipeline.destination_config_id).where(
+        Pipeline.tenant_id == tenant_id
+    )
     if conn_id is not None:
         query = query.where(or_(Pipeline.source_config_id == conn_id, Pipeline.destination_config_id == conn_id))
     using: dict[str, list[dict]] = {}
@@ -580,8 +585,7 @@ def delete_connection(session, tenant_id, conn_id) -> None:
     if in_use:
         raise HTTPException(
             status_code=409,
-            detail=f"Used by pipelines: {', '.join(sorted(in_use))}. "
-            f"Delete them first.",
+            detail=f"Used by pipelines: {', '.join(sorted(in_use))}. Delete them first.",
         )
     refs = _secret_refs(row.config)
     try:
@@ -590,9 +594,7 @@ def delete_connection(session, tenant_id, conn_id) -> None:
         session.commit()
     except IntegrityError:
         session.rollback()
-        raise HTTPException(
-            status_code=409, detail="A pipeline now uses this connection; it was not deleted."
-        )
+        raise HTTPException(status_code=409, detail="A pipeline now uses this connection; it was not deleted.")
 
 
 def test_connection(session, fernet, tenant_id, conn_id) -> dict:
@@ -603,8 +605,12 @@ def test_connection(session, fernet, tenant_id, conn_id) -> dict:
         connector = _connector_for(role, info["connector"])
         try:
             resolved = resolve_connection(
-                info["config"], _credential_id(info), db_then_env_resolver(session, fernet), session,
-                connector=connector, tenant_id=tenant_id,
+                info["config"],
+                _credential_id(info),
+                db_then_env_resolver(session, fernet),
+                session,
+                connector=connector,
+                tenant_id=tenant_id,
             )
             connector.connect(resolved)
             connector.close()
@@ -618,9 +624,7 @@ def _credential_id(info: dict):
     return uuid.UUID(credential["id"]) if credential else None
 
 
-def _connect(
-    session, fernet, tenant_id, info, role, namespace=None, namespaces_only=False, read_options=None
-):
+def _connect(session, fernet, tenant_id, info, role, namespace=None, namespaces_only=False, read_options=None):
     connector = _connector_for(role, info["connector"])
     if read_options is not None:
         try:
@@ -628,8 +632,12 @@ def _connect(
         except PipelineConfigError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
     resolved = resolve_connection(
-        info["config"], _credential_id(info), db_then_env_resolver(session, fernet), session,
-        connector=connector, tenant_id=tenant_id,
+        info["config"],
+        _credential_id(info),
+        db_then_env_resolver(session, fernet),
+        session,
+        connector=connector,
+        tenant_id=tenant_id,
     )
     try:
         resolved = apply_namespace(connector, resolved, namespace)
@@ -701,16 +709,12 @@ def list_namespaces_for(session, fernet, tenant_id, conn_id, role=None) -> list[
 def create_namespace_for(session, fernet, tenant_id, conn_id, name) -> list[str]:
     info = get_connection(session, tenant_id, conn_id)
     if "destination" not in info["roles"]:
-        raise HTTPException(
-            status_code=400, detail="Only destination connections can create a namespace"
-        )
+        raise HTTPException(status_code=400, detail="Only destination connections can create a namespace")
     dst = None
     try:
         dst = _connect(session, fernet, tenant_id, info, "destination", namespaces_only=True)
         if not dst.namespace_creatable:
-            raise HTTPException(
-                status_code=400, detail=f"{dst.name} cannot create a namespace"
-            )
+            raise HTTPException(status_code=400, detail=f"{dst.name} cannot create a namespace")
         dst.create_namespace(name)
         return dst.list_namespaces()
     except HTTPException:
@@ -718,9 +722,7 @@ def create_namespace_for(session, fernet, tenant_id, conn_id, name) -> list[str]
     except PipelineConfigError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except Exception as exc:
-        raise HTTPException(
-            status_code=400, detail=f"Could not create {_noun(dst, info)[:-1]} '{name}': {exc}"
-        )
+        raise HTTPException(status_code=400, detail=f"Could not create {_noun(dst, info)[:-1]} '{name}': {exc}")
     finally:
         if dst is not None:
             try:
@@ -774,7 +776,9 @@ def _destination_catalog(session, fernet, tenant_id, conn_id, read, with_pipelin
 
     def pipeline_of(namespace, table):
         if namespace not in in_namespace:
-            in_namespace[namespace] = [(pid, name, tbl) for pid, name, _, ns, tbl in written if same_name(dst, ns, namespace)]
+            in_namespace[namespace] = [
+                (pid, name, tbl) for pid, name, _, ns, tbl in written if same_name(dst, ns, namespace)
+            ]
         for pid, name, tbl in in_namespace[namespace]:
             if same_name(dst, tbl, table):
                 return {"id": str(pid), "name": name}
@@ -869,7 +873,14 @@ def list_stream_folders_for(session, fernet, tenant_id, conn_id, namespace=None,
 
 
 def get_stream_schema(
-    session, fernet, tenant_id, conn_id, stream, namespace=None, options=None, pipeline_id=None,
+    session,
+    fernet,
+    tenant_id,
+    conn_id,
+    stream,
+    namespace=None,
+    options=None,
+    pipeline_id=None,
 ) -> dict:
     # options: the read settings a pipeline would give the source, as JSON text from the query.
     # pipeline_id: the pipeline being edited, whose last run saved the columns it found (a folder

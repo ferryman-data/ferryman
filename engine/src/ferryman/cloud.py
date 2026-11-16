@@ -48,10 +48,18 @@ _REGION = re.compile(r"^[a-z]{2}(-[a-z]+)+-\d{1,2}$")
 _TRACE = re.compile(r"\s+Trace ID:")
 # Per database: the config key naming the server, Azure's own host suffix for it, and its name.
 _AZURE_HOSTS = {
-    POSTGRES: ("host", re.compile(r"^[A-Za-z0-9.-]+\.postgres\.database\.azure\.com$", re.IGNORECASE),
-               ".postgres.database.azure.com", "Azure Database for PostgreSQL"),
-    AZURE_SQL: ("server", re.compile(r"^[A-Za-z0-9.-]+\.database\.windows\.net$", re.IGNORECASE),
-                ".database.windows.net", "Azure SQL"),
+    POSTGRES: (
+        "host",
+        re.compile(r"^[A-Za-z0-9.-]+\.postgres\.database\.azure\.com$", re.IGNORECASE),
+        ".postgres.database.azure.com",
+        "Azure Database for PostgreSQL",
+    ),
+    AZURE_SQL: (
+        "server",
+        re.compile(r"^[A-Za-z0-9.-]+\.database\.windows\.net$", re.IGNORECASE),
+        ".database.windows.net",
+        "Azure SQL",
+    ),
 }
 _AZURE_SCOPES = {POSTGRES: AZURE_POSTGRES_SCOPE, AZURE_SQL: AZURE_SQL_SCOPE, AZURE_BLOB: AZURE_STORAGE_SCOPE}
 # A storage account's name, which is all of its blob host but the fixed suffix.
@@ -194,12 +202,14 @@ def azure_token(settings: dict, secret: str, scope: str) -> str:
     directory = urllib.parse.quote(settings["directory_id"], safe="")
     request = urllib.request.Request(
         f"{AZURE_AUTHORITY}/{directory}/oauth2/v2.0/token",
-        data=urllib.parse.urlencode({
-            "grant_type": "client_credentials",
-            "client_id": settings["client_id"],
-            "client_secret": secret,
-            "scope": scope,
-        }).encode(),
+        data=urllib.parse.urlencode(
+            {
+                "grant_type": "client_credentials",
+                "client_id": settings["client_id"],
+                "client_secret": secret,
+                "scope": scope,
+            }
+        ).encode(),
         method="POST",
         headers={"Content-Type": "application/x-www-form-urlencoded"},
     )

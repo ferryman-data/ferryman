@@ -44,7 +44,9 @@ def change_password(session, throttle, client_host: str, user: User, payload) ->
     # out a leaked password) must not be overwritten by whoever knew the old one.
     changed = session.execute(
         update(User)
-        .where(User.id == user.id, User.password_hash == user.password_hash, User.session_version == user.session_version)
+        .where(
+            User.id == user.id, User.password_hash == user.password_hash, User.session_version == user.session_version
+        )
         .values(password_hash=hash_password(payload.new_password), session_version=user.session_version + 1)
         .execution_options(synchronize_session=False)
     ).rowcount

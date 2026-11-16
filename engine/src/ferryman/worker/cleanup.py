@@ -3,10 +3,10 @@ from datetime import datetime, timedelta, timezone
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
+from ferryman.alerts import record_run_finished
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.run_claim import RunClaim
-from ferryman.alerts import record_run_finished
 from ferryman.enums import ACTIVE_RUN_STATUSES, RunStatus
 
 
@@ -22,8 +22,7 @@ def reclaim_run(session: Session, run: PipelineRun) -> None:
             "status": RunStatus.FAILED,
             "completed_at": datetime.now(timezone.utc),
             "error_message": (
-                f"The worker stopped responding during this run (attempt {run.attempt}); "
-                f"retries are exhausted."
+                f"The worker stopped responding during this run (attempt {run.attempt}); retries are exhausted."
             ),
         }
     else:
@@ -50,9 +49,7 @@ def startup_cleanup(session: Session, worker_id: str, grace_seconds: float) -> N
     # live sibling; the heartbeat can. A predecessor that died within the grace period is
     # left to the stale-claim sweep.
     cutoff = datetime.now(timezone.utc) - timedelta(seconds=grace_seconds)
-    session.execute(
-        sa.delete(RunClaim).where(RunClaim.worker_id == worker_id, RunClaim.claimed_at < cutoff)
-    )
+    session.execute(sa.delete(RunClaim).where(RunClaim.worker_id == worker_id, RunClaim.claimed_at < cutoff))
     fresh_claim = sa.exists().where(RunClaim.run_id == PipelineRun.id, RunClaim.claimed_at >= cutoff)
     stale_runs = session.scalars(
         sa.select(PipelineRun).where(

@@ -96,9 +96,11 @@ def set_restart(db, tenant_id, pipeline_id, payload) -> dict:
         if payload.run_id is None:
             raise HTTPException(status_code=400, detail="Choose the run to restart from")
         run = db.get(PipelineRun, payload.run_id)
-        if run is not None and run.pipeline_id == row.id and db.scalar(
-            select(PipelineRun.id).where(PipelineRun.id == run.id, since_move(row.moved_at))
-        ) is None:
+        if (
+            run is not None
+            and run.pipeline_id == row.id
+            and db.scalar(select(PipelineRun.id).where(PipelineRun.id == run.id, since_move(row.moved_at))) is None
+        ):
             raise HTTPException(
                 status_code=400,
                 detail="That run is from before the pipeline's connection moved: it read from the old place",

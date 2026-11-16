@@ -13,7 +13,12 @@ from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.run_claim import RunClaim
 from ferryman.enums import (
-    DeleteStrategy, PipelineStatus, ReadStrategy, RunStatus, ScheduleType, WriteMode,
+    DeleteStrategy,
+    PipelineStatus,
+    ReadStrategy,
+    RunStatus,
+    ScheduleType,
+    WriteMode,
 )
 from ferryman.worker.executor import RunExecutor
 
@@ -29,29 +34,45 @@ def test_full_load_merge_end_to_end(pg_config, session, tenant):
 
     sc = Connection(
         is_source=True,
-        id=uuid.uuid4(), tenant_id=tenant.id, name="src", connector="postgres",
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="src",
+        connector="postgres",
         config={**pg_config, "schema": "src"},
     )
     dc = Connection(
         is_destination=True,
-        id=uuid.uuid4(), tenant_id=tenant.id, name="dst", connector="postgres",
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="dst",
+        connector="postgres",
         config={**pg_config, "schema": "dst"},
     )
     session.add_all([sc, dc])
     session.flush()
     pipeline = Pipeline(
-        id=uuid.uuid4(), tenant_id=tenant.id, name="e2e",
-        source_config_id=sc.id, destination_config_id=dc.id,
-        stream="users", read_strategy=ReadStrategy.FULL_LOAD,
-        primary_key_columns=["id"], write_mode=WriteMode.MERGE,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="e2e",
+        source_config_id=sc.id,
+        destination_config_id=dc.id,
+        stream="users",
+        read_strategy=ReadStrategy.FULL_LOAD,
+        primary_key_columns=["id"],
+        write_mode=WriteMode.MERGE,
         delete_strategy=DeleteStrategy.IGNORE,
-        schedule_type=ScheduleType.MANUAL, status=PipelineStatus.ACTIVE,
+        schedule_type=ScheduleType.MANUAL,
+        status=PipelineStatus.ACTIVE,
     )
     session.add(pipeline)
     session.flush()
     run = PipelineRun(
-        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
-        status=RunStatus.CLAIMED, claim_token=uuid.uuid4(), queued_at=datetime.now(timezone.utc),
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        pipeline_id=pipeline.id,
+        status=RunStatus.CLAIMED,
+        claim_token=uuid.uuid4(),
+        queued_at=datetime.now(timezone.utc),
         worker_id="w0",
     )
     session.add(run)
@@ -87,24 +108,48 @@ def test_a_successful_run_leaves_no_staging_table_end_to_end(pg_config, session,
         cur.execute("CREATE TABLE src.users (id int PRIMARY KEY, name text)")
         cur.execute("INSERT INTO src.users VALUES (1, 'Alice')")
     src.close()
-    sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=tenant.id, name="src", connector="postgres",
-                      config={**pg_config, "schema": "src"})
-    dc = Connection(is_destination=True, id=uuid.uuid4(), tenant_id=tenant.id, name="dst", connector="postgres",
-                           config={**pg_config, "schema": "dst"})
+    sc = Connection(
+        is_source=True,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="src",
+        connector="postgres",
+        config={**pg_config, "schema": "src"},
+    )
+    dc = Connection(
+        is_destination=True,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="dst",
+        connector="postgres",
+        config={**pg_config, "schema": "dst"},
+    )
     session.add_all([sc, dc])
     session.flush()
     pipeline = Pipeline(
-        id=uuid.uuid4(), tenant_id=tenant.id, name="alone", source_config_id=sc.id,
-        destination_config_id=dc.id, stream="users", read_strategy=ReadStrategy.FULL_LOAD,
-        primary_key_columns=["id"], write_mode=WriteMode.MERGE,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="alone",
+        source_config_id=sc.id,
+        destination_config_id=dc.id,
+        stream="users",
+        read_strategy=ReadStrategy.FULL_LOAD,
+        primary_key_columns=["id"],
+        write_mode=WriteMode.MERGE,
         delete_strategy=DeleteStrategy.IGNORE,
-        schedule_type=ScheduleType.MANUAL, status=PipelineStatus.ACTIVE,
+        schedule_type=ScheduleType.MANUAL,
+        status=PipelineStatus.ACTIVE,
     )
     session.add(pipeline)
     session.flush()
     run = PipelineRun(
-        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id, status=RunStatus.CLAIMED,
-        claim_token=uuid.uuid4(), queued_at=datetime.now(timezone.utc), worker_id="w0",
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        pipeline_id=pipeline.id,
+        status=RunStatus.CLAIMED,
+        claim_token=uuid.uuid4(),
+        queued_at=datetime.now(timezone.utc),
+        worker_id="w0",
     )
     session.add(run)
     session.commit()
@@ -132,23 +177,42 @@ def test_incremental_two_run_merge_end_to_end(pg_config, session, tenant):
     with src.cursor() as cur:
         cur.execute("CREATE SCHEMA src; CREATE SCHEMA dst")
         cur.execute("CREATE TABLE src.items (id int PRIMARY KEY, name text, updated_at timestamptz)")
-        cur.execute("INSERT INTO src.items VALUES "
-                    "(1, 'a', '2026-01-01T00:00:00+00'), (2, 'b', '2026-01-02T00:00:00+00')")
+        cur.execute(
+            "INSERT INTO src.items VALUES (1, 'a', '2026-01-01T00:00:00+00'), (2, 'b', '2026-01-02T00:00:00+00')"
+        )
 
-    sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=tenant.id, name="src", connector="postgres",
-                      config={**pg_config, "schema": "src"})
-    dc = Connection(is_destination=True, id=uuid.uuid4(), tenant_id=tenant.id, name="dst", connector="postgres",
-                           config={**pg_config, "schema": "dst"})
+    sc = Connection(
+        is_source=True,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="src",
+        connector="postgres",
+        config={**pg_config, "schema": "src"},
+    )
+    dc = Connection(
+        is_destination=True,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="dst",
+        connector="postgres",
+        config={**pg_config, "schema": "dst"},
+    )
     session.add_all([sc, dc])
     session.flush()
     pipeline = Pipeline(
-        id=uuid.uuid4(), tenant_id=tenant.id, name="inc-e2e",
-        source_config_id=sc.id, destination_config_id=dc.id,
-        stream="items", read_strategy=ReadStrategy.INCREMENTAL,
-        primary_key_columns=["id"], write_mode=WriteMode.MERGE,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="inc-e2e",
+        source_config_id=sc.id,
+        destination_config_id=dc.id,
+        stream="items",
+        read_strategy=ReadStrategy.INCREMENTAL,
+        primary_key_columns=["id"],
+        write_mode=WriteMode.MERGE,
         delete_strategy=DeleteStrategy.IGNORE,
         read_config={"cursor_column": "updated_at"},
-        schedule_type=ScheduleType.MANUAL, status=PipelineStatus.ACTIVE,
+        schedule_type=ScheduleType.MANUAL,
+        status=PipelineStatus.ACTIVE,
     )
     session.add(pipeline)
     session.flush()
@@ -159,8 +223,15 @@ def test_incremental_two_run_merge_end_to_end(pg_config, session, tenant):
     executor = RunExecutor(session=session, registry=registry, worker_id="w0", batch_size=100)
 
     def _run():
-        run = PipelineRun(id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
-                          status=RunStatus.CLAIMED, claim_token=uuid.uuid4(), queued_at=datetime.now(timezone.utc), worker_id="w0")
+        run = PipelineRun(
+            id=uuid.uuid4(),
+            tenant_id=tenant.id,
+            pipeline_id=pipeline.id,
+            status=RunStatus.CLAIMED,
+            claim_token=uuid.uuid4(),
+            queued_at=datetime.now(timezone.utc),
+            worker_id="w0",
+        )
         session.add(run)
         session.commit()
         session.add(RunClaim(run_id=run.id, worker_id="w0"))
@@ -200,19 +271,37 @@ def test_cdc_end_to_end(cdc_pg_config, session, tenant):
         cur.execute("CREATE SCHEMA src; CREATE SCHEMA dst")
         cur.execute("CREATE TABLE src.items (id int PRIMARY KEY, name text)")
 
-    sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=tenant.id, name="src", connector="postgres",
-                      config={**cdc_pg_config, "schema": "src"})
-    dc = Connection(is_destination=True, id=uuid.uuid4(), tenant_id=tenant.id, name="dst", connector="postgres",
-                           config={**cdc_pg_config, "schema": "dst"})
+    sc = Connection(
+        is_source=True,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="src",
+        connector="postgres",
+        config={**cdc_pg_config, "schema": "src"},
+    )
+    dc = Connection(
+        is_destination=True,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="dst",
+        connector="postgres",
+        config={**cdc_pg_config, "schema": "dst"},
+    )
     session.add_all([sc, dc])
     session.flush()
     pipeline = Pipeline(
-        id=uuid.uuid4(), tenant_id=tenant.id, name="cdc-e2e",
-        source_config_id=sc.id, destination_config_id=dc.id,
-        stream="items", read_strategy=ReadStrategy.CDC,
-        primary_key_columns=["id"], write_mode=WriteMode.MERGE,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="cdc-e2e",
+        source_config_id=sc.id,
+        destination_config_id=dc.id,
+        stream="items",
+        read_strategy=ReadStrategy.CDC,
+        primary_key_columns=["id"],
+        write_mode=WriteMode.MERGE,
         delete_strategy=DeleteStrategy.HARD_DELETE,
-        schedule_type=ScheduleType.MANUAL, status=PipelineStatus.ACTIVE,
+        schedule_type=ScheduleType.MANUAL,
+        status=PipelineStatus.ACTIVE,
     )
     session.add(pipeline)
     session.flush()
@@ -223,8 +312,15 @@ def test_cdc_end_to_end(cdc_pg_config, session, tenant):
     executor = RunExecutor(session=session, registry=registry, worker_id="w0", batch_size=100)
 
     def _run():
-        run = PipelineRun(id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
-                          status=RunStatus.CLAIMED, claim_token=uuid.uuid4(), queued_at=datetime.now(timezone.utc), worker_id="w0")
+        run = PipelineRun(
+            id=uuid.uuid4(),
+            tenant_id=tenant.id,
+            pipeline_id=pipeline.id,
+            status=RunStatus.CLAIMED,
+            claim_token=uuid.uuid4(),
+            queued_at=datetime.now(timezone.utc),
+            worker_id="w0",
+        )
         session.add(run)
         session.commit()
         session.add(RunClaim(run_id=run.id, worker_id="w0"))
@@ -270,19 +366,37 @@ def test_cdc_soft_delete_end_to_end(cdc_pg_config, session, tenant):
         cur.execute("CREATE TABLE src.items (id int PRIMARY KEY, name text)")
         cur.execute("INSERT INTO src.items VALUES (1, 'a'), (2, 'b')")
 
-    sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=tenant.id, name="src", connector="postgres",
-                    config={**cdc_pg_config, "schema": "src"})
-    dc = Connection(is_destination=True, id=uuid.uuid4(), tenant_id=tenant.id, name="dst", connector="postgres",
-                    config={**cdc_pg_config, "schema": "dst"})
+    sc = Connection(
+        is_source=True,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="src",
+        connector="postgres",
+        config={**cdc_pg_config, "schema": "src"},
+    )
+    dc = Connection(
+        is_destination=True,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="dst",
+        connector="postgres",
+        config={**cdc_pg_config, "schema": "dst"},
+    )
     session.add_all([sc, dc])
     session.flush()
     pipeline = Pipeline(
-        id=uuid.uuid4(), tenant_id=tenant.id, name="cdc-soft",
-        source_config_id=sc.id, destination_config_id=dc.id,
-        stream="items", read_strategy=ReadStrategy.CDC,
-        primary_key_columns=["id"], write_mode=WriteMode.MERGE,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="cdc-soft",
+        source_config_id=sc.id,
+        destination_config_id=dc.id,
+        stream="items",
+        read_strategy=ReadStrategy.CDC,
+        primary_key_columns=["id"],
+        write_mode=WriteMode.MERGE,
         delete_strategy=DeleteStrategy.SOFT_DELETE,
-        schedule_type=ScheduleType.MANUAL, status=PipelineStatus.ACTIVE,
+        schedule_type=ScheduleType.MANUAL,
+        status=PipelineStatus.ACTIVE,
     )
     session.add(pipeline)
     session.flush()
@@ -293,8 +407,15 @@ def test_cdc_soft_delete_end_to_end(cdc_pg_config, session, tenant):
     executor = RunExecutor(session=session, registry=registry, worker_id="w0", batch_size=100)
 
     def _run():
-        run = PipelineRun(id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
-                          status=RunStatus.CLAIMED, claim_token=uuid.uuid4(), queued_at=datetime.now(timezone.utc), worker_id="w0")
+        run = PipelineRun(
+            id=uuid.uuid4(),
+            tenant_id=tenant.id,
+            pipeline_id=pipeline.id,
+            status=RunStatus.CLAIMED,
+            claim_token=uuid.uuid4(),
+            queued_at=datetime.now(timezone.utc),
+            worker_id="w0",
+        )
         session.add(run)
         session.commit()
         session.add(RunClaim(run_id=run.id, worker_id="w0"))
@@ -337,10 +458,7 @@ def test_array_types_through_discover_end_to_end(pg_config, session, tenant):
     src.autocommit = True
     with src.cursor() as cur:
         cur.execute("CREATE SCHEMA src; CREATE SCHEMA dst")
-        cur.execute(
-            "CREATE TABLE src.things (id int PRIMARY KEY, tags text[], nums int[], "
-            "doc jsonb, blob bytea)"
-        )
+        cur.execute("CREATE TABLE src.things (id int PRIMARY KEY, tags text[], nums int[], doc jsonb, blob bytea)")
         cur.execute(
             "INSERT INTO src.things VALUES "
             "(1, ARRAY['a,b', 'x\"y'], ARRAY[1,2,3], '{\"k\": [1, 2]}', '\\x00ff'), "
@@ -350,29 +468,46 @@ def test_array_types_through_discover_end_to_end(pg_config, session, tenant):
 
     sc = Connection(
         is_source=True,
-        id=uuid.uuid4(), tenant_id=tenant.id, name="src", connector="postgres",
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="src",
+        connector="postgres",
         config={**pg_config, "schema": "src"},
     )
     dc = Connection(
         is_destination=True,
-        id=uuid.uuid4(), tenant_id=tenant.id, name="dst", connector="postgres",
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="dst",
+        connector="postgres",
         config={**pg_config, "schema": "dst"},
     )
     session.add_all([sc, dc])
     session.flush()
     pipeline = Pipeline(
-        id=uuid.uuid4(), tenant_id=tenant.id, name="e2e-arrays",
-        source_config_id=sc.id, destination_config_id=dc.id,
-        stream="things", read_strategy=ReadStrategy.FULL_LOAD,
-        primary_key_columns=["id"], write_mode=WriteMode.MERGE,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="e2e-arrays",
+        source_config_id=sc.id,
+        destination_config_id=dc.id,
+        stream="things",
+        read_strategy=ReadStrategy.FULL_LOAD,
+        primary_key_columns=["id"],
+        write_mode=WriteMode.MERGE,
         delete_strategy=DeleteStrategy.IGNORE,
-        schedule_type=ScheduleType.MANUAL, status=PipelineStatus.ACTIVE,
+        schedule_type=ScheduleType.MANUAL,
+        status=PipelineStatus.ACTIVE,
     )
     session.add(pipeline)
     session.flush()
     run = PipelineRun(
-        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
-        status=RunStatus.CLAIMED, claim_token=uuid.uuid4(), queued_at=datetime.now(timezone.utc), worker_id="w0",
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        pipeline_id=pipeline.id,
+        status=RunStatus.CLAIMED,
+        claim_token=uuid.uuid4(),
+        queued_at=datetime.now(timezone.utc),
+        worker_id="w0",
     )
     session.add(run)
     session.commit()
@@ -424,19 +559,37 @@ def test_cdc_bootstrap_backfills_existing_rows_end_to_end(cdc_pg_config, session
         cur.execute("CREATE TABLE src.items (id int PRIMARY KEY, name text)")
         cur.execute("INSERT INTO src.items VALUES (1, 'a'), (2, 'b')")  # pre-existing
 
-    sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=tenant.id, name="src", connector="postgres",
-                      config={**cdc_pg_config, "schema": "src"})
-    dc = Connection(is_destination=True, id=uuid.uuid4(), tenant_id=tenant.id, name="dst", connector="postgres",
-                           config={**cdc_pg_config, "schema": "dst"})
+    sc = Connection(
+        is_source=True,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="src",
+        connector="postgres",
+        config={**cdc_pg_config, "schema": "src"},
+    )
+    dc = Connection(
+        is_destination=True,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="dst",
+        connector="postgres",
+        config={**cdc_pg_config, "schema": "dst"},
+    )
     session.add_all([sc, dc])
     session.flush()
     pipeline = Pipeline(
-        id=uuid.uuid4(), tenant_id=tenant.id, name="cdc-bootstrap",
-        source_config_id=sc.id, destination_config_id=dc.id,
-        stream="items", read_strategy=ReadStrategy.CDC,
-        primary_key_columns=["id"], write_mode=WriteMode.MERGE,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="cdc-bootstrap",
+        source_config_id=sc.id,
+        destination_config_id=dc.id,
+        stream="items",
+        read_strategy=ReadStrategy.CDC,
+        primary_key_columns=["id"],
+        write_mode=WriteMode.MERGE,
         delete_strategy=DeleteStrategy.IGNORE,
-        schedule_type=ScheduleType.MANUAL, status=PipelineStatus.ACTIVE,
+        schedule_type=ScheduleType.MANUAL,
+        status=PipelineStatus.ACTIVE,
     )
     session.add(pipeline)
     session.flush()
@@ -447,8 +600,15 @@ def test_cdc_bootstrap_backfills_existing_rows_end_to_end(cdc_pg_config, session
     executor = RunExecutor(session=session, registry=registry, worker_id="w0", batch_size=100)
 
     def _run():
-        run = PipelineRun(id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
-                          status=RunStatus.CLAIMED, claim_token=uuid.uuid4(), queued_at=datetime.now(timezone.utc), worker_id="w0")
+        run = PipelineRun(
+            id=uuid.uuid4(),
+            tenant_id=tenant.id,
+            pipeline_id=pipeline.id,
+            status=RunStatus.CLAIMED,
+            claim_token=uuid.uuid4(),
+            queued_at=datetime.now(timezone.utc),
+            worker_id="w0",
+        )
         session.add(run)
         session.commit()
         session.add(RunClaim(run_id=run.id, worker_id="w0"))
@@ -487,19 +647,37 @@ def test_cdc_recovers_from_a_lost_slot_end_to_end(cdc_pg_config, session, tenant
         cur.execute("CREATE TABLE src.items (id int PRIMARY KEY, name text)")
         cur.execute("INSERT INTO src.items VALUES (1, 'a'), (2, 'b')")
 
-    sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=tenant.id, name="src", connector="postgres",
-                      config={**cdc_pg_config, "schema": "src"})
-    dc = Connection(is_destination=True, id=uuid.uuid4(), tenant_id=tenant.id, name="dst", connector="postgres",
-                           config={**cdc_pg_config, "schema": "dst"})
+    sc = Connection(
+        is_source=True,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="src",
+        connector="postgres",
+        config={**cdc_pg_config, "schema": "src"},
+    )
+    dc = Connection(
+        is_destination=True,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="dst",
+        connector="postgres",
+        config={**cdc_pg_config, "schema": "dst"},
+    )
     session.add_all([sc, dc])
     session.flush()
     pipeline = Pipeline(
-        id=uuid.uuid4(), tenant_id=tenant.id, name="cdc-slot-lost",
-        source_config_id=sc.id, destination_config_id=dc.id,
-        stream="items", read_strategy=ReadStrategy.CDC,
-        primary_key_columns=["id"], write_mode=WriteMode.MERGE,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="cdc-slot-lost",
+        source_config_id=sc.id,
+        destination_config_id=dc.id,
+        stream="items",
+        read_strategy=ReadStrategy.CDC,
+        primary_key_columns=["id"],
+        write_mode=WriteMode.MERGE,
         delete_strategy=DeleteStrategy.HARD_DELETE,
-        schedule_type=ScheduleType.MANUAL, status=PipelineStatus.ACTIVE,
+        schedule_type=ScheduleType.MANUAL,
+        status=PipelineStatus.ACTIVE,
     )
     session.add(pipeline)
     session.flush()
@@ -510,8 +688,15 @@ def test_cdc_recovers_from_a_lost_slot_end_to_end(cdc_pg_config, session, tenant
     executor = RunExecutor(session=session, registry=registry, worker_id="w0", batch_size=100)
 
     def _run():
-        run = PipelineRun(id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
-                          status=RunStatus.CLAIMED, claim_token=uuid.uuid4(), queued_at=datetime.now(timezone.utc), worker_id="w0")
+        run = PipelineRun(
+            id=uuid.uuid4(),
+            tenant_id=tenant.id,
+            pipeline_id=pipeline.id,
+            status=RunStatus.CLAIMED,
+            claim_token=uuid.uuid4(),
+            queued_at=datetime.now(timezone.utc),
+            worker_id="w0",
+        )
         session.add(run)
         session.commit()
         session.add(RunClaim(run_id=run.id, worker_id="w0"))
@@ -554,19 +739,37 @@ def test_cdc_update_keeps_unchanged_toasted_columns_end_to_end(cdc_pg_config, se
         cur.execute("CREATE SCHEMA src; CREATE SCHEMA dst")
         cur.execute("CREATE TABLE src.items (id int PRIMARY KEY, big text, flag int)")
 
-    sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=tenant.id, name="src", connector="postgres",
-                      config={**cdc_pg_config, "schema": "src"})
-    dc = Connection(is_destination=True, id=uuid.uuid4(), tenant_id=tenant.id, name="dst", connector="postgres",
-                           config={**cdc_pg_config, "schema": "dst"})
+    sc = Connection(
+        is_source=True,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="src",
+        connector="postgres",
+        config={**cdc_pg_config, "schema": "src"},
+    )
+    dc = Connection(
+        is_destination=True,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="dst",
+        connector="postgres",
+        config={**cdc_pg_config, "schema": "dst"},
+    )
     session.add_all([sc, dc])
     session.flush()
     pipeline = Pipeline(
-        id=uuid.uuid4(), tenant_id=tenant.id, name="cdc-toast",
-        source_config_id=sc.id, destination_config_id=dc.id,
-        stream="items", read_strategy=ReadStrategy.CDC,
-        primary_key_columns=["id"], write_mode=WriteMode.MERGE,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="cdc-toast",
+        source_config_id=sc.id,
+        destination_config_id=dc.id,
+        stream="items",
+        read_strategy=ReadStrategy.CDC,
+        primary_key_columns=["id"],
+        write_mode=WriteMode.MERGE,
         delete_strategy=DeleteStrategy.HARD_DELETE,
-        schedule_type=ScheduleType.MANUAL, status=PipelineStatus.ACTIVE,
+        schedule_type=ScheduleType.MANUAL,
+        status=PipelineStatus.ACTIVE,
     )
     session.add(pipeline)
     session.flush()
@@ -576,8 +779,15 @@ def test_cdc_update_keeps_unchanged_toasted_columns_end_to_end(cdc_pg_config, se
     executor = RunExecutor(session=session, registry=registry, worker_id="w0", batch_size=100)
 
     def _run():
-        run = PipelineRun(id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
-                          status=RunStatus.CLAIMED, claim_token=uuid.uuid4(), queued_at=datetime.now(timezone.utc), worker_id="w0")
+        run = PipelineRun(
+            id=uuid.uuid4(),
+            tenant_id=tenant.id,
+            pipeline_id=pipeline.id,
+            status=RunStatus.CLAIMED,
+            claim_token=uuid.uuid4(),
+            queued_at=datetime.now(timezone.utc),
+            worker_id="w0",
+        )
         session.add(run)
         session.commit()
         session.add(RunClaim(run_id=run.id, worker_id="w0"))
@@ -597,10 +807,7 @@ def test_cdc_update_keeps_unchanged_toasted_columns_end_to_end(cdc_pg_config, se
     _run()  # bootstrap (empty) creates the slot
     with src.cursor() as cur:
         # md5 output barely compresses, so ~12.8 KB is stored out of line (TOASTed).
-        cur.execute(
-            "INSERT INTO src.items SELECT 1, string_agg(md5(g::text), ''), 0 "
-            "FROM generate_series(1, 400) g"
-        )
+        cur.execute("INSERT INTO src.items SELECT 1, string_agg(md5(g::text), ''), 0 FROM generate_series(1, 400) g")
     _run()
     with src.cursor() as cur:
         cur.execute("UPDATE src.items SET flag = 1 WHERE id = 1")
@@ -610,21 +817,38 @@ def test_cdc_update_keeps_unchanged_toasted_columns_end_to_end(cdc_pg_config, se
     src.close()
 
 
-def _pipeline(session, tenant, config, read_strategy, name, stream="docs",
-                   delete_strategy=DeleteStrategy.IGNORE):
-    sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=tenant.id, name=f"src-{name}", connector="postgres",
-                      config={**config, "schema": "src"})
-    dc = Connection(is_destination=True, id=uuid.uuid4(), tenant_id=tenant.id, name=f"dst-{name}", connector="postgres",
-                           config={**config, "schema": "dst"})
+def _pipeline(session, tenant, config, read_strategy, name, stream="docs", delete_strategy=DeleteStrategy.IGNORE):
+    sc = Connection(
+        is_source=True,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name=f"src-{name}",
+        connector="postgres",
+        config={**config, "schema": "src"},
+    )
+    dc = Connection(
+        is_destination=True,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name=f"dst-{name}",
+        connector="postgres",
+        config={**config, "schema": "dst"},
+    )
     session.add_all([sc, dc])
     session.flush()
     pipeline = Pipeline(
-        id=uuid.uuid4(), tenant_id=tenant.id, name=name,
-        source_config_id=sc.id, destination_config_id=dc.id,
-        stream=stream, read_strategy=read_strategy,
-        primary_key_columns=["id"], write_mode=WriteMode.MERGE,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name=name,
+        source_config_id=sc.id,
+        destination_config_id=dc.id,
+        stream=stream,
+        read_strategy=read_strategy,
+        primary_key_columns=["id"],
+        write_mode=WriteMode.MERGE,
         delete_strategy=delete_strategy,
-        schedule_type=ScheduleType.MANUAL, status=PipelineStatus.ACTIVE,
+        schedule_type=ScheduleType.MANUAL,
+        status=PipelineStatus.ACTIVE,
     )
     session.add(pipeline)
     session.flush()
@@ -634,8 +858,15 @@ def _pipeline(session, tenant, config, read_strategy, name, stream="docs",
     executor = RunExecutor(session=session, registry=registry, worker_id="w0", batch_size=100)
 
     def run(expect=RunStatus.SUCCEEDED):
-        r = PipelineRun(id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
-                        status=RunStatus.CLAIMED, claim_token=uuid.uuid4(), queued_at=datetime.now(timezone.utc), worker_id="w0")
+        r = PipelineRun(
+            id=uuid.uuid4(),
+            tenant_id=tenant.id,
+            pipeline_id=pipeline.id,
+            status=RunStatus.CLAIMED,
+            claim_token=uuid.uuid4(),
+            queued_at=datetime.now(timezone.utc),
+            worker_id="w0",
+        )
         session.add(r)
         session.commit()
         session.add(RunClaim(run_id=r.id, worker_id="w0"))
@@ -649,7 +880,7 @@ def _pipeline(session, tenant, config, read_strategy, name, stream="docs",
 
 
 _JSON_ROWS = (
-    "(1, '{\"x\": 12345678901234567890.123456789, \"s\": \"a\"}', '{\"b\" :  2}', "
+    '(1, \'{"x": 12345678901234567890.123456789, "s": "a"}\', \'{"b" :  2}\', '
     "ARRAY['{\"k\": \"v\"}'::jsonb, '[1, 2]'::jsonb]), "
     "(2, '\"hello\"', '\"s\"', NULL)"
 )
@@ -658,10 +889,7 @@ _JSON_ROWS = (
 def _json_text(config, schema):
     check = psycopg2.connect(**config)
     with check.cursor() as cur:
-        cur.execute(
-            f"SELECT id, doc::text, jsonb_typeof(doc), raw::text, docs::text "
-            f"FROM {schema}.docs ORDER BY id"
-        )
+        cur.execute(f"SELECT id, doc::text, jsonb_typeof(doc), raw::text, docs::text FROM {schema}.docs ORDER BY id")
         rows = cur.fetchall()
     check.close()
     return rows
@@ -709,22 +937,39 @@ def test_cdc_numeric_values_keep_their_precision_end_to_end(cdc_pg_config, sessi
     with src.cursor() as cur:
         cur.execute("CREATE SCHEMA src; CREATE SCHEMA dst")
         cur.execute(
-            "CREATE TABLE src.nums (id int PRIMARY KEY, n numeric(38,10), d double precision, "
-            "r real, b bigint)"
+            "CREATE TABLE src.nums (id int PRIMARY KEY, n numeric(38,10), d double precision, r real, b bigint)"
         )
-    sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=tenant.id, name="src", connector="postgres",
-                      config={**cdc_pg_config, "schema": "src"})
-    dc = Connection(is_destination=True, id=uuid.uuid4(), tenant_id=tenant.id, name="dst", connector="postgres",
-                           config={**cdc_pg_config, "schema": "dst"})
+    sc = Connection(
+        is_source=True,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="src",
+        connector="postgres",
+        config={**cdc_pg_config, "schema": "src"},
+    )
+    dc = Connection(
+        is_destination=True,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="dst",
+        connector="postgres",
+        config={**cdc_pg_config, "schema": "dst"},
+    )
     session.add_all([sc, dc])
     session.flush()
     pipeline = Pipeline(
-        id=uuid.uuid4(), tenant_id=tenant.id, name="cdc-numeric",
-        source_config_id=sc.id, destination_config_id=dc.id,
-        stream="nums", read_strategy=ReadStrategy.CDC,
-        primary_key_columns=["id"], write_mode=WriteMode.MERGE,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="cdc-numeric",
+        source_config_id=sc.id,
+        destination_config_id=dc.id,
+        stream="nums",
+        read_strategy=ReadStrategy.CDC,
+        primary_key_columns=["id"],
+        write_mode=WriteMode.MERGE,
         delete_strategy=DeleteStrategy.IGNORE,
-        schedule_type=ScheduleType.MANUAL, status=PipelineStatus.ACTIVE,
+        schedule_type=ScheduleType.MANUAL,
+        status=PipelineStatus.ACTIVE,
     )
     session.add(pipeline)
     session.flush()
@@ -734,8 +979,15 @@ def test_cdc_numeric_values_keep_their_precision_end_to_end(cdc_pg_config, sessi
     executor = RunExecutor(session=session, registry=registry, worker_id="w0", batch_size=100)
 
     def _run():
-        run = PipelineRun(id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
-                          status=RunStatus.CLAIMED, claim_token=uuid.uuid4(), queued_at=datetime.now(timezone.utc), worker_id="w0")
+        run = PipelineRun(
+            id=uuid.uuid4(),
+            tenant_id=tenant.id,
+            pipeline_id=pipeline.id,
+            status=RunStatus.CLAIMED,
+            claim_token=uuid.uuid4(),
+            queued_at=datetime.now(timezone.utc),
+            worker_id="w0",
+        )
         session.add(run)
         session.commit()
         session.add(RunClaim(run_id=run.id, worker_id="w0"))
@@ -788,14 +1040,18 @@ def test_cdc_key_change_keeps_unchanged_toasted_columns_end_to_end(
         cur.execute("CREATE SCHEMA src; CREATE SCHEMA dst")
         cur.execute("CREATE TABLE src.items (id int PRIMARY KEY, big text, flag int)")
         cur.execute(f"ALTER TABLE src.items REPLICA IDENTITY {identity}")
-    run = _pipeline(session, tenant, cdc_pg_config, ReadStrategy.CDC, "cdc-key-toast",
-                    stream="items", delete_strategy=delete_strategy)
+    run = _pipeline(
+        session,
+        tenant,
+        cdc_pg_config,
+        ReadStrategy.CDC,
+        "cdc-key-toast",
+        stream="items",
+        delete_strategy=delete_strategy,
+    )
     run()
     with src.cursor() as cur:
-        cur.execute(
-            "INSERT INTO src.items SELECT 1, string_agg(md5(g::text), ''), 0 "
-            "FROM generate_series(1, 400) g"
-        )
+        cur.execute("INSERT INTO src.items SELECT 1, string_agg(md5(g::text), ''), 0 FROM generate_series(1, 400) g")
     run()
     with src.cursor() as cur:
         cur.execute("UPDATE src.items SET id = 2, flag = 1 WHERE id = 1")
@@ -824,8 +1080,15 @@ def test_cdc_primary_key_change_moves_the_row_end_to_end(cdc_pg_config, session,
         cur.execute("CREATE SCHEMA src; CREATE SCHEMA dst")
         cur.execute("CREATE TABLE src.items (id int PRIMARY KEY, name text)")
         cur.execute("INSERT INTO src.items VALUES (1, 'a'), (2, 'b')")
-    run = _pipeline(session, tenant, cdc_pg_config, ReadStrategy.CDC, "cdc-pk-change",
-                    stream="items", delete_strategy=DeleteStrategy.HARD_DELETE)
+    run = _pipeline(
+        session,
+        tenant,
+        cdc_pg_config,
+        ReadStrategy.CDC,
+        "cdc-pk-change",
+        stream="items",
+        delete_strategy=DeleteStrategy.HARD_DELETE,
+    )
     run()
     with src.cursor() as cur:
         cur.execute("UPDATE src.items SET id = 10 WHERE id = 1")
@@ -847,8 +1110,15 @@ def test_cdc_primary_key_change_under_replica_identity_full(cdc_pg_config, sessi
         cur.execute("CREATE TABLE src.items (id int PRIMARY KEY, name text)")
         cur.execute("ALTER TABLE src.items REPLICA IDENTITY FULL")
         cur.execute("INSERT INTO src.items VALUES (1, 'a'), (2, 'b')")
-    run = _pipeline(session, tenant, cdc_pg_config, ReadStrategy.CDC, "cdc-pk-full",
-                    stream="items", delete_strategy=DeleteStrategy.HARD_DELETE)
+    run = _pipeline(
+        session,
+        tenant,
+        cdc_pg_config,
+        ReadStrategy.CDC,
+        "cdc-pk-full",
+        stream="items",
+        delete_strategy=DeleteStrategy.HARD_DELETE,
+    )
     run()
     with src.cursor() as cur:
         cur.execute("UPDATE src.items SET name = 'a2' WHERE id = 1")
@@ -869,8 +1139,15 @@ def test_cdc_key_change_follows_the_pipeline_s_key_not_the_table_s_end_to_end(cd
         cur.execute("CREATE TABLE src.users (id int PRIMARY KEY, email text UNIQUE NOT NULL, name text)")
         cur.execute("ALTER TABLE src.users REPLICA IDENTITY FULL")
         cur.execute("INSERT INTO src.users VALUES (1, 'a@x', 'a'), (2, 'b@x', 'b'), (3, 'c@x', 'c')")
-    run = _pipeline(session, tenant, cdc_pg_config, ReadStrategy.CDC, "cdc-own-key",
-                    stream="users", delete_strategy=DeleteStrategy.HARD_DELETE)
+    run = _pipeline(
+        session,
+        tenant,
+        cdc_pg_config,
+        ReadStrategy.CDC,
+        "cdc-own-key",
+        stream="users",
+        delete_strategy=DeleteStrategy.HARD_DELETE,
+    )
     pipeline = session.scalars(sa.select(Pipeline).where(Pipeline.name == "cdc-own-key")).one()
     pipeline.primary_key_columns = ["email"]
     session.commit()
@@ -892,9 +1169,7 @@ def test_cdc_key_change_follows_the_pipeline_s_key_not_the_table_s_end_to_end(cd
     assert rows["dst"] == rows["src"] == [(10, "a@x", "a"), (2, "b2@x", "b"), (3, "c@x", "c2")]
 
 
-def test_cdc_rejects_a_primary_key_outside_the_replica_identity_end_to_end(
-    cdc_pg_config, session, tenant
-):
+def test_cdc_rejects_a_primary_key_outside_the_replica_identity_end_to_end(cdc_pg_config, session, tenant):
     # H-03: pipeline PK [email] on a table whose replica identity is its PK (id). DELETE
     # events carry only {id}, so deletes never matched and the run still SUCCEEDED.
     src = psycopg2.connect(**cdc_pg_config)
@@ -902,8 +1177,15 @@ def test_cdc_rejects_a_primary_key_outside_the_replica_identity_end_to_end(
     with src.cursor() as cur:
         cur.execute("CREATE SCHEMA src; CREATE SCHEMA dst")
         cur.execute("CREATE TABLE src.users (id int PRIMARY KEY, email text UNIQUE NOT NULL)")
-    run = _pipeline(session, tenant, cdc_pg_config, ReadStrategy.CDC, "cdc-identity",
-                    stream="users", delete_strategy=DeleteStrategy.HARD_DELETE)
+    run = _pipeline(
+        session,
+        tenant,
+        cdc_pg_config,
+        ReadStrategy.CDC,
+        "cdc-identity",
+        stream="users",
+        delete_strategy=DeleteStrategy.HARD_DELETE,
+    )
     pipeline = session.scalars(sa.select(Pipeline).where(Pipeline.name == "cdc-identity")).one()
     pipeline.primary_key_columns = ["email"]
     session.commit()
@@ -932,8 +1214,15 @@ def test_cdc_truncate_end_to_end(cdc_pg_config, session, tenant):
         cur.execute("CREATE SCHEMA src; CREATE SCHEMA dst")
         cur.execute("CREATE TABLE src.items (id int PRIMARY KEY, name text)")
         cur.execute("INSERT INTO src.items VALUES (1, 'a'), (2, 'b')")
-    run = _pipeline(session, tenant, cdc_pg_config, ReadStrategy.CDC, "cdc-truncate",
-                    stream="items", delete_strategy=DeleteStrategy.HARD_DELETE)
+    run = _pipeline(
+        session,
+        tenant,
+        cdc_pg_config,
+        ReadStrategy.CDC,
+        "cdc-truncate",
+        stream="items",
+        delete_strategy=DeleteStrategy.HARD_DELETE,
+    )
     run()
     with src.cursor() as cur:
         cur.execute("INSERT INTO src.items VALUES (3, 'c')")
@@ -957,8 +1246,7 @@ def test_incremental_date_and_numeric_cursors_end_to_end(pg_config, session, ten
         ("days", "d", "(3, 'c', '2026-01-03')"),
         ("vers", "v", "(3, 'c', 12345678901234567.0123456790)"),
     ):
-        run = _pipeline(session, tenant, pg_config, ReadStrategy.INCREMENTAL, f"inc-{stream}",
-                        stream=stream)
+        run = _pipeline(session, tenant, pg_config, ReadStrategy.INCREMENTAL, f"inc-{stream}", stream=stream)
         pipeline = session.scalars(sa.select(Pipeline).where(Pipeline.name == f"inc-{stream}")).one()
         pipeline.read_config = {"cursor_column": column}
         session.commit()
@@ -989,8 +1277,7 @@ def test_untrustworthy_unique_keys_are_config_errors_end_to_end(pg_config, sessi
         cur.execute("INSERT INTO src.nul VALUES (NULL, 'a'), (NULL, 'b'), (1, 'c')")
     src.close()
     for stream, expected in (("dup", "no unique key"), ("nul", "allow NULL")):
-        run = _pipeline(session, tenant, pg_config, ReadStrategy.FULL_LOAD, f"pk-{stream}",
-                        stream=stream)
+        run = _pipeline(session, tenant, pg_config, ReadStrategy.FULL_LOAD, f"pk-{stream}", stream=stream)
         assert expected in run(expect=RunStatus.CONFIG_ERROR).error_message
 
 
@@ -1022,7 +1309,7 @@ def test_a_dotted_table_name_runs_end_to_end(pg_config, session, tenant):
     with src.cursor() as cur:
         cur.execute("CREATE SCHEMA src; CREATE SCHEMA dst")
         cur.execute('CREATE TABLE src."my.table" (id int PRIMARY KEY, name text)')
-        cur.execute('INSERT INTO src."my.table" VALUES (1, \'a\')')
+        cur.execute("INSERT INTO src.\"my.table\" VALUES (1, 'a')")
     src.close()
     run = _pipeline(session, tenant, pg_config, ReadStrategy.FULL_LOAD, "dotted", stream="my.table")
     run()
@@ -1082,8 +1369,9 @@ def test_values_python_cannot_represent_round_trip_end_to_end(pg_config, session
     with check.cursor() as cur:
         rows = {}
         for schema in ("src", "dst"):
-            cur.execute(f"SELECT id, iv::text, ts::text, tz::text, d::text, ivs::text, ds::text "
-                        f"FROM {schema}.odd ORDER BY id")
+            cur.execute(
+                f"SELECT id, iv::text, ts::text, tz::text, d::text, ivs::text, ds::text FROM {schema}.odd ORDER BY id"
+            )
             rows[schema] = cur.fetchall()
     check.close()
     assert rows["dst"] == rows["src"]
@@ -1131,9 +1419,7 @@ def test_dates_beyond_year_9999_round_trip_end_to_end(pg_config, session, tenant
     src.autocommit = True
     with src.cursor() as cur:
         cur.execute("CREATE SCHEMA src; CREATE SCHEMA dst")
-        cur.execute(
-            "CREATE TABLE src.far (id int PRIMARY KEY, d date, ts timestamp, tz timestamptz, ds date[])"
-        )
+        cur.execute("CREATE TABLE src.far (id int PRIMARY KEY, d date, ts timestamp, tz timestamptz, ds date[])")
         cur.execute(
             "INSERT INTO src.far VALUES "
             "(1, '12000-01-01', '12000-06-07 08:09:10.123456', '12000-06-07 08:09:10+00', "
@@ -1170,16 +1456,25 @@ def test_an_infinite_cursor_value_never_becomes_the_watermark(pg_config, session
 
 
 @pytest.mark.parametrize("write_mode, re_read", [(WriteMode.MERGE, 2), (WriteMode.APPEND, 1)])
-@pytest.mark.parametrize("column_type, values, watermarks", [
-    ("date", ("'2026-01-01'", "'2026-01-02'", "'2026-01-03'"), ("2026-01-02", "2026-01-03")),
-    ("timestamp", ("'2026-01-01 00:00'", "'2026-01-02 00:00:00.5'", "'2026-01-03 00:00'"),
-     ("2026-01-02T00:00:00.500000", "2026-01-03T00:00:00")),
-    ("numeric(10,2)", ("1.50", "2.25", "3.00"), ("2.25", "3.00")),
-    ("bigint", ("10", "20", "30"), (20, 30)),
-    ("text", ("'a'", "'b'", "'c'"), ("b", "c")),
-    ("uuid", tuple(f"'00000000-0000-0000-0000-00000000000{i}'" for i in (1, 2, 3)),
-     ("00000000-0000-0000-0000-000000000002", "00000000-0000-0000-0000-000000000003")),
-])
+@pytest.mark.parametrize(
+    "column_type, values, watermarks",
+    [
+        ("date", ("'2026-01-01'", "'2026-01-02'", "'2026-01-03'"), ("2026-01-02", "2026-01-03")),
+        (
+            "timestamp",
+            ("'2026-01-01 00:00'", "'2026-01-02 00:00:00.5'", "'2026-01-03 00:00'"),
+            ("2026-01-02T00:00:00.500000", "2026-01-03T00:00:00"),
+        ),
+        ("numeric(10,2)", ("1.50", "2.25", "3.00"), ("2.25", "3.00")),
+        ("bigint", ("10", "20", "30"), (20, 30)),
+        ("text", ("'a'", "'b'", "'c'"), ("b", "c")),
+        (
+            "uuid",
+            tuple(f"'00000000-0000-0000-0000-00000000000{i}'" for i in (1, 2, 3)),
+            ("00000000-0000-0000-0000-000000000002", "00000000-0000-0000-0000-000000000003"),
+        ),
+    ],
+)
 def test_incremental_watermark_round_trips_end_to_end(
     pg_config, session, tenant, column_type, values, watermarks, write_mode, re_read
 ):
@@ -1191,19 +1486,38 @@ def test_incremental_watermark_round_trips_end_to_end(
         cur.execute("CREATE SCHEMA src; CREATE SCHEMA dst")
         cur.execute(f"CREATE TABLE src.items (id int PRIMARY KEY, c {column_type})")
         cur.execute(f"INSERT INTO src.items VALUES (1, {values[0]}), (2, {values[1]})")
-    sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=tenant.id, name="src", connector="postgres",
-                      config={**pg_config, "schema": "src"})
-    dc = Connection(is_destination=True, id=uuid.uuid4(), tenant_id=tenant.id, name="dst", connector="postgres",
-                           config={**pg_config, "schema": "dst"})
+    sc = Connection(
+        is_source=True,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="src",
+        connector="postgres",
+        config={**pg_config, "schema": "src"},
+    )
+    dc = Connection(
+        is_destination=True,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="dst",
+        connector="postgres",
+        config={**pg_config, "schema": "dst"},
+    )
     session.add_all([sc, dc])
     session.flush()
     pipeline = Pipeline(
-        id=uuid.uuid4(), tenant_id=tenant.id, name="wm-e2e",
-        source_config_id=sc.id, destination_config_id=dc.id, stream="items",
-        read_strategy=ReadStrategy.INCREMENTAL, primary_key_columns=["id"],
-        write_mode=write_mode, delete_strategy=DeleteStrategy.IGNORE,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="wm-e2e",
+        source_config_id=sc.id,
+        destination_config_id=dc.id,
+        stream="items",
+        read_strategy=ReadStrategy.INCREMENTAL,
+        primary_key_columns=["id"],
+        write_mode=write_mode,
+        delete_strategy=DeleteStrategy.IGNORE,
         read_config={"cursor_column": "c"},
-        schedule_type=ScheduleType.MANUAL, status=PipelineStatus.ACTIVE,
+        schedule_type=ScheduleType.MANUAL,
+        status=PipelineStatus.ACTIVE,
     )
     session.add(pipeline)
     session.flush()
@@ -1213,9 +1527,15 @@ def test_incremental_watermark_round_trips_end_to_end(
     executor = RunExecutor(session=session, registry=registry, worker_id="w0", batch_size=100)
 
     def _run():
-        run = PipelineRun(id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
-                          status=RunStatus.CLAIMED, claim_token=uuid.uuid4(), queued_at=datetime.now(timezone.utc),
-                          worker_id="w0")
+        run = PipelineRun(
+            id=uuid.uuid4(),
+            tenant_id=tenant.id,
+            pipeline_id=pipeline.id,
+            status=RunStatus.CLAIMED,
+            claim_token=uuid.uuid4(),
+            queued_at=datetime.now(timezone.utc),
+            worker_id="w0",
+        )
         session.add(run)
         session.commit()
         session.add(RunClaim(run_id=run.id, worker_id="w0"))
@@ -1242,34 +1562,52 @@ def test_incremental_watermark_round_trips_end_to_end(
     check.close()
 
 
-def _run_pipeline(session, tenant, source_config, dest_config, *, stream, read_config=None,
-                  target_config=None, name="target-e2e"):
+def _run_pipeline(
+    session, tenant, source_config, dest_config, *, stream, read_config=None, target_config=None, name="target-e2e"
+):
     sc = Connection(
         is_source=True,
-        id=uuid.uuid4(), tenant_id=tenant.id, name=f"{name}-src", connector="postgres",
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name=f"{name}-src",
+        connector="postgres",
         config=source_config,
     )
     dc = Connection(
         is_destination=True,
-        id=uuid.uuid4(), tenant_id=tenant.id, name=f"{name}-dst", connector="postgres",
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name=f"{name}-dst",
+        connector="postgres",
         config=dest_config,
     )
     session.add_all([sc, dc])
     session.flush()
     pipeline = Pipeline(
-        id=uuid.uuid4(), tenant_id=tenant.id, name=name,
-        source_config_id=sc.id, destination_config_id=dc.id,
-        stream=stream, read_strategy=ReadStrategy.FULL_LOAD,
-        primary_key_columns=["id"], write_mode=WriteMode.MERGE,
-        delete_strategy=DeleteStrategy.IGNORE, read_config=read_config,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name=name,
+        source_config_id=sc.id,
+        destination_config_id=dc.id,
+        stream=stream,
+        read_strategy=ReadStrategy.FULL_LOAD,
+        primary_key_columns=["id"],
+        write_mode=WriteMode.MERGE,
+        delete_strategy=DeleteStrategy.IGNORE,
+        read_config=read_config,
         target_config=target_config,
-        schedule_type=ScheduleType.MANUAL, status=PipelineStatus.ACTIVE,
+        schedule_type=ScheduleType.MANUAL,
+        status=PipelineStatus.ACTIVE,
     )
     session.add(pipeline)
     session.flush()
     run = PipelineRun(
-        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
-        status=RunStatus.CLAIMED, claim_token=uuid.uuid4(), queued_at=datetime.now(timezone.utc),
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        pipeline_id=pipeline.id,
+        status=RunStatus.CLAIMED,
+        claim_token=uuid.uuid4(),
+        queued_at=datetime.now(timezone.utc),
         worker_id="w0",
     )
     session.add(run)
@@ -1313,20 +1651,22 @@ def test_a_pipeline_writes_the_schema_and_table_it_was_given_end_to_end(pg_confi
     _create_namespace(pg_config, "warehouse")
 
     run = _run_pipeline(
-        session, tenant, {**pg_config, "schema": "src"}, dict(pg_config), stream="users",
+        session,
+        tenant,
+        {**pg_config, "schema": "src"},
+        dict(pg_config),
+        stream="users",
         target_config={"namespace": "warehouse", "table": "people_copy"},
     )
 
     assert run.status == RunStatus.SUCCEEDED, run.error_message
-    assert _scalar_rows(pg_config, "SELECT name FROM warehouse.people_copy ORDER BY id") == [
-        ("Alice",), ("Bob",)]
+    assert _scalar_rows(pg_config, "SELECT name FROM warehouse.people_copy ORDER BY id") == [("Alice",), ("Bob",)]
     assert _scalar_rows(pg_config, "SELECT to_regclass('public.users'), to_regclass('warehouse.users')") == [
-        (None, None)]
+        (None, None)
+    ]
 
 
-def test_a_destination_schema_that_does_not_exist_ends_the_run_as_a_config_error(
-    pg_config, session, tenant
-):
+def test_a_destination_schema_that_does_not_exist_ends_the_run_as_a_config_error(pg_config, session, tenant):
     conn = psycopg2.connect(**pg_config)
     conn.autocommit = True
     with conn.cursor() as cur:
@@ -1334,20 +1674,20 @@ def test_a_destination_schema_that_does_not_exist_ends_the_run_as_a_config_error
     conn.close()
 
     run = _run_pipeline(
-        session, tenant, {**pg_config, "schema": "src"}, dict(pg_config), stream="users",
+        session,
+        tenant,
+        {**pg_config, "schema": "src"},
+        dict(pg_config),
+        stream="users",
         target_config={"namespace": "never_created"},
     )
 
     assert run.status == RunStatus.CONFIG_ERROR
     assert "never_created" in run.error_message and "does not exist" in run.error_message
-    assert _scalar_rows(
-        pg_config, "SELECT count(*) FROM pg_namespace WHERE nspname = 'never_created'"
-    ) == [(0,)]
+    assert _scalar_rows(pg_config, "SELECT count(*) FROM pg_namespace WHERE nspname = 'never_created'") == [(0,)]
 
 
-def test_same_named_tables_from_two_source_schemas_land_in_two_destination_schemas(
-    pg_config, session, tenant
-):
+def test_same_named_tables_from_two_source_schemas_land_in_two_destination_schemas(pg_config, session, tenant):
     conn = psycopg2.connect(**pg_config)
     conn.autocommit = True
     with conn.cursor() as cur:
@@ -1362,15 +1702,19 @@ def test_same_named_tables_from_two_source_schemas_land_in_two_destination_schem
 
     for source_schema, target_schema in (("sales", "dst_sales"), ("archive", "dst_archive")):
         run = _run_pipeline(
-            session, tenant, dict(pg_config), dict(pg_config), stream="orders",
+            session,
+            tenant,
+            dict(pg_config),
+            dict(pg_config),
+            stream="orders",
             read_config={"namespace": source_schema},
-            target_config={"namespace": target_schema}, name=f"orders-{source_schema}",
+            target_config={"namespace": target_schema},
+            name=f"orders-{source_schema}",
         )
         assert run.status == RunStatus.SUCCEEDED, run.error_message
 
     assert _scalar_rows(pg_config, "SELECT id, total FROM dst_sales.orders ORDER BY id") == [(1, 10)]
-    assert _scalar_rows(pg_config, "SELECT id, total FROM dst_archive.orders ORDER BY id") == [
-        (1, 99), (2, 98)]
+    assert _scalar_rows(pg_config, "SELECT id, total FROM dst_archive.orders ORDER BY id") == [(1, 99), (2, 98)]
 
 
 def test_a_rebuilt_column_is_refilled_past_the_watermark_end_to_end(pg_config, session, tenant):
@@ -1385,10 +1729,15 @@ def test_a_rebuilt_column_is_refilled_past_the_watermark_end_to_end(pg_config, s
         cur.execute("CREATE TABLE src.docs (id int PRIMARY KEY, code text, updated_at timestamptz)")
         cur.execute("INSERT INTO src.docs VALUES (1, 'abc', '2026-01-01'), (2, '12', '2026-01-01')")
     run = _pipeline(session, tenant, pg_config, ReadStrategy.INCREMENTAL, "rebuild")
-    session.execute(sa.update(Pipeline).where(Pipeline.name == "rebuild").values(
-        write_mode=WriteMode.APPEND, read_config={"cursor_column": "updated_at"},
-        type_change=TypeChangePolicy.REBUILD,
-    ))
+    session.execute(
+        sa.update(Pipeline)
+        .where(Pipeline.name == "rebuild")
+        .values(
+            write_mode=WriteMode.APPEND,
+            read_config={"cursor_column": "updated_at"},
+            type_change=TypeChangePolicy.REBUILD,
+        )
+    )
     session.commit()
     run()
 
@@ -1400,14 +1749,22 @@ def test_a_rebuilt_column_is_refilled_past_the_watermark_end_to_end(pg_config, s
     second = run()
 
     kept = second.schema_changes[0]["kept_as"]
-    assert second.schema_changes == [{
-        "column": "code", "change": "kept_as", "from": "text", "to": "integer", "kept_as": kept,
-    }]
+    assert second.schema_changes == [
+        {
+            "column": "code",
+            "change": "kept_as",
+            "from": "text",
+            "to": "integer",
+            "kept_as": kept,
+        }
+    ]
     with conn.cursor() as cur:
         cur.execute(f"SELECT id, code, {kept} FROM dst.docs ORDER BY id")
         assert cur.fetchall() == [(1, 10, "abc"), (2, 20, "12")]
-        cur.execute("SELECT col_description('dst.docs'::regclass, attnum) FROM pg_attribute "
-                    "WHERE attrelid = 'dst.docs'::regclass AND attname = 'code'")
+        cur.execute(
+            "SELECT col_description('dst.docs'::regclass, attnum) FROM pg_attribute "
+            "WHERE attrelid = 'dst.docs'::regclass AND attname = 'code'"
+        )
         assert cur.fetchone()[0] is None
 
     third = run()

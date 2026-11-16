@@ -7,6 +7,9 @@ Rules for `engine/`. The reasons, measurements and incidents behind them are in 
 ```bash
 uv sync                                   # install; uv add <pkg> to add one. Never pip.
 uv run pytest tests/ -q                   # every test; Docker must be running
+uv run ruff check .                       # lint; --fix for what it can fix
+uv run ruff format .                      # format; --check in CI
+uv run pytest tests/ -q --cov=ferryman    # coverage, by hand: CI does not measure it
 uv run ferryman-worker                    # entry points (need a DB): also ferryman-scheduler, ferryman-api
 uv run ferryman-rotate-secrets [--check]  # re-encrypt the secrets table under the first FERRYMAN_SECRET_KEY
 uv run alembic upgrade head --sql         # migration SQL without a DB
@@ -26,6 +29,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
 - Type hints: `X | None`, never `Optional[X]`.
 - SQLAlchemy 2.0: `session.scalars(sa.select(...))`, never `session.query(...)`.
 - No comments except to explain a non-obvious invariant. No docstrings.
+- ruff lints and formats everything under `engine/` (`[tool.ruff]` in `pyproject.toml`, 120 columns); CI fails on either. A `# noqa` names its rule. What ruff has no rule for (docstrings, `session.query`) is in `tests/test_code_conventions.py`.
 - Enums: all in `enums.py`, as `str, enum.Enum`. `TERMINAL_RUN_STATUSES` and `ACTIVE_RUN_STATUSES` live there too. A new `RunStatus` needs no migration.
 - Cross-cutting exceptions go in `errors.py` (`PipelineConfigError`), not in a connector module.
 - `batch = []` to start a new batch, never `batch.clear()` after `iter(batch)`.

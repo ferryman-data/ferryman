@@ -10,8 +10,9 @@ Revision ID: 0035
 Revises: 0034
 Create Date: 2026-11-11
 """
-from alembic import op
+
 import sqlalchemy as sa
+from alembic import op
 
 revision = "0035"
 down_revision = "0034"
@@ -21,7 +22,9 @@ depends_on = None
 
 def upgrade() -> None:
     op.create_index(
-        "ix_pipeline_runs_succeeded", "pipeline_runs", ["pipeline_id", "queued_at"],
+        "ix_pipeline_runs_succeeded",
+        "pipeline_runs",
+        ["pipeline_id", "queued_at"],
         postgresql_where=sa.text("status = 'SUCCEEDED'"),
     )
 

@@ -66,8 +66,7 @@ def _seed_demo_schema(engine) -> None:
             "(id int PRIMARY KEY, name text NOT NULL, updated_at timestamptz DEFAULT now())"
         )
         conn.exec_driver_sql(
-            "INSERT INTO src.demo_customers (id, name) VALUES (1,'Ada'),(2,'Bo'),(3,'Cy') "
-            "ON CONFLICT DO NOTHING"
+            "INSERT INTO src.demo_customers (id, name) VALUES (1,'Ada'),(2,'Bo'),(3,'Cy') ON CONFLICT DO NOTHING"
         )
         # More tables, so several pipelines can each read their own (the wizard offers a table
         # to one pipeline per source), as the guide's screenshots do.

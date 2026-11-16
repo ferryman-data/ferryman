@@ -106,6 +106,8 @@ jobs:
           enable-cache: true
           cache-dependency-glob: engine/uv.lock
       - run: uv sync --locked
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
       # Connector, migration and end-to-end tests use Docker (testcontainers), which the
       # runner has. They skip without it locally; here a missing Docker fails the job. The
       # SQL Server suite still skips (no ODBC driver) and runs in the azure-sql job.

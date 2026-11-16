@@ -1,58 +1,78 @@
 import uuid
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from unittest.mock import MagicMock
 
 import pytest
 import sqlalchemy as sa
 
-from datetime import timedelta
-
-from ferryman.worker.executor import RunExecutor, staging_table_name
 from ferryman.connectors.base import SchemaChanges, SourceSchema, WriteResult
-from ferryman.enums import (
-    RunStatus, ReadStrategy, WriteMode, DeleteStrategy,
-    ScheduleType, PipelineStatus, Operation, TypeChangePolicy,
-)
-from ferryman.records import Record
-from ferryman.db.models.pipeline_run import PipelineRun
+from ferryman.db.models.connection import Connection
 from ferryman.db.models.pipeline import Pipeline
+from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.pipeline_slot import PipelineSlot
 from ferryman.db.models.run_claim import RunClaim
-from ferryman.db.models.connection import Connection
+from ferryman.enums import (
+    DeleteStrategy,
+    Operation,
+    PipelineStatus,
+    ReadStrategy,
+    RunStatus,
+    ScheduleType,
+    TypeChangePolicy,
+    WriteMode,
+)
 from ferryman.errors import CloudError
+from ferryman.records import Record
+from ferryman.worker.executor import RunExecutor, staging_table_name
 from tests.worker.conftest import fake_destination
 
 
 def _make_full_pipeline(session, tenant):
     sc = Connection(
         is_source=True,
-        id=uuid.uuid4(), tenant_id=tenant.id, name="src",
-        connector="fake", config={"host": "localhost"},
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="src",
+        connector="fake",
+        config={"host": "localhost"},
     )
     dc = Connection(
         is_destination=True,
-        id=uuid.uuid4(), tenant_id=tenant.id, name="dst",
-        connector="fake", config={"host": "localhost"},
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="dst",
+        connector="fake",
+        config={"host": "localhost"},
     )
     session.add_all([sc, dc])
     session.flush()
 
     p = Pipeline(
-        id=uuid.uuid4(), tenant_id=tenant.id, name="exec-test",
-        source_config_id=sc.id, destination_config_id=dc.id,
-        stream="users", read_strategy=ReadStrategy.FULL_LOAD,
-        primary_key_columns=["id"], write_mode=WriteMode.MERGE,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="exec-test",
+        source_config_id=sc.id,
+        destination_config_id=dc.id,
+        stream="users",
+        read_strategy=ReadStrategy.FULL_LOAD,
+        primary_key_columns=["id"],
+        write_mode=WriteMode.MERGE,
         delete_strategy=DeleteStrategy.SOFT_DELETE,
-        schedule_type=ScheduleType.MANUAL, status=PipelineStatus.ACTIVE,
+        schedule_type=ScheduleType.MANUAL,
+        status=PipelineStatus.ACTIVE,
     )
     session.add(p)
     session.flush()
 
     run = PipelineRun(
-        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=p.id,
-        status=RunStatus.CLAIMED, queued_at=datetime.now(timezone.utc),
-        worker_id="batch-worker-0", claim_token=uuid.uuid4(),
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        pipeline_id=p.id,
+        status=RunStatus.CLAIMED,
+        queued_at=datetime.now(timezone.utc),
+        worker_id="batch-worker-0",
+        claim_token=uuid.uuid4(),
     )
     session.add(run)
     session.commit()
@@ -66,31 +86,47 @@ def _make_full_pipeline(session, tenant):
 def _make_incremental_pipeline(session, tenant, write_mode=WriteMode.MERGE, read_config=None):
     sc = Connection(
         is_source=True,
-        id=uuid.uuid4(), tenant_id=tenant.id, name="isrc",
-        connector="fake", config={"host": "localhost"},
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="isrc",
+        connector="fake",
+        config={"host": "localhost"},
     )
     dc = Connection(
         is_destination=True,
-        id=uuid.uuid4(), tenant_id=tenant.id, name="idst",
-        connector="fake", config={"host": "localhost"},
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="idst",
+        connector="fake",
+        config={"host": "localhost"},
     )
     session.add_all([sc, dc])
     session.flush()
     p = Pipeline(
-        id=uuid.uuid4(), tenant_id=tenant.id, name="inc-test",
-        source_config_id=sc.id, destination_config_id=dc.id,
-        stream="users", read_strategy=ReadStrategy.INCREMENTAL,
-        primary_key_columns=["id"], write_mode=write_mode,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="inc-test",
+        source_config_id=sc.id,
+        destination_config_id=dc.id,
+        stream="users",
+        read_strategy=ReadStrategy.INCREMENTAL,
+        primary_key_columns=["id"],
+        write_mode=write_mode,
         delete_strategy=DeleteStrategy.IGNORE,
         read_config={"cursor_column": "updated_at"} if read_config is None else read_config,
-        schedule_type=ScheduleType.MANUAL, status=PipelineStatus.ACTIVE,
+        schedule_type=ScheduleType.MANUAL,
+        status=PipelineStatus.ACTIVE,
     )
     session.add(p)
     session.flush()
     run = PipelineRun(
-        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=p.id,
-        status=RunStatus.CLAIMED, queued_at=datetime.now(timezone.utc),
-        worker_id="batch-worker-0", claim_token=uuid.uuid4(),
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        pipeline_id=p.id,
+        status=RunStatus.CLAIMED,
+        queued_at=datetime.now(timezone.utc),
+        worker_id="batch-worker-0",
+        claim_token=uuid.uuid4(),
     )
     session.add(run)
     session.commit()
@@ -101,7 +137,8 @@ def _make_incremental_pipeline(session, tenant, write_mode=WriteMode.MERGE, read
 
 def _ts_rec(rid, name, ts):
     return Record(
-        stream="users", data={"id": rid, "name": name, "updated_at": ts},
+        stream="users",
+        data={"id": rid, "name": name, "updated_at": ts},
         extracted_at=datetime.now(timezone.utc),
     )
 
@@ -128,20 +165,21 @@ def _inc_registry(records, write_result=None):
 def _make_fake_source(records=None):
     src = MagicMock()
     src.supported_strategies = [ReadStrategy.FULL_LOAD, ReadStrategy.INCREMENTAL]
-    src.discover.return_value = SourceSchema(
-        stream="users", columns={"id": "integer", "name": "varchar"}
-    )
+    src.discover.return_value = SourceSchema(stream="users", columns={"id": "integer", "name": "varchar"})
     src.replica_identity_columns.return_value = None
     src.extracted_full_snapshot.return_value = False
     src.discovery_checkpoint.return_value = None
-    src.extract.return_value = iter(records or [
-        Record(
-            stream="users", data={"id": 1, "name": "Alice"},
-            extracted_at=datetime.now(timezone.utc),
-        ),
-    ])
+    src.extract.return_value = iter(
+        records
+        or [
+            Record(
+                stream="users",
+                data={"id": 1, "name": "Alice"},
+                extracted_at=datetime.now(timezone.utc),
+            ),
+        ]
+    )
     return src
-
 
 
 def _run_to_success(session, tenant, mocker, fake_src=None, fake_dst=None):
@@ -149,8 +187,8 @@ def _run_to_success(session, tenant, mocker, fake_src=None, fake_dst=None):
     pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
     registry = MagicMock()
     registry.get_source.return_value = fake_src or _make_fake_source()
-    registry.get_destination.return_value = fake_dst or fake_destination(written=
-        WriteResult(records_written=1, records_skipped=0, bytes_written=0)
+    registry.get_destination.return_value = fake_dst or fake_destination(
+        written=WriteResult(records_written=1, records_skipped=0, bytes_written=0)
     )
     RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=100).execute(run.id)
     session.refresh(run)
@@ -230,8 +268,8 @@ def test_a_run_for_a_paused_pipeline_still_executes(session, tenant):
     session.commit()
     registry = MagicMock()
     registry.get_source.return_value = _make_fake_source()
-    registry.get_destination.return_value = fake_destination(written=
-        WriteResult(records_written=1, records_skipped=0, bytes_written=0)
+    registry.get_destination.return_value = fake_destination(
+        written=WriteResult(records_written=1, records_skipped=0, bytes_written=0)
     )
 
     RunExecutor(session=session, registry=registry, worker_id="batch-worker-0").execute(run.id)
@@ -280,8 +318,9 @@ def test_shutdown_is_noticed_between_records_not_only_when_a_batch_fills(session
     registry.get_source.return_value = src
     registry.get_destination.return_value = fake_destination()
 
-    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0",
-                batch_size=1000, shutdown=flag).execute(run.id)
+    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=1000, shutdown=flag).execute(
+        run.id
+    )
 
     session.refresh(run)
     assert pulled == [1], "stopped at the first record after the flag, not after a full batch"
@@ -292,10 +331,16 @@ def test_a_succeeded_run_records_what_the_merge_inserted_updated_and_deleted(ses
     pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
     registry = MagicMock()
     registry.get_source.return_value = _make_fake_source()
-    registry.get_destination.return_value = fake_destination(written=WriteResult(
-        records_written=5, records_skipped=0, bytes_written=0,
-        records_inserted=3, records_updated=2, records_deleted=4,
-    ))
+    registry.get_destination.return_value = fake_destination(
+        written=WriteResult(
+            records_written=5,
+            records_skipped=0,
+            bytes_written=0,
+            records_inserted=3,
+            records_updated=2,
+            records_deleted=4,
+        )
+    )
 
     RunExecutor(session=session, registry=registry, worker_id="w", batch_size=100).execute(run.id)
 
@@ -308,8 +353,8 @@ def test_a_destination_that_cannot_split_its_writes_leaves_the_counts_unknown(se
     pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
     registry = MagicMock()
     registry.get_source.return_value = _make_fake_source()
-    registry.get_destination.return_value = fake_destination(written=
-        WriteResult(records_written=1, records_skipped=0, bytes_written=0)
+    registry.get_destination.return_value = fake_destination(
+        written=WriteResult(records_written=1, records_skipped=0, bytes_written=0)
     )
 
     RunExecutor(session=session, registry=registry, worker_id="w", batch_size=100).execute(run.id)
@@ -330,8 +375,10 @@ def test_executor_succeeds(session, tenant):
     registry.get_destination.return_value = fake_dst
 
     executor = RunExecutor(
-        session=session, registry=registry,
-        worker_id="batch-worker-0", batch_size=100,
+        session=session,
+        registry=registry,
+        worker_id="batch-worker-0",
+        batch_size=100,
     )
     executor.execute(run.id)
 
@@ -351,9 +398,7 @@ def test_executor_fails_on_source_error(session, tenant):
     fake_src = MagicMock()
     fake_src.discovery_checkpoint.return_value = None
     fake_src.supported_strategies = [ReadStrategy.FULL_LOAD, ReadStrategy.INCREMENTAL]
-    fake_src.discover.return_value = SourceSchema(
-        stream="users", columns={"id": "integer"}
-    )
+    fake_src.discover.return_value = SourceSchema(stream="users", columns={"id": "integer"})
     fake_src.extract.side_effect = RuntimeError("connection refused")
 
     registry = MagicMock()
@@ -361,8 +406,10 @@ def test_executor_fails_on_source_error(session, tenant):
     registry.get_destination.return_value = fake_destination()
 
     executor = RunExecutor(
-        session=session, registry=registry,
-        worker_id="batch-worker-0", batch_size=100,
+        session=session,
+        registry=registry,
+        worker_id="batch-worker-0",
+        batch_size=100,
     )
     executor.execute(run.id)
 
@@ -388,12 +435,17 @@ def _take_over(session, run_id, worker_id="worker-B"):
     token = uuid.uuid4()
     session.execute(sa.delete(RunClaim).where(RunClaim.run_id == run_id))
     session.execute(
-        sa.update(PipelineRun).where(PipelineRun.id == run_id)
+        sa.update(PipelineRun)
+        .where(PipelineRun.id == run_id)
         .values(status=RunStatus.CLAIMED, worker_id=worker_id, claim_token=token)
     )
-    session.execute(sa.insert(RunClaim).values(
-        run_id=run_id, worker_id=worker_id, claimed_at=datetime.now(timezone.utc),
-    ))
+    session.execute(
+        sa.insert(RunClaim).values(
+            run_id=run_id,
+            worker_id=worker_id,
+            claimed_at=datetime.now(timezone.utc),
+        )
+    )
     session.commit()
     return token
 
@@ -401,9 +453,7 @@ def _take_over(session, run_id, worker_id="worker-B"):
 def test_executor_writes_nothing_once_its_claim_is_taken_over(session, tenant):
     pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
     fake_dst = fake_destination()
-    fake_dst.merge_to_final.side_effect = lambda **kw: (
-        _take_over(session, run.id), WriteResult(1, 0, 0)
-    )[1]
+    fake_dst.merge_to_final.side_effect = lambda **kw: (_take_over(session, run.id), WriteResult(1, 0, 0))[1]
     registry = MagicMock()
     registry.get_source.return_value = _make_fake_source()
     registry.get_destination.return_value = fake_dst
@@ -510,8 +560,11 @@ def test_an_edit_landing_mid_run_does_not_change_how_the_run_applies(session, te
 
     def edit(*_):
         session.execute(
-            sa.update(Pipeline).where(Pipeline.id == pipeline.id).values(
-                read_strategy=ReadStrategy.CDC, delete_strategy=DeleteStrategy.HARD_DELETE,
+            sa.update(Pipeline)
+            .where(Pipeline.id == pipeline.id)
+            .values(
+                read_strategy=ReadStrategy.CDC,
+                delete_strategy=DeleteStrategy.HARD_DELETE,
                 primary_key_columns=["other"],
             )
         )
@@ -528,7 +581,8 @@ def test_an_edit_landing_mid_run_does_not_change_how_the_run_applies(session, te
     fake_dst.apply_changes.assert_not_called()
     kwargs = fake_dst.merge_to_final.call_args.kwargs
     assert (kwargs["primary_key_columns"], kwargs["delete_strategy"]) == (
-        ["id"], DeleteStrategy.SOFT_DELETE,
+        ["id"],
+        DeleteStrategy.SOFT_DELETE,
     )
     session.expire_all()
     assert session.get(PipelineRun, run.id).status == RunStatus.SUCCEEDED
@@ -537,6 +591,7 @@ def test_an_edit_landing_mid_run_does_not_change_how_the_run_applies(session, te
 def _stopping(flag):
     def write(*_):
         flag.set()
+
     return write
 
 
@@ -557,8 +612,9 @@ def test_shutdown_during_extraction_hands_the_run_back(session, tenant):
     registry.get_source.return_value = _make_fake_source(records=records)
     registry.get_destination.return_value = fake_dst
 
-    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=1,
-                shutdown=flag).execute(run.id)
+    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=1, shutdown=flag).execute(
+        run.id
+    )
 
     fake_dst.merge_to_final.assert_not_called()
     fake_dst.close.assert_called_once()
@@ -575,7 +631,8 @@ def test_a_run_whose_token_was_cleared_before_execute_is_left_alone(session, ten
     pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
     session.execute(sa.delete(RunClaim).where(RunClaim.run_id == run.id))
     session.execute(
-        sa.update(PipelineRun).where(PipelineRun.id == run.id)
+        sa.update(PipelineRun)
+        .where(PipelineRun.id == run.id)
         .values(status=RunStatus.CANCELED, claim_token=None, worker_id=None)
     )
     session.commit()
@@ -600,7 +657,8 @@ def test_shutdown_after_losing_the_claim_leaves_the_new_owners_run_alone(session
     def reclaimed_elsewhere(*_):
         flag.set()
         session.execute(
-            sa.update(PipelineRun).where(PipelineRun.id == run.id)
+            sa.update(PipelineRun)
+            .where(PipelineRun.id == run.id)
             .values(claim_token=theirs, worker_id="other", status=RunStatus.RUNNING)
         )
         session.commit()
@@ -612,8 +670,9 @@ def test_shutdown_after_losing_the_claim_leaves_the_new_owners_run_alone(session
     registry.get_source.return_value = _make_fake_source(records=records)
     registry.get_destination.return_value = fake_dst
 
-    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=1,
-                shutdown=flag).execute(run.id)
+    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=1, shutdown=flag).execute(
+        run.id
+    )
 
     session.expire_all()
     run = session.get(PipelineRun, run.id)
@@ -632,8 +691,7 @@ def test_shutdown_during_the_merge_lets_it_finish(session, tenant):
     registry.get_source.return_value = _make_fake_source()
     registry.get_destination.return_value = fake_dst
 
-    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0",
-                shutdown=flag).execute(run.id)
+    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", shutdown=flag).execute(run.id)
 
     session.refresh(run)
     assert run.status == RunStatus.SUCCEEDED
@@ -671,7 +729,8 @@ def test_live_run_survives_the_stale_claim_sweep_during_a_long_merge(file_sessio
     session, tenant = file_session
     pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
     session.execute(
-        sa.update(RunClaim).where(RunClaim.run_id == run.id)
+        sa.update(RunClaim)
+        .where(RunClaim.run_id == run.id)
         .values(claimed_at=datetime.now(timezone.utc) - timedelta(seconds=700))
     )
     session.commit()
@@ -681,9 +740,7 @@ def test_live_run_survives_the_stale_claim_sweep_during_a_long_merge(file_sessio
         time.sleep(1.5)
         with Session(session.get_bind()) as sched_session:
             SchedulerService(sched_session, stale_claim_threshold_seconds=1).tick()
-            swept["status"] = sched_session.scalar(
-                sa.select(PipelineRun.status).where(PipelineRun.id == run.id)
-            )
+            swept["status"] = sched_session.scalar(sa.select(PipelineRun.status).where(PipelineRun.id == run.id))
         return WriteResult(1, 0, 0)
 
     fake_dst = fake_destination()
@@ -693,7 +750,9 @@ def test_live_run_survives_the_stale_claim_sweep_during_a_long_merge(file_sessio
     registry.get_destination.return_value = fake_dst
 
     RunExecutor(
-        session=session, registry=registry, worker_id="batch-worker-0",
+        session=session,
+        registry=registry,
+        worker_id="batch-worker-0",
         heartbeat_interval_seconds=0.1,
     ).execute(run.id)
 
@@ -701,7 +760,6 @@ def test_live_run_survives_the_stale_claim_sweep_during_a_long_merge(file_sessio
     session.expire_all()
     assert session.get(PipelineRun, run.id).status == RunStatus.SUCCEEDED
     assert session.get(RunClaim, run.id) is None
-
 
 
 def test_the_heartbeat_keeps_the_worker_live_through_a_long_merge(file_session):
@@ -726,19 +784,21 @@ def test_the_heartbeat_keeps_the_worker_live_through_a_long_merge(file_session):
     registry.get_destination.return_value = fake_dst
 
     RunExecutor(
-        session=session, registry=registry, worker_id="batch-worker-0",
-        heartbeat_interval_seconds=0.1, progress=progress,
+        session=session,
+        registry=registry,
+        worker_id="batch-worker-0",
+        heartbeat_interval_seconds=0.1,
+        progress=progress,
     ).execute(run.id)
 
     assert progress.beat.call_count >= 3
+
 
 def test_incremental_first_run_no_cursor_then_writes_checkpoint(session, tenant):
     pipeline, run, sc, dc = _make_incremental_pipeline(session, tenant)
     t1 = datetime(2026, 1, 1, tzinfo=timezone.utc)
     t2 = datetime(2026, 1, 2, tzinfo=timezone.utc)
-    registry, fake_src, _ = _inc_registry(
-        [_ts_rec(1, "Alice", t1), _ts_rec(2, "Bob", t2)], WriteResult(2, 0, 0)
-    )
+    registry, fake_src, _ = _inc_registry([_ts_rec(1, "Alice", t1), _ts_rec(2, "Bob", t2)], WriteResult(2, 0, 0))
     executor = RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=100)
     executor.execute(run.id)
 
@@ -752,12 +812,15 @@ def test_incremental_first_run_no_cursor_then_writes_checkpoint(session, tenant)
     assert run.checkpoint_data == {"cursor_column": "updated_at", "cursor_value": t2.isoformat()}
 
 
-@pytest.mark.parametrize("low, high, stored", [
-    (date(2026, 1, 1), date(2026, 1, 2), "2026-01-02"),
-    (Decimal("1.50"), Decimal("12345678901234567.0123456789"), "12345678901234567.0123456789"),
-    (time(9, 0), time(17, 30, 0, 250000), "17:30:00.250000"),
-    (uuid.UUID(int=1), uuid.UUID(int=2), str(uuid.UUID(int=2))),
-])
+@pytest.mark.parametrize(
+    "low, high, stored",
+    [
+        (date(2026, 1, 1), date(2026, 1, 2), "2026-01-02"),
+        (Decimal("1.50"), Decimal("12345678901234567.0123456789"), "12345678901234567.0123456789"),
+        (time(9, 0), time(17, 30, 0, 250000), "17:30:00.250000"),
+        (uuid.UUID(int=1), uuid.UUID(int=2), str(uuid.UUID(int=2))),
+    ],
+)
 def test_incremental_checkpoints_every_cursor_type(session, tenant, low, high, stored):
     # H-06: only datetime was serialized; a date or numeric cursor raised TypeError on the
     # SUCCEEDED commit, after the merge had already been written, so every run reloaded
@@ -794,9 +857,7 @@ def test_incremental_server_text_never_becomes_the_watermark(session, tenant, or
 def test_incremental_unserializable_cursor_is_a_config_error_before_merge(session, tenant):
     # psycopg2 returns bytea as memoryview, which can't be stored as a watermark.
     pipeline, run, sc, dc = _make_incremental_pipeline(session, tenant)
-    registry, _, fake_dst = _inc_registry(
-        [_ts_rec(1, "a", memoryview(b"\x00\x01"))], WriteResult(1, 0, 0)
-    )
+    registry, _, fake_dst = _inc_registry([_ts_rec(1, "a", memoryview(b"\x00\x01"))], WriteResult(1, 0, 0))
     RunExecutor(session=session, registry=registry, worker_id="batch-worker-0").execute(run.id)
     session.refresh(run)
     assert run.status == RunStatus.CONFIG_ERROR
@@ -820,8 +881,11 @@ def test_incremental_second_run_loads_prior_checkpoint(session, tenant):
     pipeline, run, sc, dc = _make_incremental_pipeline(session, tenant)
     t_prev = datetime(2026, 1, 5, tzinfo=timezone.utc)
     prior = PipelineRun(
-        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
-        status=RunStatus.SUCCEEDED, queued_at=datetime.now(timezone.utc) - timedelta(hours=1),
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        pipeline_id=pipeline.id,
+        status=RunStatus.SUCCEEDED,
+        queued_at=datetime.now(timezone.utc) - timedelta(hours=1),
         checkpoint_data={"cursor_column": "updated_at", "cursor_value": t_prev.isoformat()},
     )
     session.add(prior)
@@ -847,8 +911,11 @@ def test_incremental_zero_rows_carries_watermark_forward(session, tenant):
     pipeline, run, sc, dc = _make_incremental_pipeline(session, tenant)
     t_prev = datetime(2026, 1, 5, tzinfo=timezone.utc)
     prior = PipelineRun(
-        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
-        status=RunStatus.SUCCEEDED, queued_at=datetime.now(timezone.utc) - timedelta(hours=1),
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        pipeline_id=pipeline.id,
+        status=RunStatus.SUCCEEDED,
+        queued_at=datetime.now(timezone.utc) - timedelta(hours=1),
         checkpoint_data={"cursor_column": "updated_at", "cursor_value": t_prev.isoformat()},
     )
     session.add(prior)
@@ -877,9 +944,7 @@ def test_incremental_failed_run_does_not_write_checkpoint(session, tenant):
 def test_incremental_cursor_column_missing_from_the_source_is_a_config_error(session, tenant):
     # M-06: a typo'd cursor column was never checked against discover(); max_cursor stayed
     # None, so every run silently re-read the whole table and reported SUCCEEDED.
-    pipeline, run, sc, dc = _make_incremental_pipeline(
-        session, tenant, read_config={"cursor_column": "updated_att"}
-    )
+    pipeline, run, sc, dc = _make_incremental_pipeline(session, tenant, read_config={"cursor_column": "updated_att"})
     registry, fake_src, fake_dst = _inc_registry([_ts_rec(1, "a", datetime.now(timezone.utc))])
     RunExecutor(session=session, registry=registry, worker_id="batch-worker-0").execute(run.id)
     session.refresh(run)
@@ -914,12 +979,22 @@ def test_executor_cdc_calls_apply_changes(session, tenant):
     fake_src.supported_strategies = [ReadStrategy.CDC]
     fake_src.replica_identity_columns.return_value = {"id"}
     fake_src.discover.return_value = SourceSchema(stream="users", columns={"id": "integer"})
-    fake_src.extract.return_value = iter([
-        Record(stream="users", data={"id": 1, "name": "A"}, extracted_at=datetime.now(timezone.utc),
-               operation=Operation.INSERT),
-        Record(stream="users", data={"id": 2, "name": "B"}, extracted_at=datetime.now(timezone.utc),
-               operation=Operation.DELETE),
-    ])
+    fake_src.extract.return_value = iter(
+        [
+            Record(
+                stream="users",
+                data={"id": 1, "name": "A"},
+                extracted_at=datetime.now(timezone.utc),
+                operation=Operation.INSERT,
+            ),
+            Record(
+                stream="users",
+                data={"id": 2, "name": "B"},
+                extracted_at=datetime.now(timezone.utc),
+                operation=Operation.DELETE,
+            ),
+        ]
+    )
     fake_src.checkpoint.return_value = None
     fake_dst = fake_destination()
     fake_dst.apply_changes.return_value = WriteResult(1, 0, 0)
@@ -946,8 +1021,11 @@ def test_executor_cdc_loads_and_persists_lsn_checkpoint(session, tenant):
     session.commit()
 
     prior = PipelineRun(
-        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
-        status=RunStatus.SUCCEEDED, queued_at=datetime.now(timezone.utc) - timedelta(hours=1),
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        pipeline_id=pipeline.id,
+        status=RunStatus.SUCCEEDED,
+        queued_at=datetime.now(timezone.utc) - timedelta(hours=1),
         checkpoint_data={"lsn": 100},
     )
     session.add(prior)
@@ -958,10 +1036,16 @@ def test_executor_cdc_loads_and_persists_lsn_checkpoint(session, tenant):
     fake_src.supported_strategies = [ReadStrategy.CDC]
     fake_src.replica_identity_columns.return_value = {"id"}
     fake_src.discover.return_value = SourceSchema(stream="users", columns={"id": "integer"})
-    fake_src.extract.return_value = iter([
-        Record(stream="users", data={"id": 1, "name": "A"}, extracted_at=datetime.now(timezone.utc),
-               operation=Operation.INSERT),
-    ])
+    fake_src.extract.return_value = iter(
+        [
+            Record(
+                stream="users",
+                data={"id": 1, "name": "A"},
+                extracted_at=datetime.now(timezone.utc),
+                operation=Operation.INSERT,
+            ),
+        ]
+    )
     fake_src.checkpoint.return_value = {"lsn": 200}
     fake_dst = fake_destination()
     fake_dst.apply_changes.return_value = WriteResult(1, 0, 0)
@@ -990,11 +1074,16 @@ def test_executor_applies_change_tracking_and_saves_its_version(session, tenant)
     pipeline.read_strategy = ReadStrategy.CHANGE_TRACKING
     pipeline.write_mode = WriteMode.MERGE
     pipeline.delete_strategy = DeleteStrategy.HARD_DELETE
-    session.add(PipelineRun(
-        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
-        status=RunStatus.SUCCEEDED, queued_at=datetime.now(timezone.utc) - timedelta(hours=1),
-        checkpoint_data={"version": 7},
-    ))
+    session.add(
+        PipelineRun(
+            id=uuid.uuid4(),
+            tenant_id=tenant.id,
+            pipeline_id=pipeline.id,
+            status=RunStatus.SUCCEEDED,
+            queued_at=datetime.now(timezone.utc) - timedelta(hours=1),
+            checkpoint_data={"version": 7},
+        )
+    )
     session.commit()
 
     fake_src = MagicMock()
@@ -1002,13 +1091,17 @@ def test_executor_applies_change_tracking_and_saves_its_version(session, tenant)
     fake_src.supported_strategies = [ReadStrategy.CHANGE_TRACKING]
     fake_src.cdc_prerequisite_problems.return_value = []
     fake_src.discover.return_value = SourceSchema(
-        stream="users", columns={"id": "integer"}, not_null={"id"}, primary_key=["id"],
+        stream="users",
+        columns={"id": "integer"},
+        not_null={"id"},
+        primary_key=["id"],
     )
     fake_src.has_unique_key.return_value = True
-    fake_src.extract.return_value = iter([
-        Record(stream="users", data={"id": 2}, extracted_at=datetime.now(timezone.utc),
-               operation=Operation.DELETE),
-    ])
+    fake_src.extract.return_value = iter(
+        [
+            Record(stream="users", data={"id": 2}, extracted_at=datetime.now(timezone.utc), operation=Operation.DELETE),
+        ]
+    )
     fake_src.extracted_full_snapshot.return_value = True
     fake_src.checkpoint.return_value = {"version": 9}
     fake_dst = fake_destination()
@@ -1035,10 +1128,11 @@ def test_executor_handles_binary_column_values(session, tenant):
     fake_src.discovery_checkpoint.return_value = None
     fake_src.supported_strategies = [ReadStrategy.FULL_LOAD, ReadStrategy.INCREMENTAL]
     fake_src.discover.return_value = SourceSchema(stream="users", columns={"id": "integer", "blob": "bytea"})
-    fake_src.extract.return_value = iter([
-        Record(stream="users", data={"id": 1, "blob": b"\x00\x01\x02"},
-               extracted_at=datetime.now(timezone.utc)),
-    ])
+    fake_src.extract.return_value = iter(
+        [
+            Record(stream="users", data={"id": 1, "blob": b"\x00\x01\x02"}, extracted_at=datetime.now(timezone.utc)),
+        ]
+    )
     fake_dst = fake_destination(written=WriteResult(1, 0, 0))
     registry = MagicMock()
     registry.get_source.return_value = fake_src
@@ -1173,7 +1267,10 @@ def test_executor_refuses_another_tenants_secret(session, tenant):
     registry.get_destination.return_value = fake_dst
 
     executor = RunExecutor(
-        session=session, registry=registry, worker_id="batch-worker-0", batch_size=100,
+        session=session,
+        registry=registry,
+        worker_id="batch-worker-0",
+        batch_size=100,
         secret_resolver=DbSecretResolver(session, fernet),
     )
     executor.execute(run.id)
@@ -1192,7 +1289,11 @@ def _with_cloud_credential(session, tenant, sc, fernet):
     session.add(secret)
     session.flush()
     credential = CloudCredential(
-        tenant_id=tenant.id, name="prod", provider="azure", secret_id=secret.id, access_roles=[],
+        tenant_id=tenant.id,
+        name="prod",
+        provider="azure",
+        secret_id=secret.id,
+        access_roles=[],
         settings={"directory_id": "contoso.onmicrosoft.com", "client_id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"},
     )
     session.add(credential)
@@ -1229,7 +1330,10 @@ def test_a_run_signs_in_with_a_token_from_the_connection_s_cloud_credential(sess
     registry.get_source.return_value = fake_src
     registry.get_destination.return_value = fake_destination(written=WriteResult(1, 0, 100))
     RunExecutor(
-        session=session, registry=registry, worker_id="batch-worker-0", batch_size=100,
+        session=session,
+        registry=registry,
+        worker_id="batch-worker-0",
+        batch_size=100,
         secret_resolver=DbSecretResolver(session, fernet),
     ).execute(run.id)
 
@@ -1252,8 +1356,10 @@ def test_executor_fails_on_unknown_connector(session, tenant):
     registry.get_source.side_effect = KeyError("Source connector not found: fake")
 
     executor = RunExecutor(
-        session=session, registry=registry,
-        worker_id="batch-worker-0", batch_size=100,
+        session=session,
+        registry=registry,
+        worker_id="batch-worker-0",
+        batch_size=100,
     )
     executor.execute(run.id)  # must not raise
 
@@ -1271,9 +1377,13 @@ def test_executor_fails_when_pipeline_missing(session, tenant):
     session.commit()
     session.execute(sa.text("PRAGMA foreign_keys=OFF"))
     run = PipelineRun(
-        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=uuid.uuid4(),
-        status=RunStatus.CLAIMED, queued_at=datetime.now(timezone.utc),
-        worker_id="batch-worker-0", claim_token=uuid.uuid4(),
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        pipeline_id=uuid.uuid4(),
+        status=RunStatus.CLAIMED,
+        queued_at=datetime.now(timezone.utc),
+        worker_id="batch-worker-0",
+        claim_token=uuid.uuid4(),
     )
     session.add(run)
     session.commit()
@@ -1283,8 +1393,10 @@ def test_executor_fails_when_pipeline_missing(session, tenant):
 
     registry = MagicMock()
     executor = RunExecutor(
-        session=session, registry=registry,
-        worker_id="batch-worker-0", batch_size=100,
+        session=session,
+        registry=registry,
+        worker_id="batch-worker-0",
+        batch_size=100,
     )
     executor.execute(run.id)  # must not raise
 
@@ -1302,7 +1414,8 @@ def test_executor_batches_large_extraction(session, tenant):
     # 3 records with batch_size=2 — exercises the full-batch path
     records = [
         Record(
-            stream="users", data={"id": i, "name": f"User{i}"},
+            stream="users",
+            data={"id": i, "name": f"User{i}"},
             extracted_at=datetime.now(timezone.utc),
         )
         for i in range(1, 4)
@@ -1315,8 +1428,10 @@ def test_executor_batches_large_extraction(session, tenant):
     registry.get_destination.return_value = fake_dst
 
     executor = RunExecutor(
-        session=session, registry=registry,
-        worker_id="batch-worker-0", batch_size=2,
+        session=session,
+        registry=registry,
+        worker_id="batch-worker-0",
+        batch_size=2,
     )
     executor.execute(run.id)
 
@@ -1335,7 +1450,8 @@ def test_executor_batches_large_extraction(session, tenant):
 def _users(count: int) -> list[Record]:
     return [
         Record(
-            stream="users", data={"id": i, "name": f"User{i}"},
+            stream="users",
+            data={"id": i, "name": f"User{i}"},
             extracted_at=datetime.now(timezone.utc),
         )
         for i in range(1, count + 1)
@@ -1349,9 +1465,7 @@ def _run_with_staging_probe(session, tenant, count, *, preset=0, fail_on_call=No
     seen = []
 
     def probe(*args):
-        seen.append(session.scalar(
-            sa.select(PipelineRun.records_extracted).where(PipelineRun.id == run.id)
-        ))
+        seen.append(session.scalar(sa.select(PipelineRun.records_extracted).where(PipelineRun.id == run.id)))
         if fail_on_call is not None and len(seen) == fail_on_call:
             raise RuntimeError("staging failed")
 
@@ -1361,7 +1475,10 @@ def _run_with_staging_probe(session, tenant, count, *, preset=0, fail_on_call=No
     registry.get_source.return_value = _make_fake_source(records=_users(count))
     registry.get_destination.return_value = fake_dst
     RunExecutor(
-        session=session, registry=registry, worker_id="batch-worker-0", batch_size=2,
+        session=session,
+        registry=registry,
+        worker_id="batch-worker-0",
+        batch_size=2,
     ).execute(run.id)
     session.expire_all()
     return session.get(PipelineRun, run.id), seen
@@ -1486,8 +1603,7 @@ def test_without_a_target_the_destination_writes_the_stream_as_before(session, t
 
 
 def test_a_target_namespace_that_differs_from_the_destination_connections_is_a_config_error(session, tenant):
-    run, dst = _run_with_target(
-        session, tenant, {"namespace": "archive"}, dest_config={"schema": "public"})
+    run, dst = _run_with_target(session, tenant, {"namespace": "archive"}, dest_config={"schema": "public"})
 
     assert run.status == RunStatus.CONFIG_ERROR
     assert "public" in run.error_message and "archive" in run.error_message
@@ -1629,8 +1745,11 @@ def test_incremental_ignores_checkpoint_from_a_different_cursor_column(session, 
     pipeline, run, sc, dc = _make_incremental_pipeline(session, tenant)
     t_prev = datetime(2026, 1, 5, tzinfo=timezone.utc)
     prior = PipelineRun(
-        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
-        status=RunStatus.SUCCEEDED, queued_at=datetime.now(timezone.utc) - timedelta(hours=1),
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        pipeline_id=pipeline.id,
+        status=RunStatus.SUCCEEDED,
+        queued_at=datetime.now(timezone.utc) - timedelta(hours=1),
         checkpoint_data={"cursor_column": "updated_at", "cursor_value": t_prev.isoformat()},
     )
     session.add(prior)
@@ -1650,11 +1769,16 @@ def test_incremental_reads_no_watermark_from_before_its_connection_moved(session
     # #161: switched to FULL_LOAD, moved (no restart for FULL_LOAD), then back to INCREMENTAL on
     # the same cursor: the old place's watermark would skip every row of the new place below it.
     pipeline, run, sc, dc = _make_incremental_pipeline(session, tenant)
-    session.add(PipelineRun(
-        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
-        status=RunStatus.SUCCEEDED, queued_at=datetime.now(timezone.utc) - timedelta(hours=2),
-        checkpoint_data={"cursor_column": "updated_at", "cursor_value": "2026-01-05T00:00:00+00:00"},
-    ))
+    session.add(
+        PipelineRun(
+            id=uuid.uuid4(),
+            tenant_id=tenant.id,
+            pipeline_id=pipeline.id,
+            status=RunStatus.SUCCEEDED,
+            queued_at=datetime.now(timezone.utc) - timedelta(hours=2),
+            checkpoint_data={"cursor_column": "updated_at", "cursor_value": "2026-01-05T00:00:00+00:00"},
+        )
+    )
     pipeline.moved_at = datetime.now(timezone.utc) - timedelta(hours=1)
     session.commit()
 
@@ -1683,6 +1807,7 @@ def _failing_commits(session, monkeypatch, failures):
 
     def arm():
         state["left"] = failures
+
     return arm
 
 
@@ -1691,6 +1816,7 @@ def _extract_then_fail(arm):
         arm()
         raise RuntimeError("source blew up mid-extract")
         yield  # pragma: no cover
+
     return extract
 
 
@@ -1765,10 +1891,19 @@ def test_a_succeeded_run_is_counted_with_the_rows_it_moved(session, tenant):
         "timed": _metric("ferryman_run_duration_seconds_count", outcome="succeeded"),
         **{k: _metric("ferryman_rows_total", kind=k) for k in ("extracted", "inserted", "updated", "deleted")},
     }
-    run = _run_for_metrics(session, tenant, _make_fake_source(), WriteResult(
-        records_written=5, records_skipped=0, bytes_written=0,
-        records_inserted=3, records_updated=2, records_deleted=4,
-    ))
+    run = _run_for_metrics(
+        session,
+        tenant,
+        _make_fake_source(),
+        WriteResult(
+            records_written=5,
+            records_skipped=0,
+            bytes_written=0,
+            records_inserted=3,
+            records_updated=2,
+            records_deleted=4,
+        ),
+    )
     assert run.status == RunStatus.SUCCEEDED
     assert _metric("ferryman_runs_finished_total", outcome="succeeded") == before["succeeded"] + 1
     assert _metric("ferryman_run_duration_seconds_count", outcome="succeeded") == before["timed"] + 1
@@ -1781,9 +1916,18 @@ def test_a_count_the_metrics_refuse_does_not_fail_a_run_that_succeeded(session, 
     # handler rewrote the run as FAILED, to be retried and alerted on with its data current (#247).
     failed = _metric("ferryman_runs_finished_total", outcome="failed")
     updated = _metric("ferryman_rows_total", kind="updated")
-    run = _run_for_metrics(session, tenant, _make_fake_source(), WriteResult(
-        records_written=1, records_skipped=0, bytes_written=0, records_inserted=-1, records_updated=10,
-    ))
+    run = _run_for_metrics(
+        session,
+        tenant,
+        _make_fake_source(),
+        WriteResult(
+            records_written=1,
+            records_skipped=0,
+            bytes_written=0,
+            records_inserted=-1,
+            records_updated=10,
+        ),
+    )
     assert run.status == RunStatus.SUCCEEDED and run.error_message is None
     assert _metric("ferryman_runs_finished_total", outcome="failed") == failed
     # The count that is known still counts, and the unknown one is stored as unknown: a -1 on
@@ -1871,7 +2015,6 @@ def test_a_misconfigured_run_is_counted_as_a_config_error(session, tenant):
     assert _metric("ferryman_runs_finished_total", outcome="config_error") == before + 1
 
 
-
 def test_a_run_logs_with_its_run_and_pipeline_ids_and_drops_them_after(session, tenant):
     from ferryman.logs import _context
 
@@ -1940,8 +2083,11 @@ def _blocked_until_canceled(session, tenant, *, pipeline_limit=None, worker_limi
     registry.get_source.return_value = _make_fake_source()
     registry.get_destination.return_value = fake_dst
     RunExecutor(
-        session=session, registry=registry, worker_id="w",
-        heartbeat_interval_seconds=0.1, run_timeout_seconds=worker_limit,
+        session=session,
+        registry=registry,
+        worker_id="w",
+        heartbeat_interval_seconds=0.1,
+        run_timeout_seconds=worker_limit,
     ).execute(run.id)
     session.expire_all()
     return session.get(PipelineRun, run.id), fake_dst
@@ -1982,7 +2128,8 @@ def test_canceling_a_run_interrupts_the_call_it_is_blocked_in(file_session, mock
         # What cancel_run does, from another connection, while the merge is in flight.
         with Session(session.get_bind()) as other:
             other.execute(
-                sa.update(PipelineRun).where(PipelineRun.id == run.id)
+                sa.update(PipelineRun)
+                .where(PipelineRun.id == run.id)
                 .values(status=RunStatus.CANCELED, claim_token=None)
             )
             other.execute(sa.delete(RunClaim).where(RunClaim.run_id == run.id))
@@ -2001,7 +2148,10 @@ def test_canceling_a_run_interrupts_the_call_it_is_blocked_in(file_session, mock
     failed = _metric("ferryman_runs_finished_total", outcome="failed")
 
     RunExecutor(
-        session=session, registry=registry, worker_id="w", heartbeat_interval_seconds=0.1,
+        session=session,
+        registry=registry,
+        worker_id="w",
+        heartbeat_interval_seconds=0.1,
     ).execute(run.id)
 
     session.expire_all()
@@ -2029,8 +2179,11 @@ def test_a_run_inside_its_limit_is_not_touched(file_session):
     registry.get_source.return_value = _make_fake_source()
     registry.get_destination.return_value = fake_dst
     RunExecutor(
-        session=session, registry=registry, worker_id="w",
-        heartbeat_interval_seconds=0.05, run_timeout_seconds=60,
+        session=session,
+        registry=registry,
+        worker_id="w",
+        heartbeat_interval_seconds=0.05,
+        run_timeout_seconds=60,
     ).execute(run.id)
     session.expire_all()
     assert session.get(PipelineRun, run.id).status == RunStatus.SUCCEEDED
@@ -2046,12 +2199,18 @@ def test_a_time_limit_reads_in_hours_minutes_and_seconds(seconds, text):
 
 # Restart from the beginning or a past run --------------------------------------------------
 
+
 def _with_prior_watermark(session, tenant, pipeline, value):
-    session.add(PipelineRun(
-        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
-        status=RunStatus.SUCCEEDED, queued_at=datetime.now(timezone.utc) - timedelta(hours=1),
-        checkpoint_data={"cursor_column": "updated_at", "cursor_value": value},
-    ))
+    session.add(
+        PipelineRun(
+            id=uuid.uuid4(),
+            tenant_id=tenant.id,
+            pipeline_id=pipeline.id,
+            status=RunStatus.SUCCEEDED,
+            queued_at=datetime.now(timezone.utc) - timedelta(hours=1),
+            checkpoint_data={"cursor_column": "updated_at", "cursor_value": value},
+        )
+    )
     session.commit()
 
 
@@ -2092,10 +2251,17 @@ def test_a_restart_from_the_beginning_reads_past_no_watermark_and_is_then_cleare
 def test_a_rewind_reads_past_the_chosen_run_s_watermark(session, tenant):
     pipeline, run, _, _ = _make_incremental_pipeline(session, tenant)
     _with_prior_watermark(session, tenant, pipeline, "2026-01-05T00:00:00+00:00")
-    _restart(session, pipeline, {
-        "from": "run", "run_id": str(uuid.uuid4()), "cursor_column": "updated_at",
-        "cursor_value": "2026-01-01T00:00:00+00:00", "completed_at": "2026-01-01T00:05:00+00:00",
-    })
+    _restart(
+        session,
+        pipeline,
+        {
+            "from": "run",
+            "run_id": str(uuid.uuid4()),
+            "cursor_column": "updated_at",
+            "cursor_value": "2026-01-01T00:00:00+00:00",
+            "completed_at": "2026-01-01T00:05:00+00:00",
+        },
+    )
     registry, fake_src, _ = _inc_registry([], WriteResult(0, 0, 0))
 
     RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=100).execute(run.id)
@@ -2142,10 +2308,17 @@ def test_a_restart_set_again_during_the_run_is_not_cleared_by_it(session, tenant
 
 def test_a_rewind_on_a_cursor_column_the_pipeline_no_longer_reads_is_a_config_error(session, tenant):
     pipeline, run, _, _ = _make_incremental_pipeline(session, tenant)
-    rid = _restart(session, pipeline, {
-        "from": "run", "run_id": str(uuid.uuid4()), "cursor_column": "created_at",
-        "cursor_value": "2026-01-01T00:00:00+00:00", "completed_at": "2026-01-01T00:05:00+00:00",
-    })
+    rid = _restart(
+        session,
+        pipeline,
+        {
+            "from": "run",
+            "run_id": str(uuid.uuid4()),
+            "cursor_column": "created_at",
+            "cursor_value": "2026-01-01T00:00:00+00:00",
+            "completed_at": "2026-01-01T00:05:00+00:00",
+        },
+    )
     registry, fake_src, _ = _inc_registry([])
 
     RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=100).execute(run.id)
@@ -2161,11 +2334,16 @@ def _cdc_run(session, tenant):
     pipeline, run, _, _ = _make_full_pipeline(session, tenant)
     pipeline.read_strategy = ReadStrategy.CDC
     pipeline.delete_strategy = DeleteStrategy.HARD_DELETE
-    session.add(PipelineRun(
-        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
-        status=RunStatus.SUCCEEDED, queued_at=datetime.now(timezone.utc) - timedelta(hours=1),
-        checkpoint_data={"lsn": 100},
-    ))
+    session.add(
+        PipelineRun(
+            id=uuid.uuid4(),
+            tenant_id=tenant.id,
+            pipeline_id=pipeline.id,
+            status=RunStatus.SUCCEEDED,
+            queued_at=datetime.now(timezone.utc) - timedelta(hours=1),
+            checkpoint_data={"lsn": 100},
+        )
+    )
     session.commit()
     fake_src = MagicMock()
     fake_src.discovery_checkpoint.return_value = None
@@ -2198,10 +2376,17 @@ def test_a_cdc_restart_from_the_beginning_re_snapshots(session, tenant):
 
 def test_a_cdc_pipeline_can_t_rewind_to_a_past_run(session, tenant):
     pipeline, run, registry, fake_src = _cdc_run(session, tenant)
-    _restart(session, pipeline, {
-        "from": "run", "run_id": str(uuid.uuid4()), "cursor_column": "updated_at",
-        "cursor_value": "x", "completed_at": "2026-01-01T00:05:00+00:00",
-    })
+    _restart(
+        session,
+        pipeline,
+        {
+            "from": "run",
+            "run_id": str(uuid.uuid4()),
+            "cursor_column": "updated_at",
+            "cursor_value": "x",
+            "completed_at": "2026-01-01T00:05:00+00:00",
+        },
+    )
 
     RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=100).execute(run.id)
 
@@ -2217,17 +2402,23 @@ def test_a_rebuild_still_owed_makes_the_run_read_in_full_and_merge_the_refill(se
     # The rebuilt column is NULL in rows the watermark would skip, so the run reads past it.
     pipeline, run, sc, dc = _make_incremental_pipeline(session, tenant, write_mode=WriteMode.APPEND)
     t_prev = datetime(2026, 1, 5, tzinfo=timezone.utc)
-    session.add(PipelineRun(
-        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
-        status=RunStatus.SUCCEEDED, queued_at=datetime.now(timezone.utc) - timedelta(hours=1),
-        checkpoint_data={"cursor_column": "updated_at", "cursor_value": t_prev.isoformat()},
-    ))
+    session.add(
+        PipelineRun(
+            id=uuid.uuid4(),
+            tenant_id=tenant.id,
+            pipeline_id=pipeline.id,
+            status=RunStatus.SUCCEEDED,
+            queued_at=datetime.now(timezone.utc) - timedelta(hours=1),
+            checkpoint_data={"cursor_column": "updated_at", "cursor_value": t_prev.isoformat()},
+        )
+    )
     pipeline.type_change = TypeChangePolicy.REBUILD
     session.commit()
     registry, fake_src, fake_dst = _inc_registry([], WriteResult(0, 0, 0))
     fake_dst.prepare_staging_table.return_value = SchemaChanges(
-        changes=[{"column": "name", "change": "kept_as", "from": "text", "to": "integer",
-                  "kept_as": "name_before_20261028"}],
+        changes=[
+            {"column": "name", "change": "kept_as", "from": "text", "to": "integer", "kept_as": "name_before_20261028"}
+        ],
         refill=["name"],
     )
 
@@ -2253,9 +2444,13 @@ def test_a_column_leaving_the_source_is_recorded_once_and_kept_on_the_pipeline(s
 
     def run_once():
         run = PipelineRun(
-            id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
-            status=RunStatus.CLAIMED, queued_at=datetime.now(timezone.utc),
-            worker_id="batch-worker-0", claim_token=uuid.uuid4(),
+            id=uuid.uuid4(),
+            tenant_id=tenant.id,
+            pipeline_id=pipeline.id,
+            status=RunStatus.CLAIMED,
+            queued_at=datetime.now(timezone.utc),
+            worker_id="batch-worker-0",
+            claim_token=uuid.uuid4(),
         )
         session.add(run)
         session.commit()
@@ -2289,8 +2484,8 @@ def test_a_failing_cleanup_keeps_the_columns_no_longer_in_the_source(session, te
     fake_dst = fake_destination(written=WriteResult(records_written=1, records_skipped=0, bytes_written=0))
     fake_dst.prepare_staging_table.return_value = SchemaChanges(not_in_source=["legacy"])
     fake_src = _make_fake_source()
-    getattr(fake_dst if failing == "cleanup_stale_staging_tables" else fake_src, failing).side_effect = (
-        RuntimeError("must be owner of table")
+    getattr(fake_dst if failing == "cleanup_stale_staging_tables" else fake_src, failing).side_effect = RuntimeError(
+        "must be owner of table"
     )
     registry = MagicMock()
     registry.get_source.return_value = fake_src

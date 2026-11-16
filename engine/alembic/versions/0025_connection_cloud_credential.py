@@ -9,8 +9,9 @@ Revision ID: 0025
 Revises: 0024
 Create Date: 2026-10-26
 """
-from alembic import op
+
 import sqlalchemy as sa
+from alembic import op
 
 revision = "0025"
 down_revision = "0024"
@@ -24,8 +25,11 @@ def upgrade() -> None:
     for table in _TABLES:
         op.add_column(table, sa.Column("cloud_credential_id", sa.Uuid(), nullable=True))
         op.create_foreign_key(
-            f"{table}_cloud_credential_id_fkey", table, "cloud_credentials",
-            ["cloud_credential_id"], ["id"],
+            f"{table}_cloud_credential_id_fkey",
+            table,
+            "cloud_credentials",
+            ["cloud_credential_id"],
+            ["id"],
         )
 
 

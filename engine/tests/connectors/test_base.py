@@ -1,10 +1,10 @@
+from collections.abc import Iterator
 from datetime import datetime, timezone
-from typing import Iterator
 
 import pytest
 
-from ferryman.connectors.base import BaseSource, BaseDestination, SourceSchema, WriteResult
-from ferryman.enums import ReadStrategy, WriteMode, DeleteStrategy
+from ferryman.connectors.base import BaseDestination, BaseSource, SourceSchema, WriteResult
+from ferryman.enums import DeleteStrategy, ReadStrategy, WriteMode
 from ferryman.errors import PipelineConfigError
 from ferryman.records import Record
 
@@ -40,7 +40,9 @@ class ConcreteDestination(BaseDestination):
     def connect(self, config: dict) -> None:
         pass
 
-    def prepare_staging_table(self, staging_table: str, stream: str, current_schema: SourceSchema, primary_key_columns: list[str]) -> None:
+    def prepare_staging_table(
+        self, staging_table: str, stream: str, current_schema: SourceSchema, primary_key_columns: list[str]
+    ) -> None:
         pass
 
     def write_staging(self, staging_table: str, records: Iterator[Record]) -> None:
@@ -136,9 +138,7 @@ def test_secret_fields_from_schema():
     }
     src = ConcreteSource()
     src.config_schema = schema
-    secret_fields = [
-        k for k, v in schema["properties"].items() if v.get("x-secret")
-    ]
+    secret_fields = [k for k, v in schema["properties"].items() if v.get("x-secret")]
     assert secret_fields == ["password"]
 
 

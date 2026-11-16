@@ -1,5 +1,6 @@
 import os
 import signal
+
 from ferryman.worker.signals import ShutdownFlag, install_signal_handler
 
 

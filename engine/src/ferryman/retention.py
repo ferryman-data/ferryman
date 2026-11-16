@@ -53,23 +53,17 @@ def purge_runs(session: Session, cutoff: datetime, limit: int = PURGE_BATCH) -> 
     ).all()
     if ids:
         session.execute(
-            sa.delete(PipelineRun)
-            .where(PipelineRun.id.in_(ids))
-            .execution_options(synchronize_session=False)
+            sa.delete(PipelineRun).where(PipelineRun.id.in_(ids)).execution_options(synchronize_session=False)
         )
     session.commit()
     return len(ids)
 
 
 def purge_audit(session: Session, cutoff: datetime, limit: int = PURGE_BATCH) -> int:
-    ids = session.scalars(
-        sa.select(AuditEvent.id).where(AuditEvent.created_at < cutoff).limit(limit)
-    ).all()
+    ids = session.scalars(sa.select(AuditEvent.id).where(AuditEvent.created_at < cutoff).limit(limit)).all()
     if ids:
         session.execute(
-            sa.delete(AuditEvent)
-            .where(AuditEvent.id.in_(ids))
-            .execution_options(synchronize_session=False)
+            sa.delete(AuditEvent).where(AuditEvent.id.in_(ids)).execution_options(synchronize_session=False)
         )
     session.commit()
     return len(ids)
@@ -84,9 +78,7 @@ def purge_deliveries(session: Session, cutoff: datetime, limit: int = PURGE_BATC
     ).all()
     if ids:
         session.execute(
-            sa.delete(AlertDelivery)
-            .where(AlertDelivery.id.in_(ids))
-            .execution_options(synchronize_session=False)
+            sa.delete(AlertDelivery).where(AlertDelivery.id.in_(ids)).execution_options(synchronize_session=False)
         )
     session.commit()
     return len(ids)

@@ -1,4 +1,3 @@
-
 from cryptography.fernet import InvalidToken
 from fastapi import HTTPException
 from sqlalchemy import select
@@ -83,8 +82,12 @@ def create_credential(db, fernet, tenant_id, body) -> CloudCredential:
     access_roles = check_access_roles(db, tenant_id, body.access_roles)
     secret = _store_secret(db, fernet, tenant_id, name, body.secret)
     row = CloudCredential(
-        tenant_id=tenant_id, name=name, provider=body.provider, settings=settings,
-        secret_id=secret.id, access_roles=access_roles,
+        tenant_id=tenant_id,
+        name=name,
+        provider=body.provider,
+        settings=settings,
+        secret_id=secret.id,
+        access_roles=access_roles,
     )
     db.add(row)
     _commit_unique(db)
@@ -145,7 +148,8 @@ def test_credential(db, fernet, tenant_id, credential_id) -> dict:
     except InvalidToken:
         # FERRYMAN_SECRET_KEY changed since the secret was stored: it has to be entered again.
         return {
-            "ok": False, "identity": None,
+            "ok": False,
+            "identity": None,
             "error": "The stored secret can't be decrypted with any key in FERRYMAN_SECRET_KEY; enter it again",
         }
     try:

@@ -162,7 +162,7 @@ def test_pipeline_run_scheduled_for_unique(session, tenant, source_config, dest_
     # Terminal statuses, so only the scheduled_for index (not the one-active-run one) applies.
     _make_run(session, p, scheduled_for=scheduled, status=RunStatus.SUCCEEDED)
 
-    with pytest.raises(Exception):
+    with pytest.raises(sa.exc.IntegrityError):
         _make_run(session, p, id=uuid.uuid4(), scheduled_for=scheduled, status=RunStatus.FAILED)
 
 
@@ -207,6 +207,6 @@ def test_run_claim_unique_violation(session, tenant, source_config, dest_config)
     session.add(RunClaim(run_id=r.id, worker_id="worker-0", claimed_at=datetime.now(timezone.utc)))
     session.commit()
 
-    with pytest.raises(Exception):
+    with pytest.raises(sa.exc.IntegrityError):
         session.add(RunClaim(run_id=r.id, worker_id="worker-1", claimed_at=datetime.now(timezone.utc)))
         session.flush()

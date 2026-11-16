@@ -15,7 +15,12 @@ from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.run_claim import RunClaim
 from ferryman.db.models.tenant import Tenant
 from ferryman.enums import (
-    DeleteStrategy, PipelineStatus, ReadStrategy, RunStatus, ScheduleType, WriteMode,
+    DeleteStrategy,
+    PipelineStatus,
+    ReadStrategy,
+    RunStatus,
+    ScheduleType,
+    WriteMode,
 )
 from ferryman.worker.heartbeat import ClaimHeartbeat
 
@@ -38,15 +43,27 @@ def _claimed_run(engine, token):
         sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=t.id, name="s", connector="fake", config={})
         dc = Connection(is_destination=True, id=uuid.uuid4(), tenant_id=t.id, name="d", connector="fake", config={})
         p = Pipeline(
-            id=uuid.uuid4(), tenant_id=t.id, name="p", source_config_id=sc.id,
-            destination_config_id=dc.id, stream="users", read_strategy=ReadStrategy.FULL_LOAD,
-            primary_key_columns=["id"], write_mode=WriteMode.MERGE,
-            delete_strategy=DeleteStrategy.IGNORE, schedule_type=ScheduleType.MANUAL,
+            id=uuid.uuid4(),
+            tenant_id=t.id,
+            name="p",
+            source_config_id=sc.id,
+            destination_config_id=dc.id,
+            stream="users",
+            read_strategy=ReadStrategy.FULL_LOAD,
+            primary_key_columns=["id"],
+            write_mode=WriteMode.MERGE,
+            delete_strategy=DeleteStrategy.IGNORE,
+            schedule_type=ScheduleType.MANUAL,
             status=PipelineStatus.ACTIVE,
         )
         run = PipelineRun(
-            id=uuid.uuid4(), tenant_id=t.id, pipeline_id=p.id, status=RunStatus.RUNNING,
-            worker_id="w", claim_token=token, queued_at=datetime.now(timezone.utc),
+            id=uuid.uuid4(),
+            tenant_id=t.id,
+            pipeline_id=p.id,
+            status=RunStatus.RUNNING,
+            worker_id="w",
+            claim_token=token,
+            queued_at=datetime.now(timezone.utc),
         )
         # In FK order: with no relationship() declared, add_all doesn't order the inserts.
         for row in (t, sc, dc, p, run):
@@ -151,9 +168,7 @@ def test_the_thread_reports_each_beat_even_one_that_failed(file_engine, monkeypa
     token = uuid.uuid4()
     run_id = _claimed_run(file_engine, token)
     reported = []
-    hb = ClaimHeartbeat(
-        file_engine, run_id, token, interval_seconds=0.05, on_beat=lambda: reported.append(1)
-    )
+    hb = ClaimHeartbeat(file_engine, run_id, token, interval_seconds=0.05, on_beat=lambda: reported.append(1))
 
     def failing():
         raise sa.exc.OperationalError("UPDATE", {}, Exception("connection reset"))
@@ -243,7 +258,11 @@ def test_a_lost_claim_cancels_the_runs_calls_once_and_the_thread_stops(file_engi
     canceled = []
     # Another token: the run was canceled or reclaimed.
     hb = ClaimHeartbeat(
-        file_engine, run_id, uuid.uuid4(), interval_seconds=0.02, on_lost=lambda: canceled.append(1),
+        file_engine,
+        run_id,
+        uuid.uuid4(),
+        interval_seconds=0.02,
+        on_lost=lambda: canceled.append(1),
     )
     hb.start()
     time.sleep(0.3)
@@ -258,9 +277,13 @@ def test_past_its_deadline_the_thread_stops_the_run_cancels_once_and_goes_quiet(
     run_id = _claimed_run(file_engine, token)
     canceled, beats = [], []
     hb = ClaimHeartbeat(
-        file_engine, run_id, token, interval_seconds=0.02,
+        file_engine,
+        run_id,
+        token,
+        interval_seconds=0.02,
         on_beat=lambda: beats.append(1),
-        deadline=time.monotonic() + 0.1, timeout_message="too long",
+        deadline=time.monotonic() + 0.1,
+        timeout_message="too long",
         on_timeout=lambda: canceled.append(1),
     )
     hb.start()
@@ -285,8 +308,13 @@ def test_a_run_finished_before_its_deadline_is_not_canceled(file_engine, mocker)
         s.commit()
     canceled = []
     hb = ClaimHeartbeat(
-        file_engine, run_id, token, interval_seconds=0.02,
-        deadline=time.monotonic(), timeout_message="x", on_timeout=lambda: canceled.append(1),
+        file_engine,
+        run_id,
+        token,
+        interval_seconds=0.02,
+        deadline=time.monotonic(),
+        timeout_message="x",
+        on_timeout=lambda: canceled.append(1),
     )
     hb.start()
     time.sleep(0.2)

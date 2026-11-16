@@ -4,9 +4,9 @@ import json
 import logging
 import re
 import uuid
+from collections.abc import Iterator
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
-from typing import Iterator
 
 from ferryman import cloud
 from ferryman.connectors.base import (
@@ -149,7 +149,7 @@ def _catalog_type(type_name: str, max_length: int, precision: int, scale: int) -
     # as decimal, the one name the destination's type comparisons use.
     formatted = _format_type(type_name, max_length, precision, scale)
     if type_name.lower() == "numeric":
-        return "numeric" + formatted[len("decimal"):]
+        return "numeric" + formatted[len("decimal") :]
     return formatted
 
 
@@ -259,9 +259,7 @@ class AzureSqlDestination(BaseDestination):
     name = "azuresql"
     display_name = "SQL Server / Azure SQL"
     supported_write_modes = [WriteMode.APPEND, WriteMode.MERGE, WriteMode.REPLACE]
-    supported_delete_strategies = [
-        DeleteStrategy.IGNORE, DeleteStrategy.HARD_DELETE, DeleteStrategy.SOFT_DELETE
-    ]
+    supported_delete_strategies = [DeleteStrategy.IGNORE, DeleteStrategy.HARD_DELETE, DeleteStrategy.SOFT_DELETE]
     database_settings = {"server": None, "port": 1433, "database": None}
     names_ignore_case = True
     namespace_key = "schema"
@@ -418,7 +416,8 @@ class AzureSqlDestination(BaseDestination):
 
     def list_namespaces(self) -> list[str]:
         return [
-            name for (name,) in self._rows(
+            name
+            for (name,) in self._rows(
                 "SELECT name FROM sys.schemas "
                 "WHERE name NOT IN ('sys', 'INFORMATION_SCHEMA', 'guest') "
                 "AND name NOT LIKE 'db[_]%' ORDER BY name"
@@ -433,12 +432,17 @@ class AzureSqlDestination(BaseDestination):
             "(SELECT SUM(p.rows) FROM sys.partitions p WHERE p.object_id = t.object_id AND p.index_id IN (0, 1)) "
             "FROM sys.tables t JOIN sys.schemas s ON s.schema_id = t.schema_id "
             "WHERE s.name = ? AND t.is_ms_shipped = 0 AND LEFT(t.name, ?) <> ? ORDER BY t.name",
-            _CURATED_TS, _CURATED_DELETED, namespace, len(_STAGING_PREFIX), _STAGING_PREFIX,
+            _CURATED_TS,
+            _CURATED_DELETED,
+            namespace,
+            len(_STAGING_PREFIX),
+            _STAGING_PREFIX,
         )
         self._conn.rollback()
         return [
             CatalogTable(name=name, ferryman=curated == 2, rows=None if count is None else int(count))
-            for name, curated, count in rows if name.startswith(prefix)
+            for name, curated, count in rows
+            if name.startswith(prefix)
         ], False
 
     def describe_table(self, namespace: str, table: str) -> TableDescription | None:
@@ -446,7 +450,8 @@ class AzureSqlDestination(BaseDestination):
             "SELECT t.object_id, (SELECT SUM(p.rows) FROM sys.partitions p "
             "WHERE p.object_id = t.object_id AND p.index_id IN (0, 1)) "
             "FROM sys.tables t JOIN sys.schemas s ON s.schema_id = t.schema_id WHERE s.name = ? AND t.name = ?",
-            namespace, table,
+            namespace,
+            table,
         )
         if not found:
             self._conn.rollback()
@@ -463,7 +468,8 @@ class AzureSqlDestination(BaseDestination):
             )
         ]
         key = [
-            name for (name,) in self._rows(
+            name
+            for (name,) in self._rows(
                 "SELECT c.name FROM sys.indexes i "
                 "JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id "
                 "JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id "
@@ -474,7 +480,9 @@ class AzureSqlDestination(BaseDestination):
         self._conn.rollback()
         # Its size needs VIEW DATABASE STATE, which a destination's login seldom has: left out.
         return TableDescription(
-            columns=columns, key=key, ferryman=set(_CURATED) <= {c.name for c in columns},
+            columns=columns,
+            key=key,
+            ferryman=set(_CURATED) <= {c.name for c in columns},
             rows=None if count is None else int(count),
         )
 
@@ -532,11 +540,13 @@ class AzureSqlDestination(BaseDestination):
 
     def _marks(self, schema: str, table: str) -> dict[str, str]:
         return {
-            name: value for name, value in self._rows(
+            name: value
+            for name, value in self._rows(
                 "SELECT c.name, CAST(ep.value AS nvarchar(4000)) FROM sys.extended_properties ep "
                 "JOIN sys.columns c ON c.object_id = ep.major_id AND c.column_id = ep.minor_id "
                 "WHERE ep.class = 1 AND ep.name = ? AND ep.major_id = OBJECT_ID(?)",
-                _MARK, self._ident(schema, table),
+                _MARK,
+                self._ident(schema, table),
             )
         }
 
@@ -545,7 +555,11 @@ class AzureSqlDestination(BaseDestination):
         self._run(
             f"EXEC {proc} @name = ?, @value = ?, @level0type = N'SCHEMA', @level0name = ?, "
             "@level1type = N'TABLE', @level1name = ?, @level2type = N'COLUMN', @level2name = ?",
-            _MARK, value, schema, table, column,
+            _MARK,
+            value,
+            schema,
+            table,
+            column,
         )
         existing[column] = value
 
@@ -557,7 +571,10 @@ class AzureSqlDestination(BaseDestination):
                     "EXEC sp_dropextendedproperty @name = ?, @level0type = N'SCHEMA', "
                     "@level0name = ?, @level1type = N'TABLE', @level1name = ?, "
                     "@level2type = N'COLUMN', @level2name = ?",
-                    _MARK, schema, table, column,
+                    _MARK,
+                    schema,
+                    table,
+                    column,
                 )
 
     def _column_def(self, name: str, sqltype: str, nullable: bool, collation: str | None = None) -> str:
@@ -577,8 +594,7 @@ class AzureSqlDestination(BaseDestination):
         for column in current_schema.columns:
             if column.startswith("_dr_"):
                 raise PipelineConfigError(
-                    f"source has a column named {column}; the _dr_ prefix is reserved for "
-                    f"Ferryman's staging columns"
+                    f"source has a column named {column}; the _dr_ prefix is reserved for Ferryman's staging columns"
                 )
         for curated in _CURATED:
             if curated in current_schema.columns:
@@ -613,11 +629,14 @@ class AzureSqlDestination(BaseDestination):
                 defs = []
                 for name, src_type in current_schema.columns.items():
                     key = name in pk
-                    defs.append(self._column_def(
-                        name, _target_type(src_type, key=key),
-                        nullable=not key and name not in current_schema.not_null,
-                        collation=_KEY_COLLATION if key else None,
-                    ))
+                    defs.append(
+                        self._column_def(
+                            name,
+                            _target_type(src_type, key=key),
+                            nullable=not key and name not in current_schema.not_null,
+                            collation=_KEY_COLLATION if key else None,
+                        )
+                    )
                 defs += [
                     f"{_qi(_CURATED_TS)} datetimeoffset(6) NOT NULL DEFAULT SYSDATETIMEOFFSET()",
                     f"{_qi(_CURATED_DELETED)} datetimeoffset(6) NULL",
@@ -676,7 +695,9 @@ class AzureSqlDestination(BaseDestination):
                     )
                 info = existing[name]
                 self._alter(
-                    schema, table, name,
+                    schema,
+                    table,
+                    name,
                     self._column_def(name, target, info["nullable"], info["collation"]),
                     f"widen it from {current} to {target}",
                 )
@@ -685,9 +706,9 @@ class AzureSqlDestination(BaseDestination):
                 # The destination column already holds every value of the source's.
                 pass
             else:
-                changes.append(self._rebuild(
-                    schema, table, name, existing, target, pk, type_change, set(source_schema.columns)
-                ))
+                changes.append(
+                    self._rebuild(schema, table, name, existing, target, pk, type_change, set(source_schema.columns))
+                )
                 if changes[-1]["change"] == "kept_as":
                     added.add(name)
 
@@ -705,13 +726,19 @@ class AzureSqlDestination(BaseDestination):
                     # Postgres.
                     continue
                 self._alter(
-                    schema, table, name, self._column_def(name, info["type"], False, info["collation"]),
+                    schema,
+                    table,
+                    name,
+                    self._column_def(name, info["type"], False, info["collation"]),
                     "make it NOT NULL, as at the source",
                 )
                 changes.append({"column": name, "change": "not_null_set"})
             elif not src_nn and not info["nullable"]:
                 self._alter(
-                    schema, table, name, self._column_def(name, info["type"], True, info["collation"]),
+                    schema,
+                    table,
+                    name,
+                    self._column_def(name, info["type"], True, info["collation"]),
                     "let it hold NULL, as at the source",
                 )
                 changes.append({"column": name, "change": "not_null_dropped"})
@@ -720,16 +747,19 @@ class AzureSqlDestination(BaseDestination):
             if name in source_schema.columns or name in pk or name in _CURATED or info["nullable"]:
                 continue
             self._alter(
-                schema, table, name, self._column_def(name, info["type"], True, info["collation"]),
+                schema,
+                table,
+                name,
+                self._column_def(name, info["type"], True, info["collation"]),
                 "let it hold NULL now that the source no longer has it",
             )
 
         marks = self._marks(schema, table)
         refill = [c for c in source_schema.columns if (marks.get(c) or "").startswith(_REFILLING)]
         not_in_source = [
-            c for c in self._columns(schema, table)
-            if c not in source_schema.columns and c not in _CURATED
-            and not (marks.get(c) or "").startswith(_KEPT)
+            c
+            for c in self._columns(schema, table)
+            if c not in source_schema.columns and c not in _CURATED and not (marks.get(c) or "").startswith(_KEPT)
         ]
         return SchemaChanges(changes=changes, refill=refill, not_in_source=not_in_source)
 
@@ -827,7 +857,9 @@ class AzureSqlDestination(BaseDestination):
         else:
             change = "widened"
         self._alter(
-            schema, table, name,
+            schema,
+            table,
+            name,
             self._column_def(name, new_type, info["nullable"], _KEY_COLLATION if text else info["collation"]),
             f"a key column ({new_type})",
         )
@@ -849,14 +881,16 @@ class AzureSqlDestination(BaseDestination):
             "JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id "
             "JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id "
             "WHERE i.object_id = OBJECT_ID(?) AND i.name = ? AND ic.is_included_column = 0",
-            final, index,
+            final,
+            index,
         )
         cols = [r[1] for r in rows]
         if not rows or (sorted(cols) == sorted(pk) and rows[0][2] and not rows[0][3]):
             return
         if self._rows(
             "SELECT TOP 1 1 FROM sys.foreign_keys WHERE referenced_object_id = OBJECT_ID(?) AND key_index_id = ?",
-            final, rows[0][0],
+            final,
+            rows[0][0],
         ):
             raise PipelineConfigError(
                 f"{schema}.{table}'s index {index}, Ferryman's unique index on an earlier key "
@@ -886,8 +920,7 @@ class AzureSqlDestination(BaseDestination):
         name = rows[0][0]
         old_cols = [r[1] for r in rows]
         loosened = [
-            c for c in old_cols
-            if c not in pk and (c not in source_schema.columns or c not in source_schema.not_null)
+            c for c in old_cols if c not in pk and (c not in source_schema.columns or c not in source_schema.not_null)
         ]
         if set(pk) <= set(old_cols) and not loosened:
             return None
@@ -975,13 +1008,17 @@ class AzureSqlDestination(BaseDestination):
         if name in marks:
             marks[kept] = marks.pop(name)
         self._set_mark(
-            schema, table, kept,
+            schema,
+            table,
+            kept,
             f"{_KEPT}: the values of {name} before its type changed from {current} to {target}.",
             marks,
         )
         self._run(f"ALTER TABLE {final} ADD {self._column_def(name, target, True)}")
         self._set_mark(
-            schema, table, name,
+            schema,
+            table,
+            name,
             f"{_REFILLING} from the source after its type changed; cleared by the next run that fills it.",
             marks,
         )
@@ -993,9 +1030,7 @@ class AzureSqlDestination(BaseDestination):
         if first is None:
             return
         pyodbc = self._pyodbc()
-        data_cols = [
-            c for c in self._columns(self._schema, staging_table) if not c.startswith("_dr_")
-        ]
+        data_cols = [c for c in self._columns(self._schema, staging_table) if not c.startswith("_dr_")]
         all_cols = data_cols + ["_dr_extracted_at", "_dr_operation", "_dr_absent"]
         rows = []
         for r in itertools.chain([first], records):
@@ -1036,8 +1071,9 @@ class AzureSqlDestination(BaseDestination):
             out += f" COLLATE {info['collation']}"
         return out
 
-    def _latest(self, staging_table: str, final_cols: dict, data_cols, pk, where: str = "1 = 1",
-                extra: str = "") -> None:
+    def _latest(
+        self, staging_table: str, final_cols: dict, data_cols, pk, where: str = "1 = 1", extra: str = ""
+    ) -> None:
         # #dr_latest: one row per key, the newest by staging order, every column converted to the
         # final table's type and collation, so it compares with the final table's directly.
         staging = self._staging(staging_table)
@@ -1062,8 +1098,7 @@ class AzureSqlDestination(BaseDestination):
                     f"TRY_CONVERT({final_cols[c]['type']}, {_qi(c)}{_style(final_cols[c]['type'])}) IS NULL"
                 ):
                     raise PipelineConfigError(
-                        f"A value of column {c} doesn't fit the destination column's type, "
-                        f"{final_cols[c]['type']}."
+                        f"A value of column {c} doesn't fit the destination column's type, {final_cols[c]['type']}."
                     )
             raise
 
@@ -1092,9 +1127,7 @@ class AzureSqlDestination(BaseDestination):
         for c, n, cond in checks:
             if self._rows(f"SELECT TOP 1 1 FROM {staging} WHERE {cond}"):
                 unit = "characters" if _base(final_cols[c]["type"]) in ("nvarchar", "nchar") else "bytes"
-                raise PipelineConfigError(
-                    f"A value of column {c} is longer than the destination column's {n} {unit}."
-                )
+                raise PipelineConfigError(f"A value of column {c} is longer than the destination column's {n} {unit}.")
 
     def _check_characters(self, staging: str, final_cols: dict, data_cols) -> None:
         # CONVERT into a code page stores a character it lacks as another letter or "?", without
@@ -1155,9 +1188,7 @@ class AzureSqlDestination(BaseDestination):
             return 0
         sets = ", ".join(f"{_qi(c)} = COALESCE(f.{_qi(c)}, l.{_qi(c)})" for c in fill)
         gaps = " OR ".join(f"(f.{_qi(c)} IS NULL AND l.{_qi(c)} IS NOT NULL)" for c in fill)
-        return self._run(
-            f"UPDATE f SET {sets} FROM {final} f JOIN #dr_latest l ON {self._match(pk)} WHERE {gaps}"
-        )
+        return self._run(f"UPDATE f SET {sets} FROM {final} f JOIN #dr_latest l ON {self._match(pk)} WHERE {gaps}")
 
     def merge_to_final(
         self,
@@ -1178,11 +1209,13 @@ class AzureSqlDestination(BaseDestination):
             (staged,) = self._rows(f"SELECT COUNT_BIG(*) FROM {staging}")[0]
             # The empty-snapshot guard, as on Postgres.
             removes_rows = write_mode == WriteMode.REPLACE or delete_strategy in (
-                DeleteStrategy.HARD_DELETE, DeleteStrategy.SOFT_DELETE
+                DeleteStrategy.HARD_DELETE,
+                DeleteStrategy.SOFT_DELETE,
             )
             if staged == 0 and removes_rows:
                 self._refuse_an_empty_snapshot(
-                    final, f"{schema}.{table}",
+                    final,
+                    f"{schema}.{table}",
                     soft=write_mode != WriteMode.REPLACE and delete_strategy == DeleteStrategy.SOFT_DELETE,
                 )
 
@@ -1198,7 +1231,8 @@ class AzureSqlDestination(BaseDestination):
                     # A key in this snapshot is live again.
                     sets.append(f"{_qi(_CURATED_DELETED)} = NULL")
                 differs = self._differs(
-                    final_cols, {c: f"l.{_qi(c)}" for c in data_cols if c not in pk},
+                    final_cols,
+                    {c: f"l.{_qi(c)}" for c in data_cols if c not in pk},
                     revives=delete_strategy == DeleteStrategy.SOFT_DELETE,
                 )
                 if differs:
@@ -1234,8 +1268,12 @@ class AzureSqlDestination(BaseDestination):
             self._conn.rollback()
             raise
         return WriteResult(
-            records_written=written, records_skipped=staged - written, bytes_written=0,
-            records_inserted=inserted, records_updated=updated, records_deleted=deleted,
+            records_written=written,
+            records_skipped=staged - written,
+            bytes_written=0,
+            records_inserted=inserted,
+            records_updated=updated,
+            records_deleted=deleted,
         )
 
     def apply_changes(
@@ -1275,9 +1313,7 @@ class AzureSqlDestination(BaseDestination):
                 # A source TRUNCATE empties the table at that point in the stream: clear the final
                 # table and apply only what came after the last one (SOFT_DELETE marks instead,
                 # below).
-                (truncated_at,) = self._rows(
-                    f"SELECT MAX(_dr_seq) FROM {staging} WHERE _dr_operation = 'TRUNCATE'"
-                )[0]
+                (truncated_at,) = self._rows(f"SELECT MAX(_dr_seq) FROM {staging} WHERE _dr_operation = 'TRUNCATE'")[0]
                 if truncated_at is not None and not soft:
                     deleted += self._truncate_counted(final)
                 if truncated_at is not None:
@@ -1289,7 +1325,8 @@ class AzureSqlDestination(BaseDestination):
             # A column some event left out takes the newest value an event in the batch sent for
             # that key, else the table's current value, as on Postgres.
             omitted = {
-                c for (c,) in self._rows(
+                c
+                for (c,) in self._rows(
                     f"SELECT DISTINCT j.value FROM {staging} s CROSS APPLY OPENJSON(s._dr_absent) j "
                     f"WHERE s._dr_absent IS NOT NULL "
                     f"AND (s._dr_operation IS NULL OR s._dr_operation NOT IN ('DELETE', 'TRUNCATE'))"
@@ -1345,12 +1382,18 @@ class AzureSqlDestination(BaseDestination):
             # A change that leaves the row as the table has it (a replayed batch, an update to a
             # column not copied) writes nothing.
             differs = self._differs(
-                final_cols, {c: value(c, f"f.{_qi(c)}") for c in update_cols}, revives=soft,
+                final_cols,
+                {c: value(c, f"f.{_qi(c)}") for c in update_cols},
+                revives=soft,
             )
-            updated = self._run(
-                f"UPDATE f SET {', '.join(sets)} FROM {final} f JOIN #dr_latest l "
-                f"ON {self._match(pk)} WHERE {live} AND ({differs})"
-            ) if differs else 0
+            updated = (
+                self._run(
+                    f"UPDATE f SET {', '.join(sets)} FROM {final} f JOIN #dr_latest l "
+                    f"ON {self._match(pk)} WHERE {live} AND ({differs})"
+                )
+                if differs
+                else 0
+            )
             cols = ", ".join(_qi(c) for c in data_cols)
             inserted = self._run(
                 f"INSERT INTO {final} ({cols}, {_qi(_CURATED_TS)}) "
@@ -1377,7 +1420,8 @@ class AzureSqlDestination(BaseDestination):
                 deleted += self._run(
                     f"UPDATE f SET {deleted_col} = SYSDATETIMEOFFSET() FROM {final} f "
                     f"WHERE f.{deleted_col} IS NULL AND {absent}"
-                    if soft else f"DELETE f FROM {final} f WHERE {absent}"
+                    if soft
+                    else f"DELETE f FROM {final} f WHERE {absent}"
                 )
                 self._run("DROP TABLE #dr_keys")
             # Only a snapshot has every row, so only a snapshot settles a rebuild.
@@ -1396,8 +1440,11 @@ class AzureSqlDestination(BaseDestination):
         # or a snapshot's absent keys removed: one event removes many of those (#245).
         return WriteResult(
             records_written=inserted + updated,
-            records_skipped=max(0, int(staged) - inserted - updated - removed), bytes_written=0,
-            records_inserted=inserted, records_updated=updated, records_deleted=deleted,
+            records_skipped=max(0, int(staged) - inserted - updated - removed),
+            bytes_written=0,
+            records_inserted=inserted,
+            records_updated=updated,
+            records_deleted=deleted,
         )
 
     def _refuse_an_empty_snapshot(self, final: str, place: str, soft: bool) -> None:
@@ -1419,9 +1466,11 @@ class AzureSqlDestination(BaseDestination):
         active = {pid.replace("-", "") for pid in active_pipeline_ids}
         try:
             names = [
-                name for (name,) in self._rows(
+                name
+                for (name,) in self._rows(
                     "SELECT t.name FROM sys.tables t WHERE t.schema_id = SCHEMA_ID(?)", self._schema
-                ) if name.startswith(_STAGING_PREFIX)
+                )
+                if name.startswith(_STAGING_PREFIX)
             ]
             # A live run holds its staging table's app lock until close; a DROP behind someone
             # else's lock gives up after 5s rather than hang this run.
@@ -1429,7 +1478,7 @@ class AzureSqlDestination(BaseDestination):
             dropped = 0
             try:
                 for name in names:
-                    if name[len(_STAGING_PREFIX):] in active:
+                    if name[len(_STAGING_PREFIX) :] in active:
                         continue
                     resource = self._lock_resource(name)
                     if resource in self._locks or not self._try_lock(resource):

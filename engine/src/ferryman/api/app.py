@@ -10,20 +10,20 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from ferryman import VERSION
 from ferryman.api.api_keys import presented_key
+from ferryman.api.routes.alerts import router as alerts_router
+from ferryman.api.routes.api_keys import router as api_keys_router
+from ferryman.api.routes.audit import router as audit_router
 from ferryman.api.routes.auth import router as auth_router
 from ferryman.api.routes.catalog import router as catalog_router
+from ferryman.api.routes.cloud_credentials import router as cloud_credentials_router
 from ferryman.api.routes.connections import router as connections_router
 from ferryman.api.routes.flow import router as flow_router
+from ferryman.api.routes.organization import router as organization_router
 from ferryman.api.routes.pipelines import router as pipelines_router
+from ferryman.api.routes.restarts import router as restarts_router
+from ferryman.api.routes.roles import router as roles_router
 from ferryman.api.routes.runs import router as runs_router
 from ferryman.api.routes.users import router as users_router
-from ferryman.api.routes.audit import router as audit_router
-from ferryman.api.routes.roles import router as roles_router
-from ferryman.api.routes.alerts import router as alerts_router
-from ferryman.api.routes.cloud_credentials import router as cloud_credentials_router
-from ferryman.api.routes.api_keys import router as api_keys_router
-from ferryman.api.routes.restarts import router as restarts_router
-from ferryman.api.routes.organization import router as organization_router
 from ferryman.api.throttle import KeyRateLimit, LoginThrottle
 from ferryman.config import Settings
 from ferryman.db.session import build_engine, build_session_factory
@@ -73,9 +73,7 @@ def create_app(
     # API under /api, so FastAPI's absolute /openapi.json (and OpenAPI's default server "/")
     # reached the SPA there, and /api/docs was a blank page. Relative, the same pages work at
     # /docs on the API's own port and at /api/docs behind the proxy.
-    app = FastAPI(
-        title="Ferryman API", version=VERSION, docs_url=None, redoc_url=None, servers=[{"url": "."}]
-    )
+    app = FastAPI(title="Ferryman API", version=VERSION, docs_url=None, redoc_url=None, servers=[{"url": "."}])
     app.add_route(
         "/docs",
         lambda request: get_swagger_ui_html(openapi_url="openapi.json", title="Ferryman API"),
@@ -96,6 +94,7 @@ def create_app(
             "Set FERRYMAN_API_SESSION_SECRET to a private random value: session cookies are "
             "signed with it, and anyone who knows it can sign in as any user."
         )
+
     @app.exception_handler(RequestValidationError)
     async def validation_error(request: Request, exc: RequestValidationError):
         # FastAPI's default handler echoes each error's `input`: a malformed connection
@@ -114,9 +113,7 @@ def create_app(
             and CSRF_HEADER not in request.headers
             and presented_key(request.headers.get("authorization")) is None
         ):
-            return JSONResponse(
-                status_code=403, content={"detail": f"Missing {CSRF_HEADER} header"}
-            )
+            return JSONResponse(status_code=403, content={"detail": f"Missing {CSRF_HEADER} header"})
         return await call_next(request)
 
     app.add_middleware(

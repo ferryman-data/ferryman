@@ -21,7 +21,9 @@ from ferryman.errors import PipelineConfigError
 
 def _pipeline(read_strategy, write_mode, delete_strategy, primary_key_columns=("id",)):
     return SimpleNamespace(
-        read_strategy=read_strategy, write_mode=write_mode, delete_strategy=delete_strategy,
+        read_strategy=read_strategy,
+        write_mode=write_mode,
+        delete_strategy=delete_strategy,
         primary_key_columns=list(primary_key_columns),
     )
 
@@ -31,9 +33,7 @@ def _source(strategies):
 
 
 def _dest(write_modes, delete_strategies):
-    return SimpleNamespace(
-        supported_write_modes=write_modes, supported_delete_strategies=delete_strategies
-    )
+    return SimpleNamespace(supported_write_modes=write_modes, supported_delete_strategies=delete_strategies)
 
 
 def test_valid_combination_passes():
@@ -74,8 +74,7 @@ def test_unsupported_delete_strategy_raises():
 def test_primary_key_required_for_all_modes():
     with pytest.raises(PipelineConfigError, match="primary_key"):
         validate_capabilities(
-            _pipeline(ReadStrategy.FULL_LOAD, WriteMode.APPEND, DeleteStrategy.IGNORE,
-                      primary_key_columns=[]),
+            _pipeline(ReadStrategy.FULL_LOAD, WriteMode.APPEND, DeleteStrategy.IGNORE, primary_key_columns=[]),
             _source([ReadStrategy.FULL_LOAD]),
             _dest([WriteMode.APPEND], [DeleteStrategy.IGNORE]),
         )
@@ -85,8 +84,12 @@ def test_primary_key_columns_must_not_repeat():
     # L-15: ["id", "id"] passed validation and reached the destination's DDL and ON CONFLICT.
     with pytest.raises(PipelineConfigError, match="more than once.*id"):
         validate_capabilities(
-            _pipeline(ReadStrategy.FULL_LOAD, WriteMode.MERGE, DeleteStrategy.IGNORE,
-                      primary_key_columns=["id", "tenant", "id"]),
+            _pipeline(
+                ReadStrategy.FULL_LOAD,
+                WriteMode.MERGE,
+                DeleteStrategy.IGNORE,
+                primary_key_columns=["id", "tenant", "id"],
+            ),
             _source([ReadStrategy.FULL_LOAD]),
             _dest([WriteMode.MERGE], [DeleteStrategy.IGNORE]),
         )
@@ -204,9 +207,7 @@ def _src_pk(unique):
 
 
 def _pk_pipeline(pk, read_strategy=ReadStrategy.FULL_LOAD):
-    return SimpleNamespace(
-        primary_key_columns=list(pk), stream="public.users", read_strategy=read_strategy
-    )
+    return SimpleNamespace(primary_key_columns=list(pk), stream="public.users", read_strategy=read_strategy)
 
 
 def test_source_pk_missing_column_raises():
@@ -254,22 +255,16 @@ def test_cdc_pk_outside_replica_identity_raises():
     # H-03: a DELETE event carries only the replica-identity columns. With pipeline PK
     # [region] and identity {id}, deletes staged as {id: ...} and never matched a row.
     with pytest.raises(PipelineConfigError, match="replica identity"):
-        validate_source_primary_key(
-            _pk_pipeline(["region"], ReadStrategy.CDC), _cdc_src({"id"}), _SRC_SCHEMA
-        )
+        validate_source_primary_key(_pk_pipeline(["region"], ReadStrategy.CDC), _cdc_src({"id"}), _SRC_SCHEMA)
 
 
 def test_cdc_pk_without_any_replica_identity_raises():
     with pytest.raises(PipelineConfigError, match="replica identity"):
-        validate_source_primary_key(
-            _pk_pipeline(["id"], ReadStrategy.CDC), _cdc_src(set()), _SRC_SCHEMA
-        )
+        validate_source_primary_key(_pk_pipeline(["id"], ReadStrategy.CDC), _cdc_src(set()), _SRC_SCHEMA)
 
 
 def test_cdc_pk_covered_by_replica_identity_passes():
-    validate_source_primary_key(
-        _pk_pipeline(["id"], ReadStrategy.CDC), _cdc_src({"id", "region"}), _SRC_SCHEMA
-    )
+    validate_source_primary_key(_pk_pipeline(["id"], ReadStrategy.CDC), _cdc_src({"id", "region"}), _SRC_SCHEMA)
 
 
 def test_cdc_unknown_replica_identity_passes():
@@ -281,8 +276,10 @@ def test_replica_identity_is_not_checked_for_snapshot_reads():
 
 
 _TRACKED = SourceSchema(
-    stream="orders", columns={"id": "integer", "line": "integer", "sku": "text"},
-    not_null={"id", "line", "sku"}, primary_key=["id", "line"],
+    stream="orders",
+    columns={"id": "integer", "line": "integer", "sku": "text"},
+    not_null={"id", "line", "sku"},
+    primary_key=["id", "line"],
 )
 
 
@@ -315,16 +312,18 @@ def _connector(schema, name="fake"):
 
 _PG_SCHEMA = {
     "type": "object",
-    "properties": {"host": {"type": "string"}, "port": {"type": "integer"},
-                   "dbname": {"type": "string"}, "user": {"type": "string"}},
+    "properties": {
+        "host": {"type": "string"},
+        "port": {"type": "integer"},
+        "dbname": {"type": "string"},
+        "user": {"type": "string"},
+    },
     "required": ["host", "dbname", "user"],
 }
 
 
 def test_connector_config_valid_passes():
-    validate_connector_config(
-        _connector(_PG_SCHEMA), {"host": "h", "dbname": "d", "user": "u", "port": 5432}
-    )
+    validate_connector_config(_connector(_PG_SCHEMA), {"host": "h", "dbname": "d", "user": "u", "port": 5432})
 
 
 def test_connector_config_missing_required_raises():
@@ -334,9 +333,7 @@ def test_connector_config_missing_required_raises():
 
 def test_connector_config_wrong_type_raises():
     with pytest.raises(PipelineConfigError, match="invalid"):
-        validate_connector_config(
-            _connector(_PG_SCHEMA), {"host": "h", "dbname": "d", "user": "u", "port": "nope"}
-        )
+        validate_connector_config(_connector(_PG_SCHEMA), {"host": "h", "dbname": "d", "user": "u", "port": "nope"})
 
 
 def test_connector_config_no_schema_is_noop():
@@ -359,7 +356,9 @@ def test_soft_delete_with_full_load_merge_passes():
 
 
 def test_soft_delete_requires_a_snapshot_or_a_change_read():
-    with pytest.raises(PipelineConfigError, match="SOFT_DELETE requires read_strategy FULL_LOAD, CDC or CHANGE_TRACKING"):
+    with pytest.raises(
+        PipelineConfigError, match="SOFT_DELETE requires read_strategy FULL_LOAD, CDC or CHANGE_TRACKING"
+    ):
         validate_capabilities(
             _pipeline(ReadStrategy.INCREMENTAL, WriteMode.MERGE, DeleteStrategy.SOFT_DELETE),
             _source(list(ReadStrategy)),
@@ -383,19 +382,19 @@ def test_postgres_destination_declares_soft_delete():
 
 # --- config_schema strictness (M-21) ---
 
-from ferryman.connectors.destinations.azure_blob import (
-    AzureBlobDestination,  # noqa: E402
-)
-from ferryman.connectors.destinations.azure_sql import (
-    AzureSqlDestination,  # noqa: E402
-)
-from ferryman.connectors.destinations.postgres import PostgresDestination  # noqa: E402
+from ferryman.connectors.destinations.azure_blob import AzureBlobDestination  # noqa: E402
+from ferryman.connectors.destinations.azure_sql import AzureSqlDestination  # noqa: E402
 from ferryman.connectors.sources.azure_blob import AzureBlobSource  # noqa: E402
 from ferryman.connectors.sources.azure_cosmos import AzureCosmosSource  # noqa: E402
 from ferryman.connectors.sources.azure_sql import AzureSqlSource  # noqa: E402
 
 CONNECTORS = [
-    PostgresSource, PostgresDestination, AzureSqlSource, AzureSqlDestination, AzureBlobSource, AzureBlobDestination,
+    PostgresSource,
+    PostgresDestination,
+    AzureSqlSource,
+    AzureSqlDestination,
+    AzureBlobSource,
+    AzureBlobDestination,
     AzureCosmosSource,
 ]
 DESTINATIONS = [PostgresDestination, AzureSqlDestination, AzureBlobDestination]
@@ -412,43 +411,50 @@ def test_the_schema_checks_cover_every_registered_connector():
     }
     assert registered == set(CONNECTORS)
 
+
 _PG_OK = {"host": "h", "dbname": "d", "user": "u"}
 _AZ_OK = {"server": "h", "database": "d", "user": "u"}
 _BLOB_OK = {"account": "contosodata"}
 _COSMOS_OK = {"account": "contoso-orders"}
 
 
-@pytest.mark.parametrize("connector, config", [
-    (PostgresSource(), {**_PG_OK, "ssl_mode": "verify-full"}),  # typo: TLS silently dropped
-    (PostgresSource(), {**_PG_OK, "pasword": "x"}),
-    (PostgresSource(), {**_PG_OK, "sslmode": "verify-ful"}),
-    (PostgresSource(), {**_PG_OK, "port": 0}),
-    (PostgresSource(), {**_PG_OK, "port": 70000}),
-    (PostgresDestination(), {**_PG_OK, "ssl_mode": "require"}),
-    (PostgresDestination(), {**_PG_OK, "sslmode": "on"}),
-    (AzureSqlSource(), {**_AZ_OK, "encryption": "yes"}),
-    (AzureSqlSource(), {**_AZ_OK, "port": -1}),
-    (AzureBlobSource(), {**_BLOB_OK, "acount": "x"}),
-    (AzureBlobSource(), {"account": "contoso.blob.core.windows.net"}),
-    (AzureBlobSource(), {**_BLOB_OK, "container": "Has_Caps"}),
-    (AzureBlobSource(), {**_BLOB_OK, "csv_delimiter": ","}),
-    (AzureCosmosSource(), {"account": "contoso.documents.azure.com"}),
-    (AzureCosmosSource(), {"account": "-contoso"}),
-    (AzureCosmosSource(), {"account": "ab"}),
-    (AzureCosmosSource(), {**_COSMOS_OK, "acount_key": "x"}),
-])
+@pytest.mark.parametrize(
+    "connector, config",
+    [
+        (PostgresSource(), {**_PG_OK, "ssl_mode": "verify-full"}),  # typo: TLS silently dropped
+        (PostgresSource(), {**_PG_OK, "pasword": "x"}),
+        (PostgresSource(), {**_PG_OK, "sslmode": "verify-ful"}),
+        (PostgresSource(), {**_PG_OK, "port": 0}),
+        (PostgresSource(), {**_PG_OK, "port": 70000}),
+        (PostgresDestination(), {**_PG_OK, "ssl_mode": "require"}),
+        (PostgresDestination(), {**_PG_OK, "sslmode": "on"}),
+        (AzureSqlSource(), {**_AZ_OK, "encryption": "yes"}),
+        (AzureSqlSource(), {**_AZ_OK, "port": -1}),
+        (AzureBlobSource(), {**_BLOB_OK, "acount": "x"}),
+        (AzureBlobSource(), {"account": "contoso.blob.core.windows.net"}),
+        (AzureBlobSource(), {**_BLOB_OK, "container": "Has_Caps"}),
+        (AzureBlobSource(), {**_BLOB_OK, "csv_delimiter": ","}),
+        (AzureCosmosSource(), {"account": "contoso.documents.azure.com"}),
+        (AzureCosmosSource(), {"account": "-contoso"}),
+        (AzureCosmosSource(), {"account": "ab"}),
+        (AzureCosmosSource(), {**_COSMOS_OK, "acount_key": "x"}),
+    ],
+)
 def test_config_schema_rejects_typos_and_bad_values(connector, config):
     with pytest.raises(PipelineConfigError):
         validate_connector_config(connector, config)
 
 
-@pytest.mark.parametrize("connector, config", [
-    (PostgresSource(), {**_PG_OK, "port": 5432, "sslmode": "verify-full", "schema": "s", "password": "p"}),
-    (PostgresDestination(), {**_PG_OK, "sslmode": "disable"}),
-    (AzureSqlSource(), {**_AZ_OK, "port": 1433, "encrypt": "yes", "trust_server_certificate": "no"}),
-    (AzureBlobSource(), {**_BLOB_OK, "container": "landing-zone", "sas_token": "sv=1&sig=x"}),
-    (AzureCosmosSource(), {**_COSMOS_OK, "database": "sales", "key": "a2V5"}),
-])
+@pytest.mark.parametrize(
+    "connector, config",
+    [
+        (PostgresSource(), {**_PG_OK, "port": 5432, "sslmode": "verify-full", "schema": "s", "password": "p"}),
+        (PostgresDestination(), {**_PG_OK, "sslmode": "disable"}),
+        (AzureSqlSource(), {**_AZ_OK, "port": 1433, "encrypt": "yes", "trust_server_certificate": "no"}),
+        (AzureBlobSource(), {**_BLOB_OK, "container": "landing-zone", "sas_token": "sv=1&sig=x"}),
+        (AzureCosmosSource(), {**_COSMOS_OK, "database": "sales", "key": "a2V5"}),
+    ],
+)
 def test_config_schema_accepts_valid_configs(connector, config):
     validate_connector_config(connector, config)
 
@@ -481,12 +487,15 @@ def test_config_schema_gives_free_text_fields_an_example(connector):
     assert all(props[k].get("examples") for k in free), free
 
 
-@pytest.mark.parametrize("connector, pairs", [
-    (PostgresSource, [("host", "port"), ("dbname", "schema")]),
-    (PostgresDestination, [("host", "port"), ("dbname", "schema")]),
-    (AzureSqlSource, [("server", "port"), ("database", "schema")]),
-    (AzureSqlDestination, [("server", "port"), ("database", "schema")]),
-])
+@pytest.mark.parametrize(
+    "connector, pairs",
+    [
+        (PostgresSource, [("host", "port"), ("dbname", "schema")]),
+        (PostgresDestination, [("host", "port"), ("dbname", "schema")]),
+        (AzureSqlSource, [("server", "port"), ("database", "schema")]),
+        (AzureSqlDestination, [("server", "port"), ("database", "schema")]),
+    ],
+)
 def test_config_schema_pairs_each_field_with_the_one_before_it(connector, pairs):
     keys = list(connector.config_schema["properties"])
     props = connector.config_schema["properties"]
@@ -510,7 +519,9 @@ from ferryman.connectors.validation import validate_source_stream  # noqa: E402
 
 def _stream_pipeline(read_strategy=ReadStrategy.FULL_LOAD, cursor=None, pk=("id",)):
     return SimpleNamespace(
-        primary_key_columns=list(pk), stream="users", read_strategy=read_strategy,
+        primary_key_columns=list(pk),
+        stream="users",
+        read_strategy=read_strategy,
         read_config={"cursor_column": cursor} if cursor else None,
     )
 
@@ -537,12 +548,16 @@ def test_stream_check_reports_a_missing_cursor_column():
 
 def test_stream_check_allows_only_the_cursor_columns_the_source_can_follow():
     schema = SourceSchema(
-        "users", {"id": "integer", "_file_modified_at": "timestamptz"}, not_null={"id"},
+        "users",
+        {"id": "integer", "_file_modified_at": "timestamptz"},
+        not_null={"id"},
         cursor_columns=["_file_modified_at"],
     )
     with pytest.raises(PipelineConfigError, match="only by _file_modified_at, not 'id'"):
         validate_source_stream(_stream_pipeline(ReadStrategy.INCREMENTAL, cursor="id"), _stream_source(), schema)
-    validate_source_stream(_stream_pipeline(ReadStrategy.INCREMENTAL, cursor="_file_modified_at"), _stream_source(), schema)
+    validate_source_stream(
+        _stream_pipeline(ReadStrategy.INCREMENTAL, cursor="_file_modified_at"), _stream_source(), schema
+    )
 
 
 def test_stream_check_runs_the_primary_key_check():
@@ -636,7 +651,9 @@ def test_a_target_table_the_destination_refuses_is_named_with_its_hint():
 
 def _target_dest(**over):
     base = dict(
-        name="pg", namespace_key="schema", default_namespace="public",
+        name="pg",
+        namespace_key="schema",
+        default_namespace="public",
         target_schema=PostgresDestination.target_schema,
     )
     return SimpleNamespace(**{**base, **over})
@@ -651,9 +668,16 @@ def test_a_valid_target_config_passes():
     validate_target_config(_target_dest(), {"namespace": "sales", "table": "orders_copy"})
 
 
-@pytest.mark.parametrize("bad", [
-    {"namespace": ""}, {"table": ""}, {"table": 5}, {"namespace": ["a"]}, {"unknown": "x"},
-])
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"namespace": ""},
+        {"table": ""},
+        {"table": 5},
+        {"namespace": ["a"]},
+        {"unknown": "x"},
+    ],
+)
 def test_a_target_config_the_schema_rejects_is_a_config_error(bad):
     with pytest.raises(PipelineConfigError, match="target"):
         validate_target_config(_target_dest(), bad)
@@ -752,8 +776,8 @@ def test_a_character_limit_counts_characters_not_bytes():
 
 def test_a_character_limit_counts_an_emoji_as_two_as_sql_server_does():
     with pytest.raises(PipelineConfigError, match="130 characters"):
-        check_name_lengths(_target_dest(max_name_chars=128), None, "t" * 126 + "\U0001F600\U0001F600")
-    check_name_lengths(_target_dest(max_name_chars=128), None, "t" * 126 + "\U0001F600")
+        check_name_lengths(_target_dest(max_name_chars=128), None, "t" * 126 + "\U0001f600\U0001f600")
+    check_name_lengths(_target_dest(max_name_chars=128), None, "t" * 126 + "\U0001f600")
 
 
 def test_the_sql_server_destination_declares_what_sql_server_allows():
@@ -776,12 +800,15 @@ def test_read_options_are_checked_against_the_sources_read_schema():
     assert source.read_options == {}
 
 
-@pytest.mark.parametrize("options, match", [
-    ({"file_format": "xml"}, "file_format"),
-    ({"file_format": "csv", "csv_delimiter": "custom"}, "csv_custom_delimiter"),
-    ({"file_format": "csv", "csv_delimiter": "custom", "csv_custom_delimiter": "||"}, "csv_custom_delimiter"),
-    ({"file_format": "csv", "delimiter": ","}, "delimiter"),
-])
+@pytest.mark.parametrize(
+    "options, match",
+    [
+        ({"file_format": "xml"}, "file_format"),
+        ({"file_format": "csv", "csv_delimiter": "custom"}, "csv_custom_delimiter"),
+        ({"file_format": "csv", "csv_delimiter": "custom", "csv_custom_delimiter": "||"}, "csv_custom_delimiter"),
+        ({"file_format": "csv", "delimiter": ","}, "delimiter"),
+    ],
+)
 def test_read_options_the_schema_refuses_are_a_config_error(options, match):
     with pytest.raises(PipelineConfigError, match=match):
         apply_read_options(AzureBlobSource(), {"options": options})
@@ -820,9 +847,9 @@ def test_a_both_connection_needs_what_each_role_s_cloud_sign_in_needs():
     both = role_connectors(get_registry(), "azureblob", ("source", "destination"))
     assert connection_cloud_needs(both) == {
         "azure": "As a source: The app needs the Storage Blob Data Reader role on the storage "
-                 "account or the container; to find new files from the change feed, on the account, "
-                 "or on its $blobchangefeed container too. As a destination: The app needs the Storage "
-                 "Blob Data Contributor role on the storage account or the container.",
+        "account or the container; to find new files from the change feed, on the account, "
+        "or on its $blobchangefeed container too. As a destination: The app needs the Storage "
+        "Blob Data Contributor role on the storage account or the container.",
     }
     one = role_connectors(get_registry(), "azureblob", ("destination",))
     assert connection_cloud_needs(one) == one["destination"].cloud_needs
@@ -861,7 +888,8 @@ def test_each_connector_gets_only_its_own_role_s_settings():
     registry = get_registry()
     config = {"server": "s", "database": "d", "page_size": 500}
     assert settings_for(registry.get_destination("azuresql"), config, registry) == {
-        "server": "s", "database": "d",
+        "server": "s",
+        "database": "d",
     }
     assert settings_for(registry.get_source("azuresql"), config, registry) == config
     # Anything neither role declares still reaches the connector's own schema check.
@@ -882,7 +910,10 @@ def test_database_of_names_the_database_a_connection_reaches():
     )
     assert database_of(PostgresDestination, {**pg, "port": 6432}) != database_of(PostgresSource, pg)
     assert database_of(AzureSqlSource, {"server": "s.database.windows.net", "database": "dw"}) == (
-        "azuresql", "s.database.windows.net", 1433, "dw"
+        "azuresql",
+        "s.database.windows.net",
+        1433,
+        "dw",
     )
     assert database_of(AzureBlobDestination, {"account": "lake", "container": "a"}) == ("azureblob", "lake")
 

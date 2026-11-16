@@ -1,11 +1,8 @@
-from typing import Iterator
-
 import pytest
 
+from ferryman.connectors.base import BaseDestination, BaseSource, SourceSchema, WriteResult
 from ferryman.connectors.registry import ConnectorRegistry
-from ferryman.connectors.base import BaseSource, BaseDestination, SourceSchema, WriteResult
-from ferryman.enums import ReadStrategy, WriteMode, DeleteStrategy
-from ferryman.records import Record
+from ferryman.enums import ReadStrategy, WriteMode
 
 
 class FakeSource(BaseSource):
@@ -13,10 +10,17 @@ class FakeSource(BaseSource):
     supported_strategies = [ReadStrategy.FULL_LOAD]
     config_schema = {}
 
-    def connect(self, config): pass
-    def discover(self): return SourceSchema("t", {})
-    def extract(self, stream, state): return iter([])
-    def close(self): pass
+    def connect(self, config):
+        pass
+
+    def discover(self):
+        return SourceSchema("t", {})
+
+    def extract(self, stream, state):
+        return iter([])
+
+    def close(self):
+        pass
 
 
 class FakeDestination(BaseDestination):
@@ -24,13 +28,26 @@ class FakeDestination(BaseDestination):
     supported_write_modes = [WriteMode.MERGE]
     config_schema = {}
 
-    def connect(self, config): pass
-    def prepare_staging_table(self, pid, stream, schema, pk): pass
-    def write_staging(self, table, records): pass
-    def merge_to_final(self, table, stream, pks, wm, ds): return WriteResult(0, 0, 0)
-    def apply_changes(self, table, stream, pks, ds): return WriteResult(0, 0, 0)
-    def cleanup_stale_staging_tables(self, ids): return 0
-    def close(self): pass
+    def connect(self, config):
+        pass
+
+    def prepare_staging_table(self, pid, stream, schema, pk):
+        pass
+
+    def write_staging(self, table, records):
+        pass
+
+    def merge_to_final(self, table, stream, pks, wm, ds):
+        return WriteResult(0, 0, 0)
+
+    def apply_changes(self, table, stream, pks, ds):
+        return WriteResult(0, 0, 0)
+
+    def cleanup_stale_staging_tables(self, ids):
+        return 0
+
+    def close(self):
+        pass
 
 
 def test_registry_register_and_get_source():
@@ -131,8 +148,9 @@ def test_a_module_that_failed_to_import_is_named_where_its_connector_is_missed(
     # found", with nothing pointing at the import.
     import sys
 
-    import ferryman.connectors.destinations as destinations_pkg
     from prometheus_client import REGISTRY
+
+    import ferryman.connectors.destinations as destinations_pkg
 
     extra_source_modules(zz_broken="raise ImportError('no driver here\\nsecond line')\n")
     # A destination module of the same name, as postgres and azure_sql are in both packages:
@@ -170,11 +188,11 @@ def test_a_module_that_failed_to_import_is_named_where_its_connector_is_missed(
 
 
 def test_autodiscovery_refuses_two_connectors_with_one_name(extra_source_modules):
-    extra_source_modules(zz_clash=(
-        "from ferryman.connectors.sources.postgres import PostgresSource\n"
-        "class Clash(PostgresSource):\n"
-        "    pass\n"
-    ))
+    extra_source_modules(
+        zz_clash=(
+            "from ferryman.connectors.sources.postgres import PostgresSource\nclass Clash(PostgresSource):\n    pass\n"
+        )
+    )
 
     with pytest.raises(ValueError, match="postgres"):
         ConnectorRegistry().autodiscover()
@@ -186,11 +204,11 @@ def test_a_failed_discovery_is_not_cached_as_a_half_populated_registry(extra_sou
     # returned it without error, with connectors missing and the cause never raised again.
     import ferryman.connectors.registry as registry_module
 
-    extra_source_modules(zz_clash=(
-        "from ferryman.connectors.sources.postgres import PostgresSource\n"
-        "class Clash(PostgresSource):\n"
-        "    pass\n"
-    ))
+    extra_source_modules(
+        zz_clash=(
+            "from ferryman.connectors.sources.postgres import PostgresSource\nclass Clash(PostgresSource):\n    pass\n"
+        )
+    )
     monkeypatch.setattr(registry_module, "_registry", None)
 
     with pytest.raises(ValueError, match="postgres"):

@@ -5,8 +5,8 @@ from types import SimpleNamespace
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import delete as sa_delete
-from sqlalchemy import update as sa_update
 from sqlalchemy import select
+from sqlalchemy import update as sa_update
 from sqlalchemy.exc import IntegrityError
 
 from ferryman.api.connection_access import require_use
@@ -143,9 +143,7 @@ def _check_namespace(src, src_row, read_config: dict | None) -> None:
         return
     namespace = read_config["namespace"]
     if not isinstance(namespace, str) or not namespace.strip():
-        raise HTTPException(
-            status_code=400, detail="read_config.namespace must be a non-empty string"
-        )
+        raise HTTPException(status_code=400, detail="read_config.namespace must be a non-empty string")
     try:
         apply_namespace(src, src_row.config, namespace)
     except PipelineConfigError as exc:
@@ -201,9 +199,7 @@ def _kept_namespace(current: dict | None, new: dict | None, read_schema: dict | 
     # columns, except those its read_schema marks x-editable (how new files are found). The edit
     # form sends read_config without the fixed ones, and replacing the config wholesale would drop
     # them and point the pipeline at the connection's default.
-    editable = {
-        k for k, prop in ((read_schema or {}).get("properties") or {}).items() if prop.get("x-editable")
-    }
+    editable = {k for k, prop in ((read_schema or {}).get("properties") or {}).items() if prop.get("x-editable")}
     kept = dict(new) if new is not None else None
     for key, what in _FIXED_READ.items():
         old = (current or {}).get(key)
@@ -211,17 +207,13 @@ def _kept_namespace(current: dict | None, new: dict | None, read_schema: dict | 
             old_fixed = {k: v for k, v in (old or {}).items() if k not in editable}
             new_fixed = {k: v for k, v in (new[key] or {}).items() if k not in editable}
             if new_fixed and new_fixed != old_fixed:
-                raise HTTPException(
-                    status_code=400, detail=f"The {what} of an existing pipeline cannot be changed"
-                )
+                raise HTTPException(status_code=400, detail=f"The {what} of an existing pipeline cannot be changed")
             changed = {k: v for k, v in (new[key] or {}).items() if k in editable}
             options = {**(old or {}), **changed}
             kept = {**(kept or {}), key: options} if options else {k: v for k, v in (kept or {}).items() if k != key}
             continue
         if new is not None and key in new and new[key] != old:
-            raise HTTPException(
-                status_code=400, detail=f"The {what} of an existing pipeline cannot be changed"
-            )
+            raise HTTPException(status_code=400, detail=f"The {what} of an existing pipeline cannot be changed")
         if old is not None:
             kept = {**(kept or {}), key: old}
     return kept
@@ -243,9 +235,7 @@ def _check_schedule_config(schedule_type: ScheduleType, config: dict | None) -> 
     try:
         model.model_validate(config or {})
     except ValidationError as exc:
-        problems = "; ".join(
-            f"{'.'.join(str(p) for p in e['loc']) or 'value'}: {e['msg']}" for e in exc.errors()
-        )
+        problems = "; ".join(f"{'.'.join(str(p) for p in e['loc']) or 'value'}: {e['msg']}" for e in exc.errors())
         raise HTTPException(
             status_code=400,
             detail=f"Invalid schedule_config for {schedule_type.value}: {problems}",
@@ -352,8 +342,14 @@ def _one(session, p) -> dict:
 
 
 def _serialize(
-    p, last_run=None, reads_from=None, writes_to=None, source_connector=None, destination_connector=None,
-    source_connection_name=None, destination_connection_name=None,
+    p,
+    last_run=None,
+    reads_from=None,
+    writes_to=None,
+    source_connector=None,
+    destination_connector=None,
+    source_connection_name=None,
+    destination_connection_name=None,
 ) -> dict:
     return {
         "id": str(p.id),
@@ -391,9 +387,7 @@ def _serialize(
 
 
 def validate_pipeline(session, fernet, tenant_id, payload) -> dict:
-    src, dst = _connectors(
-        session, tenant_id, payload.source_connection_id, payload.destination_connection_id
-    )
+    src, dst = _connectors(session, tenant_id, payload.source_connection_id, payload.destination_connection_id)
     read_strategy, write_mode, delete_strategy, *schedule_type = _enums(
         payload.read_strategy, payload.write_mode, payload.delete_strategy, payload.schedule_type
     )
@@ -432,9 +426,7 @@ def validate_pipeline(session, fernet, tenant_id, payload) -> dict:
         _check_target(dst, dst_row, target_config)
         if payload.stream:
             _check_target_names(dst, dst_row, target_config, payload.stream)
-            assert_not_its_source(
-                src, src_row, dst, dst_row, payload.read_config, target_config, payload.stream
-            )
+            assert_not_its_source(src, src_row, dst, dst_row, payload.read_config, target_config, payload.stream)
             _assert_target_free(session, dst, dst_row, target_config, payload.stream)
     except HTTPException as exc:
         return {"valid": False, "errors": [exc.detail]}
@@ -479,9 +471,7 @@ def _source_stream_problem(session, fernet, tenant_id, payload, spec, dst) -> st
     pipeline = SimpleNamespace(**{**vars(spec), "stream": payload.stream, "read_config": payload.read_config})
     src = None
     try:
-        src = _connected_source(
-            session, fernet, row, (payload.read_config or {}).get("namespace"), payload.read_config
-        )
+        src = _connected_source(session, fernet, row, (payload.read_config or {}).get("namespace"), payload.read_config)
         # The wizard's check, against the same sample its columns came from.
         src.discovery_mode = DiscoveryMode.SAMPLE
         schema = src.discover(payload.stream)
@@ -520,9 +510,7 @@ def lock_connections(session, ids) -> None:
 
 
 def create_pipeline(session, tenant_id, payload) -> dict:
-    src, dst = _connectors(
-        session, tenant_id, payload.source_connection_id, payload.destination_connection_id
-    )
+    src, dst = _connectors(session, tenant_id, payload.source_connection_id, payload.destination_connection_id)
     read_strategy, write_mode, delete_strategy, schedule_type = _enums(
         payload.read_strategy, payload.write_mode, payload.delete_strategy, payload.schedule_type
     )
@@ -673,9 +661,13 @@ def update_pipeline(session, actor, pipeline_id, payload) -> dict:
     # A pending restart from a past run is a watermark on one cursor column of an incremental
     # read; under another, every run would end CONFIG_ERROR until the restart was canceled.
     restart = row.restart_from
-    if restart is not None and restart.get("from") == "run" and (
-        read_strategy != ReadStrategy.INCREMENTAL
-        or (merged["read_config"] or {}).get("cursor_column") != restart.get("cursor_column")
+    if (
+        restart is not None
+        and restart.get("from") == "run"
+        and (
+            read_strategy != ReadStrategy.INCREMENTAL
+            or (merged["read_config"] or {}).get("cursor_column") != restart.get("cursor_column")
+        )
     ):
         raise HTTPException(
             status_code=409,
@@ -700,9 +692,7 @@ def update_pipeline(session, actor, pipeline_id, payload) -> dict:
         raise HTTPException(status_code=400, detail=str(exc))
 
     _check_schedule_config(schedule_type, patch.get("schedule_config", row.schedule_config))
-    _check_retries(
-        patch.get("max_retries", row.max_retries), patch.get("retry_delay_seconds", row.retry_delay_seconds)
-    )
+    _check_retries(patch.get("max_retries", row.max_retries), patch.get("retry_delay_seconds", row.retry_delay_seconds))
 
     _check_read_config(read_strategy, merged["read_config"], merged["primary_key_columns"])
 
@@ -763,9 +753,7 @@ def set_status(session, tenant_id, pipeline_id, action: str) -> dict:
         raise HTTPException(status_code=404, detail="Pipeline not found")
     allowed_from, status = _TRANSITIONS[action]
     if row.status not in allowed_from:
-        raise HTTPException(
-            status_code=409, detail=f"Cannot {action} a {row.status.value.lower()} pipeline"
-        )
+        raise HTTPException(status_code=409, detail=f"Cannot {action} a {row.status.value.lower()} pipeline")
     row.status = status
     if action == "pause":
         # Pausing stops what the scheduler queued too (a retry, the next part of a capped read);
@@ -779,8 +767,12 @@ def set_status(session, tenant_id, pipeline_id, action: str) -> dict:
 def _connected_destination(session, fernet, dest_row, namespace=None):
     dest = get_registry().get_destination(dest_row.connector)
     resolved = resolve_connection(
-        dest_row.config, dest_row.cloud_credential_id, db_then_env_resolver(session, fernet), session,
-        connector=dest, tenant_id=dest_row.tenant_id,
+        dest_row.config,
+        dest_row.cloud_credential_id,
+        db_then_env_resolver(session, fernet),
+        session,
+        connector=dest,
+        tenant_id=dest_row.tenant_id,
     )
     dest.connect(apply_namespace(dest, resolved, namespace))
     return dest
@@ -790,8 +782,12 @@ def _connected_source(session, fernet, src_row, namespace=None, read_config=None
     src = get_registry().get_source(src_row.connector)
     apply_read_options(src, read_config)
     resolved = resolve_connection(
-        src_row.config, src_row.cloud_credential_id, db_then_env_resolver(session, fernet), session,
-        connector=src, tenant_id=src_row.tenant_id,
+        src_row.config,
+        src_row.cloud_credential_id,
+        db_then_env_resolver(session, fernet),
+        session,
+        connector=src,
+        tenant_id=src_row.tenant_id,
     )
     src.connect(apply_namespace(src, resolved, namespace))
     return src
@@ -879,9 +875,7 @@ def _lock_and_recheck(session, pipeline_id) -> None:
     if locked is None:
         raise HTTPException(status_code=404, detail="Pipeline not found")
     if locked.status != PipelineStatus.DISABLED:
-        raise HTTPException(
-            status_code=409, detail="The pipeline was changed while it was being deleted."
-        )
+        raise HTTPException(status_code=409, detail="The pipeline was changed while it was being deleted.")
     # A run claimed just before the disable can still be starting; deleting its rows under a
     # live worker would let it recreate what was just dropped. Every run the scheduler queued and
     # no worker took goes with it, not only one still waiting: a retry the early check passed can
@@ -941,9 +935,7 @@ def delete_pipeline(session, fernet, tenant_id, pipeline_id, drop_destination_ta
                 dest.drop_final_table(table)
         except Exception as exc:
             if drop_destination_table:
-                raise HTTPException(
-                    status_code=502, detail=f"Could not drop destination table {table}: {exc}"
-                )
+                raise HTTPException(status_code=502, detail=f"Could not drop destination table {table}: {exc}")
             warnings.append(f"Could not reach the destination to clean up {staging}: {exc}")
         if dest is not None:
             try:
@@ -981,9 +973,7 @@ def _delete_rows(session, row) -> None:
     # A subquery, not a list of ids: one bound parameter per run is slow for a long history
     # and fails past the driver's parameter limit.
     session.execute(
-        sa_delete(RunClaim).where(
-            RunClaim.run_id.in_(select(PipelineRun.id).where(PipelineRun.pipeline_id == row.id))
-        )
+        sa_delete(RunClaim).where(RunClaim.run_id.in_(select(PipelineRun.id).where(PipelineRun.pipeline_id == row.id)))
     )
     session.execute(sa_delete(PipelineRun).where(PipelineRun.pipeline_id == row.id))
     session.delete(row)

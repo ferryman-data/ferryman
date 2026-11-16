@@ -1,36 +1,49 @@
 import uuid
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch
-import sqlalchemy as sa
-import pytest
 
-from ferryman.scheduler.service import SchedulerService
+import pytest
+import sqlalchemy as sa
+
+from ferryman.db.models.connection import Connection
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.run_claim import RunClaim
-from ferryman.db.models.connection import Connection
 from ferryman.enums import (
-    RunStatus, ReadStrategy, WriteMode, DeleteStrategy,
-    ScheduleType, PipelineStatus,
+    DeleteStrategy,
+    PipelineStatus,
+    ReadStrategy,
+    RunStatus,
+    ScheduleType,
+    WriteMode,
 )
+from ferryman.scheduler.service import SchedulerService
 
 
 def _make_pipeline(session, tenant, schedule_type=ScheduleType.SLA_DRIVEN, name="sched-test"):
     sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=tenant.id, name=f"s-{name}", connector="f", config={})
-    dc = Connection(is_destination=True, id=uuid.uuid4(), tenant_id=tenant.id, name=f"d-{name}", connector="f", config={})
+    dc = Connection(
+        is_destination=True, id=uuid.uuid4(), tenant_id=tenant.id, name=f"d-{name}", connector="f", config={}
+    )
     session.add_all([sc, dc])
     session.flush()
     p = Pipeline(
-        id=uuid.uuid4(), tenant_id=tenant.id, name=name,
-        source_config_id=sc.id, destination_config_id=dc.id,
-        stream="tbl", read_strategy=ReadStrategy.FULL_LOAD,
-        primary_key_columns=["id"], write_mode=WriteMode.MERGE,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name=name,
+        source_config_id=sc.id,
+        destination_config_id=dc.id,
+        stream="tbl",
+        read_strategy=ReadStrategy.FULL_LOAD,
+        primary_key_columns=["id"],
+        write_mode=WriteMode.MERGE,
         delete_strategy=DeleteStrategy.IGNORE,
         schedule_type=schedule_type,
         schedule_config={"sla_seconds": 3600, "min_interval_seconds": 60}
-        if schedule_type == ScheduleType.SLA_DRIVEN else
-        {"interval_seconds": 3600}
-        if schedule_type == ScheduleType.FIXED_INTERVAL else None,
+        if schedule_type == ScheduleType.SLA_DRIVEN
+        else {"interval_seconds": 3600}
+        if schedule_type == ScheduleType.FIXED_INTERVAL
+        else None,
         status=PipelineStatus.ACTIVE,
     )
     session.add(p)
@@ -58,8 +71,10 @@ def test_each_tick_marks_progress_even_when_it_fails(session):
 
     progress = MagicMock(spec=Progress)
     svc = SchedulerService(session=session, stale_claim_threshold_seconds=600)
-    with patch.object(svc, "tick", side_effect=RuntimeError("database is down")), \
-            patch("ferryman.scheduler.service.log"):
+    with (
+        patch.object(svc, "tick", side_effect=RuntimeError("database is down")),
+        patch("ferryman.scheduler.service.log"),
+    ):
         svc.run(interval_seconds=0, shutdown=_OneShotFlag(), progress=progress)
     progress.beat.assert_called_once()
 
@@ -71,8 +86,7 @@ def test_scheduler_run_loop_ticks_once(session, tenant):
     svc.run(interval_seconds=0, shutdown=_OneShotFlag())
 
     count = session.scalar(
-        sa.select(sa.func.count()).select_from(PipelineRun)
-        .where(PipelineRun.pipeline_id == pipeline.id)
+        sa.select(sa.func.count()).select_from(PipelineRun).where(PipelineRun.pipeline_id == pipeline.id)
     )
     assert count == 1
 
@@ -82,9 +96,7 @@ def test_scheduler_queues_run_for_active_pipeline(session, tenant):
     svc = SchedulerService(session=session, stale_claim_threshold_seconds=600)
     svc.tick()
 
-    run = session.scalar(
-        sa.select(PipelineRun).where(PipelineRun.pipeline_id == pipeline.id)
-    )
+    run = session.scalar(sa.select(PipelineRun).where(PipelineRun.pipeline_id == pipeline.id))
     assert run is not None
     assert run.status == RunStatus.QUEUED
 
@@ -96,8 +108,7 @@ def test_scheduler_does_not_double_queue(session, tenant):
     svc.tick()
 
     count = session.scalar(
-        sa.select(sa.func.count()).select_from(PipelineRun)
-        .where(PipelineRun.pipeline_id == pipeline.id)
+        sa.select(sa.func.count()).select_from(PipelineRun).where(PipelineRun.pipeline_id == pipeline.id)
     )
     assert count == 1
 
@@ -108,8 +119,7 @@ def test_scheduler_skips_manual_pipelines(session, tenant):
     svc.tick()
 
     count = session.scalar(
-        sa.select(sa.func.count()).select_from(PipelineRun)
-        .where(PipelineRun.pipeline_id == pipeline.id)
+        sa.select(sa.func.count()).select_from(PipelineRun).where(PipelineRun.pipeline_id == pipeline.id)
     )
     assert count == 0
 
@@ -118,8 +128,11 @@ def test_scheduler_retries_failed_run(session, tenant):
     # FIXED_INTERVAL: its next scheduled run would be in the future, so what is queued is the retry.
     pipeline = _make_pipeline(session, tenant, schedule_type=ScheduleType.FIXED_INTERVAL, name="retry-test")
     failed_run = PipelineRun(
-        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
-        status=RunStatus.FAILED, attempt=1,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        pipeline_id=pipeline.id,
+        status=RunStatus.FAILED,
+        attempt=1,
         queued_at=datetime.now(timezone.utc) - timedelta(hours=1),
         completed_at=datetime.now(timezone.utc) - timedelta(minutes=5),
     )
@@ -130,8 +143,7 @@ def test_scheduler_retries_failed_run(session, tenant):
     svc.tick()
 
     retry_run = session.scalar(
-        sa.select(PipelineRun)
-        .where(
+        sa.select(PipelineRun).where(
             PipelineRun.pipeline_id == pipeline.id,
             PipelineRun.status == RunStatus.QUEUED,
         )
@@ -139,7 +151,8 @@ def test_scheduler_retries_failed_run(session, tenant):
     assert retry_run is not None
     assert retry_run.attempt == 2
     queued_count = session.scalar(
-        sa.select(sa.func.count()).select_from(PipelineRun)
+        sa.select(sa.func.count())
+        .select_from(PipelineRun)
         .where(PipelineRun.pipeline_id == pipeline.id, PipelineRun.status == RunStatus.QUEUED)
     )
     assert queued_count == 1
@@ -147,12 +160,13 @@ def test_scheduler_retries_failed_run(session, tenant):
 
 def test_scheduler_does_not_re_retry_after_successful_retry(session, tenant):
     # A FAILED run must not keep spawning retries once a later run exists.
-    pipeline = _make_pipeline(
-        session, tenant, schedule_type=ScheduleType.FIXED_INTERVAL, name="retry-once"
-    )
+    pipeline = _make_pipeline(session, tenant, schedule_type=ScheduleType.FIXED_INTERVAL, name="retry-once")
     failed_run = PipelineRun(
-        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
-        status=RunStatus.FAILED, attempt=1,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        pipeline_id=pipeline.id,
+        status=RunStatus.FAILED,
+        attempt=1,
         queued_at=datetime.now(timezone.utc) - timedelta(hours=1),
         completed_at=datetime.now(timezone.utc) - timedelta(minutes=5),
     )
@@ -180,24 +194,29 @@ def test_scheduler_does_not_re_retry_after_successful_retry(session, tenant):
     svc.tick()
 
     total = session.scalar(
-        sa.select(sa.func.count()).select_from(PipelineRun)
-        .where(PipelineRun.pipeline_id == pipeline.id)
+        sa.select(sa.func.count()).select_from(PipelineRun).where(PipelineRun.pipeline_id == pipeline.id)
     )
     assert total == 2, "Original FAILED run must not spawn another retry after success"
 
 
 def test_latest_run_breaks_ties_deterministically(session, tenant):
-    pipeline = _make_pipeline(
-        session, tenant, schedule_type=ScheduleType.MANUAL, name="tie-break"
-    )
+    pipeline = _make_pipeline(session, tenant, schedule_type=ScheduleType.MANUAL, name="tie-break")
     ts = datetime.now(timezone.utc)
     low = PipelineRun(
-        id=uuid.UUID(int=1), tenant_id=tenant.id, pipeline_id=pipeline.id,
-        status=RunStatus.FAILED, attempt=1, queued_at=ts,
+        id=uuid.UUID(int=1),
+        tenant_id=tenant.id,
+        pipeline_id=pipeline.id,
+        status=RunStatus.FAILED,
+        attempt=1,
+        queued_at=ts,
     )
     high = PipelineRun(
-        id=uuid.UUID(int=2), tenant_id=tenant.id, pipeline_id=pipeline.id,
-        status=RunStatus.FAILED, attempt=1, queued_at=ts,
+        id=uuid.UUID(int=2),
+        tenant_id=tenant.id,
+        pipeline_id=pipeline.id,
+        status=RunStatus.FAILED,
+        attempt=1,
+        queued_at=ts,
     )
     session.add_all([low, high])
     session.commit()
@@ -207,12 +226,13 @@ def test_latest_run_breaks_ties_deterministically(session, tenant):
 
 
 def test_scheduler_does_not_retry_config_error_run(session, tenant):
-    pipeline = _make_pipeline(
-        session, tenant, schedule_type=ScheduleType.FIXED_INTERVAL, name="config-error-no-retry"
-    )
+    pipeline = _make_pipeline(session, tenant, schedule_type=ScheduleType.FIXED_INTERVAL, name="config-error-no-retry")
     bad_run = PipelineRun(
-        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
-        status=RunStatus.CONFIG_ERROR, attempt=1,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        pipeline_id=pipeline.id,
+        status=RunStatus.CONFIG_ERROR,
+        attempt=1,
         queued_at=datetime.now(timezone.utc) - timedelta(hours=1),
         completed_at=datetime.now(timezone.utc) - timedelta(minutes=5),
     )
@@ -223,20 +243,22 @@ def test_scheduler_does_not_retry_config_error_run(session, tenant):
     svc.tick()
 
     queued = session.scalar(
-        sa.select(sa.func.count()).select_from(PipelineRun)
+        sa.select(sa.func.count())
+        .select_from(PipelineRun)
         .where(PipelineRun.pipeline_id == pipeline.id, PipelineRun.status == RunStatus.QUEUED)
     )
     assert queued == 0, "CONFIG_ERROR runs must never be retried"
 
 
 def test_scheduler_does_not_retry_paused_pipeline(session, tenant):
-    pipeline = _make_pipeline(
-        session, tenant, schedule_type=ScheduleType.FIXED_INTERVAL, name="paused-no-retry"
-    )
+    pipeline = _make_pipeline(session, tenant, schedule_type=ScheduleType.FIXED_INTERVAL, name="paused-no-retry")
     pipeline.status = PipelineStatus.PAUSED
     failed_run = PipelineRun(
-        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
-        status=RunStatus.FAILED, attempt=1,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        pipeline_id=pipeline.id,
+        status=RunStatus.FAILED,
+        attempt=1,
         queued_at=datetime.now(timezone.utc) - timedelta(hours=1),
         completed_at=datetime.now(timezone.utc) - timedelta(minutes=5),
     )
@@ -247,7 +269,8 @@ def test_scheduler_does_not_retry_paused_pipeline(session, tenant):
     svc.tick()
 
     queued = session.scalar(
-        sa.select(sa.func.count()).select_from(PipelineRun)
+        sa.select(sa.func.count())
+        .select_from(PipelineRun)
         .where(PipelineRun.pipeline_id == pipeline.id, PipelineRun.status == RunStatus.QUEUED)
     )
     assert queued == 0, "paused pipeline must not be retried"
@@ -256,8 +279,11 @@ def test_scheduler_does_not_retry_paused_pipeline(session, tenant):
 def test_scheduler_sweeps_stale_claims(session, tenant):
     pipeline = _make_pipeline(session, tenant, name="stale-sweep")
     run = PipelineRun(
-        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
-        status=RunStatus.CLAIMED, queued_at=datetime.now(timezone.utc),
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        pipeline_id=pipeline.id,
+        status=RunStatus.CLAIMED,
+        queued_at=datetime.now(timezone.utc),
         worker_id="dead-worker",
     )
     session.add(run)
@@ -282,15 +308,23 @@ def test_scheduler_sweeps_stale_claims(session, tenant):
 def _stale_claimed_run(session, tenant, status=RunStatus.RUNNING, name="stale"):
     pipeline = _make_pipeline(session, tenant, name=name)
     run = PipelineRun(
-        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id, status=status,
-        queued_at=datetime.now(timezone.utc), worker_id="dead-worker", claim_token=uuid.uuid4(),
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        pipeline_id=pipeline.id,
+        status=status,
+        queued_at=datetime.now(timezone.utc),
+        worker_id="dead-worker",
+        claim_token=uuid.uuid4(),
     )
     session.add(run)
     session.flush()
-    session.add(RunClaim(
-        run_id=run.id, worker_id="dead-worker",
-        claimed_at=datetime.now(timezone.utc) - timedelta(seconds=700),
-    ))
+    session.add(
+        RunClaim(
+            run_id=run.id,
+            worker_id="dead-worker",
+            claimed_at=datetime.now(timezone.utc) - timedelta(seconds=700),
+        )
+    )
     session.commit()
     return run
 
@@ -436,7 +470,8 @@ def test_sweep_does_not_requeue_a_run_that_finished_meanwhile(session, tenant, m
             # The worker's commit lands after the sweep loaded the row; the loaded object
             # still says RUNNING.
             session.execute(
-                sa.update(PipelineRun).where(PipelineRun.id == run.id)
+                sa.update(PipelineRun)
+                .where(PipelineRun.id == run.id)
                 .values(status=RunStatus.SUCCEEDED)
                 .execution_options(synchronize_session=False)
             )
@@ -466,7 +501,8 @@ def test_sweep_leaves_a_claim_the_heartbeat_refreshed_after_it_was_selected(sess
             rows = result.all()
             result = MagicMock(all=lambda: rows)
             session.execute(
-                sa.update(RunClaim).where(RunClaim.run_id == run.id)
+                sa.update(RunClaim)
+                .where(RunClaim.run_id == run.id)
                 .values(claimed_at=datetime.now(timezone.utc))
                 .execution_options(synchronize_session=False)
             )
@@ -486,18 +522,25 @@ def test_one_bad_schedule_config_does_not_stop_the_others(session, tenant):
     # them stopped scheduling for every tenant, and the process exited.
     bad = _make_pipeline(session, tenant, schedule_type=ScheduleType.FIXED_INTERVAL, name="bad")
     bad.schedule_config = {"interval_seconds": "1h"}
-    session.add(PipelineRun(
-        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=bad.id, status=RunStatus.SUCCEEDED,
-        queued_at=datetime.now(timezone.utc), started_at=datetime.now(timezone.utc),
-        completed_at=datetime.now(timezone.utc),
-    ))
+    session.add(
+        PipelineRun(
+            id=uuid.uuid4(),
+            tenant_id=tenant.id,
+            pipeline_id=bad.id,
+            status=RunStatus.SUCCEEDED,
+            queued_at=datetime.now(timezone.utc),
+            started_at=datetime.now(timezone.utc),
+            completed_at=datetime.now(timezone.utc),
+        )
+    )
     good = _make_pipeline(session, tenant, schedule_type=ScheduleType.FIXED_INTERVAL, name="good")
     session.commit()
 
     SchedulerService(session=session).tick()
 
     queued = session.scalar(
-        sa.select(sa.func.count()).select_from(PipelineRun)
+        sa.select(sa.func.count())
+        .select_from(PipelineRun)
         .where(PipelineRun.pipeline_id == good.id, PipelineRun.status == RunStatus.QUEUED)
     )
     assert queued == 1
@@ -561,17 +604,29 @@ def test_retry_scan_does_not_grow_with_run_history(session, tenant):
     # M-26: every tick loaded every FAILED run ever recorded, plus 2-3 queries for each.
     pipeline = _make_pipeline(session, tenant, schedule_type=ScheduleType.MANUAL, name="history")
     now = datetime.now(timezone.utc)
-    session.add(PipelineRun(
-        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id, status=RunStatus.SUCCEEDED,
-        queued_at=now, completed_at=now,
-    ))
+    session.add(
+        PipelineRun(
+            id=uuid.uuid4(),
+            tenant_id=tenant.id,
+            pipeline_id=pipeline.id,
+            status=RunStatus.SUCCEEDED,
+            queued_at=now,
+            completed_at=now,
+        )
+    )
     session.commit()
     baseline = _statements_per_tick(session)
     for i in range(40):
-        session.add(PipelineRun(
-            id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id, status=RunStatus.FAILED,
-            queued_at=now - timedelta(days=1, minutes=i), completed_at=now - timedelta(days=1),
-        ))
+        session.add(
+            PipelineRun(
+                id=uuid.uuid4(),
+                tenant_id=tenant.id,
+                pipeline_id=pipeline.id,
+                status=RunStatus.FAILED,
+                queued_at=now - timedelta(days=1, minutes=i),
+                completed_at=now - timedelta(days=1),
+            )
+        )
     session.commit()
     assert _statements_per_tick(session) == baseline
 
@@ -581,19 +636,24 @@ def test_a_failed_run_with_retries_left_gets_its_backoff_not_a_fresh_scheduled_r
     # attempt=1 immediately, so retry backoff and max_retries never applied.
     pipeline = _make_pipeline(session, tenant, name="retry-first")  # SLA_DRIVEN, sla 3600s
     now = datetime.now(timezone.utc)
-    session.add(PipelineRun(
-        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id, status=RunStatus.FAILED,
-        attempt=1, queued_at=now - timedelta(minutes=60), started_at=now - timedelta(minutes=59),
-        completed_at=now,
-    ))
+    session.add(
+        PipelineRun(
+            id=uuid.uuid4(),
+            tenant_id=tenant.id,
+            pipeline_id=pipeline.id,
+            status=RunStatus.FAILED,
+            attempt=1,
+            queued_at=now - timedelta(minutes=60),
+            started_at=now - timedelta(minutes=59),
+            completed_at=now,
+        )
+    )
     session.commit()
 
     SchedulerService(session=session).tick()
 
     queued = session.scalars(
-        sa.select(PipelineRun).where(
-            PipelineRun.pipeline_id == pipeline.id, PipelineRun.status == RunStatus.QUEUED
-        )
+        sa.select(PipelineRun).where(PipelineRun.pipeline_id == pipeline.id, PipelineRun.status == RunStatus.QUEUED)
     ).all()
     assert len(queued) == 1
     assert queued[0].attempt == 2
@@ -604,19 +664,24 @@ def test_a_failed_run_with_retries_left_gets_its_backoff_not_a_fresh_scheduled_r
 def test_scheduled_runs_resume_once_retries_are_exhausted(session, tenant):
     pipeline = _make_pipeline(session, tenant, name="retries-done")
     now = datetime.now(timezone.utc)
-    session.add(PipelineRun(
-        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id, status=RunStatus.FAILED,
-        attempt=pipeline.max_retries + 1, queued_at=now - timedelta(minutes=60),
-        started_at=now - timedelta(minutes=59), completed_at=now,
-    ))
+    session.add(
+        PipelineRun(
+            id=uuid.uuid4(),
+            tenant_id=tenant.id,
+            pipeline_id=pipeline.id,
+            status=RunStatus.FAILED,
+            attempt=pipeline.max_retries + 1,
+            queued_at=now - timedelta(minutes=60),
+            started_at=now - timedelta(minutes=59),
+            completed_at=now,
+        )
+    )
     session.commit()
 
     SchedulerService(session=session).tick()
 
     queued = session.scalars(
-        sa.select(PipelineRun).where(
-            PipelineRun.pipeline_id == pipeline.id, PipelineRun.status == RunStatus.QUEUED
-        )
+        sa.select(PipelineRun).where(PipelineRun.pipeline_id == pipeline.id, PipelineRun.status == RunStatus.QUEUED)
     ).all()
     assert [r.attempt for r in queued] == [1]
 
@@ -632,15 +697,12 @@ def _finish_all(session, pipeline):
 
 def _run_count(session, pipeline):
     return session.scalar(
-        sa.select(sa.func.count()).select_from(PipelineRun)
-        .where(PipelineRun.pipeline_id == pipeline.id)
+        sa.select(sa.func.count()).select_from(PipelineRun).where(PipelineRun.pipeline_id == pipeline.id)
     )
 
 
 @pytest.mark.parametrize("schedule_type", [ScheduleType.SLA_DRIVEN, ScheduleType.FIXED_INTERVAL])
-def test_a_second_scheduler_with_a_stale_view_cannot_requeue_a_first_run(
-    session, tenant, schedule_type
-):
+def test_a_second_scheduler_with_a_stale_view_cannot_requeue_a_first_run(session, tenant, schedule_type):
     # L-02: due runs were scheduled_for=now, which never repeats, so the dedup index never
     # fired. A scheduler that read "no runs yet" before another one's run finished queued a
     # second first run. The slot is now derived from state every scheduler sees alike.
@@ -658,8 +720,11 @@ def test_a_second_scheduler_with_a_stale_view_cannot_requeue_a_first_run(
 def test_a_second_scheduler_with_a_stale_view_cannot_requeue_a_breached_sla_run(session, tenant):
     pipeline = _make_pipeline(session, tenant)
     old = PipelineRun(
-        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id,
-        status=RunStatus.SUCCEEDED, queued_at=datetime.now(timezone.utc) - timedelta(hours=5),
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        pipeline_id=pipeline.id,
+        status=RunStatus.SUCCEEDED,
+        queued_at=datetime.now(timezone.utc) - timedelta(hours=5),
         started_at=datetime.now(timezone.utc) - timedelta(hours=5),
         completed_at=datetime.now(timezone.utc) - timedelta(hours=5),
     )
@@ -718,9 +783,7 @@ def test_a_non_unique_integrity_error_is_not_swallowed(session, tenant):
 
 def _queued_retry(session, pipeline):
     return session.scalars(
-        sa.select(PipelineRun).where(
-            PipelineRun.pipeline_id == pipeline.id, PipelineRun.status == RunStatus.QUEUED
-        )
+        sa.select(PipelineRun).where(PipelineRun.pipeline_id == pipeline.id, PipelineRun.status == RunStatus.QUEUED)
     ).one()
 
 
@@ -730,10 +793,17 @@ def test_retry_backoff_counts_from_the_failure_not_from_when_the_scheduler_notic
     # derive from state every scheduler sees alike, never from now).
     pipeline = _make_pipeline(session, tenant, schedule_type=ScheduleType.FIXED_INTERVAL, name="retry-anchor")
     completed = datetime.now(timezone.utc) - timedelta(hours=1)
-    session.add(PipelineRun(
-        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id, status=RunStatus.FAILED,
-        attempt=1, queued_at=completed - timedelta(minutes=5), completed_at=completed,
-    ))
+    session.add(
+        PipelineRun(
+            id=uuid.uuid4(),
+            tenant_id=tenant.id,
+            pipeline_id=pipeline.id,
+            status=RunStatus.FAILED,
+            attempt=1,
+            queued_at=completed - timedelta(minutes=5),
+            completed_at=completed,
+        )
+    )
     session.commit()
 
     SchedulerService(session=session).tick()
@@ -746,10 +816,17 @@ def test_retry_backoff_counts_from_the_failure_not_from_when_the_scheduler_notic
 def test_retry_backoff_falls_back_to_queued_at_without_a_completion_time(session, tenant):
     pipeline = _make_pipeline(session, tenant, schedule_type=ScheduleType.FIXED_INTERVAL, name="retry-no-completed")
     queued = datetime.now(timezone.utc) - timedelta(hours=1)
-    session.add(PipelineRun(
-        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id, status=RunStatus.FAILED,
-        attempt=1, queued_at=queued, completed_at=None,
-    ))
+    session.add(
+        PipelineRun(
+            id=uuid.uuid4(),
+            tenant_id=tenant.id,
+            pipeline_id=pipeline.id,
+            status=RunStatus.FAILED,
+            attempt=1,
+            queued_at=queued,
+            completed_at=None,
+        )
+    )
     session.commit()
 
     SchedulerService(session=session).tick()
@@ -779,15 +856,21 @@ def test_the_scheduled_pass_costs_one_query_per_pipeline_plus_the_list(session, 
     # Each pipeline cost a latest-run query and a separate active-run COUNT. At most one run
     # per pipeline is active and it is always the newest, so the latest run already answers it.
     pipelines = [
-        _make_pipeline(session, tenant, schedule_type=ScheduleType.FIXED_INTERVAL, name=f"p{i}")
-        for i in range(6)
+        _make_pipeline(session, tenant, schedule_type=ScheduleType.FIXED_INTERVAL, name=f"p{i}") for i in range(6)
     ]
     now = datetime.now(timezone.utc)
     for p in pipelines:
-        session.add(PipelineRun(
-            id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=p.id, status=RunStatus.SUCCEEDED,
-            queued_at=now, started_at=now, completed_at=now,
-        ))
+        session.add(
+            PipelineRun(
+                id=uuid.uuid4(),
+                tenant_id=tenant.id,
+                pipeline_id=p.id,
+                status=RunStatus.SUCCEEDED,
+                queued_at=now,
+                started_at=now,
+                completed_at=now,
+            )
+        )
     session.commit()
 
     svc = SchedulerService(session=session)
@@ -796,20 +879,25 @@ def test_the_scheduled_pass_costs_one_query_per_pipeline_plus_the_list(session, 
     assert n <= 1 + len(pipelines)
 
 
-
 def test_a_tick_reads_each_pipelines_latest_run_once(session, tenant):
     # #135: the scheduled pass and the retry pass each loaded every active pipeline and its
     # latest run, two of each per tick.
     pipelines = [
-        _make_pipeline(session, tenant, schedule_type=ScheduleType.FIXED_INTERVAL, name=f"t{i}")
-        for i in range(6)
+        _make_pipeline(session, tenant, schedule_type=ScheduleType.FIXED_INTERVAL, name=f"t{i}") for i in range(6)
     ]
     now = datetime.now(timezone.utc)
     for p in pipelines:
-        session.add(PipelineRun(
-            id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=p.id, status=RunStatus.SUCCEEDED,
-            queued_at=now, started_at=now, completed_at=now,
-        ))
+        session.add(
+            PipelineRun(
+                id=uuid.uuid4(),
+                tenant_id=tenant.id,
+                pipeline_id=p.id,
+                status=RunStatus.SUCCEEDED,
+                queued_at=now,
+                started_at=now,
+                completed_at=now,
+            )
+        )
     session.commit()
 
     n = _statements_during(session, SchedulerService(session=session).tick)
@@ -817,16 +905,25 @@ def test_a_tick_reads_each_pipelines_latest_run_once(session, tenant):
     # The stale-claim sweep's one query, the pipeline list, then one latest run each.
     assert n <= 2 + len(pipelines)
 
+
 def test_an_active_latest_run_stops_a_due_pipeline_from_queueing_another(session, tenant, mocker):
     # Guards the inference above: with a RUNNING run the pipeline is long overdue by its
     # interval, yet no insert is even attempted.
     pipeline = _make_pipeline(session, tenant, schedule_type=ScheduleType.FIXED_INTERVAL, name="busy")
     pipeline.schedule_config = {"interval_seconds": 60}
     long_ago = datetime.now(timezone.utc) - timedelta(hours=2)
-    session.add(PipelineRun(
-        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id, status=RunStatus.RUNNING,
-        queued_at=long_ago, started_at=long_ago, worker_id="w", claim_token=uuid.uuid4(),
-    ))
+    session.add(
+        PipelineRun(
+            id=uuid.uuid4(),
+            tenant_id=tenant.id,
+            pipeline_id=pipeline.id,
+            status=RunStatus.RUNNING,
+            queued_at=long_ago,
+            started_at=long_ago,
+            worker_id="w",
+            claim_token=uuid.uuid4(),
+        )
+    )
     session.commit()
     insert = mocker.spy(SchedulerService, "_try_insert_run")
 
@@ -844,7 +941,10 @@ def _metric(name, **labels):
 def _queued(session, tenant, pipeline, *, age_seconds, scheduled_in_seconds=None, status=RunStatus.QUEUED):
     now = datetime.now(timezone.utc)
     run = PipelineRun(
-        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id, status=status,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        pipeline_id=pipeline.id,
+        status=status,
         queued_at=now - timedelta(seconds=age_seconds),
         scheduled_for=None if scheduled_in_seconds is None else now + timedelta(seconds=scheduled_in_seconds),
     )
@@ -875,10 +975,18 @@ def test_a_slot_refused_tick_after_tick_is_said_once(session, tenant, mocker):
     # tick and the pipeline is never scheduled again, without a line logged (#251).
     pipeline = _make_pipeline(session, tenant, schedule_type=ScheduleType.FIXED_INTERVAL, name="skewed")
     ahead = datetime.now(timezone.utc) + timedelta(seconds=30)
-    session.add(PipelineRun(
-        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id, status=RunStatus.FAILED,
-        attempt=1, queued_at=ahead, completed_at=ahead, error_message="boom",
-    ))
+    session.add(
+        PipelineRun(
+            id=uuid.uuid4(),
+            tenant_id=tenant.id,
+            pipeline_id=pipeline.id,
+            status=RunStatus.FAILED,
+            attempt=1,
+            queued_at=ahead,
+            completed_at=ahead,
+            error_message="boom",
+        )
+    )
     session.commit()
     svc = SchedulerService(session=session, stale_claim_threshold_seconds=600)
     svc.tick()
@@ -898,8 +1006,10 @@ def test_a_slot_refused_tick_after_tick_is_said_once(session, tenant, mocker):
 def test_a_failed_tick_is_counted_and_a_good_one_timestamped(session):
     svc = SchedulerService(session=session, stale_claim_threshold_seconds=600)
     errors = _metric("ferryman_scheduler_tick_errors_total")
-    with patch.object(svc, "tick", side_effect=RuntimeError("database is down")), \
-            patch("ferryman.scheduler.service.log"):
+    with (
+        patch.object(svc, "tick", side_effect=RuntimeError("database is down")),
+        patch("ferryman.scheduler.service.log"),
+    ):
         svc.run(interval_seconds=0, shutdown=_OneShotFlag())
     assert _metric("ferryman_scheduler_tick_errors_total") == errors + 1
 
@@ -941,15 +1051,24 @@ def test_a_reclaimed_stale_claim_is_counted(session, tenant):
 
 def _old_runs(session, pipeline, count, days_ago=200):
     for i in range(count):
-        session.add(PipelineRun(
-            id=uuid.uuid4(), pipeline_id=pipeline.id, tenant_id=pipeline.tenant_id,
+        session.add(
+            PipelineRun(
+                id=uuid.uuid4(),
+                pipeline_id=pipeline.id,
+                tenant_id=pipeline.tenant_id,
+                status=RunStatus.SUCCEEDED,
+                queued_at=datetime.now(timezone.utc) - timedelta(days=days_ago, minutes=i),
+            )
+        )
+    session.add(
+        PipelineRun(
+            id=uuid.uuid4(),
+            pipeline_id=pipeline.id,
+            tenant_id=pipeline.tenant_id,
             status=RunStatus.SUCCEEDED,
-            queued_at=datetime.now(timezone.utc) - timedelta(days=days_ago, minutes=i),
-        ))
-    session.add(PipelineRun(
-        id=uuid.uuid4(), pipeline_id=pipeline.id, tenant_id=pipeline.tenant_id,
-        status=RunStatus.SUCCEEDED, queued_at=datetime.now(timezone.utc),
-    ))
+            queued_at=datetime.now(timezone.utc),
+        )
+    )
     session.commit()
 
 
@@ -978,13 +1097,14 @@ def test_purge_rests_an_hour_once_caught_up_and_keeps_going_while_behind(session
     _old_runs(session, p, 3)
     mocker.patch("ferryman.scheduler.service.PURGE_BATCH", 2)
     purge = mocker.patch(
-        "ferryman.scheduler.service.purge_runs", side_effect=[2, 1, 0],
+        "ferryman.scheduler.service.purge_runs",
+        side_effect=[2, 1, 0],
     )
     svc = SchedulerService(session=session, run_retention_days=90)
     with patch("ferryman.scheduler.service.log"):
-        svc.purge_history(now=0)       # a full batch: go again next tick
-        svc.purge_history(now=10)      # caught up
-        svc.purge_history(now=3000)    # inside the hour: no query
+        svc.purge_history(now=0)  # a full batch: go again next tick
+        svc.purge_history(now=10)  # caught up
+        svc.purge_history(now=3000)  # inside the hour: no query
         svc.purge_history(now=3700)
     assert purge.call_count == 3
 
@@ -1027,11 +1147,18 @@ def test_the_alert_gauges_count_pending_deliveries_and_age_the_oldest(session, t
     from ferryman.db.models.alert import AlertDelivery
 
     for minutes_ago, status in ((30, "pending"), (5, "pending"), (90, "sent")):
-        session.add(AlertDelivery(
-            tenant_id=tenant.id, channel_name="ops", event="run_failed", payload={"text": "t"},
-            status=status, attempts=1, next_attempt_at=datetime.now(timezone.utc),
-            created_at=datetime.now(timezone.utc) - timedelta(minutes=minutes_ago),
-        ))
+        session.add(
+            AlertDelivery(
+                tenant_id=tenant.id,
+                channel_name="ops",
+                event="run_failed",
+                payload={"text": "t"},
+                status=status,
+                attempts=1,
+                next_attempt_at=datetime.now(timezone.utc),
+                created_at=datetime.now(timezone.utc) - timedelta(minutes=minutes_ago),
+            )
+        )
     session.commit()
     SchedulerService(session=session).observe_queue()
     assert _metric("ferryman_alerts_pending") == 2
@@ -1043,11 +1170,18 @@ def test_a_run_that_stopped_at_its_cap_is_carried_on_at_once_manual_included(ses
     # on that run's end, and counted as a continuation, not a scheduled run.
     pipeline = _make_pipeline(session, tenant, schedule_type=ScheduleType.MANUAL, name="capped")
     done = datetime.now(timezone.utc) - timedelta(seconds=5)
-    session.add(PipelineRun(
-        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id, status=RunStatus.SUCCEEDED,
-        queued_at=done - timedelta(minutes=1), started_at=done - timedelta(minutes=1), completed_at=done,
-        checkpoint_data={"cursor_column": "u", "cursor_value": "x", "resume": {"cursor": "x", "key": [1]}},
-    ))
+    session.add(
+        PipelineRun(
+            id=uuid.uuid4(),
+            tenant_id=tenant.id,
+            pipeline_id=pipeline.id,
+            status=RunStatus.SUCCEEDED,
+            queued_at=done - timedelta(minutes=1),
+            started_at=done - timedelta(minutes=1),
+            completed_at=done,
+            checkpoint_data={"cursor_column": "u", "cursor_value": "x", "resume": {"cursor": "x", "key": [1]}},
+        )
+    )
     session.commit()
     before = _metric("ferryman_runs_enqueued_total", kind="continue")
     svc = SchedulerService(session=session, stale_claim_threshold_seconds=600)

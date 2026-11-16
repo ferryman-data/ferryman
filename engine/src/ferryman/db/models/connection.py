@@ -16,9 +16,7 @@ class Connection(Base):
     )
 
     id: Mapped[uuid.UUID] = mapped_column(sa.Uuid, primary_key=True, default=uuid.uuid4)
-    tenant_id: Mapped[uuid.UUID] = mapped_column(
-        sa.Uuid, sa.ForeignKey("tenants.id"), nullable=False
-    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(sa.Uuid, sa.ForeignKey("tenants.id"), nullable=False)
     name: Mapped[str] = mapped_column(sa.String(255), nullable=False)
     connector: Mapped[str] = mapped_column(sa.String(100), nullable=False)
     # What pipelines may do with it: read from it, write to it, or both, with one config and

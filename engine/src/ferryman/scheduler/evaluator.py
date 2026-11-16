@@ -78,16 +78,10 @@ def upcoming_run(pipeline, last_run) -> UpcomingRun | None:
     # failure (not on now) so every scheduler computes the same slot, and also for MANUAL
     # pipelines. The scheduled pass must leave it alone: with the SLA already breached it used
     # to queue attempt 1 at once, so backoff and max_retries never applied.
-    if (
-        last_run is not None
-        and last_run.status == RunStatus.FAILED
-        and last_run.attempt <= pipeline.max_retries
-    ):
+    if last_run is not None and last_run.status == RunStatus.FAILED and last_run.attempt <= pipeline.max_retries:
         failed_at = _as_utc(last_run.completed_at or last_run.queued_at)
         delay = pipeline.retry_delay_seconds * (2 ** (last_run.attempt - 1))
-        return UpcomingRun(
-            at=failed_at + timedelta(seconds=delay), attempt=last_run.attempt + 1, kind="retry"
-        )
+        return UpcomingRun(at=failed_at + timedelta(seconds=delay), attempt=last_run.attempt + 1, kind="retry")
 
     # A capped run that stopped at its cap left where it stopped in its checkpoint: the next one
     # carries on at once, whatever the schedule, MANUAL included, until a run reads to the end.
@@ -103,9 +97,7 @@ def upcoming_run(pipeline, last_run) -> UpcomingRun | None:
         and (last_run.checkpoint_data or {}).get("resume") is not None
         and (moved_at is None or _as_utc(last_run.queued_at) >= moved_at)
     ):
-        return UpcomingRun(
-            at=_as_utc(last_run.completed_at or last_run.queued_at), attempt=1, kind="continue"
-        )
+        return UpcomingRun(at=_as_utc(last_run.completed_at or last_run.queued_at), attempt=1, kind="continue")
 
     if pipeline.schedule_type == ScheduleType.MANUAL:
         return None

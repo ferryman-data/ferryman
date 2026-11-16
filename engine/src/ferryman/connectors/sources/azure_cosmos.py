@@ -1,8 +1,8 @@
 import json
+from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
-from typing import Iterator
 
 from ferryman import cloud
 from ferryman.connectors.base import BaseSource, JsonText, SourceSchema
@@ -195,7 +195,9 @@ class AzureCosmosSource(BaseSource):
         # re-validating it, and the name becomes the host every request goes to.
         account = config.get("account")
         if not isinstance(account, str) or not cloud.COSMOS_ACCOUNT.match(account):
-            raise PipelineConfigError("The account must be a Cosmos DB account's name: 3 to 44 lowercase letters, digits and hyphens")
+            raise PipelineConfigError(
+                "The account must be a Cosmos DB account's name: 3 to 44 lowercase letters, digits and hyphens"
+            )
         host = f"{account}.documents.azure.com"
         check_endpoint(host, 443)
         if self.cloud_token is not None:
@@ -321,7 +323,8 @@ class AzureCosmosSource(BaseSource):
         payload = self._payload()
         data_columns = {c: t for c, t in schema.columns.items() if c not in _KEYED}
         typed = (
-            data_columns if self.copied_columns is None
+            data_columns
+            if self.copied_columns is None
             else {c: t for c, t in data_columns.items() if c in set(self.copied_columns)}
         )
         with _requests(f"reading {self._database}/{stream}"):
@@ -341,7 +344,10 @@ class AzureCosmosSource(BaseSource):
         # The service's own clock, in whole seconds: the earliest any partition answering gives.
         with _requests(f"reading the time of {self._database}/{stream}"):
             times = [
-                t for t in container.query_items(query="SELECT VALUE GetCurrentTimestamp()", enable_cross_partition_query=True)
+                t
+                for t in container.query_items(
+                    query="SELECT VALUE GetCurrentTimestamp()", enable_cross_partition_query=True
+                )
                 if isinstance(t, (int, float)) and not isinstance(t, bool)
             ]
         if not times:
@@ -361,9 +367,7 @@ class AzureCosmosSource(BaseSource):
             return row
         self._refuse_our_column(stream, body)
         # A column list never copies a property the newest documents don't have (#210).
-        unknown = (
-            [k for k in body if k not in _KEYED and k not in data_columns] if self.copied_columns is None else []
-        )
+        unknown = [k for k in body if k not in _KEYED and k not in data_columns] if self.copied_columns is None else []
         if unknown:
             raise PipelineConfigError(
                 f"Document {row[ID_COLUMN]} in {self._database}/{stream} has a property the container's newest "

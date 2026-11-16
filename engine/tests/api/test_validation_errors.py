@@ -5,10 +5,15 @@ def test_a_validation_error_does_not_echo_the_request(client, user):
     # L-12: FastAPI's default 422 returns each error's `input`, so a malformed connection
     # create sent the plaintext password back (into proxy and APM logs).
     login(client, user)
-    r = client.post("/connections", json={
-        "name": ["not a string"], "roles": ["source"], "connector": "postgres",
-        "config": {"host": "h", "password": "PLAINTEXT-SECRET"},
-    })
+    r = client.post(
+        "/connections",
+        json={
+            "name": ["not a string"],
+            "roles": ["source"],
+            "connector": "postgres",
+            "config": {"host": "h", "password": "PLAINTEXT-SECRET"},
+        },
+    )
     assert r.status_code == 422
     assert "PLAINTEXT-SECRET" not in r.text
     assert "not a string" not in r.text
@@ -38,17 +43,30 @@ def test_an_offset_past_every_page_is_an_empty_page_on_every_paged_list(client, 
 def _pair(client):
     cfg = {"host": "h", "dbname": "d", "user": "u", "password": "p"}
     s = client.post("/connections", json={"name": "s", "roles": ["source"], "connector": "postgres", "config": cfg})
-    d = client.post("/connections", json={
-        "name": "d", "roles": ["destination"], "connector": "postgres", "config": {**cfg, "dbname": "dw"},
-    })
+    d = client.post(
+        "/connections",
+        json={
+            "name": "d",
+            "roles": ["destination"],
+            "connector": "postgres",
+            "config": {**cfg, "dbname": "dw"},
+        },
+    )
     return s.json()["id"], d.json()["id"]
 
 
 def _pipeline(s, d, **over):
     return {
-        "name": "p", "source_connection_id": s, "destination_connection_id": d, "stream": "orders",
-        "read_strategy": "FULL_LOAD", "write_mode": "MERGE", "delete_strategy": "IGNORE",
-        "primary_key_columns": ["id"], "schedule_type": "MANUAL", **over,
+        "name": "p",
+        "source_connection_id": s,
+        "destination_connection_id": d,
+        "stream": "orders",
+        "read_strategy": "FULL_LOAD",
+        "write_mode": "MERGE",
+        "delete_strategy": "IGNORE",
+        "primary_key_columns": ["id"],
+        "schedule_type": "MANUAL",
+        **over,
     }
 
 
@@ -69,7 +87,9 @@ def test_a_pipeline_s_names_are_checked_before_they_are_stored(client, user):
     for over in refused:
         body = _pipeline(s, d, **over)
         assert client.post("/pipelines", json=body).status_code == 422, over
-        checked = client.post("/pipelines/validate", json={k: v for k, v in body.items() if k not in ("name", "description")})
+        checked = client.post(
+            "/pipelines/validate", json={k: v for k, v in body.items() if k not in ("name", "description")}
+        )
         if set(over) - {"name", "description"}:
             assert checked.status_code == 422, over
     assert client.get("/pipelines").json() == []
@@ -92,7 +112,9 @@ def test_a_cursor_column_is_a_column_s_name(client, user):
         assert (r.status_code, r.json()["detail"]) == (400, message), cursor
         checked = client.post("/pipelines/validate", json={k: v for k, v in body.items() if k != "name"})
         assert checked.json() == {"valid": False, "errors": [message]}, cursor
-    made = client.post("/pipelines", json=_pipeline(s, d, read_strategy="INCREMENTAL", read_config={"cursor_column": "at"}))
+    made = client.post(
+        "/pipelines", json=_pipeline(s, d, read_strategy="INCREMENTAL", read_config={"cursor_column": "at"})
+    )
     assert made.status_code == 201
     r = client.patch(f"/pipelines/{made.json()['id']}", json={"read_config": {"cursor_column": 5}})
     assert (r.status_code, r.json()["detail"]) == (400, message)

@@ -28,7 +28,6 @@ def test_readyz_is_503_when_the_database_is_unreachable(new_client):
     assert resp.json() == {"status": "unavailable"}
 
 
-
 def _metric(name, **labels):
     from prometheus_client import REGISTRY
 

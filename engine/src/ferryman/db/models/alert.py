@@ -13,15 +13,11 @@ class AlertChannel(Base):
     __table_args__ = (sa.UniqueConstraint("tenant_id", "name", name="uq_alert_channels_tenant_name"),)
 
     id: Mapped[uuid.UUID] = mapped_column(sa.Uuid, primary_key=True, default=uuid.uuid4)
-    tenant_id: Mapped[uuid.UUID] = mapped_column(
-        sa.Uuid, sa.ForeignKey("tenants.id"), nullable=False
-    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(sa.Uuid, sa.ForeignKey("tenants.id"), nullable=False)
     name: Mapped[str] = mapped_column(sa.String(100), nullable=False)
     # A webhook URL is a credential (whoever has a Slack hook URL can post to the channel), so
     # it lives encrypted in `secrets`; only its host is kept in the clear, to show.
-    url_secret_id: Mapped[uuid.UUID] = mapped_column(
-        sa.Uuid, sa.ForeignKey("secrets.id"), nullable=False
-    )
+    url_secret_id: Mapped[uuid.UUID] = mapped_column(sa.Uuid, sa.ForeignKey("secrets.id"), nullable=False)
     url_host: Mapped[str] = mapped_column(sa.String(255), nullable=False)
     # "slack" posts {"text"} only; "json" posts the whole event.
     format: Mapped[str] = mapped_column(sa.String(20), nullable=False)
@@ -51,9 +47,7 @@ class AlertDelivery(Base):
     )
 
     id: Mapped[uuid.UUID] = mapped_column(sa.Uuid, primary_key=True, default=uuid.uuid4)
-    tenant_id: Mapped[uuid.UUID] = mapped_column(
-        sa.Uuid, sa.ForeignKey("tenants.id"), nullable=False
-    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(sa.Uuid, sa.ForeignKey("tenants.id"), nullable=False)
     channel_id: Mapped[uuid.UUID | None] = mapped_column(sa.Uuid, nullable=True)
     channel_name: Mapped[str] = mapped_column(sa.String(100), nullable=False)
     pipeline_id: Mapped[uuid.UUID | None] = mapped_column(sa.Uuid, nullable=True)

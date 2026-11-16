@@ -4,15 +4,14 @@ import pytest
 from prometheus_client import REGISTRY
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from tests.api.conftest import login
+from tests.api.test_api_keys import _bearer, _create, _key
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from ferryman.api.app import create_app
 from ferryman.api.throttle import KeyRateLimit
 from ferryman.config import Settings
 from ferryman.db.models.audit import AuditEvent
-
-from tests.api.test_api_keys import _bearer, _create, _key
-from tests.api.conftest import login
 
 
 def _from(new_client, host, app=None):
@@ -51,7 +50,9 @@ def test_a_client_with_no_address_is_refused_when_the_key_has_a_list(client, use
     assert r.status_code == 403
 
 
-def test_a_refused_address_is_counted_and_spends_nothing_of_the_rate_limit(client, user, api_engine, fernet_key, new_client):
+def test_a_refused_address_is_counted_and_spends_nothing_of_the_rate_limit(
+    client, user, api_engine, fernet_key, new_client
+):
     key = _key(client, user, allowed_ips=["198.51.100.0/24"])
     app = create_app(engine=api_engine, session_secret="test-secret", secret_key=fernet_key)
     app.state.key_rate_limit = KeyRateLimit(per_minute=1)
@@ -81,7 +82,9 @@ def test_the_list_is_bounded(client, user):
     assert _create(client, allowed_ips=[f"10.0.{i}.0/24" for i in range(101)]).status_code == 422
 
 
-def test_the_list_can_be_changed_later_and_the_change_is_audited_by_field(client, user, api_engine, fernet_key, new_client):
+def test_the_list_can_be_changed_later_and_the_change_is_audited_by_field(
+    client, user, api_engine, fernet_key, new_client
+):
     key = _key(client, user, allowed_ips=["198.51.100.0/24"])
     r = client.patch(f"/api-keys/{key['id']}", json={"allowed_ips": ["10.0.0.0/8"]})
     assert (r.status_code, r.json()["allowed_ips"]) == (200, ["10.0.0.0/8"])
@@ -93,10 +96,21 @@ def test_the_list_can_be_changed_later_and_the_change_is_audited_by_field(client
 
 
 def test_nobody_opens_up_a_key_that_holds_more_than_they_do(client, new_client, user, api_engine):
-    key = _key(client, user, permissions=["pipelines:view", "pipelines:delete", "runs:view"], allowed_ips=["10.0.0.0/8"])
-    role = client.post("/roles", json={"name": "keymakers", "permissions": [
-        "api_keys:view", "api_keys:create", "pipelines:view", "runs:view",
-    ]}).json()
+    key = _key(
+        client, user, permissions=["pipelines:view", "pipelines:delete", "runs:view"], allowed_ips=["10.0.0.0/8"]
+    )
+    role = client.post(
+        "/roles",
+        json={
+            "name": "keymakers",
+            "permissions": [
+                "api_keys:view",
+                "api_keys:create",
+                "pipelines:view",
+                "runs:view",
+            ],
+        },
+    ).json()
     from tests.api.test_connection_access import _user_with_role
 
     maker = new_client()
@@ -140,4 +154,7 @@ def test_an_address_a_client_claims_for_itself_is_not_believed(client, user, api
     assert (r.status_code, r.json()["detail"]) == (403, "This API key can't be used from 192.0.2.66")
     # Straight to the API, not through a trusted proxy: the header is ignored.
     direct = _behind_proxies(new_client, api_engine, fernet_key, "10.211.88.10", sender="192.0.2.66")
-    assert direct.get("/pipelines", headers={**_bearer(key["token"]), "X-Forwarded-For": "198.51.100.7"}).status_code == 403
+    assert (
+        direct.get("/pipelines", headers={**_bearer(key["token"]), "X-Forwarded-For": "198.51.100.7"}).status_code
+        == 403
+    )

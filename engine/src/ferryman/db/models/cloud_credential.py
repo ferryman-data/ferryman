@@ -11,14 +11,10 @@ class CloudCredential(Base):
     # An organization's sign-in to a cloud (an Entra service principal, an AWS access key) that
     # connections can use instead of a database password, managed in one place.
     __tablename__ = "cloud_credentials"
-    __table_args__ = (
-        sa.UniqueConstraint("tenant_id", "name", name="uq_cloud_credentials_tenant_name"),
-    )
+    __table_args__ = (sa.UniqueConstraint("tenant_id", "name", name="uq_cloud_credentials_tenant_name"),)
 
     id: Mapped[uuid.UUID] = mapped_column(sa.Uuid, primary_key=True, default=uuid.uuid4)
-    tenant_id: Mapped[uuid.UUID] = mapped_column(
-        sa.Uuid, sa.ForeignKey("tenants.id"), nullable=False
-    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(sa.Uuid, sa.ForeignKey("tenants.id"), nullable=False)
     name: Mapped[str] = mapped_column(sa.String(100), nullable=False)
     # "azure" or "aws"; fixed once created.
     provider: Mapped[str] = mapped_column(sa.String(10), nullable=False)
@@ -27,9 +23,7 @@ class CloudCredential(Base):
     settings: Mapped[dict] = mapped_column(sa.JSON, nullable=False)
     # The client secret or secret access key, encrypted in `secrets` like a connection's
     # password and never returned.
-    secret_id: Mapped[uuid.UUID] = mapped_column(
-        sa.Uuid, sa.ForeignKey("secrets.id"), nullable=False
-    )
+    secret_id: Mapped[uuid.UUID] = mapped_column(sa.Uuid, sa.ForeignKey("secrets.id"), nullable=False)
     # The roles, besides the built-in Admin, that may give a connection this credential; [] is
     # admins only (a new credential's default), NULL every role that may create connections.
     access_roles: Mapped[list | None] = mapped_column(sa.JSON(none_as_null=True), nullable=True)

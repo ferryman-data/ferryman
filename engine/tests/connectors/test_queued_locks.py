@@ -5,33 +5,53 @@ from datetime import datetime, timedelta, timezone
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
+import ferryman.db.models  # noqa: F401  (registers every model)
 from ferryman.api import pipelines as pipelines_service
 from ferryman.api import restarts as restarts_service
 from ferryman.api.schemas import RestartRequest
 from ferryman.db.base import Base
-import ferryman.db.models  # noqa: F401  (registers every model)
 from ferryman.db.models.connection import Connection
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.tenant import Tenant
 from ferryman.enums import (
-    DeleteStrategy, PipelineStatus, ReadStrategy, RunStatus, ScheduleType, WriteMode,
+    DeleteStrategy,
+    PipelineStatus,
+    ReadStrategy,
+    RunStatus,
+    ScheduleType,
+    WriteMode,
 )
 
 
 def _seed(engine):
     with Session(engine) as s:
         t = Tenant(id=uuid.uuid4(), name="t")
-        conn = Connection(id=uuid.uuid4(), tenant_id=t.id, name="pg", connector="fake", config={},
-                          is_source=True, is_destination=True)
+        conn = Connection(
+            id=uuid.uuid4(), tenant_id=t.id, name="pg", connector="fake", config={}, is_source=True, is_destination=True
+        )
         p = Pipeline(
-            id=uuid.uuid4(), tenant_id=t.id, name="p", source_config_id=conn.id, destination_config_id=conn.id,
-            stream="users", read_strategy=ReadStrategy.INCREMENTAL, read_config={"cursor_column": "u"},
-            primary_key_columns=["id"], write_mode=WriteMode.MERGE, delete_strategy=DeleteStrategy.IGNORE,
-            target_config={"table": "users_copy"}, schedule_type=ScheduleType.MANUAL, status=PipelineStatus.ACTIVE,
+            id=uuid.uuid4(),
+            tenant_id=t.id,
+            name="p",
+            source_config_id=conn.id,
+            destination_config_id=conn.id,
+            stream="users",
+            read_strategy=ReadStrategy.INCREMENTAL,
+            read_config={"cursor_column": "u"},
+            primary_key_columns=["id"],
+            write_mode=WriteMode.MERGE,
+            delete_strategy=DeleteStrategy.IGNORE,
+            target_config={"table": "users_copy"},
+            schedule_type=ScheduleType.MANUAL,
+            status=PipelineStatus.ACTIVE,
         )
         retry = PipelineRun(
-            id=uuid.uuid4(), tenant_id=t.id, pipeline_id=p.id, status=RunStatus.QUEUED, attempt=2,
+            id=uuid.uuid4(),
+            tenant_id=t.id,
+            pipeline_id=p.id,
+            status=RunStatus.QUEUED,
+            attempt=2,
             scheduled_for=datetime.now(timezone.utc) + timedelta(hours=1),
         )
         for row in (t, conn, p, retry):
@@ -74,7 +94,9 @@ def test_a_delete_and_a_restart_cancel_a_waiting_retry_without_deadlocking(pg_co
     def restart():
         try:
             with Session(engine) as s:
-                restarts_service.set_restart(s, tenant_id, pipeline_id, RestartRequest.model_validate({"from": "start"}))
+                restarts_service.set_restart(
+                    s, tenant_id, pipeline_id, RestartRequest.model_validate({"from": "start"})
+                )
         except BaseException as exc:  # reported through the assertions below
             outcome["restart"] = exc
 

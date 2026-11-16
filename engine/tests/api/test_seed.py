@@ -82,15 +82,24 @@ def test_seed_adds_a_missing_member_to_an_existing_install(api_engine):
     assert _roles(api_engine)[MEMBER[0]] == UserRole.MEMBER
 
 
-@pytest.mark.parametrize("missing", [
-    "FERRYMAN_SEED_EMAIL", "FERRYMAN_SEED_PASSWORD",
-    "FERRYMAN_SEED_MEMBER_EMAIL", "FERRYMAN_SEED_MEMBER_PASSWORD",
-])
+@pytest.mark.parametrize(
+    "missing",
+    [
+        "FERRYMAN_SEED_EMAIL",
+        "FERRYMAN_SEED_PASSWORD",
+        "FERRYMAN_SEED_MEMBER_EMAIL",
+        "FERRYMAN_SEED_MEMBER_PASSWORD",
+    ],
+)
 def test_seed_refuses_to_invent_credentials(monkeypatch, missing):
     # L-33: with env unset it created admin@ferryman.dev / password123, and the script ships
     # in the API image, so one mistaken run in production made a known-password admin.
-    for var in ("FERRYMAN_SEED_EMAIL", "FERRYMAN_SEED_PASSWORD",
-                "FERRYMAN_SEED_MEMBER_EMAIL", "FERRYMAN_SEED_MEMBER_PASSWORD"):
+    for var in (
+        "FERRYMAN_SEED_EMAIL",
+        "FERRYMAN_SEED_PASSWORD",
+        "FERRYMAN_SEED_MEMBER_EMAIL",
+        "FERRYMAN_SEED_MEMBER_PASSWORD",
+    ):
         monkeypatch.setenv(var, "set")
     monkeypatch.delenv(missing)
     monkeypatch.setenv("FERRYMAN_DB_URL", "sqlite://")

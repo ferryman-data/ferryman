@@ -14,9 +14,7 @@ class ApiKey(Base):
     __table_args__ = (sa.UniqueConstraint("tenant_id", "name", name="uq_api_keys_tenant_name"),)
 
     id: Mapped[uuid.UUID] = mapped_column(sa.Uuid, primary_key=True, default=uuid.uuid4)
-    tenant_id: Mapped[uuid.UUID] = mapped_column(
-        sa.Uuid, sa.ForeignKey("tenants.id"), nullable=False
-    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(sa.Uuid, sa.ForeignKey("tenants.id"), nullable=False)
     name: Mapped[str] = mapped_column(sa.String(100), nullable=False)
     # The key's first characters, to recognize it in a list; never enough to use it.
     prefix: Mapped[str] = mapped_column(sa.String(12), nullable=False)

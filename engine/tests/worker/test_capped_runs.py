@@ -55,7 +55,9 @@ class _OrderedSource(BaseSource):
 
     def discover(self, stream):
         return SourceSchema(
-            stream=stream, columns={"id": "integer", "updated_at": "timestamp with time zone"}, not_null={"id", "updated_at"},
+            stream=stream,
+            columns={"id": "integer", "updated_at": "timestamp with time zone"},
+            not_null={"id", "updated_at"},
         )
 
     def extract(self, stream, state):
@@ -67,9 +69,11 @@ class _OrderedSource(BaseSource):
             rows = [r for r in rows if (r["updated_at"], r["id"]) > after]
         elif (state or {}).get("cursor_value") is not None:
             w = datetime.fromisoformat(state["cursor_value"])
-            rows = [r for r in rows if r["updated_at"] >= w] if state.get("inclusive") else [
-                r for r in rows if r["updated_at"] > w
-            ]
+            rows = (
+                [r for r in rows if r["updated_at"] >= w]
+                if state.get("inclusive")
+                else [r for r in rows if r["updated_at"] > w]
+            )
         limit = (state or {}).get("row_limit")
         if limit:
             rows = rows[:limit]
@@ -89,7 +93,6 @@ class _OrderedSource(BaseSource):
         pass
 
 
-
 def _rows(n):
     # Two rows share each cursor value, so a chunk boundary falls inside a tie.
     return [{"id": i, "updated_at": T0 + timedelta(minutes=i // 2)} for i in range(n)]
@@ -101,10 +104,19 @@ def _pipeline(session, tenant, cap=4, schedule=ScheduleType.MANUAL, write_mode=W
     session.add_all([sc, dc])
     session.flush()
     p = Pipeline(
-        id=uuid.uuid4(), tenant_id=tenant.id, name="capped", source_config_id=sc.id, destination_config_id=dc.id,
-        stream="users", read_strategy=ReadStrategy.INCREMENTAL, primary_key_columns=["id"],
-        write_mode=write_mode, delete_strategy=DeleteStrategy.IGNORE,
-        read_config={"cursor_column": "updated_at"}, schedule_type=schedule, status=PipelineStatus.ACTIVE,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="capped",
+        source_config_id=sc.id,
+        destination_config_id=dc.id,
+        stream="users",
+        read_strategy=ReadStrategy.INCREMENTAL,
+        primary_key_columns=["id"],
+        write_mode=write_mode,
+        delete_strategy=DeleteStrategy.IGNORE,
+        read_config={"cursor_column": "updated_at"},
+        schedule_type=schedule,
+        status=PipelineStatus.ACTIVE,
         max_rows_per_run=cap,
     )
     session.add(p)
@@ -114,8 +126,13 @@ def _pipeline(session, tenant, cap=4, schedule=ScheduleType.MANUAL, write_mode=W
 
 def _run_once(session, pipeline, source, dst=None):
     run = PipelineRun(
-        id=uuid.uuid4(), tenant_id=pipeline.tenant_id, pipeline_id=pipeline.id, status=RunStatus.CLAIMED,
-        queued_at=datetime.now(timezone.utc), worker_id="w0", claim_token=uuid.uuid4(),
+        id=uuid.uuid4(),
+        tenant_id=pipeline.tenant_id,
+        pipeline_id=pipeline.id,
+        status=RunStatus.CLAIMED,
+        queued_at=datetime.now(timezone.utc),
+        worker_id="w0",
+        claim_token=uuid.uuid4(),
     )
     session.add(run)
     session.commit()
@@ -196,7 +213,9 @@ def test_a_position_on_another_key_is_no_position(session, tenant):
     pipeline = _pipeline(session, tenant, cap=4)
     source = _OrderedSource(_rows(10))
     _run_once(session, pipeline, source)
-    session.execute(sa.update(Pipeline).where(Pipeline.id == pipeline.id).values(primary_key_columns=["id", "updated_at"]))
+    session.execute(
+        sa.update(Pipeline).where(Pipeline.id == pipeline.id).values(primary_key_columns=["id", "updated_at"])
+    )
     session.commit()
     _run_once(session, pipeline, source)
     assert "resume" not in source.states[1]
@@ -208,7 +227,9 @@ def test_a_restart_starts_a_new_pass(session, tenant):
     _run_once(session, pipeline, source)
     _run_once(session, pipeline, source)
     session.execute(
-        sa.update(Pipeline).where(Pipeline.id == pipeline.id).values(restart_from={"from": "start"}, restart_id=uuid.uuid4())
+        sa.update(Pipeline)
+        .where(Pipeline.id == pipeline.id)
+        .values(restart_from={"from": "start"}, restart_id=uuid.uuid4())
     )
     session.commit()
     run = _run_once(session, pipeline, source)
@@ -259,7 +280,9 @@ def test_a_new_key_mid_pass_reads_at_the_watermark_again_under_append(session, t
     source = _OrderedSource(_rows(10))
     seen = _reading(source)
     _run_once(session, pipeline, source)
-    session.execute(sa.update(Pipeline).where(Pipeline.id == pipeline.id).values(primary_key_columns=["id", "updated_at"]))
+    session.execute(
+        sa.update(Pipeline).where(Pipeline.id == pipeline.id).values(primary_key_columns=["id", "updated_at"])
+    )
     session.commit()
     _run_to_the_end(session, pipeline, source)
     assert set(seen) == set(range(10))
@@ -272,10 +295,15 @@ def test_a_restart_from_a_part_that_stopped_inside_a_tie_reads_at_its_watermark_
     first = _run_once(session, pipeline, source)
     seen = _reading(source)
     restart = {
-        "from": "run", "run_id": str(first.id), "cursor_column": "updated_at",
-        "cursor_value": first.checkpoint_data["cursor_value"], "partial_watermark": True,
+        "from": "run",
+        "run_id": str(first.id),
+        "cursor_column": "updated_at",
+        "cursor_value": first.checkpoint_data["cursor_value"],
+        "partial_watermark": True,
     }
-    session.execute(sa.update(Pipeline).where(Pipeline.id == pipeline.id).values(restart_from=restart, restart_id=uuid.uuid4()))
+    session.execute(
+        sa.update(Pipeline).where(Pipeline.id == pipeline.id).values(restart_from=restart, restart_id=uuid.uuid4())
+    )
     session.commit()
     _run_to_the_end(session, pipeline, source)
     assert set(seen) == set(range(2, 10))
@@ -306,12 +334,24 @@ def test_a_refill_reads_in_full_uncapped(session, tenant):
 
 def test_continue_is_queued_only_after_a_run_that_stopped_at_its_cap():
     pipeline = SimpleNamespace(
-        status=PipelineStatus.ACTIVE, schedule_type=ScheduleType.FIXED_INTERVAL, schedule_config={"interval_seconds": 3600},
-        max_retries=2, retry_delay_seconds=60, created_at=T0, restart_id=None, moved_at=None,
+        status=PipelineStatus.ACTIVE,
+        schedule_type=ScheduleType.FIXED_INTERVAL,
+        schedule_config={"interval_seconds": 3600},
+        max_retries=2,
+        retry_delay_seconds=60,
+        created_at=T0,
+        restart_id=None,
+        moved_at=None,
     )
     done = T0 + timedelta(hours=1)
-    stopped = SimpleNamespace(status=RunStatus.SUCCEEDED, attempt=1, queued_at=T0, started_at=T0, completed_at=done,
-                              checkpoint_data={"cursor_value": "x", "resume": {"cursor": "x", "key": [1]}})
+    stopped = SimpleNamespace(
+        status=RunStatus.SUCCEEDED,
+        attempt=1,
+        queued_at=T0,
+        started_at=T0,
+        completed_at=done,
+        checkpoint_data={"cursor_value": "x", "resume": {"cursor": "x", "key": [1]}},
+    )
     plan = upcoming_run(pipeline, stopped)
     assert (plan.kind, plan.at, plan.attempt) == ("continue", done, 1)
     finished = SimpleNamespace(**{**vars(stopped), "checkpoint_data": {"cursor_value": "x"}})
@@ -366,8 +406,13 @@ def test_a_run_refuses_a_cap_its_source_cant_honor(session, tenant):
     source = _OrderedSource(_rows(3))
     source.row_cap_problem = lambda options: "Fake can't stop a read at a number of rows"
     run = PipelineRun(
-        id=uuid.uuid4(), tenant_id=pipeline.tenant_id, pipeline_id=pipeline.id, status=RunStatus.CLAIMED,
-        queued_at=datetime.now(timezone.utc), worker_id="w0", claim_token=uuid.uuid4(),
+        id=uuid.uuid4(),
+        tenant_id=pipeline.tenant_id,
+        pipeline_id=pipeline.id,
+        status=RunStatus.CLAIMED,
+        queued_at=datetime.now(timezone.utc),
+        worker_id="w0",
+        claim_token=uuid.uuid4(),
     )
     session.add(run)
     session.commit()

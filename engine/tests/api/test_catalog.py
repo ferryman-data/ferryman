@@ -3,9 +3,9 @@ import os
 from pathlib import Path
 
 import pytest
+from tests.api.conftest import login
 
 from ferryman.enums import DeleteStrategy, ReadStrategy, WriteMode
-from tests.api.conftest import login
 
 
 def test_catalog_requires_auth(client):
@@ -35,10 +35,16 @@ def test_catalog_publishes_what_a_source_calls_its_namespace(client, user):
     by = {(c["name"], c["role"]): c for c in client.get("/catalog/connectors").json()}
 
     assert by[("postgres", "source")]["namespace"] == {
-        "key": "schema", "label": "Schema", "default": "public", "separator": ".",
+        "key": "schema",
+        "label": "Schema",
+        "default": "public",
+        "separator": ".",
     }
     assert by[("azuresql", "source")]["namespace"] == {
-        "key": "schema", "label": "Schema", "default": "dbo", "separator": ".",
+        "key": "schema",
+        "label": "Schema",
+        "default": "dbo",
+        "separator": ".",
     }
     # A container's folders are joined to it with '/', as their paths are.
     assert by[("azureblob", "source")]["namespace"]["separator"] == "/"
@@ -63,7 +69,11 @@ def test_catalog_publishes_a_destinations_namespace_and_target_settings(client, 
 
     dst = by[("postgres", "destination")]
     assert dst["namespace"] == {
-        "key": "schema", "label": "Schema", "default": "public", "creatable": True, "separator": ".",
+        "key": "schema",
+        "label": "Schema",
+        "default": "public",
+        "creatable": True,
+        "separator": ".",
     }
     assert set(dst["target_schema"]["properties"]) == {"namespace", "table"}
     assert "target_schema" not in by[("postgres", "source")]
@@ -167,7 +177,9 @@ def _validation_allows(read, write, delete):
     from ferryman.errors import PipelineConfigError
 
     pipeline = SimpleNamespace(
-        read_strategy=read, write_mode=write, delete_strategy=delete,
+        read_strategy=read,
+        write_mode=write,
+        delete_strategy=delete,
         primary_key_columns=["id"],
     )
     # Connectors that support everything, so only the matrix rules can reject.
@@ -188,7 +200,9 @@ def test_matrix_contract_matches_catalog_and_validation(client, user):
         "constraints": client.get("/catalog/options").json()["constraints"],
         "combinations": [
             [r.value, w.value, d.value, _validation_allows(r, w, d)]
-            for r in ReadStrategy for w in WriteMode for d in DeleteStrategy
+            for r in ReadStrategy
+            for w in WriteMode
+            for d in DeleteStrategy
         ],
     }
     if os.environ.get("FERRYMAN_UPDATE_CONTRACT"):
@@ -215,8 +229,10 @@ def test_primary_key_requirement_is_published_and_enforced(client, user):
     assert client.get("/catalog/options").json()["constraints"]["primary_key_required"] is True
 
     pipeline = SimpleNamespace(
-        read_strategy=ReadStrategy.FULL_LOAD, write_mode=WriteMode.MERGE,
-        delete_strategy=DeleteStrategy.IGNORE, primary_key_columns=[],
+        read_strategy=ReadStrategy.FULL_LOAD,
+        write_mode=WriteMode.MERGE,
+        delete_strategy=DeleteStrategy.IGNORE,
+        primary_key_columns=[],
     )
     with pytest.raises(PipelineConfigError, match="primary_key_columns"):
         validate_capabilities(
@@ -240,7 +256,9 @@ def test_cdc_sources_publish_their_prerequisites(client, user):
     # SQL Server's are for CHANGE_TRACKING, its change read, each with the T-SQL that provides it.
     notes = " ".join(by[("azuresql", "source")]["cdc_prerequisites"])
     for needle in (
-        "SET CHANGE_TRACKING = ON", "SET ALLOW_SNAPSHOT_ISOLATION ON", "ENABLE CHANGE_TRACKING",
+        "SET CHANGE_TRACKING = ON",
+        "SET ALLOW_SNAPSHOT_ISOLATION ON",
+        "ENABLE CHANGE_TRACKING",
         "GRANT VIEW CHANGE TRACKING",
     ):
         assert needle in notes

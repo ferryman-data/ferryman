@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
+from tests.conftest import unavailable
 
 from ferryman.api.app import CSRF_HEADER, create_app
 from ferryman.api.security import hash_password
@@ -14,15 +15,11 @@ from ferryman.db.models.tenant import Tenant
 from ferryman.db.models.user import User
 from ferryman.enums import UserRole
 
-from tests.conftest import unavailable
-
 
 @pytest.fixture
 def api_engine():
     # StaticPool + shared in-memory DB so every request-scoped session sees the same data.
-    engine = create_engine(
-        "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
-    )
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     Base.metadata.create_all(engine)
     yield engine
     engine.dispose()
@@ -41,28 +38,30 @@ def tenant(api_engine):
 def user(api_engine, tenant):
     with Session(api_engine) as s:
         u = User(
-            id=uuid.uuid4(), tenant_id=tenant.id, email="a@b.com",
-            password_hash=hash_password("pw"), role=UserRole.ADMIN,
+            id=uuid.uuid4(),
+            tenant_id=tenant.id,
+            email="a@b.com",
+            password_hash=hash_password("pw"),
+            role=UserRole.ADMIN,
         )
         s.add(u)
         s.commit()
-        return SimpleNamespace(
-            id=u.id, email="a@b.com", tenant_id=tenant.id, password="pw", role="ADMIN"
-        )
+        return SimpleNamespace(id=u.id, email="a@b.com", tenant_id=tenant.id, password="pw", role="ADMIN")
 
 
 @pytest.fixture
 def member(api_engine, tenant):
     with Session(api_engine) as s:
         u = User(
-            id=uuid.uuid4(), tenant_id=tenant.id, email="member@b.com",
-            password_hash=hash_password("pw"), role=UserRole.MEMBER,
+            id=uuid.uuid4(),
+            tenant_id=tenant.id,
+            email="member@b.com",
+            password_hash=hash_password("pw"),
+            role=UserRole.MEMBER,
         )
         s.add(u)
         s.commit()
-        return SimpleNamespace(
-            id=u.id, email="member@b.com", tenant_id=tenant.id, password="pw", role="MEMBER"
-        )
+        return SimpleNamespace(id=u.id, email="member@b.com", tenant_id=tenant.id, password="pw", role="MEMBER")
 
 
 @pytest.fixture
@@ -131,6 +130,7 @@ def new_client(api_engine, fernet_key):
             headers={CSRF_HEADER: "XMLHttpRequest"} if csrf else None,
             **({"client": client} if client else {}),
         )
+
     return make
 
 

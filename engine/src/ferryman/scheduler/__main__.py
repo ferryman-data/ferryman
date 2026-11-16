@@ -5,8 +5,8 @@ from ferryman.config import Settings
 from ferryman.db.session import build_engine, build_session_factory
 from ferryman.logs import configure_logging
 from ferryman.ops import OpsServer, Progress, database_reachable
-from ferryman.secrets import build_fernet
 from ferryman.scheduler.service import SchedulerService
+from ferryman.secrets import build_fernet
 from ferryman.worker.signals import ShutdownFlag, install_signal_handler
 
 log = logging.getLogger(__name__)

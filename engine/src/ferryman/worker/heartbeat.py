@@ -11,9 +11,9 @@ from prometheus_client import Counter
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
+from ferryman.alerts import record_run_finished
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.run_claim import RunClaim
-from ferryman.alerts import record_run_finished
 from ferryman.enums import ACTIVE_RUN_STATUSES, RunStatus
 
 _STOP_TIMEOUT_SECONDS = 10
@@ -60,8 +60,10 @@ class ClaimHeartbeat:
         self._lost = threading.Event()
         # In a copy of the creator's context, so its log lines carry the run's ids.
         self._thread = threading.Thread(
-            target=contextvars.copy_context().run, args=(self._loop,),
-            name=f"heartbeat-{run_id}", daemon=True,
+            target=contextvars.copy_context().run,
+            args=(self._loop,),
+            name=f"heartbeat-{run_id}",
+            daemon=True,
         )
 
     @property
@@ -84,7 +86,8 @@ class ClaimHeartbeat:
         if self._thread.is_alive():
             log.warning(
                 "Heartbeat for run %s did not stop within %ss; abandoning it",
-                self._run_id, _STOP_TIMEOUT_SECONDS,
+                self._run_id,
+                _STOP_TIMEOUT_SECONDS,
             )
 
     def beat(self) -> None:

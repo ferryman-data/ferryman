@@ -1,7 +1,6 @@
 import importlib
 import logging
 import pkgutil
-from typing import Type
 
 from prometheus_client import Gauge
 
@@ -20,24 +19,21 @@ def _register(registered: dict, cls) -> None:
     # same name would silently replace the first.
     existing = registered.get(cls.name)
     if existing is not None and existing is not cls:
-        raise ValueError(
-            f"Connector name {cls.name!r} is used by both {existing.__qualname__} "
-            f"and {cls.__qualname__}"
-        )
+        raise ValueError(f"Connector name {cls.name!r} is used by both {existing.__qualname__} and {cls.__qualname__}")
     registered[cls.name] = cls
 
 
 class ConnectorRegistry:
     def __init__(self) -> None:
-        self._sources: dict[str, Type[BaseSource]] = {}
-        self._destinations: dict[str, Type[BaseDestination]] = {}
+        self._sources: dict[str, type[BaseSource]] = {}
+        self._destinations: dict[str, type[BaseDestination]] = {}
         # Module ("sources.azure_sql") -> the error's line, for each one autodiscover skipped.
         self.failed: dict[str, str] = {}
 
-    def register_source(self, cls: Type[BaseSource]) -> None:
+    def register_source(self, cls: type[BaseSource]) -> None:
         _register(self._sources, cls)
 
-    def register_destination(self, cls: Type[BaseDestination]) -> None:
+    def register_destination(self, cls: type[BaseDestination]) -> None:
         _register(self._destinations, cls)
 
     def get_source(self, name: str) -> BaseSource:
@@ -66,8 +62,8 @@ class ConnectorRegistry:
         return list(self._destinations.keys())
 
     def autodiscover(self) -> None:
-        import ferryman.connectors.sources as sources_pkg
         import ferryman.connectors.destinations as destinations_pkg
+        import ferryman.connectors.sources as sources_pkg
 
         for pkg, base_cls, register in [
             (sources_pkg, BaseSource, self.register_source),

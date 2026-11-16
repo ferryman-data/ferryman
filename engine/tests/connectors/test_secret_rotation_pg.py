@@ -26,7 +26,9 @@ def test_rotation_compares_and_rewrites_bytea_on_postgres(pg_config):
         t = Tenant(id=uuid.uuid4(), name="t")
         s.add(t)
         s.flush()
-        old = [Secret(tenant_id=t.id, name=f"pw-{i}", ciphertext=Fernet(OLD).encrypt(f"v{i}".encode())) for i in range(5)]
+        old = [
+            Secret(tenant_id=t.id, name=f"pw-{i}", ciphertext=Fernet(OLD).encrypt(f"v{i}".encode())) for i in range(5)
+        ]
         s.add_all(old)
         s.commit()
         ids = [row.id for row in old]
@@ -40,8 +42,12 @@ def test_rotation_compares_and_rewrites_bytea_on_postgres(pg_config):
         assert [Fernet(NEW).decrypt(stored[i]).decode() for i in ids] == [f"v{i}" for i in range(5)]
         stale = stored[ids[0]]
     with Session(engine) as s:
-        assert s.execute(
-            sa.update(Secret).where(Secret.id == ids[0], Secret.ciphertext == Fernet(OLD).encrypt(b"v0"))
-            .values(ciphertext=stale)
-        ).rowcount == 0
+        assert (
+            s.execute(
+                sa.update(Secret)
+                .where(Secret.id == ids[0], Secret.ciphertext == Fernet(OLD).encrypt(b"v0"))
+                .values(ciphertext=stale)
+            ).rowcount
+            == 0
+        )
     engine.dispose()

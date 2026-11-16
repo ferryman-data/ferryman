@@ -23,9 +23,7 @@ def _cols(config, table):
 def _tables(config):
     conn = psycopg2.connect(**config)
     with conn.cursor() as cur:
-        cur.execute(
-            "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'"
-        )
+        cur.execute("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'")
         tables = {r[0] for r in cur.fetchall()}
     conn.close()
     return tables
@@ -45,7 +43,11 @@ def test_migrations_apply_to_real_postgres(pg_config, monkeypatch):
     command.upgrade(cfg, "head")
 
     assert {
-        "tenants", "connections", "pipelines", "pipeline_runs", "run_claims",
+        "tenants",
+        "connections",
+        "pipelines",
+        "pipeline_runs",
+        "run_claims",
     } <= _tables(pg_config)
     assert not {"source_configs", "destination_configs"} & _tables(pg_config)
     # Both migrations applied (0002 adds read_config).
@@ -84,9 +86,7 @@ def test_migrations_match_the_models(pg_config, monkeypatch):
     )
     try:
         with engine.connect() as conn:
-            ctx = MigrationContext.configure(
-                conn, opts={"compare_type": True, "compare_server_default": True}
-            )
+            ctx = MigrationContext.configure(conn, opts={"compare_type": True, "compare_server_default": True})
             diff = compare_metadata(ctx, Base.metadata)
     finally:
         engine.dispose()
@@ -115,11 +115,17 @@ def test_0008_keeps_one_active_run_per_pipeline(pg_config, monkeypatch):
     with conn.cursor() as cur:
         cur.execute("SELECT id FROM tenants WHERE name = 'default'")
         (tenant,) = cur.fetchone()
-        cur.execute("INSERT INTO source_configs (id, tenant_id, name, connector, config) "
-                    "VALUES (gen_random_uuid(), %s, 's', 'postgres', '{}') RETURNING id", (tenant,))
+        cur.execute(
+            "INSERT INTO source_configs (id, tenant_id, name, connector, config) "
+            "VALUES (gen_random_uuid(), %s, 's', 'postgres', '{}') RETURNING id",
+            (tenant,),
+        )
         (sc,) = cur.fetchone()
-        cur.execute("INSERT INTO destination_configs (id, tenant_id, name, connector, config) "
-                    "VALUES (gen_random_uuid(), %s, 'd', 'postgres', '{}') RETURNING id", (tenant,))
+        cur.execute(
+            "INSERT INTO destination_configs (id, tenant_id, name, connector, config) "
+            "VALUES (gen_random_uuid(), %s, 'd', 'postgres', '{}') RETURNING id",
+            (tenant,),
+        )
         (dc,) = cur.fetchone()
         pipelines = []
         for name in ("a", "b"):
@@ -133,9 +139,11 @@ def test_0008_keeps_one_active_run_per_pipeline(pg_config, monkeypatch):
             pipelines.append(cur.fetchone()[0])
         a, b = pipelines
         runs = {
-            "a_first": (a, "QUEUED", "2026-01-01"), "a_second": (a, "QUEUED", "2026-01-02"),
+            "a_first": (a, "QUEUED", "2026-01-01"),
+            "a_second": (a, "QUEUED", "2026-01-02"),
             "a_done": (a, "SUCCEEDED", "2025-12-31"),
-            "b_running": (b, "RUNNING", "2026-01-02"), "b_queued": (b, "QUEUED", "2026-01-01"),
+            "b_running": (b, "RUNNING", "2026-01-02"),
+            "b_queued": (b, "QUEUED", "2026-01-01"),
         }
         ids = {}
         for key, (pid, status, queued) in runs.items():
@@ -177,12 +185,17 @@ def test_0026_moves_a_blob_connections_delimiter_to_its_pipelines(pg_config, mon
             ("plain", "azureblob", {"account": "acct"}),
             ("pg", "postgres", {"host": "h", "csv_delimiter": "kept"}),
         ):
-            cur.execute("INSERT INTO source_configs (id, tenant_id, name, connector, config) "
-                        "VALUES (gen_random_uuid(), %s, %s, %s, %s) RETURNING id",
-                        (tenant, name, connector, json.dumps(config)))
+            cur.execute(
+                "INSERT INTO source_configs (id, tenant_id, name, connector, config) "
+                "VALUES (gen_random_uuid(), %s, %s, %s, %s) RETURNING id",
+                (tenant, name, connector, json.dumps(config)),
+            )
             sources[name] = cur.fetchone()[0]
-        cur.execute("INSERT INTO destination_configs (id, tenant_id, name, connector, config) "
-                    "VALUES (gen_random_uuid(), %s, 'd', 'postgres', '{}') RETURNING id", (tenant,))
+        cur.execute(
+            "INSERT INTO destination_configs (id, tenant_id, name, connector, config) "
+            "VALUES (gen_random_uuid(), %s, 'd', 'postgres', '{}') RETURNING id",
+            (tenant,),
+        )
         (dc,) = cur.fetchone()
         pipelines = {}
         for name, source, read_config in (
@@ -211,7 +224,8 @@ def test_0026_moves_a_blob_connections_delimiter_to_its_pipelines(pg_config, mon
     assert configs["plain"] == {"account": "acct"}
     assert configs["pg"] == {"host": "h", "csv_delimiter": "kept"}
     assert read_configs["on-blob"] == {
-        "cursor_column": "_file_modified_at", "options": {"csv_delimiter": "semicolon"},
+        "cursor_column": "_file_modified_at",
+        "options": {"csv_delimiter": "semicolon"},
     }
     assert read_configs["on-blob-bare"] == {"options": {"csv_delimiter": "semicolon"}}
     assert read_configs["on-plain"] is None
@@ -229,11 +243,17 @@ def test_0027_renames_the_stored_names_to_us_spelling_and_back(pg_config, monkey
     with conn.cursor() as cur:
         cur.execute("SELECT id FROM tenants WHERE name = 'default'")
         (tenant,) = cur.fetchone()
-        cur.execute("INSERT INTO source_configs (id, tenant_id, name, connector, config) "
-                    "VALUES (gen_random_uuid(), %s, 's', 'postgres', '{}') RETURNING id", (tenant,))
+        cur.execute(
+            "INSERT INTO source_configs (id, tenant_id, name, connector, config) "
+            "VALUES (gen_random_uuid(), %s, 's', 'postgres', '{}') RETURNING id",
+            (tenant,),
+        )
         (sc,) = cur.fetchone()
-        cur.execute("INSERT INTO destination_configs (id, tenant_id, name, connector, config) "
-                    "VALUES (gen_random_uuid(), %s, 'd', 'postgres', '{}') RETURNING id", (tenant,))
+        cur.execute(
+            "INSERT INTO destination_configs (id, tenant_id, name, connector, config) "
+            "VALUES (gen_random_uuid(), %s, 'd', 'postgres', '{}') RETURNING id",
+            (tenant,),
+        )
         (dc,) = cur.fetchone()
         cur.execute(
             "INSERT INTO pipelines (id, tenant_id, name, source_config_id, destination_config_id, "
@@ -245,23 +265,29 @@ def test_0027_renames_the_stored_names_to_us_spelling_and_back(pg_config, monkey
         (pid,) = cur.fetchone()
         runs = {}
         for status in ("CANCELLED", "SUCCEEDED"):
-            cur.execute("INSERT INTO pipeline_runs (id, tenant_id, pipeline_id, status, queued_at) "
-                        "VALUES (gen_random_uuid(), %s, %s, %s, now()) RETURNING id",
-                        (tenant, pid, status))
+            cur.execute(
+                "INSERT INTO pipeline_runs (id, tenant_id, pipeline_id, status, queued_at) "
+                "VALUES (gen_random_uuid(), %s, %s, %s, now()) RETURNING id",
+                (tenant, pid, status),
+            )
             runs[status] = cur.fetchone()[0]
         roles = {}
         for name, permissions in (
             ("Renamer", ["runs:view", "organisation:update"]),
             ("Viewer", ["runs:view"]),
         ):
-            cur.execute("INSERT INTO roles (id, tenant_id, name, permissions) "
-                        "VALUES (gen_random_uuid(), %s, %s, %s) RETURNING id",
-                        (tenant, name, json.dumps(permissions)))
+            cur.execute(
+                "INSERT INTO roles (id, tenant_id, name, permissions) "
+                "VALUES (gen_random_uuid(), %s, %s, %s) RETURNING id",
+                (tenant, name, json.dumps(permissions)),
+            )
             roles[name] = cur.fetchone()[0]
         for action, target_type in (("organisation.update", "organisation"), ("role.update", "role")):
-            cur.execute("INSERT INTO audit_events (id, tenant_id, actor_name, action, target_type) "
-                        "VALUES (gen_random_uuid(), %s, 'a@example.com', %s, %s)",
-                        (tenant, action, target_type))
+            cur.execute(
+                "INSERT INTO audit_events (id, tenant_id, actor_name, action, target_type) "
+                "VALUES (gen_random_uuid(), %s, 'a@example.com', %s, %s)",
+                (tenant, action, target_type),
+            )
 
     def stored():
         with conn.cursor() as cur:
@@ -298,13 +324,18 @@ def test_0029_makes_one_connections_table_and_back(pg_config, monkeypatch):
     with conn.cursor() as cur:
         cur.execute("SELECT id FROM tenants WHERE name = 'default'")
         (tenant,) = cur.fetchone()
-        cur.execute("INSERT INTO source_configs (id, tenant_id, name, connector, config, access_roles) "
-                    "VALUES (gen_random_uuid(), %s, 's', 'postgres', '{\"host\": \"a\"}', '[]') "
-                    "RETURNING id", (tenant,))
+        cur.execute(
+            "INSERT INTO source_configs (id, tenant_id, name, connector, config, access_roles) "
+            "VALUES (gen_random_uuid(), %s, 's', 'postgres', '{\"host\": \"a\"}', '[]') "
+            "RETURNING id",
+            (tenant,),
+        )
         (sc,) = cur.fetchone()
-        cur.execute("INSERT INTO destination_configs (id, tenant_id, name, connector, config) "
-                    "VALUES (gen_random_uuid(), %s, 'd', 'postgres', '{\"host\": \"b\"}') RETURNING id",
-                    (tenant,))
+        cur.execute(
+            "INSERT INTO destination_configs (id, tenant_id, name, connector, config) "
+            "VALUES (gen_random_uuid(), %s, 'd', 'postgres', '{\"host\": \"b\"}') RETURNING id",
+            (tenant,),
+        )
         (dc,) = cur.fetchone()
         pipeline = (
             "INSERT INTO pipelines (id, tenant_id, name, source_config_id, destination_config_id, "
@@ -368,7 +399,12 @@ def test_0031_lowercases_emails_and_stops_on_two_that_would_become_one(pg_config
     command.upgrade(cfg, "0031")
     with conn.cursor() as cur:
         cur.execute("SELECT email FROM users ORDER BY email")
-        assert [r[0] for r in cur.fetchall()] == ["ann@example.com", "bob@example.com", "cy@example.com", "dee@example.com"]
+        assert [r[0] for r in cur.fetchall()] == [
+            "ann@example.com",
+            "bob@example.com",
+            "cy@example.com",
+            "dee@example.com",
+        ]
     conn.close()
 
 
@@ -386,8 +422,12 @@ def test_0032_renames_connections_that_share_a_name_then_keeps_names_unique(pg_c
     )
     with conn.cursor() as cur:
         ids = {}
-        for key, name, at in [("first", "pg", "2026-01-01"), ("second", "pg", "2026-01-02"),
-                              ("third", "pg", "2026-01-03"), ("taken", "pg (2)", "2026-01-04")]:
+        for key, name, at in [
+            ("first", "pg", "2026-01-01"),
+            ("second", "pg", "2026-01-02"),
+            ("third", "pg", "2026-01-03"),
+            ("taken", "pg (2)", "2026-01-04"),
+        ]:
             cur.execute(connection, (name, at))
             ids[key] = cur.fetchone()[0]
 
@@ -414,8 +454,11 @@ def test_0033_records_every_existing_pipeline_for_slot_cleanup(pg_config, monkey
     with conn.cursor() as cur:
         cur.execute("SELECT id FROM tenants WHERE name = 'default'")
         (tenant,) = cur.fetchone()
-        cur.execute("INSERT INTO connections (id, tenant_id, name, connector, is_source, is_destination, config) "
-                    "VALUES (gen_random_uuid(), %s, 'pg', 'postgres', true, true, '{}') RETURNING id", (tenant,))
+        cur.execute(
+            "INSERT INTO connections (id, tenant_id, name, connector, is_source, is_destination, config) "
+            "VALUES (gen_random_uuid(), %s, 'pg', 'postgres', true, true, '{}') RETURNING id",
+            (tenant,),
+        )
         (c,) = cur.fetchone()
         ids = []
         for name, strategy in [("cdc", "CDC"), ("full", "FULL_LOAD")]:

@@ -1,16 +1,17 @@
 import uuid
 
 from sqlalchemy.orm import Session
+from tests.api.conftest import login
 
 from ferryman.api.security import hash_password
 from ferryman.db.models.user import User
-from tests.api.conftest import login
 
 
 def _add_user(api_engine, tenant, email, role_key, password="pw-12345678"):
     with Session(api_engine) as s:
-        u = User(id=uuid.uuid4(), tenant_id=tenant.id, email=email,
-                 password_hash=hash_password(password), role=role_key)
+        u = User(
+            id=uuid.uuid4(), tenant_id=tenant.id, email=email, password_hash=hash_password(password), role=role_key
+        )
         s.add(u)
         s.commit()
         return type("W", (), {"id": u.id, "email": email, "password": password})()
@@ -31,8 +32,7 @@ def _as(role_perms, client, user, new_client, api_engine, tenant, email="limited
     return c, who, role
 
 
-USERS_ADMIN = ("users:view", "users:create", "users:update", "users:set_role", "users:delete",
-               "roles:view")
+USERS_ADMIN = ("users:view", "users:create", "users:update", "users:set_role", "users:delete", "roles:view")
 
 
 def test_a_user_manager_cannot_reset_an_administrators_password(client, user, new_client, api_engine, tenant):
@@ -60,7 +60,9 @@ def test_a_user_manager_cannot_make_anyone_an_administrator(client, user, new_cl
     assert r.status_code == 403 and "can't grant" in r.json()["detail"]
 
 
-def test_a_user_manager_may_hand_out_a_role_that_allows_no_more_than_their_own(client, user, member, new_client, api_engine, tenant):
+def test_a_user_manager_may_hand_out_a_role_that_allows_no_more_than_their_own(
+    client, user, member, new_client, api_engine, tenant
+):
     c, _, _ = _as(USERS_ADMIN + ("pipelines:view", "runs:view"), client, user, new_client, api_engine, tenant)
     viewers = _role(client, "Viewers", ("pipelines:view", "runs:view"))
     r = c.put(f"/users/{member.id}/role", json={"role": viewers["id"]})

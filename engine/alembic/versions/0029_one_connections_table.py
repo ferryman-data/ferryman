@@ -12,8 +12,9 @@ Revision ID: 0029
 Revises: 0028
 Create Date: 2026-10-28
 """
-from alembic import op
+
 import sqlalchemy as sa
+from alembic import op
 
 revision = "0029"
 down_revision = "0028"
@@ -21,10 +22,7 @@ branch_labels = None
 depends_on = None
 
 _OLD = {"source_configs": "source", "destination_configs": "destination"}
-_COLUMNS = (
-    "id, tenant_id, name, connector, config, access_roles, cloud_credential_id, created_at, "
-    "updated_at"
-)
+_COLUMNS = "id, tenant_id, name, connector, config, access_roles, cloud_credential_id, created_at, updated_at"
 _FKS = (
     ("pipelines_source_config_id_fkey", "source_config_id"),
     ("pipelines_destination_config_id_fkey", "destination_config_id"),
@@ -39,15 +37,9 @@ def _connection_columns() -> list:
         sa.Column("connector", sa.String(100), nullable=False),
         sa.Column("config", sa.JSON(), nullable=False),
         sa.Column("access_roles", sa.JSON(), nullable=True),
-        sa.Column(
-            "cloud_credential_id", sa.Uuid(), sa.ForeignKey("cloud_credentials.id"), nullable=True
-        ),
-        sa.Column(
-            "created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()
-        ),
-        sa.Column(
-            "updated_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()
-        ),
+        sa.Column("cloud_credential_id", sa.Uuid(), sa.ForeignKey("cloud_credentials.id"), nullable=True),
+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
+        sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
     ]
 
 
@@ -74,9 +66,7 @@ def upgrade() -> None:
 def downgrade() -> None:
     for table, role in _OLD.items():
         op.create_table(table, *_connection_columns())
-        op.execute(
-            f"INSERT INTO {table} ({_COLUMNS}) SELECT {_COLUMNS} FROM connections WHERE is_{role}"
-        )
+        op.execute(f"INSERT INTO {table} ({_COLUMNS}) SELECT {_COLUMNS} FROM connections WHERE is_{role}")
     for (name, column), table in zip(_FKS, _OLD):
         op.drop_constraint(name, "pipelines", type_="foreignkey")
         op.create_foreign_key(name, "pipelines", table, [column], ["id"])

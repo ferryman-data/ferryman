@@ -452,3 +452,23 @@ Issue #106, from the 2026-10-27 audit.
 - **Why:** the test holds the column request open and answers it by hand. It waited for "Reading the table's columns…" and then answered; but a reloaded last step says that from its first render, before the request is made (the wizard asks only once its connections and catalog have loaded). On a slow run the answer came first and went to nothing; the request went out afterwards and never came back, so Create stayed disabled until the wait timed out.
 - **Now** the test waits for the request to have been made before answering it. The other three tests that answer a held request already wait for its call, or start it with a click.
 - **Not a retry and not a longer wait:** the test now waits for the thing it depends on, as the testing rule says.
+
+## The engine is linted and formatted with ruff (2026-11-16)
+
+- **From the project review (#299):** the engine job ran only pytest, while the SPA had ESLint, Stylelint, Prettier and `tsc`. Rules in `engine/CLAUDE.md` that a tool can check were left to a reviewer's eye.
+- **ruff, for both jobs,** as a dev dependency in `uv.lock`, so CI and a clone run the same version. The engine job runs `ruff check .` and `ruff format --check .` before the tests.
+- **The rules** are pyflakes, pycodestyle, bugbear, pyupgrade and import sorting (`F`, `E`, `W`, `B`, `UP`, `I`). Five are off, each because it contradicts what the code does on purpose:
+  - `E501`: the formatter sets line length, and a long string or comment it can't break stays.
+  - `UP017` (346 places): `timezone.utc` is the form `engine/CLAUDE.md` names for timestamps.
+  - `UP042` (10): enums are `str, enum.Enum`.
+  - `B904` (57): an `HTTPException` raised inside an `except` is the answer to the client, not a chained error.
+  - `B905` (14): `zip(strict=True)` raises where today's code truncates. Each is a behavior change to look at, not a mechanical fix.
+- **`B008`** stays on, with FastAPI's `Depends`, `Query`, `Body`, `Path` and `Header` and the project's `require` named as calls that are safe in a default: it had 235 findings, all but two of them those.
+- **What it found,** beyond 129 unsorted import blocks: about sixty findings, fixed by hand. Seventeen unused imports and seven unused variables in tests; typing imports that moved to `collections.abc`; a lambda closing over a loop's cursor in the SQL Server source (read at once, so not a fault, now a `partial`); two tests that passed on any exception where they meant an integrity error; duplicate and misplaced imports in three test files. No fault in shipped behavior.
+- **The width is 120 columns.** Measured before choosing: the tree had 6,708 lines over 88, 2,006 over 100 and 174 over 120, and the formatter changed 27,856 lines at 88, 18,474 at 100 and 12,814 at 120. 120 is the width the code was already written to.
+- **The reformat is one commit** (`style(engine): sort imports and reformat with ruff`, 193 files), with nothing else in it, and is listed in `.git-blame-ignore-revs` as the SPA's Prettier adoption is. Migrations are formatted too: one rule for the whole directory.
+- **Two written rules have no ruff check,** so a test holds them (`tests/test_code_conventions.py`, the pattern of `tests/api/test_route_conventions.py`): no docstrings outside the migrations, whose header alembic writes, and never `session.query`. It found one `session.query`, in a test.
+- **Coverage is measured by hand, not in CI.** Measured here: 96% of 10,879 statements, with the 33 CDC tests this machine can't run left out, so CI's figure would be higher. The run took 757 s against 492 s without it. At 96% with no threshold, a figure on every pull request would cost about half as much time again and change no decision. `pytest-cov` stays as a dev dependency, and the command is in `engine/CLAUDE.md`. Not tried: coverage's faster `sysmon` core, which might change that cost.
+- **No type checker yet.** Measured: mypy with its default settings reports 248 errors in 34 files (109 `attr-defined`, 56 `union-attr`, 33 `arg-type`), pyright 278. That is triage of its own, kept out of a pull request that reformats 193 files. #299 stays open for it.
+- **Checked here:** `ruff check` and `ruff format --check` pass; 3,367 tests passed after the reformat and the 33 CDC tests errored as they always do here (the wal2json image needs the network to build); the conventions test and the file it fixed passed afterwards (440). CI runs the CDC and SQL Server suites.
+

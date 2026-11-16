@@ -24,9 +24,7 @@ def create_schema(conn, name: str) -> None:
     if "\x00" in name:
         raise PipelineConfigError("A schema name cannot contain a NUL character")
     if len(name.encode("utf-8")) > MAX_IDENTIFIER_BYTES:
-        raise PipelineConfigError(
-            f"A schema name is at most {MAX_IDENTIFIER_BYTES} bytes; Postgres would cut it short"
-        )
+        raise PipelineConfigError(f"A schema name is at most {MAX_IDENTIFIER_BYTES} bytes; Postgres would cut it short")
     if name.lower().startswith("pg_") or name.lower() == "information_schema":
         raise PipelineConfigError(f"'{name}' is reserved for the database itself")
     try:

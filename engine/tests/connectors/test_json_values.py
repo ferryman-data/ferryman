@@ -7,19 +7,35 @@ from ferryman.connectors.base import JsonText
 from ferryman.connectors.json_values import _fit, _json_text, _json_type, _kind, _wider
 
 
-@pytest.mark.parametrize("value, pg_type", [
-    (None, None), (True, "boolean"), (1, "bigint"), (1 << 63, "numeric"), (Decimal("1.5"), "numeric"),
-    ("a", "text"), ([1], "jsonb"), ({"a": 1}, "jsonb"),
-])
+@pytest.mark.parametrize(
+    "value, pg_type",
+    [
+        (None, None),
+        (True, "boolean"),
+        (1, "bigint"),
+        (1 << 63, "numeric"),
+        (Decimal("1.5"), "numeric"),
+        ("a", "text"),
+        ([1], "jsonb"),
+        ({"a": 1}, "jsonb"),
+    ],
+)
 def test_a_json_value_is_typed_by_what_it_is(value, pg_type):
     assert _json_type(value) == pg_type
 
 
-@pytest.mark.parametrize("a, b, wider", [
-    (None, "bigint", "bigint"), ("bigint", None, "bigint"), ("integer", "bigint", "bigint"),
-    ("bigint", "numeric", "numeric"), ("numeric", "double precision", "double precision"),
-    ("bigint", "text", "text"), ("boolean", "jsonb", "text"),
-])
+@pytest.mark.parametrize(
+    "a, b, wider",
+    [
+        (None, "bigint", "bigint"),
+        ("bigint", None, "bigint"),
+        ("integer", "bigint", "bigint"),
+        ("bigint", "numeric", "numeric"),
+        ("numeric", "double precision", "double precision"),
+        ("bigint", "text", "text"),
+        ("boolean", "jsonb", "text"),
+    ],
+)
 def test_two_types_widen_to_one_that_holds_both(a, b, wider):
     assert _wider(a, b) == wider
 
@@ -39,10 +55,21 @@ def test_json_text_keeps_decimals_exact_and_drops_nul():
     assert _json_text({"n": Decimal("0.1"), "s": "a\x00b", "x": None}) == '{"n":0.1,"s":"ab","x":null}'
 
 
-@pytest.mark.parametrize("value, kind", [
-    (True, "true or false"), (7, "a whole number"), (1.5, "a decimal number"), (Decimal("1.5"), "a decimal number"),
-    ("4111 1111 1111 1111", "text"), ({"a": 1}, "an object"), ([1], "a list"),
-    (datetime(2026, 1, 1), "a timestamp"), (date(2026, 1, 1), "a date"), (time(1), "a time"), (b"\x00", "binary data"),
-])
+@pytest.mark.parametrize(
+    "value, kind",
+    [
+        (True, "true or false"),
+        (7, "a whole number"),
+        (1.5, "a decimal number"),
+        (Decimal("1.5"), "a decimal number"),
+        ("4111 1111 1111 1111", "text"),
+        ({"a": 1}, "an object"),
+        ([1], "a list"),
+        (datetime(2026, 1, 1), "a timestamp"),
+        (date(2026, 1, 1), "a date"),
+        (time(1), "a time"),
+        (b"\x00", "binary data"),
+    ],
+)
 def test_an_error_names_the_kind_of_value_never_the_value(value, kind):
     assert _kind(value) == kind

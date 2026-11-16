@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
+from tests.api.conftest import login
 
 from ferryman.db.models.audit import AuditEvent
 from ferryman.db.models.connection import Connection
@@ -11,28 +12,51 @@ from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.tenant import Tenant
 from ferryman.enums import (
-    DeleteStrategy, PipelineStatus, ReadStrategy, RunStatus, ScheduleType, WriteMode,
+    DeleteStrategy,
+    PipelineStatus,
+    ReadStrategy,
+    RunStatus,
+    ScheduleType,
+    WriteMode,
 )
-from tests.api.conftest import login
 
 T0 = datetime(2026, 10, 20, 12, 0, tzinfo=timezone.utc)
 
 
 def _pipeline(api_engine, tenant_id, read=ReadStrategy.INCREMENTAL, cursor="updated_at"):
     with Session(api_engine) as s:
-        sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=tenant_id, name=f"s-{uuid.uuid4().hex[:6]}",
-                          connector="postgres", config={})
-        dc = Connection(is_destination=True, id=uuid.uuid4(), tenant_id=tenant_id, name=f"d-{uuid.uuid4().hex[:6]}",
-                               connector="postgres", config={})
+        sc = Connection(
+            is_source=True,
+            id=uuid.uuid4(),
+            tenant_id=tenant_id,
+            name=f"s-{uuid.uuid4().hex[:6]}",
+            connector="postgres",
+            config={},
+        )
+        dc = Connection(
+            is_destination=True,
+            id=uuid.uuid4(),
+            tenant_id=tenant_id,
+            name=f"d-{uuid.uuid4().hex[:6]}",
+            connector="postgres",
+            config={},
+        )
         s.add_all([sc, dc])
         s.flush()
         p = Pipeline(
-            id=uuid.uuid4(), tenant_id=tenant_id, name=f"orders-{uuid.uuid4().hex[:6]}", source_config_id=sc.id,
-            destination_config_id=dc.id, stream="orders", read_strategy=read,
-            primary_key_columns=["id"], write_mode=WriteMode.MERGE,
+            id=uuid.uuid4(),
+            tenant_id=tenant_id,
+            name=f"orders-{uuid.uuid4().hex[:6]}",
+            source_config_id=sc.id,
+            destination_config_id=dc.id,
+            stream="orders",
+            read_strategy=read,
+            primary_key_columns=["id"],
+            write_mode=WriteMode.MERGE,
             delete_strategy=DeleteStrategy.HARD_DELETE if read == ReadStrategy.CDC else DeleteStrategy.IGNORE,
             read_config={"cursor_column": cursor} if read == ReadStrategy.INCREMENTAL else None,
-            schedule_type=ScheduleType.MANUAL, status=PipelineStatus.ACTIVE,
+            schedule_type=ScheduleType.MANUAL,
+            status=PipelineStatus.ACTIVE,
         )
         s.add(p)
         s.commit()
@@ -42,8 +66,12 @@ def _pipeline(api_engine, tenant_id, read=ReadStrategy.INCREMENTAL, cursor="upda
 def _run(api_engine, tenant_id, pipeline_id, status=RunStatus.SUCCEEDED, checkpoint=None, hours_ago=1):
     with Session(api_engine) as s:
         r = PipelineRun(
-            id=uuid.uuid4(), tenant_id=tenant_id, pipeline_id=pipeline_id, status=status,
-            queued_at=T0 - timedelta(hours=hours_ago), completed_at=T0 - timedelta(hours=hours_ago) + timedelta(minutes=1),
+            id=uuid.uuid4(),
+            tenant_id=tenant_id,
+            pipeline_id=pipeline_id,
+            status=status,
+            queued_at=T0 - timedelta(hours=hours_ago),
+            completed_at=T0 - timedelta(hours=hours_ago) + timedelta(minutes=1),
             checkpoint_data=checkpoint,
         )
         s.add(r)
@@ -84,7 +112,10 @@ def test_restart_from_a_run_copies_its_watermark(client, user, api_engine):
     assert r.status_code == 200
     out = r.json()["restart"]
     assert (out["from"], out["run_id"], out["cursor_column"], out["cursor_value"]) == (
-        "run", str(run_id), "updated_at", "2026-10-19T08:00:00+00:00",
+        "run",
+        str(run_id),
+        "updated_at",
+        "2026-10-19T08:00:00+00:00",
     )
     # Copied in: purging the run later changes nothing.
     with Session(api_engine) as s:
@@ -95,10 +126,16 @@ def test_restart_from_a_run_copies_its_watermark(client, user, api_engine):
 
 def test_restart_from_a_capped_part_that_stopped_inside_a_tie_says_so(client, user, api_engine):
     pid = _pipeline(api_engine, user.tenant_id)
-    stopped = _run(api_engine, user.tenant_id, pid, checkpoint={
-        **_wm("2026-10-19T08:00:00+00:00"), "resume": {"cursor": "2026-10-19T08:00:00+00:00", "key": [3]},
-        "key_columns": ["id"],
-    })
+    stopped = _run(
+        api_engine,
+        user.tenant_id,
+        pid,
+        checkpoint={
+            **_wm("2026-10-19T08:00:00+00:00"),
+            "resume": {"cursor": "2026-10-19T08:00:00+00:00", "key": [3]},
+            "key_columns": ["id"],
+        },
+    )
     finished = _run(api_engine, user.tenant_id, pid, checkpoint=_wm("2026-10-19T09:00:00+00:00"), hours_ago=2)
     login(client, user)
     assert client.put(f"/pipelines/{pid}/restart", json={"from": "run", "run_id": str(stopped)}).status_code == 200
@@ -118,7 +155,10 @@ def test_an_integer_watermark_stays_a_number(client, user, api_engine):
 
 @pytest.mark.parametrize("case", ["failed", "other_column", "other_pipeline", "unknown", "no_watermark"])
 def test_only_a_successful_run_of_this_pipeline_with_a_watermark_on_its_cursor_can_be_chosen(
-    client, user, api_engine, case,
+    client,
+    user,
+    api_engine,
+    case,
 ):
     pid = _pipeline(api_engine, user.tenant_id)
     if case == "failed":
@@ -200,7 +240,8 @@ def test_restart_points_are_the_latest_successful_watermarks_on_the_current_curs
     login(client, user)
     points = client.get(f"/pipelines/{pid}/restart-points").json()
     assert [(p["run_id"], p["cursor_value"]) for p in points] == [
-        (str(newest), "2026-10-20T10:00:00+00:00"), (str(older), "2026-10-18T10:00:00+00:00"),
+        (str(newest), "2026-10-20T10:00:00+00:00"),
+        (str(older), "2026-10-18T10:00:00+00:00"),
     ]
 
 
@@ -236,7 +277,8 @@ def test_restarts_are_audited_without_the_watermark(client, user, api_engine):
     client.delete(f"/pipelines/{pid}/restart")
     with Session(api_engine) as s:
         events = s.execute(
-            sa.select(AuditEvent.action, AuditEvent.detail).where(AuditEvent.action.startswith("pipeline.restart"))
+            sa.select(AuditEvent.action, AuditEvent.detail)
+            .where(AuditEvent.action.startswith("pipeline.restart"))
             .order_by(AuditEvent.created_at)
         ).all()
     assert [a for a, _ in events] == ["pipeline.restart", "pipeline.restart_cancel"]
@@ -269,10 +311,13 @@ def test_from_must_be_start_or_run(client, user, api_engine):
     assert client.put(f"/pipelines/{pid}/restart", json={"from": "yesterday"}).status_code == 422
 
 
-@pytest.mark.parametrize("patch", [
-    {"read_config": {"cursor_column": "created_at"}},
-    {"read_strategy": "FULL_LOAD", "read_config": None},
-])
+@pytest.mark.parametrize(
+    "patch",
+    [
+        {"read_config": {"cursor_column": "created_at"}},
+        {"read_strategy": "FULL_LOAD", "read_config": None},
+    ],
+)
 def test_an_edit_that_would_strand_a_pending_rewind_is_refused(client, user, api_engine, patch):
     pid = _pipeline(api_engine, user.tenant_id)
     run_id = _run(api_engine, user.tenant_id, pid, checkpoint=_wm("2026-10-19T08:00:00+00:00"))

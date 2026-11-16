@@ -4,9 +4,9 @@ import json
 import logging
 import re
 import uuid
+from collections.abc import Iterator
 from datetime import date, datetime, time, timezone
 from decimal import Decimal
-from typing import Iterator
 
 import psycopg2
 from psycopg2 import errors, sql
@@ -56,11 +56,33 @@ _KEPT = "DataRoute: kept"
 _NOT_CONVERTIBLE = (errors.DataError, errors.CannotCoerce, errors.DatatypeMismatch, errors.UndefinedFunction)
 
 _BUILTIN_BASE = {
-    "smallint", "integer", "bigint", "numeric", "decimal", "real", "double precision",
-    "boolean", "text", "character varying", "character", "bpchar", "date",
-    "time", "time with time zone", "time without time zone",
-    "timestamp", "timestamp with time zone", "timestamp without time zone",
-    "uuid", "json", "jsonb", "bytea", "inet", "cidr", "macaddr", "interval",
+    "smallint",
+    "integer",
+    "bigint",
+    "numeric",
+    "decimal",
+    "real",
+    "double precision",
+    "boolean",
+    "text",
+    "character varying",
+    "character",
+    "bpchar",
+    "date",
+    "time",
+    "time with time zone",
+    "time without time zone",
+    "timestamp",
+    "timestamp with time zone",
+    "timestamp without time zone",
+    "uuid",
+    "json",
+    "jsonb",
+    "bytea",
+    "inet",
+    "cidr",
+    "macaddr",
+    "interval",
 }
 
 
@@ -137,10 +159,14 @@ def _params(type_str: str):
     return tuple(int(x) for x in m.group(1).split(","))
 
 
-_FRACTIONAL_SECOND_TYPES = frozenset({
-    "timestamp without time zone", "timestamp with time zone",
-    "time without time zone", "time with time zone",
-})
+_FRACTIONAL_SECOND_TYPES = frozenset(
+    {
+        "timestamp without time zone",
+        "timestamp with time zone",
+        "time without time zone",
+        "time with time zone",
+    }
+)
 
 
 def _without_precision(type_str: str) -> str:
@@ -240,13 +266,7 @@ def _without_nul(value):
 def _escape(s: str) -> str:
     # COPY text-format field escaping. Backslash first so the escapes we add aren't
     # re-escaped.
-    return (
-        s.replace("\x00", "")
-        .replace("\\", "\\\\")
-        .replace("\t", "\\t")
-        .replace("\n", "\\n")
-        .replace("\r", "\\r")
-    )
+    return s.replace("\x00", "").replace("\\", "\\\\").replace("\t", "\\t").replace("\n", "\\n").replace("\r", "\\r")
 
 
 def _array_element_text(el) -> str:
@@ -328,9 +348,7 @@ class PostgresDestination(BaseDestination):
     name = "postgres"
     display_name = "PostgreSQL"
     supported_write_modes = [WriteMode.APPEND, WriteMode.MERGE, WriteMode.REPLACE]
-    supported_delete_strategies = [
-        DeleteStrategy.IGNORE, DeleteStrategy.HARD_DELETE, DeleteStrategy.SOFT_DELETE
-    ]
+    supported_delete_strategies = [DeleteStrategy.IGNORE, DeleteStrategy.HARD_DELETE, DeleteStrategy.SOFT_DELETE]
     database_settings = {"host": None, "port": 5432, "dbname": None}
     namespace_key = "schema"
     namespace_label = "Schema"
@@ -461,9 +479,7 @@ class PostgresDestination(BaseDestination):
         # "users" under REPLACE would truncate Ferryman's users, MERGE would overwrite
         # secrets or pipeline_runs.
         with self._conn.cursor() as cur:
-            cur.execute(
-                "SELECT to_regclass(format('%%I.alembic_version', %s::text))", (self._schema,)
-            )
+            cur.execute("SELECT to_regclass(format('%%I.alembic_version', %s::text))", (self._schema,))
             (owned,) = cur.fetchone()
         self._conn.rollback()
         if owned is not None:
@@ -497,8 +513,7 @@ class PostgresDestination(BaseDestination):
         finally:
             self._conn.rollback()
         return [
-            CatalogTable(name=name, ferryman=ours, rows=rows)
-            for name, ours, rows in rows if name.startswith(prefix)
+            CatalogTable(name=name, ferryman=ours, rows=rows) for name, ours, rows in rows if name.startswith(prefix)
         ], False
 
     def describe_table(self, namespace: str, table: str) -> TableDescription | None:
@@ -582,9 +597,7 @@ class PostgresDestination(BaseDestination):
 
     def _require_schema(self) -> None:
         if self._schema is None:
-            raise PipelineConfigError(
-                "This connection is for namespace operations only; connect normally to write"
-            )
+            raise PipelineConfigError("This connection is for namespace operations only; connect normally to write")
 
     def _staging_ident(self, staging_table: str):
         self._require_schema()
@@ -594,9 +607,7 @@ class PostgresDestination(BaseDestination):
         defs = []
         for name, dtype in schema.columns.items():
             nn = sql.SQL(" NOT NULL") if name in not_null else sql.SQL("")
-            defs.append(
-                sql.SQL("{} {}{}").format(sql.Identifier(name), sql.SQL(_ddl_type(dtype)), nn)
-            )
+            defs.append(sql.SQL("{} {}{}").format(sql.Identifier(name), sql.SQL(_ddl_type(dtype)), nn))
         return defs
 
     def _final_not_null(self, cur, schema: str, table: str) -> set[str]:
@@ -636,12 +647,15 @@ class PostgresDestination(BaseDestination):
         found = cur.fetchone()
         if found:
             kind = {
-                "v": "a view", "m": "a materialized view", "i": "an index", "I": "an index",
-                "S": "a sequence", "c": "a type", "f": "a foreign table",
+                "v": "a view",
+                "m": "a materialized view",
+                "i": "an index",
+                "I": "an index",
+                "S": "a sequence",
+                "c": "a type",
+                "f": "a foreign table",
             }.get(found[0], "not a table")
-            raise PipelineConfigError(
-                f"{schema}.{table} is {kind}: name another destination table"
-            )
+            raise PipelineConfigError(f"{schema}.{table} is {kind}: name another destination table")
 
     def _identity_columns(self, cur, schema: str, table: str) -> set[str]:
         cur.execute(
@@ -711,8 +725,7 @@ class PostgresDestination(BaseDestination):
         for column in current_schema.columns:
             if column.startswith("_dr_"):
                 raise PipelineConfigError(
-                    f"source has a column named {column}; the _dr_ prefix is reserved for "
-                    f"Ferryman's staging columns"
+                    f"source has a column named {column}; the _dr_ prefix is reserved for Ferryman's staging columns"
                 )
         for curated in (_CURATED_TS, _CURATED_DELETED):
             if curated in current_schema.columns:
@@ -746,12 +759,8 @@ class PostgresDestination(BaseDestination):
             )
             if not cur.fetchone()[0]:
                 self._conn.rollback()
-                raise RuntimeError(
-                    f"{self._schema}.{staging_table} is held by another run of this pipeline"
-                )
-            cur.execute(
-                sql.SQL("DROP TABLE IF EXISTS {}").format(self._staging_ident(staging_table))
-            )
+                raise RuntimeError(f"{self._schema}.{staging_table} is held by another run of this pipeline")
+            cur.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(self._staging_ident(staging_table)))
             cur.execute(
                 sql.SQL("CREATE TABLE {} ({})").format(
                     self._staging_ident(staging_table), sql.SQL(", ").join(staging_defs)
@@ -762,22 +771,14 @@ class PostgresDestination(BaseDestination):
             if not existing:
                 self._refuse_another_kind(cur, final_schema, final_table)
                 final_defs = self._business_defs(current_schema, current_schema.not_null) + [
-                    sql.SQL("{} timestamptz NOT NULL DEFAULT now()").format(
-                        sql.Identifier(_CURATED_TS)
-                    ),
+                    sql.SQL("{} timestamptz NOT NULL DEFAULT now()").format(sql.Identifier(_CURATED_TS)),
                     # Neither NOT NULL nor defaulted: NULL is what marks a row as live.
                     sql.SQL("{} timestamptz").format(sql.Identifier(_CURATED_DELETED)),
                 ]
-                pk_clause = (
-                    sql.SQL(", PRIMARY KEY ({})").format(pk_idents)
-                    if primary_key_columns
-                    else sql.SQL("")
-                )
+                pk_clause = sql.SQL(", PRIMARY KEY ({})").format(pk_idents) if primary_key_columns else sql.SQL("")
                 try:
                     cur.execute(
-                        sql.SQL("CREATE TABLE {} ({}{})").format(
-                            final_ident, sql.SQL(", ").join(final_defs), pk_clause
-                        )
+                        sql.SQL("CREATE TABLE {} ({}{})").format(final_ident, sql.SQL(", ").join(final_defs), pk_clause)
                     )
                 except errors.DuplicateObject:
                     # An enum or a domain of the name: not a relation, so not found above, but a
@@ -788,7 +789,12 @@ class PostgresDestination(BaseDestination):
                 changes = SchemaChanges()
             else:
                 changes = self._reconcile_final(
-                    cur, final_schema, final_table, current_schema, existing, primary_key_columns,
+                    cur,
+                    final_schema,
+                    final_table,
+                    current_schema,
+                    existing,
+                    primary_key_columns,
                     type_change,
                 )
         self._conn.commit()
@@ -809,9 +815,7 @@ class PostgresDestination(BaseDestination):
         # (nullable; historical rows have no value).
         if _CURATED_TS not in existing:
             cur.execute(
-                sql.SQL("ALTER TABLE {} ADD COLUMN {} timestamptz").format(
-                    final_ident, sql.Identifier(_CURATED_TS)
-                )
+                sql.SQL("ALTER TABLE {} ADD COLUMN {} timestamptz").format(final_ident, sql.Identifier(_CURATED_TS))
             )
         if _CURATED_DELETED not in existing:
             cur.execute(
@@ -840,25 +844,21 @@ class PostgresDestination(BaseDestination):
                 added.add(name)
                 taken.add(name)
             elif existing[name] != target:
-                if _is_widening(existing[name], target) and _widening_alter_keeps_values(
-                    existing[name], target
-                ):
+                if _is_widening(existing[name], target) and _widening_alter_keeps_values(existing[name], target):
                     cur.execute(
                         sql.SQL("ALTER TABLE {} ALTER COLUMN {} TYPE {}").format(
                             final_ident, sql.Identifier(name), sql.SQL(target)
                         )
                     )
-                    changes.append(
-                        {"column": name, "change": "widened", "from": existing[name], "to": target}
-                    )
+                    changes.append({"column": name, "change": "widened", "from": existing[name], "to": target})
                 elif _is_widening(target, existing[name]):
                     # Destination column is already wider than the source — it can hold
                     # the source's values; leave it as-is.
                     pass
                 else:
-                    changes.append(self._rebuild_column(
-                        cur, schema, table, name, existing, target, pk_cols, type_change, taken
-                    ))
+                    changes.append(
+                        self._rebuild_column(cur, schema, table, name, existing, target, pk_cols, type_change, taken)
+                    )
                     if changes[-1]["change"] == "kept_as":
                         added.add(name)
                         taken.add(changes[-1]["kept_as"])
@@ -874,9 +874,7 @@ class PostgresDestination(BaseDestination):
             dst_nn = name in existing_nn
             if src_nn and not dst_nn:
                 cur.execute(
-                    sql.SQL("SELECT 1 FROM {} WHERE {} IS NULL LIMIT 1").format(
-                        final_ident, sql.Identifier(name)
-                    )
+                    sql.SQL("SELECT 1 FROM {} WHERE {} IS NULL LIMIT 1").format(final_ident, sql.Identifier(name))
                 )
                 if cur.fetchone() is not None:
                     # Rows not read since it was empty, a column copied again (#210) or one the
@@ -884,16 +882,12 @@ class PostgresDestination(BaseDestination):
                     # sets it.
                     continue
                 cur.execute(
-                    sql.SQL("ALTER TABLE {} ALTER COLUMN {} SET NOT NULL").format(
-                        final_ident, sql.Identifier(name)
-                    )
+                    sql.SQL("ALTER TABLE {} ALTER COLUMN {} SET NOT NULL").format(final_ident, sql.Identifier(name))
                 )
                 changes.append({"column": name, "change": "not_null_set"})
             elif dst_nn and not src_nn:
                 cur.execute(
-                    sql.SQL("ALTER TABLE {} ALTER COLUMN {} DROP NOT NULL").format(
-                        final_ident, sql.Identifier(name)
-                    )
+                    sql.SQL("ALTER TABLE {} ALTER COLUMN {} DROP NOT NULL").format(final_ident, sql.Identifier(name))
                 )
                 changes.append({"column": name, "change": "not_null_dropped"})
         # Columns are never dropped, but one the source no longer sends must accept NULL:
@@ -904,17 +898,14 @@ class PostgresDestination(BaseDestination):
             if name in (_CURATED_TS, _CURATED_DELETED):
                 continue
             cur.execute(
-                sql.SQL("ALTER TABLE {} ALTER COLUMN {} DROP NOT NULL").format(
-                    final_ident, sql.Identifier(name)
-                )
+                sql.SQL("ALTER TABLE {} ALTER COLUMN {} DROP NOT NULL").format(final_ident, sql.Identifier(name))
             )
 
         marks = self._marks(cur, schema, table)
-        refill = [
-            c for c in source_schema.columns if (marks.get(c) or "").startswith(_REFILLING)
-        ]
+        refill = [c for c in source_schema.columns if (marks.get(c) or "").startswith(_REFILLING)]
         not_in_source = [
-            c for c in self._final_columns(cur, schema, table)
+            c
+            for c in self._final_columns(cur, schema, table)
             if c not in source_schema.columns
             and c not in (_CURATED_TS, _CURATED_DELETED)
             and not (marks.get(c) or "").startswith(_KEPT)
@@ -971,7 +962,8 @@ class PostgresDestination(BaseDestination):
             return None
         name, old_cols = row
         loosened = [
-            c for c in old_cols
+            c
+            for c in old_cols
             if c not in pk_cols and (c not in source_schema.columns or c not in source_schema.not_null)
         ]
         if set(pk_cols) <= set(old_cols) and not loosened:
@@ -979,9 +971,7 @@ class PostgresDestination(BaseDestination):
         cur.execute("SAVEPOINT dr_key")
         try:
             cur.execute(
-                sql.SQL("ALTER TABLE {} DROP CONSTRAINT {}").format(
-                    sql.Identifier(schema, table), sql.Identifier(name)
-                )
+                sql.SQL("ALTER TABLE {} DROP CONSTRAINT {}").format(sql.Identifier(schema, table), sql.Identifier(name))
             )
         except errors.DependentObjectsStillExist:
             cur.execute("ROLLBACK TO SAVEPOINT dr_key")
@@ -992,8 +982,10 @@ class PostgresDestination(BaseDestination):
             )
         cur.execute("RELEASE SAVEPOINT dr_key")
         return {
-            "column": ", ".join(pk_cols), "change": "key_replaced",
-            "from": ", ".join(old_cols), "to": ", ".join(pk_cols),
+            "column": ", ".join(pk_cols),
+            "change": "key_replaced",
+            "from": ", ".join(old_cols),
+            "to": ", ".join(pk_cols),
         }
 
     def _drop_stale_key_index(self, cur, schema, table, pk_cols) -> None:
@@ -1094,10 +1086,8 @@ class PostgresDestination(BaseDestination):
                 cur.execute("SET LOCAL TimeZone = 'UTC'")
                 cur.execute(
                     sql.SQL(
-                        "SELECT 1 FROM {t} WHERE {c} IS NOT NULL "
-                        "AND ({c}::{to})::{back} IS DISTINCT FROM {c} LIMIT 1"
-                    ).format(t=final_ident, c=sql.Identifier(name), to=sql.SQL(target),
-                             back=sql.SQL(current))
+                        "SELECT 1 FROM {t} WHERE {c} IS NOT NULL AND ({c}::{to})::{back} IS DISTINCT FROM {c} LIMIT 1"
+                    ).format(t=final_ident, c=sql.Identifier(name), to=sql.SQL(target), back=sql.SQL(current))
                 )
                 lossless = cur.fetchone() is None
                 if lossless:
@@ -1130,20 +1120,21 @@ class PostgresDestination(BaseDestination):
         )
         cur.execute(
             sql.SQL("COMMENT ON COLUMN {}.{} IS {}").format(
-                final_ident, sql.Identifier(kept),
+                final_ident,
+                sql.Identifier(kept),
                 sql.Literal(f"{_KEPT}: the values of {name} before its type changed from {current} to {target}."),
             )
         )
         cur.execute(
-            sql.SQL("ALTER TABLE {} ADD COLUMN {} {}").format(
-                final_ident, sql.Identifier(name), sql.SQL(target)
-            )
+            sql.SQL("ALTER TABLE {} ADD COLUMN {} {}").format(final_ident, sql.Identifier(name), sql.SQL(target))
         )
         cur.execute(
             sql.SQL("COMMENT ON COLUMN {}.{} IS {}").format(
-                final_ident, sql.Identifier(name),
-                sql.Literal(f"{_REFILLING} from the source after its type changed; cleared by "
-                            f"the next run that fills it."),
+                final_ident,
+                sql.Identifier(name),
+                sql.Literal(
+                    f"{_REFILLING} from the source after its type changed; cleared by the next run that fills it."
+                ),
             )
         )
         return {"column": name, "change": "kept_as", "from": current, "to": target, "kept_as": kept}
@@ -1175,9 +1166,7 @@ class PostgresDestination(BaseDestination):
 
     def _clear_refill_marks(self, cur, final_ident, columns) -> None:
         for column in columns:
-            cur.execute(
-                sql.SQL("COMMENT ON COLUMN {}.{} IS NULL").format(final_ident, sql.Identifier(column))
-            )
+            cur.execute(sql.SQL("COMMENT ON COLUMN {}.{} IS NULL").format(final_ident, sql.Identifier(column)))
 
     def _free_index_name(self, cur, schema: str, table: str, name: str) -> None:
         # No index on the current key exists here, so one already under this name is Ferryman's
@@ -1258,10 +1247,7 @@ class PostgresDestination(BaseDestination):
     def _pk_match(self, pk_cols, left, right):
         # "<left>.c = <right>.c AND ..." for the pk columns
         return sql.SQL(" AND ").join(
-            sql.SQL("{l}.{c} = {r}.{c}").format(
-                l=left, r=right, c=sql.Identifier(c)
-            )
-            for c in pk_cols
+            sql.SQL("{l}.{c} = {r}.{c}").format(l=left, r=right, c=sql.Identifier(c)) for c in pk_cols
         )
 
     def _unchanged(self, cur, final_schema, final_table, final_ident, pk, values, live=False):
@@ -1291,7 +1277,9 @@ class PostgresDestination(BaseDestination):
         types = {name: (declared, collated, ordered) for name, declared, collated, ordered in cur.fetchall()}
         same = [
             sql.SQL("u.{c} = ({v})::{t}").format(
-                c=sql.Identifier(c), v=values[c], t=sql.SQL(types[c][0]),
+                c=sql.Identifier(c),
+                v=values[c],
+                t=sql.SQL(types[c][0]),
             )
             for c in pk
         ]
@@ -1310,17 +1298,16 @@ class PostgresDestination(BaseDestination):
         if live:
             same.append(sql.SQL("u.{} IS NULL").format(sql.Identifier(_CURATED_DELETED)))
         return sql.SQL("EXISTS (SELECT 1 FROM {final} u WHERE {same})").format(
-            final=final_ident, same=sql.SQL(" AND ").join(same),
+            final=final_ident,
+            same=sql.SQL(" AND ").join(same),
         )
 
     def _latest_per_key(self, staging_ident, select_sql, key_cols, where_sql=None):
         # One row per PK, most-recent-by-_dr_seq wins — dedups in-batch duplicate keys.
         keys = sql.SQL(", ").join(sql.Identifier(c) for c in key_cols)
         return sql.SQL(
-            "SELECT DISTINCT ON ({keys}) {select} FROM {staging} {where} "
-            "ORDER BY {keys}, _dr_seq DESC"
-        ).format(keys=keys, select=select_sql, staging=staging_ident,
-                 where=where_sql or sql.SQL(""))
+            "SELECT DISTINCT ON ({keys}) {select} FROM {staging} {where} ORDER BY {keys}, _dr_seq DESC"
+        ).format(keys=keys, select=select_sql, staging=staging_ident, where=where_sql or sql.SQL(""))
 
     def merge_to_final(
         self,
@@ -1346,11 +1333,14 @@ class PostgresDestination(BaseDestination):
 
             # These modes would remove every row on an empty snapshot: refused first.
             removes_rows = write_mode == WriteMode.REPLACE or delete_strategy in (
-                DeleteStrategy.HARD_DELETE, DeleteStrategy.SOFT_DELETE
+                DeleteStrategy.HARD_DELETE,
+                DeleteStrategy.SOFT_DELETE,
             )
             if staged == 0 and removes_rows:
                 self._refuse_an_empty_snapshot(
-                    cur, final_ident, f"{final_schema}.{final_table}",
+                    cur,
+                    final_ident,
+                    f"{final_schema}.{final_table}",
                     soft=write_mode != WriteMode.REPLACE and delete_strategy == DeleteStrategy.SOFT_DELETE,
                 )
 
@@ -1369,20 +1359,20 @@ class PostgresDestination(BaseDestination):
                 # A staged row the table already holds unchanged is never written; one that
                 # differs is rewritten whole, and takes this read's _extracted_at.
                 changed = sql.SQL("WHERE NOT ") + self._unchanged(
-                    cur, final_schema, final_table, final_ident, pk,
+                    cur,
+                    final_schema,
+                    final_table,
+                    final_ident,
+                    pk,
                     {c: sql.SQL("s.{}").format(sql.Identifier(c)) for c in data_cols},
                     live=delete_strategy == DeleteStrategy.SOFT_DELETE,
                 )
-                set_parts = [
-                    sql.SQL("{0} = EXCLUDED.{0}").format(sql.Identifier(c)) for c in update_cols
-                ]
+                set_parts = [sql.SQL("{0} = EXCLUDED.{0}").format(sql.Identifier(c)) for c in update_cols]
                 set_parts.append(sql.SQL("{0} = EXCLUDED.{0}").format(ts_col))
                 if delete_strategy == DeleteStrategy.SOFT_DELETE:
                     # A key present in this snapshot is live again. Gated on the strategy so
                     # an IGNORE pipeline never clears markers a previous config set.
-                    set_parts.append(
-                        sql.SQL("{} = NULL").format(sql.Identifier(_CURATED_DELETED))
-                    )
+                    set_parts.append(sql.SQL("{} = NULL").format(sql.Identifier(_CURATED_DELETED)))
                 action = sql.SQL("DO UPDATE SET {}").format(sql.SQL(", ").join(set_parts))
             else:
                 # APPEND / REPLACE dedup on the PK so a reprocessed event or a reset
@@ -1395,8 +1385,14 @@ class PostgresDestination(BaseDestination):
                 sql.SQL(
                     "INSERT INTO {final} ({cols}) SELECT {cols} FROM ({latest}) s {changed} "
                     "ON CONFLICT ({conflict}) {action}"
-                ).format(final=final_ident, cols=insert_cols, latest=latest, changed=changed,
-                         conflict=conflict, action=action),
+                ).format(
+                    final=final_ident,
+                    cols=insert_cols,
+                    latest=latest,
+                    changed=changed,
+                    conflict=conflict,
+                    action=action,
+                ),
             )
             if refill:
                 # The upsert leaves an existing row alone under APPEND and REPLACE's DO NOTHING;
@@ -1411,8 +1407,12 @@ class PostgresDestination(BaseDestination):
 
         self._conn.commit()
         return WriteResult(
-            records_written=written, records_skipped=staged - written, bytes_written=0,
-            records_inserted=inserted, records_updated=updated, records_deleted=deleted,
+            records_written=written,
+            records_skipped=staged - written,
+            bytes_written=0,
+            records_inserted=inserted,
+            records_updated=updated,
+            records_deleted=deleted,
         )
 
     def apply_changes(
@@ -1462,9 +1462,7 @@ class PostgresDestination(BaseDestination):
                 # instead, below). (IGNORE never propagates deletes, so it skips TRUNCATE like
                 # any DELETE.)
                 cur.execute(
-                    sql.SQL(
-                        "SELECT max(_dr_seq) FROM {} WHERE _dr_operation = 'TRUNCATE'"
-                    ).format(staging_ident)
+                    sql.SQL("SELECT max(_dr_seq) FROM {} WHERE _dr_operation = 'TRUNCATE'").format(staging_ident)
                 )
                 truncated_at = cur.fetchone()[0]
                 if truncated_at is not None:
@@ -1476,9 +1474,7 @@ class PostgresDestination(BaseDestination):
             collapse_filter = sql.SQL("WHERE ") + sql.SQL(" AND ").join(conditions)
             latest = self._latest_per_key(
                 staging_ident,
-                sql.SQL("{cols}, _dr_extracted_at AS {ts}, _dr_operation").format(
-                    cols=col_list, ts=ts_col
-                ),
+                sql.SQL("{cols}, _dr_extracted_at AS {ts}, _dr_operation").format(cols=col_list, ts=ts_col),
                 pk,
                 collapse_filter,
             )
@@ -1489,7 +1485,8 @@ class PostgresDestination(BaseDestination):
                         "DELETE FROM {final} f WHERE EXISTS "
                         "(SELECT 1 FROM ({latest}) l WHERE l._dr_operation = 'DELETE' AND {match})"
                     ).format(
-                        final=final_ident, latest=latest,
+                        final=final_ident,
+                        latest=latest,
                         match=self._pk_match(pk, sql.SQL("f"), sql.SQL("l")),
                     )
                 )
@@ -1503,7 +1500,9 @@ class PostgresDestination(BaseDestination):
                         "UPDATE {final} f SET {col} = now() WHERE f.{col} IS NULL AND EXISTS "
                         "(SELECT 1 FROM ({latest}) l WHERE l._dr_operation = 'DELETE' AND {match})"
                     ).format(
-                        final=final_ident, col=deleted_col, latest=latest,
+                        final=final_ident,
+                        col=deleted_col,
+                        latest=latest,
                         match=self._pk_match(pk, sql.SQL("f"), sql.SQL("l")),
                     )
                 )
@@ -1512,9 +1511,7 @@ class PostgresDestination(BaseDestination):
 
             update_cols = [c for c in data_cols if c not in pk]
             conflict = sql.SQL(", ").join(sql.Identifier(c) for c in pk)
-            set_parts = [
-                sql.SQL("{0} = EXCLUDED.{0}").format(sql.Identifier(c)) for c in update_cols
-            ]
+            set_parts = [sql.SQL("{0} = EXCLUDED.{0}").format(sql.Identifier(c)) for c in update_cols]
             set_parts.append(sql.SQL("{0} = EXCLUDED.{0}").format(ts_col))
             if soft:
                 # A key inserted or updated after its delete is live again.
@@ -1533,22 +1530,18 @@ class PostgresDestination(BaseDestination):
                     latest_parts.append(col)
                     values.append(sql.SQL("l.{}").format(col))
                     continue
-                sent = sql.SQL("NOT ({} = ANY(coalesce(_dr_absent, '{{}}'::text[])))").format(
-                    sql.Literal(c)
-                )
+                sent = sql.SQL("NOT ({} = ANY(coalesce(_dr_absent, '{{}}'::text[])))").format(sql.Literal(c))
                 flag = sql.Identifier(f"_dr_sent_{i}")
-                latest_parts.append(sql.SQL(
-                    "first_value({col}) OVER (PARTITION BY {keys} ORDER BY {sent} DESC, _dr_seq DESC) "
-                    "AS {col}, bool_or({sent}) OVER (PARTITION BY {keys}) AS {flag}"
-                ).format(col=col, keys=keys, sent=sent, flag=flag))
-                values.append(sql.SQL("CASE WHEN l.{flag} THEN l.{col} ELSE f.{col} END").format(
-                    flag=flag, col=col
-                ))
+                latest_parts.append(
+                    sql.SQL(
+                        "first_value({col}) OVER (PARTITION BY {keys} ORDER BY {sent} DESC, _dr_seq DESC) "
+                        "AS {col}, bool_or({sent}) OVER (PARTITION BY {keys}) AS {flag}"
+                    ).format(col=col, keys=keys, sent=sent, flag=flag)
+                )
+                values.append(sql.SQL("CASE WHEN l.{flag} THEN l.{col} ELSE f.{col} END").format(flag=flag, col=col))
             latest_values = self._latest_per_key(
                 staging_ident,
-                sql.SQL("{}, _dr_extracted_at AS {}, _dr_operation").format(
-                    sql.SQL(", ").join(latest_parts), ts_col
-                ),
+                sql.SQL("{}, _dr_extracted_at AS {}, _dr_operation").format(sql.SQL(", ").join(latest_parts), ts_col),
                 pk,
                 collapse_filter,
             )
@@ -1556,7 +1549,8 @@ class PostgresDestination(BaseDestination):
                 sql.SQL("LEFT JOIN {final} f ON {match}").format(
                     final=final_ident, match=self._pk_match(pk, sql.SQL("f"), sql.SQL("l"))
                 )
-                if omitted else sql.SQL("")
+                if omitted
+                else sql.SQL("")
             )
             inserted, updated = self._upsert_counted(
                 cur,
@@ -1565,15 +1559,27 @@ class PostgresDestination(BaseDestination):
                     "SELECT {values}, l.{ts} FROM ({latest}) l {join} "
                     "WHERE l._dr_operation IS DISTINCT FROM 'DELETE' AND NOT {unchanged} "
                     "ON CONFLICT ({conflict}) {action}"
-                ).format(final=final_ident, cols=insert_cols, values=sql.SQL(", ").join(values),
-                         ts=ts_col, latest=latest_values, join=join_final,
-                         # A change that leaves the row as the table has it (a replayed batch, an
-                         # update to a column not copied) writes nothing.
-                         unchanged=self._unchanged(
-                             cur, final_schema, final_table, final_ident, pk,
-                             dict(zip(data_cols, values)), live=soft,
-                         ),
-                         conflict=conflict, action=conflict_action),
+                ).format(
+                    final=final_ident,
+                    cols=insert_cols,
+                    values=sql.SQL(", ").join(values),
+                    ts=ts_col,
+                    latest=latest_values,
+                    join=join_final,
+                    # A change that leaves the row as the table has it (a replayed batch, an
+                    # update to a column not copied) writes nothing.
+                    unchanged=self._unchanged(
+                        cur,
+                        final_schema,
+                        final_table,
+                        final_ident,
+                        pk,
+                        dict(zip(data_cols, values)),
+                        live=soft,
+                    ),
+                    conflict=conflict,
+                    action=conflict_action,
+                ),
             )
 
             if soft and truncated_at is not None:
@@ -1584,7 +1590,9 @@ class PostgresDestination(BaseDestination):
                         "UPDATE {final} f SET {col} = now() WHERE f.{col} IS NULL AND NOT EXISTS "
                         "(SELECT 1 FROM ({latest}) l WHERE {match})"
                     ).format(
-                        final=final_ident, col=deleted_col, latest=latest,
+                        final=final_ident,
+                        col=deleted_col,
+                        latest=latest,
                         match=self._pk_match(pk, sql.SQL("f"), sql.SQL("l")),
                     )
                 )
@@ -1598,9 +1606,7 @@ class PostgresDestination(BaseDestination):
             # A snapshot's upsert rewrites every column of every key it holds, a rebuilt one
             # included; only a snapshot settles what a rebuild owes.
             if full_snapshot and refill:
-                updated += self._refill(
-                    cur, final_ident, staging_ident, col_list, pk, refill, data_cols
-                )
+                updated += self._refill(cur, final_ident, staging_ident, col_list, pk, refill, data_cols)
 
         self._conn.commit()
         # What a change batch skipped: the events it staged that wrote nothing, as merge_to_final
@@ -1610,8 +1616,11 @@ class PostgresDestination(BaseDestination):
         # or a snapshot's absent keys removed: one event removes many of those (#245).
         return WriteResult(
             records_written=inserted + updated,
-            records_skipped=max(0, staged - inserted - updated - removed), bytes_written=0,
-            records_inserted=inserted, records_updated=updated, records_deleted=deleted,
+            records_skipped=max(0, staged - inserted - updated - removed),
+            bytes_written=0,
+            records_inserted=inserted,
+            records_updated=updated,
+            records_deleted=deleted,
         )
 
     def _refill(self, cur, final_ident, staging_ident, col_list, pk, refill, data_cols) -> int:
@@ -1630,8 +1639,7 @@ class PostgresDestination(BaseDestination):
                     latest=self._latest_per_key(staging_ident, col_list, pk),
                     match=self._pk_match(pk, sql.SQL("f"), sql.SQL("s")),
                     gaps=sql.SQL(" OR ").join(
-                        sql.SQL("(f.{0} IS NULL AND s.{0} IS NOT NULL)").format(sql.Identifier(c))
-                        for c in fill
+                        sql.SQL("(f.{0} IS NULL AND s.{0} IS NOT NULL)").format(sql.Identifier(c)) for c in fill
                     ),
                 )
             )
@@ -1652,11 +1660,9 @@ class PostgresDestination(BaseDestination):
 
     def _delete_absent_from_staging(self, cur, final_ident, staging_ident, pk) -> int:
         cur.execute(
-            sql.SQL(
-                "DELETE FROM {final} f WHERE NOT EXISTS "
-                "(SELECT 1 FROM {staging} s WHERE {match})"
-            ).format(
-                final=final_ident, staging=staging_ident,
+            sql.SQL("DELETE FROM {final} f WHERE NOT EXISTS (SELECT 1 FROM {staging} s WHERE {match})").format(
+                final=final_ident,
+                staging=staging_ident,
                 match=self._pk_match(pk, sql.SQL("f"), sql.SQL("s")),
             )
         )
@@ -1687,7 +1693,8 @@ class PostgresDestination(BaseDestination):
                 "WHERE f.{col} IS NULL AND NOT EXISTS "
                 "(SELECT 1 FROM {staging} s WHERE {match})"
             ).format(
-                final=final_ident, col=sql.Identifier(_CURATED_DELETED),
+                final=final_ident,
+                col=sql.Identifier(_CURATED_DELETED),
                 staging=staging_ident,
                 match=self._pk_match(pk, sql.SQL("f"), sql.SQL("s")),
             )
@@ -1724,9 +1731,7 @@ class PostgresDestination(BaseDestination):
                     "SELECT table_name FROM information_schema.tables WHERE table_schema = %s",
                     (self._schema,),
                 )
-                staging_tables = [
-                    name for (name,) in cur.fetchall() if name.startswith(_STAGING_PREFIX)
-                ]
+                staging_tables = [name for (name,) in cur.fetchall() if name.startswith(_STAGING_PREFIX)]
                 # The active-pipeline list was read before this listing, so a run claimed
                 # in between isn't in it. A live run holds its staging table's advisory lock
                 # (prepare_staging_table, until close): the precise in-use test. A DROP
@@ -1734,7 +1739,7 @@ class PostgresDestination(BaseDestination):
                 cur.execute("SET LOCAL lock_timeout = '5s'")
                 dropped = 0
                 for name in staging_tables:
-                    suffix = name[len(_STAGING_PREFIX):]
+                    suffix = name[len(_STAGING_PREFIX) :]
                     if suffix in active:
                         continue
                     key = _staging_lock_key(self._schema, name)
@@ -1742,11 +1747,7 @@ class PostgresDestination(BaseDestination):
                     if not cur.fetchone()[0]:
                         continue
                     try:
-                        cur.execute(
-                            sql.SQL("DROP TABLE IF EXISTS {}").format(
-                                sql.Identifier(self._schema, name)
-                            )
-                        )
+                        cur.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(sql.Identifier(self._schema, name)))
                     except Exception:
                         # Session-level locks outlive a rollback; release it before raising.
                         self._conn.rollback()
@@ -1770,9 +1771,7 @@ class PostgresDestination(BaseDestination):
         try:
             with self._conn.cursor() as cur:
                 cur.execute("SET LOCAL lock_timeout = '5s'")
-                cur.execute(
-                    sql.SQL("DROP TABLE IF EXISTS {}").format(self._staging_ident(staging_table))
-                )
+                cur.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(self._staging_ident(staging_table)))
             self._conn.commit()
         except Exception:
             self._conn.rollback()
@@ -1788,9 +1787,7 @@ class PostgresDestination(BaseDestination):
             self._conn.commit()
         except errors.LockNotAvailable:
             self._conn.rollback()
-            raise RuntimeError(
-                "another session is using the table; try again when it has finished"
-            ) from None
+            raise RuntimeError("another session is using the table; try again when it has finished") from None
         except Exception:
             self._conn.rollback()
             raise

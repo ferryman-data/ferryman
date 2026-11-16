@@ -1,5 +1,4 @@
 import uuid
-
 from types import SimpleNamespace
 
 import pytest
@@ -33,9 +32,7 @@ _TENANT = uuid.uuid4()
 
 
 def _resolve(config, resolver=None, schema=_SCHEMA, tenant_id=_TENANT):
-    return resolve_config(
-        config, resolver or EnvSecretResolver(), config_schema=schema, tenant_id=tenant_id
-    )
+    return resolve_config(config, resolver or EnvSecretResolver(), config_schema=schema, tenant_id=tenant_id)
 
 
 def test_secret_fields_are_the_x_secret_properties():
@@ -179,7 +176,7 @@ def test_chained_resolver_db_then_env(session, tenant, monkeypatch):
     secret = _store(session, tenant.id, f, "fromdb")
     monkeypatch.setenv("FERRYMAN_SECRET_DB_PASSWORD", "fromenv")
     chained = ChainedSecretResolver(DbSecretResolver(session, f), EnvSecretResolver())
-    assert chained.resolve(secret.id.hex, tenant.id) == "fromdb"   # uuid ref -> db
+    assert chained.resolve(secret.id.hex, tenant.id) == "fromdb"  # uuid ref -> db
     assert chained.resolve("db-password", tenant.id) == "fromenv"  # name ref -> db fails -> env
 
 
@@ -206,10 +203,16 @@ def test_build_secret_resolver(session):
 
 # --- resolve_connection (a connection's own secrets, or a cloud sign-in) ---
 
+
 def _pg(cloud_database=cloud.POSTGRES):
     return SimpleNamespace(
-        config_schema=_SCHEMA, cloud_database=cloud_database, cloud_replaces=("password",), cloud_token=None,
+        config_schema=_SCHEMA,
+        cloud_database=cloud_database,
+        cloud_replaces=("password",),
+        cloud_token=None,
     )
+
+
 _AZURE_CFG = {"host": "prod.postgres.database.azure.com", "user": "app", "sslmode": "require"}
 
 
@@ -217,10 +220,17 @@ def _cloud_credential(session, tenant_id, fernet, provider="azure"):
     secret = _store(session, tenant_id, fernet, "cloud-secret")
     settings = (
         {"directory_id": "contoso.onmicrosoft.com", "client_id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"}
-        if provider == "azure" else {"access_key_id": "AKIAIOSFODNN7EXAMPLE", "region": "eu-west-1"}
+        if provider == "azure"
+        else {"access_key_id": "AKIAIOSFODNN7EXAMPLE", "region": "eu-west-1"}
     )
-    row = CloudCredential(tenant_id=tenant_id, name=f"c-{uuid.uuid4().hex[:6]}", provider=provider,
-                          settings=settings, secret_id=secret.id, access_roles=[])
+    row = CloudCredential(
+        tenant_id=tenant_id,
+        name=f"c-{uuid.uuid4().hex[:6]}",
+        provider=provider,
+        settings=settings,
+        secret_id=secret.id,
+        access_roles=[],
+    )
     session.add(row)
     session.commit()
     return row
@@ -230,8 +240,12 @@ def test_a_connection_without_a_credential_resolves_as_before(session, tenant):
     f = Fernet(Fernet.generate_key())
     secret = _store(session, tenant.id, f, "pw")
     out = resolve_connection(
-        {"host": "h", "password": f"kv:{secret.id.hex}"}, None, DbSecretResolver(session, f), session,
-        connector=_pg(), tenant_id=tenant.id,
+        {"host": "h", "password": f"kv:{secret.id.hex}"},
+        None,
+        DbSecretResolver(session, f),
+        session,
+        connector=_pg(),
+        tenant_id=tenant.id,
     )
     assert out == {"host": "h", "password": "pw"}
 
@@ -247,8 +261,9 @@ def test_a_credential_s_token_goes_to_the_connector(session, tenant, monkeypatch
 
     monkeypatch.setattr(cloud, "database_token", token)
     connector = _pg()
-    out = resolve_connection(_AZURE_CFG, credential.id, DbSecretResolver(session, f), session,
-                             connector=connector, tenant_id=tenant.id)
+    out = resolve_connection(
+        _AZURE_CFG, credential.id, DbSecretResolver(session, f), session, connector=connector, tenant_id=tenant.id
+    )
     # The token goes to the connector, never into a config.
     assert out == _AZURE_CFG
     assert connector.cloud_token == "the-token"
@@ -263,8 +278,9 @@ def test_a_credential_s_renewal_makes_a_fresh_token_without_the_session(session,
     tokens = iter(["first", "second"])
     monkeypatch.setattr(cloud, "database_token", lambda database, provider, settings, secret, config: next(tokens))
     connector = _pg()
-    resolve_connection(_AZURE_CFG, credential.id, DbSecretResolver(session, f), session,
-                       connector=connector, tenant_id=tenant.id)
+    resolve_connection(
+        _AZURE_CFG, credential.id, DbSecretResolver(session, f), session, connector=connector, tenant_id=tenant.id
+    )
     session.close()
     assert connector.cloud_token == "first"
     assert connector.renew_cloud_token() == "second"
@@ -276,26 +292,38 @@ def test_a_config_the_credential_may_not_sign_in_to_is_a_config_error(session, t
     monkeypatch.setattr(cloud, "database_token", lambda *a: pytest.fail("no token for a refused config"))
     for config in ({**_AZURE_CFG, "sslmode": "prefer"}, {**_AZURE_CFG, "host": "db.example.com"}):
         with pytest.raises(PipelineConfigError):
-            resolve_connection(config, credential.id, DbSecretResolver(session, f), session,
-                               connector=_pg(), tenant_id=tenant.id)
+            resolve_connection(
+                config, credential.id, DbSecretResolver(session, f), session, connector=_pg(), tenant_id=tenant.id
+            )
     with pytest.raises(PipelineConfigError, match="can't sign in"):
-        resolve_connection(_AZURE_CFG, credential.id, DbSecretResolver(session, f), session,
-                           connector=_pg(cloud_database=None),
-                           tenant_id=tenant.id)
+        resolve_connection(
+            _AZURE_CFG,
+            credential.id,
+            DbSecretResolver(session, f),
+            session,
+            connector=_pg(cloud_database=None),
+            tenant_id=tenant.id,
+        )
 
 
 def test_another_tenants_credential_reads_as_missing(session, tenant):
     f = Fernet(Fernet.generate_key())
     theirs = _cloud_credential(session, _other_tenant(session).id, f)
     with pytest.raises(PipelineConfigError, match="no longer exists"):
-        resolve_connection(_AZURE_CFG, theirs.id, DbSecretResolver(session, f), session,
-                           connector=_pg(), tenant_id=tenant.id)
+        resolve_connection(
+            _AZURE_CFG, theirs.id, DbSecretResolver(session, f), session, connector=_pg(), tenant_id=tenant.id
+        )
 
 
 def test_a_password_and_a_credential_are_refused_together_on_connect(session, tenant):
     f = Fernet(Fernet.generate_key())
     credential = _cloud_credential(session, tenant.id, f)
     with pytest.raises(PipelineConfigError, match="not both"):
-        resolve_connection({**_AZURE_CFG, "password": "p"}, credential.id, DbSecretResolver(session, f), session,
-                           connector=_pg(), tenant_id=tenant.id)
-
+        resolve_connection(
+            {**_AZURE_CFG, "password": "p"},
+            credential.id,
+            DbSecretResolver(session, f),
+            session,
+            connector=_pg(),
+            tenant_id=tenant.id,
+        )

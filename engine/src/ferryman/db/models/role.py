@@ -14,9 +14,7 @@ class Role(Base):
     __table_args__ = (sa.UniqueConstraint("tenant_id", "name", name="uq_roles_tenant_name"),)
 
     id: Mapped[uuid.UUID] = mapped_column(sa.Uuid, primary_key=True, default=uuid.uuid4)
-    tenant_id: Mapped[uuid.UUID] = mapped_column(
-        sa.Uuid, sa.ForeignKey("tenants.id"), nullable=False
-    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(sa.Uuid, sa.ForeignKey("tenants.id"), nullable=False)
     name: Mapped[str] = mapped_column(sa.String(60), nullable=False)
     description: Mapped[str | None] = mapped_column(sa.String(255), nullable=True)
     permissions: Mapped[list] = mapped_column(sa.JSON, nullable=False)

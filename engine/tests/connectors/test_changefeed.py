@@ -12,8 +12,11 @@ def _service():
 
 
 def test_the_feed_s_state_is_its_newest_consumable_segment_storage_s_time_and_its_oldest_segment(storage):
-    storage.feed([(NOW - timedelta(hours=5), "BlobCreated", "a.csv")], NOW - timedelta(minutes=10),
-                 on_since=NOW - timedelta(days=3))
+    storage.feed(
+        [(NOW - timedelta(hours=5), "BlobCreated", "a.csv")],
+        NOW - timedelta(minutes=10),
+        on_since=NOW - timedelta(days=3),
+    )
     state = changefeed.feed_state(_service())
     assert state.last_consumable == NOW - timedelta(minutes=10)
     assert state.server_time == NOW
@@ -43,16 +46,19 @@ def test_segments_are_those_of_the_window_oldest_first(storage):
 
 def test_created_names_the_container_s_new_files_under_the_prefix_once_each(storage):
     t = NOW - timedelta(hours=2)
-    storage.feed([
-        (t, "BlobCreated", "sales/a.csv"),
-        (t + timedelta(minutes=1), "BlobCreated", "sales/a.csv"),  # rewritten
-        (t, "BlobCreated", "sales/2026/b.csv"),
-        (t, "BlobDeleted", "sales/c.csv"),
-        (t, "BlobPropertiesUpdated", "sales/d.csv"),
-        (t, "Control", "sales/e.csv"),
-        (t, "BlobCreated", "salesman/f.csv"),
-        (t, "BlobCreated", "sales/g.csv", "elsewhere"),
-    ], NOW)
+    storage.feed(
+        [
+            (t, "BlobCreated", "sales/a.csv"),
+            (t + timedelta(minutes=1), "BlobCreated", "sales/a.csv"),  # rewritten
+            (t, "BlobCreated", "sales/2026/b.csv"),
+            (t, "BlobDeleted", "sales/c.csv"),
+            (t, "BlobPropertiesUpdated", "sales/d.csv"),
+            (t, "Control", "sales/e.csv"),
+            (t, "BlobCreated", "salesman/f.csv"),
+            (t, "BlobCreated", "sales/g.csv", "elsewhere"),
+        ],
+        NOW,
+    )
     names = changefeed.created(_service(), "data", "sales/", t - timedelta(hours=1), NOW)
     assert list(names) == ["sales/a.csv", "sales/2026/b.csv"]
 

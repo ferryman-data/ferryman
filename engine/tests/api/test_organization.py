@@ -3,12 +3,11 @@ import uuid
 import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from tests.api.conftest import login
+from tests.api.test_api_keys import _bearer, _key, bare_client  # noqa: F401  (a fixture)
 
 from ferryman.db.models.audit import AuditEvent
 from ferryman.db.models.tenant import Tenant
-
-from tests.api.test_api_keys import _bearer, _key, bare_client  # noqa: F401  (a fixture)
-from tests.api.conftest import login
 
 
 def test_an_admin_renames_the_organization_and_everyone_sees_the_new_name(client, new_client, user, member):

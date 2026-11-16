@@ -121,8 +121,7 @@ def check_endpoint(host: str, port: int, *, destination: bool = False) -> Endpoi
     # turn) and a leading-slash Unix-socket directory differently from getaddrinfo.
     if "," in host or host.startswith("/"):
         raise PipelineConfigError(
-            f"{host!r} is not a single host name or address; host lists and socket paths "
-            f"are not allowed"
+            f"{host!r} is not a single host name or address; host lists and socket paths are not allowed"
         )
     resolved = _resolve(host, port)
     if not resolved:
@@ -132,9 +131,7 @@ def check_endpoint(host: str, port: int, *, destination: bool = False) -> Endpoi
         if address.is_unspecified:
             # 0.0.0.0 and :: name no server, and a connect to one reaches this machine: it
             # passed for the control plane's own address when that is loopback.
-            raise PipelineConfigError(
-                f"{host} resolves to {address}, which is not a server's address"
-            )
+            raise PipelineConfigError(f"{host} resolves to {address}, which is not a server's address")
         for reached in _reaches(address):
             if reached.is_link_local:
                 raise PipelineConfigError(
@@ -160,9 +157,9 @@ def check_endpoint(host: str, port: int, *, destination: bool = False) -> Endpoi
         f"{host}:{port} is Ferryman's own control-plane database server, which "
         f"connections may not use"
         + (
-            " (a deployment can allow it for destinations with "
-            "FERRYMAN_ALLOW_CONTROL_PLANE_DESTINATION=true)"
-            if destination else ""
+            " (a deployment can allow it for destinations with FERRYMAN_ALLOW_CONTROL_PLANE_DESTINATION=true)"
+            if destination
+            else ""
         )
     )
 
