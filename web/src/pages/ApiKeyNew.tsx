@@ -5,10 +5,11 @@ import { useAuth } from '../auth/AuthContext'
 import { useCan } from '../auth/permissions'
 import Breadcrumb from '../components/Breadcrumb'
 import NewKeyDialog from '../components/NewKeyDialog'
+import PermissionGrid from '../components/PermissionGrid'
 import { DEFAULT_EXPIRY_DAYS, EXPIRY_PRESETS, MAX_EXPIRY_DAYS, parseAddresses } from '../lib/apiKeys'
 import { loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
-import { CANT_GRANT_NOTE, groupPermissions, withImplied, withoutDependents } from '../lib/roles'
+import { CANT_GRANT_NOTE } from '../lib/roles'
 import ErrorText from '../components/ErrorText'
 import { SkeletonBlock } from '../components/Skeleton'
 
@@ -59,13 +60,6 @@ export default function ApiKeyNew() {
       : !daysValid
         ? `Expiry must be 1 to ${MAX_EXPIRY_DAYS} days.`
         : null
-
-  const toggle = (permission: string) =>
-    setPerms((p) =>
-      p.has(permission)
-        ? withoutDependents(p, permission, catalog ?? [])
-        : withImplied(p, permission, catalog ?? []),
-    )
 
   const create = async () => {
     setBusy(true)
@@ -158,26 +152,7 @@ export default function ApiKeyNew() {
               {CANT_GRANT_NOTE}
             </span>
           )}
-          <div className="perm-groups">
-            {groupPermissions(catalog).map((group) => (
-              <fieldset key={group.label} className="perm-group">
-                <legend>{group.label}</legend>
-                {group.items.map((item) => (
-                  <label key={item.permission} className="perm">
-                    <input
-                      type="checkbox"
-                      aria-label={item.description}
-                      checked={perms.has(item.permission)}
-                      disabled={!mine.includes(item.permission)}
-                      aria-describedby={mine.includes(item.permission) ? undefined : noteId}
-                      onChange={() => toggle(item.permission)}
-                    />
-                    <span>{item.description}</span>
-                  </label>
-                ))}
-              </fieldset>
-            ))}
-          </div>
+          <PermissionGrid catalog={catalog} perms={perms} onChange={setPerms} mine={mine} noteId={noteId} />
           <span className="muted small">
             A key can never manage users, roles or other keys. Its permissions can't be changed later.
           </span>

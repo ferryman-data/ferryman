@@ -162,6 +162,18 @@ describe('API keys', () => {
     expect(screen.queryByDisplayValue('drk_the-whole-secret-key')).toBeNull()
   })
 
+  it('says which other boxes a tick or an untick moved, as the role form does', async () => {
+    signInAs('ADMIN')
+    stub([])
+    renderPage('/admin/api-keys/new')
+    fireEvent.click(await screen.findByLabelText(CATALOG[1].description))
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Also ticked: See pipelines and their configuration, See run history, which “Run, pause, resume, disable and enable pipelines, and cancel runs” needs.',
+    )
+    fireEvent.click(screen.getByLabelText('See run history'))
+    expect(screen.getByRole('status')).toHaveTextContent(/^Also unticked: .+ which need “See run history”\.$/)
+  })
+
   it('goes back to the list on Cancel, creating nothing', async () => {
     signInAs('ADMIN')
     stub([])
