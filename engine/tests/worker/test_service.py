@@ -1,15 +1,16 @@
 import uuid
 from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
+
 import sqlalchemy as sa
 
-from ferryman.worker.service import BatchWorker
-from ferryman.worker.signals import ShutdownFlag
+from ferryman.db.models.connection import Connection
+from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.run_claim import RunClaim
-from ferryman.db.models.pipeline import Pipeline
-from ferryman.enums import RunStatus, ReadStrategy, WriteMode, DeleteStrategy, ScheduleType, PipelineStatus
-from ferryman.db.models.connection import Connection
+from ferryman.enums import DeleteStrategy, PipelineStatus, ReadStrategy, RunStatus, ScheduleType, WriteMode
+from ferryman.worker.service import BatchWorker
+from ferryman.worker.signals import ShutdownFlag
 
 
 class _OneShotFlag:
@@ -31,18 +32,27 @@ def _seed_queued_run(session, tenant):
     session.add_all([sc, dc])
     session.flush()
     p = Pipeline(
-        id=uuid.uuid4(), tenant_id=tenant.id, name="svc-test",
-        source_config_id=sc.id, destination_config_id=dc.id,
-        stream="tbl", read_strategy=ReadStrategy.FULL_LOAD,
-        primary_key_columns=["id"], write_mode=WriteMode.MERGE,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="svc-test",
+        source_config_id=sc.id,
+        destination_config_id=dc.id,
+        stream="tbl",
+        read_strategy=ReadStrategy.FULL_LOAD,
+        primary_key_columns=["id"],
+        write_mode=WriteMode.MERGE,
         delete_strategy=DeleteStrategy.IGNORE,
-        schedule_type=ScheduleType.MANUAL, status=PipelineStatus.ACTIVE,
+        schedule_type=ScheduleType.MANUAL,
+        status=PipelineStatus.ACTIVE,
     )
     session.add(p)
     session.flush()
     run = PipelineRun(
-        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=p.id,
-        status=RunStatus.QUEUED, queued_at=datetime.now(timezone.utc),
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        pipeline_id=p.id,
+        status=RunStatus.QUEUED,
+        queued_at=datetime.now(timezone.utc),
     )
     session.add(run)
     session.commit()
@@ -65,9 +75,7 @@ def test_worker_claims_queued_run(session, tenant):
     flag.set()  # stop after one iteration
     worker.run_once()
 
-    claim = session.scalar(
-        sa.select(RunClaim).where(RunClaim.run_id == run.id)
-    )
+    claim = session.scalar(sa.select(RunClaim).where(RunClaim.run_id == run.id))
     assert claim is not None
     assert claim.worker_id == "batch-worker-0"
     executor.execute.assert_called_once_with(run.id)
@@ -88,8 +96,7 @@ def test_each_claim_gets_a_fresh_token(session, tenant):
 
     session.execute(sa.delete(RunClaim))
     session.execute(
-        sa.update(PipelineRun).where(PipelineRun.id == run.id)
-        .values(status=RunStatus.QUEUED, claim_token=None)
+        sa.update(PipelineRun).where(PipelineRun.id == run.id).values(status=RunStatus.QUEUED, claim_token=None)
     )
     session.commit()
     worker.run_once()
@@ -101,8 +108,10 @@ def test_worker_run_loop_processes_one_iteration(session, tenant):
     pipeline, run = _seed_queued_run(session, tenant)
     executor = MagicMock()
     worker = BatchWorker(
-        session=session, executor=executor,
-        worker_id="batch-worker-0", poll_interval_seconds=0,
+        session=session,
+        executor=executor,
+        worker_id="batch-worker-0",
+        poll_interval_seconds=0,
         shutdown_flag=_OneShotFlag(),
     )
 
@@ -117,8 +126,10 @@ def test_worker_skips_when_no_runs(session, tenant):
     flag = ShutdownFlag()
     executor = MagicMock()
     worker = BatchWorker(
-        session=session, executor=executor,
-        worker_id="batch-worker-0", poll_interval_seconds=0,
+        session=session,
+        executor=executor,
+        worker_id="batch-worker-0",
+        poll_interval_seconds=0,
         shutdown_flag=flag,
     )
     worker.run_once()
@@ -133,8 +144,10 @@ def test_worker_does_not_reclaim_terminal_run(session, tenant):
 
     flag = ShutdownFlag()
     worker = BatchWorker(
-        session=session, executor=MagicMock(),
-        worker_id="batch-worker-1", poll_interval_seconds=0,
+        session=session,
+        executor=MagicMock(),
+        worker_id="batch-worker-1",
+        poll_interval_seconds=0,
         shutdown_flag=flag,
     )
 
@@ -149,6 +162,7 @@ def test_worker_does_not_reclaim_terminal_run(session, tenant):
 
 def test_worker_does_not_claim_future_scheduled_run(session, tenant):
     from datetime import timedelta
+
     pipeline, run = _seed_queued_run(session, tenant)
     # Set scheduled_for to 1 hour in the future
     run.scheduled_for = datetime.now(timezone.utc) + timedelta(hours=1)
@@ -157,8 +171,10 @@ def test_worker_does_not_claim_future_scheduled_run(session, tenant):
     flag = ShutdownFlag()
     executor = MagicMock()
     worker = BatchWorker(
-        session=session, executor=executor,
-        worker_id="batch-worker-0", poll_interval_seconds=0,
+        session=session,
+        executor=executor,
+        worker_id="batch-worker-0",
+        poll_interval_seconds=0,
         shutdown_flag=flag,
     )
     worker.run_once()
@@ -185,8 +201,11 @@ def test_an_idle_worker_leaves_its_sleep_promptly_after_a_stop_request(session):
 
     flag = ShutdownFlag()
     worker = BatchWorker(
-        session=session, executor=MagicMock(), worker_id="w",
-        poll_interval_seconds=5, shutdown_flag=flag,
+        session=session,
+        executor=MagicMock(),
+        worker_id="w",
+        poll_interval_seconds=5,
+        shutdown_flag=flag,
     )
     threading.Timer(0.2, flag.set).start()
     started = time.monotonic()
@@ -208,8 +227,10 @@ def test_each_loop_iteration_marks_progress_even_when_it_fails(session):
         shutdown_flag=_OneShotFlag(),
         progress=progress,
     )
-    with patch.object(worker, "run_once", side_effect=RuntimeError("database is down")), \
-            patch("ferryman.worker.service.log"):
+    with (
+        patch.object(worker, "run_once", side_effect=RuntimeError("database is down")),
+        patch("ferryman.worker.service.log"),
+    ):
         worker.run()
     progress.beat.assert_called_once()
 
@@ -220,12 +241,13 @@ def test_the_busy_gauge_is_one_while_a_run_executes_and_zero_after(session, tena
     _seed_queued_run(session, tenant)
     seen = []
     executor = MagicMock()
-    executor.execute.side_effect = lambda run_id: seen.append(
-        REGISTRY.get_sample_value("ferryman_worker_busy")
-    )
+    executor.execute.side_effect = lambda run_id: seen.append(REGISTRY.get_sample_value("ferryman_worker_busy"))
     worker = BatchWorker(
-        session=session, executor=executor, worker_id="batch-worker-0",
-        poll_interval_seconds=0, shutdown_flag=ShutdownFlag(),
+        session=session,
+        executor=executor,
+        worker_id="batch-worker-0",
+        poll_interval_seconds=0,
+        shutdown_flag=ShutdownFlag(),
     )
     worker.run_once()
     assert seen == [1.0]
@@ -237,10 +259,15 @@ def test_a_failed_loop_iteration_is_counted(session):
 
     before = REGISTRY.get_sample_value("ferryman_worker_loop_errors_total") or 0
     worker = BatchWorker(
-        session=session, executor=MagicMock(), worker_id="batch-worker-0",
-        poll_interval_seconds=0, shutdown_flag=_OneShotFlag(),
+        session=session,
+        executor=MagicMock(),
+        worker_id="batch-worker-0",
+        poll_interval_seconds=0,
+        shutdown_flag=_OneShotFlag(),
     )
-    with patch.object(worker, "run_once", side_effect=RuntimeError("database is down")), \
-            patch("ferryman.worker.service.log"):
+    with (
+        patch.object(worker, "run_once", side_effect=RuntimeError("database is down")),
+        patch("ferryman.worker.service.log"),
+    ):
         worker.run()
     assert REGISTRY.get_sample_value("ferryman_worker_loop_errors_total") == before + 1

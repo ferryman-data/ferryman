@@ -7,14 +7,30 @@ from ferryman.slots import unused_slots
 
 
 def _pipeline(session, tenant, strategy):
-    sc = Connection(id=uuid.uuid4(), tenant_id=tenant.id, name=f"s-{uuid.uuid4()}", connector="postgres",
-                    is_source=True, config={})
-    dc = Connection(id=uuid.uuid4(), tenant_id=tenant.id, name=f"d-{uuid.uuid4()}", connector="postgres",
-                    is_destination=True, config={})
+    sc = Connection(
+        id=uuid.uuid4(), tenant_id=tenant.id, name=f"s-{uuid.uuid4()}", connector="postgres", is_source=True, config={}
+    )
+    dc = Connection(
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name=f"d-{uuid.uuid4()}",
+        connector="postgres",
+        is_destination=True,
+        config={},
+    )
     row = Pipeline(
-        id=uuid.uuid4(), tenant_id=tenant.id, name=f"p-{uuid.uuid4()}", source_config_id=sc.id,
-        destination_config_id=dc.id, stream="t", read_strategy=strategy, primary_key_columns=["id"],
-        write_mode="MERGE", delete_strategy="IGNORE", schedule_type="MANUAL", status="ACTIVE",
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name=f"p-{uuid.uuid4()}",
+        source_config_id=sc.id,
+        destination_config_id=dc.id,
+        stream="t",
+        read_strategy=strategy,
+        primary_key_columns=["id"],
+        write_mode="MERGE",
+        delete_strategy="IGNORE",
+        schedule_type="MANUAL",
+        status="ACTIVE",
     )
     for r in (sc, dc, row, PipelineSlot(pipeline_id=row.id)):
         session.add(r)

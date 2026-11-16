@@ -13,7 +13,6 @@ from ferryman.db.models.secret import Secret
 from ferryman.errors import SendError
 
 
-
 def _channel(db, tenant_id, channel_id) -> AlertChannel:
     channel = db.get(AlertChannel, channel_id)
     if channel is None or channel.tenant_id != tenant_id:
@@ -46,17 +45,19 @@ def _commit_unique(db) -> None:
 
 
 def list_channels(db, tenant_id) -> list[AlertChannel]:
-    return db.scalars(
-        select(AlertChannel).where(AlertChannel.tenant_id == tenant_id).order_by(AlertChannel.name)
-    ).all()
+    return db.scalars(select(AlertChannel).where(AlertChannel.tenant_id == tenant_id).order_by(AlertChannel.name)).all()
 
 
 def create_channel(db, fernet, tenant_id, body) -> AlertChannel:
     host = _checked_host(body.url)
     secret = _store_url(db, fernet, tenant_id, body.name, body.url)
     channel = AlertChannel(
-        tenant_id=tenant_id, name=body.name, url_secret_id=secret.id, url_host=host,
-        format=body.format, enabled=body.enabled,
+        tenant_id=tenant_id,
+        name=body.name,
+        url_secret_id=secret.id,
+        url_host=host,
+        format=body.format,
+        enabled=body.enabled,
     )
     db.add(channel)
     _commit_unique(db)
@@ -98,9 +99,7 @@ def send_test(db, fernet, tenant_id, channel_id) -> dict:
     channel = _channel(db, tenant_id, channel_id)
     if not channel.enabled:
         # A turned-off channel sends nothing, a test included: the SPA disables its test button.
-        raise HTTPException(
-            status_code=409, detail="This channel is turned off; turn it on to send a test alert"
-        )
+        raise HTTPException(status_code=409, detail="This channel is turned off; turn it on to send a test alert")
     payload = {
         "event": engine.TEST,
         "text": f"Ferryman: test alert for the channel {channel.name}.",
@@ -117,11 +116,20 @@ def send_test(db, fernet, tenant_id, channel_id) -> dict:
     except SendError as exc:
         error = str(exc)
     now = datetime.now(timezone.utc)
-    db.add(AlertDelivery(
-        tenant_id=tenant_id, channel_id=channel.id, channel_name=channel.name, event=engine.TEST,
-        payload=payload, status="failed" if error else "sent", attempts=1, next_attempt_at=now,
-        last_error=error, sent_at=None if error else now,
-    ))
+    db.add(
+        AlertDelivery(
+            tenant_id=tenant_id,
+            channel_id=channel.id,
+            channel_name=channel.name,
+            event=engine.TEST,
+            payload=payload,
+            status="failed" if error else "sent",
+            attempts=1,
+            next_attempt_at=now,
+            last_error=error,
+            sent_at=None if error else now,
+        )
+    )
     db.commit()
     return {"ok": error is None, "error": error}
 
@@ -133,22 +141,34 @@ def list_deliveries(db, tenant_id, limit=DEFAULT_LIMIT, offset=0, status=None) -
         scope.append(AlertDelivery.status == status)
     total = db.scalar(select(func.count()).select_from(AlertDelivery).where(*scope))
     rows = db.scalars(
-        select(AlertDelivery).where(*scope)
+        select(AlertDelivery)
+        .where(*scope)
         .order_by(AlertDelivery.created_at.desc(), AlertDelivery.id.desc())
-        .limit(limit).offset(offset)
+        .limit(limit)
+        .offset(offset)
     ).all()
     named = {d.pipeline_id for d in rows if d.pipeline_id is not None}
-    existing = set(
-        db.scalars(select(Pipeline.id).where(Pipeline.tenant_id == tenant_id, Pipeline.id.in_(named)))
-    ) if named else set()
+    existing = (
+        set(db.scalars(select(Pipeline.id).where(Pipeline.tenant_id == tenant_id, Pipeline.id.in_(named))))
+        if named
+        else set()
+    )
     return {
         "items": [
             {
-                "id": d.id, "channel_id": d.channel_id, "channel_name": d.channel_name,
-                "pipeline_id": d.pipeline_id, "pipeline_name": d.pipeline_name,
-                "pipeline_exists": d.pipeline_id in existing, "event": d.event,
-                "text": d.payload.get("text", ""), "status": d.status, "attempts": d.attempts,
-                "last_error": d.last_error, "created_at": d.created_at, "sent_at": d.sent_at,
+                "id": d.id,
+                "channel_id": d.channel_id,
+                "channel_name": d.channel_name,
+                "pipeline_id": d.pipeline_id,
+                "pipeline_name": d.pipeline_name,
+                "pipeline_exists": d.pipeline_id in existing,
+                "event": d.event,
+                "text": d.payload.get("text", ""),
+                "status": d.status,
+                "attempts": d.attempts,
+                "last_error": d.last_error,
+                "created_at": d.created_at,
+                "sent_at": d.sent_at,
             }
             for d in rows
         ],

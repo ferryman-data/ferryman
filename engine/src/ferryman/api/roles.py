@@ -123,9 +123,7 @@ def _serialize(info: RoleInfo, user_count: int) -> dict:
 
 
 def _counts(db, tenant_id) -> dict[str, int]:
-    rows = db.execute(
-        select(User.role, func.count()).where(User.tenant_id == tenant_id).group_by(User.role)
-    )
+    rows = db.execute(select(User.role, func.count()).where(User.tenant_id == tenant_id).group_by(User.role))
     return {str(role): n for role, n in rows}
 
 
@@ -145,9 +143,7 @@ def permission_catalog() -> list[dict]:
 
 def _clean_name(db, tenant_id, name: str, ignore: uuid.UUID | None = None) -> str:
     taken = {r.lower() for r in (n for (n, _) in _BUILTIN.values())}
-    others = db.scalars(
-        select(Role.name).where(Role.tenant_id == tenant_id, Role.id != (ignore or uuid.uuid4()))
-    )
+    others = db.scalars(select(Role.name).where(Role.tenant_id == tenant_id, Role.id != (ignore or uuid.uuid4())))
     taken |= {n.lower() for n in others}
     if name.lower() in taken:
         raise HTTPException(status_code=409, detail=f"A role named {name} already exists")
@@ -166,8 +162,11 @@ def create_role(db, actor: User, payload) -> tuple[dict, Role]:
     permissions = _clean_permissions(payload.permissions)
     _only_what_you_hold(db, actor, permissions)
     row = Role(
-        id=uuid.uuid4(), tenant_id=actor.tenant_id, name=name,
-        description=(payload.description or "").strip() or None, permissions=permissions,
+        id=uuid.uuid4(),
+        tenant_id=actor.tenant_id,
+        name=name,
+        description=(payload.description or "").strip() or None,
+        permissions=permissions,
     )
     db.add(row)
     try:

@@ -49,34 +49,71 @@ CLOUD_CREDENTIALS_CREATE = "cloud_credentials:create"
 CLOUD_CREDENTIALS_UPDATE = "cloud_credentials:update"
 CLOUD_CREDENTIALS_DELETE = "cloud_credentials:delete"
 
-ALL_PERMISSIONS = frozenset({
-    PIPELINES_VIEW, PIPELINES_CREATE, PIPELINES_UPDATE, PIPELINES_OPERATE, PIPELINES_DELETE,
-    CONNECTIONS_VIEW, CONNECTIONS_CREATE, CONNECTIONS_UPDATE, CONNECTIONS_DELETE,
-    CONNECTIONS_TEST, CONNECTIONS_USE,
-    RUNS_VIEW,
-    USERS_VIEW, USERS_CREATE, USERS_UPDATE, USERS_SET_ROLE, USERS_DELETE,
-    ROLES_VIEW, ROLES_CREATE, ROLES_UPDATE, ROLES_DELETE,
-    AUDIT_VIEW,
-    ALERTS_VIEW, ALERTS_CREATE, ALERTS_UPDATE, ALERTS_DELETE,
-    API_KEYS_VIEW, API_KEYS_CREATE, API_KEYS_REVOKE,
-    ORGANIZATION_UPDATE,
-    CLOUD_CREDENTIALS_VIEW, CLOUD_CREDENTIALS_CREATE, CLOUD_CREDENTIALS_UPDATE,
-    CLOUD_CREDENTIALS_DELETE,
-})
+ALL_PERMISSIONS = frozenset(
+    {
+        PIPELINES_VIEW,
+        PIPELINES_CREATE,
+        PIPELINES_UPDATE,
+        PIPELINES_OPERATE,
+        PIPELINES_DELETE,
+        CONNECTIONS_VIEW,
+        CONNECTIONS_CREATE,
+        CONNECTIONS_UPDATE,
+        CONNECTIONS_DELETE,
+        CONNECTIONS_TEST,
+        CONNECTIONS_USE,
+        RUNS_VIEW,
+        USERS_VIEW,
+        USERS_CREATE,
+        USERS_UPDATE,
+        USERS_SET_ROLE,
+        USERS_DELETE,
+        ROLES_VIEW,
+        ROLES_CREATE,
+        ROLES_UPDATE,
+        ROLES_DELETE,
+        AUDIT_VIEW,
+        ALERTS_VIEW,
+        ALERTS_CREATE,
+        ALERTS_UPDATE,
+        ALERTS_DELETE,
+        API_KEYS_VIEW,
+        API_KEYS_CREATE,
+        API_KEYS_REVOKE,
+        ORGANIZATION_UPDATE,
+        CLOUD_CREDENTIALS_VIEW,
+        CLOUD_CREDENTIALS_CREATE,
+        CLOUD_CREDENTIALS_UPDATE,
+        CLOUD_CREDENTIALS_DELETE,
+    }
+)
 
 # What an API key may be given. Never who may sign in, what a role allows, other keys or the
 # organization's name or cloud credentials: a leaked key that could create a user, a role or a
 # key would leave access behind after it is revoked, a key that could read or replace a cloud
 # credential would reach past Ferryman into the cloud, and renaming the organization is not
 # automation's job. It also spares the user and role rules from comparing a key with a person.
-KEY_GRANTABLE = ALL_PERMISSIONS - frozenset({
-    USERS_VIEW, USERS_CREATE, USERS_UPDATE, USERS_SET_ROLE, USERS_DELETE,
-    ROLES_VIEW, ROLES_CREATE, ROLES_UPDATE, ROLES_DELETE,
-    API_KEYS_VIEW, API_KEYS_CREATE, API_KEYS_REVOKE,
-    ORGANIZATION_UPDATE,
-    CLOUD_CREDENTIALS_VIEW, CLOUD_CREDENTIALS_CREATE, CLOUD_CREDENTIALS_UPDATE,
-    CLOUD_CREDENTIALS_DELETE,
-})
+KEY_GRANTABLE = ALL_PERMISSIONS - frozenset(
+    {
+        USERS_VIEW,
+        USERS_CREATE,
+        USERS_UPDATE,
+        USERS_SET_ROLE,
+        USERS_DELETE,
+        ROLES_VIEW,
+        ROLES_CREATE,
+        ROLES_UPDATE,
+        ROLES_DELETE,
+        API_KEYS_VIEW,
+        API_KEYS_CREATE,
+        API_KEYS_REVOKE,
+        ORGANIZATION_UPDATE,
+        CLOUD_CREDENTIALS_VIEW,
+        CLOUD_CREDENTIALS_CREATE,
+        CLOUD_CREDENTIALS_UPDATE,
+        CLOUD_CREDENTIALS_DELETE,
+    }
+)
 
 # Holding the key requires holding the value: nobody should be able to delete what they cannot
 # see. A role must be closed under this (tests/test_permissions.py checks both roles).
@@ -147,11 +184,17 @@ DESCRIPTIONS: dict[str, str] = {
 
 ROLE_PERMISSIONS: dict[UserRole, frozenset[str]] = {
     UserRole.ADMIN: ALL_PERMISSIONS,
-    UserRole.MEMBER: frozenset({
-        PIPELINES_VIEW, PIPELINES_CREATE, PIPELINES_UPDATE, PIPELINES_OPERATE,
-        CONNECTIONS_VIEW, CONNECTIONS_USE,
-        RUNS_VIEW,
-    }),
+    UserRole.MEMBER: frozenset(
+        {
+            PIPELINES_VIEW,
+            PIPELINES_CREATE,
+            PIPELINES_UPDATE,
+            PIPELINES_OPERATE,
+            CONNECTIONS_VIEW,
+            CONNECTIONS_USE,
+            RUNS_VIEW,
+        }
+    ),
 }
 
 

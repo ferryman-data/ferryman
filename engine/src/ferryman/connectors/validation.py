@@ -4,7 +4,6 @@ from ferryman.connectors.base import BaseDestination, BaseSource, SourceSchema
 from ferryman.enums import CHANGE_READS, DeleteStrategy, ReadStrategy, WriteMode
 from ferryman.errors import PipelineConfigError
 
-
 CONNECTION_ROLES = ("source", "destination")
 # What a property may say differently as a source and as a destination; anything else must
 # agree, or one connection's settings could not satisfy both.
@@ -102,9 +101,7 @@ def validate_connector_config(connector, config: dict, schema: dict | None = Non
         jsonschema.validate(instance=config, schema=schema)
     except jsonschema.ValidationError as exc:
         where = ".".join(str(p) for p in exc.absolute_path) or "<root>"
-        raise PipelineConfigError(
-            f"{connector.name} config invalid: {exc.message} (at {where})"
-        ) from exc
+        raise PipelineConfigError(f"{connector.name} config invalid: {exc.message} (at {where})") from exc
 
 
 def apply_namespace(source, config: dict, namespace: str | None) -> dict:
@@ -121,8 +118,7 @@ def apply_namespace(source, config: dict, namespace: str | None) -> dict:
         return {**config, key: namespace}
     if configured != namespace:
         raise PipelineConfigError(
-            f"The connection is set to {key} '{configured}' but the pipeline asks for "
-            f"'{namespace}'"
+            f"The connection is set to {key} '{configured}' but the pipeline asks for '{namespace}'"
         )
     return config
 
@@ -156,9 +152,7 @@ def validate_target_config(destination, target_config: dict | None) -> None:
         jsonschema.validate(instance=target_config, schema=schema)
     except jsonschema.ValidationError as exc:
         where = ".".join(str(p) for p in exc.absolute_path) or "<root>"
-        raise PipelineConfigError(
-            f"{destination.name} target invalid: {exc.message} (at {where})"
-        ) from exc
+        raise PipelineConfigError(f"{destination.name} target invalid: {exc.message} (at {where})") from exc
 
 
 def effective_namespace(connector, config: dict, override: str | None = None) -> str | None:
@@ -175,9 +169,7 @@ def effective_target(destination, config: dict, target_config: dict | None, stre
     # (namespace, table) a pipeline writes to, and the stream's name for the table unless the
     # pipeline names one.
     target = target_config or {}
-    return effective_namespace(destination, config, target.get("namespace")), (
-        target.get("table") or stream
-    )
+    return effective_namespace(destination, config, target.get("namespace")), (target.get("table") or stream)
 
 
 def database_of(connector, config: dict, exact: bool = False) -> tuple | None:
@@ -193,10 +185,7 @@ def database_of(connector, config: dict, exact: bool = False) -> tuple | None:
     values = [config.get(key) or default for key, default in connector.database_settings.items()]
     return (
         connector.name,
-        *(
-            (v.strip().lower() if i == 0 or not exact else v) if isinstance(v, str) else v
-            for i, v in enumerate(values)
-        ),
+        *((v.strip().lower() if i == 0 or not exact else v) if isinstance(v, str) else v for i, v in enumerate(values)),
     )
 
 
@@ -230,9 +219,7 @@ def _check_name_length(destination, what: str, name: str) -> None:
         size = size_of(name)
         if size > limit:
             shown = name if len(name) <= 30 else f"{name[:30]}…"
-            raise PipelineConfigError(
-                f"The {what} name '{shown}' is {size} {unit}; {destination.name} allows {limit}."
-            )
+            raise PipelineConfigError(f"The {what} name '{shown}' is {size} {unit}; {destination.name} allows {limit}.")
 
 
 def check_target_table(destination, table: str) -> None:
@@ -307,8 +294,7 @@ def validate_capabilities(pipeline, source: BaseSource, destination: BaseDestina
     # would discard every unchanged row.
     if pipeline.write_mode == WriteMode.REPLACE and pipeline.read_strategy != ReadStrategy.FULL_LOAD:
         raise PipelineConfigError(
-            f"write_mode REPLACE requires read_strategy FULL_LOAD, "
-            f"got {pipeline.read_strategy.value}"
+            f"write_mode REPLACE requires read_strategy FULL_LOAD, got {pipeline.read_strategy.value}"
         )
     # Snapshot HARD_DELETE deletes rows absent from staging, which is only correct
     # when staging is the complete current set (FULL_LOAD) or an explicit change
@@ -332,8 +318,7 @@ def validate_capabilities(pipeline, source: BaseSource, destination: BaseDestina
         # a returning row's marker. Only MERGE's DO UPDATE can.
         if pipeline.write_mode != WriteMode.MERGE:
             raise PipelineConfigError(
-                f"delete_strategy SOFT_DELETE requires write_mode MERGE, "
-                f"got {pipeline.write_mode.value}"
+                f"delete_strategy SOFT_DELETE requires write_mode MERGE, got {pipeline.write_mode.value}"
             )
 
 
@@ -435,7 +420,8 @@ def validate_source_stream(pipeline, source: BaseSource, schema: SourceSchema) -
         raise PipelineConfigError(f"source stream {pipeline.stream!r} not found or has no columns")
     cursor_column = (
         (pipeline.read_config or {}).get("cursor_column")
-        if pipeline.read_strategy == ReadStrategy.INCREMENTAL else None
+        if pipeline.read_strategy == ReadStrategy.INCREMENTAL
+        else None
     )
     if cursor_column is not None and cursor_column not in schema.columns:
         # Never extracted, so the watermark would stay unset and every run would silently

@@ -19,10 +19,7 @@ def _register(registered: dict, cls) -> None:
     # same name would silently replace the first.
     existing = registered.get(cls.name)
     if existing is not None and existing is not cls:
-        raise ValueError(
-            f"Connector name {cls.name!r} is used by both {existing.__qualname__} "
-            f"and {cls.__qualname__}"
-        )
+        raise ValueError(f"Connector name {cls.name!r} is used by both {existing.__qualname__} and {cls.__qualname__}")
     registered[cls.name] = cls
 
 
@@ -65,8 +62,8 @@ class ConnectorRegistry:
         return list(self._destinations.keys())
 
     def autodiscover(self) -> None:
-        import ferryman.connectors.sources as sources_pkg
         import ferryman.connectors.destinations as destinations_pkg
+        import ferryman.connectors.sources as sources_pkg
 
         for pkg, base_cls, register in [
             (sources_pkg, BaseSource, self.register_source),

@@ -5,12 +5,12 @@ import os
 import re
 import shutil
 import tempfile
+from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timezone
 from decimal import ROUND_HALF_UP, Context, Decimal
 from pathlib import Path
-from collections.abc import Iterator
 
 from ferryman import cloud
 from ferryman.connectors.base import (
@@ -116,9 +116,18 @@ def _type_name(t) -> str:
     if pa.types.is_timestamp(t):
         return "timestamp" if t.tz else "timestamp_ntz"
     names = {
-        "int8": "byte", "int16": "short", "int32": "integer", "int64": "long", "float": "float",
-        "double": "double", "bool": "boolean", "date32[day]": "date", "string": "string",
-        "large_string": "string", "binary": "binary", "large_binary": "binary",
+        "int8": "byte",
+        "int16": "short",
+        "int32": "integer",
+        "int64": "long",
+        "float": "float",
+        "double": "double",
+        "bool": "boolean",
+        "date32[day]": "date",
+        "string": "string",
+        "large_string": "string",
+        "binary": "binary",
+        "large_binary": "binary",
     }
     return names.get(str(t), str(t))
 
@@ -221,7 +230,9 @@ def _writing(folder: str):
     except DeltaError as exc:
         raise PipelineConfigError(f"Couldn't write the Delta table {folder}: {_delta_reason(exc)}") from None
     except OSError as exc:
-        raise ConnectionError(f"Could not reach the Delta table {folder} on Azure Storage: {_delta_reason(exc)}") from None
+        raise ConnectionError(
+            f"Could not reach the Delta table {folder} on Azure Storage: {_delta_reason(exc)}"
+        ) from None
 
 
 class _Feed:
@@ -268,7 +279,9 @@ class AzureBlobDestination(BaseDestination):
     display_name = "Azure Blob Storage"
     supported_write_modes = [WriteMode.APPEND, WriteMode.MERGE, WriteMode.REPLACE]
     supported_delete_strategies = [
-        DeleteStrategy.IGNORE, DeleteStrategy.HARD_DELETE, DeleteStrategy.SOFT_DELETE,
+        DeleteStrategy.IGNORE,
+        DeleteStrategy.HARD_DELETE,
+        DeleteStrategy.SOFT_DELETE,
     ]
     database_settings = {"account": None}
     namespace_key = "container"
@@ -370,7 +383,9 @@ class AzureBlobDestination(BaseDestination):
             return sorted(self._service.containers())
         except _Refused as exc:
             if exc.status == 403:
-                raise _Refused(f"{exc}. This sign-in can't list the account's containers: set Container on the connection", 403) from exc
+                raise _Refused(
+                    f"{exc}. This sign-in can't list the account's containers: set Container on the connection", 403
+                ) from exc
             raise
 
     def list_tables(self, namespace: str, prefix: str = "") -> tuple[list[CatalogTable], bool]:
@@ -402,7 +417,8 @@ class AzureBlobDestination(BaseDestination):
         # A Delta table has no primary key: the pipeline's key is Ferryman's, not the table's.
         return TableDescription(
             columns=[CatalogColumn(name=f.name, type=_delta_type_name(f.type), nullable=f.nullable) for f in fields],
-            key=[], ferryman=set(_CURATED) <= {f.name for f in fields},
+            key=[],
+            ferryman=set(_CURATED) <= {f.name for f in fields},
         )
 
     def _catalog_table(self, container: str, folder: str):
@@ -417,7 +433,9 @@ class AzureBlobDestination(BaseDestination):
         except DeltaError as exc:
             raise PipelineConfigError(f"Couldn't read the Delta table {folder}: {_delta_reason(exc)}") from None
         except OSError as exc:
-            raise ConnectionError(f"Could not reach the Delta table {folder} on Azure Storage: {_delta_reason(exc)}") from None
+            raise ConnectionError(
+                f"Could not reach the Delta table {folder} on Azure Storage: {_delta_reason(exc)}"
+            ) from None
 
     # Where a table lives and how delta-rs signs in to it; the tests point it at an emulator. The
     # catalog names its container; a write takes the connection's.
@@ -476,8 +494,7 @@ class AzureBlobDestination(BaseDestination):
         for column in current_schema.columns:
             if column.startswith("_dr_"):
                 raise PipelineConfigError(
-                    f"source has a column named {column}; the _dr_ prefix is reserved for "
-                    f"Ferryman's staging columns"
+                    f"source has a column named {column}; the _dr_ prefix is reserved for Ferryman's staging columns"
                 )
         for curated in _CURATED:
             if curated in current_schema.columns:
@@ -540,9 +557,14 @@ class AzureBlobDestination(BaseDestination):
             if _is_widening(current.type, target):
                 plan = [(f.with_type(target), src) if f.name == name else (f, src) for f, src in plan]
                 rewrite = True
-                changes.append({
-                    "column": name, "change": "widened", "from": _type_name(current.type), "to": _type_name(target),
-                })
+                changes.append(
+                    {
+                        "column": name,
+                        "change": "widened",
+                        "from": _type_name(current.type),
+                        "to": _type_name(target),
+                    }
+                )
                 continue
             change, plan, new = self._rebuild(folder, table, name, current, target, pk, type_change, plan, by_name)
             changes.append(change)
@@ -576,10 +598,15 @@ class AzureBlobDestination(BaseDestination):
         marks = {f.name: (f.metadata or {}).get(_MARK.encode(), b"").decode() for f in fields}
         refill = [c for c in source_schema.columns if marks.get(c, "").startswith(_REFILLING)]
         not_in_source = [
-            f.name for f in fields
-            if f.name not in source_schema.columns and f.name not in _CURATED and not marks.get(f.name, "").startswith(_KEPT)
+            f.name
+            for f in fields
+            if f.name not in source_schema.columns
+            and f.name not in _CURATED
+            and not marks.get(f.name, "").startswith(_KEPT)
         ]
-        return SchemaChanges(changes=changes, refill=refill, not_in_source=not_in_source), {f.name: f.type for f in fields}
+        return SchemaChanges(changes=changes, refill=refill, not_in_source=not_in_source), {
+            f.name: f.type for f in fields
+        }
 
     def _rebuild(self, folder, table, name, current, target, pk, type_change, plan, by_name):
         import pyarrow as pa
@@ -601,9 +628,13 @@ class AzureBlobDestination(BaseDestination):
         kept = _kept_name(name, set(by_name) | {f.name for f, _ in plan} | set(_CURATED))
         meta = {_MARK: f"{_KEPT}: the values of {name} before its type changed from {cur} to {new}."}
         plan = [(f.with_name(kept).with_metadata(meta), src) if f.name == name else (f, src) for f, src in plan]
-        refilling = pa.field(name, target, metadata={
-            _MARK: f"{_REFILLING} from the source after its type changed; cleared by the next run that fills it.",
-        })
+        refilling = pa.field(
+            name,
+            target,
+            metadata={
+                _MARK: f"{_REFILLING} from the source after its type changed; cleared by the next run that fills it.",
+            },
+        )
         return {"column": name, "change": "kept_as", "from": cur, "to": new, "kept_as": kept}, plan, [refilling]
 
     @staticmethod
@@ -660,7 +691,8 @@ class AzureBlobDestination(BaseDestination):
         lock = os.open(path / _LOCK_FILE, os.O_CREAT | os.O_RDWR, 0o600)
         fcntl.flock(lock, fcntl.LOCK_EX)
         schema = pa.schema(
-            [pa.field(c, t) for c, t in columns.items()] + [
+            [pa.field(c, t) for c, t in columns.items()]
+            + [
                 pa.field("_dr_extracted_at", pa.timestamp("us", "UTC")),
                 pa.field("_dr_operation", pa.string()),
                 # The columns an event did not carry; NULL when it is complete.
@@ -732,12 +764,14 @@ class AzureBlobDestination(BaseDestination):
         # column; the stage is local, so the check costs one local scan.
         import pyarrow as pa
 
-        rows = pa.table(self._query(
-            staging_table,
-            f"SELECT {', '.join(f'({_q(c)} IS NULL) AS {_q(c)}' for c in pk)} FROM stg "
-            f"WHERE ({' OR '.join(f'{_q(c)} IS NULL' for c in pk)}) "
-            f"AND (_dr_operation IS DISTINCT FROM 'TRUNCATE') LIMIT 1",
-        )).to_pylist()
+        rows = pa.table(
+            self._query(
+                staging_table,
+                f"SELECT {', '.join(f'({_q(c)} IS NULL) AS {_q(c)}' for c in pk)} FROM stg "
+                f"WHERE ({' OR '.join(f'{_q(c)} IS NULL' for c in pk)}) "
+                f"AND (_dr_operation IS DISTINCT FROM 'TRUNCATE') LIMIT 1",
+            )
+        ).to_pylist()
         if rows:
             empty = [c for c in pk if rows[0][c]]
             raise PipelineConfigError(
@@ -803,20 +837,22 @@ class AzureBlobDestination(BaseDestination):
             # An empty snapshot is far likelier a source problem than a genuinely emptied table,
             # and these modes would remove every row: refused, as on Postgres.
             removes_rows = write_mode == WriteMode.REPLACE or delete_strategy in (
-                DeleteStrategy.HARD_DELETE, DeleteStrategy.SOFT_DELETE
+                DeleteStrategy.HARD_DELETE,
+                DeleteStrategy.SOFT_DELETE,
             )
             if staged == 0:
                 if removes_rows:
                     self._refuse_an_empty_snapshot(
-                        staging_table, table, folder,
+                        staging_table,
+                        table,
+                        folder,
                         soft=write_mode != WriteMode.REPLACE and delete_strategy == DeleteStrategy.SOFT_DELETE,
                     )
                 return WriteResult(0, 0, 0, 0, 0, 0)
 
             soft = write_mode == WriteMode.MERGE and delete_strategy == DeleteStrategy.SOFT_DELETE
             marked = (
-                self._marks(staging_table, table, "SELECT * FROM stg", pk, deletes=False, absent=True)
-                if soft else 0
+                self._marks(staging_table, table, "SELECT * FROM stg", pk, deletes=False, absent=True) if soft else 0
             )
             latest = self._latest(staging_table, data_cols, pk)
             if write_mode == WriteMode.REPLACE:
@@ -830,7 +866,8 @@ class AzureBlobDestination(BaseDestination):
                 if write_mode == WriteMode.MERGE:
                     keys = {_q(c) for c in pk}
                     differs = self._differs(
-                        {_q(c): f"s.{_q(c)}" for c in data_cols if _q(c) not in keys}, revives=soft,
+                        {_q(c): f"s.{_q(c)}" for c in data_cols if _q(c) not in keys},
+                        revives=soft,
                     )
                     updates = {k: v for k, v in values.items() if k not in keys}
                     if soft:
@@ -865,8 +902,12 @@ class AzureBlobDestination(BaseDestination):
             self._clear_marks(folder, refill)
         written = inserted + updated
         return WriteResult(
-            records_written=written, records_skipped=staged - written, bytes_written=0,
-            records_inserted=inserted, records_updated=updated, records_deleted=deleted,
+            records_written=written,
+            records_skipped=staged - written,
+            bytes_written=0,
+            records_inserted=inserted,
+            records_updated=updated,
+            records_deleted=deleted,
         )
 
     def _refuse_an_empty_snapshot(self, staging_table: str, table, folder: str, soft: bool) -> None:
@@ -951,7 +992,9 @@ class AzureBlobDestination(BaseDestination):
                 # A source TRUNCATE empties the table at that point in the stream: only what came
                 # after the last one is applied, and every other row is deleted (SOFT_DELETE:
                 # marked) in the same commit.
-                truncated_at = self._scalar(staging_table, "SELECT MAX(_dr_seq) AS n FROM stg WHERE _dr_operation = 'TRUNCATE'")
+                truncated_at = self._scalar(
+                    staging_table, "SELECT MAX(_dr_seq) AS n FROM stg WHERE _dr_operation = 'TRUNCATE'"
+                )
                 if truncated_at is not None:
                     truncated = True
                     conditions.append(f"_dr_seq > {int(truncated_at)}")
@@ -964,11 +1007,14 @@ class AzureBlobDestination(BaseDestination):
             # A column some event left out takes the newest value an event in the batch sent for
             # that key, else the table's current value, as on Postgres.
             omitted = {
-                row["c"] for row in pa.table(self._query(
-                    staging_table,
-                    f"SELECT DISTINCT UNNEST(_dr_absent) AS c FROM stg WHERE {where} AND (_dr_absent IS NOT NULL) "
-                    f"AND (_dr_operation IS DISTINCT FROM 'DELETE')",
-                )).to_pylist()
+                row["c"]
+                for row in pa.table(
+                    self._query(
+                        staging_table,
+                        f"SELECT DISTINCT UNNEST(_dr_absent) AS c FROM stg WHERE {where} AND (_dr_absent IS NOT NULL) "
+                        f"AND (_dr_operation IS DISTINCT FROM 'DELETE')",
+                    )
+                ).to_pylist()
             } & set(update_cols)
             keys = ", ".join(_q(c) for c in pk)
             columns, extra = [], ""
@@ -1004,14 +1050,17 @@ class AzureBlobDestination(BaseDestination):
                 )
             marked = removed + (
                 self._marks(staging_table, table, newest, pk, deletes=False, absent=True)
-                if soft and (truncated or full_snapshot) else 0
+                if soft and (truncated or full_snapshot)
+                else 0
             )
             latest = self._query(staging_table, newest)
             sets = {}
             for i, c in enumerate(data_cols):
                 if c in pk:
                     continue
-                sets[_q(c)] = f"CASE WHEN s._dr_sent_{i} THEN s.{_q(c)} ELSE t.{_q(c)} END" if c in omitted else f"s.{_q(c)}"
+                sets[_q(c)] = (
+                    f"CASE WHEN s._dr_sent_{i} THEN s.{_q(c)} ELSE t.{_q(c)} END" if c in omitted else f"s.{_q(c)}"
+                )
             sets[_q(_CURATED_TS)] = "s._dr_extracted_at"
             inserts = {_q(c): f"s.{_q(c)}" for c in data_cols}
             inserts[_q(_CURATED_TS)] = "s._dr_extracted_at"
@@ -1029,14 +1078,17 @@ class AzureBlobDestination(BaseDestination):
             # A change that leaves the row as the table has it (a replayed batch, an update to a
             # column not copied) writes nothing.
             differs = self._differs(
-                {c: v for c, v in sets.items() if c not in (_q(_CURATED_TS), deleted_col)}, revives=soft,
+                {c: v for c, v in sets.items() if c not in (_q(_CURATED_TS), deleted_col)},
+                revives=soft,
             )
             if differs:
                 merger = merger.when_matched_update(
                     updates=sets,
                     predicate=f"(s._dr_operation IS DISTINCT FROM 'DELETE') AND ({differs})" if soft else differs,
                 )
-            merger = merger.when_not_matched_insert(updates=inserts, predicate="s._dr_operation IS DISTINCT FROM 'DELETE'")
+            merger = merger.when_not_matched_insert(
+                updates=inserts, predicate="s._dr_operation IS DISTINCT FROM 'DELETE'"
+            )
             if delete_strategy == DeleteStrategy.HARD_DELETE and (truncated or full_snapshot):
                 merger = merger.when_not_matched_by_source_delete()
             elif soft and (truncated or full_snapshot):
@@ -1059,8 +1111,11 @@ class AzureBlobDestination(BaseDestination):
         # or a snapshot's absent keys removed: one event removes many of those (#245).
         return WriteResult(
             records_written=inserted + updated,
-            records_skipped=max(0, staged - inserted - updated - removed), bytes_written=0,
-            records_inserted=inserted, records_updated=updated, records_deleted=deleted,
+            records_skipped=max(0, staged - inserted - updated - removed),
+            bytes_written=0,
+            records_inserted=inserted,
+            records_updated=updated,
+            records_deleted=deleted,
         )
 
     def cleanup_stale_staging_tables(self, active_pipeline_ids: list[str]) -> int:
@@ -1070,11 +1125,11 @@ class AzureBlobDestination(BaseDestination):
         mine = {s.path for s in self._stages.values()}
         root = Path(tempfile.gettempdir()) / _STAGING_ROOT
         removed = 0
-        for path in (root.iterdir() if root.is_dir() else ()):
+        for path in root.iterdir() if root.is_dir() else ():
             name = path.name
             if path in mine or not name.startswith(_STAGING_PREFIX):
                 continue
-            if name[len(_STAGING_PREFIX):].split("-", 1)[0] in active:
+            if name[len(_STAGING_PREFIX) :].split("-", 1)[0] in active:
                 continue
             try:
                 lock = os.open(path / _LOCK_FILE, os.O_RDWR)
@@ -1118,4 +1173,3 @@ class AzureBlobDestination(BaseDestination):
         for staging_table in list(self._stages):
             self.drop_staging_table(staging_table)
         self._service = None
-

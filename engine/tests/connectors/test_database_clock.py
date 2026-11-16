@@ -9,9 +9,7 @@ from ferryman.db.session import database_now
 def test_on_postgres_the_stamp_is_the_servers_clock_not_this_processs(pg_config, mocker):
     # The API and the scheduler both queue runs, and "the latest run" is read by queued_at: a
     # host whose clock ran ahead stamped runs that stayed latest (#251).
-    engine = sa.create_engine(
-        "postgresql://{user}:{password}@{host}:{port}/{dbname}".format(**pg_config)
-    )
+    engine = sa.create_engine("postgresql://{user}:{password}@{host}:{port}/{dbname}".format(**pg_config))
     skewed = mocker.patch("ferryman.db.session.datetime")
     skewed.now.return_value = datetime(2001, 1, 1, tzinfo=timezone.utc)
     try:

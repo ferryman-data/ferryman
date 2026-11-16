@@ -8,12 +8,12 @@ import posixpath
 import re
 import threading
 from collections import deque
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
-from collections.abc import Callable, Iterator
 
 from ferryman import cloud
 from ferryman.config import Settings
@@ -196,11 +196,18 @@ def _arrow_type(t) -> str:
     if pa.types.is_boolean(t):
         return "boolean"
     for check, name in (
-        (pa.types.is_int8, "smallint"), (pa.types.is_int16, "smallint"), (pa.types.is_uint8, "smallint"),
-        (pa.types.is_int32, "integer"), (pa.types.is_uint16, "integer"),
-        (pa.types.is_int64, "bigint"), (pa.types.is_uint32, "bigint"),
-        (pa.types.is_float16, "real"), (pa.types.is_float32, "real"), (pa.types.is_float64, "double precision"),
-        (pa.types.is_date, "date"), (pa.types.is_time, "time without time zone"),
+        (pa.types.is_int8, "smallint"),
+        (pa.types.is_int16, "smallint"),
+        (pa.types.is_uint8, "smallint"),
+        (pa.types.is_int32, "integer"),
+        (pa.types.is_uint16, "integer"),
+        (pa.types.is_int64, "bigint"),
+        (pa.types.is_uint32, "bigint"),
+        (pa.types.is_float16, "real"),
+        (pa.types.is_float32, "real"),
+        (pa.types.is_float64, "double precision"),
+        (pa.types.is_date, "date"),
+        (pa.types.is_time, "time without time zone"),
     ):
         if check(t):
             return name
@@ -300,7 +307,11 @@ class AzureBlobSource(BaseSource):
                 "title": "File format",
                 "enum": [*_FORMAT_ORDER, "delta"],
                 "x-enum-titles": {
-                    "csv": "CSV", "parquet": "Parquet", "jsonl": "JSON Lines", "json": "JSON", "delta": "Delta table",
+                    "csv": "CSV",
+                    "parquet": "Parquet",
+                    "jsonl": "JSON Lines",
+                    "json": "JSON",
+                    "delta": "Delta table",
                 },
                 "description": (
                     "Only the folder's files of this format are read: .csv; .parquet; .jsonl or .ndjson, an "
@@ -353,7 +364,10 @@ class AzureBlobSource(BaseSource):
                 "title": "Delimiter",
                 "enum": [*_DELIMITERS, "custom"],
                 "x-enum-titles": {
-                    "comma": "Comma (,)", "semicolon": "Semicolon (;)", "tab": "Tab", "pipe": "Pipe (|)",
+                    "comma": "Comma (,)",
+                    "semicolon": "Semicolon (;)",
+                    "tab": "Tab",
+                    "pipe": "Pipe (|)",
                     "custom": "Another character",
                 },
                 "default": "comma",
@@ -390,7 +404,10 @@ class AzureBlobSource(BaseSource):
                 "title": "Encoding",
                 "enum": list(_ENCODINGS),
                 "x-enum-titles": {
-                    "utf-8": "UTF-8", "utf-16": "UTF-16", "latin-1": "Latin-1", "windows-1252": "Windows-1252",
+                    "utf-8": "UTF-8",
+                    "utf-16": "UTF-16",
+                    "latin-1": "Latin-1",
+                    "windows-1252": "Windows-1252",
                 },
                 "default": "utf-8",
                 "x-when": {"file_format": "csv"},
@@ -428,7 +445,11 @@ class AzureBlobSource(BaseSource):
         self._concurrency = Settings().blob_read_concurrency
         # A connection for each file fetched ahead, and one for the read's own requests.
         self._service = _BlobService(
-            account, endpoint.address, sas=sas, token=self.cloud_token, renew=self.renew_cloud_token,
+            account,
+            endpoint.address,
+            sas=sas,
+            token=self.cloud_token,
+            renew=self.renew_cloud_token,
             connections=self._concurrency + 1,
         )
         # Signs in now, so a wrong token, SAS or container fails the connection's Test.
@@ -441,7 +462,9 @@ class AzureBlobSource(BaseSource):
             # A SAS or role for one container can't list the account's containers, and the
             # wizard only picks from a list.
             if exc.status == 403:
-                raise _Refused(f"{exc}. This sign-in can't list the account's containers: set Container on the connection", 403) from exc
+                raise _Refused(
+                    f"{exc}. This sign-in can't list the account's containers: set Container on the connection", 403
+                ) from exc
             raise
 
     def list_streams(self) -> list[str]:
@@ -469,7 +492,9 @@ class AzureBlobSource(BaseSource):
         if "/" in search:
             raise PipelineConfigError("A search is the start of one folder's name, so it can't hold a /")
         if _hidden(under) and under:
-            raise PipelineConfigError(f"{under} is a hidden folder (its name, or a folder's above it, starts with _ or .)")
+            raise PipelineConfigError(
+                f"{under} is a hidden folder (its name, or a folder's above it, starts with _ or .)"
+            )
         container = self._require_container()
         base = f"{under}/" if under else ""
         # A Delta table is its folder: what it holds are its own files, never streams. Asked for
@@ -567,7 +592,9 @@ class AzureBlobSource(BaseSource):
         if limit and fmt == "delta":
             raise PipelineConfigError(self.row_cap_problem({"file_format": "delta"}))
         if state is not None and "checkpoint" in state and fmt != "delta":
-            raise PipelineConfigError(f"CDC reads a Delta table's change data feed; {stream.strip('/')} isn't a Delta table")
+            raise PipelineConfigError(
+                f"CDC reads a Delta table's change data feed; {stream.strip('/')} isn't a Delta table"
+            )
         if fmt == "delta":
             yield from self._extract_delta(container, stream, schema, state)
             return
@@ -649,10 +676,7 @@ class AzureBlobSource(BaseSource):
         # The last file read, in the read's order: a file of its time with a name before it is late
         # too. Only a watermark's time when the record began without the file at it.
         last = max([(modified, name) for name, _, modified in read] + [(newest, "")])
-        unread = [
-            f for f in fresh
-            if f.modified > newest - _LOOKBACK and (f.name, _etag(f.etag)) not in seen
-        ]
+        unread = [f for f in fresh if f.modified > newest - _LOOKBACK and (f.name, _etag(f.etag)) not in seen]
         late = [f for f in unread if (f.modified, f.name) < last]
         if not late:
             return unread, 0
@@ -692,7 +716,10 @@ class AzureBlobSource(BaseSource):
         seen: dict[tuple[str, str], datetime] = {}
         if newest is not None:
             # Kept while within _LOOKBACK of newest, and any past it.
-            for name, etag, modified in [*_seen(self.discovery_position), *((b.name, b.etag, b.modified) for b in read)]:
+            for name, etag, modified in [
+                *_seen(self.discovery_position),
+                *((b.name, b.etag, b.modified) for b in read),
+            ]:
                 if modified > newest - _LOOKBACK:
                     seen[(name, _etag(etag))] = modified
         place: dict = {
@@ -782,7 +809,10 @@ class AzureBlobSource(BaseSource):
         return self._container
 
     def _files(
-        self, container: str, stream: str, limit: int | None = None,
+        self,
+        container: str,
+        stream: str,
+        limit: int | None = None,
     ) -> tuple[list[_Blob], datetime | None, str | None, bool]:
         # The folder's files of the pipeline's format, oldest first (when two rows share a key,
         # the newer file's wins), and that format. With none set, the format most of its files
@@ -795,19 +825,17 @@ class AzureBlobSource(BaseSource):
         contains = self.read_options.get("file_name_contains") or None
         blobs, started = self._service.blobs(container, prefix, limit=limit, ranges=self._concurrency)
         # The files of a Delta table below are the table's, and include rows it has deleted.
-        tables = _tables(blob.name[len(prefix):] for blob in blobs)
+        tables = _tables(blob.name[len(prefix) :] for blob in blobs)
         found: dict[str, list[_Blob]] = {}
         for blob in blobs:
-            inside = blob.name[len(prefix):]
+            inside = blob.name[len(prefix) :]
             fmt = _format_of(blob.name)
             if fmt is None or _hidden(inside) or _in_table(inside, tables):
                 continue
             if contains and contains not in posixpath.basename(blob.name):
                 continue
             found.setdefault(fmt, []).append(blob)
-        fmt = chosen or next(
-            iter(sorted(found, key=lambda f: (-len(found[f]), _FORMAT_ORDER.index(f)))), None
-        )
+        fmt = chosen or next(iter(sorted(found, key=lambda f: (-len(found[f]), _FORMAT_ORDER.index(f)))), None)
         files = sorted(found.get(fmt, []), key=lambda b: (b.modified, b.name))
         # Whether every name was listed, or only the first `limit`.
         return files, started, fmt, limit is None or len(blobs) < limit
@@ -883,8 +911,10 @@ class AzureBlobSource(BaseSource):
         prefix, _ = self._folder(container, stream)
         contains = self.read_options.get("file_name_contains") or None
         names = [
-            name for name in changefeed.created(self._service, container, prefix, since, state.last_consumable)
-            if _format_of(name) == chosen and not _hidden(name[len(prefix):])
+            name
+            for name in changefeed.created(self._service, container, prefix, since, state.last_consumable)
+            if _format_of(name) == chosen
+            and not _hidden(name[len(prefix) :])
             and (not contains or contains in posixpath.basename(name))
         ]
         names = self._outside_tables(container, prefix, names)
@@ -906,7 +936,9 @@ class AzureBlobSource(BaseSource):
         # None for a Delta table, which has its own log.
         chosen = self.read_options.get("file_format")
         if chosen is None:
-            raise PipelineConfigError("Finding new files from the change feed needs the pipeline's file format: choose one")
+            raise PipelineConfigError(
+                "Finding new files from the change feed needs the pipeline's file format: choose one"
+            )
         if chosen == "delta":
             return None
         return changefeed.feed_state(self._service)
@@ -924,7 +956,7 @@ class AzureBlobSource(BaseSource):
 
         out = []
         for name in names:
-            parts = name[len(prefix):].split("/")[:-1]
+            parts = name[len(prefix) :].split("/")[:-1]
             if not any(is_table("/".join(parts[: i + 1])) for i in range(len(parts))):
                 out.append(name)
         return out
@@ -965,7 +997,12 @@ class AzureBlobSource(BaseSource):
         return list(types.items())
 
     def _rows(
-        self, container: str, blob: _Blob, fmt: str, options: dict, header_only: bool = False,
+        self,
+        container: str,
+        blob: _Blob,
+        fmt: str,
+        options: dict,
+        header_only: bool = False,
         data: bytes | None = None,
     ) -> Iterator[dict]:
         # From `data` when the file was fetched ahead (_fetched), else read as it streams.
@@ -977,7 +1014,9 @@ class AzureBlobSource(BaseSource):
                 f"{blob.name} is {blob.size >> 20} MiB; a .json file is read as one object, up to "
                 f"{_JSON_FILE_BYTES >> 20} MiB"
             )
-        body = io.BytesIO(data) if data is not None else _Body(self._service.get(container, blob), lambda: self._canceled)
+        body = (
+            io.BytesIO(data) if data is not None else _Body(self._service.get(container, blob), lambda: self._canceled)
+        )
         try:
             if fmt == "csv":
                 yield from self._csv_rows(blob, body, options, header_only)
@@ -1019,7 +1058,9 @@ class AzureBlobSource(BaseSource):
                 # CSV can't tell an empty value from none; an empty field is NULL, as Spark reads it.
                 yield {name: value if value != "" else None for name, value in zip(header, fields)}
         except (csv.Error, UnicodeError) as exc:
-            raise PipelineConfigError(f"{blob.name}, line {reader.line_num} isn't readable as {encoding} CSV: {exc}") from exc
+            raise PipelineConfigError(
+                f"{blob.name}, line {reader.line_num} isn't readable as {encoding} CSV: {exc}"
+            ) from exc
 
     def _jsonl_rows(self, blob: _Blob, body):
         for number, line in enumerate(io.BufferedReader(body, _CHUNK_BYTES), 1):
@@ -1054,9 +1095,12 @@ class AzureBlobSource(BaseSource):
         try:
             import pyarrow as pa
         except ImportError as exc:
-            raise PipelineConfigError("Parquet support isn't installed: the engine needs its azureblob extra (pyarrow)") from exc
+            raise PipelineConfigError(
+                "Parquet support isn't installed: the engine needs its azureblob extra (pyarrow)"
+            ) from exc
         opened = (
-            io.BytesIO(data) if data is not None
+            io.BytesIO(data)
+            if data is not None
             else io.BufferedReader(_RangeFile(self._service, container, blob, lambda: self._canceled), _CHUNK_BYTES)
         )
         with opened as f:
@@ -1093,7 +1137,9 @@ class AzureBlobSource(BaseSource):
         try:
             from deltalake import DeltaTable
         except ImportError as exc:
-            raise PipelineConfigError("Delta support isn't installed: the engine needs its azureblob extra (deltalake)") from exc
+            raise PipelineConfigError(
+                "Delta support isn't installed: the engine needs its azureblob extra (deltalake)"
+            ) from exc
         uri, options = self._delta_location(container, folder)
         return DeltaTable(uri, storage_options=options)
 
@@ -1211,7 +1257,9 @@ def _seen(position: dict | None) -> list[tuple[str, str, datetime]]:
     # The files the last INCREMENTAL run read within _LOOKBACK of the newest one: name, ETag and
     # Last-Modified, from its checkpoint's discovery. None for a first run, a restart or a refill,
     # which read the look-back window again; writes dedup on the key.
-    return [(name, etag, datetime.fromisoformat(modified)) for name, etag, modified in (position or {}).get("seen") or []]
+    return [
+        (name, etag, datetime.fromisoformat(modified)) for name, etag, modified in (position or {}).get("seen") or []
+    ]
 
 
 def _etag(etag: str) -> str:
@@ -1283,8 +1331,13 @@ def _orderable(t) -> bool:
     import pyarrow as pa
 
     return (
-        pa.types.is_integer(t) or pa.types.is_floating(t) or pa.types.is_decimal(t) or pa.types.is_date(t)
-        or pa.types.is_timestamp(t) or pa.types.is_string(t) or pa.types.is_large_string(t)
+        pa.types.is_integer(t)
+        or pa.types.is_floating(t)
+        or pa.types.is_decimal(t)
+        or pa.types.is_date(t)
+        or pa.types.is_timestamp(t)
+        or pa.types.is_string(t)
+        or pa.types.is_large_string(t)
         or pa.types.is_string_view(t)
     )
 
@@ -1390,9 +1443,7 @@ def _cursor_predicate(folder: str, fields, state: dict) -> str:
             literal = "'" + str(value).replace("'", "''") + "'"
     except (ValueError, TypeError, ArithmeticError):
         # The watermark is a row's value, and this message goes out in alerts: its kind, never it.
-        raise PipelineConfigError(
-            f"The watermark, {_kind(value)}, isn't a value of {folder}'s {column}"
-        ) from None
+        raise PipelineConfigError(f"The watermark, {_kind(value)}, isn't a value of {folder}'s {column}") from None
     name = '"' + column.replace('"', '""') + '"'
     return f"{name} {'>=' if state.get('inclusive', True) else '>'} {literal} OR {name} IS NULL"
 
@@ -1411,4 +1462,6 @@ def _delta_errors(folder: str):
     except DeltaError as exc:
         raise PipelineConfigError(f"{folder} isn't readable as a Delta table: {_delta_reason(exc)}") from exc
     except OSError as exc:
-        raise ConnectionError(f"Could not read the Delta table {folder} from Azure Storage: {_delta_reason(exc)}") from exc
+        raise ConnectionError(
+            f"Could not read the Delta table {folder} from Azure Storage: {_delta_reason(exc)}"
+        ) from exc

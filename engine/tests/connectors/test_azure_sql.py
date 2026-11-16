@@ -2,9 +2,9 @@ import pytest
 
 from ferryman.connectors.sources.azure_sql import (
     AzureSqlSource,
+    _after,
     _build_changes_query,
     _build_extract_query,
-    _after,
     _build_page_query,
     _capped_page_filter,
     _cursor_page_filter,
@@ -29,7 +29,9 @@ def test_supported_strategies():
 
 
 def test_changes_query_joins_each_change_to_the_rows_current_values():
-    assert _build_changes_query("dbo", "o]rders", ["id", "line"], [("id", "int"), ("line", "int"), ("g", "geography")]) == (
+    assert _build_changes_query(
+        "dbo", "o]rders", ["id", "line"], [("id", "int"), ("line", "int"), ("g", "geography")]
+    ) == (
         "SELECT ct.SYS_CHANGE_OPERATION, ct.[id], ct.[line], CASE WHEN t.[id] IS NULL THEN 0 ELSE 1 END, "
         "t.[id], t.[line], t.[g].ToString() AS [g] "
         "FROM CHANGETABLE(CHANGES [dbo].[o]]rders], ?) AS ct LEFT JOIN [dbo].[o]]rders] AS t "
@@ -139,7 +141,6 @@ def test_connect_hands_the_token_to_the_driver_with_pooling_off(monkeypatch, tok
         assert "UID={sa};PWD={p};" in connection_string
 
 
-
 def test_extract_query_full_load():
     assert _build_extract_query("dbo", "users", None, False) == "SELECT * FROM [dbo].[users]"
 
@@ -160,12 +161,9 @@ def test_extract_query_incremental_exclusive():
 
 def test_extract_query_casts_sql_variant_columns_to_text():
     # M-10: pyodbc can't read sql_variant (ODBC type -150) at all.
-    q = _build_extract_query(
-        "dbo", "t", "v", True, columns=[("id", "int"), ("v", "sql_variant"), ("x]y", "int")]
-    )
+    q = _build_extract_query("dbo", "t", "v", True, columns=[("id", "int"), ("v", "sql_variant"), ("x]y", "int")])
     assert q == (
-        "SELECT [id], CAST([v] AS nvarchar(4000)) AS [v], [x]]y] FROM [dbo].[t] "
-        "WHERE ([v] >= ? OR [v] IS NULL)"
+        "SELECT [id], CAST([v] AS nvarchar(4000)) AS [v], [x]]y] FROM [dbo].[t] WHERE ([v] >= ? OR [v] IS NULL)"
     )
 
 
@@ -173,13 +171,13 @@ def test_extract_query_reads_clr_types_as_their_string_form():
     # L-14: pyodbc returns hierarchyid/geography/geometry as raw bytes, which were stored
     # as '\x..' text (hierarchyid /1/ became \x58).
     q = _build_extract_query(
-        "dbo", "t", None, False,
+        "dbo",
+        "t",
+        None,
+        False,
         columns=[("id", "int"), ("h", "hierarchyid"), ("g", "geography"), ("m", "geometry")],
     )
-    assert q == (
-        "SELECT [id], [h].ToString() AS [h], [g].ToString() AS [g], [m].ToString() AS [m] "
-        "FROM [dbo].[t]"
-    )
+    assert q == ("SELECT [id], [h].ToString() AS [h], [g].ToString() AS [g], [m].ToString() AS [m] FROM [dbo].[t]")
 
 
 @pytest.mark.parametrize("dtype", ["timestamp", "rowversion", "binary", "varbinary"])
@@ -200,32 +198,48 @@ def test_extract_query_escapes_bracket_in_identifier():
     assert _build_extract_query("dbo", "we]ird", None, False) == "SELECT * FROM [dbo].[we]]ird]"
 
 
-@pytest.mark.parametrize("dtype, char_len, precision, scale, dt_precision, collation, expected", [
-    ("int", None, 10, 0, None, None, "CAST(? AS int)"),
-    ("bigint", None, 19, 0, None, None, "CAST(? AS bigint)"),
-    ("uniqueidentifier", None, None, None, None, None, "CAST(? AS uniqueidentifier)"),
-    ("decimal", None, 18, 2, None, None, "CAST(? AS decimal(18,2))"),
-    ("datetime", None, None, None, 3, None, "CAST(? AS datetime)"),
-    ("datetime2", None, None, None, 7, None, "CAST(? AS datetime2(7))"),
-    ("datetimeoffset", None, None, None, 3, None, "CAST(? AS datetimeoffset(3))"),
-    ("binary", 16, None, None, None, None, "CAST(? AS binary(16))"),
-    # rowversion, a common INCREMENTAL cursor; INFORMATION_SCHEMA calls it "timestamp".
-    ("timestamp", None, None, None, None, None, "CAST(? AS binary(8))"),
-    ("rowversion", None, None, None, None, None, "CAST(? AS binary(8))"),
-    ("varchar", 20, None, None, None, "Greek_CI_AS", "CAST(? COLLATE Greek_CI_AS AS varchar(20))"),
-    ("NVARCHAR", 50, None, None, None, "Latin1_General_CI_AS",
-     "CAST(? COLLATE Latin1_General_CI_AS AS nvarchar(50))"),
-])
+@pytest.mark.parametrize(
+    "dtype, char_len, precision, scale, dt_precision, collation, expected",
+    [
+        ("int", None, 10, 0, None, None, "CAST(? AS int)"),
+        ("bigint", None, 19, 0, None, None, "CAST(? AS bigint)"),
+        ("uniqueidentifier", None, None, None, None, None, "CAST(? AS uniqueidentifier)"),
+        ("decimal", None, 18, 2, None, None, "CAST(? AS decimal(18,2))"),
+        ("datetime", None, None, None, 3, None, "CAST(? AS datetime)"),
+        ("datetime2", None, None, None, 7, None, "CAST(? AS datetime2(7))"),
+        ("datetimeoffset", None, None, None, 3, None, "CAST(? AS datetimeoffset(3))"),
+        ("binary", 16, None, None, None, None, "CAST(? AS binary(16))"),
+        # rowversion, a common INCREMENTAL cursor; INFORMATION_SCHEMA calls it "timestamp".
+        ("timestamp", None, None, None, None, None, "CAST(? AS binary(8))"),
+        ("rowversion", None, None, None, None, None, "CAST(? AS binary(8))"),
+        ("varchar", 20, None, None, None, "Greek_CI_AS", "CAST(? COLLATE Greek_CI_AS AS varchar(20))"),
+        (
+            "NVARCHAR",
+            50,
+            None,
+            None,
+            None,
+            "Latin1_General_CI_AS",
+            "CAST(? COLLATE Latin1_General_CI_AS AS nvarchar(50))",
+        ),
+    ],
+)
 def test_key_cast_compares_as_the_columns_own_type(
     dtype, char_len, precision, scale, dt_precision, collation, expected
 ):
     assert _key_cast(dtype, char_len, precision, scale, dt_precision, collation) == expected
 
 
-@pytest.mark.parametrize("dtype, char_len", [
-    ("float", None), ("real", None), ("sql_variant", None), ("hierarchyid", None),
-    ("varchar", -1),
-])
+@pytest.mark.parametrize(
+    "dtype, char_len",
+    [
+        ("float", None),
+        ("real", None),
+        ("sql_variant", None),
+        ("hierarchyid", None),
+        ("varchar", -1),
+    ],
+)
 def test_key_cast_refuses_columns_it_cannot_page_on(dtype, char_len):
     assert _key_cast(dtype, char_len, None, None, None, None) is None
 
@@ -244,8 +258,7 @@ def test_page_query_continues_past_the_last_key():
     where, params = _after([_ID], [5])
     assert (where, params) == ("([id] > CAST(? AS int))", [5])
     assert _build_page_query("dbo", "t", [_ID], where) == (
-        "SELECT TOP (?) *, [id] FROM [dbo].[t] AS src WHERE ([id] > CAST(? AS int)) "
-        "ORDER BY src.[id]"
+        "SELECT TOP (?) *, [id] FROM [dbo].[t] AS src WHERE ([id] > CAST(? AS int)) ORDER BY src.[id]"
     )
 
 
@@ -270,16 +283,13 @@ def test_a_cursor_read_starts_at_the_watermark_with_null_cursors():
 
 def test_a_cursor_read_past_a_null_cursor_finishes_the_nulls_then_takes_the_watermark():
     page_filter = _cursor_page_filter([_V, _ID], inclusive=False, watermark=20)
-    assert page_filter([None, 7]) == (
-        "(([v] IS NULL AND ([id] > CAST(? AS int))) OR [v] > ?)", [7, 20]
-    )
+    assert page_filter([None, 7]) == ("(([v] IS NULL AND ([id] > CAST(? AS int))) OR [v] > ?)", [7, 20])
 
 
 def test_a_cursor_read_past_a_cursor_value_runs_in_cursor_then_key_order():
     page_filter = _cursor_page_filter([_V, _ID], inclusive=True, watermark=20)
     assert page_filter([30, 7]) == (
-        "[v] >= CAST(? AS int) AND (([v] > CAST(? AS int)) OR "
-        "([v] = CAST(? AS int) AND [id] > CAST(? AS int)))",
+        "[v] >= CAST(? AS int) AND (([v] > CAST(? AS int)) OR ([v] = CAST(? AS int) AND [id] > CAST(? AS int)))",
         [30, 30, 30, 7],
     )
 
@@ -289,8 +299,7 @@ def test_a_capped_read_with_no_watermark_starts_at_the_null_cursors():
     assert page_filter(None) == (None, [])
     assert page_filter([None, 7]) == ("(([v] IS NULL AND ([id] > CAST(? AS int))) OR [v] IS NOT NULL)", [7])
     assert page_filter([30, 7]) == (
-        "[v] >= CAST(? AS int) AND (([v] > CAST(? AS int)) OR "
-        "([v] = CAST(? AS int) AND [id] > CAST(? AS int)))",
+        "[v] >= CAST(? AS int) AND (([v] > CAST(? AS int)) OR ([v] = CAST(? AS int) AND [id] > CAST(? AS int)))",
         [30, 30, 30, 7],
     )
 
@@ -399,12 +408,8 @@ def test_extract_incremental(mssql_config):
     src = AzureSqlSource()
     src.connect(mssql_config)
     try:
-        inclusive = list(src.extract(
-            "events", {"cursor_column": "v", "cursor_value": 20, "inclusive": True}
-        ))
-        exclusive = list(src.extract(
-            "events", {"cursor_column": "v", "cursor_value": 20, "inclusive": False}
-        ))
+        inclusive = list(src.extract("events", {"cursor_column": "v", "cursor_value": 20, "inclusive": True}))
+        exclusive = list(src.extract("events", {"cursor_column": "v", "cursor_value": 20, "inclusive": False}))
     finally:
         src.close()
     assert sorted(r.data["v"] for r in inclusive) == [20, 30]
@@ -420,23 +425,35 @@ def _extract_paged(config, stream, page_size, state=None):
         src.close()
 
 
-@pytest.mark.parametrize("key_ddl, values", [
-    ("k int", [str(i) for i in range(1, 11)]),
-    # A Greek key in a Latin1 database: compared through the database's code page it read
-    # as '???' and sorted below every row.
-    ("k varchar(10) COLLATE Greek_CI_AS", ["N'α'", "N'β'", "N'γ'", "N'δ'", "N'ε'", "N'ω'", "N'αα'"]),
-    ("k datetime", [f"'2026-01-01T00:00:00.{ms:03d}'" for ms in (0, 3, 7, 10, 13, 17, 20)]),
-    # pyodbc reads these as microseconds; distinct only in the seventh digit, they were
-    # one key to the pager.
-    ("k datetime2(7)", [f"'2026-01-01T00:00:00.123456{d}'" for d in range(1, 8)]
-     + ["'2026-01-01T00:00:01.5'"]),
-    ("k datetimeoffset", ["'2026-01-01T00:00:00.0000001+05:00'", "'2026-01-01T00:00:00+00:00'",
-                          "'2026-01-01T00:00:00-05:00'", "'2026-01-01T00:00:01-05:00'"]),
-    ("k time", ["'00:00:00.1234567'", "'00:00:00.1234568'", "'00:00:00.3'", "'12:00:00'"]),
-    ("k uniqueidentifier", [f"'00000000-0000-0000-0000-{i:012d}'" for i in range(1, 6)]
-     + ["'00000000-0000-0000-0001-000000000000'", "'01000000-0000-0000-0000-000000000000'"]),
-    ("k decimal(10,2)", ["1.10", "1.20", "2.00", "-3.50", "10.01"]),
-])
+@pytest.mark.parametrize(
+    "key_ddl, values",
+    [
+        ("k int", [str(i) for i in range(1, 11)]),
+        # A Greek key in a Latin1 database: compared through the database's code page it read
+        # as '???' and sorted below every row.
+        ("k varchar(10) COLLATE Greek_CI_AS", ["N'α'", "N'β'", "N'γ'", "N'δ'", "N'ε'", "N'ω'", "N'αα'"]),
+        ("k datetime", [f"'2026-01-01T00:00:00.{ms:03d}'" for ms in (0, 3, 7, 10, 13, 17, 20)]),
+        # pyodbc reads these as microseconds; distinct only in the seventh digit, they were
+        # one key to the pager.
+        ("k datetime2(7)", [f"'2026-01-01T00:00:00.123456{d}'" for d in range(1, 8)] + ["'2026-01-01T00:00:01.5'"]),
+        (
+            "k datetimeoffset",
+            [
+                "'2026-01-01T00:00:00.0000001+05:00'",
+                "'2026-01-01T00:00:00+00:00'",
+                "'2026-01-01T00:00:00-05:00'",
+                "'2026-01-01T00:00:01-05:00'",
+            ],
+        ),
+        ("k time", ["'00:00:00.1234567'", "'00:00:00.1234568'", "'00:00:00.3'", "'12:00:00'"]),
+        (
+            "k uniqueidentifier",
+            [f"'00000000-0000-0000-0000-{i:012d}'" for i in range(1, 6)]
+            + ["'00000000-0000-0000-0001-000000000000'", "'01000000-0000-0000-0000-000000000000'"],
+        ),
+        ("k decimal(10,2)", ["1.10", "1.20", "2.00", "-3.50", "10.01"]),
+    ],
+)
 def test_a_paged_read_returns_every_row_once(mssql_config, key_ddl, values):
     _mssql_exec(
         mssql_config,
@@ -484,9 +501,7 @@ def test_a_first_incremental_run_is_paged_on_the_key(mssql_config, mocker):
         "INSERT INTO dbo.paged VALUES (1, 10), (2, NULL), (3, 30), (4, 40)",
     )
     pages = mocker.spy(AzureSqlSource, "_extract_pages")
-    rows = _extract_paged(
-        mssql_config, "paged", 1, {"cursor_column": "v", "cursor_value": None, "inclusive": True}
-    )
+    rows = _extract_paged(mssql_config, "paged", 1, {"cursor_column": "v", "cursor_value": None, "inclusive": True})
     assert sorted(r["id"] for r in rows) == [1, 2, 3, 4]
     assert pages.call_count == 1
 
@@ -501,32 +516,52 @@ def test_a_watermark_read_without_an_index_on_the_cursor_is_one_query(mssql_conf
         "INSERT INTO dbo.paged VALUES (1, 10), (2, NULL), (3, 30), (4, 40)",
     )
     pages = mocker.spy(AzureSqlSource, "_extract_pages")
-    rows = _extract_paged(
-        mssql_config, "paged", 1, {"cursor_column": "v", "cursor_value": 30, "inclusive": True}
-    )
+    rows = _extract_paged(mssql_config, "paged", 1, {"cursor_column": "v", "cursor_value": 30, "inclusive": True})
     assert sorted(r["id"] for r in rows) == [2, 3, 4]
     assert pages.call_count == 0
     log.warning.assert_called_once()
 
 
-@pytest.mark.parametrize("ddl, ordered", [
-    # A non-unique nonclustered index carries the clustered primary key after its own keys.
-    (["CREATE TABLE dbo.ix (id int NOT NULL PRIMARY KEY, v int)",
-      "CREATE INDEX ix_v ON dbo.ix (v)"], True),
-    (["CREATE TABLE dbo.ix (id int NOT NULL PRIMARY KEY NONCLUSTERED, v int)",
-      "CREATE INDEX ix_v ON dbo.ix (v, id)"], True),
-    (["CREATE TABLE dbo.ix (id int NOT NULL PRIMARY KEY CLUSTERED, v int)",
-      "CREATE INDEX ix_v ON dbo.ix (v, id) WHERE v > 0"], False),
-    # On a heap the nonclustered index carries a row id, not the primary key.
-    (["CREATE TABLE dbo.ix (id int NOT NULL PRIMARY KEY NONCLUSTERED, v int)",
-      "CREATE INDEX ix_v ON dbo.ix (v)"], False),
-    # A unique index keeps the clustered key out of its key columns.
-    (["CREATE TABLE dbo.ix (id int NOT NULL PRIMARY KEY, v int)",
-      "CREATE UNIQUE INDEX ix_v ON dbo.ix (v)"], False),
-    (["CREATE TABLE dbo.ix (id int NOT NULL PRIMARY KEY, v int)",
-      "CREATE INDEX ix_v ON dbo.ix (v)", "ALTER INDEX ix_v ON dbo.ix DISABLE"], False),
-    (["CREATE TABLE dbo.ix (id int NOT NULL PRIMARY KEY, v int)"], False),
-])
+@pytest.mark.parametrize(
+    "ddl, ordered",
+    [
+        # A non-unique nonclustered index carries the clustered primary key after its own keys.
+        (["CREATE TABLE dbo.ix (id int NOT NULL PRIMARY KEY, v int)", "CREATE INDEX ix_v ON dbo.ix (v)"], True),
+        (
+            [
+                "CREATE TABLE dbo.ix (id int NOT NULL PRIMARY KEY NONCLUSTERED, v int)",
+                "CREATE INDEX ix_v ON dbo.ix (v, id)",
+            ],
+            True,
+        ),
+        (
+            [
+                "CREATE TABLE dbo.ix (id int NOT NULL PRIMARY KEY CLUSTERED, v int)",
+                "CREATE INDEX ix_v ON dbo.ix (v, id) WHERE v > 0",
+            ],
+            False,
+        ),
+        # On a heap the nonclustered index carries a row id, not the primary key.
+        (
+            [
+                "CREATE TABLE dbo.ix (id int NOT NULL PRIMARY KEY NONCLUSTERED, v int)",
+                "CREATE INDEX ix_v ON dbo.ix (v)",
+            ],
+            False,
+        ),
+        # A unique index keeps the clustered key out of its key columns.
+        (["CREATE TABLE dbo.ix (id int NOT NULL PRIMARY KEY, v int)", "CREATE UNIQUE INDEX ix_v ON dbo.ix (v)"], False),
+        (
+            [
+                "CREATE TABLE dbo.ix (id int NOT NULL PRIMARY KEY, v int)",
+                "CREATE INDEX ix_v ON dbo.ix (v)",
+                "ALTER INDEX ix_v ON dbo.ix DISABLE",
+            ],
+            False,
+        ),
+        (["CREATE TABLE dbo.ix (id int NOT NULL PRIMARY KEY, v int)"], False),
+    ],
+)
 def test_an_index_orders_by_cursor_then_key(mssql_config, ddl, ordered):
     _mssql_exec(mssql_config, "DROP TABLE IF EXISTS dbo.ix", *ddl)
     src = AzureSqlSource()
@@ -537,19 +572,38 @@ def test_an_index_orders_by_cursor_then_key(mssql_config, ddl, ordered):
         src.close()
 
 
-@pytest.mark.parametrize("cursor_ddl, values, watermark", [
-    # Ties on the cursor span pages; NULL cursors are read every run.
-    ("v int", ["NULL", "NULL", "5", "20", "20", "20", "30", "NULL", "40", "20"], 20),
-    ("v datetime2(7)", ["'2026-01-01T00:00:00.1234561'", "NULL", "'2026-01-01T00:00:00.1234567'",
-                        "'2026-01-01T00:00:00.1234567'", "'2026-01-01T00:00:00.1234565'",
-                        "'2025-01-01T00:00:00'"], "2026-01-01T00:00:00.123456"),
-    ("v datetime", ["'2026-01-01T00:00:00.003'", "'2026-01-01T00:00:00.007'", "NULL",
-                    "'2026-01-01T00:00:00.007'", "'2025-01-01T00:00:00'"], "2026-01-01T00:00:00.003000"),
-])
+@pytest.mark.parametrize(
+    "cursor_ddl, values, watermark",
+    [
+        # Ties on the cursor span pages; NULL cursors are read every run.
+        ("v int", ["NULL", "NULL", "5", "20", "20", "20", "30", "NULL", "40", "20"], 20),
+        (
+            "v datetime2(7)",
+            [
+                "'2026-01-01T00:00:00.1234561'",
+                "NULL",
+                "'2026-01-01T00:00:00.1234567'",
+                "'2026-01-01T00:00:00.1234567'",
+                "'2026-01-01T00:00:00.1234565'",
+                "'2025-01-01T00:00:00'",
+            ],
+            "2026-01-01T00:00:00.123456",
+        ),
+        (
+            "v datetime",
+            [
+                "'2026-01-01T00:00:00.003'",
+                "'2026-01-01T00:00:00.007'",
+                "NULL",
+                "'2026-01-01T00:00:00.007'",
+                "'2025-01-01T00:00:00'",
+            ],
+            "2026-01-01T00:00:00.003000",
+        ),
+    ],
+)
 @pytest.mark.parametrize("inclusive", [True, False])
-def test_a_watermark_read_is_paged_on_cursor_then_key(
-    mssql_config, mocker, cursor_ddl, values, watermark, inclusive
-):
+def test_a_watermark_read_is_paged_on_cursor_then_key(mssql_config, mocker, cursor_ddl, values, watermark, inclusive):
     _mssql_exec(
         mssql_config,
         "DROP TABLE IF EXISTS dbo.paged",
@@ -559,7 +613,8 @@ def test_a_watermark_read_is_paged_on_cursor_then_key(
     )
     state = {"cursor_column": "v", "cursor_value": watermark, "inclusive": inclusive}
     expected = sorted(
-        id_ for (id_,) in _mssql_query(
+        id_
+        for (id_,) in _mssql_query(
             mssql_config,
             f"SELECT id FROM dbo.paged WHERE v {'>=' if inclusive else '>'} ? OR v IS NULL",
             _cursor_param(watermark, cursor_ddl.split()[1].split("(")[0]),
@@ -706,9 +761,7 @@ def test_extracts_datetimeoffset_and_sql_variant(mssql_config):
         src.close()
     assert schema.columns["ts"] == "timestamp with time zone"
     assert schema.columns["v"] == "text"
-    assert rows[0]["ts"] == datetime(
-        2026, 1, 2, 3, 4, 5, 123456, tzinfo=timezone(timedelta(hours=5, minutes=30))
-    )
+    assert rows[0]["ts"] == datetime(2026, 1, 2, 3, 4, 5, 123456, tzinfo=timezone(timedelta(hours=5, minutes=30)))
     assert rows[0]["v"] == "42"
     assert rows[1]["ts"] is None
     assert rows[1]["v"] == "text"
@@ -718,8 +771,7 @@ def test_extracts_rowversion_and_clr_types(mssql_config):
     _mssql_exec(
         mssql_config,
         "DROP TABLE IF EXISTS dbo.clr_t",
-        "CREATE TABLE dbo.clr_t (id int NOT NULL PRIMARY KEY, rv rowversion, "
-        "h hierarchyid, g geography, m geometry)",
+        "CREATE TABLE dbo.clr_t (id int NOT NULL PRIMARY KEY, rv rowversion, h hierarchyid, g geography, m geometry)",
         "INSERT INTO dbo.clr_t (id, h, g, m) VALUES "
         "(1, '/1/', geography::Point(47.65, -122.35, 4326), geometry::STGeomFromText('LINESTRING (0 0, 1 1)', 0)), "
         "(2, NULL, NULL, NULL)",
@@ -732,7 +784,9 @@ def test_extracts_rowversion_and_clr_types(mssql_config):
     finally:
         src.close()
     assert (schema.columns["rv"], schema.columns["h"], schema.columns["g"]) == (
-        "bytea", "text", "text",
+        "bytea",
+        "text",
+        "text",
     )
     assert isinstance(rows[0]["rv"], bytes) and len(rows[0]["rv"]) == 8
     assert rows[0]["h"] == "/1/"
@@ -741,17 +795,20 @@ def test_extracts_rowversion_and_clr_types(mssql_config):
     assert (rows[1]["h"], rows[1]["g"], rows[1]["m"]) == (None, None, None)
 
 
-@pytest.mark.parametrize("column_type, values, watermark", [
-    ("datetime", ("'2024-01-02T03:04:05.123'", "'2024-01-03T00:00:00'"), "2024-01-02T03:04:05.123000"),
-    ("datetime2(7)", ("'2024-01-02T03:04:05.1234567'", "'2024-01-03T00:00:00'"),
-     "2024-01-02T03:04:05.123456"),
-    ("date", ("'2024-01-02'", "'2024-01-03'"), "2024-01-02"),
-    ("datetimeoffset", ("'2024-01-02T03:04:05.123+02:00'", "'2024-01-03T00:00:00+02:00'"),
-     "2024-01-02T03:04:05.123000+02:00"),
-])
-def test_incremental_watermark_round_trips_for_temporal_cursors(
-    mssql_config, column_type, values, watermark
-):
+@pytest.mark.parametrize(
+    "column_type, values, watermark",
+    [
+        ("datetime", ("'2024-01-02T03:04:05.123'", "'2024-01-03T00:00:00'"), "2024-01-02T03:04:05.123000"),
+        ("datetime2(7)", ("'2024-01-02T03:04:05.1234567'", "'2024-01-03T00:00:00'"), "2024-01-02T03:04:05.123456"),
+        ("date", ("'2024-01-02'", "'2024-01-03'"), "2024-01-02"),
+        (
+            "datetimeoffset",
+            ("'2024-01-02T03:04:05.123+02:00'", "'2024-01-03T00:00:00+02:00'"),
+            "2024-01-02T03:04:05.123000+02:00",
+        ),
+    ],
+)
+def test_incremental_watermark_round_trips_for_temporal_cursors(mssql_config, column_type, values, watermark):
     # M-11: the stored watermark (isoformat, 6 fractional digits) was bound back as a string;
     # datetime rejects that ("Conversion failed when converting date and/or time from
     # character string"), so every run after the first failed.
@@ -823,8 +880,7 @@ def test_discover_reports_the_primary_key_in_key_order(mssql_config):
     _mssql_exec(
         mssql_config,
         "DROP TABLE IF EXISTS dbo.pk_pairs",
-        "CREATE TABLE dbo.pk_pairs (a int NOT NULL, b int NOT NULL, c int, "
-        "CONSTRAINT pk_pairs_key PRIMARY KEY (b, a))",
+        "CREATE TABLE dbo.pk_pairs (a int NOT NULL, b int NOT NULL, c int, CONSTRAINT pk_pairs_key PRIMARY KEY (b, a))",
     )
     assert _mssql_primary_key(mssql_config, "pk_pairs") == ["b", "a"]
 
@@ -883,16 +939,26 @@ def test_list_namespaces_returns_user_schemas_and_no_system_ones(mssql_config):
 _MAPPED_TYPES = [
     _sqlserver_to_pg_type(t, ln, p, s)
     for t, ln, p, s in [
-        ("int", None, None, None), ("bigint", None, None, None),
-        ("smallint", None, None, None), ("tinyint", None, None, None),
-        ("bit", None, None, None), ("decimal", None, 10, 2),
-        ("money", None, None, None), ("float", None, None, None),
-        ("real", None, None, None), ("nvarchar", 50, None, None),
-        ("nvarchar", -1, None, None), ("char", 10, None, None),
-        ("date", None, None, None), ("datetime", None, None, None),
-        ("datetime2", None, None, None), ("smalldatetime", None, None, None),
-        ("datetimeoffset", None, None, None), ("time", None, None, None),
-        ("uniqueidentifier", None, None, None), ("varbinary", -1, None, None),
+        ("int", None, None, None),
+        ("bigint", None, None, None),
+        ("smallint", None, None, None),
+        ("tinyint", None, None, None),
+        ("bit", None, None, None),
+        ("decimal", None, 10, 2),
+        ("money", None, None, None),
+        ("float", None, None, None),
+        ("real", None, None, None),
+        ("nvarchar", 50, None, None),
+        ("nvarchar", -1, None, None),
+        ("char", 10, None, None),
+        ("date", None, None, None),
+        ("datetime", None, None, None),
+        ("datetime2", None, None, None),
+        ("smalldatetime", None, None, None),
+        ("datetimeoffset", None, None, None),
+        ("time", None, None, None),
+        ("uniqueidentifier", None, None, None),
+        ("varbinary", -1, None, None),
     ]
 ]
 
@@ -904,7 +970,7 @@ def test_mapped_types_round_trip_through_postgres(pg_config, pg_type):
     conn = psycopg2.connect(**pg_config)
     try:
         with conn.cursor() as cur:
-            cur.execute(f'CREATE TABLE roundtrip_check (c {pg_type})')
+            cur.execute(f"CREATE TABLE roundtrip_check (c {pg_type})")
             cur.execute(
                 "SELECT format_type(a.atttypid, a.atttypmod) FROM pg_attribute a "
                 "JOIN pg_class c ON c.oid = a.attrelid "
@@ -917,8 +983,7 @@ def test_mapped_types_round_trip_through_postgres(pg_config, pg_type):
         conn.close()
 
     assert reported == pg_type, (
-        f"source emits {pg_type!r} but Postgres reports {reported!r}; "
-        "reconcile compares these as strings and will fail"
+        f"source emits {pg_type!r} but Postgres reports {reported!r}; reconcile compares these as strings and will fail"
     )
 
 
@@ -984,8 +1049,13 @@ def _read_capped(config, page_size, state):
             src.close()
         if resume is None:
             return chunks
-        state = {**state, "resume": {"cursor": _serialize_cursor(resume["cursor"]),
-                                     "key": [_serialize_cursor(v) for v in resume["key"]]}}
+        state = {
+            **state,
+            "resume": {
+                "cursor": _serialize_cursor(resume["cursor"]),
+                "key": [_serialize_cursor(v) for v in resume["key"]],
+            },
+        }
     pytest.fail(f"never reached the end: {chunks[:3]}")
 
 
@@ -1000,8 +1070,7 @@ def test_a_capped_read_goes_in_cursor_then_key_order_with_nulls_first(mssql_conf
         "INSERT INTO dbo.capped VALUES (5, 10), (2, 10), (9, 10), (1, 10), (4, 20), (3, NULL), "
         "(7, 30), (8, NULL), (6, 20)",
     )
-    state = {"cursor_column": "v", "cursor_value": None, "inclusive": True, "row_limit": 3,
-             "key_columns": ["id"]}
+    state = {"cursor_column": "v", "cursor_value": None, "inclusive": True, "row_limit": 3, "key_columns": ["id"]}
     for page_size in (1, 2, 1000):
         assert _read_capped(mssql_config, page_size, state) == [[3, 8, 1], [2, 5, 9], [4, 6, 7], []]
     assert all(r is index for r in pages.spy_return_list)
@@ -1016,8 +1085,7 @@ def test_a_capped_read_keeps_datetime2_positions_exact(mssql_config):
         "CREATE INDEX ix_v ON dbo.capped (v)",
         *(f"INSERT INTO dbo.capped VALUES ({d}, '2026-01-01T00:00:00.123456{8 - d}')" for d in range(1, 8)),
     )
-    state = {"cursor_column": "v", "cursor_value": None, "inclusive": True, "row_limit": 2,
-             "key_columns": ["id"]}
+    state = {"cursor_column": "v", "cursor_value": None, "inclusive": True, "row_limit": 2, "key_columns": ["id"]}
     for page_size in (1, 1000):
         assert _read_capped(mssql_config, page_size, state) == [[7, 6], [5, 4], [3, 2], [1]]
 
@@ -1030,8 +1098,7 @@ def test_a_capped_read_without_a_position_starts_at_the_watermark(mssql_config, 
         "CREATE TABLE dbo.capped (id int NOT NULL PRIMARY KEY, v int)",
         "INSERT INTO dbo.capped VALUES (1, 10), (2, 20), (3, 30), (4, NULL)",
     )
-    state = {"cursor_column": "v", "cursor_value": 20, "inclusive": inclusive, "row_limit": 2,
-             "key_columns": ["id"]}
+    state = {"cursor_column": "v", "cursor_value": 20, "inclusive": inclusive, "row_limit": 2, "key_columns": ["id"]}
     assert _read_capped(mssql_config, 1000, state) == expected
 
 
@@ -1071,9 +1138,11 @@ def _read_changes(config, table, checkpoint):
     src.connect(config)
     try:
         records = list(src.extract(table, {"checkpoint": checkpoint}))
-        level = src._conn.cursor().execute(
-            "SELECT transaction_isolation_level FROM sys.dm_exec_sessions WHERE session_id = @@SPID"
-        ).fetchone()[0]
+        level = (
+            src._conn.cursor()
+            .execute("SELECT transaction_isolation_level FROM sys.dm_exec_sessions WHERE session_id = @@SPID")
+            .fetchone()[0]
+        )
         assert level == 2  # READ COMMITTED again, for anything the connection reads next
         return records, src.checkpoint(), src.extracted_full_snapshot()
     finally:
@@ -1089,7 +1158,8 @@ def test_change_tracking_reads_every_row_first_then_each_change(ct_config):
     records, first, full = _read_changes(ct_config, table, None)
     assert full is True
     assert _changes(records) == [
-        ("INSERT", [("id", 1), ("name", "a")]), ("INSERT", [("id", 2), ("name", "b")]),
+        ("INSERT", [("id", 1), ("name", "a")]),
+        ("INSERT", [("id", 2), ("name", "b")]),
         ("INSERT", [("id", 3), ("name", "c")]),
     ]
     assert isinstance(first["version"], int)
@@ -1104,7 +1174,9 @@ def test_change_tracking_reads_every_row_first_then_each_change(ct_config):
     assert full is False
     # A delete has only its key: the row is gone.
     assert _changes(records) == [
-        ("DELETE", [("id", 1)]), ("INSERT", [("id", 4), ("name", "d")]), ("UPDATE", [("id", 2), ("name", "bb")]),
+        ("DELETE", [("id", 1)]),
+        ("INSERT", [("id", 4), ("name", "d")]),
+        ("UPDATE", [("id", 2), ("name", "bb")]),
     ]
     assert second["version"] > first["version"]
 
@@ -1309,17 +1381,32 @@ def test_change_tracking_soft_deletes_through_a_run(ct_config, pg_config, sessio
     from ferryman.worker.executor import RunExecutor
 
     table = _tracked(ct_config)
-    sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=tenant.id, name="src", connector="azuresql",
-                    config=ct_config)
-    dc = Connection(is_destination=True, id=uuid.uuid4(), tenant_id=tenant.id, name="dst", connector="postgres",
-                    config={**pg_config, "schema": "public"})
+    sc = Connection(
+        is_source=True, id=uuid.uuid4(), tenant_id=tenant.id, name="src", connector="azuresql", config=ct_config
+    )
+    dc = Connection(
+        is_destination=True,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="dst",
+        connector="postgres",
+        config={**pg_config, "schema": "public"},
+    )
     session.add_all([sc, dc])
     session.flush()
     pipeline = Pipeline(
-        id=uuid.uuid4(), tenant_id=tenant.id, name="ct-soft", source_config_id=sc.id,
-        destination_config_id=dc.id, stream=table, read_strategy=ReadStrategy.CHANGE_TRACKING,
-        primary_key_columns=["id"], write_mode=WriteMode.MERGE, delete_strategy=DeleteStrategy.SOFT_DELETE,
-        schedule_type=ScheduleType.MANUAL, status=PipelineStatus.ACTIVE,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="ct-soft",
+        source_config_id=sc.id,
+        destination_config_id=dc.id,
+        stream=table,
+        read_strategy=ReadStrategy.CHANGE_TRACKING,
+        primary_key_columns=["id"],
+        write_mode=WriteMode.MERGE,
+        delete_strategy=DeleteStrategy.SOFT_DELETE,
+        schedule_type=ScheduleType.MANUAL,
+        status=PipelineStatus.ACTIVE,
     )
     session.add(pipeline)
     session.flush()
@@ -1330,8 +1417,13 @@ def test_change_tracking_soft_deletes_through_a_run(ct_config, pg_config, sessio
 
     def _run():
         run = PipelineRun(
-            id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id, status=RunStatus.CLAIMED,
-            claim_token=uuid.uuid4(), queued_at=datetime.now(timezone.utc), worker_id="w0",
+            id=uuid.uuid4(),
+            tenant_id=tenant.id,
+            pipeline_id=pipeline.id,
+            status=RunStatus.CLAIMED,
+            claim_token=uuid.uuid4(),
+            queued_at=datetime.now(timezone.utc),
+            worker_id="w0",
         )
         session.add(run)
         session.commit()
@@ -1423,11 +1515,14 @@ def _copied_read(config, table, copied, state):
         src.close()
 
 
-@pytest.mark.parametrize("state", [
-    None,
-    {"cursor_column": "v", "cursor_value": 0, "inclusive": True},
-    {"cursor_column": "v", "cursor_value": None, "inclusive": True, "row_limit": 2, "key_columns": ["id"]},
-])
+@pytest.mark.parametrize(
+    "state",
+    [
+        None,
+        {"cursor_column": "v", "cursor_value": 0, "inclusive": True},
+        {"cursor_column": "v", "cursor_value": None, "inclusive": True, "row_limit": 2, "key_columns": ["id"]},
+    ],
+)
 def test_a_read_selects_only_the_columns_the_pipeline_copies(mssql_config, state):
     # #263: copied_columns was never read here, so a wide column the pipeline leaves out still
     # crossed the wire on every read, for the executor to drop.

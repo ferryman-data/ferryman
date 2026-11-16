@@ -17,9 +17,7 @@ def _history_from(session, tenant_id):
     # can be far older than what was purged; the oldest of the other runs is where purging
     # stopped. With only those runs left, the oldest of them (a young deployment's first run).
     def oldest(*also):
-        found = session.scalar(
-            select(func.min(PipelineRun.queued_at)).where(PipelineRun.tenant_id == tenant_id, *also)
-        )
+        found = session.scalar(select(func.min(PipelineRun.queued_at)).where(PipelineRun.tenant_id == tenant_id, *also))
         return found.replace(tzinfo=timezone.utc) if found is not None and found.tzinfo is None else found
 
     protected = _protected_runs()
@@ -58,22 +56,24 @@ def data_flow(session, tenant_id, window: str) -> dict:
     for p in pipelines:
         reads_from, writes_to, source_connector, destination_connector, source_name, destination_name = places[p.id]
         runs, rows = moved.get(p.id, (0, 0))
-        items.append({
-            "id": str(p.id),
-            "name": p.name,
-            "status": p.status.value,
-            "last_run": _run_summary(latest.get(p.id)),
-            "source_connection_id": str(p.source_config_id),
-            "source_connection_name": source_name,
-            "source_connector": source_connector,
-            "destination_connection_id": str(p.destination_config_id),
-            "destination_connection_name": destination_name,
-            "destination_connector": destination_connector,
-            "reads_from": reads_from,
-            "writes_to": writes_to,
-            "succeeded_runs": runs,
-            "rows": rows,
-        })
+        items.append(
+            {
+                "id": str(p.id),
+                "name": p.name,
+                "status": p.status.value,
+                "last_run": _run_summary(latest.get(p.id)),
+                "source_connection_id": str(p.source_config_id),
+                "source_connection_name": source_name,
+                "source_connector": source_connector,
+                "destination_connection_id": str(p.destination_config_id),
+                "destination_connection_name": destination_name,
+                "destination_connector": destination_connector,
+                "reads_from": reads_from,
+                "writes_to": writes_to,
+                "succeeded_runs": runs,
+                "rows": rows,
+            }
+        )
     return {
         "window": window,
         "since": since.isoformat(),

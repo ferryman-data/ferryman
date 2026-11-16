@@ -5,11 +5,11 @@ import sqlalchemy as sa
 from cryptography.fernet import Fernet
 from sqlalchemy.orm import Session
 
+import ferryman.db.models  # noqa: F401  (registers every model)
 from ferryman.api import connections as connections_service
 from ferryman.api.principal import Principal
 from ferryman.api.schemas import ConnectionUpdate
 from ferryman.db.base import Base
-import ferryman.db.models  # noqa: F401  (registers every model)
 from ferryman.db.models.connection import Connection
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.tenant import Tenant
@@ -22,15 +22,30 @@ _CONFIG = {"host": "h", "dbname": "dw", "user": "u"}
 def _seed(engine):
     with Session(engine) as s:
         t = Tenant(id=uuid.uuid4(), name="t")
-        sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=t.id, name="s", connector="postgres",
-                        config={**_CONFIG, "dbname": "d"})
-        dc = Connection(is_destination=True, id=uuid.uuid4(), tenant_id=t.id, name="d", connector="postgres",
-                        config=_CONFIG)
+        sc = Connection(
+            is_source=True,
+            id=uuid.uuid4(),
+            tenant_id=t.id,
+            name="s",
+            connector="postgres",
+            config={**_CONFIG, "dbname": "d"},
+        )
+        dc = Connection(
+            is_destination=True, id=uuid.uuid4(), tenant_id=t.id, name="d", connector="postgres", config=_CONFIG
+        )
         p = Pipeline(
-            id=uuid.uuid4(), tenant_id=t.id, name="p", source_config_id=sc.id, destination_config_id=dc.id,
-            stream="orders", read_strategy=ReadStrategy.FULL_LOAD, primary_key_columns=["id"],
-            write_mode=WriteMode.MERGE, delete_strategy=DeleteStrategy.IGNORE,
-            schedule_type=ScheduleType.MANUAL, status=PipelineStatus.ACTIVE,
+            id=uuid.uuid4(),
+            tenant_id=t.id,
+            name="p",
+            source_config_id=sc.id,
+            destination_config_id=dc.id,
+            stream="orders",
+            read_strategy=ReadStrategy.FULL_LOAD,
+            primary_key_columns=["id"],
+            write_mode=WriteMode.MERGE,
+            delete_strategy=DeleteStrategy.IGNORE,
+            schedule_type=ScheduleType.MANUAL,
+            status=PipelineStatus.ACTIVE,
         )
         for row in (t, sc, dc, p):
             s.add(row)
@@ -51,7 +66,10 @@ def test_a_move_waits_for_a_strategy_edit_and_restarts_what_it_made_incremental(
     Base.metadata.create_all(engine)
     tenant_id, dst_id, pipeline_id = _seed(engine)
     actor = Principal(
-        kind="user", id=uuid.uuid4(), tenant_id=tenant_id, name="admin",
+        kind="user",
+        id=uuid.uuid4(),
+        tenant_id=tenant_id,
+        name="admin",
         permissions=frozenset({"connections:use", "connections:update", "pipelines:update"}),
     )
     payload = ConnectionUpdate(name="d", config={**_CONFIG, "host": "elsewhere", "password": "s3cret"})
@@ -116,8 +134,15 @@ def test_a_move_s_lock_does_not_hold_up_a_run_being_queued(pg_config):
     def queue():
         try:
             with Session(engine) as s:
-                s.add(PipelineRun(id=uuid.uuid4(), tenant_id=tenant_id, pipeline_id=pipeline_id,
-                                  status=RunStatus.QUEUED, queued_at=datetime.now(timezone.utc)))
+                s.add(
+                    PipelineRun(
+                        id=uuid.uuid4(),
+                        tenant_id=tenant_id,
+                        pipeline_id=pipeline_id,
+                        status=RunStatus.QUEUED,
+                        queued_at=datetime.now(timezone.utc),
+                    )
+                )
                 s.commit()
                 outcome["queued"] = True
         except BaseException as exc:  # reported through the assertion below
@@ -137,4 +162,3 @@ def test_a_move_s_lock_does_not_hold_up_a_run_being_queued(pg_config):
             queuer.join(15)
     assert queued, f"the run's insert waited for the move's lock: {outcome}"
     engine.dispose()
-

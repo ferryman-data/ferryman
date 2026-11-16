@@ -13,23 +13,45 @@ NOW = datetime.now(timezone.utc)
 
 
 def _pipeline(session, tenant, moved_at=None):
-    sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=tenant.id, name=f"s-{uuid.uuid4()}",
-                    connector="postgres", config={})
-    dc = Connection(is_destination=True, id=uuid.uuid4(), tenant_id=tenant.id, name=f"d-{uuid.uuid4()}",
-                    connector="postgres", config={})
+    sc = Connection(
+        is_source=True, id=uuid.uuid4(), tenant_id=tenant.id, name=f"s-{uuid.uuid4()}", connector="postgres", config={}
+    )
+    dc = Connection(
+        is_destination=True,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name=f"d-{uuid.uuid4()}",
+        connector="postgres",
+        config={},
+    )
     p = Pipeline(
-        id=uuid.uuid4(), tenant_id=tenant.id, name=f"p-{uuid.uuid4()}", source_config_id=sc.id,
-        destination_config_id=dc.id, stream="t", read_strategy="INCREMENTAL", primary_key_columns=["id"],
-        read_config={"cursor_column": "u"}, write_mode="MERGE", delete_strategy="IGNORE",
-        schedule_type="MANUAL", status="ACTIVE", moved_at=moved_at,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name=f"p-{uuid.uuid4()}",
+        source_config_id=sc.id,
+        destination_config_id=dc.id,
+        stream="t",
+        read_strategy="INCREMENTAL",
+        primary_key_columns=["id"],
+        read_config={"cursor_column": "u"},
+        write_mode="MERGE",
+        delete_strategy="IGNORE",
+        schedule_type="MANUAL",
+        status="ACTIVE",
+        moved_at=moved_at,
     )
     for row in (sc, dc, p):
         session.add(row)
         session.flush()
     runs = []
     for hours_ago in (3, 1):
-        r = PipelineRun(id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=p.id, status=RunStatus.SUCCEEDED,
-                        queued_at=NOW - timedelta(hours=hours_ago))
+        r = PipelineRun(
+            id=uuid.uuid4(),
+            tenant_id=tenant.id,
+            pipeline_id=p.id,
+            status=RunStatus.SUCCEEDED,
+            queued_at=NOW - timedelta(hours=hours_ago),
+        )
         session.add(r)
         runs.append(r.id)
     session.flush()

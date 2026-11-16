@@ -1,6 +1,6 @@
 from abc import ABC, abstractmethod
-from dataclasses import dataclass, field
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field
 
 from ferryman.enums import DeleteStrategy, DiscoveryMode, TypeChangePolicy, WriteMode
 from ferryman.errors import PipelineConfigError

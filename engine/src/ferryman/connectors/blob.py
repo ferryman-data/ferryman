@@ -4,12 +4,12 @@ import threading
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
+from collections.abc import Callable, Iterator
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
-from collections.abc import Callable, Iterator
 
 from ferryman import cloud
 from ferryman.connectors.endpoints import CONNECT_TIMEOUT_SECONDS, pinned_pool, proxied
@@ -72,9 +72,17 @@ def _connection_pool(host: str, address: str, connections: int = 1):
     import urllib3
 
     retry = urllib3.Retry(
-        total=_RETRIES, connect=_RETRIES, read=_RETRIES, status=_RETRIES, other=_RETRIES,
-        backoff_factor=_BACKOFF_SECONDS, status_forcelist=_RETRY_STATUSES, allowed_methods=frozenset({"GET", "HEAD", "DELETE"}),
-        respect_retry_after_header=True, raise_on_status=False, redirect=False,
+        total=_RETRIES,
+        connect=_RETRIES,
+        read=_RETRIES,
+        status=_RETRIES,
+        other=_RETRIES,
+        backoff_factor=_BACKOFF_SECONDS,
+        status_forcelist=_RETRY_STATUSES,
+        allowed_methods=frozenset({"GET", "HEAD", "DELETE"}),
+        respect_retry_after_header=True,
+        raise_on_status=False,
+        redirect=False,
     )
     pool_kw = {
         "retries": retry,
@@ -110,8 +118,14 @@ class _BlobService:
     # with a bearer token, a SAS query string, or nothing (a container open to anonymous reads).
     # Safe to share between threads, up to `connections` requests at once.
     def __init__(
-        self, account: str, address: str, *, sas: str | None, token: str | None,
-        renew: Callable[[], str] | None = None, connections: int = 1,
+        self,
+        account: str,
+        address: str,
+        *,
+        sas: str | None,
+        token: str | None,
+        renew: Callable[[], str] | None = None,
+        connections: int = 1,
     ):
         try:
             import urllib3  # noqa: F401
@@ -162,8 +176,10 @@ class _BlobService:
             return response
         body = self._discard(response)
         # A HEAD's refusal has no body: its code is only in x-ms-error-code.
-        reason = _error_reason(body, response.status) if body else (
-            response.headers.get("x-ms-error-code") or f"HTTP {response.status}"
+        reason = (
+            _error_reason(body, response.status)
+            if body
+            else (response.headers.get("x-ms-error-code") or f"HTTP {response.status}")
         )
         if response.status == 404 and reason.startswith("ContainerNotFound"):
             raise PipelineConfigError(f"Azure Storage has no container {path.split('/')[0]!r}")
@@ -178,7 +194,12 @@ class _BlobService:
         with _reaching():
             # decode_content off: a blob's bytes as stored, whatever Content-Encoding it was given.
             return self._pool.urlopen(
-                method, url, headers=all_headers, preload_content=False, decode_content=False, redirect=False,
+                method,
+                url,
+                headers=all_headers,
+                preload_content=False,
+                decode_content=False,
+                redirect=False,
             )
 
     @staticmethod
@@ -214,11 +235,19 @@ class _BlobService:
         return [e.findtext("Name") for e, _ in self._pages("", {"comp": "list"}, "Container")]
 
     def probe(self, container: str | None) -> None:
-        query = {"restype": "container", "comp": "list", "maxresults": "1"} if container else {"comp": "list", "maxresults": "1"}
+        query = (
+            {"restype": "container", "comp": "list", "maxresults": "1"}
+            if container
+            else {"comp": "list", "maxresults": "1"}
+        )
         self._fetch(container or "", query)
 
     def blobs(
-        self, container: str, prefix: str, limit: int | None = None, ranges: int = 1,
+        self,
+        container: str,
+        prefix: str,
+        limit: int | None = None,
+        ranges: int = 1,
     ) -> tuple[list[_Blob], datetime | None]:
         # Every blob under the prefix by name, or the first `limit` of them, and the server's time
         # when the listing began. With ranges, up to that many parts of the names are listed at
@@ -299,7 +328,9 @@ class _BlobService:
         )
 
     def get_range(self, container: str, blob: _Blob, start: int, end: int) -> bytes:
-        body, _ = self._fetch(f"{container}/{blob.name}", {}, {**self._unchanged(blob), "x-ms-range": f"bytes={start}-{end}"})
+        body, _ = self._fetch(
+            f"{container}/{blob.name}", {}, {**self._unchanged(blob), "x-ms-range": f"bytes={start}-{end}"}
+        )
         return body
 
     def delete(self, container: str, name: str) -> None:
@@ -426,7 +457,7 @@ class _RangeListing:
             part.names.add(blob.name)
             part.last = blob.name
             self._found.setdefault(blob.name, blob)
-            self._alphabet.update(blob.name[len(self._prefix):])
+            self._alphabet.update(blob.name[len(self._prefix) :])
         part.marker = marker
         part.pages_since_split += 1
         if marker is None:
@@ -440,7 +471,7 @@ class _RangeListing:
 
     def _stop_of(self, part: _Range) -> str | None:
         # The first name of the next range that has one; None while that is unknown or none has.
-        for other in self._parts[self._parts.index(part) + 1:]:
+        for other in self._parts[self._parts.index(part) + 1 :]:
             if not other.started:
                 return None
             if other.first is not None:
@@ -490,7 +521,7 @@ def _between(low: str, high: str | None, prefix: str, alphabet: list[str]) -> st
     # from the characters names have: a guess at where the names between are split evenly.
     if not alphabet:
         return None
-    low, high = low[len(prefix):], (high[len(prefix):] if high is not None else None)
+    low, high = low[len(prefix) :], (high[len(prefix) :] if high is not None else None)
     out = ""
     for depth in range(len(low) + 1):
         below = low[depth] if depth < len(low) else None
@@ -525,7 +556,9 @@ def parse_sas(config: dict) -> str | None:
         # Pasted as a whole SAS URL, only its query string is the token.
         sas = sas.strip().rpartition("?")[2]
         if "sig=" not in sas:
-            raise PipelineConfigError("The SAS token must be a shared access signature's query string, from sv= to sig=")
+            raise PipelineConfigError(
+                "The SAS token must be a shared access signature's query string, from sv= to sig="
+            )
     return sas
 
 

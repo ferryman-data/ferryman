@@ -1,11 +1,10 @@
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
 
-from ferryman.scheduler.evaluator import UpcomingRun, next_run_time, upcoming_run
 from ferryman.enums import ACTIVE_RUN_STATUSES, PipelineStatus, RunStatus, ScheduleType
-
+from ferryman.scheduler.evaluator import UpcomingRun, next_run_time, upcoming_run
 
 _FIRST = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
@@ -126,8 +125,10 @@ def test_sla_breach_slot_does_not_depend_on_when_it_is_evaluated():
     kwargs = dict(
         schedule_type=ScheduleType.SLA_DRIVEN,
         schedule_config={"sla_seconds": 3600, "min_interval_seconds": 60},
-        last_run_queued_at=queued, last_run_completed_at=queued + timedelta(seconds=60),
-        last_run_duration_seconds=60, first_run_at=_FIRST,
+        last_run_queued_at=queued,
+        last_run_completed_at=queued + timedelta(seconds=60),
+        last_run_duration_seconds=60,
+        first_run_at=_FIRST,
     )
     assert next_run_time(**kwargs) == next_run_time(**kwargs) == queued + timedelta(seconds=3540)
 
@@ -145,19 +146,33 @@ def test_fixed_interval_after_a_run_that_never_completed_anchors_on_its_queue_ti
     assert result == queued + timedelta(seconds=600)
 
 
-def _pipeline(schedule_type=ScheduleType.FIXED_INTERVAL, config=None, status=PipelineStatus.ACTIVE,
-              max_retries=2, retry_delay_seconds=60):
+def _pipeline(
+    schedule_type=ScheduleType.FIXED_INTERVAL,
+    config=None,
+    status=PipelineStatus.ACTIVE,
+    max_retries=2,
+    retry_delay_seconds=60,
+):
     return SimpleNamespace(
-        schedule_type=schedule_type, schedule_config=config, status=status,
-        max_retries=max_retries, retry_delay_seconds=retry_delay_seconds, created_at=_FIRST,
-        restart_id=None, moved_at=None,
+        schedule_type=schedule_type,
+        schedule_config=config,
+        status=status,
+        max_retries=max_retries,
+        retry_delay_seconds=retry_delay_seconds,
+        created_at=_FIRST,
+        restart_id=None,
+        moved_at=None,
     )
 
 
 def _run(status, attempt=1, queued_at=None, started_at=None, completed_at=None, checkpoint_data=None):
     return SimpleNamespace(
-        status=status, attempt=attempt, queued_at=queued_at or _FIRST,
-        started_at=started_at, completed_at=completed_at, checkpoint_data=checkpoint_data,
+        status=status,
+        attempt=attempt,
+        queued_at=queued_at or _FIRST,
+        started_at=started_at,
+        completed_at=completed_at,
+        checkpoint_data=checkpoint_data,
     )
 
 
@@ -178,12 +193,9 @@ def test_a_finished_run_schedules_the_next_one_an_interval_after_it_completed():
 
 def test_sla_uses_the_last_runs_duration():
     start = _FIRST + timedelta(hours=1)
-    last = _run(RunStatus.SUCCEEDED, queued_at=start, started_at=start,
-                completed_at=start + timedelta(seconds=100))
+    last = _run(RunStatus.SUCCEEDED, queued_at=start, started_at=start, completed_at=start + timedelta(seconds=100))
 
-    plan = upcoming_run(
-        _pipeline(ScheduleType.SLA_DRIVEN, {"sla_seconds": 1000, "min_interval_seconds": 60}), last
-    )
+    plan = upcoming_run(_pipeline(ScheduleType.SLA_DRIVEN, {"sla_seconds": 1000, "min_interval_seconds": 60}), last)
 
     assert plan.at == start + timedelta(seconds=900)
 

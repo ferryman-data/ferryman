@@ -18,8 +18,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from xml.sax.saxutils import escape as xml_escape
 
-import psycopg2
 import fastavro
+import psycopg2
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
@@ -29,9 +29,9 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 from deltalake import DeltaTable, write_deltalake
 
+from ferryman.connectors import blob, endpoints
 from ferryman.connectors.base import JsonText, StreamLevel
 from ferryman.connectors.destinations.postgres import PostgresDestination
-from ferryman.connectors import blob, endpoints
 from ferryman.connectors.endpoints import Endpoint
 from ferryman.connectors.registry import ConnectorRegistry
 from ferryman.connectors.sources import azure_blob
@@ -41,7 +41,15 @@ from ferryman.db.models.connection import Connection
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.run_claim import RunClaim
-from ferryman.enums import DeleteStrategy, DiscoveryMode, PipelineStatus, ReadStrategy, RunStatus, ScheduleType, WriteMode
+from ferryman.enums import (
+    DeleteStrategy,
+    DiscoveryMode,
+    PipelineStatus,
+    ReadStrategy,
+    RunStatus,
+    ScheduleType,
+    WriteMode,
+)
 from ferryman.errors import PipelineConfigError
 from ferryman.worker.executor import RunExecutor
 
@@ -67,7 +75,8 @@ class _Response(io.BytesIO):
 FEED_CONTAINER = "$blobchangefeed"
 # A change feed record as far as the reader uses it.
 _FEED_SCHEMA = {
-    "type": "record", "name": "BlobChangeEvent",
+    "type": "record",
+    "name": "BlobChangeEvent",
     "fields": [
         {"name": "schemaVersion", "type": "int"},
         {"name": "topic", "type": "string"},
@@ -75,9 +84,17 @@ _FEED_SCHEMA = {
         {"name": "eventType", "type": "string"},
         {"name": "eventTime", "type": "string"},
         {"name": "id", "type": "string"},
-        {"name": "data", "type": {"type": "record", "name": "Data", "fields": [
-            {"name": "etag", "type": "string"}, {"name": "contentLength", "type": "long"},
-        ]}},
+        {
+            "name": "data",
+            "type": {
+                "type": "record",
+                "name": "Data",
+                "fields": [
+                    {"name": "etag", "type": "string"},
+                    {"name": "contentLength", "type": "long"},
+                ],
+            },
+        },
     ],
 }
 
@@ -117,7 +134,9 @@ class FakeStorage:
         date_header = {"Date": format_datetime(self.now, usegmt=True)}
         if not path:
             names = "".join(f"<Container><Name>{n}</Name></Container>" for n in sorted(self.containers))
-            return _Response(f"<EnumerationResults><Containers>{names}</Containers></EnumerationResults>".encode(), date_header)
+            return _Response(
+                f"<EnumerationResults><Containers>{names}</Containers></EnumerationResults>".encode(), date_header
+            )
         container, _, blob = path.partition("/")
         if container not in self.containers:
             return self._fail(404, "ContainerNotFound")
@@ -126,8 +145,12 @@ class FakeStorage:
             # A marker names where the next page starts, as Storage's do (opaque to the client).
             start_from = query.get("marker", query.get("startFrom"))
             names = sorted(
-                (n for n in blobs if n.startswith(query.get("prefix", ""))
-                 and (start_from is None or self.order(n) >= self.order(start_from))),
+                (
+                    n
+                    for n in blobs
+                    if n.startswith(query.get("prefix", ""))
+                    and (start_from is None or self.order(n) >= self.order(start_from))
+                ),
                 key=self.order,
             )
             if "delimiter" in query:
@@ -135,31 +158,41 @@ class FakeStorage:
                 prefix, cut = query.get("prefix", ""), query["delimiter"]
                 level = {}
                 for n in names:
-                    head, found, _ = n[len(prefix):].partition(cut)
+                    head, found, _ = n[len(prefix) :].partition(cut)
                     level[prefix + head + cut if found else n] = None
                 names = [n for n in level if start_from is None or self.order(n) >= self.order(start_from)]
             start = 0
             size = min(self.page_size, int(query.get("maxresults", 5000)))
-            page = names[start:start + size]
+            page = names[start : start + size]
             items = "".join(
                 f"<Blob><Name>{n}</Name><Properties><Last-Modified>{format_datetime(blobs[n][1], usegmt=True)}"
                 f"</Last-Modified><Etag>{blobs[n][2]}</Etag><Content-Length>{len(blobs[n][0])}</Content-Length>"
                 f"</Properties></Blob>"
-                if n in blobs else f"<BlobPrefix><Name>{n}</Name></BlobPrefix>"
+                if n in blobs
+                else f"<BlobPrefix><Name>{n}</Name></BlobPrefix>"
                 for n in page
             )
             marker = (
-                f"<NextMarker>{xml_escape(names[start + size])}</NextMarker>" if start + size < len(names) else "<NextMarker/>"
+                f"<NextMarker>{xml_escape(names[start + size])}</NextMarker>"
+                if start + size < len(names)
+                else "<NextMarker/>"
             )
-            return _Response(f"<EnumerationResults><Blobs>{items}</Blobs>{marker}</EnumerationResults>".encode(), date_header)
+            return _Response(
+                f"<EnumerationResults><Blobs>{items}</Blobs>{marker}</EnumerationResults>".encode(), date_header
+            )
         if blob not in blobs:
             return self._fail(404, "BlobNotFound", head=method == "HEAD")
         if method == "HEAD":
             body, modified, etag = blobs[blob]
-            return _Response(b"", {
-                **date_header, "Last-Modified": format_datetime(modified, usegmt=True),
-                "Content-Length": str(len(body)), "ETag": f'"{etag}"',
-            })
+            return _Response(
+                b"",
+                {
+                    **date_header,
+                    "Last-Modified": format_datetime(modified, usegmt=True),
+                    "Content-Length": str(len(body)),
+                    "ETag": f'"{etag}"',
+                },
+            )
         if self.on_get:
             self.on_get(blob)
         body, _, etag = blobs[blob]
@@ -167,7 +200,7 @@ class FakeStorage:
             return self._fail(412, "ConditionNotMet")
         if "x-ms-range" in headers:
             first, last = headers["x-ms-range"].removeprefix("bytes=").split("-")
-            body = body[int(first):int(last) + 1]
+            body = body[int(first) : int(last) + 1]
         return _Response(body, date_header)
 
     @staticmethod
@@ -187,11 +220,14 @@ class FakeStorage:
         if on_since is not None:
             first = on_since.replace(minute=0, second=0, microsecond=0)
             feed[f"idx/segments/{first:%Y/%m/%d/%H%M}/meta.json"] = (
-                json.dumps({"version": 0, "begin": first.isoformat(), "chunkFilePaths": []}).encode(), self.now, "0xM",
+                json.dumps({"version": 0, "begin": first.isoformat(), "chunkFilePaths": []}).encode(),
+                self.now,
+                "0xM",
             )
         feed["meta/segments.json"] = (
             json.dumps({"version": 0, "lastConsumable": last_consumable.isoformat().replace("+00:00", "Z")}).encode(),
-            self.now, "0xSEGMENTS",
+            self.now,
+            "0xSEGMENTS",
         )
         feed["idx/segments/1601/01/01/0000/meta.json"] = (b"{}", self.now, "0xMARKER")
         hours: dict[datetime, list] = {}
@@ -201,16 +237,31 @@ class FakeStorage:
             )
         for begin, records in hours.items():
             folder = f"log/00/{begin:%Y/%m/%d/%H%M}/"
-            manifest = {"version": 0, "begin": begin.isoformat(), "intervalSecs": 3600, "status": "Finalized",
-                        "chunkFilePaths": [f"{FEED_CONTAINER}/{folder}"]}
+            manifest = {
+                "version": 0,
+                "begin": begin.isoformat(),
+                "intervalSecs": 3600,
+                "status": "Finalized",
+                "chunkFilePaths": [f"{FEED_CONTAINER}/{folder}"],
+            }
             feed[f"idx/segments/{begin:%Y/%m/%d/%H%M}/meta.json"] = (json.dumps(manifest).encode(), self.now, "0xM")
             out = io.BytesIO()
-            fastavro.writer(out, _FEED_SCHEMA, [
-                {"schemaVersion": 1, "topic": "/subscriptions/s", "eventType": kind, "eventTime": when.isoformat(),
-                 "subject": f"/blobServices/default/containers/{c}/blobs/{name}", "id": str(uuid.uuid4()),
-                 "data": {"etag": "0x1", "contentLength": 1}}
-                for when, kind, name, c in records
-            ])
+            fastavro.writer(
+                out,
+                _FEED_SCHEMA,
+                [
+                    {
+                        "schemaVersion": 1,
+                        "topic": "/subscriptions/s",
+                        "eventType": kind,
+                        "eventTime": when.isoformat(),
+                        "subject": f"/blobServices/default/containers/{c}/blobs/{name}",
+                        "id": str(uuid.uuid4()),
+                        "data": {"etag": "0x1", "contentLength": 1},
+                    }
+                    for when, kind, name, c in records
+                ],
+            )
             feed[f"{folder}00000.avro"] = (out.getvalue(), self.now, "0xC")
 
 
@@ -268,10 +319,13 @@ def test_a_whole_sas_url_is_taken_for_its_query_string(storage):
     assert urllib.parse.urlsplit(storage.requests[-1][0]).query.endswith(SAS)
 
 
-@pytest.mark.parametrize("config, match", [
-    ({"sas_token": "not-a-sas"}, "query string"),
-    ({"account": "evil.com/x"}, "storage account"),
-])
+@pytest.mark.parametrize(
+    "config, match",
+    [
+        ({"sas_token": "not-a-sas"}, "query string"),
+        ({"account": "evil.com/x"}, "storage account"),
+    ],
+)
 def test_connect_refuses_a_bad_config_before_any_request(storage, config, match):
     with pytest.raises(PipelineConfigError, match=match):
         _source(config)
@@ -311,16 +365,22 @@ def https_storage(storage, mocker, tmp_path):
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, HOST)])
     now = datetime.now(timezone.utc)
     cert = (
-        x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
-        .serial_number(1).not_valid_before(now - timedelta(hours=1)).not_valid_after(now + timedelta(hours=1))
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(1)
+        .not_valid_before(now - timedelta(hours=1))
+        .not_valid_after(now + timedelta(hours=1))
         .add_extension(x509.SubjectAlternativeName([x509.DNSName(HOST)]), critical=False)
         .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
         .sign(key, hashes.SHA256())
     )
     cert_file, key_file = tmp_path / "cert.pem", tmp_path / "key.pem"
     cert_file.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
-    key_file.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
-                                           serialization.NoEncryption()))
+    key_file.write_bytes(
+        key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+    )
     storage.fail_next, storage.connections = [], 0
 
     class Handler(http.server.BaseHTTPRequestHandler):
@@ -362,9 +422,15 @@ def https_storage(storage, mocker, tmp_path):
     threading.Thread(target=server.serve_forever, daemon=True).start()
     storage.port, storage.ca = server.server_address[1], str(cert_file)
     mocker.patch.object(azure_blob, "check_endpoint", return_value=Endpoint("127.0.0.1", False))
-    mocker.patch.object(blob, "pinned_pool", functools.partial(
-        endpoints.pinned_pool, port=server.server_address[1], ca_certs=str(cert_file),
-    ))
+    mocker.patch.object(
+        blob,
+        "pinned_pool",
+        functools.partial(
+            endpoints.pinned_pool,
+            port=server.server_address[1],
+            ca_certs=str(cert_file),
+        ),
+    )
     mocker.patch.object(blob, "_BACKOFF_SECONDS", 0)
     yield storage
     server.shutdown()
@@ -444,8 +510,14 @@ def test_without_a_container_a_read_asks_for_one(storage):
 
 
 def test_folders_are_every_folder_holding_data_files(storage):
-    for name in ["sales/2026/a.csv", "sales/b.CSV", "logs/x.jsonl", "notes/readme.txt", "sales/_temporary/c.csv",
-                 "top.csv"]:
+    for name in [
+        "sales/2026/a.csv",
+        "sales/b.CSV",
+        "logs/x.jsonl",
+        "notes/readme.txt",
+        "sales/_temporary/c.csv",
+        "top.csv",
+    ]:
         storage.put(name, b"a\n1\n", NOW)
     assert _source().list_streams() == ["*", "logs", "sales", "sales/2026"]
 
@@ -463,7 +535,9 @@ def test_the_folders_files_are_read_recursively_oldest_first_skipping_markers(st
     storage.put("salesforce/x.csv", b"id\n8\n", NOW)
     rows = _rows(_source())
     assert [(r["id"], r["_file"], r["_file_row"]) for r in rows] == [
-        ("1", "sales/old.csv", 1), ("2", "sales/old.csv", 2), ("3", "sales/2026/new.csv", 1),
+        ("1", "sales/old.csv", 1),
+        ("2", "sales/old.csv", 2),
+        ("3", "sales/2026/new.csv", 1),
     ]
     assert rows[0]["_file_modified_at"] == NOW - timedelta(days=2)
 
@@ -484,7 +558,11 @@ def test_a_mixed_folder_is_read_one_format_at_a_time(storage):
     assert detected.discover("sales").read_options["file_format"] == "csv"
     assert [r["id"] for r in _rows(detected)] == ["1", "2"]
     chosen = _source(options={"file_format": "jsonl"})
-    assert chosen.discover("sales").read_options == {"file_format": "jsonl", "file_discovery": "listing", "json_columns": "fields"}
+    assert chosen.discover("sales").read_options == {
+        "file_format": "jsonl",
+        "file_discovery": "listing",
+        "json_columns": "fields",
+    }
     assert [r["id"] for r in _rows(chosen)] == [3]
 
 
@@ -506,8 +584,14 @@ def test_the_folder_picker_looks_through_a_bounded_listing_but_a_read_takes_ever
 
 
 def test_a_level_lists_only_its_own_folders_in_one_request(storage):
-    for name in ["sales/2026/a.csv", "sales/2025/b.csv", "sales/_temporary/c.csv", "logs/x.jsonl",
-                 "notes/readme.txt", "top.csv"]:
+    for name in [
+        "sales/2026/a.csv",
+        "sales/2025/b.csv",
+        "sales/_temporary/c.csv",
+        "logs/x.jsonl",
+        "notes/readme.txt",
+        "top.csv",
+    ]:
         storage.put(name, b"a\n1\n", NOW)
     source = _source()
     storage.requests.clear()
@@ -621,11 +705,15 @@ def test_file_names_containing_picks_a_folders_files_by_name(storage):
     source = _source(options={"file_name_contains": "_UserAdded_"})
     schema = source.discover("*")
     assert schema.read_options == {
-        "file_format": "json", "file_name_contains": "_UserAdded_", "file_discovery": "listing", "json_columns": "fields",
+        "file_format": "json",
+        "file_name_contains": "_UserAdded_",
+        "file_discovery": "listing",
+        "json_columns": "fields",
     }
     assert {k for k in schema.columns if not k.startswith("_")} == {"user"}
     assert [(r["user"], r["_file"]) for r in _rows(source, "*")] == [
-        (1, "2026/05/04/a_UserAdded_1.json"), (2, "2026/05/05/c_UserAdded_2.json"),
+        (1, "2026/05/04/a_UserAdded_1.json"),
+        (2, "2026/05/05/c_UserAdded_2.json"),
     ]
     assert [r["skill"] for r in _rows(_source(options={"file_name_contains": "_SkillAdded_"}), "*")] == ["x"]
     assert len(_rows(_source(options={"file_name_contains": ""}), "*")) == 4
@@ -670,8 +758,11 @@ def test_csv_columns_are_text_with_the_file_columns_and_only_modified_time_as_cu
     storage.put("sales/a.csv", "﻿id,name\n1,Zoë\n".encode(), NOW - timedelta(hours=1))
     schema = _source().discover("sales")
     assert schema.columns == {
-        "id": "text", "name": "text",
-        "_file": "text", "_file_row": "bigint", "_file_modified_at": "timestamp with time zone",
+        "id": "text",
+        "name": "text",
+        "_file": "text",
+        "_file_row": "bigint",
+        "_file_modified_at": "timestamp with time zone",
     }
     assert schema.not_null == {"_file", "_file_row", "_file_modified_at"}
     assert schema.cursor_columns == ["_file_modified_at"]
@@ -680,8 +771,12 @@ def test_csv_columns_are_text_with_the_file_columns_and_only_modified_time_as_cu
     assert schema.cdc is False
     # What it was read with, so the wizard can show it and a pipeline can keep it.
     assert schema.read_options == {
-        "file_format": "csv", "file_discovery": "listing", "csv_delimiter": "comma", "csv_header": True,
-        "csv_quote": "double", "csv_encoding": "utf-8",
+        "file_format": "csv",
+        "file_discovery": "listing",
+        "csv_delimiter": "comma",
+        "csv_header": True,
+        "csv_quote": "double",
+        "csv_encoding": "utf-8",
     }
 
 
@@ -691,16 +786,23 @@ def test_csv_values_quoting_empty_fields_and_the_delimiter(storage):
     assert [(r["id"], r["note"]) for r in rows] == [("1", 'a;b "c"'), ("2", None)]
 
 
-@pytest.mark.parametrize("options, body, expected", [
-    ({"csv_delimiter": "custom", "csv_custom_delimiter": "~"}, b"id~note\n1~a,b\n", [{"id": "1", "note": "a,b"}]),
-    ({"csv_delimiter": "tab"}, b"id\tnote\n1\ta b\n", [{"id": "1", "note": "a b"}]),
-    ({"csv_quote": "single"}, b"id,note\n1,'a,b'\n", [{"id": "1", "note": "a,b"}]),
-    ({"csv_quote": "none"}, b'id,note\n1,"a"\n', [{"id": "1", "note": '"a"'}]),
-    ({"csv_header": False}, b"1,a\n2,b\n", [{"column_1": "1", "column_2": "a"}, {"column_1": "2", "column_2": "b"}]),
-    ({"csv_encoding": "latin-1"}, "id,name\n1,Zoë\n".encode("latin-1"), [{"id": "1", "name": "Zoë"}]),
-    ({"csv_encoding": "windows-1252"}, "id,name\n1,€5\n".encode("cp1252"), [{"id": "1", "name": "€5"}]),
-    ({"csv_encoding": "utf-16"}, "id,name\n1,Zoë\n".encode("utf-16"), [{"id": "1", "name": "Zoë"}]),
-])
+@pytest.mark.parametrize(
+    "options, body, expected",
+    [
+        ({"csv_delimiter": "custom", "csv_custom_delimiter": "~"}, b"id~note\n1~a,b\n", [{"id": "1", "note": "a,b"}]),
+        ({"csv_delimiter": "tab"}, b"id\tnote\n1\ta b\n", [{"id": "1", "note": "a b"}]),
+        ({"csv_quote": "single"}, b"id,note\n1,'a,b'\n", [{"id": "1", "note": "a,b"}]),
+        ({"csv_quote": "none"}, b'id,note\n1,"a"\n', [{"id": "1", "note": '"a"'}]),
+        (
+            {"csv_header": False},
+            b"1,a\n2,b\n",
+            [{"column_1": "1", "column_2": "a"}, {"column_1": "2", "column_2": "b"}],
+        ),
+        ({"csv_encoding": "latin-1"}, "id,name\n1,Zoë\n".encode("latin-1"), [{"id": "1", "name": "Zoë"}]),
+        ({"csv_encoding": "windows-1252"}, "id,name\n1,€5\n".encode("cp1252"), [{"id": "1", "name": "€5"}]),
+        ({"csv_encoding": "utf-16"}, "id,name\n1,Zoë\n".encode("utf-16"), [{"id": "1", "name": "Zoë"}]),
+    ],
+)
 def test_csv_settings_come_from_the_pipeline(storage, options, body, expected):
     storage.put("sales/a.csv", body, NOW - timedelta(hours=1))
     rows = _rows(_source(options={"file_format": "csv", **options}))
@@ -730,13 +832,16 @@ def test_a_custom_delimiter_is_one_character_other_than_a_line_break_or_the_quot
         source.discover("sales")
 
 
-@pytest.mark.parametrize("body, match", [
-    (b"id,name\n1\n", "line 2: 1 fields where the first row has 2"),
-    (b"id,id\n1,2\n", "name every column once"),
-    (b"id\n\xff\n", "utf-8 CSV"),
-    (b'id,note,n\n1,"oops,2\n3,ok,4\n', "line 3 isn't readable as utf-8 CSV: unexpected end of data"),
-    (b'id,n\n1,"a"b\n', "line 2 isn't readable as utf-8 CSV: ',' expected after"),
-])
+@pytest.mark.parametrize(
+    "body, match",
+    [
+        (b"id,name\n1\n", "line 2: 1 fields where the first row has 2"),
+        (b"id,id\n1,2\n", "name every column once"),
+        (b"id\n\xff\n", "utf-8 CSV"),
+        (b'id,note,n\n1,"oops,2\n3,ok,4\n', "line 3 isn't readable as utf-8 CSV: unexpected end of data"),
+        (b'id,n\n1,"a"b\n', "line 2 isn't readable as utf-8 CSV: ',' expected after"),
+    ],
+)
 def test_an_unreadable_csv_is_a_config_error_naming_the_file(storage, body, match):
     storage.put("sales/a.csv", body, NOW - timedelta(hours=1))
     source = _source()
@@ -780,8 +885,13 @@ def test_json_lines_types_come_from_the_values(storage):
     source = _source()
     schema = source.discover("events")
     assert {k: v for k, v in schema.columns.items() if not k.startswith("_")} == {
-        "id": "bigint", "price": "numeric", "ok": "boolean", "name": "text", "tags": "jsonb",
-        "mixed": "text", "empty": "text",
+        "id": "bigint",
+        "price": "numeric",
+        "ok": "boolean",
+        "name": "text",
+        "tags": "jsonb",
+        "mixed": "text",
+        "empty": "text",
     }
     first, second = _rows(source, "events")
     assert first["price"] == Decimal("0.1") and second["price"] == 2
@@ -823,11 +933,14 @@ def test_a_column_the_newest_files_lack_never_fails_a_read_with_a_column_list(st
     assert sorted(r["id"] for r in _rows(source)) == ["1", "2"]
 
 
-@pytest.mark.parametrize("line, match", [
-    (b"[1, 2]", "line 1 is not a JSON object"),
-    (b'{"a": NaN}', "line 1 isn't JSON"),
-    (b"{nope", "line 1 isn't JSON"),
-])
+@pytest.mark.parametrize(
+    "line, match",
+    [
+        (b"[1, 2]", "line 1 is not a JSON object"),
+        (b'{"a": NaN}', "line 1 isn't JSON"),
+        (b"{nope", "line 1 isn't JSON"),
+    ],
+)
 def test_a_line_that_isnt_a_json_object_is_a_config_error(storage, line, match):
     storage.put("events/a.ndjson", line, NOW - timedelta(hours=1))
     with pytest.raises(PipelineConfigError, match=match):
@@ -838,14 +951,20 @@ def test_a_line_that_isnt_a_json_object_is_a_config_error(storage, line, match):
 
 
 def test_a_json_file_is_one_row_typed_like_json_lines(storage):
-    storage.put("events/a.json", "\ufeff{\n  \"id\": 1,\n  \"price\": 0.10,\n  \"tags\": {\"x\": [1]}\n}\n".encode(),
-                NOW - timedelta(hours=2))
+    storage.put(
+        "events/a.json",
+        '\ufeff{\n  "id": 1,\n  "price": 0.10,\n  "tags": {"x": [1]}\n}\n'.encode(),
+        NOW - timedelta(hours=2),
+    )
     storage.put("events/b.json", b'{"id": 2, "price": 3, "ok": true}', NOW - timedelta(hours=1))
     source = _source()
     schema = source.discover("events")
     assert schema.read_options == {"file_format": "json", "file_discovery": "listing", "json_columns": "fields"}
     assert {k: v for k, v in schema.columns.items() if not k.startswith("_")} == {
-        "id": "bigint", "price": "numeric", "tags": "jsonb", "ok": "boolean",
+        "id": "bigint",
+        "price": "numeric",
+        "tags": "jsonb",
+        "ok": "boolean",
     }
     first, second = _rows(source, "events")
     assert (first["id"], first["price"], first["_file_row"]) == (1, Decimal("0.10"), 1)
@@ -861,7 +980,10 @@ def test_json_read_whole_is_one_payload_column_whatever_fields_each_object_has(s
     source = _source(options={"file_format": "json", "json_columns": "payload"})
     schema = source.discover("*")
     assert schema.columns == {
-        "payload": "jsonb", "_file": "text", "_file_row": "bigint", "_file_modified_at": "timestamp with time zone",
+        "payload": "jsonb",
+        "_file": "text",
+        "_file_row": "bigint",
+        "_file_modified_at": "timestamp with time zone",
     }
     assert schema.read_options == {"file_format": "json", "file_discovery": "listing", "json_columns": "payload"}
     rows = _rows(source, "*")
@@ -880,11 +1002,14 @@ def test_a_folder_of_json_read_whole_is_never_sampled(storage):
     assert not any("events/a.json" in url for url, _ in storage.requests)
 
 
-@pytest.mark.parametrize("body, match", [
-    (b'[{"id": 1}]', "isn't one JSON object: a .json file is read as one row"),
-    (b'{"id": 1}\n{"id": 2}\n', "Extra data.*named .jsonl"),
-    (b'{"a": NaN}', "isn't one JSON object"),
-])
+@pytest.mark.parametrize(
+    "body, match",
+    [
+        (b'[{"id": 1}]', "isn't one JSON object: a .json file is read as one row"),
+        (b'{"id": 1}\n{"id": 2}\n', "Extra data.*named .jsonl"),
+        (b'{"a": NaN}', "isn't one JSON object"),
+    ],
+)
 def test_a_json_file_that_isnt_one_object_is_a_config_error_naming_it(storage, body, match):
     storage.put("events/a.json", body, NOW - timedelta(hours=1))
     with pytest.raises(PipelineConfigError, match=f"events/a.json {match}" if match.startswith("isn't") else match):
@@ -919,22 +1044,29 @@ def test_parquet_types_and_values_read_in_ranges_or_fetched_whole(storage, mocke
     # large one in ranges as it goes.
     if not fetched_ahead:
         mocker.patch.object(azure_blob, "_PREFETCH_FILE_BYTES", 0)
-    table = pa.table({
-        "id": pa.array([1, 2], pa.int32()),
-        "amount": pa.array([Decimal("1.50"), None], pa.decimal128(10, 2)),
-        "at": pa.array([1_700_000_000_123_456_789, 0], pa.timestamp("ns", tz="UTC")),
-        "day": pa.array([date(2026, 1, 2), None], pa.date32()),
-        "tags": pa.array([["a"], []], pa.list_(pa.string())),
-        "label": pa.array(["x", "y"]).dictionary_encode(),
-        "big": pa.array([2**64 - 1, 0], pa.uint64()),
-    })
+    table = pa.table(
+        {
+            "id": pa.array([1, 2], pa.int32()),
+            "amount": pa.array([Decimal("1.50"), None], pa.decimal128(10, 2)),
+            "at": pa.array([1_700_000_000_123_456_789, 0], pa.timestamp("ns", tz="UTC")),
+            "day": pa.array([date(2026, 1, 2), None], pa.date32()),
+            "tags": pa.array([["a"], []], pa.list_(pa.string())),
+            "label": pa.array(["x", "y"]).dictionary_encode(),
+            "big": pa.array([2**64 - 1, 0], pa.uint64()),
+        }
+    )
     storage.put("facts/part-0.parquet", _parquet(table, row_group_size=1), NOW - timedelta(hours=1))
     source = _source()
     schema = source.discover("facts")
     sampled = len(storage.requests)
     assert {k: v for k, v in schema.columns.items() if not k.startswith("_")} == {
-        "id": "integer", "amount": "numeric(10,2)", "at": "timestamp with time zone", "day": "date",
-        "tags": "jsonb", "label": "text", "big": "numeric(20,0)",
+        "id": "integer",
+        "amount": "numeric(10,2)",
+        "at": "timestamp with time zone",
+        "day": "date",
+        "tags": "jsonb",
+        "label": "text",
+        "big": "numeric(20,0)",
     }
     first, second = _rows(source, "facts")
     assert first["id"] == 1 and first["amount"] == Decimal("1.50") and second["amount"] is None
@@ -1046,7 +1178,9 @@ def test_a_file_fetched_ahead_past_the_cap_never_fails_the_run(storage, monkeypa
     storage.put("sales/b.csv", b"id\n3\n", t - timedelta(minutes=1))
     source = _source()
     source.discover("sales")
-    storage.on_get = lambda name: (_ for _ in ()).throw(ConnectionError("unreachable")) if name == "sales/b.csv" else None
+    storage.on_get = lambda name: (
+        (_ for _ in ()).throw(ConnectionError("unreachable")) if name == "sales/b.csv" else None
+    )
     state = {**_incremental(), "row_limit": 2, "key_columns": ["_file"]}
     assert [r["id"] for r in _rows(source, state=state)] == ["1", "2"]
     assert source.resume_position() == {"cursor": t - timedelta(minutes=2), "key": ["sales/a.csv"]}
@@ -1057,7 +1191,9 @@ def test_a_large_file_is_read_as_it_streams_among_files_fetched_ahead(storage, m
     mocker.patch.object(azure_blob, "_PREFETCH_FILE_BYTES", 10)
     t = NOW - timedelta(hours=1)
     storage.put("sales/a.csv", b"id\n1\n", t - timedelta(minutes=3))
-    storage.put("sales/b.csv", b"id\n" + b"\n".join(str(i).encode() for i in range(2, 2000)) + b"\n", t - timedelta(minutes=2))
+    storage.put(
+        "sales/b.csv", b"id\n" + b"\n".join(str(i).encode() for i in range(2, 2000)) + b"\n", t - timedelta(minutes=2)
+    )
     storage.put("sales/c.csv", b"id\n2000\n", t - timedelta(minutes=1))
     source = _source()
     assert [int(r["id"]) for r in _rows(source)] == list(range(1, 2001))
@@ -1155,14 +1291,17 @@ def test_one_range_or_a_limit_lists_page_after_page(storage):
     assert not any("startFrom=" in u for u, _ in storage.requests)
 
 
-@pytest.mark.parametrize(("low", "high", "expected"), [
-    ("p/a", None, "p/n"),            # the middle of the letters that follow
-    ("p/a5", "p/a9", "p/a7"),        # between two digits, a digit
-    ("p/a", "p/c", "p/b"),           # between the two
-    ("p/ab", "p/ac", "p/abc"),       # nothing between: a name after the lower one
-    ("p/z", None, "p/zc"),           # past the last character: deeper
-    ("p/a", "p/a0", None),           # nothing at all between
-])
+@pytest.mark.parametrize(
+    ("low", "high", "expected"),
+    [
+        ("p/a", None, "p/n"),  # the middle of the letters that follow
+        ("p/a5", "p/a9", "p/a7"),  # between two digits, a digit
+        ("p/a", "p/c", "p/b"),  # between the two
+        ("p/ab", "p/ac", "p/abc"),  # nothing between: a name after the lower one
+        ("p/z", None, "p/zc"),  # past the last character: deeper
+        ("p/a", "p/a0", None),  # nothing at all between
+    ],
+)
 def test_a_split_point_lies_between_its_bounds(low, high, expected):
     alphabet = sorted("0abcmyz")
     assert blob._between(low, high, "p/", alphabet) == expected
@@ -1478,8 +1617,12 @@ def test_a_read_after_a_part_that_stopped_between_files_of_one_time_reads_the_re
     place = part.discovery_checkpoint()
     for state in (
         {**_incremental(t.isoformat(), inclusive=False), "partial_watermark": True},
-        {**_incremental(t.isoformat(), inclusive=False), "partial_watermark": True, "row_limit": 5,
-         "key_columns": ["_file_path", "_row_number"]},
+        {
+            **_incremental(t.isoformat(), inclusive=False),
+            "partial_watermark": True,
+            "row_limit": 5,
+            "key_columns": ["_file_path", "_row_number"],
+        },
     ):
         source = _source()
         source.discovery_position = place
@@ -1526,14 +1669,17 @@ def test_the_feed_finds_the_folders_new_files_without_listing_it(storage):
     storage.put("sales/old.csv", b"id\n0\n", NOW - timedelta(days=30))  # unchanged: no record
     storage.put("other/c.csv", b"id\n3\n", t)
     storage.put("sales/x.csv", b"id\n4\n", t, container="elsewhere")
-    storage.feed([
-        (t, "BlobCreated", "sales/a.csv"),
-        (t + timedelta(minutes=1), "BlobCreated", "sales/b.csv"),
-        (t, "BlobCreated", "other/c.csv"),
-        (t, "BlobCreated", "sales/x.csv", "elsewhere"),
-        (t, "BlobDeleted", "sales/gone.csv"),
-        (t, "Control", "sales/a.csv"),
-    ], CONSUMABLE)
+    storage.feed(
+        [
+            (t, "BlobCreated", "sales/a.csv"),
+            (t + timedelta(minutes=1), "BlobCreated", "sales/b.csv"),
+            (t, "BlobCreated", "other/c.csv"),
+            (t, "BlobCreated", "sales/x.csv", "elsewhere"),
+            (t, "BlobDeleted", "sales/gone.csv"),
+            (t, "Control", "sales/a.csv"),
+        ],
+        CONSUMABLE,
+    )
     source = _by_feed(PLACE)
     assert [r["id"] for r in _rows(source, state=_incremental())] == ["1", "2"]
     assert _folder_listings(storage) == []
@@ -1554,7 +1700,9 @@ def test_a_file_changed_too_close_to_the_newest_consumable_segment_waits(storage
     place = source.discovery_checkpoint()
     # An hour on, the feed has caught up and the next run takes it.
     storage.now = NOW + timedelta(hours=1)
-    storage.feed([(early, "BlobCreated", "sales/a.csv"), (late, "BlobCreated", "sales/b.csv")], NOW + timedelta(minutes=50))
+    storage.feed(
+        [(early, "BlobCreated", "sales/a.csv"), (late, "BlobCreated", "sales/b.csv")], NOW + timedelta(minutes=50)
+    )
     later = _by_feed(place)
     assert [r["id"] for r in _rows(later, state=_incremental(early.isoformat()))] == ["2"]
     assert later.discovery_checkpoint()["from"] == (NOW + timedelta(minutes=20)).isoformat()
@@ -1693,7 +1841,9 @@ def test_a_feed_that_is_off_is_a_config_error_saying_how_to_turn_it_on(storage):
 def test_a_feed_the_sign_in_can_t_read_is_refused_and_retried(storage, mocker):
     storage.put("sales/a.csv", b"id\n1\n", NOW - timedelta(hours=1))
     source = _by_feed(PLACE)
-    mocker.patch.object(source._service, "read", side_effect=blob._Refused("Azure Storage refused the request: No", 403))
+    mocker.patch.object(
+        source._service, "read", side_effect=blob._Refused("Azure Storage refused the request: No", 403)
+    )
     with pytest.raises(ConnectionError, match=r"read and list on the \$blobchangefeed container") as exc:
         source.discover("sales")
     assert not isinstance(exc.value, PipelineConfigError)
@@ -1738,7 +1888,9 @@ def test_the_feed_s_columns_are_the_last_runs_widened_by_the_new_files(storage):
     source = _by_feed(position, {"file_format": "jsonl"})
     schema = source.discover("sales")
     assert {k: v for k, v in schema.columns.items() if not k.startswith("_")} == {
-        "id": "bigint", "gone": "text", "extra": "text",
+        "id": "bigint",
+        "gone": "text",
+        "extra": "text",
     }
     (row,) = _rows(source, state=_incremental())
     assert row["gone"] is None and row["extra"] == "x"
@@ -1803,7 +1955,9 @@ def delta(storage, tmp_path, mocker):
 
 def _orders(path, ids, mode="append", regions=None):
     write_deltalake(
-        str(path), pa.table({"id": ids, "region": regions or ["eu"] * len(ids)}), mode=mode,
+        str(path),
+        pa.table({"id": ids, "region": regions or ["eu"] * len(ids)}),
+        mode=mode,
         partition_by=["region"] if mode == "overwrite" else None,
     )
 
@@ -1857,9 +2011,15 @@ def _cursor(column, value, inclusive=True):
 
 def _changes(path):
     t = [datetime(2026, 1, d, 9, tzinfo=timezone.utc) for d in (1, 2, 3)]
-    write_deltalake(str(path), pa.table({
-        "id": [1, 2, 3, 4], "updated_at": pa.array([t[0], t[1], t[2], None], pa.timestamp("us", "UTC")),
-    }))
+    write_deltalake(
+        str(path),
+        pa.table(
+            {
+                "id": [1, 2, 3, 4],
+                "updated_at": pa.array([t[0], t[1], t[2], None], pa.timestamp("us", "UTC")),
+            }
+        ),
+    )
     return t
 
 
@@ -1875,33 +2035,61 @@ def test_incremental_reads_the_rows_its_cursor_selects_and_those_without_one(del
     assert {r["_delta_version"] for r in _rows(source)} == {0}
 
 
-@pytest.mark.parametrize("column, values, watermark, expected", [
-    ("n", pa.array([1, 2, 3], pa.int32()), 2, [2, 3]),
-    ("amount", pa.array([Decimal("1.10"), Decimal("2.25"), Decimal("4.00")], pa.decimal128(10, 2)), "2.25", [2, 3]),
-    ("ratio", [0.1, 0.2, 0.30000000000000004], 0.2, [2, 3]),
-    ("code", ["a", "b'x", "c"], "b'x", [2, 3]),
-    ("day", [date(2026, 1, 1), date(2026, 1, 2), date(2026, 1, 3)], "2026-01-02", [2, 3]),
-    ("local", pa.array([datetime(2026, 1, 1), datetime(2026, 1, 2, 5, 30), datetime(2026, 1, 3)], pa.timestamp("us")),
-     "2026-01-02T05:30:00", [2, 3]),
-    ("at", pa.array([datetime(2026, 1, 1, tzinfo=timezone.utc), datetime(2026, 1, 2, 5, 30, 0, 123456, tzinfo=timezone.utc),
-                     datetime(2026, 1, 3, tzinfo=timezone.utc)], pa.timestamp("us", "UTC")),
-     "2026-01-02T07:30:00.123456+02:00", [2, 3]),
-    ('we"ird', ["a", "b", "c"], "b", [2, 3]),
-])
+@pytest.mark.parametrize(
+    "column, values, watermark, expected",
+    [
+        ("n", pa.array([1, 2, 3], pa.int32()), 2, [2, 3]),
+        ("amount", pa.array([Decimal("1.10"), Decimal("2.25"), Decimal("4.00")], pa.decimal128(10, 2)), "2.25", [2, 3]),
+        ("ratio", [0.1, 0.2, 0.30000000000000004], 0.2, [2, 3]),
+        ("code", ["a", "b'x", "c"], "b'x", [2, 3]),
+        ("day", [date(2026, 1, 1), date(2026, 1, 2), date(2026, 1, 3)], "2026-01-02", [2, 3]),
+        (
+            "local",
+            pa.array([datetime(2026, 1, 1), datetime(2026, 1, 2, 5, 30), datetime(2026, 1, 3)], pa.timestamp("us")),
+            "2026-01-02T05:30:00",
+            [2, 3],
+        ),
+        (
+            "at",
+            pa.array(
+                [
+                    datetime(2026, 1, 1, tzinfo=timezone.utc),
+                    datetime(2026, 1, 2, 5, 30, 0, 123456, tzinfo=timezone.utc),
+                    datetime(2026, 1, 3, tzinfo=timezone.utc),
+                ],
+                pa.timestamp("us", "UTC"),
+            ),
+            "2026-01-02T07:30:00.123456+02:00",
+            [2, 3],
+        ),
+        ('we"ird', ["a", "b", "c"], "b", [2, 3]),
+    ],
+)
 def test_a_watermark_of_each_orderable_type_is_read_back_as_that_type(delta, column, values, watermark, expected):
     write_deltalake(str(delta("t")), pa.table({"id": [1, 2, 3], column: values}))
     assert sorted(r["id"] for r in _rows(_source(), "t", state=_cursor(column, watermark))) == expected
 
 
 def test_the_cursor_is_one_of_the_tables_own_columns_that_order(delta):
-    write_deltalake(str(delta("t")), pa.table({
-        "id": [1], "flag": [True], "blob": [b"x"], "meta": [{"a": 1}], "at": pa.array([1], pa.timestamp("us", "UTC")),
-    }))
+    write_deltalake(
+        str(delta("t")),
+        pa.table(
+            {
+                "id": [1],
+                "flag": [True],
+                "blob": [b"x"],
+                "meta": [{"a": 1}],
+                "at": pa.array([1], pa.timestamp("us", "UTC")),
+            }
+        ),
+    )
     source = _source()
     schema = source.discover("t")
     assert schema.cursor_columns == ["id", "at"]
     pipeline = SimpleNamespace(
-        stream="t", read_strategy=ReadStrategy.INCREMENTAL, read_config={"cursor_column": "_delta_version"},
+        stream="t",
+        read_strategy=ReadStrategy.INCREMENTAL,
+        read_config={"cursor_column": "_delta_version"},
         primary_key_columns=["id"],
     )
     # The version is the same on every row a run reads, so it can't be a cursor.
@@ -1928,9 +2116,16 @@ def test_deletion_vector_and_column_mapped_tables_are_read_incrementally(delta):
 def test_an_incremental_read_skips_the_files_its_cursor_rules_out(delta):
     path = delta("t")
     for day in (1, 2, 3):
-        write_deltalake(str(path), pa.table({
-            "id": [day], "at": pa.array([datetime(2026, 1, day, tzinfo=timezone.utc)], pa.timestamp("us", "UTC")),
-        }), mode="append")
+        write_deltalake(
+            str(path),
+            pa.table(
+                {
+                    "id": [day],
+                    "at": pa.array([datetime(2026, 1, day, tzinfo=timezone.utc)], pa.timestamp("us", "UTC")),
+                }
+            ),
+            mode="append",
+        )
     actions = pa.table(DeltaTable(str(path)).get_add_actions(flatten=True)).to_pylist()
     oldest = min(actions, key=lambda a: a["min.at"])
     (path / oldest["path"]).write_bytes(b"not parquet")  # opening it would fail the read
@@ -1958,7 +2153,9 @@ _KINDS = ["DELETE", "UPDATE", "INSERT"]
 def _cdc(source, stream="sales", checkpoint=None):
     # Rows in the order they were read, which must be by version and, within one, deletes first;
     # the order among rows of one version and kind is delta-rs's, so it is sorted by id.
-    records = list(source.extract(stream, {"slot": "dr_slot_x", "lsn": None, "table": stream, "checkpoint": checkpoint}))
+    records = list(
+        source.extract(stream, {"slot": "dr_slot_x", "lsn": None, "table": stream, "checkpoint": checkpoint})
+    )
     rows = [(r.operation.value, r.data["id"], r.data["v"], r.data["_delta_version"]) for r in records]
     order = [(version, _KINDS.index(kind)) for kind, _, _, version in rows]
     assert order == sorted(order)
@@ -1974,13 +2171,28 @@ def test_cdc_reads_the_table_whole_first_then_its_changes_in_order(delta):
 
     DeltaTable(path).delete("id = 2")  # 1
     DeltaTable(path).update(predicate="id = 3", updates={"v": "'C'"})  # 2: its preimage is left out
-    (DeltaTable(path).merge(pa.table({"id": [1, 5], "v": ["A", "e"]}), predicate="t.id = s.id", source_alias="s",
-                            target_alias="t").when_matched_update_all().when_not_matched_insert_all().execute())  # 3
+    (
+        DeltaTable(path)
+        .merge(pa.table({"id": [1, 5], "v": ["A", "e"]}), predicate="t.id = s.id", source_alias="s", target_alias="t")
+        .when_matched_update_all()
+        .when_not_matched_insert_all()
+        .execute()
+    )  # 3
     write_deltalake(path, pa.table({"id": [9], "v": ["z"]}), mode="overwrite")  # 4: the old rows deleted first
-    assert _cdc(source, checkpoint={"version": 0}) == ([
-        ("DELETE", 2, "b", 1), ("UPDATE", 3, "C", 2), ("UPDATE", 1, "A", 3), ("INSERT", 5, "e", 3),
-        ("DELETE", 1, "A", 4), ("DELETE", 3, "C", 4), ("DELETE", 5, "e", 4), ("INSERT", 9, "z", 4),
-    ], False, {"version": 4})
+    assert _cdc(source, checkpoint={"version": 0}) == (
+        [
+            ("DELETE", 2, "b", 1),
+            ("UPDATE", 3, "C", 2),
+            ("UPDATE", 1, "A", 3),
+            ("INSERT", 5, "e", 3),
+            ("DELETE", 1, "A", 4),
+            ("DELETE", 3, "C", 4),
+            ("DELETE", 5, "e", 4),
+            ("INSERT", 9, "z", 4),
+        ],
+        False,
+        {"version": 4},
+    )
     assert _cdc(source, checkpoint={"version": 4}) == ([], False, {"version": 4})
 
 
@@ -2008,7 +2220,9 @@ def test_cdc_is_refused_on_a_table_whose_changes_deltalake_cant_read(delta, stor
     storage.put("files/a.csv", b"id\n1\n", NOW)
     source = _source()
     assert source.cdc_prerequisite_problems("ok") == []
-    assert source.cdc_prerequisite_problems("files") == ["CDC reads a Delta table's change data feed; files isn't a Delta table"]
+    assert source.cdc_prerequisite_problems("files") == [
+        "CDC reads a Delta table's change data feed; files isn't a Delta table"
+    ]
     assert source.cdc_prerequisite_problems("off") == [
         "off's change data feed is off: set delta.enableChangeDataFeed = true on the table"
     ]
@@ -2016,7 +2230,9 @@ def test_cdc_is_refused_on_a_table_whose_changes_deltalake_cant_read(delta, stor
     (dv,) = source.cdc_prerequisite_problems("dv")
     assert "dv has deletion vectors enabled" in dv and "delta-io/delta-rs#4946, #4948" in dv
     problems = source.cdc_prerequisite_problems("mapped")
-    assert len(problems) == 3 and problems[2] == "mapped uses column mapping, whose change data feed deltalake can't read"
+    assert (
+        len(problems) == 3 and problems[2] == "mapped uses column mapping, whose change data feed deltalake can't read"
+    )
     # Checked again on every run: deletion vectors turned on after the pipeline was made.
     with pytest.raises(PipelineConfigError, match="dv has deletion vectors enabled"):
         _cdc(source, "dv", checkpoint={"version": 1})
@@ -2031,8 +2247,11 @@ def test_delta_signs_in_with_the_connections_credential_and_only_to_its_account(
     uri, sas = options(_source())
     assert uri == "az://data/sales"
     assert sas == {
-        "account_name": "acct", "azure_storage_endpoint": "https://acct.blob.core.windows.net",
-        "use_emulator": "false", "connect_timeout": "10s", "sas_token": SAS,
+        "account_name": "acct",
+        "azure_storage_endpoint": "https://acct.blob.core.windows.net",
+        "use_emulator": "false",
+        "connect_timeout": "10s",
+        "sas_token": SAS,
     }
     assert options(_source(config={"sas_token": ""}, token="tok"))[1]["bearer_token"] == "tok"
     # Without a credential delta-rs would ask the cloud metadata address for one.
@@ -2048,7 +2267,7 @@ def test_delta_errors_say_storages_reason_and_only_the_tables_own_are_config_err
     refused = OSError(
         "Kernel error -> The operation lacked the necessary privileges\n  \x1b[31m↳\x1b[0m Error performing GET "
         "https://acct.blob.core.windows.net/data/sales?sv=1&sig=secret in 5ms\n  \x1b[31m↳\x1b[0m 403 Forbidden\n"
-        "  \x1b[31m↳\x1b[0m <?xml version=\"1.0\"?>\n<Error>\n  <Code>AuthorizationFailure</Code>\n"
+        '  \x1b[31m↳\x1b[0m <?xml version="1.0"?>\n<Error>\n  <Code>AuthorizationFailure</Code>\n'
         "  <Message>Server failed to authenticate the request.\nRequestId:1</Message>\n</Error>"
     )
     unreachable = OSError(
@@ -2075,25 +2294,48 @@ def test_files_land_in_postgres_and_the_next_run_reads_only_changed_files(storag
     # More CSV files than JSON Lines: only the pipeline's format, JSON Lines, is read.
     for name in ("orders/a.csv", "orders/b.csv", "orders/c.csv"):
         storage.put(name, b"other\nx\n", NOW - timedelta(days=3))
-    storage.put("orders/2026-10-01.jsonl", b'{"id": 1, "total": 9.99, "meta": {"n": 0.10}}\n'
-                b'{"id": 2, "total": 5, "meta": null}\n', NOW - timedelta(days=2))
+    storage.put(
+        "orders/2026-10-01.jsonl",
+        b'{"id": 1, "total": 9.99, "meta": {"n": 0.10}}\n{"id": 2, "total": 5, "meta": null}\n',
+        NOW - timedelta(days=2),
+    )
     dst = psycopg2.connect(**pg_config)
     dst.autocommit = True
     with dst.cursor() as cur:
         cur.execute("CREATE SCHEMA dst")
-    sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=tenant.id, name="blob", connector="azureblob",
-                      config={"account": "acct", "container": "data", "sas_token": SAS})
-    dc = Connection(is_destination=True, id=uuid.uuid4(), tenant_id=tenant.id, name="dst", connector="postgres",
-                           config={**pg_config, "schema": "dst"})
+    sc = Connection(
+        is_source=True,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="blob",
+        connector="azureblob",
+        config={"account": "acct", "container": "data", "sas_token": SAS},
+    )
+    dc = Connection(
+        is_destination=True,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="dst",
+        connector="postgres",
+        config={**pg_config, "schema": "dst"},
+    )
     session.add_all([sc, dc])
     session.flush()
     pipeline = Pipeline(
-        id=uuid.uuid4(), tenant_id=tenant.id, name="blob-e2e",
-        source_config_id=sc.id, destination_config_id=dc.id,
-        stream="orders", target_config={"table": "orders"}, read_strategy=ReadStrategy.INCREMENTAL,
-        primary_key_columns=["id"], write_mode=WriteMode.MERGE, delete_strategy=DeleteStrategy.IGNORE,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="blob-e2e",
+        source_config_id=sc.id,
+        destination_config_id=dc.id,
+        stream="orders",
+        target_config={"table": "orders"},
+        read_strategy=ReadStrategy.INCREMENTAL,
+        primary_key_columns=["id"],
+        write_mode=WriteMode.MERGE,
+        delete_strategy=DeleteStrategy.IGNORE,
         read_config={"cursor_column": "_file_modified_at", "options": {"file_format": "jsonl"}},
-        schedule_type=ScheduleType.MANUAL, status=PipelineStatus.ACTIVE,
+        schedule_type=ScheduleType.MANUAL,
+        status=PipelineStatus.ACTIVE,
     )
     session.add(pipeline)
     session.flush()
@@ -2103,8 +2345,15 @@ def test_files_land_in_postgres_and_the_next_run_reads_only_changed_files(storag
     executor = RunExecutor(session=session, registry=registry, worker_id="w0", batch_size=100)
 
     def _run():
-        run = PipelineRun(id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id, status=RunStatus.CLAIMED,
-                          claim_token=uuid.uuid4(), queued_at=datetime.now(timezone.utc), worker_id="w0")
+        run = PipelineRun(
+            id=uuid.uuid4(),
+            tenant_id=tenant.id,
+            pipeline_id=pipeline.id,
+            status=RunStatus.CLAIMED,
+            claim_token=uuid.uuid4(),
+            queued_at=datetime.now(timezone.utc),
+            worker_id="w0",
+        )
         session.add(run)
         session.commit()
         session.add(RunClaim(run_id=run.id, worker_id="w0"))
@@ -2132,7 +2381,9 @@ def test_files_land_in_postgres_and_the_next_run_reads_only_changed_files(storag
     with dst.cursor() as cur:
         cur.execute("SELECT id, total, meta::text, _file FROM dst.orders ORDER BY id")
         rows = cur.fetchall()
-        cur.execute("SELECT data_type FROM information_schema.columns WHERE table_name = 'orders' AND column_name = 'total'")
+        cur.execute(
+            "SELECT data_type FROM information_schema.columns WHERE table_name = 'orders' AND column_name = 'total'"
+        )
         (total_type,) = cur.fetchone()
     dst.close()
     assert rows == [
@@ -2150,26 +2401,54 @@ def test_a_container_of_json_events_lands_whole_as_payload_keyed_by_file(storage
     dst.autocommit = True
     with dst.cursor() as cur:
         cur.execute("CREATE SCHEMA dst")
-    sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=tenant.id, name="blob", connector="azureblob",
-                      config={"account": "acct", "container": "data", "sas_token": SAS})
-    dc = Connection(is_destination=True, id=uuid.uuid4(), tenant_id=tenant.id, name="dst", connector="postgres",
-                           config={**pg_config, "schema": "dst"})
+    sc = Connection(
+        is_source=True,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="blob",
+        connector="azureblob",
+        config={"account": "acct", "container": "data", "sas_token": SAS},
+    )
+    dc = Connection(
+        is_destination=True,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="dst",
+        connector="postgres",
+        config={**pg_config, "schema": "dst"},
+    )
     session.add_all([sc, dc])
     session.flush()
     pipeline = Pipeline(
-        id=uuid.uuid4(), tenant_id=tenant.id, name="events", source_config_id=sc.id, destination_config_id=dc.id,
-        stream="*", target_config={"table": "events"}, read_strategy=ReadStrategy.FULL_LOAD,
-        primary_key_columns=["_file"], write_mode=WriteMode.MERGE, delete_strategy=DeleteStrategy.IGNORE,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="events",
+        source_config_id=sc.id,
+        destination_config_id=dc.id,
+        stream="*",
+        target_config={"table": "events"},
+        read_strategy=ReadStrategy.FULL_LOAD,
+        primary_key_columns=["_file"],
+        write_mode=WriteMode.MERGE,
+        delete_strategy=DeleteStrategy.IGNORE,
         read_config={"options": {"file_format": "json", "json_columns": "payload"}},
-        schedule_type=ScheduleType.MANUAL, status=PipelineStatus.ACTIVE,
+        schedule_type=ScheduleType.MANUAL,
+        status=PipelineStatus.ACTIVE,
     )
     session.add(pipeline)
     session.flush()
     registry = ConnectorRegistry()
     registry.register_source(AzureBlobSource)
     registry.register_destination(PostgresDestination)
-    run = PipelineRun(id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id, status=RunStatus.CLAIMED,
-                      claim_token=uuid.uuid4(), queued_at=datetime.now(timezone.utc), worker_id="w0")
+    run = PipelineRun(
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        pipeline_id=pipeline.id,
+        status=RunStatus.CLAIMED,
+        claim_token=uuid.uuid4(),
+        queued_at=datetime.now(timezone.utc),
+        worker_id="w0",
+    )
     session.add(run)
     session.commit()
     session.add(RunClaim(run_id=run.id, worker_id="w0"))
@@ -2179,9 +2458,13 @@ def test_a_container_of_json_events_lands_whole_as_payload_keyed_by_file(storage
     assert run.status == RunStatus.SUCCEEDED, run.error_message
 
     with dst.cursor() as cur:
-        cur.execute("SELECT _file, payload::text, payload->>'user', _extracted_at IS NOT NULL FROM dst.events ORDER BY _file")
+        cur.execute(
+            "SELECT _file, payload::text, payload->>'user', _extracted_at IS NOT NULL FROM dst.events ORDER BY _file"
+        )
         rows = cur.fetchall()
-        cur.execute("SELECT data_type FROM information_schema.columns WHERE table_name = 'events' AND column_name = 'payload'")
+        cur.execute(
+            "SELECT data_type FROM information_schema.columns WHERE table_name = 'events' AND column_name = 'payload'"
+        )
         (payload_type,) = cur.fetchone()
     dst.close()
     assert rows == [
@@ -2201,9 +2484,16 @@ def emulator(storage, azurite, mocker):
     endpoint = f"http://{azurite.get_container_host_ip()}:{azurite.get_exposed_port(10000)}/{account}"
     container = f"c{uuid.uuid4().hex[:12]}"
     # The API version the pinned emulator knows; the SDK's newest is refused.
-    BlobServiceClient.from_connection_string(azurite.get_connection_string(), api_version="2023-11-03").create_container(container)
-    sas = generate_container_sas(account, container, account_key=key, expiry=NOW + timedelta(days=3650),
-                                 permission=ContainerSasPermissions(read=True, list=True))
+    BlobServiceClient.from_connection_string(
+        azurite.get_connection_string(), api_version="2023-11-03"
+    ).create_container(container)
+    sas = generate_container_sas(
+        account,
+        container,
+        account_key=key,
+        expiry=NOW + timedelta(days=3650),
+        permission=ContainerSasPermissions(read=True, list=True),
+    )
     on_storage = {"account_name": account, "azure_storage_endpoint": endpoint, "allow_http": "true"}
     location = AzureBlobSource._delta_location
 
@@ -2214,7 +2504,9 @@ def emulator(storage, azurite, mocker):
 
     mocker.patch.object(AzureBlobSource, "_delta_location", emulated)
     return SimpleNamespace(
-        sas=sas, uri=lambda folder: f"az://{container}/{folder}", writing={**on_storage, "account_key": key},
+        sas=sas,
+        uri=lambda folder: f"az://{container}/{folder}",
+        writing={**on_storage, "account_key": key},
     )
 
 
@@ -2228,19 +2520,39 @@ def test_a_delta_table_on_storage_lands_in_postgres_and_the_next_run_reads_from_
     dst.autocommit = True
     with dst.cursor() as cur:
         cur.execute("CREATE SCHEMA dst")
-    sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=tenant.id, name="blob", connector="azureblob",
-                      config={"account": "acct", "container": "data", "sas_token": sas})
-    dc = Connection(is_destination=True, id=uuid.uuid4(), tenant_id=tenant.id, name="dst", connector="postgres",
-                           config={**pg_config, "schema": "dst"})
+    sc = Connection(
+        is_source=True,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="blob",
+        connector="azureblob",
+        config={"account": "acct", "container": "data", "sas_token": sas},
+    )
+    dc = Connection(
+        is_destination=True,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="dst",
+        connector="postgres",
+        config={**pg_config, "schema": "dst"},
+    )
     session.add_all([sc, dc])
     session.flush()
     pipeline = Pipeline(
-        id=uuid.uuid4(), tenant_id=tenant.id, name="delta-e2e",
-        source_config_id=sc.id, destination_config_id=dc.id,
-        stream="orders", target_config={"table": "orders"}, read_strategy=ReadStrategy.INCREMENTAL,
-        primary_key_columns=["id"], write_mode=WriteMode.MERGE, delete_strategy=DeleteStrategy.IGNORE,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="delta-e2e",
+        source_config_id=sc.id,
+        destination_config_id=dc.id,
+        stream="orders",
+        target_config={"table": "orders"},
+        read_strategy=ReadStrategy.INCREMENTAL,
+        primary_key_columns=["id"],
+        write_mode=WriteMode.MERGE,
+        delete_strategy=DeleteStrategy.IGNORE,
         read_config={"cursor_column": "seq", "options": {"file_format": "delta"}},
-        schedule_type=ScheduleType.MANUAL, status=PipelineStatus.ACTIVE,
+        schedule_type=ScheduleType.MANUAL,
+        status=PipelineStatus.ACTIVE,
     )
     session.add(pipeline)
     session.flush()
@@ -2250,8 +2562,15 @@ def test_a_delta_table_on_storage_lands_in_postgres_and_the_next_run_reads_from_
     executor = RunExecutor(session=session, registry=registry, worker_id="w0", batch_size=100)
 
     def _run():
-        run = PipelineRun(id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id, status=RunStatus.CLAIMED,
-                          claim_token=uuid.uuid4(), queued_at=datetime.now(timezone.utc), worker_id="w0")
+        run = PipelineRun(
+            id=uuid.uuid4(),
+            tenant_id=tenant.id,
+            pipeline_id=pipeline.id,
+            status=RunStatus.CLAIMED,
+            claim_token=uuid.uuid4(),
+            queued_at=datetime.now(timezone.utc),
+            worker_id="w0",
+        )
         session.add(run)
         session.commit()
         session.add(RunClaim(run_id=run.id, worker_id="w0"))
@@ -2265,8 +2584,12 @@ def test_a_delta_table_on_storage_lands_in_postgres_and_the_next_run_reads_from_
     assert (run1.records_extracted, run1.checkpoint_data["cursor_value"]) == (2, 2)
     # The table rewritten with id 2 changed and id 3 new: the rows from the watermark on are
     # read, the one at it again (>= under MERGE), and id 2's new values win.
-    write_deltalake(uri, pa.table({"id": [1, 2, 3], "total": [9.5, 6.5, 1.0], "seq": [1, 3, 4]}), mode="overwrite",
-                    storage_options=emulator.writing)
+    write_deltalake(
+        uri,
+        pa.table({"id": [1, 2, 3], "total": [9.5, 6.5, 1.0], "seq": [1, 3, 4]}),
+        mode="overwrite",
+        storage_options=emulator.writing,
+    )
     run2 = _run()
     assert run2.status == RunStatus.SUCCEEDED, run2.error_message
     assert (run2.records_extracted, run2.checkpoint_data["cursor_value"]) == (2, 4)
@@ -2291,19 +2614,39 @@ def test_cdc_from_a_delta_table_lands_in_postgres_with_its_deletes(delta, pg_con
     dst.autocommit = True
     with dst.cursor() as cur:
         cur.execute("CREATE SCHEMA dst")
-    sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=tenant.id, name="blob", connector="azureblob",
-                      config={"account": "acct", "container": "data", "sas_token": SAS})
-    dc = Connection(is_destination=True, id=uuid.uuid4(), tenant_id=tenant.id, name="dst", connector="postgres",
-                           config={**pg_config, "schema": "dst"})
+    sc = Connection(
+        is_source=True,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="blob",
+        connector="azureblob",
+        config={"account": "acct", "container": "data", "sas_token": SAS},
+    )
+    dc = Connection(
+        is_destination=True,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="dst",
+        connector="postgres",
+        config={**pg_config, "schema": "dst"},
+    )
     session.add_all([sc, dc])
     session.flush()
     pipeline = Pipeline(
-        id=uuid.uuid4(), tenant_id=tenant.id, name="delta-cdc",
-        source_config_id=sc.id, destination_config_id=dc.id,
-        stream="orders", target_config={"table": "orders"}, read_strategy=ReadStrategy.CDC,
-        primary_key_columns=["id"], write_mode=WriteMode.MERGE, delete_strategy=DeleteStrategy.HARD_DELETE,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="delta-cdc",
+        source_config_id=sc.id,
+        destination_config_id=dc.id,
+        stream="orders",
+        target_config={"table": "orders"},
+        read_strategy=ReadStrategy.CDC,
+        primary_key_columns=["id"],
+        write_mode=WriteMode.MERGE,
+        delete_strategy=DeleteStrategy.HARD_DELETE,
         read_config={"options": {"file_format": "delta"}},
-        schedule_type=ScheduleType.MANUAL, status=PipelineStatus.ACTIVE,
+        schedule_type=ScheduleType.MANUAL,
+        status=PipelineStatus.ACTIVE,
     )
     session.add(pipeline)
     session.flush()
@@ -2313,8 +2656,15 @@ def test_cdc_from_a_delta_table_lands_in_postgres_with_its_deletes(delta, pg_con
     executor = RunExecutor(session=session, registry=registry, worker_id="w0", batch_size=100)
 
     def _run():
-        run = PipelineRun(id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id, status=RunStatus.CLAIMED,
-                          claim_token=uuid.uuid4(), queued_at=datetime.now(timezone.utc), worker_id="w0")
+        run = PipelineRun(
+            id=uuid.uuid4(),
+            tenant_id=tenant.id,
+            pipeline_id=pipeline.id,
+            status=RunStatus.CLAIMED,
+            claim_token=uuid.uuid4(),
+            queued_at=datetime.now(timezone.utc),
+            worker_id="w0",
+        )
         session.add(run)
         session.commit()
         session.add(RunClaim(run_id=run.id, worker_id="w0"))
@@ -2332,9 +2682,14 @@ def test_cdc_from_a_delta_table_lands_in_postgres_with_its_deletes(delta, pg_con
     assert _run() == (3, {"version": 0})  # the table whole
     # A MERGE that deletes, updates and inserts, then a delete.
     source = pa.table({"id": [2, 3, 4], "v": [None, "C", "d"], "gone": [True, False, False]})
-    (DeltaTable(uri).merge(source, predicate="t.id = s.id", source_alias="s", target_alias="t")
-     .when_matched_delete(predicate="s.gone").when_matched_update(updates={"v": "s.v"})
-     .when_not_matched_insert(updates={"id": "s.id", "v": "s.v"}).execute())
+    (
+        DeltaTable(uri)
+        .merge(source, predicate="t.id = s.id", source_alias="s", target_alias="t")
+        .when_matched_delete(predicate="s.gone")
+        .when_matched_update(updates={"v": "s.v"})
+        .when_not_matched_insert(updates={"id": "s.id", "v": "s.v"})
+        .execute()
+    )
     DeltaTable(uri).delete("id = 1")
     assert _run() == (4, {"version": 2})  # its changes only
     assert _rows() == [(3, "C", 1), (4, "d", 1)]
@@ -2351,6 +2706,7 @@ def test_every_read_setting_choice_has_a_title_on_the_form():
 
 # Setting a pipeline up and editing it (DiscoveryMode): the wizard's schema and the create check
 # sample the folder, the edit form takes what the last run saved, and the whole object is known.
+
 
 def _setting_up(mode, options=None, position=None):
     source = _source(options=options)

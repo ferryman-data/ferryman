@@ -17,8 +17,10 @@ PK = ["id"]
 def _rec(rid, name, key=None, content_hash=None, operation=None):
     # key/content_hash kept as positional no-ops so existing call sites still read clearly.
     return Record(
-        stream="users", data={"id": rid, "name": name},
-        extracted_at=datetime.now(timezone.utc), operation=operation,
+        stream="users",
+        data={"id": rid, "name": name},
+        extracted_at=datetime.now(timezone.utc),
+        operation=operation,
     )
 
 
@@ -41,10 +43,13 @@ def _rows(config, sql):
 
 
 def _cols(config, table):
-    return {r[0] for r in _rows(
-        config,
-        f"SELECT column_name FROM information_schema.columns WHERE table_name = '{table}'",
-    )}
+    return {
+        r[0]
+        for r in _rows(
+            config,
+            f"SELECT column_name FROM information_schema.columns WHERE table_name = '{table}'",
+        )
+    }
 
 
 def _col_type(config, table, col):
@@ -126,10 +131,15 @@ def test_merge_upserts_on_pk(pg_config):
     assert r1.records_written == 2
 
     dest.prepare_staging_table(STAGING, "users", SCHEMA, PK)
-    dest.write_staging(STAGING, iter([
-        _rec(1, "Alicia", "k1", "h1b"),
-        _rec(3, "Cara", "k3", "h3"),
-    ]))
+    dest.write_staging(
+        STAGING,
+        iter(
+            [
+                _rec(1, "Alicia", "k1", "h1b"),
+                _rec(3, "Cara", "k3", "h3"),
+            ]
+        ),
+    )
     try:
         r2 = dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.IGNORE)
     finally:
@@ -142,10 +152,13 @@ def test_merge_upserts_on_pk(pg_config):
 def test_merge_dedups_in_batch_most_recent_wins(pg_config):
     # Two rows with the same PK in one batch would previously error
     # ("cannot affect row a second time"); now they collapse to the last by _dr_seq.
-    dest = _prepared_dest(pg_config, [
-        _rec(1, "First", "k1", "h1"),
-        _rec(1, "Second", "k1", "h2"),
-    ])
+    dest = _prepared_dest(
+        pg_config,
+        [
+            _rec(1, "First", "k1", "h1"),
+            _rec(1, "Second", "k1", "h2"),
+        ],
+    )
     try:
         dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.IGNORE)
     finally:
@@ -179,12 +192,15 @@ def test_staging_has_metadata_final_does_not(pg_config):
 
 
 def test_apply_changes_upserts_and_deletes(pg_config):
-    dest = _prepared_dest(pg_config, [
-        _rec(1, "Alice", "k1", "h1", Operation.INSERT),
-        _rec(2, "Bob", "k2", "h2", Operation.INSERT),
-        _rec(1, "Alicia", "k1", "h1b", Operation.UPDATE),
-        _rec(2, "Bob", "k2", "h2", Operation.DELETE),
-    ])
+    dest = _prepared_dest(
+        pg_config,
+        [
+            _rec(1, "Alice", "k1", "h1", Operation.INSERT),
+            _rec(2, "Bob", "k2", "h2", Operation.INSERT),
+            _rec(1, "Alicia", "k1", "h1b", Operation.UPDATE),
+            _rec(2, "Bob", "k2", "h2", Operation.DELETE),
+        ],
+    )
     try:
         dest.apply_changes(STAGING, "users", PK, DeleteStrategy.HARD_DELETE)
     finally:
@@ -193,10 +209,13 @@ def test_apply_changes_upserts_and_deletes(pg_config):
 
 
 def test_apply_changes_collapses_delete_then_insert(pg_config):
-    dest = _prepared_dest(pg_config, [
-        _rec(1, "Old", "k1", "h0", Operation.DELETE),
-        _rec(1, "New", "k1", "h1", Operation.INSERT),
-    ])
+    dest = _prepared_dest(
+        pg_config,
+        [
+            _rec(1, "Old", "k1", "h0", Operation.DELETE),
+            _rec(1, "New", "k1", "h1", Operation.INSERT),
+        ],
+    )
     try:
         dest.apply_changes(STAGING, "users", PK, DeleteStrategy.HARD_DELETE)
     finally:
@@ -205,10 +224,13 @@ def test_apply_changes_collapses_delete_then_insert(pg_config):
 
 
 def test_apply_changes_ignore_skips_deletes(pg_config):
-    dest = _prepared_dest(pg_config, [
-        _rec(1, "Alice", "k1", "h1", Operation.INSERT),
-        _rec(1, "Alice", "k1", "h1", Operation.DELETE),
-    ])
+    dest = _prepared_dest(
+        pg_config,
+        [
+            _rec(1, "Alice", "k1", "h1", Operation.INSERT),
+            _rec(1, "Alice", "k1", "h1", Operation.DELETE),
+        ],
+    )
     try:
         dest.apply_changes(STAGING, "users", PK, DeleteStrategy.IGNORE)
     finally:
@@ -233,12 +255,15 @@ def _marked(pg_config):
 
 def test_apply_changes_soft_delete_marks_a_deleted_key_and_clears_a_returning_one(pg_config):
     _soft_changes(pg_config, [_rec(1, "a", operation=Operation.INSERT), _rec(2, "b", operation=Operation.INSERT)])
-    result = _soft_changes(pg_config, [
-        _rec(2, "b", operation=Operation.DELETE),
-        # A key the table never had: left alone, never a row of only its key.
-        _rec(3, None, operation=Operation.DELETE),
-        _rec(1, "a2", operation=Operation.UPDATE),
-    ])
+    result = _soft_changes(
+        pg_config,
+        [
+            _rec(2, "b", operation=Operation.DELETE),
+            # A key the table never had: left alone, never a row of only its key.
+            _rec(3, None, operation=Operation.DELETE),
+            _rec(1, "a2", operation=Operation.UPDATE),
+        ],
+    )
     assert _marked(pg_config) == {1: False, 2: True}
     assert dict(_rows(pg_config, "SELECT id, name FROM users")) == {1: "a2", 2: "b"}
     assert (result.records_updated, result.records_deleted) == (1, 1)
@@ -259,10 +284,15 @@ def test_apply_changes_soft_delete_keeps_when_a_row_was_first_deleted(pg_config)
 
 def test_apply_changes_soft_delete_takes_a_keys_last_change(pg_config):
     _soft_changes(pg_config, [_rec(1, "a", operation=Operation.INSERT), _rec(2, "b", operation=Operation.INSERT)])
-    _soft_changes(pg_config, [
-        _rec(1, "a", operation=Operation.DELETE), _rec(1, "a2", operation=Operation.INSERT),
-        _rec(2, "b2", operation=Operation.UPDATE), _rec(2, "b2", operation=Operation.DELETE),
-    ])
+    _soft_changes(
+        pg_config,
+        [
+            _rec(1, "a", operation=Operation.DELETE),
+            _rec(1, "a2", operation=Operation.INSERT),
+            _rec(2, "b2", operation=Operation.UPDATE),
+            _rec(2, "b2", operation=Operation.DELETE),
+        ],
+    )
     assert _marked(pg_config) == {1: False, 2: True}
     assert dict(_rows(pg_config, "SELECT id, name FROM users")) == {1: "a2", 2: "b"}
 
@@ -275,13 +305,20 @@ def test_apply_changes_soft_delete_full_snapshot_marks_keys_absent_from_it(pg_co
 
 
 def test_apply_changes_soft_delete_truncate_marks_every_live_row(pg_config):
-    _apply_wide(pg_config, [_event(Operation.INSERT, id=1, name="a", flag=0),
-                            _event(Operation.INSERT, id=2, name="b", flag=0)], DeleteStrategy.SOFT_DELETE)
-    result = _apply_wide(pg_config, [
-        _event(Operation.TRUNCATE),
-        _event(Operation.INSERT, id=2, name="b2", flag=1),
-        _event(Operation.INSERT, id=3, name="c", flag=0),
-    ], DeleteStrategy.SOFT_DELETE)
+    _apply_wide(
+        pg_config,
+        [_event(Operation.INSERT, id=1, name="a", flag=0), _event(Operation.INSERT, id=2, name="b", flag=0)],
+        DeleteStrategy.SOFT_DELETE,
+    )
+    result = _apply_wide(
+        pg_config,
+        [
+            _event(Operation.TRUNCATE),
+            _event(Operation.INSERT, id=2, name="b2", flag=1),
+            _event(Operation.INSERT, id=3, name="c", flag=0),
+        ],
+        DeleteStrategy.SOFT_DELETE,
+    )
     assert _wide_rows(pg_config) == [(1, "a", 0), (2, "b2", 1), (3, "c", 0)]
     # Key 2, brought back after the truncate, is updated and never counted as deleted, as on Delta.
     assert (result.records_inserted, result.records_updated, result.records_deleted) == (1, 1, 1)
@@ -290,8 +327,7 @@ def test_apply_changes_soft_delete_truncate_marks_every_live_row(pg_config):
 
 def test_writes_to_existing_table(pg_config):
     # A pre-existing table with no _dr_ columns and its own PK.
-    _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY, name text)",
-          "INSERT INTO users VALUES (1, 'Old')")
+    _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY, name text)", "INSERT INTO users VALUES (1, 'Old')")
     dest = _prepared_dest(pg_config, [_rec(1, "New", "k1", "h1"), _rec(2, "Bob", "k2", "h2")])
     try:
         dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.IGNORE)
@@ -410,17 +446,25 @@ def test_composite_pk_merge(pg_config):
     dest = PostgresDestination()
     dest.connect(pg_config)
     dest.prepare_staging_table(STAGING, "events", schema, ["a", "b"])
-    dest.write_staging(STAGING, iter([
-        Record(stream="events", data={"a": 1, "b": 1, "v": "x"},
-               extracted_at=datetime.now(timezone.utc)),
-    ]))
+    dest.write_staging(
+        STAGING,
+        iter(
+            [
+                Record(stream="events", data={"a": 1, "b": 1, "v": "x"}, extracted_at=datetime.now(timezone.utc)),
+            ]
+        ),
+    )
     dest.merge_to_final(STAGING, "events", ["a", "b"], WriteMode.MERGE, DeleteStrategy.IGNORE)
     # Re-upsert the same composite key with a new value.
     dest.prepare_staging_table(STAGING, "events", schema, ["a", "b"])
-    dest.write_staging(STAGING, iter([
-        Record(stream="events", data={"a": 1, "b": 1, "v": "y"},
-               extracted_at=datetime.now(timezone.utc)),
-    ]))
+    dest.write_staging(
+        STAGING,
+        iter(
+            [
+                Record(stream="events", data={"a": 1, "b": 1, "v": "y"}, extracted_at=datetime.now(timezone.utc)),
+            ]
+        ),
+    )
     try:
         dest.merge_to_final(STAGING, "events", ["a", "b"], WriteMode.MERGE, DeleteStrategy.IGNORE)
     finally:
@@ -450,7 +494,8 @@ def test_cleanup_stale_staging_tables(pg_config):
         dest.close()
     assert dropped == 1
     remaining = {
-        r[0] for r in _rows(
+        r[0]
+        for r in _rows(
             pg_config,
             "SELECT table_name FROM information_schema.tables WHERE table_name LIKE '\\_dr\\_staging%'",
         )
@@ -530,10 +575,15 @@ def test_copy_distinguishes_empty_string_from_null(pg_config):
     dest.connect(pg_config)
     try:
         dest.prepare_staging_table(STAGING, "users", schema, PK)
-        dest.write_staging(STAGING, iter([
-            Record(stream="users", data={"id": 1, "name": ""}, extracted_at=datetime.now(timezone.utc)),
-            Record(stream="users", data={"id": 2, "name": None}, extracted_at=datetime.now(timezone.utc)),
-        ]))
+        dest.write_staging(
+            STAGING,
+            iter(
+                [
+                    Record(stream="users", data={"id": 1, "name": ""}, extracted_at=datetime.now(timezone.utc)),
+                    Record(stream="users", data={"id": 2, "name": None}, extracted_at=datetime.now(timezone.utc)),
+                ]
+            ),
+        )
     finally:
         dest.close()
     rows = _rows(pg_config, f"SELECT id, name FROM {STAGING} ORDER BY id")
@@ -550,7 +600,8 @@ def _not_null(config, table, col):
 
 def test_create_mirrors_not_null(pg_config):
     schema = SourceSchema(
-        stream="users", columns={"id": "integer", "name": "text", "bio": "text"},
+        stream="users",
+        columns={"id": "integer", "name": "text", "bio": "text"},
         not_null={"id", "name"},
     )
     dest = PostgresDestination()
@@ -566,7 +617,9 @@ def test_create_mirrors_not_null(pg_config):
 def test_staging_is_nullable_even_when_source_not_null(pg_config):
     # staging must allow NULL (CDC DELETE rows stage PK-only, other columns NULL)
     schema = SourceSchema(
-        stream="users", columns={"id": "integer", "name": "text"}, not_null={"id", "name"},
+        stream="users",
+        columns={"id": "integer", "name": "text"},
+        not_null={"id", "name"},
     )
     dest = PostgresDestination()
     dest.connect(pg_config)
@@ -581,7 +634,8 @@ def test_added_column_is_nullable_despite_source_not_null(pg_config):
     _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY, name text)")
     _exec(pg_config, "INSERT INTO users VALUES (1, 'a')")  # populated
     schema = SourceSchema(
-        stream="users", columns={"id": "integer", "name": "text", "email": "text"},
+        stream="users",
+        columns={"id": "integer", "name": "text", "email": "text"},
         not_null={"id", "name", "email"},
     )
     dest = PostgresDestination()
@@ -597,7 +651,9 @@ def test_tighten_not_null_when_final_clean(pg_config):
     _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY, name text)")  # name nullable
     _exec(pg_config, "INSERT INTO users VALUES (1, 'a')")  # no NULLs in name
     schema = SourceSchema(
-        stream="users", columns={"id": "integer", "name": "text"}, not_null={"id", "name"},
+        stream="users",
+        columns={"id": "integer", "name": "text"},
+        not_null={"id", "name"},
     )
     dest = PostgresDestination()
     dest.connect(pg_config)
@@ -614,7 +670,9 @@ def test_a_not_null_column_with_empty_rows_waits_for_them_to_be_filled(pg_config
     _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY, name text)")
     _exec(pg_config, "INSERT INTO users VALUES (1, NULL)")
     schema = SourceSchema(
-        stream="users", columns={"id": "integer", "name": "text"}, not_null={"id", "name"},
+        stream="users",
+        columns={"id": "integer", "name": "text"},
+        not_null={"id", "name"},
     )
     dest = PostgresDestination()
     dest.connect(pg_config)
@@ -631,7 +689,9 @@ def test_a_not_null_column_with_empty_rows_waits_for_them_to_be_filled(pg_config
 def test_loosen_not_null_when_source_nullable(pg_config):
     _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY, name text NOT NULL)")
     schema = SourceSchema(
-        stream="users", columns={"id": "integer", "name": "text"}, not_null={"id"},  # name loosened
+        stream="users",
+        columns={"id": "integer", "name": "text"},
+        not_null={"id"},  # name loosened
     )
     dest = PostgresDestination()
     dest.connect(pg_config)
@@ -716,9 +776,7 @@ def test_preexisting_table_gets_extracted_at_column(pg_config):
 
 
 def test_source_column_named_extracted_at_raises(pg_config):
-    schema = SourceSchema(
-        stream="users", columns={"id": "integer", "_extracted_at": "timestamp with time zone"}
-    )
+    schema = SourceSchema(stream="users", columns={"id": "integer", "_extracted_at": "timestamp with time zone"})
     dest = PostgresDestination()
     dest.connect(pg_config)
     try:
@@ -772,7 +830,8 @@ def test_preexisting_extracted_at_stays_nullable(pg_config):
 def test_copy_roundtrip_bytea_array(pg_config):
     schema = SourceSchema(stream="b", columns={"id": "integer", "blobs": "bytea[]"})
     rec = Record(
-        stream="b", data={"id": 1, "blobs": [b"hi", b"\x00\xff", None]},
+        stream="b",
+        data={"id": 1, "blobs": [b"hi", b"\x00\xff", None]},
         extracted_at=datetime.now(timezone.utc),
     )
     dest = PostgresDestination()
@@ -976,9 +1035,7 @@ def test_staging_table_has_no_deleted_at(pg_config):
 
 def _soft(dest, records):
     dest.write_staging(STAGING, iter(records))
-    return dest.merge_to_final(
-        STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.SOFT_DELETE
-    )
+    return dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.SOFT_DELETE)
 
 
 def _deleted_map(pg_config):
@@ -1156,37 +1213,40 @@ def _cdc_apply(pg_config, records, delete_strategy, full_snapshot):
 def test_apply_changes_full_snapshot_deletes_keys_absent_from_it(pg_config):
     # A CDC run that re-snapshots (slot lost) must drop rows deleted during the gap: the
     # snapshot only upserts, and no DELETE event exists for them any more.
-    _cdc_apply(pg_config, [_rec(1, "a", operation=Operation.INSERT),
-                           _rec(2, "b", operation=Operation.INSERT)],
-               DeleteStrategy.HARD_DELETE, full_snapshot=False)
-    _cdc_apply(pg_config, [_rec(2, "b2", operation=Operation.INSERT)],
-               DeleteStrategy.HARD_DELETE, full_snapshot=True)
+    _cdc_apply(
+        pg_config,
+        [_rec(1, "a", operation=Operation.INSERT), _rec(2, "b", operation=Operation.INSERT)],
+        DeleteStrategy.HARD_DELETE,
+        full_snapshot=False,
+    )
+    _cdc_apply(pg_config, [_rec(2, "b2", operation=Operation.INSERT)], DeleteStrategy.HARD_DELETE, full_snapshot=True)
     assert dict(_rows(pg_config, "SELECT id, name FROM users")) == {2: "b2"}
 
 
 def test_apply_changes_full_snapshot_applies_streamed_deletes_after_it(pg_config):
-    _cdc_apply(pg_config, [_rec(1, "a", operation=Operation.INSERT)],
-               DeleteStrategy.HARD_DELETE, full_snapshot=False)
-    _cdc_apply(pg_config, [_rec(1, "a", operation=Operation.INSERT),
-                           _rec(2, "b", operation=Operation.INSERT),
-                           _rec(1, "a", operation=Operation.DELETE)],
-               DeleteStrategy.HARD_DELETE, full_snapshot=True)
+    _cdc_apply(pg_config, [_rec(1, "a", operation=Operation.INSERT)], DeleteStrategy.HARD_DELETE, full_snapshot=False)
+    _cdc_apply(
+        pg_config,
+        [
+            _rec(1, "a", operation=Operation.INSERT),
+            _rec(2, "b", operation=Operation.INSERT),
+            _rec(1, "a", operation=Operation.DELETE),
+        ],
+        DeleteStrategy.HARD_DELETE,
+        full_snapshot=True,
+    )
     assert dict(_rows(pg_config, "SELECT id, name FROM users")) == {2: "b"}
 
 
 def test_apply_changes_without_full_snapshot_keeps_absent_keys(pg_config):
-    _cdc_apply(pg_config, [_rec(1, "a", operation=Operation.INSERT)],
-               DeleteStrategy.HARD_DELETE, full_snapshot=False)
-    _cdc_apply(pg_config, [_rec(2, "b", operation=Operation.INSERT)],
-               DeleteStrategy.HARD_DELETE, full_snapshot=False)
+    _cdc_apply(pg_config, [_rec(1, "a", operation=Operation.INSERT)], DeleteStrategy.HARD_DELETE, full_snapshot=False)
+    _cdc_apply(pg_config, [_rec(2, "b", operation=Operation.INSERT)], DeleteStrategy.HARD_DELETE, full_snapshot=False)
     assert dict(_rows(pg_config, "SELECT id, name FROM users")) == {1: "a", 2: "b"}
 
 
 def test_apply_changes_full_snapshot_under_ignore_keeps_absent_keys(pg_config):
-    _cdc_apply(pg_config, [_rec(1, "a", operation=Operation.INSERT)],
-               DeleteStrategy.IGNORE, full_snapshot=False)
-    _cdc_apply(pg_config, [_rec(2, "b", operation=Operation.INSERT)],
-               DeleteStrategy.IGNORE, full_snapshot=True)
+    _cdc_apply(pg_config, [_rec(1, "a", operation=Operation.INSERT)], DeleteStrategy.IGNORE, full_snapshot=False)
+    _cdc_apply(pg_config, [_rec(2, "b", operation=Operation.INSERT)], DeleteStrategy.IGNORE, full_snapshot=True)
     assert dict(_rows(pg_config, "SELECT id, name FROM users")) == {1: "a", 2: "b"}
 
 
@@ -1195,8 +1255,12 @@ def test_apply_changes_full_snapshot_under_ignore_keeps_absent_keys(pg_config):
 @pytest.mark.parametrize("delete_strategy", [DeleteStrategy.HARD_DELETE, DeleteStrategy.SOFT_DELETE])
 @pytest.mark.parametrize("staged", [[], [_rec(1, "a", operation=Operation.DELETE)]])
 def test_apply_changes_refuses_an_empty_full_snapshot(pg_config, delete_strategy, staged):
-    _cdc_apply(pg_config, [_rec(1, "a", operation=Operation.INSERT), _rec(2, "b", operation=Operation.INSERT)],
-               delete_strategy, full_snapshot=False)
+    _cdc_apply(
+        pg_config,
+        [_rec(1, "a", operation=Operation.INSERT), _rec(2, "b", operation=Operation.INSERT)],
+        delete_strategy,
+        full_snapshot=False,
+    )
     with pytest.raises(RuntimeError, match="refusing to remove the 2 rows in public.users"):
         _cdc_apply(pg_config, staged, delete_strategy, full_snapshot=True)
     assert dict(_rows(pg_config, "SELECT id, name FROM users")) == {1: "a", 2: "b"}
@@ -1244,10 +1308,13 @@ def test_apply_changes_keeps_a_column_the_event_omitted(pg_config):
 
 def test_apply_changes_takes_the_newest_value_sent_within_a_batch(pg_config):
     _apply_wide(pg_config, [_event(Operation.INSERT, id=1, name="old", flag=0)])
-    _apply_wide(pg_config, [
-        _event(Operation.UPDATE, id=1, name="new", flag=1),
-        _event(Operation.UPDATE, id=1, flag=2),  # name unchanged since the previous event
-    ])
+    _apply_wide(
+        pg_config,
+        [
+            _event(Operation.UPDATE, id=1, name="new", flag=1),
+            _event(Operation.UPDATE, id=1, flag=2),  # name unchanged since the previous event
+        ],
+    )
     assert _wide_rows(pg_config) == [(1, "new", 2)]
 
 
@@ -1259,59 +1326,80 @@ def test_apply_changes_still_writes_an_explicit_null(pg_config):
 
 def test_apply_changes_omitted_column_with_ignore_and_deletes(pg_config):
     _apply_wide(pg_config, [_event(Operation.INSERT, id=1, name="a", flag=0)], DeleteStrategy.IGNORE)
-    _apply_wide(pg_config, [
-        _event(Operation.UPDATE, id=1, flag=1),
-        _event(Operation.DELETE, id=1),
-    ], DeleteStrategy.IGNORE)
+    _apply_wide(
+        pg_config,
+        [
+            _event(Operation.UPDATE, id=1, flag=1),
+            _event(Operation.DELETE, id=1),
+        ],
+        DeleteStrategy.IGNORE,
+    )
     assert _wide_rows(pg_config) == [(1, "a", 1)]
 
 
 def test_apply_changes_reinsert_after_delete_uses_the_new_row(pg_config):
     _apply_wide(pg_config, [_event(Operation.INSERT, id=1, name="a", flag=0)])
-    _apply_wide(pg_config, [
-        _event(Operation.DELETE, id=1),
-        _event(Operation.INSERT, id=1, name="b", flag=5),
-        _event(Operation.UPDATE, id=1, flag=6),
-    ])
+    _apply_wide(
+        pg_config,
+        [
+            _event(Operation.DELETE, id=1),
+            _event(Operation.INSERT, id=1, name="b", flag=5),
+            _event(Operation.UPDATE, id=1, flag=6),
+        ],
+    )
     assert _wide_rows(pg_config) == [(1, "b", 6)]
 
 
 def test_apply_changes_truncate_clears_the_table_under_hard_delete(pg_config):
     # H-04: a source TRUNCATE was ignored, so every row stayed in the final table forever.
-    _apply_wide(pg_config, [_event(Operation.INSERT, id=1, name="a", flag=0),
-                            _event(Operation.INSERT, id=2, name="b", flag=0)])
-    _apply_wide(pg_config, [
-        _event(Operation.INSERT, id=3, name="c", flag=0),
-        _event(Operation.TRUNCATE),
-        _event(Operation.INSERT, id=4, name="d", flag=0),
-        _event(Operation.UPDATE, id=4, flag=1),
-    ])
+    _apply_wide(
+        pg_config, [_event(Operation.INSERT, id=1, name="a", flag=0), _event(Operation.INSERT, id=2, name="b", flag=0)]
+    )
+    _apply_wide(
+        pg_config,
+        [
+            _event(Operation.INSERT, id=3, name="c", flag=0),
+            _event(Operation.TRUNCATE),
+            _event(Operation.INSERT, id=4, name="d", flag=0),
+            _event(Operation.UPDATE, id=4, flag=1),
+        ],
+    )
     assert _wide_rows(pg_config) == [(4, "d", 1)]
 
 
 def test_apply_changes_last_truncate_wins(pg_config):
     _apply_wide(pg_config, [_event(Operation.INSERT, id=1, name="a", flag=0)])
-    _apply_wide(pg_config, [
-        _event(Operation.TRUNCATE),
-        _event(Operation.INSERT, id=2, name="b", flag=0),
-        _event(Operation.TRUNCATE),
-    ])
+    _apply_wide(
+        pg_config,
+        [
+            _event(Operation.TRUNCATE),
+            _event(Operation.INSERT, id=2, name="b", flag=0),
+            _event(Operation.TRUNCATE),
+        ],
+    )
     assert _wide_rows(pg_config) == []
 
 
 def test_apply_changes_truncate_is_ignored_under_ignore(pg_config):
     _apply_wide(pg_config, [_event(Operation.INSERT, id=1, name="a", flag=0)], DeleteStrategy.IGNORE)
-    _apply_wide(pg_config, [
-        _event(Operation.TRUNCATE),
-        _event(Operation.INSERT, id=2, name="b", flag=0),
-    ], DeleteStrategy.IGNORE)
+    _apply_wide(
+        pg_config,
+        [
+            _event(Operation.TRUNCATE),
+            _event(Operation.INSERT, id=2, name="b", flag=0),
+        ],
+        DeleteStrategy.IGNORE,
+    )
     assert _wide_rows(pg_config) == [(1, "a", 0), (2, "b", 0)]
 
 
-@pytest.mark.parametrize("existing_index", [
-    "CREATE UNIQUE INDEX users_partial ON users (id) WHERE id > 100",
-    "CREATE UNIQUE INDEX users_expr ON users (id, (lower(name)))",
-])
+@pytest.mark.parametrize(
+    "existing_index",
+    [
+        "CREATE UNIQUE INDEX users_partial ON users (id) WHERE id > 100",
+        "CREATE UNIQUE INDEX users_expr ON users (id, (lower(name)))",
+    ],
+)
 def test_merge_into_a_table_whose_only_unique_index_cant_be_a_conflict_target(pg_config, existing_index):
     # M-08: a partial or expression unique index was taken as covering the PK, no usable
     # index was created, and ON CONFLICT (id) failed every run ("no unique or exclusion
@@ -1326,9 +1414,7 @@ def test_merge_into_a_table_whose_only_unique_index_cant_be_a_conflict_target(pg
 
 
 def _prepare(pg_config, table, pk, columns=None):
-    schema = SourceSchema(
-        stream=table, columns=columns or {"id": "integer", "region": "text", "name": "text"}
-    )
+    schema = SourceSchema(stream=table, columns=columns or {"id": "integer", "region": "text", "name": "text"})
     dest = PostgresDestination()
     dest.connect(pg_config)
     try:
@@ -1365,8 +1451,11 @@ def test_a_changed_primary_key_replaces_the_old_dr_uk_index(pg_config):
 def test_a_changed_key_with_duplicates_keeps_the_old_index(pg_config):
     # The old index is dropped in the same transaction as the CREATE, so when the new key has
     # duplicates (a CONFIG_ERROR) nothing is left half-changed.
-    _exec(pg_config, "CREATE TABLE users (id int, region text, name text)",
-          "INSERT INTO users VALUES (1, 'eu', 'a'), (2, 'eu', 'b')")
+    _exec(
+        pg_config,
+        "CREATE TABLE users (id int, region text, name text)",
+        "INSERT INTO users VALUES (1, 'eu', 'a'), (2, 'eu', 'b')",
+    )
     _prepare(pg_config, "users", ["id"])
     with pytest.raises(PipelineConfigError, match="duplicate primary keys"):
         _prepare(pg_config, "users", ["region"])
@@ -1384,15 +1473,17 @@ def test_a_63_character_table_name_does_not_collide_with_its_own_index(pg_config
 
 def test_another_relation_holding_the_index_name_is_a_config_error(pg_config):
     # Not an index Ferryman made on this table: refuse clearly instead of failing forever.
-    _exec(pg_config, "CREATE TABLE users (id int, region text, name text)",
-          "CREATE TABLE users_dr_uk (x int)")
+    _exec(pg_config, "CREATE TABLE users (id int, region text, name text)", "CREATE TABLE users_dr_uk (x int)")
     with pytest.raises(PipelineConfigError, match="users_dr_uk"):
         _prepare(pg_config, "users", ["id"])
 
 
 def test_a_unique_index_with_include_columns_is_reused(pg_config):
-    _exec(pg_config, "CREATE TABLE users (id integer NOT NULL, name text)",
-          "CREATE UNIQUE INDEX users_cov ON users (id) INCLUDE (name)")
+    _exec(
+        pg_config,
+        "CREATE TABLE users (id integer NOT NULL, name text)",
+        "CREATE UNIQUE INDEX users_cov ON users (id) INCLUDE (name)",
+    )
     dest = _prepared_dest(pg_config, [_rec(1, "a")])
     try:
         dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.IGNORE)
@@ -1412,8 +1503,13 @@ def test_a_not_null_column_the_source_dropped_is_relaxed(pg_config):
     finally:
         dest.close()
     assert _rows(pg_config, "SELECT id, name, legacy FROM users") == [(1, "a", None)]
-    assert _rows(pg_config, "SELECT attnotnull FROM pg_attribute WHERE attrelid = 'users'::regclass "
-                            "AND attname = '_extracted_at'")[0][0] is False, "curated column untouched"
+    assert (
+        _rows(
+            pg_config,
+            "SELECT attnotnull FROM pg_attribute WHERE attrelid = 'users'::regclass AND attname = '_extracted_at'",
+        )[0][0]
+        is False
+    ), "curated column untouched"
 
 
 def test_timestamp_precision_is_widened_in_place(pg_config):
@@ -1438,11 +1534,14 @@ def _merge_empty(pg_config, write_mode, delete_strategy):
         dest.close()
 
 
-@pytest.mark.parametrize("write_mode, delete_strategy", [
-    (WriteMode.MERGE, DeleteStrategy.HARD_DELETE),
-    (WriteMode.MERGE, DeleteStrategy.SOFT_DELETE),
-    (WriteMode.REPLACE, DeleteStrategy.IGNORE),
-])
+@pytest.mark.parametrize(
+    "write_mode, delete_strategy",
+    [
+        (WriteMode.MERGE, DeleteStrategy.HARD_DELETE),
+        (WriteMode.MERGE, DeleteStrategy.SOFT_DELETE),
+        (WriteMode.REPLACE, DeleteStrategy.IGNORE),
+    ],
+)
 def test_an_empty_snapshot_never_empties_a_populated_table(pg_config, write_mode, delete_strategy):
     # M-20: a source that came back empty (a revoked grant, an RLS policy, a transiently
     # empty view) deleted, soft-deleted or truncated every destination row and SUCCEEDED.
@@ -1498,8 +1597,11 @@ def test_cleanup_skips_a_staging_table_a_live_run_holds(pg_config):
 def test_a_failed_cleanup_leaves_the_connection_usable(pg_config):
     # The run swallows a cleanup failure and carries on with the same connection, so the
     # cleanup must not leave it inside an aborted transaction.
-    _exec(pg_config, "CREATE TABLE base (id integer)",
-          "CREATE VIEW _dr_staging_cccccccccccccccccccccccccccccccc AS SELECT * FROM base")
+    _exec(
+        pg_config,
+        "CREATE TABLE base (id integer)",
+        "CREATE VIEW _dr_staging_cccccccccccccccccccccccccccccccc AS SELECT * FROM base",
+    )
     dest = PostgresDestination()
     dest.connect(pg_config)
     try:
@@ -1519,8 +1621,7 @@ def _as_control_plane(monkeypatch, pg_config, allow):
     if allow:
         monkeypatch.setenv("FERRYMAN_ALLOW_CONTROL_PLANE_DESTINATION", "true")
     # Ferryman's own tables live wherever alembic_version is.
-    _exec(pg_config, "CREATE TABLE public.alembic_version (version_num varchar(32))",
-          "CREATE SCHEMA dst")
+    _exec(pg_config, "CREATE TABLE public.alembic_version (version_num varchar(32))", "CREATE SCHEMA dst")
 
 
 def test_a_destination_on_the_control_plane_is_refused_unless_allowed(pg_config, monkeypatch):
@@ -1553,9 +1654,7 @@ def test_an_allowed_control_plane_destination_never_targets_ferrymans_own_schema
     assert dest._conn is None or dest._conn.closed
 
 
-def test_namespaces_can_be_listed_and_created_on_the_control_plane_without_a_schema(
-    pg_config, monkeypatch
-):
+def test_namespaces_can_be_listed_and_created_on_the_control_plane_without_a_schema(pg_config, monkeypatch):
     # With no schema configured the default is public, which holds Ferryman's tables, so
     # connect() refuses it. Choosing another schema is exactly what a user does next, and
     # listing or creating one cannot write into Ferryman's tables.
@@ -1676,13 +1775,16 @@ def test_merge_writes_nothing_for_a_row_read_again_unchanged(pg_config):
     assert _rows(pg_config, "SELECT name, _extracted_at FROM users WHERE id = 2") == [("Bobby", ts2)]
 
 
-@pytest.mark.parametrize("first, second, changed", [
-    ("Alice", None, True),
-    (None, "Alice", True),
-    (None, None, False),
-    ("Alice", "alice", True),
-    ("Alice ", "Alice", True),
-])
+@pytest.mark.parametrize(
+    "first, second, changed",
+    [
+        ("Alice", None, True),
+        (None, "Alice", True),
+        (None, None, False),
+        ("Alice", "alice", True),
+        ("Alice ", "Alice", True),
+    ],
+)
 def test_merge_tells_a_changed_value_from_the_same_one(pg_config, first, second, changed):
     dest = _prepared_dest(pg_config, [_rec(1, first)])
     try:
@@ -1696,14 +1798,41 @@ def test_merge_tells_a_changed_value_from_the_same_one(pg_config, first, second,
 
 
 _EVERY_TYPE = {
-    "id": "integer", "n": "numeric(12,4)", "f": "double precision", "t": "text", "v": "character varying(20)",
-    "c": "character(4)", "b": "boolean", "d": "date", "ts": "timestamp with time zone", "u": "uuid",
-    "raw": "bytea", "j": "json", "jb": "jsonb", "a": "integer[]", "x": "xml", "p": "point", "i": "interval",
+    "id": "integer",
+    "n": "numeric(12,4)",
+    "f": "double precision",
+    "t": "text",
+    "v": "character varying(20)",
+    "c": "character(4)",
+    "b": "boolean",
+    "d": "date",
+    "ts": "timestamp with time zone",
+    "u": "uuid",
+    "raw": "bytea",
+    "j": "json",
+    "jb": "jsonb",
+    "a": "integer[]",
+    "x": "xml",
+    "p": "point",
+    "i": "interval",
 }
 _EVERY_VALUE = {
-    "id": 1, "n": "12.5000", "f": 0.1, "t": "héllo", "v": "abc", "c": "ab", "b": True, "d": "2026-01-02",
-    "ts": "2026-01-02 03:04:05+00", "u": "6f1b6b0e-1c1f-4c0e-9f43-0a4b9a8d7c11", "raw": "\\x00ff",
-    "j": '{"a": 1,  "b": [1, 2]}', "jb": '{"b": 2, "a": 1}', "a": "{1,2,3}", "x": "<a>1</a>", "p": "(1,2)",
+    "id": 1,
+    "n": "12.5000",
+    "f": 0.1,
+    "t": "héllo",
+    "v": "abc",
+    "c": "ab",
+    "b": True,
+    "d": "2026-01-02",
+    "ts": "2026-01-02 03:04:05+00",
+    "u": "6f1b6b0e-1c1f-4c0e-9f43-0a4b9a8d7c11",
+    "raw": "\\x00ff",
+    "j": '{"a": 1,  "b": [1, 2]}',
+    "jb": '{"b": 2, "a": 1}',
+    "a": "{1,2,3}",
+    "x": "<a>1</a>",
+    "p": "(1,2)",
     "i": "1 mon",
 }
 
@@ -1714,9 +1843,14 @@ def _typed(pg_config, values):
     dest.connect(pg_config)
     try:
         dest.prepare_staging_table(STAGING, "users", schema, PK)
-        dest.write_staging(STAGING, iter([
-            Record(stream="users", data=values, extracted_at=datetime.now(timezone.utc)),
-        ]))
+        dest.write_staging(
+            STAGING,
+            iter(
+                [
+                    Record(stream="users", data=values, extracted_at=datetime.now(timezone.utc)),
+                ]
+            ),
+        )
         return dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.IGNORE)
     finally:
         dest.close()
@@ -1731,13 +1865,28 @@ def test_a_row_of_every_kind_of_column_read_again_is_not_rewritten(pg_config):
     assert _stamps(pg_config) == before
 
 
-@pytest.mark.parametrize("column, value", [
-    ("n", "12.5001"), ("f", 0.2), ("t", "hello"), ("v", "abd"), ("c", "ac"), ("b", False), ("d", "2026-01-03"),
-    ("ts", "2026-01-02 03:04:06+00"), ("u", "6f1b6b0e-1c1f-4c0e-9f43-0a4b9a8d7c12"), ("raw", "\\x00fe"),
-    ("j", '{"a": 2}'), ("jb", '{"a": 2}'), ("a", "{1,2,4}"), ("x", "<a>2</a>"), ("p", "(1,3)"),
-    # Equal to Postgres's =, and another value: a month is not always 30 days.
-    ("i", "30 days"),
-])
+@pytest.mark.parametrize(
+    "column, value",
+    [
+        ("n", "12.5001"),
+        ("f", 0.2),
+        ("t", "hello"),
+        ("v", "abd"),
+        ("c", "ac"),
+        ("b", False),
+        ("d", "2026-01-03"),
+        ("ts", "2026-01-02 03:04:06+00"),
+        ("u", "6f1b6b0e-1c1f-4c0e-9f43-0a4b9a8d7c12"),
+        ("raw", "\\x00fe"),
+        ("j", '{"a": 2}'),
+        ("jb", '{"a": 2}'),
+        ("a", "{1,2,4}"),
+        ("x", "<a>2</a>"),
+        ("p", "(1,3)"),
+        # Equal to Postgres's =, and another value: a month is not always 30 days.
+        ("i", "30 days"),
+    ],
+)
 def test_a_change_in_any_kind_of_column_rewrites_the_row(pg_config, column, value):
     _typed(pg_config, _EVERY_VALUE)
     assert _counts(_typed(pg_config, {**_EVERY_VALUE, column: value})) == (0, 1, 0)
@@ -1753,7 +1902,7 @@ def test_a_change_of_case_is_written_to_a_column_whose_collation_ignores_case(pg
     _exec(
         pg_config,
         "CREATE COLLATION ignores_case (provider = icu, locale = 'und-u-ks-level2', deterministic = false)",
-        'CREATE TABLE users (id integer PRIMARY KEY, name text COLLATE ignores_case)',
+        "CREATE TABLE users (id integer PRIMARY KEY, name text COLLATE ignores_case)",
     )
     dest = _prepared_dest(pg_config, [_rec(1, "Alice")])
     try:
@@ -1775,9 +1924,14 @@ def test_a_table_of_only_its_key_writes_nothing_for_a_key_it_has(pg_config):
     try:
         for _ in range(2):
             dest.prepare_staging_table(STAGING, "users", schema, PK)
-            dest.write_staging(STAGING, iter([
-                Record(stream="users", data={"id": 1}, extracted_at=datetime.now(timezone.utc)),
-            ]))
+            dest.write_staging(
+                STAGING,
+                iter(
+                    [
+                        Record(stream="users", data={"id": 1}, extracted_at=datetime.now(timezone.utc)),
+                    ]
+                ),
+            )
             result = dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.IGNORE)
     finally:
         dest.close()
@@ -1869,17 +2023,23 @@ def test_soft_delete_counts_newly_marked_rows_only(pg_config):
 
 
 def test_apply_changes_counts_inserts_updates_and_deletes(pg_config):
-    dest = _prepared_dest(pg_config, [
-        _rec(1, "Alice", operation=Operation.INSERT),
-        _rec(2, "Bob", operation=Operation.INSERT),
-    ])
+    dest = _prepared_dest(
+        pg_config,
+        [
+            _rec(1, "Alice", operation=Operation.INSERT),
+            _rec(2, "Bob", operation=Operation.INSERT),
+        ],
+    )
     try:
         first = dest.apply_changes(STAGING, "users", PK, DeleteStrategy.HARD_DELETE)
-        _restage(dest, [
-            _rec(1, "Alicia", operation=Operation.UPDATE),
-            _rec(2, "Bob", operation=Operation.DELETE),
-            _rec(3, "Cara", operation=Operation.INSERT),
-        ])
+        _restage(
+            dest,
+            [
+                _rec(1, "Alicia", operation=Operation.UPDATE),
+                _rec(2, "Bob", operation=Operation.DELETE),
+                _rec(3, "Cara", operation=Operation.INSERT),
+            ],
+        )
         second = dest.apply_changes(STAGING, "users", PK, DeleteStrategy.HARD_DELETE)
     finally:
         dest.close()
@@ -1888,17 +2048,22 @@ def test_apply_changes_counts_inserts_updates_and_deletes(pg_config):
 
 
 def test_apply_changes_counts_a_source_truncate_as_deletes(pg_config):
-    dest = _prepared_dest(pg_config, [
-        _rec(1, "Alice", operation=Operation.INSERT),
-        _rec(2, "Bob", operation=Operation.INSERT),
-    ])
+    dest = _prepared_dest(
+        pg_config,
+        [
+            _rec(1, "Alice", operation=Operation.INSERT),
+            _rec(2, "Bob", operation=Operation.INSERT),
+        ],
+    )
     try:
         dest.apply_changes(STAGING, "users", PK, DeleteStrategy.HARD_DELETE)
-        _restage(dest, [
-            Record(stream="users", data={}, extracted_at=datetime.now(timezone.utc),
-                   operation=Operation.TRUNCATE),
-            _rec(5, "Eve", operation=Operation.INSERT),
-        ])
+        _restage(
+            dest,
+            [
+                Record(stream="users", data={}, extracted_at=datetime.now(timezone.utc), operation=Operation.TRUNCATE),
+                _rec(5, "Eve", operation=Operation.INSERT),
+            ],
+        )
         result = dest.apply_changes(STAGING, "users", PK, DeleteStrategy.HARD_DELETE)
     finally:
         dest.close()
@@ -1941,12 +2106,12 @@ def _comment(pg_config, table, col):
 
 def _kept(col):
     from ferryman.connectors.destinations.postgres import _kept_name
+
     return _kept_name(col, set())
 
 
 def test_stop_names_the_fix_and_changes_nothing(pg_config):
-    _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY, val text)",
-          "INSERT INTO users VALUES (1, 'x')")
+    _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY, val text)", "INSERT INTO users VALUES (1, 'x')")
     schema = SourceSchema(stream="users", columns={"id": "integer", "val": "integer"})
     with pytest.raises(PipelineConfigError, match="rebuild the column when its type changes"):
         _prepare_with(pg_config, schema, TypeChangePolicy.STOP)
@@ -1955,16 +2120,25 @@ def test_stop_names_the_fix_and_changes_nothing(pg_config):
 
 
 def test_rebuild_converts_in_place_when_every_value_round_trips(pg_config):
-    _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY, val integer, born date)",
-          "INSERT INTO users VALUES (1, 7, '2026-01-02'), (2, NULL, NULL)")
-    schema = SourceSchema(stream="users", columns={
-        "id": "integer", "val": "text", "born": "timestamp without time zone",
-    })
+    _exec(
+        pg_config,
+        "CREATE TABLE users (id int PRIMARY KEY, val integer, born date)",
+        "INSERT INTO users VALUES (1, 7, '2026-01-02'), (2, NULL, NULL)",
+    )
+    schema = SourceSchema(
+        stream="users",
+        columns={
+            "id": "integer",
+            "val": "text",
+            "born": "timestamp without time zone",
+        },
+    )
     changes = _prepare_with(pg_config, schema)
     assert _col_type(pg_config, "users", "val") == "text"
     assert _col_type(pg_config, "users", "born") == "timestamp without time zone"
     assert sorted(_rows(pg_config, "SELECT id, val, born::text FROM users")) == [
-        (1, "7", "2026-01-02 00:00:00"), (2, None, None),
+        (1, "7", "2026-01-02 00:00:00"),
+        (2, None, None),
     ]
     assert {c["column"]: c["change"] for c in changes.changes} == {"val": "converted", "born": "converted"}
     assert changes.refill == []
@@ -1972,12 +2146,22 @@ def test_rebuild_converts_in_place_when_every_value_round_trips(pg_config):
 
 def test_rebuild_reads_a_timestamp_as_utc_when_it_gains_a_zone(pg_config):
     _exec(pg_config, "ALTER DATABASE test SET timezone TO 'America/New_York'")
-    _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY, at timestamp)",
-          "INSERT INTO users VALUES (1, '2026-01-02 03:04:05')")
+    _exec(
+        pg_config,
+        "CREATE TABLE users (id int PRIMARY KEY, at timestamp)",
+        "INSERT INTO users VALUES (1, '2026-01-02 03:04:05')",
+    )
     try:
-        _prepare_with(pg_config, SourceSchema(stream="users", columns={
-            "id": "integer", "at": "timestamp with time zone",
-        }))
+        _prepare_with(
+            pg_config,
+            SourceSchema(
+                stream="users",
+                columns={
+                    "id": "integer",
+                    "at": "timestamp with time zone",
+                },
+            ),
+        )
     finally:
         _exec(pg_config, "ALTER DATABASE test RESET timezone")
     assert _rows(pg_config, "SELECT to_char(at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS') FROM users") == [
@@ -1985,16 +2169,22 @@ def test_rebuild_reads_a_timestamp_as_utc_when_it_gains_a_zone(pg_config):
     ]
 
 
-@pytest.mark.parametrize("before, after, stored", [
-    ("text", "integer", "'abc'"),           # doesn't convert
-    ("text", "integer", "'007'"),           # converts, but not back to itself
-    ("numeric(10,2)", "integer", "1.50"),   # rounds
-    ("character varying(10)", "character(20)", "'ab'"),  # pads
-    ("jsonb", "integer", "'{}'"),           # no cast at all
-])
+@pytest.mark.parametrize(
+    "before, after, stored",
+    [
+        ("text", "integer", "'abc'"),  # doesn't convert
+        ("text", "integer", "'007'"),  # converts, but not back to itself
+        ("numeric(10,2)", "integer", "1.50"),  # rounds
+        ("character varying(10)", "character(20)", "'ab'"),  # pads
+        ("jsonb", "integer", "'{}'"),  # no cast at all
+    ],
+)
 def test_rebuild_keeps_values_it_cannot_convert_unchanged(pg_config, before, after, stored):
-    _exec(pg_config, f"CREATE TABLE users (id int PRIMARY KEY, val {before} NOT NULL)",
-          f"INSERT INTO users VALUES (1, {stored})")
+    _exec(
+        pg_config,
+        f"CREATE TABLE users (id int PRIMARY KEY, val {before} NOT NULL)",
+        f"INSERT INTO users VALUES (1, {stored})",
+    )
     original = _rows(pg_config, "SELECT val::text FROM users")
     schema = SourceSchema(stream="users", columns={"id": "integer", "val": after})
 
@@ -2017,26 +2207,37 @@ def test_rebuild_keeps_values_it_cannot_convert_unchanged(pg_config, before, aft
 def test_rebuild_refills_under_append_and_clears_its_marker(pg_config):
     # APPEND never rewrites an existing row, so the merge fills the rebuilt column itself, only
     # where it is NULL; the row's other columns stay as they were written.
-    _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY, name text, val text)",
-          "INSERT INTO users VALUES (1, 'Old', 'abc')")
+    _exec(
+        pg_config,
+        "CREATE TABLE users (id int PRIMARY KEY, name text, val text)",
+        "INSERT INTO users VALUES (1, 'Old', 'abc')",
+    )
     schema = SourceSchema(stream="users", columns={"id": "integer", "name": "text", "val": "integer"})
     dest = PostgresDestination()
     dest.connect(pg_config)
     try:
         changes = dest.prepare_staging_table(STAGING, "users", schema, PK, type_change=REBUILD)
-        dest.write_staging(STAGING, iter([
-            Record(stream="users", data={"id": 1, "name": "New", "val": 5},
-                   extracted_at=datetime.now(timezone.utc)),
-            Record(stream="users", data={"id": 2, "name": "Bob", "val": 6},
-                   extracted_at=datetime.now(timezone.utc)),
-        ]))
+        dest.write_staging(
+            STAGING,
+            iter(
+                [
+                    Record(
+                        stream="users", data={"id": 1, "name": "New", "val": 5}, extracted_at=datetime.now(timezone.utc)
+                    ),
+                    Record(
+                        stream="users", data={"id": 2, "name": "Bob", "val": 6}, extracted_at=datetime.now(timezone.utc)
+                    ),
+                ]
+            ),
+        )
         result = dest.merge_to_final(
             STAGING, "users", PK, WriteMode.APPEND, DeleteStrategy.IGNORE, refill=changes.refill
         )
     finally:
         dest.close()
     assert sorted(_rows(pg_config, f"SELECT id, name, val, {_kept('val')} FROM users")) == [
-        (1, "Old", 5, "abc"), (2, "Bob", 6, None),
+        (1, "Old", 5, "abc"),
+        (2, "Bob", 6, None),
     ]
     assert (result.records_inserted, result.records_updated) == (1, 1)
     assert _comment(pg_config, "users", "val") is None
@@ -2045,8 +2246,7 @@ def test_rebuild_refills_under_append_and_clears_its_marker(pg_config):
 
 def test_a_rebuild_still_owed_is_found_again_by_the_next_run(pg_config):
     # The marker lives with the table: a run that died after the change still refills.
-    _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY, val text)",
-          "INSERT INTO users VALUES (1, 'abc')")
+    _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY, val text)", "INSERT INTO users VALUES (1, 'abc')")
     schema = SourceSchema(stream="users", columns={"id": "integer", "val": "integer"})
     assert _prepare_with(pg_config, schema).refill == ["val"]
     again = _prepare_with(pg_config, schema)
@@ -2055,20 +2255,29 @@ def test_a_rebuild_still_owed_is_found_again_by_the_next_run(pg_config):
 
 
 def test_a_cdc_snapshot_settles_a_rebuild_and_a_change_batch_does_not(pg_config):
-    _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY, val text)",
-          "INSERT INTO users VALUES (1, 'abc')")
+    _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY, val text)", "INSERT INTO users VALUES (1, 'abc')")
     schema = SourceSchema(stream="users", columns={"id": "integer", "val": "integer"})
     for full_snapshot, marker in ((False, "DataRoute: refilling"), (True, None)):
         dest = PostgresDestination()
         dest.connect(pg_config)
         try:
             changes = dest.prepare_staging_table(STAGING, "users", schema, PK, type_change=REBUILD)
-            dest.write_staging(STAGING, iter([Record(
-                stream="users", data={"id": 1, "val": 9},
-                extracted_at=datetime.now(timezone.utc), operation=Operation.INSERT,
-            )]))
-            dest.apply_changes(STAGING, "users", PK, DeleteStrategy.IGNORE,
-                               full_snapshot=full_snapshot, refill=changes.refill)
+            dest.write_staging(
+                STAGING,
+                iter(
+                    [
+                        Record(
+                            stream="users",
+                            data={"id": 1, "val": 9},
+                            extracted_at=datetime.now(timezone.utc),
+                            operation=Operation.INSERT,
+                        )
+                    ]
+                ),
+            )
+            dest.apply_changes(
+                STAGING, "users", PK, DeleteStrategy.IGNORE, full_snapshot=full_snapshot, refill=changes.refill
+            )
         finally:
             dest.close()
         comment = _comment(pg_config, "users", "val")
@@ -2085,9 +2294,12 @@ def test_rebuild_never_touches_a_key_column(pg_config):
 
 
 def test_rebuild_refuses_a_column_a_view_reads(pg_config):
-    _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY, val text)",
-          "INSERT INTO users VALUES (1, 'abc')",
-          "CREATE VIEW users_v AS SELECT id, val FROM users")
+    _exec(
+        pg_config,
+        "CREATE TABLE users (id int PRIMARY KEY, val text)",
+        "INSERT INTO users VALUES (1, 'abc')",
+        "CREATE VIEW users_v AS SELECT id, val FROM users",
+    )
     schema = SourceSchema(stream="users", columns={"id": "integer", "val": "integer"})
     try:
         with pytest.raises(PipelineConfigError, match="a view uses the column"):
@@ -2140,9 +2352,9 @@ def _key_merge(pg_config, pk, rows, not_null=frozenset()):
     dest.connect(pg_config)
     try:
         changes = dest.prepare_staging_table(STAGING, "users", schema, pk)
-        dest.write_staging(STAGING, iter(
-            Record(stream="users", data=r, extracted_at=datetime.now(timezone.utc)) for r in rows
-        ))
+        dest.write_staging(
+            STAGING, iter(Record(stream="users", data=r, extracted_at=datetime.now(timezone.utc)) for r in rows)
+        )
         dest.merge_to_final(STAGING, "users", pk, WriteMode.MERGE, DeleteStrategy.IGNORE)
         return changes
     finally:
@@ -2165,7 +2377,8 @@ def test_an_edited_key_replaces_the_primary_key_the_old_one_made(pg_config):
     assert _primary_key(pg_config, "users") == "PRIMARY KEY (id)"
 
     changes = _key_merge(
-        pg_config, ["id", "region"],
+        pg_config,
+        ["id", "region"],
         [{"id": 1, "region": "eu", "name": "a"}, {"id": 1, "region": "us", "name": "b"}],
         not_null={"id", "region"},
     )
@@ -2218,8 +2431,10 @@ def test_a_key_changed_and_back_drops_the_unique_index_of_the_key_between(pg_con
     _key_merge(pg_config, ["id"], [{"id": 1, "region": "eu", "name": "a"}], not_null=both)
 
     _key_merge(
-        pg_config, ["id", "region"],
-        [{"id": 1, "region": "eu", "name": "a"}, {"id": 1, "region": "us", "name": "b"}], not_null=both,
+        pg_config,
+        ["id", "region"],
+        [{"id": 1, "region": "eu", "name": "a"}, {"id": 1, "region": "us", "name": "b"}],
+        not_null=both,
     )
 
     assert _primary_key(pg_config, "users") == "PRIMARY KEY (id, region)"
@@ -2264,7 +2479,9 @@ def test_a_column_missing_from_staging_keeps_its_values(pg_config):
     # One the pipeline stopped copying (#210), or that left the source: a row updated without it
     # keeps its value, and a row inserted since has none.
     wide = SourceSchema(stream="users", columns={"id": "integer", "name": "text", "secret": "text"})
-    first = Record(stream="users", data={"id": 1, "name": "Ada", "secret": "s1"}, extracted_at=datetime.now(timezone.utc))
+    first = Record(
+        stream="users", data={"id": 1, "name": "Ada", "secret": "s1"}, extracted_at=datetime.now(timezone.utc)
+    )
     for schema, records in ((wide, [first]), (SCHEMA, [_rec(1, "Ann"), _rec(2, "Bo")])):
         dest = _prepared_dest(pg_config, records, schema=schema)
         try:
@@ -2333,7 +2550,9 @@ def test_the_catalog_describes_a_table_and_knows_one_it_lacks(pg_config):
     finally:
         dest.close()
     assert [(c.name, c.type, c.nullable) for c in table.columns] == [
-        ("region", "text", False), ("id", "integer", False), ("note", "varchar(20)", True),
+        ("region", "text", False),
+        ("id", "integer", False),
+        ("note", "varchar(20)", True),
     ]
     assert table.key == ["id", "region"]  # the key's order, not the table's
     assert table.rows == 1 and table.bytes > 0 and table.ferryman is False
@@ -2374,8 +2593,16 @@ def test_the_catalog_shows_postgres_types_by_their_short_names(pg_config):
     finally:
         dest.close()
     assert [c.type for c in table.columns] == [
-        "char(2)", "varchar", "timestamptz(3)", "timestamp", "timetz", "float8", "varbit(8)",
-        "varchar(10)[]", "numeric(10,2)", "interval year to month",
+        "char(2)",
+        "varchar",
+        "timestamptz(3)",
+        "timestamp",
+        "timetz",
+        "float8",
+        "varbit(8)",
+        "varchar(10)[]",
+        "numeric(10,2)",
+        "interval year to month",
     ]
 
 
@@ -2393,30 +2620,49 @@ def test_the_catalog_never_shows_where_ferrymans_own_tables_live(pg_config, monk
         dest.close()
 
 
-@pytest.mark.parametrize("declared", [
-    "integer", "numeric(10,2)", "numeric(5,-2)", "character varying(50)", "CHARACTER VARYING ( 50 )",
-    "timestamp(3) without time zone", "timestamp with time zone", "time(3) with time zone",
-    "interval(3)", "integer[]", "character varying(10)[]", " double precision ",
-])
+@pytest.mark.parametrize(
+    "declared",
+    [
+        "integer",
+        "numeric(10,2)",
+        "numeric(5,-2)",
+        "character varying(50)",
+        "CHARACTER VARYING ( 50 )",
+        "timestamp(3) without time zone",
+        "timestamp with time zone",
+        "time(3) with time zone",
+        "interval(3)",
+        "integer[]",
+        "character varying(10)[]",
+        " double precision ",
+    ],
+)
 def test_a_built_in_type_is_declared_as_the_source_wrote_it(declared):
     from ferryman.connectors.destinations.postgres import _ddl_type
 
     assert _ddl_type(declared) == declared
 
 
-@pytest.mark.parametrize("declared", [
-    "numeric(1)); DROP TABLE users; --",
-    "integer; DROP TABLE users",
-    "integer DEFAULT 1",
-    "text COLLATE \"C\"",
-    "character varying(50) NOT NULL",
-    "numeric(1,2,3)",
-    "numeric(1) (2)",
-    "integer with time zone",
-    "integer\n; DROP TABLE users",
-    "numeric(١)",
-    "mood", "public.mood", "interval year to month", "integer[][]", "",
-])
+@pytest.mark.parametrize(
+    "declared",
+    [
+        "numeric(1)); DROP TABLE users; --",
+        "integer; DROP TABLE users",
+        "integer DEFAULT 1",
+        'text COLLATE "C"',
+        "character varying(50) NOT NULL",
+        "numeric(1,2,3)",
+        "numeric(1) (2)",
+        "integer with time zone",
+        "integer\n; DROP TABLE users",
+        "numeric(١)",
+        "mood",
+        "public.mood",
+        "interval year to month",
+        "integer[][]",
+        "",
+    ],
+)
 def test_anything_but_a_whole_built_in_type_is_declared_as_text(declared):
     from ferryman.connectors.destinations.postgres import _ddl_type
 
@@ -2442,10 +2688,13 @@ def test_a_type_string_that_carries_statements_creates_a_text_column_and_runs_no
     # The source's type string goes into DDL as SQL (#327): a check of its first word let the
     # rest of it run.
     _exec(pg_config, "CREATE TABLE victim (a int)")
-    schema = SourceSchema(stream="users", columns={
-        "id": "integer",
-        "name": "numeric(1)); DROP TABLE IF EXISTS victim; CREATE TABLE IF NOT EXISTS pwned (a int",
-    })
+    schema = SourceSchema(
+        stream="users",
+        columns={
+            "id": "integer",
+            "name": "numeric(1)); DROP TABLE IF EXISTS victim; CREATE TABLE IF NOT EXISTS pwned (a int",
+        },
+    )
     dest = PostgresDestination()
     dest.connect(pg_config)
     try:
@@ -2467,13 +2716,16 @@ def _prepare_table(pg_config, table="users", schema=SCHEMA, pk=PK):
         dest.close()
 
 
-@pytest.mark.parametrize("ddl, kind", [
-    ("CREATE VIEW users AS SELECT * FROM base", "a view"),
-    ("CREATE MATERIALIZED VIEW users AS SELECT * FROM base", "a materialized view"),
-    ("CREATE INDEX users ON base (name)", "an index"),
-    ("CREATE SEQUENCE users", "a sequence"),
-    ("CREATE TYPE users AS (id int, name text)", "a type"),
-])
+@pytest.mark.parametrize(
+    "ddl, kind",
+    [
+        ("CREATE VIEW users AS SELECT * FROM base", "a view"),
+        ("CREATE MATERIALIZED VIEW users AS SELECT * FROM base", "a materialized view"),
+        ("CREATE INDEX users ON base (name)", "an index"),
+        ("CREATE SEQUENCE users", "a sequence"),
+        ("CREATE TYPE users AS (id int, name text)", "a type"),
+    ],
+)
 def test_a_target_name_held_by_something_that_is_not_a_table_is_a_config_error(pg_config, ddl, kind):
     # Each was taken for an existing table and altered (#328): WrongObjectType, FAILED and retried.
     _exec(pg_config, "CREATE TABLE base (id int PRIMARY KEY, name text)", ddl)
@@ -2489,7 +2741,10 @@ def test_an_identity_column_the_source_lacks_keeps_its_not_null_and_the_run_goes
         dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.IGNORE)
     finally:
         dest.close()
-    assert _rows(pg_config, "SELECT id, name, row_no IS NOT NULL FROM users ORDER BY id") == [(1, "a", True), (2, "b", True)]
+    assert _rows(pg_config, "SELECT id, name, row_no IS NOT NULL FROM users ORDER BY id") == [
+        (1, "a", True),
+        (2, "b", True),
+    ]
 
 
 def test_a_deferrable_key_is_a_config_error_naming_the_constraint(pg_config):
@@ -2505,20 +2760,36 @@ def test_a_partitioned_table_whose_key_lacks_its_partition_column_is_a_config_er
         "CREATE TABLE users (id int, name text, region text) PARTITION BY LIST (region)",
         "CREATE TABLE users_a PARTITION OF users DEFAULT",
     )
-    with pytest.raises(PipelineConfigError, match="partitioned table's key must include the columns it is partitioned by"):
+    with pytest.raises(
+        PipelineConfigError, match="partitioned table's key must include the columns it is partitioned by"
+    ):
         _prepare_table(pg_config)
 
 
 @pytest.mark.parametrize("stored", ["abc", "12"])
-@pytest.mark.parametrize("ddl, what", [
-    ("ALTER TABLE users ADD COLUMN val_len int GENERATED ALWAYS AS (length(val)) STORED", "default value for column val_len"),
-    ("CREATE TRIGGER users_t BEFORE UPDATE OF val ON users FOR EACH ROW EXECUTE FUNCTION suppress_redundant_updates_trigger()", "trigger users_t"),
-    ("ALTER TABLE users ENABLE ROW LEVEL SECURITY; CREATE POLICY users_p ON users USING (val <> 'x')", "policy users_p"),
-])
+@pytest.mark.parametrize(
+    "ddl, what",
+    [
+        (
+            "ALTER TABLE users ADD COLUMN val_len int GENERATED ALWAYS AS (length(val)) STORED",
+            "default value for column val_len",
+        ),
+        (
+            "CREATE TRIGGER users_t BEFORE UPDATE OF val ON users FOR EACH ROW EXECUTE FUNCTION suppress_redundant_updates_trigger()",
+            "trigger users_t",
+        ),
+        (
+            "ALTER TABLE users ENABLE ROW LEVEL SECURITY; CREATE POLICY users_p ON users USING (val <> 'x')",
+            "policy users_p",
+        ),
+    ],
+)
 def test_rebuild_refuses_a_column_anything_else_reads(pg_config, ddl, what, stored):
     # A rename left a generated column reading the kept values for good, NULL for every new row;
     # with values that convert, the in-place change failed on each as FAILED (#329).
-    _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY, val text)", f"INSERT INTO users VALUES (1, '{stored}')", ddl)
+    _exec(
+        pg_config, "CREATE TABLE users (id int PRIMARY KEY, val text)", f"INSERT INTO users VALUES (1, '{stored}')", ddl
+    )
     schema = SourceSchema(stream="users", columns={"id": "integer", "val": "integer"})
     with pytest.raises(PipelineConfigError, match=f"and {what}.* uses the column. Drop or change it"):
         _prepare_with(pg_config, schema)
@@ -2527,8 +2798,12 @@ def test_rebuild_refuses_a_column_anything_else_reads(pg_config, ddl, what, stor
 
 def test_rebuild_says_so_when_the_database_refuses_the_change_for_another_reason(pg_config):
     # An index the new type has no ordering for: not a dependent the catalog query names.
-    _exec(pg_config, "CREATE TABLE users (id int PRIMARY KEY, val text)", "INSERT INTO users VALUES (1, '12')",
-          "CREATE INDEX users_val ON users (val)")
+    _exec(
+        pg_config,
+        "CREATE TABLE users (id int PRIMARY KEY, val text)",
+        "INSERT INTO users VALUES (1, '12')",
+        "CREATE INDEX users_val ON users (val)",
+    )
     schema = SourceSchema(stream="users", columns={"id": "integer", "val": "json"})
     with pytest.raises(PipelineConfigError, match="the database refused to change the column"):
         _prepare_with(pg_config, schema)
@@ -2538,8 +2813,11 @@ def test_rebuild_says_so_when_the_database_refuses_the_change_for_another_reason
 def test_two_long_columns_rebuilt_in_one_run_get_kept_names_of_their_own(pg_config):
     a = "measurement_of_the_ambient_temperature_in_the_warehouse_zone_a"
     b = "measurement_of_the_ambient_temperature_in_the_warehouse_zone_b"
-    _exec(pg_config, f'CREATE TABLE users (id int PRIMARY KEY, "{a}" text, "{b}" text)',
-          "INSERT INTO users VALUES (1, 'abc', 'def')")
+    _exec(
+        pg_config,
+        f'CREATE TABLE users (id int PRIMARY KEY, "{a}" text, "{b}" text)',
+        "INSERT INTO users VALUES (1, 'abc', 'def')",
+    )
     schema = SourceSchema(stream="users", columns={"id": "integer", a: "integer", b: "integer"})
     changes = _prepare_with(pg_config, schema).changes
     kept = [c["kept_as"] for c in changes if c["change"] == "kept_as"]
@@ -2627,12 +2905,16 @@ def test_a_kept_name_never_takes_the_name_of_a_source_column_yet_to_be_added(pg_
     assert kept == [f"{clash}_2"]
     assert {clash, f"{clash}_2", "val"} <= _cols(pg_config, "users")
 
-@pytest.mark.parametrize("delete, counts", [
-    # inserted, updated, deleted, skipped
-    (DeleteStrategy.HARD_DELETE, (1, 1, 1, 3)),
-    (DeleteStrategy.SOFT_DELETE, (1, 1, 1, 3)),
-    (DeleteStrategy.IGNORE, (1, 1, 0, 4)),
-])
+
+@pytest.mark.parametrize(
+    "delete, counts",
+    [
+        # inserted, updated, deleted, skipped
+        (DeleteStrategy.HARD_DELETE, (1, 1, 1, 3)),
+        (DeleteStrategy.SOFT_DELETE, (1, 1, 1, 3)),
+        (DeleteStrategy.IGNORE, (1, 1, 0, 4)),
+    ],
+)
 def test_a_change_batch_counts_the_events_that_wrote_nothing(pg_config, delete, counts):
     # #245: a change batch reported no skipped rows at all. It counts the events that wrote
     # nothing, as a full load does: here the unchanged update of 2, the insert of 4 its update
@@ -2642,19 +2924,23 @@ def test_a_change_batch_counts_the_events_that_wrote_nothing(pg_config, delete, 
         first.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.IGNORE)
     finally:
         first.close()
-    dest = _prepared_dest(pg_config, [
-        _rec(1, "Ada2", operation=Operation.UPDATE), _rec(2, "Bo", operation=Operation.UPDATE),
-        _rec(4, "x", operation=Operation.INSERT), _rec(4, "y", operation=Operation.UPDATE),
-        _rec(3, "Cy", operation=Operation.DELETE), _rec(9, "z", operation=Operation.DELETE),
-    ])
+    dest = _prepared_dest(
+        pg_config,
+        [
+            _rec(1, "Ada2", operation=Operation.UPDATE),
+            _rec(2, "Bo", operation=Operation.UPDATE),
+            _rec(4, "x", operation=Operation.INSERT),
+            _rec(4, "y", operation=Operation.UPDATE),
+            _rec(3, "Cy", operation=Operation.DELETE),
+            _rec(9, "z", operation=Operation.DELETE),
+        ],
+    )
     try:
         result = dest.apply_changes(STAGING, "users", PK, delete)
     finally:
         dest.close()
 
-    assert (
-        result.records_inserted, result.records_updated, result.records_deleted, result.records_skipped
-    ) == counts
+    assert (result.records_inserted, result.records_updated, result.records_deleted, result.records_skipped) == counts
 
 
 def test_the_rows_a_truncate_removes_are_not_taken_off_the_skipped_count(pg_config):
@@ -2664,11 +2950,14 @@ def test_the_rows_a_truncate_removes_are_not_taken_off_the_skipped_count(pg_conf
         first.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.IGNORE)
     finally:
         first.close()
-    dest = _prepared_dest(pg_config, [
-        _rec(1, "Ada2", operation=Operation.UPDATE),
-        Record(stream="users", data={}, extracted_at=datetime.now(timezone.utc), operation=Operation.TRUNCATE),
-        _rec(5, "Eve", operation=Operation.INSERT),
-    ])
+    dest = _prepared_dest(
+        pg_config,
+        [
+            _rec(1, "Ada2", operation=Operation.UPDATE),
+            Record(stream="users", data={}, extracted_at=datetime.now(timezone.utc), operation=Operation.TRUNCATE),
+            _rec(5, "Eve", operation=Operation.INSERT),
+        ],
+    )
     try:
         result = dest.apply_changes(STAGING, "users", PK, DeleteStrategy.HARD_DELETE)
     finally:
@@ -2684,10 +2973,13 @@ def test_a_delete_after_a_truncate_removes_nothing_of_its_own(pg_config):
         first.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.IGNORE)
     finally:
         first.close()
-    dest = _prepared_dest(pg_config, [
-        Record(stream="users", data={}, extracted_at=datetime.now(timezone.utc), operation=Operation.TRUNCATE),
-        _rec(1, "Ada", operation=Operation.DELETE),
-    ])
+    dest = _prepared_dest(
+        pg_config,
+        [
+            Record(stream="users", data={}, extracted_at=datetime.now(timezone.utc), operation=Operation.TRUNCATE),
+            _rec(1, "Ada", operation=Operation.DELETE),
+        ],
+    )
     try:
         result = dest.apply_changes(STAGING, "users", PK, DeleteStrategy.HARD_DELETE)
     finally:

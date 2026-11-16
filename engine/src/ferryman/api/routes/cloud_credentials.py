@@ -2,10 +2,14 @@ import uuid
 
 from fastapi import APIRouter, Depends, Response
 
-from ferryman.api import audit, cloud_credentials as svc
+from ferryman.api import audit
+from ferryman.api import cloud_credentials as svc
 from ferryman.api.deps import get_fernet, get_session, require
 from ferryman.api.schemas import (
-    AccessRoleOut, CloudCredentialCreate, CloudCredentialOut, CloudCredentialTestOut,
+    AccessRoleOut,
+    CloudCredentialCreate,
+    CloudCredentialOut,
+    CloudCredentialTestOut,
     CloudCredentialUpdate,
 )
 
@@ -54,7 +58,9 @@ def update_credential(
 
 
 @router.delete("/cloud-credentials/{credential_id}", status_code=204)
-def delete_credential(credential_id: uuid.UUID, actor=Depends(require("cloud_credentials:delete")), db=Depends(get_session)):
+def delete_credential(
+    credential_id: uuid.UUID, actor=Depends(require("cloud_credentials:delete")), db=Depends(get_session)
+):
     name = svc.delete_credential(db, actor.tenant_id, credential_id)
     audit.record(db, actor, "cloud_credential.delete", "cloud_credential", credential_id, name)
     return Response(status_code=204)

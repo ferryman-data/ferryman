@@ -36,9 +36,7 @@ def database_reachable(engine: Engine) -> Check:
     # Its own unpooled engine with a connect timeout. Through the process's pool, a check
     # against an unreachable server waited on the OS (30s and more, past any probe timeout)
     # while holding a pool slot the process needed.
-    connect_args = (
-        {"connect_timeout": READY_TIMEOUT_SECONDS} if engine.dialect.name == "postgresql" else {}
-    )
+    connect_args = {"connect_timeout": READY_TIMEOUT_SECONDS} if engine.dialect.name == "postgresql" else {}
     probe = sa.create_engine(engine.url, poolclass=NullPool, connect_args=connect_args)
 
     def check() -> bool:
@@ -58,9 +56,7 @@ class OpsServer:
     # other HTTP. Its own port and thread, which nothing routes to. The API answers its probes
     # on its own port, where they prove the server handling requests is serving, but never
     # its metrics: the web image forwards everything under /api to that port.
-    def __init__(
-        self, port: int, live: Check | None = None, ready: Check | None = None, host: str = "0.0.0.0"
-    ) -> None:
+    def __init__(self, port: int, live: Check | None = None, ready: Check | None = None, host: str = "0.0.0.0") -> None:
         checks = {path: c for path, c in (("/livez", live), ("/readyz", ready)) if c is not None}
         self._server = ThreadingHTTPServer((host, port), _handler(checks))
         self._server.daemon_threads = True

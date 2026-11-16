@@ -2,7 +2,13 @@ from ferryman import cloud
 from ferryman.config import Settings
 from ferryman.connectors.validation import connection_cloud_needs, connection_schema, role_connectors
 from ferryman.enums import (
-    CHANGE_READS, DeleteStrategy, ReadStrategy, RunStatus, ScheduleType, TypeChangePolicy, WriteMode,
+    CHANGE_READS,
+    DeleteStrategy,
+    ReadStrategy,
+    RunStatus,
+    ScheduleType,
+    TypeChangePolicy,
+    WriteMode,
 )
 
 # Human descriptions (tooltip copy) live in the API layer, not the engine core.
@@ -12,7 +18,7 @@ _DESCRIPTIONS = {
         "INCREMENTAL": "Reads only rows newer than the last run, by a cursor column. Efficient for append/update-heavy tables.",
         "CDC": "Streams inserts, updates and deletes from the database log. Auto-snapshots existing rows on the first run.",
         "CHANGE_TRACKING": "Reads inserts, updates and deletes from SQL Server change tracking. Auto-snapshots "
-                           "existing rows on the first run.",
+        "existing rows on the first run.",
     },
     "write_mode": {
         "APPEND": "Insert new rows; rows whose primary key already exists are skipped (no updates).",
@@ -23,13 +29,12 @@ _DESCRIPTIONS = {
         "IGNORE": "Deletes at the source are not propagated to the destination.",
         "HARD_DELETE": "Rows deleted (or absent) at the source are deleted from the destination.",
         "SOFT_DELETE": "Rows deleted (or absent) at the source are marked with a _deleted_at timestamp "
-                       "instead of being removed.",
+        "instead of being removed.",
     },
     "type_change": {
-        "STOP": "Stop the pipeline with a configuration error until someone changes the "
-                "destination column.",
+        "STOP": "Stop the pipeline with a configuration error until someone changes the destination column.",
         "REBUILD": "Change the destination column: convert its values, or keep them in a renamed "
-                   "column and refill it from the source.",
+        "column and refill it from the source.",
     },
     "schedule_type": {
         "FIXED_INTERVAL": "Run on a fixed cadence (every N minutes/hours).",
@@ -89,58 +94,62 @@ def build_connectors(registry) -> list[dict]:
     for name in registry.list_sources():
         src = registry.get_source(name)
         offers_cdc = bool(CHANGE_READS & set(src.supported_strategies))
-        out.append({
-            "name": name,
-            "display_name": src.display_name or name,
-            "role": "source",
-            "config_schema": src.config_schema,
-            "supported_strategies": [s.value for s in src.supported_strategies],
-            "namespace": (
-                {
-                    "key": src.namespace_key,
-                    "label": src.namespace_label,
-                    "default": src.default_namespace,
-                    "separator": src.namespace_separator,
-                }
-                if src.namespace_key
-                else None
-            ),
-            "names_ignore_case": src.names_ignore_case,
-            "browsable_streams": src.browsable_streams,
-            "cdc_prerequisites": list(src.cdc_prerequisites) if offers_cdc and src.cdc_prerequisites else None,
-            "read_schema": src.read_schema or None,
-            "cloud_sign_in": _cloud_sign_in(src),
-            "cloud_replaces": list(src.cloud_replaces) if src.cloud_database else None,
-            "cloud_needs": dict(src.cloud_needs) if src.cloud_database else None,
-        })
+        out.append(
+            {
+                "name": name,
+                "display_name": src.display_name or name,
+                "role": "source",
+                "config_schema": src.config_schema,
+                "supported_strategies": [s.value for s in src.supported_strategies],
+                "namespace": (
+                    {
+                        "key": src.namespace_key,
+                        "label": src.namespace_label,
+                        "default": src.default_namespace,
+                        "separator": src.namespace_separator,
+                    }
+                    if src.namespace_key
+                    else None
+                ),
+                "names_ignore_case": src.names_ignore_case,
+                "browsable_streams": src.browsable_streams,
+                "cdc_prerequisites": list(src.cdc_prerequisites) if offers_cdc and src.cdc_prerequisites else None,
+                "read_schema": src.read_schema or None,
+                "cloud_sign_in": _cloud_sign_in(src),
+                "cloud_replaces": list(src.cloud_replaces) if src.cloud_database else None,
+                "cloud_needs": dict(src.cloud_needs) if src.cloud_database else None,
+            }
+        )
     for name in registry.list_destinations():
         dst = registry.get_destination(name)
-        out.append({
-            "name": name,
-            "display_name": dst.display_name or name,
-            "role": "destination",
-            "config_schema": dst.config_schema,
-            "supported_write_modes": [w.value for w in dst.supported_write_modes],
-            "supported_delete_strategies": [d.value for d in dst.supported_delete_strategies],
-            "namespace": (
-                {
-                    "key": dst.namespace_key,
-                    "label": dst.namespace_label,
-                    "default": dst.default_namespace,
-                    "creatable": dst.namespace_creatable,
-                    "separator": dst.namespace_separator,
-                }
-                if dst.namespace_key
-                else None
-            ),
-            "names_ignore_case": dst.names_ignore_case,
-            "target_schema": dst.target_schema or None,
-            "max_name_bytes": dst.max_name_bytes,
-            "max_name_chars": dst.max_name_chars,
-            "cloud_sign_in": _cloud_sign_in(dst),
-            "cloud_replaces": list(dst.cloud_replaces) if dst.cloud_database else None,
-            "cloud_needs": dict(dst.cloud_needs) if dst.cloud_database else None,
-        })
+        out.append(
+            {
+                "name": name,
+                "display_name": dst.display_name or name,
+                "role": "destination",
+                "config_schema": dst.config_schema,
+                "supported_write_modes": [w.value for w in dst.supported_write_modes],
+                "supported_delete_strategies": [d.value for d in dst.supported_delete_strategies],
+                "namespace": (
+                    {
+                        "key": dst.namespace_key,
+                        "label": dst.namespace_label,
+                        "default": dst.default_namespace,
+                        "creatable": dst.namespace_creatable,
+                        "separator": dst.namespace_separator,
+                    }
+                    if dst.namespace_key
+                    else None
+                ),
+                "names_ignore_case": dst.names_ignore_case,
+                "target_schema": dst.target_schema or None,
+                "max_name_bytes": dst.max_name_bytes,
+                "max_name_chars": dst.max_name_chars,
+                "cloud_sign_in": _cloud_sign_in(dst),
+                "cloud_replaces": list(dst.cloud_replaces) if dst.cloud_database else None,
+                "cloud_needs": dict(dst.cloud_needs) if dst.cloud_database else None,
+            }
+        )
     # A connector that is both may make a connection that is both: one set of settings for
     # both roles (connection_schema), which is what the connection form shows for it.
     for name in registry.list_sources():
@@ -148,13 +157,15 @@ def build_connectors(registry) -> list[dict]:
             continue
         both = role_connectors(registry, name, ("source", "destination"))
         src = both["source"]
-        out.append({
-            "name": name,
-            "display_name": src.display_name or name,
-            "role": "both",
-            "config_schema": connection_schema(both),
-            "cloud_sign_in": _cloud_sign_in(src),
-            "cloud_replaces": list(src.cloud_replaces) if src.cloud_database else None,
-            "cloud_needs": connection_cloud_needs(both) if src.cloud_database else None,
-        })
+        out.append(
+            {
+                "name": name,
+                "display_name": src.display_name or name,
+                "role": "both",
+                "config_schema": connection_schema(both),
+                "cloud_sign_in": _cloud_sign_in(src),
+                "cloud_replaces": list(src.cloud_replaces) if src.cloud_database else None,
+                "cloud_needs": connection_cloud_needs(both) if src.cloud_database else None,
+            }
+        )
     return out

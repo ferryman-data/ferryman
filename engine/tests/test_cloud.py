@@ -50,10 +50,12 @@ def test_azure_asks_entra_for_a_client_credentials_token(monkeypatch):
 
 
 def test_entra_s_refusal_reports_its_first_line_only(monkeypatch):
-    body = json.dumps({
-        "error": "invalid_client",
-        "error_description": "AADSTS7000215: Invalid client secret provided.\r\nTrace ID: 1\r\nCorrelation ID: 2",
-    }).encode()
+    body = json.dumps(
+        {
+            "error": "invalid_client",
+            "error_description": "AADSTS7000215: Invalid client secret provided.\r\nTrace ID: 1\r\nCorrelation ID: 2",
+        }
+    ).encode()
     refusal = urllib.error.HTTPError("u", 401, "Unauthorized", {}, io.BytesIO(body))
     _opener(monkeypatch, refusal)
     with pytest.raises(CloudError) as exc:
@@ -64,15 +66,20 @@ def test_entra_s_refusal_reports_its_first_line_only(monkeypatch):
 
 def test_entra_s_trace_on_the_same_line_is_left_out(monkeypatch):
     # As Entra answered a real sign-in with an app that has no secret.
-    body = json.dumps({
-        "error": "invalid_client",
-        "error_description": "AADSTS700026: Client application has no configured keys. Trace ID: 71d4 "
-        "Correlation ID: 872c Timestamp: 2026-10-26 17:10:50Z",
-    }).encode()
+    body = json.dumps(
+        {
+            "error": "invalid_client",
+            "error_description": "AADSTS700026: Client application has no configured keys. Trace ID: 71d4 "
+            "Correlation ID: 872c Timestamp: 2026-10-26 17:10:50Z",
+        }
+    ).encode()
     _opener(monkeypatch, urllib.error.HTTPError("u", 401, "Unauthorized", {}, io.BytesIO(body)))
     with pytest.raises(CloudError) as exc:
         cloud.azure_token(AZURE, "wrong", cloud.AZURE_TEST_SCOPE)
-    assert str(exc.value) == "Microsoft Entra refused the sign-in: AADSTS700026: Client application has no configured keys."
+    assert (
+        str(exc.value)
+        == "Microsoft Entra refused the sign-in: AADSTS700026: Client application has no configured keys."
+    )
 
 
 def test_an_unreachable_entra_says_so(monkeypatch):
@@ -89,7 +96,9 @@ def test_an_answer_without_a_token_fails(monkeypatch):
 
 def test_the_azure_test_names_the_app_and_directory(monkeypatch):
     _opener(monkeypatch, {"access_token": "tok"})
-    assert cloud.sign_in_as("azure", AZURE, "s3cret") == f"App {AZURE['client_id']} in directory {AZURE['directory_id']}"
+    assert (
+        cloud.sign_in_as("azure", AZURE, "s3cret") == f"App {AZURE['client_id']} in directory {AZURE['directory_id']}"
+    )
 
 
 def _stub_sts(monkeypatch, expect):
@@ -126,15 +135,20 @@ def test_aws_assumes_the_role_first_when_one_is_set(monkeypatch):
     role = "arn:aws:iam::123456789012:role/ferryman"
     assumed = {
         "Credentials": {
-            "AccessKeyId": "ASIATEMPORARYKEY0001", "SecretAccessKey": "tmp",
-            "SessionToken": "session", "Expiration": "2026-10-26T12:00:00Z",
+            "AccessKeyId": "ASIATEMPORARYKEY0001",
+            "SecretAccessKey": "tmp",
+            "SessionToken": "session",
+            "Expiration": "2026-10-26T12:00:00Z",
         },
     }
     as_role = {**IDENTITY, "Arn": "arn:aws:sts::123456789012:assumed-role/ferryman/ferryman"}
-    made = _stub_sts(monkeypatch, [
-        [("assume_role", assumed, {"RoleArn": role, "RoleSessionName": "ferryman"})],
-        [("get_caller_identity", as_role, {})],
-    ])
+    made = _stub_sts(
+        monkeypatch,
+        [
+            [("assume_role", assumed, {"RoleArn": role, "RoleSessionName": "ferryman"})],
+            [("get_caller_identity", as_role, {})],
+        ],
+    )
     assert cloud.sign_in_as("aws", {**AWS, "role_arn": role}, "secret") == as_role["Arn"]
     assert made == [(AWS["access_key_id"], None), ("ASIATEMPORARYKEY0001", "session")]
 
@@ -151,12 +165,15 @@ def test_without_botocore_aws_says_what_is_missing(monkeypatch):
         cloud.aws_identity(AWS, "secret")
 
 
-@pytest.mark.parametrize("provider,before,after,changed", [
-    ("azure", AZURE, {**AZURE, "client_id": "ffffffff-bbbb-cccc-dddd-eeeeeeeeeeee"}, True),
-    ("azure", AZURE, AZURE, False),
-    ("aws", AWS, {**AWS, "region": "us-east-1"}, False),
-    ("aws", AWS, {**AWS, "access_key_id": "AKIAOTHERKEYEXAMPLE1"}, True),
-])
+@pytest.mark.parametrize(
+    "provider,before,after,changed",
+    [
+        ("azure", AZURE, {**AZURE, "client_id": "ffffffff-bbbb-cccc-dddd-eeeeeeeeeeee"}, True),
+        ("azure", AZURE, AZURE, False),
+        ("aws", AWS, {**AWS, "region": "us-east-1"}, False),
+        ("aws", AWS, {**AWS, "access_key_id": "AKIAOTHERKEYEXAMPLE1"}, True),
+    ],
+)
 def test_the_secret_belongs_to_its_client_or_key(provider, before, after, changed):
     assert cloud.identity_changed(provider, before, after) is changed
 
@@ -171,15 +188,22 @@ AZURE_PG = {"host": "prod.postgres.database.azure.com", "port": 5432, "user": "f
 RDS = {"host": "prod.abc123.us-east-2.rds.amazonaws.com", "port": 5432, "user": "ferryman", "sslmode": "verify-full"}
 
 
-@pytest.mark.parametrize("provider,config,problem", [
-    ("azure", AZURE_PG, None),
-    ("azure", {**AZURE_PG, "host": "PROD.privatelink.postgres.database.azure.com"}, None),
-    ("azure", {**AZURE_PG, "host": "postgres.database.azure.com.evil.example"}, "must end in .postgres.database.azure.com"),
-    ("azure", {**AZURE_PG, "host": "10.0.0.4"}, "must end in .postgres.database.azure.com"),
-    ("aws", {**RDS, "host": "db.internal"}, None),
-    ("aws", {**RDS, "sslmode": "prefer"}, "set SSL mode to require"),
-    ("aws", {k: v for k, v in RDS.items() if k != "sslmode"}, "set SSL mode to require"),
-])
+@pytest.mark.parametrize(
+    "provider,config,problem",
+    [
+        ("azure", AZURE_PG, None),
+        ("azure", {**AZURE_PG, "host": "PROD.privatelink.postgres.database.azure.com"}, None),
+        (
+            "azure",
+            {**AZURE_PG, "host": "postgres.database.azure.com.evil.example"},
+            "must end in .postgres.database.azure.com",
+        ),
+        ("azure", {**AZURE_PG, "host": "10.0.0.4"}, "must end in .postgres.database.azure.com"),
+        ("aws", {**RDS, "host": "db.internal"}, None),
+        ("aws", {**RDS, "sslmode": "prefer"}, "set SSL mode to require"),
+        ("aws", {k: v for k, v in RDS.items() if k != "sslmode"}, "set SSL mode to require"),
+    ],
+)
 def test_where_a_token_may_go(provider, config, problem):
     found = cloud.sign_in_problem(cloud.POSTGRES, provider, config)
     assert (found is None) if problem is None else (problem in found)
@@ -220,8 +244,10 @@ def test_an_rds_token_with_a_role_is_signed_by_the_role_s_session(monkeypatch):
     role = "arn:aws:iam::123456789012:role/ferryman"
     assumed = {
         "Credentials": {
-            "AccessKeyId": "ASIATEMPORARYKEY0001", "SecretAccessKey": "tmp",
-            "SessionToken": "session-token", "Expiration": "2026-10-26T12:00:00Z",
+            "AccessKeyId": "ASIATEMPORARYKEY0001",
+            "SecretAccessKey": "tmp",
+            "SessionToken": "session-token",
+            "Expiration": "2026-10-26T12:00:00Z",
         },
     }
     real = cloud._aws_client
@@ -246,13 +272,16 @@ def test_an_rds_token_with_a_role_is_signed_by_the_role_s_session(monkeypatch):
 AZURE_SQL = {"server": "prod.database.windows.net", "database": "app"}
 
 
-@pytest.mark.parametrize("config,problem", [
-    (AZURE_SQL, None),
-    ({**AZURE_SQL, "server": "mi-prod.abc123.database.windows.net"}, None),
-    ({**AZURE_SQL, "server": "prod.database.windows.net.evil.example"}, "must end in .database.windows.net"),
-    ({**AZURE_SQL, "encrypt": "no"}, "set Encrypt to yes"),
-    ({**AZURE_SQL, "trust_server_certificate": "yes"}, "Trust server certificate to no"),
-])
+@pytest.mark.parametrize(
+    "config,problem",
+    [
+        (AZURE_SQL, None),
+        ({**AZURE_SQL, "server": "mi-prod.abc123.database.windows.net"}, None),
+        ({**AZURE_SQL, "server": "prod.database.windows.net.evil.example"}, "must end in .database.windows.net"),
+        ({**AZURE_SQL, "encrypt": "no"}, "set Encrypt to yes"),
+        ({**AZURE_SQL, "trust_server_certificate": "yes"}, "Trust server certificate to no"),
+    ],
+)
 def test_where_an_azure_sql_token_may_go(config, problem):
     found = cloud.sign_in_problem(cloud.AZURE_SQL, "azure", config)
     assert (found is None) if problem is None else (problem in found)
@@ -269,16 +298,18 @@ def test_azure_sql_gets_a_token_for_the_sql_audience(monkeypatch):
     assert body["scope"] == ["https://database.windows.net/.default"]
 
 
-
 BLOB = {"account": "contosodata", "container": "landing"}
 
 
-@pytest.mark.parametrize("config,problem", [
-    (BLOB, None),
-    ({**BLOB, "account": "evil.example.com/x"}, "storage account's name"),
-    ({**BLOB, "account": "Contoso"}, "storage account's name"),
-    ({"container": "landing"}, "storage account's name"),
-])
+@pytest.mark.parametrize(
+    "config,problem",
+    [
+        (BLOB, None),
+        ({**BLOB, "account": "evil.example.com/x"}, "storage account's name"),
+        ({**BLOB, "account": "Contoso"}, "storage account's name"),
+        ({"container": "landing"}, "storage account's name"),
+    ],
+)
 def test_a_storage_token_goes_only_to_an_accounts_own_host(config, problem):
     found = cloud.sign_in_problem(cloud.AZURE_BLOB, "azure", config)
     assert (found is None) if problem is None else (problem in found)
@@ -298,13 +329,16 @@ def test_blob_storage_gets_a_token_for_the_storage_audience(monkeypatch):
 COSMOS = {"account": "contoso-orders", "database": "sales"}
 
 
-@pytest.mark.parametrize("config,problem", [
-    (COSMOS, None),
-    ({**COSMOS, "account": "evil.example.com/x"}, "Cosmos DB account's name"),
-    ({**COSMOS, "account": "Contoso"}, "Cosmos DB account's name"),
-    ({**COSMOS, "account": "-contoso"}, "Cosmos DB account's name"),
-    ({"database": "sales"}, "Cosmos DB account's name"),
-])
+@pytest.mark.parametrize(
+    "config,problem",
+    [
+        (COSMOS, None),
+        ({**COSMOS, "account": "evil.example.com/x"}, "Cosmos DB account's name"),
+        ({**COSMOS, "account": "Contoso"}, "Cosmos DB account's name"),
+        ({**COSMOS, "account": "-contoso"}, "Cosmos DB account's name"),
+        ({"database": "sales"}, "Cosmos DB account's name"),
+    ],
+)
 def test_a_cosmos_token_goes_only_to_an_accounts_own_host(config, problem):
     found = cloud.sign_in_problem(cloud.AZURE_COSMOS, "azure", config)
     assert (found is None) if problem is None else (problem in found)
@@ -341,10 +375,15 @@ def _refusal(description: str) -> urllib.error.HTTPError:
 
 
 def test_cosmos_db_falls_back_to_the_service_audience_when_entra_doesnt_know_the_accounts(monkeypatch):
-    answers = _Answers(_refusal("AADSTS500011: The resource principal named https://x was not found."), {"access_token": "t"})
+    answers = _Answers(
+        _refusal("AADSTS500011: The resource principal named https://x was not found."), {"access_token": "t"}
+    )
     monkeypatch.setattr(cloud.urllib.request, "build_opener", lambda *handlers: answers)
     assert cloud.database_token(cloud.AZURE_COSMOS, "azure", AZURE, "s3cret", COSMOS) == "t"
-    assert answers.scopes == ["https://contoso-orders.documents.azure.com/.default", "https://cosmos.azure.com/.default"]
+    assert answers.scopes == [
+        "https://contoso-orders.documents.azure.com/.default",
+        "https://cosmos.azure.com/.default",
+    ]
 
 
 def test_cosmos_db_doesnt_fall_back_from_any_other_refusal(monkeypatch):

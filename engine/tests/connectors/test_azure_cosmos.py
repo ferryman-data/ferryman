@@ -24,8 +24,14 @@ HOST = "contoso-orders.documents.azure.com"
 def _document(id, ts, pk="eu", **properties):
     # As the service returns one: its own properties beside the document's.
     return {
-        "id": id, "region": pk, **properties,
-        "_rid": "rid", "_self": "dbs/x/colls/y/docs/z", "_etag": '"0000"', "_attachments": "attachments/", "_ts": ts,
+        "id": id,
+        "region": pk,
+        **properties,
+        "_rid": "rid",
+        "_self": "dbs/x/colls/y/docs/z",
+        "_etag": '"0000"',
+        "_attachments": "attachments/",
+        "_ts": ts,
     }
 
 
@@ -104,7 +110,9 @@ class FakeClient:
     def get_database_client(self, name):
         if name not in self.databases:
             database = FakeDatabase(name, {})
-            database.read = lambda: (_ for _ in ()).throw(CosmosResourceNotFoundError(status_code=404, message="NotFound"))
+            database.read = lambda: (_ for _ in ()).throw(
+                CosmosResourceNotFoundError(status_code=404, message="NotFound")
+            )
             return database
         return self.databases[name]
 
@@ -198,7 +206,7 @@ def test_a_cloud_credential_signs_in_with_its_token_and_renews_it_before_it_expi
         return fresh
 
     _source({"key": None}, token=near, renew=renew)
-    (_, credential), = cosmos.made
+    ((_, credential),) = cosmos.made
     assert isinstance(credential, TokenCredential)
     first = credential.get_token(f"https://{HOST}/.default")
     assert first.token == fresh and made == [fresh]
@@ -208,7 +216,7 @@ def test_a_cloud_credential_signs_in_with_its_token_and_renews_it_before_it_expi
 
 def test_a_token_whose_expiry_cant_be_read_is_kept_for_45_minutes(cosmos):
     _source({"key": None}, token="opaque", renew=lambda: "renewed")
-    (_, credential), = cosmos.made
+    ((_, credential),) = cosmos.made
     token = credential.get_token("scope")
     assert token.token == "opaque"
     left = token.expires_on - datetime.now(timezone.utc).timestamp()
@@ -250,9 +258,16 @@ def test_columns_come_from_the_newest_documents_typed_from_their_values(cosmos):
     ]
     schema = _source().discover("orders")
     assert schema.columns == {
-        "_partition_key": "text", "id": "text", "_ts": "bigint",
-        "region": "text", "qty": "bigint", "price": "numeric", "note": "text", "tags": "jsonb",
-        "address": "jsonb", "gone": "text",
+        "_partition_key": "text",
+        "id": "text",
+        "_ts": "bigint",
+        "region": "text",
+        "qty": "bigint",
+        "price": "numeric",
+        "note": "text",
+        "tags": "jsonb",
+        "address": "jsonb",
+        "gone": "text",
     }
     assert schema.primary_key == ["_partition_key", "id"]
     assert schema.not_null == {"_partition_key", "id", "_ts"}
@@ -316,23 +331,32 @@ def test_the_whole_document_is_its_properties_without_cosmos_dbs_own(cosmos):
     cosmos.containers["orders"].documents = [_document("1", 100, total=12.25, lines=[{"sku": "a"}])]
     (row,) = _rows(_source(options={"json_columns": "payload"}))
     assert isinstance(row["payload"], JsonText)
-    assert json.loads(row["payload"]) == {"id": "1", "region": "eu", "total": 12.25, "lines": [{"sku": "a"}], "_ts": 100}
+    assert json.loads(row["payload"]) == {
+        "id": "1",
+        "region": "eu",
+        "total": 12.25,
+        "lines": [{"sku": "a"}],
+        "_ts": 100,
+    }
     assert row["_partition_key"] == '["eu"]' and row["_ts"] == 100
 
 
-@pytest.mark.parametrize("paths, document, key", [
-    (["/address/country"], {"address": {"country": "NO"}}, '["NO"]'),
-    (["/tenant", "/user"], {"tenant": "t1", "user": 7}, '["t1",7]'),
-    (["/region"], {}, "[{}]"),
-    (["/region"], {"region": None}, "[null]"),
-    (["/region"], {"region": "Zürich"}, '["Zürich"]'),
-    (["/region"], {"region": 1.5}, "[1.5]"),
-    (['/"order region"'], {"order region": "eu"}, '["eu"]'),
-    (['/"region/name"'], {"region/name": "eu"}, '["eu"]'),
-    (["/'region/name'"], {"region/name": "eu"}, '["eu"]'),
-    (['/"address"/zip'], {"address": {"zip": "0150"}}, '["0150"]'),
-    ([], {}, "[]"),
-])
+@pytest.mark.parametrize(
+    "paths, document, key",
+    [
+        (["/address/country"], {"address": {"country": "NO"}}, '["NO"]'),
+        (["/tenant", "/user"], {"tenant": "t1", "user": 7}, '["t1",7]'),
+        (["/region"], {}, "[{}]"),
+        (["/region"], {"region": None}, "[null]"),
+        (["/region"], {"region": "Zürich"}, '["Zürich"]'),
+        (["/region"], {"region": 1.5}, "[1.5]"),
+        (['/"order region"'], {"order region": "eu"}, '["eu"]'),
+        (['/"region/name"'], {"region/name": "eu"}, '["eu"]'),
+        (["/'region/name'"], {"region/name": "eu"}, '["eu"]'),
+        (['/"address"/zip'], {"address": {"zip": "0150"}}, '["0150"]'),
+        ([], {}, "[]"),
+    ],
+)
 def test_the_partition_key_column_holds_each_paths_value_as_json(cosmos, paths, document, key):
     cosmos.containers["orders"] = FakeContainer("orders", paths)
     cosmos.containers["orders"].documents = [{"id": "1", "_ts": 1, **document}]
@@ -343,7 +367,8 @@ def test_the_partition_key_column_holds_each_paths_value_as_json(cosmos, paths, 
 def test_documents_differing_in_a_quoted_partition_key_segment_stay_two_rows(cosmos):
     cosmos.containers["orders"] = FakeContainer("orders", ['/"region/name"'])
     cosmos.containers["orders"].documents = [
-        {"id": "1", "_ts": 1, "region/name": "eu"}, {"id": "1", "_ts": 2, "region/name": "us"},
+        {"id": "1", "_ts": 1, "region/name": "eu"},
+        {"id": "1", "_ts": 2, "region/name": "us"},
     ]
     keys = [r["_partition_key"] for r in _rows(_source(options={"json_columns": "payload"}))]
     assert keys == ['["eu"]', '["us"]']
@@ -363,7 +388,8 @@ def test_an_incremental_read_reads_at_its_watermark_whatever_the_write_mode(cosm
     assert [r["id"] for r in _rows(_source(), state=state)] == ["2", "3"]
     assert container.queries[-1]["query"] == "SELECT * FROM c WHERE c._ts >= @since AND c._ts < @until"
     assert container.queries[-1]["parameters"] == [
-        {"name": "@since", "value": 100}, {"name": "@until", "value": 4_000_000_000 - 60},
+        {"name": "@since", "value": 100},
+        {"name": "@until", "value": 4_000_000_000 - 60},
     ]
 
 
@@ -478,8 +504,12 @@ def test_a_refusal_mid_read_is_retried(cosmos):
 
 def _pipeline(key, strategy=ReadStrategy.FULL_LOAD, cursor=None, cap=None):
     return SimpleNamespace(
-        stream="orders", primary_key_columns=key, read_strategy=strategy, write_mode=WriteMode.MERGE,
-        read_config={"cursor_column": cursor} if cursor else {}, max_rows_per_run=cap,
+        stream="orders",
+        primary_key_columns=key,
+        read_strategy=strategy,
+        write_mode=WriteMode.MERGE,
+        read_config={"cursor_column": cursor} if cursor else {},
+        max_rows_per_run=cap,
     )
 
 
@@ -508,7 +538,9 @@ def test_an_incremental_pipeline_follows_ts_and_no_other_property(cosmos):
 
 def test_a_read_cant_be_capped_at_a_number_of_documents():
     with pytest.raises(PipelineConfigError, match="Azure Cosmos DB can't stop a read at a number of rows"):
-        validate_row_cap(_pipeline(["_partition_key", "id"], ReadStrategy.INCREMENTAL, "_ts", cap=100), AzureCosmosSource())
+        validate_row_cap(
+            _pipeline(["_partition_key", "id"], ReadStrategy.INCREMENTAL, "_ts", cap=100), AzureCosmosSource()
+        )
 
 
 def test_cdc_isnt_offered():

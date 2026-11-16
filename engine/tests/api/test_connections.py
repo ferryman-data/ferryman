@@ -3,6 +3,7 @@ import uuid
 import pytest
 from cryptography.fernet import Fernet
 from sqlalchemy.orm import Session
+from tests.api.conftest import login
 
 from ferryman.api.security import hash_password
 from ferryman.db.models.tenant import Tenant
@@ -10,7 +11,6 @@ from ferryman.db.models.user import User
 from ferryman.enums import UserRole
 from ferryman.errors import PipelineConfigError
 from ferryman.secrets import DbSecretResolver
-from tests.api.conftest import login
 
 _PG = {
     "name": "prod-pg",
@@ -47,7 +47,7 @@ def test_create_connection_encrypts_secret(client, user):
 def test_created_secret_decrypts_via_db_resolver(client, user, api_engine, fernet_key):
     login(client, user)
     body = client.post("/connections", json=_PG).json()
-    kv_ref = body["config"]["password"][len("kv:"):]
+    kv_ref = body["config"]["password"][len("kv:") :]
     with Session(api_engine) as s:
         assert DbSecretResolver(s, Fernet(fernet_key.encode())).resolve(kv_ref, user.tenant_id) == "s3cret"
 
@@ -142,9 +142,7 @@ def test_update_settings_with_a_reentered_secret(client, user):
 def test_update_treats_unset_empty_and_null_alike(client, user):
     # The SPA drops empty optionals, so a stored null/"" comes back omitted.
     login(client, user)
-    created = client.post(
-        "/connections", json={**_PG, "config": {**_PG["config"], "schema": ""}}
-    ).json()
+    created = client.post("/connections", json={**_PG, "config": {**_PG["config"], "schema": ""}}).json()
     config = {k: v for k, v in created["config"].items() if k != "schema"}
     r = client.patch(f"/connections/{created['id']}", json={"name": _PG["name"], "config": config})
     assert r.status_code == 200, r.text
@@ -161,7 +159,8 @@ def test_update_ignores_undeclared_keys(client, user, api_engine):
     created = client.post("/connections", json=_PG).json()
     with Session(api_engine) as s:
         s.execute(
-            update(Connection).where(Connection.id == uuid.UUID(created["id"]))
+            update(Connection)
+            .where(Connection.id == uuid.UUID(created["id"]))
             .values(config={**created["config"], "legacy": "x"})
         )
         s.commit()
@@ -177,7 +176,7 @@ def test_update_keeps_existing_secret_decryptable(client, user, api_engine, fern
         f"/connections/{created['id']}",
         json={"name": "renamed", "config": created["config"]},
     ).json()
-    kv_ref = updated["config"]["password"][len("kv:"):]
+    kv_ref = updated["config"]["password"][len("kv:") :]
     with Session(api_engine) as s:
         assert DbSecretResolver(s, Fernet(fernet_key.encode())).resolve(kv_ref, user.tenant_id) == "s3cret"
 
@@ -197,7 +196,7 @@ def test_update_replaces_secret_with_new_plaintext(client, user, api_engine, fer
     assert "newpw" not in r.text
     with Session(api_engine) as s:
         resolver = DbSecretResolver(s, Fernet(fernet_key.encode()))
-        assert resolver.resolve(new_ref[len("kv:"):], user.tenant_id) == "newpw"
+        assert resolver.resolve(new_ref[len("kv:") :], user.tenant_id) == "newpw"
 
 
 def _other_tenant_client(api_engine, new_client):
@@ -205,10 +204,15 @@ def _other_tenant_client(api_engine, new_client):
         t = Tenant(id=uuid.uuid4(), name="other")
         s.add(t)
         s.flush()
-        s.add(User(
-            id=uuid.uuid4(), tenant_id=t.id, email="other@x.com",
-            password_hash=hash_password("pw"), role=UserRole.ADMIN,
-        ))
+        s.add(
+            User(
+                id=uuid.uuid4(),
+                tenant_id=t.id,
+                email="other@x.com",
+                password_hash=hash_password("pw"),
+                role=UserRole.ADMIN,
+            )
+        )
         s.commit()
     c = new_client()
     c.post("/auth/login", json={"email": "other@x.com", "password": "pw"})
@@ -254,7 +258,11 @@ def test_secret_ref_in_a_non_secret_field_is_never_decrypted(client, user):
     victim = client.post("/connections", json=_PG).json()
     probe = client.post(
         "/connections",
-        json={**_PG, "name": "probe", "config": {**_PG["config"], "host": victim["config"]["password"], "password": "x"}},
+        json={
+            **_PG,
+            "name": "probe",
+            "config": {**_PG["config"], "host": victim["config"]["password"], "password": "x"},
+        },
     )
     assert probe.status_code == 201, probe.text
     probe_id = probe.json()["id"]
@@ -283,7 +291,9 @@ def test_test_endpoint_reports_failure(client, user):
     # then the connect to an unreachable host fails -> ok:false (not a 500).
     login(client, user)
     down = {
-        "name": "down", "roles": ["source"], "connector": "postgres",
+        "name": "down",
+        "roles": ["source"],
+        "connector": "postgres",
         "config": {"host": "127.0.0.1", "port": 1, "dbname": "d", "user": "u", "password": "pw"},
     }
     created = client.post("/connections", json=down).json()
@@ -297,7 +307,9 @@ def test_test_endpoint_reports_failure(client, user):
 def test_streams_is_source_only(client, user):
     login(client, user)
     dest = {
-        "name": "wh", "roles": ["destination"], "connector": "postgres",
+        "name": "wh",
+        "roles": ["destination"],
+        "connector": "postgres",
         "config": {"host": "h", "dbname": "d", "user": "u", "password": "pw"},
     }
     created = client.post("/connections", json=dest).json()
@@ -339,9 +351,15 @@ def _live_exec(live_pg, *statements):
 
 
 def _live_conn(client, live_pg, role="source", name="live", **extra):
-    return client.post("/connections", json={
-        "name": name, "roles": [role], "connector": "postgres", "config": {**live_pg, **extra},
-    }).json()["id"]
+    return client.post(
+        "/connections",
+        json={
+            "name": name,
+            "roles": [role],
+            "connector": "postgres",
+            "config": {**live_pg, **extra},
+        },
+    ).json()["id"]
 
 
 def test_namespaces_of_a_destination_can_be_listed(client, user, live_pg):
@@ -349,13 +367,10 @@ def test_namespaces_of_a_destination_can_be_listed(client, user, live_pg):
     login(client, user)
     dst = _live_conn(client, live_pg, role="destination", name="wh")
 
-    assert client.get(f"/connections/{dst}/namespaces").json() == {
-        "namespaces": ["public", "warehouse"]}
+    assert client.get(f"/connections/{dst}/namespaces").json() == {"namespaces": ["public", "warehouse"]}
 
 
-def test_namespaces_of_a_destination_are_read_through_the_namespace_only_connect(
-    client, user, live_pg, mocker
-):
+def test_namespaces_of_a_destination_are_read_through_the_namespace_only_connect(client, user, live_pg, mocker):
     from ferryman.connectors.destinations.postgres import PostgresDestination
 
     ns_only = mocker.spy(PostgresDestination, "connect_for_namespaces")
@@ -422,12 +437,21 @@ def test_creating_a_namespace_needs_a_login(client, live_pg):
 
 
 def _live_pipeline(client, src, dst, stream, name, read_config=None):
-    r = client.post("/pipelines", json={
-        "name": name, "source_connection_id": src, "destination_connection_id": dst,
-        "stream": stream, "read_strategy": "FULL_LOAD", "write_mode": "MERGE",
-        "delete_strategy": "IGNORE", "primary_key_columns": ["id"], "schedule_type": "MANUAL",
-        "read_config": read_config,
-    })
+    r = client.post(
+        "/pipelines",
+        json={
+            "name": name,
+            "source_connection_id": src,
+            "destination_connection_id": dst,
+            "stream": stream,
+            "read_strategy": "FULL_LOAD",
+            "write_mode": "MERGE",
+            "delete_strategy": "IGNORE",
+            "primary_key_columns": ["id"],
+            "schedule_type": "MANUAL",
+            "read_config": read_config,
+        },
+    )
     assert r.status_code == 201, r.text
     return r.json()
 
@@ -444,7 +468,9 @@ def test_namespaces_lists_the_schemas_a_source_has(client, user, live_pg):
 
 def test_streams_are_scoped_to_the_chosen_namespace(client, user, live_pg):
     _live_exec(
-        live_pg, "CREATE SCHEMA sales", "CREATE SCHEMA archive",
+        live_pg,
+        "CREATE SCHEMA sales",
+        "CREATE SCHEMA archive",
         "CREATE TABLE sales.orders (id int PRIMARY KEY)",
         "CREATE TABLE archive.old_orders (id int PRIMARY KEY)",
     )
@@ -460,7 +486,9 @@ def test_streams_are_scoped_to_the_chosen_namespace(client, user, live_pg):
 
 def test_a_connection_with_its_own_namespace_lists_that_one(client, user, live_pg):
     _live_exec(
-        live_pg, "CREATE SCHEMA sales", "CREATE TABLE sales.orders (id int PRIMARY KEY)",
+        live_pg,
+        "CREATE SCHEMA sales",
+        "CREATE TABLE sales.orders (id int PRIMARY KEY)",
     )
     login(client, user)
     src = _live_conn(client, live_pg, schema="sales")
@@ -482,7 +510,8 @@ def test_a_namespace_that_differs_from_the_connections_is_refused(client, user, 
 
 def test_a_streams_columns_are_read_from_the_chosen_namespace(client, user, live_pg):
     _live_exec(
-        live_pg, "CREATE SCHEMA sales",
+        live_pg,
+        "CREATE SCHEMA sales",
         "CREATE TABLE sales.orders (id int PRIMARY KEY, total numeric NOT NULL)",
     )
     login(client, user)
@@ -544,7 +573,9 @@ def test_a_streams_schema_takes_the_read_options_a_pipeline_would_give(client, u
 
 def test_streams_report_which_ones_already_have_a_pipeline(client, user, live_pg):
     _live_exec(
-        live_pg, "CREATE SCHEMA sales", "CREATE SCHEMA archive",
+        live_pg,
+        "CREATE SCHEMA sales",
+        "CREATE SCHEMA archive",
         "CREATE TABLE sales.orders (id int PRIMARY KEY)",
         "CREATE TABLE sales.items (id int PRIMARY KEY)",
         "CREATE TABLE archive.orders (id int PRIMARY KEY)",
@@ -564,7 +595,8 @@ def test_streams_report_which_ones_already_have_a_pipeline(client, user, live_pg
 
 def test_a_pipeline_without_a_namespace_counts_as_the_connections_default(client, user, live_pg):
     _live_exec(
-        live_pg, "CREATE SCHEMA sales",
+        live_pg,
+        "CREATE SCHEMA sales",
         "CREATE TABLE people (id int PRIMARY KEY)",
         "CREATE TABLE sales.orders (id int PRIMARY KEY)",
     )
@@ -594,11 +626,20 @@ def test_another_connections_pipelines_do_not_count(client, user, live_pg):
 
 
 def _pipeline_using(client, source_id, dest_id, name="uses-it"):
-    r = client.post("/pipelines", json={
-        "name": name, "source_connection_id": source_id, "destination_connection_id": dest_id,
-        "stream": "orders", "read_strategy": "FULL_LOAD", "write_mode": "MERGE",
-        "delete_strategy": "IGNORE", "primary_key_columns": ["id"], "schedule_type": "MANUAL",
-    })
+    r = client.post(
+        "/pipelines",
+        json={
+            "name": name,
+            "source_connection_id": source_id,
+            "destination_connection_id": dest_id,
+            "stream": "orders",
+            "read_strategy": "FULL_LOAD",
+            "write_mode": "MERGE",
+            "delete_strategy": "IGNORE",
+            "primary_key_columns": ["id"],
+            "schedule_type": "MANUAL",
+        },
+    )
     assert r.status_code == 201, r.text
 
 
@@ -635,9 +676,7 @@ def test_a_connection_names_the_pipelines_that_use_it(client, user):
     assert set(one["pipelines"][0]) == {"id", "name"}
 
 
-def test_a_connection_names_no_pipeline_to_someone_who_may_not_view_pipelines(
-    client, user, new_client, api_engine
-):
+def test_a_connection_names_no_pipeline_to_someone_who_may_not_view_pipelines(client, user, new_client, api_engine):
     # None, never an empty list: "no pipeline uses it" would be a claim they can't check.
     from tests.api.test_connection_access import _user_with_role
 
@@ -655,11 +694,20 @@ def test_a_connection_names_no_pipeline_to_someone_who_may_not_view_pipelines(
 
 
 def _pipeline_using_stream(client, source_id, dest_id, name, stream):
-    r = client.post("/pipelines", json={
-        "name": name, "source_connection_id": source_id, "destination_connection_id": dest_id,
-        "stream": stream, "read_strategy": "FULL_LOAD", "write_mode": "MERGE",
-        "delete_strategy": "IGNORE", "primary_key_columns": ["id"], "schedule_type": "MANUAL",
-    })
+    r = client.post(
+        "/pipelines",
+        json={
+            "name": name,
+            "source_connection_id": source_id,
+            "destination_connection_id": dest_id,
+            "stream": stream,
+            "read_strategy": "FULL_LOAD",
+            "write_mode": "MERGE",
+            "delete_strategy": "IGNORE",
+            "primary_key_columns": ["id"],
+            "schedule_type": "MANUAL",
+        },
+    )
     assert r.status_code == 201, r.text
 
 
@@ -715,11 +763,16 @@ def test_a_secret_still_referenced_elsewhere_is_kept(client, user, api_engine):
     login(client, user)
     created = client.post("/connections", json=_PG).json()
     with Session(api_engine) as s:
-        s.add(Connection(
-            is_source=True,
-            id=uuid.uuid4(), tenant_id=user.tenant_id, name="legacy-copy",
-            connector="postgres", config=dict(created["config"]),
-        ))
+        s.add(
+            Connection(
+                is_source=True,
+                id=uuid.uuid4(),
+                tenant_id=user.tenant_id,
+                name="legacy-copy",
+                connector="postgres",
+                config=dict(created["config"]),
+            )
+        )
         s.commit()
     assert client.delete(f"/connections/{created['id']}").status_code == 204
     assert _secret_count(api_engine) == 1
@@ -776,9 +829,7 @@ def test_update_without_a_secret_after_changing_a_setting_must_reenter_it(client
     login(client, user)
     created = client.post("/connections", json=_PG).json()
     config = {k: v for k, v in created["config"].items() if k != "password"}
-    r = client.patch(
-        f"/connections/{created['id']}", json={"name": "x", "config": {**config, "host": "elsewhere"}}
-    )
+    r = client.patch(f"/connections/{created['id']}", json={"name": "x", "config": {**config, "host": "elsewhere"}})
     assert r.status_code == 400
     assert "re-enter" in r.json()["detail"]
 
@@ -788,20 +839,27 @@ def test_targets_lists_what_pipelines_write_on_a_destination(client, user, live_
     src = _live_conn(client, live_pg)
     dst = _live_conn(client, live_pg, role="destination", name="wh", dbname="dw")
     legacy = _live_pipeline(client, src, dst, "people", "legacy")
-    explicit = client.post("/pipelines", json={
-        "name": "explicit", "source_connection_id": src, "destination_connection_id": dst,
-        "stream": "orders", "read_strategy": "FULL_LOAD", "write_mode": "MERGE",
-        "delete_strategy": "IGNORE", "primary_key_columns": ["id"], "schedule_type": "MANUAL",
-        "target_config": {"namespace": "warehouse", "table": "orders_copy"},
-    }).json()
+    explicit = client.post(
+        "/pipelines",
+        json={
+            "name": "explicit",
+            "source_connection_id": src,
+            "destination_connection_id": dst,
+            "stream": "orders",
+            "read_strategy": "FULL_LOAD",
+            "write_mode": "MERGE",
+            "delete_strategy": "IGNORE",
+            "primary_key_columns": ["id"],
+            "schedule_type": "MANUAL",
+            "target_config": {"namespace": "warehouse", "table": "orders_copy"},
+        },
+    ).json()
 
     got = client.get(f"/connections/{dst}/targets").json()["targets"]
 
     assert sorted(got, key=lambda t: t["table"]) == [
-        {"namespace": "warehouse", "table": "orders_copy",
-         "pipeline": {"id": explicit["id"], "name": "explicit"}},
-        {"namespace": "public", "table": "people",
-         "pipeline": {"id": legacy["id"], "name": "legacy"}},
+        {"namespace": "warehouse", "table": "orders_copy", "pipeline": {"id": explicit["id"], "name": "explicit"}},
+        {"namespace": "public", "table": "people", "pipeline": {"id": legacy["id"], "name": "legacy"}},
     ]
 
 
@@ -824,16 +882,20 @@ def test_targets_counts_every_connection_to_the_same_database(client, user, live
     two = _live_conn(client, live_pg, role="destination", name="two", dbname="dw", host=live_pg["host"].upper())
     p = _live_pipeline(client, src, one, "people", "p")
 
-    assert client.get(f"/connections/{two}/targets").json() == {"targets": [
-        {"namespace": "public", "table": "people", "pipeline": {"id": p["id"], "name": "p"}},
-    ]}
+    assert client.get(f"/connections/{two}/targets").json() == {
+        "targets": [
+            {"namespace": "public", "table": "people", "pipeline": {"id": p["id"], "name": "p"}},
+        ]
+    }
 
 
 def test_connections_to_one_database_share_a_database_key(client, user):
     # The wizard compares it to tell a pipeline's ends share a database (#129), without the rule.
     login(client, user)
     pg = client.post("/connections", json=_PG).json()
-    again = client.post("/connections", json={**_WH, "name": "again", "config": {**_PG["config"], "host": " H "}}).json()
+    again = client.post(
+        "/connections", json={**_WH, "name": "again", "config": {**_PG["config"], "host": " H "}}
+    ).json()
     other = client.post("/connections", json=_WH).json()
 
     assert pg["database_key"] == again["database_key"] != other["database_key"]
@@ -846,10 +908,15 @@ def test_a_connection_says_where_it_points_in_its_connectors_own_settings(client
     login(client, user)
     pg = client.post("/connections", json={**_PG, "config": {**_PG["config"], "schema": "sales"}}).json()
     plain = client.post("/connections", json=_WH).json()
-    lake = client.post("/connections", json={
-        "name": "lake", "roles": ["source"], "connector": "azureblob",
-        "config": {"account": "lakeacct", "container": "raw", "sas_token": "sv=1&sig=x"},
-    }).json()
+    lake = client.post(
+        "/connections",
+        json={
+            "name": "lake",
+            "roles": ["source"],
+            "connector": "azureblob",
+            "config": {"account": "lakeacct", "container": "raw", "sas_token": "sv=1&sig=x"},
+        },
+    ).json()
 
     assert (pg["server"], pg["namespace"]) == ("h", "sales")
     assert (plain["server"], plain["namespace"]) == ("h", None)
@@ -885,22 +952,39 @@ def test_stream_folders_gives_one_level_and_the_folders_pipelines_already_read(c
     mocker.patch.object(AzureBlobSource, "connect")
     mocker.patch.object(AzureBlobSource, "close")
     level = mocker.patch.object(
-        AzureBlobSource, "list_stream_level", return_value=StreamLevel(folders=["sales/2026"], cut=True),
+        AzureBlobSource,
+        "list_stream_level",
+        return_value=StreamLevel(folders=["sales/2026"], cut=True),
     )
     login(client, user)
-    lake = client.post("/connections", json={
-        "name": "lake", "roles": ["source"], "connector": "azureblob",
-        "config": {"account": "lakeacct", "container": "raw", "sas_token": "sv=1&sig=x"},
-    }).json()
+    lake = client.post(
+        "/connections",
+        json={
+            "name": "lake",
+            "roles": ["source"],
+            "connector": "azureblob",
+            "config": {"account": "lakeacct", "container": "raw", "sas_token": "sv=1&sig=x"},
+        },
+    ).json()
     wh = client.post("/connections", json=_WH).json()
-    p = _pipeline_on(client, lake["id"], wh["id"], "orders", stream="sales/2026", strategy="FULL_LOAD",
-                     read_config={"options": {"file_format": "csv"}})
+    p = _pipeline_on(
+        client,
+        lake["id"],
+        wh["id"],
+        "orders",
+        stream="sales/2026",
+        strategy="FULL_LOAD",
+        read_config={"options": {"file_format": "csv"}},
+    )
 
     r = client.get(f"/connections/{lake['id']}/stream-folders", params={"under": "sales", "search": "20"})
 
     assert r.status_code == 200, r.text
     assert r.json() == {
-        "folders": ["sales/2026"], "table": False, "whole": None, "cut": True,
+        "folders": ["sales/2026"],
+        "table": False,
+        "whole": None,
+        "cut": True,
         "pipelines": {"sales/2026": {"id": p["id"], "name": "orders"}},
     }
     level.assert_called_once_with("sales", "20")
@@ -913,12 +997,19 @@ def test_stream_folders_says_why_a_level_could_not_be_listed(client, user, mocke
 
     mocker.patch.object(AzureBlobSource, "connect")
     mocker.patch.object(AzureBlobSource, "close")
-    mocker.patch.object(AzureBlobSource, "list_stream_level", side_effect=PipelineConfigError("sales/_tmp is a hidden folder"))
+    mocker.patch.object(
+        AzureBlobSource, "list_stream_level", side_effect=PipelineConfigError("sales/_tmp is a hidden folder")
+    )
     login(client, user)
-    lake = client.post("/connections", json={
-        "name": "lake", "roles": ["source"], "connector": "azureblob",
-        "config": {"account": "lakeacct", "container": "raw", "sas_token": "sv=1&sig=x"},
-    }).json()
+    lake = client.post(
+        "/connections",
+        json={
+            "name": "lake",
+            "roles": ["source"],
+            "connector": "azureblob",
+            "config": {"account": "lakeacct", "container": "raw", "sas_token": "sv=1&sig=x"},
+        },
+    ).json()
 
     r = client.get(f"/connections/{lake['id']}/stream-folders", params={"under": "sales/_tmp"})
 
@@ -951,12 +1042,21 @@ def _catalog_setup(client, live_pg):
     )
     src = _live_conn(client, live_pg)
     dst = _live_conn(client, live_pg, role="destination", name="wh")
-    r = client.post("/pipelines", json={
-        "name": "copy", "source_connection_id": src, "destination_connection_id": dst,
-        "stream": "people", "read_strategy": "FULL_LOAD", "write_mode": "MERGE",
-        "delete_strategy": "IGNORE", "primary_key_columns": ["id"], "schedule_type": "MANUAL",
-        "target_config": {"namespace": "wh", "table": "people_copy"},
-    })
+    r = client.post(
+        "/pipelines",
+        json={
+            "name": "copy",
+            "source_connection_id": src,
+            "destination_connection_id": dst,
+            "stream": "people",
+            "read_strategy": "FULL_LOAD",
+            "write_mode": "MERGE",
+            "delete_strategy": "IGNORE",
+            "primary_key_columns": ["id"],
+            "schedule_type": "MANUAL",
+            "target_config": {"namespace": "wh", "table": "people_copy"},
+        },
+    )
     assert r.status_code == 201, r.text
     return src, dst, r.json()
 
@@ -968,12 +1068,15 @@ def test_the_catalog_lists_a_namespaces_tables_with_the_pipeline_writing_each(cl
     got = client.get(f"/connections/{dst}/tables", params={"namespace": "wh"})
 
     assert got.status_code == 200, got.text
-    assert got.json() == {"cut": False, "pipelines_shown": True, "tables": [
-        {"name": "kept", "ferryman": True, "rows": None, "pipeline": None},
-        {"name": "other", "ferryman": False, "rows": None, "pipeline": None},
-        {"name": "people_copy", "ferryman": True, "rows": None,
-         "pipeline": {"id": pipeline["id"], "name": "copy"}},
-    ]}
+    assert got.json() == {
+        "cut": False,
+        "pipelines_shown": True,
+        "tables": [
+            {"name": "kept", "ferryman": True, "rows": None, "pipeline": None},
+            {"name": "other", "ferryman": False, "rows": None, "pipeline": None},
+            {"name": "people_copy", "ferryman": True, "rows": None, "pipeline": {"id": pipeline["id"], "name": "copy"}},
+        ],
+    }
 
 
 def test_the_catalog_describes_a_table_through_a_connection_that_cannot_write(client, user, live_pg, mocker):
@@ -988,8 +1091,10 @@ def test_the_catalog_describes_a_table_through_a_connection_that_cannot_write(cl
     assert got.status_code == 200, got.text
     body = got.json()
     assert [(c["name"], c["type"], c["nullable"]) for c in body["columns"]] == [
-        ("id", "integer", False), ("name", "text", True),
-        ("_extracted_at", "timestamptz", True), ("_deleted_at", "timestamptz", True),
+        ("id", "integer", False),
+        ("name", "text", True),
+        ("_extracted_at", "timestamptz", True),
+        ("_deleted_at", "timestamptz", True),
     ]
     assert (body["namespace"], body["name"], body["key"], body["ferryman"]) == ("wh", "people_copy", ["id"], True)
     assert (body["pipeline"], body["pipelines_shown"]) == ({"id": pipeline["id"], "name": "copy"}, True)
@@ -1032,7 +1137,9 @@ def test_the_catalog_names_no_pipeline_to_someone_who_may_not_view_pipelines(
 
     assert tables["pipelines_shown"] is False
     assert [(t["name"], t["ferryman"], t["pipeline"]) for t in tables["tables"]] == [
-        ("kept", True, None), ("other", False, None), ("people_copy", True, None),
+        ("kept", True, None),
+        ("other", False, None),
+        ("people_copy", True, None),
     ]
     assert (table["pipeline"], table["pipelines_shown"]) == (None, False)
 
@@ -1081,9 +1188,17 @@ def test_a_both_connection_takes_each_role_s_settings(client, user):
     # page_size is the SQL Server source's alone: a destination refuses it, a both connection
     # keeps it (and the destination never sees it, validation.settings_for).
     login(client, user)
-    sql = {"name": "sql", "connector": "azuresql", "config": {
-        "server": "s", "database": "d", "user": "u", "password": "p", "page_size": 500,
-    }}
+    sql = {
+        "name": "sql",
+        "connector": "azuresql",
+        "config": {
+            "server": "s",
+            "database": "d",
+            "user": "u",
+            "password": "p",
+            "page_size": 500,
+        },
+    }
     assert client.post("/connections", json={**sql, "roles": ["destination"]}).status_code == 400
     r = client.post("/connections", json={**sql, "roles": ["source", "destination"]})
     assert r.status_code == 201, r.text
@@ -1093,9 +1208,14 @@ def test_a_both_connection_takes_each_role_s_settings(client, user):
 def test_a_role_can_be_added_without_re_entering_the_password(client, user):
     login(client, user)
     created = client.post("/connections", json=_PG).json()
-    r = client.patch(f"/connections/{created['id']}", json={
-        "name": "prod-pg", "roles": ["source", "destination"], "config": created["config"],
-    })
+    r = client.patch(
+        f"/connections/{created['id']}",
+        json={
+            "name": "prod-pg",
+            "roles": ["source", "destination"],
+            "config": created["config"],
+        },
+    )
     assert r.status_code == 200, r.text
     assert r.json()["roles"] == ["source", "destination"]
     assert r.json()["config"]["password"] == created["config"]["password"]
@@ -1110,18 +1230,26 @@ def test_a_role_pipelines_use_cannot_be_taken_away(client, user):
     dst = client.post("/connections", json=_WH).json()
     _pipeline_using(client, both["id"], dst["id"])
 
-    r = client.patch(f"/connections/{both['id']}", json={
-        "name": "prod-pg", "roles": ["destination"], "config": both["config"],
-    })
-    assert r.status_code == 409, r.text
-    assert r.json()["detail"] == (
-        "Used as a source by pipelines: uses-it. Delete them first, or keep it a source."
+    r = client.patch(
+        f"/connections/{both['id']}",
+        json={
+            "name": "prod-pg",
+            "roles": ["destination"],
+            "config": both["config"],
+        },
     )
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"] == ("Used as a source by pipelines: uses-it. Delete them first, or keep it a source.")
     assert client.get(f"/connections/{both['id']}").json()["roles"] == ["source", "destination"]
     # The role no pipeline uses can go.
-    r = client.patch(f"/connections/{both['id']}", json={
-        "name": "prod-pg", "roles": ["source"], "config": both["config"],
-    })
+    r = client.patch(
+        f"/connections/{both['id']}",
+        json={
+            "name": "prod-pg",
+            "roles": ["source"],
+            "config": both["config"],
+        },
+    )
     assert r.status_code == 200, r.text
     assert r.json()["roles"] == ["source"]
 
@@ -1188,9 +1316,15 @@ def test_two_connections_cannot_share_a_name(client, user):
 
 def _pipeline_on(client, src, dst, name, stream="orders", strategy="INCREMENTAL", **extra):
     body = {
-        "name": name, "source_connection_id": src, "destination_connection_id": dst, "stream": stream,
-        "read_strategy": strategy, "write_mode": "MERGE", "delete_strategy": "IGNORE",
-        "primary_key_columns": ["id"], "schedule_type": "MANUAL",
+        "name": name,
+        "source_connection_id": src,
+        "destination_connection_id": dst,
+        "stream": stream,
+        "read_strategy": strategy,
+        "write_mode": "MERGE",
+        "delete_strategy": "IGNORE",
+        "primary_key_columns": ["id"],
+        "schedule_type": "MANUAL",
         **({"read_config": {"cursor_column": "updated_at"}} if strategy == "INCREMENTAL" else {}),
         **extra,
     }
@@ -1217,7 +1351,8 @@ def test_moving_a_destination_restarts_its_pipelines_from_the_beginning(client, 
 
     assert r.status_code == 200, r.text
     assert (r.json()["restarted"], r.json()["warnings"]) == (
-        [{"id": inc["id"], "name": "inc", "ends": ["destination"], "drops_slot": False, "deletes_missing": False}], []
+        [{"id": inc["id"], "name": "inc", "ends": ["destination"], "drops_slot": False, "deletes_missing": False}],
+        [],
     )
     assert client.get(f"/pipelines/{inc['id']}").json()["restart"]["from"] == "start"
     # A FULL_LOAD pipeline reads everything every run: nothing to restart.
@@ -1229,7 +1364,8 @@ def test_moving_a_destination_restarts_its_pipelines_from_the_beginning(client, 
 
         event = s.scalars(select(AuditEvent).where(AuditEvent.action == "pipeline.restart")).one()
     assert (event.target_name, event.detail) == (
-        "inc", {"from": "start", "because": "connection.update", "connection_id": wh["id"]}
+        "inc",
+        {"from": "start", "because": "connection.update", "connection_id": wh["id"]},
     )
 
 
@@ -1241,7 +1377,9 @@ def test_a_new_default_schema_moves_the_pipelines_that_follow_it(client, user):
 
     r = _repoint(client, src, schema="sales")
 
-    assert r.json()["restarted"] == [{"id": inc["id"], "name": "inc", "ends": ["source"], "drops_slot": False, "deletes_missing": False}]
+    assert r.json()["restarted"] == [
+        {"id": inc["id"], "name": "inc", "ends": ["source"], "drops_slot": False, "deletes_missing": False}
+    ]
 
 
 def test_an_edit_that_moves_nothing_restarts_nothing(client, user):
@@ -1271,7 +1409,8 @@ def test_moving_onto_a_table_another_pipeline_writes_is_refused(client, user):
     r = _repoint(client, wh2, dbname="dw")
 
     assert (r.status_code, r.json()["detail"]) == (
-        409, "After this change b would write public.orders, which is already written by: a (through wh)."
+        409,
+        "After this change b would write public.orders, which is already written by: a (through wh).",
     )
     assert client.get(f"/connections/{wh2['id']}").json()["config"]["dbname"] == "dw2"
 
@@ -1285,7 +1424,8 @@ def test_moving_a_destination_onto_the_table_its_pipeline_reads_is_refused(clien
     r = _repoint(client, wh, dbname=_PG["config"]["dbname"])
 
     assert (r.status_code, r.json()["detail"]) == (
-        409, "After this change inc would write public.orders, the table it reads."
+        409,
+        "After this change inc would write public.orders, the table it reads.",
     )
 
 
@@ -1308,10 +1448,13 @@ def test_a_move_marks_every_pipeline_it_moves_and_a_dry_run_marks_none(client, u
         with Session(api_engine) as s:
             return {p.name: p.moved_at for p in s.scalars(select(Pipeline))}
 
-    assert client.patch(
-        f"/connections/{wh['id']}?dry_run=true",
-        json={"name": wh["name"], "config": {**wh["config"], "password": "s3cret", "host": "elsewhere"}},
-    ).status_code == 200
+    assert (
+        client.patch(
+            f"/connections/{wh['id']}?dry_run=true",
+            json={"name": wh["name"], "config": {**wh["config"], "password": "s3cret", "host": "elsewhere"}},
+        ).status_code
+        == 200
+    )
     assert moved_at() == {"inc": None, "full": None, "stays": None}
 
     assert _repoint(client, wh, host="elsewhere").status_code == 200
@@ -1333,10 +1476,16 @@ def test_a_move_replaces_a_retry_waiting_out_its_backoff(client, user, api_engin
     inc = _pipeline_on(client, src["id"], wh["id"], "inc")
     retry = uuid.uuid4()
     with Session(api_engine) as s:
-        s.add(PipelineRun(
-            id=retry, tenant_id=user.tenant_id, pipeline_id=uuid.UUID(inc["id"]), status=RunStatus.QUEUED,
-            attempt=2, scheduled_for=datetime.now(timezone.utc) + timedelta(hours=1),
-        ))
+        s.add(
+            PipelineRun(
+                id=retry,
+                tenant_id=user.tenant_id,
+                pipeline_id=uuid.UUID(inc["id"]),
+                status=RunStatus.QUEUED,
+                attempt=2,
+                scheduled_for=datetime.now(timezone.utc) + timedelta(hours=1),
+            )
+        )
         s.commit()
 
     r = _repoint(client, wh, host="elsewhere")
@@ -1344,7 +1493,10 @@ def test_a_move_replaces_a_retry_waiting_out_its_backoff(client, user, api_engin
     assert r.status_code == 200, r.text
     with Session(api_engine) as s:
         run = s.get(PipelineRun, retry)
-        assert (run.status, run.error_message) == (RunStatus.CANCELED, "Canceled: the pipeline's connection was changed")
+        assert (run.status, run.error_message) == (
+            RunStatus.CANCELED,
+            "Canceled: the pipeline's connection was changed",
+        )
 
 
 def test_a_move_waits_for_a_run_in_progress(client, user, api_engine):
@@ -1356,9 +1508,14 @@ def test_a_move_waits_for_a_run_in_progress(client, user, api_engine):
     wh = client.post("/connections", json=_WH).json()
     inc = _pipeline_on(client, src["id"], wh["id"], "inc")
     with Session(api_engine) as s:
-        s.add(PipelineRun(
-            id=uuid.uuid4(), tenant_id=user.tenant_id, pipeline_id=uuid.UUID(inc["id"]), status=RunStatus.RUNNING,
-        ))
+        s.add(
+            PipelineRun(
+                id=uuid.uuid4(),
+                tenant_id=user.tenant_id,
+                pipeline_id=uuid.UUID(inc["id"]),
+                status=RunStatus.RUNNING,
+            )
+        )
         s.commit()
 
     r = _repoint(client, wh, host="elsewhere")
@@ -1381,10 +1538,14 @@ def test_moving_a_cdc_source_drops_its_slot_on_the_old_server(client, user, mock
     cdc = _pipeline_on(client, src["id"], wh["id"], "cdc", strategy="CDC")
     other = _pipeline_on(client, src["id"], wh["id"], "other-cdc", stream="people", strategy="CDC")
 
-    r = client.patch(f"/connections/{src['id']}", json={
-        "name": src["name"], "config": {**src["config"], "password": "s3cret", "host": "new-host"},
-        "roles": ["source"],
-    })
+    r = client.patch(
+        f"/connections/{src['id']}",
+        json={
+            "name": src["name"],
+            "config": {**src["config"], "password": "s3cret", "host": "new-host"},
+            "roles": ["source"],
+        },
+    )
 
     assert (r.status_code, r.json()["warnings"]) == (200, []), r.text
     assert {(p["name"], p["drops_slot"]) for p in r.json()["restarted"]} == {("cdc", True), ("other-cdc", True)}
@@ -1406,8 +1567,10 @@ def test_a_slot_the_old_server_would_not_drop_is_a_warning(client, user, mocker)
     cdc = _pipeline_on(client, src["id"], wh["id"], "cdc", strategy="CDC")
     busy = _pipeline_on(client, src["id"], wh["id"], "busy", stream="people", strategy="CDC")
     inc = _pipeline_on(client, src["id"], wh["id"], "inc", stream="items")
-    left = {uuid.UUID(p["id"]).hex: why for p, why in [(cdc, "permission denied"), (busy, "it is in use"),
-                                                       (inc, "permission denied")]}
+    left = {
+        uuid.UUID(p["id"]).hex: why
+        for p, why in [(cdc, "permission denied"), (busy, "it is in use"), (inc, "permission denied")]
+    }
     mocker.patch.object(PostgresSource, "drop_slots", return_value=left)
 
     r = _repoint(client, src, host="new-host")
@@ -1456,7 +1619,9 @@ def test_a_dry_run_says_what_a_change_would_restart_and_saves_nothing(client, us
     r = client.patch(f"/connections/{src['id']}?dry_run=true", json={"name": "renamed", "config": config})
 
     assert r.status_code == 200, r.text
-    assert r.json()["restarted"] == [{"id": cdc["id"], "name": "cdc", "ends": ["source"], "drops_slot": True, "deletes_missing": False}]
+    assert r.json()["restarted"] == [
+        {"id": cdc["id"], "name": "cdc", "ends": ["source"], "drops_slot": True, "deletes_missing": False}
+    ]
     assert (r.json()["name"], r.json()["config"]["host"]) == ("prod-pg", "h")
     assert client.get(f"/connections/{src['id']}").json()["config"] == src["config"]
     assert client.get(f"/pipelines/{cdc['id']}").json()["restart"] is None
@@ -1475,15 +1640,24 @@ def test_a_dry_run_refuses_what_saving_would(client, user):
     src = client.post("/connections", json=_PG).json()
     wh = client.post("/connections", json=_WH).json()
     _pipeline_on(client, src["id"], wh["id"], "inc")
-    other = client.post("/connections", json={**_WH, "name": "other", "config": {**_WH["config"], "dbname": "x"}}).json()
+    other = client.post(
+        "/connections", json={**_WH, "name": "other", "config": {**_WH["config"], "dbname": "x"}}
+    ).json()
 
     clash = client.patch(f"/connections/{other['id']}?dry_run=true", json={"name": "wh", "config": other["config"]})
-    own = client.patch(f"/connections/{wh['id']}?dry_run=true", json={
-        "name": "wh", "config": {**wh["config"], "password": "s3cret", "dbname": _PG["config"]["dbname"]},
-    })
+    own = client.patch(
+        f"/connections/{wh['id']}?dry_run=true",
+        json={
+            "name": "wh",
+            "config": {**wh["config"], "password": "s3cret", "dbname": _PG["config"]["dbname"]},
+        },
+    )
 
     assert (clash.status_code, clash.json()["detail"]) == (409, "A connection named wh already exists")
-    assert (own.status_code, own.json()["detail"]) == (409, "After this change inc would write public.orders, the table it reads.")
+    assert (own.status_code, own.json()["detail"]) == (
+        409,
+        "After this change inc would write public.orders, the table it reads.",
+    )
 
 
 def test_an_edit_that_would_stop_a_pipeline_naming_its_own_schema_is_refused(client, user):
@@ -1515,13 +1689,16 @@ def test_a_save_must_restart_exactly_the_pipelines_confirmed(client, user, api_e
     inc = _pipeline_on(client, src["id"], wh["id"], "inc")
     config = {**wh["config"], "password": "s3cret", "host": "elsewhere"}
 
-    unconfirmed = client.patch(f"/connections/{wh['id']}", json={"name": "wh", "config": config, "confirmed_restarts": []})
+    unconfirmed = client.patch(
+        f"/connections/{wh['id']}", json={"name": "wh", "config": config, "confirmed_restarts": []}
+    )
     confirmed = client.patch(
         f"/connections/{wh['id']}", json={"name": "wh", "config": config, "confirmed_restarts": [inc["id"]]}
     )
 
     assert (unconfirmed.status_code, unconfirmed.json()["detail"]) == (
-        409, "The pipelines this change restarts are not the ones confirmed: look at the change again."
+        409,
+        "The pipelines this change restarts are not the ones confirmed: look at the change again.",
     )
     assert confirmed.json()["restarted"][0]["id"] == inc["id"]
     with Session(api_engine) as s:
@@ -1554,7 +1731,9 @@ def test_a_cdc_source_moved_to_another_schema_keeps_its_slot(client, user, mocke
 
     r = _repoint(client, src, schema="sales")
 
-    assert r.json()["restarted"] == [{"id": cdc["id"], "name": "cdc", "ends": ["source"], "drops_slot": False, "deletes_missing": False}]
+    assert r.json()["restarted"] == [
+        {"id": cdc["id"], "name": "cdc", "ends": ["source"], "drops_slot": False, "deletes_missing": False}
+    ]
     connected.assert_not_called()
 
 
@@ -1614,18 +1793,32 @@ def test_a_move_cleans_up_after_every_source_pipeline_but_warns_only_for_cdc(cli
 def test_a_source_without_replication_slots_never_says_it_drops_one(client, user):
     # Blob Storage's CDC reads Delta's change feed.
     login(client, user)
-    lake = client.post("/connections", json={
-        "name": "lake", "roles": ["source"], "connector": "azureblob",
-        "config": {"account": "lakeacct", "container": "raw", "sas_token": "sv=1&sig=x"},
-    }).json()
+    lake = client.post(
+        "/connections",
+        json={
+            "name": "lake",
+            "roles": ["source"],
+            "connector": "azureblob",
+            "config": {"account": "lakeacct", "container": "raw", "sas_token": "sv=1&sig=x"},
+        },
+    ).json()
     wh = client.post("/connections", json=_WH).json()
-    p = _pipeline_on(client, lake["id"], wh["id"], "delta-cdc", stream="orders", strategy="CDC",
-                     read_config={"options": {"file_format": "delta"}})
+    p = _pipeline_on(
+        client,
+        lake["id"],
+        wh["id"],
+        "delta-cdc",
+        stream="orders",
+        strategy="CDC",
+        read_config={"options": {"file_format": "delta"}},
+    )
     config = {**lake["config"], "sas_token": "sv=2&sig=y", "account": "otheracct"}
 
     r = client.patch(f"/connections/{lake['id']}?dry_run=true", json={"name": "lake", "config": config})
 
-    assert r.json()["restarted"] == [{"id": p["id"], "name": "delta-cdc", "ends": ["source"], "drops_slot": False, "deletes_missing": False}]
+    assert r.json()["restarted"] == [
+        {"id": p["id"], "name": "delta-cdc", "ends": ["source"], "drops_slot": False, "deletes_missing": False}
+    ]
 
 
 def test_a_move_forgets_a_capped_pass_in_progress(client, user, api_engine):
@@ -1652,9 +1845,13 @@ def test_a_move_says_when_a_restart_deletes_rows_the_new_source_lacks(client, us
     wh = client.post("/connections", json=_WH).json()
     _pipeline_on(client, src["id"], wh["id"], "cdc", strategy="CDC", delete_strategy="HARD_DELETE")
 
-    r = client.patch(f"/connections/{src['id']}?dry_run=true", json={
-        "name": src["name"], "config": {**src["config"], "password": "s3cret", "schema": "sales"},
-    })
+    r = client.patch(
+        f"/connections/{src['id']}?dry_run=true",
+        json={
+            "name": src["name"],
+            "config": {**src["config"], "password": "s3cret", "schema": "sales"},
+        },
+    )
 
     assert r.json()["restarted"][0]["deletes_missing"] is True
 

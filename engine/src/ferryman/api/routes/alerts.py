@@ -3,10 +3,15 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, Response
 
-from ferryman.api import alerts as svc, audit
+from ferryman.api import alerts as svc
+from ferryman.api import audit
 from ferryman.api.deps import get_fernet, get_session, require
 from ferryman.api.schemas import (
-    AlertChannelCreate, AlertChannelOut, AlertChannelUpdate, AlertDeliveryPage, AlertTestOut,
+    AlertChannelCreate,
+    AlertChannelOut,
+    AlertChannelUpdate,
+    AlertDeliveryPage,
+    AlertTestOut,
 )
 
 router = APIRouter()

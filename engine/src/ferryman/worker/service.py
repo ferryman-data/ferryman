@@ -22,8 +22,7 @@ _SHUTDOWN_POLL_SECONDS = 1.0
 BUSY = Gauge("ferryman_worker_busy", "1 while this worker is executing a run, else 0.")
 LOOP_ERRORS = Counter(
     "ferryman_worker_loop_errors",
-    "Worker loop iterations that raised: claiming or bookkeeping, not a run's own failure, "
-    "which the run records.",
+    "Worker loop iterations that raised: claiming or bookkeeping, not a run's own failure, which the run records.",
 )
 
 
@@ -100,9 +99,7 @@ class BatchWorker:
             result = self._session.execute(
                 sa.update(PipelineRun)
                 .where(PipelineRun.id == run_id, PipelineRun.status == RunStatus.QUEUED)
-                .values(
-                    status=RunStatus.CLAIMED, worker_id=self._worker_id, claim_token=uuid.uuid4()
-                )
+                .values(status=RunStatus.CLAIMED, worker_id=self._worker_id, claim_token=uuid.uuid4())
             )
             if result.rowcount != 1:
                 self._session.rollback()

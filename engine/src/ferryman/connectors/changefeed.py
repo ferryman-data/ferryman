@@ -1,10 +1,10 @@
 import io
 import json
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
-from collections.abc import Iterator
 
 from ferryman.connectors.blob import _BlobService, _Refused
 from ferryman.errors import PipelineConfigError
@@ -48,7 +48,9 @@ def feed_state(service: _BlobService) -> FeedState:
             # Turned on minutes ago: nothing consumable yet.
             return FeedState(None, None, None)
         if exc.status == 403:
-            raise _Refused(f"{exc}. Reading the change feed needs read and list on the {FEED_CONTAINER} container", 403) from exc
+            raise _Refused(
+                f"{exc}. Reading the change feed needs read and list on the {FEED_CONTAINER} container", 403
+            ) from exc
         raise
     consumable = json.loads(body).get("lastConsumable")
     date = headers.get("Date")

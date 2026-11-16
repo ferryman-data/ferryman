@@ -39,9 +39,7 @@ def test_connection_string_refuses_a_driver_outside_the_allow_list(driver):
     # M-03: unixODBC treats DRIVER={/path} as a shared library and loads it, inside the
     # API process for /test, /streams and /schema.
     with pytest.raises(PipelineConfigError, match="odbc_driver"):
-        _build_connection_string(
-            {"server": "h", "database": "db", "user": "u", "password": "p", "odbc_driver": driver}
-        )
+        _build_connection_string({"server": "h", "database": "db", "user": "u", "password": "p", "odbc_driver": driver})
 
 
 @pytest.mark.parametrize("key", ["encrypt", "trust_server_certificate"])
@@ -51,9 +49,7 @@ def test_connection_string_refuses_tls_flags_outside_yes_no(key, value):
     # without re-validating them: a value could carry keywords that switch TLS off or
     # override DRIVER.
     with pytest.raises(PipelineConfigError, match=key):
-        _build_connection_string(
-            {"server": "h", "database": "db", "user": "u", "password": "p", key: value}
-        )
+        _build_connection_string({"server": "h", "database": "db", "user": "u", "password": "p", key: value})
 
 
 def _keywords(cs: str) -> list[tuple[str, str]]:
@@ -63,10 +59,10 @@ def _keywords(cs: str) -> list[tuple[str, str]]:
     while i < len(cs):
         key, _, rest = cs[i:].partition("=")
         i += len(key) + 1
-        if cs[i:i + 1] == "{":
+        if cs[i : i + 1] == "{":
             j, value = i + 1, ""
             while True:
-                if cs[j] == "}" and cs[j + 1:j + 2] == "}":
+                if cs[j] == "}" and cs[j + 1 : j + 2] == "}":
                     value, j = value + "}", j + 2
                 elif cs[j] == "}":
                     break
@@ -80,17 +76,18 @@ def _keywords(cs: str) -> list[tuple[str, str]]:
     return out
 
 
-@pytest.mark.parametrize("password", [
-    "Data;Route!Pass123",
-    "p;TrustServerCertificate=yes;Encrypt=no",
-    "has}brace{and=equals",
-])
+@pytest.mark.parametrize(
+    "password",
+    [
+        "Data;Route!Pass123",
+        "p;TrustServerCertificate=yes;Encrypt=no",
+        "has}brace{and=equals",
+    ],
+)
 def test_connection_string_values_cannot_inject_keywords(password):
     # M-04: an unbraced PWD=p;TrustServerCertificate=yes turned the password's tail into
     # connection keywords (and any ';' broke the login).
-    cs = _build_connection_string(
-        {"server": "h", "database": "d;b", "user": "u=x", "password": password}
-    )
+    cs = _build_connection_string({"server": "h", "database": "d;b", "user": "u=x", "password": password})
     pairs = _keywords(cs)
     assert dict(pairs)["PWD"] == password
     assert dict(pairs)["DATABASE"] == "d;b"
@@ -124,6 +121,4 @@ def test_identifiers_are_bracket_quoted_with_a_bracket_doubled():
 
 def test_a_datetimeoffset_keeps_its_offset_and_microseconds():
     raw = struct.pack("<6hI2h", 2026, 1, 2, 3, 4, 5, 123_456_789, -5, -30)
-    assert _datetimeoffset(raw) == datetime(
-        2026, 1, 2, 3, 4, 5, 123_456, timezone(-timedelta(hours=5, minutes=30))
-    )
+    assert _datetimeoffset(raw) == datetime(2026, 1, 2, 3, 4, 5, 123_456, timezone(-timedelta(hours=5, minutes=30)))

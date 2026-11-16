@@ -2,7 +2,8 @@ import uuid
 
 from fastapi import APIRouter, Depends, Response
 
-from ferryman.api import audit, users as svc
+from ferryman.api import audit
+from ferryman.api import users as svc
 from ferryman.api.deps import get_session, require
 from ferryman.api.schemas import PasswordReset, RoleChange, UserCreate, UserOut
 

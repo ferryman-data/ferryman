@@ -3,9 +3,10 @@ from datetime import datetime
 
 from fastapi import APIRouter, Depends, Query
 
-from ferryman.api import audit, runs as svc
+from ferryman.api import audit
+from ferryman.api import runs as svc
 from ferryman.api.deps import get_session, require
-from ferryman.api.schemas import RunStatsOut, RunOut, RunPage
+from ferryman.api.schemas import RunOut, RunPage, RunStatsOut
 from ferryman.enums import RunStatus
 
 router = APIRouter()
@@ -49,9 +50,7 @@ def list_pipeline_runs(
     actor=Depends(require("runs:view")),
     db=Depends(get_session),
 ):
-    return svc.list_pipeline_runs(
-        db, actor.tenant_id, pipeline_id, status, limit, offset, queued_after, queued_before
-    )
+    return svc.list_pipeline_runs(db, actor.tenant_id, pipeline_id, status, limit, offset, queued_after, queued_before)
 
 
 @router.get("/pipelines/{pipeline_id}/stats", response_model=RunStatsOut)
@@ -64,7 +63,6 @@ def trigger_run(pipeline_id: uuid.UUID, actor=Depends(require("pipelines:operate
     out = svc.trigger_run(db, actor.tenant_id, pipeline_id)
     audit.record(db, actor, "run.trigger", "run", out["id"], None, {"pipeline_id": str(pipeline_id)})
     return out
-
 
 
 @router.post("/runs/{run_id}/cancel", response_model=RunOut)

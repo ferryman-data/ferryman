@@ -39,9 +39,7 @@ def _build_connection_string(config: dict, *, by_token: bool = False) -> str:
     # re-validating it.
     driver = config.get("odbc_driver", _DEFAULT_DRIVER)
     if driver not in _ALLOWED_DRIVERS:
-        raise PipelineConfigError(
-            f"odbc_driver must be one of {list(_ALLOWED_DRIVERS)}, not {driver!r}"
-        )
+        raise PipelineConfigError(f"odbc_driver must be one of {list(_ALLOWED_DRIVERS)}, not {driver!r}")
     flags = {}
     for key, default in (("encrypt", "yes"), ("trust_server_certificate", "no")):
         value = config.get(key, default)
@@ -76,7 +74,6 @@ def _datetimeoffset(raw: bytes) -> datetime:
     return datetime(year, month, day, hour, minute, second, nanos // 1000, tz)
 
 
-
 def open_connection(config: dict, cloud_token: str | None):
     import pyodbc  # lazy: the native driver lives in the worker image, not every host
 
@@ -86,8 +83,6 @@ def open_connection(config: dict, cloud_token: str | None):
     pyodbc.pooling = False
     by_token = cloud_token is not None
     token = {"attrs_before": {_SQL_COPT_SS_ACCESS_TOKEN: _access_token(cloud_token)}} if by_token else {}
-    conn = pyodbc.connect(
-        _build_connection_string(config, by_token=by_token), timeout=CONNECT_TIMEOUT_SECONDS, **token
-    )
+    conn = pyodbc.connect(_build_connection_string(config, by_token=by_token), timeout=CONNECT_TIMEOUT_SECONDS, **token)
     conn.add_output_converter(_SQL_SS_TIMESTAMPOFFSET, _datetimeoffset)
     return conn

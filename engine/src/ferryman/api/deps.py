@@ -12,9 +12,7 @@ from ferryman.permissions import ALL_PERMISSIONS
 def get_fernet(request: Request):
     fernet = request.app.state.fernet
     if fernet is None:
-        raise HTTPException(
-            status_code=500, detail="Secret store not configured (set FERRYMAN_SECRET_KEY)"
-        )
+        raise HTTPException(status_code=500, detail="Secret store not configured (set FERRYMAN_SECRET_KEY)")
     return fernet
 
 
@@ -46,7 +44,9 @@ def current_principal(request: Request, db: Session = Depends(get_session)) -> P
     token = api_keys.presented_key(request.headers.get("authorization"))
     if token is not None:
         return api_keys.authenticate(
-            db, token, request.app.state.key_rate_limit,
+            db,
+            token,
+            request.app.state.key_rate_limit,
             client_host=request.client.host if request.client else None,
         )
     return principal.of_user(db, _session_user(request, db))
@@ -71,9 +71,7 @@ def require(*permissions: str):
     def dependency(actor: Principal = Depends(current_principal)) -> Principal:
         missing = needed - actor.permissions
         if missing:
-            raise HTTPException(
-                status_code=403, detail=f"Missing permission: {', '.join(sorted(missing))}"
-            )
+            raise HTTPException(status_code=403, detail=f"Missing permission: {', '.join(sorted(missing))}")
         return actor
 
     dependency.permissions = needed

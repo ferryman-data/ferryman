@@ -2,13 +2,13 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.orm import Session
+from tests.api.conftest import login
 
 from ferryman.api.queued import cancel_queued
 from ferryman.db.models.connection import Connection
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.enums import DeleteStrategy, PipelineStatus, ReadStrategy, RunStatus, ScheduleType, WriteMode
-from tests.api.conftest import login
 
 NOW = datetime.now(timezone.utc)
 
@@ -16,17 +16,31 @@ NOW = datetime.now(timezone.utc)
 def _pipeline(api_engine, tenant_id):
     with Session(api_engine) as s:
         conn = Connection(
-            id=uuid.uuid4(), tenant_id=tenant_id, name=f"pg-{uuid.uuid4().hex[:6]}", connector="postgres",
-            is_source=True, is_destination=True, config={"host": "h", "dbname": "d"},
+            id=uuid.uuid4(),
+            tenant_id=tenant_id,
+            name=f"pg-{uuid.uuid4().hex[:6]}",
+            connector="postgres",
+            is_source=True,
+            is_destination=True,
+            config={"host": "h", "dbname": "d"},
         )
         s.add(conn)
         s.flush()
         p = Pipeline(
-            id=uuid.uuid4(), tenant_id=tenant_id, name=f"p-{uuid.uuid4().hex[:6]}", source_config_id=conn.id,
-            destination_config_id=conn.id, stream="orders", read_strategy=ReadStrategy.INCREMENTAL,
-            read_config={"cursor_column": "updated_at"}, primary_key_columns=["id"], write_mode=WriteMode.MERGE,
-            delete_strategy=DeleteStrategy.IGNORE, target_config={"namespace": "dw", "table": "orders"},
-            schedule_type=ScheduleType.FIXED_INTERVAL, schedule_config={"interval_seconds": 3600},
+            id=uuid.uuid4(),
+            tenant_id=tenant_id,
+            name=f"p-{uuid.uuid4().hex[:6]}",
+            source_config_id=conn.id,
+            destination_config_id=conn.id,
+            stream="orders",
+            read_strategy=ReadStrategy.INCREMENTAL,
+            read_config={"cursor_column": "updated_at"},
+            primary_key_columns=["id"],
+            write_mode=WriteMode.MERGE,
+            delete_strategy=DeleteStrategy.IGNORE,
+            target_config={"namespace": "dw", "table": "orders"},
+            schedule_type=ScheduleType.FIXED_INTERVAL,
+            schedule_config={"interval_seconds": 3600},
             status=PipelineStatus.ACTIVE,
         )
         s.add(p)
@@ -37,8 +51,13 @@ def _pipeline(api_engine, tenant_id):
 def _run(api_engine, tenant_id, pipeline_id, status=RunStatus.QUEUED, scheduled_for=None, attempt=1):
     with Session(api_engine) as s:
         r = PipelineRun(
-            id=uuid.uuid4(), tenant_id=tenant_id, pipeline_id=pipeline_id, status=status, attempt=attempt,
-            scheduled_for=scheduled_for, queued_at=NOW - timedelta(minutes=5),
+            id=uuid.uuid4(),
+            tenant_id=tenant_id,
+            pipeline_id=pipeline_id,
+            status=status,
+            attempt=attempt,
+            scheduled_for=scheduled_for,
+            queued_at=NOW - timedelta(minutes=5),
         )
         s.add(r)
         s.commit()
@@ -75,7 +94,9 @@ def test_only_runs_the_scheduler_queued_and_no_worker_claimed_are_canceled(api_e
         s.commit()
     assert _status(api_engine, runs["waiting"][1]) == (RunStatus.CANCELED, "Canceled: test")
     assert [_status(api_engine, runs[c][1])[0] for c in ("due", "manual", "claimed")] == [
-        RunStatus.QUEUED, RunStatus.QUEUED, RunStatus.CLAIMED,
+        RunStatus.QUEUED,
+        RunStatus.QUEUED,
+        RunStatus.CLAIMED,
     ]
 
     # Not only those waiting: every one the scheduler queued, never a manual or a claimed one.

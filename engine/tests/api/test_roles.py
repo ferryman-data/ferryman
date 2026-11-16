@@ -3,12 +3,12 @@ import uuid
 import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from tests.api.conftest import login
 
 from ferryman.api.security import hash_password
 from ferryman.db.models.audit import AuditEvent
 from ferryman.db.models.tenant import Tenant
 from ferryman.db.models.user import User
-from tests.api.conftest import login
 
 
 def _role(client, name="Operators", permissions=("pipelines:view", "runs:view"), **extra):
@@ -18,8 +18,11 @@ def _role(client, name="Operators", permissions=("pipelines:view", "runs:view"),
 def _add_user(api_engine, tenant, email, role_key, password="pw-12345678"):
     with Session(api_engine) as s:
         u = User(
-            id=uuid.uuid4(), tenant_id=tenant.id, email=email,
-            password_hash=hash_password(password), role=role_key,
+            id=uuid.uuid4(),
+            tenant_id=tenant.id,
+            email=email,
+            password_hash=hash_password(password),
+            role=role_key,
         )
         s.add(u)
         s.commit()
@@ -53,7 +56,8 @@ def test_the_permission_catalog_explains_each_permission_and_what_it_needs(clien
     catalog = client.get("/roles/permissions").json()
     by_key = {c["permission"]: c for c in catalog}
     assert by_key["pipelines:delete"]["implies"] == ["pipelines:view", "runs:view"] or set(
-        by_key["pipelines:delete"]["implies"]) >= {"pipelines:view"}
+        by_key["pipelines:delete"]["implies"]
+    ) >= {"pipelines:view"}
     assert all(c["description"] for c in catalog)
     assert "users:manage" not in by_key
 
@@ -110,8 +114,9 @@ def test_the_same_name_can_exist_in_another_tenant(client, user, new_client, api
         other = Tenant(id=uuid.uuid4(), name="other")
         s.add(other)
         s.flush()
-        s.add(User(id=uuid.uuid4(), tenant_id=other.id, email="o@x.com",
-                   password_hash=hash_password("pw"), role="ADMIN"))
+        s.add(
+            User(id=uuid.uuid4(), tenant_id=other.id, email="o@x.com", password_hash=hash_password("pw"), role="ADMIN")
+        )
         s.commit()
     outsider = new_client()
     outsider.post("/auth/login", json={"email": "o@x.com", "password": "pw"})
@@ -126,8 +131,9 @@ def test_one_tenant_cannot_read_or_touch_anothers_role(client, user, new_client,
         other = Tenant(id=uuid.uuid4(), name="other")
         s.add(other)
         s.flush()
-        s.add(User(id=uuid.uuid4(), tenant_id=other.id, email="o@x.com",
-                   password_hash=hash_password("pw"), role="ADMIN"))
+        s.add(
+            User(id=uuid.uuid4(), tenant_id=other.id, email="o@x.com", password_hash=hash_password("pw"), role="ADMIN")
+        )
         s.commit()
     outsider = new_client()
     outsider.post("/auth/login", json={"email": "o@x.com", "password": "pw"})
@@ -175,8 +181,9 @@ def test_a_user_whose_role_was_removed_holds_nothing(client, user, new_client, a
 def test_updating_a_role(client, user):
     login(client, user)
     role = _role(client).json()
-    r = client.patch(f"/roles/{role['id']}", json={"name": "Watchers", "description": "x",
-                     "permissions": ["runs:view"]})
+    r = client.patch(
+        f"/roles/{role['id']}", json={"name": "Watchers", "description": "x", "permissions": ["runs:view"]}
+    )
     assert r.status_code == 200, r.text
     assert r.json()["name"] == "Watchers" and r.json()["permissions"] == ["runs:view"]
 
@@ -213,20 +220,35 @@ def test_a_role_a_connection_or_cloud_credential_is_restricted_to_cannot_be_dele
     login(client, user)
     role = _role(client).json()
     config = {"host": "h", "dbname": "d", "user": "u", "password": "p"}
-    conn = client.post("/connections", json={
-        "name": "dw", "roles": ["source"], "connector": "postgres", "config": config,
-        "access_roles": [role["id"], "MEMBER"],
-    }).json()
-    credential = client.post("/cloud-credentials", json={
-        "name": "lake", "provider": "azure", "secret": "s3cret-value", "access_roles": [role["id"]],
-        "settings": {"directory_id": "11111111-2222-3333-4444-555555555555",
-                     "client_id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"},
-    }).json()
+    conn = client.post(
+        "/connections",
+        json={
+            "name": "dw",
+            "roles": ["source"],
+            "connector": "postgres",
+            "config": config,
+            "access_roles": [role["id"], "MEMBER"],
+        },
+    ).json()
+    credential = client.post(
+        "/cloud-credentials",
+        json={
+            "name": "lake",
+            "provider": "azure",
+            "secret": "s3cret-value",
+            "access_roles": [role["id"]],
+            "settings": {
+                "directory_id": "11111111-2222-3333-4444-555555555555",
+                "client_id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+            },
+        },
+    ).json()
 
     r = client.delete(f"/roles/{role['id']}")
 
     assert (r.status_code, r.json()["detail"]) == (
-        409, "Restricted to this role: connection dw, cloud credential lake. Take the role off them first."
+        409,
+        "Restricted to this role: connection dw, cloud credential lake. Take the role off them first.",
     )
     client.patch(f"/connections/{conn['id']}", json={"name": "dw", "config": config, "access_roles": ["MEMBER"]})
     assert "cloud credential lake" in client.delete(f"/roles/{role['id']}").json()["detail"]
@@ -250,6 +272,7 @@ def test_an_unknown_role_is_a_404(client, user):
 
 # --- who may grant what -------------------------------------------------
 
+
 def _roles_admin(api_engine, tenant, client, user, new_client, perms):
     login(client, user)
     role = _role(client, "Role admins", perms).json()
@@ -260,8 +283,9 @@ def _roles_admin(api_engine, tenant, client, user, new_client, perms):
 
 
 def test_nobody_can_put_a_permission_in_a_role_that_they_do_not_hold(client, user, new_client, api_engine, tenant):
-    c, _ = _roles_admin(api_engine, tenant, client, user, new_client,
-                        ("roles:view", "roles:create", "pipelines:view", "runs:view"))
+    c, _ = _roles_admin(
+        api_engine, tenant, client, user, new_client, ("roles:view", "roles:create", "pipelines:view", "runs:view")
+    )
     r = _role(c, "Sneaky", ("pipelines:view", "runs:view", "connections:view"))
     assert r.status_code == 403
     assert "connections:view" in r.json()["detail"]
@@ -269,16 +293,23 @@ def test_nobody_can_put_a_permission_in_a_role_that_they_do_not_hold(client, use
 
 
 def test_nobody_can_edit_a_role_more_powerful_than_their_own(client, user, new_client, api_engine, tenant):
-    c, _ = _roles_admin(api_engine, tenant, client, user, new_client,
-                        ("roles:view", "roles:update", "roles:delete", "pipelines:view", "runs:view"))
+    c, _ = _roles_admin(
+        api_engine,
+        tenant,
+        client,
+        user,
+        new_client,
+        ("roles:view", "roles:update", "roles:delete", "pipelines:view", "runs:view"),
+    )
     big = _role(client, "Big", ("pipelines:view", "runs:view", "connections:view")).json()
     assert c.patch(f"/roles/{big['id']}", json={"name": "Small"}).status_code == 403
     assert c.delete(f"/roles/{big['id']}").status_code == 403
 
 
 def test_nobody_can_widen_a_smaller_role_beyond_what_they_hold(client, user, new_client, api_engine, tenant):
-    c, _ = _roles_admin(api_engine, tenant, client, user, new_client,
-                        ("roles:view", "roles:update", "pipelines:view", "runs:view"))
+    c, _ = _roles_admin(
+        api_engine, tenant, client, user, new_client, ("roles:view", "roles:update", "pipelines:view", "runs:view")
+    )
     small = _role(client, "Small", ("runs:view",)).json()
     r = c.patch(f"/roles/{small['id']}", json={"permissions": ["runs:view", "connections:view"]})
     assert r.status_code == 403
@@ -286,12 +317,14 @@ def test_nobody_can_widen_a_smaller_role_beyond_what_they_hold(client, user, new
 
 
 def test_you_cannot_edit_the_role_you_hold(client, user, new_client, api_engine, tenant):
-    c, role = _roles_admin(api_engine, tenant, client, user, new_client,
-                           ("roles:view", "roles:update", "pipelines:view", "runs:view"))
+    c, role = _roles_admin(
+        api_engine, tenant, client, user, new_client, ("roles:view", "roles:update", "pipelines:view", "runs:view")
+    )
     assert c.patch(f"/roles/{role['id']}", json={"permissions": ["roles:view"]}).status_code == 409
 
 
 # --- audit ---------------------------------------------------------------
+
 
 def test_role_changes_are_recorded_by_name(client, user, api_engine):
     login(client, user)

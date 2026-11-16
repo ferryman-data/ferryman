@@ -1,5 +1,5 @@
-import pytest
 import psycopg2
+import pytest
 
 from ferryman.connectors.sources.postgres import PostgresSource
 from ferryman.enums import Operation, ReadStrategy
@@ -105,8 +105,9 @@ def test_cdc_resume_consumes_only_new_changes(cdc_pg_config):
 
 
 def test_cdc_passes_add_tables_to_wal2json(monkeypatch):
-    import ferryman.connectors.sources.postgres as pgmod
     from unittest.mock import MagicMock
+
+    import ferryman.connectors.sources.postgres as pgmod
 
     src = PostgresSource()
     src._config = {"host": "h", "dbname": "d", "user": "u"}
@@ -158,9 +159,7 @@ def test_cdc_bootstrap_snapshots_preexisting_rows(cdc_pg_config):
     )
     # First run (no prior lsn) bootstraps: snapshots pre-existing rows as INSERTs.
     recs1, cp1 = _drain(cdc_pg_config, {"slot": SLOT})
-    assert sorted((r.data["id"], r.operation) for r in recs1) == [
-        (1, Operation.INSERT), (2, Operation.INSERT)
-    ]
+    assert sorted((r.data["id"], r.operation) for r in recs1) == [(1, Operation.INSERT), (2, Operation.INSERT)]
     assert cp1["lsn"] is not None
 
     # Subsequent run (prior lsn) streams only the new change, no re-snapshot.

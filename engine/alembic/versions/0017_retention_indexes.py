@@ -9,8 +9,9 @@ Revision ID: 0017
 Revises: 0016
 Create Date: 2026-10-24
 """
-from alembic import op
+
 import sqlalchemy as sa
+from alembic import op
 
 revision = "0017"
 down_revision = "0016"
@@ -22,7 +23,9 @@ def upgrade() -> None:
     op.create_index("ix_pipeline_runs_queued_at", "pipeline_runs", ["queued_at"])
     op.create_index("ix_audit_events_created_at", "audit_events", ["created_at"])
     op.create_index(
-        "ix_pipeline_runs_checkpoint", "pipeline_runs", ["pipeline_id", "queued_at"],
+        "ix_pipeline_runs_checkpoint",
+        "pipeline_runs",
+        ["pipeline_id", "queued_at"],
         postgresql_where=sa.text("checkpoint_data IS NOT NULL"),
     )
 

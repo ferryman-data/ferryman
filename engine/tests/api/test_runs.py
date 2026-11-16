@@ -1,8 +1,9 @@
-from types import SimpleNamespace
 import uuid
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 from sqlalchemy.orm import Session
+from tests.api.conftest import login
 
 from ferryman.db.models.connection import Connection
 from ferryman.db.models.pipeline import Pipeline
@@ -16,32 +17,50 @@ from ferryman.enums import (
     ScheduleType,
     WriteMode,
 )
-from tests.api.conftest import login
 
 
 def _seed(api_engine, tenant_id):
     now = datetime.now(timezone.utc)
     with Session(api_engine) as s:
         sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=tenant_id, name="s", connector="postgres", config={})
-        dc = Connection(is_destination=True, id=uuid.uuid4(), tenant_id=tenant_id, name="d", connector="postgres", config={})
+        dc = Connection(
+            is_destination=True, id=uuid.uuid4(), tenant_id=tenant_id, name="d", connector="postgres", config={}
+        )
         s.add_all([sc, dc])
         s.flush()
         p = Pipeline(
-            id=uuid.uuid4(), tenant_id=tenant_id, name="p", source_config_id=sc.id,
-            destination_config_id=dc.id, stream="orders", read_strategy=ReadStrategy.FULL_LOAD,
-            primary_key_columns=["id"], write_mode=WriteMode.MERGE,
-            delete_strategy=DeleteStrategy.IGNORE, schedule_type=ScheduleType.MANUAL,
+            id=uuid.uuid4(),
+            tenant_id=tenant_id,
+            name="p",
+            source_config_id=sc.id,
+            destination_config_id=dc.id,
+            stream="orders",
+            read_strategy=ReadStrategy.FULL_LOAD,
+            primary_key_columns=["id"],
+            write_mode=WriteMode.MERGE,
+            delete_strategy=DeleteStrategy.IGNORE,
+            schedule_type=ScheduleType.MANUAL,
             status=PipelineStatus.ACTIVE,
         )
         s.add(p)
         s.flush()
         old = PipelineRun(
-            id=uuid.uuid4(), tenant_id=tenant_id, pipeline_id=p.id, status=RunStatus.SUCCEEDED,
-            queued_at=now - timedelta(minutes=10), records_extracted=10, records_written=10,
+            id=uuid.uuid4(),
+            tenant_id=tenant_id,
+            pipeline_id=p.id,
+            status=RunStatus.SUCCEEDED,
+            queued_at=now - timedelta(minutes=10),
+            records_extracted=10,
+            records_written=10,
         )
         recent = PipelineRun(
-            id=uuid.uuid4(), tenant_id=tenant_id, pipeline_id=p.id, status=RunStatus.FAILED,
-            queued_at=now, attempt=2, error_message="boom",
+            id=uuid.uuid4(),
+            tenant_id=tenant_id,
+            pipeline_id=p.id,
+            status=RunStatus.FAILED,
+            queued_at=now,
+            attempt=2,
+            error_message="boom",
         )
         s.add_all([old, recent])
         s.commit()
@@ -79,19 +98,30 @@ def test_pipeline_runs(client, user, api_engine):
     assert client.get(f"/pipelines/{uuid.uuid4()}/runs").status_code == 404
 
 
-
 def _seed_pipeline_only(api_engine, tenant_id, status=PipelineStatus.ACTIVE):
     with Session(api_engine) as s:
-        sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=tenant_id, name="s2", connector="postgres", config={})
-        dc = Connection(is_destination=True, id=uuid.uuid4(), tenant_id=tenant_id, name="d2", connector="postgres", config={})
+        sc = Connection(
+            is_source=True, id=uuid.uuid4(), tenant_id=tenant_id, name="s2", connector="postgres", config={}
+        )
+        dc = Connection(
+            is_destination=True, id=uuid.uuid4(), tenant_id=tenant_id, name="d2", connector="postgres", config={}
+        )
         s.add_all([sc, dc])
         s.flush()
         p = Pipeline(
-            id=uuid.uuid4(), tenant_id=tenant_id, name="trigger-me", source_config_id=sc.id,
-            destination_config_id=dc.id, stream="orders", read_strategy=ReadStrategy.FULL_LOAD,
-            primary_key_columns=["id"], write_mode=WriteMode.MERGE,
-            delete_strategy=DeleteStrategy.IGNORE, schedule_type=ScheduleType.FIXED_INTERVAL,
-            schedule_config={"interval_seconds": 900}, status=status,
+            id=uuid.uuid4(),
+            tenant_id=tenant_id,
+            name="trigger-me",
+            source_config_id=sc.id,
+            destination_config_id=dc.id,
+            stream="orders",
+            read_strategy=ReadStrategy.FULL_LOAD,
+            primary_key_columns=["id"],
+            write_mode=WriteMode.MERGE,
+            delete_strategy=DeleteStrategy.IGNORE,
+            schedule_type=ScheduleType.FIXED_INTERVAL,
+            schedule_config={"interval_seconds": 900},
+            status=status,
         )
         s.add(p)
         s.commit()
@@ -127,10 +157,15 @@ def test_trigger_run_rejects_when_run_active(client, user, api_engine):
     pid = _seed_pipeline_only(api_engine, user.tenant_id)
     login(client, user)
     with Session(api_engine) as s:
-        s.add(PipelineRun(
-            id=uuid.uuid4(), tenant_id=user.tenant_id, pipeline_id=uuid.UUID(pid),
-            status=RunStatus.RUNNING, queued_at=datetime.now(timezone.utc),
-        ))
+        s.add(
+            PipelineRun(
+                id=uuid.uuid4(),
+                tenant_id=user.tenant_id,
+                pipeline_id=uuid.UUID(pid),
+                status=RunStatus.RUNNING,
+                queued_at=datetime.now(timezone.utc),
+            )
+        )
         s.commit()
 
     res = client.post(f"/pipelines/{pid}/runs")
@@ -209,7 +244,6 @@ def test_trigger_run_still_allowed_while_paused(client, user, api_engine):
     assert client.post(f"/pipelines/{pid}/runs").status_code == 201
 
 
-
 def test_trigger_losing_the_race_is_a_409_not_a_500(client, user, api_engine, mocker):
     # The scheduler can insert its run between this request's "no active run" check and
     # its insert; the one-active-run index then rejects ours.
@@ -225,10 +259,15 @@ def test_trigger_losing_the_race_is_a_409_not_a_500(client, user, api_engine, mo
         if not raced["done"] and "pipeline_runs" in str(stmt):
             raced["done"] = True
             with Session(api_engine) as other:
-                other.add(PipelineRun(
-                    id=uuid.uuid4(), tenant_id=user.tenant_id, pipeline_id=uuid.UUID(pipeline_id),
-                    status=RunStatus.QUEUED, queued_at=datetime.now(timezone.utc),
-                ))
+                other.add(
+                    PipelineRun(
+                        id=uuid.uuid4(),
+                        tenant_id=user.tenant_id,
+                        pipeline_id=uuid.UUID(pipeline_id),
+                        status=RunStatus.QUEUED,
+                        queued_at=datetime.now(timezone.utc),
+                    )
+                )
                 other.commit()
         return result
 
@@ -246,8 +285,12 @@ def _active_run(api_engine, user, status="QUEUED", claimed=False):
     pid = _seed_pipeline_only(api_engine, user.tenant_id)
     with Session(api_engine) as s:
         run = PipelineRun(
-            id=uuid.uuid4(), tenant_id=user.tenant_id, pipeline_id=uuid.UUID(pid), status=status,
-            queued_at=datetime.now(timezone.utc), worker_id="w1" if claimed else None,
+            id=uuid.uuid4(),
+            tenant_id=user.tenant_id,
+            pipeline_id=uuid.UUID(pid),
+            status=status,
+            queued_at=datetime.now(timezone.utc),
+            worker_id="w1" if claimed else None,
             claim_token=uuid.uuid4() if claimed else None,
         )
         s.add(run)
@@ -281,7 +324,6 @@ def test_cancel_a_running_run_revokes_its_claim(client, user, api_engine):
         assert s.get(RunClaim, run_id) is None
 
 
-
 def test_cancel_records_the_finish_for_alerts_in_its_transaction(client, user, api_engine, mocker):
     # #135: every writer of a terminal status calls record_run_finished; cancel didn't.
     recorded = mocker.patch("ferryman.api.runs.record_run_finished")
@@ -290,6 +332,7 @@ def test_cancel_records_the_finish_for_alerts_in_its_transaction(client, user, a
     assert client.post(f"/runs/{run_id}/cancel").status_code == 200
     (call,) = recorded.call_args_list
     assert call.args[1] == run_id
+
 
 def test_cancel_a_finished_run_is_409(client, user, api_engine):
     run_id = _active_run(api_engine, user, status="SUCCEEDED")
@@ -316,23 +359,37 @@ def _retry_fixture(api_engine, tenant_id, runs, pipeline_status=PipelineStatus.A
     now = datetime.now(timezone.utc)
     with Session(api_engine) as s:
         sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=tenant_id, name="s", connector="postgres", config={})
-        dc = Connection(is_destination=True, id=uuid.uuid4(), tenant_id=tenant_id, name="d", connector="postgres", config={})
+        dc = Connection(
+            is_destination=True, id=uuid.uuid4(), tenant_id=tenant_id, name="d", connector="postgres", config={}
+        )
         s.add_all([sc, dc])
         s.flush()
         p = Pipeline(
-            id=uuid.uuid4(), tenant_id=tenant_id, name="p", source_config_id=sc.id,
-            destination_config_id=dc.id, stream="orders", read_strategy=ReadStrategy.FULL_LOAD,
-            primary_key_columns=["id"], write_mode=WriteMode.MERGE,
-            delete_strategy=DeleteStrategy.IGNORE, schedule_type=ScheduleType.MANUAL,
-            status=pipeline_status, max_retries=max_retries,
+            id=uuid.uuid4(),
+            tenant_id=tenant_id,
+            name="p",
+            source_config_id=sc.id,
+            destination_config_id=dc.id,
+            stream="orders",
+            read_strategy=ReadStrategy.FULL_LOAD,
+            primary_key_columns=["id"],
+            write_mode=WriteMode.MERGE,
+            delete_strategy=DeleteStrategy.IGNORE,
+            schedule_type=ScheduleType.MANUAL,
+            status=pipeline_status,
+            max_retries=max_retries,
         )
         s.add(p)
         s.flush()
         ids = []
         for i, (status, attempt, scheduled_in) in enumerate(runs):
             r = PipelineRun(
-                id=uuid.uuid4(), tenant_id=tenant_id, pipeline_id=p.id, status=status,
-                attempt=attempt, queued_at=now - timedelta(minutes=10 - i),
+                id=uuid.uuid4(),
+                tenant_id=tenant_id,
+                pipeline_id=p.id,
+                status=status,
+                attempt=attempt,
+                queued_at=now - timedelta(minutes=10 - i),
                 scheduled_for=None if scheduled_in is None else now + timedelta(seconds=scheduled_in),
             )
             s.add(r)
@@ -400,9 +457,14 @@ def test_retry_matches_the_attempt_that_followed_this_run(client, user, api_engi
     # Two failure sequences: the first run's retry is the attempt-2 run right after it, not
     # the later sequence's attempt-2 run.
     first, first_retry, second, second_retry = _retry_fixture(
-        api_engine, user.tenant_id,
-        [(RunStatus.FAILED, 1, None), (RunStatus.FAILED, 2, None),
-         (RunStatus.FAILED, 1, None), (RunStatus.QUEUED, 2, 300)],
+        api_engine,
+        user.tenant_id,
+        [
+            (RunStatus.FAILED, 1, None),
+            (RunStatus.FAILED, 2, None),
+            (RunStatus.FAILED, 1, None),
+            (RunStatus.QUEUED, 2, 300),
+        ],
         max_retries=1,
     )
     login(client, user)
@@ -411,7 +473,6 @@ def test_retry_matches_the_attempt_that_followed_this_run(client, user, api_engi
     assert runs[first]["next_attempt_at"] is None
     assert runs[first_retry]["retry"] == "exhausted"
     assert runs[second]["next_attempt_at"] == runs[second_retry]["scheduled_for"]
-
 
 
 def test_a_queued_retry_is_still_retried_after_the_retries_are_lowered(client, user, api_engine):
@@ -458,23 +519,33 @@ def _statements_for_runs_page(client, api_engine, limit):
 def test_runs_page_queries_do_not_grow_with_its_failed_runs(client, user, api_engine):
     # #135: each failed run with retries left asked for the run after it on its own.
     _retry_fixture(
-        api_engine, user.tenant_id,
-        [(RunStatus.FAILED, 1, None), (RunStatus.FAILED, 2, None)] * 40, max_retries=5,
+        api_engine,
+        user.tenant_id,
+        [(RunStatus.FAILED, 1, None), (RunStatus.FAILED, 2, None)] * 40,
+        max_retries=5,
     )
     login(client, user)
     assert _statements_for_runs_page(client, api_engine, 80) == _statements_for_runs_page(client, api_engine, 2)
+
 
 def _add_runs(api_engine, tenant_id, pipeline_id, *runs):
     now = datetime.now(timezone.utc)
     with Session(api_engine) as s:
         for minutes_ago, status, extracted, changes in runs:
             inserted, updated, deleted = changes or (None, None, None)
-            s.add(PipelineRun(
-                id=uuid.uuid4(), tenant_id=tenant_id, pipeline_id=uuid.UUID(pipeline_id),
-                status=status, queued_at=now - timedelta(minutes=minutes_ago),
-                records_extracted=extracted, records_inserted=inserted,
-                records_updated=updated, records_deleted=deleted,
-            ))
+            s.add(
+                PipelineRun(
+                    id=uuid.uuid4(),
+                    tenant_id=tenant_id,
+                    pipeline_id=uuid.UUID(pipeline_id),
+                    status=status,
+                    queued_at=now - timedelta(minutes=minutes_ago),
+                    records_extracted=extracted,
+                    records_inserted=inserted,
+                    records_updated=updated,
+                    records_deleted=deleted,
+                )
+            )
             s.flush()
         s.commit()
     return now
@@ -488,10 +559,12 @@ def test_pipeline_stats_require_auth(client, user, api_engine):
 def test_pipeline_stats_total_successful_runs_only(client, user, api_engine):
     pid = _seed_pipeline_only(api_engine, user.tenant_id)
     now = _add_runs(
-        api_engine, user.tenant_id, pid,
-        (30, RunStatus.SUCCEEDED, 100, None),         # before the change counts were recorded
+        api_engine,
+        user.tenant_id,
+        pid,
+        (30, RunStatus.SUCCEEDED, 100, None),  # before the change counts were recorded
         (20, RunStatus.SUCCEEDED, 50, (10, 40, 2)),
-        (10, RunStatus.FAILED, 999, None),            # partial extract, read again by its retry
+        (10, RunStatus.FAILED, 999, None),  # partial extract, read again by its retry
         (5, RunStatus.SUCCEEDED, 7, (1, 6, 0)),
     )
     login(client, user)
@@ -503,6 +576,7 @@ def test_pipeline_stats_total_successful_runs_only(client, user, api_engine):
         "records_updated": 46,
         "records_deleted": 2,
     }
+
     def at(key):
         t = datetime.fromisoformat(body[key])
         return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
@@ -516,8 +590,12 @@ def test_pipeline_stats_of_a_pipeline_without_runs_are_zero(client, user, api_en
     pid = _seed_pipeline_only(api_engine, user.tenant_id)
     login(client, user)
     assert client.get(f"/pipelines/{pid}/stats").json() == {
-        "succeeded_runs": 0, "records_read": 0, "records_inserted": 0,
-        "records_updated": 0, "records_deleted": 0, "counted_since": None,
+        "succeeded_runs": 0,
+        "records_read": 0,
+        "records_inserted": 0,
+        "records_updated": 0,
+        "records_deleted": 0,
+        "counted_since": None,
         "changes_counted_since": None,
     }
 
@@ -574,22 +652,38 @@ def test_run_stats_total_the_tenants_successful_runs_across_its_pipelines(client
 def _seed_checkpoint(api_engine, tenant_id, connector, checkpoint):
     with Session(api_engine) as s:
         sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=tenant_id, name="cs", connector=connector, config={})
-        dc = Connection(is_destination=True, id=uuid.uuid4(), tenant_id=tenant_id, name="cd", connector="postgres", config={})
+        dc = Connection(
+            is_destination=True, id=uuid.uuid4(), tenant_id=tenant_id, name="cd", connector="postgres", config={}
+        )
         s.add_all([sc, dc])
         s.flush()
         p = Pipeline(
-            id=uuid.uuid4(), tenant_id=tenant_id, name="checkpointed", source_config_id=sc.id,
-            destination_config_id=dc.id, stream="sales", read_strategy=ReadStrategy.INCREMENTAL,
-            read_config={"cursor_column": "_file_modified_at"}, primary_key_columns=["_file", "_file_row"],
-            write_mode=WriteMode.MERGE, delete_strategy=DeleteStrategy.IGNORE,
-            schedule_type=ScheduleType.MANUAL, status=PipelineStatus.ACTIVE,
+            id=uuid.uuid4(),
+            tenant_id=tenant_id,
+            name="checkpointed",
+            source_config_id=sc.id,
+            destination_config_id=dc.id,
+            stream="sales",
+            read_strategy=ReadStrategy.INCREMENTAL,
+            read_config={"cursor_column": "_file_modified_at"},
+            primary_key_columns=["_file", "_file_row"],
+            write_mode=WriteMode.MERGE,
+            delete_strategy=DeleteStrategy.IGNORE,
+            schedule_type=ScheduleType.MANUAL,
+            status=PipelineStatus.ACTIVE,
         )
         s.add(p)
         s.flush()
-        s.add(PipelineRun(
-            id=uuid.uuid4(), tenant_id=tenant_id, pipeline_id=p.id, status=RunStatus.SUCCEEDED,
-            queued_at=datetime.now(timezone.utc), checkpoint_data=checkpoint,
-        ))
+        s.add(
+            PipelineRun(
+                id=uuid.uuid4(),
+                tenant_id=tenant_id,
+                pipeline_id=p.id,
+                status=RunStatus.SUCCEEDED,
+                queued_at=datetime.now(timezone.utc),
+                checkpoint_data=checkpoint,
+            )
+        )
         s.commit()
         return str(p.id)
 

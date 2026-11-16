@@ -72,10 +72,16 @@ def test_settings_reject_a_heartbeat_over_half_the_stale_threshold(monkeypatch):
     assert Settings().stale_claim_threshold_seconds == 60
 
 
-@pytest.mark.parametrize("name", [
-    "BATCH_SIZE", "WORKER_POLL_INTERVAL_SECONDS", "SCHEDULER_INTERVAL_SECONDS",
-    "STALE_CLAIM_THRESHOLD_SECONDS", "WORKER_HEARTBEAT_SECONDS",
-])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "BATCH_SIZE",
+        "WORKER_POLL_INTERVAL_SECONDS",
+        "SCHEDULER_INTERVAL_SECONDS",
+        "STALE_CLAIM_THRESHOLD_SECONDS",
+        "WORKER_HEARTBEAT_SECONDS",
+    ],
+)
 @pytest.mark.parametrize("value", ["0", "-1"])
 def test_settings_reject_an_interval_or_batch_that_is_not_positive(monkeypatch, name, value):
     # A negative scheduler interval ended the scheduler after each tick; a poll interval of 0
@@ -141,11 +147,14 @@ SECRETS = {
 }
 
 
-@pytest.mark.parametrize("bad", [
-    {"FERRYMAN_WORKER_HEARTBEAT_SECONDS": "9999"},  # a model validator, which saw every input
-    {"FERRYMAN_OPS_PORT": "0"},
-    {"FERRYMAN_OPS_PORT": "not-a-port"},
-])
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"FERRYMAN_WORKER_HEARTBEAT_SECONDS": "9999"},  # a model validator, which saw every input
+        {"FERRYMAN_OPS_PORT": "0"},
+        {"FERRYMAN_OPS_PORT": "not-a-port"},
+    ],
+)
 def test_a_settings_error_names_the_problem_without_echoing_any_value(monkeypatch, bad):
     # The error becomes the crash log entry (logs.configure_logging's excepthook); pydantic put
     # every input value in it, so one bad setting logged the Fernet key and the session secret.

@@ -15,18 +15,35 @@ _CFG = {"host": "h", "port": 5432, "dbname": "d"}
 def _both_ends(api_engine, tenant_id):
     s = Session(api_engine)
     conn = Connection(
-        id=uuid.uuid4(), tenant_id=tenant_id, name="both", connector="postgres",
-        is_source=True, is_destination=True, config=_CFG,
+        id=uuid.uuid4(),
+        tenant_id=tenant_id,
+        name="both",
+        connector="postgres",
+        is_source=True,
+        is_destination=True,
+        config=_CFG,
     )
     s.add(conn)
     s.flush()
-    s.add(Pipeline(
-        id=uuid.uuid4(), tenant_id=tenant_id, name="p", source_config_id=conn.id, destination_config_id=conn.id,
-        stream="orders", read_strategy=ReadStrategy.FULL_LOAD, write_mode=WriteMode.MERGE,
-        delete_strategy=DeleteStrategy.IGNORE, primary_key_columns=["id"], read_config=None,
-        target_config={"namespace": "warehouse"}, schedule_type=ScheduleType.MANUAL, schedule_config={},
-        status=PipelineStatus.ACTIVE,
-    ))
+    s.add(
+        Pipeline(
+            id=uuid.uuid4(),
+            tenant_id=tenant_id,
+            name="p",
+            source_config_id=conn.id,
+            destination_config_id=conn.id,
+            stream="orders",
+            read_strategy=ReadStrategy.FULL_LOAD,
+            write_mode=WriteMode.MERGE,
+            delete_strategy=DeleteStrategy.IGNORE,
+            primary_key_columns=["id"],
+            read_config=None,
+            target_config={"namespace": "warehouse"},
+            schedule_type=ScheduleType.MANUAL,
+            schedule_config={},
+            status=PipelineStatus.ACTIVE,
+        )
+    )
     s.commit()
     return s, conn
 
@@ -63,13 +80,25 @@ def test_same_place_folds_case_only_where_the_database_does():
 
 
 def _sqlserver_pipeline(s, tenant_id, conn, table):
-    s.add(Pipeline(
-        id=uuid.uuid4(), tenant_id=tenant_id, name=f"writes-{table}", source_config_id=conn.id,
-        destination_config_id=conn.id, stream="src", read_strategy=ReadStrategy.FULL_LOAD, write_mode=WriteMode.MERGE,
-        delete_strategy=DeleteStrategy.IGNORE, primary_key_columns=["id"], read_config=None,
-        target_config={"namespace": "dbo", "table": table}, schedule_type=ScheduleType.MANUAL, schedule_config={},
-        status=PipelineStatus.ACTIVE,
-    ))
+    s.add(
+        Pipeline(
+            id=uuid.uuid4(),
+            tenant_id=tenant_id,
+            name=f"writes-{table}",
+            source_config_id=conn.id,
+            destination_config_id=conn.id,
+            stream="src",
+            read_strategy=ReadStrategy.FULL_LOAD,
+            write_mode=WriteMode.MERGE,
+            delete_strategy=DeleteStrategy.IGNORE,
+            primary_key_columns=["id"],
+            read_config=None,
+            target_config={"namespace": "dbo", "table": table},
+            schedule_type=ScheduleType.MANUAL,
+            schedule_config={},
+            status=PipelineStatus.ACTIVE,
+        )
+    )
     s.commit()
 
 
@@ -80,8 +109,13 @@ def test_a_sqlserver_table_another_pipeline_writes_is_found_whatever_its_case(ap
 
     s = Session(api_engine)
     conn = Connection(
-        id=uuid.uuid4(), tenant_id=tenant.id, name="sql", connector="azuresql",
-        is_source=True, is_destination=True, config={"server": "s", "database": "d"},
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="sql",
+        connector="azuresql",
+        is_source=True,
+        is_destination=True,
+        config={"server": "s", "database": "d"},
     )
     s.add(conn)
     s.flush()
@@ -101,13 +135,25 @@ def test_a_pipeline_may_not_write_the_table_it_reads_in_another_case_on_sqlserve
     conn = Connection(id=uuid.uuid4(), name="sql", connector="azuresql", config={"server": "s", "database": "d"})
     with pytest.raises(HTTPException) as refused:
         assert_not_its_source(
-            AzureSqlSource(), conn, AzureSqlDestination(), conn, None, {"namespace": "DBO", "table": "orders"}, "Orders",
+            AzureSqlSource(),
+            conn,
+            AzureSqlDestination(),
+            conn,
+            None,
+            {"namespace": "DBO", "table": "orders"},
+            "Orders",
         )
     assert refused.value.status_code == 400
     # Postgres keeps them apart: "Orders" and orders are two tables there.
     pg = Connection(id=uuid.uuid4(), name="pg", connector="postgres", config=_CFG)
     assert_not_its_source(
-        PostgresSource(), pg, PostgresDestination(), pg, None, {"namespace": "public", "table": "orders"}, "Orders",
+        PostgresSource(),
+        pg,
+        PostgresDestination(),
+        pg,
+        None,
+        {"namespace": "public", "table": "orders"},
+        "Orders",
     )
 
 
@@ -127,7 +173,13 @@ def test_a_blob_folder_sent_with_slashes_is_the_folder_it_names():
     assert effective_source(AzureBlobSource(), conn.config, None, "*") == ("raw", "*")
     with pytest.raises(HTTPException):
         assert_not_its_source(
-            AzureBlobSource(), conn, AzureBlobDestination(), conn, None, {"namespace": "raw", "table": "orders"}, "/orders/",
+            AzureBlobSource(),
+            conn,
+            AzureBlobDestination(),
+            conn,
+            None,
+            {"namespace": "raw", "table": "orders"},
+            "/orders/",
         )
 
 
@@ -147,6 +199,9 @@ def test_preflight_checks_a_schema_exists_by_its_exact_name_even_on_sqlserver(mo
     assert "does not exist" in _destination_problem(
         None, None, AzureSqlDestination(), sql, {"namespace": "sales", "table": "orders"}, "orders"
     )
-    assert _destination_problem(
-        None, None, AzureSqlDestination(), sql, {"namespace": "SALES", "table": "orders"}, "orders"
-    ) is None
+    assert (
+        _destination_problem(
+            None, None, AzureSqlDestination(), sql, {"namespace": "SALES", "table": "orders"}, "orders"
+        )
+        is None
+    )

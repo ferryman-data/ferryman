@@ -10,8 +10,9 @@ Revision ID: 0026
 Revises: 0025
 Create Date: 2026-10-27
 """
-from alembic import op
+
 import sqlalchemy as sa
+from alembic import op
 
 revision = "0026"
 down_revision = "0025"
@@ -34,25 +35,19 @@ _pipelines = sa.table(
 
 def upgrade() -> None:
     conn = op.get_bind()
-    rows = conn.execute(
-        sa.select(_sources.c.id, _sources.c.config).where(_sources.c.connector == "azureblob")
-    ).all()
+    rows = conn.execute(sa.select(_sources.c.id, _sources.c.config).where(_sources.c.connector == "azureblob")).all()
     for source_id, config in rows:
         if "csv_delimiter" not in (config or {}):
             continue
         delimiter = config["csv_delimiter"]
         pipelines = conn.execute(
-            sa.select(_pipelines.c.id, _pipelines.c.read_config).where(
-                _pipelines.c.source_config_id == source_id
-            )
+            sa.select(_pipelines.c.id, _pipelines.c.read_config).where(_pipelines.c.source_config_id == source_id)
         ).all()
         for pipeline_id, read_config in pipelines:
             read_config = dict(read_config or {})
             # No file_format: those pipelines keep taking the format their folder's files have.
             read_config["options"] = {**(read_config.get("options") or {}), "csv_delimiter": delimiter}
-            conn.execute(
-                _pipelines.update().where(_pipelines.c.id == pipeline_id).values(read_config=read_config)
-            )
+            conn.execute(_pipelines.update().where(_pipelines.c.id == pipeline_id).values(read_config=read_config))
         conn.execute(
             _sources.update()
             .where(_sources.c.id == source_id)

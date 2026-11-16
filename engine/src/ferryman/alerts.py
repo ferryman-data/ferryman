@@ -14,7 +14,12 @@ from prometheus_client import Counter
 from sqlalchemy.orm import Session, aliased
 
 from ferryman.connectors.endpoints import (
-    Endpoint, NoRedirects, PinnedHTTPS, UnresolvedHost, check_endpoint, proxied,
+    Endpoint,
+    NoRedirects,
+    PinnedHTTPS,
+    UnresolvedHost,
+    check_endpoint,
+    proxied,
 )
 from ferryman.db.models.alert import AlertChannel, AlertDelivery
 from ferryman.db.models.api_key import ApiKey
@@ -67,7 +72,7 @@ def headline(message: str | None) -> str:
     lines = message.split("\n")
     starts = [i for i, line in enumerate(lines) if line.startswith(_TRACEBACK)]
     if starts:
-        line = next((x for x in lines[starts[-1] + 1:] if x.strip() and not x[0].isspace()), None)
+        line = next((x for x in lines[starts[-1] + 1 :] if x.strip() and not x[0].isspace()), None)
     else:
         line = next((x for x in lines if x.strip()), None)
     if line is None:
@@ -92,8 +97,15 @@ def _duration(seconds: float) -> str:
     return f"{minutes}m" if minutes else f"{seconds}s"
 
 
-def enqueue(session: Session, tenant_id, event: str, text: str, pipeline_id=None,
-            pipeline_name: str | None = None, detail: dict | None = None) -> int:
+def enqueue(
+    session: Session,
+    tenant_id,
+    event: str,
+    text: str,
+    pipeline_id=None,
+    pipeline_name: str | None = None,
+    detail: dict | None = None,
+) -> int:
     # Added to the caller's transaction, which also records what the alert reports, so the
     # alert exists exactly when that does. A tenant with no channel still gets its alert state
     # set by the caller, so adding a channel later doesn't replay old incidents.
@@ -111,11 +123,20 @@ def enqueue(session: Session, tenant_id, event: str, text: str, pipeline_id=None
         **(detail or {}),
     }
     for channel_id, channel_name in channels:
-        session.add(AlertDelivery(
-            tenant_id=tenant_id, channel_id=channel_id, channel_name=channel_name,
-            pipeline_id=pipeline_id, pipeline_name=pipeline_name, event=event,
-            payload=payload, status="pending", attempts=0, next_attempt_at=now,
-        ))
+        session.add(
+            AlertDelivery(
+                tenant_id=tenant_id,
+                channel_id=channel_id,
+                channel_name=channel_name,
+                pipeline_id=pipeline_id,
+                pipeline_name=pipeline_name,
+                event=event,
+                payload=payload,
+                status="pending",
+                attempts=0,
+                next_attempt_at=now,
+            )
+        )
     return len(channels)
 
 
@@ -126,9 +147,15 @@ def on_run_finished(session: Session, run_id: uuid.UUID) -> None:
     # is quiet until it succeeds, which sends one recovery and clears it.
     row = session.execute(
         sa.select(
-            PipelineRun.status, PipelineRun.attempt, PipelineRun.error_message,
-            Pipeline.id, Pipeline.tenant_id, Pipeline.name, Pipeline.status,
-            Pipeline.max_retries, Pipeline.alert_failure_at,
+            PipelineRun.status,
+            PipelineRun.attempt,
+            PipelineRun.error_message,
+            Pipeline.id,
+            Pipeline.tenant_id,
+            Pipeline.name,
+            Pipeline.status,
+            Pipeline.max_retries,
+            Pipeline.alert_failure_at,
         )
         .join(Pipeline, Pipeline.id == PipelineRun.pipeline_id)
         .where(PipelineRun.id == run_id)
@@ -148,15 +175,21 @@ def on_run_finished(session: Session, run_id: uuid.UUID) -> None:
             .execution_options(synchronize_session=False)
         )
         if cleared.rowcount == 1:
-            enqueue(session, tenant_id, RECOVERED, f"Ferryman: {name} recovered; its latest run succeeded.",
-                    pipeline_id, name, {"run": {"id": str(run_id), "status": status.value}})
+            enqueue(
+                session,
+                tenant_id,
+                RECOVERED,
+                f"Ferryman: {name} recovered; its latest run succeeded.",
+                pipeline_id,
+                name,
+                {"run": {"id": str(run_id), "status": status.value}},
+            )
         return
 
     # Failed for good: never retried (CONFIG_ERROR), or out of retries, or on a pipeline the
     # scheduler won't retry (paused or disabled). The scheduler's own rule, scheduler/evaluator.
     for_good = status == RunStatus.CONFIG_ERROR or (
-        status == RunStatus.FAILED
-        and (pipeline_status != PipelineStatus.ACTIVE or attempt > max_retries)
+        status == RunStatus.FAILED and (pipeline_status != PipelineStatus.ACTIVE or attempt > max_retries)
     )
     if not for_good or open_at is not None:
         return
@@ -173,9 +206,17 @@ def on_run_finished(session: Session, run_id: uuid.UUID) -> None:
         text = f"Ferryman: {name} stopped on a configuration error: {reason}"
     else:
         text = f"Ferryman: {name} failed after {attempt} {'attempt' if attempt == 1 else 'attempts'}: {reason}"
-    enqueue(session, tenant_id, RUN_FAILED, text, pipeline_id, name, {
-        "run": {"id": str(run_id), "status": status.value, "attempt": attempt, "error": reason},
-    })
+    enqueue(
+        session,
+        tenant_id,
+        RUN_FAILED,
+        text,
+        pipeline_id,
+        name,
+        {
+            "run": {"id": str(run_id), "status": status.value, "attempt": attempt, "error": reason},
+        },
+    )
 
 
 def record_run_finished(session: Session, run_id: uuid.UUID) -> None:
@@ -209,8 +250,12 @@ def check_sla(session: Session, now: datetime | None = None) -> None:
     session.commit()
     pipelines = session.execute(
         sa.select(
-            Pipeline.id, Pipeline.tenant_id, Pipeline.name, Pipeline.schedule_config,
-            Pipeline.created_at, Pipeline.alert_sla_at,
+            Pipeline.id,
+            Pipeline.tenant_id,
+            Pipeline.name,
+            Pipeline.schedule_config,
+            Pipeline.created_at,
+            Pipeline.alert_sla_at,
         ).where(Pipeline.status == PipelineStatus.ACTIVE, Pipeline.schedule_type == ScheduleType.SLA_DRIVEN)
     ).all()
     for p in pipelines:
@@ -238,15 +283,19 @@ def check_key_expiry(session: Session, now: datetime | None = None) -> None:
             continue
         try:
             changed = session.execute(
-                sa.update(ApiKey).where(ApiKey.id == key.id, ApiKey.expiry_alerted_at.is_(None))
-                .values(expiry_alerted_at=now).execution_options(synchronize_session=False)
+                sa.update(ApiKey)
+                .where(ApiKey.id == key.id, ApiKey.expiry_alerted_at.is_(None))
+                .values(expiry_alerted_at=now)
+                .execution_options(synchronize_session=False)
             )
             if changed.rowcount == 1:
                 expires = _utc(key.expires_at)
                 days = -(-(expires - now) // timedelta(days=1))
                 left = "1 day" if days == 1 else f"{days} days"
                 enqueue(
-                    session, key.tenant_id, API_KEY_EXPIRING,
+                    session,
+                    key.tenant_id,
+                    API_KEY_EXPIRING,
                     f"Ferryman: API key {key.name} expires in {left} ({expires:%Y-%m-%d}). "
                     "Create a new key and revoke this one.",
                     detail={
@@ -274,25 +323,43 @@ def _check_one_sla(session: Session, p, now: datetime) -> None:
     missed = age > sla + sla_grace_seconds(sla)
     if missed and p.alert_sla_at is None:
         changed = session.execute(
-            sa.update(Pipeline).where(Pipeline.id == p.id, Pipeline.alert_sla_at.is_(None))
-            .values(alert_sla_at=now).execution_options(synchronize_session=False)
+            sa.update(Pipeline)
+            .where(Pipeline.id == p.id, Pipeline.alert_sla_at.is_(None))
+            .values(alert_sla_at=now)
+            .execution_options(synchronize_session=False)
         )
         if changed.rowcount == 1:
-            since = f"its last successful run read the source {_duration(age)} ago" if as_of else (
-                "it has had no successful run yet"
+            since = (
+                f"its last successful run read the source {_duration(age)} ago"
+                if as_of
+                else ("it has had no successful run yet")
             )
-            enqueue(session, p.tenant_id, SLA_MISSED,
-                    f"Ferryman: {p.name} missed its SLA of {_duration(sla)}: {since}.",
-                    p.id, p.name, {"sla_seconds": sla, "data_age_seconds": int(age)})
+            enqueue(
+                session,
+                p.tenant_id,
+                SLA_MISSED,
+                f"Ferryman: {p.name} missed its SLA of {_duration(sla)}: {since}.",
+                p.id,
+                p.name,
+                {"sla_seconds": sla, "data_age_seconds": int(age)},
+            )
     elif not missed and p.alert_sla_at is not None:
         changed = session.execute(
-            sa.update(Pipeline).where(Pipeline.id == p.id, Pipeline.alert_sla_at.is_not(None))
-            .values(alert_sla_at=None).execution_options(synchronize_session=False)
+            sa.update(Pipeline)
+            .where(Pipeline.id == p.id, Pipeline.alert_sla_at.is_not(None))
+            .values(alert_sla_at=None)
+            .execution_options(synchronize_session=False)
         )
         if changed.rowcount == 1:
-            enqueue(session, p.tenant_id, SLA_MET,
-                    f"Ferryman: {p.name} is within its SLA of {_duration(sla)} again.",
-                    p.id, p.name, {"sla_seconds": sla, "data_age_seconds": int(age)})
+            enqueue(
+                session,
+                p.tenant_id,
+                SLA_MET,
+                f"Ferryman: {p.name} is within its SLA of {_duration(sla)} again.",
+                p.id,
+                p.name,
+                {"sla_seconds": sla, "data_age_seconds": int(age)},
+            )
     session.commit()
 
 
@@ -345,7 +412,9 @@ def post(url: str, body: dict) -> None:
     # request somewhere the check didn't see.
     host, endpoint = _check(url)
     request = urllib.request.Request(
-        url, data=json.dumps(body).encode(), method="POST",
+        url,
+        data=json.dumps(body).encode(),
+        method="POST",
         headers={"Content-Type": "application/json", "User-Agent": "Ferryman-alerts"},
     )
     handlers = [NoRedirects] if proxied(host) else [NoRedirects, PinnedHTTPS(endpoint.address)]
@@ -358,7 +427,8 @@ def post(url: str, body: dict) -> None:
         # hook answers 404 or 410) and a refused redirect will fail the same way every time.
         retry = exc.code in (408, 429) or exc.code >= 500
         raise SendError(
-            f"The webhook answered HTTP {exc.code}", retry=retry,
+            f"The webhook answered HTTP {exc.code}",
+            retry=retry,
             retry_after=_retry_after(exc) if exc.code in (429, 503) else None,
         ) from exc
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
@@ -418,7 +488,8 @@ def deliver_due(session: Session, resolver, public_url: str | None, send=post, l
         leased = session.execute(
             sa.update(AlertDelivery)
             .where(
-                AlertDelivery.id == delivery_id, AlertDelivery.status == "pending",
+                AlertDelivery.id == delivery_id,
+                AlertDelivery.status == "pending",
                 AlertDelivery.next_attempt_at <= now,
             )
             .values(next_attempt_at=now + timedelta(seconds=LEASE_SECONDS))
@@ -495,8 +566,10 @@ def _pace_channel(session: Session, d: AlertDelivery, wait: int) -> None:
     session.execute(
         sa.update(AlertDelivery)
         .where(
-            AlertDelivery.channel_id == d.channel_id, AlertDelivery.id != d.id,
-            AlertDelivery.status == "pending", AlertDelivery.next_attempt_at < until,
+            AlertDelivery.channel_id == d.channel_id,
+            AlertDelivery.id != d.id,
+            AlertDelivery.status == "pending",
+            AlertDelivery.next_attempt_at < until,
         )
         .values(next_attempt_at=until)
         .execution_options(synchronize_session=False)
@@ -505,9 +578,7 @@ def _pace_channel(session: Session, d: AlertDelivery, wait: int) -> None:
 
 class _NoSecretKey:
     def resolve(self, key: str, tenant_id) -> str:
-        raise PipelineConfigError(
-            "The scheduler has no FERRYMAN_SECRET_KEY, so it can't read the channel's URL"
-        )
+        raise PipelineConfigError("The scheduler has no FERRYMAN_SECRET_KEY, so it can't read the channel's URL")
 
 
 def channel_url_resolver(session: Session, fernet):

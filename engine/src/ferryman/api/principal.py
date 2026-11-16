@@ -30,6 +30,10 @@ class Principal:
 
 def of_user(db, user: User) -> Principal:
     return Principal(
-        kind=USER, id=user.id, tenant_id=user.tenant_id, name=user.email,
-        permissions=permissions_of(db, user), user=user,
+        kind=USER,
+        id=user.id,
+        tenant_id=user.tenant_id,
+        name=user.email,
+        permissions=permissions_of(db, user),
+        user=user,
     )

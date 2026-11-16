@@ -27,63 +27,69 @@ REBUILD = TypeChangePolicy.REBUILD
 # Unit: types, widening, values, names ------------------------------------------------------
 
 
-@pytest.mark.parametrize("pg, key, sql", [
-    ("integer", False, "int"),
-    ("smallint", False, "smallint"),
-    ("bigint", False, "bigint"),
-    ("numeric(10,2)", False, "decimal(10,2)"),
-    ("numeric", False, "decimal(38,18)"),
-    ("numeric(50,4)", False, "decimal(38,4)"),
-    ("real", False, "real"),
-    ("double precision", False, "float"),
-    ("boolean", False, "bit"),
-    ("character varying(20)", False, "nvarchar(20)"),
-    ("character varying(9000)", False, "nvarchar(max)"),
-    ("character(3)", False, "nchar(3)"),
-    ("text", False, "nvarchar(max)"),
-    ("text", True, "nvarchar(450)"),
-    ("character varying(1000)", True, "nvarchar(450)"),
-    ("character varying(20)", True, "nvarchar(20)"),
-    ("bytea", False, "varbinary(max)"),
-    ("bytea", True, "varbinary(900)"),
-    ("date", False, "date"),
-    ("timestamp without time zone", False, "datetime2(6)"),
-    ("timestamp(3) without time zone", False, "datetime2(3)"),
-    ("timestamp with time zone", False, "datetimeoffset(6)"),
-    ("time without time zone", False, "time(6)"),
-    ("time with time zone", False, "nvarchar(max)"),
-    ("uuid", False, "uniqueidentifier"),
-    ("jsonb", False, "nvarchar(max)"),
-    ("integer[]", False, "nvarchar(max)"),
-    ("interval", False, "nvarchar(max)"),
-])
+@pytest.mark.parametrize(
+    "pg, key, sql",
+    [
+        ("integer", False, "int"),
+        ("smallint", False, "smallint"),
+        ("bigint", False, "bigint"),
+        ("numeric(10,2)", False, "decimal(10,2)"),
+        ("numeric", False, "decimal(38,18)"),
+        ("numeric(50,4)", False, "decimal(38,4)"),
+        ("real", False, "real"),
+        ("double precision", False, "float"),
+        ("boolean", False, "bit"),
+        ("character varying(20)", False, "nvarchar(20)"),
+        ("character varying(9000)", False, "nvarchar(max)"),
+        ("character(3)", False, "nchar(3)"),
+        ("text", False, "nvarchar(max)"),
+        ("text", True, "nvarchar(450)"),
+        ("character varying(1000)", True, "nvarchar(450)"),
+        ("character varying(20)", True, "nvarchar(20)"),
+        ("bytea", False, "varbinary(max)"),
+        ("bytea", True, "varbinary(900)"),
+        ("date", False, "date"),
+        ("timestamp without time zone", False, "datetime2(6)"),
+        ("timestamp(3) without time zone", False, "datetime2(3)"),
+        ("timestamp with time zone", False, "datetimeoffset(6)"),
+        ("time without time zone", False, "time(6)"),
+        ("time with time zone", False, "nvarchar(max)"),
+        ("uuid", False, "uniqueidentifier"),
+        ("jsonb", False, "nvarchar(max)"),
+        ("integer[]", False, "nvarchar(max)"),
+        ("interval", False, "nvarchar(max)"),
+    ],
+)
 def test_each_source_type_has_a_sql_server_type(pg, key, sql):
     assert _target_type(pg, key=key) == sql
 
 
-@pytest.mark.parametrize("current, target, wider", [
-    ("int", "bigint", True),
-    ("bigint", "int", False),
-    ("int", "decimal(12,2)", True),
-    ("int", "decimal(10,2)", False),
-    ("decimal(10,2)", "decimal(12,2)", True),
-    ("decimal(10,2)", "decimal(10,3)", False),
-    ("nvarchar(10)", "nvarchar(20)", True),
-    ("nvarchar(10)", "nvarchar(max)", True),
-    ("nvarchar(max)", "nvarchar(10)", False),
-    ("nchar(3)", "nvarchar(3)", True),
-    # #255: Unicode text holds a code page's, never the other way.
-    ("varchar(50)", "nvarchar(50)", True),
-    ("varchar(50)", "nvarchar(max)", True),
-    ("varchar(100)", "nvarchar(50)", False),
-    ("nvarchar(50)", "varchar(100)", False),
-    ("nvarchar(50)", "varchar(max)", False),
-    ("varchar(10)", "varchar(20)", True),
-    ("real", "float", True),
-    ("datetime2(3)", "datetime2(6)", True),
-    ("datetime2(6)", "datetime2(3)", False),
-    ("int", "nvarchar(max)", False),
-])
+@pytest.mark.parametrize(
+    "current, target, wider",
+    [
+        ("int", "bigint", True),
+        ("bigint", "int", False),
+        ("int", "decimal(12,2)", True),
+        ("int", "decimal(10,2)", False),
+        ("decimal(10,2)", "decimal(12,2)", True),
+        ("decimal(10,2)", "decimal(10,3)", False),
+        ("nvarchar(10)", "nvarchar(20)", True),
+        ("nvarchar(10)", "nvarchar(max)", True),
+        ("nvarchar(max)", "nvarchar(10)", False),
+        ("nchar(3)", "nvarchar(3)", True),
+        # #255: Unicode text holds a code page's, never the other way.
+        ("varchar(50)", "nvarchar(50)", True),
+        ("varchar(50)", "nvarchar(max)", True),
+        ("varchar(100)", "nvarchar(50)", False),
+        ("nvarchar(50)", "varchar(100)", False),
+        ("nvarchar(50)", "varchar(max)", False),
+        ("varchar(10)", "varchar(20)", True),
+        ("real", "float", True),
+        ("datetime2(3)", "datetime2(6)", True),
+        ("datetime2(6)", "datetime2(3)", False),
+        ("int", "nvarchar(max)", False),
+    ],
+)
 def test_widening_follows_the_postgres_rules(current, target, wider):
     assert _is_widening(current, target) is wider
 
@@ -187,7 +193,8 @@ def _type(cfg, table, column):
         "SELECT COALESCE(TYPE_NAME(c.system_type_id), TYPE_NAME(c.user_type_id)), c.max_length, c.precision, "
         "c.scale FROM sys.columns c "
         "WHERE c.object_id = OBJECT_ID(?) AND c.name = ?",
-        f"{cfg['schema']}.{table}", column,
+        f"{cfg['schema']}.{table}",
+        column,
     )
     return _format_type(*row)
 
@@ -198,7 +205,8 @@ def _mark(cfg, table, column):
         "SELECT CAST(ep.value AS nvarchar(4000)) FROM sys.extended_properties ep "
         "JOIN sys.columns c ON c.object_id = ep.major_id AND c.column_id = ep.minor_id "
         "WHERE ep.class = 1 AND ep.name = 'DataRoute' AND ep.major_id = OBJECT_ID(?) AND c.name = ?",
-        f"{cfg['schema']}.{table}", column,
+        f"{cfg['schema']}.{table}",
+        column,
     )
     return rows[0][0] if rows else None
 
@@ -213,8 +221,16 @@ def _dest(cfg):
     return dest
 
 
-def _load(cfg, records, schema=SCHEMA, write_mode=WriteMode.MERGE, delete=DeleteStrategy.IGNORE,
-          policy=TypeChangePolicy.STOP, pk=PK, table="users"):
+def _load(
+    cfg,
+    records,
+    schema=SCHEMA,
+    write_mode=WriteMode.MERGE,
+    delete=DeleteStrategy.IGNORE,
+    policy=TypeChangePolicy.STOP,
+    pk=PK,
+    table="users",
+):
     dest = _dest(cfg)
     try:
         changes = dest.prepare_staging_table(STAGING, table, schema, pk, type_change=policy)
@@ -237,9 +253,14 @@ def test_it_is_registered_as_a_destination():
 
 def test_merge_inserts_updates_and_keeps_the_newest_row_of_a_batch(cfg):
     _load(cfg, [_rec({"id": 1, "name": "Ada"}), _rec({"id": 2, "name": "Bo"})])
-    result, _ = _load(cfg, [
-        _rec({"id": 2, "name": "Bob"}), _rec({"id": 3, "name": "Cy"}), _rec({"id": 3, "name": "Cyd"}),
-    ])
+    result, _ = _load(
+        cfg,
+        [
+            _rec({"id": 2, "name": "Bob"}),
+            _rec({"id": 3, "name": "Cy"}),
+            _rec({"id": 3, "name": "Cyd"}),
+        ],
+    )
     assert _users(cfg) == [(1, "Ada"), (2, "Bob"), (3, "Cyd")]
     assert (result.records_inserted, result.records_updated, result.records_skipped) == (1, 1, 1)
 
@@ -257,19 +278,24 @@ def test_merge_writes_nothing_for_a_row_read_again_unchanged(cfg):
     # rewritten, and counted updated, whether or not anything in it had changed.
     _load(cfg, [_rec({"id": 1, "name": "Ada"}), _rec({"id": 2, "name": "Bo"})])
     first = _stamp(cfg)
-    result, _ = _load(cfg, [_rec({"id": 1, "name": "Ada"}), _rec({"id": 2, "name": "Bob"}), _rec({"id": 3, "name": "Cy"})])
+    result, _ = _load(
+        cfg, [_rec({"id": 1, "name": "Ada"}), _rec({"id": 2, "name": "Bob"}), _rec({"id": 3, "name": "Cy"})]
+    )
     assert (result.records_inserted, result.records_updated, result.records_skipped) == (1, 1, 1)
     assert _stamp(cfg) == first and _stamp(cfg, 2) > first
 
 
-@pytest.mark.parametrize("first, second, changed", [
-    ("Ada", None, True),
-    (None, "Ada", True),
-    (None, None, False),
-    # The database's default collation compares these as equal, and = ignores trailing spaces.
-    ("Ada", "ada", True),
-    ("Ada", "Ada ", True),
-])
+@pytest.mark.parametrize(
+    "first, second, changed",
+    [
+        ("Ada", None, True),
+        (None, "Ada", True),
+        (None, None, False),
+        # The database's default collation compares these as equal, and = ignores trailing spaces.
+        ("Ada", "ada", True),
+        ("Ada", "Ada ", True),
+    ],
+)
 def test_merge_tells_a_changed_value_from_the_same_one(cfg, first, second, changed):
     _load(cfg, [_rec({"id": 1, "name": first})])
     result, _ = _load(cfg, [_rec({"id": 1, "name": second})])
@@ -306,8 +332,7 @@ def test_a_row_marked_deleted_that_comes_back_unchanged_is_live_again(cfg):
 
 def test_append_never_rewrites_a_row(cfg):
     _load(cfg, [_rec({"id": 1, "name": "Ada"})], write_mode=WriteMode.APPEND)
-    result, _ = _load(cfg, [_rec({"id": 1, "name": "X"}), _rec({"id": 2, "name": "Bo"})],
-                      write_mode=WriteMode.APPEND)
+    result, _ = _load(cfg, [_rec({"id": 1, "name": "X"}), _rec({"id": 2, "name": "Bo"})], write_mode=WriteMode.APPEND)
     assert _users(cfg) == [(1, "Ada"), (2, "Bo")]
     assert (result.records_inserted, result.records_updated, result.records_skipped) == (1, 0, 1)
 
@@ -324,7 +349,8 @@ def test_hard_delete_removes_and_soft_delete_marks_absent_keys(cfg):
     result, _ = _load(cfg, [_rec({"id": 1, "name": "Ada"})], delete=DeleteStrategy.SOFT_DELETE)
     assert result.records_deleted == 1
     assert sorted(_sql(cfg, "SELECT id, CASE WHEN _deleted_at IS NULL THEN 0 ELSE 1 END FROM {s}.users")) == [
-        (1, 0), (2, 1),
+        (1, 0),
+        (2, 1),
     ]
     # Back in the snapshot, it is live again.
     _load(cfg, [_rec({"id": 1, "name": "Ada"}), _rec({"id": 2, "name": "Bo"})], delete=DeleteStrategy.SOFT_DELETE)
@@ -350,23 +376,61 @@ def test_text_keys_differing_only_in_case_are_two_rows(cfg):
 
 
 def test_every_kind_of_value_lands_as_its_type(cfg):
-    schema = SourceSchema(stream="users", columns={
-        "id": "integer", "price": "numeric(10,2)", "ratio": "double precision", "ok": "boolean",
-        "day": "date", "at": "timestamp without time zone", "at_tz": "timestamp with time zone",
-        "clock": "time without time zone", "ref": "uuid", "raw": "bytea", "tags": "text[]",
-        "doc": "jsonb", "big": "numeric",
-    })
+    schema = SourceSchema(
+        stream="users",
+        columns={
+            "id": "integer",
+            "price": "numeric(10,2)",
+            "ratio": "double precision",
+            "ok": "boolean",
+            "day": "date",
+            "at": "timestamp without time zone",
+            "at_tz": "timestamp with time zone",
+            "clock": "time without time zone",
+            "ref": "uuid",
+            "raw": "bytea",
+            "tags": "text[]",
+            "doc": "jsonb",
+            "big": "numeric",
+        },
+    )
     ref = uuid.uuid4()
-    _load(cfg, [_rec({
-        "id": 1, "price": Decimal("12.34"), "ratio": 0.5, "ok": True, "day": date(2026, 1, 2),
-        "at": datetime(2026, 1, 2, 3, 4, 5, 123456),
-        "at_tz": datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc),
-        "clock": time(3, 4, 5), "ref": ref, "raw": b"\x00\xff", "tags": ["a", "b"],
-        "doc": JsonText('{"n": 1.10}'), "big": Decimal("12345678901234567890.5"),
-    })], schema=schema)
-    (row,) = _sql(cfg, "SELECT price, ratio, ok, day, at, clock, CAST(ref AS nvarchar(36)), raw, tags, doc, big, "
-                       "CONVERT(nvarchar(40), at_tz, 127) FROM {s}.users")
-    assert row[:6] == (Decimal("12.34"), 0.5, True, date(2026, 1, 2), datetime(2026, 1, 2, 3, 4, 5, 123456), time(3, 4, 5))
+    _load(
+        cfg,
+        [
+            _rec(
+                {
+                    "id": 1,
+                    "price": Decimal("12.34"),
+                    "ratio": 0.5,
+                    "ok": True,
+                    "day": date(2026, 1, 2),
+                    "at": datetime(2026, 1, 2, 3, 4, 5, 123456),
+                    "at_tz": datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc),
+                    "clock": time(3, 4, 5),
+                    "ref": ref,
+                    "raw": b"\x00\xff",
+                    "tags": ["a", "b"],
+                    "doc": JsonText('{"n": 1.10}'),
+                    "big": Decimal("12345678901234567890.5"),
+                }
+            )
+        ],
+        schema=schema,
+    )
+    (row,) = _sql(
+        cfg,
+        "SELECT price, ratio, ok, day, at, clock, CAST(ref AS nvarchar(36)), raw, tags, doc, big, "
+        "CONVERT(nvarchar(40), at_tz, 127) FROM {s}.users",
+    )
+    assert row[:6] == (
+        Decimal("12.34"),
+        0.5,
+        True,
+        date(2026, 1, 2),
+        datetime(2026, 1, 2, 3, 4, 5, 123456),
+        time(3, 4, 5),
+    )
     assert row[6].lower() == str(ref)
     assert row[7] == b"\x00\xff"
     assert json.loads(row[8]) == ["a", "b"]
@@ -473,10 +537,14 @@ def _apply(cfg, records, delete=DeleteStrategy.HARD_DELETE, full_snapshot=False,
 
 def test_changes_upsert_and_delete(cfg):
     _apply(cfg, [_rec({"id": 1, "name": "Ada"}, Operation.INSERT), _rec({"id": 2, "name": "Bo"}, Operation.INSERT)])
-    result = _apply(cfg, [
-        _rec({"id": 1, "name": "Ada2"}, Operation.UPDATE), _rec({"id": 2}, Operation.DELETE),
-        _rec({"id": 3, "name": "Cy"}, Operation.INSERT),
-    ])
+    result = _apply(
+        cfg,
+        [
+            _rec({"id": 1, "name": "Ada2"}, Operation.UPDATE),
+            _rec({"id": 2}, Operation.DELETE),
+            _rec({"id": 3, "name": "Cy"}, Operation.INSERT),
+        ],
+    )
     assert _users(cfg) == [(1, "Ada2"), (3, "Cy")]
     assert (result.records_inserted, result.records_updated, result.records_deleted) == (1, 1, 1)
 
@@ -492,18 +560,27 @@ def test_a_change_batch_writes_nothing_for_a_change_the_table_already_has(cfg):
 
 
 def test_ignore_skips_deletes_and_keeps_the_last_change_before_one(cfg):
-    _apply(cfg, [
-        _rec({"id": 1, "name": "Ada"}, Operation.INSERT), _rec({"id": 1}, Operation.DELETE),
-    ], delete=DeleteStrategy.IGNORE)
+    _apply(
+        cfg,
+        [
+            _rec({"id": 1, "name": "Ada"}, Operation.INSERT),
+            _rec({"id": 1}, Operation.DELETE),
+        ],
+        delete=DeleteStrategy.IGNORE,
+    )
     assert _users(cfg) == [(1, "Ada")]
 
 
 def test_a_truncate_clears_the_table_and_only_later_changes_apply(cfg):
     _apply(cfg, [_rec({"id": 1, "name": "Ada"}, Operation.INSERT)])
-    _apply(cfg, [
-        _rec({"id": 2, "name": "Bo"}, Operation.INSERT), _rec({}, Operation.TRUNCATE),
-        _rec({"id": 3, "name": "Cy"}, Operation.INSERT),
-    ])
+    _apply(
+        cfg,
+        [
+            _rec({"id": 2, "name": "Bo"}, Operation.INSERT),
+            _rec({}, Operation.TRUNCATE),
+            _rec({"id": 3, "name": "Cy"}, Operation.INSERT),
+        ],
+    )
     assert _users(cfg) == [(3, "Cy")]
 
 
@@ -511,11 +588,15 @@ def test_a_column_an_event_left_out_keeps_the_newest_value_sent(cfg):
     # wal2json leaves unchanged TOASTed values out of an UPDATE.
     schema = SourceSchema(stream="users", columns={"id": "integer", "name": "text", "bio": "text"})
     _apply(cfg, [_rec({"id": 1, "name": "Ada", "bio": "long"}, Operation.INSERT)], schema=schema)
-    _apply(cfg, [
-        _rec({"id": 1, "name": "Ada2"}, Operation.UPDATE),
-        _rec({"id": 2, "name": "Bo", "bio": "b1"}, Operation.INSERT),
-        _rec({"id": 2, "name": "Bo2"}, Operation.UPDATE),
-    ], schema=schema)
+    _apply(
+        cfg,
+        [
+            _rec({"id": 1, "name": "Ada2"}, Operation.UPDATE),
+            _rec({"id": 2, "name": "Bo", "bio": "b1"}, Operation.INSERT),
+            _rec({"id": 2, "name": "Bo2"}, Operation.UPDATE),
+        ],
+        schema=schema,
+    )
     assert sorted(_sql(cfg, "SELECT id, name, bio FROM {s}.users")) == [(1, "Ada2", "long"), (2, "Bo2", "b1")]
 
 
@@ -544,12 +625,20 @@ def _marked(cfg):
 
 def test_soft_delete_marks_a_deleted_key_and_clears_a_returning_one(cfg):
     soft = DeleteStrategy.SOFT_DELETE
-    _apply(cfg, [_rec({"id": 1, "name": "Ada"}, Operation.INSERT), _rec({"id": 2, "name": "Bo"}, Operation.INSERT)],
-           delete=soft)
-    result = _apply(cfg, [
-        _rec({"id": 1, "name": "Ada2"}, Operation.UPDATE), _rec({"id": 2}, Operation.DELETE),
-        _rec({"id": 9}, Operation.DELETE),  # never in the table: left alone
-    ], delete=soft)
+    _apply(
+        cfg,
+        [_rec({"id": 1, "name": "Ada"}, Operation.INSERT), _rec({"id": 2, "name": "Bo"}, Operation.INSERT)],
+        delete=soft,
+    )
+    result = _apply(
+        cfg,
+        [
+            _rec({"id": 1, "name": "Ada2"}, Operation.UPDATE),
+            _rec({"id": 2}, Operation.DELETE),
+            _rec({"id": 9}, Operation.DELETE),  # never in the table: left alone
+        ],
+        delete=soft,
+    )
     assert _users(cfg) == [(1, "Ada2"), (2, "Bo")]
     assert _marked(cfg) == [(1, 0), (2, 1)]
     assert (result.records_updated, result.records_deleted) == (1, 1)
@@ -565,8 +654,9 @@ def test_soft_delete_marks_a_deleted_key_and_clears_a_returning_one(cfg):
 
 def test_soft_delete_marks_what_a_truncate_or_a_full_snapshot_lacks(cfg):
     soft = DeleteStrategy.SOFT_DELETE
-    _apply(cfg, [_rec({"id": i, "name": n}, Operation.INSERT) for i, n in [(1, "Ada"), (2, "Bo"), (3, "Cy")]],
-           delete=soft)
+    _apply(
+        cfg, [_rec({"id": i, "name": n}, Operation.INSERT) for i, n in [(1, "Ada"), (2, "Bo"), (3, "Cy")]], delete=soft
+    )
     result = _apply(cfg, [_rec({}, Operation.TRUNCATE), _rec({"id": 2, "name": "Bo2"}, Operation.INSERT)], delete=soft)
     assert _marked(cfg) == [(1, 1), (2, 0), (3, 1)]
     # Key 2, brought back after the truncate, is updated and never counted as deleted, as on Delta.
@@ -580,12 +670,22 @@ def test_soft_delete_marks_what_a_truncate_or_a_full_snapshot_lacks(cfg):
 
 
 def test_columns_are_added_widened_and_reported(cfg):
-    _load(cfg, [_rec({"id": 1, "name": "Ada"})], schema=SourceSchema(
-        stream="users", columns={"id": "integer", "name": "character varying(10)", "gone": "text"},
-    ))
-    _, changes = _load(cfg, [_rec({"id": 1, "name": "Ada", "email": "a@x"})], schema=SourceSchema(
-        stream="users", columns={"id": "integer", "name": "character varying(50)", "email": "text"},
-    ))
+    _load(
+        cfg,
+        [_rec({"id": 1, "name": "Ada"})],
+        schema=SourceSchema(
+            stream="users",
+            columns={"id": "integer", "name": "character varying(10)", "gone": "text"},
+        ),
+    )
+    _, changes = _load(
+        cfg,
+        [_rec({"id": 1, "name": "Ada", "email": "a@x"})],
+        schema=SourceSchema(
+            stream="users",
+            columns={"id": "integer", "name": "character varying(50)", "email": "text"},
+        ),
+    )
     assert _type(cfg, "users", "name") == "nvarchar(50)"
     assert changes.changes == [
         {"column": "name", "change": "widened", "from": "nvarchar(10)", "to": "nvarchar(50)"},
@@ -597,16 +697,26 @@ def test_columns_are_added_widened_and_reported(cfg):
 def test_stop_refuses_an_incompatible_change(cfg):
     _load(cfg, [_rec({"id": 1, "name": "abc"})])
     with pytest.raises(PipelineConfigError, match="rebuild the column when its type changes"):
-        _load(cfg, [_rec({"id": 1, "name": 5})], schema=SourceSchema(
-            stream="users", columns={"id": "integer", "name": "integer"},
-        ))
+        _load(
+            cfg,
+            [_rec({"id": 1, "name": 5})],
+            schema=SourceSchema(
+                stream="users",
+                columns={"id": "integer", "name": "integer"},
+            ),
+        )
     assert _type(cfg, "users", "name") == "nvarchar(max)"
 
 
 def test_rebuild_converts_in_place_when_every_value_round_trips(cfg):
-    _load(cfg, [_rec({"id": 1, "name": 7})], schema=SourceSchema(
-        stream="users", columns={"id": "integer", "name": "integer"},
-    ))
+    _load(
+        cfg,
+        [_rec({"id": 1, "name": 7})],
+        schema=SourceSchema(
+            stream="users",
+            columns={"id": "integer", "name": "integer"},
+        ),
+    )
     _, changes = _load(cfg, [_rec({"id": 2, "name": "x"})], policy=REBUILD)
     assert _type(cfg, "users", "name") == "nvarchar(max)"
     assert changes.changes == [{"column": "name", "change": "converted", "from": "int", "to": "nvarchar(max)"}]
@@ -618,8 +728,13 @@ def test_rebuild_keeps_values_it_cannot_convert_and_refills_under_append(cfg, st
     _load(cfg, [_rec({"id": 1, "name": stored})], write_mode=WriteMode.APPEND)
     schema = SourceSchema(stream="users", columns={"id": "integer", "name": "integer"})
     kept = _kept_name("name", set())
-    _, changes = _load(cfg, [_rec({"id": 1, "name": 5}), _rec({"id": 2, "name": 6})],
-                       schema=schema, write_mode=WriteMode.APPEND, policy=REBUILD)
+    _, changes = _load(
+        cfg,
+        [_rec({"id": 1, "name": 5}), _rec({"id": 2, "name": 6})],
+        schema=schema,
+        write_mode=WriteMode.APPEND,
+        policy=REBUILD,
+    )
     assert changes.changes == [
         {"column": "name", "change": "kept_as", "from": "nvarchar(max)", "to": "int", "kept_as": kept},
     ]
@@ -649,11 +764,18 @@ def test_a_rebuild_still_owed_is_found_again_by_the_next_run(cfg):
 def test_rebuild_and_widening_never_touch_a_key_column(cfg):
     _load(cfg, [_rec({"id": 1, "name": "Ada"})])
     with pytest.raises(PipelineConfigError, match="part of the primary key"):
-        _load(cfg, [_rec({"id": "a", "name": "Ada"})], policy=REBUILD,
-              schema=SourceSchema(stream="users", columns={"id": "uuid", "name": "text"}))
+        _load(
+            cfg,
+            [_rec({"id": "a", "name": "Ada"})],
+            policy=REBUILD,
+            schema=SourceSchema(stream="users", columns={"id": "uuid", "name": "text"}),
+        )
     with pytest.raises(PipelineConfigError, match="can't change a key column's type"):
-        _load(cfg, [_rec({"id": 1, "name": "Ada"})],
-              schema=SourceSchema(stream="users", columns={"id": "bigint", "name": "text"}))
+        _load(
+            cfg,
+            [_rec({"id": 1, "name": "Ada"})],
+            schema=SourceSchema(stream="users", columns={"id": "bigint", "name": "text"}),
+        )
     assert _type(cfg, "users", "id") == "int"
 
 
@@ -661,22 +783,40 @@ def test_two_long_columns_rebuilt_in_one_run_get_kept_names_of_their_own(cfg):
     # Both names are cut to the same 112 characters before the suffix; the second rebuild chose
     # the name the first had just taken (#329, found on Postgres).
     a, b = "m" * 119 + "a", "m" * 119 + "b"
-    _load(cfg, [_rec({"id": 1, a: "abc", b: "def"})], write_mode=WriteMode.APPEND,
-          schema=SourceSchema(stream="users", columns={"id": "integer", a: "text", b: "text"}))
-    _, changes = _load(cfg, [_rec({"id": 2, a: 5, b: 6})], write_mode=WriteMode.APPEND, policy=REBUILD,
-                       schema=SourceSchema(stream="users", columns={"id": "integer", a: "integer", b: "integer"}))
+    _load(
+        cfg,
+        [_rec({"id": 1, a: "abc", b: "def"})],
+        write_mode=WriteMode.APPEND,
+        schema=SourceSchema(stream="users", columns={"id": "integer", a: "text", b: "text"}),
+    )
+    _, changes = _load(
+        cfg,
+        [_rec({"id": 2, a: 5, b: 6})],
+        write_mode=WriteMode.APPEND,
+        policy=REBUILD,
+        schema=SourceSchema(stream="users", columns={"id": "integer", a: "integer", b: "integer"}),
+    )
     kept = [c["kept_as"] for c in changes.changes if c["change"] == "kept_as"]
     assert len(kept) == 2 and len(set(kept)) == 2
 
 
 def test_a_rebuild_keeps_an_indexed_column_it_could_have_converted(cfg):
     # The ALTER fails on the index; the column is kept instead, and its index goes with it.
-    _load(cfg, [_rec({"id": 1, "name": "7"})], schema=SourceSchema(
-        stream="users", columns={"id": "integer", "name": "character varying(10)"},
-    ))
+    _load(
+        cfg,
+        [_rec({"id": 1, "name": "7"})],
+        schema=SourceSchema(
+            stream="users",
+            columns={"id": "integer", "name": "character varying(10)"},
+        ),
+    )
     _sql(cfg, "CREATE INDEX ix_name ON {s}.users (name)")
-    _, changes = _load(cfg, [_rec({"id": 1, "name": 7})], policy=TypeChangePolicy.REBUILD,
-                       schema=SourceSchema(stream="users", columns={"id": "integer", "name": "integer"}))
+    _, changes = _load(
+        cfg,
+        [_rec({"id": 1, "name": 7})],
+        policy=TypeChangePolicy.REBUILD,
+        schema=SourceSchema(stream="users", columns={"id": "integer", "name": "integer"}),
+    )
     kept = changes.changes[0]["kept_as"]
     assert changes.changes[0]["change"] == "kept_as"
     assert _type(cfg, "users", "name") == "int"
@@ -686,10 +826,17 @@ def test_a_rebuild_keeps_an_indexed_column_it_could_have_converted(cfg):
 def test_a_conversion_sql_server_refuses_outright_is_a_keep(cfg):
     # uniqueidentifier to int is error 529, not a NULL from TRY_CONVERT.
     ref = uuid.uuid4()
-    _load(cfg, [_rec({"id": 1, "name": str(ref)})],
-          schema=SourceSchema(stream="users", columns={"id": "integer", "name": "uuid"}))
-    _, changes = _load(cfg, [_rec({"id": 1, "name": 7})], policy=TypeChangePolicy.REBUILD,
-                       schema=SourceSchema(stream="users", columns={"id": "integer", "name": "integer"}))
+    _load(
+        cfg,
+        [_rec({"id": 1, "name": str(ref)})],
+        schema=SourceSchema(stream="users", columns={"id": "integer", "name": "uuid"}),
+    )
+    _, changes = _load(
+        cfg,
+        [_rec({"id": 1, "name": 7})],
+        policy=TypeChangePolicy.REBUILD,
+        schema=SourceSchema(stream="users", columns={"id": "integer", "name": "integer"}),
+    )
     kept = changes.changes[0]["kept_as"]
     assert _sql(cfg, f"SELECT id, name, CAST({kept} AS nvarchar(36)) FROM {{s}}.users") == [
         (1, 7, str(ref).upper()),
@@ -697,19 +844,34 @@ def test_a_conversion_sql_server_refuses_outright_is_a_keep(cfg):
 
 
 def test_an_index_blocks_a_type_widening_but_not_a_longer_text(cfg):
-    _load(cfg, [_rec({"id": 1, "name": "Ada", "score": 1})], schema=SourceSchema(
-        stream="users", columns={"id": "integer", "name": "character varying(10)", "score": "integer"},
-    ))
+    _load(
+        cfg,
+        [_rec({"id": 1, "name": "Ada", "score": 1})],
+        schema=SourceSchema(
+            stream="users",
+            columns={"id": "integer", "name": "character varying(10)", "score": "integer"},
+        ),
+    )
     _sql(cfg, "CREATE INDEX ix_name ON {s}.users (name)")
     _sql(cfg, "CREATE INDEX ix_score ON {s}.users (score)")
-    _load(cfg, [_rec({"id": 1, "name": "Ada", "score": 1})], schema=SourceSchema(
-        stream="users", columns={"id": "integer", "name": "character varying(20)", "score": "integer"},
-    ))
+    _load(
+        cfg,
+        [_rec({"id": 1, "name": "Ada", "score": 1})],
+        schema=SourceSchema(
+            stream="users",
+            columns={"id": "integer", "name": "character varying(20)", "score": "integer"},
+        ),
+    )
     assert _type(cfg, "users", "name") == "nvarchar(20)"
     with pytest.raises(PipelineConfigError, match="an index, a constraint or a schema-bound view"):
-        _load(cfg, [_rec({"id": 1, "name": "Ada", "score": 1})], schema=SourceSchema(
-            stream="users", columns={"id": "integer", "name": "character varying(20)", "score": "bigint"},
-        ))
+        _load(
+            cfg,
+            [_rec({"id": 1, "name": "Ada", "score": 1})],
+            schema=SourceSchema(
+                stream="users",
+                columns={"id": "integer", "name": "character varying(20)", "score": "bigint"},
+            ),
+        )
     assert _type(cfg, "users", "score") == "int"
 
 
@@ -720,22 +882,20 @@ def test_a_postgres_table_reaches_sql_server_through_a_run(cfg, pg_config, sessi
     import psycopg2
 
     from ferryman.connectors.registry import ConnectorRegistry
-    from ferryman.worker.executor import staging_table_name
     from ferryman.connectors.sources.postgres import PostgresSource
     from ferryman.db.models.connection import Connection
     from ferryman.db.models.pipeline import Pipeline
     from ferryman.db.models.pipeline_run import PipelineRun
     from ferryman.db.models.run_claim import RunClaim
     from ferryman.enums import PipelineStatus, ReadStrategy, RunStatus, ScheduleType
-    from ferryman.worker.executor import RunExecutor
+    from ferryman.worker.executor import RunExecutor, staging_table_name
 
     src = psycopg2.connect(**pg_config)
     src.autocommit = True
     with src.cursor() as cur:
         cur.execute("CREATE SCHEMA src")
         cur.execute(
-            "CREATE TABLE src.users (id int PRIMARY KEY, name text, price numeric(10,2), "
-            "seen timestamptz, doc jsonb)"
+            "CREATE TABLE src.users (id int PRIMARY KEY, name text, price numeric(10,2), seen timestamptz, doc jsonb)"
         )
         cur.execute(
             "INSERT INTO src.users VALUES (1, 'Ada', 9.50, '2026-01-02 03:04:05+00', '{\"a\": 1}'), "
@@ -743,24 +903,43 @@ def test_a_postgres_table_reaches_sql_server_through_a_run(cfg, pg_config, sessi
         )
     src.close()
 
-    sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=tenant.id, name="src", connector="postgres",
-                      config={**pg_config, "schema": "src"})
-    dc = Connection(is_destination=True, id=uuid.uuid4(), tenant_id=tenant.id, name="dst", connector="azuresql",
-                           config=cfg)
+    sc = Connection(
+        is_source=True,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="src",
+        connector="postgres",
+        config={**pg_config, "schema": "src"},
+    )
+    dc = Connection(
+        is_destination=True, id=uuid.uuid4(), tenant_id=tenant.id, name="dst", connector="azuresql", config=cfg
+    )
     session.add_all([sc, dc])
     session.flush()
     pipeline = Pipeline(
-        id=uuid.uuid4(), tenant_id=tenant.id, name="to-sql-server", source_config_id=sc.id,
-        destination_config_id=dc.id, stream="users", read_strategy=ReadStrategy.FULL_LOAD,
-        primary_key_columns=["id"], write_mode=WriteMode.MERGE,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name="to-sql-server",
+        source_config_id=sc.id,
+        destination_config_id=dc.id,
+        stream="users",
+        read_strategy=ReadStrategy.FULL_LOAD,
+        primary_key_columns=["id"],
+        write_mode=WriteMode.MERGE,
         delete_strategy=DeleteStrategy.HARD_DELETE,
-        schedule_type=ScheduleType.MANUAL, status=PipelineStatus.ACTIVE,
+        schedule_type=ScheduleType.MANUAL,
+        status=PipelineStatus.ACTIVE,
     )
     session.add(pipeline)
     session.flush()
     run = PipelineRun(
-        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id, status=RunStatus.CLAIMED,
-        claim_token=uuid.uuid4(), queued_at=datetime.now(timezone.utc), worker_id="w0",
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        pipeline_id=pipeline.id,
+        status=RunStatus.CLAIMED,
+        claim_token=uuid.uuid4(),
+        queued_at=datetime.now(timezone.utc),
+        worker_id="w0",
     )
     session.add(run)
     session.commit()
@@ -775,9 +954,7 @@ def test_a_postgres_table_reaches_sql_server_through_a_run(cfg, pg_config, sessi
     session.refresh(run)
     assert run.status == RunStatus.SUCCEEDED, run.error_message
     assert run.records_written == 2
-    assert sorted(_sql(
-        cfg, "SELECT id, name, price, CONVERT(nvarchar(40), seen, 127), doc FROM {s}.users"
-    )) == [
+    assert sorted(_sql(cfg, "SELECT id, name, price, CONVERT(nvarchar(40), seen, 127), doc FROM {s}.users")) == [
         (1, "Ada", Decimal("9.50"), "2026-01-02T03:04:05Z", '{"a": 1}'),
         (2, None, None, None, None),
     ]
@@ -807,7 +984,10 @@ def test_an_edited_key_replaces_the_primary_key_the_old_one_made(cfg):
     assert _primary_key(cfg) == ["id"]
 
     _, changes = _load(
-        cfg, [_rec({"id": 1, "n": 1, "name": "a"}), _rec({"id": 1, "n": 2, "name": "b"})], schema=KEYED, pk=["id", "n"],
+        cfg,
+        [_rec({"id": 1, "n": 1, "name": "a"}), _rec({"id": 1, "n": 2, "name": "b"})],
+        schema=KEYED,
+        pk=["id", "n"],
     )
 
     assert _primary_key(cfg) == []
@@ -864,8 +1044,10 @@ CODED = SourceSchema(stream="users", columns={"id": "integer", "code": "text", "
 
 def _collation(cfg, table, column):
     (row,) = _sql(
-        cfg, "SELECT collation_name FROM sys.columns WHERE object_id = OBJECT_ID(?) AND name = ?",
-        f"{cfg['schema']}.{table}", column,
+        cfg,
+        "SELECT collation_name FROM sys.columns WHERE object_id = OBJECT_ID(?) AND name = ?",
+        f"{cfg['schema']}.{table}",
+        column,
     )
     return row[0]
 
@@ -878,8 +1060,10 @@ def test_a_text_column_that_joins_the_key_takes_a_key_column_s_form(cfg):
     assert _type(cfg, "users", "code") == "nvarchar(max)"
 
     _, changes = _load(
-        cfg, [_rec({"id": 1, "code": "a", "name": "x"}), _rec({"id": 1, "code": "A", "name": "y"})],
-        schema=CODED, pk=["id", "code"],
+        cfg,
+        [_rec({"id": 1, "code": "a", "name": "x"}), _rec({"id": 1, "code": "A", "name": "y"})],
+        schema=CODED,
+        pk=["id", "code"],
     )
 
     assert _type(cfg, "users", "code") == "nvarchar(450)"
@@ -899,10 +1083,12 @@ def test_a_column_too_long_to_join_the_key_is_a_config_error(cfg):
 def test_a_bounded_column_that_joins_the_key_takes_the_source_s_wider_type(cfg):
     # Not yet indexed, it can still widen: changed to the key collation alone, it stayed at 10
     # characters, refused longer values, and the next run's widening then hit the index.
-    narrow = SourceSchema(stream="users", columns={**CODED.columns, "code": "character varying(10)"},
-                          not_null=CODED.not_null)
-    wide = SourceSchema(stream="users", columns={**CODED.columns, "code": "character varying(20)"},
-                        not_null=CODED.not_null)
+    narrow = SourceSchema(
+        stream="users", columns={**CODED.columns, "code": "character varying(10)"}, not_null=CODED.not_null
+    )
+    wide = SourceSchema(
+        stream="users", columns={**CODED.columns, "code": "character varying(20)"}, not_null=CODED.not_null
+    )
     _load(cfg, [_rec({"id": 1, "code": "a", "name": "x"})], schema=narrow, pk=["id"])
 
     _, changes = _load(cfg, [_rec({"id": 1, "code": "c" * 15, "name": "y"})], schema=wide, pk=["id", "code"])
@@ -933,7 +1119,9 @@ def test_a_key_changed_and_back_drops_the_unique_index_of_the_key_between(cfg):
     _load(cfg, [_rec({"id": 1, "n": 1, "name": "a"})], schema=KEYED, pk=["id", "n"])
     _load(cfg, [_rec({"id": 1, "n": 1, "name": "a"})], schema=KEYED, pk=["id"])
 
-    _load(cfg, [_rec({"id": 1, "n": 1, "name": "a"}), _rec({"id": 1, "n": 2, "name": "b"})], schema=KEYED, pk=["id", "n"])
+    _load(
+        cfg, [_rec({"id": 1, "n": 1, "name": "a"}), _rec({"id": 1, "n": 2, "name": "b"})], schema=KEYED, pk=["id", "n"]
+    )
 
     assert _primary_key(cfg) == ["id", "n"]
     assert sorted(_sql(cfg, "SELECT id, n FROM {s}.users")) == [(1, 1), (1, 2)]
@@ -945,7 +1133,9 @@ def test_a_column_that_joins_the_key_with_another_type_is_a_config_error(cfg):
     _load(cfg, [_rec({"id": 1, "code": "a", "name": "x"})], schema=CODED, pk=["id"])
     retyped = SourceSchema(stream="users", columns={**CODED.columns, "code": "integer"}, not_null=CODED.not_null)
 
-    with pytest.raises(PipelineConfigError, match=r"users\.code: nvarchar\(max\) -> int\. It is part of the primary key"):
+    with pytest.raises(
+        PipelineConfigError, match=r"users\.code: nvarchar\(max\) -> int\. It is part of the primary key"
+    ):
         _load(cfg, [_rec({"id": 2, "code": 7, "name": "y"})], schema=retyped, pk=["id", "code"])
     assert _primary_key(cfg) == ["id"]
     assert _type(cfg, "users", "code") == "nvarchar(max)"
@@ -960,9 +1150,12 @@ def test_an_index_under_the_key_index_s_name_that_can_t_hold_the_key_is_replaced
 
     _load(cfg, [_rec({"id": 2, "n": 1, "name": "b"})], schema=KEYED, pk=["id"])
 
-    assert _sql(cfg, "SELECT is_unique FROM sys.indexes WHERE object_id = OBJECT_ID(?) AND name = ?",
-                f"{cfg['schema']}.users", index) == [(True,)]
-
+    assert _sql(
+        cfg,
+        "SELECT is_unique FROM sys.indexes WHERE object_id = OBJECT_ID(?) AND name = ?",
+        f"{cfg['schema']}.users",
+        index,
+    ) == [(True,)]
 
 
 def test_a_column_missing_from_staging_keeps_its_values(cfg):
@@ -978,11 +1171,13 @@ def test_a_not_null_column_copied_again_waits_for_its_empty_rows_to_be_filled(cf
     # Copied again (#210) with rows inserted while it was left out: every run ended CONFIG_ERROR
     # setting it NOT NULL, before the read that would fill them.
     def nullable():
-        return _sql(cfg, "SELECT is_nullable FROM sys.columns WHERE object_id = OBJECT_ID('{s}.users') "
-                         "AND name = 'secret'")[0][0]
+        return _sql(
+            cfg, "SELECT is_nullable FROM sys.columns WHERE object_id = OBJECT_ID('{s}.users') AND name = 'secret'"
+        )[0][0]
 
-    wide = SourceSchema(stream="users", columns={"id": "integer", "name": "text", "secret": "text"},
-                        not_null={"id", "secret"})
+    wide = SourceSchema(
+        stream="users", columns={"id": "integer", "name": "text", "secret": "text"}, not_null={"id", "secret"}
+    )
     _load(cfg, [_rec({"id": 1, "name": "Ada", "secret": "s1"})], schema=wide)
     assert not nullable()
     _load(cfg, [_rec({"id": 2, "name": "Bo"})])
@@ -1018,8 +1213,11 @@ def test_the_catalog_lists_a_schemas_tables_and_marks_the_ones_ferryman_made(cfg
 
 
 def test_the_catalog_describes_a_table_and_knows_one_it_lacks(cfg):
-    _sql(cfg, "CREATE TABLE {s}.orders (region nvarchar(10) NOT NULL, id int NOT NULL, note varchar(20) NULL, "
-              "total numeric(10,2) NULL, price decimal(8,3) NULL, CONSTRAINT pk_orders PRIMARY KEY (id, region))")
+    _sql(
+        cfg,
+        "CREATE TABLE {s}.orders (region nvarchar(10) NOT NULL, id int NOT NULL, note varchar(20) NULL, "
+        "total numeric(10,2) NULL, price decimal(8,3) NULL, CONSTRAINT pk_orders PRIMARY KEY (id, region))",
+    )
     _sql(cfg, "INSERT INTO {s}.orders (region, id, note) VALUES (N'eu', 1, NULL)")
     dest = _dest(cfg)
     try:
@@ -1028,9 +1226,12 @@ def test_the_catalog_describes_a_table_and_knows_one_it_lacks(cfg):
     finally:
         dest.close()
     assert [(c.name, c.type, c.nullable) for c in table.columns] == [
-        ("region", "nvarchar(10)", False), ("id", "int", False), ("note", "varchar(20)", True),
+        ("region", "nvarchar(10)", False),
+        ("id", "int", False),
+        ("note", "varchar(20)", True),
         # Each by the name it was declared with.
-        ("total", "numeric(10,2)", True), ("price", "decimal(8,3)", True),
+        ("total", "numeric(10,2)", True),
+        ("price", "decimal(8,3)", True),
     ]
     assert table.key == ["id", "region"]
     assert table.rows == 1 and table.bytes is None and table.ferryman is False
@@ -1050,8 +1251,11 @@ def test_the_catalog_names_a_clr_type_column(cfg):
 def test_a_clr_column_the_source_lacks_does_not_fail_the_run(cfg):
     # #258: geography, geometry and hierarchyid share one system_type_id that TYPE_NAME can't
     # name, so the table's columns were read with a NULL type and every run failed on it.
-    _sql(cfg, "CREATE TABLE {s}.users (id int NOT NULL PRIMARY KEY, name nvarchar(50), place geography, "
-              "shape geometry, node hierarchyid)")
+    _sql(
+        cfg,
+        "CREATE TABLE {s}.users (id int NOT NULL PRIMARY KEY, name nvarchar(50), place geography, "
+        "shape geometry, node hierarchyid)",
+    )
 
     _load(cfg, [_rec({"id": 1, "name": "a"})])
     _load(cfg, [_rec({"id": 1, "name": "b"}), _rec({"id": 2, "name": "c"})])
@@ -1061,18 +1265,21 @@ def test_a_clr_column_the_source_lacks_does_not_fail_the_run(cfg):
     assert [_type(cfg, "users", c) for c in ("place", "shape", "node")] == ["geography", "geometry", "hierarchyid"]
 
 
-@pytest.mark.parametrize("declared, source, becomes", [
-    ("varchar(100)", "character varying(50)", "nvarchar(100)"),
-    ("varchar(20)", "character varying(50)", "nvarchar(50)"),
-    ("varchar(50)", "text", "nvarchar(max)"),
-    ("varchar(max)", "character varying(50)", "nvarchar(max)"),
-    ("char(3)", "character varying(2)", "nvarchar(3)"),
-    # A fixed-width source: nvarchar all the same, since converting into nchar pads every value,
-    # which is no widening (review of #355).
-    ("varchar(3)", "character(10)", "nvarchar(10)"),
-    ("char(3)", "character(10)", "nvarchar(10)"),
-    ("varchar(10)", "character(10)", "nvarchar(10)"),
-])
+@pytest.mark.parametrize(
+    "declared, source, becomes",
+    [
+        ("varchar(100)", "character varying(50)", "nvarchar(100)"),
+        ("varchar(20)", "character varying(50)", "nvarchar(50)"),
+        ("varchar(50)", "text", "nvarchar(max)"),
+        ("varchar(max)", "character varying(50)", "nvarchar(max)"),
+        ("char(3)", "character varying(2)", "nvarchar(3)"),
+        # A fixed-width source: nvarchar all the same, since converting into nchar pads every value,
+        # which is no widening (review of #355).
+        ("varchar(3)", "character(10)", "nvarchar(10)"),
+        ("char(3)", "character(10)", "nvarchar(10)"),
+        ("varchar(10)", "character(10)", "nvarchar(10)"),
+    ],
+)
 def test_an_existing_varchar_column_becomes_unicode_and_keeps_its_length(cfg, declared, source, becomes):
     # #255: the widening rule read the wrong way round, so a varchar column on a table made
     # first passed for holding every nvarchar value: a character outside its code page was
@@ -1105,42 +1312,57 @@ def test_a_varchar_column_s_length_is_checked_in_bytes(cfg):
 
         dest._check_lengths(staging, {"name": latin}, ["name"])
         dest._check_lengths(staging, {"name": unicode_}, ["name"])
-        with pytest.raises(PipelineConfigError, match="^A value of column name is longer than the destination column's 3 bytes.$"):
+        with pytest.raises(
+            PipelineConfigError, match="^A value of column name is longer than the destination column's 3 bytes.$"
+        ):
             dest._check_lengths(staging, {"name": utf8}, ["name"])
     finally:
         dest.close()
 
-@pytest.mark.parametrize("delete, counts", [
-    # inserted, updated, deleted, skipped
-    (DeleteStrategy.HARD_DELETE, (1, 1, 1, 3)),
-    (DeleteStrategy.SOFT_DELETE, (1, 1, 1, 3)),
-    (DeleteStrategy.IGNORE, (1, 1, 0, 4)),
-])
+
+@pytest.mark.parametrize(
+    "delete, counts",
+    [
+        # inserted, updated, deleted, skipped
+        (DeleteStrategy.HARD_DELETE, (1, 1, 1, 3)),
+        (DeleteStrategy.SOFT_DELETE, (1, 1, 1, 3)),
+        (DeleteStrategy.IGNORE, (1, 1, 0, 4)),
+    ],
+)
 def test_a_change_batch_counts_the_events_that_wrote_nothing(cfg, delete, counts):
     # #245: a change batch reported no skipped rows at all. It counts the events that wrote
     # nothing, as a full load does: here the unchanged update of 2, the insert of 4 its update
     # replaced, the delete of 9 the table never had, and under IGNORE the delete of 3 as well.
     _load(cfg, [_rec({"id": 1, "name": "Ada"}), _rec({"id": 2, "name": "Bo"}), _rec({"id": 3, "name": "Cy"})])
 
-    result = _apply(cfg, [
-        _rec({"id": 1, "name": "Ada2"}, Operation.UPDATE), _rec({"id": 2, "name": "Bo"}, Operation.UPDATE),
-        _rec({"id": 4, "name": "x"}, Operation.INSERT), _rec({"id": 4, "name": "y"}, Operation.UPDATE),
-        _rec({"id": 3}, Operation.DELETE), _rec({"id": 9}, Operation.DELETE),
-    ], delete=delete)
+    result = _apply(
+        cfg,
+        [
+            _rec({"id": 1, "name": "Ada2"}, Operation.UPDATE),
+            _rec({"id": 2, "name": "Bo"}, Operation.UPDATE),
+            _rec({"id": 4, "name": "x"}, Operation.INSERT),
+            _rec({"id": 4, "name": "y"}, Operation.UPDATE),
+            _rec({"id": 3}, Operation.DELETE),
+            _rec({"id": 9}, Operation.DELETE),
+        ],
+        delete=delete,
+    )
 
-    assert (
-        result.records_inserted, result.records_updated, result.records_deleted, result.records_skipped
-    ) == counts
+    assert (result.records_inserted, result.records_updated, result.records_deleted, result.records_skipped) == counts
 
 
 def test_the_rows_a_truncate_removes_are_not_taken_off_the_skipped_count(cfg):
     # One event removes many: the update before it and the TRUNCATE itself wrote nothing.
     _load(cfg, [_rec({"id": 1, "name": "Ada"}), _rec({"id": 2, "name": "Bo"}), _rec({"id": 3, "name": "Cy"})])
 
-    result = _apply(cfg, [
-        _rec({"id": 1, "name": "Ada2"}, Operation.UPDATE), _rec({}, Operation.TRUNCATE),
-        _rec({"id": 5, "name": "Eve"}, Operation.INSERT),
-    ])
+    result = _apply(
+        cfg,
+        [
+            _rec({"id": 1, "name": "Ada2"}, Operation.UPDATE),
+            _rec({}, Operation.TRUNCATE),
+            _rec({"id": 5, "name": "Eve"}, Operation.INSERT),
+        ],
+    )
 
     assert (result.records_inserted, result.records_deleted, result.records_skipped) == (1, 3, 2)
 
@@ -1149,16 +1371,24 @@ def test_a_varchar_key_column_is_kept_and_refuses_a_character_it_cannot_store(cf
     # Review of #355: an indexed key column can't be altered, so widening it to nvarchar stopped
     # every run on a table keyed on a varchar, plain ASCII included, which ran before. It is
     # kept, and a character its code page lacks is refused where CONVERT would store another.
-    _sql(cfg, "CREATE TABLE {s}.users (code varchar(100) COLLATE Latin1_General_CI_AS NOT NULL PRIMARY KEY, "
-              "name nvarchar(50))")
+    _sql(
+        cfg,
+        "CREATE TABLE {s}.users (code varchar(100) COLLATE Latin1_General_CI_AS NOT NULL PRIMARY KEY, "
+        "name nvarchar(50))",
+    )
     schema = SourceSchema(stream="users", columns={"code": "character varying(50)", "name": "text"})
 
     _load(cfg, [_rec({"code": "abc", "name": "a"})], schema=schema, pk=["code"])
-    _load(cfg, [_rec({"code": "abc", "name": "b"}), _rec({"code": "d\u00e9f", "name": "c"})], schema=schema, pk=["code"])
+    _load(
+        cfg, [_rec({"code": "abc", "name": "b"}), _rec({"code": "d\u00e9f", "name": "c"})], schema=schema, pk=["code"]
+    )
 
     assert _type(cfg, "users", "code") == "varchar(100)"
     assert sorted(_sql(cfg, "SELECT code, name FROM {s}.users")) == [("abc", "b"), ("d\u00e9f", "c")]
-    with pytest.raises(PipelineConfigError, match="column code has a character the destination column's type, varchar\\(100\\), can't store"):
+    with pytest.raises(
+        PipelineConfigError,
+        match="column code has a character the destination column's type, varchar\\(100\\), can't store",
+    ):
         _load(cfg, [_rec({"code": "\u03a9", "name": "x"})], schema=schema, pk=["code"])
     assert len(_sql(cfg, "SELECT code FROM {s}.users")) == 2
 
@@ -1175,23 +1405,28 @@ def test_a_varchar_key_in_another_code_page_than_the_database_s_is_written_in_it
     # page, and given the column's collation after. A Greek key in a Latin1 database passed
     # the character check, which reads the column's code page, and was then stored as another
     # letter, onto another row's key.
-    _sql(cfg, "CREATE TABLE {s}.users (code varchar(100) COLLATE Greek_CI_AS NOT NULL PRIMARY KEY, "
-              "name nvarchar(50))")
+    _sql(cfg, "CREATE TABLE {s}.users (code varchar(100) COLLATE Greek_CI_AS NOT NULL PRIMARY KEY, name nvarchar(50))")
     schema = SourceSchema(stream="users", columns={"code": "character varying(50)", "name": "text"})
 
-    _load(cfg, [_rec({"code": "Ω", "name": "omega"}), _rec({"code": "O", "name": "latin"})],
-          schema=schema, pk=["code"])
+    _load(cfg, [_rec({"code": "Ω", "name": "omega"}), _rec({"code": "O", "name": "latin"})], schema=schema, pk=["code"])
     dest = _dest(cfg)
     try:
         changes = dest.prepare_staging_table(STAGING, "users", schema, ["code"])
-        dest.write_staging(STAGING, iter([
-            _rec({"code": "αβ", "name": "ab"}, Operation.INSERT),
-            _rec({"code": "Ω", "name": "omega2"}, Operation.UPDATE),
-        ]))
+        dest.write_staging(
+            STAGING,
+            iter(
+                [
+                    _rec({"code": "αβ", "name": "ab"}, Operation.INSERT),
+                    _rec({"code": "Ω", "name": "omega2"}, Operation.UPDATE),
+                ]
+            ),
+        )
         dest.apply_changes(STAGING, "users", ["code"], DeleteStrategy.HARD_DELETE, refill=changes.refill)
     finally:
         dest.close()
 
     assert sorted(_sql(cfg, "SELECT CONVERT(nvarchar(100), code), name FROM {s}.users")) == [
-        ("O", "latin"), ("Ω", "omega2"), ("αβ", "ab"),
+        ("O", "latin"),
+        ("Ω", "omega2"),
+        ("αβ", "ab"),
     ]

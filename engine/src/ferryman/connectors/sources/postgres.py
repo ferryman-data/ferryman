@@ -2,9 +2,9 @@ import json
 import select
 import time
 import uuid
+from collections.abc import Iterator
 from datetime import datetime, timezone
 from decimal import Decimal
-from collections.abc import Iterator
 
 import psycopg2
 from psycopg2 import extensions, sql
@@ -68,6 +68,7 @@ def _keep_unrepresentable(base):
             return base(value, cur)
         except ValueError:
             return ServerText(value)
+
     return cast
 
 
@@ -80,9 +81,7 @@ def _register_lossless_types(conn) -> None:
     for base, array in casters:
         scalar = extensions.new_type(base.values, f"DR_{base.name}", _keep_unrepresentable(base))
         extensions.register_type(scalar, conn)
-        extensions.register_type(
-            extensions.new_array_type(array.values, f"DR_{array.name}", scalar), conn
-        )
+        extensions.register_type(extensions.new_array_type(array.values, f"DR_{array.name}", scalar), conn)
     # timedelta has no months, so '1 mon' came back as '30 days'. Keep the server's text.
     interval = extensions.new_type(
         extensions.PYINTERVAL.values,
@@ -101,9 +100,7 @@ def _register_lossless_types(conn) -> None:
         lambda v, cur: ServerText(v) if v is not None and v.startswith("24:") else extensions.PYTIME(v, cur),
     )
     extensions.register_type(clock, conn)
-    extensions.register_type(
-        extensions.new_array_type(extensions.PYTIMEARRAY.values, "DR_TIMEARRAY", clock), conn
-    )
+    extensions.register_type(extensions.new_array_type(extensions.PYTIMEARRAY.values, "DR_TIMEARRAY", clock), conn)
     # psycopg2 parses a built-in range into a Range, whose str() is Python's rendering: an open
     # bound became the word None, which no range type parses back, and a CDC change carries the
     # server's text, so one column held both. The server's text, for a range and for an array
@@ -284,7 +281,9 @@ class PostgresSource(BaseSource):
         columns = {name: dtype for name, dtype, _ in rows}
         not_null = {name for name, _, notnull in rows if notnull}
         return SourceSchema(
-            stream=stream, columns=columns, not_null=not_null,
+            stream=stream,
+            columns=columns,
+            not_null=not_null,
             primary_key=self._primary_key(schema_name, table),
         )
 
@@ -436,8 +435,7 @@ class PostgresSource(BaseSource):
 
         with self._conn.cursor() as cur:
             cur.execute(
-                "SELECT (confirmed_flush_lsn - '0/0'::pg_lsn)::bigint "
-                "FROM pg_replication_slots WHERE slot_name = %s",
+                "SELECT (confirmed_flush_lsn - '0/0'::pg_lsn)::bigint FROM pg_replication_slots WHERE slot_name = %s",
                 (slot,),
             )
             row = cur.fetchone()
@@ -445,15 +443,11 @@ class PostgresSource(BaseSource):
         slot_exists = row is not None
         confirmed = row[0] if row else None
 
-        repl = psycopg2.connect(
-            connection_factory=LogicalReplicationConnection, **self._connect_kwargs()
-        )
+        repl = psycopg2.connect(connection_factory=LogicalReplicationConnection, **self._connect_kwargs())
         try:
             rcur = repl.cursor()
             if not slot_exists:
-                rcur.create_replication_slot(
-                    slot, slot_type=REPLICATION_LOGICAL, output_plugin="wal2json"
-                )
+                rcur.create_replication_slot(slot, slot_type=REPLICATION_LOGICAL, output_plugin="wal2json")
             # Bootstrap: no prior checkpoint => snapshot the pre-existing rows (op=INSERT)
             # before streaming. Taken after slot creation, so as-of >= the slot's
             # consistent point; the [consistent_point, snapshot] overlap with the stream
@@ -465,9 +459,7 @@ class PostgresSource(BaseSource):
             # checkpoint has discarded what lies between. Streaming alone would silently skip
             # that gap; extracted_full_snapshot() lets the destination drop keys deleted in it.
             self._full_snapshot = (
-                prior_lsn is None
-                or not slot_exists
-                or (confirmed is not None and confirmed > prior_lsn)
+                prior_lsn is None or not slot_exists or (confirmed is not None and confirmed > prior_lsn)
             )
             if self._full_snapshot:
                 yield from self._snapshot(stream)
@@ -477,14 +469,14 @@ class PostgresSource(BaseSource):
             # because nothing tells the reader when decoding has actually passed it.
             marker = f"{slot}:{uuid.uuid4().hex}"
             with self._conn.cursor() as cur:
-                cur.execute(
-                    "SELECT pg_logical_emit_message(false, %s, %s)", (_MARKER_PREFIX, marker)
-                )
+                cur.execute("SELECT pg_logical_emit_message(false, %s, %s)", (_MARKER_PREFIX, marker))
             self._conn.commit()
             # Server-side table filter: wal2json only decodes the configured table,
             # not every table's WAL. _parse_change still filters as a correctness backstop.
             rcur.start_replication(
-                slot_name=slot, decode=True, start_lsn=prior_lsn or 0,
+                slot_name=slot,
+                decode=True,
+                start_lsn=prior_lsn or 0,
                 options={
                     "format-version": "2",
                     "add-tables": f"{_wal2json_name(schema_name)}.{_wal2json_name(table)}",
@@ -642,13 +634,11 @@ class PostgresSource(BaseSource):
         problems = []
         if wal_level != "logical":
             problems.append(
-                f"wal_level is {wal_level!r} on the source; CDC needs 'logical' "
-                f"(set it and restart the server)"
+                f"wal_level is {wal_level!r} on the source; CDC needs 'logical' (set it and restart the server)"
             )
         if plugins is not None and "wal2json" not in [p.strip() for p in plugins.split(",")]:
             problems.append(
-                "output_plugin_libraries on the source does not include wal2json; "
-                "add it and reload the configuration"
+                "output_plugin_libraries on the source does not include wal2json; add it and reload the configuration"
             )
         if not can_replicate:
             problems.append("the source user needs the REPLICATION attribute for CDC")
@@ -672,8 +662,7 @@ class PostgresSource(BaseSource):
                 columns = set()
             elif identity == "f":
                 cur.execute(
-                    "SELECT attname FROM pg_attribute "
-                    "WHERE attrelid = %s AND attnum > 0 AND NOT attisdropped",
+                    "SELECT attname FROM pg_attribute WHERE attrelid = %s AND attnum > 0 AND NOT attisdropped",
                     (oid,),
                 )
                 columns = {name for (name,) in cur.fetchall()}
@@ -701,7 +690,7 @@ class PostgresSource(BaseSource):
         self._conn.rollback()
         left = {}
         for slot, active in found:
-            pid = slot[len("dr_slot_"):]
+            pid = slot[len("dr_slot_") :]
             if active:
                 # A live consumer: dropping it would fail, and cut off whatever is reading it.
                 left[pid] = "it is in use"

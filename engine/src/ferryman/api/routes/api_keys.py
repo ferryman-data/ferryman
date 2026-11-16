@@ -2,10 +2,16 @@ import uuid
 
 from fastapi import APIRouter, Depends, Response
 
-from ferryman.api import api_keys as svc, audit
+from ferryman.api import api_keys as svc
+from ferryman.api import audit
 from ferryman.api.deps import get_session, require
 from ferryman.api.schemas import (
-    ApiKeyCreate, ApiKeyCreated, ApiKeyOut, ApiKeyRotate, ApiKeyUpdate, PermissionOut,
+    ApiKeyCreate,
+    ApiKeyCreated,
+    ApiKeyOut,
+    ApiKeyRotate,
+    ApiKeyUpdate,
+    PermissionOut,
 )
 
 router = APIRouter()
@@ -25,7 +31,12 @@ def grantable_permissions(actor=Depends(require("api_keys:view"))):
 def create_key(body: ApiKeyCreate, actor=Depends(require("api_keys:create")), db=Depends(get_session)):
     out = svc.create_key(db, actor, body)
     audit.record(
-        db, actor, "api_key.create", "api_key", out["id"], out["name"],
+        db,
+        actor,
+        "api_key.create",
+        "api_key",
+        out["id"],
+        out["name"],
         {"permissions": out["permissions"], "expires_at": out["expires_at"].isoformat()},
     )
     return out
@@ -37,7 +48,12 @@ def rotate_key(
 ):
     out = svc.rotate_key(db, actor, key_id, body)
     audit.record(
-        db, actor, "api_key.rotate", "api_key", key_id, out["name"],
+        db,
+        actor,
+        "api_key.rotate",
+        "api_key",
+        key_id,
+        out["name"],
         {"expires_at": out["expires_at"].isoformat()},
     )
     return out

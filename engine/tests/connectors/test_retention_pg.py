@@ -14,7 +14,12 @@ from ferryman.db.models.secret import Secret  # noqa: F401
 from ferryman.db.models.tenant import Tenant
 from ferryman.db.models.user import User  # noqa: F401
 from ferryman.enums import (
-    DeleteStrategy, PipelineStatus, ReadStrategy, RunStatus, ScheduleType, WriteMode,
+    DeleteStrategy,
+    PipelineStatus,
+    ReadStrategy,
+    RunStatus,
+    ScheduleType,
+    WriteMode,
 )
 from ferryman.retention import purge_runs
 
@@ -33,11 +38,19 @@ def test_purge_keeps_the_latest_and_checkpoint_runs_on_postgres(pg_config):
         sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=t.id, name="s", connector="f", config={})
         dc = Connection(is_destination=True, id=uuid.uuid4(), tenant_id=t.id, name="d", connector="f", config={})
         p = Pipeline(
-            id=uuid.uuid4(), tenant_id=t.id, name="p", source_config_id=sc.id,
-            destination_config_id=dc.id, stream="t", read_strategy=ReadStrategy.INCREMENTAL,
-            read_config={"cursor_column": "u"}, primary_key_columns=["id"],
-            write_mode=WriteMode.MERGE, delete_strategy=DeleteStrategy.IGNORE,
-            schedule_type=ScheduleType.MANUAL, status=PipelineStatus.ACTIVE,
+            id=uuid.uuid4(),
+            tenant_id=t.id,
+            name="p",
+            source_config_id=sc.id,
+            destination_config_id=dc.id,
+            stream="t",
+            read_strategy=ReadStrategy.INCREMENTAL,
+            read_config={"cursor_column": "u"},
+            primary_key_columns=["id"],
+            write_mode=WriteMode.MERGE,
+            delete_strategy=DeleteStrategy.IGNORE,
+            schedule_type=ScheduleType.MANUAL,
+            status=PipelineStatus.ACTIVE,
         )
         for row in (t, sc, dc, p):
             s.add(row)
@@ -49,7 +62,11 @@ def test_purge_keeps_the_latest_and_checkpoint_runs_on_postgres(pg_config):
             (hi, old, None),
         ):
             r = PipelineRun(
-                id=run_id, pipeline_id=p.id, tenant_id=t.id, status=RunStatus.SUCCEEDED, queued_at=at,
+                id=run_id,
+                pipeline_id=p.id,
+                tenant_id=t.id,
+                status=RunStatus.SUCCEEDED,
+                queued_at=at,
             )
             if cp:
                 r.checkpoint_data = cp

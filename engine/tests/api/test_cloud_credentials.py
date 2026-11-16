@@ -3,13 +3,13 @@ import uuid
 import sqlalchemy as sa
 from cryptography.fernet import Fernet
 from sqlalchemy.orm import Session
+from tests.api.conftest import login
 
 from ferryman import cloud
 from ferryman.db.models.audit import AuditEvent
 from ferryman.db.models.cloud_credential import CloudCredential
 from ferryman.db.models.secret import Secret
 from ferryman.errors import CloudError
-from tests.api.conftest import login
 
 DIRECTORY = "11111111-2222-3333-4444-555555555555"
 CLIENT = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
@@ -179,8 +179,9 @@ def test_another_tenant_s_credential_is_not_found(client, user, api_engine, tena
         secret = Secret(tenant_id=other.id, name="x", ciphertext=b"x")
         s.add(secret)
         s.flush()
-        row = CloudCredential(tenant_id=other.id, name="theirs", provider="azure", settings=AZURE,
-                              secret_id=secret.id, access_roles=[])
+        row = CloudCredential(
+            tenant_id=other.id, name="theirs", provider="azure", settings=AZURE, secret_id=secret.id, access_roles=[]
+        )
         s.add(row)
         s.commit()
         theirs = row.id
@@ -243,11 +244,11 @@ def test_changes_are_audited_by_field_name_never_value(client, user, api_engine)
     client.patch(f"/cloud-credentials/{cid}", json={"secret": "rotated", "name": "renamed"})
     client.delete(f"/cloud-credentials/{cid}")
     with Session(api_engine) as s:
-        events = s.execute(
-            sa.select(AuditEvent.action, AuditEvent.detail).order_by(AuditEvent.created_at)
-        ).all()
+        events = s.execute(sa.select(AuditEvent.action, AuditEvent.detail).order_by(AuditEvent.created_at)).all()
     assert [a for a, _ in events if a.startswith("cloud_credential")] == [
-        "cloud_credential.create", "cloud_credential.update", "cloud_credential.delete",
+        "cloud_credential.create",
+        "cloud_credential.update",
+        "cloud_credential.delete",
     ]
     details = dict(events)
     assert details["cloud_credential.create"] == {"provider": "azure"}

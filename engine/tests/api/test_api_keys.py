@@ -7,17 +7,16 @@ import pytest
 import sqlalchemy as sa
 from prometheus_client import REGISTRY
 from sqlalchemy.orm import Session
+from tests.api.conftest import login
+from tests.api.test_runs import _seed_pipeline_only
 
 from ferryman.api import api_keys
+from ferryman.api.security import hash_password
 from ferryman.db.models.api_key import ApiKey
 from ferryman.db.models.audit import AuditEvent
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.role import Role
 from ferryman.db.models.user import User
-from ferryman.api.security import hash_password
-
-from tests.api.test_runs import _seed_pipeline_only
-from tests.api.conftest import login
 
 
 def _create(client, **over):
@@ -81,7 +80,8 @@ def test_a_request_without_a_key_still_needs_the_csrf_header(bare_client):
 
 def test_the_key_alone_decides_even_with_a_session_cookie(bare_client, user, api_engine):
     r = bare_client.post(
-        "/auth/login", json={"email": user.email, "password": user.password},
+        "/auth/login",
+        json={"email": user.email, "password": user.password},
         headers={"X-Requested-With": "1"},
     )
     assert r.status_code == 200
@@ -106,7 +106,8 @@ def test_a_header_that_is_not_a_key_signs_nobody_in(bare_client, header):
 
 def _session(bare_client, user):
     r = bare_client.post(
-        "/auth/login", json={"email": user.email, "password": user.password},
+        "/auth/login",
+        json={"email": user.email, "password": user.password},
         headers={"X-Requested-With": "1"},
     )
     assert r.status_code == 200
@@ -177,9 +178,12 @@ def test_a_key_tampered_to_hold_identity_permissions_still_cannot_use_them(clien
         s.get(ApiKey, uuid.UUID(created["id"])).permissions = ["users:view", "api_keys:create", "api_keys:view"]
         s.commit()
     assert bare_client.get("/users", headers=_bearer(created["token"])).status_code == 403
-    assert bare_client.post(
-        "/api-keys", headers=_bearer(created["token"]), json={"name": "x", "permissions": ["runs:view"]}
-    ).status_code == 403
+    assert (
+        bare_client.post(
+            "/api-keys", headers=_bearer(created["token"]), json={"name": "x", "permissions": ["runs:view"]}
+        ).status_code
+        == 403
+    )
 
 
 def test_a_key_must_hold_what_its_permissions_need(client, user):
@@ -197,15 +201,22 @@ def test_a_key_needs_a_permission(client, user):
 def test_nobody_gives_a_key_more_than_they_hold(client, user, api_engine):
     with Session(api_engine) as s:
         role = Role(
-            id=uuid.uuid4(), tenant_id=user.tenant_id, name="key-maker",
+            id=uuid.uuid4(),
+            tenant_id=user.tenant_id,
+            name="key-maker",
             permissions=["api_keys:view", "api_keys:create", "pipelines:view", "runs:view"],
         )
         s.add(role)
         s.flush()
-        s.add(User(
-            id=uuid.uuid4(), tenant_id=user.tenant_id, email="maker@b.com",
-            password_hash=hash_password("pw"), role=str(role.id),
-        ))
+        s.add(
+            User(
+                id=uuid.uuid4(),
+                tenant_id=user.tenant_id,
+                email="maker@b.com",
+                password_hash=hash_password("pw"),
+                role=str(role.id),
+            )
+        )
         s.commit()
     login(client, SimpleNamespace(email="maker@b.com", password="pw"))
     assert _create(client).status_code == 201
@@ -252,7 +263,9 @@ def test_rotating_keeps_the_key_and_its_name_and_swaps_the_secret(client, bare_c
     assert r.status_code == 200
     rotated = r.json()
     assert (rotated["id"], rotated["name"], rotated["permissions"]) == (
-        created["id"], created["name"], created["permissions"],
+        created["id"],
+        created["name"],
+        created["permissions"],
     )
     assert rotated["token"] != created["token"] and rotated["prefix"] == rotated["token"][:12]
     assert rotated["expired"] is False
@@ -269,15 +282,22 @@ def test_whoever_rotates_becomes_the_creator_and_must_hold_what_the_key_holds(cl
     created = _key(client, user, permissions=["pipelines:view", "pipelines:delete", "runs:view"])
     with Session(api_engine) as s:
         role = Role(
-            id=uuid.uuid4(), tenant_id=user.tenant_id, name="rotator",
+            id=uuid.uuid4(),
+            tenant_id=user.tenant_id,
+            name="rotator",
             permissions=["api_keys:view", "api_keys:create", "pipelines:view", "runs:view"],
         )
         s.add(role)
         s.flush()
-        s.add(User(
-            id=uuid.uuid4(), tenant_id=user.tenant_id, email="rot@b.com",
-            password_hash=hash_password("pw"), role=str(role.id),
-        ))
+        s.add(
+            User(
+                id=uuid.uuid4(),
+                tenant_id=user.tenant_id,
+                email="rot@b.com",
+                password_hash=hash_password("pw"),
+                role=str(role.id),
+            )
+        )
         s.commit()
     client.post("/auth/logout")
     login(client, SimpleNamespace(email="rot@b.com", password="pw"))
@@ -343,8 +363,9 @@ def test_what_a_key_does_is_audited_under_its_own_name(client, bare_client, user
     client.delete(f"/api-keys/{created['id']}")
     with Session(api_engine) as s:
         events = s.execute(
-            sa.select(AuditEvent.action, AuditEvent.actor_kind, AuditEvent.actor_name, AuditEvent.detail)
-            .order_by(AuditEvent.created_at)
+            sa.select(AuditEvent.action, AuditEvent.actor_kind, AuditEvent.actor_name, AuditEvent.detail).order_by(
+                AuditEvent.created_at
+            )
         ).all()
     by_action = {a: (kind, name, detail) for a, kind, name, detail in events}
     assert by_action["api_key.create"][:2] == ("user", user.email)
@@ -361,8 +382,11 @@ def test_the_audit_page_names_the_actor_s_kind(client, user):
 
 
 def test_no_response_echoes_the_key(client, bare_client, user):
-    token = _key(client, user, permissions=["pipelines:view", "pipelines:create", "connections:view",
-                                            "connections:use", "runs:view"])["token"]
+    token = _key(
+        client,
+        user,
+        permissions=["pipelines:view", "pipelines:create", "connections:view", "connections:use", "runs:view"],
+    )["token"]
     for r in (
         bare_client.post("/pipelines", headers=_bearer(token), json={"name": 1}),
         bare_client.get("/users", headers=_bearer(token)),
@@ -419,7 +443,10 @@ def test_a_key_over_its_rate_limit_is_told_when_to_retry(client, bare_client, us
     other = _create(client, name="other").json()
     bare_client.app.state.key_rate_limit = KeyRateLimit(per_minute=2)
     before = count("throttled")
-    assert [bare_client.get("/pipelines", headers=_bearer(created["token"])).status_code for _ in range(2)] == [200, 200]
+    assert [bare_client.get("/pipelines", headers=_bearer(created["token"])).status_code for _ in range(2)] == [
+        200,
+        200,
+    ]
     r = bare_client.get("/pipelines", headers=_bearer(created["token"]))
     assert r.status_code == 429
     assert 1 <= int(r.headers["Retry-After"]) <= 60
@@ -433,4 +460,3 @@ def test_the_form_lists_only_what_a_key_may_hold(client, user):
     offered = {p["permission"] for p in client.get("/api-keys/permissions").json()}
     assert "pipelines:view" in offered
     assert not offered & {"users:view", "roles:view", "api_keys:view"}
-

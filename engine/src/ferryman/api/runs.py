@@ -18,7 +18,6 @@ from ferryman.db.session import database_now
 from ferryman.enums import ACTIVE_RUN_STATUSES, PipelineStatus, RunStatus
 
 
-
 def _iso(dt):
     return dt.isoformat() if dt is not None else None
 
@@ -111,8 +110,7 @@ def _following_runs(session, runs) -> dict:
 
 def _serialize_page(session, runs) -> list[dict]:
     pipelines = {
-        p.id: p
-        for p in session.scalars(select(Pipeline).where(Pipeline.id.in_({r.pipeline_id for r in runs})))
+        p.id: p for p in session.scalars(select(Pipeline).where(Pipeline.id.in_({r.pipeline_id for r in runs})))
     }
     following = _following_runs(session, runs)
     connectors = dict(
@@ -135,8 +133,14 @@ def _utc(moment: datetime) -> datetime:
 
 
 def list_runs(
-    session, tenant_id, pipeline_id=None, status=None, limit=DEFAULT_LIMIT, offset=0,
-    queued_after: datetime | None = None, queued_before: datetime | None = None,
+    session,
+    tenant_id,
+    pipeline_id=None,
+    status=None,
+    limit=DEFAULT_LIMIT,
+    offset=0,
+    queued_after: datetime | None = None,
+    queued_before: datetime | None = None,
 ) -> dict:
     limit, offset = page(limit, offset)
 
@@ -169,15 +173,27 @@ def list_runs(
 
 
 def list_pipeline_runs(
-    session, tenant_id, pipeline_id, status=None, limit=DEFAULT_LIMIT, offset=0,
-    queued_after: datetime | None = None, queued_before: datetime | None = None,
+    session,
+    tenant_id,
+    pipeline_id,
+    status=None,
+    limit=DEFAULT_LIMIT,
+    offset=0,
+    queued_after: datetime | None = None,
+    queued_before: datetime | None = None,
 ) -> dict:
     pipeline = session.get(Pipeline, pipeline_id)
     if pipeline is None or pipeline.tenant_id != tenant_id:
         raise HTTPException(status_code=404, detail="Pipeline not found")
     return list_runs(
-        session, tenant_id, pipeline_id=pipeline_id, status=status, limit=limit, offset=offset,
-        queued_after=queued_after, queued_before=queued_before,
+        session,
+        tenant_id,
+        pipeline_id=pipeline_id,
+        status=status,
+        limit=limit,
+        offset=offset,
+        queued_after=queued_after,
+        queued_before=queued_before,
     )
 
 
@@ -207,9 +223,7 @@ def _stats(session, *scope) -> dict:
     since = session.scalar(select(func.min(PipelineRun.queued_at)).where(*succeeded))
     # Runs from before migration 0015 have no change counts; the SPA says where they start.
     counted_since = session.scalar(
-        select(func.min(PipelineRun.queued_at)).where(
-            *succeeded, PipelineRun.records_inserted.is_not(None)
-        )
+        select(func.min(PipelineRun.queued_at)).where(*succeeded, PipelineRun.records_inserted.is_not(None))
     )
     return {
         "succeeded_runs": runs,

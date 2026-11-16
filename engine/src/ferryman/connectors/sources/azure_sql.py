@@ -1,7 +1,7 @@
 import logging
+from collections.abc import Iterator
 from datetime import datetime, timezone
 from functools import partial
-from collections.abc import Iterator
 
 from ferryman import cloud
 from ferryman.connectors.base import BaseSource, SourceSchema
@@ -16,6 +16,8 @@ log = logging.getLogger(__name__)
 _FETCH_SIZE = 1000
 _DEFAULT_PAGE_SIZE = 10_000
 _MAX_PAGE_SIZE = 1_000_000
+
+
 def _sqlserver_to_pg_type(data_type, char_len, precision, scale) -> str:
     # SourceSchema type strings are consumed by the Postgres destination's _ddl_type,
     # which only recognizes Postgres type names (else -> text). So translate SQL Server
@@ -126,9 +128,7 @@ def _build_changes_query(schema: str, table: str, key, columns) -> str:
 _CHANGE_RETENTION = "7 DAYS"
 
 
-def _build_extract_query(
-    schema: str, table: str, cursor_column, inclusive: bool, columns=None
-) -> str:
+def _build_extract_query(schema: str, table: str, cursor_column, inclusive: bool, columns=None) -> str:
     select = _select_list(columns) if columns else "*"
     query = f"SELECT {select} FROM {_qi(schema)}.{_qi(table)}"
     if cursor_column:
@@ -147,10 +147,21 @@ def _cursor_predicate(cursor_column: str, inclusive: bool) -> str:
     return f"({name} {_cursor_operator(inclusive)} ? OR {name} IS NULL)"
 
 
-_PLAIN_KEY_TYPES = frozenset({
-    "tinyint", "smallint", "int", "bigint", "bit", "money", "smallmoney",
-    "date", "datetime", "smalldatetime", "uniqueidentifier",
-})
+_PLAIN_KEY_TYPES = frozenset(
+    {
+        "tinyint",
+        "smallint",
+        "int",
+        "bigint",
+        "bit",
+        "money",
+        "smallmoney",
+        "date",
+        "datetime",
+        "smalldatetime",
+        "uniqueidentifier",
+    }
+)
 _SIZED_KEY_TYPES = frozenset({"char", "varchar", "nchar", "nvarchar", "binary", "varbinary"})
 _CHAR_KEY_TYPES = frozenset({"char", "varchar", "nchar", "nvarchar"})
 _FRACTIONAL_KEY_TYPES = frozenset({"datetime2", "time", "datetimeoffset"})
@@ -220,6 +231,7 @@ def _after(order, last: list) -> tuple[str, list]:
 def _key_page_filter(order):
     def page_filter(last):
         return (None, []) if last is None else _after(order, last)
+
     return page_filter
 
 
@@ -228,6 +240,7 @@ def _cursor_page_filter(order, inclusive: bool, watermark):
     # are always read (see _cursor_predicate); past them the pages run in (cursor, key)
     # order, and every cursor past a bookmark's is past the watermark too.
     name = _qi(order[0][0])
+
     def page_filter(last):
         if last is None:
             return _cursor_predicate(order[0][0], inclusive), [watermark]
@@ -238,6 +251,7 @@ def _cursor_page_filter(order, inclusive: bool, watermark):
                 [*params, watermark],
             )
         return _after(order, last)
+
     return page_filter
 
 
@@ -255,6 +269,7 @@ def _capped_page_filter(order, inclusive: bool, watermark):
             after, params = _after(order[1:], last[1:])
             return f"(({name} IS NULL AND {after}) OR {name} IS NOT NULL)", params
         return _after(order, last)
+
     return page_filter
 
 
@@ -435,7 +450,9 @@ class AzureSqlSource(BaseSource):
         }
         not_null = {name for name, _, _, _, _, nullable in rows if nullable == "NO"}
         return SourceSchema(
-            stream=stream, columns=columns, not_null=not_null,
+            stream=stream,
+            columns=columns,
+            not_null=not_null,
             primary_key=self._primary_key(schema_name, table),
         )
 
@@ -494,14 +511,20 @@ class AzureSqlSource(BaseSource):
             order = self._order(names, described) if key else None
             if order is not None and self._has_index_ordered_by(schema_name, table, names):
                 yield from self._extract_pages(
-                    stream, schema_name, table, order, select_columns,
+                    stream,
+                    schema_name,
+                    table,
+                    order,
+                    select_columns,
                     _cursor_page_filter(order, inclusive, watermark),
                 )
                 return
             log.warning(
                 "%s.%s has no index on (%s); reading its rows past the watermark in one "
                 "query, which holds a lock wherever it pauses while rows are written",
-                schema_name, table, ", ".join(names),
+                schema_name,
+                table,
+                ", ".join(names),
             )
             params.append(watermark)
         else:
@@ -514,10 +537,14 @@ class AzureSqlSource(BaseSource):
             log.warning(
                 "%s.%s has no primary key that can be paged on; reading it in one query, "
                 "which holds a lock wherever it pauses while rows are written",
-                schema_name, table,
+                schema_name,
+                table,
             )
         query = _build_extract_query(
-            schema_name, table, cursor_column, bool(state and state.get("inclusive")),
+            schema_name,
+            table,
+            cursor_column,
+            bool(state and state.get("inclusive")),
             columns=select_columns,
         )
         yield from self._extract_one_query(stream, query, params)
@@ -591,9 +618,7 @@ class AzureSqlSource(BaseSource):
                 return True
         return False
 
-    def _extract_pages(
-        self, stream, schema_name, table, order, select_columns, page_filter
-    ) -> Iterator[Record]:
+    def _extract_pages(self, stream, schema_name, table, order, select_columns, page_filter) -> Iterator[Record]:
         # Each page is fetched whole before any row is yielded. Yielding mid-statement let
         # SQL Server park the scan in ASYNC_NETWORK_IO, holding a page lock, for as long as
         # the worker spent writing a batch; a writer needing that page waited, and on a busy
@@ -611,7 +636,7 @@ class AzureSqlSource(BaseSource):
                 cur.close()
             if not rows:
                 return
-            next_last = list(rows[-1][-len(order):])
+            next_last = list(rows[-1][-len(order) :])
             if next_last == last:
                 # Named by its columns: `last` is a row's key, and a failed run's message goes
                 # out in alerts.
@@ -702,7 +727,9 @@ class AzureSqlSource(BaseSource):
         if prior is not None:
             log.warning(
                 "%s.%s: change tracking no longer holds the changes after version %s; reading every row",
-                schema_name, table, prior,
+                schema_name,
+                table,
+                prior,
             )
         self._full_snapshot = True
         order = self._order(key, described)
@@ -737,7 +764,9 @@ class AzureSqlSource(BaseSource):
             "OBJECTPROPERTY(OBJECT_ID(?), 'IsUserTable'), "
             "(SELECT COUNT(*) FROM sys.change_tracking_tables WHERE object_id = OBJECT_ID(?)), "
             "HAS_PERMS_BY_NAME(?, 'OBJECT', 'VIEW CHANGE TRACKING')",
-            name, name, name,
+            name,
+            name,
+            name,
         )
         database, user, version, snapshot, is_table, tracked, can_view = cur.fetchone()
         cur.close()
@@ -757,7 +786,8 @@ class AzureSqlSource(BaseSource):
         if is_table != 1:
             problems.append(
                 f"{schema_name}.{table} is a view, and change tracking tracks only tables: read its table"
-                if is_table == 0 else f"{schema_name}.{table} was not found"
+                if is_table == 0
+                else f"{schema_name}.{table} was not found"
             )
             return problems
         if not self._primary_key(schema_name, table):
@@ -814,8 +844,10 @@ class AzureSqlSource(BaseSource):
         paged = self._has_index_ordered_by(schema_name, table, names)
         if not paged:
             log.warning(
-                "%s.%s has no index on (%s); each capped run scans and sorts the rows past where the "
-                "last one stopped", schema_name, table, ", ".join(names),
+                "%s.%s has no index on (%s); each capped run scans and sorts the rows past where the last one stopped",
+                schema_name,
+                table,
+                ", ".join(names),
             )
         count = 0
         while count < limit:
@@ -841,7 +873,7 @@ class AzureSqlSource(BaseSource):
                 for rows in batches:
                     for row in rows:
                         read += 1
-                        last = list(row[-len(order):])
+                        last = list(row[-len(order) :])
                         yield Record(
                             stream=stream, data=dict(zip(col_names, row)), extracted_at=datetime.now(timezone.utc)
                         )
@@ -858,8 +890,7 @@ class AzureSqlSource(BaseSource):
         target = set(columns)
         cur = self._cursor()
         cur.execute(
-            "SELECT TABLE_TYPE FROM INFORMATION_SCHEMA.TABLES "
-            "WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?",
+            "SELECT TABLE_TYPE FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?",
             schema_name,
             table,
         )

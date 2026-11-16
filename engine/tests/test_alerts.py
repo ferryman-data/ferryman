@@ -9,11 +9,20 @@ import sqlalchemy as sa
 from cryptography.fernet import Fernet
 
 from ferryman import alerts
-from ferryman.connectors import endpoints
 from ferryman.alerts import (
-    RECOVERED, RUN_FAILED, SLA_MET, SLA_MISSED, channel_url_resolver, check_sla,
-    deliver_due, headline, on_run_finished, record_run_finished, render,
+    RECOVERED,
+    RUN_FAILED,
+    SLA_MET,
+    SLA_MISSED,
+    channel_url_resolver,
+    check_sla,
+    deliver_due,
+    headline,
+    on_run_finished,
+    record_run_finished,
+    render,
 )
+from ferryman.connectors import endpoints
 from ferryman.connectors.endpoints import Endpoint
 from ferryman.db.models.alert import AlertChannel, AlertDelivery
 from ferryman.db.models.connection import Connection
@@ -22,11 +31,16 @@ from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.run_claim import RunClaim
 from ferryman.db.models.secret import Secret
 from ferryman.enums import (
-    DeleteStrategy, PipelineStatus, ReadStrategy, RunStatus, ScheduleType, WriteMode,
+    DeleteStrategy,
+    PipelineStatus,
+    ReadStrategy,
+    RunStatus,
+    ScheduleType,
+    WriteMode,
 )
+from ferryman.errors import SendError
 from ferryman.secrets import build_fernet
 from ferryman.worker.cleanup import reclaim_run
-from ferryman.errors import SendError
 
 KEY = Fernet.generate_key().decode()
 NOW = datetime.now(timezone.utc)
@@ -34,22 +48,43 @@ TRACEBACK = (
     "Traceback (most recent call last):\n"
     '  File "x.py", line 1, in <module>\n'
     "    boom()\n"
-    "psycopg2.errors.UndefinedTable: relation \"orders\" does not exist\n"
+    'psycopg2.errors.UndefinedTable: relation "orders" does not exist\n'
 )
 
 
-def _pipeline(session, tenant, *, status=PipelineStatus.ACTIVE, max_retries=2, name="orders",
-              schedule_type=ScheduleType.MANUAL, schedule_config=None, created_at=None):
+def _pipeline(
+    session,
+    tenant,
+    *,
+    status=PipelineStatus.ACTIVE,
+    max_retries=2,
+    name="orders",
+    schedule_type=ScheduleType.MANUAL,
+    schedule_config=None,
+    created_at=None,
+):
     sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=tenant.id, name=f"s-{name}", connector="f", config={})
-    dc = Connection(is_destination=True, id=uuid.uuid4(), tenant_id=tenant.id, name=f"d-{name}", connector="f", config={})
+    dc = Connection(
+        is_destination=True, id=uuid.uuid4(), tenant_id=tenant.id, name=f"d-{name}", connector="f", config={}
+    )
     session.add_all([sc, dc])
     session.flush()
     p = Pipeline(
-        id=uuid.uuid4(), tenant_id=tenant.id, name=name, source_config_id=sc.id,
-        destination_config_id=dc.id, stream="t", read_strategy=ReadStrategy.FULL_LOAD,
-        primary_key_columns=["id"], write_mode=WriteMode.MERGE, delete_strategy=DeleteStrategy.IGNORE,
-        schedule_type=schedule_type, schedule_config=schedule_config, status=status,
-        max_retries=max_retries, **({"created_at": created_at} if created_at else {}),
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name=name,
+        source_config_id=sc.id,
+        destination_config_id=dc.id,
+        stream="t",
+        read_strategy=ReadStrategy.FULL_LOAD,
+        primary_key_columns=["id"],
+        write_mode=WriteMode.MERGE,
+        delete_strategy=DeleteStrategy.IGNORE,
+        schedule_type=schedule_type,
+        schedule_config=schedule_config,
+        status=status,
+        max_retries=max_retries,
+        **({"created_at": created_at} if created_at else {}),
     )
     session.add(p)
     session.flush()
@@ -61,8 +96,12 @@ def _channel(session, tenant, name="ops", enabled=True, url="https://hooks.examp
     session.add(secret)
     session.flush()
     c = AlertChannel(
-        tenant_id=tenant.id, name=name, url_secret_id=secret.id, url_host="hooks.example.com",
-        format=fmt, enabled=enabled,
+        tenant_id=tenant.id,
+        name=name,
+        url_secret_id=secret.id,
+        url_host="hooks.example.com",
+        format=fmt,
+        enabled=enabled,
     )
     session.add(c)
     session.flush()
@@ -71,9 +110,15 @@ def _channel(session, tenant, name="ops", enabled=True, url="https://hooks.examp
 
 def _finish(session, pipeline, status, attempt=1, error=TRACEBACK, queued_at=None):
     run = PipelineRun(
-        id=uuid.uuid4(), tenant_id=pipeline.tenant_id, pipeline_id=pipeline.id, status=status,
-        attempt=attempt, error_message=error, queued_at=queued_at or datetime.now(timezone.utc),
-        started_at=queued_at, completed_at=datetime.now(timezone.utc),
+        id=uuid.uuid4(),
+        tenant_id=pipeline.tenant_id,
+        pipeline_id=pipeline.id,
+        status=status,
+        attempt=attempt,
+        error_message=error,
+        queued_at=queued_at or datetime.now(timezone.utc),
+        started_at=queued_at,
+        completed_at=datetime.now(timezone.utc),
     )
     session.add(run)
     session.flush()
@@ -141,7 +186,9 @@ def test_a_failure_out_of_retries_alerts_every_enabled_channel_once(session, ten
         'Ferryman: orders failed after 3 attempts: UndefinedTable: relation "orders" does not exist'
     )
     assert sent[0].payload["run"] == {
-        "id": str(run.id), "status": "FAILED", "attempt": 3,
+        "id": str(run.id),
+        "status": "FAILED",
+        "attempt": 3,
         "error": 'UndefinedTable: relation "orders" does not exist',
     }
     assert sent[0].payload["pipeline"] == {"id": str(p.id), "name": "orders"}
@@ -208,7 +255,10 @@ def test_without_a_channel_the_incident_is_still_opened(session, tenant):
 def test_a_fault_in_alerting_never_loses_the_run_s_own_status(session, tenant, mocker):
     p = _pipeline(session, tenant)
     run = PipelineRun(
-        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=p.id, status=RunStatus.RUNNING,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        pipeline_id=p.id,
+        status=RunStatus.RUNNING,
         queued_at=NOW,
     )
     session.add(run)
@@ -255,8 +305,14 @@ def test_a_reclaim_out_of_retries_raises_the_alert(session, tenant):
     p = _pipeline(session, tenant, max_retries=0)
     _channel(session, tenant)
     run = PipelineRun(
-        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=p.id, status=RunStatus.RUNNING,
-        attempt=1, queued_at=NOW, claim_token=uuid.uuid4(), worker_id="w",
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        pipeline_id=p.id,
+        status=RunStatus.RUNNING,
+        attempt=1,
+        queued_at=NOW,
+        claim_token=uuid.uuid4(),
+        worker_id="w",
     )
     session.add(run)
     session.flush()
@@ -274,8 +330,14 @@ def test_a_reclaim_that_requeues_does_not_alert(session, tenant):
     p = _pipeline(session, tenant, max_retries=3)
     _channel(session, tenant)
     run = PipelineRun(
-        id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=p.id, status=RunStatus.RUNNING,
-        attempt=1, queued_at=NOW, claim_token=uuid.uuid4(), worker_id="w",
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        pipeline_id=p.id,
+        status=RunStatus.RUNNING,
+        attempt=1,
+        queued_at=NOW,
+        claim_token=uuid.uuid4(),
+        worker_id="w",
     )
     session.add(run)
     session.commit()
@@ -291,17 +353,27 @@ def test_a_reclaim_that_requeues_does_not_alert(session, tenant):
 
 def _sla_pipeline(session, tenant, sla=3600, **kw):
     return _pipeline(
-        session, tenant, schedule_type=ScheduleType.SLA_DRIVEN,
-        schedule_config={"sla_seconds": sla, "min_interval_seconds": 60}, **kw,
+        session,
+        tenant,
+        schedule_type=ScheduleType.SLA_DRIVEN,
+        schedule_config={"sla_seconds": sla, "min_interval_seconds": 60},
+        **kw,
     )
 
 
 def _success(session, p, minutes_ago):
     at = datetime.now(timezone.utc) - timedelta(minutes=minutes_ago)
-    session.add(PipelineRun(
-        id=uuid.uuid4(), tenant_id=p.tenant_id, pipeline_id=p.id, status=RunStatus.SUCCEEDED,
-        queued_at=at, started_at=at, completed_at=at,
-    ))
+    session.add(
+        PipelineRun(
+            id=uuid.uuid4(),
+            tenant_id=p.tenant_id,
+            pipeline_id=p.id,
+            status=RunStatus.SUCCEEDED,
+            queued_at=at,
+            started_at=at,
+            completed_at=at,
+        )
+    )
     session.commit()
 
 
@@ -337,9 +409,7 @@ def test_sla_of_a_pipeline_that_never_succeeded_counts_from_its_creation(session
     _sla_pipeline(session, tenant, sla=3600, created_at=NOW - timedelta(hours=3))
     _channel(session, tenant)
     check_sla(session)
-    assert _deliveries(session, SLA_MISSED)[0].payload["text"].endswith(
-        "it has had no successful run yet."
-    )
+    assert _deliveries(session, SLA_MISSED)[0].payload["text"].endswith("it has had no successful run yet.")
 
 
 def test_pausing_closes_an_sla_alert_without_a_word(session, tenant):
@@ -360,10 +430,14 @@ def test_pausing_closes_an_sla_alert_without_a_word(session, tenant):
 
 def _pending(session, tenant, channel, event=RUN_FAILED):
     d = AlertDelivery(
-        tenant_id=tenant.id, channel_id=channel.id if channel else None,
-        channel_name=channel.name if channel else "gone", event=event,
+        tenant_id=tenant.id,
+        channel_id=channel.id if channel else None,
+        channel_name=channel.name if channel else "gone",
+        event=event,
         payload={"event": event, "text": "Ferryman: orders failed", "pipeline": {"id": "p1", "name": "orders"}},
-        status="pending", attempts=0, next_attempt_at=datetime.now(timezone.utc) - timedelta(seconds=1),
+        status="pending",
+        attempts=0,
+        next_attempt_at=datetime.now(timezone.utc) - timedelta(seconds=1),
     )
     session.add(d)
     session.commit()
@@ -402,7 +476,9 @@ def test_a_transient_failure_is_retried_with_backoff_then_gives_up(session, tena
     assert 25 < wait <= 30
 
     for _ in range(alerts.MAX_ATTEMPTS - 1):
-        session.execute(sa.update(AlertDelivery).values(next_attempt_at=datetime.now(timezone.utc) - timedelta(seconds=1)))
+        session.execute(
+            sa.update(AlertDelivery).values(next_attempt_at=datetime.now(timezone.utc) - timedelta(seconds=1))
+        )
         session.commit()
         _deliver(session, send)
     session.expire_all()
@@ -467,7 +543,9 @@ def test_a_link_local_host_is_refused():
     assert exc.value.retry is False
 
 
-@pytest.mark.parametrize("code, retry", [(404, False), (410, False), (301, False), (429, True), (500, True), (503, True)])
+@pytest.mark.parametrize(
+    "code, retry", [(404, False), (410, False), (301, False), (429, True), (500, True), (503, True)]
+)
 def test_http_errors_are_sorted_into_retry_or_give_up(mocker, code, retry):
     mocker.patch("ferryman.alerts._check", return_value=("h", Endpoint("192.0.2.1", False)))
     opener = mocker.patch("urllib.request.build_opener").return_value
@@ -576,9 +654,16 @@ def test_a_429_brings_its_retry_after(mocker):
 
 def _pending_for(session, tenant, channel, pipeline_id, event, created_at):
     d = AlertDelivery(
-        tenant_id=tenant.id, channel_id=channel.id, channel_name=channel.name, pipeline_id=pipeline_id,
-        pipeline_name="orders", event=event, payload={"event": event, "text": event, "pipeline": None},
-        status="pending", attempts=0, next_attempt_at=datetime.now(timezone.utc) - timedelta(seconds=1),
+        tenant_id=tenant.id,
+        channel_id=channel.id,
+        channel_name=channel.name,
+        pipeline_id=pipeline_id,
+        pipeline_name="orders",
+        event=event,
+        payload={"event": event, "text": event, "pipeline": None},
+        status="pending",
+        attempts=0,
+        next_attempt_at=datetime.now(timezone.utc) - timedelta(seconds=1),
         created_at=created_at,
     )
     session.add(d)
@@ -590,8 +675,11 @@ def test_a_recovery_waits_for_the_failure_still_in_its_backoff(session, tenant):
     c = _channel(session, tenant)
     p = uuid.uuid4()
     failed = _pending_for(session, tenant, c, p, RUN_FAILED, NOW - timedelta(minutes=2))
-    session.execute(sa.update(AlertDelivery).where(AlertDelivery.id == failed).values(
-        attempts=1, next_attempt_at=datetime.now(timezone.utc) + timedelta(minutes=5)))
+    session.execute(
+        sa.update(AlertDelivery)
+        .where(AlertDelivery.id == failed)
+        .values(attempts=1, next_attempt_at=datetime.now(timezone.utc) + timedelta(minutes=5))
+    )
     session.commit()
     recovered = _pending_for(session, tenant, c, p, RECOVERED, NOW - timedelta(minutes=1))
     elsewhere = _pending_for(session, tenant, c, uuid.uuid4(), RUN_FAILED, NOW - timedelta(minutes=1))
@@ -602,8 +690,11 @@ def test_a_recovery_waits_for_the_failure_still_in_its_backoff(session, tenant):
     assert session.get(AlertDelivery, recovered).status == "pending"
     assert session.get(AlertDelivery, elsewhere).status == "sent"
 
-    session.execute(sa.update(AlertDelivery).where(AlertDelivery.id == failed).values(
-        next_attempt_at=datetime.now(timezone.utc) - timedelta(seconds=1)))
+    session.execute(
+        sa.update(AlertDelivery)
+        .where(AlertDelivery.id == failed)
+        .values(next_attempt_at=datetime.now(timezone.utc) - timedelta(seconds=1))
+    )
     session.commit()
     _deliver(session, send)
     session.expire_all()
@@ -629,6 +720,7 @@ def test_retry_after_paces_the_whole_channel_without_spending_attempts(session, 
     deliver_due(session, channel_url_resolver(session, build_fernet(KEY)), None, send=send, limit=1)
 
     session.expire_all()
+
     def wait(i):
         return (alerts._utc(session.get(AlertDelivery, i).next_attempt_at) - datetime.now(timezone.utc)).total_seconds()
 
@@ -647,9 +739,15 @@ def _key(session, tenant, name="ci-deploy", lifetime_days=90, left=timedelta(day
 
     expires = NOW + left
     key = ApiKey(
-        id=uuid.uuid4(), tenant_id=tenant.id, name=name, prefix="drk_abcdefgh",
-        secret_hash=uuid.uuid4().hex * 2, permissions=["runs:view"], created_by_email="a@b.c",
-        created_at=expires - timedelta(days=lifetime_days), expires_at=expires,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name=name,
+        prefix="drk_abcdefgh",
+        secret_hash=uuid.uuid4().hex * 2,
+        permissions=["runs:view"],
+        created_by_email="a@b.c",
+        created_at=expires - timedelta(days=lifetime_days),
+        expires_at=expires,
     )
     session.add(key)
     session.commit()

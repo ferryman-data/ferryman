@@ -2,12 +2,12 @@ import uuid
 
 import pytest
 from fastapi.routing import APIRoute
+from tests.api.conftest import login
 
 from ferryman.api.app import create_app
 from ferryman.api.deps import current_principal, current_user
 from ferryman.enums import UserRole
 from ferryman.permissions import KEY_GRANTABLE, permissions_for
-from tests.api.conftest import login
 
 # The one table that says who may call what. Changing a route's permission means changing this,
 # on purpose.
@@ -82,7 +82,12 @@ EXPECTED = {
     ("DELETE", "/api-keys/{key_id}"): {"api_keys:revoke"},
 }
 # Needs a login, nothing more: the shell and the catalog every signed-in user works with.
-AUTHENTICATED_ONLY = {("GET", "/me"), ("PUT", "/me/password"), ("GET", "/catalog/connectors"), ("GET", "/catalog/options")}
+AUTHENTICATED_ONLY = {
+    ("GET", "/me"),
+    ("PUT", "/me/password"),
+    ("GET", "/catalog/connectors"),
+    ("GET", "/catalog/options"),
+}
 # Needs nothing: signing in and out, and the probes.
 OPEN = {("POST", "/auth/login"), ("POST", "/auth/logout"), ("GET", "/livez"), ("GET", "/readyz")}
 
@@ -116,8 +121,7 @@ def routes(api_engine, fernet_key):
 
 def test_every_route_declares_who_may_call_it(routes):
     undeclared = sorted(
-        key for key in routes
-        if key not in EXPECTED and key not in AUTHENTICATED_ONLY and key not in OPEN
+        key for key in routes if key not in EXPECTED and key not in AUTHENTICATED_ONLY and key not in OPEN
     )
     assert undeclared == [], f"no permission declared in this table for: {undeclared}"
 

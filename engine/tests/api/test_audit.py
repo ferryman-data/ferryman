@@ -2,14 +2,14 @@ import uuid
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from tests.api.conftest import login
+from tests.api.test_pipelines import _connections, _payload
 
+from ferryman.api.security import hash_password
 from ferryman.db.models.audit import AuditEvent
 from ferryman.db.models.tenant import Tenant
 from ferryman.db.models.user import User
-from ferryman.api.security import hash_password
 from ferryman.enums import UserRole
-from tests.api.test_pipelines import _connections, _payload
-from tests.api.conftest import login
 
 
 def _events(client, **params):
@@ -51,8 +51,10 @@ def test_creating_a_connection_records_who_what_and_the_name(client, user):
 def test_a_connection_update_records_field_names_never_values(client, user):
     login(client, user)
     s, _ = _connections(client)
-    client.patch(f"/connections/{s}", json={"name": "renamed", "config": {
-        "host": "h", "dbname": "d", "user": "u", "password": "hunter2-new"}})
+    client.patch(
+        f"/connections/{s}",
+        json={"name": "renamed", "config": {"host": "h", "dbname": "d", "user": "u", "password": "hunter2-new"}},
+    )
     [event] = [e for e in _events(client) if e["action"] == "connection.update"]
     assert event["target_name"] == "renamed"
     assert sorted(event["detail"]["fields"]) == ["config", "name"]
@@ -73,8 +75,13 @@ def test_every_pipeline_change_is_recorded_under_its_own_action(client, user):
     actions = _actions(client)
 
     for expected in (
-        "pipeline.create", "pipeline.update", "pipeline.pause", "pipeline.resume",
-        "pipeline.disable", "pipeline.enable", "run.trigger",
+        "pipeline.create",
+        "pipeline.update",
+        "pipeline.pause",
+        "pipeline.resume",
+        "pipeline.disable",
+        "pipeline.enable",
+        "run.trigger",
     ):
         assert expected in actions, expected
 
@@ -113,9 +120,7 @@ def test_a_request_that_failed_records_nothing(client, user):
 
 def test_user_management_is_recorded(client, user):
     login(client, user)
-    created = client.post(
-        "/users", json={"email": "new@b.com", "password": "s3cret-pass", "role": "MEMBER"}
-    ).json()
+    created = client.post("/users", json={"email": "new@b.com", "password": "s3cret-pass", "role": "MEMBER"}).json()
     client.put(f"/users/{created['id']}/role", json={"role": "ADMIN"})
     client.delete(f"/users/{created['id']}")
 
@@ -132,8 +137,15 @@ def test_the_log_outlives_the_actor_and_the_target(client, user, new_client):
     client.post("/users", json={"email": "gone@b.com", "password": "s3cret-pass", "role": "ADMIN"})
     leaver = new_client()
     leaver.post("/auth/login", json={"email": "gone@b.com", "password": "s3cret-pass"})
-    leaver.post("/connections", json={"name": "made-by-leaver", "roles": ["source"],
-                "connector": "postgres", "config": {"host": "h", "dbname": "d", "user": "u", "password": "p"}})
+    leaver.post(
+        "/connections",
+        json={
+            "name": "made-by-leaver",
+            "roles": ["source"],
+            "connector": "postgres",
+            "config": {"host": "h", "dbname": "d", "user": "u", "password": "p"},
+        },
+    )
     gone_id = next(u["id"] for u in client.get("/users").json() if u["email"] == "gone@b.com")
 
     assert client.delete(f"/users/{gone_id}").status_code == 204
@@ -145,8 +157,15 @@ def test_the_log_outlives_the_actor_and_the_target(client, user, new_client):
 def test_the_newest_event_comes_first_and_paging_works(client, user):
     login(client, user)
     for i in range(5):
-        client.post("/connections", json={"name": f"c{i}", "roles": ["source"],
-                    "connector": "postgres", "config": {"host": "h", "dbname": "d", "user": "u", "password": "p"}})
+        client.post(
+            "/connections",
+            json={
+                "name": f"c{i}",
+                "roles": ["source"],
+                "connector": "postgres",
+                "config": {"host": "h", "dbname": "d", "user": "u", "password": "p"},
+            },
+        )
 
     names = [e["target_name"] for e in _events(client) if e["action"] == "connection.create"]
     assert names == ["c4", "c3", "c2", "c1", "c0"]
@@ -238,8 +257,15 @@ def test_an_event_says_whether_the_caller_may_use_its_connection(client, user, n
 def test_the_page_says_how_many_events_there_are_in_all(client, user):
     login(client, user)
     for i in range(4):
-        client.post("/connections", json={"name": f"c{i}", "roles": ["source"],
-                    "connector": "postgres", "config": {"host": "h", "dbname": "d", "user": "u", "password": "p"}})
+        client.post(
+            "/connections",
+            json={
+                "name": f"c{i}",
+                "roles": ["source"],
+                "connector": "postgres",
+                "config": {"host": "h", "dbname": "d", "user": "u", "password": "p"},
+            },
+        )
 
     page = client.get("/audit", params={"limit": 2, "action": "connection."}).json()
 
@@ -259,15 +285,27 @@ def test_one_tenant_never_sees_anothers_events(client, user, api_engine, new_cli
         other = Tenant(id=uuid.uuid4(), name="other")
         s.add(other)
         s.flush()
-        s.add(User(
-            id=uuid.uuid4(), tenant_id=other.id, email="elsewhere@x.com",
-            password_hash=hash_password("pw"), role=UserRole.ADMIN,
-        ))
+        s.add(
+            User(
+                id=uuid.uuid4(),
+                tenant_id=other.id,
+                email="elsewhere@x.com",
+                password_hash=hash_password("pw"),
+                role=UserRole.ADMIN,
+            )
+        )
         s.commit()
     outsider = new_client()
     outsider.post("/auth/login", json={"email": "elsewhere@x.com", "password": "pw"})
-    outsider.post("/connections", json={"name": "secret-conn", "roles": ["source"],
-                  "connector": "postgres", "config": {"host": "h", "dbname": "d", "user": "u", "password": "p"}})
+    outsider.post(
+        "/connections",
+        json={
+            "name": "secret-conn",
+            "roles": ["source"],
+            "connector": "postgres",
+            "config": {"host": "h", "dbname": "d", "user": "u", "password": "p"},
+        },
+    )
 
     login(client, user)
 

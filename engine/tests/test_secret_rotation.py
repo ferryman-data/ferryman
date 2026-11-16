@@ -142,7 +142,8 @@ def test_a_secret_re_entered_during_the_rotation_keeps_its_new_value(db_engine, 
             # The API stores a new password between the command's read and its write.
             with Session(db_engine) as other:
                 other.execute(
-                    sa.update(Secret).where(Secret.id == secret.id)
+                    sa.update(Secret)
+                    .where(Secret.id == secret.id)
                     .values(ciphertext=Fernet(NEW).encrypt(b"new-password"))
                 )
                 other.commit()
@@ -184,7 +185,10 @@ def test_the_command_rotates_then_reports_done(file_db, monkeypatch):
     assert main(["--check"]) == 0
     messages = [c.args[0] % c.args[1:] for c in log.info.call_args_list]
     assert "0 secrets under the first key, 1 under an older key, 0 unreadable" in messages
-    assert "1 secrets re-encrypted, 0 already under the first key, 0 changed during the run (run it again), 0 unreadable" in messages
+    assert (
+        "1 secrets re-encrypted, 0 already under the first key, 0 changed during the run (run it again), 0 unreadable"
+        in messages
+    )
     assert "Every secret is under the first key: the other keys can be removed" in messages
 
 

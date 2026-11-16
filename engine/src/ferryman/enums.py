@@ -77,17 +77,21 @@ class RunStatus(str, enum.Enum):
     CONFIG_ERROR = "CONFIG_ERROR"
 
 
-TERMINAL_RUN_STATUSES = frozenset({
-    RunStatus.SUCCEEDED,
-    RunStatus.FAILED,
-    RunStatus.CANCELED,
-    RunStatus.CONFIG_ERROR,
-})
+TERMINAL_RUN_STATUSES = frozenset(
+    {
+        RunStatus.SUCCEEDED,
+        RunStatus.FAILED,
+        RunStatus.CANCELED,
+        RunStatus.CONFIG_ERROR,
+    }
+)
 
-ACTIVE_RUN_STATUSES = frozenset({
-    RunStatus.QUEUED,
-    RunStatus.CLAIMED,
-    RunStatus.RUNNING,
-    RunStatus.STAGED,
-    RunStatus.MERGING,
-})
+ACTIVE_RUN_STATUSES = frozenset(
+    {
+        RunStatus.QUEUED,
+        RunStatus.CLAIMED,
+        RunStatus.RUNNING,
+        RunStatus.STAGED,
+        RunStatus.MERGING,
+    }
+)

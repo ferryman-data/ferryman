@@ -2,26 +2,25 @@ import os
 import sqlite3
 import uuid
 
+import argon2
 import pytest
 from sqlalchemy import Engine, create_engine, event
 from sqlalchemy.orm import Session
 
-import argon2
-
 import ferryman.api.security as security
 from ferryman.db.base import Base
-from ferryman.db.models.tenant import Tenant
+from ferryman.db.models.alert import AlertChannel, AlertDelivery  # noqa: F401
+from ferryman.db.models.api_key import ApiKey  # noqa: F401
+from ferryman.db.models.audit import AuditEvent  # noqa: F401
+from ferryman.db.models.cloud_credential import CloudCredential  # noqa: F401
 from ferryman.db.models.connection import Connection
 from ferryman.db.models.pipeline import Pipeline  # noqa: F401
 from ferryman.db.models.pipeline_run import PipelineRun  # noqa: F401
 from ferryman.db.models.pipeline_slot import PipelineSlot  # noqa: F401
+from ferryman.db.models.role import Role  # noqa: F401
 from ferryman.db.models.run_claim import RunClaim  # noqa: F401
 from ferryman.db.models.secret import Secret  # noqa: F401
-from ferryman.db.models.audit import AuditEvent  # noqa: F401
-from ferryman.db.models.alert import AlertChannel, AlertDelivery  # noqa: F401
-from ferryman.db.models.api_key import ApiKey  # noqa: F401
-from ferryman.db.models.cloud_credential import CloudCredential  # noqa: F401
-from ferryman.db.models.role import Role  # noqa: F401
+from ferryman.db.models.tenant import Tenant
 from ferryman.db.models.user import User  # noqa: F401
 
 # Production's argon2 costs about 65 ms a hash and as much to verify, and most API tests make users
@@ -46,8 +45,7 @@ def unavailable(kind: str, reason: str, *, broken: bool = False):
         pytest.fail(f"{reason} (FERRYMAN_REQUIRE_{kind} is set)", pytrace=False)
     if broken and not os.environ.get(f"FERRYMAN_ALLOW_SKIP_{kind}"):
         pytest.fail(
-            f"{reason}. Start it, or set FERRYMAN_ALLOW_SKIP_{kind}=1 to skip these tests "
-            "on purpose.",
+            f"{reason}. Start it, or set FERRYMAN_ALLOW_SKIP_{kind}=1 to skip these tests on purpose.",
             pytrace=False,
         )
     pytest.skip(reason)

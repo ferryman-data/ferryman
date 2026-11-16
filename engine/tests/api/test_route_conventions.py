@@ -10,10 +10,15 @@ from ferryman.api.app import create_app
 _ROUTES = Path(__file__).resolve().parents[2] / "src/ferryman/api/routes"
 # Routes that answer with a bare Response (204, or 200 + warnings) instead of a body model.
 _NO_BODY = {
-    ("POST", "/auth/logout"), ("PUT", "/me/password"), ("DELETE", "/connections/{conn_id}"),
-    ("DELETE", "/pipelines/{pipeline_id}"), ("DELETE", "/users/{user_id}"),
-    ("DELETE", "/roles/{role_id}"), ("DELETE", "/alerts/channels/{channel_id}"),
-    ("DELETE", "/api-keys/{key_id}"), ("DELETE", "/cloud-credentials/{credential_id}"),
+    ("POST", "/auth/logout"),
+    ("PUT", "/me/password"),
+    ("DELETE", "/connections/{conn_id}"),
+    ("DELETE", "/pipelines/{pipeline_id}"),
+    ("DELETE", "/users/{user_id}"),
+    ("DELETE", "/roles/{role_id}"),
+    ("DELETE", "/alerts/channels/{channel_id}"),
+    ("DELETE", "/api-keys/{key_id}"),
+    ("DELETE", "/cloud-credentials/{credential_id}"),
 }
 
 
@@ -33,7 +38,8 @@ def test_every_route_declares_its_response(api_engine):
     app = create_app(engine=api_engine, session_secret="test-secret")
     missing = [
         (m, r.path)
-        for r in app.routes if isinstance(r, APIRoute) and r.path not in _PROBES
+        for r in app.routes
+        if isinstance(r, APIRoute) and r.path not in _PROBES
         for m in r.methods
         if not _is_model(r.response_model) and (m, r.path) not in _NO_BODY
     ]

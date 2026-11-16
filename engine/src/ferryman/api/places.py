@@ -18,7 +18,8 @@ def same_database(session, dst, row) -> dict:
     if here is None:
         return found
     others = session.scalars(
-        select(Connection).where(
+        select(Connection)
+        .where(
             Connection.tenant_id == row.tenant_id,
             Connection.connector == row.connector,
             Connection.is_destination.is_(True),
@@ -51,9 +52,7 @@ def targets_on(session, dst, row) -> list[tuple]:
     # row reaches, each place worked out from its own connection, as the executor would.
     connections = same_database(session, dst, row)
     rows = session.execute(
-        select(
-            Pipeline.id, Pipeline.name, Pipeline.destination_config_id, Pipeline.stream, Pipeline.target_config
-        )
+        select(Pipeline.id, Pipeline.name, Pipeline.destination_config_id, Pipeline.stream, Pipeline.target_config)
         .where(Pipeline.tenant_id == row.tenant_id, Pipeline.destination_config_id.in_(connections))
         .order_by(Pipeline.name)
     )
@@ -98,8 +97,7 @@ def assert_not_its_source(src, src_row, dst, dst_row, read_config, target_config
     # the table it reads, which a run would alter and rewrite (under REPLACE, with only what it
     # just read).
     if src_row.id != dst_row.id and (
-        database_of(dst, dst_row.config) is None
-        or database_of(src, src_row.config) != database_of(dst, dst_row.config)
+        database_of(dst, dst_row.config) is None or database_of(src, src_row.config) != database_of(dst, dst_row.config)
     ):
         return
     place = effective_target(dst, dst_row.config, target_config, stream)
