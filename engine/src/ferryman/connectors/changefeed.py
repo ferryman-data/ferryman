@@ -36,7 +36,7 @@ class FeedState:
 
 
 def _time(value: str) -> datetime:
-    return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(timezone.utc)
+    return datetime.fromisoformat(value).astimezone(timezone.utc)
 
 
 def feed_state(service: _BlobService) -> FeedState:
