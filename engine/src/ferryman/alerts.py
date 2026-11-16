@@ -531,6 +531,8 @@ def _deliver(session: Session, delivery_id, resolver, public_url, send) -> None:
         log.exception("Alert %s to %s: unexpected error", delivery_id, d.channel_name)
         session.rollback()
         d = session.get(AlertDelivery, delivery_id)
+        if d is None:
+            return
         error = SendError(f"Unexpected error: {type(exc).__name__}: {exc}", retry=True)
     else:
         error = None
