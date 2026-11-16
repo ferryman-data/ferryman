@@ -1,7 +1,8 @@
 from datetime import datetime, timezone
+from typing import Any, cast
 
 import sqlalchemy as sa
-from sqlalchemy import Engine, create_engine
+from sqlalchemy import CursorResult, Engine, Result, create_engine
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -35,5 +36,11 @@ def database_now(session: Session) -> datetime:
     # run" is read by that order). The wall clock, not the transaction's start. SQLite, in the
     # tests, has one process and no clock finer than a second: there it is this process's.
     if session.get_bind().dialect.name == "postgresql":
-        return session.scalar(sa.select(sa.func.clock_timestamp()))
+        return cast(datetime, session.scalar(sa.select(sa.func.clock_timestamp())))
     return datetime.now(timezone.utc)
+
+
+def rows_changed(result: Result[Any]) -> int:
+    # How many rows an UPDATE, INSERT or DELETE touched. `Session.execute` is typed to return
+    # a plain Result, which has no rowcount; for a DML statement it is always a CursorResult.
+    return cast(CursorResult[Any], result).rowcount

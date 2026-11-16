@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from typing import overload
 
 from ferryman.enums import ACTIVE_RUN_STATUSES, PipelineStatus, RunStatus, ScheduleType
 
@@ -9,6 +10,10 @@ def sla_seconds(schedule_config: dict | None) -> int:
     return (schedule_config or {}).get("sla_seconds", 3600)
 
 
+@overload
+def _as_utc(value: datetime) -> datetime: ...
+@overload
+def _as_utc(value: None) -> None: ...
 def _as_utc(value: datetime | None) -> datetime | None:
     if value is None:
         return None

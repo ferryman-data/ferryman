@@ -108,6 +108,7 @@ jobs:
       - run: uv sync --locked
       - run: uv run ruff check .
       - run: uv run ruff format --check .
+      - run: uv run mypy
       # Connector, migration and end-to-end tests use Docker (testcontainers), which the
       # runner has. They skip without it locally; here a missing Docker fails the job. The
       # SQL Server suite still skips (no ODBC driver) and runs in the azure-sql job.

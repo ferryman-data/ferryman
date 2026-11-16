@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime, timezone
+from typing import Any
 
 from fastapi import HTTPException
 from sqlalchemy import select
@@ -84,6 +85,7 @@ def set_restart(db, tenant_id, pipeline_id, payload) -> dict:
     cancel_queued(db, [row.id], "Canceled: the pipeline was set to restart", waiting_only=True)
     _assert_no_active_run(db, row.id)
     now = datetime.now(timezone.utc).isoformat()
+    restart: dict[str, Any]
     if payload.from_ == "start":
         restart = {"from": "start", "set_at": now}
     else:

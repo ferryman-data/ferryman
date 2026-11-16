@@ -1,4 +1,5 @@
 import uuid
+from collections.abc import Iterator
 
 from fastapi import Depends, HTTPException, Request
 from sqlalchemy.orm import Session
@@ -16,7 +17,7 @@ def get_fernet(request: Request):
     return fernet
 
 
-def get_session(request: Request) -> Session:
+def get_session(request: Request) -> Iterator[Session]:
     factory = request.app.state.session_factory
     db = factory()
     try:
@@ -74,5 +75,5 @@ def require(*permissions: str):
             raise HTTPException(status_code=403, detail=f"Missing permission: {', '.join(sorted(missing))}")
         return actor
 
-    dependency.permissions = needed
+    dependency.permissions = needed  # type: ignore[attr-defined]
     return dependency

@@ -5,6 +5,7 @@ import uuid
 from collections.abc import Iterator
 from datetime import datetime, timezone
 from decimal import Decimal
+from typing import Any
 
 import psycopg2
 from psycopg2 import extensions, sql
@@ -207,14 +208,14 @@ class PostgresSource(BaseSource):
     }
 
     def __init__(self) -> None:
-        self._conn = None
+        self._conn: Any = None
         self._schema = "public"
-        self._config = None
-        self._address = None
-        self._last_lsn = None
+        self._config: Any = None
+        self._address: str | None = None
+        self._last_lsn: Any = None
         self._full_snapshot = False
-        self._cdc_key = None
-        self._cdc_columns = None
+        self._cdc_key: list[str] | None = None
+        self._cdc_columns: list[str] | None = None
         self._resume: dict | None = None
 
     def _connect_kwargs(self) -> dict:

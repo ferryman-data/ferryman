@@ -7,6 +7,7 @@ import uuid
 from collections.abc import Iterator
 from datetime import date, datetime, time, timezone
 from decimal import Decimal
+from typing import Any, cast
 
 import psycopg2
 from psycopg2 import errors, sql
@@ -116,7 +117,9 @@ def _kept_name(column: str, taken: set[str], day: date | None = None) -> str:
     # "<column>_before_<yyyymmdd>", the column cut (on a character) to fit Postgres's 63 bytes,
     # numbered if a rebuild that day already took the name.
     suffix = f"_before_{(day or datetime.now(timezone.utc).date()).strftime('%Y%m%d')}"
-    for n in itertools.count(1):
+    n = 0
+    while True:
+        n += 1
         tail = suffix if n == 1 else f"{suffix}_{n}"
         room = MAX_IDENTIFIER_BYTES - len(tail.encode())
         name = column.encode()[:room].decode("utf-8", "ignore") + tail
@@ -441,7 +444,7 @@ class PostgresDestination(BaseDestination):
     }
 
     def __init__(self) -> None:
-        self._conn = None
+        self._conn: Any = None
         self._schema = "public"
         self._control_plane = False
 
@@ -456,7 +459,7 @@ class PostgresDestination(BaseDestination):
 
     def _open(self, config: dict, namespaces_only: bool) -> None:
         endpoint = check_endpoint(config["host"], config.get("port", 5432), destination=True)
-        self._schema = None if namespaces_only else config.get("schema") or "public"
+        self._schema = cast(str, None) if namespaces_only else config.get("schema") or "public"
         self._conn = psycopg2.connect(
             host=config["host"],
             # libpq connects to hostaddr and still checks the TLS certificate against host.

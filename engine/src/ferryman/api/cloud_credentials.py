@@ -1,3 +1,5 @@
+from typing import cast
+
 from cryptography.fernet import InvalidToken
 from fastapi import HTTPException
 from sqlalchemy import select
@@ -9,6 +11,7 @@ from ferryman.api.principal import API_KEY, Principal
 from ferryman.db.models.cloud_credential import CloudCredential
 from ferryman.db.models.connection import Connection
 from ferryman.db.models.secret import Secret
+from ferryman.db.models.user import User
 from ferryman.enums import UserRole
 from ferryman.errors import CloudError
 
@@ -50,7 +53,7 @@ def can_attach(actor: Principal, access_roles: list | None) -> bool:
         return True
     if actor.kind == API_KEY:
         return False
-    role = actor.user.role
+    role = cast(User, actor.user).role
     return role == UserRole.ADMIN.value or role in access_roles
 
 

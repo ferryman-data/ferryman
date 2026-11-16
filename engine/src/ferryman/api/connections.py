@@ -673,7 +673,7 @@ def _role_for(info, role: str | None) -> str:
 def _streams_with_pipelines(session, tenant_id, conn_id, info, src, namespace) -> dict:
     wanted = effective_namespace(src, info["config"], namespace)
     key = getattr(src, "namespace_key", None)
-    taken = {}
+    taken: dict[str, dict[str, str]] = {}
     rows = session.execute(
         select(Pipeline.id, Pipeline.name, Pipeline.stream, Pipeline.read_config)
         .where(Pipeline.tenant_id == tenant_id, Pipeline.source_config_id == conn_id)

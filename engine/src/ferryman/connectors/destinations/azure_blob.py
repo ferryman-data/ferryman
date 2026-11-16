@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, time, timezone
 from decimal import ROUND_HALF_UP, Context, Decimal
 from pathlib import Path
+from typing import cast
 
 from ferryman import cloud
 from ferryman.connectors.base import (
@@ -208,7 +209,9 @@ def _value(value, t):
 def _kept_name(column: str, taken: set[str], day: date | None = None) -> str:
     # "<column>_before_<yyyymmdd>", numbered if a rebuild that day already took the name.
     suffix = f"_before_{(day or datetime.now(timezone.utc).date()).strftime('%Y%m%d')}"
-    for n in itertools.count(1):
+    n = 0
+    while True:
+        n += 1
         name = column + (suffix if n == 1 else f"{suffix}_{n}")
         if name not in taken:
             return name
@@ -356,7 +359,7 @@ class AzureBlobDestination(BaseDestination):
     }
 
     def __init__(self) -> None:
-        self._service: _BlobService | None = None
+        self._service: _BlobService = cast(_BlobService, None)  # set by connect()
         self._account: str | None = None
         self._sas: str | None = None
         self._container: str | None = None
@@ -441,7 +444,7 @@ class AzureBlobDestination(BaseDestination):
     # catalog names its container; a write takes the connection's.
     def _location(self, folder: str, container: str | None = None) -> tuple[str, dict]:
         return f"az://{container or self._require_container()}/{folder}", delta_options(
-            self._account, self._sas, self.cloud_token, "Delta writer"
+            cast(str, self._account), self._sas, self.cloud_token, "Delta writer"
         )
 
     def _require_container(self) -> str:
@@ -710,26 +713,26 @@ class AzureBlobDestination(BaseDestination):
         if self._canceled:
             raise RuntimeError("The write was canceled")
         stage = self._stages[staging_table]
-        records = list(records)
-        if not records:
+        rows = list(records)
+        if not rows:
             return
         arrays = {}
         for c, t in stage.columns.items():
             try:
-                arrays[c] = pa.array([_value(r.data.get(c), t) for r in records], type=t)
+                arrays[c] = pa.array([_value(r.data.get(c), t) for r in rows], type=t)
             except (pa.ArrowException, OverflowError, TypeError, ValueError, ArithmeticError):
                 # Named by column, never by value.
                 raise PipelineConfigError(
                     f"A value of column {c} doesn't fit the destination column's type, {_type_name(t)}."
                 ) from None
-        arrays["_dr_extracted_at"] = pa.array([r.extracted_at for r in records], type=pa.timestamp("us", "UTC"))
+        arrays["_dr_extracted_at"] = pa.array([r.extracted_at for r in rows], type=pa.timestamp("us", "UTC"))
         arrays["_dr_operation"] = pa.array(
-            [r.operation.value if r.operation is not None else None for r in records], type=pa.string()
+            [r.operation.value if r.operation is not None else None for r in rows], type=pa.string()
         )
         arrays["_dr_absent"] = pa.array(
-            [[c for c in stage.columns if c not in r.data] or None for r in records], type=pa.list_(pa.string())
+            [[c for c in stage.columns if c not in r.data] or None for r in rows], type=pa.list_(pa.string())
         )
-        arrays["_dr_seq"] = pa.array([next(stage.seq) for _ in records], type=pa.int64())
+        arrays["_dr_seq"] = pa.array([next(stage.seq) for _ in rows], type=pa.int64())
         write_deltalake(str(stage.path / "rows"), pa.table(arrays), mode="append")
 
     def _query(self, staging_table: str, sql: str, final=None):
@@ -1172,4 +1175,4 @@ class AzureBlobDestination(BaseDestination):
     def close(self) -> None:
         for staging_table in list(self._stages):
             self.drop_staging_table(staging_table)
-        self._service = None
+        self._service = cast(_BlobService, None)

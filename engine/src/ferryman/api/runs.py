@@ -69,7 +69,7 @@ def _serialize(r, pipeline, retry=None, next_attempt_at=None, connector=None) ->
     }
 
 
-def _retry_state(run, pipeline, following):
+def _retry_state(run, pipeline, following) -> tuple[str | None, datetime | None]:
     # Mirrors the retry branch of scheduler.evaluator.upcoming_run: only the latest run of an ACTIVE pipeline is
     # retried, while attempt <= max_retries, and the retry is the very next run, at attempt + 1. A retry that
     # exists is told first: lowering max_retries leaves one already queued, or run, in place.

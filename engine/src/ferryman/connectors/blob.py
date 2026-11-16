@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
+from typing import Any, cast
 
 from ferryman import cloud
 from ferryman.connectors.endpoints import CONNECT_TIMEOUT_SECONDS, pinned_pool, proxied
@@ -84,7 +85,7 @@ def _connection_pool(host: str, address: str, connections: int = 1):
         raise_on_status=False,
         redirect=False,
     )
-    pool_kw = {
+    pool_kw: dict[str, Any] = {
         "retries": retry,
         "timeout": urllib3.Timeout(connect=CONNECT_TIMEOUT_SECONDS, read=CONNECT_TIMEOUT_SECONDS),
         "maxsize": connections,
@@ -144,7 +145,7 @@ class _BlobService:
     def _next_renewal(self) -> datetime | None:
         if self._renew is None:
             return None
-        expires = cloud.token_expiry(self._token)
+        expires = cloud.token_expiry(cast(str, self._token))
         return expires - _RENEW_BEFORE if expires else datetime.now(timezone.utc) + _RENEW_UNREADABLE_AFTER
 
     def _bearer(self, refused: str | None = None) -> str | None:
@@ -153,7 +154,9 @@ class _BlobService:
         if self._renew is None:
             return self._token
         with self._token_lock:
-            if (refused is not None and refused == self._token) or datetime.now(timezone.utc) >= self._renew_at:
+            if (refused is not None and refused == self._token) or datetime.now(timezone.utc) >= cast(
+                datetime, self._renew_at
+            ):
                 self._token = self._renew()
                 self._renew_at = self._next_renewal()
             return self._token
@@ -232,7 +235,7 @@ class _BlobService:
                 return
 
     def containers(self) -> list[str]:
-        return [e.findtext("Name") for e, _ in self._pages("", {"comp": "list"}, "Container")]
+        return [cast(str, e.findtext("Name")) for e, _ in self._pages("", {"comp": "list"}, "Container")]
 
     def probe(self, container: str | None) -> None:
         query = (
@@ -270,7 +273,8 @@ class _BlobService:
         # level's own blobs come back among them, so it stops after `limit` of both; True when
         # cut there.
         query = {"restype": "container", "comp": "list", "prefix": prefix, "delimiter": "/"}
-        folders, seen, marker = [], 0, None
+        folders: list[str] = []
+        seen, marker = 0, None
         while True:
             # Each page asks only for what is left of the limit: Storage may answer with fewer
             # than asked, and a full page after that would pass it.
@@ -356,16 +360,16 @@ def _name(element: ET.Element) -> str:
     # From service version 2021-02-12, a name holding a character XML can't carry (U+FFFE,
     # U+FFFF) comes back percent-encoded, marked Encoded="true" (List Blobs reference); read as
     # sent, it named no blob.
-    name = element.find("Name")
+    name = cast(ET.Element, element.find("Name"))
     text = name.text or ""
     return urllib.parse.unquote(text) if name.get("Encoded") == "true" else text
 
 
 def _blob_of(element: ET.Element) -> _Blob:
-    props = element.find("Properties")
+    props = cast(ET.Element, element.find("Properties"))
     return _Blob(
         name=_name(element),
-        modified=parsedate_to_datetime(props.findtext("Last-Modified")),
+        modified=parsedate_to_datetime(cast(str, props.findtext("Last-Modified"))),
         size=int(props.findtext("Content-Length") or 0),
         etag=props.findtext("Etag") or "",
     )

@@ -3,6 +3,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from typing import Any
 
 from ferryman import cloud
 from ferryman.connectors.base import BaseSource, JsonText, SourceSchema
@@ -25,7 +26,7 @@ _SYSTEM = frozenset({"_rid", "_self", "_etag", "_attachments"})
 _SAMPLE_DOCUMENTS = 1000
 _PAGE_SIZE = 1000
 # A partition key path a document doesn't have, in _partition_key: a key's value is never an object.
-_ABSENT = {}
+_ABSENT: dict = {}
 # An INCREMENTAL run reads only documents changed this long before the server's time when it starts
 # (see extract): a guess at how far apart the clocks stamping _ts may be, never measured. A larger
 # one only leaves the newest changes to the next run.
@@ -50,8 +51,8 @@ def _requests(what: str):
     try:
         yield
     except CosmosHttpResponseError as exc:
-        reason = str(exc.http_error_message or "").strip().splitlines()
-        reason = reason[0][:200] if reason else ""
+        lines = str(exc.http_error_message or "").strip().splitlines()
+        reason = lines[0][:200] if lines else ""
         if exc.status_code == 404:
             raise PipelineConfigError(f"{what} wasn't found in the Azure Cosmos DB account") from None
         # A refusal is retried, as Blob Storage's: a key can be rotated back, a role granted.
@@ -184,7 +185,7 @@ class AzureCosmosSource(BaseSource):
     }
 
     def __init__(self) -> None:
-        self._client = None
+        self._client: Any = None
         self._database: str | None = None
         self._paths: dict[str, list[list[str]]] = {}
         self._schemas: dict[str, SourceSchema] = {}

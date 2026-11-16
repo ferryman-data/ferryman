@@ -472,3 +472,19 @@ Issue #106, from the 2026-10-27 audit.
 - **No type checker yet.** Measured: mypy with its default settings reports 248 errors in 34 files (109 `attr-defined`, 56 `union-attr`, 33 `arg-type`), pyright 278. That is triage of its own, kept out of a pull request that reformats 193 files. #299 stays open for it.
 - **Checked here:** `ruff check` and `ruff format --check` pass; 3,367 tests passed after the reformat and the 33 CDC tests errored as they always do here (the wal2json image needs the network to build); the conventions test and the file it fixed passed afterwards (440). CI runs the CDC and SQL Server suites.
 
+## The engine is type-checked with mypy (2026-11-16)
+
+- **The second half of #299.** The engine job now runs `uv run mypy` after ruff: `src/ferryman` only, at mypy's default strictness, as a dev dependency in `uv.lock`.
+- **Measured before starting:** 265 errors in 35 of 103 files; pyright reported 278. mypy was taken because it reads the same `pyproject.toml` and runs from the same lock as everything else; nothing in the findings favored one over the other.
+- **104 went with two declarations that change no behavior:** psycopg2, pyodbc, botocore, pyarrow and jsonschema ship no types, so what comes from them is `Any` (`ignore_missing_imports` for those modules only), and the five connection attributes those drivers fill (`_conn`, Cosmos DB's `_client`) are annotated `Any`.
+- **The other 161 were fixed where they stood,** 33 source files changed in all, by annotation and `cast`. The maintainer chose this over a baseline that would have left the connectors, where most findings were, unchecked. The source had no `assert`, no `# type: ignore` and three `cast`s before; it has no `assert` now, about forty `cast`s and one `# type: ignore[attr-defined]` (`deps.require` hangs its permissions on the function it returns, which no annotation can say).
+- **The shapes, and the form each took:**
+  - A value that can be `None` by its type and never is at that point: `cast`. Not `assert`, which would be a new way for shipped code to raise.
+  - An attribute `connect()` sets: `Any` when the driver has no types; otherwise declared with its type and `cast(T, None)` until then (Blob Storage's `_service`), so the calls on it are still checked.
+  - `rowcount` on an UPDATE's result (14 places): `Session.execute` is typed to return a plain `Result`, so one helper holds the one cast, `db.session.rows_changed`.
+  - A function that returns its argument's kind (`_utc`, `_as_utc`): two `@overload`s.
+  - A loop over `itertools.count` that returns from inside (`_kept_name`, three copies): a `while True` with its own counter, which mypy can see never falls through.
+- **One finding was a fault.** `alerts._deliver` reads its delivery again after rolling back an unexpected error and then used it without looking: a delivery deleted meanwhile raised `AttributeError` out of the dispatcher's pass. It now returns, as it does when the first read finds none. No test reproduces the deletion; the change is the same guard four lines above it.
+- **Changes that are not annotations, each the same at runtime:** `scheduler.service.observe_queue` builds its counts with a comprehension instead of `dict(rows)`; `places.others_writing` passes a tuple where it passed a list to a function that only measures and zips it; `cloud.sign_in_problem` names its `None` case instead of looking `None` up in a dict; `alerts._retry_after` reads the header without building an empty dict first.
+- **Not checked by mypy:** the tests, the migrations and `scripts/`; and function bodies with no annotations at all, which default strictness skips (it says so for five). Tightening either is its own change.
+

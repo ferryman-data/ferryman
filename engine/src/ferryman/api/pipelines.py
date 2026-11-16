@@ -1,6 +1,7 @@
 import uuid
 from datetime import datetime, timezone
 from types import SimpleNamespace
+from typing import cast
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -105,16 +106,16 @@ _MAX_SCHEDULE_SECONDS = 366 * 24 * 3600
 # defaults aren't validated, an explicit None is.
 class _FixedIntervalConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    interval_seconds: int = Field(default=None, gt=0, le=_MAX_SCHEDULE_SECONDS)
+    interval_seconds: int = Field(default=cast(int, None), gt=0, le=_MAX_SCHEDULE_SECONDS)
 
 
 class _SlaDrivenConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    sla_seconds: int = Field(default=None, gt=0, le=_MAX_SCHEDULE_SECONDS)
-    min_interval_seconds: int = Field(default=None, gt=0, le=_MAX_SCHEDULE_SECONDS)
+    sla_seconds: int = Field(default=cast(int, None), gt=0, le=_MAX_SCHEDULE_SECONDS)
+    min_interval_seconds: int = Field(default=cast(int, None), gt=0, le=_MAX_SCHEDULE_SECONDS)
 
 
-_SCHEDULE_CONFIGS = {
+_SCHEDULE_CONFIGS: dict[ScheduleType, type[BaseModel]] = {
     ScheduleType.FIXED_INTERVAL: _FixedIntervalConfig,
     ScheduleType.SLA_DRIVEN: _SlaDrivenConfig,
 }

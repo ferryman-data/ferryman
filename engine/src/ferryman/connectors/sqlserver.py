@@ -1,5 +1,6 @@
 import struct
 from datetime import datetime, timedelta, timezone
+from typing import cast
 
 from ferryman.connectors.endpoints import CONNECT_TIMEOUT_SECONDS
 from ferryman.errors import PipelineConfigError
@@ -82,7 +83,7 @@ def open_connection(config: dict, cloud_token: str | None):
     # could be handed to a connect with another's token.
     pyodbc.pooling = False
     by_token = cloud_token is not None
-    token = {"attrs_before": {_SQL_COPT_SS_ACCESS_TOKEN: _access_token(cloud_token)}} if by_token else {}
+    token = {"attrs_before": {_SQL_COPT_SS_ACCESS_TOKEN: _access_token(cast(str, cloud_token))}} if by_token else {}
     conn = pyodbc.connect(_build_connection_string(config, by_token=by_token), timeout=CONNECT_TIMEOUT_SECONDS, **token)
     conn.add_output_converter(_SQL_SS_TIMESTAMPOFFSET, _datetimeoffset)
     return conn

@@ -8,12 +8,13 @@ import posixpath
 import re
 import threading
 from collections import deque
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
+from typing import Any, cast
 
 from ferryman import cloud
 from ferryman.config import Settings
@@ -420,7 +421,7 @@ class AzureBlobSource(BaseSource):
     }
 
     def __init__(self) -> None:
-        self._service: _BlobService | None = None
+        self._service: _BlobService = cast(_BlobService, None)  # set by connect()
         self._account: str | None = None
         self._sas: str | None = None
         self._container: str | None = None
@@ -525,13 +526,13 @@ class AzureBlobSource(BaseSource):
         options = self._settings(fmt)
         # From the change feed, the newest files are only those that changed: the folder's columns
         # as the last run had them, widened by these.
-        columns: dict[str, str | None] = dict(self.discovery_position["columns"]) if found.by_feed else {}
+        columns: dict[str, str | None] = dict(cast(dict, self.discovery_position)["columns"]) if found.by_feed else {}
         if (files or columns) and options.get("json_columns") == "payload":
             columns = {PAYLOAD_COLUMN: "jsonb"}
         elif files:
             # Oldest first, so a column keeps its place as the folder gains newer ones.
             for blob in files[-_SAMPLE_FILES:]:
-                for name, pg_type in self._sample(container, blob, fmt, options):
+                for name, pg_type in self._sample(container, blob, cast(str, fmt), options):
                     if name in _PROVENANCE:
                         raise PipelineConfigError(
                             f"{blob.name} has a column named {name}, which Ferryman adds to every row from a file"
@@ -623,7 +624,7 @@ class AzureBlobSource(BaseSource):
                     self._resume = {"cursor": previous.modified, "key": [previous.name]}
                     self._discovered = self._place(found, data_columns, state, files[:index])
                     return
-                for row_number, row in enumerate(self._rows(container, blob, fmt, options, data=fetch()), 1):
+                for row_number, row in enumerate(self._rows(container, blob, cast(str, fmt), options, data=fetch()), 1):
                     count += 1
                     if payload:
                         yield self._record(stream, blob, row_number, {PAYLOAD_COLUMN: JsonText(_json_text(row))})
@@ -646,7 +647,7 @@ class AzureBlobSource(BaseSource):
                             ) from None
                     yield self._record(stream, blob, row_number, values)
         finally:
-            fetched.close()
+            cast(Generator, fetched).close()
         self._discovered = self._place(found, data_columns, state, files)
 
     def _unread(self, container: str, found: _Found, state: dict, limit) -> tuple[list[_Blob], int]:
@@ -740,7 +741,7 @@ class AzureBlobSource(BaseSource):
             at = found.cutoff
             before = (self.discovery_position or {}).get("from")
             if before:
-                at = max(at, datetime.fromisoformat(before))
+                at = max(cast(datetime, at), datetime.fromisoformat(before))
         else:
             at = found.listed_at
         if at is None:
@@ -836,7 +837,7 @@ class AzureBlobSource(BaseSource):
                 continue
             found.setdefault(fmt, []).append(blob)
         fmt = chosen or next(iter(sorted(found, key=lambda f: (-len(found[f]), _FORMAT_ORDER.index(f)))), None)
-        files = sorted(found.get(fmt, []), key=lambda b: (b.modified, b.name))
+        files = sorted(found.get(cast(str, fmt), []), key=lambda b: (b.modified, b.name))
         # Whether every name was listed, or only the first `limit`.
         return files, started, fmt, limit is None or len(blobs) < limit
 
@@ -967,7 +968,7 @@ class AzureBlobSource(BaseSource):
         # them reads exactly this way.
         if not fmt:
             return {}
-        out = {"file_format": fmt}
+        out: dict[str, Any] = {"file_format": fmt}
         if self.read_options.get("file_name_contains"):
             out["file_name_contains"] = self.read_options["file_name_contains"]
         if fmt != "delta":
@@ -986,7 +987,7 @@ class AzureBlobSource(BaseSource):
             (schema,) = self._parquet(container, blob, lambda f: [pq.read_schema(f)])
             return [(field.name, _arrow_type(field.type)) for field in schema]
         if fmt == "csv":
-            header = next(self._rows(container, blob, fmt, options, header_only=True), [])
+            header: Any = next(self._rows(container, blob, fmt, options, header_only=True), [])
             return [(name, "text") for name in header]
         types: dict[str, str | None] = {}
         for i, row in enumerate(self._rows(container, blob, fmt, options)):
@@ -1037,6 +1038,7 @@ class AzureBlobSource(BaseSource):
             first = next(reader, None)
             if first is None:
                 return
+            rows: Iterator[list[str]]
             if options["csv_header"]:
                 header = first
                 if any(not name for name in header) or len(set(header)) != len(header):
@@ -1131,7 +1133,7 @@ class AzureBlobSource(BaseSource):
 
     def _delta_location(self, container: str, folder: str) -> tuple[str, dict]:
         # The table's URI and how delta-rs signs in.
-        return f"az://{container}/{folder}", delta_options(self._account, self._sas, self.cloud_token)
+        return f"az://{container}/{folder}", delta_options(cast(str, self._account), self._sas, self.cloud_token)
 
     def _delta_table(self, container: str, folder: str):
         try:
@@ -1177,7 +1179,7 @@ class AzureBlobSource(BaseSource):
                 problems = _change_feed_problems(folder, table)
                 if problems:
                     raise PipelineConfigError("; ".join(problems))
-                changes = _changes(table, (state["checkpoint"] or {}).get("version"), version)
+                changes = _changes(table, (cast(dict, state)["checkpoint"] or {}).get("version"), version)
                 # No changes to read from: the whole table, which the destination takes as a
                 # snapshot, deleting the keys it lacks (as Postgres CDC re-snapshots).
                 self._full_snapshot = changes is None
@@ -1250,7 +1252,7 @@ class AzureBlobSource(BaseSource):
         self._canceled = True
 
     def close(self) -> None:
-        self._service = None
+        self._service = cast(_BlobService, None)
 
 
 def _seen(position: dict | None) -> list[tuple[str, str, datetime]]:

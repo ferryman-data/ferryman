@@ -1,5 +1,6 @@
 import logging
 import uuid
+from typing import Any
 
 from sqlalchemy import func, select
 
@@ -59,13 +60,13 @@ _FIELDS = (
     "created_at",
 )
 # The targets that have a page of their own, and where to ask whether one is still there.
-_PAGED_TARGETS = {"pipeline": Pipeline, "connection": Connection, "role": Role}
+_PAGED_TARGETS: dict[str, Any] = {"pipeline": Pipeline, "connection": Connection, "role": Role}
 
 
 def _existing(db, tenant_id, events) -> set[tuple[str, str]]:
     # Which of a page's targets still exist, one query per kind of target: an event outlives
     # what it was about, and a link to a deleted pipeline would open "not found".
-    found = set()
+    found: set[tuple[str, str]] = set()
     for kind, model in _PAGED_TARGETS.items():
         ids = set()
         for e in events:

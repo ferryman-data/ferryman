@@ -128,7 +128,7 @@ def identity_changed(provider: str, before: dict, after: dict) -> bool:
 
 def sign_in_problem(database: str | None, provider: str, config: dict) -> str | None:
     # Why a connection with this config can't sign in with a credential of this cloud, or None.
-    if provider not in DATABASES.get(database, ()):
+    if database is None or provider not in DATABASES.get(database, ()):
         return f"This connector can't sign in with an {_NAMES[provider]} credential"
     if database == POSTGRES and config.get("sslmode") not in SSL_MODES:
         return (
