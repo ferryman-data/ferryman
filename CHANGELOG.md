@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.28.4](https://github.com/ferryman-data/ferryman/compare/v0.28.3...v0.28.4) (2026-11-16)
+
+
+### Bug fixes
+
+* **engine:** dropping a pipeline's SQL Server table gives up on a lock ([57a1ef0](https://github.com/ferryman-data/ferryman/commit/57a1ef0c10745b9aa4e4856634a0f169eecb186d))
+* **engine:** the scheduler stops promptly between ticks ([a82c261](https://github.com/ferryman-data/ferryman/commit/a82c2610a112f38c016460af2da618ffa84fbcd9))
+* **web:** a pipeline's run history says when it is being read again ([b05aaf0](https://github.com/ferryman-data/ferryman/commit/b05aaf0212483ca6877c81621536c4f07bc0e1bb))
+* **web:** the API key form says which other boxes a tick moved ([b7b600c](https://github.com/ferryman-data/ferryman/commit/b7b600cd5d8126ea929e2cf6fc639e2f28bdeeef))
+
 ## [0.28.3](https://github.com/ferryman-data/ferryman/compare/v0.28.2...v0.28.3) (2026-11-16)
 
 
