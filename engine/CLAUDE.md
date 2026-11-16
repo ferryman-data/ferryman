@@ -40,7 +40,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
 ## Models and migrations (why: `docs/decisions/engine-data.md`)
 
 - Models live in `db/models/`, using `mapped_column` with explicit `sa.*` types.
-- Every new model is imported in `db/models/__init__.py`, `alembic/env.py` and `tests/conftest.py`.
+- Every new model is imported in `db/models/__init__.py`, which alembic and the tests' `create_all` import; `tests/test_models_registry.py` fails on one that isn't.
 - Timestamps take both `default=lambda: datetime.now(timezone.utc)` and `server_default=sa.func.now()`.
 - Types are dialect-agnostic (`sa.JSON`, `sa.Uuid`), never `JSONB` or `UUID(as_uuid=True)`.
 - Migrations are hand-written and sequential (`0036` next). `tests/connectors/test_migrations.py` fails on any model the migrations don't match.

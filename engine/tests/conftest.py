@@ -9,19 +9,8 @@ from sqlalchemy.orm import Session
 
 import ferryman.api.security as security
 from ferryman.db.base import Base
-from ferryman.db.models.alert import AlertChannel, AlertDelivery  # noqa: F401
-from ferryman.db.models.api_key import ApiKey  # noqa: F401
-from ferryman.db.models.audit import AuditEvent  # noqa: F401
-from ferryman.db.models.cloud_credential import CloudCredential  # noqa: F401
 from ferryman.db.models.connection import Connection
-from ferryman.db.models.pipeline import Pipeline  # noqa: F401
-from ferryman.db.models.pipeline_run import PipelineRun  # noqa: F401
-from ferryman.db.models.pipeline_slot import PipelineSlot  # noqa: F401
-from ferryman.db.models.role import Role  # noqa: F401
-from ferryman.db.models.run_claim import RunClaim  # noqa: F401
-from ferryman.db.models.secret import Secret  # noqa: F401
 from ferryman.db.models.tenant import Tenant
-from ferryman.db.models.user import User  # noqa: F401
 
 # Production's argon2 costs about 65 ms a hash and as much to verify, and most API tests make users
 # and sign in: it was half the API suite's time (321 s to 181 s). Tests hash with the cheapest
