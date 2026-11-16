@@ -2,6 +2,7 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
+import sqlalchemy as sa
 from sqlalchemy.orm import Session
 from tests.api.conftest import login
 
@@ -311,7 +312,7 @@ def test_changing_access_is_audited_by_field_name(admin, api_engine):
     conn = _connection(admin)
     admin.patch(f"/connections/{conn['id']}", json={"name": conn["name"], "config": CFG, "access_roles": []})
     with Session(api_engine) as s:
-        event = s.query(AuditEvent).filter_by(action="connection.update").one()
+        event = s.scalars(sa.select(AuditEvent).filter_by(action="connection.update")).one()
     assert "access_roles" in event.detail["fields"]
 
 
