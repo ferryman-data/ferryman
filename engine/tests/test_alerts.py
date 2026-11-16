@@ -621,6 +621,30 @@ def test_an_unexpected_error_is_a_counted_attempt_and_does_not_hold_up_the_rest(
     log.exception.assert_called_once()
 
 
+def test_a_delivery_deleted_while_its_send_fails_does_not_hold_up_the_rest(session, tenant, mocker):
+    # After an unexpected error the pass rolls back and reads the delivery again. One deleted
+    # meanwhile read as None and raised AttributeError out of the pass, leaving those after it
+    # unsent.
+    c = _channel(session, tenant)
+    gone = _pending(session, tenant, c)
+    other = _channel(session, tenant, "other")
+    fine = _pending(session, tenant, other)
+    mocker.patch("ferryman.alerts.log")
+
+    def send(url, body):
+        if send.calls == 0:
+            send.calls += 1
+            session.execute(sa.delete(AlertDelivery).where(AlertDelivery.id == gone))
+            session.commit()
+            raise ValueError("URL can't contain control characters")
+
+    send.calls = 0
+    _deliver(session, send)
+
+    assert session.get(AlertDelivery, gone) is None
+    assert session.get(AlertDelivery, fine).status == "sent"
+
+
 def test_a_url_with_spaces_or_a_bad_port_is_refused_before_it_is_stored():
     for url in ("https://exa mple.com/x", "https://example.com/a\nb", "https://example.com:abc/x"):
         with pytest.raises(SendError) as exc:
