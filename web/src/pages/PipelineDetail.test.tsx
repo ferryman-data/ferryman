@@ -44,6 +44,10 @@ const pipeline = {
   read_config: null,
   schedule_type: 'FIXED_INTERVAL',
   schedule_config: { interval_seconds: 900 },
+  max_retries: 3,
+  retry_delay_seconds: 60,
+  type_change: 'STOP',
+  columns_not_in_source: [],
   status: 'ACTIVE',
 } as Pipeline
 
@@ -185,6 +189,7 @@ describe('PipelineDetail', () => {
       'Read',
       'Write',
       'Delete',
+      'Type changes',
       'Primary key',
       'Cursor',
       'Copied',
@@ -228,7 +233,7 @@ describe('PipelineDetail', () => {
     await waitFor(() => expect(screen.getByText('Demo')).toBeInTheDocument())
     const group = (name: string) =>
       [...screen.getByRole('region', { name }).querySelectorAll('dt')].map((d) => d.textContent)
-    expect(group('Behavior')).toEqual(['Read', 'Write', 'Delete'])
+    expect(group('Behavior')).toEqual(['Read', 'Write', 'Delete', 'Type changes'])
     expect(group('Columns')).toEqual(['Primary key', 'Cursor', 'Copied'])
     expect(group('Schedule')).toEqual(['Runs', 'Time limit', 'Retries'])
     for (const name of ['Behavior', 'Columns', 'Schedule'])

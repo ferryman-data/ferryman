@@ -330,16 +330,15 @@ export interface Pipeline {
   run_timeout_seconds?: number | null
   // The most rows one run of an INCREMENTAL pipeline reads; null: no cap.
   max_rows_per_run?: number | null
-  // How often a failed run is retried, and the wait before the first retry, doubled each time;
-  // absent from a server before they could be set.
-  max_retries?: number
-  retry_delay_seconds?: number
+  // How often a failed run is retried, and the wait before the first retry, doubled each time.
+  max_retries: number
+  retry_delay_seconds: number
   // Set while a capped read hasn't reached the end yet; null otherwise.
   backfill?: Backfill | null
-  // STOP or REBUILD; absent from a server before the setting existed.
-  type_change?: string
+  // STOP or REBUILD.
+  type_change: string
   // The destination's columns the source no longer has, as the latest run found them.
-  columns_not_in_source?: string[]
+  columns_not_in_source: string[]
   status: string
   last_run?: { id: string; status: string; queued_at: string | null; completed_at: string | null } | null
   next_run?: NextRun | null

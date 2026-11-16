@@ -37,6 +37,10 @@ const pipeline = {
   read_config: null,
   schedule_type: 'FIXED_INTERVAL',
   schedule_config: { interval_seconds: 900 },
+  max_retries: 3,
+  retry_delay_seconds: 60,
+  type_change: 'STOP',
+  columns_not_in_source: [],
   status: 'ACTIVE',
 } as Pipeline
 
