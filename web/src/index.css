@@ -68,6 +68,8 @@
   --surface: #151b23;
   --surface-2: #1b222c;
   --surface-3: #242d39;
+  /* A segmented control's chosen segment (components/Segmented), raised off its track. */
+  --segment-on: #2b3542;
   --border: #212934;
   --border-strong: #323c4a;
   /* The outline of a surface that stands on the page or floats over it (card, table, metric
@@ -215,6 +217,7 @@
   --surface: #ffffff;
   --surface-2: #f4f6f9;
   --surface-3: #e6eaf0;
+  --segment-on: #fff;
   --border: #e2e6ec;
   --border-strong: #c3cad5;
   --border-container: #cdd4de;
@@ -696,6 +699,7 @@ textarea:disabled {
   --surface: var(--night-bg);
   --surface-2: var(--night-raised);
   --surface-3: var(--night-border-strong);
+  --segment-on: var(--night-border-strong);
   --border: var(--night-border);
   --border-strong: var(--night-border-strong);
   --border-container: var(--night-border-strong);
@@ -1462,7 +1466,7 @@ table.grid td.last-run {
 .form
   label:not(.option-card):not(.toggle-field):not(.field-label):not(.radio-inline):not(.perm):not(
     .radio-block
-  ),
+  ):not(.seg-option),
 .form .field {
   display: flex;
   flex-direction: column;
@@ -2321,7 +2325,7 @@ table.grid td.last-run {
   line-height: var(--lh-base);
   font-weight: var(--fw-semibold);
 }
-/* Field tooltip */
+/* A field's name, and its help under the control (components/FieldHelp), always shown. */
 .field-name {
   display: inline-flex;
   align-items: center;
@@ -2330,92 +2334,77 @@ table.grid td.last-run {
 .field-label {
   cursor: pointer;
 }
-/* The tip is placed against its whole field, not the icon: from the icon, a 280px tip beside a
-   short label (Password, User) ran past the edge of a phone screen. */
-.tip-wrap {
-  display: inline-flex;
-}
-.form .field,
-.form fieldset.enum-field {
-  position: relative;
-}
-.tip {
-  display: inline-flex;
-  padding: 0;
-  background: none;
-  border: 0;
-  border-radius: var(--radius-sm);
+.field-help {
+  margin: 0;
   color: var(--muted);
-  cursor: help;
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
+  font-weight: var(--fw-regular);
 }
-.tip svg {
-  width: var(--icon-sm);
-  height: var(--icon-sm);
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.5;
-  stroke-linecap: round;
+/* An invalid field is outlined in --danger, its message directly under it (aria-describedby). */
+input[aria-invalid='true'] {
+  border-color: var(--danger);
 }
-.tip:hover {
-  color: var(--text);
-}
-/* Shown on hover and focus, so keyboard and touch (a tap focuses) reach it too. Hidden with
-   visibility, not display: aria-describedby still reads hidden text. */
-.tip-text {
-  position: absolute;
-  left: 0;
-  bottom: calc(100% + var(--space-2));
-  z-index: 10;
-  width: max-content;
-  max-width: min(280px, 100%);
-  padding: var(--space-2) var(--space-3);
-  background: var(--surface-3);
-  color: var(--text);
+
+/* Two or three short choices (components/Segmented): radios under segments, the chosen one
+   raised; the focus ring is drawn on the segment, as the switch draws it on its track. */
+.segmented {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: calc(var(--space-1) / 2);
+  padding: calc(var(--space-1) / 2);
+  background: var(--surface-2);
   border: 1px solid var(--border-container);
   border-radius: var(--radius-md);
+}
+/* A segmented control in a field pair, under its word like the labels beside it. */
+.seg-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
   font-size: var(--fs-sm);
-  font-weight: var(--fw-regular);
   line-height: var(--lh-sm);
-  white-space: normal;
-  box-shadow: var(--shadow-overlay);
-  visibility: hidden;
-  opacity: 0;
-  pointer-events: none;
+  font-weight: var(--fw-medium);
+  color: var(--text-2);
+}
+.seg-option {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  height: calc(var(--h-md) - 6px);
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-sm);
+  color: var(--text-2);
+  font-size: var(--fs-base);
+  line-height: var(--lh-base);
+  font-weight: var(--fw-medium);
+  white-space: nowrap;
+  cursor: pointer;
   transition:
-    opacity var(--t),
-    visibility var(--t);
+    background var(--t),
+    color var(--t);
 }
-/* The narrow right-hand field of a pair (Port, Schema) opens its tip leftwards, over its
-   neighbor, at the full width. */
-.field-pair > :last-child .tip-text {
-  left: auto;
-  right: 0;
-  max-width: 280px;
+.seg-option:hover {
+  color: var(--text);
 }
-/* It stays while the pointer is on it, and across the gap to it (WCAG 1.4.13): shown, it takes
-   the pointer, and its ::after covers the way down to the button. The tip sits above the whole
-   field and the button inside the field's label line, so the bridge is the gap and that line:
-   the gap alone stopped a pixel short of the button, and the tip closed on the way up. */
-.tip-text::after {
-  content: '';
+.seg-option.on {
+  background: var(--segment-on);
+  color: var(--text);
+  box-shadow: var(--shadow-sm);
+}
+.seg-option input {
   position: absolute;
-  left: 0;
-  right: 0;
-  top: 100%;
-  height: calc(var(--space-2) + var(--lh-sm));
-}
-.tip:hover + .tip-text,
-.tip:focus + .tip-text,
-.tip-text:hover {
-  visibility: visible;
-  opacity: 1;
-  pointer-events: auto;
-}
-/* Put away with Escape (FieldTip), until the pointer or focus leaves. */
-.tip-wrap.dismissed .tip-text {
-  visibility: hidden;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
   opacity: 0;
-  pointer-events: none;
+  cursor: pointer;
+}
+.seg-option:has(input:focus-visible) {
+  outline: var(--focus-ring) solid var(--accent);
+  outline-offset: var(--focus-offset);
 }
 
 /* Enum (radio-group) fields */
@@ -2547,13 +2536,20 @@ table.grid td.last-run {
   accent-color: var(--accent);
 }
 
-/* Toggle-switch field (yes/no enums). Label sits above the control, matching the
-   other form labels; the switch's own track is the visible control. */
-.form .toggle-field {
+.toggle-text {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  gap: var(--space-2);
+  gap: var(--space-1);
+  min-width: 0;
+}
+/* A switch row (the Harbor board's): the setting's name, with its help under it, at the start and
+   the switch at the end. */
+.form .toggle-field {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
   cursor: pointer;
   font-size: var(--fs-sm);
   line-height: var(--lh-sm);
@@ -3877,9 +3873,10 @@ td.empty .empty-action {
 /* The .toggle-field rule is scoped to .form; the modal reuses the control. */
 .modal label.toggle-field {
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--space-2);
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
   cursor: pointer;
   font-size: var(--fs-sm);
   line-height: var(--lh-sm);
@@ -4247,6 +4244,10 @@ table.grid td.center {
    in the system's own colors. A status dot keeps its own color, which is the data; its status is
    in words beside it. */
 @media (forced-colors: active) {
+  /* The chosen segment is told by its fill, which forced colors drop. */
+  .seg-option.on {
+    outline: 2px solid Highlight;
+  }
   /* Decoration only, and its fills are not system colors. */
   .app-waves {
     display: none;

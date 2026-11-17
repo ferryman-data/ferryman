@@ -242,7 +242,7 @@ describe('ConnectionForm single page', () => {
     expect(screen.getByText('Create connection')).not.toBeDisabled()
   })
 
-  it('renders a tooltip for fields that declare a description', () => {
+  it('shows the help of a field that declares a description under it', () => {
     const withDesc: ConnectorCatalogEntry[] = [
       {
         name: 'postgres',
@@ -258,13 +258,12 @@ describe('ConnectionForm single page', () => {
     ]
     render(<ConnectionForm catalog={withDesc} onCreated={() => {}} onCancel={() => {}} />)
     fireEvent.click(screen.getByRole('button', { name: /postgres/ }))
-    expect(screen.getByRole('tooltip')).toHaveTextContent('Database server hostname.')
+    expect(screen.getByText('Database server hostname.')).toHaveClass('field-help')
   })
 
-  // UX-15: the tip was a hover-only <span> keyboard and touch users couldn't open, carried a
-  // native title on top of the custom one, and its text sat inside the label, so the input's
-  // name was "Host * ⓘ Database server hostname or IP address."
-  it('makes the tip a focusable button and keeps its text out of the field name', () => {
+  // UX-15: the help's text sat inside the label, so the input's name was "Host * ⓘ Database server
+  // hostname or IP address." It is under the field now, its description, never its name.
+  it('keeps the help out of the field name and makes it the field description', () => {
     const withDesc: ConnectorCatalogEntry[] = [
       {
         name: 'postgres',
@@ -280,9 +279,6 @@ describe('ConnectionForm single page', () => {
     ]
     render(<ConnectionForm catalog={withDesc} onCreated={() => {}} onCancel={() => {}} />)
     fireEvent.click(screen.getByRole('button', { name: /postgres/ }))
-    const tip = screen.getByRole('button', { name: 'About Host' })
-    expect(tip).toHaveAttribute('type', 'button')
-    expect(tip).toHaveAccessibleDescription('Database server hostname.')
     expect(document.querySelector('[title]')).toBeNull()
     const input = screen.getByRole('textbox', { name: 'Host' })
     expect(input).toBeRequired()
