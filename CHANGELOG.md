@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.28.5](https://github.com/ferryman-data/ferryman/compare/v0.28.4...v0.28.5) (2026-11-17)
+
+
+### Bug fixes
+
+* a restart from a past run lists each watermark once ([b8c32a6](https://github.com/ferryman-data/ferryman/commit/b8c32a6000b062f80f96615a2e1b23beca242ec1))
+* **web:** the restart dialog offers a past watermark, not a past run ([0f2efc0](https://github.com/ferryman-data/ferryman/commit/0f2efc05fa8d5e672cc7d94429c54997950defdd))
+
 ## [0.28.4](https://github.com/ferryman-data/ferryman/compare/v0.28.3...v0.28.4) (2026-11-16)
 
 
