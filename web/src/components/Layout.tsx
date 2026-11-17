@@ -196,7 +196,7 @@ export default function Layout() {
   // In the rail a link is only its icon: its name shows beside it, on hover and keyboard focus.
   const rail = useMatches(RAIL_QUERY)
   const navId = useId()
-  // The page's marker moves to the new page's link (index.css, .nav-mark).
+  // The marker moves to the new page's link (index.css, .nav-mark).
   const navRef = useMarkSlide<HTMLElement>(pathname)
   const themeLabel = theme === 'dark' ? 'Light mode' : 'Dark mode'
 
@@ -339,6 +339,8 @@ export default function Layout() {
           <span className="brand-name">Ferryman</span>
         </div>
         <nav ref={navRef}>
+          {/* The one marker of the page's link, placed and moved by useMarkSlide. */}
+          <span className="nav-mark" aria-hidden="true" />
           {navSectionsFor(user?.permissions).map((section, si) => {
             // Each section is a list named by its heading, which the rail hides but keeps.
             const headingId = section.name && `${navId}-${section.name.toLowerCase()}`
@@ -362,15 +364,10 @@ export default function Layout() {
                         }}
                         className={({ isActive }) => (isActive ? 'nav-item active' : 'nav-item')}
                       >
-                        {({ isActive }) => (
-                          <>
-                            {isActive && <span className="nav-mark" aria-hidden="true" />}
-                            <svg className="nav-icon" viewBox="0 0 24 24" aria-hidden="true">
-                              <path d={n.d} />
-                            </svg>
-                            <span className="nav-label">{n.label}</span>
-                          </>
-                        )}
+                        <svg className="nav-icon" viewBox="0 0 24 24" aria-hidden="true">
+                          <path d={n.d} />
+                        </svg>
+                        <span className="nav-label">{n.label}</span>
                       </NavLink>
                     )
                     return (

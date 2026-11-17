@@ -41,6 +41,7 @@ afterEach(() => {
   if (offsetTop) Object.defineProperty(HTMLElement.prototype, 'offsetTop', offsetTop)
   delete (HTMLElement.prototype as { animate?: unknown }).animate
   vi.unstubAllGlobals()
+  vi.restoreAllMocks()
 })
 
 const moves = () =>
@@ -77,6 +78,34 @@ describe('useRowSlide', () => {
     const { rerender } = render(<Rows keys={['a', 'b']} />)
     rerender(<Rows keys={['a', 'b']} />)
     expect(animate).not.toHaveBeenCalled()
+  })
+
+  it('starts a re-sort mid-slide from where each row is drawn, and stops the old slide', () => {
+    const { rerender } = render(<Rows keys={['a', 'b', 'c']} />)
+    rerender(<Rows keys={['c', 'b', 'a']} />)
+    // Halfway: a, laid out at the bottom, is drawn a row above it; c, at the top, a row below.
+    const drawn: Record<string, string> = {
+      a: `matrix(1, 0, 0, 1, 0, ${-ROW})`,
+      c: `matrix(1, 0, 0, 1, 0, ${ROW})`,
+    }
+    const style = window.getComputedStyle
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((el) => {
+      const row = (el as HTMLElement).dataset?.row
+      return row ? ({ transform: drawn[row] ?? 'none' } as CSSStyleDeclaration) : style(el)
+    })
+    const cancel = vi.fn()
+    Object.defineProperty(HTMLElement.prototype, 'getAnimations', {
+      configurable: true,
+      value: () => [{ cancel }],
+    })
+    animate.mockReset()
+    rerender(<Rows keys={['a', 'b', 'c']} />)
+    delete (HTMLElement.prototype as { getAnimations?: unknown }).getAnimations
+    expect(moves()).toEqual([
+      ['a', `translateY(${ROW}px)`],
+      ['c', `translateY(${-ROW}px)`],
+    ])
+    expect(cancel).toHaveBeenCalledTimes(3)
   })
 
   it('moves nothing with reduced motion', () => {

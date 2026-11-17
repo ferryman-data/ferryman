@@ -1,43 +1,48 @@
 import { useLayoutEffect, useRef } from 'react'
-import { ease, enterMs, reducedMotion } from './motion'
 
-// Where the marker is, inside its container's content: a scroll of the container isn't a move.
-function place(box: HTMLElement): number | null {
+// Puts the menu's one marker (`.nav-mark`) on the current page's link (`aria-current="page"`).
+// It moves by its CSS transition, which starts from wherever the marker is drawn, so a page
+// chosen mid-slide carries on from there. Measured from the link, which never moves, and inside
+// the container's content, so a scroll isn't a move. The first placement, one after a page no
+// link marks, and a resize (the rail, the drawer) are instant: arriving and a change of layout
+// aren't moves.
+function place(box: HTMLElement, instant: boolean) {
   const mark = box.querySelector<HTMLElement>('.nav-mark')
-  if (!mark) return null
-  return mark.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop
+  if (!mark) return
+  const link = box.querySelector<HTMLElement>('[aria-current="page"]')
+  if (!link) {
+    mark.hidden = true
+    mark.style.transform = ''
+    return
+  }
+  const top = link.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop
+  const to = `translateY(${top}px)`
+  const arriving = mark.hidden || mark.style.transform === ''
+  mark.hidden = false
+  if (!instant && !arriving) {
+    mark.style.transform = to
+    return
+  }
+  mark.style.transition = 'none'
+  mark.style.transform = to
+  // Read the layout so the jump is applied before the transition is given back.
+  void mark.offsetHeight
+  mark.style.transition = ''
 }
 
-// The menu's marker (`.nav-mark`, inside the current page's link) moves from the link it was on
-// to the new one when the page changes, instead of jumping there. Attach the ref to the element
-// holding the links and pass what decides the current link (the path). The first marker, and
-// one after a page no link marks, arrives in place; with reduced motion nothing moves. A resize
-// (the rail, the drawer) measures it again, so a change of layout doesn't read as a move.
+// Attach the ref to the element holding the links and the marker; pass what decides the current
+// link (the path).
 export function useMarkSlide<T extends HTMLElement>(key: string) {
   const box = useRef<T>(null)
-  const before = useRef<number | null>(null)
 
   useLayoutEffect(() => {
-    const el = box.current
-    if (!el) return
-    const was = before.current
-    const now = place(el)
-    before.current = now
-    if (was === null || now === null || Math.abs(was - now) < 1 || reducedMotion()) return
-    const mark = el.querySelector<HTMLElement>('.nav-mark')
-    if (typeof mark?.animate !== 'function') return
-    mark.animate([{ transform: `translateY(${was - now}px)` }, { transform: 'none' }], {
-      duration: enterMs(),
-      easing: ease(),
-    })
+    if (box.current) place(box.current, false)
   }, [key])
 
   useLayoutEffect(() => {
     const el = box.current
     if (!el || typeof ResizeObserver !== 'function') return
-    const observer = new ResizeObserver(() => {
-      before.current = place(el)
-    })
+    const observer = new ResizeObserver(() => place(el, true))
     observer.observe(el)
     return () => observer.disconnect()
   }, [])

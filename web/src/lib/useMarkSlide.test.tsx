@@ -8,9 +8,9 @@ function Menu({ current }: { current: string | null }) {
   const nav = useMarkSlide<HTMLElement>(current ?? '')
   return (
     <nav ref={nav}>
+      <span className="nav-mark" />
       {LINKS.map((k) => (
-        <a key={k} data-link={k}>
-          {k === current && <span className="nav-mark" />}
+        <a key={k} data-link={k} aria-current={k === current ? 'page' : undefined}>
           {k}
         </a>
       ))}
@@ -18,67 +18,88 @@ function Menu({ current }: { current: string | null }) {
   )
 }
 
-// jsdom lays nothing out: each link is 36px below the one before it, and the marker sits on its link.
+// jsdom lays nothing out: each link is 36px below the one before it, the nav at 0.
 const STEP = 36
-const animate = vi.fn()
 const rect = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'getBoundingClientRect')
+const height = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')
+// The transition in force each time the marker's layout is read: read only to make a jump instant.
+let jumps: string[] = []
+let resize: (() => void) | null = null
 
 beforeEach(() => {
-  animate.mockReset()
+  jumps = []
+  resize = null
   Object.defineProperty(HTMLElement.prototype, 'getBoundingClientRect', {
     configurable: true,
     value(this: HTMLElement) {
-      const link = this.closest('[data-link]')
-      const top = link ? LINKS.indexOf(link.getAttribute('data-link')!) * STEP : 0
+      const k = this.getAttribute('data-link')
+      const top = k ? LINKS.indexOf(k) * STEP : 0
       return { top, bottom: top, left: 0, right: 0, width: 0, height: 0, x: 0, y: top } as DOMRect
     },
   })
-  Object.defineProperty(HTMLElement.prototype, 'animate', {
+  Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
     configurable: true,
-    writable: true,
-    value: animate,
+    get(this: HTMLElement) {
+      if (this.classList.contains('nav-mark')) jumps.push(this.style.transition)
+      return 0
+    },
   })
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(cb: () => void) {
+        resize = cb
+      }
+      observe() {}
+      disconnect() {}
+    },
+  )
 })
 
 afterEach(() => {
   if (rect) Object.defineProperty(HTMLElement.prototype, 'getBoundingClientRect', rect)
-  delete (HTMLElement.prototype as { animate?: unknown }).animate
+  if (height) Object.defineProperty(HTMLElement.prototype, 'offsetHeight', height)
   vi.unstubAllGlobals()
 })
 
-const moved = () => animate.mock.calls.map((c) => c[0][0].transform)
+const mark = (c: HTMLElement) => c.querySelector<HTMLElement>('.nav-mark')!
 
 describe('useMarkSlide', () => {
-  it('moves nothing when the first marker arrives', () => {
-    render(<Menu current="b" />)
-    expect(animate).not.toHaveBeenCalled()
+  it('puts the first marker on the page link at once', () => {
+    const { container } = render(<Menu current="b" />)
+    expect(mark(container).style.transform).toBe(`translateY(${STEP}px)`)
+    expect(mark(container).hidden).toBe(false)
+    expect(jumps).toEqual(['none'])
+    expect(mark(container).style.transition).toBe('')
   })
 
-  it('slides the marker from the link it was on to the new one', () => {
-    const { rerender } = render(<Menu current="a" />)
+  it('moves the marker to the new page link by its transition', () => {
+    const { container, rerender } = render(<Menu current="a" />)
     rerender(<Menu current="c" />)
-    expect(moved()).toEqual([`translateY(${-2 * STEP}px)`])
-    rerender(<Menu current="b" />)
-    expect(moved()).toEqual([`translateY(${-2 * STEP}px)`, `translateY(${STEP}px)`])
+    expect(mark(container).style.transform).toBe(`translateY(${2 * STEP}px)`)
+    expect(jumps).toEqual(['none'])
   })
 
-  it('moves nothing when the page changes under the same link', () => {
-    const { rerender } = render(<Menu current="b" />)
+  it('leaves the marker where it is when the page changes under the same link', () => {
+    const { container, rerender } = render(<Menu current="b" />)
     rerender(<Menu current="b" />)
-    expect(animate).not.toHaveBeenCalled()
+    expect(mark(container).style.transform).toBe(`translateY(${STEP}px)`)
+    expect(jumps).toEqual(['none'])
   })
 
-  it('lets a marker arrive in place after a page no link marks', () => {
-    const { rerender } = render(<Menu current="a" />)
+  it('hides the marker on a page no link marks, and puts it back at once', () => {
+    const { container, rerender } = render(<Menu current="a" />)
     rerender(<Menu current={null} />)
+    expect(mark(container).hidden).toBe(true)
     rerender(<Menu current="d" />)
-    expect(animate).not.toHaveBeenCalled()
+    expect(mark(container).hidden).toBe(false)
+    expect(mark(container).style.transform).toBe(`translateY(${3 * STEP}px)`)
+    expect(jumps).toEqual(['none', 'none'])
   })
 
-  it('moves nothing with reduced motion', () => {
-    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('reduce') }))
-    const { rerender } = render(<Menu current="a" />)
-    rerender(<Menu current="c" />)
-    expect(animate).not.toHaveBeenCalled()
+  it('places the marker at once after a resize', () => {
+    render(<Menu current="c" />)
+    resize!()
+    expect(jumps).toEqual(['none', 'none'])
   })
 })

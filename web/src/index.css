@@ -724,8 +724,9 @@ textarea:disabled {
 /* The links in sections, each a list under a quiet heading. A short window scrolls the links,
    never the account actions below them; the padding keeps an edge link's focus ring in view. Its
    own stacking context, so the marker (.nav-mark, z-index -1) passes under every link's text as
-   it slides, never over it. */
+   it slides, never over it, and the box the marker is placed in. */
 .sidebar nav {
+  position: relative;
   isolation: isolate;
   display: flex;
   flex-direction: column;
@@ -780,9 +781,10 @@ textarea:disabled {
   color: var(--muted);
   transition: color var(--t);
 }
-/* Hover fills, as an icon button's does. The page's link is marked by its marker (Layout's
-   .nav-mark: the --highlight fill a chosen row has, and a bar at the sidebar's edge), the accent
-   icon and semibold text. The marker slides to a new page's link (lib/useMarkSlide). */
+/* Hover fills, as an icon button's does. The page's link is marked by the menu's one marker
+   (.nav-mark: the --highlight fill a chosen row has, and a bar at the sidebar's edge) under it, the
+   accent icon and semibold text. lib/useMarkSlide places the marker on the link; its transition
+   moves it there, from wherever it is drawn when a page is chosen mid-slide. */
 .nav-item:not(.active):hover {
   color: var(--text);
   background: var(--surface-2);
@@ -793,11 +795,15 @@ textarea:disabled {
 }
 .nav-mark {
   position: absolute;
-  inset: 0;
+  top: 0;
+  left: var(--space-3);
+  right: var(--space-3);
+  height: var(--h-md);
   z-index: -1;
   border-radius: var(--radius-md);
   background: var(--highlight);
   pointer-events: none;
+  transition: transform var(--dur-enter) var(--ease);
 }
 .nav-mark::before {
   content: '';
@@ -3345,6 +3351,10 @@ td.empty .empty-action {
     flex: 1;
     justify-content: center;
     padding: 0;
+  }
+  .sidebar .nav-mark {
+    left: var(--space-2);
+    right: var(--space-2);
   }
   .sidebar .nav-mark::before {
     left: calc(-1 * var(--space-2));
