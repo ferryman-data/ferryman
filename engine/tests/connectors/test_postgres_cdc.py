@@ -1,5 +1,8 @@
+import threading
+
 import psycopg2
 import pytest
+from psycopg2.extras import REPLICATION_LOGICAL, LogicalReplicationConnection
 
 from ferryman.connectors.sources.postgres import PostgresSource
 from ferryman.enums import Operation, ReadStrategy
@@ -115,7 +118,7 @@ def test_cdc_passes_add_tables_to_wal2json(monkeypatch):
 
     normal = MagicMock()
     ncur = normal.cursor.return_value.__enter__.return_value
-    ncur.fetchone.return_value = (1,)  # slot exists
+    ncur.fetchone.side_effect = [(False,), (1,)]  # the slot is free, and exists
     src._conn = normal
 
     nonce = MagicMock(hex="n")
@@ -133,6 +136,144 @@ def test_cdc_passes_add_tables_to_wal2json(monkeypatch):
 
     _, kwargs = rcur.start_replication.call_args
     assert kwargs["options"]["add-tables"] == "public.orders"
+
+
+def _mocked_drain(monkeypatch, active, start_error=None):
+    from unittest.mock import MagicMock
+
+    import ferryman.connectors.sources.postgres as pgmod
+
+    src = PostgresSource()
+    src._config = {"host": "h", "dbname": "d", "user": "u"}
+    src._schema = "public"
+
+    normal = MagicMock()
+    ncur = normal.cursor.return_value.__enter__.return_value
+    asked = []
+
+    def fetchone():
+        query = ncur.execute.call_args.args[0]
+        if query.startswith("SELECT active"):
+            asked.append("active")
+            return (active[min(asked.count("active"), len(active)) - 1],)
+        asked.append("position")
+        return (1,)
+
+    ncur.fetchone.side_effect = fetchone
+    src._conn = normal
+
+    monkeypatch.setattr(pgmod.uuid, "uuid4", lambda: MagicMock(hex="n"))
+    monkeypatch.setattr(pgmod, "_CDC_SLOT_POLL", 0)
+    repl = MagicMock()
+    rcur = repl.cursor.return_value
+    rcur.start_replication.side_effect = start_error
+    rcur.read_message.return_value = MagicMock(
+        data_start=1,
+        payload='{"action":"M","transactional":false,"prefix":"ferryman","content":"dr_slot_x:n"}',
+    )
+    monkeypatch.setattr(pgmod.psycopg2, "connect", lambda **kw: repl)
+    return src, rcur, asked
+
+
+def test_cdc_waits_for_a_slot_the_last_drain_has_not_released(monkeypatch):
+    src, rcur, asked = _mocked_drain(monkeypatch, [True, True, False])
+
+    list(src.extract("orders", {"slot": "dr_slot_x", "lsn": 12345}))
+
+    # The slot's position is read only once it is free: its holder can still move it.
+    assert asked == ["active", "active", "active", "position"]
+    rcur.start_replication.assert_called_once()
+
+
+def test_cdc_stops_waiting_for_a_slot_another_reader_holds(monkeypatch):
+    import ferryman.connectors.sources.postgres as pgmod
+    from ferryman.errors import PipelineConfigError
+
+    in_use = psycopg2.errors.ObjectInUse('replication slot "dr_slot_x" is active for PID 1')
+    src, rcur, _ = _mocked_drain(monkeypatch, [True], start_error=in_use)
+    monkeypatch.setattr(pgmod, "_CDC_SLOT_WAIT", 0.05)
+
+    with pytest.raises(psycopg2.errors.ObjectInUse) as raised:
+        list(src.extract("orders", {"slot": "dr_slot_x", "lsn": 12345}))
+
+    assert not isinstance(raised.value, PipelineConfigError)
+    rcur.start_replication.assert_called_once()
+
+
+def _hold_new_slot(config, slot):
+    # Made and held on one connection: a holder that started on a slot a drain had just
+    # closed could itself be refused while that drain's walsender let go.
+    holder = psycopg2.connect(connection_factory=LogicalReplicationConnection, **config)
+    cur = holder.cursor()
+    cur.create_replication_slot(slot, slot_type=REPLICATION_LOGICAL, output_plugin="wal2json")
+    created_at = _lsn_to_int(cur.fetchone()[1])
+    cur.start_replication(slot_name=slot, decode=True, options={"format-version": "2"})
+    return holder, cur, created_at
+
+
+def test_cdc_drain_waits_for_the_slot_to_be_released(cdc_pg_config):
+    # A drain's walsender frees the slot a moment after the client closes; the next drain
+    # failed at START_REPLICATION with "replication slot ... is active for PID ...".
+    _exec(cdc_pg_config, "CREATE TABLE public.users (id int PRIMARY KEY, name text)")
+    holder, _, created_at = _hold_new_slot(cdc_pg_config, SLOT)
+    _exec(cdc_pg_config, "INSERT INTO public.users VALUES (1, 'Alice')")
+
+    release = threading.Timer(1.0, holder.close)
+    release.start()
+    try:
+        recs, _, full = _drain_full(cdc_pg_config, {"slot": SLOT, "lsn": created_at})
+    finally:
+        release.join()
+    assert full is False
+    assert [r.data["id"] for r in recs] == [1]
+
+
+def test_cdc_drain_resnapshots_when_the_slot_s_holder_confirms_past_the_checkpoint(cdc_pg_config):
+    # Review of #405: the slot's position was read before the wait, so a holder that
+    # confirmed past the checkpoint as it let go left the run streaming from there with no
+    # snapshot, and row 1 was skipped.
+    _exec(cdc_pg_config, "CREATE TABLE public.users (id int PRIMARY KEY, name text)")
+    holder, cur, created_at = _hold_new_slot(cdc_pg_config, SLOT)
+    _exec(cdc_pg_config, "INSERT INTO public.users VALUES (1, 'Alice')")
+    past_the_insert = _current_lsn(cdc_pg_config)
+
+    def confirm_and_release():
+        cur.send_feedback(flush_lsn=past_the_insert, force=True)
+        holder.close()
+
+    release = threading.Timer(1.0, confirm_and_release)
+    release.start()
+    try:
+        recs, _, full = _drain_full(cdc_pg_config, {"slot": SLOT, "lsn": created_at})
+    finally:
+        release.join()
+    assert full is True
+    assert [r.data["id"] for r in recs] == [1]
+
+
+def test_cdc_drain_fails_on_a_slot_another_reader_holds(cdc_pg_config, monkeypatch):
+    import ferryman.connectors.sources.postgres as pgmod
+    from ferryman.errors import PipelineConfigError
+
+    _exec(cdc_pg_config, "CREATE TABLE public.users (id int PRIMARY KEY, name text)")
+    holder, _, created_at = _hold_new_slot(cdc_pg_config, SLOT)
+    monkeypatch.setattr(pgmod, "_CDC_SLOT_WAIT", 0.5)
+
+    try:
+        with pytest.raises(psycopg2.errors.ObjectInUse) as raised:
+            _drain(cdc_pg_config, {"slot": SLOT, "lsn": created_at})
+    finally:
+        holder.close()
+    assert not isinstance(raised.value, PipelineConfigError)
+
+
+def _current_lsn(config):
+    conn = psycopg2.connect(**config)
+    with conn.cursor() as cur:
+        cur.execute("SELECT (pg_current_wal_lsn() - '0/0'::pg_lsn)::bigint")
+        lsn = cur.fetchone()[0]
+    conn.close()
+    return lsn
 
 
 def test_cdc_only_streams_configured_table(cdc_pg_config):
