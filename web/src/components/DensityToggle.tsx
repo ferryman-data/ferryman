@@ -1,29 +1,23 @@
-import { useDensity, type Density } from '../lib/density'
+import { useDensity } from '../lib/density'
 import { ChosenMark } from './ActionIcons'
 
-const CHOICES: { value: Density; label: string }[] = [
-  { value: 'comfortable', label: 'Comfortable' },
-  { value: 'compact', label: 'Compact' },
-]
-
-// How tall every table's rows are, for the signed-in user: at the end of a list's filter row, and
-// the same choice on every list.
+// How tall every table's rows are, for the signed-in user: one toggle at the end of a list's
+// filter row, pressed for compact rows and not for comfortable ones, and the same choice on every
+// list.
 export default function DensityToggle() {
   const { density, choose } = useDensity()
+  const compact = density === 'compact'
   return (
-    <div className="chip-presets density-toggle" role="group" aria-label="Row density">
-      {CHOICES.map((c) => (
-        <button
-          key={c.value}
-          type="button"
-          className={density === c.value ? 'preset on' : 'preset'}
-          aria-pressed={density === c.value}
-          onClick={() => choose(c.value)}
-        >
-          {density === c.value && <ChosenMark />}
-          {c.label}
-        </button>
-      ))}
+    <div className="chip-presets density-toggle">
+      <button
+        type="button"
+        className={compact ? 'preset on' : 'preset'}
+        aria-pressed={compact}
+        onClick={() => choose(compact ? 'comfortable' : 'compact')}
+      >
+        {compact && <ChosenMark />}
+        Compact
+      </button>
     </div>
   )
 }

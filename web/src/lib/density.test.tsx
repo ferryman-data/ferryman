@@ -11,18 +11,20 @@ afterEach(() => {
 })
 
 describe('row density', () => {
-  it('starts comfortable, and a press makes every table compact and remembers it for this user', () => {
+  it('starts comfortable, and pressing Compact makes every table compact and remembers it for this user', () => {
     loadDensity('u1')
     render(<DensityToggle />)
-    expect(screen.getByRole('button', { name: 'Comfortable' })).toHaveAttribute('aria-pressed', 'true')
+    const toggle = screen.getByRole('button', { name: 'Compact' })
+    expect(toggle).toHaveAttribute('aria-pressed', 'false')
     expect(root()).toBeNull()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Compact' }))
-    expect(screen.getByRole('button', { name: 'Compact' })).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-pressed', 'true')
     expect(root()).toBe('compact')
     expect(localStorage.getItem('dr-density:u1')).toBe('compact')
 
-    fireEvent.click(screen.getByRole('button', { name: 'Comfortable' }))
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-pressed', 'false')
     expect(root()).toBeNull()
     expect(localStorage.getItem('dr-density:u1')).toBe('comfortable')
   })
