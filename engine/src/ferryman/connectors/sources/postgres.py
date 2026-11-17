@@ -29,6 +29,11 @@ _CDC_POLL_TIMEOUT = 1.0
 # deadline only bounds a run whose decoding has stalled (e.g. a huge transaction on another
 # table); such a run checkpoints what it actually received and the next run resumes there.
 _CDC_DRAIN_TIMEOUT = 900.0
+# A drain's walsender lets go of the slot a moment after the client closes, later still while
+# it is decoding a large transaction. The next drain waits this long for it; a slot another
+# reader really holds is still active afterwards, and START_REPLICATION fails the run.
+_CDC_SLOT_WAIT = 30.0
+_CDC_SLOT_POLL = 0.1
 _MARKER_PREFIX = "ferryman"
 # wal2json (format-version 2) emits one JSON change object per message.
 _OP_MAP = {
@@ -472,6 +477,7 @@ class PostgresSource(BaseSource):
             with self._conn.cursor() as cur:
                 cur.execute("SELECT pg_logical_emit_message(false, %s, %s)", (_MARKER_PREFIX, marker))
             self._conn.commit()
+            self._wait_for_slot(slot)
             # Server-side table filter: wal2json only decodes the configured table,
             # not every table's WAL. _parse_change still filters as a correctness backstop.
             rcur.start_replication(
@@ -512,6 +518,17 @@ class PostgresSource(BaseSource):
             self._last_lsn = reached
         finally:
             repl.close()
+
+    def _wait_for_slot(self, slot: str) -> None:
+        deadline = time.monotonic() + _CDC_SLOT_WAIT
+        while True:
+            with self._conn.cursor() as cur:
+                cur.execute("SELECT active FROM pg_replication_slots WHERE slot_name = %s", (slot,))
+                row = cur.fetchone()
+            self._conn.rollback()
+            if row is None or not row[0] or time.monotonic() >= deadline:
+                return
+            time.sleep(_CDC_SLOT_POLL)
 
     def _parse_change(self, obj, stream, schema_name, table) -> list[Record]:
         action = obj.get("action")
