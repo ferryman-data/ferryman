@@ -146,7 +146,7 @@ export default function Overview() {
         </div>
       ) : (
         <>
-          <div className="metric-strip">
+          <div className="metric-cards">
             <RecordTotals stats={stats} />
             {canPipelines && (
               <div className="cell">

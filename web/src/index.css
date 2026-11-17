@@ -2097,13 +2097,31 @@ table.grid td.last-run {
 .metric-strip .cell:first-child {
   border-left: 0;
 }
-.metric-strip .k {
+/* The Overview's figures, each its own card (the Harbor board's metric cards): label, figure and
+   a note, four to a row (its seven as four and three), three below 1024px and two on a phone. */
+.metric-cards {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-4);
+  margin-bottom: var(--space-8);
+}
+.metric-cards .cell {
+  min-width: 0;
+  padding: var(--space-4) var(--space-5);
+  background: var(--surface);
+  border: 1px solid var(--border-container);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+}
+.metric-strip .k,
+.metric-cards .k {
   font-size: var(--fs-sm);
   line-height: var(--lh-sm);
   font-weight: var(--fw-medium);
   color: var(--muted);
 }
-.metric-strip .n {
+.metric-strip .n,
+.metric-cards .n {
   font-size: var(--fs-2xl);
   line-height: var(--lh-2xl);
   font-weight: var(--fw-semibold);
@@ -2111,13 +2129,16 @@ table.grid td.last-run {
   margin-top: var(--space-2);
   font-variant-numeric: tabular-nums;
 }
-.metric-strip .n.ok {
+.metric-strip .n.ok,
+.metric-cards .n.ok {
   color: var(--ok);
 }
-.metric-strip .n.fail {
+.metric-strip .n.fail,
+.metric-cards .n.fail {
   color: var(--danger);
 }
-.metric-strip .sub {
+.metric-strip .sub,
+.metric-cards .sub {
   font-size: var(--fs-sm);
   line-height: var(--lh-sm);
   color: var(--muted);
@@ -3497,6 +3518,11 @@ td.empty .empty-action {
 }
 /* Keep in step with DRAWER_QUERY in components/Layout.tsx. */
 @media (width < 1024px) {
+  .metric-cards {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (width < 1024px) {
   .app {
     flex-direction: column;
   }
@@ -3614,8 +3640,13 @@ td.empty .empty-action {
     border-left: 0;
     background: var(--surface);
   }
-  .metric-strip .cell:last-child:nth-child(odd) {
+  .metric-strip .cell:last-child:nth-child(odd),
+  .metric-cards .cell:last-child:nth-child(odd) {
     grid-column: 1 / -1;
+  }
+  .metric-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-3);
   }
   .field-pair {
     flex-wrap: wrap;

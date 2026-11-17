@@ -147,7 +147,7 @@ describe('Overview metrics', () => {
       'href',
       '/connections/new',
     )
-    expect(document.querySelector('.metric-strip')).toBeNull()
+    expect(document.querySelector('.metric-cards')).toBeNull()
   })
 
   it('points at the first pipeline once a connection exists', async () => {
