@@ -21,6 +21,44 @@ test('pause and resume change the status shown under the title', async ({ page, 
   await expect(page.getByText('Active', { exact: true })).toBeVisible()
 })
 
+test('a past watermark two runs share is offered once, and restarting from it is shown', async ({
+  page,
+  baseURL,
+}) => {
+  const api = await apiAs(baseURL!)
+  const { id, name } = await createPipeline(api)
+  // The second run reads nothing new, so it keeps the first one's watermark.
+  for (const done of [1, 2]) {
+    expect((await api.post(`pipelines/${id}/runs`)).status()).toBe(201)
+    await expect
+      .poll(
+        async () =>
+          (await (await api.get(`pipelines/${id}/runs`)).json()).items.filter(
+            (r: { status: string }) => r.status === 'SUCCEEDED',
+          ).length,
+        { timeout: 60_000 },
+      )
+      .toBe(done)
+  }
+  await signIn(page)
+  await page.goto(`/pipelines/${id}`)
+
+  await page.getByRole('button', { name: `Restart ${name} from…` }).click()
+  const dialog = page.getByRole('dialog', { name: `Restart ${name}` })
+  await dialog.getByRole('radio', { name: /^A past watermark/ }).check()
+  await dialog.getByRole('combobox', { name: 'Watermark to restart from' }).click()
+  const options = page.getByRole('option')
+  await expect(options).toHaveCount(1)
+  await expect(options).toContainText('unchanged by 1 later run')
+  await page.keyboard.press('Escape')
+  await dialog.getByRole('switch', { name: 'Run now' }).uncheck()
+  await dialog.getByRole('button', { name: 'Restart' }).click()
+
+  await expect(
+    page.getByRole('status').filter({ hasText: 'The next run reads past updated_at' }),
+  ).toBeVisible()
+})
+
 test('a restart from the beginning is shown until it is canceled', async ({ page, baseURL }) => {
   const { id, name } = await createPipeline(await apiAs(baseURL!))
   await signIn(page)
