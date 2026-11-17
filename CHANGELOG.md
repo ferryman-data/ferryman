@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.28.6](https://github.com/ferryman-data/ferryman/compare/v0.28.5...v0.28.6) (2026-11-17)
+
+
+### Bug fixes
+
+* a merged restart point keeps the latest stored type, and no two labels read alike ([27fc772](https://github.com/ferryman-data/ferryman/commit/27fc772a6fb434add6aee03ac24eb76c0749b57d))
+* a restart point carries its watermark as text, and later_runs keeps its meaning ([2c98d91](https://github.com/ferryman-data/ferryman/commit/2c98d91777a7023d22e627ff3fe8104dee0fba6d))
+* restart points are only runs stored as the latest checkpoint was ([aa08d85](https://github.com/ferryman-data/ferryman/commit/aa08d85d93f58207591aef607ac29039991edfdb))
+* the restart dialog lists each watermark as stored, and nothing else ([7a63245](https://github.com/ferryman-data/ferryman/commit/7a63245141bc44e48e5a47d10afea9ecca753af7))
+
 ## [0.28.5](https://github.com/ferryman-data/ferryman/compare/v0.28.4...v0.28.5) (2026-11-17)
 
 
