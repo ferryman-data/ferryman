@@ -213,6 +213,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
 - **Stopping and checkpoints:**
   - A run stops on its own logical-message marker, never on an idle timeout.
   - It checkpoints the highest position received, never one read up front.
+  - Before `START_REPLICATION` it waits a bounded time for the slot to read inactive (`_wait_for_slot`, `_CDC_SLOT_WAIT`), then starts regardless: a held slot fails with the server's `ObjectInUse`, retried, never `CONFIG_ERROR`. Never wait or retry for it in a test.
 - Re-snapshot whenever the slot can't replay from the checkpoint: no LSN, a missing slot, or `confirmed_flush_lsn` past the checkpoint. Never key this on `lsn is None` alone.
 - **Event handling:**
   - A key-changing UPDATE emits a DELETE of the old key first. The key is the pipeline's, passed in the CDC state (`key_columns`), never every column of `identity`, which under `REPLICA IDENTITY FULL` is the whole row.
