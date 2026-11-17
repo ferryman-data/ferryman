@@ -1,17 +1,5 @@
 import { useLayoutEffect, useRef } from 'react'
-
-const REDUCED = '(prefers-reduced-motion: reduce)'
-
-// The one duration token a reorder takes: read from the stylesheet, so index.css stays its home.
-function enterMs(): number {
-  const value = getComputedStyle(document.documentElement).getPropertyValue('--dur-enter').trim()
-  const ms = parseFloat(value)
-  return Number.isFinite(ms) ? (value.endsWith('s') && !value.endsWith('ms') ? ms * 1000 : ms) : 180
-}
-
-function ease(): string {
-  return getComputedStyle(document.documentElement).getPropertyValue('--ease').trim() || 'ease-out'
-}
+import { ease, enterMs, reducedMotion } from './motion'
 
 function tops(body: HTMLElement): Map<string, number> {
   const out = new Map<string, number>()
@@ -41,7 +29,7 @@ export function useRowSlide(keys: readonly string[]) {
     // with reduced motion nothing moves. The stylesheet's reduce block can't stop these: they are
     // script animations, not CSS ones.
     if (!was || was.size === 0) return
-    if (typeof window.matchMedia === 'function' && window.matchMedia(REDUCED).matches) return
+    if (reducedMotion()) return
     const options = { duration: enterMs(), easing: ease() }
     el.querySelectorAll<HTMLElement>(':scope > tr[data-row]').forEach((row) => {
       if (typeof row.animate !== 'function') return

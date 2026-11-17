@@ -3,6 +3,7 @@ import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
 import { useTheme } from '../theme'
 import { loadDensity } from '../lib/density'
+import { useMarkSlide } from '../lib/useMarkSlide'
 import { useMatches } from '../lib/useMatches'
 import { useToast } from '../toast/ToastContext'
 import BrandMark from './BrandMark'
@@ -195,6 +196,8 @@ export default function Layout() {
   // In the rail a link is only its icon: its name shows beside it, on hover and keyboard focus.
   const rail = useMatches(RAIL_QUERY)
   const navId = useId()
+  // The page's marker moves to the new page's link (index.css, .nav-mark).
+  const navRef = useMarkSlide<HTMLElement>(pathname)
   const themeLabel = theme === 'dark' ? 'Light mode' : 'Dark mode'
 
   useEffect(() => {
@@ -335,7 +338,7 @@ export default function Layout() {
           <BrandMark size={20} />
           <span className="brand-name">Ferryman</span>
         </div>
-        <nav>
+        <nav ref={navRef}>
           {navSectionsFor(user?.permissions).map((section, si) => {
             // Each section is a list named by its heading, which the rail hides but keeps.
             const headingId = section.name && `${navId}-${section.name.toLowerCase()}`
@@ -359,10 +362,15 @@ export default function Layout() {
                         }}
                         className={({ isActive }) => (isActive ? 'nav-item active' : 'nav-item')}
                       >
-                        <svg className="nav-icon" viewBox="0 0 24 24" aria-hidden="true">
-                          <path d={n.d} />
-                        </svg>
-                        <span className="nav-label">{n.label}</span>
+                        {({ isActive }) => (
+                          <>
+                            {isActive && <span className="nav-mark" aria-hidden="true" />}
+                            <svg className="nav-icon" viewBox="0 0 24 24" aria-hidden="true">
+                              <path d={n.d} />
+                            </svg>
+                            <span className="nav-label">{n.label}</span>
+                          </>
+                        )}
                       </NavLink>
                     )
                     return (
