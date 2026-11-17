@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.29.1](https://github.com/ferryman-data/ferryman/compare/v0.29.0...v0.29.1) (2026-11-17)
+
+
+### Design
+
+* **web:** a list's create button, Refresh and density sit in its card, with a footer ([8cca987](https://github.com/ferryman-data/ferryman/commit/8cca987cca279df8abdbfa4992f2b9372c6fb17b))
+* **web:** finish the Harbor look on every page after a page-by-page check ([23bcac3](https://github.com/ferryman-data/ferryman/commit/23bcac309eb04b8af14cc632b64bde85940191b4))
+* **web:** help under each field, outlined field errors, segmented choices and switch rows ([beef27a](https://github.com/ferryman-data/ferryman/commit/beef27a9a5866e735f6878bc8205979a73f05fa7))
+* **web:** one secondary button, a spinner on busy buttons, and icons on toasts ([a49fd03](https://github.com/ferryman-data/ferryman/commit/a49fd0313edfc133409da27c279b1d7376841cd7))
+* **web:** the Overview's figures are metric cards ([3fea81f](https://github.com/ferryman-data/ferryman/commit/3fea81f833bc3836cf893e936e9e7ec4d7e5cbec))
+
 ## [0.29.0](https://github.com/ferryman-data/ferryman/compare/v0.28.6...v0.29.0) (2026-11-17)
 
 
