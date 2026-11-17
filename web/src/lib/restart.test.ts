@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { canRestart, fromBeginningText, restartText } from './restart'
+import { canRestart, fromBeginningText, restartPointLabel, restartText } from './restart'
 
 describe('restartText', () => {
   it('says what a restart from the beginning reads, by strategy', () => {
@@ -45,5 +45,18 @@ describe('fromBeginningText', () => {
     expect(fromBeginningText('CDC', 'HARD_DELETE')).toMatch(
       /new snapshot.*Rows the source no longer has are deleted from the destination\.$/,
     )
+  })
+})
+
+describe('restartPointLabel', () => {
+  const point = { run_id: 'r1', completed_at: '2026-10-20T10:01:00Z', cursor_value: 41 }
+
+  it('says the watermark and nothing more when no later run left it unchanged', () => {
+    expect(restartPointLabel({ ...point, later_runs: 0 })).toMatch(/ · 41$/)
+  })
+
+  it('counts the later runs that left the watermark where it was', () => {
+    expect(restartPointLabel({ ...point, later_runs: 1 })).toMatch(/ · 41 · unchanged by 1 later run$/)
+    expect(restartPointLabel({ ...point, later_runs: 12 })).toMatch(/ · 41 · unchanged by 12 later runs$/)
   })
 })

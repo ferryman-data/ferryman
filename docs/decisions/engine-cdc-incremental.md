@@ -166,6 +166,15 @@ Not built: emptying the destination first, rewinding CDC to an earlier LSN (the 
 - **Tested** on `_parse_change` alone, with a connection that counts statements: the wal2json image didn't build where this was written, so the CDC end-to-end tests ran only in CI.
 - **Review of #353 (Copilot):** nothing ran an UPDATE through the executor with a pipeline key other than the table's primary key, the case the choice of key is for. `test_cdc_key_change_follows_the_pipeline_s_key_not_the_table_s_end_to_end` does, under `REPLICA IDENTITY FULL` with `email` as the key. Written where the wal2json image didn't build, so CI ran it first.
 
+## Restart points are watermarks, not runs (2026-11-17)
+
+- **Reported by the maintainer,** testing a restart from a past run: the list showed every run, so runs that had moved nothing looked like different places to restart from.
+- **Cause:** `restart_points` returned one point per successful run with a watermark, the latest 20 of the latest 60 runs. A run that reads no rows keeps the watermark before it and still saves a checkpoint, so a pipeline that runs often and moves data seldom offered the same restart twenty times under twenty times of day, and no earlier watermark at all.
+- **Now** it returns the latest 20 distinct watermarks, grouped on the server, from the latest 500 runs. Each is named by the earliest run found holding it (the run that reached it) and carries `later_runs`, how many runs since left it there; the dialog says "unchanged by N later runs", so a run that isn't listed is accounted for.
+- **Kept apart:** a capped part that stopped inside a tie has its neighbor's watermark but restarts differently (`partial_watermark`: the next run reads at it again), so the group's key is the watermark and whether the checkpoint has a `resume`.
+- **Unchanged:** `PUT /pipelines/{id}/restart` still takes any run's id, listed or not; every run in a group restarts the same way.
+- **In Python, not SQL:** `checkpoint_data` is `json`, which neither Postgres nor the tests' SQLite groups by; 500 rows of three columns are read through `ix_pipeline_runs_checkpoint`'s order. Not measured.
+
 ## A drain waits for its slot to be released (2026-11-17)
 
 - **What happened:** CI's `engine` job on #403 failed `test_cdc_drain_does_not_stop_on_a_quiet_stream` at its third drain with `psycopg2.errors.ObjectInUse: replication slot "dr_slot_cdctest" is active for PID 135`; the same test passed on #400 and #401. `_extract_cdc` closes its replication connection when a drain ends, and the server's walsender releases the slot only once it notices, later still while it is decoding a large transaction. A drain started straight after another on the same slot was refused at `START_REPLICATION`. In production that is a FAILED run and a spent attempt (never lost data), most likely when a CDC pipeline is run again at once.

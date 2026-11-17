@@ -348,9 +348,11 @@ class RestartRequest(BaseModel):
 
 
 class RestartPointOut(BaseModel):
+    # The earliest run that holds this watermark, and how many later runs left it where it was.
     run_id: uuid.UUID
     completed_at: datetime | None
     cursor_value: int | float | str
+    later_runs: int
 
 
 class PipelineOut(BaseModel):
