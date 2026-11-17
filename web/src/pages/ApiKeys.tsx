@@ -25,6 +25,7 @@ import EmptyRow from '../components/EmptyRow'
 import ErrorText from '../components/ErrorText'
 import { SkeletonBlock, SkeletonRows } from '../components/Skeleton'
 import DensityToggle from '../components/DensityToggle'
+import RefreshButton from '../components/RefreshButton'
 
 export default function ApiKeys() {
   const can = useCan()
@@ -51,7 +52,7 @@ export default function ApiKeys() {
   const setCreatedBy = (id: string) => setParams(id ? { created_by: id } : {}, { replace: true })
 
   const load = useCallback(() => {
-    api
+    return api
       .listApiKeys()
       .then((k) => {
         setKeys(k)
@@ -59,7 +60,9 @@ export default function ApiKeys() {
       })
       .catch((e) => setErrorFor('keys', loadFailed('API keys', e)))
   }, [setErrorFor])
-  useEffect(load, [load])
+  useEffect(() => {
+    void load()
+  }, [load])
 
   const mayCreate = can('api_keys:create')
 
@@ -148,151 +151,156 @@ export default function ApiKeys() {
 
       {error && <ErrorText>{error}</ErrorText>}
 
-      {(keys?.length ?? 0) > 0 && (
-        <div className="table-filters">
-          <div className="pager-filter">
-            <span>Created by</span>
-            <Select
-              ariaLabel="Filter by creator"
-              value={createdBy}
-              options={[
-                { value: '', label: 'Anyone' },
-                ...creators.map(([id, email]) => ({ value: id, label: email })),
-                ...(createdBy && !creators.some(([id]) => id === createdBy)
-                  ? [{ value: createdBy, label: 'Someone with no keys' }]
-                  : []),
-              ]}
-              onChange={setCreatedBy}
-            />
-          </div>
-          <DensityToggle />
-        </div>
-      )}
-      <div className="table-scroll">
-        <table className="grid">
-          <thead>
-            <tr>
-              <th className="grow">Name</th>
-              {/* Below 1600px these two give way, so a 1280px screen fits the expiry and the actions
-                  without scrolling; the name identifies the key, and Created by is also the filter. */}
-              <th className="wide-col">Key</th>
-              <th className="num">Permissions</th>
-              <th>Addresses</th>
-              <th className="wide-col">Created by</th>
-              <th>Last used</th>
-              <th>Expires</th>
-              <th className="actions-cell" />
-            </tr>
-          </thead>
-          <tbody>
-            {(shown ?? []).map((k) => {
-              const ends = expiryText(k)
-              return (
-                <tr
-                  key={k.id}
-                  className="clickable"
-                  onClick={(e) => {
-                    // A click on the name opens the details by itself; the row must not open them again.
-                    if (!(e.target as HTMLElement).closest('button')) openDetails(k)
-                  }}
-                >
-                  <FullText text={k.name}>
-                    <td className="grow">
-                      <button
-                        type="button"
-                        className="link"
-                        aria-haspopup="dialog"
-                        onClick={() => openDetails(k)}
-                      >
-                        {k.name}
-                      </button>
-                    </td>
-                  </FullText>
-                  <td className="mono wide-col" data-label="Key">
-                    {k.prefix}…
-                  </td>
-                  <td className="num" data-label="Permissions">
-                    {k.permissions.length}
-                  </td>
-                  <td data-label="Addresses">
-                    <span className="cap mono">{addressesText(k.allowed_ips)}</span>
-                  </td>
-                  <td className="wide-col" data-label="Created by">
-                    <FullText text={k.created_by}>
-                      <span className="cap">{k.created_by}</span>
-                    </FullText>
-                  </td>
-                  <td data-label="Last used">{k.last_used_at ? relativeTime(k.last_used_at) : 'Never'}</td>
-                  <td data-label="Expires">
-                    {ends.tone === 'ok' ? (
-                      ends.text
-                    ) : (
-                      <span className={ends.tone === 'expired' ? 'pill fail' : 'pill warn'}>{ends.text}</span>
-                    )}
-                  </td>
-                  <td className="actions-cell" onClick={(e) => e.stopPropagation()}>
-                    <div className="row-actions">
-                      {mayCreate && (
-                        <Tooltip text="Edit the addresses it may be used from">
-                          <button
-                            type="button"
-                            className="btn-icon act-edit"
-                            disabled={busy}
-                            aria-label={`Edit addresses for ${k.name}`}
-                            onClick={() => openLimit(k)}
-                          >
-                            <EditIcon />
-                          </button>
-                        </Tooltip>
-                      )}
-                      {mayCreate && (
-                        <Tooltip text="Rotate: new secret, new expiry, same key">
-                          <button
-                            type="button"
-                            className="btn-icon act-restart"
-                            disabled={busy}
-                            aria-label={`Rotate ${k.name}`}
-                            onClick={() => {
-                              setRotating(k)
-                              setRotateDays(DEFAULT_EXPIRY_DAYS)
-                              setRotateError(null)
-                            }}
-                          >
-                            <RestartIcon />
-                          </button>
-                        </Tooltip>
-                      )}
-                      {can('api_keys:revoke') && (
-                        <DeleteButton
-                          label={`Revoke ${k.name}`}
-                          title="Revoke key"
-                          disabled={busy}
-                          onClick={() => {
-                            setRevokeError(null)
-                            setPendingRevoke(k)
-                          }}
-                        />
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              )
-            })}
-            {status === 'loading' && <SkeletonRows />}
-            {status === 'empty' && createdBy && (
-              <EmptyRow
-                colSpan={8}
-                title="No working or expired keys were made by this person"
-                clear={{ label: 'Show all', onClick: () => setCreatedBy('') }}
+      <div className="list-card">
+        {(keys?.length ?? 0) > 0 && (
+          <div className="table-filters">
+            <div className="pager-filter">
+              <span>Created by</span>
+              <Select
+                ariaLabel="Filter by creator"
+                value={createdBy}
+                options={[
+                  { value: '', label: 'Anyone' },
+                  ...creators.map(([id, email]) => ({ value: id, label: email })),
+                  ...(createdBy && !creators.some(([id]) => id === createdBy)
+                    ? [{ value: createdBy, label: 'Someone with no keys' }]
+                    : []),
+                ]}
+                onChange={setCreatedBy}
               />
-            )}
-            {status === 'empty' && !createdBy && (
-              <EmptyRow colSpan={8} title="No API keys">
-                Create one to call the API from a script or CI job.
-              </EmptyRow>
-            )}
-          </tbody>
-        </table>
+            </div>
+            <DensityToggle />
+            <RefreshButton what="API keys" onRefresh={load} />
+          </div>
+        )}
+        <div className="table-scroll">
+          <table className="grid">
+            <thead>
+              <tr>
+                <th className="grow">Name</th>
+                {/* Below 1600px these two give way, so a 1280px screen fits the expiry and the actions
+                  without scrolling; the name identifies the key, and Created by is also the filter. */}
+                <th className="wide-col">Key</th>
+                <th className="num">Permissions</th>
+                <th>Addresses</th>
+                <th className="wide-col">Created by</th>
+                <th>Last used</th>
+                <th>Expires</th>
+                <th className="actions-cell" />
+              </tr>
+            </thead>
+            <tbody>
+              {(shown ?? []).map((k) => {
+                const ends = expiryText(k)
+                return (
+                  <tr
+                    key={k.id}
+                    className="clickable"
+                    onClick={(e) => {
+                      // A click on the name opens the details by itself; the row must not open them again.
+                      if (!(e.target as HTMLElement).closest('button')) openDetails(k)
+                    }}
+                  >
+                    <FullText text={k.name}>
+                      <td className="grow">
+                        <button
+                          type="button"
+                          className="link"
+                          aria-haspopup="dialog"
+                          onClick={() => openDetails(k)}
+                        >
+                          {k.name}
+                        </button>
+                      </td>
+                    </FullText>
+                    <td className="mono wide-col" data-label="Key">
+                      {k.prefix}…
+                    </td>
+                    <td className="num" data-label="Permissions">
+                      {k.permissions.length}
+                    </td>
+                    <td data-label="Addresses">
+                      <span className="cap mono">{addressesText(k.allowed_ips)}</span>
+                    </td>
+                    <td className="wide-col" data-label="Created by">
+                      <FullText text={k.created_by}>
+                        <span className="cap">{k.created_by}</span>
+                      </FullText>
+                    </td>
+                    <td data-label="Last used">{k.last_used_at ? relativeTime(k.last_used_at) : 'Never'}</td>
+                    <td data-label="Expires">
+                      {ends.tone === 'ok' ? (
+                        ends.text
+                      ) : (
+                        <span className={ends.tone === 'expired' ? 'pill fail' : 'pill warn'}>
+                          {ends.text}
+                        </span>
+                      )}
+                    </td>
+                    <td className="actions-cell" onClick={(e) => e.stopPropagation()}>
+                      <div className="row-actions">
+                        {mayCreate && (
+                          <Tooltip text="Edit the addresses it may be used from">
+                            <button
+                              type="button"
+                              className="btn-icon act-edit"
+                              disabled={busy}
+                              aria-label={`Edit addresses for ${k.name}`}
+                              onClick={() => openLimit(k)}
+                            >
+                              <EditIcon />
+                            </button>
+                          </Tooltip>
+                        )}
+                        {mayCreate && (
+                          <Tooltip text="Rotate: new secret, new expiry, same key">
+                            <button
+                              type="button"
+                              className="btn-icon act-restart"
+                              disabled={busy}
+                              aria-label={`Rotate ${k.name}`}
+                              onClick={() => {
+                                setRotating(k)
+                                setRotateDays(DEFAULT_EXPIRY_DAYS)
+                                setRotateError(null)
+                              }}
+                            >
+                              <RestartIcon />
+                            </button>
+                          </Tooltip>
+                        )}
+                        {can('api_keys:revoke') && (
+                          <DeleteButton
+                            label={`Revoke ${k.name}`}
+                            title="Revoke key"
+                            disabled={busy}
+                            onClick={() => {
+                              setRevokeError(null)
+                              setPendingRevoke(k)
+                            }}
+                          />
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                )
+              })}
+              {status === 'loading' && <SkeletonRows />}
+              {status === 'empty' && createdBy && (
+                <EmptyRow
+                  colSpan={8}
+                  title="No working or expired keys were made by this person"
+                  clear={{ label: 'Show all', onClick: () => setCreatedBy('') }}
+                />
+              )}
+              {status === 'empty' && !createdBy && (
+                <EmptyRow colSpan={8} title="No API keys">
+                  Create one to call the API from a script or CI job.
+                </EmptyRow>
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
 
       {viewing && (

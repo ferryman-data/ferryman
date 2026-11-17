@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useCan } from '../auth/permissions'
 import { Link, useNavigate } from 'react-router-dom'
 import { api, type Pipeline } from '../api/client'
@@ -26,6 +26,7 @@ import { useMatches } from '../lib/useMatches'
 import { SkeletonRows } from '../components/Skeleton'
 import { useRowSlide } from '../lib/useRowSlide'
 import DensityToggle from '../components/DensityToggle'
+import RefreshButton from '../components/RefreshButton'
 
 // How a pipeline stands, as the Data flow page words it (`standing`): one rule for "failing" and
 // "running" on both.
@@ -96,10 +97,10 @@ export default function Pipelines() {
   const connectionId = url.get('connection')
 
   const beginRequest = useLatestRequest()
-  const load = () => {
+  const load = useCallback(() => {
     // Latest wins: polling overlaps with the reloads an action triggers.
     const isCurrent = beginRequest()
-    api
+    return api
       .listPipelines()
       .then((p) => {
         if (!isCurrent()) return
@@ -109,8 +110,10 @@ export default function Pipelines() {
       .catch((e) => {
         if (isCurrent()) setError(loadFailed('pipelines', e))
       })
-  }
-  useEffect(load, [beginRequest])
+  }, [beginRequest])
+  useEffect(() => {
+    void load()
+  }, [load])
 
   // Follow a queued or running pipeline without a reload; stops once none is in flight.
   usePolling(
@@ -178,156 +181,161 @@ export default function Pipelines() {
         )}
       </div>
       {error && <ErrorText>{error}</ErrorText>}
-      <div className="table-filters">
-        <NameFilter
-          ariaLabel="Filter pipelines by name"
-          value={filter}
-          onChange={(v) => url.set({ name: v })}
-        />
-        <div className="pager-filter">
-          <span>Status</span>
-          <Select
-            ariaLabel="Filter by status"
-            value={standingFilter}
-            placeholder="Any status"
-            options={[
-              { value: '', label: 'Any status' },
-              { value: 'failing', label: 'Failing' },
-              { value: 'running', label: 'Running' },
-              { value: 'paused', label: 'Paused' },
-              { value: 'disabled', label: 'Disabled' },
-            ]}
-            onChange={(v) => url.set({ status: v })}
+      <div className="list-card">
+        <div className="table-filters">
+          <NameFilter
+            ariaLabel="Filter pipelines by name"
+            value={filter}
+            onChange={(v) => url.set({ name: v })}
           />
-        </div>
-        <div className="pager-filter">
-          <span>Connection</span>
-          <Select
-            ariaLabel="Filter by connection"
-            value={connectionId}
-            placeholder="Any connection"
-            options={[{ value: '', label: 'Any connection' }, ...connections]}
-            onChange={(v) => url.set({ connection: v })}
-          />
-        </div>
-        {/* Wherever a heading that sorts is hidden (Read and Write below 1600px, every one on a
-            phone's cards): the same sort, from a list. */}
-        {headingsHidden && (
           <div className="pager-filter">
-            <span>Sort</span>
+            <span>Status</span>
             <Select
-              ariaLabel="Sort pipelines"
-              value={sort ? `${sort.key}:${sort.dir}` : ''}
-              options={SORT_CHOICES}
-              onChange={(v) => {
-                const [key, dir] = v.split(':')
-                url.set({ sort: key || null, dir: dir === 'desc' ? 'desc' : null })
-              }}
+              ariaLabel="Filter by status"
+              value={standingFilter}
+              placeholder="Any status"
+              options={[
+                { value: '', label: 'Any status' },
+                { value: 'failing', label: 'Failing' },
+                { value: 'running', label: 'Running' },
+                { value: 'paused', label: 'Paused' },
+                { value: 'disabled', label: 'Disabled' },
+              ]}
+              onChange={(v) => url.set({ status: v })}
             />
           </div>
-        )}
-        <DensityToggle />
-      </div>
-      <div className="table-scroll">
-        <table className="grid">
-          <thead>
-            <tr>
-              {heading('name', 'Name', 'grow')}
-              <th className="opt-col">Route</th>
-              {heading('read', 'Read', 'wide-col')}
-              {heading('write', 'Write', 'wide-col')}
-              <th className="opt-col">Schedule</th>
-              {heading('last_run', 'Last run')}
-              <th className="actions-cell" />
-            </tr>
-          </thead>
-          <tbody ref={tbody}>
-            {rows.map((p) => (
-              <tr
-                key={p.id}
-                data-row={p.id}
-                className="clickable"
-                onClick={(e) => {
-                  // A click on the name link navigates by itself; the row must not push it again.
-                  if (!(e.target as HTMLElement).closest('a')) navigate(`/pipelines/${p.id}`)
-                }}
-              >
-                <td className="grow">
-                  {/* The status shows only when it isn't the normal one: a column of "Active"
-                      took 84px the route and the name needed at 1280px. */}
-                  <span className="name-cell">
-                    {/* A 24px slot for every row's icon, so the names line up whatever it draws. */}
-                    <span className="icon-slot">
-                      <SourceIcon
-                        connector={p.source_connector}
-                        fileFormat={
-                          (p.read_config?.options as Record<string, unknown> | undefined)?.file_format
-                        }
-                      />
-                    </span>
-                    <FullText text={p.name}>
-                      <Link to={`/pipelines/${p.id}`} className="link">
-                        {p.name}
-                      </Link>
-                    </FullText>
-                    {p.status !== 'ACTIVE' && (
-                      <span className={pipelineStatusClass(p.status)}>{statusLabel(p.status)}</span>
-                    )}
-                  </span>
-                </td>
-                <td className="opt-col card-full" data-label="Route">
-                  <RouteCell
-                    from={p.reads_from ? writesToText(p.reads_from) : p.stream}
-                    to={writesToText(p.writes_to)}
-                  />
-                </td>
-                <td className="wide-col" data-label="Read">
-                  <span className={behaviorTagClass(p.read_strategy)}>{p.read_strategy}</span>
-                </td>
-                <td className="wide-col" data-label="Write">
-                  <span className={behaviorTagClass(p.write_mode)}>{p.write_mode}</span>
-                </td>
-                <td className="opt-col" data-label="Schedule">
-                  {scheduleText(p.schedule_type, p.schedule_config)}
-                </td>
-                <td className="last-run" data-label="Last run">
-                  {p.last_run ? (
-                    <span className="run-when">
-                      <span className={statusClass(p.last_run.status)}>{statusLabel(p.last_run.status)}</span>
-                      <StageProgress status={p.last_run.status} />{' '}
-                      <span className="muted small">{relativeTime(p.last_run.queued_at)}</span>
-                    </span>
-                  ) : (
-                    <span className="muted">Never</span>
-                  )}
-                </td>
-                <td className="actions-cell" onClick={(e) => e.stopPropagation()}>
-                  <PipelineActions pipeline={p} onChanged={load} />
-                </td>
-              </tr>
-            ))}
-            {listStatus(pipelines, error) === 'loading' && <SkeletonRows />}
-            {pipelines && pipelines.length > 0 && shown.length === 0 && (
-              <EmptyRow
-                colSpan={7}
-                title={
-                  needle && !standingFilter && !connectionId
-                    ? `No pipelines match “${filter}”`
-                    : 'No pipelines match these filters'
-                }
-                clear={{
-                  label: filtered && (standingFilter || connectionId) ? 'Clear filters' : 'Clear filter',
-                  onClick: () => url.set({ name: null, status: null, connection: null }),
+          <div className="pager-filter">
+            <span>Connection</span>
+            <Select
+              ariaLabel="Filter by connection"
+              value={connectionId}
+              placeholder="Any connection"
+              options={[{ value: '', label: 'Any connection' }, ...connections]}
+              onChange={(v) => url.set({ connection: v })}
+            />
+          </div>
+          {/* Wherever a heading that sorts is hidden (Read and Write below 1600px, every one on a
+            phone's cards): the same sort, from a list. */}
+          {headingsHidden && (
+            <div className="pager-filter">
+              <span>Sort</span>
+              <Select
+                ariaLabel="Sort pipelines"
+                value={sort ? `${sort.key}:${sort.dir}` : ''}
+                options={SORT_CHOICES}
+                onChange={(v) => {
+                  const [key, dir] = v.split(':')
+                  url.set({ sort: key || null, dir: dir === 'desc' ? 'desc' : null })
                 }}
               />
-            )}
-            {listStatus(pipelines, error) === 'empty' && (
-              <EmptyRow colSpan={7} title="No pipelines yet">
-                Create one to start routing data.
-              </EmptyRow>
-            )}
-          </tbody>
-        </table>
+            </div>
+          )}
+          <DensityToggle />
+          <RefreshButton what="pipelines" onRefresh={load} />
+        </div>
+        <div className="table-scroll">
+          <table className="grid">
+            <thead>
+              <tr>
+                {heading('name', 'Name', 'grow')}
+                <th className="opt-col">Route</th>
+                {heading('read', 'Read', 'wide-col')}
+                {heading('write', 'Write', 'wide-col')}
+                <th className="opt-col">Schedule</th>
+                {heading('last_run', 'Last run')}
+                <th className="actions-cell" />
+              </tr>
+            </thead>
+            <tbody ref={tbody}>
+              {rows.map((p) => (
+                <tr
+                  key={p.id}
+                  data-row={p.id}
+                  className="clickable"
+                  onClick={(e) => {
+                    // A click on the name link navigates by itself; the row must not push it again.
+                    if (!(e.target as HTMLElement).closest('a')) navigate(`/pipelines/${p.id}`)
+                  }}
+                >
+                  <td className="grow">
+                    {/* The status shows only when it isn't the normal one: a column of "Active"
+                      took 84px the route and the name needed at 1280px. */}
+                    <span className="name-cell">
+                      {/* A 24px slot for every row's icon, so the names line up whatever it draws. */}
+                      <span className="icon-slot">
+                        <SourceIcon
+                          connector={p.source_connector}
+                          fileFormat={
+                            (p.read_config?.options as Record<string, unknown> | undefined)?.file_format
+                          }
+                        />
+                      </span>
+                      <FullText text={p.name}>
+                        <Link to={`/pipelines/${p.id}`} className="link">
+                          {p.name}
+                        </Link>
+                      </FullText>
+                      {p.status !== 'ACTIVE' && (
+                        <span className={pipelineStatusClass(p.status)}>{statusLabel(p.status)}</span>
+                      )}
+                    </span>
+                  </td>
+                  <td className="opt-col card-full" data-label="Route">
+                    <RouteCell
+                      from={p.reads_from ? writesToText(p.reads_from) : p.stream}
+                      to={writesToText(p.writes_to)}
+                    />
+                  </td>
+                  <td className="wide-col" data-label="Read">
+                    <span className={behaviorTagClass(p.read_strategy)}>{p.read_strategy}</span>
+                  </td>
+                  <td className="wide-col" data-label="Write">
+                    <span className={behaviorTagClass(p.write_mode)}>{p.write_mode}</span>
+                  </td>
+                  <td className="opt-col" data-label="Schedule">
+                    {scheduleText(p.schedule_type, p.schedule_config)}
+                  </td>
+                  <td className="last-run" data-label="Last run">
+                    {p.last_run ? (
+                      <span className="run-when">
+                        <span className={statusClass(p.last_run.status)}>
+                          {statusLabel(p.last_run.status)}
+                        </span>
+                        <StageProgress status={p.last_run.status} />{' '}
+                        <span className="muted small">{relativeTime(p.last_run.queued_at)}</span>
+                      </span>
+                    ) : (
+                      <span className="muted">Never</span>
+                    )}
+                  </td>
+                  <td className="actions-cell" onClick={(e) => e.stopPropagation()}>
+                    <PipelineActions pipeline={p} onChanged={load} />
+                  </td>
+                </tr>
+              ))}
+              {listStatus(pipelines, error) === 'loading' && <SkeletonRows />}
+              {pipelines && pipelines.length > 0 && shown.length === 0 && (
+                <EmptyRow
+                  colSpan={7}
+                  title={
+                    needle && !standingFilter && !connectionId
+                      ? `No pipelines match “${filter}”`
+                      : 'No pipelines match these filters'
+                  }
+                  clear={{
+                    label: filtered && (standingFilter || connectionId) ? 'Clear filters' : 'Clear filter',
+                    onClick: () => url.set({ name: null, status: null, connection: null }),
+                  }}
+                />
+              )}
+              {listStatus(pipelines, error) === 'empty' && (
+                <EmptyRow colSpan={7} title="No pipelines yet">
+                  Create one to start routing data.
+                </EmptyRow>
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
   )

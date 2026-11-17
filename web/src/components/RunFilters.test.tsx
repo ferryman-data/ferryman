@@ -28,9 +28,11 @@ function clickOption(text: string) {
   fireEvent.click(opt as HTMLElement)
 }
 
+const refresh = () => Promise.resolve()
+
 describe('RunFilters', () => {
   it('omits the pipeline filter when no pipelines are supplied', () => {
-    render(<RunFilters statuses={statuses} status="" onStatus={() => {}} />)
+    render(<RunFilters onRefresh={refresh} statuses={statuses} status="" onStatus={() => {}} />)
     expect(screen.queryByLabelText('Filter by pipeline')).toBeNull()
     expect(screen.getByLabelText('Filter by status')).toBeInTheDocument()
   })
@@ -38,6 +40,7 @@ describe('RunFilters', () => {
   it('shows the pipeline filter when they are', () => {
     render(
       <RunFilters
+        onRefresh={refresh}
         statuses={statuses}
         status=""
         onStatus={() => {}}
@@ -50,7 +53,7 @@ describe('RunFilters', () => {
   })
 
   it('offers an all-statuses escape hatch alongside each status', async () => {
-    render(<RunFilters statuses={statuses} status="" onStatus={() => {}} />)
+    render(<RunFilters onRefresh={refresh} statuses={statuses} status="" onStatus={() => {}} />)
     await open('Filter by status')
     // UX-25: options were raw enums while the table says "Failed".
     expect(optionText()).toEqual(['All statuses', 'Succeeded', 'Failed'])
@@ -58,7 +61,7 @@ describe('RunFilters', () => {
 
   it('reports the chosen status, and empty string for all', async () => {
     const onStatus = vi.fn()
-    render(<RunFilters statuses={statuses} status="" onStatus={onStatus} />)
+    render(<RunFilters onRefresh={refresh} statuses={statuses} status="" onStatus={onStatus} />)
 
     await open('Filter by status')
     clickOption('Failed')
@@ -73,6 +76,7 @@ describe('RunFilters', () => {
     const onPipeline = vi.fn()
     render(
       <RunFilters
+        onRefresh={refresh}
         statuses={statuses}
         status=""
         onStatus={() => {}}

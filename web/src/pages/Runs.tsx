@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useCan } from '../auth/permissions'
 import { api, type CatalogOptions, type Pipeline, type Run } from '../api/client'
 import RunsTable from '../components/RunsTable'
@@ -29,13 +29,12 @@ export default function Runs() {
   const [pipelines, setPipelines] = useState<Pipeline[]>([])
   const [options, setOptions] = useState<CatalogOptions | null>(null)
   const [error, setErrorFor, errors] = useErrorSlots()
-  const [refresh, setRefresh] = useState(0)
   const beginRequest = useLatestRequest()
 
   const asking = [page, pageSize, status, pipelineId].join('|')
-  useEffect(() => {
+  const load = useCallback(() => {
     const isCurrent = beginRequest()
-    api
+    return api
       .listRuns({
         limit: pageSize,
         offset: (page - 1) * pageSize,
@@ -54,7 +53,10 @@ export default function Runs() {
       .finally(() => {
         if (isCurrent()) setAnswered(asking)
       })
-  }, [page, pageSize, status, pipelineId, asking, refresh, beginRequest, setErrorFor])
+  }, [page, pageSize, status, pipelineId, asking, beginRequest, setErrorFor])
+  useEffect(() => {
+    void load()
+  }, [load])
 
   useEffect(() => {
     if (canPipelines)
@@ -70,7 +72,7 @@ export default function Runs() {
 
   // Follow a queued or running run without a reload; stops once none is in flight.
   usePolling(
-    () => setRefresh((n) => n + 1),
+    load,
     (runs ?? []).some((r) => isActive(r.status)),
   )
 
@@ -85,35 +87,38 @@ export default function Runs() {
         </div>
       </div>
       {error && <ErrorText>{error}</ErrorText>}
-      <RunFilters
-        statuses={options?.run_statuses ?? []}
-        status={status}
-        onStatus={(v) => url.set({ status: v, page: null })}
-        pipelines={canPipelines ? pipelines : undefined}
-        pipelineId={pipelineId}
-        onPipeline={(v) => url.set({ pipeline: v, page: null })}
-      />
-      <RunsTable
-        runs={runs}
-        refreshing={runs !== null && answered !== asking}
-        // Its own request's failure only: with the filter's pipelines failed, the table was
-        // headers with no "Loading…" until its runs answered.
-        error={errors.runs ?? null}
-        showPipeline
-        onCanceled={can('pipelines:operate') ? () => setRefresh((n) => n + 1) : undefined}
-        onClearFilters={
-          status || pipelineId ? () => url.set({ status: null, pipeline: null, page: null }) : undefined
-        }
-      />
-      <Pagination
-        page={page}
-        pageSize={pageSize}
-        total={total}
-        busy={runs !== null && answered !== asking}
-        onPage={(n) => url.set({ page: n })}
-        // Back to the first page: a deep page can land past the end of the new paging.
-        onPageSize={(n) => url.set({ size: n, page: null })}
-      />
+      <div className="list-card">
+        <RunFilters
+          statuses={options?.run_statuses ?? []}
+          status={status}
+          onStatus={(v) => url.set({ status: v, page: null })}
+          pipelines={canPipelines ? pipelines : undefined}
+          pipelineId={pipelineId}
+          onPipeline={(v) => url.set({ pipeline: v, page: null })}
+          onRefresh={load}
+        />
+        <RunsTable
+          runs={runs}
+          refreshing={runs !== null && answered !== asking}
+          // Its own request's failure only: with the filter's pipelines failed, the table was
+          // headers with no "Loading…" until its runs answered.
+          error={errors.runs ?? null}
+          showPipeline
+          onCanceled={can('pipelines:operate') ? () => void load() : undefined}
+          onClearFilters={
+            status || pipelineId ? () => url.set({ status: null, pipeline: null, page: null }) : undefined
+          }
+        />
+        <Pagination
+          page={page}
+          pageSize={pageSize}
+          total={total}
+          busy={runs !== null && answered !== asking}
+          onPage={(n) => url.set({ page: n })}
+          // Back to the first page: a deep page can land past the end of the new paging.
+          onPageSize={(n) => url.set({ size: n, page: null })}
+        />
+      </div>
     </div>
   )
 }

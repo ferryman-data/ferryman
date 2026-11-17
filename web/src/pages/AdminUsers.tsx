@@ -20,6 +20,7 @@ import NameFilter from '../components/NameFilter'
 import { useListParams } from '../lib/listParams'
 import { SkeletonRows } from '../components/Skeleton'
 import DensityToggle from '../components/DensityToggle'
+import RefreshButton from '../components/RefreshButton'
 
 export default function AdminUsers() {
   const { user: me } = useAuth()
@@ -45,7 +46,7 @@ export default function AdminUsers() {
   const [resetError, setResetError] = useState<string | null>(null)
 
   const load = useCallback(() => {
-    api
+    return api
       .listUsers()
       .then((u) => {
         setUsers(u)
@@ -53,7 +54,9 @@ export default function AdminUsers() {
       })
       .catch((e) => setErrorFor('users', loadFailed('users', e)))
   }, [setErrorFor])
-  useEffect(load, [load])
+  useEffect(() => {
+    void load()
+  }, [load])
 
   const mine = me?.permissions ?? []
   const canViewRoles = can('roles:view')
@@ -176,105 +179,110 @@ export default function AdminUsers() {
 
       {error && <ErrorText>{error}</ErrorText>}
 
-      <div className="table-filters">
-        <NameFilter
-          word="User"
-          ariaLabel="Filter users by email"
-          value={emailFilter}
-          onChange={(v) => url.set({ email: v })}
-        />
-        <DensityToggle />
-      </div>
-      <div className="table-scroll">
-        <table className="grid">
-          <thead>
-            <tr>
-              <th className="grow">Email</th>
-              <th>Role</th>
-              <th className="actions-cell" />
-            </tr>
-          </thead>
-          <tbody>
-            {shown.map((u) => {
-              const isSelf = u.id === me?.id
-              const beyond = outranks(u)
-              const roleText = u.role_name
-              const options = roleOptions.some((o) => o.value === u.role)
-                ? roleOptions
-                : [...roleOptions, { value: u.role, label: roleText, disabled: true, note: undefined }]
-              return (
-                <tr key={u.id}>
-                  <FullText text={u.email}>
-                    <td className="grow">
-                      {u.email}
-                      {isSelf && <span className="muted small"> · you</span>}
-                    </td>
-                  </FullText>
-                  <td data-label="Role">
-                    {isSelf || beyond || !can('users:set_role') || roles.length === 0 ? (
-                      // The server refuses these; don't offer the control.
-                      <span className="tag">{roleText}</span>
-                    ) : (
-                      <Select
-                        ariaLabel={`Role for ${u.email}`}
-                        value={u.role}
-                        options={options}
-                        onChange={(v) =>
-                          void act(
-                            () => api.setUserRole(u.id, v),
-                            `${u.email}: now ${roles.find((r) => r.id === v)?.name ?? v}`,
-                          )
-                        }
-                      />
-                    )}
-                  </td>
-                  <td className="actions-cell">
-                    <div className="row-actions">
-                      {/* Your own goes through Change password, which asks for the current one. */}
-                      {can('users:update') && !beyond && !isSelf && (
-                        <Tooltip text="Reset password">
-                          <button
-                            type="button"
-                            className="btn-icon"
-                            disabled={busy}
-                            aria-label={`Reset password for ${u.email}`}
-                            onClick={() => openReset(u)}
-                          >
-                            <KeyIcon />
-                          </button>
-                        </Tooltip>
-                      )}
-                      {!isSelf && can('users:delete') && !beyond && (
-                        <DeleteButton
-                          label={`Delete ${u.email}`}
-                          title="Delete user"
-                          disabled={busy}
-                          onClick={() => {
-                            setDeleteError(null)
-                            setPendingDelete(u)
-                          }}
+      <div className="list-card">
+        <div className="table-filters">
+          <NameFilter
+            word="User"
+            ariaLabel="Filter users by email"
+            value={emailFilter}
+            onChange={(v) => url.set({ email: v })}
+          />
+          <DensityToggle />
+          <RefreshButton what="users" onRefresh={load} />
+        </div>
+        <div className="table-scroll">
+          <table className="grid">
+            <thead>
+              <tr>
+                <th className="grow">Email</th>
+                <th>Role</th>
+                <th className="actions-cell" />
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map((u) => {
+                const isSelf = u.id === me?.id
+                const beyond = outranks(u)
+                const roleText = u.role_name
+                const options = roleOptions.some((o) => o.value === u.role)
+                  ? roleOptions
+                  : [...roleOptions, { value: u.role, label: roleText, disabled: true, note: undefined }]
+                return (
+                  <tr key={u.id}>
+                    <FullText text={u.email}>
+                      <td className="grow">
+                        {u.email}
+                        {isSelf && <span className="muted small"> · you</span>}
+                      </td>
+                    </FullText>
+                    <td data-label="Role">
+                      {isSelf || beyond || !can('users:set_role') || roles.length === 0 ? (
+                        // The server refuses these; don't offer the control.
+                        <span className="tag">{roleText}</span>
+                      ) : (
+                        <Select
+                          ariaLabel={`Role for ${u.email}`}
+                          value={u.role}
+                          options={options}
+                          onChange={(v) =>
+                            void act(
+                              () => api.setUserRole(u.id, v),
+                              `${u.email}: now ${roles.find((r) => r.id === v)?.name ?? v}`,
+                            )
+                          }
                         />
                       )}
-                      {/* Keeps Reset password in line with the rows that can be deleted. */}
-                      {(isSelf || beyond) && can('users:delete') && (
-                        <span className="action-slot" aria-hidden="true" />
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              )
-            })}
-            {listStatus(users, errors.users ?? null) === 'loading' && <SkeletonRows />}
-            {users && users.length > 0 && shown.length === 0 && (
-              <EmptyRow
-                colSpan={3}
-                title={`No users match “${emailFilter}”`}
-                clear={{ label: 'Clear filter', onClick: () => url.set({ email: null }) }}
-              />
-            )}
-            {listStatus(users, errors.users ?? null) === 'empty' && <EmptyRow colSpan={3} title="No users" />}
-          </tbody>
-        </table>
+                    </td>
+                    <td className="actions-cell">
+                      <div className="row-actions">
+                        {/* Your own goes through Change password, which asks for the current one. */}
+                        {can('users:update') && !beyond && !isSelf && (
+                          <Tooltip text="Reset password">
+                            <button
+                              type="button"
+                              className="btn-icon"
+                              disabled={busy}
+                              aria-label={`Reset password for ${u.email}`}
+                              onClick={() => openReset(u)}
+                            >
+                              <KeyIcon />
+                            </button>
+                          </Tooltip>
+                        )}
+                        {!isSelf && can('users:delete') && !beyond && (
+                          <DeleteButton
+                            label={`Delete ${u.email}`}
+                            title="Delete user"
+                            disabled={busy}
+                            onClick={() => {
+                              setDeleteError(null)
+                              setPendingDelete(u)
+                            }}
+                          />
+                        )}
+                        {/* Keeps Reset password in line with the rows that can be deleted. */}
+                        {(isSelf || beyond) && can('users:delete') && (
+                          <span className="action-slot" aria-hidden="true" />
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                )
+              })}
+              {listStatus(users, errors.users ?? null) === 'loading' && <SkeletonRows />}
+              {users && users.length > 0 && shown.length === 0 && (
+                <EmptyRow
+                  colSpan={3}
+                  title={`No users match “${emailFilter}”`}
+                  clear={{ label: 'Clear filter', onClick: () => url.set({ email: null }) }}
+                />
+              )}
+              {listStatus(users, errors.users ?? null) === 'empty' && (
+                <EmptyRow colSpan={3} title="No users" />
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
 
       {creating && (

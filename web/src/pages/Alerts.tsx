@@ -21,6 +21,7 @@ import EmptyRow from '../components/EmptyRow'
 import ErrorText from '../components/ErrorText'
 import { SkeletonRows } from '../components/Skeleton'
 import DensityToggle from '../components/DensityToggle'
+import RefreshButton from '../components/RefreshButton'
 
 const FORMATS = [
   { value: 'slack', label: 'Slack', hint: 'A text line; Slack and Mattermost incoming webhooks take it.' },
@@ -91,7 +92,7 @@ export default function Alerts() {
   const asking = [page, pageSize, sentStatus].join('|')
   const loadDeliveries = useCallback(() => {
     const isCurrent = beginRequest()
-    api
+    return api
       .listAlertDeliveries({
         limit: pageSize,
         offset: (page - 1) * pageSize,
@@ -110,7 +111,9 @@ export default function Alerts() {
         if (isCurrent()) setAnswered(asking)
       })
   }, [page, pageSize, sentStatus, asking, beginRequest, setErrorFor])
-  useEffect(loadDeliveries, [loadDeliveries])
+  useEffect(() => {
+    void loadDeliveries()
+  }, [loadDeliveries])
   // A delivery shown Pending is followed without a reload, and the polling stops once none is.
   // More slowly than a run in flight: a send to a webhook that is down waits out a backoff of
   // up to about an hour, and nothing on the row moves in between.
@@ -326,95 +329,98 @@ export default function Alerts() {
       </div>
 
       <h2 className="label">Sent alerts</h2>
-      <div className="table-filters">
-        <div className="pager-filter">
-          <span>Status</span>
-          <Select
-            ariaLabel="Filter sent alerts by status"
-            value={sentStatus}
-            placeholder="Any status"
-            options={[
-              { value: '', label: 'Any status' },
-              { value: 'failed', label: STATUS.failed[1] },
-              { value: 'pending', label: STATUS.pending[1] },
-              { value: 'sent', label: STATUS.sent[1] },
-            ]}
-            onChange={(v) => list.set({ status: v, page: null })}
-          />
+      <div className="list-card">
+        <div className="table-filters">
+          <div className="pager-filter">
+            <span>Status</span>
+            <Select
+              ariaLabel="Filter sent alerts by status"
+              value={sentStatus}
+              placeholder="Any status"
+              options={[
+                { value: '', label: 'Any status' },
+                { value: 'failed', label: STATUS.failed[1] },
+                { value: 'pending', label: STATUS.pending[1] },
+                { value: 'sent', label: STATUS.sent[1] },
+              ]}
+              onChange={(v) => list.set({ status: v, page: null })}
+            />
+          </div>
+          <DensityToggle />
+          <RefreshButton what="sent alerts" onRefresh={loadDeliveries} />
         </div>
-        <DensityToggle />
+        <div className="table-scroll">
+          <table className="grid" aria-busy={(deliveries !== null && answered !== asking) || undefined}>
+            <thead>
+              <tr>
+                <th>When</th>
+                <th>Event</th>
+                <th>Pipeline</th>
+                <th>Channel</th>
+                <th>Status</th>
+                <th className="grow">Message</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(deliveries ?? []).map((d) => {
+                const [pill, label] = STATUS[d.status]
+                return (
+                  <tr key={d.id}>
+                    <td className="mono">{shortWhen(d.created_at)}</td>
+                    <td data-label="Event">{EVENTS[d.event] ?? d.event}</td>
+                    <td data-label="Pipeline">
+                      {d.pipeline_exists && d.pipeline_id ? (
+                        <Link to={`/pipelines/${d.pipeline_id}`} className="link">
+                          {d.pipeline_name}
+                        </Link>
+                      ) : (
+                        // A deleted pipeline's name, unlinked: its page would not load.
+                        (d.pipeline_name ?? '—')
+                      )}
+                    </td>
+                    <td data-label="Channel">{d.channel_name}</td>
+                    <td data-label="Status">
+                      <span className={pill}>{label}</span>
+                      {d.last_error && (
+                        <span className="muted small">
+                          {' '}
+                          · {d.last_error}
+                          {d.status === 'pending' ? `, attempt ${d.attempts}` : ''}
+                        </span>
+                      )}
+                    </td>
+                    <td className="grow card-full" data-label="Message">
+                      <FullText text={d.text}>
+                        <span className="cap">{d.text}</span>
+                      </FullText>
+                    </td>
+                  </tr>
+                )
+              })}
+              {deliveryStatus === 'loading' && <SkeletonRows />}
+              {deliveryStatus === 'empty' &&
+                (sentStatus ? (
+                  <EmptyRow
+                    colSpan={6}
+                    title="No alerts match this filter"
+                    clear={{ label: 'Clear filter', onClick: () => list.set({ status: null, page: null }) }}
+                  />
+                ) : (
+                  <EmptyRow colSpan={6} title="No alerts yet" />
+                ))}
+            </tbody>
+          </table>
+        </div>
+        <Pagination
+          page={page}
+          pageSize={pageSize}
+          total={total}
+          busy={deliveries !== null && answered !== asking}
+          onPage={(n) => list.set({ page: n })}
+          // Back to the first page: a deep page can land past the end of the new paging.
+          onPageSize={(n) => list.set({ size: n, page: null })}
+        />
       </div>
-      <div className="table-scroll">
-        <table className="grid" aria-busy={(deliveries !== null && answered !== asking) || undefined}>
-          <thead>
-            <tr>
-              <th>When</th>
-              <th>Event</th>
-              <th>Pipeline</th>
-              <th>Channel</th>
-              <th>Status</th>
-              <th className="grow">Message</th>
-            </tr>
-          </thead>
-          <tbody>
-            {(deliveries ?? []).map((d) => {
-              const [pill, label] = STATUS[d.status]
-              return (
-                <tr key={d.id}>
-                  <td className="mono">{shortWhen(d.created_at)}</td>
-                  <td data-label="Event">{EVENTS[d.event] ?? d.event}</td>
-                  <td data-label="Pipeline">
-                    {d.pipeline_exists && d.pipeline_id ? (
-                      <Link to={`/pipelines/${d.pipeline_id}`} className="link">
-                        {d.pipeline_name}
-                      </Link>
-                    ) : (
-                      // A deleted pipeline's name, unlinked: its page would not load.
-                      (d.pipeline_name ?? '—')
-                    )}
-                  </td>
-                  <td data-label="Channel">{d.channel_name}</td>
-                  <td data-label="Status">
-                    <span className={pill}>{label}</span>
-                    {d.last_error && (
-                      <span className="muted small">
-                        {' '}
-                        · {d.last_error}
-                        {d.status === 'pending' ? `, attempt ${d.attempts}` : ''}
-                      </span>
-                    )}
-                  </td>
-                  <td className="grow card-full" data-label="Message">
-                    <FullText text={d.text}>
-                      <span className="cap">{d.text}</span>
-                    </FullText>
-                  </td>
-                </tr>
-              )
-            })}
-            {deliveryStatus === 'loading' && <SkeletonRows />}
-            {deliveryStatus === 'empty' &&
-              (sentStatus ? (
-                <EmptyRow
-                  colSpan={6}
-                  title="No alerts match this filter"
-                  clear={{ label: 'Clear filter', onClick: () => list.set({ status: null, page: null }) }}
-                />
-              ) : (
-                <EmptyRow colSpan={6} title="No alerts yet" />
-              ))}
-          </tbody>
-        </table>
-      </div>
-      <Pagination
-        page={page}
-        pageSize={pageSize}
-        total={total}
-        busy={deliveries !== null && answered !== asking}
-        onPage={(n) => list.set({ page: n })}
-        // Back to the first page: a deep page can land past the end of the new paging.
-        onPageSize={(n) => list.set({ size: n, page: null })}
-      />
 
       {creating && (
         <ConfirmDialog

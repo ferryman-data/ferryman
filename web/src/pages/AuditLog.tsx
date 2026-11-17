@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, type AuditEvent } from '../api/client'
 import Pagination from '../components/Pagination'
@@ -26,6 +26,7 @@ import EmptyRow from '../components/EmptyRow'
 import ErrorText from '../components/ErrorText'
 import { SkeletonRows } from '../components/Skeleton'
 import DensityToggle from '../components/DensityToggle'
+import RefreshButton from '../components/RefreshButton'
 
 // A page of the download is the most the API gives at once; past the limit the file says it
 // holds the newest part, and the dates narrow the rest.
@@ -67,9 +68,9 @@ export default function AuditLog() {
   const beginRequest = useLatestRequest()
 
   const asking = JSON.stringify([asked, page, pageSize])
-  useEffect(() => {
+  const load = useCallback(() => {
     const isCurrent = beginRequest()
-    api
+    return api
       .listAudit({ ...asked, limit: pageSize, offset: (page - 1) * pageSize })
       .then((p) => {
         if (!isCurrent()) return
@@ -84,6 +85,9 @@ export default function AuditLog() {
         if (isCurrent()) setAnswered(asking)
       })
   }, [page, pageSize, asked, asking, beginRequest])
+  useEffect(() => {
+    void load()
+  }, [load])
 
   const status = listStatus(events, error)
 
@@ -153,163 +157,166 @@ export default function AuditLog() {
           {download.busy ? 'Preparing…' : 'Download CSV'}
         </button>
       </div>
-      {error && <ErrorText>{error}</ErrorText>}
-      <div className="table-filters">
-        <div className="pager-filter">
-          <span>Area</span>
-          <Select
-            ariaLabel="Filter by area"
-            value={area}
-            options={AUDIT_AREAS}
-            onChange={(v) => url.set({ area: v, page: null })}
-          />
-        </div>
-        <NameFilter
-          word="Who"
-          ariaLabel="Filter by who made the change"
-          value={who}
-          onChange={(v) => url.set({ who: v, page: null })}
-        />
-        <label className="pager-filter">
-          <span>From</span>
-          <input
-            type="date"
-            aria-label="From this day"
-            value={from}
-            max={to || undefined}
-            onChange={(e) => url.set({ from: e.target.value, page: null })}
-          />
-        </label>
-        <label className="pager-filter">
-          <span>To</span>
-          <input
-            type="date"
-            aria-label="To this day"
-            value={to}
-            min={from || undefined}
-            onChange={(e) => url.set({ to: e.target.value, page: null })}
-          />
-        </label>
-        <DensityToggle />
-      </div>
       {/* Beside nothing else it could be about, and there from the start so it is announced. */}
       <p role="status" className={download.failed ? 'error small' : 'muted small'}>
         {download.said}
       </p>
-      <div className="table-scroll">
-        <table className="grid" aria-busy={(events !== null && answered !== asking) || undefined}>
-          <thead>
-            <tr>
-              <th>When</th>
-              <th>Who</th>
-              <th>Action</th>
-              <th className="grow">Target</th>
-              <th>Details</th>
-            </tr>
-          </thead>
-          <tbody>
-            {status === 'loading' && <SkeletonRows />}
-            {status === 'empty' &&
-              (filtered ? (
-                <EmptyRow
-                  colSpan={5}
-                  title="No events match these filters"
-                  clear={{
-                    label: 'Clear filters',
-                    onClick: () => url.set({ area: null, who: null, from: null, to: null, page: null }),
-                  }}
-                />
-              ) : (
-                <EmptyRow colSpan={5} title="No events yet" />
-              ))}
-            {(events ?? []).map((e) => {
-              const detail = detailText(e)
-              const link = targetPage(e)
-              const isOpen = open === e.id
-              const toggle = () => setOpen(isOpen ? null : e.id)
-              return (
-                <Fragment key={e.id}>
-                  <tr className="clickable" onClick={toggle}>
-                    <td className="mono">
-                      <button
-                        type="button"
-                        className="row-toggle"
-                        aria-expanded={isOpen}
-                        aria-controls={`audit-${e.id}`}
-                        onClick={(ev) => {
-                          ev.stopPropagation()
-                          toggle()
-                        }}
-                      >
-                        {shortWhen(e.created_at)}
-                      </button>
-                    </td>
-                    <td data-label="Who">{actorText(e)}</td>
-                    <td data-label="Action">{actionLabel(e.action)}</td>
-                    <FullText text={targetText(e)}>
-                      <td className="grow" data-label="Target">
-                        {link && can(link.needs) ? (
-                          <Link to={link.to} className="link" onClick={(ev) => ev.stopPropagation()}>
-                            {targetText(e)}
-                          </Link>
-                        ) : (
-                          targetText(e)
-                        )}
+      {error && <ErrorText>{error}</ErrorText>}
+      <div className="list-card">
+        <div className="table-filters">
+          <div className="pager-filter">
+            <span>Area</span>
+            <Select
+              ariaLabel="Filter by area"
+              value={area}
+              options={AUDIT_AREAS}
+              onChange={(v) => url.set({ area: v, page: null })}
+            />
+          </div>
+          <NameFilter
+            word="Who"
+            ariaLabel="Filter by who made the change"
+            value={who}
+            onChange={(v) => url.set({ who: v, page: null })}
+          />
+          <label className="pager-filter">
+            <span>From</span>
+            <input
+              type="date"
+              aria-label="From this day"
+              value={from}
+              max={to || undefined}
+              onChange={(e) => url.set({ from: e.target.value, page: null })}
+            />
+          </label>
+          <label className="pager-filter">
+            <span>To</span>
+            <input
+              type="date"
+              aria-label="To this day"
+              value={to}
+              min={from || undefined}
+              onChange={(e) => url.set({ to: e.target.value, page: null })}
+            />
+          </label>
+          <DensityToggle />
+          <RefreshButton what="the audit log" onRefresh={load} />
+        </div>
+        <div className="table-scroll">
+          <table className="grid" aria-busy={(events !== null && answered !== asking) || undefined}>
+            <thead>
+              <tr>
+                <th>When</th>
+                <th>Who</th>
+                <th>Action</th>
+                <th className="grow">Target</th>
+                <th>Details</th>
+              </tr>
+            </thead>
+            <tbody>
+              {status === 'loading' && <SkeletonRows />}
+              {status === 'empty' &&
+                (filtered ? (
+                  <EmptyRow
+                    colSpan={5}
+                    title="No events match these filters"
+                    clear={{
+                      label: 'Clear filters',
+                      onClick: () => url.set({ area: null, who: null, from: null, to: null, page: null }),
+                    }}
+                  />
+                ) : (
+                  <EmptyRow colSpan={5} title="No events yet" />
+                ))}
+              {(events ?? []).map((e) => {
+                const detail = detailText(e)
+                const link = targetPage(e)
+                const isOpen = open === e.id
+                const toggle = () => setOpen(isOpen ? null : e.id)
+                return (
+                  <Fragment key={e.id}>
+                    <tr className="clickable" onClick={toggle}>
+                      <td className="mono">
+                        <button
+                          type="button"
+                          className="row-toggle"
+                          aria-expanded={isOpen}
+                          aria-controls={`audit-${e.id}`}
+                          onClick={(ev) => {
+                            ev.stopPropagation()
+                            toggle()
+                          }}
+                        >
+                          {shortWhen(e.created_at)}
+                        </button>
                       </td>
-                    </FullText>
-                    {/* A sign-in or a create has no details: its phone card showed the label over nothing. */}
-                    <td
-                      className={detail ? 'muted card-full' : 'muted card-hide'}
-                      data-label={detail ? 'Details' : undefined}
-                    >
-                      <FullText text={detail}>
-                        <span className="cap">{detail}</span>
+                      <td data-label="Who">{actorText(e)}</td>
+                      <td data-label="Action">{actionLabel(e.action)}</td>
+                      <FullText text={targetText(e)}>
+                        <td className="grow" data-label="Target">
+                          {link && can(link.needs) ? (
+                            <Link to={link.to} className="link" onClick={(ev) => ev.stopPropagation()}>
+                              {targetText(e)}
+                            </Link>
+                          ) : (
+                            targetText(e)
+                          )}
+                        </td>
                       </FullText>
-                    </td>
-                  </tr>
-                  {isOpen && (
-                    <tr id={`audit-${e.id}`}>
-                      <td colSpan={5}>
-                        <div className="row-open">
-                          <div className="row-detail">
-                            <div className="phases">
-                              <div>
-                                <span className="k">Time</span>
-                                <span className="v">{exactWhen(e.created_at)}</span>
-                              </div>
-                              {e.target_id && (
+                      {/* A sign-in or a create has no details: its phone card showed the label over nothing. */}
+                      <td
+                        className={detail ? 'muted card-full' : 'muted card-hide'}
+                        data-label={detail ? 'Details' : undefined}
+                      >
+                        <FullText text={detail}>
+                          <span className="cap">{detail}</span>
+                        </FullText>
+                      </td>
+                    </tr>
+                    {isOpen && (
+                      <tr id={`audit-${e.id}`}>
+                        <td colSpan={5}>
+                          <div className="row-open">
+                            <div className="row-detail">
+                              <div className="phases">
                                 <div>
-                                  <span className="k">Target id</span>
-                                  <span className="v mono">{e.target_id}</span>
+                                  <span className="k">Time</span>
+                                  <span className="v">{exactWhen(e.created_at)}</span>
+                                </div>
+                                {e.target_id && (
+                                  <div>
+                                    <span className="k">Target id</span>
+                                    <span className="v mono">{e.target_id}</span>
+                                  </div>
+                                )}
+                              </div>
+                              {e.detail && (
+                                <div>
+                                  <div className="sect">Details</div>
+                                  <pre className="err-detail">{JSON.stringify(e.detail, null, 2)}</pre>
                                 </div>
                               )}
                             </div>
-                            {e.detail && (
-                              <div>
-                                <div className="sect">Details</div>
-                                <pre className="err-detail">{JSON.stringify(e.detail, null, 2)}</pre>
-                              </div>
-                            )}
                           </div>
-                        </div>
-                      </td>
-                    </tr>
-                  )}
-                </Fragment>
-              )
-            })}
-          </tbody>
-        </table>
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+        <Pagination
+          page={page}
+          pageSize={pageSize}
+          total={total}
+          busy={events !== null && answered !== asking}
+          onPage={(n) => url.set({ page: n })}
+          // Back to the first page: a deep page can land past the end of the new paging.
+          onPageSize={(n) => url.set({ size: n, page: null })}
+        />
       </div>
-      <Pagination
-        page={page}
-        pageSize={pageSize}
-        total={total}
-        busy={events !== null && answered !== asking}
-        onPage={(n) => url.set({ page: n })}
-        // Back to the first page: a deep page can land past the end of the new paging.
-        onPageSize={(n) => url.set({ size: n, page: null })}
-      />
     </div>
   )
 }

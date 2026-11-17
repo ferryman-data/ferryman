@@ -1350,7 +1350,8 @@ table.grid.col-table input[type='checkbox'] {
 .table-filters .name-filter {
   max-width: 260px;
 }
-/* Row density, last in a list's filter row and pushed to its end. */
+/* Row density and Refresh (components/RefreshButton), last in a list's filter row and pushed to
+   its end, Refresh last. */
 .table-filters .density-toggle {
   margin-left: auto;
 }
@@ -2679,6 +2680,49 @@ table.grid tbody tr:hover td.actions-cell {
   overflow: visible;
   box-shadow: none;
 }
+/* A list in a card (the Harbor style): its filter row along the top, its table, and its pager
+   along the foot, one surface. The table and its frame give their outline, corners and shadow to
+   the card; the frame's corners follow the card's where it is first or last in it, since its
+   scroll clips the rows' fills. Never overflow: hidden on the card: it would cut an open Select's
+   list in the filter row. */
+.list-card {
+  margin-bottom: var(--space-6);
+  background: var(--surface);
+  border: 1px solid var(--border-container);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+}
+.list-card > .table-filters {
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--border);
+}
+.list-card > .table-scroll {
+  border-radius: 0;
+  box-shadow: none;
+}
+.list-card > .table-scroll:first-child {
+  border-top-left-radius: var(--radius-md);
+  border-top-right-radius: var(--radius-md);
+}
+.list-card > .table-scroll:last-child {
+  border-bottom-left-radius: var(--radius-md);
+  border-bottom-right-radius: var(--radius-md);
+}
+.list-card table.grid {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+/* The card's edge or the pager's line ends the table: no second line under the last row. */
+.list-card table.grid > tbody > tr:last-child > td {
+  border-bottom: 0;
+}
+.list-card > .pager {
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  border-top: 1px solid var(--border);
+}
 table.grid td.actions-cell .row-actions {
   display: inline-flex;
   justify-content: flex-end;
@@ -3466,6 +3510,22 @@ td.empty .empty-action {
   .table-filters .density-toggle {
     display: none;
   }
+  /* A phone's rows are cards of their own: the list's card gives up its surface, and the filter
+     row and pager sit on the page as they did. */
+  .list-card {
+    background: none;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .list-card > .table-filters,
+  .list-card > .pager {
+    padding: 0;
+    border: 0;
+  }
+  .list-card > .table-filters {
+    margin-bottom: var(--space-3);
+  }
   /* A label column of 140px left a dialog's values about 150px at 375, and an email broke
      mid-word: each row stacks, its label above its value. The details card stacks already. */
   .kv > div {
@@ -4193,6 +4253,7 @@ table.grid td.center {
     box-shadow: none;
   }
   .card,
+  .list-card,
   table.grid {
     box-shadow: none;
     break-inside: auto;
