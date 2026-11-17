@@ -1,5 +1,7 @@
 import { DisableIcon, EditIcon, EnableIcon, PlusIcon } from '../components/ActionIcons'
 import { TestIcon } from '../components/TestIcons'
+import Segmented from '../components/Segmented'
+import FieldHelp from '../components/FieldHelp'
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, type AlertChannel, type AlertDelivery } from '../api/client'
@@ -467,32 +469,25 @@ export default function Alerts() {
             {/* A hook URL is a credential: whoever has it can post to the channel. */}
             <input
               type="password"
+              aria-describedby="channel-url-help"
               autoComplete="off"
               value={url}
               onChange={(e) => setUrl(e.target.value)}
               placeholder="https://hooks.slack.com/services/…"
             />
           </label>
-          <p className="muted small">https only. It is stored encrypted and never shown again.</p>
-          <fieldset className="modal-field">
+          <FieldHelp id="channel-url-help" text="https only. It is stored encrypted and never shown again." />
+          <fieldset className="modal-field" aria-describedby="channel-format-help">
             <legend>
               <span className="field-name">Format</span>
             </legend>
-            <div className="radio-row">
-              {FORMATS.map((f) => (
-                <label key={f.value} className="radio-inline">
-                  <input
-                    type="radio"
-                    name="format"
-                    value={f.value}
-                    checked={format === f.value}
-                    onChange={() => setFormat(f.value)}
-                  />
-                  {f.label}
-                </label>
-              ))}
-            </div>
-            <span className="muted small">{FORMATS.find((f) => f.value === format)?.hint}</span>
+            <Segmented
+              name="format"
+              value={format}
+              options={FORMATS.map((f) => ({ value: f.value, label: f.label }))}
+              onChange={setFormat}
+            />
+            <FieldHelp id="channel-format-help" text={FORMATS.find((f) => f.value === format)?.hint ?? ''} />
           </fieldset>
         </ConfirmDialog>
       )}

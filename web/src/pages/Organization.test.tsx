@@ -122,7 +122,8 @@ describe('Organization cloud credentials', () => {
     signInAs('ADMIN')
     renderPage()
     const link = await screen.findByRole('link', { name: 'New cloud credential' })
-    expect(link.closest('.section-head')).toHaveTextContent('Cloud credentials')
+    // In the credentials' card, the last of its toolbar.
+    expect(link.closest('.list-card')).toHaveTextContent('Signs in as')
     expect(link.closest('.page-head')).toBeNull()
   })
 

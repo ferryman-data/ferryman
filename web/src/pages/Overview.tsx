@@ -10,6 +10,8 @@ import { useLatestRequest } from '../lib/latest'
 import { isActive } from '../lib/runs'
 import { usePolling } from '../lib/usePolling'
 import ErrorText from '../components/ErrorText'
+import DensityToggle from '../components/DensityToggle'
+import RefreshButton from '../components/RefreshButton'
 
 export default function Overview() {
   const can = useCan()
@@ -29,10 +31,10 @@ export default function Overview() {
   const beginStatsRequest = useLatestRequest()
 
   const loadRuns = useCallback(() => {
-    if (!canRuns) return
+    if (!canRuns) return Promise.resolve()
     // Latest wins, and a successful poll clears an earlier failure of its own.
     const isCurrent = beginRunsRequest()
-    api
+    const runsAnswered = api
       .listRuns({ limit: 50 })
       .then((p) => {
         if (!isCurrent()) return
@@ -44,7 +46,7 @@ export default function Overview() {
       })
     // Reloaded with the runs, so a run that finishes while the page polls moves the totals too.
     const statsCurrent = beginStatsRequest()
-    api
+    const statsAnswered = api
       .runStats()
       .then((s) => {
         if (!statsCurrent()) return
@@ -54,6 +56,8 @@ export default function Overview() {
       .catch((e) => {
         if (statsCurrent()) setErrorFor('stats', loadFailed('the totals', e))
       })
+    // Refresh is busy until both have answered.
+    return Promise.all([runsAnswered, statsAnswered])
   }, [canRuns, beginRunsRequest, beginStatsRequest, setErrorFor])
 
   useEffect(() => {
@@ -170,11 +174,19 @@ export default function Overview() {
           </div>
 
           <h2 className="label">Recent runs{active > 0 ? ` · ${active} in flight` : ''}</h2>
-          <RunsTable
-            runs={fetchedRuns && fetchedRuns.slice(0, 15)}
-            error={errors.runs ?? null}
-            showPipeline
-          />
+          <div className="list-card">
+            <div className="table-filters">
+              <div className="list-actions">
+                <DensityToggle />
+                <RefreshButton what="recent runs" onRefresh={loadRuns} />
+              </div>
+            </div>
+            <RunsTable
+              runs={fetchedRuns && fetchedRuns.slice(0, 15)}
+              error={errors.runs ?? null}
+              showPipeline
+            />
+          </div>
         </>
       )}
     </div>

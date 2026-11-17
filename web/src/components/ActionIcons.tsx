@@ -67,3 +67,10 @@ export const PlusIcon = () => (
     <path d="M12 5v14M5 12h14" />
   </svg>
 )
+
+// A search glass, inside a filter's box at its start (.search-box: the name filters, the Catalog's).
+export const SearchIcon = () => (
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    <path d="M4 11a7 7 0 1 0 14 0 7 7 0 1 0-14 0M20 20l-3.5-3.5" />
+  </svg>
+)

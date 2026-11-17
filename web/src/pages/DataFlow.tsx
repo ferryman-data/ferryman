@@ -137,171 +137,174 @@ export default function DataFlow() {
         </div>
       </div>
       {error && <ErrorText>{error}</ErrorText>}
-      <div className="table-filters">
-        <div className="pager-filter">
-          <span>Window</span>
-          <Select
-            ariaLabel="Window"
-            value={flowWindow}
-            options={WINDOWS}
-            onChange={(v) => set({ window: v === '24h' ? null : v })}
-          />
-        </div>
-        {phone && (
+      {/* The diagram's card, its filters along the top as a list card's are. */}
+      <div className="list-card">
+        <div className="table-filters">
           <div className="pager-filter">
-            <span>Connection</span>
+            <span>Window</span>
             <Select
-              ariaLabel="Connection"
-              value={focus ?? ''}
-              options={connectionOptions}
-              onChange={(v) => set({ connection: v || null })}
+              ariaLabel="Window"
+              value={flowWindow}
+              options={WINDOWS}
+              onChange={(v) => set({ window: v === '24h' ? null : v })}
             />
           </div>
-        )}
-      </div>
-      <section className="card chart-card">
-        <div className="chart-head">
-          <h2 className="chart-title" ref={heading} tabIndex={-1}>
-            {focus ? `${connectionName ?? 'Unknown connection'}: tables and pipelines` : 'Connections'}
-          </h2>
-          {/* The lines it explains are the diagram's. */}
-          {!phone && (
-            <ul className="chart-legend">
-              <li>
-                <span className="line-swatch" aria-hidden="true" />
-                Feeds
-              </li>
-              <li>
-                <span className="line-swatch fail" aria-hidden="true" />
-                Last run failed
-              </li>
-            </ul>
+          {phone && (
+            <div className="pager-filter">
+              <span>Connection</span>
+              <Select
+                ariaLabel="Connection"
+                value={focus ?? ''}
+                options={connectionOptions}
+                onChange={(v) => set({ connection: v || null })}
+              />
+            </div>
           )}
         </div>
-        {focus && (
-          <p className="flow-back">
-            <button type="button" className="link back" onClick={() => show(null)}>
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path
-                  d="M14.5 6 8.5 12l6 6"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.5"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-              All connections
-            </button>
-          </p>
-        )}
-        <p className="chart-note">
-          Rows are those successful runs read {windowLabel}. A full load reads its whole table on every run,
-          so its count stays high when nothing changed.
-          {/* A table's card takes no focus: from the keyboard, only a pipeline lights its lines. */}
-          {!phone &&
-            (focus
-              ? ' Point at a card, or focus a pipeline, to follow its lines.'
-              : ' Point at or focus a card to follow its lines. Choose a connection to see its tables and pipelines.')}
-          {current?.history_from &&
-            ` Run history starts ${shortWhen(current.history_from)}, besides each pipeline's latest run: rows moved before then may be missing.`}
-        </p>
-        {lineage &&
-          lineage.columns[0].length > 0 &&
-          (phone ? (
-            <p className="muted">The diagram needs a wider screen: every number is in the table below.</p>
-          ) : (
-            <LineageDiagram
-              key={focus ?? ''}
-              lineage={lineage}
-              heads={focus ? ['Tables read', 'Pipelines', 'Tables written'] : ['Read from', 'Written to']}
-              onOpenConnection={show}
-            />
-          ))}
-        <details
-          className="chart-table"
-          open={tableShown}
-          onToggle={(e) => {
-            // Also fired for a change this page made: only one that differs from what was
-            // rendered is the user's.
-            const details = e.currentTarget
-            if (details.open === tableShown) return
-            if (noDiagram) details.open = true
-            else setTableOpen(details.open)
-          }}
-        >
-          <summary>View as table</summary>
-          <div className="table-scroll">
-            <table className="grid">
-              <thead>
-                <tr>
-                  <th className="grow">Pipeline</th>
-                  <th>Reads from</th>
-                  <th>Writes to</th>
-                  <th>Status</th>
-                  <th className="num">Successful runs</th>
-                  <th className="num">Rows read</th>
-                </tr>
-              </thead>
-              <tbody>
-                {(rows ?? []).map((p) => {
-                  const s = standing(p)
-                  const from = routeEndText({
-                    connection: p.source_connection_name ?? 'Unknown connection',
-                    place: readsText(p),
-                  })
-                  const to = routeEndText({
-                    connection: p.destination_connection_name ?? 'Unknown connection',
-                    place: writesText(p),
-                  })
-                  return (
-                    <tr
-                      key={p.id}
-                      className="clickable"
-                      onClick={(e) => {
-                        if (!(e.target as HTMLElement).closest('a')) navigate(`/pipelines/${p.id}`)
-                      }}
-                    >
-                      <td className="grow">
-                        <FullText text={p.name}>
-                          <Link to={`/pipelines/${p.id}`} className="link cap">
-                            {p.name}
-                          </Link>
-                        </FullText>
-                      </td>
-                      <td data-label="Reads from">
-                        <FullText text={from}>
-                          <span className="cap">{from}</span>
-                        </FullText>
-                      </td>
-                      <td data-label="Writes to">
-                        <FullText text={to}>
-                          <span className="cap">{to}</span>
-                        </FullText>
-                      </td>
-                      <td data-label="Status">
-                        <span className={TONE_CLASS[s.tone]}>{s.text}</span>
-                      </td>
-                      <td className="num" data-label="Successful runs">
-                        {p.succeeded_runs.toLocaleString('en-US')}
-                      </td>
-                      <td className="num" data-label="Rows read">
-                        {p.rows.toLocaleString('en-US')}
-                      </td>
-                    </tr>
-                  )
-                })}
-                {listStatus(rows, error) === 'loading' && <SkeletonRows />}
-                {listStatus(rows, error) === 'empty' && (
-                  <EmptyRow colSpan={6} title="No pipelines yet">
-                    Data flow shows what pipelines move once there are some.
-                  </EmptyRow>
-                )}
-              </tbody>
-            </table>
+        <section className="chart-card card-body">
+          <div className="chart-head">
+            <h2 className="chart-title" ref={heading} tabIndex={-1}>
+              {focus ? `${connectionName ?? 'Unknown connection'}: tables and pipelines` : 'Connections'}
+            </h2>
+            {/* The lines it explains are the diagram's. */}
+            {!phone && (
+              <ul className="chart-legend">
+                <li>
+                  <span className="line-swatch" aria-hidden="true" />
+                  Feeds
+                </li>
+                <li>
+                  <span className="line-swatch fail" aria-hidden="true" />
+                  Last run failed
+                </li>
+              </ul>
+            )}
           </div>
-        </details>
-      </section>
+          {focus && (
+            <p className="flow-back">
+              <button type="button" className="link back" onClick={() => show(null)}>
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    d="M14.5 6 8.5 12l6 6"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.5"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+                All connections
+              </button>
+            </p>
+          )}
+          <p className="chart-note">
+            Rows are those successful runs read {windowLabel}. A full load reads its whole table on every run,
+            so its count stays high when nothing changed.
+            {/* A table's card takes no focus: from the keyboard, only a pipeline lights its lines. */}
+            {!phone &&
+              (focus
+                ? ' Point at a card, or focus a pipeline, to follow its lines.'
+                : ' Point at or focus a card to follow its lines. Choose a connection to see its tables and pipelines.')}
+            {current?.history_from &&
+              ` Run history starts ${shortWhen(current.history_from)}, besides each pipeline's latest run: rows moved before then may be missing.`}
+          </p>
+          {lineage &&
+            lineage.columns[0].length > 0 &&
+            (phone ? (
+              <p className="muted">The diagram needs a wider screen: every number is in the table below.</p>
+            ) : (
+              <LineageDiagram
+                key={focus ?? ''}
+                lineage={lineage}
+                heads={focus ? ['Tables read', 'Pipelines', 'Tables written'] : ['Read from', 'Written to']}
+                onOpenConnection={show}
+              />
+            ))}
+          <details
+            className="chart-table"
+            open={tableShown}
+            onToggle={(e) => {
+              // Also fired for a change this page made: only one that differs from what was
+              // rendered is the user's.
+              const details = e.currentTarget
+              if (details.open === tableShown) return
+              if (noDiagram) details.open = true
+              else setTableOpen(details.open)
+            }}
+          >
+            <summary>View as table</summary>
+            <div className="table-scroll">
+              <table className="grid">
+                <thead>
+                  <tr>
+                    <th className="grow">Pipeline</th>
+                    <th>Reads from</th>
+                    <th>Writes to</th>
+                    <th>Status</th>
+                    <th className="num">Successful runs</th>
+                    <th className="num">Rows read</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(rows ?? []).map((p) => {
+                    const s = standing(p)
+                    const from = routeEndText({
+                      connection: p.source_connection_name ?? 'Unknown connection',
+                      place: readsText(p),
+                    })
+                    const to = routeEndText({
+                      connection: p.destination_connection_name ?? 'Unknown connection',
+                      place: writesText(p),
+                    })
+                    return (
+                      <tr
+                        key={p.id}
+                        className="clickable"
+                        onClick={(e) => {
+                          if (!(e.target as HTMLElement).closest('a')) navigate(`/pipelines/${p.id}`)
+                        }}
+                      >
+                        <td className="grow">
+                          <FullText text={p.name}>
+                            <Link to={`/pipelines/${p.id}`} className="link cap">
+                              {p.name}
+                            </Link>
+                          </FullText>
+                        </td>
+                        <td data-label="Reads from">
+                          <FullText text={from}>
+                            <span className="cap">{from}</span>
+                          </FullText>
+                        </td>
+                        <td data-label="Writes to">
+                          <FullText text={to}>
+                            <span className="cap">{to}</span>
+                          </FullText>
+                        </td>
+                        <td data-label="Status">
+                          <span className={TONE_CLASS[s.tone]}>{s.text}</span>
+                        </td>
+                        <td className="num" data-label="Successful runs">
+                          {p.succeeded_runs.toLocaleString('en-US')}
+                        </td>
+                        <td className="num" data-label="Rows read">
+                          {p.rows.toLocaleString('en-US')}
+                        </td>
+                      </tr>
+                    )
+                  })}
+                  {listStatus(rows, error) === 'loading' && <SkeletonRows />}
+                  {listStatus(rows, error) === 'empty' && (
+                    <EmptyRow colSpan={6} title="No pipelines yet">
+                      Data flow shows what pipelines move once there are some.
+                    </EmptyRow>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </details>
+        </section>
+      </div>
     </div>
   )
 }

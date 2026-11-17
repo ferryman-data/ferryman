@@ -175,7 +175,7 @@ export default function CloudCredentialForm({ existing, onDone }: Props) {
         </fieldset>
       )}
       <label>
-        Name{requiredMark}
+        <span>Name{requiredMark}</span>
         <input
           value={name}
           maxLength={100}

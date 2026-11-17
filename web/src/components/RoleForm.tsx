@@ -102,7 +102,9 @@ export default function RoleForm({ catalog, existing, onDone }: Props) {
         {formError && <ErrorText>{formError}</ErrorText>}
         <div className="role-fields">
           <label>
-            Name<span aria-hidden="true"> *</span>
+            <span>
+              Name<span aria-hidden="true"> *</span>
+            </span>
             <input
               value={name}
               onChange={(e) => setName(e.target.value)}

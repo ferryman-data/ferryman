@@ -548,14 +548,12 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
               <legend>
                 <span className="field-name">Role</span>
               </legend>
-              <div className="radio-row">
-                {connectorRoles.map((r) => (
-                  <label key={r} className="radio-inline">
-                    <input type="radio" name="cf-role" checked={role === r} onChange={() => setRole(r)} />
-                    {ROLE_LABELS[r]}
-                  </label>
-                ))}
-              </div>
+              <Segmented
+                name="cf-role"
+                value={role}
+                options={connectorRoles.map((r) => ({ value: r, label: ROLE_LABELS[r] }))}
+                onChange={(v) => setRole(v as Role)}
+              />
             </fieldset>
           )}
           {connectionEntries.length > 0 && <div className="form-section">Connection</div>}

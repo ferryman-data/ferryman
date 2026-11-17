@@ -2165,18 +2165,6 @@ table.grid td.last-run {
 .form > .label {
   margin: var(--space-2) 0 0;
 }
-/* A page section's heading with an action of its own (Organization's cloud credentials), so the
-   action sits by what it adds to, not in the page head above another section. */
-.section-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--gap-actions);
-  margin: var(--space-6) 0 var(--space-3);
-}
-.section-head .label {
-  margin: 0;
-}
 .interval {
   display: flex;
   flex-direction: column;
@@ -2258,6 +2246,12 @@ table.grid td.last-run {
 }
 .option-card input {
   margin: var(--space-1) 0 0;
+  accent-color: var(--accent);
+}
+/* Every checkbox and radio is ticked in the accent, the role and key permission boxes included,
+   which showed the browser's own blue. */
+input[type='checkbox'],
+input[type='radio'] {
   accent-color: var(--accent);
 }
 .option-card .t {
@@ -2792,6 +2786,10 @@ table.grid tbody tr:hover td.actions-cell {
   margin: 0;
   padding: var(--space-3) var(--space-4);
   border-top: 1px solid var(--border);
+}
+/* A card's own content under its toolbar (the Data flow diagram), padded as a card is. */
+.list-card > .card-body {
+  padding: var(--space-6);
 }
 /* A whole list's foot (components/ListFoot): how many rows show, and the chosen order. */
 .list-foot {
@@ -3613,6 +3611,9 @@ td.empty .empty-action {
   .list-card > .table-filters {
     margin-bottom: var(--space-3);
   }
+  .list-card > .card-body {
+    padding: 0;
+  }
   /* A label column of 140px left a dialog's values about 150px at 375, and an email broke
      mid-word: each row stacks, its label above its value. The details card stacks already. */
   .kv > div {
@@ -3799,6 +3800,11 @@ td.empty .empty-action {
 .modal .modal-field {
   margin-top: var(--space-4);
 }
+/* A field's help in a dialog, whose fields are spaced by their margins: off the field above and
+   the one below, as the note it replaced was. */
+.modal .field-help {
+  margin: var(--space-2) 0 var(--space-3);
+}
 /* A fieldset is min-content wide by default, so a long run label widened it past the dialog. */
 .modal fieldset.restart-choices {
   gap: var(--space-3);
@@ -3955,6 +3961,13 @@ td.empty .empty-action {
   font-size: var(--fs-sm);
   line-height: var(--lh-sm);
   color: var(--text-2);
+}
+.catalog-search .search-box {
+  display: flex;
+}
+.catalog-search .search-box input {
+  flex: 1;
+  min-width: 0;
 }
 .catalog-filter {
   display: flex;
