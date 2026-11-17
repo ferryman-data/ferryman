@@ -28,7 +28,7 @@ export function RestartButton({ pipeline, onChanged }: Props) {
   const [runNow, setRunNow] = useState(mayRun)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  // The past runs' own error: shown under their choice, and never mistaken for the restart's.
+  // The past watermarks' own error: shown under their choice, and never mistaken for the restart's.
   const [pointsError, setPointsError] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
 
@@ -43,7 +43,7 @@ export function RestartButton({ pipeline, onChanged }: Props) {
         setRunId(p[0]?.run_id ?? '')
       })
       .catch((e) => {
-        if (live) setPointsError(e instanceof Error ? e.message : 'Could not load past runs')
+        if (live) setPointsError(e instanceof Error ? e.message : 'Could not load past watermarks')
       })
     return () => {
       live = false
@@ -67,7 +67,7 @@ export function RestartButton({ pipeline, onChanged }: Props) {
     setAttempt((n) => n + 1)
   }
 
-  // A past run can be chosen only from a list that is on screen.
+  // A past watermark can be chosen only from a list that is on screen.
   const noPastRun = points === null || points.length === 0
 
   const confirm = async () => {
@@ -148,15 +148,15 @@ export function RestartButton({ pipeline, onChanged }: Props) {
                   onChange={() => setFrom('run')}
                 />
                 <span>
-                  A past run
+                  A past watermark
                   <span className="muted small">
                     {points === null
                       ? pointsError
-                        ? 'The past runs could not be loaded.'
-                        : 'Loading past runs…'
+                        ? 'The past watermarks could not be loaded.'
+                        : 'Loading past watermarks…'
                       : points.length === 0
                         ? 'No successful run has left a watermark to go back to.'
-                        : "Reads the rows past that run's watermark again."}
+                        : 'Reads the rows past that watermark again.'}
                   </span>
                 </span>
               </label>
@@ -171,7 +171,7 @@ export function RestartButton({ pipeline, onChanged }: Props) {
             )}
             {incremental && from === 'run' && points && points.length > 0 && (
               <Select
-                ariaLabel="Run to restart from"
+                ariaLabel="Watermark to restart from"
                 value={runId}
                 options={points.map((p) => ({
                   value: p.run_id,
