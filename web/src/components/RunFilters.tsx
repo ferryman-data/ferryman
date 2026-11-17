@@ -59,8 +59,10 @@ export default function RunFilters({
           onChange={onStatus}
         />
       </div>
-      <DensityToggle />
-      <RefreshButton what="runs" onRefresh={onRefresh} />
+      <div className="list-actions">
+        <DensityToggle />
+        <RefreshButton what="runs" onRefresh={onRefresh} />
+      </div>
     </div>
   )
 }

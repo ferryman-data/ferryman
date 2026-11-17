@@ -27,6 +27,8 @@ import { SkeletonRows } from '../components/Skeleton'
 import { useRowSlide } from '../lib/useRowSlide'
 import DensityToggle from '../components/DensityToggle'
 import RefreshButton from '../components/RefreshButton'
+import ListFoot from '../components/ListFoot'
+import { PlusIcon } from '../components/ActionIcons'
 
 // How a pipeline stands, as the Data flow page words it (`standing`): one rule for "failing" and
 // "running" on both.
@@ -174,11 +176,6 @@ export default function Pipelines() {
           <h1>Pipelines</h1>
           <span className="subtitle">Configured data routes from source to destination.</span>
         </div>
-        {can('pipelines:create') && (
-          <Link to="/pipelines/new" className="btn">
-            New pipeline
-          </Link>
-        )}
       </div>
       {error && <ErrorText>{error}</ErrorText>}
       <div className="list-card">
@@ -230,8 +227,16 @@ export default function Pipelines() {
               />
             </div>
           )}
-          <DensityToggle />
-          <RefreshButton what="pipelines" onRefresh={load} />
+          <div className="list-actions">
+            <DensityToggle />
+            <RefreshButton what="pipelines" onRefresh={load} />
+            {can('pipelines:create') && (
+              <Link to="/pipelines/new" className="btn">
+                <PlusIcon />
+                New pipeline
+              </Link>
+            )}
+          </div>
         </div>
         <div className="table-scroll">
           <table className="grid">
@@ -336,6 +341,12 @@ export default function Pipelines() {
             </tbody>
           </table>
         </div>
+        <ListFoot
+          shown={rows.length}
+          total={pipelines?.length ?? null}
+          noun={['pipeline', 'pipelines']}
+          order={sort ? SORT_CHOICES.find((c) => c.value === `${sort.key}:${sort.dir}`)?.label : null}
+        />
       </div>
     </div>
   )

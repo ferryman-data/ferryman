@@ -148,16 +148,8 @@ export default function AuditLog() {
           <h1>Audit log</h1>
           <span className="subtitle">Who changed what, newest first. Reading is not recorded.</span>
         </div>
-        <button
-          type="button"
-          className="btn-ghost"
-          disabled={download.busy}
-          onClick={() => void downloadCsv()}
-        >
-          {download.busy ? 'Preparing…' : 'Download CSV'}
-        </button>
       </div>
-      {/* Beside nothing else it could be about, and there from the start so it is announced. */}
+      {/* The download's outcome, over the card whose toolbar has its button, and there from the start so it is announced. */}
       <p role="status" className={download.failed ? 'error small' : 'muted small'}>
         {download.said}
       </p>
@@ -199,8 +191,18 @@ export default function AuditLog() {
               onChange={(e) => url.set({ to: e.target.value, page: null })}
             />
           </label>
-          <DensityToggle />
-          <RefreshButton what="the audit log" onRefresh={load} />
+          <div className="list-actions">
+            <DensityToggle />
+            <RefreshButton what="the audit log" onRefresh={load} />
+            <button
+              type="button"
+              className="btn-ghost"
+              disabled={download.busy}
+              onClick={() => void downloadCsv()}
+            >
+              {download.busy ? 'Preparing…' : 'Download CSV'}
+            </button>
+          </div>
         </div>
         <div className="table-scroll">
           <table className="grid" aria-busy={(events !== null && answered !== asking) || undefined}>

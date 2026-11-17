@@ -416,6 +416,16 @@ button {
   white-space: nowrap;
   text-decoration: none;
 }
+.btn svg {
+  flex: none;
+  width: var(--icon-md);
+  height: var(--icon-md);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
 .page-head button:hover,
 .page-head .btn:hover,
 .btn:hover,
@@ -915,13 +925,14 @@ table.grid td {
   white-space: nowrap;
   vertical-align: middle;
 }
+/* As tall as a row with buttons, so the heading follows the user's density (40px, compact 32px). */
 table.grid th {
-  height: var(--h-md);
+  height: var(--row-h-actions);
   padding: 0 var(--space-3);
   text-align: left;
   background: var(--surface-2);
   color: var(--muted);
-  font-weight: var(--fw-regular);
+  font-weight: var(--fw-medium);
   font-size: var(--fs-sm);
   line-height: var(--lh-sm);
   border-bottom: 1px solid var(--border);
@@ -1350,9 +1361,33 @@ table.grid.col-table input[type='checkbox'] {
 .table-filters .name-filter {
   max-width: 260px;
 }
-/* Row density and Refresh (components/RefreshButton), last in a list's filter row and pushed to
-   its end, Refresh last. */
-.table-filters .density-toggle {
+/* The name filter's search glass, inside the box at its start, beside the filter's visible word. */
+.search-box {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.search-box svg {
+  position: absolute;
+  left: var(--space-2);
+  width: var(--icon-md);
+  height: var(--icon-md);
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  pointer-events: none;
+}
+.search-box input {
+  padding-left: var(--space-8);
+}
+/* Row density, Refresh (components/RefreshButton) and the list's create button, in that order, a
+   group pushed to the end of the filter row: when the filters leave no room it wraps onto a line
+   of its own, at the right, and never splits. */
+.table-filters .list-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
   margin-left: auto;
 }
 /* Compact rows, the signed-in user's choice (lib/density): 28px, and 32px with 24px row buttons,
@@ -2693,6 +2728,7 @@ table.grid tbody tr:hover td.actions-cell {
   box-shadow: var(--shadow-sm);
 }
 .list-card > .table-filters {
+  gap: var(--space-3);
   margin: 0;
   padding: var(--space-3) var(--space-4);
   border-bottom: 1px solid var(--border);
@@ -2722,6 +2758,17 @@ table.grid tbody tr:hover td.actions-cell {
   margin: 0;
   padding: var(--space-3) var(--space-4);
   border-top: 1px solid var(--border);
+}
+/* A whole list's foot (components/ListFoot): how many rows show, and the chosen order. */
+.list-foot {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
 }
 table.grid td.actions-cell .row-actions {
   display: inline-flex;
@@ -3519,7 +3566,8 @@ td.empty .empty-action {
     box-shadow: none;
   }
   .list-card > .table-filters,
-  .list-card > .pager {
+  .list-card > .pager,
+  .list-card > .list-foot {
     padding: 0;
     border: 0;
   }

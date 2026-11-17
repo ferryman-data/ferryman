@@ -1,4 +1,4 @@
-import { DisableIcon, EditIcon, EnableIcon } from '../components/ActionIcons'
+import { DisableIcon, EditIcon, EnableIcon, PlusIcon } from '../components/ActionIcons'
 import { TestIcon } from '../components/TestIcons'
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
@@ -79,7 +79,7 @@ export default function Alerts() {
   const [urlError, setUrlError] = useState<string | null>(null)
 
   const loadChannels = useCallback(() => {
-    api
+    return api
       .listAlertChannels()
       .then((c) => {
         setChannels(c)
@@ -87,7 +87,9 @@ export default function Alerts() {
       })
       .catch((e) => setErrorFor('channels', loadFailed('alert channels', e)))
   }, [setErrorFor])
-  useEffect(loadChannels, [loadChannels])
+  useEffect(() => {
+    void loadChannels()
+  }, [loadChannels])
 
   const asking = [page, pageSize, sentStatus].join('|')
   const loadDeliveries = useCallback(() => {
@@ -220,112 +222,127 @@ export default function Alerts() {
             key is two weeks from expiring.
           </span>
         </div>
-        {can('alerts:create') && <button onClick={openCreate}>New channel</button>}
       </div>
 
       {error && <ErrorText>{error}</ErrorText>}
 
-      <div className="table-scroll">
-        <table className="grid">
-          <thead>
-            <tr>
-              <th className="grow">Channel</th>
-              <th>Posts to</th>
-              <th>Format</th>
-              <th>Status</th>
-              <th className="actions-cell" />
-            </tr>
-          </thead>
-          <tbody>
-            {(channels ?? []).map((c) => (
-              <tr key={c.id}>
-                <FullText text={c.name}>
-                  <td className="grow">{c.name}</td>
-                </FullText>
-                <td className="mono" data-label="Posts to">
-                  <FullText text={c.url_host}>
-                    <span className="cap">{c.url_host}</span>
-                  </FullText>
-                </td>
-                <td data-label="Format">{FORMATS.find((f) => f.value === c.format)?.label ?? c.format}</td>
-                <td data-label="Status">
-                  <span className={c.enabled ? 'pill ok' : 'pill canceled'}>{c.enabled ? 'On' : 'Off'}</span>
-                </td>
-                <td className="actions-cell">
-                  <div className="row-actions">
-                    {can('alerts:update') && (
-                      <>
-                        {/* A turned-off channel sends nothing, a test included: the tooltip says so. */}
-                        <Tooltip
-                          text="Send a test alert"
-                          reason={c.enabled ? null : 'Turn the channel on to send a test'}
-                        >
-                          <button
-                            type="button"
-                            className="btn-icon act-test"
-                            disabled={busy}
-                            aria-label={`Send a test alert to ${c.name}`}
-                            onClick={() => void sendTest(c)}
-                          >
-                            <TestIcon />
-                          </button>
-                        </Tooltip>
-                        <Tooltip text={c.enabled ? 'Turn off' : 'Turn on'}>
-                          <button
-                            type="button"
-                            className={c.enabled ? 'btn-icon act-disable' : 'btn-icon act-enable'}
-                            disabled={busy}
-                            aria-label={`${c.enabled ? 'Turn off' : 'Turn on'} ${c.name}`}
-                            onClick={() =>
-                              void act(
-                                () => api.updateAlertChannel(c.id, { enabled: !c.enabled }),
-                                `${c.name}: turned ${c.enabled ? 'off' : 'on'}`,
-                              )
-                            }
-                          >
-                            {c.enabled ? <DisableIcon /> : <EnableIcon />}
-                          </button>
-                        </Tooltip>
-                        <Tooltip text="Change the webhook URL">
-                          <button
-                            type="button"
-                            className="btn-icon act-edit"
-                            disabled={busy}
-                            aria-label={`Change the webhook URL of ${c.name}`}
-                            onClick={() => {
-                              setChangingUrl(c)
-                              setNewUrl('')
-                              setUrlError(null)
-                            }}
-                          >
-                            <EditIcon />
-                          </button>
-                        </Tooltip>
-                      </>
-                    )}
-                    {can('alerts:delete') && (
-                      <DeleteButton
-                        label={`Delete ${c.name}`}
-                        title="Delete channel"
-                        disabled={busy}
-                        onClick={() => {
-                          setDeleteError(null)
-                          setPendingDelete(c)
-                        }}
-                      />
-                    )}
-                  </div>
-                </td>
-              </tr>
-            ))}
-            {channelStatus === 'loading' && <SkeletonRows />}
-            {channelStatus === 'empty' && (
-              <EmptyRow colSpan={5} title="No alert channels">
-                Until one is added, failures are only visible here and on each pipeline.
-              </EmptyRow>
+      <div className="list-card">
+        <div className="table-filters">
+          <div className="list-actions">
+            <DensityToggle />
+            <RefreshButton what="alert channels" onRefresh={loadChannels} />
+            {can('alerts:create') && (
+              <button type="button" className="btn" onClick={openCreate}>
+                <PlusIcon />
+                New channel
+              </button>
             )}
-          </tbody>
-        </table>
+          </div>
+        </div>
+        <div className="table-scroll">
+          <table className="grid">
+            <thead>
+              <tr>
+                <th className="grow">Channel</th>
+                <th>Posts to</th>
+                <th>Format</th>
+                <th>Status</th>
+                <th className="actions-cell" />
+              </tr>
+            </thead>
+            <tbody>
+              {(channels ?? []).map((c) => (
+                <tr key={c.id}>
+                  <FullText text={c.name}>
+                    <td className="grow">{c.name}</td>
+                  </FullText>
+                  <td className="mono" data-label="Posts to">
+                    <FullText text={c.url_host}>
+                      <span className="cap">{c.url_host}</span>
+                    </FullText>
+                  </td>
+                  <td data-label="Format">{FORMATS.find((f) => f.value === c.format)?.label ?? c.format}</td>
+                  <td data-label="Status">
+                    <span className={c.enabled ? 'pill ok' : 'pill canceled'}>
+                      {c.enabled ? 'On' : 'Off'}
+                    </span>
+                  </td>
+                  <td className="actions-cell">
+                    <div className="row-actions">
+                      {can('alerts:update') && (
+                        <>
+                          {/* A turned-off channel sends nothing, a test included: the tooltip says so. */}
+                          <Tooltip
+                            text="Send a test alert"
+                            reason={c.enabled ? null : 'Turn the channel on to send a test'}
+                          >
+                            <button
+                              type="button"
+                              className="btn-icon act-test"
+                              disabled={busy}
+                              aria-label={`Send a test alert to ${c.name}`}
+                              onClick={() => void sendTest(c)}
+                            >
+                              <TestIcon />
+                            </button>
+                          </Tooltip>
+                          <Tooltip text={c.enabled ? 'Turn off' : 'Turn on'}>
+                            <button
+                              type="button"
+                              className={c.enabled ? 'btn-icon act-disable' : 'btn-icon act-enable'}
+                              disabled={busy}
+                              aria-label={`${c.enabled ? 'Turn off' : 'Turn on'} ${c.name}`}
+                              onClick={() =>
+                                void act(
+                                  () => api.updateAlertChannel(c.id, { enabled: !c.enabled }),
+                                  `${c.name}: turned ${c.enabled ? 'off' : 'on'}`,
+                                )
+                              }
+                            >
+                              {c.enabled ? <DisableIcon /> : <EnableIcon />}
+                            </button>
+                          </Tooltip>
+                          <Tooltip text="Change the webhook URL">
+                            <button
+                              type="button"
+                              className="btn-icon act-edit"
+                              disabled={busy}
+                              aria-label={`Change the webhook URL of ${c.name}`}
+                              onClick={() => {
+                                setChangingUrl(c)
+                                setNewUrl('')
+                                setUrlError(null)
+                              }}
+                            >
+                              <EditIcon />
+                            </button>
+                          </Tooltip>
+                        </>
+                      )}
+                      {can('alerts:delete') && (
+                        <DeleteButton
+                          label={`Delete ${c.name}`}
+                          title="Delete channel"
+                          disabled={busy}
+                          onClick={() => {
+                            setDeleteError(null)
+                            setPendingDelete(c)
+                          }}
+                        />
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              ))}
+              {channelStatus === 'loading' && <SkeletonRows />}
+              {channelStatus === 'empty' && (
+                <EmptyRow colSpan={5} title="No alert channels">
+                  Until one is added, failures are only visible here and on each pipeline.
+                </EmptyRow>
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
 
       <h2 className="label">Sent alerts</h2>
@@ -346,8 +363,10 @@ export default function Alerts() {
               onChange={(v) => list.set({ status: v, page: null })}
             />
           </div>
-          <DensityToggle />
-          <RefreshButton what="sent alerts" onRefresh={loadDeliveries} />
+          <div className="list-actions">
+            <DensityToggle />
+            <RefreshButton what="sent alerts" onRefresh={loadDeliveries} />
+          </div>
         </div>
         <div className="table-scroll">
           <table className="grid" aria-busy={(deliveries !== null && answered !== asking) || undefined}>

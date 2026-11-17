@@ -1,4 +1,4 @@
-import { EditIcon, RestartIcon } from '../components/ActionIcons'
+import { EditIcon, PlusIcon, RestartIcon } from '../components/ActionIcons'
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { api, type ApiKey, type ApiKeyCreated, type PermissionInfo } from '../api/client'
@@ -26,6 +26,7 @@ import ErrorText from '../components/ErrorText'
 import { SkeletonBlock, SkeletonRows } from '../components/Skeleton'
 import DensityToggle from '../components/DensityToggle'
 import RefreshButton from '../components/RefreshButton'
+import ListFoot from '../components/ListFoot'
 
 export default function ApiKeys() {
   const can = useCan()
@@ -142,18 +143,15 @@ export default function ApiKeys() {
             Keys let scripts and CI call the API. Each holds its own permissions and expires.
           </span>
         </div>
-        {mayCreate && (
-          <Link to="/admin/api-keys/new" className="btn">
-            New API key
-          </Link>
-        )}
       </div>
 
       {error && <ErrorText>{error}</ErrorText>}
 
       <div className="list-card">
-        {(keys?.length ?? 0) > 0 && (
-          <div className="table-filters">
+        {/* The toolbar always: it holds the create button. The creator filter only once there are
+            keys to filter. */}
+        <div className="table-filters">
+          {(keys?.length ?? 0) > 0 && (
             <div className="pager-filter">
               <span>Created by</span>
               <Select
@@ -169,10 +167,18 @@ export default function ApiKeys() {
                 onChange={setCreatedBy}
               />
             </div>
+          )}
+          <div className="list-actions">
             <DensityToggle />
             <RefreshButton what="API keys" onRefresh={load} />
+            {mayCreate && (
+              <Link to="/admin/api-keys/new" className="btn">
+                <PlusIcon />
+                New API key
+              </Link>
+            )}
           </div>
-        )}
+        </div>
         <div className="table-scroll">
           <table className="grid">
             <thead>
@@ -301,6 +307,7 @@ export default function ApiKeys() {
             </tbody>
           </table>
         </div>
+        <ListFoot shown={shown?.length ?? 0} total={keys?.length ?? null} noun={['API key', 'API keys']} />
       </div>
 
       {viewing && (

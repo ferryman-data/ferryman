@@ -1,4 +1,4 @@
-import { KeyIcon } from '../components/ActionIcons'
+import { KeyIcon, PlusIcon } from '../components/ActionIcons'
 import { useCallback, useEffect, useState } from 'react'
 import { api, type Role, type UserRow } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
@@ -21,6 +21,7 @@ import { useListParams } from '../lib/listParams'
 import { SkeletonRows } from '../components/Skeleton'
 import DensityToggle from '../components/DensityToggle'
 import RefreshButton from '../components/RefreshButton'
+import ListFoot from '../components/ListFoot'
 
 export default function AdminUsers() {
   const { user: me } = useAuth()
@@ -174,7 +175,6 @@ export default function AdminUsers() {
             Who can sign in, and which role each person has. Roles decide what they may do.
           </span>
         </div>
-        {can('users:create') && <button onClick={openCreate}>New user</button>}
       </div>
 
       {error && <ErrorText>{error}</ErrorText>}
@@ -187,8 +187,16 @@ export default function AdminUsers() {
             value={emailFilter}
             onChange={(v) => url.set({ email: v })}
           />
-          <DensityToggle />
-          <RefreshButton what="users" onRefresh={load} />
+          <div className="list-actions">
+            <DensityToggle />
+            <RefreshButton what="users" onRefresh={load} />
+            {can('users:create') && (
+              <button type="button" className="btn" onClick={openCreate}>
+                <PlusIcon />
+                New user
+              </button>
+            )}
+          </div>
         </div>
         <div className="table-scroll">
           <table className="grid">
@@ -283,6 +291,7 @@ export default function AdminUsers() {
             </tbody>
           </table>
         </div>
+        <ListFoot shown={shown.length} total={users?.length ?? null} noun={['user', 'users']} />
       </div>
 
       {creating && (

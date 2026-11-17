@@ -19,6 +19,8 @@ import { useListParams } from '../lib/listParams'
 import { SkeletonRows } from '../components/Skeleton'
 import DensityToggle from '../components/DensityToggle'
 import RefreshButton from '../components/RefreshButton'
+import ListFoot from '../components/ListFoot'
+import { PlusIcon } from '../components/ActionIcons'
 
 const ROLE_WORDS = { source: 'Source', destination: 'Destination' } as const
 
@@ -123,11 +125,6 @@ export default function Connections() {
           <h1>Connections</h1>
           <span className="subtitle">Reusable source and destination credentials.</span>
         </div>
-        {can('connections:create') && (
-          <Link to="/connections/new" className="btn">
-            New connection
-          </Link>
-        )}
       </div>
       {error && <ErrorText>{error}</ErrorText>}
 
@@ -138,8 +135,16 @@ export default function Connections() {
             value={nameFilter}
             onChange={(v) => url.set({ name: v })}
           />
-          <DensityToggle />
-          <RefreshButton what="connections" onRefresh={load} />
+          <div className="list-actions">
+            <DensityToggle />
+            <RefreshButton what="connections" onRefresh={load} />
+            {can('connections:create') && (
+              <Link to="/connections/new" className="btn">
+                <PlusIcon />
+                New connection
+              </Link>
+            )}
+          </div>
         </div>
         <div className="table-scroll">
           <table className="grid">
@@ -274,6 +279,11 @@ export default function Connections() {
             </tbody>
           </table>
         </div>
+        <ListFoot
+          shown={shown.length}
+          total={connections?.length ?? null}
+          noun={['connection', 'connections']}
+        />
       </div>
       {/* Said once under the table: a tag can't take focus, so a tip on it reached only the mouse. */}
       {(connections ?? []).some((c) => c.access_roles !== null) && (

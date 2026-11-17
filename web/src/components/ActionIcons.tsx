@@ -60,3 +60,10 @@ export const ChosenMark = () => (
     <path d="m3.5 8.5 3 3 6-7" />
   </svg>
 )
+
+// A plus: make a new one (the create button that ends a list card's toolbar).
+export const PlusIcon = () => (
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    <path d="M12 5v14M5 12h14" />
+  </svg>
+)
