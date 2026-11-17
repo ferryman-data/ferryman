@@ -371,8 +371,7 @@ export interface Restart {
   because?: 'connection' | null
 }
 
-// A watermark a past run left: the earliest run that holds it, and how many later runs read
-// nothing new and left it where it was.
+// A watermark past runs left, once, and the run a restart from it names.
 export interface RestartPoint {
   run_id: string
   completed_at: string | null

@@ -71,13 +71,15 @@ describe('RestartButton', () => {
     const { set, dialog } = open(pipeline())
     fireEvent.click(within(dialog).getByLabelText(/A past watermark/))
     const pick = await within(dialog).findByLabelText('Watermark to restart from')
-    expect(pick).toHaveTextContent('2026-10-20T10:00:00+00:00')
-    // Three runs hold that watermark, shown once: the two that read nothing new are counted.
-    expect(pick).toHaveTextContent('unchanged by 2 later runs')
+    // The watermark as stored and nothing else: no run's time beside it, no count of runs.
+    expect(pick).toHaveTextContent(/^2026-10-20T10:00:00\+00:00$/)
     fireEvent.click(pick)
-    const option = (await screen.findAllByRole('option')).find((o) =>
-      o.textContent?.includes('2026-10-18T10:00:00+00:00'),
-    )!
+    const options = await screen.findAllByRole('option')
+    expect(options.map((o) => o.textContent)).toEqual([
+      '2026-10-20T10:00:00+00:00',
+      '2026-10-18T10:00:00+00:00',
+    ])
+    const option = options[1]
     fireEvent.click(option)
     fireEvent.click(within(dialog).getByRole('switch', { name: 'Run now' }))
     fireEvent.click(within(dialog).getByRole('button', { name: 'Restart' }))

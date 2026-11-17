@@ -32,8 +32,9 @@ def _watermark(run: PipelineRun, cursor_column: str | None):
 def restart_points(db, tenant_id, pipeline_id) -> list[dict]:
     # One point per distinct watermark, the latest first. A run that read nothing keeps the
     # watermark before it, so one per run offered the same restart many times, and a pipeline
-    # that runs often and moves data seldom offered nothing else. A capped part that stopped
-    # inside a tie restarts differently from its watermark alone, so it stays a point of its own.
+    # that runs often and moves data seldom offered nothing else. The dialog shows only the
+    # watermark, so two points never share one: where a capped part stopped inside a tie at it,
+    # the point is that part, whose restart reads at the watermark again, which reads no less.
     row = _pipeline(db, tenant_id, pipeline_id)
     if row.read_strategy != ReadStrategy.INCREMENTAL:
         return []
@@ -49,20 +50,26 @@ def restart_points(db, tenant_id, pipeline_id) -> list[dict]:
         .order_by(PipelineRun.queued_at.desc(), PipelineRun.id.desc())
         .limit(_SCANNED)
     )
-    points: dict[tuple, dict] = {}
+    points: dict[Any, dict] = {}
+    partial = set()
     for run_id, completed_at, checkpoint in runs:
         if checkpoint.get("cursor_column") != cursor_column or checkpoint.get("cursor_value") is None:
             continue
         value = checkpoint["cursor_value"]
-        key = (value, checkpoint.get("resume") is not None)
-        point = points.get(key)
+        stopped_in_a_tie = checkpoint.get("resume") is not None
+        point = points.get(value)
         if point is None:
             if len(points) == _POINTS:
                 continue
-            points[key] = {"run_id": run_id, "completed_at": completed_at, "cursor_value": value, "later_runs": 0}
+            points[value] = {"run_id": run_id, "completed_at": completed_at, "cursor_value": value, "later_runs": 0}
         else:
-            # Named by the earliest run found holding the watermark: the one that reached it.
-            point.update(run_id=run_id, completed_at=completed_at, later_runs=point["later_runs"] + 1)
+            point["later_runs"] += 1
+            # Named by the earliest run found holding the watermark, the one that reached it,
+            # unless a capped part did.
+            if stopped_in_a_tie or value not in partial:
+                point.update(run_id=run_id, completed_at=completed_at)
+        if stopped_in_a_tie:
+            partial.add(value)
     return list(points.values())
 
 

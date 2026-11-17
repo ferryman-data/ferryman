@@ -262,10 +262,11 @@ def test_runs_that_moved_nothing_share_one_restart_point(client, user, api_engin
     assert points[0]["completed_at"].startswith((T0 - timedelta(hours=3) + timedelta(minutes=1)).isoformat()[:19])
 
 
-def test_a_capped_part_inside_a_tie_keeps_a_restart_point_of_its_own(client, user, api_engine):
-    # Same watermark, another restart: from the capped part, the next run reads at it again.
+def test_a_watermark_a_capped_part_stopped_at_is_one_point_and_restarts_from_that_part(client, user, api_engine):
+    # The dialog shows the watermark alone, so one value is one point. From the capped part the
+    # next run reads at the watermark again, which reads no less than from the run after it.
     pid = _pipeline(api_engine, user.tenant_id)
-    whole = _run(api_engine, user.tenant_id, pid, checkpoint=_wm("2026-10-20T10:00:00+00:00"), hours_ago=1)
+    _run(api_engine, user.tenant_id, pid, checkpoint=_wm("2026-10-20T10:00:00+00:00"), hours_ago=1)
     part = _run(
         api_engine,
         user.tenant_id,
@@ -273,9 +274,12 @@ def test_a_capped_part_inside_a_tie_keeps_a_restart_point_of_its_own(client, use
         checkpoint={**_wm("2026-10-20T10:00:00+00:00"), "resume": {"cursor": "2026-10-20T10:00:00+00:00", "key": [7]}},
         hours_ago=2,
     )
+    _run(api_engine, user.tenant_id, pid, checkpoint=_wm("2026-10-20T10:00:00+00:00"), hours_ago=3)
     login(client, user)
     points = client.get(f"/pipelines/{pid}/restart-points").json()
-    assert [(p["run_id"], p["later_runs"]) for p in points] == [(str(whole), 0), (str(part), 0)]
+    assert [(p["run_id"], p["later_runs"]) for p in points] == [(str(part), 2)]
+    r = client.put(f"/pipelines/{pid}/restart", json={"from": "run", "run_id": points[0]["run_id"]})
+    assert r.status_code == 200 and _stored(api_engine, pid)[0]["partial_watermark"] is True
 
 
 def test_restart_points_reach_past_many_runs_at_one_watermark(client, user, api_engine):
