@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useCan } from '../auth/permissions'
 import { Link, useNavigate } from 'react-router-dom'
 import { api, type Connection, type ConnectorCatalogEntry } from '../api/client'
@@ -18,6 +18,9 @@ import NameFilter from '../components/NameFilter'
 import { useListParams } from '../lib/listParams'
 import { SkeletonRows } from '../components/Skeleton'
 import DensityToggle from '../components/DensityToggle'
+import RefreshButton from '../components/RefreshButton'
+import ListFoot from '../components/ListFoot'
+import { PlusIcon } from '../components/ActionIcons'
 
 const ROLE_WORDS = { source: 'Source', destination: 'Destination' } as const
 
@@ -55,16 +58,18 @@ export default function Connections() {
       return next
     })
 
-  const load = () => {
-    api
+  const load = useCallback(() => {
+    return api
       .listConnections()
       .then((c) => {
         setConnections(c)
         setErrorFor('connections', null)
       })
       .catch((e) => setErrorFor('connections', loadFailed('connections', e)))
-  }
-  useEffect(load, [setErrorFor])
+  }, [setErrorFor])
+  useEffect(() => {
+    void load()
+  }, [load])
   useEffect(() => {
     // Product names and namespace words: until it loads, a connector shows by its key.
     api
@@ -120,154 +125,165 @@ export default function Connections() {
           <h1>Connections</h1>
           <span className="subtitle">Reusable source and destination credentials.</span>
         </div>
-        {can('connections:create') && (
-          <Link to="/connections/new" className="btn">
-            New connection
-          </Link>
-        )}
       </div>
       {error && <ErrorText>{error}</ErrorText>}
 
-      <div className="table-filters">
-        <NameFilter
-          ariaLabel="Filter connections by name"
-          value={nameFilter}
-          onChange={(v) => url.set({ name: v })}
-        />
-        <DensityToggle />
-      </div>
-      <div className="table-scroll">
-        <table className="grid">
-          <thead>
-            <tr>
-              <th className="grow">Name</th>
-              <th>Role</th>
-              <th>Connector</th>
-              <th>Server</th>
-              <th>{namespaceHeader}</th>
-              {showPipelines && <th className="num">Pipelines</th>}
-              <th className="actions-cell" />
-            </tr>
-          </thead>
-          <tbody>
-            {shown.map((c) => {
-              const isTesting = testing.has(c.id)
-              // A restricted connection the user may not use is listed, but not editable or testable.
-              const editable = canEdit && c.usable
-              return (
-                <tr
-                  key={c.id}
-                  className={editable ? 'clickable' : undefined}
-                  onClick={
-                    editable
-                      ? (e) => {
-                          // A click on the name link navigates by itself; the row must not push it again.
-                          if (!(e.target as HTMLElement).closest('a')) navigate(`/connections/${c.id}/edit`)
-                        }
-                      : undefined
-                  }
-                >
-                  <td className="grow">
-                    <span className="name-cell">
-                      <ConnectorIcon connector={c.connector} />
-                      <FullText text={c.name}>
-                        {editable ? (
-                          <Link to={`/connections/${c.id}/edit`} className="link">
-                            {c.name}
+      <div className="list-card">
+        <div className="table-filters">
+          <NameFilter
+            ariaLabel="Filter connections by name"
+            value={nameFilter}
+            onChange={(v) => url.set({ name: v })}
+          />
+          <div className="list-actions">
+            <DensityToggle />
+            <RefreshButton what="connections" onRefresh={load} />
+            {can('connections:create') && (
+              <Link to="/connections/new" className="btn">
+                <PlusIcon />
+                New connection
+              </Link>
+            )}
+          </div>
+        </div>
+        <div className="table-scroll">
+          <table className="grid">
+            <thead>
+              <tr>
+                <th className="grow">Name</th>
+                <th>Role</th>
+                <th>Connector</th>
+                <th>Server</th>
+                <th>{namespaceHeader}</th>
+                {showPipelines && <th className="num">Pipelines</th>}
+                <th className="actions-cell" />
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map((c) => {
+                const isTesting = testing.has(c.id)
+                // A restricted connection the user may not use is listed, but not editable or testable.
+                const editable = canEdit && c.usable
+                return (
+                  <tr
+                    key={c.id}
+                    className={editable ? 'clickable' : undefined}
+                    onClick={
+                      editable
+                        ? (e) => {
+                            // A click on the name link navigates by itself; the row must not push it again.
+                            if (!(e.target as HTMLElement).closest('a')) navigate(`/connections/${c.id}/edit`)
+                          }
+                        : undefined
+                    }
+                  >
+                    <td className="grow">
+                      <span className="name-cell">
+                        <ConnectorIcon connector={c.connector} />
+                        <FullText text={c.name}>
+                          {editable ? (
+                            <Link to={`/connections/${c.id}/edit`} className="link">
+                              {c.name}
+                            </Link>
+                          ) : (
+                            <span className="name-text">{c.name}</span>
+                          )}
+                        </FullText>
+                        {c.access_roles !== null && <span className="tag restricted-tag">Restricted</span>}
+                      </span>
+                    </td>
+                    <td data-label="Role">
+                      <span className="role-tags">
+                        {/* One neutral style: the two roles are equal, and lime is for signal only. */}
+                        {c.roles.map((r) => (
+                          <span key={r} className="tag">
+                            {ROLE_WORDS[r]}
+                          </span>
+                        ))}
+                      </span>
+                    </td>
+                    <td data-label="Connector">
+                      <span className="tag">{connectorName(catalog, c.connector)}</span>
+                    </td>
+                    <td className="mono" data-label="Server">
+                      <FullText text={c.server ?? '—'}>
+                        <span className="cap">{c.server ?? '—'}</span>
+                      </FullText>
+                    </td>
+                    <td
+                      className="mono"
+                      data-label={namespaceLabel(catalog, c.connector) ?? NAMESPACE_FALLBACK}
+                    >
+                      <FullText text={c.namespace ?? '—'}>
+                        <span className="cap">{c.namespace ?? '—'}</span>
+                      </FullText>
+                    </td>
+                    {showPipelines && (
+                      <td className="num" data-label="Pipelines">
+                        {c.pipelines && c.pipelines.length > 0 ? (
+                          <Link
+                            to={`/pipelines?connection=${c.id}`}
+                            className="link"
+                            aria-label={`${pipelineCount(c.pipelines.length)} use ${c.name}`}
+                          >
+                            {c.pipelines.length.toLocaleString('en-US')}
                           </Link>
                         ) : (
-                          <span className="name-text">{c.name}</span>
+                          (c.pipelines?.length ?? '—')
                         )}
-                      </FullText>
-                      {c.access_roles !== null && <span className="tag restricted-tag">Restricted</span>}
-                    </span>
-                  </td>
-                  <td data-label="Role">
-                    <span className="role-tags">
-                      {/* One neutral style: the two roles are equal, and lime is for signal only. */}
-                      {c.roles.map((r) => (
-                        <span key={r} className="tag">
-                          {ROLE_WORDS[r]}
-                        </span>
-                      ))}
-                    </span>
-                  </td>
-                  <td data-label="Connector">
-                    <span className="tag">{connectorName(catalog, c.connector)}</span>
-                  </td>
-                  <td className="mono" data-label="Server">
-                    <FullText text={c.server ?? '—'}>
-                      <span className="cap">{c.server ?? '—'}</span>
-                    </FullText>
-                  </td>
-                  <td
-                    className="mono"
-                    data-label={namespaceLabel(catalog, c.connector) ?? NAMESPACE_FALLBACK}
-                  >
-                    <FullText text={c.namespace ?? '—'}>
-                      <span className="cap">{c.namespace ?? '—'}</span>
-                    </FullText>
-                  </td>
-                  {showPipelines && (
-                    <td className="num" data-label="Pipelines">
-                      {c.pipelines && c.pipelines.length > 0 ? (
-                        <Link
-                          to={`/pipelines?connection=${c.id}`}
-                          className="link"
-                          aria-label={`${pipelineCount(c.pipelines.length)} use ${c.name}`}
-                        >
-                          {c.pipelines.length.toLocaleString('en-US')}
-                        </Link>
-                      ) : (
-                        (c.pipelines?.length ?? '—')
-                      )}
+                      </td>
+                    )}
+                    <td className="actions-cell" onClick={(e) => e.stopPropagation()}>
+                      <div className="row-actions">
+                        {can('connections:test') && c.usable && (
+                          <Tooltip text={isTesting ? 'Testing…' : 'Test connection'}>
+                            <button
+                              className={isTesting ? 'btn-icon act-test busy' : 'btn-icon act-test'}
+                              disabled={isTesting}
+                              aria-busy={isTesting}
+                              aria-label={`Test ${c.name}`}
+                              onClick={() => void runTest(c.id, c.name)}
+                            >
+                              {isTesting ? <SpinnerIcon /> : <TestIcon />}
+                            </button>
+                          </Tooltip>
+                        )}
+                        {can('connections:delete') && c.usable && (
+                          <DeleteButton
+                            label={`Delete ${c.name}`}
+                            title="Delete connection"
+                            onClick={() => {
+                              setDeleteError(null)
+                              setPendingDelete(c)
+                            }}
+                          />
+                        )}
+                      </div>
                     </td>
-                  )}
-                  <td className="actions-cell" onClick={(e) => e.stopPropagation()}>
-                    <div className="row-actions">
-                      {can('connections:test') && c.usable && (
-                        <Tooltip text={isTesting ? 'Testing…' : 'Test connection'}>
-                          <button
-                            className={isTesting ? 'btn-icon act-test busy' : 'btn-icon act-test'}
-                            disabled={isTesting}
-                            aria-busy={isTesting}
-                            aria-label={`Test ${c.name}`}
-                            onClick={() => void runTest(c.id, c.name)}
-                          >
-                            {isTesting ? <SpinnerIcon /> : <TestIcon />}
-                          </button>
-                        </Tooltip>
-                      )}
-                      {can('connections:delete') && c.usable && (
-                        <DeleteButton
-                          label={`Delete ${c.name}`}
-                          title="Delete connection"
-                          onClick={() => {
-                            setDeleteError(null)
-                            setPendingDelete(c)
-                          }}
-                        />
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              )
-            })}
-            {listStatus(connections, errors.connections ?? null) === 'loading' && <SkeletonRows />}
-            {connections && connections.length > 0 && shown.length === 0 && (
-              <EmptyRow
-                colSpan={columns}
-                title={`No connections match “${nameFilter}”`}
-                clear={{ label: 'Clear filter', onClick: () => url.set({ name: null }) }}
-              />
-            )}
-            {listStatus(connections, errors.connections ?? null) === 'empty' && (
-              <EmptyRow colSpan={columns} title="No connections yet">
-                Add a source or destination to get started.
-              </EmptyRow>
-            )}
-          </tbody>
-        </table>
+                  </tr>
+                )
+              })}
+              {listStatus(connections, errors.connections ?? null) === 'loading' && <SkeletonRows />}
+              {connections && connections.length > 0 && shown.length === 0 && (
+                <EmptyRow
+                  colSpan={columns}
+                  title={`No connections match “${nameFilter}”`}
+                  clear={{ label: 'Clear filter', onClick: () => url.set({ name: null }) }}
+                />
+              )}
+              {listStatus(connections, errors.connections ?? null) === 'empty' && (
+                <EmptyRow colSpan={columns} title="No connections yet">
+                  Add a source or destination to get started.
+                </EmptyRow>
+              )}
+            </tbody>
+          </table>
+        </div>
+        <ListFoot
+          shown={shown.length}
+          total={connections?.length ?? null}
+          noun={['connection', 'connections']}
+        />
       </div>
       {/* Said once under the table: a tag can't take focus, so a tip on it reached only the mouse. */}
       {(connections ?? []).some((c) => c.access_roles !== null) && (

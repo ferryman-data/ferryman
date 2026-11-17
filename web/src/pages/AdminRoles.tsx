@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { api, type Role } from '../api/client'
 import { useCan } from '../auth/permissions'
@@ -6,6 +6,10 @@ import { loadFailed } from '../lib/errors'
 import { listStatus } from '../lib/listState'
 import ErrorText from '../components/ErrorText'
 import { SkeletonRows } from '../components/Skeleton'
+import DensityToggle from '../components/DensityToggle'
+import RefreshButton from '../components/RefreshButton'
+import ListFoot from '../components/ListFoot'
+import { PlusIcon } from '../components/ActionIcons'
 
 export default function AdminRoles() {
   const can = useCan()
@@ -13,12 +17,20 @@ export default function AdminRoles() {
   const [roles, setRoles] = useState<Role[] | null>(null)
   const [error, setError] = useState<string | null>(null)
 
+  const load = useCallback(
+    () =>
+      api
+        .listRoles()
+        .then((r) => {
+          setRoles(r)
+          setError(null)
+        })
+        .catch((e) => setError(loadFailed('roles', e))),
+    [],
+  )
   useEffect(() => {
-    api
-      .listRoles()
-      .then(setRoles)
-      .catch((e) => setError(loadFailed('roles', e)))
-  }, [])
+    void load()
+  }, [load])
 
   return (
     <div>
@@ -29,54 +41,64 @@ export default function AdminRoles() {
             What each kind of user may do. Admin and Member are built in; add your own.
           </span>
         </div>
-        {can('roles:create') && (
-          <Link to="/admin/roles/new" className="btn">
-            New role
-          </Link>
-        )}
       </div>
       {error && <ErrorText>{error}</ErrorText>}
 
-      <div className="table-scroll">
-        <table className="grid">
-          <thead>
-            <tr>
-              <th>Name</th>
-              <th className="grow">Description</th>
-              <th className="num">Users</th>
-              <th className="num">Permissions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {(roles ?? []).map((r) => (
-              <tr
-                key={r.id}
-                className="clickable"
-                onClick={(e) => {
-                  // A click on the name link navigates by itself; the row must not push it again.
-                  if (!(e.target as HTMLElement).closest('a')) navigate(`/admin/roles/${r.id}`)
-                }}
-              >
-                <td>
-                  <Link to={`/admin/roles/${r.id}`} className="link">
-                    {r.name}
-                  </Link>{' '}
-                  {r.builtin && <span className="tag">Built in</span>}
-                </td>
-                <td className="grow muted card-full" data-label="Description">
-                  {r.description}
-                </td>
-                <td className="num" data-label="Users">
-                  {r.user_count}
-                </td>
-                <td className="num" data-label="Permissions">
-                  {r.permissions.length}
-                </td>
+      <div className="list-card">
+        <div className="table-filters">
+          <div className="list-actions">
+            <DensityToggle />
+            <RefreshButton what="roles" onRefresh={load} />
+            {can('roles:create') && (
+              <Link to="/admin/roles/new" className="btn">
+                <PlusIcon />
+                New role
+              </Link>
+            )}
+          </div>
+        </div>
+        <div className="table-scroll">
+          <table className="grid">
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th className="grow">Description</th>
+                <th className="num">Users</th>
+                <th className="num">Permissions</th>
               </tr>
-            ))}
-            {listStatus(roles, error) === 'loading' && <SkeletonRows />}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {(roles ?? []).map((r) => (
+                <tr
+                  key={r.id}
+                  className="clickable"
+                  onClick={(e) => {
+                    // A click on the name link navigates by itself; the row must not push it again.
+                    if (!(e.target as HTMLElement).closest('a')) navigate(`/admin/roles/${r.id}`)
+                  }}
+                >
+                  <td>
+                    <Link to={`/admin/roles/${r.id}`} className="link">
+                      {r.name}
+                    </Link>{' '}
+                    {r.builtin && <span className="tag">Built in</span>}
+                  </td>
+                  <td className="grow muted card-full" data-label="Description">
+                    {r.description}
+                  </td>
+                  <td className="num" data-label="Users">
+                    {r.user_count}
+                  </td>
+                  <td className="num" data-label="Permissions">
+                    {r.permissions.length}
+                  </td>
+                </tr>
+              ))}
+              {listStatus(roles, error) === 'loading' && <SkeletonRows />}
+            </tbody>
+          </table>
+        </div>
+        <ListFoot shown={roles?.length ?? 0} total={roles?.length ?? null} noun={['role', 'roles']} />
       </div>
     </div>
   )

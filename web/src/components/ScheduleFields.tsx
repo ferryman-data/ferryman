@@ -1,6 +1,7 @@
 import { useId, useState } from 'react'
 import type { CatalogOptions } from '../api/client'
-import Select from './Select'
+import Segmented from './Segmented'
+import FieldHelp from './FieldHelp'
 import { ChosenMark } from './ActionIcons'
 import {
   INTERVAL_PRESETS,
@@ -64,6 +65,7 @@ function DurationField({
   )
   const [tooLong, setTooLong] = useState(false)
   const labelId = useId()
+  const errorId = useId()
 
   const applyCustom = (value: string, u: 'minutes' | 'hours') => {
     setCustomValue(value)
@@ -81,7 +83,7 @@ function DurationField({
       <div className="label" id={labelId}>
         {label}
       </div>
-      {hint && <p className="muted small">{hint}</p>}
+      {hint && <FieldHelp id={`${labelId}-help`} text={hint} />}
       <div className="chip-presets">
         {defaultLabel && onDefault && (
           <button
@@ -123,12 +125,15 @@ function DurationField({
             min={1}
             placeholder="e.g. 45"
             value={customValue}
+            aria-invalid={tooLong || undefined}
+            aria-describedby={tooLong ? errorId : undefined}
             onChange={(e) => applyCustom(e.target.value, unit)}
           />
         </label>
-        <label>
-          Unit
-          <Select
+        <div className="seg-field">
+          <span>Unit</span>
+          <Segmented
+            name={`${labelId}-unit`}
             ariaLabel="Unit"
             value={unit}
             options={[
@@ -137,10 +142,10 @@ function DurationField({
             ]}
             onChange={(v) => applyCustom(customValue, v as 'minutes' | 'hours')}
           />
-        </label>
+        </div>
       </div>
       {tooLong && maxSeconds !== undefined && (
-        <p className="error small" role="alert">
+        <p className="error small" role="alert" id={errorId}>
           At most {formatSeconds(maxSeconds)}; this value isn't applied.
         </p>
       )}
@@ -239,6 +244,7 @@ export function RetryFields({
   const [text, setText] = useState(String(retries))
   const [invalid, setInvalid] = useState(false)
   const hintId = useId()
+  const errorId = useId()
   const fits = (value: string) => {
     const n = Number(value)
     return value !== '' && Number.isInteger(n) && n >= 0 && n <= MAX_RETRIES
@@ -264,18 +270,22 @@ export function RetryFields({
             max={MAX_RETRIES}
             step={1}
             value={text}
-            aria-describedby={hintId}
+            aria-describedby={invalid ? `${hintId} ${errorId}` : hintId}
+            aria-invalid={invalid || undefined}
             onChange={(e) => apply(e.target.value)}
             onBlur={() => setInvalid(!fits(text))}
           />
         </label>
-        <p className="muted small" id={hintId}>
-          {retries === 0
-            ? 'A failed run fails for good at once.'
-            : `${retryText(retries, delaySeconds)}: each wait is twice the one before.`}
-        </p>
+        <FieldHelp
+          id={hintId}
+          text={
+            retries === 0
+              ? 'A failed run fails for good at once.'
+              : `${retryText(retries, delaySeconds)}: each wait is twice the one before.`
+          }
+        />
         {invalid && (
-          <p className="error small" role="alert">
+          <p className="error small" role="alert" id={errorId}>
             A whole number from 0 to {MAX_RETRIES}; this value isn't applied.
           </p>
         )}

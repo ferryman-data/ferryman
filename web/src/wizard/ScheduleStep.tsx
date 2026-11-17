@@ -4,6 +4,7 @@ import RouteLabel from '../components/RouteLabel'
 import ScheduleFields, { RetryFields, RunTimeoutField } from '../components/ScheduleFields'
 import type { RouteEnd } from '../lib/target'
 import { buildScheduleConfig, retryText, rowCapText, runTimeoutText, scheduleText } from '../lib/schedule'
+import { behaviorTagClass } from '../lib/behaviorTags'
 
 interface Props {
   options: CatalogOptions
@@ -71,19 +72,27 @@ export default function ScheduleStep(p: Props) {
         <dl className="kv">
           <div>
             <dt className="muted">Read</dt>
-            <dd className="mono">{p.readStrategy}</dd>
+            <dd>
+              <span className={behaviorTagClass(p.readStrategy)}>{p.readStrategy}</span>
+            </dd>
           </div>
           <div>
             <dt className="muted">Write</dt>
-            <dd className="mono">{p.writeMode}</dd>
+            <dd>
+              <span className={behaviorTagClass(p.writeMode)}>{p.writeMode}</span>
+            </dd>
           </div>
           <div>
             <dt className="muted">Deletes</dt>
-            <dd className="mono">{p.deleteStrategy}</dd>
+            <dd>
+              <span className={behaviorTagClass(p.deleteStrategy)}>{p.deleteStrategy}</span>
+            </dd>
           </div>
           <div>
             <dt className="muted">Type changes</dt>
-            <dd className="mono">{p.typeChange}</dd>
+            <dd>
+              <span className={behaviorTagClass(p.typeChange)}>{p.typeChange}</span>
+            </dd>
           </div>
           {p.readStrategy === 'INCREMENTAL' && (
             <div>

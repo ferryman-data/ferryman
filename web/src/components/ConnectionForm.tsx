@@ -14,9 +14,11 @@ import {
 import { PROVIDER_NAMES } from '../lib/cloud'
 import ConfirmDialog from './ConfirmDialog'
 import ConnectorIcon from './ConnectorIcon'
-import FieldTip from './FieldTip'
+import FieldHelp from './FieldHelp'
+import Segmented, { SEGMENTED_MAX } from './Segmented'
 import Select from './Select'
 import ErrorText from './ErrorText'
+import BusyLabel from './BusyLabel'
 
 // The schema's title, else the key: "connection_string" -> "Connection string".
 const labelText = (key: string, prop?: JsonSchemaProp) => {
@@ -302,12 +304,10 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
   }
 
   const fieldId = (key: string) => `cf-${key}`
-  const tipId = (key: string) => `cf-${key}-tip`
-  const describedBy = (key: string, prop: JsonSchemaProp) => (prop.description ? tipId(key) : undefined)
-  const fieldTip = (key: string, prop: JsonSchemaProp) =>
-    prop.description ? (
-      <FieldTip id={tipId(key)} about={labelText(key, prop)} text={prop.description} />
-    ) : null
+  const helpId = (key: string) => `cf-${key}-help`
+  const describedBy = (key: string, prop: JsonSchemaProp) => (prop.description ? helpId(key) : undefined)
+  const fieldHelp = (key: string, prop: JsonSchemaProp) =>
+    prop.description ? <FieldHelp id={helpId(key)} text={prop.description} /> : null
   const requiredMark = (key: string) => (required.includes(key) ? <span aria-hidden="true"> *</span> : null)
 
   const fieldLabel = (key: string, prop: JsonSchemaProp) => (
@@ -316,7 +316,6 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
         {labelText(key, prop)}
         {requiredMark(key)}
       </label>
-      {fieldTip(key, prop)}
     </span>
   )
 
@@ -328,7 +327,10 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
       const on = (config[key] ?? '') === 'yes'
       return (
         <div key={key} className="field toggle-field">
-          {fieldLabel(key, prop)}
+          <span className="toggle-text">
+            {fieldLabel(key, prop)}
+            {fieldHelp(key, prop)}
+          </span>
           <span className="switch">
             <input
               id={fieldId(key)}
@@ -346,6 +348,9 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
       )
     }
     if (prop.enum) {
+      // An optional field with no default of its own can go back to unset ('' is omitted on save),
+      // so a radio group isn't a one-way door.
+      const choices = [...(required.includes(key) || prop.default !== undefined ? [] : ['']), ...prop.enum]
       return (
         <fieldset
           key={key}
@@ -357,14 +362,18 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
             <span className="field-name">
               {labelText(key, prop)}
               {requiredMark(key)}
-              {fieldTip(key, prop)}
             </span>
           </legend>
-          <div className="radio-row">
-            {/* An optional field with no default of its own can go back to unset ('' is omitted
-                on save), so a radio group isn't a one-way door. */}
-            {[...(required.includes(key) || prop.default !== undefined ? [] : ['']), ...prop.enum].map(
-              (opt) => (
+          {choices.length <= SEGMENTED_MAX ? (
+            <Segmented
+              name={key}
+              value={config[key] ?? ''}
+              options={choices.map((opt) => ({ value: opt, label: opt || 'Default' }))}
+              onChange={(v) => setConfig((c) => ({ ...c, [key]: v }))}
+            />
+          ) : (
+            <div className="radio-row">
+              {choices.map((opt) => (
                 <label key={opt} className="radio-inline">
                   <input
                     type="radio"
@@ -375,9 +384,10 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
                   />
                   {opt || 'Default'}
                 </label>
-              ),
-            )}
-          </div>
+              ))}
+            </div>
+          )}
+          {fieldHelp(key, prop)}
         </fieldset>
       )
     }
@@ -396,6 +406,7 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
           onChange={(e) => setConfig((c) => ({ ...c, [key]: e.target.value }))}
           required={(required.includes(key) && !secretKept) || mustReenter(key)}
         />
+        {fieldHelp(key, prop)}
         {mustReenter(key) && (
           <span className="muted small">
             Re-enter the {labelText(key, prop).toLowerCase()} — connection settings changed.
@@ -537,14 +548,12 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
               <legend>
                 <span className="field-name">Role</span>
               </legend>
-              <div className="radio-row">
-                {connectorRoles.map((r) => (
-                  <label key={r} className="radio-inline">
-                    <input type="radio" name="cf-role" checked={role === r} onChange={() => setRole(r)} />
-                    {ROLE_LABELS[r]}
-                  </label>
-                ))}
-              </div>
+              <Segmented
+                name="cf-role"
+                value={role}
+                options={connectorRoles.map((r) => ({ value: r, label: ROLE_LABELS[r] }))}
+                onChange={(v) => setRole(v as Role)}
+              />
             </fieldset>
           )}
           {connectionEntries.length > 0 && <div className="form-section">Connection</div>}
@@ -689,7 +698,9 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
           )}
           <div className="actions">
             <button type="submit" disabled={busy || !canSubmit}>
-              {busy ? 'Saving…' : editing ? 'Save changes' : 'Create connection'}
+              <BusyLabel busy={busy} doing="Saving…">
+                {editing ? 'Save changes' : 'Create connection'}
+              </BusyLabel>
             </button>
             <button type="button" className="link" onClick={onCancel}>
               Cancel

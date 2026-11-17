@@ -3,6 +3,7 @@ import type { CatalogOptions } from '../api/client'
 import Select from '../components/Select'
 import { MAX_ROWS_PER_RUN } from '../lib/schedule'
 import { CHANGE_READS } from './matrix'
+import FieldHelp from '../components/FieldHelp'
 
 interface EnumOpt {
   value: string
@@ -91,6 +92,7 @@ function RowCapField({
   // showing the cap in state, which is valid: the parent must not stay held on what is gone.
   useEffect(() => () => onInvalid?.(false), [onInvalid])
   const hintId = useId()
+  const errorId = useId()
   return (
     <div className="field">
       <label>
@@ -102,18 +104,18 @@ function RowCapField({
           step={1}
           placeholder="e.g. 1000000"
           value={text}
-          aria-describedby={hintId}
+          aria-describedby={invalid ? `${hintId} ${errorId}` : hintId}
+          aria-invalid={invalid || undefined}
           onChange={(e) => apply(e.target.value, e.target.validity.badInput)}
           onBlur={() => setInvalid(!fits(text, unreadable))}
         />
       </label>
-      <p className="muted small" id={hintId}>
-        Empty reads everything new in one run. With a number, a run stops after that many rows and merges
-        them, and the next run starts at once where it stopped, until it reaches the end. A lost connection
-        then costs one run, not the whole backfill.
-      </p>
+      <FieldHelp
+        id={hintId}
+        text="Empty reads everything new in one run. With a number, a run stops after that many rows and merges them, and the next run starts at once where it stopped, until it reaches the end. A lost connection then costs one run, not the whole backfill."
+      />
       {invalid && (
-        <p className="error small" role="alert">
+        <p className="error small" role="alert" id={errorId}>
           A whole number from 1 to {MAX_ROWS_PER_RUN.toLocaleString('en-US')}; this value isn't applied.
         </p>
       )}

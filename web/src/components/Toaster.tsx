@@ -83,6 +83,7 @@ export default function Toaster({ toasts, onDismiss }: Props) {
               role={t.kind === 'error' ? 'alert' : 'status'}
               data-depth={behind ? Math.min(depth, EDGES + 1) : undefined}
             >
+              <span className="toast-icon">{t.kind === 'error' ? <FailedIcon /> : <DoneIcon />}</span>
               <span className="msg">{t.message}</span>
               <button
                 type="button"
@@ -102,3 +103,16 @@ export default function Toaster({ toasts, onDismiss }: Props) {
     </div>
   )
 }
+
+// What happened, beside the words that say it: a check in a ring, or a mark in one.
+const DoneIcon = () => (
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    <path d="M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0M8 12.5l3 3 5-6" />
+  </svg>
+)
+
+const FailedIcon = () => (
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    <path d="M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0M12 7.5v5.5M12 16.5v.01" />
+  </svg>
+)

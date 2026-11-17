@@ -2,6 +2,7 @@ import type { EnumOption, Pipeline } from '../api/client'
 import { statusLabel } from '../lib/runs'
 import Select from './Select'
 import DensityToggle from './DensityToggle'
+import RefreshButton from './RefreshButton'
 
 interface Props {
   statuses: EnumOption[]
@@ -11,9 +12,19 @@ interface Props {
   pipelines?: Pipeline[]
   pipelineId?: string
   onPipeline?: (v: string) => void
+  // Reads the runs again, as filtered and paged; resolves once they have answered.
+  onRefresh: () => Promise<unknown>
 }
 
-export default function RunFilters({ statuses, status, onStatus, pipelines, pipelineId, onPipeline }: Props) {
+export default function RunFilters({
+  statuses,
+  status,
+  onStatus,
+  pipelines,
+  pipelineId,
+  onPipeline,
+  onRefresh,
+}: Props) {
   return (
     <div className="table-filters">
       {pipelines && onPipeline && (
@@ -48,7 +59,10 @@ export default function RunFilters({ statuses, status, onStatus, pipelines, pipe
           onChange={onStatus}
         />
       </div>
-      <DensityToggle />
+      <div className="list-actions">
+        <DensityToggle />
+        <RefreshButton what="runs" onRefresh={onRefresh} />
+      </div>
     </div>
   )
 }

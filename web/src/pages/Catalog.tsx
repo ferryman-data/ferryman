@@ -26,7 +26,7 @@ import { useErrorSlots } from '../lib/errorSlots'
 import { shortWhen, statusLabel } from '../lib/runs'
 import { placeText, writesToText } from '../lib/target'
 import ErrorText from '../components/ErrorText'
-import { RestartIcon } from '../components/ActionIcons'
+import { RestartIcon, SearchIcon } from '../components/ActionIcons'
 import Tooltip from '../components/Tooltip'
 import { SkeletonBlock, SkeletonRows } from '../components/Skeleton'
 
@@ -254,13 +254,16 @@ export default function Catalog() {
             </label>
             <label className="catalog-search">
               Table name contains
-              <input
-                type="search"
-                value={nameFilter}
-                maxLength={255}
-                spellCheck={false}
-                onChange={(e) => setNameFilter(e.target.value)}
-              />
+              <span className="search-box">
+                <SearchIcon />
+                <input
+                  type="search"
+                  value={nameFilter}
+                  maxLength={255}
+                  spellCheck={false}
+                  onChange={(e) => setNameFilter(e.target.value)}
+                />
+              </span>
             </label>
             {groups === null ? (
               !error && <SkeletonBlock lines={4} />

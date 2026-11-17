@@ -15,6 +15,11 @@ import { useToast } from '../toast/ToastContext'
 import EmptyRow from '../components/EmptyRow'
 import ErrorText from '../components/ErrorText'
 import { SkeletonRows } from '../components/Skeleton'
+import BusyLabel from '../components/BusyLabel'
+import { PlusIcon } from '../components/ActionIcons'
+import DensityToggle from '../components/DensityToggle'
+import RefreshButton from '../components/RefreshButton'
+import ListFoot from '../components/ListFoot'
 
 // A deployment is one organization: every user, connection, pipeline and key belongs to it. Its
 // settings are its name, shown in the sidebar, and its cloud credentials, which connections can
@@ -80,7 +85,9 @@ function OrganizationName() {
         </label>
         <div className="actions">
           <button type="submit" disabled={busy || !name.trim() || unchanged}>
-            {busy ? 'Saving…' : 'Save name'}
+            <BusyLabel busy={busy} doing="Saving…">
+              Save name
+            </BusyLabel>
           </button>
         </div>
       </form>
@@ -102,7 +109,7 @@ function CloudCredentials() {
   const [deleting, setDeleting] = useState(false)
 
   const load = useCallback(() => {
-    api
+    return api
       .listCloudCredentials()
       .then((c) => {
         setCredentials(c)
@@ -110,7 +117,9 @@ function CloudCredentials() {
       })
       .catch((e) => setErrorFor('credentials', loadFailed('the cloud credentials', e)))
   }, [setErrorFor])
-  useEffect(load, [load])
+  useEffect(() => {
+    void load()
+  }, [load])
   useEffect(() => {
     // Names for the access column; without them it shows role ids, which still says who.
     api
@@ -156,96 +165,108 @@ function CloudCredentials() {
   const status = listStatus(credentials, errors.credentials ?? null)
   return (
     <>
-      <div className="section-head">
-        <h2 className="label">Cloud credentials</h2>
-        {can('cloud_credentials:create') && (
-          <Link to="/admin/organization/cloud-credentials/new" className="btn">
-            New cloud credential
-          </Link>
-        )}
-      </div>
+      <h2 className="label">Cloud credentials</h2>
       <p className="muted small">
         Sign-ins to Azure and AWS that connections can use instead of a database password. Their secrets are
         stored encrypted and never shown again.
       </p>
       {errors.credentials && <ErrorText>{errors.credentials}</ErrorText>}
       {errors.roles && <ErrorText>{errors.roles}</ErrorText>}
-      <div className="table-scroll">
-        <table className="grid">
-          <thead>
-            <tr>
-              <th className="grow">Name</th>
-              <th>Cloud</th>
-              <th>Signs in as</th>
-              <th>Who can use it</th>
-              <th className="actions-cell" />
-            </tr>
-          </thead>
-          <tbody>
-            {(credentials ?? []).map((c) => {
-              const isTesting = testing.has(c.id)
-              return (
-                <tr
-                  key={c.id}
-                  className="clickable"
-                  onClick={(e) => {
-                    // A click on the name link navigates by itself; the row must not push it again.
-                    if (!(e.target as HTMLElement).closest('a'))
-                      navigate(`/admin/organization/cloud-credentials/${c.id}`)
-                  }}
-                >
-                  <FullText text={c.name}>
-                    <td className="grow">
-                      <Link to={`/admin/organization/cloud-credentials/${c.id}`} className="link">
-                        {c.name}
-                      </Link>
-                    </td>
-                  </FullText>
-                  <td data-label="Cloud">{PROVIDER_NAMES[c.provider]}</td>
-                  <td className="mono" data-label="Signs in as">
-                    <FullText text={credentialIdentity(c)}>
-                      <span className="cap">{credentialIdentity(c)}</span>
-                    </FullText>
-                  </td>
-                  <td data-label="Who can use it">{accessText(c.access_roles, roleNames)}</td>
-                  <td className="actions-cell" onClick={(e) => e.stopPropagation()}>
-                    <div className="row-actions">
-                      {can('cloud_credentials:update') && (
-                        <Tooltip text={isTesting ? 'Signing in…' : 'Test sign-in'}>
-                          <button
-                            className={isTesting ? 'btn-icon act-test busy' : 'btn-icon act-test'}
-                            disabled={isTesting}
-                            aria-busy={isTesting}
-                            aria-label={`Test ${c.name}`}
-                            onClick={() => void runTest(c)}
-                          >
-                            {isTesting ? <SpinnerIcon /> : <TestIcon />}
-                          </button>
-                        </Tooltip>
-                      )}
-                      {can('cloud_credentials:delete') && (
-                        <DeleteButton
-                          label={`Delete ${c.name}`}
-                          title="Delete cloud credential"
-                          onClick={() => {
-                            setDeleteError(null)
-                            setPendingDelete(c)
-                          }}
-                        />
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              )
-            })}
-            {status === 'loading' && <SkeletonRows />}
-            {status === 'empty' && (
-              <EmptyRow colSpan={5} title="No cloud credentials">
-                Add an Azure service principal or an AWS access key for connections to sign in with.
-              </EmptyRow>
+      <div className="list-card">
+        <div className="table-filters">
+          <div className="list-actions">
+            <DensityToggle />
+            <RefreshButton what="cloud credentials" onRefresh={load} />
+            {can('cloud_credentials:create') && (
+              <Link to="/admin/organization/cloud-credentials/new" className="btn">
+                <PlusIcon />
+                New cloud credential
+              </Link>
             )}
-          </tbody>
-        </table>
+          </div>
+        </div>
+        <div className="table-scroll">
+          <table className="grid">
+            <thead>
+              <tr>
+                <th className="grow">Name</th>
+                <th>Cloud</th>
+                <th>Signs in as</th>
+                <th>Who can use it</th>
+                <th className="actions-cell" />
+              </tr>
+            </thead>
+            <tbody>
+              {(credentials ?? []).map((c) => {
+                const isTesting = testing.has(c.id)
+                return (
+                  <tr
+                    key={c.id}
+                    className="clickable"
+                    onClick={(e) => {
+                      // A click on the name link navigates by itself; the row must not push it again.
+                      if (!(e.target as HTMLElement).closest('a'))
+                        navigate(`/admin/organization/cloud-credentials/${c.id}`)
+                    }}
+                  >
+                    <FullText text={c.name}>
+                      <td className="grow">
+                        <Link to={`/admin/organization/cloud-credentials/${c.id}`} className="link">
+                          {c.name}
+                        </Link>
+                      </td>
+                    </FullText>
+                    <td data-label="Cloud">{PROVIDER_NAMES[c.provider]}</td>
+                    <td className="mono" data-label="Signs in as">
+                      <FullText text={credentialIdentity(c)}>
+                        <span className="cap">{credentialIdentity(c)}</span>
+                      </FullText>
+                    </td>
+                    <td data-label="Who can use it">{accessText(c.access_roles, roleNames)}</td>
+                    <td className="actions-cell" onClick={(e) => e.stopPropagation()}>
+                      <div className="row-actions">
+                        {can('cloud_credentials:update') && (
+                          <Tooltip text={isTesting ? 'Signing in…' : 'Test sign-in'}>
+                            <button
+                              className={isTesting ? 'btn-icon act-test busy' : 'btn-icon act-test'}
+                              disabled={isTesting}
+                              aria-busy={isTesting}
+                              aria-label={`Test ${c.name}`}
+                              onClick={() => void runTest(c)}
+                            >
+                              {isTesting ? <SpinnerIcon /> : <TestIcon />}
+                            </button>
+                          </Tooltip>
+                        )}
+                        {can('cloud_credentials:delete') && (
+                          <DeleteButton
+                            label={`Delete ${c.name}`}
+                            title="Delete cloud credential"
+                            onClick={() => {
+                              setDeleteError(null)
+                              setPendingDelete(c)
+                            }}
+                          />
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                )
+              })}
+              {status === 'loading' && <SkeletonRows />}
+              {status === 'empty' && (
+                <EmptyRow colSpan={5} title="No cloud credentials">
+                  Add an Azure service principal or an AWS access key for connections to sign in with.
+                </EmptyRow>
+              )}
+            </tbody>
+          </table>
+        </div>
+        <ListFoot
+          shown={credentials?.length ?? 0}
+          total={credentials?.length ?? null}
+          noun={['cloud credential', 'cloud credentials']}
+        />
       </div>
       {pendingDelete && (
         <ConfirmDialog

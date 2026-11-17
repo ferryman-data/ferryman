@@ -8,6 +8,7 @@ import DeleteButton from './DeleteButton'
 import { CANT_GRANT_NOTE, canGrant } from '../lib/roles'
 import PermissionGrid from './PermissionGrid'
 import ErrorText from './ErrorText'
+import BusyLabel from './BusyLabel'
 
 interface Props {
   catalog: PermissionInfo[]
@@ -101,7 +102,9 @@ export default function RoleForm({ catalog, existing, onDone }: Props) {
         {formError && <ErrorText>{formError}</ErrorText>}
         <div className="role-fields">
           <label>
-            Name<span aria-hidden="true"> *</span>
+            <span>
+              Name<span aria-hidden="true"> *</span>
+            </span>
             <input
               value={name}
               onChange={(e) => setName(e.target.value)}
@@ -136,7 +139,9 @@ export default function RoleForm({ catalog, existing, onDone }: Props) {
         <div className="actions">
           {editable && (
             <button type="submit" disabled={busy || Boolean(why)} aria-describedby={why ? whyId : undefined}>
-              {busy ? 'Saving…' : 'Save role'}
+              <BusyLabel busy={busy} doing="Saving…">
+                Save role
+              </BusyLabel>
             </button>
           )}
           <button type="button" className="link" onClick={onDone}>

@@ -33,6 +33,7 @@ import { useErrorSlots } from '../lib/errorSlots'
 import { clearDraft, loadDraft, saveDraft } from './draft'
 import { columnsChoice, copiedColumns, toggled } from '../lib/columns'
 import ErrorText from '../components/ErrorText'
+import BusyLabel from '../components/BusyLabel'
 
 // No source picked yet: one array, so the effect that reads it doesn't run on every render.
 const NO_STRATEGIES: string[] = []
@@ -1043,7 +1044,9 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
             aria-describedby={why ? 'wizard-why' : undefined}
             onClick={() => void doCreate()}
           >
-            {creating ? 'Creating…' : 'Create pipeline'}
+            <BusyLabel busy={creating} doing="Creating…">
+              Create pipeline
+            </BusyLabel>
           </button>
         )}
         <button

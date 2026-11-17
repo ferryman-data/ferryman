@@ -3,9 +3,10 @@ import { api, type AccessRole, type CloudCredential, type CloudProvider } from '
 import { useCan } from '../auth/permissions'
 import { PROVIDER_NAMES } from '../lib/cloud'
 import { loadFailed } from '../lib/errors'
-import FieldTip from './FieldTip'
+import FieldHelp from './FieldHelp'
 import { useToast } from '../toast/ToastContext'
 import ErrorText from './ErrorText'
+import BusyLabel from './BusyLabel'
 
 interface Field {
   key: string
@@ -174,7 +175,7 @@ export default function CloudCredentialForm({ existing, onDone }: Props) {
         </fieldset>
       )}
       <label>
-        Name{requiredMark}
+        <span>Name{requiredMark}</span>
         <input
           value={name}
           maxLength={100}
@@ -191,11 +192,10 @@ export default function CloudCredentialForm({ existing, onDone }: Props) {
               {f.label}
               {!f.optional && requiredMark}
             </label>
-            <FieldTip id={`cc-${f.key}-tip`} about={f.label} text={f.hint} />
           </span>
           <input
             id={`cc-${f.key}`}
-            aria-describedby={`cc-${f.key}-tip`}
+            aria-describedby={`cc-${f.key}-help`}
             className="mono"
             value={value(f.key)}
             placeholder={f.placeholder}
@@ -204,6 +204,7 @@ export default function CloudCredentialForm({ existing, onDone }: Props) {
             spellCheck={false}
             onChange={(e) => setSettings((s) => ({ ...s, [f.key]: e.target.value }))}
           />
+          <FieldHelp id={`cc-${f.key}-help`} text={f.hint} />
         </div>
       ))}
       <div className="field">
@@ -212,15 +213,10 @@ export default function CloudCredentialForm({ existing, onDone }: Props) {
             {spec.secret}
             {needsSecret && requiredMark}
           </label>
-          <FieldTip
-            id="cc-secret-tip"
-            about={spec.secret}
-            text="Stored encrypted. It is never shown again."
-          />
         </span>
         <input
           id="cc-secret"
-          aria-describedby="cc-secret-tip"
+          aria-describedby="cc-secret-help"
           type="password"
           value={secret}
           autoComplete="new-password"
@@ -229,6 +225,7 @@ export default function CloudCredentialForm({ existing, onDone }: Props) {
           required={needsSecret}
           onChange={(e) => setSecret(e.target.value)}
         />
+        <FieldHelp id="cc-secret-help" text="Stored encrypted. It is never shown again." />
         {identityChanged && (
           <span className="muted small">
             Re-enter the {spec.secret.toLowerCase()}: it belongs to the ID you changed.
@@ -297,7 +294,9 @@ export default function CloudCredentialForm({ existing, onDone }: Props) {
       <div className="actions">
         {editable && (
           <button type="submit" disabled={busy || Boolean(why)} aria-describedby={why ? 'cc-why' : undefined}>
-            {busy ? 'Saving…' : editing ? 'Save changes' : 'Add credential'}
+            <BusyLabel busy={busy} doing="Saving…">
+              {editing ? 'Save changes' : 'Add credential'}
+            </BusyLabel>
           </button>
         )}
         <button type="button" className="link" onClick={onDone}>

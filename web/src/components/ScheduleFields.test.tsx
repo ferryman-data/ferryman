@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import ScheduleFields, { RetryFields, RunTimeoutField } from './ScheduleFields'
 import type { CatalogOptions } from '../api/client'
@@ -50,14 +50,14 @@ describe('ScheduleFields', () => {
     // schedule was invisible.
     setup({ intervalSeconds: 7200 })
     expect(screen.getByLabelText('Custom')).toHaveValue(2)
-    expect(screen.getByLabelText('Unit')).toHaveTextContent('hours')
+    expect(screen.getByRole('radio', { name: 'hours' })).toBeChecked()
     expect(document.querySelector('.preset.on')).toBeNull()
   })
 
   it('shows a non-preset interval in minutes when it is not whole hours', () => {
     setup({ intervalSeconds: 5400 })
     expect(screen.getByLabelText('Custom')).toHaveValue(90)
-    expect(screen.getByLabelText('Unit')).toHaveTextContent('minutes')
+    expect(screen.getByRole('radio', { name: 'minutes' })).toBeChecked()
   })
 
   it('reports a schedule type change', () => {
@@ -105,12 +105,8 @@ describe('ScheduleFields', () => {
     fireEvent.change(screen.getByLabelText('Custom'), { target: { value: '45' } })
     expect(p.onInterval).toHaveBeenLastCalledWith(45 * 60)
 
-    fireEvent.click(screen.getByLabelText('Unit'))
-    await waitFor(() => expect(document.querySelectorAll('[role=option]').length).toBe(2))
-    const hours = [...document.querySelectorAll<HTMLElement>('[role=option]')].find(
-      (o) => o.textContent === 'hours',
-    )
-    fireEvent.click(hours as HTMLElement)
+    expect(screen.getByRole('radiogroup', { name: 'Unit' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('radio', { name: 'hours' }))
     expect(p.onInterval).toHaveBeenLastCalledWith(45 * 3600)
   })
 

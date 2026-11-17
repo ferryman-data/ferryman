@@ -12,6 +12,7 @@ import { useErrorSlots } from '../lib/errorSlots'
 import { CANT_GRANT_NOTE } from '../lib/roles'
 import ErrorText from '../components/ErrorText'
 import { SkeletonBlock } from '../components/Skeleton'
+import BusyLabel from '../components/BusyLabel'
 
 const CUSTOM = 'custom'
 
@@ -198,7 +199,9 @@ export default function ApiKeyNew() {
           </span>
           <div className="actions">
             <button type="submit" disabled={busy || Boolean(why)} aria-describedby="key-why">
-              {busy ? 'Creating…' : 'Create key'}
+              <BusyLabel busy={busy} doing="Creating…">
+                Create key
+              </BusyLabel>
             </button>
             <button type="button" className="link" onClick={() => navigate('/admin/api-keys')}>
               Cancel
