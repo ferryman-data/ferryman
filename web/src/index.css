@@ -2787,9 +2787,54 @@ table.grid tbody tr:hover td.actions-cell {
   padding: var(--space-3) var(--space-4);
   border-top: 1px solid var(--border);
 }
-/* A card's own content under its toolbar (the Data flow diagram), padded as a card is. */
-.list-card > .card-body {
-  padding: var(--space-6);
+/* A card's head under its toolbar: what it shows (a breadcrumb back up a level, as Data flow's)
+   at the start, a legend at the end. */
+.list-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-3) var(--space-5);
+  border-bottom: 1px solid var(--border);
+}
+.crumbs {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.crumbs h2 {
+  margin: 0;
+  font-size: var(--fs-md);
+  line-height: var(--lh-md);
+  font-weight: var(--fw-semibold);
+}
+.crumbs .crumb {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--fs-md);
+  line-height: var(--lh-md);
+  font-weight: var(--fw-medium);
+  cursor: pointer;
+}
+.crumbs .crumb:hover {
+  color: var(--text);
+  text-decoration: underline;
+}
+.crumbs .crumb-sep {
+  color: var(--muted);
+}
+/* One help line under a card's head, for what the card shows. */
+.list-card > .list-help {
+  margin: 0;
+  padding: var(--space-3) var(--space-5);
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
 }
 /* A whole list's foot (components/ListFoot): how many rows show, and the chosen order. */
 .list-foot {
@@ -3204,19 +3249,17 @@ td.empty .empty-action {
 }
 
 /* Data flow (#212): a lineage diagram. Cards in columns, lines drawn behind them in an SVG the
-   size of the diagram. A failing pipeline's lines are dashed --danger, its status said in words. */
+   size of the diagram, on its card itself (the Harbor style): a faint dot grid, no frame or fill of
+   its own. A failing pipeline is outlined in --danger, its lines dashed, its status said in words. */
 .lineage {
   position: relative;
   display: grid;
   column-gap: var(--space-12);
   min-width: 0;
   padding: var(--space-5) var(--space-6) var(--space-6);
-  background-color: var(--canvas);
   /* A faint dot grid: the canvas the cards are laid on. */
   background-image: radial-gradient(var(--border-strong) 1px, transparent 1px);
   background-size: var(--space-4) var(--space-4);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
 }
 .lineage.cols-2 {
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -3243,7 +3286,7 @@ td.empty .empty-action {
   margin: 0 0 var(--space-3);
   font-size: var(--fs-sm);
   line-height: var(--lh-sm);
-  font-weight: var(--fw-semibold);
+  font-weight: var(--fw-medium);
   color: var(--muted);
 }
 .lineage-col ul {
@@ -3256,39 +3299,32 @@ td.empty .empty-action {
   padding: 0;
   list-style: none;
 }
+.list-help + .lineage {
+  padding-top: var(--space-2);
+}
+/* A card as every in-page surface is: outlined, its status in words with its dot, its figures at
+   the end of its second line. */
 .lineage-card {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
+  gap: var(--space-2);
   width: 100%;
-  padding: var(--space-3);
+  padding: var(--space-3) var(--space-4);
   background: var(--surface);
   color: var(--text);
   border: 1px solid var(--border-container);
-  border-left-width: 3px;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   box-shadow: var(--shadow-sm);
   font: inherit;
   font-size: var(--fs-base);
   line-height: var(--lh-base);
   text-align: left;
+  transition:
+    background var(--t),
+    border-color var(--t);
 }
-.lineage-card.fail,
-.lineage-card.tone-fail {
-  border-left-color: var(--danger);
-}
-/* A pipeline's edge is its status's color, as its status dot is; the words say it too. */
-.lineage-card.tone-ok {
-  border-left-color: var(--ok);
-}
-.lineage-card.tone-paused {
-  border-left-color: var(--warn);
-}
-.lineage-card.tone-running {
-  border-left-color: var(--info);
-}
-.lineage-card.tone-idle {
-  border-left-color: var(--border-strong);
+.lineage-card.fail {
+  border-color: color-mix(in srgb, var(--danger) 60%, var(--border-container));
 }
 .lineage-card.action,
 .lineage-card.clickable {
@@ -3296,20 +3332,17 @@ td.empty .empty-action {
 }
 .lineage-card.on {
   background: var(--highlight);
-  border-color: var(--border-strong);
+  border-color: var(--accent-line);
 }
-.lineage-card.fail.on,
-.lineage-card.tone-fail.on {
-  border-left-color: var(--danger);
+.lineage-card.fail.on {
+  border-color: var(--danger);
 }
-.lineage-card.tone-ok.on {
-  border-left-color: var(--ok);
-}
-.lineage-card.tone-paused.on {
-  border-left-color: var(--warn);
-}
-.lineage-card.tone-running.on {
-  border-left-color: var(--info);
+.lineage-sub {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-width: 0;
 }
 .lineage-name {
   display: flex;
@@ -3345,6 +3378,8 @@ td.empty .empty-action {
   color: var(--text-2);
 }
 .lineage-figure {
+  flex: none;
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   font-size: var(--fs-sm);
   line-height: var(--lh-sm);
@@ -3387,26 +3422,10 @@ td.empty .empty-action {
   border-top-color: var(--danger);
 }
 /* Focused by code when the diagram changes level (for screen readers); it isn't interactive. */
-.chart-title:focus {
+.list-head h2:focus {
   /* stylelint-disable-next-line declaration-property-value-disallowed-list -- tabindex=-1, focused by code when the Data flow diagram changes level */
   outline: none;
 }
-.flow-back {
-  margin: 0;
-}
-.flow-back .back {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  font-size: var(--fs-sm);
-  line-height: var(--lh-sm);
-  color: var(--text-2);
-}
-.flow-back .back svg {
-  width: var(--icon-sm);
-  height: var(--icon-sm);
-}
-
 @keyframes pulse {
   0%,
   100% {
@@ -3611,8 +3630,10 @@ td.empty .empty-action {
   .list-card > .table-filters {
     margin-bottom: var(--space-3);
   }
-  .list-card > .card-body {
-    padding: 0;
+  .list-card > .list-head,
+  .list-card > .list-help {
+    padding-left: 0;
+    padding-right: 0;
   }
   /* A label column of 140px left a dialog's values about 150px at 375, and an email broke
      mid-word: each row stacks, its label above its value. The details card stacks already. */

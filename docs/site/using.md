@@ -96,13 +96,15 @@ A capped read goes in cursor order, then primary key order. Add an index on the 
 
 **Data flow**, under Monitoring, is a lineage diagram of where data moves: from the tables pipelines read, through the pipelines, to the tables they write.
 
+- **The figures over it** count what it shows: the pipelines in the window, the rows they read, how many are failing (and which), and the connections they read from and write to.
+
 - **First, connections:** every connection pipelines read from on the left, joined by a line to every one they write to on the right. Each card says how many pipelines use it, how many of them are failing, and the rows they read. A connection that is both a source and a destination has a card on each side. Choose one to see its tables and the pipelines between them; **All connections** goes back.
 - **Then, tables and pipelines:** the tables the connection's pipelines read, the pipelines, and the tables they write. A pipeline's card says its status in words (Succeeded, Failed, Queued, Running, Paused, Disabled, No runs yet) and its rows and runs; its name opens it.
-- **Rows** are those read by successful runs in the window: the last 24 hours, 7 days or 30 days. A failed run's rows aren't counted: its retry reads them again. A full load reads its whole table on every run, so its count stays high when nothing changed.
-- **Status at a glance:** a pipeline's card is edged in its status's color (green succeeded, red failed, amber paused, blue queued or running) beside the status in words, and a failing pipeline's lines are dashed red. Every line ends in an arrowhead at the card the data goes to.
+- **Rows** are those read by successful runs in the window (**Window**: 24 hours, 7 days or 30 days). A failed run's rows aren't counted: its retry reads them again. A full load reads its whole table on every run, so its count stays high when nothing changed.
+- **Status at a glance:** a pipeline's card says its status in words beside a dot in its color (green succeeded, red failed, amber paused, blue queued or running); a failing pipeline's card is outlined in red and its lines are dashed red. Every line ends in an arrowhead at the card the data goes to.
 - **Following a path:** point at or focus a card to light it and everything upstream and downstream of it.
-- **View as table** lists every pipeline shown, with where it reads and writes, its status, its successful runs and rows; on a phone the table shows instead of the diagram.
-- **Run history:** when [run retention](./operations.md) has removed runs inside the window, or the deployment is younger than it, the page says when the history kept starts. Retention keeps each pipeline's latest run whatever its age, and those are counted; rows other runs moved before that date may be missing.
+- **View: Table** lists every pipeline shown, with where it reads and writes, its status, its successful runs and rows; **Diagram** goes back. The choice stays in the address, so a link keeps it. On a phone the table shows instead of the diagram. The round arrow reads the flow again.
+- **Run history:** when [run retention](./operations.md) has removed runs inside the window, or the deployment is younger than it, the foot of the card says when the history kept starts. Retention keeps each pipeline's latest run whatever its age, and those are counted; rows other runs moved before that date may be missing.
 - **Who sees it:** anyone who may view pipelines.
 
 ![Data flow: a connection's tables, the pipelines between them, their status and the rows they moved](./screenshots/data-flow.png)

@@ -122,11 +122,12 @@ describe('LineageDiagram', () => {
     }
   })
 
-  it("edges each pipeline's card in its status's tone, beside the status in words", () => {
+  it("outlines a failing pipeline's card, its status in words beside its dot", () => {
     draw(tableLineage(pipelines, 'wh'), ['Tables read', 'Pipelines', 'Tables written'])
     const card = (name: string) => screen.getByRole('link', { name }).closest('.lineage-card')!
-    expect(card('orders')).toHaveClass('tone-ok')
-    expect(card('refunds')).toHaveClass('tone-fail')
+    expect(card('orders')).not.toHaveClass('fail')
+    expect(within(card('orders') as HTMLElement).getByText('Succeeded')).toHaveClass('pill', 'ok')
+    expect(card('refunds')).toHaveClass('fail')
     expect(within(card('refunds') as HTMLElement).getByText('Failed')).toBeInTheDocument()
   })
 
