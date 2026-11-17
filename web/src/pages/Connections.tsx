@@ -17,6 +17,7 @@ import ErrorText from '../components/ErrorText'
 import NameFilter from '../components/NameFilter'
 import { useListParams } from '../lib/listParams'
 import { SkeletonRows } from '../components/Skeleton'
+import DensityToggle from '../components/DensityToggle'
 
 const ROLE_WORDS = { source: 'Source', destination: 'Destination' } as const
 
@@ -133,6 +134,7 @@ export default function Connections() {
           value={nameFilter}
           onChange={(v) => url.set({ name: v })}
         />
+        <DensityToggle />
       </div>
       <div className="table-scroll">
         <table className="grid">

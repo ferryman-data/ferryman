@@ -1,6 +1,7 @@
 import type { EnumOption, Pipeline } from '../api/client'
 import { statusLabel } from '../lib/runs'
 import Select from './Select'
+import DensityToggle from './DensityToggle'
 
 interface Props {
   statuses: EnumOption[]
@@ -47,6 +48,7 @@ export default function RunFilters({ statuses, status, onStatus, pipelines, pipe
           onChange={onStatus}
         />
       </div>
+      <DensityToggle />
     </div>
   )
 }

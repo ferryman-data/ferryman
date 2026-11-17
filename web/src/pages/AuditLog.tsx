@@ -25,6 +25,7 @@ import { FullText } from '../components/Tooltip'
 import EmptyRow from '../components/EmptyRow'
 import ErrorText from '../components/ErrorText'
 import { SkeletonRows } from '../components/Skeleton'
+import DensityToggle from '../components/DensityToggle'
 
 // A page of the download is the most the API gives at once; past the limit the file says it
 // holds the newest part, and the dates narrow the rest.
@@ -189,6 +190,7 @@ export default function AuditLog() {
             onChange={(e) => url.set({ to: e.target.value, page: null })}
           />
         </label>
+        <DensityToggle />
       </div>
       {/* Beside nothing else it could be about, and there from the start so it is announced. */}
       <p role="status" className={download.failed ? 'error small' : 'muted small'}>

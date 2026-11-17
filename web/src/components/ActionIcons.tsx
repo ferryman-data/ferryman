@@ -53,3 +53,10 @@ export const CheckIcon = () => (
     <path d="m5 12.5 4.5 4.5L19 7.5" />
   </svg>
 )
+
+// The mark on a chosen preset chip (.chip-presets .preset.on), beside its color: never color alone.
+export const ChosenMark = () => (
+  <svg viewBox="0 0 16 16" aria-hidden="true">
+    <path d="m3.5 8.5 3 3 6-7" />
+  </svg>
+)

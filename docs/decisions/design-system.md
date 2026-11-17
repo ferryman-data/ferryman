@@ -281,6 +281,15 @@ Issue #143, from the 2026-10-28 full-stack review.
 - **A third kind of motion.** The rule allowed motion that says something is in flight or something arrived; a reorder is neither. It is a move the eye can follow from the old place to the new, which is the point: after a sort you can see where the row you were looking at went. Still nothing animates away: a row a filter hides goes at once.
 - **How:** the hook keeps each row's offset inside the table (`offsetTop`, so a scroll between two orders isn't a move), and when the order changes it plays each moved row from its old offset to its new one with `element.animate`. A resize measures again, since rewrapped rows would otherwise read as moved. The first rows (after the skeleton or an empty list) don't move.
 - **Reduced motion:** the stylesheet's `reduce` block stops CSS animations and transitions only; script animations aren't CSS, so the hook checks `prefers-reduced-motion` itself and moves nothing.
-- **Left from the mockup, on purpose:** its 2px focus ring (the app keeps its one 1px ring, "One thin focus ring" in `web.md`), and its row-density toggle, a feature rather than a style, not asked for separately.
+- **Left from the mockup, on purpose:** its 2px focus ring; the app keeps its one 1px ring ("One thin focus ring" in `web.md`).
 - **Tested** under jsdom with stubbed offsets and `animate`: no move on first arrival or an unchanged order, the right offset for each moved row, a fade for a new one, nothing with reduced motion. Not checked: how it looks in a real browser.
+
+## Comfortable and compact rows, per user (2026-11-17)
+
+- **Asked for by the maintainer** after Harbor: the mockup's Comfortable/Compact switch, remembered per user and switchable at any time.
+- **Where it is kept:** in the browser, under a key per user id (`dr-density:<id>`), chosen by the maintainer over the server. It is the theme's mechanism, so display preferences live in one place; it doesn't follow a user to another browser. Keeping it with the account would have needed a migration, a `/me` route and the theme moved too.
+- **What it changes:** every `table.grid`, from one attribute on the root (`data-density`), so all lists agree. Compact is 28px rows, and 32px for rows with buttons, whose icon buttons go from 28 to 24px: the 8px between the buttons of neighboring rows stays what the comfortable 40 and 28 give (the reason rows with buttons are 40, "Drift from the design system" above).
+- **The control** is the existing preset chips (`.chip-presets`, the schedule's), not the mockup's segmented control, so there is one toggle-button style. It ends the filter row of every list that has one (pipelines, connections, runs, a pipeline's runs, sent alerts, the audit log, users, API keys); lists without one follow the choice. Hidden on a phone, where lists are cards.
+- **The store** is a module with `useSyncExternalStore`, so every toggle on screen agrees; Layout loads the signed-in user's choice and puts it back to comfortable on signing out.
+- **Checked here:** 1,302 tests under jsdom, and in Chromium against a mocked API: rows 40 to 32px and row buttons 28 to 24px on Compact, kept after a reload, the same choice on the Runs page, back on Comfortable, and no toggle at phone width.
 

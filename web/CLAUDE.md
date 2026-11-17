@@ -162,6 +162,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
   - An open `Select` closes on a page scroll only when its trigger moved: a click that scrolls the trigger into view fires its scroll event after the list opens.
   - `ConfirmDialog` renders itself at `document.body`, so it inherits nothing from where it is opened. Never add a second portal around one, and never style a dialog through an ancestor selector.
 - **Tables (`table.grid`):**
+  - Row height is the signed-in user's density (`lib/density`, `data-density` on the root, kept per user in the browser): comfortable 32/40px, compact 28/32px with 24px row buttons. A list's filter row ends with `components/DensityToggle`; never a second control for it.
   - Every one sits in a `div.table-scroll` and has one `.grow` column. Never make the table `overflow: hidden`.
   - Long values go in a `.cap` span (or a `.grow` cell) inside `FullText` (`components/Tooltip`), which shows the whole value on hover only when it is cut. Never `title`, and never a tab stop for it. Past a 1440px table each cap widens by `--cap-grow` (`.table-scroll` is a size container), so wide screens share the space instead of giving it all to `.grow`.
   - Row actions go in a sticky `actions-cell`.

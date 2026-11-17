@@ -25,6 +25,7 @@ import { useListParams } from '../lib/listParams'
 import { useMatches } from '../lib/useMatches'
 import { SkeletonRows } from '../components/Skeleton'
 import { useRowSlide } from '../lib/useRowSlide'
+import DensityToggle from '../components/DensityToggle'
 
 // How a pipeline stands, as the Data flow page words it (`standing`): one rule for "failing" and
 // "running" on both.
@@ -225,6 +226,7 @@ export default function Pipelines() {
             />
           </div>
         )}
+        <DensityToggle />
       </div>
       <div className="table-scroll">
         <table className="grid">

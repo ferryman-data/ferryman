@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
 import { useTheme } from '../theme'
+import { loadDensity } from '../lib/density'
 import { useMatches } from '../lib/useMatches'
 import { useToast } from '../toast/ToastContext'
 import BrandMark from './BrandMark'
@@ -203,6 +204,11 @@ export default function Layout() {
   useEffect(() => {
     document.title = pageTitle(pathname)
   }, [pathname])
+  // The signed-in user's row density on every table; signed out, the next user starts from theirs.
+  useEffect(() => {
+    loadDensity(user?.id ?? null)
+    return () => loadDensity(null)
+  }, [user?.id])
   // Signed out, the shell is gone and the sign-in form shows on the same path: without this it
   // kept the title of the section last open.
   useEffect(

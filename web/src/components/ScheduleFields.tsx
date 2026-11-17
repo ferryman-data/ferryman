@@ -1,6 +1,7 @@
 import { useId, useState } from 'react'
 import type { CatalogOptions } from '../api/client'
 import Select from './Select'
+import { ChosenMark } from './ActionIcons'
 import {
   INTERVAL_PRESETS,
   MAX_RETRIES,
@@ -31,13 +32,6 @@ interface Props {
 // One preset row + custom value/unit pair. Used for the fixed interval, the SLA
 // target, the SLA floor and the run time limit so all four behave identically.
 // With defaultLabel, a first chip stands for "not set" (seconds null).
-// The mark on the chosen preset, beside its color.
-const ChosenMark = () => (
-  <svg viewBox="0 0 16 16" aria-hidden="true">
-    <path d="m3.5 8.5 3 3 6-7" />
-  </svg>
-)
-
 function DurationField({
   label,
   hint,

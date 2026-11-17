@@ -1329,6 +1329,20 @@ table.grid.col-table input[type='checkbox'] {
 .table-filters .name-filter {
   max-width: 260px;
 }
+/* Row density, last in a list's filter row and pushed to its end. */
+.table-filters .density-toggle {
+  margin-left: auto;
+}
+/* Compact rows, the signed-in user's choice (lib/density): 28px, and 32px with 24px row buttons,
+   which keeps 8px between the buttons of neighboring rows, as the comfortable 40 and 28 do. */
+:root[data-density='compact'] {
+  --row-h: 28px;
+  --row-h-actions: 32px;
+}
+:root[data-density='compact'] table.grid .btn-icon {
+  width: var(--h-xs);
+  height: var(--h-xs);
+}
 table.grid td.last-run {
   white-space: nowrap;
 }
@@ -3422,6 +3436,10 @@ td.empty .empty-action {
 @media (max-width: 640px) {
   .content {
     padding: var(--space-5) var(--space-4) var(--space-8);
+  }
+  /* A list is cards here, which have no row height to choose. */
+  .table-filters .density-toggle {
+    display: none;
   }
   /* A label column of 140px left a dialog's values about 150px at 375, and an email broke
      mid-word: each row stacks, its label above its value. The details card stacks already. */
