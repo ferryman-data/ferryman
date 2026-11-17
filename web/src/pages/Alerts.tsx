@@ -20,6 +20,7 @@ import { useToast } from '../toast/ToastContext'
 import EmptyRow from '../components/EmptyRow'
 import ErrorText from '../components/ErrorText'
 import { SkeletonRows } from '../components/Skeleton'
+import DensityToggle from '../components/DensityToggle'
 
 const FORMATS = [
   { value: 'slack', label: 'Slack', hint: 'A text line; Slack and Mattermost incoming webhooks take it.' },
@@ -341,6 +342,7 @@ export default function Alerts() {
             onChange={(v) => list.set({ status: v, page: null })}
           />
         </div>
+        <DensityToggle />
       </div>
       <div className="table-scroll">
         <table className="grid" aria-busy={(deliveries !== null && answered !== asking) || undefined}>

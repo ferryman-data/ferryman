@@ -21,10 +21,11 @@ export default function SortHeader({
       className={className}
       aria-sort={dir === 'asc' ? 'ascending' : dir === 'desc' ? 'descending' : undefined}
     >
-      <button type="button" className={dir ? 'th-sort on' : 'th-sort'} onClick={onSort}>
+      <button type="button" className={dir ? `th-sort on ${dir}` : 'th-sort'} onClick={onSort}>
         {label}
+        {/* One arrow, turned for a descending order, so a change of direction turns it in place. */}
         <svg viewBox="0 0 24 24" aria-hidden="true">
-          {dir === 'desc' ? <path d="m6 9.5 6 6 6-6" /> : <path d="m6 14.5 6-6 6 6" />}
+          <path d="m6 14.5 6-6 6 6" />
         </svg>
       </button>
     </th>

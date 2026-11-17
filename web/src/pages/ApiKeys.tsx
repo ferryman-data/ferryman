@@ -24,6 +24,7 @@ import { useToast } from '../toast/ToastContext'
 import EmptyRow from '../components/EmptyRow'
 import ErrorText from '../components/ErrorText'
 import { SkeletonBlock, SkeletonRows } from '../components/Skeleton'
+import DensityToggle from '../components/DensityToggle'
 
 export default function ApiKeys() {
   const can = useCan()
@@ -164,6 +165,7 @@ export default function ApiKeys() {
               onChange={setCreatedBy}
             />
           </div>
+          <DensityToggle />
         </div>
       )}
       <div className="table-scroll">

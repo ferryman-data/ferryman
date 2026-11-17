@@ -19,6 +19,7 @@ import ErrorText from '../components/ErrorText'
 import NameFilter from '../components/NameFilter'
 import { useListParams } from '../lib/listParams'
 import { SkeletonRows } from '../components/Skeleton'
+import DensityToggle from '../components/DensityToggle'
 
 export default function AdminUsers() {
   const { user: me } = useAuth()
@@ -182,6 +183,7 @@ export default function AdminUsers() {
           value={emailFilter}
           onChange={(v) => url.set({ email: v })}
         />
+        <DensityToggle />
       </div>
       <div className="table-scroll">
         <table className="grid">

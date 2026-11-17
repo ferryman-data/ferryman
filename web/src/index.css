@@ -722,8 +722,12 @@ textarea:disabled {
   flex-shrink: 0;
 }
 /* The links in sections, each a list under a quiet heading. A short window scrolls the links,
-   never the account actions below them; the padding keeps an edge link's focus ring in view. */
+   never the account actions below them; the padding keeps an edge link's focus ring in view. Its
+   own stacking context, so the marker (.nav-mark, z-index -1) passes under every link's text as
+   it slides, never over it, and the box the marker is placed in. */
 .sidebar nav {
+  position: relative;
+  isolation: isolate;
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
@@ -749,6 +753,7 @@ textarea:disabled {
   color: var(--muted);
 }
 .nav-item {
+  position: relative;
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -760,7 +765,9 @@ textarea:disabled {
   font-size: var(--fs-base);
   line-height: var(--lh-base);
   font-weight: var(--fw-medium);
-  transition: color var(--t);
+  transition:
+    color var(--t),
+    background var(--t);
 }
 .nav-icon {
   width: var(--icon-md);
@@ -774,17 +781,31 @@ textarea:disabled {
   color: var(--muted);
   transition: color var(--t);
 }
-/* No fills. Hover brightens the text; a bar
-   at the sidebar's edge, the accent icon and semibold text mark the page. */
-.nav-item:hover {
+/* Hover fills, as an icon button's does. The page's link is marked by the menu's one marker
+   (.nav-mark: the --highlight fill a chosen row has, and a bar at the sidebar's edge) under it, the
+   accent icon and semibold text. lib/useMarkSlide places the marker on the link; its transition
+   moves it there, from wherever it is drawn when a page is chosen mid-slide. */
+.nav-item:not(.active):hover {
   color: var(--text);
+  background: var(--surface-2);
 }
 .nav-item.active {
-  position: relative;
   color: var(--text);
   font-weight: var(--fw-semibold);
 }
-.nav-item.active::before {
+.nav-mark {
+  position: absolute;
+  top: 0;
+  left: var(--space-3);
+  right: var(--space-3);
+  height: var(--h-md);
+  z-index: -1;
+  border-radius: var(--radius-md);
+  background: var(--highlight);
+  pointer-events: none;
+  transition: transform var(--dur-enter) var(--ease);
+}
+.nav-mark::before {
   content: '';
   position: absolute;
   top: 0;
@@ -928,6 +949,12 @@ table.grid th {
   stroke-linecap: round;
   stroke-linejoin: round;
   opacity: 0;
+  transition:
+    opacity var(--t),
+    transform var(--t);
+}
+.th-sort.desc svg {
+  transform: rotate(180deg);
 }
 .th-sort:hover svg,
 .th-sort:focus-visible svg,
@@ -1322,6 +1349,20 @@ table.grid.col-table input[type='checkbox'] {
 }
 .table-filters .name-filter {
   max-width: 260px;
+}
+/* Row density, last in a list's filter row and pushed to its end. */
+.table-filters .density-toggle {
+  margin-left: auto;
+}
+/* Compact rows, the signed-in user's choice (lib/density): 28px, and 32px with 24px row buttons,
+   which keeps 8px between the buttons of neighboring rows, as the comfortable 40 and 28 do. */
+:root[data-density='compact'] {
+  --row-h: 28px;
+  --row-h-actions: 32px;
+}
+:root[data-density='compact'] table.grid .btn-icon {
+  width: var(--h-xs);
+  height: var(--h-xs);
 }
 table.grid td.last-run {
   white-space: nowrap;
@@ -3311,7 +3352,11 @@ td.empty .empty-action {
     justify-content: center;
     padding: 0;
   }
-  .sidebar .nav-item.active::before {
+  .sidebar .nav-mark {
+    left: var(--space-2);
+    right: var(--space-2);
+  }
+  .sidebar .nav-mark::before {
     left: calc(-1 * var(--space-2));
   }
   .sidebar-footer {
@@ -3416,6 +3461,10 @@ td.empty .empty-action {
 @media (max-width: 640px) {
   .content {
     padding: var(--space-5) var(--space-4) var(--space-8);
+  }
+  /* A list is cards here, which have no row height to choose. */
+  .table-filters .density-toggle {
+    display: none;
   }
   /* A label column of 140px left a dialog's values about 150px at 375, and an email broke
      mid-word: each row stacks, its label above its value. The details card stacks already. */

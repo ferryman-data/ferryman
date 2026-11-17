@@ -2,6 +2,8 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
 import { useTheme } from '../theme'
+import { loadDensity } from '../lib/density'
+import { useMarkSlide } from '../lib/useMarkSlide'
 import { useMatches } from '../lib/useMatches'
 import { useToast } from '../toast/ToastContext'
 import BrandMark from './BrandMark'
@@ -194,6 +196,8 @@ export default function Layout() {
   // In the rail a link is only its icon: its name shows beside it, on hover and keyboard focus.
   const rail = useMatches(RAIL_QUERY)
   const navId = useId()
+  // The marker moves to the new page's link (index.css, .nav-mark).
+  const navRef = useMarkSlide<HTMLElement>(pathname)
   const themeLabel = theme === 'dark' ? 'Light mode' : 'Dark mode'
 
   useEffect(() => {
@@ -203,6 +207,11 @@ export default function Layout() {
   useEffect(() => {
     document.title = pageTitle(pathname)
   }, [pathname])
+  // The signed-in user's row density on every table; signed out, the next user starts from theirs.
+  useEffect(() => {
+    loadDensity(user?.id ?? null)
+    return () => loadDensity(null)
+  }, [user?.id])
   // Signed out, the shell is gone and the sign-in form shows on the same path: without this it
   // kept the title of the section last open.
   useEffect(
@@ -329,7 +338,9 @@ export default function Layout() {
           <BrandMark size={20} />
           <span className="brand-name">Ferryman</span>
         </div>
-        <nav>
+        <nav ref={navRef}>
+          {/* The one marker of the page's link, placed and moved by useMarkSlide. */}
+          <span className="nav-mark" aria-hidden="true" />
           {navSectionsFor(user?.permissions).map((section, si) => {
             // Each section is a list named by its heading, which the rail hides but keeps.
             const headingId = section.name && `${navId}-${section.name.toLowerCase()}`
