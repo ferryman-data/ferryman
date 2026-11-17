@@ -49,7 +49,7 @@ test('a past watermark two runs share is offered once, and restarting from it is
   await dialog.getByRole('combobox', { name: 'Watermark to restart from' }).click()
   const [point] = await (await api.get(`pipelines/${id}/restart-points`)).json()
   // One option, reading as the stored watermark and nothing else.
-  await expect(page.getByRole('option')).toHaveText([String(point.cursor_value)])
+  await expect(page.getByRole('option')).toHaveText([point.cursor_text])
   await page.keyboard.press('Escape')
   await dialog.getByRole('switch', { name: 'Run now' }).uncheck()
   await dialog.getByRole('button', { name: 'Restart' }).click()

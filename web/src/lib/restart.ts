@@ -13,6 +13,13 @@ export function restartText(restart: Restart, readStrategy: string): string {
   return `The next run reads past ${restart.cursor_column} ${restart.cursor_value}${when}.`
 }
 
+// A watermark in the Restart dialog's list: as stored. Only text that would show as nothing, or
+// lose spaces the page collapses, is quoted as JSON with its spaces kept, so it can be told apart.
+export function watermarkLabel(text: string): string {
+  if (text !== '' && text === text.trim() && !/\s{2,}/.test(text)) return text
+  return JSON.stringify(text).replaceAll(' ', '\u00a0')
+}
+
 // What a restart from the beginning reads, and deletes, said the same way in the Restart dialog and
 // the edit form's offer.
 export function fromBeginningText(readStrategy: string, deleteStrategy: string): string {

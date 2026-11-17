@@ -277,9 +277,23 @@ def test_a_watermark_a_capped_part_stopped_at_is_one_point_and_restarts_from_tha
     _run(api_engine, user.tenant_id, pid, checkpoint=_wm("2026-10-20T10:00:00+00:00"), hours_ago=3)
     login(client, user)
     points = client.get(f"/pipelines/{pid}/restart-points").json()
-    assert [(p["run_id"], p["later_runs"]) for p in points] == [(str(part), 2)]
+    # One run is later than the part named, not two: the count stays about that run.
+    assert [(p["run_id"], p["later_runs"]) for p in points] == [(str(part), 1)]
     r = client.put(f"/pipelines/{pid}/restart", json={"from": "run", "run_id": points[0]["run_id"]})
     assert r.status_code == 200 and _stored(api_engine, pid)[0]["partial_watermark"] is True
+
+
+def test_a_restart_point_carries_its_watermark_as_text_and_values_that_read_alike_are_one(client, user, api_engine):
+    # A JSON number past 2^53 is rounded by the browser, and a cursor widened from bigint to
+    # numeric leaves 41 in one checkpoint and "41" in the next: both would list as 41.
+    pid = _pipeline(api_engine, user.tenant_id)
+    _run(api_engine, user.tenant_id, pid, checkpoint=_wm(9007199254740993), hours_ago=1)
+    _run(api_engine, user.tenant_id, pid, checkpoint=_wm("41"), hours_ago=2)
+    first = _run(api_engine, user.tenant_id, pid, checkpoint=_wm(41), hours_ago=3)
+    login(client, user)
+    points = client.get(f"/pipelines/{pid}/restart-points").json()
+    assert [(p["cursor_text"], p["later_runs"]) for p in points] == [("9007199254740993", 0), ("41", 1)]
+    assert (points[1]["run_id"], points[1]["cursor_value"]) == (str(first), 41)
 
 
 def test_restart_points_reach_past_many_runs_at_one_watermark(client, user, api_engine):

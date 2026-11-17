@@ -196,4 +196,9 @@ Not built: emptying the destination first, rewinding CDC to an earlier LSN (the 
 - **Asked for by the maintainer,** on seeing the list above in use: each entry read as a run's time, then the watermark, then "unchanged by N later runs". With a date-time cursor that is two times side by side, one reformatted and one not, and the count explained something nobody choosing a watermark had asked. Whoever restarts from a watermark knows roughly which one they want.
 - **Now** an entry is the watermark as stored, and nothing else.
 - **One value, one point.** A capped part that stopped inside a tie used to keep an entry of its own beside the run after it; with only the watermark shown the two would read the same. They are one point now, named by the capped part: a restart from it reads at the watermark again (`partial_watermark`), which reads no less than a restart from the other, and writes dedup on the key.
-- **Kept:** `later_runs` stays in the API's answer, now counting the other runs that hold the watermark. It shipped in 0.28.5 and nothing in the SPA reads it; removing a field is a breaking change, left to the maintainer.
+- **Kept:** `later_runs` stays in the API's answer with its meaning, the runs later than the one the point names. It shipped in 0.28.5 and nothing in the SPA reads it; removing a field is a breaking change, left to the maintainer.
+- **Review of #406 (Copilot), all four fixed:**
+  - A bigint watermark past 2^53 is a JSON number the browser has rounded before it is shown, and without the run's time two such entries read the same. The point carries `cursor_text`, the watermark digit for digit, and the dialog shows that.
+  - Points are keyed by that text, so `41` and `"41"` (a cursor widened from bigint to numeric) are one entry.
+  - The first version counted every other run in `later_runs` when the point named a capped part; it counts only the runs after the one named again.
+  - A text watermark that is empty, or has spaces the page would collapse, is shown quoted as JSON with its spaces kept (`lib/restart.ts:watermarkLabel`); every other value is shown as stored.

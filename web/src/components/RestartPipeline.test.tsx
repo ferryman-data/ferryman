@@ -31,12 +31,14 @@ const POINTS: RestartPoint[] = [
     run_id: 'r2',
     completed_at: '2026-10-20T10:01:00Z',
     cursor_value: '2026-10-20T10:00:00+00:00',
+    cursor_text: '2026-10-20T10:00:00+00:00',
     later_runs: 2,
   },
   {
     run_id: 'r1',
     completed_at: '2026-10-18T10:01:00Z',
     cursor_value: '2026-10-18T10:00:00+00:00',
+    cursor_text: '2026-10-18T10:00:00+00:00',
     later_runs: 0,
   },
 ]

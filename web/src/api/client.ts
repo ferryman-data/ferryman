@@ -376,6 +376,8 @@ export interface RestartPoint {
   run_id: string
   completed_at: string | null
   cursor_value: string | number
+  // The watermark digit for digit: a bigint past 2^53 is already rounded in cursor_value.
+  cursor_text: string
   later_runs: number
 }
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { canRestart, fromBeginningText, restartText } from './restart'
+import { canRestart, fromBeginningText, restartText, watermarkLabel } from './restart'
 
 describe('restartText', () => {
   it('says what a restart from the beginning reads, by strategy', () => {
@@ -45,5 +45,20 @@ describe('fromBeginningText', () => {
     expect(fromBeginningText('CDC', 'HARD_DELETE')).toMatch(
       /new snapshot.*Rows the source no longer has are deleted from the destination\.$/,
     )
+  })
+})
+
+describe('watermarkLabel', () => {
+  it('shows a watermark as stored', () => {
+    expect(watermarkLabel('2026-10-20T10:00:00+00:00')).toBe('2026-10-20T10:00:00+00:00')
+    expect(watermarkLabel('9007199254740993')).toBe('9007199254740993')
+    expect(watermarkLabel('a b')).toBe('a b')
+  })
+
+  it('quotes text that would show as nothing or lose its spaces, keeping them', () => {
+    expect(watermarkLabel('')).toBe('""')
+    expect(watermarkLabel(' ')).toBe('"\u00a0"')
+    expect(watermarkLabel('a  b')).toBe('"a\u00a0\u00a0b"')
+    expect(watermarkLabel(' a')).toBe('"\u00a0a"')
   })
 })
