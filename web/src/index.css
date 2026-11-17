@@ -416,7 +416,12 @@ button {
   white-space: nowrap;
   text-decoration: none;
 }
-.btn svg {
+.btn svg,
+.btn-secondary svg,
+.btn-ghost svg,
+.form .actions button svg,
+.wizard .actions button svg,
+.modal-actions button svg {
   flex: none;
   width: var(--icon-md);
   height: var(--icon-md);
@@ -444,21 +449,27 @@ button {
   background: color-mix(in srgb, var(--danger) 82%, var(--text));
 }
 /* Secondary: outlined, same height as the primary it sits beside. */
+/* The secondary button (the Harbor board's): a second action beside a primary one, or on its own
+   in a list card's toolbar (Download CSV), at a control's height. .btn-ghost is its small form. */
+.btn-secondary,
 .modal-actions .btn-ghost,
 .form .actions button.link,
 .wizard .actions button.link {
   display: inline-flex;
   align-items: center;
+  gap: var(--space-2);
   height: var(--h-md);
   padding: 0 var(--space-3);
   background: var(--surface-2);
   color: var(--text);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-container);
   border-radius: var(--radius-md);
   font-size: var(--fs-base);
   line-height: var(--lh-base);
   font-weight: var(--fw-medium);
+  white-space: nowrap;
 }
+.btn-secondary:hover,
 .modal-actions .btn-ghost:hover,
 .form .actions button.link:hover,
 .wizard .actions button.link:hover {
@@ -1829,23 +1840,28 @@ table.grid td.last-run {
   /* Clear of the edges showing above the newest toast. */
   margin-bottom: var(--space-4);
 }
-.toast::before {
-  content: '';
-  width: 6px;
-  height: 6px;
-  /* centered on the first line of text, derived from the line-height token */
-  /* stylelint-disable-next-line declaration-property-unit-allowed-list -- 6px is the dot's own height */
-  margin-top: calc((var(--lh-base) - 6px) / 2);
-  border-radius: var(--radius-full);
-  flex-shrink: 0;
-  background: var(--muted);
+/* Flat like every other surface (toast spec; no glows): the status icon carries the color, a check
+   in a ring or a mark in one (the Harbor board's), on the first line of text. */
+.toast-icon {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  height: var(--lh-base);
 }
-/* Flat like every other surface (toast spec; no glows): the status dot carries the color. */
-.toast.ok::before {
-  background: var(--ok);
+.toast-icon svg {
+  width: var(--icon-md);
+  height: var(--icon-md);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
-.toast.err::before {
-  background: var(--danger);
+.toast.ok .toast-icon {
+  color: var(--ok);
+}
+.toast.err .toast-icon {
+  color: var(--danger);
 }
 .toast .msg {
   flex: 1;
@@ -2665,6 +2681,7 @@ table.grid td.last-run {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: var(--space-2);
   height: var(--h-sm);
   padding: 0 var(--space-3);
   background: var(--surface-2);

@@ -15,6 +15,7 @@ import { useToast } from '../toast/ToastContext'
 import EmptyRow from '../components/EmptyRow'
 import ErrorText from '../components/ErrorText'
 import { SkeletonRows } from '../components/Skeleton'
+import BusyLabel from '../components/BusyLabel'
 
 // A deployment is one organization: every user, connection, pipeline and key belongs to it. Its
 // settings are its name, shown in the sidebar, and its cloud credentials, which connections can
@@ -80,7 +81,9 @@ function OrganizationName() {
         </label>
         <div className="actions">
           <button type="submit" disabled={busy || !name.trim() || unchanged}>
-            {busy ? 'Saving…' : 'Save name'}
+            <BusyLabel busy={busy} doing="Saving…">
+              Save name
+            </BusyLabel>
           </button>
         </div>
       </form>

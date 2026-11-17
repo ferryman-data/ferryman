@@ -4,6 +4,7 @@ import Select from '../components/Select'
 import type { NameLimit } from '../lib/bytes'
 import { nameMisfit } from '../lib/targetName'
 import { useToast } from '../toast/ToastContext'
+import BusyLabel from '../components/BusyLabel'
 
 interface Props {
   // What the destination says a pipeline may set, in the order it should be shown.
@@ -99,7 +100,7 @@ export default function TargetFields(p: Props) {
               disabled={p.creating || !newName.trim() || over(newName)}
               onClick={() => void create(newName.trim())}
             >
-              {p.creating ? 'Creating…' : `Create ${noun}`}
+              <BusyLabel busy={p.creating} doing="Creating…">{`Create ${noun}`}</BusyLabel>
             </button>
           </div>
         )}
@@ -123,7 +124,9 @@ export default function TargetFields(p: Props) {
                 disabled={p.creating}
                 onClick={() => void create(p.namespace)}
               >
-                {p.creating ? 'Creating…' : 'Create it'}
+                <BusyLabel busy={p.creating} doing="Creating…">
+                  Create it
+                </BusyLabel>
               </button>
             )}
           </p>

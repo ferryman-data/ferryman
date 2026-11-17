@@ -17,6 +17,7 @@ import ConnectorIcon from './ConnectorIcon'
 import FieldTip from './FieldTip'
 import Select from './Select'
 import ErrorText from './ErrorText'
+import BusyLabel from './BusyLabel'
 
 // The schema's title, else the key: "connection_string" -> "Connection string".
 const labelText = (key: string, prop?: JsonSchemaProp) => {
@@ -689,7 +690,9 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
           )}
           <div className="actions">
             <button type="submit" disabled={busy || !canSubmit}>
-              {busy ? 'Saving…' : editing ? 'Save changes' : 'Create connection'}
+              <BusyLabel busy={busy} doing="Saving…">
+                {editing ? 'Save changes' : 'Create connection'}
+              </BusyLabel>
             </button>
             <button type="button" className="link" onClick={onCancel}>
               Cancel

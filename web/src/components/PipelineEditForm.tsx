@@ -21,6 +21,7 @@ import { useCan } from '../auth/permissions'
 import { columnsChoice, copiedColumns, toggled } from '../lib/columns'
 import { fromBeginningText } from '../lib/restart'
 import ErrorText from './ErrorText'
+import BusyLabel from './BusyLabel'
 
 // No connector catalog yet: one array, as in Wizard.tsx.
 const NO_STRATEGIES: string[] = []
@@ -488,7 +489,9 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
 
       <div className="actions">
         <button type="submit" disabled={busy || Boolean(why)} aria-describedby={why ? 'edit-why' : undefined}>
-          {busy ? 'Saving…' : 'Save changes'}
+          <BusyLabel busy={busy} doing="Saving…">
+            Save changes
+          </BusyLabel>
         </button>
         <button type="button" className="link" onClick={onCancel}>
           Cancel

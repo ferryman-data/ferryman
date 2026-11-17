@@ -6,6 +6,7 @@ import { loadFailed } from '../lib/errors'
 import FieldTip from './FieldTip'
 import { useToast } from '../toast/ToastContext'
 import ErrorText from './ErrorText'
+import BusyLabel from './BusyLabel'
 
 interface Field {
   key: string
@@ -297,7 +298,9 @@ export default function CloudCredentialForm({ existing, onDone }: Props) {
       <div className="actions">
         {editable && (
           <button type="submit" disabled={busy || Boolean(why)} aria-describedby={why ? 'cc-why' : undefined}>
-            {busy ? 'Saving…' : editing ? 'Save changes' : 'Add credential'}
+            <BusyLabel busy={busy} doing="Saving…">
+              {editing ? 'Save changes' : 'Add credential'}
+            </BusyLabel>
           </button>
         )}
         <button type="button" className="link" onClick={onDone}>

@@ -27,6 +27,7 @@ import ErrorText from '../components/ErrorText'
 import { SkeletonRows } from '../components/Skeleton'
 import DensityToggle from '../components/DensityToggle'
 import RefreshButton from '../components/RefreshButton'
+import BusyLabel from '../components/BusyLabel'
 
 // A page of the download is the most the API gives at once; past the limit the file says it
 // holds the newest part, and the dates narrow the rest.
@@ -196,11 +197,13 @@ export default function AuditLog() {
             <RefreshButton what="the audit log" onRefresh={load} />
             <button
               type="button"
-              className="btn-ghost"
+              className="btn-secondary"
               disabled={download.busy}
               onClick={() => void downloadCsv()}
             >
-              {download.busy ? 'Preparing…' : 'Download CSV'}
+              <BusyLabel busy={download.busy} doing="Preparing…">
+                Download CSV
+              </BusyLabel>
             </button>
           </div>
         </div>

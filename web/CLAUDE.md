@@ -199,6 +199,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
   - widths `--w-form` 460 and `--w-form-wide` 960. A page has no width cap. A settings form on its own page (`.form-page`: connection, cloud credential) fills the page in columns of at least 320px, at most three, and is one column on a phone; a radio row in it, or in the wizard's card, keeps `--w-form`, a field for a character or two (`input.short`) is as wide as what it holds, and the role boxes (`.access-roles`) flow into as many columns of at least 220px as fit;
   - `--gap-actions` 12 between every group of buttons.
 - **Controls:** buttons, inputs and selects take a height token and center their content with inline-flex, never vertical padding. Icon buttons are outlined.
+- **Buttons:** primary `.btn` (and a form's or the wizard's submit); secondary `.btn-secondary`, one rule with a form's and the wizard's other actions (`button.link`) and a dialog's Cancel, filled `--surface-2` and outlined `--border-container`; `.btn-ghost` is its 28px form (a pager, Copy). A busy button shows `components/BusyLabel`: the spinner beside what it is doing ("Saving…"). A toast's status is its icon (`Toaster`'s check or mark in a ring), never color alone.
 - **Surfaces:**
   - in-page surfaces take `--shadow-sm` and overlays `--shadow-overlay`, both outlined in `--border-container`;
   - `--border` is for dividers and nested panels;
