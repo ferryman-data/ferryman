@@ -245,6 +245,53 @@ def test_restart_points_are_the_latest_successful_watermarks_on_the_current_curs
     ]
 
 
+def test_runs_that_moved_nothing_share_one_restart_point(client, user, api_engine):
+    # A run that reads no rows keeps the watermark before it: one point per run offered the same
+    # restart many times over, each under another time.
+    pid = _pipeline(api_engine, user.tenant_id)
+    _run(api_engine, user.tenant_id, pid, checkpoint=_wm("2026-10-20T10:00:00+00:00"), hours_ago=1)
+    _run(api_engine, user.tenant_id, pid, checkpoint=_wm("2026-10-20T10:00:00+00:00"), hours_ago=2)
+    reached = _run(api_engine, user.tenant_id, pid, checkpoint=_wm("2026-10-20T10:00:00+00:00"), hours_ago=3)
+    older = _run(api_engine, user.tenant_id, pid, checkpoint=_wm("2026-10-18T10:00:00+00:00"), hours_ago=4)
+    login(client, user)
+    points = client.get(f"/pipelines/{pid}/restart-points").json()
+    assert [(p["run_id"], p["cursor_value"], p["later_runs"]) for p in points] == [
+        (str(reached), "2026-10-20T10:00:00+00:00", 2),
+        (str(older), "2026-10-18T10:00:00+00:00", 0),
+    ]
+    assert points[0]["completed_at"].startswith((T0 - timedelta(hours=3) + timedelta(minutes=1)).isoformat()[:19])
+
+
+def test_a_capped_part_inside_a_tie_keeps_a_restart_point_of_its_own(client, user, api_engine):
+    # Same watermark, another restart: from the capped part, the next run reads at it again.
+    pid = _pipeline(api_engine, user.tenant_id)
+    whole = _run(api_engine, user.tenant_id, pid, checkpoint=_wm("2026-10-20T10:00:00+00:00"), hours_ago=1)
+    part = _run(
+        api_engine,
+        user.tenant_id,
+        pid,
+        checkpoint={**_wm("2026-10-20T10:00:00+00:00"), "resume": {"cursor": "2026-10-20T10:00:00+00:00", "key": [7]}},
+        hours_ago=2,
+    )
+    login(client, user)
+    points = client.get(f"/pipelines/{pid}/restart-points").json()
+    assert [(p["run_id"], p["later_runs"]) for p in points] == [(str(whole), 0), (str(part), 0)]
+
+
+def test_restart_points_reach_past_many_runs_at_one_watermark(client, user, api_engine):
+    # Sixty quiet runs filled the whole list with one watermark and hid every earlier one.
+    pid = _pipeline(api_engine, user.tenant_id)
+    for hour in range(1, 71):
+        _run(api_engine, user.tenant_id, pid, checkpoint=_wm("2026-10-20T10:00:00+00:00"), hours_ago=hour)
+    for n in range(25):
+        _run(api_engine, user.tenant_id, pid, checkpoint=_wm(f"2026-09-{n + 1:02d}T00:00:00+00:00"), hours_ago=100 + n)
+    login(client, user)
+    points = client.get(f"/pipelines/{pid}/restart-points").json()
+    assert len(points) == 20
+    assert (points[0]["cursor_value"], points[0]["later_runs"]) == ("2026-10-20T10:00:00+00:00", 69)
+    assert [p["cursor_value"] for p in points[1:4]] == [f"2026-09-{d:02d}T00:00:00+00:00" for d in (1, 2, 3)]
+
+
 def _moved(api_engine, pipeline_id, hours_ago):
     with Session(api_engine) as s:
         s.get(Pipeline, pipeline_id).moved_at = T0 - timedelta(hours=hours_ago)

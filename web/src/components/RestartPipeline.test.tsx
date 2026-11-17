@@ -27,8 +27,18 @@ const pipeline = (over: Partial<Pipeline> = {}): Pipeline =>
   }) as Pipeline
 
 const POINTS: RestartPoint[] = [
-  { run_id: 'r2', completed_at: '2026-10-20T10:01:00Z', cursor_value: '2026-10-20T10:00:00+00:00' },
-  { run_id: 'r1', completed_at: '2026-10-18T10:01:00Z', cursor_value: '2026-10-18T10:00:00+00:00' },
+  {
+    run_id: 'r2',
+    completed_at: '2026-10-20T10:01:00Z',
+    cursor_value: '2026-10-20T10:00:00+00:00',
+    later_runs: 2,
+  },
+  {
+    run_id: 'r1',
+    completed_at: '2026-10-18T10:01:00Z',
+    cursor_value: '2026-10-18T10:00:00+00:00',
+    later_runs: 0,
+  },
 ]
 
 function open(p: Pipeline, points: RestartPoint[] = POINTS) {
@@ -62,6 +72,8 @@ describe('RestartButton', () => {
     fireEvent.click(within(dialog).getByLabelText(/A past run/))
     const pick = await within(dialog).findByLabelText('Run to restart from')
     expect(pick).toHaveTextContent('2026-10-20T10:00:00+00:00')
+    // Three runs hold that watermark, shown once: the two that read nothing new are counted.
+    expect(pick).toHaveTextContent('unchanged by 2 later runs')
     fireEvent.click(pick)
     const option = (await screen.findAllByRole('option')).find((o) =>
       o.textContent?.includes('2026-10-18T10:00:00+00:00'),

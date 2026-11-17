@@ -1,8 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api, type Pipeline, type RestartPoint } from '../api/client'
 import { useCan } from '../auth/permissions'
-import { fromBeginningText, restartText } from '../lib/restart'
-import { shortWhen } from '../lib/runs'
+import { fromBeginningText, restartPointLabel, restartText } from '../lib/restart'
 import { useToast } from '../toast/ToastContext'
 import { RestartIcon } from './ActionIcons'
 import ConfirmDialog from './ConfirmDialog'
@@ -176,7 +175,7 @@ export function RestartButton({ pipeline, onChanged }: Props) {
                 value={runId}
                 options={points.map((p) => ({
                   value: p.run_id,
-                  label: `${shortWhen(p.completed_at)} · ${String(p.cursor_value)}`,
+                  label: restartPointLabel(p),
                 }))}
                 onChange={setRunId}
               />
