@@ -55,10 +55,17 @@ describe('watermarkLabel', () => {
     expect(watermarkLabel('a b')).toBe('a b')
   })
 
-  it('quotes text that would show as nothing or lose its spaces, keeping them', () => {
+  it('quotes text the page cannot show as it is, every such character escaped', () => {
     expect(watermarkLabel('')).toBe('""')
-    expect(watermarkLabel(' ')).toBe('"\u00a0"')
-    expect(watermarkLabel('a  b')).toBe('"a\u00a0\u00a0b"')
-    expect(watermarkLabel(' a')).toBe('"\u00a0a"')
+    expect(watermarkLabel(' ')).toBe('"\\u0020"')
+    expect(watermarkLabel('a  b')).toBe('"a\\u0020\\u0020b"')
+    expect(watermarkLabel(' a')).toBe('"\\u0020a"')
+    expect(watermarkLabel('a\tb')).toBe('"a\\tb"')
+    expect(watermarkLabel('a\u00a0b')).toBe('"a\\u00a0b"')
+  })
+
+  it('never gives two watermarks one label', () => {
+    const texts = ['', '""', 'a b', 'a  b', 'a\tb', 'a\u00a0b', '"a b"', 'a\\tb', '"a\\u0020b"']
+    expect(new Set(texts.map(watermarkLabel)).size).toBe(texts.length)
   })
 })

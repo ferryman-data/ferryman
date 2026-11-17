@@ -54,6 +54,7 @@ def restart_points(db, tenant_id, pipeline_id) -> list[dict]:
     # widened from bigint to numeric left 41 in one checkpoint and "41" in the next.
     points: dict[str, dict] = {}
     held: dict[str, int] = {}
+    kinds: dict[str, type] = {}
     partial = set()
     for run_id, completed_at, checkpoint in runs:
         if checkpoint.get("cursor_column") != cursor_column or checkpoint.get("cursor_value") is None:
@@ -66,12 +67,16 @@ def restart_points(db, tenant_id, pipeline_id) -> list[dict]:
                 continue
             points[text] = {"cursor_text": text}
             held[text] = 0
+            kinds[text] = type(value)
         # Named by the earliest run found holding the watermark, the one that reached it,
-        # unless a capped part did. later_runs counts the runs after the one named.
-        if held[text] == 0 or stopped_in_a_tie or text not in partial:
+        # unless a capped part did. later_runs counts the runs after the one named. Only a run
+        # that stored the value as the latest one did: the restart copies it as stored, and a
+        # cursor column that has since become text can't be compared with the integer before.
+        as_now = type(value) is kinds[text]
+        if as_now and (held[text] == 0 or stopped_in_a_tie or text not in partial):
             points[text].update(run_id=run_id, completed_at=completed_at, cursor_value=value, later_runs=held[text])
         held[text] += 1
-        if stopped_in_a_tie:
+        if as_now and stopped_in_a_tie:
             partial.add(text)
     return list(points.values())
 
