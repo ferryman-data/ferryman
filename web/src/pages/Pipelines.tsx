@@ -24,6 +24,7 @@ import { standing } from '../lib/dataFlow'
 import { useListParams } from '../lib/listParams'
 import { useMatches } from '../lib/useMatches'
 import { SkeletonRows } from '../components/Skeleton'
+import { useRowSlide } from '../lib/useRowSlide'
 
 // How a pipeline stands, as the Data flow page words it (`standing`): one rule for "failing" and
 // "running" on both.
@@ -134,6 +135,8 @@ export default function Pipelines() {
     ? { key: sortKey, dir: (url.get('dir') === 'desc' ? 'desc' : 'asc') as SortDir }
     : null
   const rows = sort ? [...shown].sort(SORTS[sort.key].compare(sort.dir)) : shown
+  // A new order slides the rows to their places instead of jumping them there.
+  const tbody = useRowSlide(rows.map((p) => p.id))
   const heading = (key: string, label: string, className?: string) => (
     <SortHeader
       label={label}
@@ -236,10 +239,11 @@ export default function Pipelines() {
               <th className="actions-cell" />
             </tr>
           </thead>
-          <tbody>
+          <tbody ref={tbody}>
             {rows.map((p) => (
               <tr
                 key={p.id}
+                data-row={p.id}
                 className="clickable"
                 onClick={(e) => {
                   // A click on the name link navigates by itself; the row must not push it again.

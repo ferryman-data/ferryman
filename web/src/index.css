@@ -928,6 +928,12 @@ table.grid th {
   stroke-linecap: round;
   stroke-linejoin: round;
   opacity: 0;
+  transition:
+    opacity var(--t),
+    transform var(--t);
+}
+.th-sort.desc svg {
+  transform: rotate(180deg);
 }
 .th-sort:hover svg,
 .th-sort:focus-visible svg,

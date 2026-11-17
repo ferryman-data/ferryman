@@ -274,3 +274,13 @@ Issue #143, from the 2026-10-28 full-stack review.
 - **The dark theme** is as the record above left it.
 - **Checked here:** lint, format, type check, the unit tests, both builds (the SPA and the guide); a screenshot at 1440px on the light theme. Not checked: every light-theme screen by eye for the six tokens, color-vision deficiencies, print, forced colors, a real display.
 
+## Rows move when a list is re-sorted: the Harbor style (2026-11-17)
+
+- **Asked for by the maintainer:** data tables that feel polished, sortable with subtle motion, and a fresh look at every element. Five styles were mocked up on a design canvas, each with the same working components (the pipelines table, cards, selects, buttons, fields, switches, pills, tags, a dialog, a toast, loading and paging): Harbor (today's look, tightened), Graphite (borderless neutral grey), Lantern (light first, lime primary), Night Shift (dense, no motion) and Tide (soft and rounded). **Harbor was chosen.**
+- **What Harbor changes:** today's tokens stay. A whole list's rows move to their new places when its order changes, instead of jumping there, and a row newly shown fades in (`lib/useRowSlide`, `--dur-enter` and `--ease`, read from the stylesheet). A sort heading has one arrow that turns in place for a descending order. Only the pipelines list is sorted in the browser, so it is the one table that uses it.
+- **A third kind of motion.** The rule allowed motion that says something is in flight or something arrived; a reorder is neither. It is a move the eye can follow from the old place to the new, which is the point: after a sort you can see where the row you were looking at went. Still nothing animates away: a row a filter hides goes at once.
+- **How:** the hook keeps each row's offset inside the table (`offsetTop`, so a scroll between two orders isn't a move), and when the order changes it plays each moved row from its old offset to its new one with `element.animate`. A resize measures again, since rewrapped rows would otherwise read as moved. The first rows (after the skeleton or an empty list) don't move.
+- **Reduced motion:** the stylesheet's `reduce` block stops CSS animations and transitions only; script animations aren't CSS, so the hook checks `prefers-reduced-motion` itself and moves nothing.
+- **Left from the mockup, on purpose:** its 2px focus ring (the app keeps its one 1px ring, "One thin focus ring" in `web.md`), and its row-density toggle, a feature rather than a style, not asked for separately.
+- **Tested** under jsdom with stubbed offsets and `animate`: no move on first arrival or an unchanged order, the right offset for each moved row, a fade for a new one, nothing with reduced motion. Not checked: how it looks in a real browser.
+
