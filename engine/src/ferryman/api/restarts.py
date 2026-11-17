@@ -50,16 +50,22 @@ def restart_points(db, tenant_id, pipeline_id) -> list[dict]:
         .order_by(PipelineRun.queued_at.desc(), PipelineRun.id.desc())
         .limit(_SCANNED)
     )
-    # Keyed by the watermark as the dialog shows it, so no two points read the same: a cursor
-    # widened from bigint to numeric left 41 in one checkpoint and "41" in the next.
+    # Only runs that stored the watermark as the latest checkpoint did: a restart copies the value
+    # as stored, and a cursor column whose type has changed (bigint to numeric leaves 41, then
+    # "41") can't always be compared with what it held before. So no two points read the same,
+    # and none is offered that the column as it is now may refuse.
     points: dict[str, dict] = {}
     held: dict[str, int] = {}
-    kinds: dict[str, type] = {}
     partial = set()
+    kind = None
     for run_id, completed_at, checkpoint in runs:
         if checkpoint.get("cursor_column") != cursor_column or checkpoint.get("cursor_value") is None:
             continue
         value = checkpoint["cursor_value"]
+        if kind is None:
+            kind = type(value)
+        if type(value) is not kind:
+            continue
         text = str(value)
         stopped_in_a_tie = checkpoint.get("resume") is not None
         if text not in points:
@@ -67,16 +73,12 @@ def restart_points(db, tenant_id, pipeline_id) -> list[dict]:
                 continue
             points[text] = {"cursor_text": text}
             held[text] = 0
-            kinds[text] = type(value)
         # Named by the earliest run found holding the watermark, the one that reached it,
-        # unless a capped part did. later_runs counts the runs after the one named. Only a run
-        # that stored the value as the latest one did: the restart copies it as stored, and a
-        # cursor column that has since become text can't be compared with the integer before.
-        as_now = type(value) is kinds[text]
-        if as_now and (held[text] == 0 or stopped_in_a_tie or text not in partial):
+        # unless a capped part did. later_runs counts the runs after the one named.
+        if held[text] == 0 or stopped_in_a_tie or text not in partial:
             points[text].update(run_id=run_id, completed_at=completed_at, cursor_value=value, later_runs=held[text])
         held[text] += 1
-        if as_now and stopped_in_a_tie:
+        if stopped_in_a_tie:
             partial.add(text)
     return list(points.values())
 

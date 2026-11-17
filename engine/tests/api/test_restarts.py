@@ -283,20 +283,29 @@ def test_a_watermark_a_capped_part_stopped_at_is_one_point_and_restarts_from_tha
     assert r.status_code == 200 and _stored(api_engine, pid)[0]["partial_watermark"] is True
 
 
-def test_a_restart_point_carries_its_watermark_as_text_and_values_that_read_alike_are_one(client, user, api_engine):
-    # A JSON number past 2^53 is rounded by the browser, and a cursor column whose type changed
-    # leaves 41 in one checkpoint and "41" in the next: both would list as 41. The point is the
-    # run that stored it as the latest did, since the restart copies the value as stored and the
-    # column as it is now may not compare with the other.
+def test_a_restart_point_carries_its_watermark_as_text(client, user, api_engine):
+    # A JSON number past 2^53 is rounded by the browser before it is shown.
     pid = _pipeline(api_engine, user.tenant_id)
     _run(api_engine, user.tenant_id, pid, checkpoint=_wm(9007199254740993), hours_ago=1)
-    _run(api_engine, user.tenant_id, pid, checkpoint=_wm("41"), hours_ago=2)
-    as_text = _run(api_engine, user.tenant_id, pid, checkpoint=_wm("41"), hours_ago=3)
-    _run(api_engine, user.tenant_id, pid, checkpoint=_wm(41), hours_ago=4)
     login(client, user)
     points = client.get(f"/pipelines/{pid}/restart-points").json()
-    assert [(p["cursor_text"], p["later_runs"]) for p in points] == [("9007199254740993", 0), ("41", 1)]
-    assert (points[1]["run_id"], points[1]["cursor_value"]) == (str(as_text), "41")
+    assert [(p["cursor_text"], p["cursor_value"]) for p in points] == [("9007199254740993", 9007199254740993)]
+
+
+def test_only_runs_that_stored_the_watermark_as_the_latest_did_are_restart_points(client, user, api_engine):
+    # A cursor column whose type changed leaves 41 in one checkpoint and "41" in another. A
+    # restart copies the value as stored, and the column as it is now may refuse the other type:
+    # after text, integer, text again, the integer run is no point, and the text ones are.
+    pid = _pipeline(api_engine, user.tenant_id)
+    latest = _run(api_engine, user.tenant_id, pid, checkpoint=_wm("50"), hours_ago=1)
+    _run(api_engine, user.tenant_id, pid, checkpoint=_wm(41), hours_ago=2)
+    as_text = _run(api_engine, user.tenant_id, pid, checkpoint=_wm("41"), hours_ago=3)
+    login(client, user)
+    points = client.get(f"/pipelines/{pid}/restart-points").json()
+    assert [(p["run_id"], p["cursor_value"], p["later_runs"]) for p in points] == [
+        (str(latest), "50", 0),
+        (str(as_text), "41", 0),
+    ]
 
 
 def test_restart_points_reach_past_many_runs_at_one_watermark(client, user, api_engine):
