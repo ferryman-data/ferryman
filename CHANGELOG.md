@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.29.0](https://github.com/ferryman-data/ferryman/compare/v0.28.6...v0.29.0) (2026-11-17)
+
+
+### Features
+
+* **web:** each user chooses comfortable or compact table rows ([b280962](https://github.com/ferryman-data/ferryman/commit/b28096276576f0055a72c9f28a26e91d06690176))
+
+
+### Bug fixes
+
+* **web:** a slide interrupted by a new sort or page carries on from where it is drawn ([3d98d30](https://github.com/ferryman-data/ferryman/commit/3d98d30320c4fd97441c27ab96dca65e54108eda))
+
+
+### Design
+
+* **web:** rows slide to their new places when the pipelines list is re-sorted ([c0f5937](https://github.com/ferryman-data/ferryman/commit/c0f5937fb46a95a1d00a968070eb0b66c2fbc5d1))
+* **web:** the sidebar's links fill, and the page's marker slides to the new link ([498c5e0](https://github.com/ferryman-data/ferryman/commit/498c5e0a63a0a5286a2c45847a6590c1183521da))
+
 ## [0.28.6](https://github.com/ferryman-data/ferryman/compare/v0.28.5...v0.28.6) (2026-11-17)
 
 
