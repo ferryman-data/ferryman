@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { canRestart, fromBeginningText, restartPointLabel, restartText } from './restart'
+import { canRestart, fromBeginningText, restartText, watermarkLabel } from './restart'
 
 describe('restartText', () => {
   it('says what a restart from the beginning reads, by strategy', () => {
@@ -48,15 +48,24 @@ describe('fromBeginningText', () => {
   })
 })
 
-describe('restartPointLabel', () => {
-  const point = { run_id: 'r1', completed_at: '2026-10-20T10:01:00Z', cursor_value: 41 }
-
-  it('says the watermark and nothing more when no later run left it unchanged', () => {
-    expect(restartPointLabel({ ...point, later_runs: 0 })).toMatch(/ · 41$/)
+describe('watermarkLabel', () => {
+  it('shows a watermark as stored', () => {
+    expect(watermarkLabel('2026-10-20T10:00:00+00:00')).toBe('2026-10-20T10:00:00+00:00')
+    expect(watermarkLabel('9007199254740993')).toBe('9007199254740993')
+    expect(watermarkLabel('a b')).toBe('a b')
   })
 
-  it('counts the later runs that left the watermark where it was', () => {
-    expect(restartPointLabel({ ...point, later_runs: 1 })).toMatch(/ · 41 · unchanged by 1 later run$/)
-    expect(restartPointLabel({ ...point, later_runs: 12 })).toMatch(/ · 41 · unchanged by 12 later runs$/)
+  it('quotes text the page cannot show as it is, every such character escaped', () => {
+    expect(watermarkLabel('')).toBe('""')
+    expect(watermarkLabel(' ')).toBe('"\\u0020"')
+    expect(watermarkLabel('a  b')).toBe('"a\\u0020\\u0020b"')
+    expect(watermarkLabel(' a')).toBe('"\\u0020a"')
+    expect(watermarkLabel('a\tb')).toBe('"a\\tb"')
+    expect(watermarkLabel('a\u00a0b')).toBe('"a\\u00a0b"')
+  })
+
+  it('never gives two watermarks one label', () => {
+    const texts = ['', '""', 'a b', 'a  b', 'a\tb', 'a\u00a0b', '"a b"', 'a\\tb', '"a\\u0020b"']
+    expect(new Set(texts.map(watermarkLabel)).size).toBe(texts.length)
   })
 })

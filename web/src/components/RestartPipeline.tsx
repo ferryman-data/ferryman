@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api, type Pipeline, type RestartPoint } from '../api/client'
 import { useCan } from '../auth/permissions'
-import { fromBeginningText, restartPointLabel, restartText } from '../lib/restart'
+import { fromBeginningText, restartText, watermarkLabel } from '../lib/restart'
 import { useToast } from '../toast/ToastContext'
 import { RestartIcon } from './ActionIcons'
 import ConfirmDialog from './ConfirmDialog'
@@ -175,7 +175,8 @@ export function RestartButton({ pipeline, onChanged }: Props) {
                 value={runId}
                 options={points.map((p) => ({
                   value: p.run_id,
-                  label: restartPointLabel(p),
+                  // The watermark as stored, and nothing else: it is what the next run reads past.
+                  label: watermarkLabel(p.cursor_text),
                 }))}
                 onChange={setRunId}
               />

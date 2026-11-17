@@ -32,8 +32,9 @@ def _watermark(run: PipelineRun, cursor_column: str | None):
 def restart_points(db, tenant_id, pipeline_id) -> list[dict]:
     # One point per distinct watermark, the latest first. A run that read nothing keeps the
     # watermark before it, so one per run offered the same restart many times, and a pipeline
-    # that runs often and moves data seldom offered nothing else. A capped part that stopped
-    # inside a tie restarts differently from its watermark alone, so it stays a point of its own.
+    # that runs often and moves data seldom offered nothing else. The dialog shows only the
+    # watermark, so two points never share one: where a capped part stopped inside a tie at it,
+    # the point is that part, whose restart reads at the watermark again, which reads no less.
     row = _pipeline(db, tenant_id, pipeline_id)
     if row.read_strategy != ReadStrategy.INCREMENTAL:
         return []
@@ -49,20 +50,36 @@ def restart_points(db, tenant_id, pipeline_id) -> list[dict]:
         .order_by(PipelineRun.queued_at.desc(), PipelineRun.id.desc())
         .limit(_SCANNED)
     )
-    points: dict[tuple, dict] = {}
+    # Only runs that stored the watermark as the latest checkpoint did: a restart copies the value
+    # as stored, and a cursor column whose type has changed (bigint to numeric leaves 41, then
+    # "41") can't always be compared with what it held before. So no two points read the same,
+    # and none is offered that the column as it is now may refuse.
+    points: dict[str, dict] = {}
+    held: dict[str, int] = {}
+    partial = set()
+    kind = None
     for run_id, completed_at, checkpoint in runs:
         if checkpoint.get("cursor_column") != cursor_column or checkpoint.get("cursor_value") is None:
             continue
         value = checkpoint["cursor_value"]
-        key = (value, checkpoint.get("resume") is not None)
-        point = points.get(key)
-        if point is None:
+        if kind is None:
+            kind = type(value)
+        if type(value) is not kind:
+            continue
+        text = str(value)
+        stopped_in_a_tie = checkpoint.get("resume") is not None
+        if text not in points:
             if len(points) == _POINTS:
                 continue
-            points[key] = {"run_id": run_id, "completed_at": completed_at, "cursor_value": value, "later_runs": 0}
-        else:
-            # Named by the earliest run found holding the watermark: the one that reached it.
-            point.update(run_id=run_id, completed_at=completed_at, later_runs=point["later_runs"] + 1)
+            points[text] = {"cursor_text": text}
+            held[text] = 0
+        # Named by the earliest run found holding the watermark, the one that reached it,
+        # unless a capped part did. later_runs counts the runs after the one named.
+        if held[text] == 0 or stopped_in_a_tie or text not in partial:
+            points[text].update(run_id=run_id, completed_at=completed_at, cursor_value=value, later_runs=held[text])
+        held[text] += 1
+        if stopped_in_a_tie:
+            partial.add(text)
     return list(points.values())
 
 

@@ -1,4 +1,4 @@
-import type { Restart, RestartPoint } from '../api/client'
+import type { Restart } from '../api/client'
 import { CHANGE_READS } from '../wizard/matrix'
 import { shortWhen } from './runs'
 
@@ -13,14 +13,17 @@ export function restartText(restart: Restart, readStrategy: string): string {
   return `The next run reads past ${restart.cursor_column} ${restart.cursor_value}${when}.`
 }
 
-// A past watermark in the Restart dialog's list: when a run reached it, the watermark, and how
-// many runs since left it there, so a run that isn't listed is accounted for.
-export function restartPointLabel(point: RestartPoint): string {
-  const later =
-    point.later_runs > 0
-      ? ` · unchanged by ${point.later_runs} later ${point.later_runs === 1 ? 'run' : 'runs'}`
-      : ''
-  return `${shortWhen(point.completed_at)} · ${String(point.cursor_value)}${later}`
+// A watermark in the Restart dialog's list: as stored. Only text the page can't show as it is
+// (empty, a control character, or white space other than single spaces between words) is quoted
+// as JSON with every such character escaped, and so is text that starts with a quote, so that no
+// two watermarks read the same.
+export function watermarkLabel(text: string): string {
+  // eslint-disable-next-line no-control-regex -- control characters are what is looked for
+  if (/^(?!")\S+(?: \S+)*$/u.test(text) && !/[\u0000-\u001f\u007f-\u009f]/.test(text)) return text
+  return JSON.stringify(text).replace(
+    /[\s\u007f-\u009f]/gu,
+    (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`,
+  )
 }
 
 // What a restart from the beginning reads, and deletes, said the same way in the Restart dialog and
