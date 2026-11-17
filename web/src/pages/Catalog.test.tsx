@@ -141,20 +141,21 @@ describe('Catalog', () => {
     expect(describe).toHaveBeenCalledWith('wh', 'analytics', 'orders')
     expect(await within(pane()).findByRole('heading', { name: 'analytics.orders' })).toBeInTheDocument()
     expect(within(pane()).getByText('2.0 KB')).toBeInTheDocument()
-    expect(await within(pane()).findByText('crm ·')).toBeInTheDocument()
+    // Where its pipeline reads, in the pane's foot.
+    expect(await within(pane()).findByText(/^Reads from crm ·/)).toBeInTheDocument()
     expect(within(pane()).getByText('sales.orders')).toBeInTheDocument()
     // A table is a leaf: its columns are in the details only, with the key marked.
     expect(within(tree()).queryByText('note')).toBeNull()
     expect(within(tree()).queryByRole('button', { name: 'Open orders' })).toBeNull()
     expect(within(tree()).getByRole('button', { name: 'orders' })).not.toHaveAttribute('aria-expanded')
-    // Allow nulls: a check for a column that does, a "No" only assistive tech reads for one that doesn't.
-    expect(within(pane()).getByRole('columnheader', { name: 'Allow nulls' })).toBeInTheDocument()
+    // Nulls in words: a lone tick in a column of blanks was easy to miss.
+    expect(within(pane()).getByRole('columnheader', { name: 'Nulls' })).toBeInTheDocument()
     const id = within(pane()).getByText('id').closest('tr')!
     expect(id).toHaveTextContent('Key')
-    expect(within(id).queryByRole('img', { name: 'Yes' })).toBeNull()
-    expect(within(id).getByText('No')).toHaveClass('visually-hidden')
+    expect(id).toHaveTextContent('Not allowed')
     const note = within(pane()).getByText('note', { selector: 'td' }).closest('tr')!
-    expect(within(note).getByRole('img', { name: 'Yes' })).toBeInTheDocument()
+    expect(note).toHaveTextContent('Allowed')
+    expect(note).not.toHaveTextContent('Not allowed')
   })
 
   it('marks a table no pipeline writes in the tree, and filters to Ferryman tables', async () => {
@@ -203,13 +204,13 @@ describe('Catalog', () => {
     fireEvent.click(await within(tree()).findByRole('button', { name: 'warehouse' }))
     fireEvent.click(await within(tree()).findByRole('button', { name: 'analytics' }))
     fireEvent.click(await within(tree()).findByRole('button', { name: 'orders' }))
-    expect(await within(pane()).findByText('crm ·')).toBeInTheDocument()
+    expect(await within(pane()).findByText(/^Reads from crm ·/)).toBeInTheDocument()
     fireEvent.click(within(tree()).getByRole('button', { name: 'refunds' }))
-    expect(await within(pane()).findByText('billing ·')).toBeInTheDocument()
-    expect(within(pane()).queryByText('crm ·')).toBeNull()
+    expect(await within(pane()).findByText(/^Reads from billing ·/)).toBeInTheDocument()
+    expect(within(pane()).queryByText(/^Reads from crm ·/)).toBeNull()
     fireEvent.click(within(tree()).getByRole('button', { name: 'orders' }))
     await within(pane()).findByRole('heading', { name: 'analytics.orders' })
-    expect(within(pane()).queryByText('billing ·')).toBeNull()
+    expect(within(pane()).queryByText(/^Reads from billing ·/)).toBeNull()
   })
 
   it('never says "no pipeline" to someone who may not view pipelines', async () => {

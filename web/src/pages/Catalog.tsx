@@ -23,12 +23,14 @@ import {
 } from '../lib/destinationCatalog'
 import { errorMessage, loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
-import { shortWhen, statusLabel } from '../lib/runs'
+import { shortWhen, statusClass, statusLabel } from '../lib/runs'
 import { placeText, writesToText } from '../lib/target'
 import ErrorText from '../components/ErrorText'
 import { RestartIcon, SearchIcon } from '../components/ActionIcons'
 import Tooltip from '../components/Tooltip'
 import { SkeletonBlock, SkeletonRows } from '../components/Skeleton'
+import DensityToggle from '../components/DensityToggle'
+import ListFoot from '../components/ListFoot'
 
 // A request the tree made for a node: what came back, or why it didn't.
 interface Load<T> {
@@ -236,39 +238,46 @@ export default function Catalog() {
         </div>
       ) : (
         <div className="catalog">
-          <nav className="card catalog-tree" aria-label="Destinations">
-            <label className="toggle-field catalog-filter">
-              Only tables Ferryman writes or wrote
-              <span className="switch">
-                <input
-                  type="checkbox"
-                  role="switch"
-                  aria-label="Only tables Ferryman writes or wrote"
-                  checked={onlyOurs}
-                  onChange={(e) => setOnlyOurs(e.target.checked)}
-                />
-                <span className="track" aria-hidden>
-                  <span className="knob" />
+          <nav className="list-card catalog-tree" aria-label="Destinations">
+            {/* The tree's toolbar: what narrows it, over the tree. */}
+            <div className="catalog-tools">
+              <label className="catalog-search">
+                Table name contains
+                <span className="search-box">
+                  <SearchIcon />
+                  <input
+                    type="search"
+                    value={nameFilter}
+                    maxLength={255}
+                    spellCheck={false}
+                    onChange={(e) => setNameFilter(e.target.value)}
+                  />
                 </span>
-              </span>
-            </label>
-            <label className="catalog-search">
-              Table name contains
-              <span className="search-box">
-                <SearchIcon />
-                <input
-                  type="search"
-                  value={nameFilter}
-                  maxLength={255}
-                  spellCheck={false}
-                  onChange={(e) => setNameFilter(e.target.value)}
-                />
-              </span>
-            </label>
+              </label>
+              <label className="toggle-field catalog-filter">
+                Only tables Ferryman writes or wrote
+                <span className="switch">
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    aria-label="Only tables Ferryman writes or wrote"
+                    checked={onlyOurs}
+                    onChange={(e) => setOnlyOurs(e.target.checked)}
+                  />
+                  <span className="track" aria-hidden>
+                    <span className="knob" />
+                  </span>
+                </span>
+              </label>
+            </div>
             {groups === null ? (
-              !error && <SkeletonBlock lines={4} />
+              !error && (
+                <div className="catalog-tree-body">
+                  <SkeletonBlock lines={4} />
+                </div>
+              )
             ) : (
-              <div onKeyDown={moveFocus}>
+              <div className="catalog-tree-body" onKeyDown={moveFocus}>
                 {groups.map((g) => (
                   <section key={g.connector} className="tree-group" aria-labelledby={`group-${g.connector}`}>
                     <div className="tree-group-name muted small" id={`group-${g.connector}`}>
@@ -384,7 +393,7 @@ export default function Catalog() {
               </div>
             )}
           </nav>
-          <section className="card catalog-pane" aria-label="Details" ref={paneRef}>
+          <section className="list-card catalog-pane" aria-label="Details" ref={paneRef}>
             <Pane
               selected={selected}
               catalog={catalog}
@@ -518,16 +527,63 @@ function Loaded<T>({
   return <>{children}</>
 }
 
-// The chosen level's name, and a button that reads it again.
-function PaneHead({ title, mono, onRefresh }: { title: string; mono?: boolean; onRefresh: () => void }) {
+// The pane's toolbar: where the chosen level is, as a breadcrumb back up the tree (its last part
+// the pane's heading), then the density and a button that reads the level again.
+function PaneBar({
+  trail,
+  title,
+  name,
+  mono,
+  onRefresh,
+}: {
+  trail: { label: string; mono?: boolean; open: () => void }[]
+  title: string
+  // The heading's name when the title alone is a part of it (a table, without its schema).
+  name?: string
+  mono?: boolean
+  onRefresh: () => void
+}) {
   return (
-    <div className="pane-head">
-      <h2 className={mono ? 'mono' : undefined}>{title}</h2>
-      <Tooltip text="Refresh">
-        <button type="button" className="btn-icon" aria-label={`Refresh ${title}`} onClick={onRefresh}>
-          <RestartIcon />
-        </button>
-      </Tooltip>
+    <div className="table-filters">
+      <div className="crumbs">
+        {trail.map((t) => (
+          <span key={t.label} className="crumb-step">
+            <button type="button" className={t.mono ? 'crumb mono' : 'crumb'} onClick={t.open}>
+              {t.label}
+            </button>
+            <span className="crumb-sep" aria-hidden="true">
+              /
+            </span>
+          </span>
+        ))}
+        <h2 className={mono ? 'mono' : undefined} aria-label={name}>
+          {title}
+        </h2>
+      </div>
+      <div className="list-actions">
+        <DensityToggle />
+        <Tooltip text="Refresh">
+          <button
+            type="button"
+            className="btn-icon"
+            aria-label={`Refresh ${name ?? title}`}
+            onClick={onRefresh}
+          >
+            <RestartIcon />
+          </button>
+        </Tooltip>
+      </div>
+    </div>
+  )
+}
+
+// One of the figures across the top of the pane: its name, its value, and a note under it.
+function Figure({ name, children, note }: { name: string; children: ReactNode; note?: ReactNode }) {
+  return (
+    <div>
+      <div className="k">{name}</div>
+      <div className="v">{children}</div>
+      {note && <div className="note">{note}</div>}
     </div>
   )
 }
@@ -564,47 +620,43 @@ function Pane({
   const can = useCan()
   if (selected === null)
     return (
-      <>
+      <div className="pane-empty">
         <h2>Choose a destination</h2>
         <p className="muted">
           Open a destination on the left to see its {nsWords(catalog, null)}, then a table to see its columns.
         </p>
-      </>
+      </div>
     )
   const { conn } = selected
   const separator = catalog.find((c) => c.name === conn.connector)?.namespace?.separator ?? '.'
+  const connStep = { label: conn.name, open: () => choose({ kind: 'connection', conn }) }
 
   if (selected.kind === 'connection') {
     const nsLoad = namespaces[conn.id]
     const written = targets[conn.id]
     return (
       <>
-        <PaneHead title={conn.name} onRefresh={() => refresh(selected)} />
-        <dl className="kv">
-          <div>
-            <dt>Connector</dt>
-            <dd>{connectorName(catalog, conn.connector)}</dd>
-          </div>
+        <PaneBar trail={[]} title={conn.name} onRefresh={() => refresh(selected)} />
+        <div className="figure-strip">
+          <Figure name="Connector">{connectorName(catalog, conn.connector)}</Figure>
           {conn.server && (
-            <div>
-              <dt>Server</dt>
-              <dd className="mono">{conn.server}</dd>
-            </div>
+            <Figure name="Server">
+              <span className="mono">{conn.server}</span>
+            </Figure>
           )}
           {conn.usable && (
-            <div>
-              <dt>{namespaceLabel(catalog, conn.connector) ?? 'Namespace'}s</dt>
-              <dd>{nsLoad?.data ? nsLoad.data.length : nsLoad?.error ? '—' : 'Loading…'}</dd>
-            </div>
+            <Figure name={`${namespaceLabel(catalog, conn.connector) ?? 'Namespace'}s`}>
+              {nsLoad?.data ? nsLoad.data.length : nsLoad?.error ? '—' : 'Loading…'}
+            </Figure>
           )}
-        </dl>
+        </div>
         {!conn.usable && (
-          <p className="muted">You don't have access to this connection, so its tables aren't read.</p>
+          <p className="list-help">You don't have access to this connection, so its tables aren't read.</p>
         )}
         {nsLoad?.error && <ErrorText>{nsLoad.error}</ErrorText>}
         {can('pipelines:view') && (
           <>
-            <h2 className="label">Tables Ferryman writes here</h2>
+            <h3 className="list-label">Tables Ferryman writes here</h3>
             {written?.error && <ErrorText>{written.error}</ErrorText>}
             <div className="table-scroll">
               <table className="grid">
@@ -627,13 +679,20 @@ function Pane({
                         {placeText(t.namespace, t.table, separator)}
                       </td>
                       <td data-label="Pipeline">
-                        <Link to={`/pipelines/${t.pipeline.id}`}>{t.pipeline.name}</Link>
+                        <Link to={`/pipelines/${t.pipeline.id}`} className="link">
+                          {t.pipeline.name}
+                        </Link>
                       </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
+            <ListFoot
+              shown={written?.data?.length ?? 0}
+              total={written?.data ? written.data.length : null}
+              noun={['table Ferryman writes', 'tables Ferryman writes']}
+            />
           </>
         )}
       </>
@@ -649,14 +708,14 @@ function Pane({
     const pipelinesShown = tLoad?.data?.pipelines_shown ?? false
     return (
       <>
-        <PaneHead title={selected.namespace} onRefresh={() => refresh(selected)} />
-        <p className="muted small">
+        <PaneBar trail={[connStep]} title={selected.namespace} mono onRefresh={() => refresh(selected)} />
+        <p className="list-help">
           {namespaceLabel(catalog, conn.connector) ?? 'Namespace'} on {conn.name}. Row counts are the
           database's own estimates.
         </p>
         {tLoad?.error && <ErrorText>{tLoad.error}</ErrorText>}
         {tLoad?.data?.cut && (
-          <p className="muted small" role="status">
+          <p className="list-help" role="status">
             The container holds more files than are listed: only the tables among the first files found show.
           </p>
         )}
@@ -705,7 +764,13 @@ function Pane({
                     </td>
                     {pipelinesShown && (
                       <td data-label="Pipeline">
-                        {t.pipeline ? <Link to={`/pipelines/${t.pipeline.id}`}>{t.pipeline.name}</Link> : '—'}
+                        {t.pipeline ? (
+                          <Link to={`/pipelines/${t.pipeline.id}`} className="link">
+                            {t.pipeline.name}
+                          </Link>
+                        ) : (
+                          '—'
+                        )}
                       </td>
                     )}
                     <td className="num" data-label="Rows">
@@ -717,6 +782,7 @@ function Pane({
             </tbody>
           </table>
         </div>
+        <ListFoot shown={shown.length} total={tLoad?.data ? all.length : null} noun={['table', 'tables']} />
       </>
     )
   }
@@ -725,132 +791,129 @@ function Pane({
   const info = dLoad?.data
   return (
     <>
-      <PaneHead
-        title={placeText(selected.namespace, selected.table, separator)}
+      <PaneBar
+        trail={[
+          connStep,
+          {
+            label: selected.namespace,
+            mono: true,
+            open: () => choose({ kind: 'namespace', conn, namespace: selected.namespace }),
+          },
+        ]}
+        title={selected.table}
+        name={placeText(selected.namespace, selected.table, separator)}
         mono
         onRefresh={() => refresh(selected)}
       />
       {dLoad?.error && <ErrorText>{dLoad.error}</ErrorText>}
-      {!info && !dLoad?.error && <SkeletonBlock lines={6} />}
-      {info && (
-        <>
-          <dl className="kv">
-            <div>
-              <dt>Rows</dt>
-              <dd>
-                {info.rows === null ? 'Not known' : `${approxRows(info.rows)} (the database's estimate)`}
-              </dd>
-            </div>
-            {info.bytes !== null && (
-              <div>
-                <dt>Size</dt>
-                <dd>{sizeText(info.bytes)}</dd>
-              </div>
-            )}
-            {info.pipelines_shown && (
-              <div>
-                <dt>Pipeline</dt>
-                <dd>
-                  {info.pipeline ? (
-                    <Link to={`/pipelines/${info.pipeline.id}`}>{info.pipeline.name}</Link>
-                  ) : info.ferryman ? (
-                    <>
-                      <MarkTag mark="no-pipeline" />{' '}
-                      <span className="muted small">
-                        Kept when its pipeline was deleted, or made by one elsewhere.
-                      </span>
-                    </>
-                  ) : (
-                    '—'
-                  )}
-                </dd>
-              </div>
-            )}
-            {!info.pipelines_shown && info.ferryman && (
-              <div>
-                <dt>Ferryman</dt>
-                <dd>
-                  <MarkTag mark="ferryman" />
-                </dd>
-              </div>
-            )}
-          </dl>
-          {/* Keyed: another table's pipeline starts afresh, and a slower answer for the last
-              one can't land on it. */}
-          {info.pipeline && <PipelineFacts key={info.pipeline.id} id={info.pipeline.id} />}
-          <h2 className="label">Columns</h2>
-          <div className="table-scroll">
-            <table className="grid col-table">
-              <thead>
-                <tr>
-                  <th className="grow">Column</th>
-                  <th>Type</th>
-                  <th className="center">Allow nulls</th>
-                </tr>
-              </thead>
-              <tbody>
-                {info.columns.map((c) => (
-                  <tr key={c.name}>
-                    <td className="grow mono">
-                      {c.name} {info.key.includes(c.name) && <span className="tag accent">Key</span>}
-                    </td>
-                    <td className="mono muted">{c.type}</td>
-                    <td className="center">
-                      {c.nullable ? (
-                        <svg className="check-icon" viewBox="0 0 24 24" role="img" aria-label="Yes">
-                          <path d="M5 12.5l4.5 4.5L19 7.5" />
-                        </svg>
-                      ) : (
-                        <span className="visually-hidden">No</span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          {info.key.length === 0 && (
-            <p className="muted small">
-              The table has no primary key of its own; its pipeline's key is Ferryman's.
-            </p>
-          )}
-        </>
+      {!info && !dLoad?.error && (
+        <div className="pane-empty">
+          <SkeletonBlock lines={6} />
+        </div>
       )}
+      {/* Keyed by the table: another table's pipeline starts afresh, and a slower answer for
+          the last one can't land on it. */}
+      {info && <TableInfo key={tableKey(conn.id, selected.namespace, selected.table)} info={info} />}
     </>
   )
 }
 
-// Where the pipeline writing a table reads, and how its last run went.
-function PipelineFacts({ id }: { id: string }) {
+// A table's figures across the pane (its pipeline's last run among them), its columns edge to
+// edge, and a foot with where that pipeline reads.
+function TableInfo({ info }: { info: DestinationTableInfo }) {
+  const id = info.pipeline?.id ?? null
   const [pipeline, setPipeline] = useState<Pipeline | null>(null)
   const [error, setError] = useState<string | null>(null)
   useEffect(() => {
+    if (!id) return
     api
       .getPipeline(id)
       .then(setPipeline)
       .catch((e) => setError(loadFailed('the pipeline', e)))
   }, [id])
-  if (error) return <ErrorText>{error}</ErrorText>
-  if (!pipeline) return null
+  const run = pipeline?.last_run
   return (
-    <dl className="kv">
-      <div>
-        <dt>Reads from</dt>
-        <dd>
-          {pipeline.source_connection_name ?? '—'} ·{' '}
-          <span className="mono">
-            {pipeline.reads_from ? writesToText(pipeline.reads_from) : pipeline.stream}
+    <>
+      <div className="figure-strip">
+        <Figure name="Rows" note={info.rows === null ? undefined : "the database's estimate"}>
+          {info.rows === null ? 'Not known' : approxRows(info.rows)}
+        </Figure>
+        {info.bytes !== null && <Figure name="Size">{sizeText(info.bytes)}</Figure>}
+        {info.pipelines_shown && (
+          <Figure
+            name="Pipeline"
+            note={
+              !info.pipeline && info.ferryman
+                ? 'Kept when its pipeline was deleted, or made by one elsewhere.'
+                : undefined
+            }
+          >
+            {info.pipeline ? (
+              <Link to={`/pipelines/${info.pipeline.id}`} className="link">
+                {info.pipeline.name}
+              </Link>
+            ) : info.ferryman ? (
+              <MarkTag mark="no-pipeline" />
+            ) : (
+              '—'
+            )}
+          </Figure>
+        )}
+        {!info.pipelines_shown && info.ferryman && (
+          <Figure name="Ferryman">
+            <MarkTag mark="ferryman" />
+          </Figure>
+        )}
+        {pipeline && (
+          <Figure name="Last run" note={run ? shortWhen(run.completed_at ?? run.queued_at) : undefined}>
+            {run ? <span className={statusClass(run.status)}>{statusLabel(run.status)}</span> : 'Never run'}
+          </Figure>
+        )}
+        {error && (
+          <div className="figure-wide">
+            <ErrorText>{error}</ErrorText>
+          </div>
+        )}
+      </div>
+      <h3 className="list-label">Columns</h3>
+      <div className="table-scroll">
+        <table className="grid col-table">
+          <thead>
+            <tr>
+              <th className="grow">Column</th>
+              <th>Type</th>
+              <th>Nulls</th>
+            </tr>
+          </thead>
+          <tbody>
+            {info.columns.map((c) => (
+              <tr key={c.name}>
+                <td className="grow mono">
+                  {c.name} {info.key.includes(c.name) && <span className="tag accent">Key</span>}
+                </td>
+                <td className="mono muted">{c.type}</td>
+                <td className={c.nullable ? undefined : 'muted'}>{c.nullable ? 'Allowed' : 'Not allowed'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="list-foot">
+        <span>
+          {info.columns.length.toLocaleString('en-US')} {info.columns.length === 1 ? 'column' : 'columns'}
+          {info.key.length > 0
+            ? ` · key ${info.key.join(', ')}`
+            : " · no primary key of its own: its pipeline's key is Ferryman's"}
+        </span>
+        {pipeline && (
+          <span>
+            Reads from {pipeline.source_connection_name ?? '—'} ·{' '}
+            <span className="mono">
+              {pipeline.reads_from ? writesToText(pipeline.reads_from) : pipeline.stream}
+            </span>
           </span>
-        </dd>
+        )}
       </div>
-      <div>
-        <dt>Last run</dt>
-        <dd>
-          {pipeline.last_run
-            ? `${statusLabel(pipeline.last_run.status)} · ${shortWhen(pipeline.last_run.completed_at ?? pipeline.last_run.queued_at)}`
-            : 'Never run'}
-        </dd>
-      </div>
-    </dl>
+    </>
   )
 }
