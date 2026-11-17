@@ -165,3 +165,12 @@ Not built: emptying the destination first, rewinding CDC to an earlier LSN (the 
 - **The table's column list** is asked for once a run. A row fetched to fill an omitted column is matched to its own result's columns, not that list.
 - **Tested** on `_parse_change` alone, with a connection that counts statements: the wal2json image didn't build where this was written, so the CDC end-to-end tests ran only in CI.
 - **Review of #353 (Copilot):** nothing ran an UPDATE through the executor with a pipeline key other than the table's primary key, the case the choice of key is for. `test_cdc_key_change_follows_the_pipeline_s_key_not_the_table_s_end_to_end` does, under `REPLICA IDENTITY FULL` with `email` as the key. Written where the wal2json image didn't build, so CI ran it first.
+
+## Restart points are watermarks, not runs (2026-11-17)
+
+- **Reported by the maintainer,** testing a restart from a past run: the list showed every run, so runs that had moved nothing looked like different places to restart from.
+- **Cause:** `restart_points` returned one point per successful run with a watermark, the latest 20 of the latest 60 runs. A run that reads no rows keeps the watermark before it and still saves a checkpoint, so a pipeline that runs often and moves data seldom offered the same restart twenty times under twenty times of day, and no earlier watermark at all.
+- **Now** it returns the latest 20 distinct watermarks, grouped on the server, from the latest 500 runs. Each is named by the earliest run found holding it (the run that reached it) and carries `later_runs`, how many runs since left it there; the dialog says "unchanged by N later runs", so a run that isn't listed is accounted for.
+- **Kept apart:** a capped part that stopped inside a tie has its neighbor's watermark but restarts differently (`partial_watermark`: the next run reads at it again), so the group's key is the watermark and whether the checkpoint has a `resume`.
+- **Unchanged:** `PUT /pipelines/{id}/restart` still takes any run's id, listed or not; every run in a group restarts the same way.
+- **In Python, not SQL:** `checkpoint_data` is `json`, which neither Postgres nor the tests' SQLite groups by; 500 rows of three columns are read through `ix_pipeline_runs_checkpoint`'s order. Not measured.

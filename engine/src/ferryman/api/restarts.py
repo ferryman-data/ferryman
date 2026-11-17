@@ -13,6 +13,8 @@ from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.enums import ReadStrategy, RunStatus
 
 _POINTS = 20
+# How far back the points are looked for: runs, not points, since many runs share one.
+_SCANNED = 500
 
 
 def _cursor_column(row: Pipeline) -> str | None:
@@ -28,12 +30,16 @@ def _watermark(run: PipelineRun, cursor_column: str | None):
 
 
 def restart_points(db, tenant_id, pipeline_id) -> list[dict]:
+    # One point per distinct watermark, the latest first. A run that read nothing keeps the
+    # watermark before it, so one per run offered the same restart many times, and a pipeline
+    # that runs often and moves data seldom offered nothing else. A capped part that stopped
+    # inside a tie restarts differently from its watermark alone, so it stays a point of its own.
     row = _pipeline(db, tenant_id, pipeline_id)
     if row.read_strategy != ReadStrategy.INCREMENTAL:
         return []
     cursor_column = _cursor_column(row)
-    runs = db.scalars(
-        select(PipelineRun)
+    runs = db.execute(
+        select(PipelineRun.id, PipelineRun.completed_at, PipelineRun.checkpoint_data)
         .where(
             PipelineRun.pipeline_id == row.id,
             PipelineRun.status == RunStatus.SUCCEEDED,
@@ -41,14 +47,23 @@ def restart_points(db, tenant_id, pipeline_id) -> list[dict]:
             since_move(row.moved_at),
         )
         .order_by(PipelineRun.queued_at.desc(), PipelineRun.id.desc())
-        .limit(_POINTS * 3)
+        .limit(_SCANNED)
     )
-    points = []
-    for run in runs:
-        value = _watermark(run, cursor_column)
-        if value is not None:
-            points.append({"run_id": run.id, "completed_at": run.completed_at, "cursor_value": value})
-    return points[:_POINTS]
+    points: dict[tuple, dict] = {}
+    for run_id, completed_at, checkpoint in runs:
+        if checkpoint.get("cursor_column") != cursor_column or checkpoint.get("cursor_value") is None:
+            continue
+        value = checkpoint["cursor_value"]
+        key = (value, checkpoint.get("resume") is not None)
+        point = points.get(key)
+        if point is None:
+            if len(points) == _POINTS:
+                continue
+            points[key] = {"run_id": run_id, "completed_at": completed_at, "cursor_value": value, "later_runs": 0}
+        else:
+            # Named by the earliest run found holding the watermark: the one that reached it.
+            point.update(run_id=run_id, completed_at=completed_at, later_runs=point["later_runs"] + 1)
+    return list(points.values())
 
 
 def _moved(row: Pipeline) -> bool:
