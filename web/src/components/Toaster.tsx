@@ -12,6 +12,8 @@ export interface Toast {
 interface Props {
   toasts: Toast[]
   onDismiss: (id: number) => void
+  // A toast's Dismiss button took the focus (true) or gave it up (false): its timer waits.
+  onHold?: (id: number, holding: boolean) => void
 }
 
 // How many toasts show an edge behind the newest while they are stacked; older ones are there,
@@ -27,7 +29,7 @@ const EDGES = 2
 // A toast behind the newest keeps its role and its text for assistive tech: two raised together
 // put the first one behind from its first render, and it must still be announced. Only its
 // Dismiss button is out of reach, since it can't be seen.
-export default function Toaster({ toasts, onDismiss }: Props) {
+export default function Toaster({ toasts, onDismiss, onHold }: Props) {
   const [opened, setOpened] = useState(false)
   // The toast whose Dismiss button has the focus. If a newer toast arrives while it does, the
   // stack shows open until the focus leaves: closing over it would put a focused button out of
@@ -90,8 +92,14 @@ export default function Toaster({ toasts, onDismiss }: Props) {
                 className="x"
                 aria-label="Dismiss"
                 inert={behind}
-                onFocus={() => setFocused(t.id)}
-                onBlur={() => setFocused((id) => (id === t.id ? null : id))}
+                onFocus={() => {
+                  setFocused(t.id)
+                  onHold?.(t.id, true)
+                }}
+                onBlur={() => {
+                  setFocused((id) => (id === t.id ? null : id))
+                  onHold?.(t.id, false)
+                }}
                 onClick={() => onDismiss(t.id)}
               >
                 <CloseIcon />

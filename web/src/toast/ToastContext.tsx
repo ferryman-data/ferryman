@@ -23,6 +23,9 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([])
   const nextId = useRef(1)
   const timers = useRef(new Map<number, ReturnType<typeof setTimeout>>())
+  // Success toasts whose timer is held: one going on its timer while its Dismiss button had the
+  // keyboard's focus took the focus with it, back to the top of the page (#388).
+  const held = useRef(new Set<number>())
 
   const dismiss = useCallback((id: number) => {
     const timer = timers.current.get(id)
@@ -30,8 +33,28 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       clearTimeout(timer)
       timers.current.delete(id)
     }
+    held.current.delete(id)
     setToasts((list) => list.filter((t) => t.id !== id))
   }, [])
+
+  // While its Dismiss button has the focus, a success toast waits; when the focus leaves, it
+  // gets its whole time again. An error has no timer to hold.
+  const hold = useCallback(
+    (id: number, holding: boolean) => {
+      const timer = timers.current.get(id)
+      if (holding && timer !== undefined) {
+        clearTimeout(timer)
+        timers.current.delete(id)
+        held.current.add(id)
+      } else if (!holding && held.current.delete(id)) {
+        timers.current.set(
+          id,
+          setTimeout(() => dismiss(id), AUTO_DISMISS_MS),
+        )
+      }
+    },
+    [dismiss],
+  )
 
   const push = useCallback(
     (kind: ToastKind, message: string) => {
@@ -68,7 +91,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastCtx.Provider value={api}>
       {children}
-      <Toaster toasts={toasts} onDismiss={dismiss} />
+      <Toaster toasts={toasts} onDismiss={dismiss} onHold={hold} />
     </ToastCtx.Provider>
   )
 }
