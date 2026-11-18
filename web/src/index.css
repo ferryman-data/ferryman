@@ -4398,6 +4398,18 @@ td.empty .empty-action {
 .skeleton.sk-legend {
   width: 140px;
 }
+/* A bar in the line of what it stands for, so it takes that line's height: the section heading's
+   16px, the chart title's 24px and a small line's 16px. Inline, so its height can't change theirs. */
+.sk-line {
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
+}
+.label > .skeleton,
+.chart-title > .skeleton,
+.sk-line > .skeleton {
+  display: inline-block;
+  vertical-align: middle;
+}
 /* The chart's plot: RunCharts' HEIGHT (220) and its card's two axes' room. */
 .skeleton.sk-plot {
   width: 100%;

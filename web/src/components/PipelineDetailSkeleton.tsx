@@ -18,12 +18,20 @@ export function ChartsSkeleton({ heading = false }: { heading?: boolean }) {
       <div className="chart-grid">
         {[0, 1].map((i) => (
           <section key={i} className="card chart-card">
+            {/* Each bar sits in a line as tall as the one it stands for (the title's 24px, the
+                legend's and the summary's 16px), so the card is the loaded card's height. */}
             <div className="chart-head">
-              <span className="skeleton sk-word" />
-              <span className="skeleton sk-legend" />
+              <div className="chart-title">
+                <span className="skeleton sk-word" />
+              </div>
+              <div className="sk-line">
+                <span className="skeleton sk-legend" />
+              </div>
             </div>
             <span className="skeleton sk-plot" />
-            <span className="skeleton sk-word" />
+            <div className="sk-line">
+              <span className="skeleton sk-word" />
+            </div>
           </section>
         ))}
       </div>
