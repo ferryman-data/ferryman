@@ -76,12 +76,45 @@ describe('Overview metrics', () => {
     expect(screen.queryByText('Records extracted')).toBeNull()
   })
 
-  it('shows a dash, not a zero, while the totals load', async () => {
+  it('shows a bar, not a zero, while the totals load', async () => {
     vi.spyOn(api, 'runStats').mockReturnValue(new Promise(() => {}))
     vi.spyOn(api, 'listRuns').mockResolvedValue({ items: [run()], total: 1 })
     vi.spyOn(api, 'listPipelines').mockResolvedValue([])
     render(<Overview />, { wrapper: MemoryRouter })
+    await waitFor(() => expect(cell('Succeeded')).not.toHaveClass('busy'))
+    expect(cell('Records read')).toHaveClass('busy')
+    expect(cell('Records read').querySelector('.n')).toHaveTextContent('Loading…')
+  })
+
+  it('shows dashes and "not loaded" when the totals failed to load', async () => {
+    vi.spyOn(api, 'runStats').mockRejectedValue(new Error('boom'))
+    vi.spyOn(api, 'listRuns').mockResolvedValue({ items: [run()], total: 1 })
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([])
+    render(<Overview />, { wrapper: MemoryRouter })
     await waitFor(() => expect(cell('Records read').querySelector('.n')).toHaveTextContent('—'))
+    expect(cell('Records read')).not.toHaveClass('busy')
+    expect(cell('Records read').querySelector('.sub')).toHaveTextContent('not loaded')
+  })
+
+  it('counts the connections in a card of their own, eight cards in all', async () => {
+    vi.spyOn(api, 'listRuns').mockResolvedValue({ items: [run()], total: 1 })
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([{ id: 'p1', name: 'Demo' } as Pipeline])
+    vi.spyOn(api, 'listConnections').mockResolvedValue([{ id: 'c1' }, { id: 'c2' }] as Connection[])
+    render(<Overview />, { wrapper: MemoryRouter })
+    await waitFor(() => expect(cell('Connections').querySelector('.n')).toHaveTextContent('2'))
+    expect(cell('Connections').querySelector('.sub')).toHaveTextContent('configured')
+    expect(document.querySelectorAll('.metric-cards .cell')).toHaveLength(8)
+  })
+
+  it('leaves the connections card out for a role that may not view connections', async () => {
+    signInAs(['runs:view'])
+    vi.spyOn(api, 'listRuns').mockResolvedValue({ items: [run()], total: 1 })
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([])
+    const listConnections = vi.spyOn(api, 'listConnections')
+    render(<Overview />, { wrapper: MemoryRouter })
+    await waitFor(() => expect(cell('Succeeded').querySelector('.n')).toHaveTextContent('1'))
+    expect(screen.queryByText('Connections', { selector: '.k' })).toBeNull()
+    expect(listConnections).not.toHaveBeenCalled()
   })
 
   it('counts failures including CONFIG_ERROR', async () => {
@@ -115,8 +148,8 @@ describe('Overview metrics', () => {
     render(<Overview />, { wrapper: MemoryRouter })
     const cell = (k: string) => screen.getByText(k, { selector: '.k' }).closest('.cell') as HTMLElement
 
-    expect(cell('Pipelines').querySelector('.n')).toHaveTextContent('—')
-    expect(cell('Pipelines').querySelector('.sub')).toHaveTextContent('loading…')
+    expect(cell('Pipelines')).toHaveClass('busy')
+    expect(cell('Pipelines').querySelector('.n')).toHaveTextContent('Loading…')
     await screen.findByRole('alert')
     for (const k of ['Succeeded', 'Failed']) {
       expect(cell(k).querySelector('.n')).toHaveTextContent('—')

@@ -845,6 +845,32 @@ describe('PipelineDetail totals and charts', () => {
     expect(api.pipelineRuns).toHaveBeenCalledWith('p1', { status: 'SUCCEEDED', limit: 30 })
   })
 
+  it('holds the charts place, heading and both cards, until their runs answer', async () => {
+    // The pipeline and the run history have answered; the charts' own request has not.
+    const pending = new Promise<{ items: Run[]; total: number }>(() => {})
+    stub()
+    vi.spyOn(api, 'pipelineRuns').mockImplementation((_id, p) =>
+      isChartRequest(p) ? pending : Promise.resolve({ items: [run], total: 1 }),
+    )
+    renderPage()
+    await screen.findByLabelText('Totals')
+    expect(screen.getByRole('heading', { level: 2, name: 'Loading charts…' })).toBeInTheDocument()
+    expect(document.querySelectorAll('.chart-card .sk-plot')).toHaveLength(2)
+    // Bars only: no chart title is named before there is a chart.
+    expect(screen.queryByRole('heading', { name: 'Rows per run' })).toBeNull()
+  })
+
+  it('holds nothing for the charts after their request failed', async () => {
+    stub()
+    vi.spyOn(api, 'pipelineRuns').mockImplementation((_id, p) =>
+      isChartRequest(p) ? Promise.reject(new Error('boom')) : Promise.resolve({ items: [run], total: 1 }),
+    )
+    renderPage()
+    await screen.findByLabelText('Totals')
+    await screen.findByText(/the charts/)
+    expect(document.querySelectorAll('.chart-card')).toHaveLength(0)
+  })
+
   it('shows no charts before the pipeline has a successful run', async () => {
     stub()
     renderPage()

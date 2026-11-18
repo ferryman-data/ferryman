@@ -2151,7 +2151,7 @@ table.grid td.last-run {
   border-left: 0;
 }
 /* The Overview's figures, each its own card (the Harbor board's metric cards): label, figure and
-   a note, four to a row (its seven as four and three), three below 1024px and two on a phone. */
+   a note, four to a row (its eight as two rows of four), two below 1024px. */
 .metric-cards {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -2196,6 +2196,34 @@ table.grid td.last-run {
   line-height: var(--lh-sm);
   color: var(--muted);
   margin-top: var(--space-1);
+}
+/* A figure still on its way (components/MetricCell): bars the size of the figure and the note, so
+   the card keeps its height when the answer arrives, and the line a loading Select has along its
+   bottom edge, after the same wait as a skeleton. It rests out of sight, so with reduced motion
+   there is no line. */
+:is(.metric-cards, .metric-strip) .cell.busy {
+  position: relative;
+  overflow: hidden;
+}
+:is(.metric-cards, .metric-strip) .cell.busy::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 40%;
+  height: 2px;
+  background: var(--accent);
+  transform: translateX(-100%);
+  animation:
+    wait-in 0s linear var(--dur-wait) backwards,
+    busy-line var(--dur-pulse) ease-in-out infinite;
+}
+/* A bar takes the line the figure or the note would (24px in the figure's 32, 12px in the note's
+   16): inline, so it sits in that line and its margins can't collapse into the card's. */
+.cell .n .skeleton,
+.cell .sub .skeleton {
+  display: inline-block;
+  vertical-align: middle;
 }
 /* Section heading inside a page ("Recent runs", "Run history"). */
 .label {
@@ -3595,7 +3623,11 @@ td.empty .empty-action {
 /* Keep in step with DRAWER_QUERY in components/Layout.tsx. */
 @media (width < 1024px) {
   .metric-cards {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  /* An odd last card across both, as the strip's: a card alone on half a row looks missing. */
+  .metric-cards .cell:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
   }
 }
 @media (width < 1024px) {
@@ -3629,6 +3661,10 @@ td.empty .empty-action {
   .sidebar .brand {
     display: none;
   }
+  /* The shell is no box here: the drawer is fixed to the window, and has no handle. */
+  .sidebar-shell {
+    display: contents;
+  }
   .sidebar {
     position: fixed;
     inset: 0 auto 0 0;
@@ -3661,10 +3697,6 @@ td.empty .empty-action {
     background: color-mix(in srgb, var(--bg) 72%, transparent);
   }
   table.grid .opt-col {
-  /* The shell is no box here: the drawer is fixed to the window, and has no handle. */
-  .sidebar-shell {
-    display: contents;
-  }
     display: none;
   }
 }
@@ -3723,12 +3755,10 @@ td.empty .empty-action {
     border-left: 0;
     background: var(--surface);
   }
-  .metric-strip .cell:last-child:nth-child(odd),
-  .metric-cards .cell:last-child:nth-child(odd) {
+  .metric-strip .cell:last-child:nth-child(odd) {
     grid-column: 1 / -1;
   }
   .metric-cards {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: var(--space-3);
   }
   .field-pair {
@@ -4363,6 +4393,14 @@ td.empty .empty-action {
   width: 96px;
   height: var(--space-6);
 }
+.skeleton.sk-legend {
+  width: 140px;
+}
+/* The chart's plot: RunCharts' HEIGHT (220) and its card's two axes' room. */
+.skeleton.sk-plot {
+  width: 100%;
+  height: 220px;
+}
 .sk-pair {
   display: grid;
   grid-template-columns: 96px minmax(0, 1fr);
@@ -4415,9 +4453,10 @@ td.empty .empty-action {
   height: 2px;
   background: var(--accent);
   transform: translateX(-100%);
-  animation: select-busy var(--dur-pulse) ease-in-out infinite;
+  animation: busy-line var(--dur-pulse) ease-in-out infinite;
 }
-@keyframes select-busy {
+/* The line along a loading Select's edge, and a loading metric card's. */
+@keyframes busy-line {
   to {
     transform: translateX(250%);
   }

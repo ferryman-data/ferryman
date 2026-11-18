@@ -17,7 +17,7 @@ import RunsTable from '../components/RunsTable'
 import { EditIcon } from '../components/ActionIcons'
 import Breadcrumb from '../components/Breadcrumb'
 import PageState from '../components/PageState'
-import PipelineDetailSkeleton from '../components/PipelineDetailSkeleton'
+import PipelineDetailSkeleton, { ChartsSkeleton } from '../components/PipelineDetailSkeleton'
 import PipelineActions from '../components/PipelineActions'
 import { RestartButton, RestartNotice } from '../components/RestartPipeline'
 import Pagination from '../components/Pagination'
@@ -36,7 +36,6 @@ import { useNow } from '../lib/useNow'
 import { usePolling } from '../lib/usePolling'
 import { behaviorTagClass } from '../lib/behaviorTags'
 import ErrorText from '../components/ErrorText'
-import { SkeletonBlock } from '../components/Skeleton'
 
 const RunCharts = lazy(() => import('../components/RunCharts'))
 
@@ -522,16 +521,22 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
         )}
       </div>
 
-      {chartRuns && chartRuns.length > 0 && (
-        <>
-          <h2 className="label">
-            {chartRuns.length === 1 ? 'Last successful run' : `Last ${chartRuns.length} successful runs`}
-          </h2>
-          <Suspense fallback={<SkeletonBlock lines={4} label="Loading charts…" />}>
-            <RunCharts runs={chartRuns} />
-          </Suspense>
-        </>
-      )}
+      {/* The charts hold their place from the first paint, as the skeleton page shows them: their
+          heading and cards were missing until the runs answered, and then a bare block stood
+          where they would be. Nothing is held after a failed load, or for a pipeline with no
+          successful run. */}
+      {chartRuns === null
+        ? !errors.charts && <ChartsSkeleton heading />
+        : chartRuns.length > 0 && (
+            <>
+              <h2 className="label">
+                {chartRuns.length === 1 ? 'Last successful run' : `Last ${chartRuns.length} successful runs`}
+              </h2>
+              <Suspense fallback={<ChartsSkeleton />}>
+                <RunCharts runs={chartRuns} />
+              </Suspense>
+            </>
+          )}
 
       <h2 className="label">Run history</h2>
       <div className="list-card">
