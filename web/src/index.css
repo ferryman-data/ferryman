@@ -2604,7 +2604,7 @@ input[aria-invalid='true'] {
   padding-top: var(--space-4);
   border-top: 1px solid var(--border);
 }
-@media (max-width: 640px) {
+@media (width <= 640px) {
   .roles-editor {
     padding: var(--space-4);
   }
@@ -3549,7 +3549,7 @@ td.empty .empty-action {
    a rail of icons; up to 1023px it is a drawer behind a menu button and the next tier (.opt-col)
    goes; up to 640px fields stack and the metrics take two columns. The drawer used to start at
    640px, so a tablet kept the 224px sidebar and had about 540px left for tables. */
-@media (max-width: 1599px) {
+@media (width < 1600px) {
   table.grid .wide-col {
     display: none;
   }
@@ -3742,7 +3742,7 @@ td.empty .empty-action {
     display: none;
   }
 }
-@media (max-width: 640px) {
+@media (width <= 640px) {
   .content {
     padding: var(--space-5) var(--space-4) var(--space-8);
   }

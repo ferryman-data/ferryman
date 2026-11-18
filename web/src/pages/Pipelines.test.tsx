@@ -285,7 +285,7 @@ describe('Pipelines page', () => {
     // Review of #364: the headings were the only sort controls. A phone's cards hide them all,
     // and below 1600px the Read and Write columns are gone.
     vi.stubGlobal('matchMedia', (query: string) => ({
-      matches: query === '(max-width: 1599px)',
+      matches: query === '(width < 1600px)',
       media: query,
       addEventListener: () => {},
       removeEventListener: () => {},
@@ -327,7 +327,7 @@ describe('Pipelines page', () => {
   ])('names the order ?sort=%s&dir=%s in the list', async (key, dir, label) => {
     // Review of #364: a descending Read or Write order, which the headings give, had no entry.
     vi.stubGlobal('matchMedia', (query: string) => ({
-      matches: query === '(max-width: 1599px)',
+      matches: query === '(width < 1600px)',
       media: query,
       addEventListener: () => {},
       removeEventListener: () => {},

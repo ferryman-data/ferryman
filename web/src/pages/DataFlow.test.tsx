@@ -203,7 +203,7 @@ describe('DataFlow', () => {
 
   it('shows the table instead of the diagram on a phone, and offers no View', async () => {
     vi.stubGlobal('matchMedia', (query: string) => ({
-      matches: query === '(max-width: 640px)',
+      matches: query === '(width <= 640px)',
       media: query,
       addEventListener: () => {},
       removeEventListener: () => {},
@@ -218,7 +218,7 @@ describe('DataFlow', () => {
     // #313: the legend and "focus a card" described a diagram that wasn't there, and nothing on
     // a phone could reach a connection's view.
     vi.stubGlobal('matchMedia', (query: string) => ({
-      matches: query === '(max-width: 640px)',
+      matches: query === '(width <= 640px)',
       media: query,
       addEventListener: () => {},
       removeEventListener: () => {},

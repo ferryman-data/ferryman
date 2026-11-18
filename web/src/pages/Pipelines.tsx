@@ -70,7 +70,7 @@ const SORTS: Record<
 
 // Where a heading that sorts is hidden: the Read and Write columns go below 1600px (`wide-col`),
 // and on a phone the whole head does. The same breakpoint as `.wide-col` in index.css.
-const HIDDEN_HEADINGS_QUERY = '(max-width: 1599px)'
+const HIDDEN_HEADINGS_QUERY = '(width < 1600px)'
 
 // Every order the headings can give, as a list, for where a heading isn't on screen: each
 // column in both directions, so a sort that came with the address always has a name here.
