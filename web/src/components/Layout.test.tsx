@@ -406,6 +406,67 @@ describe('Layout rail', () => {
   })
 })
 
+describe('Layout collapse handle', () => {
+  // jsdom has no layout: matchMedia answers only the queries a test names.
+  const widths = (...matching: string[]) =>
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: matching.some((m) => query.includes(m)),
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }))
+  const sidebar = () => document.querySelector('aside.sidebar') as HTMLElement
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    localStorage.clear()
+  })
+
+  it('folds the sidebar into its rail and back, and says which it will do', () => {
+    renderShell()
+    const handle = screen.getByRole('button', { name: 'Collapse sidebar' })
+    expect(handle).toHaveAttribute('aria-expanded', 'true')
+    expect(handle).toHaveAttribute('aria-controls', 'sidebar')
+    expect(sidebar()).not.toHaveClass('rail')
+
+    fireEvent.click(handle)
+    expect(sidebar()).toHaveClass('rail')
+    const expand = screen.getByRole('button', { name: 'Expand sidebar' })
+    expect(expand).toHaveAttribute('aria-expanded', 'false')
+    // Folded, a link is only its icon: its name shows in a tooltip, as in the rail below 1280px.
+    fireEvent.mouseEnter(screen.getByRole('link', { name: 'Pipelines' }).parentElement!)
+    expect(document.body.querySelector('.tip-bubble')).toHaveTextContent('Pipelines')
+
+    fireEvent.click(expand)
+    expect(sidebar()).not.toHaveClass('rail')
+  })
+
+  it('remembers the choice for the user, in the browser', () => {
+    const first = renderShell()
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse sidebar' }))
+    expect(localStorage.getItem('dr-sidebar:u1')).toBe('collapsed')
+    first.unmount()
+
+    renderShell()
+    expect(sidebar()).toHaveClass('rail')
+    fireEvent.click(screen.getByRole('button', { name: 'Expand sidebar' }))
+    expect(localStorage.getItem('dr-sidebar:u1')).toBeNull()
+  })
+
+  it('is not offered where the sidebar is a rail or a drawer already', () => {
+    widths('1024px <= width')
+    const rail = renderShell()
+    expect(screen.queryByRole('button', { name: /sidebar/i })).toBeNull()
+    expect(sidebar()).toHaveClass('rail')
+    rail.unmount()
+
+    widths('(width < 1024px)')
+    renderShell()
+    expect(screen.queryByRole('button', { name: /sidebar/i })).toBeNull()
+    // A folded choice never turns the drawer into a rail.
+    expect(sidebar()).not.toHaveClass('rail')
+  })
+})
+
 describe('Layout change password', () => {
   it('opens the dialog from the sidebar footer', () => {
     renderShell('MEMBER')

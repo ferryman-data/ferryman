@@ -198,7 +198,7 @@ test('the guide screenshots', async ({ page, baseURL }) => {
   await shoot(page, 'pipeline-detail', true)
 
   await page.goto('/connections')
-  await expect(page.getByRole('link', { name: 'Archive' })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Archive', exact: true })).toBeVisible()
   await shoot(page, 'connections')
   await page.goto('/connections/new')
   await expect(page.getByRole('button', { name: /PostgreSQL/ })).toBeVisible()

@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.29.3](https://github.com/ferryman-data/ferryman/compare/v0.29.2...v0.29.3) (2026-11-18)
+
+
+### Design
+
+* **web:** anchor the sidebar handle's tooltip to the handle, and keep it out of print ([e51a8a0](https://github.com/ferryman-data/ferryman/commit/e51a8a049404968e86d6383d9e1fdfa02ec7d172))
+* **web:** hide the sidebar's shell in print, in the rule that hides the sidebar ([2c39692](https://github.com/ferryman-data/ferryman/commit/2c39692ed849ab67eb84357ee605bbba0a179a70))
+* **web:** keep the charts' loading words when the placeholder has no heading ([2af2284](https://github.com/ferryman-data/ferryman/commit/2af2284b9d3c688ee173d6d48faff18ed8a3a537))
+* **web:** lift the sidebar off the dark page, and fold it from an edge handle ([3d2ca48](https://github.com/ferryman-data/ferryman/commit/3d2ca4813907610ed20bd7255039467232b8a325))
+* **web:** loading bars on every metric card, an eighth Overview card, and the pipeline charts held in place ([ba02df9](https://github.com/ferryman-data/ferryman/commit/ba02df997c7d7d7c84efeab4016c0251e4a17678))
+* **web:** size the chart placeholder's bars to the lines they stand for ([d280e5f](https://github.com/ferryman-data/ferryman/commit/d280e5faf03609995c9181f31ec5edd48b2e4587))
+
+## [0.29.2](https://github.com/ferryman-data/ferryman/compare/v0.29.1...v0.29.2) (2026-11-18)
+
+
+### Bug fixes
+
+* **web:** breadcrumbs and pipeline cards wrap, and focus follows the Catalog pane ([bd3fcd2](https://github.com/ferryman-data/ferryman/commit/bd3fcd2ccae480e2a000d3392825f068002e0eb1))
+
+
+### Design
+
+* **web:** Data flow in the Harbor style ([959fc4a](https://github.com/ferryman-data/ferryman/commit/959fc4a29dd23297fb3808c64cbec7f5dd198e6c))
+* **web:** the Catalog in the Harbor style ([c28431d](https://github.com/ferryman-data/ferryman/commit/c28431d6c31d01b7d6abd571b1433f83cc04f43c))
+
 ## [0.29.1](https://github.com/ferryman-data/ferryman/compare/v0.29.0...v0.29.1) (2026-11-17)
 
 

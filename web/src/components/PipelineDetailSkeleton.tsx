@@ -2,9 +2,50 @@ import { useCan } from '../auth/permissions'
 import Breadcrumb from './Breadcrumb'
 import RunsTable from './RunsTable'
 
+// The two chart cards before their runs have answered (and while the charts' code loads): each
+// holds its title, legend, plot and "View as table" line at the size the loaded card has, so the
+// page doesn't grow under the reader. With `heading`, the section's heading is a bar too, for
+// when the count it names isn't known yet.
+export function ChartsSkeleton({ heading = false }: { heading?: boolean }) {
+  return (
+    <>
+      {/* The words are always there: in the heading's bar, or, where the heading is the loaded
+          one (the charts' code is still arriving), on their own. */}
+      {heading ? (
+        <h2 className="label">
+          <span className="visually-hidden">Loading charts…</span>
+          <span className="skeleton sk-word" />
+        </h2>
+      ) : (
+        <span className="visually-hidden">Loading charts…</span>
+      )}
+      <div className="chart-grid">
+        {[0, 1].map((i) => (
+          <section key={i} className="card chart-card">
+            {/* Each bar sits in a line as tall as the one it stands for (the title's 24px, the
+                legend's and the summary's 16px), so the card is the loaded card's height. */}
+            <div className="chart-head">
+              <div className="chart-title">
+                <span className="skeleton sk-word" />
+              </div>
+              <div className="sk-line">
+                <span className="skeleton sk-legend" />
+              </div>
+            </div>
+            <span className="skeleton sk-plot" />
+            <div className="sk-line">
+              <span className="skeleton sk-word" />
+            </div>
+          </section>
+        ))}
+      </div>
+    </>
+  )
+}
+
 // The pipeline page before its pipeline has answered, in the page's own shape: the header's
-// buttons, the summary card's three groups and its totals, and the run history each hold their
-// place, so nothing moves when the pipeline arrives. Bars only: every word here is one the
+// buttons, the summary card's three groups and its totals, the charts and the run history each
+// hold their place, so nothing moves when the pipeline arrives. Bars only: every word here is one the
 // loaded page shows in the same place.
 export default function PipelineDetailSkeleton() {
   const can = useCan()
@@ -53,6 +94,7 @@ export default function PipelineDetailSkeleton() {
           ))}
         </div>
       </div>
+      <ChartsSkeleton heading />
       <h2 className="label">Run history</h2>
       <RunsTable runs={null} />
     </div>
