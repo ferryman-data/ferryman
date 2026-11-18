@@ -247,7 +247,7 @@
      and below keeps 4.5:1 on all of them, which is what sets how dark the six nearest it are. */
   --wave-soft-1: #e8ecf1;
   --wave-soft-2: #e3e8ee;
-  --wave-soft-crest: #cfe6ab;
+  --wave-soft-crest: #c1ec7d;
 
   /* Yellow, magenta and aqua are the reference palette's light steps darkened (same hue and
      chroma, lower OKLCH L) to reach 3:1 on white: #c68609 (was #eda100), #dc709a (was #e87ba4),
