@@ -1817,7 +1817,7 @@ table.grid td.last-run {
   font-size: var(--fs-base);
   line-height: var(--lh-base);
   color: var(--text);
-  animation: toast-in var(--dur) var(--ease);
+  animation: toast-in var(--dur-enter) var(--ease);
 }
 /* Several toasts are a stack (components/Toaster): the newest in front and in the flow, the
    ones before it laid behind it at its size, each showing an 8px edge above the one in front
