@@ -1152,6 +1152,10 @@ table.grid.col-table td:last-child {
 table.grid.col-table td {
   height: var(--h-md);
 }
+/* The Catalog's columns have no boxes to fit: their rows follow the density, as a list's do. */
+.catalog-pane table.grid.col-table td {
+  height: var(--row-h);
+}
 table.grid.col-table .check {
   width: var(--h-sm);
   padding-right: 0;
@@ -2800,6 +2804,7 @@ table.grid tbody tr:hover td.actions-cell {
 }
 .crumbs {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
@@ -2811,6 +2816,7 @@ table.grid tbody tr:hover td.actions-cell {
   font-weight: var(--fw-semibold);
 }
 .crumbs .crumb {
+  min-width: 0;
   padding: 0;
   border: 0;
   background: none;
@@ -2819,6 +2825,8 @@ table.grid tbody tr:hover td.actions-cell {
   font-size: var(--fs-md);
   line-height: var(--lh-md);
   font-weight: var(--fw-medium);
+  text-align: start;
+  overflow-wrap: anywhere;
   cursor: pointer;
 }
 .crumbs .crumb:hover {
@@ -3339,6 +3347,7 @@ td.empty .empty-action {
 }
 .lineage-sub {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
@@ -3378,7 +3387,8 @@ td.empty .empty-action {
   color: var(--text-2);
 }
 .lineage-figure {
-  flex: none;
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   font-size: var(--fs-sm);
@@ -3421,9 +3431,10 @@ td.empty .empty-action {
   border-top-style: dashed;
   border-top-color: var(--danger);
 }
-/* Focused by code when the diagram changes level (for screen readers); it isn't interactive. */
-.list-head h2:focus {
-  /* stylelint-disable-next-line declaration-property-value-disallowed-list -- tabindex=-1, focused by code when the Data flow diagram changes level */
+/* Focused by code when a breadcrumb changes level (Data flow's diagram, the Catalog's pane), for
+   screen readers; it isn't interactive. */
+.crumbs h2:focus {
+  /* stylelint-disable-next-line declaration-property-value-disallowed-list -- tabindex=-1, focused by code when Data flow or the Catalog pane changes level */
   outline: none;
 }
 @keyframes pulse {
@@ -4083,6 +4094,7 @@ td.empty .empty-action {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
+  min-width: 0;
 }
 .crumbs .crumb.mono,
 .crumbs h2.mono {

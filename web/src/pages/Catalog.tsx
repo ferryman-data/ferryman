@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import { Link } from 'react-router-dom'
 import {
   api,
@@ -88,6 +88,7 @@ export default function Catalog() {
   const [nameFilter, setNameFilter] = useState('')
   const [searches, setSearches] = useState<Record<string, { busy: boolean; error: string | null }>>({})
   const paneRef = useRef<HTMLElement>(null)
+  const paneHeading = useRef<HTMLHeadingElement>(null)
 
   useEffect(() => {
     api
@@ -213,6 +214,12 @@ export default function Catalog() {
     // nowhere in sight. A connection or namespace opens in the tree, where the user is.
     if (s.kind === 'table' && window.matchMedia?.(NARROW_QUERY).matches)
       requestAnimationFrame(() => paneRef.current?.scrollIntoView({ block: 'start' }))
+  }
+  // Chosen from the pane itself (a breadcrumb, a table's name): the control pressed goes with the
+  // level it was on, so focus moves to the new level's heading, as Data flow's does.
+  const chooseInPane = (s: Selection) => {
+    choose(s)
+    requestAnimationFrame(() => paneHeading.current?.focus())
   }
 
   const groups = connections ? destinationGroups(connections, catalog) : null
@@ -407,7 +414,8 @@ export default function Catalog() {
                 setOnlyOurs(false)
                 setNameFilter('')
               }}
-              choose={choose}
+              choose={chooseInPane}
+              heading={paneHeading}
               refresh={refresh}
             />
           </section>
@@ -534,6 +542,7 @@ function PaneBar({
   title,
   name,
   mono,
+  heading,
   onRefresh,
 }: {
   trail: { label: string; mono?: boolean; open: () => void }[]
@@ -541,6 +550,7 @@ function PaneBar({
   // The heading's name when the title alone is a part of it (a table, without its schema).
   name?: string
   mono?: boolean
+  heading: RefObject<HTMLHeadingElement | null>
   onRefresh: () => void
 }) {
   return (
@@ -556,7 +566,7 @@ function PaneBar({
             </span>
           </span>
         ))}
-        <h2 className={mono ? 'mono' : undefined} aria-label={name}>
+        <h2 ref={heading} tabIndex={-1} className={mono ? 'mono' : undefined} aria-label={name}>
           {title}
         </h2>
       </div>
@@ -603,6 +613,7 @@ function Pane({
   nameFilter,
   clearFilter,
   choose,
+  heading,
   refresh,
 }: {
   selected: Selection | null
@@ -615,6 +626,8 @@ function Pane({
   nameFilter: string
   clearFilter: () => void
   choose: (s: Selection) => void
+  // The pane's h2, whichever level it heads, for focus to land on when the level changes.
+  heading: RefObject<HTMLHeadingElement | null>
   refresh: (s: Selection) => void
 }) {
   const can = useCan()
@@ -636,7 +649,7 @@ function Pane({
     const written = targets[conn.id]
     return (
       <>
-        <PaneBar trail={[]} title={conn.name} onRefresh={() => refresh(selected)} />
+        <PaneBar trail={[]} title={conn.name} heading={heading} onRefresh={() => refresh(selected)} />
         <div className="figure-strip">
           <Figure name="Connector">{connectorName(catalog, conn.connector)}</Figure>
           {conn.server && (
@@ -708,7 +721,13 @@ function Pane({
     const pipelinesShown = tLoad?.data?.pipelines_shown ?? false
     return (
       <>
-        <PaneBar trail={[connStep]} title={selected.namespace} mono onRefresh={() => refresh(selected)} />
+        <PaneBar
+          trail={[connStep]}
+          title={selected.namespace}
+          mono
+          heading={heading}
+          onRefresh={() => refresh(selected)}
+        />
         <p className="list-help">
           {namespaceLabel(catalog, conn.connector) ?? 'Namespace'} on {conn.name}. Row counts are the
           database's own estimates.
@@ -803,6 +822,7 @@ function Pane({
         title={selected.table}
         name={placeText(selected.namespace, selected.table, separator)}
         mono
+        heading={heading}
         onRefresh={() => refresh(selected)}
       />
       {dLoad?.error && <ErrorText>{dLoad.error}</ErrorText>}

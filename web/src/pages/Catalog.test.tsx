@@ -158,6 +158,22 @@ describe('Catalog', () => {
     expect(note).not.toHaveTextContent('Not allowed')
   })
 
+  it("moves focus to the pane's heading when a level is chosen from the pane", async () => {
+    setup()
+    fireEvent.click(await within(tree()).findByRole('button', { name: 'warehouse' }))
+    fireEvent.click(await within(tree()).findByRole('button', { name: 'analytics' }))
+    // A table's name in the pane goes with the namespace's level.
+    fireEvent.click(await within(pane()).findByRole('button', { name: 'orders' }))
+    await waitFor(() =>
+      expect(within(pane()).getByRole('heading', { name: 'analytics.orders' })).toHaveFocus(),
+    )
+    // And so does the breadcrumb pressed.
+    fireEvent.click(within(pane()).getByRole('button', { name: 'analytics' }))
+    await waitFor(() => expect(within(pane()).getByRole('heading', { name: 'analytics' })).toHaveFocus())
+    fireEvent.click(within(pane()).getByRole('button', { name: 'warehouse' }))
+    await waitFor(() => expect(within(pane()).getByRole('heading', { name: 'warehouse' })).toHaveFocus())
+  })
+
   it('marks a table no pipeline writes in the tree, and filters to Ferryman tables', async () => {
     setup()
     fireEvent.click(await within(tree()).findByRole('button', { name: 'warehouse' }))
