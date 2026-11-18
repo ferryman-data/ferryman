@@ -92,6 +92,50 @@ export async function createPipeline(api: APIRequestContext) {
   return (await response.json()) as { id: string; name: string }
 }
 
+// A pipeline whose runs fail: made like any other, then its source is given a wrong password, so
+// a run is refused when it connects (FAILED, and retried as the pipeline says).
+export async function createFailingPipeline(
+  api: APIRequestContext,
+  retries: { max_retries: number; retry_delay_seconds?: number },
+) {
+  const source = await createConnection(api, 'source', 'src')
+  const destination = await createConnection(api, 'destination', 'dst')
+  const name = uid('e2e-failing')
+  const created = await api.post('pipelines', {
+    data: {
+      name,
+      source_connection_id: source.id,
+      destination_connection_id: destination.id,
+      stream: 'demo_customers',
+      read_strategy: 'FULL_LOAD',
+      write_mode: 'MERGE',
+      delete_strategy: 'IGNORE',
+      primary_key_columns: ['id'],
+      target_config: { table: name.replaceAll('-', '_') },
+      schedule_type: 'MANUAL',
+      ...retries,
+    },
+  })
+  expect(created.status(), await created.text()).toBe(201)
+  const broken = await api.patch(`connections/${source.id}`, {
+    data: {
+      name: source.name,
+      config: {
+        host: DEMO_DB.host,
+        port: DEMO_DB.port,
+        dbname: DEMO_DB.database,
+        user: DEMO_DB.user,
+        password: 'not-the-password',
+        schema: 'src',
+        sslmode: 'disable',
+      },
+      confirmed_restarts: [],
+    },
+  })
+  expect(broken.status(), await broken.text()).toBe(200)
+  return (await created.json()) as { id: string; name: string }
+}
+
 // Every spec fails on an uncaught page error, a 5xx from the API, or anything the web image's
 // content security policy refused (#302: a refused style or script is only a console message,
 // and the page carries on without it), whatever it asserts itself.
