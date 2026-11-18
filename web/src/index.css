@@ -707,10 +707,12 @@ textarea:disabled {
    padding: a round outlined button, as the night's controls are. Outside the sidebar's own box,
    which cuts what overflows it, so the night's tokens are set on it too (below). Only from
    1280px: lower, the sidebar is a rail or a drawer already. */
-.sidebar-handle {
+.sidebar-shell > .has-tip {
   position: absolute;
   top: var(--space-5);
   right: calc(-1 * var(--space-3));
+}
+.sidebar-handle {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -4540,6 +4542,7 @@ td.empty .empty-action {
   table.grid .actions-cell {
     display: none !important;
   }
+  .sidebar-shell,
   .app {
     display: block;
   }
