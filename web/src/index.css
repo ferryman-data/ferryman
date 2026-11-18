@@ -198,12 +198,13 @@
   /* How long something takes to arrive: a dialog, a page, an opened row. A list or a tooltip,
      opened many times a session, takes --dur-fast. Nothing animates away: leaving is instant. */
   --dur-enter: 180ms;
-  /* The drawer alone: a panel the width of a phone, crossing the screen, so it is given time to be
-     seen moving. It starts gently and settles in; it leaves faster than it came, speeding up. */
-  --dur-drawer-in: 280ms;
-  --dur-drawer-out: 220ms;
-  --ease-drawer-in: cubic-bezier(0.3, 0, 0, 1);
-  --ease-drawer-out: cubic-bezier(0.4, 0, 1, 1);
+  /* A panel sliding (the drawer, and the sidebar folding from its handle): it crosses part of the
+     screen, so it is given time to be seen moving. It starts gently and settles in; it goes faster
+     than it came, speeding up. */
+  --dur-slide-in: 280ms;
+  --dur-slide-out: 220ms;
+  --ease-slide-in: cubic-bezier(0.3, 0, 0, 1);
+  --ease-slide-out: cubic-bezier(0.4, 0, 1, 1);
   --dur: 160ms;
   --ease: cubic-bezier(0.2, 0, 0, 1);
   --t: var(--dur) var(--ease);
@@ -699,7 +700,8 @@ textarea:disabled {
   z-index: 20;
 }
 .sidebar {
-  width: 224px;
+  --sidebar-open: 224px;
+  width: var(--sidebar-open);
   background: var(--sidebar-bg);
   border: 1px solid var(--sidebar-edge);
   border-radius: var(--radius-lg);
@@ -3556,8 +3558,28 @@ td.empty .empty-action {
    (RAIL_QUERY), and from 1280px for a user who has folded it with the handle. At 224px the
    sidebar left 752px at 1024, and the pipelines table needs 863. Names are hidden, not removed,
    so a link keeps its accessible name. It is never set on the drawer. */
-.sidebar.rail {
+/* The rail's width is `narrow`, its layout `rail`: Layout sets them together, except while a fold
+   into the rail slides, when `rail` waits for the end (below). */
+.sidebar.narrow {
   width: 56px;
+}
+/* A fold from the handle slides: only then, never for a resize or a reload. Folding away takes the
+   faster way out; opening, the way in. The page beside it follows the moving edge. */
+.sidebar.folding {
+  transition: width var(--dur-slide-out) var(--ease-slide-out);
+}
+.sidebar.folding:not(.narrow) {
+  transition: width var(--dur-slide-in) var(--ease-slide-in);
+}
+/* While it slides with its full layout, the contents keep the open sidebar's width and the moving
+   edge cuts them, so no name wraps on the way. 2px: the sidebar's two borders. */
+.sidebar.folding:not(.rail) > .brand,
+.sidebar.folding:not(.rail) > nav {
+  flex-shrink: 0;
+  width: calc(var(--sidebar-open) - 2px);
+}
+.sidebar.folding:not(.rail) > .sidebar-footer {
+  width: calc(var(--sidebar-open) - 2px - 2 * var(--space-3));
 }
 .sidebar.rail .brand-name,
 .sidebar.rail .nav-label,
@@ -3572,14 +3594,26 @@ td.empty .empty-action {
 .sidebar.rail .brand {
   justify-content: center;
   padding: 0 0 var(--space-4);
+  /* As tall as with its name (the name's line, the padding and the 1px rule under it), so the links
+     below stay where they are in the open sidebar. */
+  min-height: calc(var(--lh-md) + var(--space-4) + 1px);
 }
 .sidebar.rail nav {
-  gap: var(--space-3);
   padding: var(--space-1) var(--space-2);
 }
-/* A heading becomes a divider: its name stays, for assistive tech. */
+/* A heading becomes a divider: its name stays, for assistive tech. The divider takes the heading's
+   height (its line and margin), so every link is where it is in the open sidebar and a fold that
+   ends in the rail moves none of them. */
 .sidebar.rail .nav-section + .nav-section {
-  padding-top: var(--space-3);
+  position: relative;
+  padding-top: var(--space-5);
+}
+.sidebar.rail .nav-section + .nav-section::before {
+  content: '';
+  position: absolute;
+  top: var(--space-2);
+  left: 0;
+  right: 0;
   border-top: 1px solid var(--border);
 }
 .sidebar.rail nav .has-tip {
@@ -3689,13 +3723,13 @@ td.empty .empty-action {
        hidden only after it has slid away. */
     visibility: hidden;
     transition:
-      transform var(--dur-drawer-out) var(--ease-drawer-out),
-      visibility 0s linear var(--dur-drawer-out);
+      transform var(--dur-slide-out) var(--ease-slide-out),
+      visibility 0s linear var(--dur-slide-out);
   }
   .sidebar.open {
     transform: translateX(0);
     visibility: visible;
-    transition: transform var(--dur-drawer-in) var(--ease-drawer-in);
+    transition: transform var(--dur-slide-in) var(--ease-slide-in);
   }
   .sidebar-backdrop {
     display: block;
@@ -4332,7 +4366,7 @@ td.empty .empty-action {
 }
 /* The drawer's backdrop fades in as the drawer slides, in step with it. */
 .sidebar-backdrop {
-  animation: fade-in var(--dur-drawer-in) var(--ease-drawer-in);
+  animation: fade-in var(--dur-slide-in) var(--ease-slide-in);
 }
 
 /* ---------- Skeletons (components/Skeleton) ---------- */
