@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { api, type DataFlow as Flow, type FlowWindow } from '../api/client'
 import EmptyRow from '../components/EmptyRow'
 import LineageDiagram from '../components/LineageDiagram'
+import MetricCell from '../components/MetricCell'
 import Select from '../components/Select'
 import Segmented from '../components/Segmented'
 import RefreshButton from '../components/RefreshButton'
@@ -137,6 +138,8 @@ export default function DataFlow() {
   const writes = new Set((rows ?? []).map((p) => p.destination_connection_id))
   const connections = new Set([...reads, ...writes])
   const figure = (n: number) => (rows ? n.toLocaleString('en-US') : '—')
+  // Bars until the rows answer; after a failed load the cards say "not loaded" instead.
+  const flowLoading = rows === null && !error
 
   return (
     <div>
@@ -150,38 +153,47 @@ export default function DataFlow() {
       </div>
       {error && <ErrorText>{error}</ErrorText>}
       <div className="metric-cards">
-        <div className="cell">
-          <div className="k">Pipelines in the window</div>
-          <div className="n">{figure(rows?.length ?? 0)}</div>
-          <div className="sub">
-            {rows
+        <MetricCell
+          label="Pipelines in the window"
+          value={figure(rows?.length ?? 0)}
+          sub={
+            rows
               ? `${count(reads.size, 'source', 'sources')} into ${count(writes.size, 'destination', 'destinations')}`
-              : ''}
-          </div>
-        </div>
-        <div className="cell">
-          <div className="k">Rows read</div>
-          <div className="n">{figure(rowsRead)}</div>
-          <div className="sub">by successful runs {windowLabel}</div>
-        </div>
-        <div className="cell">
-          <div className="k">Failing</div>
-          <div className={failing.length ? 'n fail' : 'n'}>{figure(failing.length)}</div>
-          <div className="sub">
-            <FullText text={failing.map((p) => p.name).join(', ')}>
-              <span className="cap">{failing.length ? failing.map((p) => p.name).join(', ') : 'none'}</span>
-            </FullText>
-          </div>
-        </div>
-        <div className="cell">
-          <div className="k">Connections</div>
-          <div className="n">{figure(connections.size)}</div>
-          <div className="sub">
-            {rows
+              : 'not loaded'
+          }
+          loading={flowLoading}
+        />
+        <MetricCell
+          label="Rows read"
+          value={figure(rowsRead)}
+          sub={rows ? `by successful runs ${windowLabel}` : 'not loaded'}
+          loading={flowLoading}
+        />
+        <MetricCell
+          label="Failing"
+          value={figure(failing.length)}
+          tone={failing.length ? 'fail' : undefined}
+          sub={
+            rows ? (
+              <FullText text={failing.map((p) => p.name).join(', ')}>
+                <span className="cap">{failing.length ? failing.map((p) => p.name).join(', ') : 'none'}</span>
+              </FullText>
+            ) : (
+              'not loaded'
+            )
+          }
+          loading={flowLoading}
+        />
+        <MetricCell
+          label="Connections"
+          value={figure(connections.size)}
+          sub={
+            rows
               ? `${reads.size.toLocaleString('en-US')} read · ${writes.size.toLocaleString('en-US')} written`
-              : ''}
-          </div>
-        </div>
+              : 'not loaded'
+          }
+          loading={flowLoading}
+        />
       </div>
       {/* One card, as every list is: its choices along the top, the level it shows and the legend
           in its head, the diagram or the table edge to edge, and its totals at the foot. */}

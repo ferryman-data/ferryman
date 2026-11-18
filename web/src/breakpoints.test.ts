@@ -18,12 +18,18 @@ const queryOf = (source: string, name: string) => {
 describe('breakpoints agree between the components and the stylesheet', () => {
   it.each([
     ['DRAWER_QUERY', layout],
-    ['RAIL_QUERY', layout],
     ['NARROW_QUERY', catalog],
     ['PHONE_QUERY', dataFlow],
     ['HIDDEN_HEADINGS_QUERY', pipelines],
   ])('%s is a media query of index.css', (name, source) => {
     expect(css).toContain(`@media ${queryOf(source, name)} {`)
+  })
+
+  // The rail is the class Layout sets, so the stylesheet has no block of its own for RAIL_QUERY;
+  // what it keeps is the content padding up to the rail's end, which the rail's table fit counts on.
+  it('RAIL_QUERY ends where the stylesheet s rail padding does', () => {
+    expect(queryOf(layout, 'RAIL_QUERY')).toMatch(/width < 1280px\)$/)
+    expect(css).toContain('@media (width < 1280px) {')
   })
 
   it('has its forced-colors and print blocks (#319)', () => {

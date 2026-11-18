@@ -3,6 +3,7 @@ import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
 import { useTheme } from '../theme'
 import { loadDensity } from '../lib/density'
+import { loadSidebar, useSidebarCollapsed } from '../lib/sidebar'
 import { useMarkSlide } from '../lib/useMarkSlide'
 import { useMatches } from '../lib/useMatches'
 import { useToast } from '../toast/ToastContext'
@@ -194,7 +195,16 @@ export default function Layout() {
   const firstLink = useRef<HTMLAnchorElement>(null)
   const sidebarRef = useRef<HTMLElement>(null)
   // In the rail a link is only its icon: its name shows beside it, on hover and keyboard focus.
-  const rail = useMatches(RAIL_QUERY)
+  // The rail is the sidebar between the drawer and 1280px, and from 1280px whenever the user has
+  // folded it with the edge handle; the class `rail` is what index.css styles it by.
+  const drawer = useMatches(DRAWER_QUERY)
+  const autoRail = useMatches(RAIL_QUERY)
+  const { collapsed, choose: setCollapsed } = useSidebarCollapsed()
+  const rail = !drawer && (autoRail || collapsed)
+  // Only where the sidebar is open by default: below 1280px it is a rail or a drawer already.
+  const canCollapse = !drawer && !autoRail
+  // Not "menu": the drawer's own button is "Open menu", and the two must never share a name.
+  const collapseLabel = rail ? 'Expand sidebar' : 'Collapse sidebar'
   const navId = useId()
   // The marker moves to the new page's link (index.css, .nav-mark).
   const navRef = useMarkSlide<HTMLElement>(pathname)
@@ -208,9 +218,14 @@ export default function Layout() {
     document.title = pageTitle(pathname)
   }, [pathname])
   // The signed-in user's row density on every table; signed out, the next user starts from theirs.
+  // The same goes for whether the sidebar is folded.
   useEffect(() => {
     loadDensity(user?.id ?? null)
-    return () => loadDensity(null)
+    loadSidebar(user?.id ?? null)
+    return () => {
+      loadDensity(null)
+      loadSidebar(null)
+    }
   }, [user?.id])
   // Signed out, the shell is gone and the sign-in form shows on the same path: without this it
   // kept the title of the section last open.
@@ -333,119 +348,144 @@ export default function Layout() {
         </button>
       </header>
       {open && <div className="sidebar-backdrop" onClick={() => setOpen(false)} />}
-      <aside ref={sidebarRef} id="sidebar" className={open ? 'sidebar open' : 'sidebar'}>
-        <div className="brand">
-          <BrandMark size={20} />
-          <span className="brand-name">Ferryman</span>
-        </div>
-        <nav ref={navRef}>
-          {/* The one marker of the page's link, placed and moved by useMarkSlide. */}
-          <span className="nav-mark" aria-hidden="true" />
-          {navSectionsFor(user?.permissions).map((section, si) => {
-            // Each section is a list named by its heading, which the rail hides but keeps.
-            const headingId = section.name && `${navId}-${section.name.toLowerCase()}`
-            return (
-              <div key={section.name ?? ''} className="nav-section">
-                {headingId && (
-                  <div id={headingId} className="nav-heading">
-                    {section.name}
-                  </div>
-                )}
-                <ul aria-labelledby={headingId ?? undefined}>
-                  {section.items.map((n, i) => {
-                    const link = (
-                      <NavLink
-                        ref={si === 0 && i === 0 ? firstLink : undefined}
-                        to={n.to}
-                        end={n.end}
-                        onClick={() => {
-                          fromMenu.current = { to: n.to, from: pathname }
-                          setOpen(false)
-                        }}
-                        className={({ isActive }) => (isActive ? 'nav-item active' : 'nav-item')}
-                      >
-                        <svg className="nav-icon" viewBox="0 0 24 24" aria-hidden="true">
-                          <path d={n.d} />
-                        </svg>
-                        <span className="nav-label">{n.label}</span>
-                      </NavLink>
-                    )
-                    return (
-                      <li key={n.to}>
-                        {rail ? (
-                          <Tooltip text={n.label} side="right" names>
-                            {link}
-                          </Tooltip>
-                        ) : (
-                          link
-                        )}
-                      </li>
-                    )
-                  })}
-                </ul>
-              </div>
-            )
-          })}
-        </nav>
-        <div className="sidebar-footer">
-          <div className="who">
-            {user?.tenant_name && <span className="tenant">{user.tenant_name}</span>}
-            <FullText text={user?.email ?? ''}>
-              <span className="email">{user?.email}</span>
-            </FullText>
+      {/* The shell holds the sidebar's place in the page (sticky, in from the window's edge) and
+          carries the handle that straddles its right edge, which the sidebar's own overflow
+          would cut. In the drawer it is no box at all. */}
+      <div className="sidebar-shell">
+        <aside
+          ref={sidebarRef}
+          id="sidebar"
+          className={['sidebar', open && 'open', rail && 'rail'].filter(Boolean).join(' ')}
+        >
+          <div className="brand">
+            <BrandMark size={20} />
+            <span className="brand-name">Ferryman</span>
           </div>
-          {rail ? (
-            <>
-              <Tooltip text={themeLabel} side="right" names>
-                <button type="button" className="btn-icon" aria-label={themeLabel} onClick={toggle}>
-                  <svg viewBox="0 0 24 24" aria-hidden="true">
-                    <path d={theme === 'dark' ? LIGHT_ICON : DARK_ICON} />
-                  </svg>
+          <nav ref={navRef}>
+            {/* The one marker of the page's link, placed and moved by useMarkSlide. */}
+            <span className="nav-mark" aria-hidden="true" />
+            {navSectionsFor(user?.permissions).map((section, si) => {
+              // Each section is a list named by its heading, which the rail hides but keeps.
+              const headingId = section.name && `${navId}-${section.name.toLowerCase()}`
+              return (
+                <div key={section.name ?? ''} className="nav-section">
+                  {headingId && (
+                    <div id={headingId} className="nav-heading">
+                      {section.name}
+                    </div>
+                  )}
+                  <ul aria-labelledby={headingId ?? undefined}>
+                    {section.items.map((n, i) => {
+                      const link = (
+                        <NavLink
+                          ref={si === 0 && i === 0 ? firstLink : undefined}
+                          to={n.to}
+                          end={n.end}
+                          onClick={() => {
+                            fromMenu.current = { to: n.to, from: pathname }
+                            setOpen(false)
+                          }}
+                          className={({ isActive }) => (isActive ? 'nav-item active' : 'nav-item')}
+                        >
+                          <svg className="nav-icon" viewBox="0 0 24 24" aria-hidden="true">
+                            <path d={n.d} />
+                          </svg>
+                          <span className="nav-label">{n.label}</span>
+                        </NavLink>
+                      )
+                      return (
+                        <li key={n.to}>
+                          {rail ? (
+                            <Tooltip text={n.label} side="right" names>
+                              {link}
+                            </Tooltip>
+                          ) : (
+                            link
+                          )}
+                        </li>
+                      )
+                    })}
+                  </ul>
+                </div>
+              )
+            })}
+          </nav>
+          <div className="sidebar-footer">
+            <div className="who">
+              {user?.tenant_name && <span className="tenant">{user.tenant_name}</span>}
+              <FullText text={user?.email ?? ''}>
+                <span className="email">{user?.email}</span>
+              </FullText>
+            </div>
+            {rail ? (
+              <>
+                <Tooltip text={themeLabel} side="right" names>
+                  <button type="button" className="btn-icon" aria-label={themeLabel} onClick={toggle}>
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d={theme === 'dark' ? LIGHT_ICON : DARK_ICON} />
+                    </svg>
+                  </button>
+                </Tooltip>
+                <Tooltip text="Change password" side="right" names>
+                  <button
+                    type="button"
+                    className="btn-icon"
+                    aria-label="Change password"
+                    onClick={changePassword}
+                  >
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d={PASSWORD_ICON} />
+                    </svg>
+                  </button>
+                </Tooltip>
+                <Tooltip text="Sign out" side="right" names>
+                  <button
+                    type="button"
+                    className="btn-icon"
+                    aria-label="Sign out"
+                    onClick={() => void signOut()}
+                  >
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d={SIGN_OUT_ICON} />
+                    </svg>
+                  </button>
+                </Tooltip>
+              </>
+            ) : (
+              <>
+                <button className="link" onClick={toggle}>
+                  {themeLabel}
                 </button>
-              </Tooltip>
-              <Tooltip text="Change password" side="right" names>
-                <button
-                  type="button"
-                  className="btn-icon"
-                  aria-label="Change password"
-                  onClick={changePassword}
-                >
-                  <svg viewBox="0 0 24 24" aria-hidden="true">
-                    <path d={PASSWORD_ICON} />
-                  </svg>
+                <button className="link" onClick={changePassword}>
+                  Change password
                 </button>
-              </Tooltip>
-              <Tooltip text="Sign out" side="right" names>
-                <button
-                  type="button"
-                  className="btn-icon"
-                  aria-label="Sign out"
-                  onClick={() => void signOut()}
-                >
-                  <svg viewBox="0 0 24 24" aria-hidden="true">
-                    <path d={SIGN_OUT_ICON} />
-                  </svg>
+                <button className="link" onClick={() => void signOut()}>
+                  Sign out
                 </button>
-              </Tooltip>
-            </>
-          ) : (
-            <>
-              <button className="link" onClick={toggle}>
-                {themeLabel}
-              </button>
-              <button className="link" onClick={changePassword}>
-                Change password
-              </button>
-              <button className="link" onClick={() => void signOut()}>
-                Sign out
-              </button>
-            </>
-          )}
-          {/* Which build this is, for a bug report or after an upgrade: the API's own answer
+              </>
+            )}
+            {/* Which build this is, for a bug report or after an upgrade: the API's own answer
               (/me), so the SPA holds no copy of the version. */}
-          {user?.version && <span className="version">Ferryman {user.version}</span>}
-        </div>
-      </aside>
+            {user?.version && <span className="version">Ferryman {user.version}</span>}
+          </div>
+        </aside>
+        {canCollapse && (
+          <Tooltip text={collapseLabel} side="right">
+            <button
+              type="button"
+              className="sidebar-handle"
+              aria-label={collapseLabel}
+              aria-expanded={!rail}
+              aria-controls="sidebar"
+              onClick={() => setCollapsed(!collapsed)}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d={rail ? 'M9.5 6l6 6-6 6' : 'M14.5 6l-6 6 6 6'} />
+              </svg>
+            </button>
+          </Tooltip>
+        )}
+      </div>
       <main className="content" id="main" tabIndex={-1} inert={open}>
         {/* Keyed by the path, so each page fades in as it arrives (index.css, .page-enter). A
             change of search parameters (a filter, a wizard step) is the same page and doesn't. */}

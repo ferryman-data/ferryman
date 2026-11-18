@@ -185,8 +185,11 @@ describe('DataFlow', () => {
         </Routes>
       </MemoryRouter>,
     )
-    expect(screen.getByText('Loading…')).toBeVisible()
+    // The table's rows and the four metric cards each carry their own words.
+    expect(screen.getAllByText('Loading…').length).toBeGreaterThan(0)
+    expect(document.querySelectorAll('.metric-cards .cell.busy')).toHaveLength(4)
     await act(async () => answer(flow()))
+    expect(document.querySelectorAll('.metric-cards .cell.busy')).toHaveLength(0)
     expect(screen.getByRole('list', { name: 'Read from' })).toBeInTheDocument()
     expect(screen.queryByRole('table')).toBeNull()
   })

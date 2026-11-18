@@ -44,8 +44,15 @@ describe('RecordTotals', () => {
     expect(cells(container)[1][2]).toBe('not recorded yet')
   })
 
-  it('shows dashes, not zeros, while the stats load', () => {
+  it('shows bars, not zeros, while the stats load', () => {
     const { container } = render(<RecordTotals stats={null} />)
-    expect(cells(container).map(([, n]) => n)).toEqual(['—', '—', '—', '—'])
+    expect(container.querySelectorAll('.cell.busy')).toHaveLength(4)
+    expect(cells(container).map(([, n]) => n)).toEqual(['Loading…', 'Loading…', 'Loading…', 'Loading…'])
+  })
+
+  it('shows dashes and says "not loaded" once the stats failed to load', () => {
+    const { container } = render(<RecordTotals stats={null} failed />)
+    expect(container.querySelectorAll('.cell.busy')).toHaveLength(0)
+    expect(cells(container).map(([, n, sub]) => [n, sub])).toEqual(Array(4).fill(['—', 'not loaded']))
   })
 })

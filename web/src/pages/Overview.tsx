@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useCan } from '../auth/permissions'
 import { Link } from 'react-router-dom'
 import { api, type Connection, type Pipeline, type Run, type RunStats } from '../api/client'
+import MetricCell from '../components/MetricCell'
 import RecordTotals from '../components/RecordTotals'
 import RunsTable from '../components/RunsTable'
 import { loadFailed } from '../lib/errors'
@@ -86,12 +87,11 @@ export default function Overview() {
 
   // Succeeded and Failed count the recent runs listed below; the record totals are all time.
   // Until the runs have answered there is no count to caption, and "no runs yet" beside a
-  // failed load read as a fact: an operator saw "0 failed" on a page that could not load.
+  // failed load read as a fact: an operator saw "0 failed" on a page that could not load. While
+  // they are on their way the cards are bars (`MetricCell`), so only a failure is captioned.
   const recentWindow =
     fetchedRuns === null
-      ? errors.runs
-        ? 'not loaded'
-        : 'loading…'
+      ? 'not loaded'
       : runs.length === 0
         ? 'no runs yet'
         : `of the last ${runs.length} ${runs.length === 1 ? 'run' : 'runs'}`
@@ -151,26 +151,37 @@ export default function Overview() {
       ) : (
         <>
           <div className="metric-cards">
-            <RecordTotals stats={stats} />
+            <RecordTotals stats={stats} failed={Boolean(errors.stats)} />
             {canPipelines && (
-              <div className="cell">
-                <div className="k">Pipelines</div>
-                <div className="n">{fetchedPipelines ? pipelines.length : '—'}</div>
-                <div className="sub">
-                  {fetchedPipelines ? 'configured' : errors.pipelines ? 'not loaded' : 'loading…'}
-                </div>
-              </div>
+              <MetricCell
+                label="Pipelines"
+                value={fetchedPipelines ? pipelines.length.toLocaleString('en-US') : '—'}
+                sub={fetchedPipelines ? 'configured' : 'not loaded'}
+                loading={fetchedPipelines === null && !errors.pipelines}
+              />
             )}
-            <div className="cell">
-              <div className="k">Succeeded</div>
-              <div className="n ok">{fetchedRuns ? succeeded : '—'}</div>
-              <div className="sub">{recentWindow}</div>
-            </div>
-            <div className="cell">
-              <div className="k">Failed</div>
-              <div className={failed ? 'n fail' : 'n'}>{fetchedRuns ? failed : '—'}</div>
-              <div className="sub">{recentWindow}</div>
-            </div>
+            {canConnections && (
+              <MetricCell
+                label="Connections"
+                value={connections ? connections.length.toLocaleString('en-US') : '—'}
+                sub={connections ? 'configured' : 'not loaded'}
+                loading={connections === null && !errors.connections}
+              />
+            )}
+            <MetricCell
+              label="Succeeded"
+              value={fetchedRuns ? succeeded.toLocaleString('en-US') : '—'}
+              sub={recentWindow}
+              tone="ok"
+              loading={fetchedRuns === null && !errors.runs}
+            />
+            <MetricCell
+              label="Failed"
+              value={fetchedRuns ? failed.toLocaleString('en-US') : '—'}
+              sub={recentWindow}
+              tone={failed ? 'fail' : undefined}
+              loading={fetchedRuns === null && !errors.runs}
+            />
           </div>
 
           <h2 className="label">Recent runs{active > 0 ? ` · ${active} in flight` : ''}</h2>
