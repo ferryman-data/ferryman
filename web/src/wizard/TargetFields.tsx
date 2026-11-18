@@ -92,7 +92,16 @@ export default function TargetFields(p: Props) {
           <div className="field-pair">
             <label>
               New {noun} name
-              <input value={newName} onChange={(e) => setNewName(e.target.value)} />
+              <input
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                // Enter creates the namespace, as its button does, and never submits the wizard.
+                onKeyDown={(e) => {
+                  if (e.key !== 'Enter') return
+                  e.preventDefault()
+                  if (!p.creating && newName.trim() && !over(newName)) void create(newName.trim())
+                }}
+              />
             </label>
             <button
               type="button"

@@ -318,6 +318,25 @@ describe('Wizard gating', () => {
     await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false))
   })
 
+  // A real form, as every other: Enter in a field submits it, which moves on as Next does, and
+  // only when Next could.
+  it('is a form whose submit moves on only when Next could', async () => {
+    renderWizard()
+    await screen.findByText('Route')
+    const next = screen.getByText('Next') as HTMLButtonElement
+    expect(next.type).toBe('submit')
+    const form = next.closest('form')!
+    fireEvent.submit(form)
+    expect(screen.getByRole('heading', { level: 2, name: 'Route' })).toBeInTheDocument()
+
+    await choose('Source connection', 'pg-src (PostgreSQL)')
+    await choose('Table / stream', 'orders')
+    await choose('Destination connection', 'pg-dst (PostgreSQL)')
+    await waitFor(() => expect(next.disabled).toBe(false))
+    fireEvent.submit(form)
+    expect(await screen.findByRole('heading', { level: 2, name: 'Columns & key' })).toBeInTheDocument()
+  })
+
   it('blocks Next on the key step until a primary key is chosen', async () => {
     await toKeyStep()
     await waitFor(() => expect(keyBox()).toBeTruthy())

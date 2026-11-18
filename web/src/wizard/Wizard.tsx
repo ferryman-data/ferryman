@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useCan } from '../auth/permissions'
 import { useAuth } from '../auth/AuthContext'
 import { Link, useSearchParams } from 'react-router-dom'
@@ -863,8 +863,18 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     }
   }
 
+  // A real form, as every other: Enter in a field moves on or creates, as Next and Create pipeline
+  // would, and does nothing while the step's blocker holds or a create is out (a disabled default
+  // button already stops it; this is the same check, not a second rule).
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    if (why) return
+    if (step < STEPS.length - 1) next()
+    else if (!creating) void doCreate()
+  }
+
   return (
-    <div className="card form wizard">
+    <form className="card form wizard" noValidate onSubmit={submit}>
       <div className="steps-head">
         <h2 ref={heading} tabIndex={-1}>
           {STEPS[step]}
@@ -1029,20 +1039,14 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           </button>
         )}
         {step < STEPS.length - 1 ? (
-          <button
-            type="button"
-            disabled={Boolean(why)}
-            aria-describedby={why ? 'wizard-why' : undefined}
-            onClick={next}
-          >
+          <button type="submit" disabled={Boolean(why)} aria-describedby={why ? 'wizard-why' : undefined}>
             Next
           </button>
         ) : (
           <button
-            type="button"
+            type="submit"
             disabled={Boolean(why) || creating}
             aria-describedby={why ? 'wizard-why' : undefined}
-            onClick={() => void doCreate()}
           >
             <BusyLabel busy={creating} doing="Creating…">
               Create pipeline
@@ -1065,6 +1069,6 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           {why}
         </p>
       )}
-    </div>
+    </form>
   )
 }
