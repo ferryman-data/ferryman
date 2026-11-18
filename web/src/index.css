@@ -4542,6 +4542,7 @@ td.empty .empty-action {
     animation: none !important;
   }
   .app-waves,
+  .sidebar-shell,
   .sidebar,
   .topbar,
   .skip-link,
@@ -4554,7 +4555,6 @@ td.empty .empty-action {
   table.grid .actions-cell {
     display: none !important;
   }
-  .sidebar-shell,
   .app {
     display: block;
   }
