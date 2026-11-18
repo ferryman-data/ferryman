@@ -1481,8 +1481,17 @@ table.grid.col-table input[type='checkbox'] {
 table.grid td.last-run {
   white-space: nowrap;
 }
-/* A run's status, its stage and when it was queued, apart: a text space left them 4px apart. */
+/* A run's status and when it was queued, one unit that never breaks, then a run in flight's five
+   stages. The stages go under the two where the table has no room for all three: beside them, a
+   run in flight pushed the pipelines table 5px past its frame at 1024. Gaps, not text spaces:
+   a space left them 4px apart. */
 .run-when {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+}
+.run-at {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);

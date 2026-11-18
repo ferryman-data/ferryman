@@ -1001,3 +1001,9 @@ All five findings were real.
 - **Types:** `User` claimed list rows carry `permissions` and that `/me` might omit `tenant_name` and `version`; `StreamSchema`'s `primary_key`, `sampled` and `cdc` and the stream lists' `pipelines` were optional though the API always sends them. `UserRow` is `UserOut` and `User` is `MeOut`; the rest are required, and their `??` fallbacks are gone. Test fixtures carry the fields as the server sends them (`schemaOf` in the edit form's tests).
 - **Removed:** the Layout test "shows none when the API gave none". `/me` always carries the version.
 - **Tested** under jsdom. Not heard through a screen reader.
+
+## The pipelines list fits at 1024 with a run in flight (2026-11-18)
+
+- **Found** while the end-to-end specs for #283 were written: with a pipeline whose last run was still active (a retry waiting an hour), the rail spec measured the pipelines table 3 to 5px past its frame at 1024. Its Last run cell held the status, the run's five stages (about 84px with its gap) and the time on one line. No spec had an active run when the table was measured, so CI never saw it.
+- **Now** the status and the time are one unit (`.run-at`) that never breaks, and the stages come after it and drop under it when the column has no room (`.run-when` wraps). A finished run has no stages, so its cell is one line at any width. The first attempt let the whole cell wrap: the table then gave the column its narrowest width and every row wrapped, "Succeeded / 7m ago" included, at 48px. Measured in Chromium at 1024: rows stay 40px, a run in flight shows its stages under its status and time, and the table fits.
+- **The rail spec** now makes a pipeline whose retry waits queued before it measures the three lists, and cancels it after; it fails without the change (3px).
