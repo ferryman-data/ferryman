@@ -1,6 +1,6 @@
 # Using Ferryman
 
-The sidebar groups its pages under Data, Monitoring, Access and Settings, below Overview, and shows only the pages your role lets you see: a group with none of them isn't shown. The version the deployment runs is at the foot of the sidebar: quote it when you report a problem.
+The sidebar groups its pages under Data, Monitoring, Access and Settings, below Overview, and shows only the pages your role lets you see: a group with none of them isn't shown. The version the deployment runs is at the foot of the sidebar: quote it when you report a problem. On a screen 1280 pixels wide or more, the round button on the sidebar's right edge folds it into a narrow column of icons, and unfolds it again; Ferryman remembers your choice in that browser.
 
 **Compact**, at the end of a list's filters, makes every table's rows shorter, so more fit on the screen; press it again for the comfortable height. Each user's choice is remembered in their browser, apart from anyone else's who signs in there, and can be switched back at any time. On a phone, where lists are cards, it isn't offered. The round arrow beside it reads the list again, as filtered and paged, without reloading the page.
 

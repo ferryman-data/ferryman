@@ -132,6 +132,11 @@
   --night-tag-blue: #7eaef0;
   --night-tag-violet: #b0a6f3;
   --night-tag-magenta: #ec8db5;
+  /* The sidebar as a panel on the page. On the dark page the night itself (#090d12 on #0b0f14,
+     1.02:1) is no panel: it takes a fill a step above it, an edge that shows, and a shadow. */
+  --sidebar-bg: #10161e;
+  --sidebar-edge: #3a4657;
+  --sidebar-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
   /* The sign-in page's water, back to front, each a step off the page. */
   --wave-1: #101720;
   --wave-2: #141d28;
@@ -272,6 +277,10 @@
   --shadow-sm: 0 1px 2px rgba(15, 23, 34, 0.06), 0 2px 8px rgba(15, 23, 34, 0.06);
   --shadow: 0 1px 3px rgba(15, 23, 34, 0.1);
   --shadow-overlay: 0 8px 24px rgba(15, 23, 34, 0.14);
+  /* The night already stands out from a light page: the sidebar keeps its own fill and edge. */
+  --sidebar-bg: var(--night-bg);
+  --sidebar-edge: var(--night-border);
+  --sidebar-shadow: none;
 }
 /* stylelint-enable color-no-hex, function-disallowed-list */
 
@@ -673,26 +682,66 @@ textarea:disabled {
 }
 /* A panel of its own, rounded, a step in from the window's left, top and bottom. The drawer
    below 1024px is flush again: it slides over the page from the window's edge. */
-.sidebar {
-  width: 224px;
+.sidebar-shell {
   flex-shrink: 0;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  overflow: hidden;
   display: flex;
-  flex-direction: column;
   margin: var(--space-2) 0 var(--space-2) var(--space-2);
-  padding: var(--space-5) 0 var(--space-4);
   position: sticky;
   top: var(--space-2);
   height: calc(100vh - 2 * var(--space-2));
+  /* Above the page, so the handle on the sidebar's right edge is not under it. */
+  z-index: 20;
+}
+.sidebar {
+  width: 224px;
+  background: var(--sidebar-bg);
+  border: 1px solid var(--sidebar-edge);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--sidebar-shadow);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-5) 0 var(--space-4);
+}
+/* The handle that folds the sidebar into its rail and back, on its right edge, over the page's
+   padding: a round outlined button, as the night's controls are. Outside the sidebar's own box,
+   which cuts what overflows it, so the night's tokens are set on it too (below). Only from
+   1280px: lower, the sidebar is a rail or a drawer already. */
+.sidebar-handle {
+  position: absolute;
+  top: var(--space-5);
+  right: calc(-1 * var(--space-3));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--h-xs);
+  height: var(--h-xs);
+  padding: 0;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-full);
+  background: var(--sidebar-bg);
+  color: var(--text-2);
+  cursor: pointer;
+}
+.sidebar-handle:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+.sidebar-handle svg {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 /* The night scope: inside the sidebar and the top bar every surface, text and accent token is
    the night's, whatever the theme, so their links, buttons, tooltips and the brand mark need no
    rules of their own. The brand tokens are set again because a token holding var() is worked
    out where it is declared. */
 .sidebar,
+.sidebar-handle,
 .topbar {
   color-scheme: dark;
   --bg: var(--night-bg);
@@ -3467,61 +3516,60 @@ td.empty .empty-action {
     display: none;
   }
 }
-/* Keep in step with RAIL_QUERY in components/Layout.tsx. Between the drawer and 1280px the
-   sidebar is a 56px rail of icons: at 224px it left 752px at 1024, and the pipelines table needs
-   863. Names are hidden, not removed, so a link keeps its accessible name. */
-@media (1024px <= width < 1280px) {
-  .sidebar {
-    width: 56px;
-  }
-  .sidebar .brand-name,
-  .sidebar .nav-label,
-  .sidebar .nav-heading {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-  .sidebar .brand {
-    justify-content: center;
-    padding: 0 0 var(--space-4);
-  }
-  .sidebar nav {
-    gap: var(--space-3);
-    padding: var(--space-1) var(--space-2);
-  }
-  /* A heading becomes a divider: its name stays, for assistive tech. */
-  .sidebar .nav-section + .nav-section {
-    padding-top: var(--space-3);
-    border-top: 1px solid var(--border);
-  }
-  .sidebar nav .has-tip {
-    display: flex;
-  }
-  .sidebar .nav-item {
-    flex: 1;
-    justify-content: center;
-    padding: 0;
-  }
-  .sidebar .nav-mark {
-    left: var(--space-2);
-    right: var(--space-2);
-  }
-  .sidebar .nav-mark::before {
-    left: calc(-1 * var(--space-2));
-  }
-  .sidebar-footer {
-    margin-left: var(--space-2);
-    margin-right: var(--space-2);
-    padding: var(--space-4) 0 0;
-    align-items: center;
-  }
-  .sidebar-footer .who,
-  .sidebar-footer .version {
-    display: none;
-  }
+/* The rail: a 56px sidebar of icons, the class Layout sets (`rail`) between the drawer and 1280px
+   (RAIL_QUERY), and from 1280px for a user who has folded it with the handle. At 224px the
+   sidebar left 752px at 1024, and the pipelines table needs 863. Names are hidden, not removed,
+   so a link keeps its accessible name. It is never set on the drawer. */
+.sidebar.rail {
+  width: 56px;
+}
+.sidebar.rail .brand-name,
+.sidebar.rail .nav-label,
+.sidebar.rail .nav-heading {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.sidebar.rail .brand {
+  justify-content: center;
+  padding: 0 0 var(--space-4);
+}
+.sidebar.rail nav {
+  gap: var(--space-3);
+  padding: var(--space-1) var(--space-2);
+}
+/* A heading becomes a divider: its name stays, for assistive tech. */
+.sidebar.rail .nav-section + .nav-section {
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+}
+.sidebar.rail nav .has-tip {
+  display: flex;
+}
+.sidebar.rail .nav-item {
+  flex: 1;
+  justify-content: center;
+  padding: 0;
+}
+.sidebar.rail .nav-mark {
+  left: var(--space-2);
+  right: var(--space-2);
+}
+.sidebar.rail .nav-mark::before {
+  left: calc(-1 * var(--space-2));
+}
+.sidebar.rail .sidebar-footer {
+  margin-left: var(--space-2);
+  margin-right: var(--space-2);
+  padding: var(--space-4) 0 0;
+  align-items: center;
+}
+.sidebar.rail .sidebar-footer .who,
+.sidebar.rail .sidebar-footer .version {
+  display: none;
 }
 /* The rail and the drawer, up to RAIL_QUERY's end: the rail's table fit at 1024 (a 920px frame,
    docs/decisions/web.md) counts on this padding. */
@@ -3613,6 +3661,10 @@ td.empty .empty-action {
     background: color-mix(in srgb, var(--bg) 72%, transparent);
   }
   table.grid .opt-col {
+  /* The shell is no box here: the drawer is fixed to the window, and has no handle. */
+  .sidebar-shell {
+    display: contents;
+  }
     display: none;
   }
 }
