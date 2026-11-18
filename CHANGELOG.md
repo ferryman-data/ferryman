@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.29.2](https://github.com/ferryman-data/ferryman/compare/v0.29.1...v0.29.2) (2026-11-18)
+
+
+### Bug fixes
+
+* **web:** breadcrumbs and pipeline cards wrap, and focus follows the Catalog pane ([bd3fcd2](https://github.com/ferryman-data/ferryman/commit/bd3fcd2ccae480e2a000d3392825f068002e0eb1))
+
+
+### Design
+
+* **web:** Data flow in the Harbor style ([959fc4a](https://github.com/ferryman-data/ferryman/commit/959fc4a29dd23297fb3808c64cbec7f5dd198e6c))
+* **web:** the Catalog in the Harbor style ([c28431d](https://github.com/ferryman-data/ferryman/commit/c28431d6c31d01b7d6abd571b1433f83cc04f43c))
+
 ## [0.29.1](https://github.com/ferryman-data/ferryman/compare/v0.29.0...v0.29.1) (2026-11-17)
 
 
