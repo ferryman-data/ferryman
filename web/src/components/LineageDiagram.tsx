@@ -100,17 +100,19 @@ export default function LineageDiagram({
             </span>
             <span>{n.name}</span>
           </span>
-          <span className="lineage-meta">
-            {count(n.pipelines, 'pipeline', 'pipelines')}
-            {n.failing > 0 && <span className="pill fail">{n.failing} failing</span>}
+          <span className="lineage-sub">
+            <span className="lineage-meta">
+              {count(n.pipelines, 'pipeline', 'pipelines')}
+              {n.failing > 0 && <span className="pill fail">{n.failing} failing</span>}
+            </span>
+            <span className="lineage-figure">{rowsText(n.rows)}</span>
           </span>
-          <span className="lineage-figure">{rowsText(n.rows)}</span>
         </button>
       )
     if (n.kind === 'pipeline')
       return (
         <div
-          className={`lineage-card clickable tone-${n.standing.tone}${on}`}
+          className={`lineage-card clickable${n.standing.tone === 'fail' ? ' fail' : ''}${on}`}
           onClick={(e) => {
             if (!(e.target as HTMLElement).closest('a')) navigate(`/pipelines/${n.pipelineId}`)
           }}
@@ -125,11 +127,13 @@ export default function LineageDiagram({
               {n.name}
             </Link>
           </span>
-          <span className="lineage-meta">
-            <span className={TONE_CLASS[n.standing.tone]}>{n.standing.text}</span>
-          </span>
-          <span className="lineage-figure">
-            {rowsText(n.rows)} in {count(n.runs, 'run', 'runs')}
+          <span className="lineage-sub">
+            <span className="lineage-meta">
+              <span className={TONE_CLASS[n.standing.tone]}>{n.standing.text}</span>
+            </span>
+            <span className="lineage-figure">
+              {rowsText(n.rows)} in {count(n.runs, 'run', 'runs')}
+            </span>
           </span>
         </div>
       )
@@ -141,7 +145,9 @@ export default function LineageDiagram({
           </span>
           <span className="mono">{n.name}</span>
         </span>
-        <span className="lineage-meta">{n.connection}</span>
+        <span className="lineage-sub">
+          <span className="lineage-meta">{n.connection}</span>
+        </span>
       </div>
     )
   }

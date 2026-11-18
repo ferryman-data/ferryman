@@ -72,8 +72,8 @@ const names = () =>
     .map((r) => within(r).getAllByRole('cell')[0].textContent)
 
 describe('DataFlow', () => {
-  it('lists every pipeline, busiest first, with its route, status in words and rows', async () => {
-    const call = open()
+  it('lists every pipeline in the table view, busiest first, with its route, status in words and rows', async () => {
+    const call = open('/flow?view=table')
     await waitFor(() => expect(names()).toEqual(['orders', 'refunds', 'files']))
     expect(call).toHaveBeenCalledWith('24h')
     const files = table().getAllByRole('row')[3]
@@ -81,32 +81,60 @@ describe('DataFlow', () => {
     expect(within(files).getByText('Paused')).toBeInTheDocument()
     expect(within(table().getAllByRole('row')[2]).getByText('Failed')).toBeInTheDocument()
     expect(within(table().getAllByRole('row')[1]).getByText('1,500')).toBeInTheDocument()
-    expect(screen.getByRole('heading', { level: 2, name: 'Connections' })).toBeInTheDocument()
-    expect(within(screen.getByRole('list', { name: 'Read from' })).getAllByRole('button')).toHaveLength(2)
+    expect(screen.getByRole('heading', { level: 2, name: 'All connections' })).toBeInTheDocument()
+    expect(screen.queryByRole('list', { name: 'Read from' })).toBeNull()
     expectCardLabels(screen.getByRole('table') as HTMLTableElement)
   })
 
-  it('asks for the window chosen, and says it in the note', async () => {
-    const call = open()
+  it('draws the diagram by default, with no table, and switches between them by View', async () => {
+    open()
+    expect(
+      within(await screen.findByRole('list', { name: 'Read from' })).getAllByRole('button'),
+    ).toHaveLength(2)
+    expect(screen.queryByRole('table')).toBeNull()
+    expect(screen.getByText('Last run failed')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('radio', { name: 'Table' }))
     await waitFor(() => expect(names()).toHaveLength(3))
-    fireEvent.click(screen.getByLabelText('Window'))
-    const week = [...document.querySelectorAll<HTMLElement>('[role=option]')].find(
-      (o) => o.querySelector('.select-label')?.textContent === 'Last 7 days',
-    )
-    fireEvent.click(week!)
+    expect(screen.queryByRole('list', { name: 'Read from' })).toBeNull()
+    expect(screen.queryByText('Last run failed')).toBeNull()
+    fireEvent.click(screen.getByRole('radio', { name: 'Diagram' }))
+    expect(await screen.findByRole('list', { name: 'Read from' })).toBeInTheDocument()
+  })
+
+  it('counts what it shows over the card: pipelines, rows read, failing and connections', async () => {
+    open()
+    await screen.findByRole('list', { name: 'Read from' })
+    const cell = (k: string) => screen.getByText(k, { selector: '.k' }).closest('.cell') as HTMLElement
+    expect(cell('Pipelines in the window')).toHaveTextContent('3')
+    expect(cell('Pipelines in the window')).toHaveTextContent('2 sources into 1 destination')
+    expect(cell('Rows read')).toHaveTextContent('1,520')
+    expect(cell('Failing')).toHaveTextContent('1refunds')
+    expect(cell('Connections')).toHaveTextContent('3')
+    expect(screen.getByText(/3 pipelines · 1,520 rows read in the last 24 hours/)).toBeInTheDocument()
+  })
+
+  it('asks for the window chosen, and says it in the help line', async () => {
+    const call = open()
+    await screen.findByRole('list', { name: 'Read from' })
+    expect(screen.getByRole('radiogroup', { name: 'Window' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('radio', { name: '7 days' }))
     await waitFor(() => expect(call).toHaveBeenLastCalledWith('7d'))
-    expect(screen.getByText(/Rows are those successful runs read in the last 7 days\./)).toBeInTheDocument()
+    expect(screen.getByText(/Rows are those successful runs read in the last 7 days;/)).toBeInTheDocument()
+  })
+
+  it('reads the flow again from Refresh', async () => {
+    const call = open()
+    await screen.findByRole('list', { name: 'Read from' })
+    const before = call.mock.calls.length
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh the data flow' }))
+    await waitFor(() => expect(call.mock.calls.length).toBe(before + 1))
   })
 
   it("never shows one window's rows under another's name, even when the new one fails", async () => {
-    const call = open()
+    const call = open('/flow?view=table')
     await waitFor(() => expect(names()).toHaveLength(3))
     call.mockRejectedValue(new ApiError(500, 'boom'))
-    fireEvent.click(screen.getByLabelText('Window'))
-    const week = [...document.querySelectorAll<HTMLElement>('[role=option]')].find(
-      (o) => o.querySelector('.select-label')?.textContent === 'Last 7 days',
-    )
-    fireEvent.click(week!)
+    fireEvent.click(screen.getByRole('radio', { name: '7 days' }))
     expect(await screen.findByText(/boom/)).toBeInTheDocument()
     expect(screen.queryByText('1,500')).toBeNull()
     expect(screen.queryByRole('list', { name: 'Read from' })).toBeNull()
@@ -114,17 +142,20 @@ describe('DataFlow', () => {
 
   it("shows a chosen connection's pipelines, and goes back to every connection", async () => {
     open('/flow?connection=lake')
-    await waitFor(() => expect(names()).toEqual(['files']))
+    expect(await screen.findByRole('list', { name: 'Pipelines' })).toHaveTextContent('files')
     expect(screen.getByRole('heading', { level: 2, name: 'Lake: tables and pipelines' })).toBeInTheDocument()
-    expect(screen.getByRole('list', { name: 'Pipelines' })).toHaveTextContent('files')
+    fireEvent.click(screen.getByRole('radio', { name: 'Table' }))
+    await waitFor(() => expect(names()).toEqual(['files']))
     fireEvent.click(screen.getByRole('button', { name: 'All connections' }))
     await waitFor(() => expect(names()).toHaveLength(3))
-    // The button pressed is gone: focus goes to the heading naming what the chart now shows.
-    await waitFor(() => expect(screen.getByRole('heading', { level: 2, name: 'Connections' })).toHaveFocus())
+    // The button pressed is gone: focus goes to the heading naming what the card now shows.
+    await waitFor(() =>
+      expect(screen.getByRole('heading', { level: 2, name: 'All connections' })).toHaveFocus(),
+    )
   })
 
   it('shows every connection for one no pipeline uses', async () => {
-    open('/flow?connection=gone')
+    open('/flow?connection=gone&view=table')
     await waitFor(() => expect(names()).toHaveLength(3))
     expect(screen.queryByRole('button', { name: 'All connections' })).toBeNull()
   })
@@ -138,13 +169,13 @@ describe('DataFlow', () => {
     ).toBeInTheDocument()
   })
 
-  it('says there are no pipelines yet only after an empty answer, with the table open to say it', async () => {
+  it('says there are no pipelines yet only after an empty answer, in the table whatever the View', async () => {
     open('/flow', flow({ pipelines: [] }))
     expect(await screen.findByText('No pipelines yet')).toBeInTheDocument()
-    expect(document.querySelector('details.chart-table')).toHaveAttribute('open')
+    expect(document.querySelector('.lineage')).toBeNull()
   })
 
-  it('keeps the table open while loading, and closes it once the diagram can show', async () => {
+  it('shows the table while loading, and the diagram once it can', async () => {
     let answer: (f: Flow) => void = () => {}
     vi.spyOn(api, 'dataFlow').mockReturnValue(new Promise<Flow>((resolve) => (answer = resolve)))
     render(
@@ -155,10 +186,9 @@ describe('DataFlow', () => {
       </MemoryRouter>,
     )
     expect(screen.getByText('Loading…')).toBeVisible()
-    expect(document.querySelector('details.chart-table')).toHaveAttribute('open')
     await act(async () => answer(flow()))
     expect(screen.getByRole('list', { name: 'Read from' })).toBeInTheDocument()
-    expect(document.querySelector('details.chart-table')).not.toHaveAttribute('open')
+    expect(screen.queryByRole('table')).toBeNull()
   })
 
   it('shows a failed load, with no empty row', async () => {
@@ -168,7 +198,7 @@ describe('DataFlow', () => {
     expect(screen.queryByText('Loading…')).toBeNull()
   })
 
-  it('shows the table instead of the diagram on a phone', async () => {
+  it('shows the table instead of the diagram on a phone, and offers no View', async () => {
     vi.stubGlobal('matchMedia', (query: string) => ({
       matches: query === '(max-width: 640px)',
       media: query,
@@ -176,9 +206,9 @@ describe('DataFlow', () => {
       removeEventListener: () => {},
     }))
     open()
-    expect(await screen.findByText(/The diagram needs a wider screen/)).toBeInTheDocument()
-    expect(document.querySelector('details.chart-table')).toHaveAttribute('open')
+    await waitFor(() => expect(names()).toHaveLength(3))
     expect(document.querySelector('.lineage')).toBeNull()
+    expect(screen.queryByRole('radiogroup', { name: 'View' })).toBeNull()
   })
 
   it('on a phone explains no lines or cards, and narrows the table to a connection from a list', async () => {
@@ -191,11 +221,10 @@ describe('DataFlow', () => {
       removeEventListener: () => {},
     }))
     open()
-    await screen.findByText(/The diagram needs a wider screen/)
+    await waitFor(() => expect(names()).toEqual(['orders', 'refunds', 'files']))
     expect(screen.queryByText('Last run failed')).toBeNull()
     expect(screen.queryByText(/follow its lines/)).toBeNull()
-    expect(screen.queryByText(/Choose a connection/)).toBeNull()
-    expect(names()).toEqual(['orders', 'refunds', 'files'])
+    expect(screen.queryByText(/choose a connection/)).toBeNull()
 
     fireEvent.click(screen.getByRole('combobox', { name: 'Connection' }))
     expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual([
@@ -206,7 +235,7 @@ describe('DataFlow', () => {
     ])
     fireEvent.click(screen.getByRole('option', { name: 'Lake' }))
     await waitFor(() => expect(names()).toEqual(['files']))
-    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('Lake: tables and pipelines')
+    expect(screen.getByRole('heading', { level: 2, name: 'Lake: tables and pipelines' })).toBeInTheDocument()
   })
 
   it('offers no list of connections where the diagram shows, and says what the keyboard can focus', async () => {
@@ -218,33 +247,15 @@ describe('DataFlow', () => {
     expect(screen.getByText('Last run failed')).toBeInTheDocument()
   })
 
-  it('keeps the table the user opened open through a change of window', async () => {
-    // #313: open was only ever forced, so the table opened to read numbers closed again when a
-    // new window finished loading.
-    const call = open()
-    await screen.findByRole('list', { name: 'Read from' })
-    const details = document.querySelector<HTMLDetailsElement>('details.chart-table')!
-    expect(details.open).toBe(false)
-    details.open = true
-    fireEvent(details, new Event('toggle'))
-    expect(details).toHaveAttribute('open')
-
+  it('keeps the View chosen through a change of window', async () => {
+    // #313: the table opened to read numbers closed again when a new window finished loading.
+    const call = open('/flow?view=table')
+    await waitFor(() => expect(names()).toHaveLength(3))
     call.mockResolvedValue(flow({ window: '7d' }))
-    fireEvent.click(screen.getByRole('combobox', { name: 'Window' }))
-    fireEvent.click(screen.getByRole('option', { name: 'Last 7 days' }))
+    fireEvent.click(screen.getByRole('radio', { name: '7 days' }))
     await waitFor(() => expect(call).toHaveBeenLastCalledWith('7d'))
-    await screen.findByRole('list', { name: 'Read from' })
-    expect(details).toHaveAttribute('open')
-
-    // And closed by them, it stays closed.
-    details.open = false
-    fireEvent(details, new Event('toggle'))
-    call.mockResolvedValue(flow({ window: '24h' }))
-    fireEvent.click(screen.getByRole('combobox', { name: 'Window' }))
-    fireEvent.click(screen.getByRole('option', { name: 'Last 24 hours' }))
-    await waitFor(() => expect(call).toHaveBeenLastCalledWith('24h'))
-    await screen.findByRole('list', { name: 'Read from' })
-    expect(details).not.toHaveAttribute('open')
+    await waitFor(() => expect(names()).toHaveLength(3))
+    expect(screen.getByRole('radio', { name: 'Table' })).toBeChecked()
   })
 })
 
@@ -267,7 +278,7 @@ describe('DataFlow follows a run in flight', () => {
       .mockResolvedValueOnce(flow({ pipelines: [pipe({ id: 'orders', rows: 0, last_run: running })] }))
       .mockResolvedValue(flow({ pipelines: [pipe({ id: 'orders', rows: 1500 })] }))
     render(
-      <MemoryRouter initialEntries={['/flow']}>
+      <MemoryRouter initialEntries={['/flow?view=table']}>
         <Routes>
           <Route path="/flow" element={<DataFlow />} />
         </Routes>

@@ -1152,6 +1152,10 @@ table.grid.col-table td:last-child {
 table.grid.col-table td {
   height: var(--h-md);
 }
+/* The Catalog's columns have no boxes to fit: their rows follow the density, as a list's do. */
+.catalog-pane table.grid.col-table td {
+  height: var(--row-h);
+}
 table.grid.col-table .check {
   width: var(--h-sm);
   padding-right: 0;
@@ -2787,9 +2791,58 @@ table.grid tbody tr:hover td.actions-cell {
   padding: var(--space-3) var(--space-4);
   border-top: 1px solid var(--border);
 }
-/* A card's own content under its toolbar (the Data flow diagram), padded as a card is. */
-.list-card > .card-body {
-  padding: var(--space-6);
+/* A card's head under its toolbar: what it shows (a breadcrumb back up a level, as Data flow's)
+   at the start, a legend at the end. */
+.list-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-3) var(--space-5);
+  border-bottom: 1px solid var(--border);
+}
+.crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.crumbs h2 {
+  margin: 0;
+  font-size: var(--fs-md);
+  line-height: var(--lh-md);
+  font-weight: var(--fw-semibold);
+}
+.crumbs .crumb {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--fs-md);
+  line-height: var(--lh-md);
+  font-weight: var(--fw-medium);
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.crumbs .crumb:hover {
+  color: var(--text);
+  text-decoration: underline;
+}
+.crumbs .crumb-sep {
+  color: var(--muted);
+}
+/* One help line under a card's head, for what the card shows. */
+.list-card > .list-help {
+  margin: 0;
+  padding: var(--space-3) var(--space-5);
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
 }
 /* A whole list's foot (components/ListFoot): how many rows show, and the chosen order. */
 .list-foot {
@@ -3204,19 +3257,17 @@ td.empty .empty-action {
 }
 
 /* Data flow (#212): a lineage diagram. Cards in columns, lines drawn behind them in an SVG the
-   size of the diagram. A failing pipeline's lines are dashed --danger, its status said in words. */
+   size of the diagram, on its card itself (the Harbor style): a faint dot grid, no frame or fill of
+   its own. A failing pipeline is outlined in --danger, its lines dashed, its status said in words. */
 .lineage {
   position: relative;
   display: grid;
   column-gap: var(--space-12);
   min-width: 0;
   padding: var(--space-5) var(--space-6) var(--space-6);
-  background-color: var(--canvas);
   /* A faint dot grid: the canvas the cards are laid on. */
   background-image: radial-gradient(var(--border-strong) 1px, transparent 1px);
   background-size: var(--space-4) var(--space-4);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
 }
 .lineage.cols-2 {
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -3243,7 +3294,7 @@ td.empty .empty-action {
   margin: 0 0 var(--space-3);
   font-size: var(--fs-sm);
   line-height: var(--lh-sm);
-  font-weight: var(--fw-semibold);
+  font-weight: var(--fw-medium);
   color: var(--muted);
 }
 .lineage-col ul {
@@ -3256,39 +3307,32 @@ td.empty .empty-action {
   padding: 0;
   list-style: none;
 }
+.list-help + .lineage {
+  padding-top: var(--space-2);
+}
+/* A card as every in-page surface is: outlined, its status in words with its dot, its figures at
+   the end of its second line. */
 .lineage-card {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
+  gap: var(--space-2);
   width: 100%;
-  padding: var(--space-3);
+  padding: var(--space-3) var(--space-4);
   background: var(--surface);
   color: var(--text);
   border: 1px solid var(--border-container);
-  border-left-width: 3px;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   box-shadow: var(--shadow-sm);
   font: inherit;
   font-size: var(--fs-base);
   line-height: var(--lh-base);
   text-align: left;
+  transition:
+    background var(--t),
+    border-color var(--t);
 }
-.lineage-card.fail,
-.lineage-card.tone-fail {
-  border-left-color: var(--danger);
-}
-/* A pipeline's edge is its status's color, as its status dot is; the words say it too. */
-.lineage-card.tone-ok {
-  border-left-color: var(--ok);
-}
-.lineage-card.tone-paused {
-  border-left-color: var(--warn);
-}
-.lineage-card.tone-running {
-  border-left-color: var(--info);
-}
-.lineage-card.tone-idle {
-  border-left-color: var(--border-strong);
+.lineage-card.fail {
+  border-color: color-mix(in srgb, var(--danger) 60%, var(--border-container));
 }
 .lineage-card.action,
 .lineage-card.clickable {
@@ -3296,20 +3340,18 @@ td.empty .empty-action {
 }
 .lineage-card.on {
   background: var(--highlight);
-  border-color: var(--border-strong);
+  border-color: var(--accent-line);
 }
-.lineage-card.fail.on,
-.lineage-card.tone-fail.on {
-  border-left-color: var(--danger);
+.lineage-card.fail.on {
+  border-color: var(--danger);
 }
-.lineage-card.tone-ok.on {
-  border-left-color: var(--ok);
-}
-.lineage-card.tone-paused.on {
-  border-left-color: var(--warn);
-}
-.lineage-card.tone-running.on {
-  border-left-color: var(--info);
+.lineage-sub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-width: 0;
 }
 .lineage-name {
   display: flex;
@@ -3345,6 +3387,9 @@ td.empty .empty-action {
   color: var(--text-2);
 }
 .lineage-figure {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   font-size: var(--fs-sm);
   line-height: var(--lh-sm);
@@ -3386,27 +3431,12 @@ td.empty .empty-action {
   border-top-style: dashed;
   border-top-color: var(--danger);
 }
-/* Focused by code when the diagram changes level (for screen readers); it isn't interactive. */
-.chart-title:focus {
-  /* stylelint-disable-next-line declaration-property-value-disallowed-list -- tabindex=-1, focused by code when the Data flow diagram changes level */
+/* Focused by code when a breadcrumb changes level (Data flow's diagram, the Catalog's pane), for
+   screen readers; it isn't interactive. */
+.crumbs h2:focus {
+  /* stylelint-disable-next-line declaration-property-value-disallowed-list -- tabindex=-1, focused by code when Data flow or the Catalog pane changes level */
   outline: none;
 }
-.flow-back {
-  margin: 0;
-}
-.flow-back .back {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  font-size: var(--fs-sm);
-  line-height: var(--lh-sm);
-  color: var(--text-2);
-}
-.flow-back .back svg {
-  width: var(--icon-sm);
-  height: var(--icon-sm);
-}
-
 @keyframes pulse {
   0%,
   100% {
@@ -3595,24 +3625,24 @@ td.empty .empty-action {
     display: none;
   }
   /* A phone's rows are cards of their own: the list's card gives up its surface, and the filter
-     row and pager sit on the page as they did. */
-  .list-card {
+     row and pager sit on the page as they did. Not the Catalog's two cards: neither holds rows
+     that become cards (a tree, and a table of columns that stays a table). */
+  .list-card:not(.catalog-tree, .catalog-pane) {
     background: none;
     border: 0;
     border-radius: 0;
     box-shadow: none;
   }
-  .list-card > .table-filters,
-  .list-card > .pager,
-  .list-card > .list-foot {
+  .list-card:not(.catalog-tree, .catalog-pane) > :is(.table-filters, .pager, .list-foot) {
     padding: 0;
     border: 0;
   }
-  .list-card > .table-filters {
+  .list-card:not(.catalog-tree, .catalog-pane) > .table-filters {
     margin-bottom: var(--space-3);
   }
-  .list-card > .card-body {
-    padding: 0;
+  .list-card:not(.catalog-tree, .catalog-pane) > :is(.list-head, .list-help) {
+    padding-left: 0;
+    padding-right: 0;
   }
   /* A label column of 140px left a dialog's values about 150px at 375, and an email broke
      mid-word: each row stacks, its label above its value. The details card stacks already. */
@@ -3927,37 +3957,33 @@ td.empty .empty-action {
   color: var(--warn);
 }
 
-/* The Catalog (#214): the destinations' tree beside the selected node's details. Below 1024px
-   the tree stacks above them, full width. */
+/* The Catalog (#214): the destinations' tree beside the selected node's details, each a list card
+   (the Harbor style). Below 1024px the tree stacks above them, full width. */
 .catalog {
   display: grid;
   grid-template-columns: minmax(260px, 340px) minmax(0, 1fr);
   gap: var(--space-6);
   align-items: start;
 }
-.catalog > .card {
+.catalog > .list-card {
   margin-bottom: 0;
   min-width: 0;
 }
-.catalog-tree {
-  padding: var(--space-4);
-}
-/* The chosen level's name with its Refresh beside it. */
-.pane-head {
+/* The tree's toolbar: the name filter, then the switch, over the tree. */
+.catalog-tools {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
+  flex-direction: column;
   gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--border);
 }
-.pane-head h2 {
-  min-width: 0;
-  overflow-wrap: anywhere;
+.catalog-tree-body {
+  padding: var(--space-3);
 }
 .catalog-search {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  margin-bottom: var(--space-4);
   font-size: var(--fs-sm);
   line-height: var(--lh-sm);
   color: var(--text-2);
@@ -3974,14 +4000,12 @@ td.empty .empty-action {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
-  margin-bottom: var(--space-4);
-  padding-bottom: var(--space-3);
-  border-bottom: 1px solid var(--border);
 }
 .tree-group + .tree-group {
   margin-top: var(--space-4);
 }
 .tree-group-name {
+  padding: 0 var(--space-2);
   margin-bottom: var(--space-1);
 }
 .tree {
@@ -3992,15 +4016,33 @@ td.empty .empty-action {
 .tree .tree {
   padding-left: var(--space-5);
 }
+/* A row hovers and is chosen as a menu link is: a --surface-2 fill under the pointer; the chosen
+   one --highlight with an accent bar at its start, its name semibold. */
 .tree-row {
+  position: relative;
   display: flex;
   align-items: center;
   gap: var(--space-1);
-  min-height: var(--row-h);
-  border-radius: var(--radius-sm);
+  min-height: var(--h-md);
+  border-radius: var(--radius-md);
+  transition: background var(--t);
+}
+.tree-row:not(.selected):hover {
+  background: var(--surface-2);
 }
 .tree-row.selected {
   background: var(--highlight);
+}
+.tree-row.selected::before {
+  content: '';
+  position: absolute;
+  top: var(--space-1);
+  bottom: var(--space-1);
+  left: 0;
+  border-left: 2px solid var(--accent);
+}
+.tree-row.selected .tree-name {
+  font-weight: var(--fw-semibold);
 }
 .tree-toggle {
   flex: none;
@@ -4040,9 +4082,6 @@ td.empty .empty-action {
   text-align: left;
   cursor: pointer;
 }
-.tree-name:hover {
-  color: var(--accent);
-}
 .tree-label {
   min-width: 0;
   overflow-wrap: anywhere;
@@ -4050,8 +4089,81 @@ td.empty .empty-action {
 .tree-note {
   padding: var(--space-1) var(--space-2) var(--space-1) var(--space-8);
 }
-.catalog-pane h2 + .muted {
+/* The pane's breadcrumb sits in its toolbar: the levels above as buttons, the chosen one its h2. */
+.crumbs .crumb-step {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.crumbs .crumb.mono,
+.crumbs h2.mono {
+  font-family: var(--font-mono);
+  font-size: var(--fs-base);
+  line-height: var(--lh-base);
+}
+.catalog-pane .crumbs h2 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* What the chosen level is, in figures across the pane, divided by hairlines (the Harbor board's
+   strip, as a pipeline's totals are). */
+.figure-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  border-bottom: 1px solid var(--border);
+}
+.figure-strip > div {
+  min-width: 0;
+  padding: var(--space-3) var(--space-5);
+  border-left: 1px solid var(--hairline);
+}
+.figure-strip > div:first-child {
+  border-left: 0;
+}
+.figure-strip .k {
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
+  color: var(--muted);
+}
+.figure-strip .v {
   margin-top: var(--space-1);
+  font-size: var(--fs-md);
+  line-height: var(--lh-md);
+  font-weight: var(--fw-semibold);
+  /* Breaks a long name only where it must, never mid-word at every column's edge. */
+  overflow-wrap: break-word;
+}
+.figure-strip .v .mono {
+  font-size: var(--fs-base);
+  line-height: var(--lh-base);
+  font-weight: var(--fw-medium);
+}
+.figure-strip .note {
+  margin-top: var(--space-1);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
+  color: var(--muted);
+}
+.figure-strip > .figure-wide {
+  grid-column: 1 / -1;
+  border-left: 0;
+}
+/* A list's own heading inside a card (the pane's "Columns"), over its edge-to-edge table. */
+.list-card > .list-label {
+  margin: 0;
+  padding: var(--space-4) var(--space-5) var(--space-2);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
+  font-weight: var(--fw-medium);
+  color: var(--muted);
+}
+/* The pane before a level is chosen, or while its table is read: padded as a card is. */
+.pane-empty {
+  padding: var(--space-6);
+}
+.pane-empty h2 {
+  margin: 0 0 var(--space-2);
 }
 @media (width < 1024px) {
   .catalog {
@@ -4266,19 +4378,6 @@ td.empty .empty-action {
 }
 .select-trigger.busy .select-value {
   color: var(--muted);
-}
-/* A yes in a table column of yeses and blanks (the Catalog's Allow nulls). */
-.check-icon {
-  width: var(--icon-sm);
-  height: var(--icon-sm);
-  vertical-align: middle;
-  fill: none;
-  stroke: currentcolor;
-  stroke-width: 1.5;
-}
-table.grid th.center,
-table.grid td.center {
-  text-align: center;
 }
 
 /* ---------- Forced colors (Windows high contrast) ---------- */

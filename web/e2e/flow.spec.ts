@@ -30,18 +30,23 @@ test('data flow shows a pipeline between its connections, then its tables, and o
     page.getByRole('heading', { level: 2, name: `${pipeline.source_connection_name}: tables and pipelines` }),
   ).toBeFocused()
 
-  // Its one pipeline, with every number in the table too.
-  await page.getByText('View as table').click()
+  // The pipeline's card says how it stands and what it moved.
+  const card = page.getByRole('list', { name: 'Pipelines' }).getByRole('listitem').filter({ hasText: name })
+  await expect(card).toContainText('Succeeded')
+  await expect(card).toContainText(`${rows} rows in 1 run`)
+
+  // Every number is in the table too, the card's other View.
+  await page.getByRole('radio', { name: 'Table' }).click()
+  await expect(page.getByRole('radio', { name: 'Table' })).toBeChecked()
   const row = page.getByRole('row').filter({ hasText: name })
   await expect(row).toContainText('Succeeded')
   await expect(row).toContainText(
     `${pipeline.destination_connection_name} · dst.${name.replaceAll('-', '_')}`,
   )
 
-  // The pipeline's card says how it stands and what it moved; its name opens it.
-  const card = page.getByRole('list', { name: 'Pipelines' }).getByRole('listitem').filter({ hasText: name })
-  await expect(card).toContainText('Succeeded')
-  await expect(card).toContainText(`${rows} rows in 1 run`)
+  // Back on the diagram, the card's name opens the pipeline.
+  await page.getByRole('radio', { name: 'Diagram' }).click()
+  await expect(page.getByRole('radio', { name: 'Diagram' })).toBeChecked()
   await card.getByRole('link', { name, exact: true }).click()
   await expect(page.getByRole('heading', { level: 1, name: new RegExp(name) })).toBeVisible()
 })
