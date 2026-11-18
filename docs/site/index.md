@@ -80,7 +80,7 @@ A run goes through these steps, each one a status you see on the run in the web 
 <figure class="diagram journey">
 <svg viewBox="0 0 904 300" role="img" aria-labelledby="run-title run-desc">
 <title id="run-title">A run, from queued to succeeded, and what happens when it fails</title>
-<desc id="run-desc">A run is queued when its schedule says it is due or when you press Run now. It waits as QUEUED, is CLAIMED by one worker and by no other, RUNNING while it reads the source into a staging table, STAGED once every row is staged with the destination not yet touched, MERGING into the destination on the primary key, and SUCCEEDED, its counts and the place it read to kept. If any step from CLAIMED on fails, the run is FAILED and retried as a new run after 1, 2, then 4 minutes, 3 times by default; a misconfiguration is CONFIG_ERROR, which stops and is never retried.</desc>
+<desc id="run-desc">A run is queued when its schedule says it is due or when you press Run now. It waits as QUEUED, is CLAIMED by one worker and by no other, RUNNING while it reads the source into a staging table, STAGED once every row is staged, the destination's rows not yet changed, MERGING into the destination on the primary key, and SUCCEEDED, its counts and the place it read to kept. If any step from CLAIMED on fails, the run is FAILED and retried as a new run after 1, 2, then 4 minutes, 3 times by default; a misconfiguration is CONFIG_ERROR, which stops and is never retried.</desc>
 <defs>
 <marker id="run-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head" d="M0,0 L10,5 L0,10 z"/></marker>
 <marker id="run-arrow-fail" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head fail" d="M0,0 L10,5 L0,10 z"/></marker>
@@ -91,7 +91,7 @@ A run goes through these steps, each one a status you see on the run in the web 
 <text x="192" y="68">Waits in the</text><text x="192" y="84">control-plane</text><text x="192" y="100">database</text>
 <text x="322" y="68">One worker takes</text><text x="322" y="84">it, and no other</text><text x="322" y="100">worker can</text>
 <text x="452" y="68">Reads the source</text><text x="452" y="84">into a staging</text><text x="452" y="100">table</text>
-<text x="582" y="68">Every row staged;</text><text x="582" y="84">the destination</text><text x="582" y="100">not touched yet</text>
+<text x="582" y="68">Every row staged;</text><text x="582" y="84">the destination's</text><text x="582" y="100">rows untouched</text>
 <text x="712" y="68">Merged into the</text><text x="712" y="84">destination on</text><text x="712" y="100">its primary key</text>
 <text x="842" y="68">Done. Its counts</text><text x="842" y="84">and the place it</text><text x="842" y="100">read to are kept</text>
 </g>
