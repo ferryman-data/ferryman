@@ -1,0 +1,113 @@
+/* The guide's diagrams: inline SVG in the page, drawn in the theme's own colors so they follow
+   light and dark. A figure takes the column, as a table does, and scrolls sideways rather than
+   shrinking its words past reading on a narrow screen. Why: docs/decisions/testing-ci-branching.md
+   (2026-11-18). */
+
+.vp-doc figure.diagram {
+  margin: 24px 0;
+  overflow-x: auto;
+}
+
+.vp-doc figure.diagram svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  font-family: var(--vp-font-family-base);
+}
+
+/* Never below four fifths of its drawn size (12px words stay 10px), nor above it. */
+.vp-doc figure.diagram.system svg {
+  min-width: 736px;
+  max-width: 920px;
+}
+.vp-doc figure.diagram.journey svg {
+  min-width: 724px;
+  max-width: 904px;
+}
+
+.vp-doc figure.diagram figcaption {
+  margin-top: 8px;
+  font-size: 14px;
+  color: var(--vp-c-text-2);
+}
+
+.diagram .box {
+  fill: var(--vp-c-bg-soft);
+  stroke: var(--vp-c-border);
+  stroke-width: 1;
+}
+.diagram .box.hub {
+  fill: var(--vp-c-brand-soft);
+  stroke: var(--vp-c-brand-1);
+}
+.diagram .box.store {
+  fill: var(--vp-c-bg-alt);
+}
+.diagram .title {
+  fill: var(--vp-c-text-1);
+  font-size: 14px;
+  font-weight: 600;
+}
+.diagram .sub,
+.diagram .note {
+  fill: var(--vp-c-text-2);
+  font-size: 12px;
+}
+.diagram .mono {
+  font-family: var(--vp-font-family-mono);
+}
+.diagram .line {
+  fill: none;
+  stroke: var(--vp-c-text-3);
+  stroke-width: 1.5;
+}
+.diagram .line.data {
+  stroke: var(--vp-c-brand-1);
+}
+.diagram .line.fail {
+  stroke: var(--vp-c-warning-1);
+  stroke-dasharray: 5 4;
+}
+.diagram .line.stop {
+  stroke: var(--vp-c-danger-1);
+  stroke-dasharray: 5 4;
+}
+.diagram .start {
+  fill: var(--vp-c-text-2);
+}
+.diagram .head {
+  fill: var(--vp-c-text-3);
+}
+.diagram .head.data {
+  fill: var(--vp-c-brand-1);
+}
+.diagram .head.fail {
+  fill: var(--vp-c-warning-1);
+}
+.diagram .head.stop {
+  fill: var(--vp-c-danger-1);
+}
+
+/* A run's status, as the app tags it: in flight neutral, then green, amber or red. */
+.diagram .state {
+  fill: var(--vp-c-default-soft);
+  stroke: var(--vp-c-border);
+}
+.diagram .state.ok {
+  fill: var(--vp-c-success-soft);
+  stroke: var(--vp-c-success-1);
+}
+.diagram .state.fail {
+  fill: var(--vp-c-warning-soft);
+  stroke: var(--vp-c-warning-1);
+}
+.diagram .state.stop {
+  fill: var(--vp-c-danger-soft);
+  stroke: var(--vp-c-danger-1);
+}
+.diagram .state-name {
+  fill: var(--vp-c-text-1);
+  font-family: var(--vp-font-family-mono);
+  font-size: 12px;
+  font-weight: 600;
+}
