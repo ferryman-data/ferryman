@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.29.4](https://github.com/ferryman-data/ferryman/compare/v0.29.3...v0.29.4) (2026-11-18)
+
+
+### Design
+
+* **web:** the drawer slides in and out where it can be seen ([3b1865e](https://github.com/ferryman-data/ferryman/commit/3b1865e03a16a20557ad777833bf41ff95fbf087))
+* **web:** the sidebar slides as it folds into its rail and back ([e95d881](https://github.com/ferryman-data/ferryman/commit/e95d881e7ba2f89a8b0fc02c4e67db395dd4fb45))
+
 ## [0.29.3](https://github.com/ferryman-data/ferryman/compare/v0.29.2...v0.29.3) (2026-11-18)
 
 
