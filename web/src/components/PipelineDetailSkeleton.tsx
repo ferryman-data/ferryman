@@ -9,11 +9,15 @@ import RunsTable from './RunsTable'
 export function ChartsSkeleton({ heading = false }: { heading?: boolean }) {
   return (
     <>
-      {heading && (
+      {/* The words are always there: in the heading's bar, or, where the heading is the loaded
+          one (the charts' code is still arriving), on their own. */}
+      {heading ? (
         <h2 className="label">
           <span className="visually-hidden">Loading charts…</span>
           <span className="skeleton sk-word" />
         </h2>
+      ) : (
+        <span className="visually-hidden">Loading charts…</span>
       )}
       <div className="chart-grid">
         {[0, 1].map((i) => (
