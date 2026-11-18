@@ -84,15 +84,20 @@ describe('Tooltip', () => {
     expect(bubble()).toBeNull()
   })
 
-  // jsdom never matches :focus-visible, so keyboard focus is stubbed; a real browser is checked in e2e.
-  const keyboardFocus = () => {
+  // jsdom can't tell keyboard focus from a click's: up to jsdom 29 :focus-visible never matched,
+  // and from 31 it matches whatever has focus. So how focus came is stubbed, both ways; a real
+  // browser is checked in e2e.
+  const focusVisible = (visible: boolean) => {
     const matches = Element.prototype.matches
     vi.spyOn(Element.prototype, 'matches').mockImplementation(function (this: Element, sel: string) {
-      return sel === ':focus-visible' ? true : matches.call(this, sel)
+      return sel === ':focus-visible' ? visible : matches.call(this, sel)
     })
   }
+  const keyboardFocus = () => focusVisible(true)
+  const pointerFocus = () => focusVisible(false)
 
   it('does not open on a focus that is not keyboard focus, such as a click', () => {
+    pointerFocus()
     render(
       <Tooltip text="Edit pipeline">
         <button aria-label="Edit pipeline">x</button>
