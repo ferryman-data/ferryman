@@ -193,6 +193,12 @@
   /* How long something takes to arrive: a dialog, a page, an opened row. A list or a tooltip,
      opened many times a session, takes --dur-fast. Nothing animates away: leaving is instant. */
   --dur-enter: 180ms;
+  /* The drawer alone: a panel the width of a phone, crossing the screen, so it is given time to be
+     seen moving. It starts gently and settles in; it leaves faster than it came, speeding up. */
+  --dur-drawer-in: 280ms;
+  --dur-drawer-out: 220ms;
+  --ease-drawer-in: cubic-bezier(0.3, 0, 0, 1);
+  --ease-drawer-out: cubic-bezier(0.4, 0, 1, 1);
   --dur: 160ms;
   --ease: cubic-bezier(0.2, 0, 0, 1);
   --t: var(--dur) var(--ease);
@@ -3597,13 +3603,13 @@ td.empty .empty-action {
        hidden only after it has slid away. */
     visibility: hidden;
     transition:
-      transform var(--dur) var(--ease),
-      visibility 0s linear var(--dur);
+      transform var(--dur-drawer-out) var(--ease-drawer-out),
+      visibility 0s linear var(--dur-drawer-out);
   }
   .sidebar.open {
     transform: translateX(0);
     visibility: visible;
-    transition: transform var(--dur) var(--ease);
+    transition: transform var(--dur-drawer-in) var(--ease-drawer-in);
   }
   .sidebar-backdrop {
     display: block;
@@ -4240,9 +4246,9 @@ td.empty .empty-action {
   min-height: 0;
   overflow: hidden;
 }
-/* The drawer's backdrop fades in as the drawer slides. */
+/* The drawer's backdrop fades in as the drawer slides, in step with it. */
 .sidebar-backdrop {
-  animation: fade-in var(--dur-enter) var(--ease);
+  animation: fade-in var(--dur-drawer-in) var(--ease-drawer-in);
 }
 
 /* ---------- Skeletons (components/Skeleton) ---------- */
