@@ -14,8 +14,9 @@
   max-width: 960px;
 }
 
-/* Prose stays at 688px. Tables and code blocks take the column: a code block all of it, so the
-   blocks' edges line up; a table as much as its columns need. */
-.vp-doc > div > :not(table, div[class*='language-']) {
+/* Prose stays at 688px. Tables, code blocks and diagrams take the column: a code block all of
+   it, so the blocks' edges line up; a table as much as its columns need; a diagram (diagram.css)
+   up to its drawn size. */
+.vp-doc > div > :not(table, div[class*='language-'], figure.diagram) {
   max-width: 688px;
 }

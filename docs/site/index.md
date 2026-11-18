@@ -12,15 +12,60 @@ Ferryman copies tables between databases on a schedule. You describe a **pipelin
 
 ## How it works
 
-```
- browser ──► web (React SPA) ──► api (FastAPI) ──┐
- scripts, CI ── API key ────────►                ├──► control-plane Postgres
-              scheduler ── queues due runs ──────┤     (tenants, pipelines, runs,
-              worker(s) ── claim and execute ────┘      encrypted secrets, the queue)
-                  │
-                  ├── reads from a source database
-                  └── writes to a destination database
-```
+Everything Ferryman knows lives in one Postgres database, the **control plane**: your pipelines and connections, every run, the encrypted secrets, and the queue of runs waiting to go. The API, the scheduler and the workers never call one another: each reads and writes that database.
+
+<figure class="diagram system">
+<svg viewBox="0 0 920 276" role="img" aria-labelledby="sys-title sys-desc">
+<title id="sys-title">Ferryman's parts and how they connect</title>
+<desc id="sys-desc">People use the web app and scripts use an API key, both through the API. The API, the scheduler and the workers all read and write the control-plane Postgres database, which holds pipelines, runs, the run queue, encrypted secrets, and users, roles and the audit log. The scheduler queues runs there; workers claim them, read from the source database and write to the destination database.</desc>
+<defs>
+<marker id="sys-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head" d="M0,0 L10,5 L0,10 z"/></marker>
+<marker id="sys-arrow-data" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head data" d="M0,0 L10,5 L0,10 z"/></marker>
+</defs>
+<rect class="box" x="16" y="48" width="140" height="60" rx="8"/>
+<text class="title" x="86" y="74" text-anchor="middle">Web app</text>
+<text class="sub" x="86" y="93" text-anchor="middle">people, in a browser</text>
+<rect class="box" x="16" y="172" width="140" height="60" rx="8"/>
+<text class="title" x="86" y="198" text-anchor="middle">Scripts and CI</text>
+<text class="sub" x="86" y="217" text-anchor="middle">with an API key</text>
+<rect class="box" x="196" y="48" width="120" height="184" rx="8"/>
+<text class="title" x="256" y="135" text-anchor="middle">api</text>
+<text class="sub" x="256" y="154" text-anchor="middle">FastAPI</text>
+<path class="box hub" d="M356,62 a100,14 0 0,1 200,0 v156 a100,14 0 0,1 -200,0 z"/>
+<path class="line" d="M356,62 a100,14 0 0,0 200,0"/>
+<text class="title" x="456" y="104" text-anchor="middle">Control-plane Postgres</text>
+<text class="sub" x="456" y="130" text-anchor="middle">pipelines and connections</text>
+<text class="sub" x="456" y="150" text-anchor="middle">runs, and the run queue</text>
+<text class="sub" x="456" y="170" text-anchor="middle">encrypted secrets</text>
+<text class="sub" x="456" y="190" text-anchor="middle">users, roles, audit log</text>
+<rect class="box" x="636" y="48" width="116" height="60" rx="8"/>
+<text class="title" x="694" y="74" text-anchor="middle">scheduler</text>
+<text class="sub" x="694" y="93" text-anchor="middle">schedules, retries</text>
+<rect class="box" x="636" y="152" width="116" height="80" rx="8"/>
+<text class="title" x="694" y="180" text-anchor="middle">workers</text>
+<text class="sub" x="694" y="199" text-anchor="middle">one or more,</text>
+<text class="sub" x="694" y="215" text-anchor="middle">run the pipelines</text>
+<path class="box store" d="M800,132 a56,8 0 0,1 112,0 v40 a56,8 0 0,1 -112,0 z"/>
+<path class="line" d="M800,132 a56,8 0 0,0 112,0"/>
+<text class="title" x="856" y="158" text-anchor="middle">Source</text>
+<text class="sub" x="856" y="174" text-anchor="middle">database</text>
+<path class="box store" d="M800,212 a56,8 0 0,1 112,0 v40 a56,8 0 0,1 -112,0 z"/>
+<path class="line" d="M800,212 a56,8 0 0,0 112,0"/>
+<text class="title" x="856" y="238" text-anchor="middle">Destination</text>
+<text class="sub" x="856" y="254" text-anchor="middle">database</text>
+<path class="line" d="M156,78 H194" marker-end="url(#sys-arrow)"/>
+<path class="line" d="M156,202 H194" marker-end="url(#sys-arrow)"/>
+<path class="line" d="M318,140 H354" marker-start="url(#sys-arrow)" marker-end="url(#sys-arrow)"/>
+<path class="line" d="M636,78 H558" marker-end="url(#sys-arrow)"/>
+<text class="note" x="597" y="70" text-anchor="middle">queues runs</text>
+<path class="line" d="M634,192 H558" marker-start="url(#sys-arrow)" marker-end="url(#sys-arrow)"/>
+<text class="note" x="597" y="184" text-anchor="middle">claims runs</text>
+<path class="line data" d="M800,166 H754" marker-end="url(#sys-arrow-data)"/>
+<text class="note" x="776" y="158" text-anchor="middle">reads</text>
+<path class="line data" d="M752,222 H798" marker-end="url(#sys-arrow-data)"/>
+<text class="note" x="776" y="214" text-anchor="middle">writes</text>
+</svg>
+</figure>
 
 | Component | What it does | Entry point |
 |---|---|---|
@@ -30,6 +75,62 @@ Ferryman copies tables between databases on a schedule. You describe a **pipelin
 | `engine/` worker | Claims queued runs and executes them: extract, stage, then merge into the destination. | `ferryman-worker` |
 | Control-plane Postgres | Ferryman's own state and its job queue. | |
 
-A run goes `QUEUED → CLAIMED → RUNNING → STAGED → MERGING → SUCCEEDED`. Rows are first written to a staging table; the destination table's data changes only in the final merge (its structure is reconciled at the start of the run). A failed run is retried, by default up to 3 times, after 1, 2 and then 4 minutes (each pipeline can set its own); a misconfiguration ends as `CONFIG_ERROR` and is never retried.
+A run goes through these steps, each one a status you see on the run in the web app:
+
+<figure class="diagram journey">
+<svg viewBox="0 0 904 300" role="img" aria-labelledby="run-title run-desc">
+<title id="run-title">A run, from queued to succeeded, and what happens when it fails</title>
+<desc id="run-desc">A run is queued when its schedule says it is due or when you press Run now. It waits as QUEUED, is CLAIMED by one worker and by no other, RUNNING while it reads the source into a staging table, STAGED once every row is staged, the destination's rows not yet changed, MERGING into the destination on the primary key, and SUCCEEDED, its counts and the place it read to kept. If any step from CLAIMED on fails, the run is FAILED and retried as a new run after 1, 2, then 4 minutes, 3 times by default; a misconfiguration is CONFIG_ERROR, which stops and is never retried.</desc>
+<defs>
+<marker id="run-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head" d="M0,0 L10,5 L0,10 z"/></marker>
+<marker id="run-arrow-fail" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head fail" d="M0,0 L10,5 L0,10 z"/></marker>
+<marker id="run-arrow-stop" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head stop" d="M0,0 L10,5 L0,10 z"/></marker>
+</defs>
+<g class="note" text-anchor="middle">
+<text x="72" y="68">Its schedule says</text><text x="72" y="84">it's due, or you</text><text x="72" y="100">press Run now</text>
+<text x="192" y="68">Waits in the</text><text x="192" y="84">control-plane</text><text x="192" y="100">database</text>
+<text x="322" y="68">One worker takes</text><text x="322" y="84">it, and no other</text><text x="322" y="100">worker can</text>
+<text x="452" y="68">Reads the source</text><text x="452" y="84">into a staging</text><text x="452" y="100">table</text>
+<text x="582" y="68">Every row staged;</text><text x="582" y="84">the destination's</text><text x="582" y="100">rows untouched</text>
+<text x="712" y="68">Merged into the</text><text x="712" y="84">destination on</text><text x="712" y="100">its primary key</text>
+<text x="842" y="68">Done. Its counts</text><text x="842" y="84">and the place it</text><text x="842" y="100">read to are kept</text>
+</g>
+<circle class="start" cx="72" cy="138" r="7"/>
+<rect class="state" x="140" y="120" width="104" height="36" rx="18"/>
+<text class="state-name" x="192" y="142" text-anchor="middle">QUEUED</text>
+<rect class="state" x="270" y="120" width="104" height="36" rx="18"/>
+<text class="state-name" x="322" y="142" text-anchor="middle">CLAIMED</text>
+<rect class="state" x="400" y="120" width="104" height="36" rx="18"/>
+<text class="state-name" x="452" y="142" text-anchor="middle">RUNNING</text>
+<rect class="state" x="530" y="120" width="104" height="36" rx="18"/>
+<text class="state-name" x="582" y="142" text-anchor="middle">STAGED</text>
+<rect class="state" x="660" y="120" width="104" height="36" rx="18"/>
+<text class="state-name" x="712" y="142" text-anchor="middle">MERGING</text>
+<rect class="state ok" x="790" y="120" width="104" height="36" rx="18"/>
+<text class="state-name" x="842" y="142" text-anchor="middle">SUCCEEDED</text>
+<path class="line" d="M79,138 H138" marker-end="url(#run-arrow)"/>
+<path class="line" d="M244,138 H268" marker-end="url(#run-arrow)"/>
+<path class="line" d="M374,138 H398" marker-end="url(#run-arrow)"/>
+<path class="line" d="M504,138 H528" marker-end="url(#run-arrow)"/>
+<path class="line" d="M634,138 H658" marker-end="url(#run-arrow)"/>
+<path class="line" d="M764,138 H788" marker-end="url(#run-arrow)"/>
+<path class="line fail" d="M322,156 V176 M452,156 V176 M582,156 V176 M712,156 V176 M322,176 H712 M582,176 V232"/>
+<path class="line fail" d="M582,232 H406" marker-end="url(#run-arrow-fail)"/>
+<text class="note" x="494" y="224" text-anchor="middle">any other error</text>
+<path class="line stop" d="M582,232 H758" marker-end="url(#run-arrow-stop)"/>
+<text class="note" x="670" y="224" text-anchor="middle">a misconfiguration</text>
+<rect class="state fail" x="300" y="214" width="104" height="36" rx="18"/>
+<text class="state-name" x="352" y="236" text-anchor="middle">FAILED</text>
+<rect class="state stop" x="760" y="214" width="120" height="36" rx="18"/>
+<text class="state-name" x="820" y="236" text-anchor="middle">CONFIG_ERROR</text>
+<path class="line fail" d="M300,232 H192 V158" marker-end="url(#run-arrow-fail)"/>
+<g class="note" text-anchor="middle">
+<text x="300" y="274">Retried as a new run after 1, 2,</text><text x="300" y="290">then 4 minutes: 3 times by default</text>
+<text x="820" y="274">Stops: fix the pipeline.</text><text x="820" y="290">Never retried</text>
+</g>
+</svg>
+</figure>
+
+Rows are first written to a staging table; the destination table's data changes only in the final merge (its structure is reconciled at the start of the run). Every write is keyed on the table's primary key, so a retried run never duplicates a row. Each pipeline can set its own retries and their delays; a worker that stops mid-run is noticed by its missing heartbeat, and its run is reclaimed and retried.
 
 Schedules are `FIXED_INTERVAL` (every N), `SLA_DRIVEN` (keep the data no staler than a target) or `MANUAL`. There are no cron expressions.

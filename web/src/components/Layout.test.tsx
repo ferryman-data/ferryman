@@ -416,6 +416,8 @@ describe('Layout collapse handle', () => {
       removeEventListener: () => {},
     }))
   const sidebar = () => document.querySelector('aside.sidebar') as HTMLElement
+  // jsdom has no transitions: the end of the fold's slide is sent by hand.
+  const slid = () => fireEvent.transitionEnd(sidebar(), { propertyName: 'width' })
   afterEach(() => {
     vi.unstubAllGlobals()
     localStorage.clear()
@@ -429,6 +431,7 @@ describe('Layout collapse handle', () => {
     expect(sidebar()).not.toHaveClass('rail')
 
     fireEvent.click(handle)
+    slid()
     expect(sidebar()).toHaveClass('rail')
     const expand = screen.getByRole('button', { name: 'Expand sidebar' })
     expect(expand).toHaveAttribute('aria-expanded', 'false')
@@ -438,6 +441,46 @@ describe('Layout collapse handle', () => {
 
     fireEvent.click(expand)
     expect(sidebar()).not.toHaveClass('rail')
+  })
+
+  it('slides the fold, and lays the rail out only once the slide has ended', () => {
+    renderShell()
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse sidebar' }))
+    // The width goes at once, and slides; the full sidebar is cut by its edge on the way.
+    expect(sidebar()).toHaveClass('narrow', 'folding')
+    expect(sidebar()).not.toHaveClass('rail')
+    expect(screen.getByRole('button', { name: 'Expand sidebar' })).toBeInTheDocument()
+    // Another property's transition, or one of a link's, is not the fold's end.
+    fireEvent.transitionEnd(sidebar(), { propertyName: 'background-color' })
+    fireEvent.transitionEnd(screen.getByRole('link', { name: 'Pipelines' }), { propertyName: 'width' })
+    expect(sidebar()).not.toHaveClass('rail')
+
+    slid()
+    expect(sidebar()).toHaveClass('narrow', 'rail')
+    expect(sidebar()).not.toHaveClass('folding')
+
+    // Unfolding drops the rail's layout at once, and slides open.
+    fireEvent.click(screen.getByRole('button', { name: 'Expand sidebar' }))
+    expect(sidebar()).toHaveClass('folding')
+    expect(sidebar()).not.toHaveClass('narrow')
+    expect(sidebar()).not.toHaveClass('rail')
+    slid()
+    expect(sidebar()).not.toHaveClass('folding')
+  })
+
+  it('folds at once when the browser asks for reduced motion, since nothing will slide', () => {
+    widths('prefers-reduced-motion')
+    renderShell()
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse sidebar' }))
+    expect(sidebar()).toHaveClass('narrow', 'rail')
+    expect(sidebar()).not.toHaveClass('folding')
+  })
+
+  it('lays out a remembered fold at once, with no slide', () => {
+    localStorage.setItem('dr-sidebar:u1', 'collapsed')
+    renderShell()
+    expect(sidebar()).toHaveClass('narrow', 'rail')
+    expect(sidebar()).not.toHaveClass('folding')
   })
 
   it('remembers the choice for the user, in the browser', () => {

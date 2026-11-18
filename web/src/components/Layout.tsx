@@ -166,6 +166,9 @@ const DRAWER_QUERY = '(width < 1024px)'
 // at 1280; the same breakpoint as index.css.
 const RAIL_QUERY = '(1024px <= width < 1280px)'
 
+// Under it every animation and transition is stopped (index.css), so a fold has no slide to wait for.
+const REDUCED_MOTION = '(prefers-reduced-motion: reduce)'
+
 const SIGN_OUT_ICON = 'M10 4.5H5.5v15H10M14 8l4 4-4 4M18 12H9'
 const PASSWORD_ICON = 'M8 11V8a4 4 0 1 1 8 0v3M5.5 11h13v9.5h-13zM12 15v2'
 const LIGHT_ICON =
@@ -203,6 +206,23 @@ export default function Layout() {
   const rail = !drawer && (autoRail || collapsed)
   // Only where the sidebar is open by default: below 1280px it is a rail or a drawer already.
   const canCollapse = !drawer && !autoRail
+  // A fold from the handle slides (index.css, .sidebar.folding): the width moves, and the rail's
+  // own layout (`railShown`) waits until a fold into it has finished sliding, so the full
+  // sidebar is cut by its moving edge rather than laid out again mid-slide; an unfold drops it
+  // at once. Anything else that changes the rail (a resize, a reload) is a change of layout, not
+  // a move, and is instant.
+  const [folding, setFolding] = useState(false)
+  const [railShown, setRailShown] = useState(rail)
+  if (folding && !canCollapse) setFolding(false)
+  if (!folding && railShown !== rail) setRailShown(rail)
+  const fold = () => {
+    const next = !collapsed
+    if (typeof window.matchMedia !== 'function' || !window.matchMedia(REDUCED_MOTION).matches) {
+      setFolding(true)
+    }
+    if (!next) setRailShown(false)
+    setCollapsed(next)
+  }
   // Not "menu": the drawer's own button is "Open menu", and the two must never share a name.
   const collapseLabel = rail ? 'Expand sidebar' : 'Collapse sidebar'
   const navId = useId()
@@ -355,7 +375,12 @@ export default function Layout() {
         <aside
           ref={sidebarRef}
           id="sidebar"
-          className={['sidebar', open && 'open', rail && 'rail'].filter(Boolean).join(' ')}
+          className={['sidebar', open && 'open', rail && 'narrow', railShown && 'rail', folding && 'folding']
+            .filter(Boolean)
+            .join(' ')}
+          onTransitionEnd={(e) => {
+            if (e.target === e.currentTarget && e.propertyName === 'width') setFolding(false)
+          }}
         >
           <div className="brand">
             <BrandMark size={20} />
@@ -395,7 +420,7 @@ export default function Layout() {
                       )
                       return (
                         <li key={n.to}>
-                          {rail ? (
+                          {railShown ? (
                             <Tooltip text={n.label} side="right" names>
                               {link}
                             </Tooltip>
@@ -417,7 +442,7 @@ export default function Layout() {
                 <span className="email">{user?.email}</span>
               </FullText>
             </div>
-            {rail ? (
+            {railShown ? (
               <>
                 <Tooltip text={themeLabel} side="right" names>
                   <button type="button" className="btn-icon" aria-label={themeLabel} onClick={toggle}>
@@ -477,7 +502,7 @@ export default function Layout() {
               aria-label={collapseLabel}
               aria-expanded={!rail}
               aria-controls="sidebar"
-              onClick={() => setCollapsed(!collapsed)}
+              onClick={fold}
             >
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path d={rail ? 'M9.5 6l6 6-6 6' : 'M14.5 6l-6 6 6 6'} />
