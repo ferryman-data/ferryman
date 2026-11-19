@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.29.5](https://github.com/ferryman-data/ferryman/compare/v0.29.4...v0.29.5) (2026-11-19)
+
+
+### Bug fixes
+
+* **web:** a toast waits while its Dismiss button has the focus ([156aa50](https://github.com/ferryman-data/ferryman/commit/156aa50b4b2b87dd6629eb1f42a09483973a5bc9))
+* **web:** fields that act on Enter leave an input method's keys alone ([f776c29](https://github.com/ferryman-data/ferryman/commit/f776c296ea492538065591faa5fd14681c30ac2c))
+* **web:** the phone and wide-column breakpoints are range queries ([78c067c](https://github.com/ferryman-data/ferryman/commit/78c067c107bfed472cff56d455ae76a38b5e89ab))
+* **web:** the pipelines list fits at 1024 with a run in flight ([74fa83f](https://github.com/ferryman-data/ferryman/commit/74fa83f049699aac24980d95048f68913ac58dc5))
+* **web:** the wizard is a form, so Enter moves it on ([5506fda](https://github.com/ferryman-data/ferryman/commit/5506fdac5d4b0cd55bf4be8859626621018ac83f))
+
+
+### Design
+
+* **web:** a deeper green for the light theme's wave line ([1b0e4be](https://github.com/ferryman-data/ferryman/commit/1b0e4beeda189ad3cd0e7b0d1f66fbaad2b1d4b1))
+* **web:** a toast arrives over --dur-enter, as every arrival does ([dc7cacd](https://github.com/ferryman-data/ferryman/commit/dc7cacddacc02f3d1dc1d86f04d2a3e4dba493e9))
+* **web:** edit pages load in their form's shape ([ed3ceb8](https://github.com/ferryman-data/ferryman/commit/ed3ceb851b44d6007a2468dd13bff794b33eaebf))
+
 ## [0.29.4](https://github.com/ferryman-data/ferryman/compare/v0.29.3...v0.29.4) (2026-11-18)
 
 
