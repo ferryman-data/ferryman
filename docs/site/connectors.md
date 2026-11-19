@@ -131,7 +131,7 @@ Some source columns can't be written whole, because the destination's type holds
 
 | The source column | Written to | What is lost |
 |---|---|---|
-| SQL Server `datetime2`, `datetimeoffset` or `time` with seven fractional digits (the default) | PostgreSQL, or a Delta timestamp | The seventh digit: both keep microseconds. The value is cut, never rounded. A `time` on Blob Storage is a string, which keeps all seven. |
+| SQL Server `datetime2`, `datetimeoffset` or `time` with seven fractional digits (the default) | PostgreSQL or Blob Storage | The seventh digit: both keep microseconds (a `time` on Blob Storage is a string of six digits at most, so a key already written stays the same key). The value is cut, never rounded. |
 | `numeric` with no declared precision, or a scale past 38 | SQL Server or Blob Storage | Digits past the destination's scale (18 for an undeclared one, else 38) are rounded half away from zero. |
 
 On the wizard's **Schedule & review** step, pre-flight lists each such column among those copied, with both types. You accept it with the switch under the list before **Create pipeline** can be used, and the acceptance is saved with the pipeline, with your name and the time, and recorded in the audit log. When the column is in the primary key, the list says so: two source rows that differ only in what is lost become one row at the destination, and one of them is lost.

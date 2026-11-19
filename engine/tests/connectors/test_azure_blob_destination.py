@@ -1273,9 +1273,9 @@ def test_a_delete_after_a_truncate_removes_nothing_of_its_own(lake):
     assert (result.records_inserted, result.records_deleted, result.records_skipped) == (0, 1, 2)
 
 
-def test_seven_fractional_digits_keep_a_time_whole_and_cut_a_timestamp(lake):
-    # #264: a Delta timestamp keeps microseconds, cut as before; a time is a string there, which
-    # holds all seven digits.
+def test_seven_fractional_digits_are_cut_to_six_in_a_timestamp_and_a_time(lake):
+    # #264: a Delta timestamp keeps microseconds, cut as before; a time is a string there, still of
+    # six digits at most, since a key written so must stay that key (review of #438).
     from ferryman.connectors.sources.azure_sql import _exact_value
 
     schema = SourceSchema(
@@ -1284,7 +1284,7 @@ def test_seven_fractional_digits_keep_a_time_whole_and_cut_a_timestamp(lake):
     )
     row = {"id": 1, "ts": _exact_value("2024-01-02 03:04:05.9999995"), "t": _exact_value("03:04:05.9999995")}
     _load(lake, [_rec(row)], schema=schema)
-    assert _rows(lake, columns=("ts", "t")) == [(datetime(2024, 1, 2, 3, 4, 5, 999999), "03:04:05.9999995")]
+    assert _rows(lake, columns=("ts", "t")) == [(datetime(2024, 1, 2, 3, 4, 5, 999999), "03:04:05.999999")]
     assert AzureBlobDestination.lossy_columns(schema.columns, ["ts"]) == [
         {
             "column": "ts",
@@ -1292,8 +1292,24 @@ def test_seven_fractional_digits_keep_a_time_whole_and_cut_a_timestamp(lake):
             "from": "timestamp(7) without time zone",
             "to": "timestamp_ntz",
             "key": True,
-        }
+        },
+        {"column": "t", "kind": "FRACTION_CUT", "from": "time(7) without time zone", "to": "string", "key": False},
     ]
+
+
+def test_a_time_key_written_before_seven_digits_were_read_stays_the_same_key(lake):
+    # Review of #438: written as seven digits, a time key read again was another string, and a
+    # MERGE inserted the row a second time.
+    from datetime import time as clock
+
+    from ferryman.connectors.sources.azure_sql import _exact_value
+
+    before = SourceSchema(stream="users", columns={"t": "time without time zone", "name": "text"})
+    _load(lake, [_rec({"t": clock(3, 4, 5, 123456), "name": "a"})], schema=before, pk=["t"])
+    seven = SourceSchema(stream="users", columns={"t": "time(7) without time zone", "name": "text"})
+    result, _ = _load(lake, [_rec({"t": _exact_value("03:04:05.1234567"), "name": "b"})], schema=seven, pk=["t"])
+    assert (result.records_inserted, result.records_updated) == (0, 1)
+    assert _rows(lake, columns=("t", "name")) == [("03:04:05.123456", "b")]
 
 
 def test_lossy_columns_names_a_numeric_rounded_to_its_decimal():
