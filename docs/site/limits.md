@@ -71,6 +71,6 @@
   - OpenID Connect only, with one provider per deployment. SAML is not supported.
   - Users are never created, and roles never set, from the provider: a user is added in Ferryman first and matched by email.
   - Adding a user still asks for a password, even where passwords are kept for a few accounts and theirs will never be used.
-  - Someone removed at the provider stays signed in to Ferryman until their session ends (12 hours by default, `FERRYMAN_API_SESSION_MAX_AGE_SECONDS`); to end it at once, delete the user in Ferryman or reset their password there. Changing their role does not end a session. Signing out of Ferryman doesn't sign out of the provider.
+  - Someone removed at the provider stays signed in to Ferryman for as long as they keep using it: a session ends 12 hours after its last request (`FERRYMAN_API_SESSION_MAX_AGE_SECONDS`), not 12 hours after sign-in, since every answer renews it. To end it, delete the user in Ferryman or reset their password there. Changing their role does not end a session. Signing out of Ferryman doesn't sign out of the provider.
   - The provider's settings are read when the API starts; its discovery document and signing keys are kept for an hour, and a key it rotates in is picked up at the next sign-in that uses it.
   - Not checked against a real provider: the tests run against a stand-in that signs tokens as one would.
