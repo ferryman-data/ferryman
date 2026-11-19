@@ -246,11 +246,17 @@ def _is_widening(current: str, target: str) -> bool:
     return False
 
 
-def _copy_failed_column(exc, columns: list[str]) -> str | None:
-    # The column a COPY failed on, from its CONTEXT ("COPY t, line 1, column n: ..."): the longest
-    # copied column named there, so one whose name holds another's is not mistaken for it.
+def _copy_failed_column(exc, staging_table: str, columns: list[str]) -> str | None:
+    # The column a COPY failed on, read only from its CONTEXT's header ("COPY <table>, line 3,
+    # column n: <value>"), never from the value after it, which may hold text like a column's:
+    # the longest copied column the header names, so one whose name holds another's is not
+    # mistaken for it. None when the header isn't that shape.
     context = getattr(getattr(exc, "diag", None), "context", None) or ""
-    named = [c for c in columns if f", column {c}: " in context or context.rstrip().endswith(f", column {c}")]
+    header = re.match(rf"COPY {re.escape(staging_table)}, line \d+, column ", context)
+    if header is None:
+        return None
+    rest = context[header.end() :]
+    named = [c for c in columns if rest.startswith(f"{c}: ") or rest.rstrip() == c]
     return max(named, key=len) if named else None
 
 
@@ -1257,7 +1263,7 @@ class PostgresDestination(BaseDestination):
                 # for type integer: ..."), which would become the run's error and its alert: named
                 # by column, never by value, as the other destinations do (#434).
                 self._conn.rollback()
-                column = _copy_failed_column(exc, all_cols)
+                column = _copy_failed_column(exc, staging_table, all_cols)
                 raise PipelineConfigError(
                     f"A value of column {column} doesn't fit the destination column's type, "
                     f"{self._column_type(staging_table, column)}."

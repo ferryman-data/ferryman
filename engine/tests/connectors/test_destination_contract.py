@@ -36,6 +36,7 @@ class Target:
     marked: Any  # (table) -> ids of the rows marked deleted
     stamp: Any  # (table, id) -> the row's _extracted_at, comparable
     staging_tables: Any  # () -> names of staging tables left in the database
+    abandon: Any  # () -> leaves STAGING as a run that died would, held by nothing
     text: Any  # (table, column) -> its values as the database renders them, as text, sorted
 
 
@@ -84,6 +85,17 @@ def _load(target, records, schema=SCHEMA, write_mode=WriteMode.MERGE, delete=Del
 # Adapters ------------------------------------------------------------------------------------------
 
 
+def _left_by_a_closed_run(connect):
+    # A SQL destination's run leaves its staging table when it fails before dropping it; closing
+    # lets its lock go, so no run holds it.
+    dest = connect()
+    try:
+        dest.prepare_staging_table(STAGING, "t", SCHEMA, PK)
+        dest.write_staging(STAGING, iter([_rec({"id": 1, "name": "a"})]))
+    finally:
+        dest.close()
+
+
 def _postgres(request) -> Target:
     import psycopg2
 
@@ -127,6 +139,7 @@ def _postgres(request) -> Target:
             r[0] for r in query(f"SELECT id FROM public.{ident(table)} WHERE _deleted_at IS NOT NULL")
         },
         stamp=lambda table, rid: query(f"SELECT _extracted_at FROM public.{ident(table)} WHERE id = %s", rid)[0][0],
+        abandon=lambda: _left_by_a_closed_run(connect),
         staging_tables=lambda: {
             r[0]
             for r in query(
@@ -138,11 +151,13 @@ def _postgres(request) -> Target:
 
 
 def _azuresql(request) -> Target:
+    # The fixture first: without the ODBC driver it skips (the engine job), where importing
+    # pyodbc first failed every case; the azure-sql job runs them.
+    base = request.getfixturevalue("mssql_config")
     import pyodbc
 
     from ferryman.connectors.destinations.azure_sql import AzureSqlDestination
 
-    base = request.getfixturevalue("mssql_config")
     schema = f"c_{uuid.uuid4().hex[:12]}"
 
     def query(sql, *params):
@@ -197,6 +212,7 @@ def _azuresql(request) -> Target:
             "WHERE id = ?",
             rid,
         )[0][0],
+        abandon=lambda: _left_by_a_closed_run(connect),
         staging_tables=lambda: {
             r[0]
             for r in query(
@@ -235,6 +251,15 @@ def _delta(request) -> Target:
         root = Path(tempfile.gettempdir()) / _STAGING_ROOT
         return {STAGING for p in root.glob(f"{STAGING}-*")} if root.exists() else set()
 
+    def abandon():
+        # A run's close() removes its stage; one whose process died leaves the directory, unlocked.
+        import tempfile
+        from pathlib import Path
+
+        from ferryman.connectors.destinations.azure_blob import _STAGING_ROOT
+
+        (Path(tempfile.gettempdir()) / _STAGING_ROOT / f"{STAGING}-crashed").mkdir(parents=True, exist_ok=True)
+
     return Target(
         name="delta",
         kind=AzureBlobDestination,
@@ -244,6 +269,7 @@ def _delta(request) -> Target:
         columns=lambda table: set(DeltaTable(lake.uri(table), storage_options=lake.options).schema().to_arrow().names),
         marked=lambda table: {r["id"] for r in table_rows(table) if r["_deleted_at"] is not None},
         stamp=lambda table, rid: next(r["_extracted_at"] for r in table_rows(table) if r["id"] == rid),
+        abandon=abandon,
         staging_tables=stagings,
     )
 
@@ -478,6 +504,14 @@ def test_a_value_that_doesnt_fit_its_column_fails_without_naming_the_value(targe
     assert value not in headline("".join(traceback.format_exception(failed.value)))
 
 
+def test_a_value_that_reads_like_another_column_still_names_its_own(target):
+    # Postgres's CONTEXT ends with the value, which can hold text shaped like its header.
+    schema = SourceSchema(stream="t", columns={"id": "integer", "n": "integer", "name": "text"})
+    with pytest.raises(PipelineConfigError) as failed:
+        _load(target, [_rec({"id": 1, "n": "1x, column name: y", "name": "a"})], schema)
+    assert str(failed.value).startswith("A value of column n doesn't fit")
+
+
 def test_what_lossy_columns_names_is_exactly_what_the_destination_cuts(target):
     # #264: a time with seven fractional digits is listed as cut only by a destination that cuts it,
     # and one that doesn't list it keeps every digit.
@@ -506,10 +540,8 @@ def test_nothing_reaches_the_final_table_before_the_merge(target):
 
 
 def test_a_staging_table_no_run_holds_is_cleaned_up(target):
-    dest = target.connect()
-    dest.prepare_staging_table(STAGING, "t", SCHEMA, PK)
-    dest.write_staging(STAGING, iter([_rec({"id": 1, "name": "a"})]))
-    dest.close()
+    target.abandon()
+    assert STAGING in target.staging_tables()
     cleaner = target.connect()
     try:
         cleaner.cleanup_stale_staging_tables([])
