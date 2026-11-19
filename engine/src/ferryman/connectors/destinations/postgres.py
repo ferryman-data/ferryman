@@ -10,6 +10,7 @@ from decimal import Decimal
 from typing import Any, cast
 
 import psycopg2
+import psycopg2.errors
 from psycopg2 import errors, sql
 from psycopg2.extras import Range
 
@@ -243,6 +244,14 @@ def _is_widening(current: str, target: str) -> bool:
     if cf == tf and cf in _FRACTIONAL_SECOND_TYPES:
         return ((_params(target) or (6,))[0]) >= ((_params(current) or (6,))[0])
     return False
+
+
+def _copy_failed_column(exc, columns: list[str]) -> str | None:
+    # The column a COPY failed on, from its CONTEXT ("COPY t, line 1, column n: ..."): the longest
+    # copied column named there, so one whose name holds another's is not mistaken for it.
+    context = getattr(getattr(exc, "diag", None), "context", None) or ""
+    named = [c for c in columns if f", column {c}: " in context or context.rstrip().endswith(f", column {c}")]
+    return max(named, key=len) if named else None
 
 
 class _CopyLineReader:
@@ -1241,8 +1250,32 @@ class PostgresDestination(BaseDestination):
                 self._staging_ident(staging_table),
                 sql.SQL(", ").join(sql.Identifier(c) for c in all_cols),
             )
-            cur.copy_expert(copy_sql.as_string(cur), _CopyLineReader(_lines()))
+            try:
+                cur.copy_expert(copy_sql.as_string(cur), _CopyLineReader(_lines()))
+            except psycopg2.errors.DataError as exc:
+                # Postgres names the value in the message and in its CONTEXT ("invalid input syntax
+                # for type integer: ..."), which would become the run's error and its alert: named
+                # by column, never by value, as the other destinations do (#434).
+                self._conn.rollback()
+                column = _copy_failed_column(exc, all_cols)
+                raise PipelineConfigError(
+                    f"A value of column {column} doesn't fit the destination column's type, "
+                    f"{self._column_type(staging_table, column)}."
+                    if column
+                    else "A value doesn't fit its destination column's type; its value isn't shown."
+                ) from None
         self._conn.commit()
+
+    def _column_type(self, table: str, column: str) -> str:
+        with self._conn.cursor() as cur:
+            cur.execute(
+                "SELECT format_type(a.atttypid, a.atttypmod) FROM pg_attribute a "
+                "WHERE a.attrelid = %s::regclass AND a.attname = %s",
+                (self._staging_ident(table).as_string(cur), column),
+            )
+            row = cur.fetchone()
+        self._conn.rollback()
+        return row[0] if row else "unknown"
 
     def _column_kinds(self, cur, schema: str, table: str) -> dict[str, str]:
         cur.execute(

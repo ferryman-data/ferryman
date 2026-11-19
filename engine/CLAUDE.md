@@ -157,7 +157,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - A column is data if and only if it doesn't start with `_dr_`.
   - Staging is always nullable.
 - **The final table** holds business columns plus exactly two curated columns, `_extracted_at` and `_deleted_at`. Source columns with those names, or starting with `_dr_`, are a `CONFIG_ERROR`.
-- `write_staging` uses COPY with the hand serializer `_copy_field`:
+- `write_staging` uses COPY with the hand serializer `_copy_field`; a value COPY refuses is a `PipelineConfigError` naming its column (`_copy_failed_column`), raised `from None`, never Postgres's message, which carries the value:
   - `JsonText` and `ServerText` are written verbatim;
   - a value Python's type can't hold exactly (an infinite or BC date, an interval, a built-in range, a time of `24:00:00`) leaves the Postgres source as `ServerText` (`_register_lossless_types`), never as psycopg2's object;
   - JSON is never decoded and re-encoded;
