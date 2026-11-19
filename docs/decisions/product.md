@@ -13,14 +13,19 @@
 - **The guide and the README still say "copies tables between databases".** That is what Ferryman does today. The wording changes when #423 ships, not before: a page that names a warehouse before one can be written to promises what isn't there.
 - **The license** stays undecided while the repository is private (#304).
 
-## Snowflake is the first warehouse, and the connectors grow toward every database platform on Azure, AWS and GCP (2026-11-19)
+## Snowflake is the first warehouse, and the connectors grow to the most commonly used platforms (2026-11-19)
 
 - **Decided by the maintainer:** Snowflake is the first warehouse destination (#423). Google BigQuery, Databricks and Amazon Redshift follow, in an order not yet set.
-- **The direction beyond those:** in time, sources and destinations for the database platforms each cloud offers, on Azure and AWS first and GCP after. No list of platforms, and no order, was set with it.
-- **Where the connectors stood:** sources for PostgreSQL, SQL Server / Azure SQL, Azure Blob Storage (files and Delta tables) and Azure Cosmos DB; destinations for PostgreSQL, SQL Server / Azure SQL and a Delta table on Azure Blob Storage. PostgreSQL signs in with Azure or AWS cloud credentials, so the managed PostgreSQL services of both are reachable today; nothing on GCP was tried.
+- **The direction beyond those:** the most commonly used platforms on Azure and AWS, and GCP after, not every platform each cloud offers. The maintainer's list: SQL Server, MySQL, PostgreSQL, Azure Cosmos DB, Amazon DynamoDB, Azure Blob Storage, Amazon S3, SFTP/FTP, "and probably a few more". No order was set with it.
+- **Where the connectors stood:** sources for PostgreSQL, SQL Server / Azure SQL, Azure Blob Storage (files and Delta tables) and Azure Cosmos DB; destinations for PostgreSQL, SQL Server / Azure SQL and a Delta table on Azure Blob Storage. So four of the list's eight exist. MySQL and Amazon S3 are #424; DynamoDB and SFTP/FTP had no issue.
+- **Reach on each cloud:** PostgreSQL signs in with Azure or AWS cloud credentials, so the managed PostgreSQL services of both are reachable today. GCP's managed databases are PostgreSQL, MySQL and SQL Server, so the list would reach them without a connector of GCP's own, apart from BigQuery; nothing on GCP was tried.
 - **What the review said of the cost, for whoever plans this:**
   - Each connector so far took many rounds to get right. The project review of 2026-11-11 filed dozens of connector faults against these few (#324 to #334 and #255 to #263 among them), and the Azure paths are still not checked against real accounts (#110, #244).
-  - A warehouse has no local container, so each one needs a real account in CI, or tests against a fake that prove less.
+  - A warehouse has no local container, so each one needs a real account in CI, or tests against a fake that prove less. MySQL and SFTP have containers; S3 and DynamoDB have local stand-ins, which are not the real service.
   - Every connector is a row in the strategy matrix and its contract, a section of the guide's Connectors page, its own limits, and an optional dependency in the images.
-  - Breadth at that cost, connector by connector, is slow for two maintainers. The review recommended a written order of platforms by how many of the target's teams use each, and one set of tests every source and every destination must pass, before the count grows much past the first warehouse. Neither exists yet; neither was decided.
+  - The review recommended one set of tests every source and every destination must pass, before the count grows much past the first warehouse. It doesn't exist yet and wasn't decided.
+- **Raised by the review, not decided:**
+  - DynamoDB is likely a source only, as Cosmos DB is and for the same reason (`engine-data.md`, "Azure Cosmos DB as a source"): staging and merging assume tables, columns and transactions across rows.
+  - Plain FTP sends its password and the data unencrypted. The review recommended SFTP, and FTPS if asked for, and no plain FTP.
+  - S3, SFTP and Blob Storage are all folders of files; whether they share the Blob Storage connector's file reading or each repeats it is #424's question, widened.
 - **Not decided:** how Snowflake's rows are staged (its bulk load from files, or inserts), how it signs in, its type mapping, and how it is tested. These are #423's open questions.
