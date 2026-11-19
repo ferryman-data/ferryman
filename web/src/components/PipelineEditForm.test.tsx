@@ -65,6 +65,8 @@ function pipeline(over: Partial<Pipeline> = {}): Pipeline {
     retry_delay_seconds: 60,
     type_change: 'STOP',
     columns_not_in_source: [],
+    data_loss_acknowledged: [],
+    data_loss_unacknowledged: [],
     status: 'ACTIVE',
     ...over,
   }

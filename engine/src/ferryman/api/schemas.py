@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 from pydantic import AfterValidator, BaseModel, Field, StringConstraints, TypeAdapter, model_validator
 
 from ferryman.db.models.pipeline import DEFAULT_MAX_RETRIES, DEFAULT_RETRY_DELAY_SECONDS
+from ferryman.enums import DataLossKind
 
 # An email is stored and looked up trimmed and lowercase, so Bob@Example.com and
 # bob@example.com are one user (users.email is unique only exactly).
@@ -60,6 +61,9 @@ ColumnName = Annotated[
     str, Field(min_length=1, max_length=255), AfterValidator(_not_blank), AfterValidator(_no_control)
 ]
 Namespace = Annotated[str, Field(min_length=1, max_length=255), AfterValidator(_not_blank), AfterValidator(_no_control)]
+# A column's type as a connector names it (canonical or the destination's own), sent back in an
+# acknowledgement as the server gave it.
+TypeName = Annotated[str, Field(min_length=1, max_length=200), AfterValidator(_no_control)]
 # For a column named inside read_config, which is a dict: strict, so 5 is not a name.
 COLUMN_NAME = TypeAdapter(ColumnName)
 RoleDescription = Annotated[str, Field(max_length=255), AfterValidator(_no_nul)]
@@ -254,11 +258,39 @@ class PipelineValidateRequest(_PipelineSpec):
     schedule_type: str | None = None
 
 
+class DataLoss(BaseModel):
+    # A column the destination holds less of than the source has (#264): a time's fractional
+    # digits cut, or a numeric rounded. `key`: it is in the pipeline's key, where two source rows
+    # differing only in what is lost become one row.
+    column: ColumnName
+    kind: DataLossKind
+    from_type: TypeName = Field(alias="from")
+    to_type: TypeName = Field(alias="to")
+    key: bool
+
+    model_config = {"populate_by_name": True}
+
+
+class DataLossAcknowledgedOut(DataLoss):
+    by: str  # the user's email or the key's name
+    at: datetime
+
+
 class PipelineCreate(_PipelineSpec):
     name: Name
     description: Description | None = None
     stream: Stream
     schedule_type: str
+    # The losses pre-flight named (ValidationOut.data_loss) that the caller accepts, saved with
+    # who and when. Not checked against the source, which create doesn't read: a run records any
+    # loss none of them names, and the pipeline's page asks for it.
+    acknowledged_data_loss: list[DataLoss] = Field(default_factory=list, max_length=1000)
+
+
+class DataLossAcknowledgement(BaseModel):
+    # Exactly the pipeline's data_loss_unacknowledged, as the caller saw it: a run that found
+    # another meanwhile refuses it (409), so nothing is accepted unseen.
+    losses: list[DataLoss] = Field(min_length=1, max_length=1000)
 
 
 class PipelineUpdate(BaseModel):
@@ -397,6 +429,10 @@ class PipelineOut(BaseModel):
     type_change: str = "STOP"
     # The destination's columns the source no longer has, as the latest run found them.
     columns_not_in_source: list[str] = []
+    # What the destination holds less of than the source (#264): accepted, with who and when, and
+    # found by the latest run with nobody's acceptance.
+    data_loss_acknowledged: list[DataLossAcknowledgedOut] = []
+    data_loss_unacknowledged: list[DataLoss] = []
     status: str
     last_run: LastRunOut | None = None
     next_run: NextRunOut | None = None
@@ -635,6 +671,8 @@ class StreamSchemaOut(BaseModel):
 class ValidationOut(BaseModel):
     valid: bool
     errors: list[str]
+    # The copied columns the destination would hold less of (#264), once the source was read.
+    data_loss: list[DataLoss] = []
 
 
 class AuditEventOut(BaseModel):

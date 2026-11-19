@@ -2471,6 +2471,29 @@ def test_a_column_leaving_the_source_is_recorded_once_and_kept_on_the_pipeline(s
     assert pipeline.columns_not_in_source is None
 
 
+def test_data_loss_nobody_accepted_is_kept_on_the_pipeline_and_the_run_still_writes(session, tenant):
+    # #264: what the destination holds less of, found by its types and against its table, less
+    # what was accepted; the run writes as it always has.
+    pipeline, first, sc, dc = _make_full_pipeline(session, tenant)
+    cut = {"column": "at", "kind": "FRACTION_CUT", "from": "timestamp(7) without time zone", "to": "x", "key": True}
+    rounded = {"column": "id", "kind": "NUMERIC_ROUNDED", "from": "numeric", "to": "decimal(38,18)", "key": False}
+    pipeline.data_loss_acknowledged = [{**rounded, "by": "a@example.com", "at": "2026-11-19T00:00:00+00:00"}]
+    session.commit()
+    fake_dst = fake_destination(written=WriteResult(records_written=1, records_skipped=0))
+    fake_dst.lossy_columns.return_value = [rounded]
+    fake_dst.prepare_staging_table.return_value = SchemaChanges(data_loss=[cut])
+    registry = MagicMock()
+    registry.get_destination.return_value = fake_dst
+    registry.get_source.return_value = _make_fake_source()
+    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=100).execute(first.id)
+    session.refresh(first)
+    session.refresh(pipeline)
+    assert first.status == RunStatus.SUCCEEDED
+    assert pipeline.data_loss_unacknowledged == [cut]
+    copied, key = fake_dst.lossy_columns.call_args.args
+    assert key == pipeline.primary_key_columns and "id" in copied
+
+
 @pytest.mark.parametrize("failing", ["cleanup_stale_staging_tables", "drop_slots"])
 def test_a_failing_cleanup_keeps_the_columns_no_longer_in_the_source(session, tenant, failing):
     pipeline, run, sc, dc = _make_full_pipeline(session, tenant)

@@ -48,6 +48,8 @@ const pipeline = {
   retry_delay_seconds: 60,
   type_change: 'STOP',
   columns_not_in_source: [],
+  data_loss_acknowledged: [],
+  data_loss_unacknowledged: [],
   status: 'ACTIVE',
 } as Pipeline
 
@@ -916,5 +918,45 @@ describe('PipelineDetail schema evolution', () => {
     renderPage()
     await waitFor(() => expect(screen.getByText('STOP')).toBeInTheDocument())
     expect(screen.queryByText(/No longer in the source/)).toBeNull()
+  })
+})
+
+describe('PipelineDetail data loss', () => {
+  const loss = {
+    column: 'at',
+    kind: 'FRACTION_CUT' as const,
+    from: 'timestamp(7) without time zone',
+    to: 'timestamp without time zone',
+    key: false,
+  }
+
+  it('asks for what the latest run found to be accepted, and sends exactly that', async () => {
+    stub({ pipeline: { ...pipeline, data_loss_unacknowledged: [loss] } })
+    const accept = vi
+      .spyOn(api, 'acknowledgeDataLoss')
+      .mockResolvedValue({ ...pipeline, data_loss_unacknowledged: [] })
+    renderPage()
+    const button = await screen.findByRole('button', { name: 'Accept data loss' })
+    expect(screen.getByText(/The latest run found columns the destination holds less of/)).toBeInTheDocument()
+    fireEvent.click(button)
+    await waitFor(() => expect(accept).toHaveBeenCalledWith('p1', [loss]))
+  })
+
+  it('shows who accepted a loss, and offers nothing to whoever may not edit the pipeline', async () => {
+    signInAs(['pipelines:view', 'runs:view'])
+    stub({
+      pipeline: {
+        ...pipeline,
+        data_loss_unacknowledged: [loss],
+        data_loss_acknowledged: [
+          { ...loss, column: 'n', kind: 'NUMERIC_ROUNDED', by: 'a@b.com', at: '2026-11-19T00:00:00Z' },
+        ],
+      },
+    })
+    renderPage()
+    expect(await screen.findByText('Data loss accepted')).toBeInTheDocument()
+    expect(screen.getByText(/rounded, by a@b\.com/)).toBeInTheDocument()
+    expect(screen.getByText(/The latest run found columns/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Accept data loss' })).not.toBeInTheDocument()
   })
 })

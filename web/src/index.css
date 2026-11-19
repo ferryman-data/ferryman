@@ -2102,7 +2102,8 @@ table.grid td.last-run {
 }
 
 /* What the source must provide for CDC, under the read strategy cards (UX-19). */
-.prereq-note {
+.prereq-note,
+.data-loss-note {
   margin: 0 0 var(--space-4);
   padding: var(--space-3);
   border: 1px solid var(--border);
@@ -2130,13 +2131,27 @@ table.grid td.last-run {
   line-height: var(--lh-sm);
   color: var(--text-2);
 }
-.prereq-note .prereq-t {
+.prereq-note .prereq-t,
+.data-loss-note .data-loss-t {
   font-weight: var(--fw-semibold);
   color: var(--text);
 }
-.prereq-note ul {
+.prereq-note ul,
+.data-loss-note ul {
   margin: var(--space-2) 0 0;
   padding-left: var(--space-5);
+}
+/* An accepted data loss in a pipeline's Columns group: the column, then who accepted it and when. */
+.data-loss-accepted {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+}
+/* What the data-loss note asks for (the wizard's switch, the page's Accept), under its list. */
+.data-loss-note > .toggle-field,
+.data-loss-note > .actions {
+  margin-top: var(--space-3);
 }
 
 /* Section-label tag for a choice the step can't continue without (UX-18). */

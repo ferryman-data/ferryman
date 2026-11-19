@@ -626,6 +626,30 @@ describe('Wizard cursor column', () => {
     expect(validate.mock.calls[1][0]).not.toHaveProperty('max_rows_per_run')
   })
 
+  it('creates only once the data loss pre-flight named is accepted, and sends it', async () => {
+    // #264: a destination that holds less than the source, named before the pipeline exists.
+    const loss = {
+      column: 'id',
+      kind: 'FRACTION_CUT' as const,
+      from: 'timestamp(7) without time zone',
+      to: 'timestamp without time zone',
+      key: true,
+    }
+    vi.spyOn(api, 'validatePipeline').mockResolvedValue({ valid: true, errors: [], data_loss: [loss] })
+    const create = vi.spyOn(api, 'createPipeline').mockResolvedValue({} as never)
+    await toBehaviorStep('sql-src')
+    await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(screen.getByText('Next'))
+    const accept = await screen.findByRole('switch', { name: 'Accept the data loss' })
+    expect(screen.getByText('Accept the data loss to create the pipeline.')).toBeInTheDocument()
+    fireEvent.click(screen.getByText('Create pipeline'))
+    expect(create).not.toHaveBeenCalled()
+    fireEvent.click(accept)
+    fireEvent.click(screen.getByText('Create pipeline'))
+    await waitFor(() => expect(create).toHaveBeenCalled())
+    expect(create.mock.calls[0][0].acknowledged_data_loss).toEqual([loss])
+  })
+
   // A table with no cursor columns can't be followed (a Delta table with no
   // column that orders).
   it('does not offer INCREMENTAL for a table that has no cursor column', async () => {

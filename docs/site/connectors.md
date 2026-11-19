@@ -5,7 +5,7 @@
 | Connector | Read strategies | Notes |
 |---|---|---|
 | PostgreSQL | `FULL_LOAD`, `INCREMENTAL`, `CDC` | CDC uses logical replication through the `wal2json` plugin, with one replication slot per pipeline. See [CDC prerequisites](#postgres-cdc-prerequisites). Signs in with a password or an Azure or AWS [cloud credential](./cloud-sign-in.md). |
-| SQL Server / Azure SQL | `FULL_LOAD`, `INCREMENTAL`, `CHANGE_TRACKING` | `CHANGE_TRACKING` reads SQL Server's change tracking: inserts, updates and deletes, with no CDC agent and no `sysadmin`. See [SQL Server change tracking prerequisites](#sql-server-change-tracking-prerequisites). SQL authentication over TLS, or an Azure [cloud credential](./cloud-sign-in.md) (Microsoft Entra). Needs the Microsoft ODBC Driver 17 or 18 for SQL Server (the API and worker images include 18). A table with a primary key is read in pages (the connection's "Rows per query", 10,000 by default), so a long read holds no locks while rows are written. An `INCREMENTAL` run past its watermark is paged only when an index orders the table by the cursor then the primary key (an index on the cursor alone does, on a table clustered on its primary key); otherwise it is read in one query. |
+| SQL Server / Azure SQL | `FULL_LOAD`, `INCREMENTAL`, `CHANGE_TRACKING` | `CHANGE_TRACKING` reads SQL Server's change tracking: inserts, updates and deletes, with no CDC agent and no `sysadmin`. A `datetime2`, `datetimeoffset` or `time` keeps all seven of its fractional digits, as far as the destination can hold them (see [when the destination holds less than the source](#when-the-destination-holds-less-than-the-source)). See [SQL Server change tracking prerequisites](#sql-server-change-tracking-prerequisites). SQL authentication over TLS, or an Azure [cloud credential](./cloud-sign-in.md) (Microsoft Entra). Needs the Microsoft ODBC Driver 17 or 18 for SQL Server (the API and worker images include 18). A table with a primary key is read in pages (the connection's "Rows per query", 10,000 by default), so a long read holds no locks while rows are written. An `INCREMENTAL` run past its watermark is paged only when an index orders the table by the cursor then the primary key (an index on the cursor alone does, on a table clustered on its primary key); otherwise it is read in one query. |
 | Azure Blob Storage | `FULL_LOAD`, `INCREMENTAL`, `CDC` (Delta tables) | Reads a folder of CSV, Parquet, JSON Lines or JSON files, or a Delta table, from a container. Signs in with a SAS token, an Azure [cloud credential](./cloud-sign-in.md) or anonymously. See [Reading Blob Storage](#reading-blob-storage). |
 | Azure Cosmos DB | `FULL_LOAD`, `INCREMENTAL` | Reads a container's documents through the NoSQL API. Signs in with an account key or an Azure [cloud credential](./cloud-sign-in.md). A source only. See [Reading Azure Cosmos DB](#reading-azure-cosmos-db). |
 
@@ -124,6 +124,21 @@ On SQL Server, a primary-key column's type can't change at all, not even widen: 
 On a Delta table, a widening or a rebuild rewrites the whole table in one commit, carrying every change that run needs, and the table's earlier files stay until a `VACUUM`. Its columns are nullable except the key's, whatever the source says.
 
 Each run lists what it changed in the destination table in its details on the Runs page.
+
+### When the destination holds less than the source
+
+Some source columns can't be written whole, because the destination's type holds less:
+
+| The source column | Written to | What is lost |
+|---|---|---|
+| SQL Server `datetime2`, `datetimeoffset` or `time` with seven fractional digits (the default) | PostgreSQL, or a Delta timestamp | The seventh digit: both keep microseconds. The value is cut, never rounded. A `time` on Blob Storage is a string, which keeps all seven. |
+| `numeric` with no declared precision, or a scale past 38 | SQL Server or Blob Storage | Digits past the destination's scale (18 for an undeclared one, else 38) are rounded half away from zero. |
+
+On the wizard's **Schedule & review** step, pre-flight lists each such column among those copied, with both types. You accept it with the switch under the list before **Create pipeline** can be used, and the acceptance is saved with the pipeline, with your name and the time, and recorded in the audit log. When the column is in the primary key, the list says so: two source rows that differ only in what is lost become one row at the destination, and one of them is lost.
+
+A run that finds a loss nobody accepted (the source column changed, the pipeline was made through the API without accepting it, or the pipeline is older than this check) writes as before, and the pipeline's page lists the columns with **Accept data loss**, for a role that may edit pipelines. An acceptance covers that column, that kind of loss, those two types and whether the column is in the key: a change to any of them is listed again.
+
+A SQL Server destination table made before this release has `datetime2(6)` where the source has seven digits. Its next run widens such a column to `datetime2(7)` and writes the rows it reads again with all seven. A key column can't be altered on SQL Server, so it stays at six, its values cut as before, and the run lists it as a loss to accept.
 
 ## What the options mean
 

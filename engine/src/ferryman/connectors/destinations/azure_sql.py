@@ -17,10 +17,13 @@ from ferryman.connectors.base import (
     SourceSchema,
     TableDescription,
     WriteResult,
+    data_loss,
+    exact_text,
+    fraction_digits,
 )
 from ferryman.connectors.endpoints import check_endpoint
 from ferryman.connectors.sqlserver import _ALLOWED_DRIVERS, _DEFAULT_DRIVER, _qi, open_connection
-from ferryman.enums import DeleteStrategy, TypeChangePolicy, WriteMode
+from ferryman.enums import DataLossKind, DeleteStrategy, TypeChangePolicy, WriteMode
 from ferryman.errors import PipelineConfigError
 from ferryman.records import Record
 
@@ -213,8 +216,10 @@ def _style(sqltype: str) -> str:
     return ""
 
 
-def _text(value) -> str | None:
-    # A source value as the text staging holds, in the form _style's CONVERT reads.
+def _text(value, digits: int = 6) -> str | None:
+    # A source value as the text staging holds, in the form _style's CONVERT reads. A time keeps
+    # `digits` fractional digits, its final column's, cut as the source once cut every one (a key
+    # column kept at six stays the key it was); CONVERT would round them.
     if value is None:
         return None
     if isinstance(value, str):
@@ -227,7 +232,9 @@ def _text(value) -> str | None:
         return format(value, "f")
     if isinstance(value, float):
         return repr(value)
-    if isinstance(value, (datetime, date, time)):
+    if isinstance(value, (datetime, time)):
+        return exact_text(value, digits)
+    if isinstance(value, date):
         return value.isoformat()
     if isinstance(value, (bytes, bytearray, memoryview)):
         return "0x" + bytes(value).hex()
@@ -373,6 +380,27 @@ class AzureSqlDestination(BaseDestination):
         self._schema = "dbo"
         # The staging app locks this session holds, released on close.
         self._locks: set[str] = set()
+        # Per staging table, the final table's time columns that keep more than six fractional
+        # digits, with how many (prepare_staging_table): write_staging writes those whole.
+        self._digits: dict[str, dict[str, int]] = {}
+
+    @classmethod
+    def lossy_columns(cls, columns: dict[str, str], key: list[str]) -> list[dict]:
+        # A numeric whose scale is past the decimal its type maps to (an unbounded one becomes
+        # decimal(38,18)) is rounded there; a time keeps up to 7 fractional digits, all SQL
+        # Server's own.
+        out = []
+        for name, src_type in columns.items():
+            target = _target_type(src_type, key=name in key)
+            if _base(target) == "decimal" and src_type.strip().lower().startswith(("numeric", "decimal")):
+                digits = [int(x) for x in re.findall(r"\d+", src_type)]
+                if not digits or (len(digits) > 1 and digits[1] > int(_params(target)[1])):
+                    out.append(data_loss(name, DataLossKind.NUMERIC_ROUNDED, src_type, target, name in key))
+            elif _base(target) in _FRACTIONAL:
+                given = fraction_digits(src_type)
+                if given is not None and given > int(_params(target)[0]):
+                    out.append(data_loss(name, DataLossKind.FRACTION_CUT, src_type, target, name in key))
+        return out
 
     def connect(self, config: dict) -> None:
         # Not pinned to the checked address, as AzureSqlSource: Azure SQL refuses a login made to
@@ -646,6 +674,11 @@ class AzureSqlDestination(BaseDestination):
             else:
                 changes = self._reconcile(schema, table, current_schema, existing, pk, type_change)
             self._conn.commit()
+            self._digits[staging_table] = {
+                name: int(_params(info["type"])[0])
+                for name, info in self._columns(schema, table).items()
+                if _base(info["type"]) in _FRACTIONAL and int(_params(info["type"])[0]) > 6
+            }
             return changes
         except BaseException:
             self._conn.rollback()
@@ -654,6 +687,7 @@ class AzureSqlDestination(BaseDestination):
     def _reconcile(self, schema, table, source_schema, existing, pk, type_change) -> SchemaChanges:
         final = self._ident(schema, table)
         changes: list[dict] = []
+        cut: list[dict] = []
         added: set[str] = set()
         if _CURATED_TS not in existing:
             self._run(f"ALTER TABLE {final} ADD {_qi(_CURATED_TS)} datetimeoffset(6) NULL")
@@ -683,6 +717,13 @@ class AzureSqlDestination(BaseDestination):
                 continue
             target = _unicode_of(current, target)
             if current == target:
+                continue
+            fractional = _base(current) in _FRACTIONAL and _base(target) == _base(current)
+            if name in pk and fractional and _is_widening(current, target):
+                # A key column with fewer fractional digits than the source now sends (one written
+                # before SQL Server's seventh digit was read, #264) can't be altered, and is kept:
+                # its values are cut to its digits as they always were, and the run records the loss.
+                cut.append(data_loss(name, DataLossKind.FRACTION_CUT, src_type, current, True))
                 continue
             if _is_widening(current, target) and _keeps_values(current, target):
                 if name in pk:
@@ -759,7 +800,7 @@ class AzureSqlDestination(BaseDestination):
             for c in self._columns(schema, table)
             if c not in source_schema.columns and c not in _CURATED and not (marks.get(c) or "").startswith(_KEPT)
         ]
-        return SchemaChanges(changes=changes, refill=refill, not_in_source=not_in_source)
+        return SchemaChanges(changes=changes, refill=refill, not_in_source=not_in_source, data_loss=cut)
 
     def _alter(self, schema: str, table: str, name: str, definition: str, what: str) -> None:
         # ALTER COLUMN fails on a column an index, a constraint or a schema-bound view uses: a
@@ -1031,8 +1072,9 @@ class AzureSqlDestination(BaseDestination):
         data_cols = [c for c in self._columns(self._schema, staging_table) if not c.startswith("_dr_")]
         all_cols = data_cols + ["_dr_extracted_at", "_dr_operation", "_dr_absent"]
         rows = []
+        digits = self._digits.get(staging_table, {})
         for r in itertools.chain([first], records):
-            row = [_text(r.data.get(c)) for c in data_cols]
+            row = [_text(r.data.get(c), digits.get(c, 6)) for c in data_cols]
             row.append(_text(r.extracted_at))
             row.append(r.operation.value if r.operation is not None else None)
             absent = [c for c in data_cols if c not in r.data]

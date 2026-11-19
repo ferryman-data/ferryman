@@ -111,7 +111,7 @@ def test_a_cursor_column_is_a_column_s_name(client, user):
         r = client.post("/pipelines", json=body)
         assert (r.status_code, r.json()["detail"]) == (400, message), cursor
         checked = client.post("/pipelines/validate", json={k: v for k, v in body.items() if k != "name"})
-        assert checked.json() == {"valid": False, "errors": [message]}, cursor
+        assert checked.json() == {"valid": False, "errors": [message], "data_loss": []}, cursor
     made = client.post(
         "/pipelines", json=_pipeline(s, d, read_strategy="INCREMENTAL", read_config={"cursor_column": "at"})
     )

@@ -25,6 +25,7 @@
   - Deletes reach the destination only under `FULL_LOAD`, which reads, and pays the request units for, the whole container.
   - No change feed (`CDC`), and no **Rows per run** cap.
 - **Delta tables:** a worker or API whose environment sets `AZURE_STORAGE_ACCOUNT_KEY` (or `_ACCESS_KEY`, `_MASTER_KEY`) refuses Delta reads and writes signed with a SAS: delta-rs would sign with that key instead.
+- **Data loss:** the wizard asks you to accept a column the destination holds less of before the pipeline is created, but an edit doesn't: a change of key or of the columns copied that makes a column lossy, or puts a lossy one in the key, is listed on the pipeline's page after the next run, which has already written it. Creating a pipeline through the API accepts what the request names without reading the source.
 - **SQL Server destination:**
   - A text key value may be 450 characters and a binary one 900 bytes, and the primary key as a whole 900 bytes. A row past either fails the run as a configuration error, rather than being cut short and landing on another row's key.
   - Keys that differ only in trailing spaces (`a` and `a `) are one key, as SQL Server compares them: a row with one overwrites the row with the other.

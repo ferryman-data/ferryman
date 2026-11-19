@@ -1271,3 +1271,34 @@ def test_a_delete_after_a_truncate_removes_nothing_of_its_own(lake):
     _load(lake, [_rec({"id": 1, "name": "Ada"})])
     result = _apply(lake, [_rec({}, Operation.TRUNCATE), _rec({"id": 1}, Operation.DELETE)])
     assert (result.records_inserted, result.records_deleted, result.records_skipped) == (0, 1, 2)
+
+
+def test_seven_fractional_digits_keep_a_time_whole_and_cut_a_timestamp(lake):
+    # #264: a Delta timestamp keeps microseconds, cut as before; a time is a string there, which
+    # holds all seven digits.
+    from ferryman.connectors.sources.azure_sql import _exact_value
+
+    schema = SourceSchema(
+        stream="users",
+        columns={"id": "integer", "ts": "timestamp(7) without time zone", "t": "time(7) without time zone"},
+    )
+    row = {"id": 1, "ts": _exact_value("2024-01-02 03:04:05.9999995"), "t": _exact_value("03:04:05.9999995")}
+    _load(lake, [_rec(row)], schema=schema)
+    assert _rows(lake, columns=("ts", "t")) == [(datetime(2024, 1, 2, 3, 4, 5, 999999), "03:04:05.9999995")]
+    assert AzureBlobDestination.lossy_columns(schema.columns, ["ts"]) == [
+        {
+            "column": "ts",
+            "kind": "FRACTION_CUT",
+            "from": "timestamp(7) without time zone",
+            "to": "timestamp_ntz",
+            "key": True,
+        }
+    ]
+
+
+def test_lossy_columns_names_a_numeric_rounded_to_its_decimal():
+    columns = {"free": "numeric", "fine": "numeric(12,4)", "deep": "numeric(60,40)", "ts": "timestamp with time zone"}
+    assert AzureBlobDestination.lossy_columns(columns, []) == [
+        {"column": "free", "kind": "NUMERIC_ROUNDED", "from": "numeric", "to": "decimal(38,18)", "key": False},
+        {"column": "deep", "kind": "NUMERIC_ROUNDED", "from": "numeric(60,40)", "to": "decimal(38,38)", "key": False},
+    ]

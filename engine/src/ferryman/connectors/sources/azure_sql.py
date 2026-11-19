@@ -1,11 +1,12 @@
 import logging
+import re
 from collections.abc import Iterable, Iterator
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from functools import partial
 from typing import Any
 
 from ferryman import cloud
-from ferryman.connectors.base import BaseSource, SourceSchema
+from ferryman.connectors.base import BaseSource, ExactDatetime, ExactTime, SourceSchema
 from ferryman.connectors.endpoints import check_endpoint
 from ferryman.connectors.sqlserver import _ALLOWED_DRIVERS, _DEFAULT_DRIVER, _qi, open_connection
 from ferryman.enums import Operation, ReadStrategy
@@ -19,7 +20,7 @@ _DEFAULT_PAGE_SIZE = 10_000
 _MAX_PAGE_SIZE = 1_000_000
 
 
-def _sqlserver_to_pg_type(data_type, char_len, precision, scale) -> str:
+def _sqlserver_to_pg_type(data_type, char_len, precision, scale, dt_precision=None) -> str:
     # SourceSchema type strings are consumed by the Postgres destination's _ddl_type,
     # which only recognizes Postgres type names (else -> text). So translate SQL Server
     # types to canonical Postgres types (`character varying`, not `varchar`, etc.).
@@ -52,12 +53,16 @@ def _sqlserver_to_pg_type(data_type, char_len, precision, scale) -> str:
         return "text"
     if t == "date":
         return "date"
+    # Seven fractional digits, which only these three types have, are named: a destination that
+    # keeps them makes its column so, and one that can't says so (lossy_columns, #264). Six or fewer
+    # stay unnamed, as Postgres's default of 6, so no existing destination column changes.
+    seven = "(7)" if t in _FRACTIONAL_KEY_TYPES and dt_precision == 7 else ""
     if t in ("datetime", "datetime2", "smalldatetime"):
-        return "timestamp without time zone"
+        return f"timestamp{seven} without time zone"
     if t == "datetimeoffset":
-        return "timestamp with time zone"
+        return f"timestamp{seven} with time zone"
     if t == "time":
-        return "time without time zone"
+        return f"time{seven} without time zone"
     if t == "uniqueidentifier":
         return "uuid"
     # "timestamp" is SQL Server's old name for rowversion, binary(8), not a date/time.
@@ -89,6 +94,66 @@ def _cursor_param(value, sqlserver_type: str | None):
 _CLR_TYPES = frozenset({"hierarchyid", "geography", "geometry"})
 
 
+# A column read whole as text, since pyodbc cuts these types to microseconds: its read type is
+# the SQL Server type with its seven digits named (_read_columns), and its text, style 121, becomes
+# an ExactDatetime or ExactTime (_exact_value). Six digits or fewer are read as before.
+_EXACT_TYPES = frozenset({"datetime2(7)", "time(7)", "datetimeoffset(7)"})
+_EXACT_TEXT = re.compile(
+    r"(?:(\d{4})-(\d{2})-(\d{2}) )?(\d{2}):(\d{2}):(\d{2})\.(\d{7})(?: ([+-])(\d{2}):(\d{2}))?",
+    re.ASCII,
+)
+
+
+def _read_columns(described) -> list[tuple[str, str]]:
+    # Each column with the type a read selects it by: its own, or one of _EXACT_TYPES.
+    return [
+        (row[0], f"{row[1].lower()}(7)" if row[1].lower() in _FRACTIONAL_KEY_TYPES and row[5] == 7 else row[1])
+        for row in described
+    ]
+
+
+def _plain(dtype: str | None) -> str | None:
+    # A read type as the SQL Server type it names.
+    return dtype[: -len("(7)")] if dtype in _EXACT_TYPES else dtype
+
+
+def _exact_value(text: str | None):
+    # Style 121's text of a datetime2(7), datetimeoffset(7) or time(7) as the value it names, all
+    # seven digits kept in its `text`.
+    if text is None:
+        return None
+    m = _EXACT_TEXT.fullmatch(text)
+    if m is None:
+        raise RuntimeError(f"SQL Server gave a time in a form it doesn't use for style 121 ({len(text)} characters)")
+    year, month, day, hour, minute, second, fraction, sign, tz_h, tz_m = m.groups()
+    clock = f"{hour}:{minute}:{second}.{fraction}"
+    value: ExactDatetime | ExactTime
+    if year is None:
+        value = ExactTime(int(hour), int(minute), int(second), int(fraction[:6]))
+        value.text = clock
+        return value
+    tz = None
+    offset = ""
+    if sign is not None:
+        delta = timedelta(hours=int(tz_h), minutes=int(tz_m))
+        tz = timezone(-delta if sign == "-" else delta)
+        offset = f"{sign}{tz_h}:{tz_m}"
+    value = ExactDatetime(int(year), int(month), int(day), int(hour), int(minute), int(second), int(fraction[:6]), tz)
+    value.text = f"{year}-{month}-{day}T{clock}{offset}"
+    return value
+
+
+def _exact_columns(columns) -> list[str]:
+    return [name for name, dtype in columns or () if dtype in _EXACT_TYPES]
+
+
+def _with_exact(data: dict, exact: list[str]) -> dict:
+    for name in exact:
+        if name in data:
+            data[name] = _exact_value(data[name])
+    return data
+
+
 def _select_expr(name: str, dtype: str, alias: str | None = None) -> str:
     # pyodbc can't read sql_variant either (-150); its widest value fits nvarchar(4000).
     column = f"{alias}.{_qi(name)}" if alias else _qi(name)
@@ -96,11 +161,13 @@ def _select_expr(name: str, dtype: str, alias: str | None = None) -> str:
         return f"CAST({column} AS nvarchar(4000)) AS {_qi(name)}"
     if dtype in _CLR_TYPES:
         return f"{column}.ToString() AS {_qi(name)}"
+    if dtype in _EXACT_TYPES:
+        return f"CONVERT(nvarchar(40), {column}, 121) AS {_qi(name)}"
     return column
 
 
 def _needs_select_list(columns) -> bool:
-    return any(dtype == "sql_variant" or dtype in _CLR_TYPES for _, dtype in columns)
+    return any(dtype == "sql_variant" or dtype in _CLR_TYPES or dtype in _EXACT_TYPES for _, dtype in columns)
 
 
 def _select_list(columns, alias: str | None = None) -> str:
@@ -437,7 +504,7 @@ class AzureSqlSource(BaseSource):
         cur = self._cursor()
         cur.execute(
             "SELECT COLUMN_NAME, DATA_TYPE, CHARACTER_MAXIMUM_LENGTH, "
-            "NUMERIC_PRECISION, NUMERIC_SCALE, IS_NULLABLE "
+            "NUMERIC_PRECISION, NUMERIC_SCALE, IS_NULLABLE, DATETIME_PRECISION "
             "FROM INFORMATION_SCHEMA.COLUMNS "
             "WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION",
             schema_name,
@@ -446,10 +513,10 @@ class AzureSqlSource(BaseSource):
         rows = cur.fetchall()
         cur.close()
         columns = {
-            name: _sqlserver_to_pg_type(dtype, char_len, precision, scale)
-            for name, dtype, char_len, precision, scale, _ in rows
+            name: _sqlserver_to_pg_type(dtype, char_len, precision, scale, dt_precision)
+            for name, dtype, char_len, precision, scale, _, dt_precision in rows
         }
-        not_null = {name for name, _, _, _, _, nullable in rows if nullable == "NO"}
+        not_null = {name for name, _, _, _, _, nullable, _ in rows if nullable == "NO"}
         return SourceSchema(
             stream=stream,
             columns=columns,
@@ -494,7 +561,7 @@ class AzureSqlSource(BaseSource):
         schema_name, table = self._locate(stream)
         cursor_column = None
         described = self._describe(schema_name, table)
-        columns = [(row[0], row[1]) for row in described]
+        columns = _read_columns(described)
         select_columns = self._select_columns(columns)
         params: list = []
         if state and state.get("row_limit"):
@@ -503,7 +570,7 @@ class AzureSqlSource(BaseSource):
         key = self._primary_key(schema_name, table)
         if state and state.get("cursor_value") is not None:
             cursor_column = state["cursor_column"]
-            watermark = _cursor_param(state["cursor_value"], dict(columns).get(cursor_column))
+            watermark = _cursor_param(state["cursor_value"], _plain(dict(columns).get(cursor_column)))
             inclusive = bool(state.get("inclusive"))
             # Paged only when an index is in this order: without one every page was a scan of
             # the whole table and a sort (10 s a page at 5M rows, against 38 s for the one
@@ -548,7 +615,7 @@ class AzureSqlSource(BaseSource):
             bool(state and state.get("inclusive")),
             columns=select_columns,
         )
-        yield from self._extract_one_query(stream, query, params)
+        yield from self._extract_one_query(stream, query, params, _exact_columns(select_columns))
 
     def _select_columns(self, columns, also=()) -> list | None:
         # What a read selects: only the columns the pipeline copies, when it names them, so a
@@ -559,7 +626,7 @@ class AzureSqlSource(BaseSource):
             return [(name, dtype) for name, dtype in columns if name in keep]
         return columns if _needs_select_list(columns) else None
 
-    def _extract_one_query(self, stream, query, params) -> Iterator[Record]:
+    def _extract_one_query(self, stream, query, params, exact: list[str]) -> Iterator[Record]:
         cur = self._cursor()
         try:
             cur.execute(query, *params)
@@ -571,7 +638,7 @@ class AzureSqlSource(BaseSource):
                 for row in rows:
                     yield Record(
                         stream=stream,
-                        data=dict(zip(col_names, row)),
+                        data=_with_exact(dict(zip(col_names, row)), exact),
                         extracted_at=datetime.now(timezone.utc),
                     )
         finally:
@@ -625,6 +692,7 @@ class AzureSqlSource(BaseSource):
         # the worker spent writing a batch; a writer needing that page waited, and on a busy
         # table the read ended as a deadlock victim.
         last = None
+        exact = _exact_columns(select_columns)
         while True:
             where, where_params = page_filter(last)
             query = _build_page_query(schema_name, table, order, where, columns=select_columns)
@@ -649,7 +717,7 @@ class AzureSqlSource(BaseSource):
             for row in rows:
                 yield Record(
                     stream=stream,
-                    data=dict(zip(col_names, row)),
+                    data=_with_exact(dict(zip(col_names, row)), exact),
                     extracted_at=datetime.now(timezone.utc),
                 )
             if len(rows) < self._page_size:
@@ -661,7 +729,7 @@ class AzureSqlSource(BaseSource):
         schema_name, table = self._locate(stream)
         name = f"{_qi(schema_name)}.{_qi(table)}"
         described = self._describe(schema_name, table)
-        columns = [(row[0], row[1]) for row in described]
+        columns = _read_columns(described)
         key = self._primary_key(schema_name, table)
         prior = (state.get("checkpoint") or {}).get("version")
         self._version = None
@@ -699,6 +767,7 @@ class AzureSqlSource(BaseSource):
                 cur.execute(_build_changes_query(schema_name, table, key, changed), prior)
                 width = len(key)
                 names = [column for column, _ in changed]
+                exact = _exact_columns(changed)
                 while True:
                     rows = cur.fetchmany(_FETCH_SIZE)
                     if not rows:
@@ -706,10 +775,10 @@ class AzureSqlSource(BaseSource):
                     for row in rows:
                         operation, present = row[0], row[1 + width]
                         if operation == "D" or not present:
-                            data = dict(zip(key, row[1 : 1 + width]))
+                            data = _with_exact(dict(zip(key, row[1 : 1 + width])), exact)
                             op = Operation.DELETE
                         else:
-                            data = dict(zip(names, row[2 + width :]))
+                            data = _with_exact(dict(zip(names, row[2 + width :])), exact)
                             op = Operation.INSERT if operation == "I" else Operation.UPDATE
                         yield Record(stream=stream, data=data, extracted_at=datetime.now(timezone.utc), operation=op)
                 cur.execute("COMMIT TRANSACTION")
@@ -739,7 +808,10 @@ class AzureSqlSource(BaseSource):
             rows = self._extract_pages(stream, schema_name, table, order, select_columns, _key_page_filter(order))
         else:
             rows = self._extract_one_query(
-                stream, _build_extract_query(schema_name, table, None, False, columns=select_columns), []
+                stream,
+                _build_extract_query(schema_name, table, None, False, columns=select_columns),
+                [],
+                _exact_columns(select_columns),
             )
         for record in rows:
             record.operation = Operation.INSERT
@@ -842,6 +914,7 @@ class AzureSqlSource(BaseSource):
                 for n, v in zip(names, [resume["cursor"], *resume["key"]])
             ]
         limit = state["row_limit"]
+        exact = _exact_columns(select_columns)
         paged = self._has_index_ordered_by(schema_name, table, names)
         if not paged:
             log.warning(
@@ -877,7 +950,9 @@ class AzureSqlSource(BaseSource):
                         read += 1
                         last = list(row[-len(order) :])
                         yield Record(
-                            stream=stream, data=dict(zip(col_names, row)), extracted_at=datetime.now(timezone.utc)
+                            stream=stream,
+                            data=_with_exact(dict(zip(col_names, row)), exact),
+                            extracted_at=datetime.now(timezone.utc),
                         )
             finally:
                 if not paged:

@@ -1,8 +1,10 @@
+import re
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
+from datetime import datetime, time
 
-from ferryman.enums import DeleteStrategy, DiscoveryMode, TypeChangePolicy, WriteMode
+from ferryman.enums import DataLossKind, DeleteStrategy, DiscoveryMode, TypeChangePolicy, WriteMode
 from ferryman.errors import PipelineConfigError
 from ferryman.records import Record
 
@@ -19,6 +21,48 @@ class ServerText(str):
     # months), carried as the source's own text. Destinations write it verbatim, and it never
     # becomes an incremental watermark: "infinity" would compare past every later value.
     pass
+
+
+class ExactDatetime(datetime):
+    # A timestamp with more fractional digits than Python keeps (SQL Server's datetime2(7) and
+    # datetimeoffset(7)): the value itself cut to microseconds, never rounded, so it compares, sorts
+    # and becomes a watermark as before, and `text`, the whole value in ISO 8601 form. Only a
+    # destination whose column keeps every digit writes `text` (exact_text); the rest write the
+    # value, cut as it always was, so a key already written with six digits stays the same key.
+    text: str
+
+
+class ExactTime(time):
+    # The same for a time of day (SQL Server's time(7)).
+    text: str
+
+
+def exact_text(value: datetime | time, digits: int) -> str:
+    # The value as ISO 8601 text with at most `digits` fractional digits, cut, never rounded.
+    text = getattr(value, "text", None)
+    if text is None or digits <= 6:
+        return value.isoformat()
+    return text
+
+
+_FRACTION_TYPES = ("timestamp", "time")
+_PRECISION = re.compile(r"\((\d+)\)")
+
+
+def fraction_digits(type_str: str) -> int | None:
+    # The fractional-second digits a canonical time or timestamp type declares (6 when it names
+    # none, as Postgres's default), or None for any other type.
+    t = type_str.strip().lower()
+    if not t.startswith(_FRACTION_TYPES) or t.startswith(("timestamp[", "time[")) or t.endswith("[]"):
+        return None
+    m = _PRECISION.search(t)
+    return int(m.group(1)) if m else 6
+
+
+def data_loss(column: str, kind: DataLossKind, source_type: str, target_type: str, key: bool) -> dict:
+    # One column a destination holds less of than the source has: the pipeline's record of it, in
+    # the shape the API returns and an acknowledgement names (#264).
+    return {"column": column, "kind": kind.value, "from": source_type, "to": target_type, "key": key}
 
 
 @dataclass
@@ -70,6 +114,10 @@ class SchemaChanges:
     refill: list[str] = field(default_factory=list)
     # The table's columns the source no longer has, the destination's own aside.
     not_in_source: list[str] = field(default_factory=list)
+    # Columns the table holds less of than the source has, found only against the table as it is
+    # (a key column kept narrower than the source's type, since it can't be altered): data_loss
+    # entries, added to the destination's lossy_columns by the executor.
+    data_loss: list[dict] = field(default_factory=list)
 
 
 @dataclass
@@ -304,6 +352,13 @@ class BaseDestination(ABC):
     # The same in characters, for a database that counts them (SQL Server: 128) and refuses a
     # longer name rather than cutting it.
     max_name_chars: int | None = None
+
+    @classmethod
+    def lossy_columns(cls, columns: dict[str, str], key: list[str]) -> list[dict]:
+        # The copied columns (name to canonical type) this destination's own types hold less of
+        # than the source has, as data_loss entries, worked out from its type mapping alone, with
+        # no connection: pre-flight shows them, and a run records any nobody acknowledged (#264).
+        return []
 
     def connect_for_namespaces(self, config: dict) -> None:
         # A connection used only to list or create namespaces: some destinations refuse a
