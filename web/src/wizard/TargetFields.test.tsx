@@ -136,6 +136,20 @@ describe('TargetFields', () => {
     expect(props.onCreateNamespace).toHaveBeenCalledWith('warehouse')
   })
 
+  // Enter also confirms an input method's candidate: half a Japanese or Chinese name was created.
+  it('leaves an Enter that confirms an input method candidate alone', async () => {
+    const props = setup()
+    fireEvent.click(trigger('Schema') as HTMLElement)
+    fireEvent.click(await screen.findByRole('option', { name: 'Create a schema…' }))
+    const name = screen.getByLabelText('New schema name')
+    fireEvent.change(name, { target: { value: 'ウェア' } })
+    fireEvent.keyDown(name, { key: 'Enter', isComposing: true })
+    // Safari ends the composition first, and gives its Enter the composition key code.
+    fireEvent.keyDown(name, { key: 'Enter', keyCode: 229 })
+    expect(props.onCreateNamespace).not.toHaveBeenCalled()
+    expect(screen.getByLabelText('New schema name')).toBeInTheDocument()
+  })
+
   it('keeps the name field while the name typed passes through the chosen one', async () => {
     // On the way from `sales` to `sales_staging` the typed name equals the chosen schema; the
     // field and its button vanished there, and choosing "Create a schema…" again did nothing (#307).

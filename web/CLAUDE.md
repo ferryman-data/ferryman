@@ -82,7 +82,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
 
 ## Wizard and forms
 
-- **The wizard is a form:** Next and Create pipeline are its submit buttons, and a submit moves on only when Next could (`blocker`). A field that acts on Enter itself (the folder picker, a new namespace's name) prevents it, so Enter there never moves the wizard on.
+- **The wizard is a form:** Next and Create pipeline are its submit buttons, and a submit moves on only when Next could (`blocker`). A field that acts on Enter itself (the folder picker, a new namespace's name) prevents it, so Enter there never moves the wizard on, and leaves an input method's keys alone (`lib/keys.ts:isComposing`): Enter there confirms a candidate.
 - **Steps:** Route → Columns & key → Behavior → Schedule & review. The table's columns are shown once, on the key step (`KeyStep`), with the whole card's width; the edit form puts `KeyStep` under the behavior options.
 - **Behavior step** (read strategy → write mode → delete):
   - It narrows downward only, and invalid options are hidden, not disabled; one line under each group says which and why.
