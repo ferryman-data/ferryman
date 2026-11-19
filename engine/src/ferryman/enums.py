@@ -48,6 +48,14 @@ class TypeChangePolicy(str, enum.Enum):
     REBUILD = "REBUILD"
 
 
+class DataLossKind(str, enum.Enum):
+    # How a destination's column holds less than the source's: a time's fractional seconds past
+    # the digits it keeps are cut (SQL Server's 7 into 6), or a numeric with no declared scale is
+    # rounded to the scale the destination gives it (18).
+    FRACTION_CUT = "FRACTION_CUT"
+    NUMERIC_ROUNDED = "NUMERIC_ROUNDED"
+
+
 class ScheduleType(str, enum.Enum):
     SLA_DRIVEN = "SLA_DRIVEN"
     FIXED_INTERVAL = "FIXED_INTERVAL"

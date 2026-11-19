@@ -480,6 +480,14 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   const answered = preflight !== null && preflight.key === preflightKey ? preflight : null
   const validation = answered?.result ?? null
   const validationWarning = answered?.warning ?? null
+  // What the destination would hold less of (#264), and whether the user accepted it for this
+  // very request: a change to what pre-flight is asked about asks again.
+  const dataLoss = validation?.data_loss ?? []
+  // Accepted for this request and this very list: a second answer to the same request (Back, then
+  // Next) can name more, which nobody has seen.
+  const lossKey = preflightKey !== null ? `${preflightKey}\u0000${JSON.stringify(dataLoss)}` : null
+  const [lossAcceptedFor, setLossAcceptedFor] = useState<string | null>(null)
+  const lossAccepted = lossKey !== null && lossAcceptedFor === lossKey
 
   // Choices made for one source/table don't carry over to another: the primary key and
   // cursor name columns of the old table, and the new source may not support the read
@@ -817,7 +825,14 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
       if (del) return `Pick another delete handling: ${del}.`
       return null
     }
-    return retryProblem(maxRetries, retryDelaySeconds) ?? (name.trim() ? null : 'Give the pipeline a name.')
+    return (
+      retryProblem(maxRetries, retryDelaySeconds) ??
+      (name.trim() ? null : 'Give the pipeline a name.') ??
+      // Until pre-flight answers, what the destination would lose is unknown: a pipeline created
+      // then was made with nothing shown. A check that couldn't run answers too, and doesn't hold.
+      (preflightKey !== null && answered === null ? 'Waiting for the pre-flight check.' : null) ??
+      (dataLoss.length > 0 && !lossAccepted ? 'Accept the data loss to create the pipeline.' : null)
+    )
   }
   const why = blocker()
 
@@ -853,6 +868,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
         ...(rowCap !== null && { max_rows_per_run: rowCap }),
         max_retries: maxRetries,
         retry_delay_seconds: retryDelaySeconds,
+        ...(dataLoss.length > 0 && { acknowledged_data_loss: dataLoss }),
       })
       clearDraft()
       onDone()
@@ -1018,6 +1034,8 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           copiedColumns={columnsSent ?? null}
           validation={validation}
           validationWarning={validationWarning}
+          lossAccepted={lossAccepted}
+          onLossAccepted={(accepted) => setLossAcceptedFor(accepted ? lossKey : null)}
           onScheduleType={setScheduleType}
           onInterval={setIntervalSeconds}
           onSla={setSlaSeconds}

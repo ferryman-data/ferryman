@@ -29,7 +29,7 @@ Leave a connection's schema empty to choose one per pipeline in the wizard, or s
 1. **Route:** the source connection, schema and table, and where it lands: the destination schema (which you can create from here) and table. Source tables that already have a pipeline on that connection, and destination tables another pipeline writes through any connection to that database, are shown but can't be picked. A pipeline can read and write one database, through a connection that is both or two connections to it, but never write the table it reads: there the destination table starts as `<schema>_<table>`. Names are compared as the database compares them: on SQL Server `dbo.Orders` and `dbo.orders` are one table, on PostgreSQL two.
 2. **Columns & key:** the table's columns, the primary key and the columns to copy. A source table's own primary key is picked for you and can't be changed. Every column is copied unless you untick it (see [choosing the columns to copy](#choosing-the-columns-to-copy)).
 3. **Behavior:** read strategy, write mode, delete handling, what happens if a column's type changes (see [when the source's columns change](./connectors.md#when-source-columns-change)) and, for `INCREMENTAL`, the cursor column and the rows per run (see [backfilling in parts](#backfilling-a-large-table-in-parts)). Only valid combinations are offered.
-4. **Schedule & review:** the schedule, a time limit for each run (24 hours unless you set one), how a failed run is retried (3 times, the first after 1 minute, each wait twice the last, unless you set otherwise; from no retries to 10, the first after up to an hour, with no wait over 24 hours) and a summary. A pre-flight check connects to the source and runs the checks the first run would.
+4. **Schedule & review:** the schedule, a time limit for each run (24 hours unless you set one), how a failed run is retried (3 times, the first after 1 minute, each wait twice the last, unless you set otherwise; from no retries to 10, the first after up to an hour, with no wait over 24 hours) and a summary. A pre-flight check connects to the source and runs the checks the first run would. When the destination would hold less than the source in a column copied (SQL Server's seventh fractional digit in PostgreSQL, a `numeric` with no declared scale in SQL Server), it lists the column, and the pipeline is created only once you accept the loss; **Create pipeline** waits for the check's answer, or for word that it couldn't run ([when the destination holds less than the source](./connectors.md#when-the-destination-holds-less-than-the-source)).
 
 ![Wizard step 1, Route: source connection and table, destination connection and table](./screenshots/wizard-route.png)
 
@@ -39,7 +39,7 @@ Leave a connection's schema empty to choose one per pipeline in the wizard, or s
 
 ![Wizard step 4, Schedule & review: the schedule, the summary and a passed pre-flight check](./screenshots/wizard-schedule.png)
 
-A pipeline's page shows where it reads and writes, its settings, row totals, when it runs next, the destination columns no longer in the source, charts of its last 30 successful runs and its run history. Its actions:
+A pipeline's page shows where it reads and writes, its settings, row totals, when it runs next, the destination columns no longer in the source, the data loss accepted and any a run found that nobody has, charts of its last 30 successful runs and its run history. Its actions:
 
 | Action | What it does |
 |---|---|
@@ -121,7 +121,7 @@ Under **Alerts** an admin adds webhook channels. Every enabled channel hears:
 
 - a pipeline whose run **failed for good**: a configuration error, a failure with no retry left, or any failure on a paused or disabled pipeline;
 - that pipeline **recovering**, at its next successful run;
-- an `SLA_DRIVEN` pipeline whose data is older than its SLA (plus a grace of 5%, at least a minute), and its being fresh again;
+- an `SLA_DRIVEN` pipeline whose data is older than its SLA (plus a grace of 5%, at least a minute), and its being fresh again. The age counts from its last successful run, or from when it was last resumed, enabled or switched to `SLA_DRIVEN` if that is later: a pipeline back from a long pause has its SLA's time to run before it is late;
 - an **API key** two weeks from expiring.
 
 A pipeline that keeps failing alerts once, until it recovers. An alert carries only the last line of the error, never the traceback, which can hold row values, and links to the pipeline when `FERRYMAN_PUBLIC_URL` is set.

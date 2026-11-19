@@ -8,6 +8,7 @@ from ferryman.api import connection_access as access
 from ferryman.api import pipelines as svc
 from ferryman.api.deps import get_fernet, get_session, require
 from ferryman.api.schemas import (
+    DataLossAcknowledgement,
     PipelineCreate,
     PipelineOut,
     PipelineUpdate,
@@ -26,9 +27,17 @@ def create(
     svc.lock_connections(db, [body.source_connection_id, body.destination_connection_id])
     access.require_use(db, actor, body.source_connection_id, referenced=True)
     access.require_use(db, actor, body.destination_connection_id, referenced=True)
-    out = svc.create_pipeline(db, actor.tenant_id, body)
-    audit.record(db, actor, "pipeline.create", "pipeline", out["id"], out["name"])
+    out = svc.create_pipeline(db, actor.tenant_id, body, actor.name)
+    # The losses accepted with it, by column and kind: names, never values.
+    accepted = _losses_named(out["data_loss_acknowledged"])
+    audit.record(
+        db, actor, "pipeline.create", "pipeline", out["id"], out["name"], {"data_loss": accepted} if accepted else None
+    )
     return out
+
+
+def _losses_named(losses) -> list[dict]:
+    return [{"column": loss["column"], "kind": loss["kind"], "key": loss["key"]} for loss in losses]
 
 
 @router.post("/pipelines/validate", response_model=ValidationOut)
@@ -69,6 +78,27 @@ def update_pipeline(
 ):
     out = svc.update_pipeline(db, actor, pipeline_id, body)
     audit.record(db, actor, "pipeline.update", "pipeline", out["id"], out["name"], audit.changed_fields(body))
+    return out
+
+
+@router.post("/pipelines/{pipeline_id}/data-loss/acknowledge", response_model=PipelineOut)
+def acknowledge_data_loss(
+    pipeline_id: uuid.UUID,
+    body: DataLossAcknowledgement,
+    actor=Depends(require("pipelines:update")),
+    db=Depends(get_session),
+):
+    losses = [loss.model_dump(by_alias=True, mode="json") for loss in body.losses]
+    out = svc.acknowledge_data_loss(db, actor, pipeline_id, losses)
+    audit.record(
+        db,
+        actor,
+        "pipeline.acknowledge_data_loss",
+        "pipeline",
+        out["id"],
+        out["name"],
+        {"data_loss": _losses_named(losses)},
+    )
     return out
 
 

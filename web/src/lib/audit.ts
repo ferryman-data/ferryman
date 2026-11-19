@@ -15,6 +15,7 @@ const LABELS: Record<string, string> = {
   'pipeline.delete': 'Deleted pipeline',
   'pipeline.restart': 'Set pipeline restart',
   'pipeline.restart_cancel': 'Canceled pipeline restart',
+  'pipeline.acknowledge_data_loss': 'Accepted data loss',
   'run.trigger': 'Started run',
   'run.cancel': 'Canceled run',
   'user.create': 'Created user',
@@ -107,10 +108,18 @@ export function justAfter(iso: string): string {
   return `${parts[1]}.${String(micros).padStart(6, '0')}${parts[3] ?? ''}`
 }
 
+function lossText(loss: { column?: unknown; kind?: unknown; key?: unknown }): string {
+  const what = loss.kind === 'FRACTION_CUT' ? 'seconds cut' : 'rounded'
+  return `${String(loss.column)} (${what}${loss.key ? ', in the key' : ''})`
+}
+
 export function detailText(event: AuditEvent): string {
   const detail = event.detail
   if (!detail) return ''
   if (Array.isArray(detail.fields)) return `Changed ${detail.fields.join(', ')}`
+  // The columns whose data loss was accepted (#264): a create's, or an acknowledgement's.
+  if (Array.isArray(detail.data_loss))
+    return `Data loss accepted: ${detail.data_loss.map(lossText).join(', ')}`
   return Object.entries(detail)
     .map(([k, v]) => `${k}: ${shortId(String(v))}`)
     .join(', ')

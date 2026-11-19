@@ -13,6 +13,7 @@ from prometheus_client import Counter, Histogram
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from ferryman import data_loss
 from ferryman.alerts import record_run_finished
 from ferryman.checkpoints import since_move
 from ferryman.connectors.base import ServerText
@@ -329,6 +330,27 @@ class RunExecutor:
                 # and the merge fills it. Nothing has been read yet.
                 state, prior_cursor_value = _full_read(pipeline, state), None
                 source.discovery_position = None
+            # What the destination holds less of (#264) that nobody accepted: kept on the pipeline,
+            # whose page asks for it to be acknowledged. The run writes as it always has. Read from
+            # the row, locked until the RUNNING commit below, never from the run's copy: an
+            # acknowledgement saved since the run began (which locks the row too) would otherwise
+            # be written back as unacknowledged.
+            accepted, waiting = self._session.execute(
+                sa.select(Pipeline.data_loss_acknowledged, Pipeline.data_loss_unacknowledged)
+                .where(Pipeline.id == pipeline.id)
+                .with_for_update()
+            ).one()
+            losses = data_loss.unacknowledged(
+                data_loss.found(destination, copied.columns, pipeline.primary_key_columns, prepared.data_loss),
+                accepted,
+            )
+            if not data_loss.same(losses, waiting):
+                self._session.execute(
+                    sa.update(Pipeline)
+                    .where(Pipeline.id == pipeline.id)
+                    .values(data_loss_unacknowledged=losses or None)
+                    .execution_options(synchronize_session=False)
+                )
             known_missing = set(pipeline.columns_not_in_source or [])
             schema_changes = list(prepared.changes) + [
                 {"column": c, "change": "no_longer_in_source"} for c in gone if c not in known_missing

@@ -62,6 +62,7 @@ def _pipeline(
     schedule_type=ScheduleType.MANUAL,
     schedule_config=None,
     created_at=None,
+    sla_since=None,
 ):
     sc = Connection(is_source=True, id=uuid.uuid4(), tenant_id=tenant.id, name=f"s-{name}", connector="f", config={})
     dc = Connection(
@@ -84,6 +85,7 @@ def _pipeline(
         schedule_config=schedule_config,
         status=status,
         max_retries=max_retries,
+        sla_since=sla_since,
         **({"created_at": created_at} if created_at else {}),
     )
     session.add(p)
@@ -423,6 +425,80 @@ def test_pausing_closes_an_sla_alert_without_a_word(session, tenant):
     session.expire_all()
     assert session.get(Pipeline, p.id).alert_sla_at is None
     assert [d.event for d in _deliveries(session)] == [SLA_MISSED]
+
+
+def test_a_pipeline_back_from_a_long_pause_is_not_late_until_its_sla_has_passed_again(session, tenant):
+    # #252: measured from its last success alone, a pipeline resumed after a day sent "missed its
+    # SLA" within a minute, then "within its SLA again" when its first run finished.
+    now = datetime.now(timezone.utc)
+    p = _sla_pipeline(session, tenant, sla=3600, sla_since=now - timedelta(minutes=5))
+    _channel(session, tenant)
+    _success(session, p, minutes_ago=24 * 60)
+    check_sla(session)
+    assert _deliveries(session) == []
+
+    check_sla(session, now=now + timedelta(minutes=90))
+    (missed,) = _deliveries(session, SLA_MISSED)
+    assert missed.payload["text"] == (
+        "Ferryman: orders missed its SLA of 1h: it has had no successful run since it was resumed or put on "
+        "its SLA 1h 35m ago."
+    )
+
+
+def test_an_sla_alert_from_before_a_resume_closes_without_a_word(session, tenant):
+    # Paused and resumed between two checks: the pause never showed, and the SLA counting afresh
+    # would have sent "within its SLA again" with no new run.
+    p = _sla_pipeline(session, tenant, sla=3600)
+    _channel(session, tenant)
+    _success(session, p, minutes_ago=200)
+    check_sla(session)
+    assert [d.event for d in _deliveries(session)] == [SLA_MISSED]
+    session.execute(
+        sa.update(Pipeline)
+        .where(Pipeline.id == p.id)
+        .values(sla_since=datetime.now(timezone.utc) + timedelta(seconds=1))
+    )
+    session.commit()
+    check_sla(session)
+    session.expire_all()
+    assert session.get(Pipeline, p.id).alert_sla_at is None
+    assert [d.event for d in _deliveries(session)] == [SLA_MISSED]
+
+
+def test_a_resume_committed_after_the_check_read_its_pipelines_raises_no_alert(session, tenant):
+    # Review of #438: the check reads its pipelines once, then checks each; a resume committed in
+    # between left it measuring from before the pause, and it alerted just after the resume.
+    from ferryman.alerts import _check_one_sla
+
+    p = _sla_pipeline(session, tenant, sla=3600)
+    _channel(session, tenant)
+    _success(session, p, minutes_ago=24 * 60)
+    read = session.execute(
+        sa.select(
+            Pipeline.id,
+            Pipeline.tenant_id,
+            Pipeline.name,
+            Pipeline.schedule_config,
+            Pipeline.created_at,
+            Pipeline.sla_since,
+            Pipeline.alert_sla_at,
+        ).where(Pipeline.id == p.id)
+    ).one()
+    session.execute(sa.update(Pipeline).where(Pipeline.id == p.id).values(sla_since=datetime.now(timezone.utc)))
+    session.commit()
+    _check_one_sla(session, read, datetime.now(timezone.utc))
+    session.expire_all()
+    assert session.get(Pipeline, p.id).alert_sla_at is None
+    assert _deliveries(session) == []
+
+
+def test_a_success_after_the_resume_is_what_the_sla_counts_from(session, tenant):
+    now = datetime.now(timezone.utc)
+    p = _sla_pipeline(session, tenant, sla=3600, sla_since=now - timedelta(hours=5))
+    _channel(session, tenant)
+    _success(session, p, minutes_ago=90)
+    check_sla(session)
+    assert _deliveries(session, SLA_MISSED)[0].payload["text"].endswith("read the source 1h 30m ago.")
 
 
 # delivery ---------------------------------------------------------------------------------

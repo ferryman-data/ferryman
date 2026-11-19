@@ -52,6 +52,13 @@ class Pipeline(Base):
     # The destination's columns the source no longer has, as the latest run to prepare the
     # destination found them (its own kept columns aside). NULL when there are none.
     columns_not_in_source: Mapped[list | None] = mapped_column(sa.JSON(none_as_null=True), nullable=True)
+    # Columns the destination holds less of than the source has (#264): a time's digits cut, a
+    # numeric rounded. `data_loss_acknowledged` is every one someone accepted, each a data_loss
+    # entry with who (`by`) and when (`at`), saved with the create, edit or acknowledgement that
+    # accepted it; `data_loss_unacknowledged` is what the latest run to prepare the destination found
+    # that none of them names. NULL when there are none.
+    data_loss_acknowledged: Mapped[list | None] = mapped_column(sa.JSON(none_as_null=True), nullable=True)
+    data_loss_unacknowledged: Mapped[list | None] = mapped_column(sa.JSON(none_as_null=True), nullable=True)
     schedule_type: Mapped[ScheduleType] = mapped_column(
         sa.Enum(ScheduleType, name="schedule_type", native_enum=False, length=50),
         nullable=False,
@@ -84,6 +91,10 @@ class Pipeline(Base):
     # once; cleared, with a recovery alert, when it recovers. NULL is "no open alert".
     alert_failure_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
     alert_sla_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
+    # When it last began to be both ACTIVE and SLA_DRIVEN (a resume, an enable, a switch to SLA_DRIVEN):
+    # the SLA is measured from the later of this and its last successful read, so a pipeline back
+    # from a long pause isn't late the moment it returns (#252). NULL: never since it was made.
+    sla_since: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
     # Where the next run reads from instead of the last successful run's checkpoint, set from the
     # UI ("Restart from…"): {"from": "start"}, or {"from": "run", "run_id", "cursor_column",
     # "cursor_value", "completed_at"} to rewind an incremental read. It stays until a run

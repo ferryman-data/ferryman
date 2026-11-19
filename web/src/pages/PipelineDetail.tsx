@@ -20,6 +20,7 @@ import PageState from '../components/PageState'
 import PipelineDetailSkeleton, { ChartsSkeleton } from '../components/PipelineDetailSkeleton'
 import PipelineActions from '../components/PipelineActions'
 import { RestartButton, RestartNotice } from '../components/RestartPipeline'
+import { DataLossNotice } from '../components/DataLoss'
 import Pagination from '../components/Pagination'
 import RouteLabel from '../components/RouteLabel'
 import Tooltip from '../components/Tooltip'
@@ -29,6 +30,7 @@ import { isActive, pipelineStatusClass, relativeTime, shortWhen, statusClass, st
 import { nextRunText, retryText, rowCapText, runTimeoutText, scheduleText } from '../lib/schedule'
 import { loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
+import { dataLossKey } from '../lib/dataLoss'
 import { useLatestRequest } from '../lib/latest'
 import { canRestart } from '../lib/restart'
 import { writesToText } from '../lib/target'
@@ -325,6 +327,7 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
 
       <div className="card detail-card">
         <RestartNotice pipeline={pipeline} onChanged={refresh} />
+        <DataLossNotice pipeline={pipeline} onChanged={refresh} />
         <RouteLabel
           from={{
             connection: src,
@@ -409,6 +412,22 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
                   {copiedColumns ? `${copiedColumns.length.toLocaleString('en-US')} chosen` : 'Every column'}
                 </dd>
               </div>
+              {pipeline.data_loss_acknowledged.length > 0 && (
+                <div>
+                  <dt>Data loss accepted</dt>
+                  <dd>
+                    {pipeline.data_loss_acknowledged.map((loss) => (
+                      <span key={dataLossKey(loss)} className="data-loss-accepted">
+                        <span className="tag fit">{loss.column}</span>
+                        <span className="muted small">
+                          {loss.kind === 'FRACTION_CUT' ? 'seconds cut' : 'rounded'}, by {loss.by},{' '}
+                          {shortWhen(loss.at)}
+                        </span>
+                      </span>
+                    ))}
+                  </dd>
+                </div>
+              )}
             </dl>
           </section>
           <section aria-labelledby={`${groupId}-schedule`}>

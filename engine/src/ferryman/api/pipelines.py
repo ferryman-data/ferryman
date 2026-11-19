@@ -10,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy import update as sa_update
 from sqlalchemy.exc import IntegrityError
 
+from ferryman import data_loss
 from ferryman.api.connection_access import require_use
 from ferryman.api.places import assert_not_its_source, lock_database, others_writing, target_label
 from ferryman.api.queued import cancel_queued
@@ -379,6 +380,8 @@ def _serialize(
         "backfill": p.backfill,
         "type_change": p.type_change.value,
         "columns_not_in_source": p.columns_not_in_source or [],
+        "data_loss_acknowledged": p.data_loss_acknowledged or [],
+        "data_loss_unacknowledged": p.data_loss_unacknowledged or [],
         "status": p.status.value,
         "last_run": _run_summary(last_run),
         "next_run": _next_run(p, last_run),
@@ -432,14 +435,15 @@ def validate_pipeline(session, fernet, tenant_id, payload) -> dict:
             _assert_target_free(session, dst, dst_row, target_config, payload.stream)
     except HTTPException as exc:
         return {"valid": False, "errors": [exc.detail]}
+    losses: list[dict] = []
     if payload.stream:
-        problem = _source_stream_problem(session, fernet, tenant_id, payload, spec, dst)
+        problem, losses = _source_stream_problem(session, fernet, tenant_id, payload, spec, dst)
         if problem:
-            return {"valid": False, "errors": [problem]}
+            return {"valid": False, "errors": [problem], "data_loss": losses}
         problem = _destination_problem(session, fernet, dst, dst_row, target_config, payload.stream)
         if problem:
-            return {"valid": False, "errors": [problem]}
-    return {"valid": True, "errors": []}
+            return {"valid": False, "errors": [problem], "data_loss": losses}
+    return {"valid": True, "errors": [], "data_loss": losses}
 
 
 def _destination_problem(session, fernet, dst, dst_row, target_config, stream) -> str | None:
@@ -464,7 +468,8 @@ def _destination_problem(session, fernet, dst, dst_row, target_config, stream) -
     return None
 
 
-def _source_stream_problem(session, fernet, tenant_id, payload, spec, dst) -> str | None:
+def _source_stream_problem(session, fernet, tenant_id, payload, spec, dst) -> tuple[str | None, list[dict]]:
+    # A problem with the stream, if any, and what the destination would hold less of (#264).
     row = _config_row(session, tenant_id, payload.source_connection_id, "source")
     pipeline = SimpleNamespace(**{**vars(spec), "stream": payload.stream, "read_config": payload.read_config})
     src = None
@@ -476,17 +481,19 @@ def _source_stream_problem(session, fernet, tenant_id, payload, spec, dst) -> st
         validate_source_stream(pipeline, src, schema)
         missing = chosen_columns_problem(pipeline, schema)
         if missing:
-            return missing
+            return missing, []
         # The columns the first run would copy, against the destination's limit on names.
         keep = chosen_columns(payload.read_config)
-        check_column_names(dst, [c for c in schema.columns if keep is None or c in keep])
+        copied = {c: t for c, t in schema.columns.items() if keep is None or c in keep}
+        check_column_names(dst, list(copied))
+        losses = data_loss.found(dst, copied, payload.primary_key_columns)
     except PipelineConfigError as exc:
-        return str(exc)
+        return str(exc), []
     except Exception as exc:
-        return f"Could not check the source: {exc}"
+        return f"Could not check the source: {exc}", []
     finally:
         close_quietly(src)
-    return None
+    return None, losses
 
 
 def lock_connections(session, ids) -> None:
@@ -503,7 +510,7 @@ def lock_connections(session, ids) -> None:
     ).all()
 
 
-def create_pipeline(session, tenant_id, payload) -> dict:
+def create_pipeline(session, tenant_id, payload, acknowledged_by: str) -> dict:
     src, dst = _connectors(session, tenant_id, payload.source_connection_id, payload.destination_connection_id)
     read_strategy, write_mode, delete_strategy, schedule_type = _enums(
         payload.read_strategy, payload.write_mode, payload.delete_strategy, payload.schedule_type
@@ -558,6 +565,13 @@ def create_pipeline(session, tenant_id, payload) -> dict:
         max_rows_per_run=payload.max_rows_per_run,
         max_retries=payload.max_retries,
         retry_delay_seconds=payload.retry_delay_seconds,
+        data_loss_acknowledged=data_loss.accepted(
+            None,
+            [loss.model_dump(by_alias=True, mode="json") for loss in payload.acknowledged_data_loss],
+            acknowledged_by,
+            datetime.now(timezone.utc),
+        )
+        or None,
         status=PipelineStatus.ACTIVE,
     )
     session.add(row)
@@ -696,6 +710,9 @@ def update_pipeline(session, actor, pipeline_id, payload) -> dict:
     row.read_strategy = read_strategy
     row.write_mode = write_mode
     row.delete_strategy = delete_strategy
+    if schedule_type == ScheduleType.SLA_DRIVEN and row.schedule_type != ScheduleType.SLA_DRIVEN:
+        # Its SLA counts from here, not from its last run under another schedule (#252).
+        row.sla_since = datetime.now(timezone.utc)
     row.schedule_type = schedule_type
     row.primary_key_columns = merged["primary_key_columns"]
     row.read_config = merged["read_config"]
@@ -749,11 +766,35 @@ def set_status(session, tenant_id, pipeline_id, action: str) -> dict:
     allowed_from, status = _TRANSITIONS[action]
     if row.status not in allowed_from:
         raise HTTPException(status_code=409, detail=f"Cannot {action} a {row.status.value.lower()} pipeline")
+    if status == PipelineStatus.ACTIVE and row.status != PipelineStatus.ACTIVE:
+        # Its SLA counts from here: time paused or disabled isn't lateness (#252).
+        row.sla_since = datetime.now(timezone.utc)
     row.status = status
     if action == "pause":
         # Pausing stops what the scheduler queued too (a retry, the next part of a capped read);
         # a manual run still runs while paused (#127).
         cancel_queued(session, [row.id], "Canceled: the pipeline was paused", waiting_only=False)
+    session.commit()
+    session.refresh(row)
+    return _one(session, row)
+
+
+def acknowledge_data_loss(session, actor, pipeline_id, losses: list[dict]) -> dict:
+    # Accepts what the latest run found that nobody had (#264), exactly as the caller saw it: a run
+    # that found something else meanwhile is refused, so nothing is accepted unseen. Saved on the
+    # pipeline in this transaction; the route records the audit event after.
+    row = _pipeline(session, actor.tenant_id, pipeline_id, lock=True)
+    if not row.data_loss_unacknowledged:
+        raise HTTPException(status_code=409, detail="This pipeline has no data loss waiting to be acknowledged.")
+    if not data_loss.same(losses, row.data_loss_unacknowledged):
+        raise HTTPException(
+            status_code=409,
+            detail="The data loss to acknowledge is not what the latest run found: look at the pipeline again.",
+        )
+    row.data_loss_acknowledged = data_loss.accepted(
+        row.data_loss_acknowledged, row.data_loss_unacknowledged, actor.name, datetime.now(timezone.utc)
+    )
+    row.data_loss_unacknowledged = None
     session.commit()
     session.refresh(row)
     return _one(session, row)

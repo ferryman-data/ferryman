@@ -22,6 +22,8 @@ from ferryman.connectors.base import (
     SourceSchema,
     TableDescription,
     WriteResult,
+    data_loss,
+    fraction_digits,
 )
 from ferryman.connectors.blob import (
     _DELTA_LOG,
@@ -34,7 +36,7 @@ from ferryman.connectors.blob import (
     parse_sas,
 )
 from ferryman.connectors.endpoints import check_endpoint
-from ferryman.enums import DeleteStrategy, TypeChangePolicy, WriteMode
+from ferryman.enums import DataLossKind, DeleteStrategy, TypeChangePolicy, WriteMode
 from ferryman.errors import PipelineConfigError
 from ferryman.records import Record
 
@@ -187,6 +189,8 @@ def _value(value, t):
         if isinstance(value, Decimal):
             return format(value, "f")
         if isinstance(value, (datetime, date, time)):
+            # Six fractional digits at most, as always (a time, which Delta has no type for, is
+            # a string): a key written so must stay that key, and seven would be another string.
             return value.isoformat()
         if isinstance(value, (list, dict)):
             return json.dumps(value, default=str)
@@ -363,6 +367,26 @@ class AzureBlobDestination(BaseDestination):
         self._container: str | None = None
         self._stages: dict[str, _Stage] = {}
         self._canceled = False
+
+    @classmethod
+    def lossy_columns(cls, columns: dict[str, str], key: list[str]) -> list[dict]:
+        # A timestamp keeps microseconds, and so does a time, written as a string of six digits at
+        # most (_value); a numeric whose scale is past its decimal's (an unbounded one becomes
+        # decimal(38,18)) is rounded half away from zero.
+        import pyarrow as pa
+
+        out = []
+        for name, src_type in columns.items():
+            t = _delta_type(src_type)
+            if pa.types.is_decimal(t):
+                digits = [int(x) for x in re.findall(r"\d+", src_type)]
+                if not digits or (len(digits) > 1 and digits[1] > t.scale):
+                    out.append(data_loss(name, DataLossKind.NUMERIC_ROUNDED, src_type, _type_name(t), name in key))
+            elif pa.types.is_timestamp(t) or pa.types.is_string(t):
+                given = fraction_digits(src_type)
+                if given is not None and given > 6:
+                    out.append(data_loss(name, DataLossKind.FRACTION_CUT, src_type, _type_name(t), name in key))
+        return out
 
     def connect(self, config: dict) -> None:
         account, sas = parse_account(config), parse_sas(config)

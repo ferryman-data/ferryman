@@ -33,6 +33,8 @@ function setup(over: Partial<Parameters<typeof ScheduleStep>[0]> = {}) {
     copiedColumns: null,
     validation: null,
     validationWarning: null,
+    lossAccepted: false,
+    onLossAccepted: vi.fn(),
     onScheduleType: vi.fn(),
     onInterval: vi.fn(),
     onSla: vi.fn(),
@@ -178,5 +180,32 @@ describe('ScheduleStep route', () => {
     })
     const ends = [...document.querySelectorAll('.spec .route-end')].map((e) => e.textContent)
     expect(ends).toEqual(['pg-src·sales.orders', 'warehouse·archive.orders_copy'])
+  })
+})
+
+describe('ScheduleStep data loss', () => {
+  const loss = {
+    column: 'at',
+    kind: 'FRACTION_CUT' as const,
+    from: 'timestamp(7) without time zone',
+    to: 'timestamp without time zone',
+    key: true,
+  }
+
+  it('lists what the destination holds less of and asks for it to be accepted', () => {
+    const props = setup({ validation: { valid: true, errors: [], data_loss: [loss] } })
+    const note = screen.getByRole('note')
+    expect(note).toHaveTextContent('1 column will lose data at the destination')
+    expect(within(note).getByRole('cell', { name: 'Key' })).toBeInTheDocument()
+    expect(note).toHaveTextContent(
+      'A key column that loses data can make two source rows one at the destination.',
+    )
+    fireEvent.click(screen.getByRole('switch', { name: 'Accept the data loss' }))
+    expect(props.onLossAccepted).toHaveBeenCalledWith(true)
+  })
+
+  it('shows nothing when nothing is lost', () => {
+    setup({ validation: { valid: true, errors: [], data_loss: [] } })
+    expect(screen.queryByRole('switch', { name: 'Accept the data loss' })).not.toBeInTheDocument()
   })
 })

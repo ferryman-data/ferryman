@@ -2985,3 +2985,48 @@ def test_a_delete_after_a_truncate_removes_nothing_of_its_own(pg_config):
     finally:
         dest.close()
     assert (result.records_inserted, result.records_deleted, result.records_skipped) == (0, 1, 2)
+
+
+def test_seven_fractional_digits_are_held_as_six_and_never_altered_again(pg_config):
+    # SQL Server's seventh digit (#264): Postgres keeps six. Declared as timestamp(7) it took the
+    # column with a warning, and every run found it narrower than the source and altered it again.
+    from ferryman.connectors.sources.azure_sql import _exact_value
+
+    schema = SourceSchema(
+        stream="users",
+        columns={"id": "integer", "ts": "timestamp(7) without time zone", "t": "time(7) without time zone"},
+    )
+    assert _prepare_with(pg_config, schema).changes == []
+    assert _col_type(pg_config, "users", "ts") == "timestamp without time zone"
+    assert _col_type(pg_config, "users", "t") == "time without time zone"
+    assert _prepare_with(pg_config, schema).changes == []
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        dest.prepare_staging_table(STAGING, "users", schema, PK)
+        row = {"id": 1, "ts": _exact_value("2024-01-02 03:04:05.9999995"), "t": _exact_value("03:04:05.9999995")}
+        dest.write_staging(STAGING, iter([Record(stream="users", data=row, extracted_at=datetime.now(timezone.utc))]))
+        dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.IGNORE)
+    finally:
+        dest.close()
+    # Cut, as the source always cut it, never rounded into the next second.
+    assert _rows(pg_config, "SELECT ts::text, t::text FROM users") == [
+        ("2024-01-02 03:04:05.999999", "03:04:05.999999")
+    ]
+    assert PostgresDestination.lossy_columns(schema.columns, ["ts"]) == [
+        {
+            "column": "ts",
+            "kind": "FRACTION_CUT",
+            "from": "timestamp(7) without time zone",
+            "to": "timestamp without time zone",
+            "key": True,
+        },
+        {
+            "column": "t",
+            "kind": "FRACTION_CUT",
+            "from": "time(7) without time zone",
+            "to": "time without time zone",
+            "key": False,
+        },
+    ]
+    assert PostgresDestination.lossy_columns({"n": "numeric", "ts": "timestamp(3) without time zone"}, []) == []

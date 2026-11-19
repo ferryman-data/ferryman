@@ -1,5 +1,8 @@
+from datetime import datetime, time, timedelta, timezone
+
 import pytest
 
+from ferryman.connectors.base import exact_text
 from ferryman.connectors.sources.azure_sql import (
     AzureSqlSource,
     _after,
@@ -9,7 +12,9 @@ from ferryman.connectors.sources.azure_sql import (
     _capped_page_filter,
     _cursor_page_filter,
     _cursor_param,
+    _exact_value,
     _key_cast,
+    _read_columns,
     _sqlserver_to_pg_type,
 )
 from ferryman.connectors.sqlserver import _build_connection_string
@@ -83,6 +88,57 @@ def test_changes_query_joins_each_change_to_the_rows_current_values():
 )
 def test_type_mapping(data_type, length, precision, scale, expected):
     assert _sqlserver_to_pg_type(data_type, length, precision, scale) == expected
+
+
+@pytest.mark.parametrize(
+    ("data_type", "expected"),
+    [
+        ("datetime2", "timestamp(7) without time zone"),
+        ("datetimeoffset", "timestamp(7) with time zone"),
+        ("time", "time(7) without time zone"),
+    ],
+)
+def test_seven_fractional_digits_are_named(data_type, expected):
+    # Six or fewer stay unnamed, so no destination column made before #264 changes.
+    assert _sqlserver_to_pg_type(data_type, None, None, None, 7) == expected
+    assert "(" not in _sqlserver_to_pg_type(data_type, None, None, None, 6)
+    assert _sqlserver_to_pg_type("datetime", None, None, None, 3) == "timestamp without time zone"
+
+
+@pytest.mark.parametrize(
+    ("text", "iso", "python"),
+    [
+        ("2024-01-02 03:04:05.1234567", "2024-01-02T03:04:05.1234567", datetime(2024, 1, 2, 3, 4, 5, 123456)),
+        ("0001-01-01 00:00:00.9999999", "0001-01-01T00:00:00.9999999", datetime(1, 1, 1, 0, 0, 0, 999999)),
+        (
+            "2024-01-02 03:04:05.1234567 -05:30",
+            "2024-01-02T03:04:05.1234567-05:30",
+            datetime(2024, 1, 2, 3, 4, 5, 123456, timezone(-timedelta(hours=5, minutes=30))),
+        ),
+        ("23:59:59.9999999", "23:59:59.9999999", time(23, 59, 59, 999999)),
+    ],
+)
+def test_an_exact_value_keeps_seven_digits_and_cuts_the_python_value(text, iso, python):
+    # Cut, never rounded: .9999999 would round into the next second, or day.
+    value = _exact_value(text)
+    assert value == python
+    assert value.text == iso
+    assert exact_text(value, 7) == iso
+    assert exact_text(value, 6) == python.isoformat()
+
+
+def test_an_exact_value_refuses_a_form_style_121_never_gives():
+    with pytest.raises(RuntimeError, match="style 121"):
+        _exact_value("2024-01-02T03:04:05")
+
+
+def test_a_seven_digit_column_is_selected_as_text():
+    described = [("t", "datetime2", None, None, None, 7, None), ("u", "datetime2", None, None, None, 3, None)]
+    columns = _read_columns(described)
+    assert columns == [("t", "datetime2(7)"), ("u", "datetime2")]
+    assert _build_extract_query("dbo", "x", None, False, columns=columns) == (
+        "SELECT CONVERT(nvarchar(40), [t], 121) AS [t], [u] FROM [dbo].[x]"
+    )
 
 
 def test_type_mapping_is_case_insensitive():
@@ -374,7 +430,8 @@ def test_discover_maps_sqlserver_types(mssql_config):
         "name": "character varying(50)",
         "active": "boolean",
         "price": "numeric(10,2)",
-        "created": "timestamp without time zone",
+        # datetime2's default precision is 7, which is named (#264).
+        "created": "timestamp(7) without time zone",
         "uid": "uuid",
         "note": "text",
     }
@@ -759,9 +816,10 @@ def test_extracts_datetimeoffset_and_sql_variant(mssql_config):
         rows = sorted((r.data for r in src.extract("odd_t", None)), key=lambda d: d["id"])
     finally:
         src.close()
-    assert schema.columns["ts"] == "timestamp with time zone"
+    assert schema.columns["ts"] == "timestamp(7) with time zone"
     assert schema.columns["v"] == "text"
     assert rows[0]["ts"] == datetime(2026, 1, 2, 3, 4, 5, 123456, tzinfo=timezone(timedelta(hours=5, minutes=30)))
+    assert rows[0]["ts"].text == "2026-01-02T03:04:05.1234567+05:30"
     assert rows[0]["v"] == "42"
     assert rows[1]["ts"] is None
     assert rows[1]["v"] == "text"
@@ -1574,3 +1632,77 @@ def test_change_tracking_selects_the_copied_columns_and_the_table_s_key(ct_confi
         ("UPDATE", [("id", 1), ("line", 1), ("name", "aa")]),
     ]
     assert any("CHANGETABLE" in s for s in statements) and not any("blob" in s for s in statements), statements
+
+
+def test_seven_fractional_digits_are_read_whole(mssql_config):
+    # pyodbc cuts datetime2, datetimeoffset and time to microseconds; the read keeps all seven
+    # (#264), in a full read, a watermark read, a capped read and a change-tracking read alike.
+    _mssql_exec(
+        mssql_config,
+        "DROP TABLE IF EXISTS dbo.exact",
+        "CREATE TABLE dbo.exact (id int PRIMARY KEY, at datetime2(7), seen datetimeoffset(7), "
+        "clock time(7), coarse datetime2(3))",
+        "INSERT INTO dbo.exact VALUES (1, '2024-01-02 03:04:05.1234567', '2024-01-02 03:04:05.1234567 +01:00', "
+        "'03:04:05.1234567', '2024-01-02 03:04:05.123'), (2, NULL, NULL, NULL, NULL)",
+    )
+    src = AzureSqlSource()
+    src.connect(mssql_config)
+    try:
+        assert src.discover("exact").columns["at"] == "timestamp(7) without time zone"
+        reads = {
+            "full": list(src.extract("exact", None)),
+            "watermark": list(
+                src.extract("exact", {"cursor_column": "at", "cursor_value": "2024-01-01T00:00:00", "inclusive": True})
+            ),
+            "capped": list(
+                src.extract(
+                    "exact",
+                    {"cursor_column": "at", "cursor_value": None, "row_limit": 10, "key_columns": ["id"]},
+                )
+            ),
+        }
+    finally:
+        src.close()
+    for how, rows in reads.items():
+        row = next(r.data for r in rows if r.data["id"] == 1)
+        assert row["at"].text == "2024-01-02T03:04:05.1234567", how
+        assert row["at"] == datetime(2024, 1, 2, 3, 4, 5, 123456), how
+        assert row["seen"].text == "2024-01-02T03:04:05.1234567+01:00", how
+        assert row["clock"].text == "03:04:05.1234567", how
+        # Three digits are read as pyodbc reads them.
+        assert row["coarse"] == datetime(2024, 1, 2, 3, 4, 5, 123000) and not hasattr(row["coarse"], "text"), how
+    nulls = next(r.data for r in reads["full"] if r.data["id"] == 2)
+    assert nulls["at"] is None and nulls["seen"] is None and nulls["clock"] is None
+
+
+def test_a_change_tracking_read_keeps_seven_digits_in_a_change_and_a_deleted_key(ct_config):
+    import uuid
+
+    table = f"ct_{uuid.uuid4().hex[:10]}"
+    _mssql_exec(
+        ct_config,
+        f"CREATE TABLE dbo.{table} (at datetime2(7) NOT NULL PRIMARY KEY, name nvarchar(20))",
+        f"ALTER TABLE dbo.{table} ENABLE CHANGE_TRACKING",
+        f"INSERT INTO dbo.{table} VALUES ('2024-01-02 03:04:05.1234567', N'a'), ('2024-01-02 03:04:05.1234568', N'b')",
+    )
+    first, version, _ = _read_changes(ct_config, table, None)
+    assert sorted(r.data["at"].text for r in first) == ["2024-01-02T03:04:05.1234567", "2024-01-02T03:04:05.1234568"]
+    _mssql_exec(
+        ct_config,
+        f"UPDATE dbo.{table} SET name = N'aa' WHERE at = '2024-01-02 03:04:05.1234567'",
+        f"DELETE FROM dbo.{table} WHERE at = '2024-01-02 03:04:05.1234568'",
+    )
+    changes, _, full = _read_changes(ct_config, table, version)
+    assert full is False
+    assert sorted((r.operation.value, r.data["at"].text) for r in changes) == [
+        ("DELETE", "2024-01-02T03:04:05.1234568"),
+        ("UPDATE", "2024-01-02T03:04:05.1234567"),
+    ]
+
+
+def test_exact_text_cuts_to_fewer_digits_and_never_rounds():
+    value = _exact_value("2024-01-02 03:04:05.9999995 +01:00")
+    assert exact_text(value, 3) == "2024-01-02T03:04:05.999+01:00"
+    assert exact_text(value, 0) == "2024-01-02T03:04:05+01:00"
+    assert exact_text(datetime(2024, 1, 2, 3, 4, 5, 999999), 3) == "2024-01-02T03:04:05.999"
+    assert exact_text(datetime(2024, 1, 2, 3, 4, 5), 3) == "2024-01-02T03:04:05"

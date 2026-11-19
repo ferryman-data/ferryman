@@ -318,6 +318,24 @@ export interface Backfill {
   since: string | null
 }
 
+// A column the destination holds less of than the source has (#264): a time's fractional digits
+// cut (SQL Server's seventh, in Postgres or Delta), or a numeric with no declared scale rounded.
+// `key`: the column is in the pipeline's key, where two source rows differing only in what is
+// lost become one row. The server's answer, sent back as it came in an acknowledgement.
+export interface DataLoss {
+  column: string
+  kind: 'FRACTION_CUT' | 'NUMERIC_ROUNDED'
+  from: string
+  to: string
+  key: boolean
+}
+
+// One that someone accepted: who (an email or a key's name) and when.
+export interface DataLossAcknowledged extends DataLoss {
+  by: string
+  at: string
+}
+
 export interface Pipeline {
   id: string
   name: string
@@ -352,6 +370,10 @@ export interface Pipeline {
   type_change: string
   // The destination's columns the source no longer has, as the latest run found them.
   columns_not_in_source: string[]
+  // What the destination holds less of: accepted, and found by the latest run with nobody's
+  // acceptance.
+  data_loss_acknowledged: DataLossAcknowledged[]
+  data_loss_unacknowledged: DataLoss[]
   status: string
   last_run?: { id: string; status: string; queued_at: string | null; completed_at: string | null } | null
   next_run?: NextRun | null
@@ -407,11 +429,15 @@ export interface PipelineCreate {
   max_rows_per_run?: number | null
   max_retries?: number
   retry_delay_seconds?: number
+  // The data loss pre-flight named that the user accepted.
+  acknowledged_data_loss?: DataLoss[]
 }
 
 export interface ValidateResult {
   valid: boolean
   errors: string[]
+  // The copied columns the destination would hold less of, once the source was read.
+  data_loss?: DataLoss[]
 }
 
 export interface Run {
@@ -863,6 +889,8 @@ export const api = {
   createPipeline: (body: PipelineCreate) => request<Pipeline>('POST', '/pipelines', body),
   updatePipeline: (id: string, body: Record<string, unknown>) =>
     request<Pipeline>('PATCH', `/pipelines/${id}`, body),
+  acknowledgeDataLoss: (id: string, losses: DataLoss[]) =>
+    request<Pipeline>('POST', `/pipelines/${id}/data-loss/acknowledge`, { losses }),
   triggerRun: (id: string) => request<Run>('POST', `/pipelines/${id}/runs`),
   restartPoints: (id: string) => request<RestartPoint[]>('GET', `/pipelines/${id}/restart-points`),
   setRestart: (id: string, body: { from: 'start' } | { from: 'run'; run_id: string }) =>

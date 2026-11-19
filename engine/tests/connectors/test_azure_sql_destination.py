@@ -1454,3 +1454,107 @@ def test_a_varchar_key_in_another_code_page_than_the_database_s_is_written_in_it
         ("Ω", "omega2"),
         ("αβ", "ab"),
     ]
+
+
+def _exact(text):
+    from ferryman.connectors.sources.azure_sql import _exact_value
+
+    return _exact_value(text)
+
+
+SEVEN = SourceSchema(
+    stream="users",
+    columns={
+        "id": "integer",
+        "at": "timestamp(7) without time zone",
+        "seen": "timestamp(7) with time zone",
+        "clock": "time(7) without time zone",
+    },
+)
+
+
+def test_seven_fractional_digits_are_written_whole(cfg):
+    # SQL Server to SQL Server keeps every digit (#264): the column is made with seven, and the
+    # value is staged as its whole text, not as Python's microseconds.
+    _sql(cfg, "DROP TABLE IF EXISTS {s}.users")
+    record = {
+        "id": 1,
+        "at": _exact("2024-01-02 03:04:05.1234567"),
+        "seen": _exact("2024-01-02 03:04:05.1234567 +01:00"),
+        "clock": _exact("03:04:05.1234567"),
+    }
+    _load(cfg, [_rec(record)], schema=SEVEN)
+    assert _sql(
+        cfg,
+        "SELECT CONVERT(varchar(40), at, 121), CONVERT(varchar(40), seen, 121), CONVERT(varchar(40), clock, 121) "
+        "FROM {s}.users",
+    ) == [("2024-01-02 03:04:05.1234567", "2024-01-02 03:04:05.1234567 +01:00", "03:04:05.1234567")]
+    assert AzureSqlDestination.lossy_columns(SEVEN.columns, ["id"]) == []
+
+
+def test_a_six_digit_column_takes_the_seventh_by_widening(cfg):
+    # A table made before #264, its datetime2 at six digits: the source's seventh widens it, and the
+    # row read again is written with every digit.
+    _sql(cfg, "DROP TABLE IF EXISTS {s}.users")
+    _sql(cfg, "CREATE TABLE {s}.users (id int NOT NULL PRIMARY KEY, at datetime2(6))")
+    _sql(cfg, "INSERT INTO {s}.users (id, at) VALUES (1, '2024-01-02 03:04:05.123456')")
+    schema = SourceSchema(stream="users", columns={"id": "integer", "at": "timestamp(7) without time zone"})
+    _, changes = _load(cfg, [_rec({"id": 1, "at": _exact("2024-01-02 03:04:05.1234567")})], schema=schema)
+    assert {"column": "at", "change": "widened", "from": "datetime2(6)", "to": "datetime2(7)"} in changes.changes
+    assert changes.data_loss == []
+    assert _sql(cfg, "SELECT CONVERT(varchar(40), at, 121) FROM {s}.users") == [("2024-01-02 03:04:05.1234567",)]
+
+
+def test_a_six_digit_key_column_is_kept_and_its_values_cut_not_rounded(cfg):
+    # A key column can't be altered. It stays at six digits and the run records the cut; the value
+    # is cut as the source once cut it, so .9999995 stays the key already written, where CONVERT
+    # would round it into the next second and insert the row again.
+    _sql(cfg, "DROP TABLE IF EXISTS {s}.users")
+    schema = SourceSchema(stream="users", columns={"at": "timestamp without time zone", "name": "text"})
+    _load(cfg, [_rec({"at": datetime(2024, 1, 2, 3, 4, 5, 999999), "name": "a"})], schema=schema, pk=["at"])
+    seven = SourceSchema(stream="users", columns={"at": "timestamp(7) without time zone", "name": "text"})
+    result, changes = _load(
+        cfg, [_rec({"at": _exact("2024-01-02 03:04:05.9999995"), "name": "b"})], schema=seven, pk=["at"]
+    )
+    assert changes.data_loss == [
+        {
+            "column": "at",
+            "kind": "FRACTION_CUT",
+            "from": "timestamp(7) without time zone",
+            "to": "datetime2(6)",
+            "key": True,
+        }
+    ]
+    assert (result.records_inserted, result.records_updated) == (0, 1)
+    assert _sql(cfg, "SELECT CONVERT(varchar(40), at, 121), name FROM {s}.users") == [
+        ("2024-01-02 03:04:05.999999", "b")
+    ]
+
+
+def test_lossy_columns_names_a_numeric_rounded_to_its_decimal():
+    columns = {
+        "free": "numeric",
+        "fine": "numeric(12,4)",
+        "deep": "numeric(60,40)",
+        "whole": "numeric(50)",
+        "at": "timestamp(7) without time zone",
+    }
+    assert AzureSqlDestination.lossy_columns(columns, ["free"]) == [
+        {"column": "free", "kind": "NUMERIC_ROUNDED", "from": "numeric", "to": "decimal(38,18)", "key": True},
+        {"column": "deep", "kind": "NUMERIC_ROUNDED", "from": "numeric(60,40)", "to": "decimal(38,38)", "key": False},
+    ]
+
+
+def test_a_key_column_with_fewer_than_six_digits_is_cut_to_them_not_rounded(cfg):
+    # A key kept at three digits: .9999995 is .999, never rounded by CONVERT into the next second,
+    # which would be another key.
+    _sql(cfg, "DROP TABLE IF EXISTS {s}.users")
+    _sql(cfg, "CREATE TABLE {s}.users (at datetime2(3) NOT NULL PRIMARY KEY, name nvarchar(20))")
+    _sql(cfg, "INSERT INTO {s}.users (at, name) VALUES ('2024-01-02 03:04:05.999', 'a')")
+    seven = SourceSchema(stream="users", columns={"at": "timestamp(7) without time zone", "name": "text"})
+    result, changes = _load(
+        cfg, [_rec({"at": _exact("2024-01-02 03:04:05.9999995"), "name": "b"})], schema=seven, pk=["at"]
+    )
+    assert [loss["to"] for loss in changes.data_loss] == ["datetime2(3)"]
+    assert (result.records_inserted, result.records_updated) == (0, 1)
+    assert _sql(cfg, "SELECT CONVERT(varchar(40), at, 121), name FROM {s}.users") == [("2024-01-02 03:04:05.999", "b")]

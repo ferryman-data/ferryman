@@ -31,6 +31,19 @@ describe('actionLabel', () => {
 describe('detailText', () => {
   it('names the fields an update changed', () => {
     expect(detailText(event({ detail: { fields: ['name', 'config'] } }))).toBe('Changed name, config')
+    expect(
+      detailText(
+        event({
+          detail: {
+            data_loss: [
+              { column: 'at', kind: 'FRACTION_CUT', key: true },
+              { column: 'n', kind: 'NUMERIC_ROUNDED', key: false },
+            ],
+          },
+        }),
+      ),
+    ).toBe('Data loss accepted: at (seconds cut, in the key), n (rounded)')
+    expect(actionLabel('pipeline.acknowledge_data_loss')).toBe('Accepted data loss')
   })
 
   it('shows other detail as key and value', () => {

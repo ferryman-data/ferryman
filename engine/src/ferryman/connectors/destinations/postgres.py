@@ -1,3 +1,4 @@
+import dataclasses
 import hashlib
 import itertools
 import json
@@ -22,10 +23,12 @@ from ferryman.connectors.base import (
     SourceSchema,
     TableDescription,
     WriteResult,
+    data_loss,
+    fraction_digits,
 )
 from ferryman.connectors.endpoints import CONNECT_TIMEOUT_SECONDS, check_endpoint
 from ferryman.connectors.pg_schemas import MAX_IDENTIFIER_BYTES, create_schema, list_schemas
-from ferryman.enums import DeleteStrategy, TypeChangePolicy, WriteMode
+from ferryman.enums import DataLossKind, DeleteStrategy, TypeChangePolicy, WriteMode
 from ferryman.errors import PipelineConfigError
 from ferryman.records import Record
 
@@ -173,6 +176,16 @@ _FRACTIONAL_SECOND_TYPES = frozenset(
 
 def _without_precision(type_str: str) -> str:
     return re.sub(r"\(\d+\)", "", type_str).strip().lower()
+
+
+def _held(type_str: str) -> str:
+    # A source type as Postgres holds it: a time or timestamp with more fractional digits than
+    # its 6 (SQL Server's 7) is the type with its default, 6. Declared as written, Postgres cut
+    # the precision with a warning and every run found it narrower and altered it again.
+    digits = fraction_digits(type_str)
+    if digits is None or digits <= 6:
+        return type_str
+    return re.sub(r" ?\(\d+\)", "", type_str, count=1)
 
 
 _INT_DIGITS = {"smallint": 5, "integer": 10, "bigint": 19}
@@ -444,6 +457,15 @@ class PostgresDestination(BaseDestination):
         self._conn: Any = None
         self._schema = "public"
         self._control_plane = False
+
+    @classmethod
+    def lossy_columns(cls, columns: dict[str, str], key: list[str]) -> list[dict]:
+        # A time or timestamp keeps 6 fractional digits (_held); a numeric, any.
+        return [
+            data_loss(name, DataLossKind.FRACTION_CUT, src_type, _held(src_type), name in key)
+            for name, src_type in columns.items()
+            if _held(src_type) != src_type
+        ]
 
     def connect(self, config: dict) -> None:
         self._open(config, namespaces_only=False)
@@ -733,6 +755,9 @@ class PostgresDestination(BaseDestination):
                     f"source has a column named {curated}, which collides with a curated "
                     f"column Ferryman writes to the final table"
                 )
+        current_schema = dataclasses.replace(
+            current_schema, columns={name: _held(t) for name, t in current_schema.columns.items()}
+        )
         final_schema, final_table = self._locate(stream)
         final_ident = sql.Identifier(final_schema, final_table)
         # Staging stays fully nullable — CDC DELETE rows stage PK-only with the rest NULL.

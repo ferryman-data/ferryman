@@ -107,7 +107,7 @@ def test_validate_endpoint(client, user):
         "delete_strategy": "IGNORE",
         "primary_key_columns": ["id"],
     }
-    assert client.post("/pipelines/validate", json=base).json() == {"valid": True, "errors": []}
+    assert client.post("/pipelines/validate", json=base).json() == {"valid": True, "errors": [], "data_loss": []}
 
     bad = client.post("/pipelines/validate", json={**base, "primary_key_columns": []}).json()
     assert bad["valid"] is False
@@ -119,7 +119,7 @@ def test_validate_refuses_what_create_refuses(client, user):
     login(client, user)
     s, d = _connections(client)
     base = {k: v for k, v in _payload(s, d).items() if k not in ("name", "stream")}
-    assert client.post("/pipelines/validate", json=base).json() == {"valid": True, "errors": []}
+    assert client.post("/pipelines/validate", json=base).json() == {"valid": True, "errors": [], "data_loss": []}
     cases = [
         ({"read_config": {}}, "read_config.cursor_column is required for INCREMENTAL pipelines"),
         ({"schedule_config": {"interval_seconds": "900"}}, "Invalid schedule_config for FIXED_INTERVAL"),
@@ -1127,7 +1127,7 @@ def test_preflight_checks_the_source_key_against_the_live_table(client, user, li
     # "passed" and the first run ended CONFIG_ERROR.
     login(client, user)
     src, dst = _live_pair(client, live_pg, "CREATE TABLE people (id int PRIMARY KEY, name text)")
-    assert _validate(client, src, dst) == {"valid": True, "errors": []}
+    assert _validate(client, src, dst) == {"valid": True, "errors": [], "data_loss": []}
     bad = _validate(client, src, dst, primary_key_columns=["name"])
     assert bad["valid"] is False
     assert "no unique key" in bad["errors"][0]
@@ -1395,7 +1395,11 @@ def test_preflight_looks_for_the_table_in_the_chosen_namespace(client, user, liv
         "CREATE SCHEMA sales; CREATE TABLE sales.people (id int PRIMARY KEY, name text)",
     )
 
-    assert _validate(client, src, dst, read_config={"namespace": "sales"}) == {"valid": True, "errors": []}
+    assert _validate(client, src, dst, read_config={"namespace": "sales"}) == {
+        "valid": True,
+        "errors": [],
+        "data_loss": [],
+    }
     missing = _validate(client, src, dst)
     assert missing["valid"] is False and "not found" in missing["errors"][0]
 
@@ -1580,7 +1584,7 @@ def test_preflight_reports_a_destination_namespace_that_does_not_exist(client, u
 
     assert missing["valid"] is False
     assert "nope" in missing["errors"][0] and "does not exist" in missing["errors"][0]
-    assert present == {"valid": True, "errors": []}
+    assert present == {"valid": True, "errors": [], "data_loss": []}
 
 
 def test_a_target_cannot_be_changed_after_the_pipeline_exists(client, user):
@@ -2272,6 +2276,7 @@ def test_a_pipeline_never_writes_onto_the_table_it_reads(client, user, target):
         "errors": [
             "public.orders is the table this pipeline reads. Choose another table or schema.",
         ],
+        "data_loss": [],
     }
 
 
@@ -2662,14 +2667,19 @@ def test_preflight_refuses_what_create_refuses(client, user, over, refusal):
         assert (created.status_code, checked.status_code) == (422, 422)
     else:
         assert (created.status_code, created.json()["detail"]) == (400, refusal)
-        assert checked.json() == {"valid": False, "errors": [refusal]}
+        assert checked.json() == {"valid": False, "errors": [refusal], "data_loss": []}
 
 
 def test_preflight_takes_every_field_create_checks():
     from ferryman.api.schemas import PipelineCreate, PipelineValidateRequest
 
-    # A name clash is the database's to find, and a description is checked by its model alone.
-    assert set(PipelineCreate.model_fields) - set(PipelineValidateRequest.model_fields) == {"name", "description"}
+    # A name clash is the database's to find, and a description is checked by its model alone. An
+    # acknowledgement of data loss is what pre-flight answered, accepted: create saves it unchecked.
+    assert set(PipelineCreate.model_fields) - set(PipelineValidateRequest.model_fields) == {
+        "name",
+        "description",
+        "acknowledged_data_loss",
+    }
 
 
 def test_each_pipeline_s_latest_run_is_its_own_and_a_tie_goes_to_the_higher_id(client, user, api_engine):
@@ -2724,3 +2734,124 @@ def test_each_pipeline_s_latest_run_is_its_own_and_a_tie_goes_to_the_higher_id(c
     assert listed["a"]["id"] == str(high) and listed["b"]["status"] == "CANCELED"
     assert flow == listed
     assert client.get(f"/pipelines/{a['id']}").json()["last_run"]["id"] == str(high)
+
+
+SEVEN_DIGITS = {
+    "column": "at",
+    "kind": "FRACTION_CUT",
+    "from": "timestamp(7) without time zone",
+    "to": "timestamp without time zone",
+    "key": False,
+}
+
+
+def _lossy_source(mocker, columns):
+    from ferryman.connectors.base import SourceSchema
+
+    fake = mocker.Mock()
+    fake.discover.return_value = SourceSchema(stream="orders", columns=columns, primary_key=["id"], not_null={"id"})
+    fake.has_unique_key.return_value = True
+    fake.cdc_prerequisite_problems.return_value = []
+    fake.row_cap_problem.return_value = None
+    mocker.patch("ferryman.api.pipelines._connected_source", return_value=fake)
+    mocker.patch("ferryman.api.pipelines._destination_problem", return_value=None)
+    return fake
+
+
+def test_preflight_names_what_the_destination_holds_less_of(client, user, mocker):
+    # #264: a time's seventh digit, which a Postgres destination cuts to six.
+    _lossy_source(mocker, {"id": "integer", "at": "timestamp(7) without time zone", "updated_at": "timestamp"})
+    login(client, user)
+    s, d = _connections(client)
+    body = {k: v for k, v in _payload(s, d).items() if k not in ("name", "schedule_config")}
+    answer = client.post("/pipelines/validate", json=body).json()
+    assert answer == {"valid": True, "errors": [], "data_loss": [SEVEN_DIGITS]}
+    # Only the copied columns: one left out loses nothing.
+    left_out = client.post(
+        "/pipelines/validate",
+        json={**body, "read_config": {"cursor_column": "updated_at", "columns": ["id", "updated_at"]}},
+    ).json()
+    assert left_out["data_loss"] == []
+
+
+def test_create_saves_who_accepted_the_data_loss_and_audits_it(client, user):
+    login(client, user)
+    s, d = _connections(client)
+    created = client.post("/pipelines", json=_payload(s, d, acknowledged_data_loss=[SEVEN_DIGITS])).json()
+    [accepted] = created["data_loss_acknowledged"]
+    assert {k: accepted[k] for k in SEVEN_DIGITS} == SEVEN_DIGITS
+    assert accepted["by"] == user.email and accepted["at"]
+    assert created["data_loss_unacknowledged"] == []
+    event = client.get("/audit", params={"action": "pipeline.create"}).json()["items"][0]
+    assert event["detail"] == {"data_loss": [{"column": "at", "kind": "FRACTION_CUT", "key": False}]}
+
+
+def test_create_refuses_a_data_loss_of_no_kind(client, user):
+    login(client, user)
+    s, d = _connections(client)
+    bad = client.post("/pipelines", json=_payload(s, d, acknowledged_data_loss=[{**SEVEN_DIGITS, "kind": "LOST"}]))
+    assert bad.status_code == 422
+
+
+def _found(api_engine, pipeline_id, losses):
+    from sqlalchemy.orm import Session
+
+    from ferryman.db.models.pipeline import Pipeline
+
+    with Session(api_engine) as s:
+        s.get(Pipeline, uuid.UUID(pipeline_id)).data_loss_unacknowledged = losses
+        s.commit()
+
+
+def test_acknowledging_accepts_exactly_what_the_run_found(client, user, api_engine):
+    login(client, user)
+    s, d = _connections(client)
+    created = client.post("/pipelines", json=_payload(s, d)).json()
+    url = f"/pipelines/{created['id']}/data-loss/acknowledge"
+    assert client.post(url, json={"losses": [SEVEN_DIGITS]}).status_code == 409  # nothing waiting
+
+    key = {**SEVEN_DIGITS, "key": True}
+    _found(api_engine, created["id"], [key])
+    # What the caller saw is not what the run found (the column has since joined the key).
+    stale = client.post(url, json={"losses": [SEVEN_DIGITS]})
+    assert stale.status_code == 409 and "look at the pipeline again" in stale.json()["detail"]
+
+    done = client.post(url, json={"losses": [key]})
+    assert done.status_code == 200, done.text
+    assert done.json()["data_loss_unacknowledged"] == []
+    [accepted] = done.json()["data_loss_acknowledged"]
+    assert accepted["key"] is True and accepted["by"] == user.email
+    event = client.get("/audit", params={"action": "pipeline.acknowledge_data_loss"}).json()["items"][0]
+    assert event["detail"] == {"data_loss": [{"column": "at", "kind": "FRACTION_CUT", "key": True}]}
+
+
+def _sla_since(api_engine, pipeline_id):
+    from sqlalchemy.orm import Session
+
+    from ferryman.db.models.pipeline import Pipeline
+
+    with Session(api_engine) as s:
+        return s.get(Pipeline, uuid.UUID(pipeline_id)).sla_since
+
+
+def test_the_sla_counts_from_a_resume_an_enable_and_a_switch_to_sla_driven(client, user, api_engine):
+    # #252: time paused, disabled or on another schedule isn't lateness.
+    login(client, user)
+    s, d = _connections(client)
+    created = client.post("/pipelines", json=_payload(s, d)).json()
+    pid = created["id"]
+    assert _sla_since(api_engine, pid) is None
+    client.patch(f"/pipelines/{pid}", json={"schedule_type": "SLA_DRIVEN", "schedule_config": {"sla_seconds": 3600}})
+    switched = _sla_since(api_engine, pid)
+    assert switched is not None
+    client.patch(f"/pipelines/{pid}", json={"name": "renamed"})
+    assert _sla_since(api_engine, pid) == switched  # still SLA_DRIVEN: nothing begins
+    client.post(f"/pipelines/{pid}/resume")
+    assert _sla_since(api_engine, pid) == switched  # already active
+    client.post(f"/pipelines/{pid}/pause")
+    client.post(f"/pipelines/{pid}/resume")
+    resumed = _sla_since(api_engine, pid)
+    assert resumed > switched
+    client.post(f"/pipelines/{pid}/disable")
+    client.post(f"/pipelines/{pid}/enable")
+    assert _sla_since(api_engine, pid) > resumed
