@@ -1,5 +1,8 @@
+import logging
+
 import uvicorn
 
+from ferryman.api import sso
 from ferryman.api.app import create_app
 from ferryman.config import Settings
 from ferryman.logs import configure_logging
@@ -9,6 +12,7 @@ from ferryman.ops import OpsServer
 def main() -> None:
     settings = Settings()
     configure_logging(settings.log_format)
+    logging.getLogger("uvicorn.access").addFilter(sso.CallbackQueryFilter())
     # Metrics only: the API answers its probes on its own port.
     OpsServer(settings.ops_port).start()
     # No log_config: uvicorn's own (text, its own handlers) would bypass the format above, and

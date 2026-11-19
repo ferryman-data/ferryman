@@ -327,6 +327,8 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - Every request to the provider goes through `sso.fetch_json`: HTTPS only, `check_endpoint`, the address pinned, no redirects. The discovery document must name the configured issuer exactly.
   - Both routes answer with a redirect, a refusal included: `SsoRefused`'s code goes to the sign-in page (`sso_error`), its reason only to the log. A new code gets its words in `web/src/lib/sso.ts`.
   - The landing path after sign-in is a path of this app (`sso.local_path`), never a URL from the request.
+  - Compare a value from the request or a token with `sso._same` (bytes), never `secrets.compare_digest` on the strings, which raises on one that isn't ASCII.
+  - The callback's query (code and state) stays out of the API's access log (`sso.CallbackQueryFilter`, added to `uvicorn.access` in `api/__main__.py`).
   - `FERRYMAN_PASSWORD_SIGN_IN_EMAILS` keeps password sign-in for those accounts only: anyone else is answered exactly as an unknown email is (`auth.authenticate`), so the answer names no kept account.
   - Every sign-in records `auth.login` with its `method` (`password`, `sso`), through `routes/auth._sign_in`.
 - **Permissions:**

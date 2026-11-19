@@ -374,3 +374,10 @@ Notes:
   - Back-channel logout and sign-out at the provider. A user removed at the provider keeps their Ferryman session until it expires.
   - `client_secret_jwt`, `private_key_jwt` and a public client: `client_secret_basic`, or `client_secret_post` when that is all the provider lists.
 - **Checked:** the engine's tests run the whole flow against a stand-in provider that signs tokens with its own RSA key (`tests/api/test_sso.py`). **Not checked:** any real provider, the release compose file's new variables (no Docker here), and the page in a browser.
+
+## Review of #436 (Copilot): four faults in single sign-on (2026-11-19)
+
+- **An `azp` naming another client was accepted with one audience.** The check ran only for several audiences. Core 3.1.3.7 asks for both: with several audiences an `azp` must be there, and wherever one is there it must be ours. Now both.
+- **A state that isn't ASCII was a 500.** `secrets.compare_digest` raises `TypeError` on such a `str`, and the callback catches only `SsoRefused`. The state and the nonce are now compared as bytes (`sso._same`).
+- **The callback's code and state were in the access log.** uvicorn logs the path with its query. A filter on `uvicorn.access` replaces that path's query (`sso.CallbackQueryFilter`). The values work once and need the session cookie and the client secret beside them, so this is hygiene, not an open door. **Not done:** the web image's nginx logs the same address. An exact-match `location` with `access_log off` would do it, but its `proxy_pass` could not be run here (no Docker, no nginx), so it is left to the maintainer; the guide says what those logs hold.
+- **The limits page said changing a user ends their session.** Only a delete or a password reset does (`session_version`); a role change doesn't. The page now says so. Whether a role change should end sessions is a separate question, not answered here.

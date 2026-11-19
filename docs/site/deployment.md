@@ -122,6 +122,8 @@ The issuer is the address the provider's discovery document is under, `<issuer>/
 
 **Turning passwords off.** Set `FERRYMAN_PASSWORD_SIGN_IN_EMAILS` to the emails of one or two administrators. Only they can then sign in with a password, which is what gets you in when the provider is down or its settings are wrong; everyone else uses the provider, and the sign-in page shows the password form only to someone who asks for it. Give those accounts long, unique passwords and keep them somewhere safe. Passwords are not deleted: unset the variable and they work again.
 
+**Logs.** The provider sends the browser back to `/api/auth/sso/callback` with a sign-in code and a state in the address. Each works once, and neither signs anyone in without the browser's own session cookie and the client secret, but they are sign-in values. The API leaves them out of its access log. The web image's access log, and any proxy's in front of it, record the whole address: leave the query of that path out of them if those logs are widely read.
+
 **What the API needs to reach.** It reads the provider's discovery document and signing keys and exchanges the sign-in code, all over HTTPS from the API to the provider. A sign-in that ends in no session returns to the sign-in page with a short explanation; the reason is in the API's log, as a warning starting "single sign-on ended in no session".
 
 ## Health probes

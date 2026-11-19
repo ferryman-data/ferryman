@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import json
+import logging
 import time
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
@@ -250,13 +251,27 @@ def _other_key():
         lambda idp: idp.claims.update(iss="https://id.example.com/another"),
         lambda idp: idp.claims.update(aud="another-client"),
         lambda idp: idp.claims.update(aud=[CLIENT_ID, "another-client"], azp="another-client"),
+        lambda idp: idp.claims.update(aud=[CLIENT_ID, "another-client"]),
+        lambda idp: idp.claims.update(azp="another-client"),
+        lambda idp: idp.claims.update(aud=[CLIENT_ID], azp="another-client"),
         lambda idp: idp.claims.update(exp=int(time.time()) - 3600),
         lambda idp: idp.claims.update(nonce="another-sign-in's"),
         lambda idp: setattr(idp, "signing_key", _other_key()),
         # The classic confusion: a token signed with the client secret as an HMAC key.
         lambda idp: (setattr(idp, "algorithm", "HS256"), setattr(idp, "signing_key", CLIENT_SECRET.encode() * 3)),
     ],
-    ids=["issuer", "audience", "azp", "expired", "nonce", "another key", "hs256"],
+    ids=[
+        "issuer",
+        "audience",
+        "azp",
+        "several audiences and no azp",
+        "one audience, another's azp",
+        "a list of one audience, another's azp",
+        "expired",
+        "nonce",
+        "another key",
+        "hs256",
+    ],
 )
 def test_a_token_that_does_not_check_out_signs_nobody_in(sso_client, idp, user, tamper):
     query = _start(sso_client, idp)
@@ -377,3 +392,46 @@ def test_with_passwords_limited_everyone_still_signs_in_by_sso(limited_client, i
     idp.claims["email"] = member.email
     assert _finish(limited_client, idp).headers["location"] == f"{PUBLIC_URL}/"
     assert limited_client.get("/me").json()["email"] == member.email
+
+
+def test_one_audience_with_our_own_azp_is_accepted(sso_client, idp, user):
+    idp.claims["azp"] = CLIENT_ID
+    assert _finish(sso_client, idp).headers["location"] == f"{PUBLIC_URL}/"
+
+
+def test_a_state_that_is_not_ascii_is_refused_not_an_error(sso_client, idp, user):
+    # Review of #436: compare_digest raises TypeError on a non-ASCII str, which was a 500.
+    _start(sso_client, idp)
+    assert _refused(_callback(sso_client, code="the-code", state="\u00e9tat")) == "failed"
+    assert sso_client.get("/me").status_code == 401
+
+
+def test_a_nonce_that_is_not_ascii_is_refused_not_an_error(sso_client, idp, user):
+    query = _start(sso_client, idp)
+    idp.claims["nonce"] = "\u00e9"
+    assert _refused(_callback(sso_client, code="the-code", state=query["state"])) == "failed"
+
+
+def _access_line(path: str) -> str:
+    record = logging.LogRecord(
+        "uvicorn.access",
+        logging.INFO,
+        __file__,
+        1,
+        '%s - "%s %s HTTP/%s" %d',
+        ("10.0.0.1:5", "GET", path, "1.1", 303),
+        None,
+    )
+    assert sso.CallbackQueryFilter().filter(record) is True
+    return record.getMessage()
+
+
+def test_the_access_log_leaves_out_the_callback_s_code_and_state():
+    line = _access_line("/auth/sso/callback?code=the-code&state=the-state")
+    assert line == '10.0.0.1:5 - "GET /auth/sso/callback?[redacted] HTTP/1.1" 303'
+
+
+def test_the_access_log_keeps_every_other_query():
+    line = _access_line("/runs?status=FAILED")
+    assert line == '10.0.0.1:5 - "GET /runs?status=FAILED HTTP/1.1" 303'
+    assert _access_line("/auth/sso/start?next=%2Fruns").endswith('/auth/sso/start?next=%2Fruns HTTP/1.1" 303')

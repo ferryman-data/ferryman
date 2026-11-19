@@ -21,7 +21,9 @@ from ferryman.errors import PipelineConfigError, SsoRefused
 
 log = logging.getLogger(__name__)
 
-CALLBACK_PATH = "/api/auth/sso/callback"
+CALLBACK_ROUTE = "/auth/sso/callback"
+# As the browser reaches it: the web image serves the API under /api.
+CALLBACK_PATH = "/api" + CALLBACK_ROUTE
 SESSION_KEY = "sso"
 _TIMEOUT_SECONDS = 10
 _MAX_ANSWER_BYTES = 1 << 20
@@ -239,19 +241,43 @@ def _claims(provider: Provider, token: str, nonce: str) -> dict:
         )
     except jwt.PyJWTError as exc:
         raise SsoRefused(FAILED, f"the ID token was refused: {type(exc).__name__}: {exc}") from exc
-    if not secrets.compare_digest(str(claims.get("nonce", "")), nonce):
+    if not _same(str(claims.get("nonce", "")), nonce):
         raise SsoRefused(FAILED, "the ID token's nonce is not this sign-in's")
-    # OpenID Connect Core 3.1.3.7: with several audiences the token must say it was made for us.
-    if isinstance(claims.get("aud"), list) and len(claims["aud"]) > 1 and claims.get("azp") != provider.client_id:
+    # OpenID Connect Core 3.1.3.7: an azp, when the token has one, names us, and with several
+    # audiences it must have one.
+    azp = claims.get("azp")
+    several = isinstance(claims.get("aud"), list) and len(claims["aud"]) > 1
+    if (azp is not None and azp != provider.client_id) or (several and azp is None):
         raise SsoRefused(FAILED, "the ID token was issued to another client")
     return claims
+
+
+def _same(ours: str, theirs: str) -> bool:
+    # As bytes: compare_digest raises on a str that isn't ASCII, and `theirs` is the request's.
+    return secrets.compare_digest(ours.encode(), theirs.encode())
+
+
+class CallbackQueryFilter(logging.Filter):
+    # On uvicorn's access logger. The callback's query holds the provider's code and the state:
+    # each works once and neither signs anyone in alone, but they are sign-in values and the
+    # access log is read by more people than sign in.
+    def filter(self, record: logging.LogRecord) -> bool:
+        args = record.args
+        if (
+            isinstance(args, tuple)
+            and len(args) == 5
+            and isinstance(args[2], str)
+            and args[2].startswith(CALLBACK_ROUTE + "?")
+        ):
+            record.args = (*args[:2], CALLBACK_ROUTE + "?[redacted]", *args[3:])
+        return True
 
 
 def finish(
     db, provider: Provider, session: dict, *, code: str | None, state: str | None, error: str | None
 ) -> tuple[User, str]:
     pending = session.pop(SESSION_KEY, None)
-    if not isinstance(pending, dict) or not state or not secrets.compare_digest(str(pending.get("state", "")), state):
+    if not isinstance(pending, dict) or not state or not _same(str(pending.get("state", "")), state):
         raise SsoRefused(FAILED, "the answer matches no sign-in this browser started")
     if error is not None:
         raise SsoRefused(DENIED if error == "access_denied" else FAILED, "the identity provider answered with an error")
