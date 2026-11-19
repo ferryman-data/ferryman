@@ -121,7 +121,7 @@ Under **Alerts** an admin adds webhook channels. Every enabled channel hears:
 
 - a pipeline whose run **failed for good**: a configuration error, a failure with no retry left, or any failure on a paused or disabled pipeline;
 - that pipeline **recovering**, at its next successful run;
-- an `SLA_DRIVEN` pipeline whose data is older than its SLA (plus a grace of 5%, at least a minute), and its being fresh again;
+- an `SLA_DRIVEN` pipeline whose data is older than its SLA (plus a grace of 5%, at least a minute), and its being fresh again. The age counts from its last successful run, or from when it was last resumed, enabled or switched to `SLA_DRIVEN` if that is later: a pipeline back from a long pause has its SLA's time to run before it is late;
 - an **API key** two weeks from expiring.
 
 A pipeline that keeps failing alerts once, until it recovers. An alert carries only the last line of the error, never the traceback, which can hold row values, and links to the pipeline when `FERRYMAN_PUBLIC_URL` is set.

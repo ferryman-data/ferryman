@@ -91,6 +91,10 @@ class Pipeline(Base):
     # once; cleared, with a recovery alert, when it recovers. NULL is "no open alert".
     alert_failure_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
     alert_sla_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
+    # When it last began to be both ACTIVE and SLA_DRIVEN (a resume, an enable, a switch to SLA_DRIVEN):
+    # the SLA is measured from the later of this and its last successful read, so a pipeline back
+    # from a long pause isn't late the moment it returns (#252). NULL: never since it was made.
+    sla_since: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
     # Where the next run reads from instead of the last successful run's checkpoint, set from the
     # UI ("Restart from…"): {"from": "start"}, or {"from": "run", "run_id", "cursor_column",
     # "cursor_value", "completed_at"} to rewind an incremental read. It stays until a run

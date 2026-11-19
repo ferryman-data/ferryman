@@ -2823,3 +2823,35 @@ def test_acknowledging_accepts_exactly_what_the_run_found(client, user, api_engi
     assert accepted["key"] is True and accepted["by"] == user.email
     event = client.get("/audit", params={"action": "pipeline.acknowledge_data_loss"}).json()["items"][0]
     assert event["detail"] == {"data_loss": [{"column": "at", "kind": "FRACTION_CUT", "key": True}]}
+
+
+def _sla_since(api_engine, pipeline_id):
+    from sqlalchemy.orm import Session
+
+    from ferryman.db.models.pipeline import Pipeline
+
+    with Session(api_engine) as s:
+        return s.get(Pipeline, uuid.UUID(pipeline_id)).sla_since
+
+
+def test_the_sla_counts_from_a_resume_an_enable_and_a_switch_to_sla_driven(client, user, api_engine):
+    # #252: time paused, disabled or on another schedule isn't lateness.
+    login(client, user)
+    s, d = _connections(client)
+    created = client.post("/pipelines", json=_payload(s, d)).json()
+    pid = created["id"]
+    assert _sla_since(api_engine, pid) is None
+    client.patch(f"/pipelines/{pid}", json={"schedule_type": "SLA_DRIVEN", "schedule_config": {"sla_seconds": 3600}})
+    switched = _sla_since(api_engine, pid)
+    assert switched is not None
+    client.patch(f"/pipelines/{pid}", json={"name": "renamed"})
+    assert _sla_since(api_engine, pid) == switched  # still SLA_DRIVEN: nothing begins
+    client.post(f"/pipelines/{pid}/resume")
+    assert _sla_since(api_engine, pid) == switched  # already active
+    client.post(f"/pipelines/{pid}/pause")
+    client.post(f"/pipelines/{pid}/resume")
+    resumed = _sla_since(api_engine, pid)
+    assert resumed > switched
+    client.post(f"/pipelines/{pid}/disable")
+    client.post(f"/pipelines/{pid}/enable")
+    assert _sla_since(api_engine, pid) > resumed

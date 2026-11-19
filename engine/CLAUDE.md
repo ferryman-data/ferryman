@@ -301,6 +301,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
 - **A move's boundary:** every read of a past run's checkpoint (`executor._load_checkpoint`, retention's kept run, `restarts.restart_points` and `set_restart`, the edit form's saved discovery, the scheduler's `continue`) takes only runs queued since the pipeline's `moved_at` (`checkpoints.since_move`). Never read one without it.
 - **Alerts** (`alerts.py`):
   - One alert per incident, through guarded updates of `alert_failure_at` / `alert_sla_at`.
+  - The SLA is measured from the later of the last successful run's read and `sla_since`, when the pipeline last began to be ACTIVE and SLA_DRIVEN (set by a resume or an enable from another status, and by a switch to SLA_DRIVEN): time paused or on another schedule isn't lateness.
   - The dispatcher leases deliveries and sends in order per channel and pipeline.
   - Only `alerts.headline` leaves Ferryman, never a traceback.
   - A `PipelineConfigError`'s message is that headline, so it names the file, row and column and the kind of value (`json_values._kind`), never the value.

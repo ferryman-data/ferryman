@@ -710,6 +710,9 @@ def update_pipeline(session, actor, pipeline_id, payload) -> dict:
     row.read_strategy = read_strategy
     row.write_mode = write_mode
     row.delete_strategy = delete_strategy
+    if schedule_type == ScheduleType.SLA_DRIVEN and row.schedule_type != ScheduleType.SLA_DRIVEN:
+        # Its SLA counts from here, not from its last run under another schedule (#252).
+        row.sla_since = datetime.now(timezone.utc)
     row.schedule_type = schedule_type
     row.primary_key_columns = merged["primary_key_columns"]
     row.read_config = merged["read_config"]
@@ -763,6 +766,9 @@ def set_status(session, tenant_id, pipeline_id, action: str) -> dict:
     allowed_from, status = _TRANSITIONS[action]
     if row.status not in allowed_from:
         raise HTTPException(status_code=409, detail=f"Cannot {action} a {row.status.value.lower()} pipeline")
+    if status == PipelineStatus.ACTIVE and row.status != PipelineStatus.ACTIVE:
+        # Its SLA counts from here: time paused or disabled isn't lateness (#252).
+        row.sla_since = datetime.now(timezone.utc)
     row.status = status
     if action == "pause":
         # Pausing stops what the scheduler queued too (a retry, the next part of a capped read);

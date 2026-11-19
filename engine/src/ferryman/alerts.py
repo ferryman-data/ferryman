@@ -260,6 +260,7 @@ def check_sla(session: Session, now: datetime | None = None) -> None:
             Pipeline.name,
             Pipeline.schedule_config,
             Pipeline.created_at,
+            Pipeline.sla_since,
             Pipeline.alert_sla_at,
         ).where(Pipeline.status == PipelineStatus.ACTIVE, Pipeline.schedule_type == ScheduleType.SLA_DRIVEN)
     ).all()
@@ -323,7 +324,13 @@ def _check_one_sla(session: Session, p, now: datetime) -> None:
         .limit(1)
     ).one_or_none()
     as_of = _utc(last.started_at or last.queued_at) if last else None
-    age = (now - (as_of or _utc(p.created_at))).total_seconds()
+    # Measured from when the pipeline last began to be ACTIVE and SLA_DRIVEN when that is later:
+    # a pause, a stop or another schedule isn't lateness.
+    measured_from = as_of or _utc(p.created_at)
+    resumed = False
+    if p.sla_since is not None and (as_of is None or _utc(p.sla_since) > as_of):
+        measured_from, resumed = _utc(p.sla_since), True
+    age = (now - measured_from).total_seconds()
     sla = sla_seconds(p.schedule_config)
     missed = age > sla + sla_grace_seconds(sla)
     if missed and p.alert_sla_at is None:
@@ -334,16 +341,17 @@ def _check_one_sla(session: Session, p, now: datetime) -> None:
             .execution_options(synchronize_session=False)
         )
         if rows_changed(changed) == 1:
-            since = (
-                f"its last successful run read the source {_duration(age)} ago"
-                if as_of
-                else ("it has had no successful run yet")
-            )
+            if resumed:
+                why = f"it has had no successful run since it was resumed or put on its SLA {_duration(age)} ago"
+            elif as_of:
+                why = f"its last successful run read the source {_duration(age)} ago"
+            else:
+                why = "it has had no successful run yet"
             enqueue(
                 session,
                 p.tenant_id,
                 SLA_MISSED,
-                f"Ferryman: {p.name} missed its SLA of {_duration(sla)}: {since}.",
+                f"Ferryman: {p.name} missed its SLA of {_duration(sla)}: {why}.",
                 p.id,
                 p.name,
                 {"sla_seconds": sla, "data_age_seconds": int(age)},

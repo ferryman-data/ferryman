@@ -189,3 +189,11 @@ The reproduction was `DATAROUTE_WORKER_HEARTBEAT_SECONDS=9999 DATAROUTE_SECRET_K
 - **The 1.28 base no longer moves.** Docker Hub shows `nginx-unprivileged:1.28-alpine` last pushed on 2026-02-23, still 1.28.2; nginx's stable line is 1.30, and `1.30-alpine` (also `stable-alpine`) was pushed on 2026-10-19. Dependabot was told to leave nginx's minor alone, so it could not propose this, and a digest update had nothing newer to offer.
 - **So the pin is `1.30-alpine` at its digest of 2026-11-15,** and Dependabot's comment names 1.30 as the line chosen. The rule stands: the minor moves by hand. What this shows is the cost of that rule for nginx, whose stable line is replaced about once a year: when the scan fails on nginx and the pinned line has stopped moving, move the line.
 - **Not verified here:** this machine's Docker cannot pull the base, so the image was not built or scanned. CI's `web` job builds it and runs `check-image.sh` (the headers, the SPA fallback, `/api`); whether 1.30's own packages pass the scan shows only at the next release.
+
+## A pipeline's SLA counts from when it last became SLA-driven and active (2026-11-19)
+
+- **Found in** the project review (#252), by tracing the code: the SLA check measured the data's age from the last successful run alone. A pipeline with a one-hour SLA paused for a day sent "missed its SLA" within a minute of being resumed, then "within its SLA again" when its first run finished. Enabling one after a long stop, or switching one to `SLA_DRIVEN`, did the same.
+- **Chosen with the user:** fix it rather than document it. `pipelines.sla_since` is set when a pipeline begins to be both ACTIVE and SLA_DRIVEN (a resume or an enable from another status, a switch of schedule type), and the age is measured from the later of it and the last successful read. The issue noted the codebase had no pattern for such a stamp; it follows `moved_at`, a plain nullable timestamp set by the API.
+- **Set by the process's clock,** as `created_at`'s default is, which is what it is compared with; the SLA check compares with the scheduler's.
+- **Pipelines resumed before the upgrade** have none and are measured as before; their next pause and resume sets it.
+- **The alert's text** says which it measured from: "no successful run since it was resumed or put on its SLA" when the stamp is the later.
