@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.30.0](https://github.com/ferryman-data/ferryman/compare/v0.29.5...v0.30.0) (2026-11-19)
+
+
+### Features
+
+* sign in through an OpenID Connect provider ([0c37473](https://github.com/ferryman-data/ferryman/commit/0c37473ba37e631b5cef2ca54870c9017bdacc17)), closes [#422](https://github.com/ferryman-data/ferryman/issues/422)
+
+
+### Bug fixes
+
+* answer the review of [#436](https://github.com/ferryman-data/ferryman/issues/436) ([5c598bf](https://github.com/ferryman-data/ferryman/commit/5c598bff0f6666ceba4a0ef3c9779d433b4eddc3))
+* the web image's access log leaves out the single sign-on callback's code and state ([fc388d2](https://github.com/ferryman-data/ferryman/commit/fc388d2786531c2ce3af8d4b41ab5cac4d750bf8))
+
 ## [0.29.5](https://github.com/ferryman-data/ferryman/compare/v0.29.4...v0.29.5) (2026-11-19)
 
 
