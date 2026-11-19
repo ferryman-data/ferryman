@@ -650,6 +650,46 @@ describe('Wizard cursor column', () => {
     expect(create.mock.calls[0][0].acknowledged_data_loss).toEqual([loss])
   })
 
+  it('waits for pre-flight before creating: what the destination loses is not known until then', async () => {
+    let answer: (r: { valid: boolean; errors: string[] }) => void = () => {}
+    vi.spyOn(api, 'validatePipeline').mockImplementation(() => new Promise((resolve) => (answer = resolve)))
+    const create = vi.spyOn(api, 'createPipeline').mockResolvedValue({} as never)
+    await toBehaviorStep('sql-src')
+    await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(screen.getByText('Next'))
+    expect(await screen.findByText('Waiting for the pre-flight check.')).toBeInTheDocument()
+    fireEvent.click(screen.getByText('Create pipeline'))
+    expect(create).not.toHaveBeenCalled()
+    await act(async () => answer({ valid: true, errors: [] }))
+    fireEvent.click(screen.getByText('Create pipeline'))
+    await waitFor(() => expect(create).toHaveBeenCalled())
+  })
+
+  it('asks again when a later answer to the same request names more data loss', async () => {
+    const one = {
+      column: 'id',
+      kind: 'FRACTION_CUT' as const,
+      from: 'timestamp(7) without time zone',
+      to: 'timestamp without time zone',
+      key: true,
+    }
+    const two = { ...one, column: 'amount', kind: 'NUMERIC_ROUNDED' as const, key: false }
+    const validate = vi
+      .spyOn(api, 'validatePipeline')
+      .mockResolvedValueOnce({ valid: true, errors: [], data_loss: [one] })
+      .mockResolvedValue({ valid: true, errors: [], data_loss: [one, two] })
+    await toBehaviorStep('sql-src')
+    await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(screen.getByText('Next'))
+    fireEvent.click(await screen.findByRole('switch', { name: 'Accept the data loss' }))
+    expect(screen.queryByText('Accept the data loss to create the pipeline.')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByText('Back'))
+    fireEvent.click(screen.getByText('Next'))
+    await waitFor(() => expect(validate).toHaveBeenCalledTimes(2))
+    expect(await screen.findByText('Accept the data loss to create the pipeline.')).toBeInTheDocument()
+    expect(screen.getByRole('switch', { name: 'Accept the data loss' })).not.toBeChecked()
+  })
+
   // A table with no cursor columns can't be followed (a Delta table with no
   // column that orders).
   it('does not offer INCREMENTAL for a table that has no cursor column', async () => {

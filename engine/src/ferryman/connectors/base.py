@@ -37,12 +37,19 @@ class ExactTime(time):
     text: str
 
 
+_FRACTION = re.compile(r"\.(\d+)")
+
+
 def exact_text(value: datetime | time, digits: int) -> str:
-    # The value as ISO 8601 text with at most `digits` fractional digits, cut, never rounded.
-    text = getattr(value, "text", None)
-    if text is None or digits <= 6:
-        return value.isoformat()
-    return text
+    # The value as ISO 8601 text with at most `digits` fractional digits, cut, never rounded: every
+    # digit it has (`text`) when the column keeps them, fewer for a column that keeps fewer, which
+    # would otherwise round them into another value (.9999995 into the next second).
+    text = getattr(value, "text", None) or value.isoformat()
+    m = _FRACTION.search(text)
+    if m is None:
+        return text
+    kept = m.group(1)[:digits]
+    return text[: m.start()] + (f".{kept}" if kept else "") + text[m.end() :]
 
 
 _FRACTION_TYPES = ("timestamp", "time")

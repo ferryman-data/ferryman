@@ -197,3 +197,4 @@ The reproduction was `DATAROUTE_WORKER_HEARTBEAT_SECONDS=9999 DATAROUTE_SECRET_K
 - **Set by the process's clock,** as `created_at`'s default is, which is what it is compared with; the SLA check compares with the scheduler's.
 - **Pipelines resumed before the upgrade** have none and are measured as before; their next pause and resume sets it.
 - **The alert's text** says which it measured from: "no successful run since it was resumed or put on its SLA" when the stamp is the later.
+- **Review of #438 (Copilot):** an SLA alert open when the pipeline was paused and resumed between two checks (or moved off `SLA_DRIVEN` and back) was never closed by the pause, and with the SLA counting afresh the next check sent "within its SLA again" with no new run. An alert raised before `sla_since` now closes without a word, as a pause's does.

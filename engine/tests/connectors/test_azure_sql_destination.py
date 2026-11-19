@@ -1543,3 +1543,18 @@ def test_lossy_columns_names_a_numeric_rounded_to_its_decimal():
         {"column": "free", "kind": "NUMERIC_ROUNDED", "from": "numeric", "to": "decimal(38,18)", "key": True},
         {"column": "deep", "kind": "NUMERIC_ROUNDED", "from": "numeric(60,40)", "to": "decimal(38,38)", "key": False},
     ]
+
+
+def test_a_key_column_with_fewer_than_six_digits_is_cut_to_them_not_rounded(cfg):
+    # A key kept at three digits: .9999995 is .999, never rounded by CONVERT into the next second,
+    # which would be another key.
+    _sql(cfg, "DROP TABLE IF EXISTS {s}.users")
+    _sql(cfg, "CREATE TABLE {s}.users (at datetime2(3) NOT NULL PRIMARY KEY, name nvarchar(20))")
+    _sql(cfg, "INSERT INTO {s}.users (at, name) VALUES ('2024-01-02 03:04:05.999', 'a')")
+    seven = SourceSchema(stream="users", columns={"at": "timestamp(7) without time zone", "name": "text"})
+    result, changes = _load(
+        cfg, [_rec({"at": _exact("2024-01-02 03:04:05.9999995"), "name": "b"})], schema=seven, pk=["at"]
+    )
+    assert [loss["to"] for loss in changes.data_loss] == ["datetime2(3)"]
+    assert (result.records_inserted, result.records_updated) == (0, 1)
+    assert _sql(cfg, "SELECT CONVERT(varchar(40), at, 121), name FROM {s}.users") == [("2024-01-02 03:04:05.999", "b")]

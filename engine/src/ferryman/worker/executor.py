@@ -331,12 +331,20 @@ class RunExecutor:
                 state, prior_cursor_value = _full_read(pipeline, state), None
                 source.discovery_position = None
             # What the destination holds less of (#264) that nobody accepted: kept on the pipeline,
-            # whose page asks for it to be acknowledged. The run writes as it always has.
+            # whose page asks for it to be acknowledged. The run writes as it always has. Read from
+            # the row, locked until the RUNNING commit below, never from the run's copy: an
+            # acknowledgement saved since the run began (which locks the row too) would otherwise
+            # be written back as unacknowledged.
+            accepted, waiting = self._session.execute(
+                sa.select(Pipeline.data_loss_acknowledged, Pipeline.data_loss_unacknowledged)
+                .where(Pipeline.id == pipeline.id)
+                .with_for_update()
+            ).one()
             losses = data_loss.unacknowledged(
                 data_loss.found(destination, copied.columns, pipeline.primary_key_columns, prepared.data_loss),
-                pipeline.data_loss_acknowledged,
+                accepted,
             )
-            if not data_loss.same(losses, pipeline.data_loss_unacknowledged):
+            if not data_loss.same(losses, waiting):
                 self._session.execute(
                     sa.update(Pipeline)
                     .where(Pipeline.id == pipeline.id)

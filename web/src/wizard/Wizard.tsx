@@ -483,8 +483,11 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   // What the destination would hold less of (#264), and whether the user accepted it for this
   // very request: a change to what pre-flight is asked about asks again.
   const dataLoss = validation?.data_loss ?? []
+  // Accepted for this request and this very list: a second answer to the same request (Back, then
+  // Next) can name more, which nobody has seen.
+  const lossKey = preflightKey !== null ? `${preflightKey}\u0000${JSON.stringify(dataLoss)}` : null
   const [lossAcceptedFor, setLossAcceptedFor] = useState<string | null>(null)
-  const lossAccepted = preflightKey !== null && lossAcceptedFor === preflightKey
+  const lossAccepted = lossKey !== null && lossAcceptedFor === lossKey
 
   // Choices made for one source/table don't carry over to another: the primary key and
   // cursor name columns of the old table, and the new source may not support the read
@@ -825,6 +828,9 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     return (
       retryProblem(maxRetries, retryDelaySeconds) ??
       (name.trim() ? null : 'Give the pipeline a name.') ??
+      // Until pre-flight answers, what the destination would lose is unknown: a pipeline created
+      // then was made with nothing shown. A check that couldn't run answers too, and doesn't hold.
+      (preflightKey !== null && answered === null ? 'Waiting for the pre-flight check.' : null) ??
       (dataLoss.length > 0 && !lossAccepted ? 'Accept the data loss to create the pipeline.' : null)
     )
   }
@@ -1029,7 +1035,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           validation={validation}
           validationWarning={validationWarning}
           lossAccepted={lossAccepted}
-          onLossAccepted={(accepted) => setLossAcceptedFor(accepted ? preflightKey : null)}
+          onLossAccepted={(accepted) => setLossAcceptedFor(accepted ? lossKey : null)}
           onScheduleType={setScheduleType}
           onInterval={setIntervalSeconds}
           onSla={setSlaSeconds}

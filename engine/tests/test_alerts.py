@@ -445,6 +445,26 @@ def test_a_pipeline_back_from_a_long_pause_is_not_late_until_its_sla_has_passed_
     )
 
 
+def test_an_sla_alert_from_before_a_resume_closes_without_a_word(session, tenant):
+    # Paused and resumed between two checks: the pause never showed, and the SLA counting afresh
+    # would have sent "within its SLA again" with no new run.
+    p = _sla_pipeline(session, tenant, sla=3600)
+    _channel(session, tenant)
+    _success(session, p, minutes_ago=200)
+    check_sla(session)
+    assert [d.event for d in _deliveries(session)] == [SLA_MISSED]
+    session.execute(
+        sa.update(Pipeline)
+        .where(Pipeline.id == p.id)
+        .values(sla_since=datetime.now(timezone.utc) + timedelta(seconds=1))
+    )
+    session.commit()
+    check_sla(session)
+    session.expire_all()
+    assert session.get(Pipeline, p.id).alert_sla_at is None
+    assert [d.event for d in _deliveries(session)] == [SLA_MISSED]
+
+
 def test_a_success_after_the_resume_is_what_the_sla_counts_from(session, tenant):
     now = datetime.now(timezone.utc)
     p = _sla_pipeline(session, tenant, sla=3600, sla_since=now - timedelta(hours=5))

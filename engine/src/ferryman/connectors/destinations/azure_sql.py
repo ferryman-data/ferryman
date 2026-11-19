@@ -380,8 +380,8 @@ class AzureSqlDestination(BaseDestination):
         self._schema = "dbo"
         # The staging app locks this session holds, released on close.
         self._locks: set[str] = set()
-        # Per staging table, the final table's time columns that keep more than six fractional
-        # digits, with how many (prepare_staging_table): write_staging writes those whole.
+        # Per staging table, the final table's time columns and the fractional digits each keeps
+        # (prepare_staging_table): write_staging cuts a value to them, as CONVERT would round it.
         self._digits: dict[str, dict[str, int]] = {}
 
     @classmethod
@@ -677,7 +677,7 @@ class AzureSqlDestination(BaseDestination):
             self._digits[staging_table] = {
                 name: int(_params(info["type"])[0])
                 for name, info in self._columns(schema, table).items()
-                if _base(info["type"]) in _FRACTIONAL and int(_params(info["type"])[0]) > 6
+                if _base(info["type"]) in _FRACTIONAL
             }
             return changes
         except BaseException:

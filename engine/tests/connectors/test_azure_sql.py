@@ -1698,3 +1698,11 @@ def test_a_change_tracking_read_keeps_seven_digits_in_a_change_and_a_deleted_key
         ("DELETE", "2024-01-02T03:04:05.1234568"),
         ("UPDATE", "2024-01-02T03:04:05.1234567"),
     ]
+
+
+def test_exact_text_cuts_to_fewer_digits_and_never_rounds():
+    value = _exact_value("2024-01-02 03:04:05.9999995 +01:00")
+    assert exact_text(value, 3) == "2024-01-02T03:04:05.999+01:00"
+    assert exact_text(value, 0) == "2024-01-02T03:04:05+01:00"
+    assert exact_text(datetime(2024, 1, 2, 3, 4, 5, 999999), 3) == "2024-01-02T03:04:05.999"
+    assert exact_text(datetime(2024, 1, 2, 3, 4, 5), 3) == "2024-01-02T03:04:05"

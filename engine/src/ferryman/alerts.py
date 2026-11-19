@@ -242,12 +242,18 @@ def sla_grace_seconds(sla: int) -> int:
 
 def check_sla(session: Session, now: datetime | None = None) -> None:
     now = now or datetime.now(timezone.utc)
-    # A pipeline paused, disabled or moved off SLA_DRIVEN closes its SLA alert without a word.
+    # A pipeline paused, disabled or moved off SLA_DRIVEN closes its SLA alert without a word, and so
+    # does one that came back to it since the alert (sla_since): a pause and resume between two
+    # checks is still a pause, and its SLA counts afresh, so "within its SLA again" would be untrue.
     session.execute(
         sa.update(Pipeline)
         .where(
             Pipeline.alert_sla_at.is_not(None),
-            sa.or_(Pipeline.status != PipelineStatus.ACTIVE, Pipeline.schedule_type != ScheduleType.SLA_DRIVEN),
+            sa.or_(
+                Pipeline.status != PipelineStatus.ACTIVE,
+                Pipeline.schedule_type != ScheduleType.SLA_DRIVEN,
+                sa.and_(Pipeline.sla_since.is_not(None), Pipeline.sla_since > Pipeline.alert_sla_at),
+            ),
         )
         .values(alert_sla_at=None)
         .execution_options(synchronize_session=False)

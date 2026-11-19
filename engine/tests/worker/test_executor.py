@@ -2494,6 +2494,30 @@ def test_data_loss_nobody_accepted_is_kept_on_the_pipeline_and_the_run_still_wri
     assert key == pipeline.primary_key_columns and "id" in copied
 
 
+def test_a_run_reads_acknowledgements_saved_since_it_began(session, tenant):
+    # The run's copy of the pipeline is from its start; one accepted meanwhile stays accepted.
+    pipeline, first, sc, dc = _make_full_pipeline(session, tenant)
+    cut = {"column": "at", "kind": "FRACTION_CUT", "from": "timestamp(7) without time zone", "to": "x", "key": True}
+    fake_dst = fake_destination(written=WriteResult(records_written=1, records_skipped=0))
+    fake_dst.lossy_columns.return_value = [cut]
+
+    def accepted_meanwhile(*args, **kwargs):
+        session.execute(
+            sa.update(Pipeline)
+            .where(Pipeline.id == pipeline.id)
+            .values(data_loss_acknowledged=[{**cut, "by": "a@example.com", "at": "2026-11-19T00:00:00+00:00"}])
+        )
+        return SchemaChanges()
+
+    fake_dst.prepare_staging_table.side_effect = accepted_meanwhile
+    registry = MagicMock()
+    registry.get_destination.return_value = fake_dst
+    registry.get_source.return_value = _make_fake_source()
+    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=100).execute(first.id)
+    session.refresh(pipeline)
+    assert pipeline.data_loss_unacknowledged is None
+
+
 @pytest.mark.parametrize("failing", ["cleanup_stale_staging_tables", "drop_slots"])
 def test_a_failing_cleanup_keeps_the_columns_no_longer_in_the_source(session, tenant, failing):
     pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
