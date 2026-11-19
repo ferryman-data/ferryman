@@ -217,3 +217,87 @@ def test_the_old_name_check_names_each_variable_left(monkeypatch):
     monkeypatch.setenv("DATAROUTE_DB_URL", "postgresql://localhost/dataroute")
     with pytest.raises(ValueError, match="DATAROUTE_DB_URL"):
         refuse_old_names()
+
+
+def _sso(monkeypatch, **overrides):
+    values = {
+        "FERRYMAN_OIDC_ISSUER": "https://id.example.com",
+        "FERRYMAN_OIDC_CLIENT_ID": "client",
+        "FERRYMAN_OIDC_CLIENT_SECRET": "secret",
+        "FERRYMAN_PUBLIC_URL": "https://ferryman.example.com",
+        **overrides,
+    }
+    for name, value in values.items():
+        if value is None:
+            monkeypatch.delenv(name, raising=False)
+        else:
+            monkeypatch.setenv(name, value)
+
+
+def test_single_sign_on_is_off_by_default_and_everyone_may_use_a_password():
+    s = Settings()
+    assert s.oidc_issuer is None and s.password_sign_in_emails is None
+    assert s.oidc_name == "single sign-on"
+
+
+def test_single_sign_on_settings_are_read(monkeypatch):
+    _sso(monkeypatch, FERRYMAN_OIDC_NAME="Okta")
+    s = Settings()
+    assert (s.oidc_issuer, s.oidc_client_id, s.oidc_client_secret, s.oidc_name) == (
+        "https://id.example.com",
+        "client",
+        "secret",
+        "Okta",
+    )
+
+
+@pytest.mark.parametrize("missing", ["FERRYMAN_OIDC_ISSUER", "FERRYMAN_OIDC_CLIENT_ID", "FERRYMAN_OIDC_CLIENT_SECRET"])
+def test_single_sign_on_needs_its_three_settings_together(monkeypatch, missing):
+    _sso(monkeypatch, **{missing: None})
+    with pytest.raises(ValidationError, match="together"):
+        Settings()
+
+
+def test_the_issuer_must_be_https(monkeypatch):
+    _sso(monkeypatch, FERRYMAN_OIDC_ISSUER="http://id.example.com")
+    with pytest.raises(ValidationError, match="https://"):
+        Settings()
+
+
+def test_single_sign_on_needs_the_public_url_it_sends_the_browser_back_to(monkeypatch):
+    _sso(monkeypatch, FERRYMAN_PUBLIC_URL=None)
+    with pytest.raises(ValidationError, match="public_url"):
+        Settings()
+
+
+def test_the_emails_kept_for_password_sign_in_are_read_as_stored_emails_are(monkeypatch):
+    _sso(monkeypatch, FERRYMAN_PASSWORD_SIGN_IN_EMAILS=" Admin@Example.com ,ops@example.com,")
+    assert Settings().password_sign_in_emails == ["admin@example.com", "ops@example.com"]
+
+
+def test_limiting_passwords_without_single_sign_on_would_lock_everyone_else_out(monkeypatch):
+    monkeypatch.setenv("FERRYMAN_PASSWORD_SIGN_IN_EMAILS", "admin@example.com")
+    with pytest.raises(ValidationError, match="needs single sign-on"):
+        Settings()
+
+
+def test_an_empty_list_of_kept_emails_is_refused_not_read_as_nobody(monkeypatch):
+    _sso(monkeypatch, FERRYMAN_PASSWORD_SIGN_IN_EMAILS=" , ")
+    with pytest.raises(ValidationError, match="at least one email"):
+        Settings()
+
+
+def test_a_bad_single_sign_on_setting_does_not_print_the_client_secret(monkeypatch):
+    _sso(monkeypatch, FERRYMAN_OIDC_CLIENT_SECRET="do-not-print-me", FERRYMAN_PUBLIC_URL=None)
+    with pytest.raises(ValidationError) as failure:
+        Settings()
+    assert "do-not-print-me" not in str(failure.value)
+
+
+def test_single_sign_on_settings_passed_empty_are_unset(monkeypatch):
+    # docker-compose.release.yml passes each one whether or not .env names it.
+    for name in ("FERRYMAN_OIDC_ISSUER", "FERRYMAN_OIDC_CLIENT_ID", "FERRYMAN_OIDC_CLIENT_SECRET"):
+        monkeypatch.setenv(name, "")
+    monkeypatch.setenv("FERRYMAN_PASSWORD_SIGN_IN_EMAILS", "")
+    s = Settings()
+    assert not s.oidc_issuer and s.password_sign_in_emails is None

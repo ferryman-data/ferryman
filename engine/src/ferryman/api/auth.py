@@ -8,7 +8,7 @@ from ferryman.db.models.tenant import Tenant
 from ferryman.db.models.user import User
 
 
-def authenticate(session, throttle, client_host: str, payload) -> User:
+def authenticate(session, throttle, client_host: str, payload, password_emails: frozenset[str] | None = None) -> User:
     key = (client_host, payload.email)
     retry_after = throttle.take(key)
     if retry_after is not None:
@@ -18,6 +18,10 @@ def authenticate(session, throttle, client_host: str, payload) -> User:
             headers={"Retry-After": str(retry_after)},
         )
     user = session.scalar(select(User).where(User.email == payload.email))
+    # Password sign-in kept for a few accounts only (password_sign_in_emails): anyone else is
+    # answered as an unknown email is, at the same cost, so the answer names no kept account.
+    if password_emails is not None and payload.email not in password_emails:
+        user = None
     # An unknown email still pays for a hash check, or its speed tells which emails exist.
     valid = verify_password(user.password_hash if user else DUMMY_HASH, payload.password)
     if user is None or not valid:

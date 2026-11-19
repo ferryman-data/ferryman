@@ -8,10 +8,12 @@ from pydantic import BaseModel
 from ferryman.api.app import create_app
 
 _ROUTES = Path(__file__).resolve().parents[2] / "src/ferryman/api/routes"
-# Routes that answer with a bare Response (204, or 200 + warnings) instead of a body model.
+# Routes that answer with a bare Response (204, 200 + warnings, or a redirect) instead of a body model.
 _NO_BODY = {
     ("POST", "/auth/logout"),
     ("PUT", "/me/password"),
+    ("GET", "/auth/sso/start"),
+    ("GET", "/auth/sso/callback"),
     ("DELETE", "/connections/{conn_id}"),
     ("DELETE", "/pipelines/{pipeline_id}"),
     ("DELETE", "/users/{user_id}"),

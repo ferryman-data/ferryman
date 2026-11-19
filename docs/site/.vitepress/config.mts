@@ -29,6 +29,11 @@ export default defineConfig({
     // one (FERRYMAN_SECRET_<NAME>) is shown as written, never read as HTML, which Vue then fails
     // to compile.
     config(md) {
+      // A copied example names the release this guide was built from. The pages say X.Y.Z, as
+      // .env.example does, so they read right on GitHub and the version is still written nowhere.
+      md.core.ruler.before('normalize', 'release-version', (state) => {
+        state.src = state.src.replace(/(FERRYMAN_VERSION=|ferryman-api:)X\.Y\.Z/g, `$1${version}`)
+      })
       for (const rule of ['html_inline', 'html_block'] as const) {
         const render = md.renderer.rules[rule]!
         md.renderer.rules[rule] = (tokens, idx, options, env, self) =>

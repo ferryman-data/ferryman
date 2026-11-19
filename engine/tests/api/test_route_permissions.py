@@ -89,7 +89,15 @@ AUTHENTICATED_ONLY = {
     ("GET", "/catalog/options"),
 }
 # Needs nothing: signing in and out, and the probes.
-OPEN = {("POST", "/auth/login"), ("POST", "/auth/logout"), ("GET", "/livez"), ("GET", "/readyz")}
+OPEN = {
+    ("POST", "/auth/login"),
+    ("POST", "/auth/logout"),
+    ("GET", "/auth/methods"),
+    ("GET", "/auth/sso/start"),
+    ("GET", "/auth/sso/callback"),
+    ("GET", "/livez"),
+    ("GET", "/readyz"),
+}
 
 
 def _gate(route):

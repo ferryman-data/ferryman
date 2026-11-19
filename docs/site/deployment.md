@@ -32,7 +32,7 @@ The images run as an unprivileged user (uid 10001) and start their process direc
 Put an `.env` file beside it. [`.env.example`](https://github.com/ferryman-data/ferryman/blob/master/.env.example) is one to copy, with every variable and how to generate each secret:
 
 ```bash
-FERRYMAN_VERSION=0.21.0
+FERRYMAN_VERSION=X.Y.Z
 POSTGRES_PASSWORD=
 FERRYMAN_SECRET_KEY=
 FERRYMAN_API_SESSION_SECRET=
@@ -41,9 +41,9 @@ FERRYMAN_PUBLIC_URL=https://ferryman.example.com
 
 | Variable | What to set |
 |---|---|
-| `FERRYMAN_VERSION` | The release to run, as `X.Y.Z`. All four images take it. |
+| `FERRYMAN_VERSION` | The release to run, as `X.Y.Z`: the newest is on the [releases page](https://github.com/ferryman-data/ferryman/releases). All four images take it. |
 | `POSTGRES_PASSWORD` | The password of the Postgres the file starts. It goes into `FERRYMAN_DB_URL`, so use letters and digits only (`openssl rand -hex 24`). Postgres reads it only when the volume is first created. |
-| `FERRYMAN_SECRET_KEY` | A Fernet key: `docker run --rm --platform linux/amd64 ghcr.io/ferryman-data/ferryman-api:0.21.0 python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`. Keep a copy somewhere else: without it, no stored connection password can be read. |
+| `FERRYMAN_SECRET_KEY` | A Fernet key: `docker run --rm --platform linux/amd64 ghcr.io/ferryman-data/ferryman-api:X.Y.Z python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`. Keep a copy somewhere else: without it, no stored connection password can be read. |
 | `FERRYMAN_API_SESSION_SECRET` | A private random value (`openssl rand -hex 32`). |
 | `FERRYMAN_PUBLIC_URL` | Optional. Where people open the web app, so alerts link to their pipeline. |
 | `FERRYMAN_HTTP_PORT` | Optional. The port the web image is published on, on `127.0.0.1` only (`8080`). |
@@ -107,6 +107,24 @@ The API sends the last three on everything it answers, through this proxy or on 
 - **`Strict-Transport-Security` is your TLS proxy's to send.** The image speaks plain http behind it and can't know the site is reached over https. If you serve the built files from your own server instead of this image, send the same headers; they are in `web/security-headers.conf`.
 
 `web/check-image.sh` builds the image and checks these behaviors against a stub API; CI runs it.
+
+## Single sign-on
+
+People can sign in through an OpenID Connect provider (Microsoft Entra ID, Okta, Google, Keycloak and others) as well as, or instead of, with a password. SAML is not supported.
+
+1. **Register Ferryman with the provider** as a web application that uses the authorization code flow and has a client secret. Its redirect URI is your public URL followed by `/api/auth/sso/callback`, for example `https://ferryman.example.com/api/auth/sso/callback`. It asks for the `openid` and `email` scopes.
+2. **Set these on the API** ([Configuration](./configuration.md)): `FERRYMAN_OIDC_ISSUER`, `FERRYMAN_OIDC_CLIENT_ID`, `FERRYMAN_OIDC_CLIENT_SECRET`, and `FERRYMAN_PUBLIC_URL` if it isn't set there already. `FERRYMAN_OIDC_NAME` names the provider on the sign-in button. With `docker-compose.release.yml`, put them in `.env`.
+3. **Restart the API.** The sign-in page now offers **Sign in with** the provider beside the password form.
+
+The issuer is the address the provider's discovery document is under, `<issuer>/.well-known/openid-configuration`, written exactly as that document's `issuer` names it: `https://login.microsoftonline.com/<tenant id>/v2.0` for Microsoft Entra ID, `https://<your domain>.okta.com` for Okta, `https://accounts.google.com` for Google. Use the issuer of your own tenant or organization, never one shared by every customer of the provider: anyone the issuer signs in with a matching email becomes that user.
+
+**Who can sign in.** Someone signs in when a Ferryman user already has the email the provider gives for them, compared without case. Nothing creates a user or changes a role from the provider: add people under **Users** first, with the role they should have. Someone the provider signs in who has no user is told to ask an administrator. A provider that says an email is unverified (`email_verified: false`) is refused; one that doesn't say, as Microsoft Entra ID doesn't, is taken at its word.
+
+**Turning passwords off.** Set `FERRYMAN_PASSWORD_SIGN_IN_EMAILS` to the emails of one or two administrators. Only they can then sign in with a password, which is what gets you in when the provider is down or its settings are wrong; everyone else uses the provider, and the sign-in page shows the password form only to someone who asks for it. Give those accounts long, unique passwords and keep them somewhere safe. Passwords are not deleted: unset the variable and they work again.
+
+**Logs.** The provider sends the browser back to `/api/auth/sso/callback` with a sign-in code and a state in the address. Each works once, and neither signs anyone in without the browser's own session cookie and the client secret, but they are sign-in values. The API and the web image both leave them out of their access logs, which record that request by its path alone. A proxy of your own in front of the web image records the whole address unless you tell it otherwise: leave the query of that path out of its log if that log is widely read.
+
+**What the API needs to reach.** It reads the provider's discovery document and signing keys and exchanges the sign-in code, all over HTTPS from the API to the provider. A sign-in that ends in no session returns to the sign-in page with a short explanation; the reason is in the API's log, as a warning starting "single sign-on ended in no session".
 
 ## Health probes
 

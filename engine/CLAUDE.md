@@ -320,6 +320,17 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - `current_user` serves only `/me`, `/me/password` and logout; an API key gets 403 there.
   - Your own password changes only through `PUT /me/password`, which asks for the current one, shares the sign-in limit and ends every session, this one included (never rotate a session's cookie); the admin reset refuses your own account (409).
   - Every route is listed in `tests/api/test_route_permissions.py`.
+- **Single sign-on** (`api/sso.py`, OpenID Connect, off until `FERRYMAN_OIDC_ISSUER` is set):
+  - Authorization code flow with PKCE, state and nonce, kept in the session cookie between `/auth/sso/start` and `/auth/sso/callback`; the state works once.
+  - It signs in only a user that exists, matched by email as stored. Never create a user or set a role from a claim, and never match an email the provider says is unverified.
+  - An ID token is checked with PyJWT against the provider's keys: signature, issuer, audience, expiry, nonce, and `azp` with several audiences. Asymmetric algorithms only (`_ALGORITHMS`): never `HS*` or `none`.
+  - Every request to the provider goes through `sso.fetch_json`: HTTPS only, `check_endpoint`, the address pinned, no redirects. The discovery document must name the configured issuer exactly.
+  - Both routes answer with a redirect, a refusal included: `SsoRefused`'s code goes to the sign-in page (`sso_error`), its reason only to the log. A new code gets its words in `web/src/lib/sso.ts`.
+  - The landing path after sign-in is a path of this app (`sso.local_path`), never a URL from the request.
+  - Compare a value from the request or a token with `sso._same` (bytes), never `secrets.compare_digest` on the strings, which raises on one that isn't ASCII.
+  - The callback's query (code and state) stays out of the API's access log (`sso.CallbackQueryFilter`, added to `uvicorn.access` in `api/__main__.py`) and the web image's (`web/nginx.conf.template`).
+  - `FERRYMAN_PASSWORD_SIGN_IN_EMAILS` keeps password sign-in for those accounts only: anyone else is answered exactly as an unknown email is (`auth.authenticate`), so the answer names no kept account.
+  - Every sign-in records `auth.login` with its `method` (`password`, `sso`), through `routes/auth._sign_in`.
 - **Permissions:**
   - They live in `permissions.py` (catalog, `DESCRIPTIONS`, `IMPLIES`, built-in roles) and are read from the database on every request.
   - Built-in roles are closed under `IMPLIES`.
@@ -368,4 +379,4 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
 - A field pipeline create checks goes in `schemas._PipelineSpec`, which `PipelineCreate` and `PipelineValidateRequest` share, and its check in both `create_pipeline` and `validate_pipeline`: pre-flight never passes a body create refuses.
 - `/test`, `/streams`, `/schema` and pipeline delete resolve secrets through `secrets.resolve_stored` (the `db_then_env_resolver` policy), inside their `try`, and close their connector with `connectors/base.close_quietly`.
 - The API image carries the connector drivers, because it connects for `/test`, `/streams` and `/schema`.
-- `fastapi`, `uvicorn[standard]`, `argon2-cffi` and `itsdangerous` are both the `[api]` extra and dev dependencies.
+- `fastapi`, `uvicorn[standard]`, `argon2-cffi`, `itsdangerous` and `pyjwt` are both the `[api]` extra and dev dependencies.

@@ -22,6 +22,18 @@ Before the rename to Ferryman the prefix was `DATAROUTE_`. Those names are never
 | `FERRYMAN_TRUSTED_PROXIES` | `127.0.0.1` | Comma-separated addresses or ranges of the proxies in front of the API (the web image, a load balancer, an ingress), whose `X-Forwarded-For` it believes. List every hop: the client is the first address, from the right, that isn't one of them, and it is what the sign-in limit and API keys' allowed addresses judge. Left at the default behind a proxy, every client looks like the proxy. Never list a range clients can send from, or they can claim any address. |
 | `FERRYMAN_API_KEY_RATE_LIMIT` | `600` | Requests one API key may make a minute, counted by each API process, so N replicas allow up to N times this. `0` turns the limit off; at most `10000`. |
 
+**Single sign-on (API)**
+
+All unset by default: people sign in with an email and a password. [Single sign-on](./deployment.md#single-sign-on) has the steps.
+
+| Variable | Default | Notes |
+|---|---|---|
+| `FERRYMAN_OIDC_ISSUER` | none | The OpenID Connect provider's issuer, starting with `https://` and written exactly as the provider's discovery document names it, a trailing slash included. Setting it turns single sign-on on; it needs the next two and `FERRYMAN_PUBLIC_URL`, or the API refuses to start. |
+| `FERRYMAN_OIDC_CLIENT_ID` | none | The client registered with the provider for Ferryman. |
+| `FERRYMAN_OIDC_CLIENT_SECRET` | none | That client's secret. Keep it in your secret manager. |
+| `FERRYMAN_OIDC_NAME` | `single sign-on` | What the sign-in button calls the provider: "Sign in with Okta". Up to 40 characters. |
+| `FERRYMAN_PASSWORD_SIGN_IN_EMAILS` | none | Comma-separated emails of the only accounts that may still sign in with a password: the ones kept for when the provider is down. Unset, everyone may. Refused without single sign-on set up, since it would leave everyone else no way in. |
+
 **Runs**
 
 | Variable | Default | Notes |
@@ -42,7 +54,7 @@ Before the rename to Ferryman the prefix was `DATAROUTE_`. Those names are never
 |---|---|---|
 | `FERRYMAN_RUN_RETENTION_DAYS` | `90` | Days of run history, and of sent alerts, to keep; `0` keeps everything. See [History retention](./operations.md). |
 | `FERRYMAN_AUDIT_RETENTION_DAYS` | `0` | Days of audit log to keep; `0`, the default, keeps it all. |
-| `FERRYMAN_PUBLIC_URL` | none | Where people open the web app (`https://ferryman.example.com`), so alerts can link to their pipeline. |
+| `FERRYMAN_PUBLIC_URL` | none | Where people open the web app (`https://ferryman.example.com`), so alerts can link to their pipeline. The API reads it too when single sign-on is set up, to send the browser back there: set it on both. |
 
 **Every process**
 

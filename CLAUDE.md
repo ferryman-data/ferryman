@@ -114,6 +114,7 @@ It is built for data teams loading a warehouse: weigh features and connectors ag
   - `api/runs.py:_retry_state` and the scheduler's retry rule;
   - `retention.purge_runs`'s kept runs and `executor._load_checkpoint`;
   - `alerts.KEY_EXPIRY_WARNING` and the SPA's `EXPIRY_WARNING_DAYS`;
+  - the refusal codes in `api/sso.py` and their words in `web/src/lib/sso.ts`;
   - `BaseSource.cdc_prerequisites` and `cdc_prerequisite_problems()`;
   - `schemas.NewPassword` and `web/src/lib/password.ts:MIN_PASSWORD`;
   - `schemas.MaxRetries`/`RetryDelay`, `pipelines._check_retries` and the retry constants in `web/src/lib/schedule.ts`;
@@ -123,7 +124,7 @@ It is built for data teams loading a warehouse: weigh features and connectors ag
   - a new connector, in `docs/site/connectors.md`;
   - a new metric, in the Metrics table in `docs/site/deployment.md`;
   - a new route, in `tests/api/test_route_permissions.py`.
-- **Deployment settings** read by both the API and the workers (`FERRYMAN_RUN_TIMEOUT_SECONDS`, `FERRYMAN_ALLOW_CONTROL_PLANE_DESTINATION`) are set on both; so are the workers' `FERRYMAN_WORKER_HEARTBEAT_SECONDS` and the scheduler's `FERRYMAN_STALE_CLAIM_THRESHOLD_SECONDS`, on workers and scheduler.
+- **Deployment settings** read by both the API and the workers (`FERRYMAN_RUN_TIMEOUT_SECONDS`, `FERRYMAN_ALLOW_CONTROL_PLANE_DESTINATION`) are set on both; so are the workers' `FERRYMAN_WORKER_HEARTBEAT_SECONDS` and the scheduler's `FERRYMAN_STALE_CLAIM_THRESHOLD_SECONDS`, on workers and scheduler, and `FERRYMAN_PUBLIC_URL`, on the scheduler and, with single sign-on, the API.
 - **Compose files:** `docker-compose.yml` builds the working tree, for development and the `e2e` job (which adds `docker-compose.e2e.yml`, the production web image); `docker-compose.release.yml` runs the published images and never has a `build:` or a default secret. A new service, or a setting every deployment needs, goes in both, and in `docs/site/deployment.md`; a variable the release file reads, in `.env.example` too, which never holds a value that is a secret.
 - **Review instructions:** `.github/copilot-instructions.md` points Copilot's reviews at the invariants and pairs above. Change it when they change.
 - **The guide:** `docs/site/` is the one place behavior is described for users and operators. Keep it accurate when behavior changes. A diagram in it is inline SVG in the theme's colors (`.vitepress/theme/diagram.css`), never an image or a diagram library. `README.md` is the repository's front door: what Ferryman is, links into the guide, and how to contribute; never a second copy of a page.
