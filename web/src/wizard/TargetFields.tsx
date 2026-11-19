@@ -5,6 +5,7 @@ import type { NameLimit } from '../lib/bytes'
 import { nameMisfit } from '../lib/targetName'
 import { useToast } from '../toast/ToastContext'
 import BusyLabel from '../components/BusyLabel'
+import { isComposing } from '../lib/keys'
 
 interface Props {
   // What the destination says a pipeline may set, in the order it should be shown.
@@ -92,7 +93,16 @@ export default function TargetFields(p: Props) {
           <div className="field-pair">
             <label>
               New {noun} name
-              <input value={newName} onChange={(e) => setNewName(e.target.value)} />
+              <input
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                // Enter creates the namespace, as its button does, and never submits the wizard.
+                onKeyDown={(e) => {
+                  if (e.key !== 'Enter' || isComposing(e)) return
+                  e.preventDefault()
+                  if (!p.creating && newName.trim() && !over(newName)) void create(newName.trim())
+                }}
+              />
             </label>
             <button
               type="button"

@@ -5,6 +5,7 @@ import type { StreamFolders } from '../api/client'
 import { useLatestRequest } from '../lib/latest'
 import { FullText } from './Tooltip'
 import { useAnchoredList } from './useAnchoredList'
+import { isComposing } from '../lib/keys'
 
 interface Props {
   // The folder chosen: what was last picked, or typed and left.
@@ -168,6 +169,8 @@ export default function FolderPicker({ value, onChange, load, taken, placeholder
   }, [open, active, listId])
 
   const onKeyDown = (e: React.KeyboardEvent) => {
+    // An input method's keys are its own: Enter confirms a candidate, the arrows move among them.
+    if (isComposing(e)) return
     switch (e.key) {
       case 'ArrowDown':
         e.preventDefault()

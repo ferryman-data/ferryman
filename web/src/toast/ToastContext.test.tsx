@@ -33,6 +33,24 @@ describe('ToastProvider', () => {
     expect(screen.queryByText('Demo: run queued')).toBeNull()
   })
 
+  // Going on its timer, a toast whose Dismiss button had the focus took the focus with it (#388).
+  it('holds a success toast while its Dismiss button has the focus, then gives it its time again', () => {
+    renderWithProvider()
+    fireEvent.click(screen.getByText('ok'))
+    const dismiss = screen.getByRole('button', { name: 'Dismiss' })
+    act(() => void vi.advanceTimersByTime(3000))
+    act(() => dismiss.focus())
+    act(() => void vi.advanceTimersByTime(10000))
+    expect(screen.getByText('Demo: run queued')).toBeTruthy()
+    expect(dismiss).toHaveFocus()
+
+    act(() => dismiss.blur())
+    act(() => void vi.advanceTimersByTime(3999))
+    expect(screen.getByText('Demo: run queued')).toBeTruthy()
+    act(() => void vi.advanceTimersByTime(1))
+    expect(screen.queryByText('Demo: run queued')).toBeNull()
+  })
+
   it('keeps an error toast past the auto-dismiss window', () => {
     renderWithProvider()
     fireEvent.click(screen.getByText('bad'))

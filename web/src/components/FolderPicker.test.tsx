@@ -181,6 +181,21 @@ describe('FolderPicker', () => {
     expect(onSubmit).not.toHaveBeenCalled()
   })
 
+  // An input method's keys are its own: Enter confirms a candidate and the arrows move among them.
+  it('leaves keys that belong to an input method alone', async () => {
+    const onChange = vi.fn()
+    const load = vi.fn(async (u: string, se: string) => level(u, se))
+    render(<FolderPicker value="" onChange={onChange} load={load} taken={{}} />)
+    const field = screen.getByRole('combobox') as HTMLInputElement
+    fireEvent.change(field, { target: { value: '売上' } })
+    fireEvent.keyDown(field, { key: 'ArrowDown', isComposing: true })
+    fireEvent.keyDown(field, { key: 'Enter', isComposing: true })
+    fireEvent.keyDown(field, { key: 'Enter', keyCode: 229 })
+    expect(screen.queryByRole('listbox')).toBeNull()
+    expect(load).not.toHaveBeenCalled()
+    expect(onChange).not.toHaveBeenCalledWith('売上')
+  })
+
   it('says which pipeline already reads a folder, and that a Delta table is one', async () => {
     const load = vi.fn(async (under: string, search: string) =>
       level(under, search, under === 'sales' ? { folders: [], table: true } : {}),

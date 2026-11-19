@@ -44,6 +44,43 @@ test('a key is shown once, works as a bearer token, and stops working when revok
   expect((await client.get('pipelines', { headers: auth })).status()).toBe(401)
 })
 
+test('rotating a key gives it a new secret, shown once, and the old one stops working at once', async ({
+  page,
+  baseURL,
+}) => {
+  const name = uid('e2e-rotate')
+  const admin = await apiAs(baseURL!)
+  const created = await admin.post('api-keys', {
+    data: { name, permissions: ['pipelines:view', 'runs:view'] },
+  })
+  expect(created.status()).toBe(201)
+  const { token: old } = (await created.json()) as { token: string }
+  const client = await request.newContext({ baseURL: `${baseURL}/api/` })
+  const as = (token: string) => ({ headers: { Authorization: `Bearer ${token}` } })
+  expect((await client.get('pipelines', as(old))).status()).toBe(200)
+
+  await signIn(page)
+  await page.goto('/admin/api-keys')
+  await page.getByRole('button', { name: `Rotate ${name}` }).click()
+  const dialog = page.getByRole('dialog', { name: 'Rotate API key' })
+  await expect(dialog).toContainText('The current secret stops working at once')
+  await dialog.getByRole('radio', { name: '30 days' }).check()
+  await dialog.getByRole('button', { name: 'Rotate key' }).click()
+
+  const shown = page.getByRole('dialog', { name: 'Copy your new API key' })
+  const token = await shown.getByLabel('New API key').inputValue()
+  expect(token).toMatch(/^drk_/)
+  expect(token).not.toBe(old)
+  await shown.getByRole('button', { name: 'Done' }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+
+  // The same key, by name, with the same permissions: only its secret changed.
+  await expect(page.getByRole('button', { name: `Rotate ${name}` })).toHaveCount(1)
+  expect((await client.get('pipelines', as(old))).status()).toBe(401)
+  expect((await client.get('pipelines', as(token))).status()).toBe(200)
+  expect((await client.get('users', as(token))).status()).toBe(403)
+})
+
 test('a key limited to other addresses is refused, until the client address is allowed', async ({
   page,
   baseURL,

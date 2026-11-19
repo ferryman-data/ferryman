@@ -32,7 +32,7 @@ import { SkeletonRows } from '../components/Skeleton'
 
 // Below this the diagram's columns of cards can't sit side by side; the table shows instead. The
 // same breakpoint as the list tables' cards.
-const PHONE_QUERY = '(max-width: 640px)'
+const PHONE_QUERY = '(width <= 640px)'
 
 const isWindow = (v: string | null): v is FlowWindow => WINDOWS.some((w) => w.value === v)
 
