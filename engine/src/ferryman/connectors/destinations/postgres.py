@@ -248,16 +248,17 @@ def _is_widening(current: str, target: str) -> bool:
 
 def _copy_failed_column(exc, staging_table: str, columns: list[str]) -> str | None:
     # The column a COPY failed on, read only from its CONTEXT's header ("COPY <table>, line 3,
-    # column n: <value>"), never from the value after it, which may hold text like a column's:
-    # the longest copied column the header names, so one whose name holds another's is not
-    # mistaken for it. None when the header isn't that shape.
+    # column n: <value>"), never from the value after it, which may hold text like a column's.
+    # None, for the caller's message that names no column, when the header isn't that shape or
+    # more than one column fits it: a name may itself hold ": " (columns `n` and `n: "1x` both fit
+    # `column n: "1x: bad"`), and a guess could name the wrong column and type.
     context = getattr(getattr(exc, "diag", None), "context", None) or ""
     header = re.match(rf"COPY {re.escape(staging_table)}, line \d+, column ", context)
     if header is None:
         return None
     rest = context[header.end() :]
     named = [c for c in columns if rest.startswith(f"{c}: ") or rest.rstrip() == c]
-    return max(named, key=len) if named else None
+    return named[0] if len(named) == 1 else None
 
 
 class _CopyLineReader:
