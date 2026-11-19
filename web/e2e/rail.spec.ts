@@ -38,6 +38,14 @@ test('at 1024 the sidebar is a rail of named icons and the lists fit', async ({ 
     await page.goto(path)
     const table = page.getByRole('table')
     await expect(table.getByRole('row').nth(1)).toBeVisible()
+    // A skeleton row is a row too: on the pipelines list, wait for the run in flight itself, so
+    // the width is measured with its stages on screen.
+    if (path === '/pipelines') {
+      await expect(table.getByRole('link', { name: waiting.name, exact: true })).toBeVisible()
+      await expect(
+        table.getByRole('row').filter({ hasText: waiting.name }).getByRole('progressbar'),
+      ).toBeVisible()
+    }
     // The scroll frame is the table's parent.
     const over = await table.evaluate((t) => t.parentElement!.scrollWidth - t.parentElement!.clientWidth)
     expect(over, path).toBeLessThanOrEqual(0)
