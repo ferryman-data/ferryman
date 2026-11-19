@@ -72,6 +72,14 @@ class LoginRequest(BaseModel):
     password: OfferedPassword
 
 
+class SignInMethods(BaseModel):
+    # What the sign-in page offers. "limited": a password works only for the accounts kept for
+    # when the provider is down, which are never named here.
+    password: Literal["all", "limited"]
+    # The provider's name for the button, or null when single sign-on isn't set up.
+    sso: str | None
+
+
 NewPassword = Annotated[str, Field(min_length=8, max_length=1024)]
 # A run's time limit: at least a minute (it is checked once per heartbeat, every 30 s by
 # default) and at most 30 days. Strict, so "3600" is refused rather than coerced.

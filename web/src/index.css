@@ -471,6 +471,7 @@ button {
 /* The secondary button (the Harbor board's): a second action beside a primary one, or on its own
    in a list card's toolbar (Download CSV), at a control's height. .btn-ghost is its small form. */
 .btn-secondary,
+.login-card .login-switch,
 .modal-actions .btn-ghost,
 .form .actions button.link,
 .wizard .actions button.link {
@@ -489,6 +490,7 @@ button {
   white-space: nowrap;
 }
 .btn-secondary:hover,
+.login-card .login-switch:hover,
 .modal-actions .btn-ghost:hover,
 .form .actions button.link:hover,
 .wizard .actions button.link:hover {
@@ -652,8 +654,24 @@ textarea:disabled {
   color: var(--text-2);
 }
 .login-card input,
-.login-card button {
+.login-card button,
+.login-card .btn,
+.login-card .btn-secondary {
   height: var(--h-lg);
+}
+/* Single sign-on is a link to the API, drawn as the card's other buttons are: across its width,
+   its words centered. */
+.login-card .btn-secondary,
+.login-card .login-switch {
+  justify-content: center;
+  text-decoration: none;
+}
+.login-or {
+  margin: 0;
+  text-align: center;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
 }
 
 /* ---------- App shell ---------- */

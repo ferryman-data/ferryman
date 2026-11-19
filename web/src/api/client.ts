@@ -19,6 +19,14 @@ export interface User extends UserRow {
   version: string
 }
 
+// What the sign-in page offers (SignInMethods).
+export interface SignInMethods {
+  // 'limited': a password works only for the accounts kept for when the provider is down.
+  password: 'all' | 'limited'
+  // The provider's name for the button, or null when single sign-on isn't set up.
+  sso: string | null
+}
+
 export interface Role {
   id: string
   name: string
@@ -618,6 +626,10 @@ function detailText(detail: unknown): string | undefined {
   return undefined
 }
 
+// Single sign-on starts with a navigation, not a request: the API answers with a redirect to
+// the provider, and comes back to `next`, a path of this app.
+export const ssoStartUrl = (next: string) => `${API_PREFIX}/auth/sso/start?next=${encodeURIComponent(next)}`
+
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   const res = await fetch(`${API_PREFIX}${path}`, {
     method,
@@ -670,6 +682,7 @@ const schemaQuery = (namespace?: string, options?: ReadOptions, pipelineId?: str
 export const api = {
   login: (email: string, password: string) => request<User>('POST', '/auth/login', { email, password }),
   logout: () => request<void>('POST', '/auth/logout'),
+  signInMethods: () => request<SignInMethods>('GET', '/auth/methods'),
   me: () => request<User>('GET', '/me'),
   changeOwnPassword: (current_password: string, new_password: string) =>
     request<void>('PUT', '/me/password', { current_password, new_password }),

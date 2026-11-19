@@ -22,6 +22,7 @@ api = [
     "argon2-cffi>=25.1.0",
     "fastapi>=0.136.3,<0.137",
     "itsdangerous>=2.2.0",
+    "pyjwt>=2.10",
     "uvicorn[standard]>=0.48.0",
 ]
 # AWS request signing and STS for organization cloud credentials (ferryman.cloud), imported
@@ -67,6 +68,7 @@ dev = [
     "itsdangerous>=2.2.0",
     "mypy>=2.4.1",
     "pyarrow>=17",
+    "pyjwt>=2.10",
     "pytest>=8.0",
     "pytest-cov>=5.0",
     "pytest-mock>=3.12",

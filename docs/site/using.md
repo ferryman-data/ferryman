@@ -156,6 +156,8 @@ A deployment is one organization: everyone who signs in works in it, and every c
 
 Two roles are built in: **Admin** may do everything; **Member** may view, create, edit and operate pipelines, view and use connections, and view runs. Admins can define **custom roles** from individual permissions (each shown in plain words in the role editor) and give them to users. A custom role can be deleted once no user has it and no connection or cloud credential is restricted to it. Nobody can grant a permission they don't hold, or reset the password of, change the role of or delete a user whose role allows more than theirs.
 
+With [single sign-on](./deployment.md#single-sign-on) set up, the sign-in page offers the organization's identity provider, and a user signs in there when their email matches. A user is still added here first, with a role and a password; where passwords are kept for a few accounts only, everyone else's goes unused. The audit log's sign-in events say which way each was made (`method: sso` or `method: password`).
+
 Anyone signed in can change their own password with **Change password**, under their email at the foot of the sidebar: it asks for the current password, and signs them out everywhere, this session included, to sign in again with the new password. Wrong current passwords count toward the sign-in limit below. An admin can't reset their own password from the Users page, which doesn't ask for the current one.
 
 Resetting a user's password signs them out everywhere. Deleting a user, or resetting a password, leaves the API keys they created working; both dialogs name those keys and link to them.

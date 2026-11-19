@@ -88,6 +88,14 @@ services:
       # TLS proxy on this machine reaches the web container from the network's gateway: add
       # 10.211.89.1 for it, and only then.
       FERRYMAN_TRUSTED_PROXIES: ${FERRYMAN_TRUSTED_PROXIES:-10.211.89.10}
+      # Single sign-on, off while the issuer is empty. The provider sends the browser back to
+      # the public URL, so the API needs it too.
+      FERRYMAN_PUBLIC_URL: ${FERRYMAN_PUBLIC_URL:-}
+      FERRYMAN_OIDC_ISSUER: ${FERRYMAN_OIDC_ISSUER:-}
+      FERRYMAN_OIDC_CLIENT_ID: ${FERRYMAN_OIDC_CLIENT_ID:-}
+      FERRYMAN_OIDC_CLIENT_SECRET: ${FERRYMAN_OIDC_CLIENT_SECRET:-}
+      FERRYMAN_OIDC_NAME: ${FERRYMAN_OIDC_NAME:-single sign-on}
+      FERRYMAN_PASSWORD_SIGN_IN_EMAILS: ${FERRYMAN_PASSWORD_SIGN_IN_EMAILS:-}
     depends_on:
       migrate:
         condition: service_completed_successfully

@@ -9,6 +9,7 @@ from sqlalchemy import Engine
 from starlette.middleware.sessions import SessionMiddleware
 
 from ferryman import VERSION
+from ferryman.api import sso
 from ferryman.api.api_keys import presented_key
 from ferryman.api.routes.alerts import router as alerts_router
 from ferryman.api.routes.api_keys import router as api_keys_router
@@ -88,6 +89,10 @@ def create_app(
     app.state.fernet = build_fernet(key)  # secret store; None until configured
     app.state.login_throttle = LoginThrottle()
     app.state.key_rate_limit = KeyRateLimit(settings.api_key_rate_limit)
+    app.state.sso = sso.provider_from(settings)
+    app.state.password_emails = (
+        frozenset(settings.password_sign_in_emails) if settings.password_sign_in_emails is not None else None
+    )
     signing_key = session_secret or settings.api_session_secret
     if not signing_key or signing_key in _PUBLISHED_SECRETS:
         raise RuntimeError(

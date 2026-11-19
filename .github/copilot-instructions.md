@@ -13,6 +13,7 @@ The rules are in `CLAUDE.md` (everywhere), `engine/CLAUDE.md` and `web/CLAUDE.md
 - **The tenant taken from the client** instead of the user or API key; a route that checks a role instead of a permission; a new route missing from `engine/tests/api/test_route_permissions.py`.
 - **A secret stored, logged or returned**, or a `kv:` ref resolved outside an `x-secret` field. A traceback leaving Ferryman (alerts send `alerts.headline` only).
 - **A rollback that discards more than the failed step**: cleanups run in a savepoint.
+- **Single sign-on that widens who gets in**: a user created or a role set from a claim, an email the provider calls unverified matched to a user, an ID token accepted under `HS*` or `none`, or a landing address taken from the request instead of `sso.local_path`.
 
 ## Then: drift
 

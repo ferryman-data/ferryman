@@ -71,8 +71,20 @@ class Settings(BaseSettings):
     run_retention_days: int = Field(default=90, ge=0)
     audit_retention_days: int = Field(default=0, ge=0)
     # Where people open the web app (https://ferryman.example.com), so an alert can link to
-    # its pipeline. Unset, alerts carry no link. Read by the scheduler, which sends them.
+    # its pipeline. Unset, alerts carry no link. Read by the scheduler, which sends them, and
+    # by the API for single sign-on, which needs it.
     public_url: str | None = None
+    # Single sign-on through an OpenID Connect provider: its issuer (https, exactly as its
+    # discovery document names it), and the client registered there for Ferryman, whose redirect
+    # URI is public_url + /api/auth/sso/callback. All three or none; read by the API.
+    oidc_issuer: str | None = None
+    oidc_client_id: str | None = None
+    oidc_client_secret: str | None = None
+    # What the sign-in button calls the provider: "Sign in with <name>".
+    oidc_name: str = Field(default="single sign-on", min_length=1, max_length=40)
+    # The only emails that may still sign in with a password once single sign-on is set up
+    # (comma-separated): the accounts kept for when the provider is down. Unset, everyone may.
+    password_sign_in_emails: Annotated[list[str] | None, NoDecode] = None
     # "json" for a log collector (the images set it); "text" for a terminal.
     log_format: LogFormat = "text"
 
@@ -99,6 +111,35 @@ class Settings(BaseSettings):
             except ValueError:
                 raise ValueError(f"trusted_proxies: {item!r} is not an address or range") from None
         return out
+
+    @field_validator("password_sign_in_emails", mode="before")
+    @classmethod
+    def _emails(cls, value):
+        # Empty is unset, as a compose file passes a variable nobody gave.
+        if value is None or value == "":
+            return None
+        items = value.split(",") if isinstance(value, str) else value
+        # As stored emails are (schemas.Email): trimmed and lowercase.
+        emails = [i.strip().lower() for i in items if i.strip()]
+        if not emails:
+            raise ValueError("password_sign_in_emails: name at least one email, or leave it unset")
+        return emails
+
+    @model_validator(mode="after")
+    def _single_sign_on_is_whole(self) -> "Settings":
+        given = [self.oidc_issuer, self.oidc_client_id, self.oidc_client_secret]
+        if any(given) and not all(given):
+            raise ValueError("set oidc_issuer, oidc_client_id and oidc_client_secret together, or none of them")
+        if self.oidc_issuer:
+            if not self.oidc_issuer.startswith("https://"):
+                raise ValueError("oidc_issuer must start with https://")
+            # The provider sends the browser back to a URL built from it.
+            if not self.public_url:
+                raise ValueError("single sign-on needs public_url, where people open the web app")
+        # Without a provider it would leave everyone else no way in at all.
+        elif self.password_sign_in_emails is not None:
+            raise ValueError("password_sign_in_emails needs single sign-on (oidc_issuer) set up")
+        return self
 
     @model_validator(mode="after")
     def _heartbeat_inside_stale_threshold(self) -> "Settings":

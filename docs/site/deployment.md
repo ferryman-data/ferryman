@@ -108,6 +108,22 @@ The API sends the last three on everything it answers, through this proxy or on 
 
 `web/check-image.sh` builds the image and checks these behaviors against a stub API; CI runs it.
 
+## Single sign-on
+
+People can sign in through an OpenID Connect provider (Microsoft Entra ID, Okta, Google, Keycloak and others) as well as, or instead of, with a password. SAML is not supported.
+
+1. **Register Ferryman with the provider** as a web application that uses the authorization code flow and has a client secret. Its redirect URI is your public URL followed by `/api/auth/sso/callback`, for example `https://ferryman.example.com/api/auth/sso/callback`. It asks for the `openid` and `email` scopes.
+2. **Set these on the API** ([Configuration](./configuration.md)): `FERRYMAN_OIDC_ISSUER`, `FERRYMAN_OIDC_CLIENT_ID`, `FERRYMAN_OIDC_CLIENT_SECRET`, and `FERRYMAN_PUBLIC_URL` if it isn't set there already. `FERRYMAN_OIDC_NAME` names the provider on the sign-in button. With `docker-compose.release.yml`, put them in `.env`.
+3. **Restart the API.** The sign-in page now offers **Sign in with** the provider beside the password form.
+
+The issuer is the address the provider's discovery document is under, `<issuer>/.well-known/openid-configuration`, written exactly as that document's `issuer` names it: `https://login.microsoftonline.com/<tenant id>/v2.0` for Microsoft Entra ID, `https://<your domain>.okta.com` for Okta, `https://accounts.google.com` for Google. Use the issuer of your own tenant or organization, never one shared by every customer of the provider: anyone the issuer signs in with a matching email becomes that user.
+
+**Who can sign in.** Someone signs in when a Ferryman user already has the email the provider gives for them, compared without case. Nothing creates a user or changes a role from the provider: add people under **Users** first, with the role they should have. Someone the provider signs in who has no user is told to ask an administrator. A provider that says an email is unverified (`email_verified: false`) is refused; one that doesn't say, as Microsoft Entra ID doesn't, is taken at its word.
+
+**Turning passwords off.** Set `FERRYMAN_PASSWORD_SIGN_IN_EMAILS` to the emails of one or two administrators. Only they can then sign in with a password, which is what gets you in when the provider is down or its settings are wrong; everyone else uses the provider, and the sign-in page shows the password form only to someone who asks for it. Give those accounts long, unique passwords and keep them somewhere safe. Passwords are not deleted: unset the variable and they work again.
+
+**What the API needs to reach.** It reads the provider's discovery document and signing keys and exchanges the sign-in code, all over HTTPS from the API to the provider. A sign-in that ends in no session returns to the sign-in page with a short explanation; the reason is in the API's log, as a warning starting "single sign-on ended in no session".
+
 ## Health probes
 
 Every engine process answers two probes. Both return `200` or `503`, and neither needs a session.
