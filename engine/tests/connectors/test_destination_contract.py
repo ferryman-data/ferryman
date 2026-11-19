@@ -3,17 +3,20 @@
 # passes, or `OUTCOMES` names how it differs and why: that table is the honest comparison, and
 # docs/site/limits.md says the same. The per-connector test files stay beside this one; a case
 # moves here only when it holds for every destination.
+import json
+import math
+import re
 import traceback
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
 
 import pytest
 
 from ferryman.alerts import headline
-from ferryman.connectors.base import BaseDestination, SourceSchema
+from ferryman.connectors.base import BaseDestination, JsonText, SourceSchema
 from ferryman.enums import DeleteStrategy, WriteMode
 from ferryman.errors import PipelineConfigError
 from ferryman.records import Record
@@ -43,6 +46,18 @@ OUTCOMES: dict[str, dict[str, tuple[Any, str]]] = {
         "postgres": (3, "text keys compare exactly"),
         "azuresql": (2, "SQL Server's = ignores trailing spaces, whatever the collation: `a` and `a ` are one key"),
         "delta": (3, "keys compare exactly"),
+    },
+    # NaN and the infinities in a double precision column.
+    "special_floats": {
+        "postgres": ("kept", "double precision holds them"),
+        "azuresql": ("refused", "SQL Server's float holds no NaN or infinity: a configuration error naming the column"),
+        "delta": ("kept", "a double holds them"),
+    },
+    # U+0000 in text.
+    "nul": {
+        "postgres": ("ab", "Postgres text can't hold U+0000: it is dropped, as the rule says"),
+        "azuresql": ("a\x00b", "nvarchar holds it"),
+        "delta": ("a\x00b", "a string holds it"),
     },
 }
 
@@ -370,6 +385,76 @@ def test_names_that_need_quoting_are_written_as_named(target):
 def test_text_keeps_the_empty_string_apart_from_null_and_characters_outside_the_basic_plane(target):
     _load(target, [_rec({"id": 1, "name": ""}), _rec({"id": 2, "name": None}), _rec({"id": 3, "name": "a\U0001f600b"})])
     assert target.rows("t", ["id", "name"]) == [(1, ""), (2, None), (3, "a\U0001f600b")]
+
+
+def _written_or_refused(target, case, column, pg_type, value):
+    # Writes one value; returns it as read back, or "refused" when the destination refused it as
+    # configuration. Never anything else: a value silently changed fails the case that reads it.
+    schema = SourceSchema(stream="t", columns={"id": "integer", column: pg_type})
+    try:
+        _load(target, [_rec({"id": 1, column: value})], schema)
+    except PipelineConfigError as refused:
+        assert headline(str(refused)), case
+        return "refused"
+    [(stored,)] = target.rows("t", [column])
+    return stored
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")], ids=["nan", "inf", "-inf"])
+def test_a_float_that_isnt_a_number_is_kept_or_refused(target, value):
+    stored = _written_or_refused(target, "special_floats", "f", "double precision", value)
+    if _outcome("special_floats", target) == "refused":
+        assert stored == "refused"
+    elif math.isnan(value):
+        assert math.isnan(stored)
+    else:
+        assert stored == value
+
+
+def test_a_timestamp_with_a_zone_keeps_its_instant_and_microseconds(target):
+    value = datetime(2024, 1, 2, 3, 4, 5, 123456, tzinfo=timezone(timedelta(hours=5, minutes=30)))
+    schema = SourceSchema(stream="t", columns={"id": "integer", "at": "timestamp with time zone"})
+    _load(target, [_rec({"id": 1, "at": value})], schema)
+    [stored] = target.text("t", "at")
+    assert _instant(stored) == value
+
+
+def test_json_keeps_its_document(target):
+    document = '{"a": 1, "b": [true, null], "c": {"d": "x\\u00e9"}}'
+    stored = _written_or_refused(target, "json", "doc", "jsonb", JsonText(document))
+    assert _as_json(stored) == json.loads(document)
+
+
+def test_an_array_keeps_its_elements(target):
+    stored = _written_or_refused(target, "arrays", "xs", "integer[]", [1, None, 3])
+    assert _as_json(stored) == [1, None, 3]
+
+
+def test_binary_keeps_every_byte(target):
+    value = bytes([0, 255, 16, 0])
+    stored = _written_or_refused(target, "binary", "b", "bytea", value)
+    assert bytes(stored) == value
+
+
+def test_a_nul_character_has_one_documented_outcome(target):
+    stored = _written_or_refused(target, "nul", "name", "text", "a\x00b")
+    assert stored == _outcome("nul", target)
+
+
+def _instant(text: str) -> datetime:
+    # A zoned timestamp as each database renders it, as an instant: Postgres "+05:30" or "+00",
+    # SQL Server style 121 with seven digits and a space before the offset, Delta's UTC datetime.
+    text = text.replace("T", " ")
+    date_part, _, rest = text.partition(" ")
+    m = re.fullmatch(r"(\d{2}:\d{2}:\d{2})(?:\.(\d+))?\s*([+-]\d{2})(?::?(\d{2}))?", rest)
+    assert m, text
+    clock, fraction, hours, minutes = m.groups()
+    offset = f"{hours}:{minutes or '00'}"
+    return datetime.fromisoformat(f"{date_part} {clock}.{(fraction or '0')[:6].ljust(6, '0')}{offset}")
+
+
+def _as_json(stored):
+    return json.loads(stored) if isinstance(stored, str) else stored
 
 
 def test_a_numeric_keeps_every_digit_its_type_declares(target):
