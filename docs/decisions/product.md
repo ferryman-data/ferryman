@@ -17,13 +17,13 @@
 
 - **Decided by the maintainer:** Snowflake is the first warehouse destination (#423). Google BigQuery, Databricks and Amazon Redshift follow, in an order not yet set.
 - **The direction beyond those:** the most commonly used platforms on Azure and AWS, and GCP after, not every platform each cloud offers. The maintainer's list: SQL Server, MySQL, PostgreSQL, Azure Cosmos DB, Amazon DynamoDB, Azure Blob Storage, Amazon S3, SFTP/FTP, "and probably a few more". No order was set with it.
-- **Where the connectors stood:** sources for PostgreSQL, SQL Server / Azure SQL, Azure Blob Storage (files and Delta tables) and Azure Cosmos DB; destinations for PostgreSQL, SQL Server / Azure SQL and a Delta table on Azure Blob Storage. So four of the list's eight exist. MySQL and Amazon S3 are #424; DynamoDB and SFTP/FTP had no issue.
+- **Where the connectors stood:** sources for PostgreSQL, SQL Server / Azure SQL, Azure Blob Storage (files and Delta tables) and Azure Cosmos DB; destinations for PostgreSQL, SQL Server / Azure SQL and a Delta table on Azure Blob Storage. So four of the list's eight exist. MySQL and Amazon S3 are #424, DynamoDB #432 and SFTP #433.
 - **Reach on each cloud:** PostgreSQL signs in with Azure or AWS cloud credentials, so the managed PostgreSQL services of both are reachable today. GCP's managed databases are PostgreSQL, MySQL and SQL Server, so the list would reach them without a connector of GCP's own, apart from BigQuery; nothing on GCP was tried.
 - **What the review said of the cost, for whoever plans this:**
   - Each connector so far took many rounds to get right. The project review of 2026-11-11 filed dozens of connector faults against these few (#324 to #334 and #255 to #263 among them), and the Azure paths are still not checked against real accounts (#110, #244).
   - A warehouse has no local container, so each one needs a real account in CI, or tests against a fake that prove less. MySQL and SFTP have containers; S3 and DynamoDB have local stand-ins, which are not the real service.
   - Every connector is a row in the strategy matrix and its contract, a section of the guide's Connectors page, its own limits, and an optional dependency in the images.
-  - The review recommended one set of tests every source and every destination must pass, before the count grows much past the first warehouse. It doesn't exist yet and wasn't decided.
+  - The review recommended one set of tests every source and every destination must pass, before the count grows much past the first warehouse. It doesn't exist yet and wasn't decided; it is #434.
 - **Raised by the review, not decided:**
   - DynamoDB is likely a source only, as Cosmos DB is and for the same reason (`engine-data.md`, "Azure Cosmos DB as a source"): staging and merging assume tables, columns and transactions across rows.
   - Plain FTP sends its password and the data unencrypted. The review recommended SFTP, and FTPS if asked for, and no plain FTP.
