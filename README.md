@@ -9,6 +9,18 @@ Ferryman copies tables between databases on a schedule. You describe a **pipelin
 
 What it does, from its three ways to read a table to its access control, is on the guide's [overview](docs/site/index.md).
 
+![The Overview page: record totals, run outcomes and the most recent runs](docs/site/screenshots/overview.png)
+
+## Try it
+
+With Docker and Compose, from a clone of this repository:
+
+```bash
+docker compose up --build
+```
+
+Then open http://localhost:5180. [Running locally](docs/site/running-locally.md) has the sign-in and a demo database to build pipelines on. This is the development stack, with public credentials: [Deployment](docs/site/deployment.md) is how to run the published images.
+
 ## Documentation
 
 The guide is published at **https://docs.ferrymandata.dev/** with each release, from the pages in [`docs/site/`](docs/site/):
