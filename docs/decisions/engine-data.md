@@ -802,3 +802,9 @@ The design is `docs/superpowers/specs/2026-10-28-delta-destination-design.md`; w
 - **Delta** counts the rows its delete events will remove before the merge, since the merge's metrics don't tell them from a truncate's.
 - **Tested** with one batch on PostgreSQL 16, SQL Server 2022 and Delta on Azurite, under `HARD_DELETE`, `SOFT_DELETE` and `IGNORE`, and with a `TRUNCATE`: the same counts from each.
 - **Review of #355 (Copilot):** Delta counted a delete after a `TRUNCATE` as a row that delete removed, since it counts against the table as it is before the merge; Postgres and SQL Server empty the table first, so the delete matches nothing there. Under `HARD_DELETE` with a truncate Delta now takes off none: the rows are the truncate's. `TRUNCATE; DELETE(1)` on a table holding key 1 gives 1 deleted and 2 skipped on all three.
+
+## Floats and jsonb are compared by value, on purpose (2026-11-19)
+
+- **Found in** the project review (#261), following #240: the rule said "compare as the column stores it", with `numeric` the one exception, but two more kinds were compared by value. A float's `0.0` and `-0.0` are equal under every destination's comparison (Postgres `IS NOT DISTINCT FROM`, SQL Server `EXCEPT`, Delta's predicate; measured on Delta, where `0.0 → -0.0` updated no row and made no commit), and so are Postgres `jsonb`'s `{"a": 1.0}` and `{"a": 1.00}`, since `jsonb` keeps a number's scale but its equality doesn't.
+- **Chosen with the user:** name them beside `numeric` as compared by value, rather than compare them as stored. A source row changed only in a zero's sign or a JSON number's scale keeps its old value at the destination. Comparing them as stored needs a text or bit comparison per float and `jsonb` column on every merge, for a change that carries no different number.
+- **Changed:** the rule in `engine/CLAUDE.md` only; the code already did this.
