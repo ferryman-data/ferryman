@@ -937,7 +937,10 @@ describe('PipelineDetail data loss', () => {
       .mockResolvedValue({ ...pipeline, data_loss_unacknowledged: [] })
     renderPage()
     const button = await screen.findByRole('button', { name: 'Accept data loss' })
-    expect(screen.getByText(/The latest run found columns the destination holds less of/)).toBeInTheDocument()
+    expect(
+      screen.getByText('The latest run found 1 column losing data at the destination'),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('cell', { name: 'seconds past 6 digits cut' })).toBeInTheDocument()
     fireEvent.click(button)
     await waitFor(() => expect(accept).toHaveBeenCalledWith('p1', [loss]))
   })
@@ -956,7 +959,7 @@ describe('PipelineDetail data loss', () => {
     renderPage()
     expect(await screen.findByText('Data loss accepted')).toBeInTheDocument()
     expect(screen.getByText(/rounded, by a@b\.com/)).toBeInTheDocument()
-    expect(screen.getByText(/The latest run found columns/)).toBeInTheDocument()
+    expect(screen.getByText(/The latest run found 1 column/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Accept data loss' })).not.toBeInTheDocument()
   })
 })

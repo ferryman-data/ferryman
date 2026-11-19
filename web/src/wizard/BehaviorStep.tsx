@@ -1,5 +1,6 @@
 import { useEffect, useId, useState } from 'react'
 import type { CatalogOptions } from '../api/client'
+import Notice from '../components/Notice'
 import Select from '../components/Select'
 import { MAX_ROWS_PER_RUN } from '../lib/schedule'
 import { CHANGE_READS } from './matrix'
@@ -175,14 +176,13 @@ export default function BehaviorStep(p: Props) {
         onPick={p.onRead}
       />
       {CHANGE_READS.includes(p.readStrategy) && p.cdcPrerequisites && p.cdcPrerequisites.length > 0 && (
-        <div className="prereq-note" role="note">
-          <span className="prereq-t">{p.readStrategy} needs, on the source:</span>
-          <ul>
+        <Notice tone="warn" title={`${p.readStrategy} needs, on the source:`}>
+          <ul className="notice-list">
             {p.cdcPrerequisites.map((item) => (
               <li key={item}>{item}</li>
             ))}
           </ul>
-        </div>
+        </Notice>
       )}
       {p.readStrategy === 'INCREMENTAL' && (
         <label>

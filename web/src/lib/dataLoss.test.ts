@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { DataLoss } from '../api/client'
-import { dataLossText } from './dataLoss'
+import { columnsText, dataLossShort } from './dataLoss'
 
 const cut: DataLoss = {
   column: 'at',
@@ -10,22 +10,23 @@ const cut: DataLoss = {
   key: false,
 }
 
-describe('dataLossText', () => {
-  it('names the types and what is lost', () => {
-    expect(dataLossText(cut)).toBe(
-      'timestamp(7) without time zone is written as timestamp without time zone: fractional seconds past what it keeps are cut.',
-    )
-    expect(dataLossText({ ...cut, kind: 'NUMERIC_ROUNDED', from: 'numeric', to: 'decimal(38,18)' })).toBe(
-      'numeric is written as decimal(38,18): digits past its scale are rounded.',
-    )
+describe('dataLossShort', () => {
+  it('says how many digits a time keeps, 6 when its type names none', () => {
+    expect(dataLossShort(cut)).toBe('seconds past 6 digits cut')
+    expect(dataLossShort({ ...cut, to: 'datetime2(6)' })).toBe('seconds past 6 digits cut')
   })
 
-  it('says a key column can make two source rows one', () => {
-    expect(dataLossText({ ...cut, key: true })).toMatch(
-      /It is in the key: two source rows that differ only in those fractional seconds become one row/,
+  it('says the scale a numeric is rounded to', () => {
+    expect(dataLossShort({ ...cut, kind: 'NUMERIC_ROUNDED', from: 'numeric', to: 'decimal(38,18)' })).toBe(
+      'rounded past 18 places',
     )
-    expect(dataLossText({ ...cut, kind: 'NUMERIC_ROUNDED', key: true })).toMatch(
-      /differ only past that scale/,
-    )
+    expect(dataLossShort({ ...cut, kind: 'NUMERIC_ROUNDED', to: 'number' })).toBe('rounded')
+  })
+})
+
+describe('columnsText', () => {
+  it('counts in words', () => {
+    expect(columnsText(1)).toBe('1 column')
+    expect(columnsText(2)).toBe('2 columns')
   })
 })

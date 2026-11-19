@@ -2101,45 +2101,98 @@ table.grid td.last-run {
   margin-bottom: var(--space-2);
 }
 
-/* What the source must provide for CDC, under the read strategy cards (UX-19). */
-.prereq-note,
-.data-loss-note {
+/* An in-page notice (components/Notice: CDC prerequisites, a pending restart, data loss), in the
+   toasts' language: flat, outlined all round, its tone a mark in a ring on the first line and a
+   wash of it over the panel (below), never a colored edge. A nested panel, so no shadow. */
+.notice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
   margin: 0 0 var(--space-4);
-  padding: var(--space-3);
+  padding: var(--space-3) var(--space-4);
   border: 1px solid var(--border);
-  border-left: 2px solid var(--warn);
   border-radius: var(--radius-md);
   background: var(--surface-2);
-  font-size: var(--fs-sm);
-  line-height: var(--lh-sm);
-  color: var(--text-2);
+  font-size: var(--fs-base);
+  line-height: var(--lh-base);
+  color: var(--text);
 }
-/* A restart waiting for the next run, at the top of pipeline detail's card. */
-.restart-note {
+.notice-icon {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  height: var(--lh-base);
+}
+.notice-icon svg {
+  width: var(--icon-md);
+  height: var(--icon-md);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+/* The tone fills the panel too, so the notice stands out from the card it sits in: 12% of it
+   over --surface, outlined in a stronger mix. Measured on that wash in both themes: --text at
+   least 12.17:1, --text-2 6.20:1, the mark 5.09:1 (light --warn), and the Key tag's --accent-2 on
+   its own wash over this one 5.19:1. */
+.notice.warn {
+  border-color: color-mix(in srgb, var(--warn) 40%, var(--border));
+  background: color-mix(in srgb, var(--warn) 12%, var(--surface));
+}
+.notice.info {
+  border-color: color-mix(in srgb, var(--info) 40%, var(--border));
+  background: color-mix(in srgb, var(--info) 12%, var(--surface));
+}
+.notice.warn .notice-icon {
+  color: var(--warn);
+}
+.notice.info .notice-icon {
+  color: var(--info);
+}
+.notice-body {
+  flex: 1;
+  min-width: 0;
+}
+.notice-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-3);
-  margin: 0 0 var(--space-4);
-  padding: var(--space-3);
-  border: 1px solid var(--border);
-  border-left: 2px solid var(--info);
-  border-radius: var(--radius-md);
-  background: var(--surface-2);
+  gap: var(--space-2) var(--space-4);
+  min-height: var(--lh-base);
+}
+.notice-title {
+  font-weight: var(--fw-medium);
+  overflow-wrap: anywhere;
+}
+.notice-list,
+.notice-foot,
+.loss-table {
+  margin: var(--space-2) 0 0;
   font-size: var(--fs-sm);
   line-height: var(--lh-sm);
   color: var(--text-2);
 }
-.prereq-note .prereq-t,
-.data-loss-note .data-loss-t {
-  font-weight: var(--fw-semibold);
+.notice-list {
+  padding-left: var(--space-5);
+}
+/* The data-loss rows: column, types, what is lost, Key. */
+.loss-table {
+  border-collapse: collapse;
+}
+.loss-table td {
+  padding: var(--space-1) var(--space-6) var(--space-1) 0;
+  vertical-align: baseline;
+}
+.loss-table td:first-child {
   color: var(--text);
 }
-.prereq-note ul,
-.data-loss-note ul {
-  margin: var(--space-2) 0 0;
-  padding-left: var(--space-5);
+.loss-table td:last-child {
+  padding-right: 0;
+}
+.loss-types {
+  overflow-wrap: anywhere;
 }
 /* An accepted data loss in a pipeline's Columns group: the column, then who accepted it and when. */
 .data-loss-accepted {
@@ -2148,9 +2201,8 @@ table.grid td.last-run {
   align-items: baseline;
   gap: var(--space-1) var(--space-2);
 }
-/* What the data-loss note asks for (the wizard's switch, the page's Accept), under its list. */
-.data-loss-note > .toggle-field,
-.data-loss-note > .actions {
+/* The wizard's switch that accepts the data loss, under its rows. */
+.notice-body > .toggle-field {
   margin-top: var(--space-3);
 }
 

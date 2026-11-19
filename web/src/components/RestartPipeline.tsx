@@ -6,6 +6,7 @@ import { useToast } from '../toast/ToastContext'
 import { RestartIcon } from './ActionIcons'
 import ConfirmDialog from './ConfirmDialog'
 import ErrorText from './ErrorText'
+import Notice from './Notice'
 import Select from './Select'
 import Tooltip from './Tooltip'
 
@@ -226,14 +227,19 @@ export function RestartNotice({ pipeline, onChanged }: Props) {
   }
 
   return (
-    <div className="restart-note" role="status">
-      <span>{restartText(pipeline.restart, pipeline.read_strategy)}</span>
-      {/* A move's restart stays: the checkpoint it replaces describes the old place. */}
-      {can('pipelines:update') && pipeline.restart.because !== 'connection' && (
-        <button type="button" className="btn-ghost" disabled={busy} onClick={() => void cancel()}>
-          Cancel restart
-        </button>
-      )}
-    </div>
+    <Notice
+      tone="info"
+      role="status"
+      title={restartText(pipeline.restart, pipeline.read_strategy)}
+      action={
+        // A move's restart stays: the checkpoint it replaces describes the old place.
+        can('pipelines:update') &&
+        pipeline.restart.because !== 'connection' && (
+          <button type="button" className="btn-ghost" disabled={busy} onClick={() => void cancel()}>
+            Cancel restart
+          </button>
+        )
+      }
+    />
   )
 }

@@ -1,6 +1,6 @@
 import type { CatalogOptions, ValidateResult } from '../api/client'
 import { CheckIcon, CloseIcon } from '../components/ActionIcons'
-import { DataLossList } from '../components/DataLoss'
+import { DataLossReview } from '../components/DataLoss'
 import RouteLabel from '../components/RouteLabel'
 import ScheduleFields, { RetryFields, RunTimeoutField } from '../components/ScheduleFields'
 import type { RouteEnd } from '../lib/target'
@@ -153,10 +153,7 @@ export default function ScheduleStep(p: Props) {
       </p>
       {p.validationWarning && <p className="muted small">{p.validationWarning}</p>}
       {p.validation?.data_loss && p.validation.data_loss.length > 0 && (
-        <DataLossList
-          title="The destination will hold less than the source in these columns:"
-          losses={p.validation.data_loss}
-        >
+        <DataLossReview losses={p.validation.data_loss}>
           <label className="toggle-field">
             I accept this data loss. It is recorded with my name in the audit log.
             <span className="switch">
@@ -172,7 +169,7 @@ export default function ScheduleStep(p: Props) {
               </span>
             </span>
           </label>
-        </DataLossList>
+        </DataLossReview>
       )}
     </>
   )

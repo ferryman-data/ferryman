@@ -1,33 +1,51 @@
 import { useState, type ReactNode } from 'react'
 import { api, type DataLoss, type Pipeline } from '../api/client'
 import { useCan } from '../auth/permissions'
-import { dataLossKey, dataLossText } from '../lib/dataLoss'
+import { KEY_LOSS_TEXT, columnsText, dataLossKey, dataLossShort } from '../lib/dataLoss'
 import { useToast } from '../toast/ToastContext'
 import BusyLabel from './BusyLabel'
+import Notice from './Notice'
 
-// The columns a destination holds less of than the source (#264), each with what it loses, under
-// a line saying what the list is; anything the place needs (the wizard's switch) goes after.
-export function DataLossList({
-  title,
-  losses,
-  children,
-}: {
-  title: string
-  losses: DataLoss[]
-  children?: ReactNode
-}) {
+// The columns a destination holds less of than the source (#264): one row each (the column, its
+// types, what it loses, Key when it is in the key), and once, under them, what a key column's loss
+// can do.
+export function DataLossRows({ losses }: { losses: DataLoss[] }) {
   return (
-    <div className="data-loss-note" role="note">
-      <span className="data-loss-t">{title}</span>
-      <ul>
-        {losses.map((loss) => (
-          <li key={dataLossKey(loss)}>
-            <span className="mono">{loss.column}</span>: {dataLossText(loss)}
-          </li>
-        ))}
-      </ul>
+    <>
+      <table className="loss-table">
+        <thead className="visually-hidden">
+          <tr>
+            <th scope="col">Column</th>
+            <th scope="col">Source type to destination type</th>
+            <th scope="col">Lost</th>
+            <th scope="col">In the key</th>
+          </tr>
+        </thead>
+        <tbody>
+          {losses.map((loss) => (
+            <tr key={dataLossKey(loss)}>
+              <td className="mono">{loss.column}</td>
+              <td className="mono loss-types">
+                {loss.from} → {loss.to}
+              </td>
+              <td>{dataLossShort(loss)}</td>
+              <td>{loss.key && <span className="tag accent">Key</span>}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {losses.some((loss) => loss.key) && <p className="notice-foot">{KEY_LOSS_TEXT}</p>}
+    </>
+  )
+}
+
+// The wizard's: what the destination will lose, and the switch that accepts it.
+export function DataLossReview({ losses, children }: { losses: DataLoss[]; children: ReactNode }) {
+  return (
+    <Notice tone="warn" title={`${columnsText(losses.length)} will lose data at the destination`}>
+      <DataLossRows losses={losses} />
       {children}
-    </div>
+    </Notice>
   )
 }
 
@@ -54,19 +72,20 @@ export function DataLossNotice({ pipeline, onChanged }: { pipeline: Pipeline; on
   }
 
   return (
-    <DataLossList
-      title="The latest run found columns the destination holds less of, which nobody has accepted:"
-      losses={losses}
-    >
-      {can('pipelines:update') && (
-        <div className="actions">
-          <button type="button" className="btn-secondary" disabled={busy} onClick={() => void accept()}>
+    <Notice
+      tone="warn"
+      title={`The latest run found ${columnsText(losses.length)} losing data at the destination`}
+      action={
+        can('pipelines:update') && (
+          <button type="button" className="btn-ghost" disabled={busy} onClick={() => void accept()}>
             <BusyLabel busy={busy} doing="Accepting…">
               Accept data loss
             </BusyLabel>
           </button>
-        </div>
-      )}
-    </DataLossList>
+        )
+      }
+    >
+      <DataLossRows losses={losses} />
+    </Notice>
   )
 }

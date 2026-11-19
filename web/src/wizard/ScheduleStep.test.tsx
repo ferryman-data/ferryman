@@ -195,8 +195,11 @@ describe('ScheduleStep data loss', () => {
   it('lists what the destination holds less of and asks for it to be accepted', () => {
     const props = setup({ validation: { valid: true, errors: [], data_loss: [loss] } })
     const note = screen.getByRole('note')
-    expect(note).toHaveTextContent('The destination will hold less than the source in these columns:')
-    expect(note).toHaveTextContent('It is in the key: two source rows')
+    expect(note).toHaveTextContent('1 column will lose data at the destination')
+    expect(within(note).getByRole('cell', { name: 'Key' })).toBeInTheDocument()
+    expect(note).toHaveTextContent(
+      'A key column that loses data can make two source rows one at the destination.',
+    )
     fireEvent.click(screen.getByRole('switch', { name: 'Accept the data loss' }))
     expect(props.onLossAccepted).toHaveBeenCalledWith(true)
   })
