@@ -62,6 +62,7 @@
 ## Project
 
 Ferryman moves tables between databases on a schedule, through a database-backed queue.
+It is built for data teams loading a warehouse: weigh features and connectors against that user, Snowflake first among the warehouses (`docs/decisions/product.md`).
 
 - `engine/`: Python, covering the engine, worker, scheduler and the FastAPI service `ferryman.api`.
 - `web/`: the React SPA.
