@@ -1,0 +1,31 @@
+# Product: who Ferryman is for, and which connectors come next
+
+## The target is data teams loading a warehouse (2026-11-19)
+
+- **Asked for:** a look at Ferryman as someone who had just come across it would see it: how usable it is, and how likely a team is to adopt it. The review read the guide and the repository; it did not run the stack.
+- **What it found:** the copy path, the queue and the guide stood up well. What stopped an evaluator lay elsewhere: no license (#304), sign-in by email and password only, no warehouse among the destinations, pipelines made only one at a time in the web app, and a connector list that fits Azure and SQL Server shops and few others. It filed #422 to #431.
+- **The question it could not answer:** the order of that backlog depends on who Ferryman is for. For teams copying between operational databases on Azure, a warehouse destination is one item among several. For data teams loading a warehouse, it comes before almost everything.
+- **Decided by the maintainer:** the target is data teams loading a warehouse.
+- **What follows:**
+  - A warehouse destination (#423) is a prerequisite, not an enhancement: when this was written no destination was a warehouse, so the intended user could not use Ferryman for its main purpose. The Delta destination on Azure Blob Storage is the nearest thing, for a team whose warehouse reads Delta tables.
+  - The backlog's order is on #335: the deployment page's stale version (#429), single sign-on (#422), the warehouse destination (#423), pipelines for many tables at once (#426), runs at set times of day (#430), pipelines kept in files (#425), MySQL and Amazon S3 (#424), a Helm chart (#427), jobs (#213), transformations (#431), and Postgres CDC through pgoutput (#428) last.
+  - Transformations (#431) likely shrink: these teams mostly transform in the warehouse with a tool of their own, so starting that tool after a job may be all Ferryman needs to do.
+- **The guide and the README still say "copies tables between databases".** That is what Ferryman does today. The wording changes when #423 ships, not before: a page that names a warehouse before one can be written to promises what isn't there.
+- **The license** stays undecided while the repository is private (#304).
+
+## Snowflake is the first warehouse, and the connectors grow to the most commonly used platforms (2026-11-19)
+
+- **Decided by the maintainer:** Snowflake is the first warehouse destination (#423). Google BigQuery, Databricks and Amazon Redshift follow, in an order not yet set.
+- **The direction beyond those:** the most commonly used platforms on Azure and AWS, and GCP after, not every platform each cloud offers. The maintainer's list: SQL Server, MySQL, PostgreSQL, Azure Cosmos DB, Amazon DynamoDB, Azure Blob Storage, Amazon S3, SFTP/FTP, "and probably a few more". No order was set with it.
+- **Where the connectors stood:** sources for PostgreSQL, SQL Server / Azure SQL, Azure Blob Storage (files and Delta tables) and Azure Cosmos DB; destinations for PostgreSQL, SQL Server / Azure SQL and a Delta table on Azure Blob Storage. So four of the list's eight exist. MySQL and Amazon S3 are #424, DynamoDB #432 and SFTP #433.
+- **Reach on each cloud:** PostgreSQL signs in with Azure or AWS cloud credentials, so the managed PostgreSQL services of both are reachable today. GCP's managed databases are PostgreSQL, MySQL and SQL Server, so the list would reach them without a connector of GCP's own, apart from BigQuery; nothing on GCP was tried.
+- **What the review said of the cost, for whoever plans this:**
+  - Each connector so far took many rounds to get right. The project review of 2026-11-11 filed dozens of connector faults against these few (#324 to #334 and #255 to #263 among them), and the Azure paths are still not checked against real accounts (#110, #244).
+  - A warehouse has no local container, so each one needs a real account in CI, or tests against a fake that prove less. MySQL and SFTP have containers; S3 and DynamoDB have local stand-ins, which are not the real service.
+  - Every connector is a row in the strategy matrix and its contract, a section of the guide's Connectors page, its own limits, and an optional dependency in the images.
+  - The review recommended one set of tests every source and every destination must pass, before the count grows much past the first warehouse. It doesn't exist yet and wasn't decided; it is #434.
+- **Raised by the review, not decided:**
+  - DynamoDB is likely a source only, as Cosmos DB is and for the same reason (`engine-data.md`, "Azure Cosmos DB as a source"): staging and merging assume tables, columns and transactions across rows.
+  - Plain FTP sends its password and the data unencrypted. The review recommended SFTP, and FTPS if asked for, and no plain FTP.
+  - S3, SFTP and Blob Storage are all folders of files; whether they share the Blob Storage connector's file reading or each repeats it is #424's question, widened.
+- **Not decided:** how Snowflake's rows are staged (its bulk load from files, or inserts), how it signs in, its type mapping, and how it is tested. These are #423's open questions.
