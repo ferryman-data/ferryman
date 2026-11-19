@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.31.0](https://github.com/ferryman-data/ferryman/compare/v0.30.0...v0.31.0) (2026-11-19)
+
+
+### ⚠ BREAKING CHANGES
+
+* migration 0037 adds pipelines.sla_since. Pipelines resumed before the upgrade are measured as before until their next resume.
+* migration 0036 adds pipelines.data_loss_acknowledged and pipelines.data_loss_unacknowledged. On a SQL Server destination table made before, a datetime2(6) column copied from a seven-digit source column is widened to datetime2(7) on its next run, and the rows read again are rewritten with every digit; a key column stays at six digits and is listed as a loss to accept. Existing pipelines with such columns are listed after their next run. GET /pipelines answers with the two new fields, and /pipelines/validate with data_loss.
+
+### Features
+
+* name the columns a destination holds less of, and record who accepts it ([c42682c](https://github.com/ferryman-data/ferryman/commit/c42682cc3c4837defd3a7a6791f7aa96ad19aebc))
+
+
+### Bug fixes
+
+* a Delta time keeps six digits, so a key written before stays that key ([6f203a4](https://github.com/ferryman-data/ferryman/commit/6f203a48edb10fa50f0aa0f042a5a96be04c5a85))
+* a pipeline back from a pause has its SLA's time before it is late ([e9aed50](https://github.com/ferryman-data/ferryman/commit/e9aed50300402acd747bf22ba7efedd444dda750))
+* an SLA alert is raised only on the pipeline as its check read it ([ffd6b26](https://github.com/ferryman-data/ferryman/commit/ffd6b26b875f4c75cdbc55c636f08cf9aafcaf0d))
+* answer the review of [#438](https://github.com/ferryman-data/ferryman/issues/438) ([554184e](https://github.com/ferryman-data/ferryman/commit/554184e2376bf33fc8727ab52fbdd1202875774f))
+
+
+### Design
+
+* in-page notices take the toasts' look, filled with their tone ([4ca7a78](https://github.com/ferryman-data/ferryman/commit/4ca7a78b0374a323d922922bc52abb5952839905))
+
 ## [0.30.0](https://github.com/ferryman-data/ferryman/compare/v0.29.5...v0.30.0) (2026-11-19)
 
 
