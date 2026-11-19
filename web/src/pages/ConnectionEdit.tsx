@@ -3,6 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { api, type Connection, type ConnectorCatalogEntry } from '../api/client'
 import ConnectionForm from '../components/ConnectionForm'
 import Breadcrumb from '../components/Breadcrumb'
+import FormSkeleton from '../components/FormSkeleton'
 import PageState from '../components/PageState'
 import { loadFailed } from '../lib/errors'
 import { useToast } from '../toast/ToastContext'
@@ -35,7 +36,13 @@ function ConnectionEditPage({ id }: { id: string | undefined }) {
 
   // The form waits for the catalog too, or it showed a connection with none of its fields.
   if (error || !existing || !catalog)
-    return <PageState section={{ label: 'Connections', to: '/connections' }} error={error} />
+    return (
+      <PageState
+        section={{ label: 'Connections', to: '/connections' }}
+        error={error}
+        loading={<FormSkeleton className="card form form-page" fields={7} label="Loading the connection…" />}
+      />
+    )
 
   return (
     <div>

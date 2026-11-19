@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { api, type PermissionInfo, type Role } from '../api/client'
 import Breadcrumb from '../components/Breadcrumb'
+import FormSkeleton from '../components/FormSkeleton'
 import PageState from '../components/PageState'
 import RoleForm from '../components/RoleForm'
 import { loadFailed } from '../lib/errors'
@@ -36,7 +37,21 @@ function RoleEditPage({ id }: { id: string | undefined }) {
 
   // The form waits for the permission list too, or it showed a grid with no boxes.
   if (error || !role || !catalog)
-    return <PageState section={{ label: 'Roles', to: '/admin/roles' }} error={error} />
+    return (
+      <PageState
+        section={{ label: 'Roles', to: '/admin/roles' }}
+        error={error}
+        loading={
+          <FormSkeleton
+            className="card form roles-editor"
+            fields={2}
+            fieldsClass="role-fields"
+            groups={6}
+            label="Loading the role…"
+          />
+        }
+      />
+    )
 
   return (
     <div>

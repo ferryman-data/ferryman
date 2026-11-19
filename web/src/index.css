@@ -4459,6 +4459,31 @@ td.empty .empty-action {
   display: inline-block;
   vertical-align: middle;
 }
+/* An edit page's form (components/FormSkeleton): a field at a field's height, an action at a
+   button's, a permission group's box with its title and a few boxes' lines. */
+.skeleton.sk-input {
+  width: 100%;
+  height: var(--h-md);
+  border-radius: var(--radius-md);
+}
+.skeleton.sk-action {
+  width: 120px;
+  height: var(--h-md);
+  border-radius: var(--radius-md);
+}
+.skeleton.sk-check {
+  width: 70%;
+}
+.sk-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-4) var(--space-5);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  animation: wait-in 0s linear var(--dur-wait) backwards;
+}
 /* The chart's plot: RunCharts' HEIGHT (220) and its card's two axes' room. */
 .skeleton.sk-plot {
   width: 100%;

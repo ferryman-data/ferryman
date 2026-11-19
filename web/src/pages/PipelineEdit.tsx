@@ -3,6 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { api, type Pipeline } from '../api/client'
 import PipelineEditForm from '../components/PipelineEditForm'
 import Breadcrumb from '../components/Breadcrumb'
+import FormSkeleton from '../components/FormSkeleton'
 import PageState from '../components/PageState'
 import { loadFailed } from '../lib/errors'
 
@@ -26,7 +27,13 @@ function PipelineEditPage({ id }: { id: string | undefined }) {
   }, [id])
 
   if (error || !pipeline)
-    return <PageState section={{ label: 'Pipelines', to: '/pipelines' }} error={error} />
+    return (
+      <PageState
+        section={{ label: 'Pipelines', to: '/pipelines' }}
+        error={error}
+        loading={<FormSkeleton className="card form wizard full" fields={8} label="Loading the pipeline…" />}
+      />
+    )
 
   const back = () => navigate(`/pipelines/${pipeline.id}`)
 

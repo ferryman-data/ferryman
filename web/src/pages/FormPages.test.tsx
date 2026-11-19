@@ -6,6 +6,8 @@ import ConnectionNew from './ConnectionNew'
 import ConnectionEdit from './ConnectionEdit'
 import PipelineEdit from './PipelineEdit'
 import PipelineNew from './PipelineNew'
+import RoleEdit from './RoleEdit'
+import CloudCredentialEdit from './CloudCredentialEdit'
 import { api, type Connection, type Pipeline } from '../api/client'
 import { ToastProvider } from '../toast/ToastContext'
 
@@ -152,16 +154,47 @@ describe('ConnectionEdit', () => {
     vi.spyOn(api, 'getConnection').mockResolvedValue(conn)
     wrap(<ConnectionEdit />)
     await waitFor(() => expect(api.getConnection).toHaveBeenCalled())
-    expect(screen.getByText('Loading…')).toBeInTheDocument()
+    expect(screen.getByText('Loading the connection…')).toBeInTheDocument()
     expect(screen.queryByText(/localhost/)).toBeNull()
+  })
+
+  // In the form's own card and columns, not a generic block of bars.
+  it("loads in the form's own shape", () => {
+    vi.spyOn(api, 'catalogConnectors').mockImplementation(() => new Promise(() => {}))
+    vi.spyOn(api, 'getConnection').mockImplementation(() => new Promise(() => {}))
+    const { container } = wrap(<ConnectionEdit />)
+    const card = container.querySelector('.card.form.form-page')
+    expect(card).toHaveTextContent('Loading the connection…')
+    expect(card!.querySelectorAll('.field .sk-input')).toHaveLength(7)
+  })
+})
+
+describe('the other edit pages load in their own shape', () => {
+  it('a role: its two fields over its permission groups', () => {
+    vi.spyOn(api, 'rolePermissions').mockImplementation(() => new Promise(() => {}))
+    vi.spyOn(api, 'listRoles').mockImplementation(() => new Promise(() => {}))
+    const { container } = wrap(<RoleEdit />)
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Roles')
+    const card = container.querySelector('.card.form.roles-editor')
+    expect(card).toHaveTextContent('Loading the role…')
+    expect(card!.querySelectorAll('.role-fields .sk-input')).toHaveLength(2)
+    expect(card!.querySelectorAll('.perm-groups .sk-group')).toHaveLength(6)
+  })
+
+  it('a cloud credential: its form in columns', () => {
+    vi.spyOn(api, 'getCloudCredential').mockImplementation(() => new Promise(() => {}))
+    const { container } = wrap(<CloudCredentialEdit />)
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Organization')
+    const card = container.querySelector('.card.form.form-page')
+    expect(card).toHaveTextContent('Loading the cloud credential…')
   })
 })
 
 describe('PipelineEdit', () => {
   it('shows a loading state, under its section heading, before the pipeline arrives', () => {
     vi.spyOn(api, 'getPipeline').mockImplementation(() => new Promise(() => {}))
-    wrap(<PipelineEdit />)
-    expect(screen.getByText('Loading…')).toBeInTheDocument()
+    const { container } = wrap(<PipelineEdit />)
+    expect(container.querySelector('.card.form.wizard.full')).toHaveTextContent('Loading the pipeline…')
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Pipelines')
   })
 

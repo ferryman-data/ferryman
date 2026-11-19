@@ -3,6 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { api, type CloudCredential } from '../api/client'
 import Breadcrumb from '../components/Breadcrumb'
 import CloudCredentialForm from '../components/CloudCredentialForm'
+import FormSkeleton from '../components/FormSkeleton'
 import PageState from '../components/PageState'
 import { loadFailed } from '../lib/errors'
 
@@ -25,7 +26,15 @@ function CloudCredentialEditPage({ id }: { id: string }) {
   }, [id])
 
   if (error || !credential)
-    return <PageState section={{ label: 'Organization', to: '/admin/organization' }} error={error} />
+    return (
+      <PageState
+        section={{ label: 'Organization', to: '/admin/organization' }}
+        error={error}
+        loading={
+          <FormSkeleton className="card form form-page" fields={6} label="Loading the cloud credential…" />
+        }
+      />
+    )
 
   return (
     <div>
