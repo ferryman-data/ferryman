@@ -63,6 +63,13 @@ fi
 
 check "api prefix is stripped" "upstream saw /health" "$(curl -s "$base/api/health")"
 check "api query string is kept" "upstream saw /runs?limit=5" "$(curl -s "$base/api/runs?limit=5")"
+# The provider's answer to a single sign-on: its code and state reach the API and stay out of
+# this image's access log, which keeps every other query.
+check "the sso callback keeps its query" "upstream saw /auth/sso/callback?code=the-code&state=the-state" "$(curl -s "$base/api/auth/sso/callback?code=the-code&state=the-state")"
+logged=$(docker logs "$web" 2>&1)
+check "the sso callback is logged" '"GET /api/auth/sso/callback HTTP/1.1" 200' "$logged"
+check "the sso callback's code is not logged" "none" "$(grep -c 'the-code' <<<"$logged" | sed 's/^0$/none/' || true)"
+check "any other query is logged" '"GET /api/runs?limit=5 HTTP/1.1" 200' "$logged"
 check "deep link serves the SPA" '<div id="root">' "$(curl -s "$base/pipelines/abc")"
 check "bare API path is not proxied" '<div id="root">' "$(curl -s "$base/pipelines")"
 check "missing asset is a 404" "404" "$(curl -s -o /dev/null -w '%{http_code}' "$base/assets/nope.js")"

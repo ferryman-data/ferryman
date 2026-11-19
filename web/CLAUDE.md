@@ -41,6 +41,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
 - tsconfig has `erasableSyntaxOnly`, so no TypeScript parameter properties.
 - In `web/Dockerfile`, keep `dev` the last stage.
 - The web image sends the security headers in `web/security-headers.conf` on everything it serves itself, included in every `location` of `nginx.conf.template` that has an `add_header` (one there replaces the server's). Its content security policy names only `'self'`: never an inline `<script>` or `<style>`, a `style` attribute in markup (React's `style` prop goes through the DOM and is fine), or anything loaded from another host. The e2e fixture fails a spec on anything the policy refuses, and `check-image.sh` asserts the headers.
+- `nginx.conf.template` proxies `/api/auth/sso/callback` in a location of its own, the same as `/api/` except that its access log line has no query (`log_format no_query`): the query is a sign-in's code and state. A header or setting added to `/api/` goes there too; `check-image.sh` asserts the query reaches the API and not the log.
 - For the whole stack, run `docker compose up --build` from the repo root.
   - The SPA is at http://localhost:5180. Sign in as `admin@ferryman.dev` / `password123` or `member@ferryman.dev` / `member123`.
   - The demo source database is host `demo-db` (database, user and password `demo`/`postgres`/`demo`; schemas `src`/`dst`).

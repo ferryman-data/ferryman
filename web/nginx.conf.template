@@ -1,9 +1,25 @@
+# The access log's usual line with the path alone, no query: for the one request whose query
+# is a sign-in's code and state (below).
+log_format no_query '$remote_addr - $remote_user [$time_local] '
+                    '"$request_method $uri $server_protocol" $status $body_bytes_sent '
+                    '"$http_referer" "$http_user_agent"';
+
 server {
     listen 8080;
     root /usr/share/nginx/html;
 
     location /api/ {
         proxy_pass ${API_UPSTREAM}/;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
+    }
+
+    # Where the identity provider sends the browser back after single sign-on, with the code and
+    # the state in the query. Proxied as /api/ is, the query included; logged without it.
+    location = /api/auth/sso/callback {
+        access_log /var/log/nginx/access.log no_query;
+        proxy_pass ${API_UPSTREAM}/auth/sso/callback;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
