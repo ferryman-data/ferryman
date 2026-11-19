@@ -63,6 +63,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
 - Wait for the thing you assert on. To assert absence, first wait for the content that would contain it.
 - If `test_cdc_drain_deadline_checkpoints_only_what_was_received` fails again, investigate it; never retry or skip it.
 - Delta tests run on Azurite 3.37.0 (the `azurite` fixture): 3.35.0 refuses every commit after version 1.
+- Every destination passes `tests/connectors/test_destination_contract.py` (#434): a new one gets an adapter there, and where it differs on purpose, a row in its `OUTCOMES` saying how and why, never a skipped case. A rule learned on one destination becomes a case there when it holds for all.
 
 ## Connectors (why: `docs/decisions/engine-data.md`)
 

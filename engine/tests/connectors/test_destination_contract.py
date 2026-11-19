@@ -1,0 +1,441 @@
+# What every destination must do (#434): each case runs against every destination, through an
+# adapter that connects one and reads its table back. A new destination is not done until it
+# passes, or `OUTCOMES` names how it differs and why: that table is the honest comparison, and
+# docs/site/limits.md says the same. The per-connector test files stay beside this one; a case
+# moves here only when it holds for every destination.
+import traceback
+import uuid
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from decimal import Decimal
+from typing import Any
+
+import pytest
+
+from ferryman.alerts import headline
+from ferryman.connectors.base import BaseDestination, SourceSchema
+from ferryman.enums import DeleteStrategy, WriteMode
+from ferryman.errors import PipelineConfigError
+from ferryman.records import Record
+
+STAGING = "_dr_staging_contract"
+PK = ["id"]
+SCHEMA = SourceSchema(stream="t", columns={"id": "integer", "name": "text"})
+
+
+@dataclass
+class Target:
+    name: str
+    kind: type[BaseDestination]
+    connect: Any  # () -> a connected destination
+    rows: Any  # (table, columns) -> rows as tuples, sorted
+    columns: Any  # (table) -> the table's column names
+    marked: Any  # (table) -> ids of the rows marked deleted
+    stamp: Any  # (table, id) -> the row's _extracted_at, comparable
+    staging_tables: Any  # () -> names of staging tables left in the database
+    text: Any  # (table, column) -> its values as the database renders them, as text, sorted
+
+
+# Where a destination differs, on purpose: case -> (outcome, why). Read by the cases below.
+OUTCOMES: dict[str, dict[str, tuple[Any, str]]] = {
+    # Keys differing only in case or in trailing spaces: how many rows `a`, `A` and `a ` make.
+    "keys": {
+        "postgres": (3, "text keys compare exactly"),
+        "azuresql": (2, "SQL Server's = ignores trailing spaces, whatever the collation: `a` and `a ` are one key"),
+        "delta": (3, "keys compare exactly"),
+    },
+}
+
+
+def _outcome(case: str, target: Target):
+    return OUTCOMES[case][target.name][0]
+
+
+def _rec(data, operation=None):
+    return Record(stream="t", data=data, extracted_at=datetime.now(timezone.utc), operation=operation)
+
+
+def _load(target, records, schema=SCHEMA, write_mode=WriteMode.MERGE, delete=DeleteStrategy.IGNORE, table="t"):
+    dest = target.connect()
+    try:
+        changes = dest.prepare_staging_table(STAGING, table, schema, PK)
+        dest.write_staging(STAGING, iter(records))
+        result = dest.merge_to_final(STAGING, table, PK, write_mode, delete, refill=changes.refill)
+    finally:
+        dest.close()
+    return result, changes
+
+
+# Adapters ------------------------------------------------------------------------------------------
+
+
+def _postgres(request) -> Target:
+    import psycopg2
+
+    from ferryman.connectors.destinations.postgres import PostgresDestination
+
+    config = request.getfixturevalue("pg_config")
+
+    def query(sql, *params):
+        conn = psycopg2.connect(**config)
+        try:
+            with conn.cursor() as cur:
+                cur.execute(sql, params)
+                return cur.fetchall()
+        finally:
+            conn.close()
+
+    def connect():
+        dest = PostgresDestination()
+        dest.connect(config)
+        return dest
+
+    def ident(name):
+        return '"' + name.replace('"', '""') + '"'
+
+    return Target(
+        name="postgres",
+        kind=PostgresDestination,
+        connect=connect,
+        text=lambda table, col: sorted(r[0] for r in query(f"SELECT {ident(col)}::text FROM public.{ident(table)}")),
+        rows=lambda table, cols: sorted(
+            query(f"SELECT {', '.join(ident(c) for c in cols)} FROM public.{ident(table)}")
+        ),
+        columns=lambda table: {
+            r[0]
+            for r in query(
+                "SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = %s",
+                table,
+            )
+        },
+        marked=lambda table: {
+            r[0] for r in query(f"SELECT id FROM public.{ident(table)} WHERE _deleted_at IS NOT NULL")
+        },
+        stamp=lambda table, rid: query(f"SELECT _extracted_at FROM public.{ident(table)} WHERE id = %s", rid)[0][0],
+        staging_tables=lambda: {
+            r[0]
+            for r in query(
+                "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' "
+                "AND table_name LIKE '\\_dr\\_staging\\_%%'"
+            )
+        },
+    )
+
+
+def _azuresql(request) -> Target:
+    import pyodbc
+
+    from ferryman.connectors.destinations.azure_sql import AzureSqlDestination
+
+    base = request.getfixturevalue("mssql_config")
+    schema = f"c_{uuid.uuid4().hex[:12]}"
+
+    def query(sql, *params):
+        conn = pyodbc.connect(
+            "DRIVER={ODBC Driver 18 for SQL Server};"
+            f"SERVER={base['server']},{base['port']};DATABASE={base['database']};"
+            f"UID={base['user']};PWD={{{base['password']}}};Encrypt=no;TrustServerCertificate=yes;",
+            autocommit=True,
+        )
+        try:
+            cur = conn.cursor()
+            cur.execute(sql, *params)
+            try:
+                return [tuple(r) for r in cur.fetchall()]
+            except pyodbc.ProgrammingError:
+                return []
+        finally:
+            conn.close()
+
+    query(f"CREATE SCHEMA {schema}")
+    config = {**base, "schema": schema}
+
+    def connect():
+        dest = AzureSqlDestination()
+        dest.connect(config)
+        return dest
+
+    def ident(name):
+        return "[" + name.replace("]", "]]") + "]"
+
+    return Target(
+        name="azuresql",
+        kind=AzureSqlDestination,
+        connect=connect,
+        # Style 121 keeps a time's every digit; pyodbc reads datetime2 to microseconds only.
+        text=lambda table, col: sorted(
+            r[0] for r in query(f"SELECT CONVERT(nvarchar(80), {ident(col)}, 121) FROM {schema}.{ident(table)}")
+        ),
+        rows=lambda table, cols: sorted(
+            query(f"SELECT {', '.join(ident(c) for c in cols)} FROM {schema}.{ident(table)}")
+        ),
+        columns=lambda table: {
+            r[0]
+            for r in query("SELECT c.name FROM sys.columns c WHERE c.object_id = OBJECT_ID(?)", f"{schema}.{table}")
+        },
+        marked=lambda table: {
+            r[0] for r in query(f"SELECT id FROM {schema}.{ident(table)} WHERE _deleted_at IS NOT NULL")
+        },
+        # pyodbc has no type for datetimeoffset: as ISO text in UTC, which sorts as the time does.
+        stamp=lambda table, rid: query(
+            f"SELECT CONVERT(varchar(40), SWITCHOFFSET(_extracted_at, '+00:00'), 126) FROM {schema}.{ident(table)} "
+            "WHERE id = ?",
+            rid,
+        )[0][0],
+        staging_tables=lambda: {
+            r[0]
+            for r in query(
+                "SELECT t.name FROM sys.tables t WHERE SCHEMA_NAME(t.schema_id) = ? AND t.name LIKE '\\_dr\\_staging\\_%' "
+                "ESCAPE '\\'",
+                schema,
+            )
+        },
+    )
+
+
+def _delta(request) -> Target:
+    from deltalake import DeltaTable
+
+    from ferryman.connectors.destinations.azure_blob import AzureBlobDestination
+
+    lake = request.getfixturevalue("lake")
+
+    def connect():
+        dest = AzureBlobDestination()
+        dest._account, dest._sas, dest._container = "acct", lake.sas, "data"
+        dest._service = lake.storage
+        return dest
+
+    def table_rows(table):
+        return DeltaTable(lake.uri(table), storage_options=lake.options).to_pyarrow_table().to_pylist()
+
+    def stagings():
+        # Delta stages on the worker's disk under the temp directory, never in the account: a
+        # directory per run, named for its staging table.
+        import tempfile
+        from pathlib import Path
+
+        from ferryman.connectors.destinations.azure_blob import _STAGING_ROOT
+
+        root = Path(tempfile.gettempdir()) / _STAGING_ROOT
+        return {STAGING for p in root.glob(f"{STAGING}-*")} if root.exists() else set()
+
+    return Target(
+        name="delta",
+        kind=AzureBlobDestination,
+        connect=connect,
+        text=lambda table, col: sorted(str(r[col]) for r in table_rows(table)),
+        rows=lambda table, cols: sorted(tuple(r[c] for c in cols) for r in table_rows(table)),
+        columns=lambda table: set(DeltaTable(lake.uri(table), storage_options=lake.options).schema().to_arrow().names),
+        marked=lambda table: {r["id"] for r in table_rows(table) if r["_deleted_at"] is not None},
+        stamp=lambda table, rid: next(r["_extracted_at"] for r in table_rows(table) if r["id"] == rid),
+        staging_tables=stagings,
+    )
+
+
+@pytest.fixture(params=["postgres", "azuresql", "delta"])
+def target(request) -> Target:
+    return {"postgres": _postgres, "azuresql": _azuresql, "delta": _delta}[request.param](request)
+
+
+# Writes dedup on the key --------------------------------------------------------------------------
+
+
+def test_a_merge_written_twice_leaves_one_row_per_key(target):
+    _load(target, [_rec({"id": 1, "name": "a"}), _rec({"id": 2, "name": "b"})])
+    result, _ = _load(target, [_rec({"id": 2, "name": "bb"}), _rec({"id": 3, "name": "c"})])
+    assert target.rows("t", ["id", "name"]) == [(1, "a"), (2, "bb"), (3, "c")]
+    assert (result.records_inserted, result.records_updated) == (1, 1)
+
+
+def test_the_newest_row_of_a_key_in_one_batch_is_kept(target):
+    _load(target, [_rec({"id": 1, "name": "first"}), _rec({"id": 1, "name": "last"})])
+    assert target.rows("t", ["id", "name"]) == [(1, "last")]
+
+
+@pytest.mark.parametrize("mode", [WriteMode.APPEND, WriteMode.MERGE])
+def test_a_retried_write_duplicates_nothing(target, mode):
+    batch = [_rec({"id": 1, "name": "a"}), _rec({"id": 2, "name": "b"})]
+    _load(target, batch, write_mode=mode)
+    result, _ = _load(target, batch, write_mode=mode)
+    assert target.rows("t", ["id", "name"]) == [(1, "a"), (2, "b")]
+    assert result.records_inserted == 0
+
+
+def test_replace_leaves_only_the_rows_written(target):
+    _load(target, [_rec({"id": 1, "name": "a"}), _rec({"id": 2, "name": "b"})], write_mode=WriteMode.REPLACE)
+    _load(target, [_rec({"id": 3, "name": "c"})], write_mode=WriteMode.REPLACE)
+    assert target.rows("t", ["id", "name"]) == [(3, "c")]
+
+
+def test_a_row_read_again_unchanged_is_not_written(target):
+    _load(target, [_rec({"id": 1, "name": "a"})])
+    before = target.stamp("t", 1)
+    result, _ = _load(target, [_rec({"id": 1, "name": "a"})])
+    assert (result.records_updated, result.records_skipped) == (0, 1)
+    assert target.stamp("t", 1) == before
+
+
+def test_keys_differing_only_in_case_or_trailing_spaces_have_one_documented_outcome(target):
+    schema = SourceSchema(stream="t", columns={"id": "text", "name": "text"})
+    _load(
+        target,
+        [_rec({"id": "a", "name": "1"}), _rec({"id": "A", "name": "2"}), _rec({"id": "a ", "name": "3"})],
+        schema,
+    )
+    assert len(target.rows("t", ["id"])) == _outcome("keys", target)
+
+
+# Deletes -------------------------------------------------------------------------------------------
+
+
+def test_hard_delete_removes_the_rows_a_full_read_no_longer_has(target):
+    _load(target, [_rec({"id": 1, "name": "a"}), _rec({"id": 2, "name": "b"})], delete=DeleteStrategy.HARD_DELETE)
+    _load(target, [_rec({"id": 2, "name": "b"})], delete=DeleteStrategy.HARD_DELETE)
+    assert target.rows("t", ["id"]) == [(2,)]
+
+
+def test_soft_delete_marks_a_missing_row_and_clears_the_mark_when_it_comes_back(target):
+    soft = DeleteStrategy.SOFT_DELETE
+    _load(target, [_rec({"id": 1, "name": "a"}), _rec({"id": 2, "name": "b"})], delete=soft)
+    _load(target, [_rec({"id": 2, "name": "b"})], delete=soft)
+    assert target.marked("t") == {1}
+    assert target.rows("t", ["id"]) == [(1,), (2,)]
+    result, _ = _load(target, [_rec({"id": 1, "name": "a"}), _rec({"id": 2, "name": "b"})], delete=soft)
+    assert target.marked("t") == set()
+    assert result.records_updated == 1
+
+
+@pytest.mark.parametrize("delete", [DeleteStrategy.HARD_DELETE, DeleteStrategy.SOFT_DELETE])
+def test_an_empty_full_read_onto_a_table_with_rows_is_refused_and_retried(target, delete):
+    _load(target, [_rec({"id": 1, "name": "a"})], delete=delete)
+    with pytest.raises(Exception) as refused:
+        _load(target, [], delete=delete)
+    assert not isinstance(refused.value, PipelineConfigError)
+    assert target.rows("t", ["id"]) == [(1,)]
+    assert target.marked("t") == set()
+
+
+# The table follows the source -----------------------------------------------------------------------
+
+
+def test_the_final_table_holds_the_business_columns_and_the_two_curated_ones(target):
+    _load(target, [_rec({"id": 1, "name": "a"})])
+    assert target.columns("t") == {"id", "name", "_extracted_at", "_deleted_at"}
+
+
+def test_a_column_the_source_gains_is_added_and_empty_in_the_rows_already_there(target):
+    _load(target, [_rec({"id": 1, "name": "a"})])
+    wider = SourceSchema(stream="t", columns={"id": "integer", "name": "text", "city": "text"})
+    _, changes = _load(target, [_rec({"id": 2, "name": "b", "city": "Oslo"})], wider)
+    assert {"column": "city", "change": "added"}.items() <= next(
+        c for c in changes.changes if c["column"] == "city"
+    ).items()
+    assert target.rows("t", ["id", "city"]) == [(1, None), (2, "Oslo")]
+
+
+def test_a_widened_source_type_widens_the_column(target):
+    small = SourceSchema(stream="t", columns={"id": "integer", "n": "integer"})
+    _load(target, [_rec({"id": 1, "n": 1})], small)
+    big = SourceSchema(stream="t", columns={"id": "integer", "n": "bigint"})
+    _, changes = _load(target, [_rec({"id": 2, "n": 2**40})], big)
+    assert [c["change"] for c in changes.changes if c["column"] == "n"] == ["widened"]
+    assert target.rows("t", ["id", "n"]) == [(1, 1), (2, 2**40)]
+
+
+def test_a_column_the_source_loses_is_kept_and_named(target):
+    _load(target, [_rec({"id": 1, "name": "a"})])
+    _, changes = _load(target, [_rec({"id": 2})], SourceSchema(stream="t", columns={"id": "integer"}))
+    assert "name" in changes.not_in_source
+    assert target.rows("t", ["id", "name"]) == [(1, "a"), (2, None)]
+
+
+@pytest.mark.parametrize("column", ["_dr_seq", "_extracted_at", "_deleted_at"])
+def test_a_source_column_with_a_name_ferryman_keeps_for_itself_is_a_configuration_error(target, column):
+    schema = SourceSchema(stream="t", columns={"id": "integer", column: "text"})
+    with pytest.raises(PipelineConfigError):
+        _load(target, [_rec({"id": 1, column: "x"})], schema)
+
+
+def test_names_that_need_quoting_are_written_as_named(target):
+    names = ["Mixed Case", "dot.ted", 'quo"te']
+    schema = SourceSchema(stream="t", columns={"id": "integer", **dict.fromkeys(names, "text")})
+    _load(target, [_rec({"id": 1, **{n: n for n in names}})], schema, table="Odd.Table-1")
+    assert target.rows("Odd.Table-1", ["id", *names]) == [(1, *names)]
+
+
+# Values ---------------------------------------------------------------------------------------------
+
+
+def test_text_keeps_the_empty_string_apart_from_null_and_characters_outside_the_basic_plane(target):
+    _load(target, [_rec({"id": 1, "name": ""}), _rec({"id": 2, "name": None}), _rec({"id": 3, "name": "a\U0001f600b"})])
+    assert target.rows("t", ["id", "name"]) == [(1, ""), (2, None), (3, "a\U0001f600b")]
+
+
+def test_a_numeric_keeps_every_digit_its_type_declares(target):
+    schema = SourceSchema(stream="t", columns={"id": "integer", "n": "numeric(38,9)"})
+    value = Decimal("12345678901234567890.123456789")
+    _load(target, [_rec({"id": 1, "n": value})], schema)
+    [(stored,)] = target.rows("t", ["n"])
+    assert Decimal(str(stored)) == value
+
+
+def test_a_value_that_doesnt_fit_its_column_fails_without_naming_the_value(target):
+    # The error's headline goes out in alerts: never a value from a row (#257, #172, #337).
+    schema = SourceSchema(stream="t", columns={"id": "integer", "n": "integer"})
+    value = "-".join(["SECRET", "4711"])  # built, so the traceback's own source lines can't hold it
+    with pytest.raises(PipelineConfigError) as failed:
+        _load(target, [_rec({"id": 1, "n": value})], schema)
+    assert value not in str(failed.value)
+    assert str(failed.value).startswith("A value of column n doesn't fit the destination column's type")
+    # The run stores its whole traceback (executor: traceback.format_exc()), which stays in Ferryman
+    # and may hold a value; what leaves, in alerts, is its headline, which must not.
+    assert value not in headline("".join(traceback.format_exception(failed.value)))
+
+
+def test_what_lossy_columns_names_is_exactly_what_the_destination_cuts(target):
+    # #264: a time with seven fractional digits is listed as cut only by a destination that cuts it,
+    # and one that doesn't list it keeps every digit.
+    from ferryman.connectors.sources.azure_sql import _exact_value
+
+    schema = SourceSchema(stream="t", columns={"id": "integer", "at": "timestamp(7) without time zone"})
+    cut = any(loss["column"] == "at" for loss in target.kind.lossy_columns(schema.columns, PK))
+    _load(target, [_rec({"id": 1, "at": _exact_value("2024-01-02 03:04:05.9999995")})], schema)
+    [stored] = target.text("t", "at")
+    # Cut, never rounded: six digits keep .999999 and stay in the same second.
+    assert stored.endswith(".999999" if cut else ".9999995"), (cut, stored)
+
+
+# Staging -------------------------------------------------------------------------------------------
+
+
+def test_nothing_reaches_the_final_table_before_the_merge(target):
+    _load(target, [_rec({"id": 1, "name": "a"})])
+    dest = target.connect()
+    try:
+        dest.prepare_staging_table(STAGING, "t", SCHEMA, PK)
+        dest.write_staging(STAGING, iter([_rec({"id": 1, "name": "changed"}), _rec({"id": 2, "name": "new"})]))
+        assert target.rows("t", ["id", "name"]) == [(1, "a")]
+    finally:
+        dest.close()
+
+
+def test_a_staging_table_no_run_holds_is_cleaned_up(target):
+    dest = target.connect()
+    dest.prepare_staging_table(STAGING, "t", SCHEMA, PK)
+    dest.write_staging(STAGING, iter([_rec({"id": 1, "name": "a"})]))
+    dest.close()
+    cleaner = target.connect()
+    try:
+        cleaner.cleanup_stale_staging_tables([])
+    finally:
+        cleaner.close()
+    assert STAGING not in target.staging_tables()
+
+
+def test_every_destination_is_in_this_suite():
+    from ferryman.connectors.registry import get_registry
+
+    # A new destination gets an adapter above, and its row in OUTCOMES where it differs.
+    covered = {"postgres": "postgres", "azuresql": "azuresql", "azureblob": "delta"}
+    assert set(get_registry().list_destinations()) == set(covered)

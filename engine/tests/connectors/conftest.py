@@ -1,4 +1,7 @@
 import time
+import uuid
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import psycopg2
 import psycopg2.errors
@@ -187,3 +190,76 @@ def azurite():
         yield container
     finally:
         container.stop()
+
+
+def _blob():
+    from ferryman.connectors.blob import _Blob
+
+    return _Blob
+
+
+class _Storage:
+    # The listings, checks and deletes the destination makes through _BlobService, answered by
+    # the emulator through its SDK.
+    def __init__(self, container_client):
+        self._cc = container_client
+
+    def probe(self, container):
+        pass
+
+    def containers(self):
+        return ["data"]
+
+    def has_blobs(self, container, prefix):
+        return next(iter(self._cc.list_blobs(name_starts_with=prefix)), None) is not None
+
+    def blobs(self, container, prefix, limit=None):
+        return [
+            _blob()(name=b.name, modified=b.last_modified, size=b.size, etag=b.etag)
+            for b in self._cc.list_blobs(name_starts_with=prefix)
+        ], None
+
+    def delete(self, container, name):
+        self._cc.delete_blob(name)
+
+
+@pytest.fixture
+def lake(azurite, mocker):
+    # A container of its own on Azurite, and the Delta destination's place in it pointed there:
+    # the Delta destination's tests and the destination contract (test_destination_contract.py).
+    from azure.storage.blob import (
+        BlobServiceClient,
+        ContainerSasPermissions,
+        generate_container_sas,
+    )
+
+    from ferryman.connectors.destinations.azure_blob import AzureBlobDestination
+
+    account, key = azurite.account_name, azurite.account_key
+    endpoint = f"http://{azurite.get_container_host_ip()}:{azurite.get_exposed_port(10000)}/{account}"
+    container = f"c{uuid.uuid4().hex[:12]}"
+    client = BlobServiceClient.from_connection_string(azurite.get_connection_string(), api_version="2023-11-03")
+    client.create_container(container)
+    sas = generate_container_sas(
+        account,
+        container,
+        account_key=key,
+        expiry=datetime.now(timezone.utc) + timedelta(days=3650),
+        permission=ContainerSasPermissions(read=True, add=True, create=True, write=True, list=True),
+    )
+    on_storage = {"account_name": account, "azure_storage_endpoint": endpoint, "allow_http": "true"}
+    location = AzureBlobDestination._location
+
+    def emulated(self, folder, named=None):
+        found, options = location(self, folder, named)
+        assert (found, options["sas_token"]) == (f"az://data/{folder}", sas)
+        return f"az://{container}/{folder}", {**options, **on_storage}
+
+    mocker.patch.object(AzureBlobDestination, "_location", emulated)
+    return SimpleNamespace(
+        sas=sas,
+        storage=_Storage(client.get_container_client(container)),
+        uri=lambda folder: f"az://{container}/{folder}",
+        options={**on_storage, "account_key": key},
+        container_client=client.get_container_client(container),
+    )
