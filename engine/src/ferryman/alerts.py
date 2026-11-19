@@ -337,12 +337,20 @@ def _check_one_sla(session: Session, p, now: datetime) -> None:
     if p.sla_since is not None and (as_of is None or _utc(p.sla_since) > as_of):
         measured_from, resumed = _utc(p.sla_since), True
     age = (now - measured_from).total_seconds()
+    # The pipeline as it was read for this check, required of the row the alert changes: a pause, a
+    # resume or another schedule committed since makes this measure stale, and the next check
+    # measures again (and closes, without a word, an alert raised before a resume).
+    unchanged = (
+        Pipeline.status == PipelineStatus.ACTIVE,
+        Pipeline.schedule_type == ScheduleType.SLA_DRIVEN,
+        Pipeline.sla_since.is_(None) if p.sla_since is None else Pipeline.sla_since == p.sla_since,
+    )
     sla = sla_seconds(p.schedule_config)
     missed = age > sla + sla_grace_seconds(sla)
     if missed and p.alert_sla_at is None:
         changed = session.execute(
             sa.update(Pipeline)
-            .where(Pipeline.id == p.id, Pipeline.alert_sla_at.is_(None))
+            .where(Pipeline.id == p.id, Pipeline.alert_sla_at.is_(None), *unchanged)
             .values(alert_sla_at=now)
             .execution_options(synchronize_session=False)
         )
@@ -365,7 +373,7 @@ def _check_one_sla(session: Session, p, now: datetime) -> None:
     elif not missed and p.alert_sla_at is not None:
         changed = session.execute(
             sa.update(Pipeline)
-            .where(Pipeline.id == p.id, Pipeline.alert_sla_at.is_not(None))
+            .where(Pipeline.id == p.id, Pipeline.alert_sla_at.is_not(None), *unchanged)
             .values(alert_sla_at=None)
             .execution_options(synchronize_session=False)
         )

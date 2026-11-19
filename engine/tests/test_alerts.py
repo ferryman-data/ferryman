@@ -465,6 +465,33 @@ def test_an_sla_alert_from_before_a_resume_closes_without_a_word(session, tenant
     assert [d.event for d in _deliveries(session)] == [SLA_MISSED]
 
 
+def test_a_resume_committed_after_the_check_read_its_pipelines_raises_no_alert(session, tenant):
+    # Review of #438: the check reads its pipelines once, then checks each; a resume committed in
+    # between left it measuring from before the pause, and it alerted just after the resume.
+    from ferryman.alerts import _check_one_sla
+
+    p = _sla_pipeline(session, tenant, sla=3600)
+    _channel(session, tenant)
+    _success(session, p, minutes_ago=24 * 60)
+    read = session.execute(
+        sa.select(
+            Pipeline.id,
+            Pipeline.tenant_id,
+            Pipeline.name,
+            Pipeline.schedule_config,
+            Pipeline.created_at,
+            Pipeline.sla_since,
+            Pipeline.alert_sla_at,
+        ).where(Pipeline.id == p.id)
+    ).one()
+    session.execute(sa.update(Pipeline).where(Pipeline.id == p.id).values(sla_since=datetime.now(timezone.utc)))
+    session.commit()
+    _check_one_sla(session, read, datetime.now(timezone.utc))
+    session.expire_all()
+    assert session.get(Pipeline, p.id).alert_sla_at is None
+    assert _deliveries(session) == []
+
+
 def test_a_success_after_the_resume_is_what_the_sla_counts_from(session, tenant):
     now = datetime.now(timezone.utc)
     p = _sla_pipeline(session, tenant, sla=3600, sla_since=now - timedelta(hours=5))
