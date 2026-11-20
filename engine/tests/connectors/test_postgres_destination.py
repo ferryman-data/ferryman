@@ -3030,3 +3030,22 @@ def test_seven_fractional_digits_are_held_as_six_and_never_altered_again(pg_conf
         },
     ]
     assert PostgresDestination.lossy_columns({"n": "numeric", "ts": "timestamp(3) without time zone"}, []) == []
+
+
+def _copy_error(context):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(diag=SimpleNamespace(context=context))
+
+
+def test_a_copy_failure_names_its_column_only_when_one_fits_the_header():
+    # Review of #440: read from the CONTEXT's header, never the value, and never a guess.
+    from ferryman.connectors.destinations.postgres import _copy_failed_column
+
+    columns = ["id", "n", "name"]
+    assert _copy_failed_column(_copy_error('COPY st, line 1, column n: "1x, column name: y"'), "st", columns) == "n"
+    # A name holding ": " makes two columns fit; neither is named.
+    two = _copy_error('COPY st, line 1, column n: "1x: bad"')
+    assert _copy_failed_column(two, "st", ["n", 'n: "1x']) is None
+    assert _copy_failed_column(_copy_error("something else"), "st", columns) is None
+    assert _copy_failed_column(_copy_error('COPY other, line 1, column n: "x"'), "st", columns) is None

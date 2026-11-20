@@ -147,6 +147,19 @@ jobs:
           ferryman-worker:ci
           uv run --locked --extra azuresql pytest tests/connectors/test_azure_sql.py
           tests/connectors/test_azure_sql_destination.py tests/connectors/test_sqlserver.py -q -rs
+      # The destination contract's SQL Server cases (#434), which the engine job skips for want of
+      # the ODBC driver; a step of its own, since -k would filter the files above too.
+      - run: >-
+          docker run --rm --user root
+          --add-host=host.docker.internal:host-gateway
+          -v /var/run/docker.sock:/var/run/docker.sock
+          -v "$PWD/engine":/app -w /app
+          -e UV_PROJECT_ENVIRONMENT=/opt/venv
+          -e TESTCONTAINERS_HOST_OVERRIDE=host.docker.internal
+          -e TESTCONTAINERS_RYUK_DISABLED=true
+          -e FERRYMAN_REQUIRE_MSSQL=1
+          ferryman-worker:ci
+          uv run --locked --extra azuresql pytest tests/connectors/test_destination_contract.py -k azuresql -q -rs
 
   images:
     needs: changes

@@ -43,7 +43,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
 - Every new model is imported in `db/models/__init__.py`, which alembic and the tests' `create_all` import; `tests/test_models_registry.py` fails on one that isn't.
 - Timestamps take both `default=lambda: datetime.now(timezone.utc)` and `server_default=sa.func.now()`.
 - Types are dialect-agnostic (`sa.JSON`, `sa.Uuid`), never `JSONB` or `UUID(as_uuid=True)`.
-- Migrations are hand-written and sequential (`0036` next). `tests/connectors/test_migrations.py` fails on any model the migrations don't match.
+- Migrations are hand-written and sequential (`0038` next). `tests/connectors/test_migrations.py` fails on any model the migrations don't match.
 - `sa.JSON` stores `None` as JSON `null`, which `IS NOT NULL`. Either never write `None` to a JSON column whose nullness is tested (`checkpoint_data`), or declare it `sa.JSON(none_as_null=True)` (`restart_from`).
 - SQLite returns naive datetimes from `DateTime(timezone=True)`: normalize before comparing.
 - `pipelines.active_run_id` has no FK (circular), and nothing sets, clears or reads it: the one-active-run index is the guard.
@@ -63,6 +63,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
 - Wait for the thing you assert on. To assert absence, first wait for the content that would contain it.
 - If `test_cdc_drain_deadline_checkpoints_only_what_was_received` fails again, investigate it; never retry or skip it.
 - Delta tests run on Azurite 3.37.0 (the `azurite` fixture): 3.35.0 refuses every commit after version 1.
+- Every destination passes `tests/connectors/test_destination_contract.py` (#434): a new one gets an adapter there, and where it differs on purpose, a row in its `OUTCOMES` saying how and why, never a skipped case. A rule learned on one destination becomes a case there when it holds for all.
 
 ## Connectors (why: `docs/decisions/engine-data.md`)
 
@@ -157,7 +158,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - A column is data if and only if it doesn't start with `_dr_`.
   - Staging is always nullable.
 - **The final table** holds business columns plus exactly two curated columns, `_extracted_at` and `_deleted_at`. Source columns with those names, or starting with `_dr_`, are a `CONFIG_ERROR`.
-- `write_staging` uses COPY with the hand serializer `_copy_field`:
+- `write_staging` uses COPY with the hand serializer `_copy_field`; a value COPY refuses is a `PipelineConfigError` naming its column (`_copy_failed_column`), raised `from None`, never Postgres's message, which carries the value:
   - `JsonText` and `ServerText` are written verbatim;
   - a value Python's type can't hold exactly (an infinite or BC date, an interval, a built-in range, a time of `24:00:00`) leaves the Postgres source as `ServerText` (`_register_lossless_types`), never as psycopg2's object;
   - JSON is never decoded and re-encoded;
@@ -177,7 +178,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - Staging is all `nvarchar(max)`, written with `fast_executemany` and every parameter sized unbounded; the merge converts each column with `CONVERT` and an explicit style (`_style`), never typed staging.
   - No T-SQL `MERGE`: an `UPDATE` from the deduped rows (`#dr_latest`), then `INSERT … WHERE NOT EXISTS`, in one transaction.
   - A text key column is `nvarchar(450) COLLATE Latin1_General_100_BIN2` (`_KEY_COLLATION`); a value past a column's length is refused (`_check_lengths`), never cut, and a key past its index (error 1946) is a `CONFIG_ERROR`. A column that joins the key after the table was made takes that form (`_make_key_column`: unbounded text or binary to the key's length, a widened source type, any text to the key collation); one already holding longer values, or changing type otherwise, is a `CONFIG_ERROR`. The old key's drop, the key columns' form and the new unique index are one step with no commit inside it (`_take_key`), before any column is reconciled, since a rebuild commits.
-  - A value that doesn't convert names its column (`TRY_CONVERT`), never SQL Server's message, which carries the value.
+  - A value that doesn't convert names its column (`TRY_CONVERT`), never SQL Server's message, which carries the value; SQL Server reports some failed conversions as a `ProgrammingError` (NaN into `float`, error 8114), handled as a `DataError` is.
   - Unicode text holds a code page's, never the reverse (`_is_widening`): an existing `varchar` or `char` column the pipeline copies is widened to `nvarchar` of the longer length (`_unicode_of`, never `nchar`). A key column can't be altered and is kept: its length is checked in bytes (`_check_lengths`) and a character it can't store is refused (`_check_characters`). Into a `varchar`, put the column's collation on the value before `CONVERT` (`_convert`), never only after: the conversion uses its input's code page.
   - The staging lock is `sp_getapplock` with `@LockOwner = 'Session'`, released in `close()`.
   - A failed `ALTER COLUMN` rolls back the whole transaction, savepoints included. Never catch one mid-transaction and carry on: commit first and attempt it alone (`_rebuild`), or raise (`_alter`).

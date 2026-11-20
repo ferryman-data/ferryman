@@ -1129,9 +1129,12 @@ class AzureSqlDestination(BaseDestination):
                 f"(PARTITION BY {keys} ORDER BY _dr_seq DESC) AS _dr_rn FROM {staging} WHERE {where}) s "
                 f"WHERE s._dr_rn = 1"
             )
-        except self._pyodbc().DataError:
+        except (self._pyodbc().DataError, self._pyodbc().ProgrammingError):
             self._conn.rollback()
-            # Named by column, never by SQL Server's message, which carries the value.
+            # Named by column, never by SQL Server's message, which carries the value. A conversion
+            # SQL Server can't make is a DataError or, for some types (NaN or an infinity into
+            # float, error 8114), a ProgrammingError; anything no column's TRY_CONVERT explains is
+            # raised as it came.
             for c in data_cols:
                 if self._rows(
                     f"SELECT TOP 1 1 FROM {staging} WHERE {_qi(c)} IS NOT NULL AND "

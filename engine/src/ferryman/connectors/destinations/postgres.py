@@ -10,6 +10,7 @@ from decimal import Decimal
 from typing import Any, cast
 
 import psycopg2
+import psycopg2.errors
 from psycopg2 import errors, sql
 from psycopg2.extras import Range
 
@@ -243,6 +244,21 @@ def _is_widening(current: str, target: str) -> bool:
     if cf == tf and cf in _FRACTIONAL_SECOND_TYPES:
         return ((_params(target) or (6,))[0]) >= ((_params(current) or (6,))[0])
     return False
+
+
+def _copy_failed_column(exc, staging_table: str, columns: list[str]) -> str | None:
+    # The column a COPY failed on, read only from its CONTEXT's header ("COPY <table>, line 3,
+    # column n: <value>"), never from the value after it, which may hold text like a column's.
+    # None, for the caller's message that names no column, when the header isn't that shape or
+    # more than one column fits it: a name may itself hold ": " (columns `n` and `n: "1x` both fit
+    # `column n: "1x: bad"`), and a guess could name the wrong column and type.
+    context = getattr(getattr(exc, "diag", None), "context", None) or ""
+    header = re.match(rf"COPY {re.escape(staging_table)}, line \d+, column ", context)
+    if header is None:
+        return None
+    rest = context[header.end() :]
+    named = [c for c in columns if rest.startswith(f"{c}: ") or rest.rstrip() == c]
+    return named[0] if len(named) == 1 else None
 
 
 class _CopyLineReader:
@@ -1241,8 +1257,32 @@ class PostgresDestination(BaseDestination):
                 self._staging_ident(staging_table),
                 sql.SQL(", ").join(sql.Identifier(c) for c in all_cols),
             )
-            cur.copy_expert(copy_sql.as_string(cur), _CopyLineReader(_lines()))
+            try:
+                cur.copy_expert(copy_sql.as_string(cur), _CopyLineReader(_lines()))
+            except psycopg2.errors.DataError as exc:
+                # Postgres names the value in the message and in its CONTEXT ("invalid input syntax
+                # for type integer: ..."), which would become the run's error and its alert: named
+                # by column, never by value, as the other destinations do (#434).
+                self._conn.rollback()
+                column = _copy_failed_column(exc, staging_table, all_cols)
+                raise PipelineConfigError(
+                    f"A value of column {column} doesn't fit the destination column's type, "
+                    f"{self._column_type(staging_table, column)}."
+                    if column
+                    else "A value doesn't fit its destination column's type; its value isn't shown."
+                ) from None
         self._conn.commit()
+
+    def _column_type(self, table: str, column: str) -> str:
+        with self._conn.cursor() as cur:
+            cur.execute(
+                "SELECT format_type(a.atttypid, a.atttypmod) FROM pg_attribute a "
+                "WHERE a.attrelid = %s::regclass AND a.attname = %s",
+                (self._staging_ident(table).as_string(cur), column),
+            )
+            row = cur.fetchone()
+        self._conn.rollback()
+        return row[0] if row else "unknown"
 
     def _column_kinds(self, cur, schema: str, table: str) -> dict[str, str]:
         cur.execute(
