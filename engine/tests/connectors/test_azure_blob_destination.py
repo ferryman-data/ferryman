@@ -506,20 +506,21 @@ def test_the_staging_table_is_local_to_the_run_and_removed_with_it(lake):
     assert [b.name for b in lake.container_client.list_blobs() if "_dr_" in b.name] == []
 
 
-def test_stale_staging_is_removed_unless_its_pipeline_is_active_or_a_run_holds_it(lake):
+def test_stale_staging_is_removed_unless_a_run_holds_it(lake):
+    # Its pipeline being active doesn't keep it: an earlier attempt of an active pipeline leaves
+    # one too, and a directory is never in place without its lock held (local_staging.take).
     live, held = _dest(lake), _dest(lake)
     held.prepare_staging_table("_dr_staging_" + "b" * 32, "users", SCHEMA, PK)
     crashed = Path(held._stages["_dr_staging_" + "b" * 32].path.parent) / ("_dr_staging_" + "c" * 32 + "-x")
     crashed.mkdir()
-    active = Path(crashed.parent) / ("_dr_staging_" + "d" * 32 + "-x")
-    active.mkdir()
+    earlier = Path(crashed.parent) / ("_dr_staging_" + "d" * 32 + "-x")
+    earlier.mkdir()
     try:
-        assert live.cleanup_stale_staging_tables(["d" * 8 + "-" + "d" * 24]) == 1
-        assert not crashed.exists() and active.exists()
+        assert live.cleanup_stale_staging_tables(["d" * 8 + "-" + "d" * 24]) == 2
+        assert not crashed.exists() and not earlier.exists()
         assert held._stages["_dr_staging_" + "b" * 32].path.exists()
     finally:
         held.close()
-        active.rmdir()
 
 
 def test_the_table_goes_only_where_nothing_else_is(lake):

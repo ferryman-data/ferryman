@@ -746,3 +746,51 @@ def test_a_run_canceled_between_its_statements_commits_nothing(snowflake_config)
     finally:
         dest.close()
     assert _query(cfg, f"SELECT UNIT_PRICE FROM {cfg['schema']}.ORDERS") == [(Decimal("1.00"),)]
+
+
+# Third review of #446 ----------------------------------------------------------------------------
+
+
+def test_a_json_number_too_long_for_a_decimal_is_written_as_it_is_never_expanded():
+    assert _staged("doc", JsonText('{"n": 1e1000000000}'), "jsonb") == '{"n":1E+1000000000}'
+    assert _staged("doc", JsonText('{"n": 1.5e3}'), "jsonb") == '{"n":1500}'
+
+
+def test_a_json_object_with_a_key_twice_is_left_for_snowflake_to_refuse():
+    doc = '{"a": 1, "a": 2, "n": 1e0}'
+    assert _staged("doc", JsonText(doc), "json") == doc
+
+
+def test_a_box_array_is_split_at_its_own_delimiter():
+    assert _pg_array("{(1,1),(0,0);(2,2),(1,1)}", "box") == ["(1,1),(0,0)", "(2,2),(1,1)"]
+
+
+def test_a_staging_directory_is_never_in_place_without_its_lock(tmp_path, monkeypatch):
+    import fcntl
+    import os
+    import tempfile
+
+    from ferryman.connectors import local_staging
+
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    path, lock = local_staging.take("root", "_dr_staging_x")
+    try:
+        assert path.name.startswith("_dr_staging_x-") and (path / local_staging.LOCK_FILE).exists()
+        other = os.open(path / local_staging.LOCK_FILE, os.O_RDWR)
+        with pytest.raises(BlockingIOError):
+            fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        os.close(other)
+        # An unlocked directory of the same pipeline (an earlier attempt) is removed; this one kept.
+        earlier = path.parent / "_dr_staging_x-earlier"
+        earlier.mkdir()
+        assert local_staging.remove_stale("root", ["x"], set()) == 1
+        assert path.exists() and not earlier.exists()
+    finally:
+        local_staging.release(path, lock)
+
+
+def test_a_canceled_run_makes_no_schema_change():
+    dest = SnowflakeDestination()
+    dest.cancel()
+    with pytest.raises(RuntimeError, match="canceled"):
+        dest._ddl("ALTER TABLE t ADD COLUMN c NUMBER")

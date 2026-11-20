@@ -46,6 +46,8 @@
   - The primary key is declared but, as every Snowflake key, not enforced: another writer to the table can add a second row for a key, and Ferryman's merge then updates both. Ferryman checks a table for such rows only when its declared key isn't the pipeline's.
   - A value larger than Snowflake holds (16 MiB of text, JSON or an array; 8 MiB of binary) stops the run as a configuration error naming the column.
   - A run's rows wait on the worker's disk, up to 64 MiB at a time before each upload, so the worker needs room for that.
+  - An array is written as a JSON array of its elements: a Postgres array's own lower bound (`[0:1]={1,2}`) isn't kept, as a full read never keeps it either.
+  - A JSON number with more than 64 digits either side of the point is written as the source wrote it, which Snowflake stores as a double, or refuses.
   - A `time` of `24:00:00`, which PostgreSQL allows, isn't a Snowflake `TIME`: a row with one stops the run as a configuration error naming the column.
   - A `numeric` without precision is `NUMBER(38,18)`, rounded to 18 decimal places; one with more than 20 digits before the point fails the run as a configuration error.
   - Under upper snake case, a source column whose name has a character outside ASCII, or two whose names become one, can't be written: leave them out, or create the pipeline with **As in the source**. The choice is fixed once the pipeline is created.

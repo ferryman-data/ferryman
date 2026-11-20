@@ -60,6 +60,9 @@ _SPOOL_ROOT = "ferryman-snowflake"
 # A JSON number written with an exponent, which PARSE_JSON stores as a DOUBLE (measured:
 # 1.234567890123456789e0 reads back as 1.234567890123457e+00).
 _EXPONENT = re.compile(r"[0-9][eE][+-]?[0-9]")
+# How far from the point a JSON number's digits may reach and still be written out in full: past
+# Snowflake's 38 digits a decimal can't hold it anyway.
+_PLAIN_DIGITS = 64
 _INTEGER_TYPES = ("smallint", "integer", "bigint")
 
 
@@ -224,7 +227,13 @@ def _json(value) -> str:
     if isinstance(value, int):
         return str(value)
     if isinstance(value, Decimal):
-        return format(value, "f") if value.is_finite() else json.dumps(str(value))
+        if not value.is_finite():
+            return json.dumps(str(value))
+        if abs(value.adjusted()) > _PLAIN_DIGITS:
+            # Too long for any decimal Snowflake keeps (1e1000000000 would be a billion
+            # characters): as written, for PARSE_JSON to keep or refuse.
+            return str(value)
+        return format(value, "f")
     if isinstance(value, float):
         # JSON has no NaN or infinity: their names, as strings.
         return repr(value) if math.isfinite(value) else json.dumps(repr(value))
@@ -245,10 +254,19 @@ def _plain_numbers(text: str) -> str:
     if not _EXPONENT.search(text):
         return str(text)
     try:
-        parsed = json.loads(text, parse_float=Decimal)
+        parsed = json.loads(text, parse_float=Decimal, object_pairs_hook=_unique_keys)
     except ValueError:
+        # Not JSON, or an object with a key twice (Postgres's json keeps both, json.loads the
+        # last): as it is, for PARSE_JSON to refuse as it refuses any such document.
         return str(text)
     return _json(parsed)
+
+
+def _unique_keys(pairs: list) -> dict:
+    keys = [k for k, _ in pairs]
+    if len(set(keys)) != len(keys):
+        raise ValueError("a key twice")
+    return dict(pairs)
 
 
 def _element(raw: str, element_type: str):
@@ -288,8 +306,11 @@ def _pg_array(text: str, element_type: str) -> list:
     # A Postgres array literal ({1,2}, {{"a b",NULL}}), which CDC carries where a snapshot reads a
     # list. ValueError when it isn't one.
     s = text.strip()
-    if s.startswith("["):  # explicit bounds: [0:1]={1,2}
+    if s.startswith("["):  # explicit bounds: [0:1]={1,2}, which a snapshot's list drops too
         s = s[s.index("=") + 1 :]
+    # Each element type names its delimiter; of the built-in ones, only box's isn't a comma.
+    delimiter = ";" if element_type == "box" else ","
+    stops = delimiter + "}"
     pos = 0
 
     def parse() -> list:
@@ -316,11 +337,11 @@ def _pg_array(text: str, element_type: str) -> list:
                 out.append(_element("".join(chars), element_type))
             else:
                 start = pos
-                while s[pos] not in ",}":
+                while s[pos] not in stops:
                     pos += 1
                 raw = s[start:pos].strip()
                 out.append(None if raw.upper() == "NULL" else _element(raw, element_type))
-            if s[pos] == ",":
+            if s[pos] == delimiter:
                 pos += 1
             elif s[pos] == "}":
                 pos += 1
@@ -688,14 +709,26 @@ class SnowflakeDestination(BaseDestination):
         except Exception:
             log.warning("Could not cancel the Snowflake session's queries", exc_info=True)
 
+    def _ddl(self, sql: str) -> None:
+        # A schema change commits by itself, so a run canceled between them makes no more; each
+        # step it made leaves a state the next run finishes from (_reconcile, _kept_for).
+        if self._canceled:
+            raise RuntimeError("The Snowflake write was canceled")
+        self._run(sql)
+
     def _commit(self) -> None:
         # A run canceled between its statements (its claim lost while none was running) rolls
         # back rather than commit over a newer run's rows.
+        # The lock covers only the check: a cancel from here on stops the COMMIT itself if it comes
+        # in time, and never waits for one (the heartbeat's thread calls it). A cancel landing
+        # between the check and the COMMIT's arrival can't stop it, as on every destination: the
+        # write is keyed, so a retry rewrites it.
         with self._commit_lock:
-            if self._canceled:
-                self._run("ROLLBACK")
-                raise RuntimeError("The Snowflake write was canceled")
-            self._run("COMMIT")
+            canceled = self._canceled
+        if canceled:
+            self._run("ROLLBACK")
+            raise RuntimeError("The Snowflake write was canceled")
+        self._run("COMMIT")
 
     def close(self) -> None:
         for info in self._stages.values():
@@ -854,7 +887,7 @@ class SnowflakeDestination(BaseDestination):
         changes: list[dict] = []
         for curated in (ts, deleted):
             if curated not in existing:
-                self._run(f"ALTER TABLE {final} ADD COLUMN {_qi(curated)} TIMESTAMP_TZ(9)")
+                self._ddl(f"ALTER TABLE {final} ADD COLUMN {_qi(curated)} TIMESTAMP_TZ(9)")
         for column, src_type in source_schema.columns.items():
             name = names[column]
             target = _target_type(src_type)
@@ -865,7 +898,7 @@ class SnowflakeDestination(BaseDestination):
                     self._add_refilling(final, name, target)
                     changes.append({"column": name, "change": "kept_as", "to": target, "kept_as": kept})
                     continue
-                self._run(f"ALTER TABLE {final} ADD COLUMN {_qi(name)} {target}")
+                self._ddl(f"ALTER TABLE {final} ADD COLUMN {_qi(name)} {target}")
                 changes.append({"column": name, "change": "added", "to": target})
                 continue
             current = existing[name]["type"]
@@ -873,10 +906,10 @@ class SnowflakeDestination(BaseDestination):
                 # The same type, or one that already holds every value of the source's. A rebuild that
                 # marked the column and stopped before renaming it leaves its mark: cleared.
                 if existing[name]["comment"].startswith(_KEPT):
-                    self._run(f"ALTER TABLE {final} ALTER COLUMN {_qi(name)} UNSET COMMENT")
+                    self._ddl(f"ALTER TABLE {final} ALTER COLUMN {_qi(name)} UNSET COMMENT")
                 continue
             if _widening(current, target):
-                self._run(f"ALTER TABLE {final} ALTER COLUMN {_qi(name)} SET DATA TYPE {target}")
+                self._ddl(f"ALTER TABLE {final} ALTER COLUMN {_qi(name)} SET DATA TYPE {target}")
                 changes.append({"column": name, "change": "widened", "from": current, "to": target})
                 continue
             changes.append(self._rebuild(schema, table, name, current, target, pk, type_change, set(names.values())))
@@ -888,7 +921,7 @@ class SnowflakeDestination(BaseDestination):
         # column or the table's maker fails every row without a value there.
         for c, info in now.items():
             if not info["nullable"] and c not in pk and c != ts:
-                self._run(f"ALTER TABLE {final} ALTER COLUMN {_qi(c)} DROP NOT NULL")
+                self._ddl(f"ALTER TABLE {final} ALTER COLUMN {_qi(c)} DROP NOT NULL")
         mapped = set(names.values())
         refill = [n for n in mapped if now.get(n, {}).get("comment", "").startswith(_REFILLING)]
         not_in_source = [
@@ -919,8 +952,8 @@ class SnowflakeDestination(BaseDestination):
                 f"remove the extra rows, or choose a key that is unique there"
             )
         if declared:
-            self._run(f"ALTER TABLE {final} DROP PRIMARY KEY")
-        self._run(f"ALTER TABLE {final} ADD PRIMARY KEY ({group})")
+            self._ddl(f"ALTER TABLE {final} DROP PRIMARY KEY")
+        self._ddl(f"ALTER TABLE {final} ADD PRIMARY KEY ({group})")
         if not declared:
             return None
         return {"column": ", ".join(pk), "change": "key_replaced", "from": ", ".join(declared), "to": ", ".join(pk)}
@@ -934,7 +967,7 @@ class SnowflakeDestination(BaseDestination):
     def _add_refilling(self, final: str, name: str, target: str) -> None:
         # Added with its mark in one statement, so no state has the column without it.
         refilling = f"{_REFILLING} from the source after its type changed; cleared by the next run that fills it."
-        self._run(f"ALTER TABLE {final} ADD COLUMN IF NOT EXISTS {_qi(name)} {target} COMMENT {_literal(refilling)}")
+        self._ddl(f"ALTER TABLE {final} ADD COLUMN IF NOT EXISTS {_qi(name)} {target} COMMENT {_literal(refilling)}")
 
     def _rebuild(self, schema, table, name, current, target, pk, type_change, incoming) -> dict:
         # Snowflake converts a column in place only to a wider type of the same kind (above), so a
@@ -957,8 +990,8 @@ class SnowflakeDestination(BaseDestination):
         final = self._ident(schema, table)
         kept = _kept_name(name, set(self._columns(schema, table)) | incoming, self._upper())
         why = f"{_KEPT}: the values of {name} before its type changed from {current} to {target}."
-        self._run(f"ALTER TABLE {final} ALTER COLUMN {_qi(name)} COMMENT {_literal(why)}")
-        self._run(f"ALTER TABLE {final} RENAME COLUMN {_qi(name)} TO {_qi(kept)}")
+        self._ddl(f"ALTER TABLE {final} ALTER COLUMN {_qi(name)} COMMENT {_literal(why)}")
+        self._ddl(f"ALTER TABLE {final} RENAME COLUMN {_qi(name)} TO {_qi(kept)}")
         self._add_refilling(final, name, target)
         return {"column": name, "change": "kept_as", "from": current, "to": target, "kept_as": kept}
 
