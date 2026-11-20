@@ -456,6 +456,40 @@ describe('Pipelines page', () => {
   })
 })
 
+describe('Pipelines with nothing to connect', () => {
+  // An empty list offered New pipeline, whose wizard can't pass its first field without connections.
+  it('says what a pipeline needs, offers the connection form, and blocks New pipeline with the reason', async () => {
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([])
+    vi.spyOn(api, 'listConnections').mockResolvedValue([{ roles: ['source'] } as never])
+    renderPage()
+    expect(
+      await screen.findByText(/A pipeline needs a source and a destination connection/),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'New connection' })).toHaveAttribute('href', '/connections/new')
+    const create = screen.getByRole('link', { name: 'New pipeline' })
+    expect(create).toHaveAttribute('aria-disabled', 'true')
+    expect(create).toHaveAccessibleDescription('Add a source and a destination connection first')
+  })
+
+  it('offers the wizard as before once both ends exist, and never asks when the list has rows', async () => {
+    const list = vi
+      .spyOn(api, 'listConnections')
+      .mockResolvedValue([{ roles: ['source'] }, { roles: ['destination'] }] as never)
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([])
+    const { unmount } = renderPage()
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(1))
+    expect(await screen.findByText('Create one to start routing data.')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'New pipeline' })).not.toHaveAttribute('aria-disabled')
+    unmount()
+
+    list.mockClear()
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([pipeline()])
+    renderPage()
+    await screen.findByText('Demo')
+    expect(list).not.toHaveBeenCalled()
+  })
+})
+
 describe('Pipelines empty state', () => {
   // L-23: "No pipelines yet" showed while loading and beside a load error.
   it('says loading, not empty, before the list arrives', () => {
