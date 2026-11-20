@@ -973,7 +973,10 @@ textarea:disabled {
   flex: 1;
   min-width: 0;
   padding: var(--space-6) var(--space-8) var(--space-12);
-  overflow: auto;
+  /* Clipped sideways, never a scroller: a scroll container here (it was `overflow: auto`, though
+     only the window ever scrolled) is what `position: sticky` sticks to, so a form's pinned foot
+     never pinned. A table that is too wide scrolls in its own .table-scroll. */
+  overflow-x: clip;
 }
 .loading {
   display: flex;
@@ -2355,6 +2358,33 @@ table.grid td.last-run {
 /* ---------- Wizard ---------- */
 .wizard {
   max-width: var(--w-form-wide);
+}
+/* A long form's parts (the pipeline edit form: Behavior, Columns, Schedule), over a divider.
+   Larger than .label, which inside a card names one group of controls. */
+.form-part {
+  margin: var(--space-2) 0 0;
+  padding-top: var(--space-5);
+  border-top: 1px solid var(--border);
+  font-size: var(--fs-md);
+  line-height: var(--lh-md);
+  font-weight: var(--fw-semibold);
+  color: var(--text);
+}
+/* A long form's actions, pinned to the window's foot until the form's own end comes into view.
+   It spans the card's padding and takes its lower corners. */
+.form-foot {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0 calc(var(--space-6) * -1) calc(var(--space-6) * -1);
+  padding: var(--space-3) var(--space-6);
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  border-bottom-left-radius: var(--radius-lg);
+  border-bottom-right-radius: var(--radius-lg);
 }
 /* The wizard's steps by name: done, current, coming. A list, not links. */
 .steps {
