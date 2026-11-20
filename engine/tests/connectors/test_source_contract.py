@@ -11,6 +11,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
+from time import monotonic, sleep
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -42,6 +43,16 @@ ODD_COLUMNS = ["a b", 'q"t', "x]y"]
 ODD_CURSOR = "up.date"  # where the cursor is a column of the table
 
 
+def _until(check, timeout=10.0) -> bool:
+    # Polls check() until it holds or the time is up: a thread has reached a wait no event marks.
+    deadline = monotonic() + timeout
+    while monotonic() < deadline:
+        if check():
+            return True
+        sleep(0.05)
+    return False
+
+
 @dataclass
 class Source:
     name: str
@@ -58,7 +69,7 @@ class Source:
     changes: Any  # () -> Changes, or None: the source has no change read
     unreadable: Any  # (value) -> (stream, options) whose read fails on a row holding value, or None
     odd: Any  # () -> (stream, put, cursor): ODD_TABLE with ODD_COLUMNS, each holding the row's name
-    stall: Any  # (stream) -> release(): the next read of stream waits in the source's I/O; or None
+    stall: Any  # (stream) -> (release, blocked): the next read of stream waits in the source's I/O; or None
 
 
 @dataclass
@@ -202,7 +213,7 @@ def _postgres(request) -> Source:
         return ODD_TABLE, put_odd, ODD_CURSOR
 
     def stall(stream):
-        # Another session holds the table: the read waits for its lock.
+        # Another session holds the table: the read waits for its lock, seen as one not granted.
         conn = psycopg2.connect(**config)
         conn.cursor().execute(f"LOCK TABLE public.{stream} IN ACCESS EXCLUSIVE MODE")
 
@@ -210,7 +221,13 @@ def _postgres(request) -> Source:
             conn.rollback()
             conn.close()
 
-        return release
+        def waiting():
+            [(n,)] = run(
+                config, (f"SELECT count(*) FROM pg_locks WHERE NOT granted AND relation = 'public.{stream}'::regclass",)
+            )
+            return n > 0
+
+        return release, lambda timeout: _until(waiting, timeout)
 
     def unreadable(value):
         # A view whose conversion fails on one row: the read, not Ferryman, meets the value.
@@ -347,14 +364,20 @@ def _azuresql(request) -> Source:
         return ODD_TABLE, put_odd, ODD_CURSOR
 
     def stall(stream):
+        # Another session holds the table: the read waits for its lock, seen as a request it blocks.
         conn = pyodbc.connect(_build_connection_string(config), autocommit=False)
+        holder = conn.cursor().execute("SELECT @@SPID").fetchone()[0]
         conn.cursor().execute(f"SELECT TOP 1 1 FROM dbo.{stream} WITH (TABLOCKX, HOLDLOCK)").fetchall()
 
         def release():
             conn.rollback()
             conn.close()
 
-        return release
+        def waiting():
+            [(n,)] = run(config, ("SELECT COUNT(*) FROM sys.dm_exec_requests WHERE blocking_session_id = ?", holder))
+            return n > 0
+
+        return release, lambda timeout: _until(waiting, timeout)
 
     def unreadable(value):
         stream = f"v_{uuid.uuid4().hex[:10]}"
@@ -537,9 +560,14 @@ def _files(request) -> Source:
 
     def stall(stream):
         # Storage answers no GET until released, as a slow one would.
-        go = threading.Event()
-        blobs.on_get = lambda name: go.wait(30)
-        return go.set
+        go, entered = threading.Event(), threading.Event()
+
+        def held(name):
+            entered.set()
+            go.wait(30)
+
+        blobs.on_get = held
+        return go.set, entered.wait
 
     def unreadable(value):
         # JSON Lines, typed from the newest _SAMPLE_FILES (CSV's columns are text, which any value
@@ -618,9 +646,14 @@ def _cosmos(request) -> Source:
 
     def stall(stream):
         # The next page waits until released, as a slow one would; the first document is in hand.
-        go = threading.Event()
-        account.containers[stream].between_pages = lambda: go.wait(30)
-        return go.set
+        go, entered = threading.Event(), threading.Event()
+
+        def held():
+            entered.set()
+            go.wait(30)
+
+        account.containers[stream].between_pages = held
+        return go.set, entered.wait
 
     def unreadable(value):
         # A document older than the newest _SAMPLE_DOCUMENTS, which typed the property a whole number.
@@ -981,11 +1014,13 @@ def test_cancel_from_another_thread_stops_a_read(source):
             except Exception as exc:
                 failed.append(exc)
 
-        release = source.stall(stream)
+        release, blocked = source.stall(stream)
         thread = threading.Thread(target=run)
         try:
             thread.start()
-            thread.join(1)
+            # Canceled only once the read waits in the source: a cancel before any call is active
+            # stops nothing, and the read would finish once released.
+            assert blocked(10), "the read never reached the stall"
             connector.cancel()
         finally:
             release()

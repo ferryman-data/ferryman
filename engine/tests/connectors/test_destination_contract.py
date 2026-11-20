@@ -6,6 +6,7 @@
 import json
 import math
 import re
+import time
 import traceback
 import uuid
 from dataclasses import dataclass
@@ -38,7 +39,7 @@ class Target:
     staging_tables: Any  # () -> names of staging tables left in the database
     abandon: Any  # () -> leaves STAGING as a run that died would, held by nothing
     text: Any  # (table, column) -> its values as the database renders them, as text, sorted
-    stall: Any  # (table) -> release(): a write to the final table waits for a lock until released; or None
+    stall: Any  # (table) -> (release, blocked): a write to the final table waits for a lock until released; or None
 
 
 # Where a destination differs, on purpose: case -> (outcome, why). Read by the cases below.
@@ -69,6 +70,16 @@ OUTCOMES: dict[str, dict[str, tuple[Any, str]]] = {
         "delta": ("a\x00b", "a string holds it"),
     },
 }
+
+
+def _until(check, timeout=10.0) -> bool:
+    # Polls check() until it holds or the time is up: a thread has reached a wait no event marks.
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if check():
+            return True
+        time.sleep(0.05)
+    return False
 
 
 def _outcome(case: str, target: Target):
@@ -129,6 +140,7 @@ def _postgres(request) -> Target:
         return '"' + name.replace('"', '""') + '"'
 
     def stall(table):
+        # Another session holds the table: a write waits for its lock, seen as one not granted.
         conn = psycopg2.connect(**config)
         conn.cursor().execute(f"LOCK TABLE public.{ident(table)} IN ACCESS EXCLUSIVE MODE")
 
@@ -136,7 +148,13 @@ def _postgres(request) -> Target:
             conn.rollback()
             conn.close()
 
-        return release
+        def waiting():
+            [(n,)] = query(
+                "SELECT count(*) FROM pg_locks WHERE NOT granted AND relation = %s::regclass", f"public.{ident(table)}"
+            )
+            return n > 0
+
+        return release, lambda timeout: _until(waiting, timeout)
 
     return Target(
         name="postgres",
@@ -211,14 +229,20 @@ def _azuresql(request) -> Target:
         return "[" + name.replace("]", "]]") + "]"
 
     def stall(table):
+        # Another session holds the table: a write waits for its lock, seen as a request it blocks.
         conn = open_(autocommit=False)
+        holder = conn.cursor().execute("SELECT @@SPID").fetchone()[0]
         conn.cursor().execute(f"SELECT TOP 1 1 FROM {schema}.{ident(table)} WITH (TABLOCKX, HOLDLOCK)").fetchall()
 
         def release():
             conn.rollback()
             conn.close()
 
-        return release
+        def waiting():
+            [(n,)] = query("SELECT COUNT(*) FROM sys.dm_exec_requests WHERE blocking_session_id = ?", holder)
+            return n > 0
+
+        return release, lambda timeout: _until(waiting, timeout)
 
     return Target(
         name="azuresql",
@@ -637,11 +661,13 @@ def test_cancel_from_another_thread_stops_a_write_and_keeps_the_table(target):
                 except Exception as exc:
                     failed.append(exc)
 
-            release = target.stall("t")
+            release, blocked = target.stall("t")
             thread = threading.Thread(target=merge)
             try:
                 thread.start()
-                thread.join(1)
+                # Canceled only once the merge waits on the lock: a cancel before any statement
+                # is active stops nothing, and the merge would finish once released.
+                assert blocked(10), "the merge never reached the stall"
                 dest.cancel()
             finally:
                 release()
