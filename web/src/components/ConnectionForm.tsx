@@ -507,10 +507,9 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
                   onClick={() => pickConnector(c.name)}
                 >
                   <ConnectorIcon connector={c.name} />
-                  {/* The product name leads; the key a connection stores sits beneath it. */}
+                  {/* Named by the catalog's display name alone, never the key a connection stores. */}
                   <span className="picker-text">
                     <span className="t">{c.display_name}</span>
-                    <span className="d mono">{c.name}</span>
                   </span>
                   <svg className="picker-chevron" viewBox="0 0 24 24" aria-hidden="true">
                     <path d="M9.5 6 15.5 12 9.5 18" />
