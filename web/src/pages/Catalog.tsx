@@ -666,12 +666,23 @@ function TableInfo({ info, busy }: { info: DestinationTableInfo; busy: boolean }
   const id = info.pipeline.id
   const [pipeline, setPipeline] = useState<Pipeline | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // Read with each description of the table, a Refresh's too: a run since then changes its last
+  // run as much as its rows. What it showed stays until the answer, and an older answer, or its
+  // failure, never lands on a newer one.
   useEffect(() => {
+    let current = true
     api
       .getPipeline(id)
-      .then(setPipeline)
-      .catch((e) => setError(loadFailed('the pipeline', e)))
-  }, [id])
+      .then((p) => {
+        if (!current) return
+        setPipeline(p)
+        setError(null)
+      })
+      .catch((e) => current && setError(loadFailed('the pipeline', e)))
+    return () => {
+      current = false
+    }
+  }, [id, info])
   const run = pipeline?.last_run
   return (
     <>

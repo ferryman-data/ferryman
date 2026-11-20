@@ -726,16 +726,21 @@ def describe_destination_table(session, fernet, tenant_id, conn_id, namespace, t
     if "destination" not in row.roles:
         raise HTTPException(status_code=400, detail="Only destination connections have a catalog")
     dst_cls = _connector_for("destination", row.connector)
-    pipeline = next(
+    matched = next(
         (
-            {"id": str(pid), "name": name}
+            ({"id": str(pid), "name": name}, ns, tbl)
             for pid, name, _, ns, tbl in targets_on(session, dst_cls, row)
             if same_name(dst_cls, ns, namespace) and same_name(dst_cls, tbl, table)
         ),
         None,
     )
-    if pipeline is None:
+    if matched is None:
         raise HTTPException(status_code=404, detail=f"No pipeline writes {table} in {namespace}")
+    # The names the pipeline writes, never the ones asked for: matched as its database compares
+    # them, they could name another table in a database that tells case apart (SQL Server's
+    # collation is the database's).
+    pipeline, target_ns, target_table = matched
+    namespace, table = target_ns if target_ns is not None else namespace, target_table
     info = get_connection(session, tenant_id, conn_id)
     dst = None
     try:

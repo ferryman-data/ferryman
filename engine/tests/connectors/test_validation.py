@@ -4,6 +4,7 @@ import pytest
 
 from ferryman.connectors.destinations.postgres import PostgresDestination
 from ferryman.connectors.validation import (
+    apply_curated_columns,
     apply_namespace,
     apply_target_options,
     check_column_names,
@@ -980,3 +981,26 @@ def test_a_column_is_counted_as_its_destination_counts_names():
     with pytest.raises(PipelineConfigError, match="129 characters"):
         check_column_names(_target_dest(max_name_bytes=None, max_name_chars=128), ["c" * 129])
     check_column_names(_target_dest(max_name_bytes=None, max_name_chars=128), ["é" * 128])
+
+
+@pytest.mark.parametrize(
+    ("lineage", "column", "refused"),
+    [
+        ([], "_run_id", False),
+        (["run_id"], "_run_id", True),
+        (["first_seen_at"], "_first_seen_at", True),
+        ([], "_extracted_at", True),
+        ([], "_deleted_at", True),
+    ],
+)
+def test_pre_flight_refuses_a_source_column_named_as_a_column_ferryman_writes(lineage, column, refused):
+    # Review of #453: on Postgres, SQL Server and Delta this was found only when the first run
+    # prepared the table. A lineage name only while the pipeline writes it (#451); _extracted_at
+    # and _deleted_at always (#450).
+    dest = PostgresDestination()
+    apply_curated_columns(dest, SimpleNamespace(delete_strategy=DeleteStrategy.IGNORE, lineage_columns=lineage))
+    if refused:
+        with pytest.raises(PipelineConfigError, match=column):
+            check_column_names(dest, ["id", column])
+    else:
+        check_column_names(dest, ["id", column])

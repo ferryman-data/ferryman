@@ -1099,6 +1099,24 @@ def test_the_catalog_describes_only_tables_a_pipeline_writes(client, user, live_
     assert client.get(f"/connections/{dst}/tables", params={"namespace": "wh"}).status_code in (404, 405)
 
 
+def test_the_catalog_describes_the_names_its_pipeline_writes_not_the_ones_asked_for(client, user, live_pg, mocker):
+    # Review of #453: matched as a case-blind database compares names (SQL Server's
+    # names_ignore_case), the names asked for could be another table where the database tells
+    # case apart. The pipeline's own are read.
+    from ferryman.connectors.destinations.postgres import PostgresDestination
+
+    mocker.patch.object(PostgresDestination, "names_ignore_case", True)
+    described = mocker.spy(PostgresDestination, "describe_table")
+    login(client, user)
+    _, dst, _ = _catalog_setup(client, live_pg)
+
+    got = client.get(f"/connections/{dst}/table", params={"namespace": "WH", "name": "People_Copy"})
+
+    assert got.status_code == 200, got.text
+    assert described.call_args.args[1:] == ("wh", "people_copy")
+    assert (got.json()["namespace"], got.json()["name"]) == ("wh", "people_copy")
+
+
 def test_the_catalog_says_a_pipelines_table_isnt_made_yet(client, user, live_pg):
     login(client, user)
     _, dst, pipeline = _catalog_setup(client, live_pg)

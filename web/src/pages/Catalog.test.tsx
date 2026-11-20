@@ -192,6 +192,8 @@ describe('Catalog', () => {
     })
     expect(await within(pane()).findByText('≈ 1,500')).toBeInTheDocument()
     expect(within(pane()).getByText('added')).toBeInTheDocument()
+    // And its pipeline again, for the run that changed it.
+    await waitFor(() => expect(api.getPipeline).toHaveBeenCalledTimes(2))
     expect(within(pane()).getByRole('table')).not.toHaveAttribute('aria-busy')
   })
 

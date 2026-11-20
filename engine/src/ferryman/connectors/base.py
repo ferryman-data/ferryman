@@ -48,6 +48,9 @@ FIRST_SEEN_AT = "_first_seen_at"
 LINEAGE_COLUMNS = {"run_id": RUN_ID, "first_seen_at": FIRST_SEEN_AT}
 # Every column Ferryman may write beside the source's.
 CURATED = (EXTRACTED_AT, DELETED_AT, RUN_ID, FIRST_SEEN_AT)
+# Those never a source's, whatever the pipeline writes: a source column of either name is refused,
+# and their NOT NULL is Ferryman's own. A lineage name can be a source column's while unchosen.
+ALWAYS_CURATED = (EXTRACTED_AT, DELETED_AT)
 
 _FRACTION = re.compile(r"\.(\d+)")
 
@@ -378,7 +381,7 @@ class BaseDestination(ABC):
         # The curated names a source column may not have: `_extracted_at` and `_deleted_at` always
         # (a pipeline can switch to SOFT_DELETE later), a lineage column only while the pipeline
         # writes it (#451). By their lower-case names; a destination that renames maps them.
-        return (EXTRACTED_AT, DELETED_AT) + tuple(c for c in (RUN_ID, FIRST_SEEN_AT) if c in self.curated_columns)
+        return ALWAYS_CURATED + tuple(c for c in (RUN_ID, FIRST_SEEN_AT) if c in self.curated_columns)
 
     def curated_name(self, name: str) -> str:
         # The name one of Ferryman's own columns has in the table (Snowflake's upper case keeps
@@ -409,8 +412,16 @@ class BaseDestination(ABC):
 
     def name_problems(self, columns) -> list[str]:
         # Why these source columns can't be written as named under target_options (two of them
-        # with one destination name), as messages; checked at pre-flight and on every run.
-        return []
+        # with one destination name), as messages; checked at pre-flight and on every run. Here,
+        # a column named as one of Ferryman's own the pipeline writes (`reserved_columns`), so
+        # pre-flight finds it rather than the first run's prepare (review of #453).
+        reserved = {self.curated_name(c) for c in self.reserved_columns()}
+        return [
+            f"source has a column named {column}, which collides with a curated column Ferryman writes to the "
+            f"final table"
+            for column in columns
+            if self.column_name(column) in reserved
+        ]
 
     @classmethod
     def lossy_columns(cls, columns: dict[str, str], key: list[str]) -> list[dict]:

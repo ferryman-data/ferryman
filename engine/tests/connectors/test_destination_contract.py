@@ -694,6 +694,15 @@ def test_a_source_column_named_as_a_lineage_column_is_refused_only_while_it_is_w
         _load(target, [_rec({"id": 1, column: "x"})], schema, lineage=(column.removeprefix("_"),))
 
 
+def test_a_source_column_named_run_id_that_leaves_the_source_lets_go_of_its_not_null(target):
+    # Review of #453: with lineage off, _run_id can be the source's own, NOT NULL there. Exempted as
+    # one of Ferryman's columns, it kept NOT NULL after leaving the source, and every insert failed.
+    owned = SourceSchema(stream="t", columns={"id": "integer", "_run_id": "text"}, not_null={"_run_id"})
+    _load(target, [_rec({"id": 1, "_run_id": "theirs"})], owned)
+    _load(target, [_rec({"id": 2})], SourceSchema(stream="t", columns={"id": "integer"}))
+    assert target.rows("t", ["id", "_run_id"]) == [(1, "theirs"), (2, None)]
+
+
 @pytest.mark.parametrize("column", ["_dr_seq", "_extracted_at", "_deleted_at"])
 def test_a_source_column_with_a_name_ferryman_keeps_for_itself_is_a_configuration_error(target, column):
     schema = SourceSchema(stream="t", columns={"id": "integer", column: "text"})

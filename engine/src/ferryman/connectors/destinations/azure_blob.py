@@ -13,6 +13,7 @@ from typing import cast
 from ferryman import cloud
 from ferryman.connectors import local_staging
 from ferryman.connectors.base import (
+    ALWAYS_CURATED,
     CURATED,
     FIRST_SEEN_AT,
     RUN_ID,
@@ -592,7 +593,8 @@ class AzureBlobDestination(BaseDestination):
         # Key columns are made NOT NULL and the rest nullable: one that left the key with an edit
         # takes empty values again, or a row without it fails the write (#133). A rewrite carries it
         # in its schema; otherwise only the table's metadata changes.
-        loosen = {f.name for f, _ in plan if not f.nullable and f.name not in pk and f.name not in CURATED}
+        # Ferryman's own two keep theirs; a lineage name may be a source column's (review of #453).
+        loosen = {f.name for f, _ in plan if not f.nullable and f.name not in pk and f.name not in ALWAYS_CURATED}
         plan = [(f.with_nullable(True), src) if f.name in loosen else (f, src) for f, src in plan]
         if rewrite:
             self._rewrite(folder, table, [*plan, *((f, None) for f in added)])

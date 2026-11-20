@@ -16,6 +16,7 @@ from psycopg2.extras import Range
 
 from ferryman import cloud
 from ferryman.connectors.base import (
+    ALWAYS_CURATED,
     CURATED,
     FIRST_SEEN_AT,
     RUN_ID,
@@ -924,7 +925,8 @@ class PostgresDestination(BaseDestination):
         # an identity column fills itself: its NOT NULL can't be dropped, and needn't be.
         identity = self._identity_columns(cur, schema, table)
         for name in existing_nn - set(source_schema.columns) - set(pk_cols) - identity:
-            if name in CURATED:
+            # Ferryman's own two keep theirs; a lineage name may be a source column's (review of #453).
+            if name in ALWAYS_CURATED:
                 continue
             cur.execute(
                 sql.SQL("ALTER TABLE {} ALTER COLUMN {} DROP NOT NULL").format(final_ident, sql.Identifier(name))

@@ -12,6 +12,7 @@ from typing import Any
 
 from ferryman import cloud
 from ferryman.connectors.base import (
+    ALWAYS_CURATED,
     CURATED,
     FIRST_SEEN_AT,
     RUN_ID,
@@ -771,7 +772,8 @@ class AzureSqlDestination(BaseDestination):
                 changes.append({"column": name, "change": "not_null_dropped"})
         # A column the source no longer sends must accept NULL, or every insert fails on it.
         for name, info in now.items():
-            if name in source_schema.columns or name in pk or name in CURATED or info["nullable"]:
+            # Ferryman's own two keep theirs; a lineage name may be a source column's (review of #453).
+            if name in source_schema.columns or name in pk or name in ALWAYS_CURATED or info["nullable"]:
                 continue
             self._alter(
                 schema,
