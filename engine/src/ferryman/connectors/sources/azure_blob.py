@@ -1423,10 +1423,18 @@ def _left_keys(changes, key_columns: list[str] | None):
     if not key_columns or any(k not in changes.column_names for k in key_columns):
         return rest
     names = ["_commit_version", *key_columns]
+
+    def key(row):
+        # A struct or list key column comes as a dict or a list, which can't be hashed: compared
+        # as its JSON text, keys sorted, as the jsonb column it is read into.
+        return tuple(
+            json.dumps(row[n], sort_keys=True, default=str) if isinstance(row[n], (dict, list)) else row[n]
+            for n in names
+        )
+
     before = changes.filter(pc.equal(kind, "update_preimage"))
-    after = changes.filter(pc.equal(kind, "update_postimage")).select(names).to_pylist()
-    kept = {tuple(row[n] for n in names) for row in after}
-    gone = [i for i, row in enumerate(before.select(names).to_pylist()) if tuple(row[n] for n in names) not in kept]
+    kept = {key(row) for row in changes.filter(pc.equal(kind, "update_postimage")).select(names).to_pylist()}
+    gone = [i for i, row in enumerate(before.select(names).to_pylist()) if key(row) not in kept]
     if not gone:
         return rest
     deletes = before.take(gone)
