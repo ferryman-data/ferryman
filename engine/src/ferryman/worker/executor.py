@@ -21,14 +21,15 @@ from ferryman.connectors.registry import ConnectorRegistry
 from ferryman.connectors.validation import (
     apply_namespace,
     apply_read_options,
+    apply_target_options,
     check_column_names,
     chosen_columns,
+    effective_target,
     validate_capabilities,
     validate_chosen_columns,
     validate_connector_config,
     validate_row_cap,
     validate_source_stream,
-    validate_target_config,
 )
 from ferryman.db.models.connection import Connection
 from ferryman.db.models.pipeline import Pipeline
@@ -271,10 +272,9 @@ class RunExecutor:
             validate_capabilities(pipeline, source, destination)
             validate_row_cap(pipeline, source)
             validate_chosen_columns(pipeline.read_config, pipeline.read_strategy, pipeline.primary_key_columns)
-            validate_target_config(destination, pipeline.target_config)
+            apply_target_options(destination, pipeline.target_config)
             apply_read_options(source, pipeline.read_config)
             target = pipeline.target_config or {}
-            target_table = target.get("table") or pipeline.stream
             # Resolve all config-level state before touching external systems, so a
             # misconfiguration fails fast without opening connections or creating tables.
             state, cursor_column, prior_cursor_value = self._build_extract_state(pipeline, run_id)
@@ -298,6 +298,7 @@ class RunExecutor:
             )
             resolved_source = apply_namespace(source, resolved_source, (pipeline.read_config or {}).get("namespace"))
             resolved_dest = apply_namespace(destination, resolved_dest, target.get("namespace"))
+            _, target_table = effective_target(destination, resolved_dest, pipeline.target_config, pipeline.stream)
             validate_connector_config(source, resolved_source)
             validate_connector_config(destination, resolved_dest)
             source.connect(resolved_source)

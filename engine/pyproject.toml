@@ -40,6 +40,9 @@ azureblob = [
 azurecosmos = [
     "azure-cosmos>=4.17",
 ]
+snowflake = [
+    "snowflake-connector-python>=5.2",
+]
 
 [project.scripts]
 ferryman-worker = "ferryman.worker.__main__:main"
@@ -73,6 +76,7 @@ dev = [
     "pytest-cov>=5.0",
     "pytest-mock>=3.12",
     "ruff>=0.17.5",
+    "snowflake-connector-python>=5.2",
     "testcontainers>=4.14.2",
     "uvicorn[standard]>=0.48.0",
 ]

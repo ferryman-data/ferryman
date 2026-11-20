@@ -20,6 +20,7 @@ from ferryman.connectors.registry import get_registry
 from ferryman.connectors.validation import (
     apply_namespace,
     apply_read_options,
+    apply_target_options,
     check_column_names,
     check_name_lengths,
     check_target_table,
@@ -31,7 +32,6 @@ from ferryman.connectors.validation import (
     validate_chosen_columns,
     validate_row_cap,
     validate_source_stream,
-    validate_target_config,
 )
 from ferryman.db.models.connection import Connection
 from ferryman.db.models.pipeline import Pipeline
@@ -162,7 +162,7 @@ def _check_read_options(src, read_config: dict | None) -> None:
 
 def _check_target(dst, dst_row, target_config: dict | None) -> None:
     try:
-        validate_target_config(dst, target_config)
+        apply_target_options(dst, target_config)
         apply_namespace(dst, dst_row.config, (target_config or {}).get("namespace"))
     except PipelineConfigError as exc:
         raise HTTPException(status_code=400, detail=str(exc))

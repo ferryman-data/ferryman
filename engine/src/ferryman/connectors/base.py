@@ -359,6 +359,25 @@ class BaseDestination(ABC):
     # The same in characters, for a database that counts them (SQL Server: 128) and refuses a
     # longer name rather than cutting it.
     max_name_chars: int | None = None
+    # The pipeline's target settings beyond its namespace and table (Snowflake's `names`), defaults
+    # filled in: checked and set on the instance by validation.apply_target_options before
+    # connect(), as a source's read_options. Empty when the destination declares none.
+    target_options: dict = {}
+
+    @classmethod
+    def default_table(cls, stream: str, target_options: dict) -> str:
+        # The table a pipeline writes when it names none: the stream's name, unless the
+        # destination's own convention says otherwise (Snowflake's upper snake case).
+        return stream
+
+    def column_name(self, name: str) -> str:
+        # The name a source column has in the destination's table, under target_options.
+        return name
+
+    def name_problems(self, columns) -> list[str]:
+        # Why these source columns can't be written as named under target_options (two of them
+        # with one destination name), as messages; checked at pre-flight and on every run.
+        return []
 
     @classmethod
     def lossy_columns(cls, columns: dict[str, str], key: list[str]) -> list[dict]:

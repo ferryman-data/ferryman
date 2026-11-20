@@ -1,0 +1,1049 @@
+import json
+import logging
+import os
+import re
+import tempfile
+import uuid
+from collections.abc import Iterator
+from datetime import date, datetime, time
+from decimal import Decimal
+from typing import Any
+
+from ferryman.connectors.base import (
+    BaseDestination,
+    CatalogColumn,
+    CatalogTable,
+    SchemaChanges,
+    SourceSchema,
+    TableDescription,
+    WriteResult,
+    data_loss,
+    exact_text,
+)
+from ferryman.connectors.endpoints import CONNECT_TIMEOUT_SECONDS, check_endpoint
+from ferryman.connectors.names import upper_snake
+from ferryman.enums import DataLossKind, DeleteStrategy, TypeChangePolicy, WriteMode
+from ferryman.errors import PipelineConfigError
+from ferryman.records import Record
+
+log = logging.getLogger(__name__)
+
+_STAGING_PREFIX = "_dr_staging_"
+# Snowflake refuses a name past 255 characters, quoted or not (measured).
+MAX_NAME_CHARS = 255
+# An account identifier: orgname-accountname, or a locator with its region and cloud. It becomes
+# the host the connector reaches, so nothing else gets in.
+_ACCOUNT = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9_-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9_-]+)*")
+# The naming choice a pipeline makes (#423), fixed at creation as its table is.
+UPPER_SNAKE = "upper_snake"
+AS_SOURCE = "as_source"
+# A rebuild's markers, kept in the columns' comments as Postgres keeps them, under the product's
+# old name: they are stored on users' tables.
+_REFILLING = "DataRoute: refilling"
+_KEPT = "DataRoute: kept"
+# DESC TABLE names an unbounded VARCHAR or BINARY by Snowflake's largest length; both are one
+# type here, whatever an account's largest is.
+_MAX_VARCHAR = 16_777_216
+_MAX_BINARY = 8_388_608
+
+
+def _qi(name: str) -> str:
+    return '"' + name.replace('"', '""') + '"'
+
+
+def _literal(text: str) -> str:
+    return "'" + text.replace("\\", "\\\\").replace("'", "''") + "'"
+
+
+def _target_type(pg_type: str) -> str:
+    # The Snowflake type a source column (named in canonical Postgres types, SourceSchema) is
+    # written as (#423). Text has no length (Snowflake stores it the same whatever it declares,
+    # so nothing ever widens), and every time keeps nine digits, Snowflake's most, so none is cut.
+    t = pg_type.strip().lower()
+    if t.endswith("[]") or t in ("json", "jsonb"):
+        return "VARIANT"
+    if t in ("smallint", "integer", "bigint"):
+        return "NUMBER(38,0)"
+    if t.startswith(("numeric", "decimal")):
+        p = [int(x) for x in re.findall(r"\d+", t)]
+        if not p:
+            return "NUMBER(38,18)"
+        precision, scale = min(p[0], 38), p[1] if len(p) > 1 else 0
+        return f"NUMBER({precision},{min(scale, precision)})"
+    if t in ("real", "double precision"):
+        return "FLOAT"
+    if t == "boolean":
+        return "BOOLEAN"
+    if t == "date":
+        return "DATE"
+    if t.startswith("timestamp"):
+        return "TIMESTAMP_TZ(9)" if "with time zone" in t and "without" not in t else "TIMESTAMP_NTZ(9)"
+    if t.startswith("time") and "with time zone" not in t.replace("without time zone", ""):
+        return "TIME(9)"
+    if t == "uuid":
+        return "VARCHAR(36)"
+    if t == "bytea":
+        return "BINARY"
+    return "VARCHAR"
+
+
+def _base(sftype: str) -> str:
+    return sftype.split("(", 1)[0].strip().upper()
+
+
+def _params(sftype: str) -> list[int]:
+    m = re.search(r"\(([^)]*)\)", sftype)
+    return [int(p) for p in m.group(1).split(",")] if m else []
+
+
+def _normalized(described: str) -> str:
+    # A column's type as DESC TABLE names it, written as _target_type writes types.
+    t = described.strip().upper()
+    base = _base(t)
+    if base in ("VARCHAR", "TEXT", "STRING"):
+        n = _params(t)
+        return "VARCHAR" if not n or n[0] >= _MAX_VARCHAR else f"VARCHAR({n[0]})"
+    if base in ("BINARY", "VARBINARY"):
+        n = _params(t)
+        return "BINARY" if not n or n[0] >= _MAX_BINARY else f"BINARY({n[0]})"
+    return t
+
+
+def _widening(current: str, target: str) -> bool:
+    # Whether ALTER COLUMN can take `current` to `target` with every value kept (measured): a
+    # NUMBER to more digits of the same scale, a VARCHAR or BINARY to more length.
+    if _base(current) != _base(target):
+        return False
+    base = _base(current)
+    c, t = _params(current), _params(target)
+    if base == "NUMBER":
+        return len(c) == 2 and len(t) == 2 and c[1] == t[1] and t[0] > c[0]
+    if base in ("VARCHAR", "BINARY"):
+        return bool(c) and (not t or t[0] > c[0])
+    return False
+
+
+def _convert(expr: str, sftype: str, try_: bool = False) -> str:
+    # A staged value (text) as the column's type. Times are ISO 8601, which Snowflake reads in
+    # its AUTO format; a zoned one is stored in UTC. The TRY_ form is NULL for a value that
+    # doesn't convert, which names the column a failed conversion came from.
+    t = try_ and "TRY_" or ""
+    base = _base(sftype)
+    p = _params(sftype)
+    if base == "NUMBER":
+        precision, scale = (p + [38, 0])[:2] if p else (38, 0)
+        return f"{t}TO_NUMBER({expr}, {precision}, {scale})"
+    if base in ("FLOAT", "DOUBLE", "REAL"):
+        return f"{t}TO_DOUBLE({expr})"
+    if base == "BOOLEAN":
+        return f"{t}TO_BOOLEAN({expr})"
+    if base == "DATE":
+        return f"{t}TO_DATE({expr})"
+    if base == "TIMESTAMP_TZ":
+        return f"CONVERT_TIMEZONE('UTC', {t}TO_TIMESTAMP_TZ({expr}))"
+    if base == "TIMESTAMP_NTZ":
+        return f"{t}TO_TIMESTAMP_NTZ({expr})"
+    if base == "TIMESTAMP_LTZ":
+        return f"{t}TO_TIMESTAMP_LTZ({expr})"
+    if base == "TIME":
+        return f"{t}TO_TIME({expr})"
+    if base in ("VARIANT", "OBJECT", "ARRAY"):
+        parsed = f"{t}PARSE_JSON({expr})"
+        return parsed if base == "VARIANT" else f"{parsed}::{base}"
+    if base == "BINARY":
+        return f"{t}TO_BINARY({expr}, 'HEX')"
+    if base == "VARCHAR":
+        return expr
+    return f"{t}CAST({expr} AS {sftype})"
+
+
+def _text(value) -> str | None:
+    # A source value as the text staging holds, in the form _convert reads.
+    if value is None:
+        return None
+    if isinstance(value, str):
+        return value
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, Decimal):
+        return format(value, "f")
+    if isinstance(value, float):
+        return repr(value)
+    if isinstance(value, (datetime, time)):
+        return exact_text(value, 9)
+    if isinstance(value, date):
+        return value.isoformat()
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return bytes(value).hex()
+    if isinstance(value, (list, dict)):
+        return json.dumps(value, default=str)
+    return str(value)
+
+
+def _private_key(text: str, passphrase: str | None) -> bytes:
+    # The key as PKCS#8 DER, from the PEM a user pastes: a password field drops its line breaks,
+    # so the body is taken whole between the markers and wrapped again; a bare body is taken too.
+    from cryptography.hazmat.primitives import serialization
+
+    raw = text.strip()
+    m = re.search(r"-----BEGIN ([A-Z ]+)-----(.*?)-----END \1-----", raw, re.S)
+    label, body = (m.group(1), m.group(2)) if m else ("PRIVATE KEY", raw)
+    body = re.sub(r"\s+", "", body)
+    lines = "\n".join(body[i : i + 64] for i in range(0, len(body), 64))
+    pem = f"-----BEGIN {label}-----\n{lines}\n-----END {label}-----\n".encode()
+    try:
+        key = serialization.load_pem_private_key(pem, password=passphrase.encode() if passphrase else None)
+    except (ValueError, TypeError):
+        # Never the key, nor cryptography's message about it.
+        raise PipelineConfigError(
+            "The private key isn't a readable PEM private key, or its passphrase is wrong"
+        ) from None
+    return key.private_bytes(
+        serialization.Encoding.DER, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+    )
+
+
+def _kept_name(column: str, taken: set[str], upper: bool) -> str:
+    suffix = f"{'_BEFORE_' if upper else '_before_'}{date.today().strftime('%Y%m%d')}"
+    n = 0
+    while True:
+        n += 1
+        name = column[: MAX_NAME_CHARS - len(suffix) - 4] + (suffix if n == 1 else f"{suffix}_{n}")
+        if name not in taken:
+            return name
+
+
+class SnowflakeDestination(BaseDestination):
+    name = "snowflake"
+    display_name = "Snowflake"
+    supported_write_modes = [WriteMode.APPEND, WriteMode.MERGE, WriteMode.REPLACE]
+    supported_delete_strategies = [DeleteStrategy.IGNORE, DeleteStrategy.HARD_DELETE, DeleteStrategy.SOFT_DELETE]
+    database_settings = {"account": None, "database": None}
+    namespace_key = "schema"
+    namespace_label = "Schema"
+    default_namespace = "PUBLIC"
+    namespace_creatable = True
+    max_name_chars = MAX_NAME_CHARS
+    target_schema = {
+        "type": "object",
+        "properties": {
+            "names": {
+                "type": "string",
+                "title": "Names",
+                "enum": [UPPER_SNAKE, AS_SOURCE],
+                "default": UPPER_SNAKE,
+                "x-enum-titles": {UPPER_SNAKE: "Upper snake case", AS_SOURCE: "As in the source"},
+                # How source names become the table's: the SPA writes the default table name by it
+                # (web/src/lib/names.ts), as default_table does here.
+                "x-names": True,
+                "description": (
+                    "Upper snake case (ORDER_ID) is Snowflake's own, and can be queried without quotes; as in the "
+                    "source (orderId) keeps every name as the source has it, quoted. Applies to the columns and to "
+                    "the default table name. Fixed once the pipeline is created."
+                ),
+            },
+            "namespace": {
+                "type": "string",
+                "title": "Schema",
+                "minLength": 1,
+                "examples": ["SALES"],
+                "description": "Schema the table is written to, as Snowflake holds it. Defaults to the connection's.",
+            },
+            "table": {
+                "type": "string",
+                "title": "Table",
+                "minLength": 1,
+                "examples": ["ORDERS"],
+                "x-default-from": "source.stream",
+                "description": "Table the rows are written to, used as typed. Defaults to the source table's name.",
+            },
+        },
+        "additionalProperties": False,
+    }
+    config_schema = {
+        "type": "object",
+        "properties": {
+            "account": {
+                "type": "string",
+                "title": "Account",
+                "examples": ["myorg-myaccount"],
+                "description": "Account identifier (orgname-accountname), as Snowsight's account menu copies it.",
+            },
+            "database": {
+                "type": "string",
+                "title": "Database",
+                "examples": ["ANALYTICS"],
+                "description": "Database to write to.",
+            },
+            "schema": {
+                "type": "string",
+                "title": "Schema",
+                "examples": ["PUBLIC"],
+                "x-pair": True,
+                "description": "Schema to write tables into, as Snowflake holds it. Defaults to PUBLIC.",
+            },
+            "warehouse": {
+                "type": "string",
+                "title": "Warehouse",
+                "examples": ["LOADING_WH"],
+                "description": "Warehouse that runs the loads. Each run resumes it if it is suspended.",
+            },
+            "role": {
+                "type": "string",
+                "title": "Role",
+                "examples": ["LOADER"],
+                "x-pair": True,
+                "description": "Role to use. Defaults to the user's default role.",
+            },
+            "user": {
+                "type": "string",
+                "title": "User",
+                "examples": ["FERRYMAN"],
+                "x-group": "credentials",
+                "description": "User that signs in with the key pair: a service user (TYPE = SERVICE).",
+            },
+            "private_key": {
+                "type": "string",
+                "title": "Private key",
+                "x-secret": True,
+                "x-group": "credentials",
+                "description": "The user's PKCS#8 private key, in PEM. Stored encrypted; never returned.",
+            },
+            "private_key_passphrase": {
+                "type": "string",
+                "title": "Private key passphrase",
+                "x-secret": True,
+                "x-group": "credentials",
+                "description": "The key's passphrase, if it is encrypted. Stored encrypted; never returned.",
+            },
+        },
+        "required": ["account", "database", "warehouse", "user", "private_key"],
+        "additionalProperties": False,
+    }
+
+    def __init__(self) -> None:
+        self._conn: Any = None
+        self._schema = self.default_namespace
+        self._database = ""
+        # Per staging table: where it merges to, the source columns and their names in the
+        # table, the temporary stage its files go through and the next row's sequence.
+        self._stages: dict[str, dict] = {}
+
+    # Names -------------------------------------------------------------------------------------
+
+    def _upper(self) -> bool:
+        return (self.target_options or {}).get("names", UPPER_SNAKE) == UPPER_SNAKE
+
+    @classmethod
+    def default_table(cls, stream: str, target_options: dict) -> str:
+        if (target_options or {}).get("names", UPPER_SNAKE) == UPPER_SNAKE:
+            return upper_snake(stream) or stream
+        return stream
+
+    def column_name(self, name: str) -> str:
+        return (upper_snake(name) or name) if self._upper() else name
+
+    def name_problems(self, columns) -> list[str]:
+        if not self._upper():
+            return []
+        problems: list[str] = []
+        seen: dict[str, str] = {}
+        for column in columns:
+            out = upper_snake(column)
+            if out is None:
+                problems.append(
+                    f"Column {column} has no upper snake case form (Snowflake's unquoted names are ASCII letters, "
+                    f"digits and underscores): set the pipeline's names to as in the source"
+                )
+            elif out in seen:
+                problems.append(
+                    f"Columns {seen[out]} and {column} are both {out} in upper snake case: rename one at the "
+                    f"source, leave one out, or set the pipeline's names to as in the source"
+                )
+            else:
+                seen[out] = column
+        return problems
+
+    def _curated(self) -> tuple[str, str]:
+        return ("_EXTRACTED_AT", "_DELETED_AT") if self._upper() else ("_extracted_at", "_deleted_at")
+
+    # Connection --------------------------------------------------------------------------------
+
+    @classmethod
+    def lossy_columns(cls, columns: dict[str, str], key: list[str]) -> list[dict]:
+        # A numeric whose scale is past the NUMBER its type maps to (an unbounded one becomes
+        # NUMBER(38,18)) is rounded there; every time keeps its digits (nine).
+        out = []
+        for name, src_type in columns.items():
+            target = _target_type(src_type)
+            if _base(target) == "NUMBER" and src_type.strip().lower().startswith(("numeric", "decimal")):
+                digits = [int(x) for x in re.findall(r"\d+", src_type)]
+                if not digits or (len(digits) > 1 and digits[1] > _params(target)[1]):
+                    out.append(data_loss(name, DataLossKind.NUMERIC_ROUNDED, src_type, target, name in key))
+        return out
+
+    def connect(self, config: dict) -> None:
+        # The driver otherwise asks the cloud metadata services (169.254.169.254: EC2, Azure managed
+        # identity, GCE) what it runs on, for its telemetry to Snowflake (measured with 5.2.0). An
+        # operator who wants it can set the variable to false.
+        os.environ.setdefault("SNOWFLAKE_DISABLE_PLATFORM_DETECTION", "true")
+        import snowflake.connector
+
+        account = (config.get("account") or "").strip()
+        if not _ACCOUNT.fullmatch(account):
+            raise PipelineConfigError("The account isn't a Snowflake account identifier (orgname-accountname)")
+        # Not pinned to the checked address, as SQL Server: the connector makes its own TLS
+        # connections to the account's host by name.
+        check_endpoint(f"{account.lower()}.snowflakecomputing.com", 443, destination=True)
+        self._schema = config.get("schema") or self.default_namespace
+        key = _private_key(config["private_key"], config.get("private_key_passphrase"))
+        try:
+            self._conn = snowflake.connector.connect(
+                account=account,
+                user=config["user"],
+                private_key=key,
+                role=config.get("role") or None,
+                warehouse=config["warehouse"],
+                database=config["database"],
+                login_timeout=CONNECT_TIMEOUT_SECONDS,
+                application="Ferryman",
+                client_session_keep_alive=False,
+                enable_server_session_keep_alive_auto_detection=False,
+                # The account's zone is the default (America/Los_Angeles on a trial): UTC, so a
+                # zoned time is stored and compared as one instant whatever the account says.
+                session_parameters={"TIMEZONE": "UTC", "QUOTED_IDENTIFIERS_IGNORE_CASE": False},
+            )
+        except snowflake.connector.errors.DatabaseError as exc:
+            # A refused sign-in (390xxx) is the connection's to fix; its message names no secret.
+            if getattr(exc, "errno", None) and 390000 <= int(exc.errno) < 391000:
+                raise PipelineConfigError(f"Snowflake refused the sign-in: {exc.msg}") from None
+            raise
+        # A database or warehouse the role can't use isn't an error at sign-in: the session just
+        # has none, and every statement after fails on a missing object.
+        database, warehouse = self._rows("SELECT CURRENT_DATABASE(), CURRENT_WAREHOUSE()")[0]
+        if database is None or warehouse is None:
+            missing = "database" if database is None else "warehouse"
+            raise PipelineConfigError(
+                f"The {missing} {config['database'] if database is None else config['warehouse']} doesn't exist, "
+                f"or the role can't use it: grant it USAGE"
+            )
+        self._database = database
+
+    def connect_for_namespaces(self, config: dict) -> None:
+        self.connect(config)
+
+    def _rows(self, sql: str, params=None) -> list:
+        cur = self._conn.cursor()
+        try:
+            return cur.execute(sql, params).fetchall()
+        finally:
+            cur.close()
+
+    def _run(self, sql: str, params=None) -> int:
+        cur = self._conn.cursor()
+        try:
+            cur.execute(sql, params)
+            return cur.rowcount or 0
+        finally:
+            cur.close()
+
+    def cancel(self) -> None:
+        # Safe from another thread (the connector's connections may be shared between threads):
+        # every query of this session stops, and the call the run's thread is in raises.
+        conn = self._conn
+        if conn is None or conn.session_id is None:
+            return
+        try:
+            conn.cursor().execute("SELECT SYSTEM$CANCEL_ALL_QUERIES(%s)", (conn.session_id,))
+        except Exception:
+            log.warning("Could not cancel the Snowflake session's queries", exc_info=True)
+
+    def close(self) -> None:
+        if self._conn is not None:
+            try:
+                self._conn.close()
+            finally:
+                self._conn = None
+
+    # Namespaces and the Catalog -----------------------------------------------------------------
+
+    def list_namespaces(self) -> list[str]:
+        return sorted(row[1] for row in self._rows("SHOW SCHEMAS") if row[1] != "INFORMATION_SCHEMA")
+
+    def create_namespace(self, name: str) -> None:
+        self._run(f"CREATE SCHEMA IF NOT EXISTS {_qi(name)}")
+
+    def list_tables(self, namespace: str, prefix: str = "") -> tuple[list[CatalogTable], bool]:
+        # SHOW reads metadata, so the Catalog never resumes the warehouse; its rows are Snowflake's
+        # own count.
+        limit = 10_000
+        starts = f" STARTS WITH {_literal(prefix)}" if prefix else ""
+        tables = self._rows(f"SHOW TABLES {self._in_schema(namespace)}{starts} LIMIT {limit}")
+        curated = self._curated_tables(namespace)
+        found = [
+            CatalogTable(name=row[1], ferryman=row[1] in curated, rows=row[7])
+            for row in tables
+            if not row[1].startswith(_STAGING_PREFIX)
+        ]
+        return found, len(tables) >= limit
+
+    def _in_schema(self, namespace: str) -> str:
+        # Qualified with the database: SHOW COLUMNS refuses a schema alone (measured: "Must specify
+        # the full search path starting from database"), though SHOW TABLES takes one.
+        return f"IN SCHEMA {_qi(self._database)}.{_qi(namespace)}"
+
+    def _curated_tables(self, namespace: str) -> set[str]:
+        by_table: dict[str, set[str]] = {}
+        for row in self._rows(f"SHOW COLUMNS LIKE '%\\\\_AT' {self._in_schema(namespace)}"):
+            by_table.setdefault(row[0], set()).add(row[2].lower())
+        return {table for table, names in by_table.items() if {"_extracted_at", "_deleted_at"} <= names}
+
+    def describe_table(self, namespace: str, table: str) -> TableDescription | None:
+        described = self._describe(namespace, table)
+        if described is None:
+            return None
+        found = self._rows(f"SHOW TABLES LIKE {_literal(table)} {self._in_schema(namespace)}")
+        info = next((row for row in found if row[1] == table), None)
+        columns = [CatalogColumn(name=row[0], type=row[1], nullable=row[3] == "Y") for row in described]
+        names = {c.name.lower() for c in columns}
+        return TableDescription(
+            columns=columns,
+            key=[row[0] for row in described if row[5] == "Y"],
+            ferryman={"_extracted_at", "_deleted_at"} <= names,
+            rows=info[7] if info else None,
+            bytes=info[8] if info else None,
+        )
+
+    def _describe(self, schema: str, table: str) -> list | None:
+        import snowflake.connector
+
+        try:
+            return self._rows(f"DESC TABLE {_qi(schema)}.{_qi(table)}")
+        except snowflake.connector.errors.ProgrammingError as exc:
+            if exc.errno == 2003:  # does not exist or not authorized
+                return None
+            raise
+
+    def _columns(self, schema: str, table: str) -> dict[str, dict]:
+        described = self._describe(schema, table) or []
+        return {
+            row[0]: {"type": _normalized(row[1]), "nullable": row[3] == "Y", "comment": row[9] or ""}
+            for row in described
+            if row[2] == "COLUMN"
+        }
+
+    # Staging -----------------------------------------------------------------------------------
+
+    def _ident(self, schema: str, table: str) -> str:
+        return f"{_qi(schema)}.{_qi(table)}"
+
+    def prepare_staging_table(
+        self,
+        staging_table: str,
+        stream: str,
+        current_schema: SourceSchema,
+        primary_key_columns: list[str],
+        type_change: TypeChangePolicy = TypeChangePolicy.STOP,
+    ) -> SchemaChanges:
+        for column in current_schema.columns:
+            if column.startswith("_dr_"):
+                raise PipelineConfigError(
+                    f"source has a column named {column}; the _dr_ prefix is reserved for Ferryman's staging columns"
+                )
+        for curated in ("_extracted_at", "_deleted_at"):
+            if curated in current_schema.columns:
+                raise PipelineConfigError(
+                    f"source has a column named {curated}, which collides with a curated "
+                    f"column Ferryman writes to the final table"
+                )
+        problems = self.name_problems(current_schema.columns)
+        if problems:
+            raise PipelineConfigError("; ".join(problems))
+        schema, table = self._schema, stream
+        names = {c: self.column_name(c) for c in current_schema.columns}
+        pk = [names.get(c, c) for c in primary_key_columns]
+        ts, deleted = self._curated()
+
+        # Temporary: they last as long as this session, so no other run sees them, nothing has to
+        # lock them, and a run that dies leaves none behind.
+        stage = f"_dr_stage_{staging_table.removeprefix(_STAGING_PREFIX)}"
+        staging = self._ident(self._schema, staging_table)
+        defs = [f"{_qi(c)} VARCHAR" for c in current_schema.columns] + [
+            "_dr_extracted_at VARCHAR",
+            "_dr_operation VARCHAR",
+            # The columns an event did not carry, as a JSON array; NULL when it is complete.
+            "_dr_absent VARCHAR",
+            "_dr_seq NUMBER(38,0)",
+        ]
+        self._run(f"CREATE OR REPLACE TEMPORARY TABLE {staging} ({', '.join(defs)})")
+        self._run(f"CREATE OR REPLACE TEMPORARY STAGE {self._ident(self._schema, stage)}")
+        self._stages[staging_table] = {
+            "stage": stage,
+            "columns": list(current_schema.columns),
+            "names": names,
+            "seq": 0,
+        }
+
+        existing = self._columns(schema, table)
+        if not existing:
+            cols = [
+                f"{_qi(names[c])} {_target_type(t)}{' NOT NULL' if names[c] in pk else ''}"
+                for c, t in current_schema.columns.items()
+            ]
+            cols += [f"{_qi(ts)} TIMESTAMP_TZ(9) NOT NULL", f"{_qi(deleted)} TIMESTAMP_TZ(9)"]
+            if pk:
+                # Informational, as every Snowflake key is: the merge is what keeps one row a key.
+                cols.append(f"PRIMARY KEY ({', '.join(_qi(c) for c in pk)})")
+            self._run(f"CREATE TABLE IF NOT EXISTS {self._ident(schema, table)} ({', '.join(cols)})")
+            return SchemaChanges()
+        return self._reconcile(schema, table, current_schema, names, existing, pk, type_change)
+
+    def _reconcile(self, schema, table, source_schema, names, existing, pk, type_change) -> SchemaChanges:
+        final = self._ident(schema, table)
+        ts, deleted = self._curated()
+        changes: list[dict] = []
+        for curated in (ts, deleted):
+            if curated not in existing:
+                self._run(f"ALTER TABLE {final} ADD COLUMN {_qi(curated)} TIMESTAMP_TZ(9)")
+        for column, src_type in source_schema.columns.items():
+            name = names[column]
+            target = _target_type(src_type)
+            if name not in existing:
+                self._run(f"ALTER TABLE {final} ADD COLUMN {_qi(name)} {target}")
+                changes.append({"column": name, "change": "added", "to": target})
+                continue
+            current = existing[name]["type"]
+            if current == target or _widening(target, current):
+                # The same type, or one that already holds every value of the source's.
+                continue
+            if _widening(current, target):
+                self._run(f"ALTER TABLE {final} ALTER COLUMN {_qi(name)} SET DATA TYPE {target}")
+                changes.append({"column": name, "change": "widened", "from": current, "to": target})
+                continue
+            changes.append(self._rebuild(schema, table, name, current, target, pk, type_change, set(names.values())))
+        now = self._columns(schema, table)
+        mapped = set(names.values())
+        refill = [n for n in mapped if now.get(n, {}).get("comment", "").startswith(_REFILLING)]
+        not_in_source = [
+            c
+            for c, info in now.items()
+            if c not in mapped and c not in (ts, deleted) and not info["comment"].startswith(_KEPT)
+        ]
+        # A column the source no longer sends must accept NULL, or every insert fails on it.
+        for c in not_in_source:
+            if not now[c]["nullable"] and c not in pk:
+                self._run(f"ALTER TABLE {final} ALTER COLUMN {_qi(c)} DROP NOT NULL")
+        return SchemaChanges(changes=changes, refill=refill, not_in_source=not_in_source)
+
+    def _rebuild(self, schema, table, name, current, target, pk, type_change, incoming) -> dict:
+        # Snowflake converts a column in place only to a wider type of the same kind (above), so a
+        # rebuild always keeps the old column under another name and adds the new one, marked to
+        # be refilled from a full read.
+        if type_change != TypeChangePolicy.REBUILD:
+            raise PipelineConfigError(
+                f"Incompatible type change for {schema}.{table}.{name}: {current} -> {target} "
+                f"(not a safe widening). Change the destination column yourself, or set the "
+                f"pipeline to rebuild the column when its type changes."
+            )
+        if name in pk:
+            raise PipelineConfigError(
+                f"Incompatible type change for {schema}.{table}.{name}: {current} -> {target}. "
+                f"It is part of the primary key, which a rebuild never changes: change the "
+                f"destination column yourself."
+            )
+        final = self._ident(schema, table)
+        kept = _kept_name(name, set(self._columns(schema, table)) | incoming, self._upper())
+        self._run(f"ALTER TABLE {final} RENAME COLUMN {_qi(name)} TO {_qi(kept)}")
+        why = f"{_KEPT}: the values of {name} before its type changed from {current} to {target}."
+        self._run(f"ALTER TABLE {final} ALTER COLUMN {_qi(kept)} COMMENT {_literal(why)}")
+        self._run(f"ALTER TABLE {final} ADD COLUMN {_qi(name)} {target}")
+        refilling = f"{_REFILLING} from the source after its type changed; cleared by the next run that fills it."
+        self._run(f"ALTER TABLE {final} ALTER COLUMN {_qi(name)} COMMENT {_literal(refilling)}")
+        return {"column": name, "change": "kept_as", "from": current, "to": target, "kept_as": kept}
+
+    def write_staging(self, staging_table: str, records: Iterator[Record]) -> None:
+        info = self._stages[staging_table]
+        columns: list[str] = info["columns"]
+        records = iter(records)
+        first = next(records, None)
+        if first is None:
+            return
+        # One file a batch, as JSON Lines: every value is text or null, so nothing is typed until
+        # the merge, which converts each column to its type (as SQL Server's text staging).
+        fd, path = tempfile.mkstemp(prefix="ferryman-", suffix=".jsonl")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as out:
+                for record in [first, *records]:
+                    info["seq"] += 1
+                    row = {c: _text(record.data.get(c)) for c in columns}
+                    absent = [c for c in columns if c not in record.data]
+                    row["_dr_extracted_at"] = _text(record.extracted_at)
+                    row["_dr_operation"] = record.operation.value if record.operation is not None else None
+                    row["_dr_absent"] = json.dumps(absent) if absent else None
+                    row["_dr_seq"] = str(info["seq"])
+                    out.write(json.dumps(row) + "\n")
+            stage = self._ident(self._schema, info["stage"])
+            name = f"{uuid.uuid4().hex}.jsonl"
+            target = os.path.join(os.path.dirname(path), name)
+            os.replace(path, target)
+            path = target
+            self._run(f"PUT {_literal('file://' + path)} @{stage} AUTO_COMPRESS = TRUE OVERWRITE = TRUE")
+            own = ["_dr_extracted_at", "_dr_operation", "_dr_absent", "_dr_seq"]
+            fields = [*columns, *own]
+            values = ", ".join(f"$1[{_literal(c)}]::VARCHAR" for c in fields)
+            # The staging columns are unquoted, so Snowflake holds them in upper case, and every
+            # statement names them unquoted; the source's are quoted, as named.
+            targets = ", ".join([*(_qi(c) for c in columns), *own])
+            self._run(
+                f"COPY INTO {self._ident(self._schema, staging_table)} ({targets}) "
+                f"FROM (SELECT {values} FROM @{stage}/{name}.gz) FILE_FORMAT = (TYPE = JSON) PURGE = TRUE"
+            )
+        finally:
+            if os.path.exists(path):
+                os.unlink(path)
+
+    # Merging -----------------------------------------------------------------------------------
+
+    def _pairs(self, staging_table: str, final_cols: dict) -> list[tuple[str, str, str]]:
+        # (staged source column, its name in the table, the table's type) for each staged column.
+        info = self._stages[staging_table]
+        return [(c, info["names"][c], final_cols[info["names"][c]]["type"]) for c in info["columns"]]
+
+    def _latest(self, staging_table: str, pairs, pk, where: str = "TRUE", extra: str = "") -> None:
+        # _dr_latest: one row per key, its newest event's values, every column converted to the
+        # table's type, so it compares with the table's directly.
+        import snowflake.connector
+
+        staging = self._ident(self._schema, staging_table)
+        by_name = {name: (src, sftype) for src, name, sftype in pairs}
+        for name in pk:
+            src, _ = by_name[name]
+            if self._rows(f"SELECT 1 FROM {staging} WHERE {where} AND {_qi(src)} IS NULL LIMIT 1"):
+                # `t.k = l.k` never matches NULL, so the row would be inserted again on every run.
+                raise PipelineConfigError(f"A row has no value in key column {src}")
+        for src, _name, sftype in pairs:
+            if _base(sftype) == "VARCHAR" and _params(sftype):
+                n = _params(sftype)[0]
+                if self._rows(f"SELECT 1 FROM {staging} WHERE {where} AND LENGTH({_qi(src)}) > {n} LIMIT 1"):
+                    raise PipelineConfigError(f"A value of column {src} is longer than the destination column's {n}.")
+        keys = ", ".join(_convert(f"s.{_qi(by_name[k][0])}", by_name[k][1]) for k in pk)
+        values = ", ".join(
+            f"MAX_BY({_convert(f's.{_qi(src)}', sftype)}, s._dr_seq) AS {_qi(name)}" for src, name, sftype in pairs
+        )
+        try:
+            self._run(
+                f"CREATE OR REPLACE TEMPORARY TABLE {self._latest_table} AS SELECT {values}, "
+                f"MAX_BY(CONVERT_TIMEZONE('UTC', TO_TIMESTAMP_TZ(s._dr_extracted_at)), s._dr_seq) AS _dr_ts, "
+                f"MAX_BY(s._dr_operation, s._dr_seq) AS _dr_operation{extra} "
+                f"FROM {staging} s WHERE {where} GROUP BY {keys}"
+            )
+        except snowflake.connector.errors.ProgrammingError:
+            # Named by column, never by Snowflake's message, which carries the value.
+            for src, _, sftype in pairs:
+                if self._rows(
+                    f"SELECT 1 FROM {staging} WHERE {where} AND {_qi(src)} IS NOT NULL "
+                    f"AND {_convert(_qi(src), sftype, try_=True)} IS NULL LIMIT 1"
+                ):
+                    raise PipelineConfigError(
+                        f"A value of column {src} doesn't fit the destination column's type, {sftype}."
+                    ) from None
+            raise
+
+    @property
+    def _latest_table(self) -> str:
+        # Temporary, so it is this session's alone, but in the connection's schema: a session
+        # has no current schema to make it in otherwise.
+        return self._ident(self._schema, "_dr_latest")
+
+    def _match(self, pk, left: str = "f", right: str = "l") -> str:
+        return " AND ".join(f"{left}.{_qi(c)} = {right}.{_qi(c)}" for c in pk)
+
+    def _differs(self, values: dict[str, str], revives: bool) -> str | None:
+        # When a matched row is rewritten: a value staged for it differs from the table's, or
+        # (`revives`) the row is marked deleted and the write brings it back. IS DISTINCT FROM
+        # takes NULLs as equal and compares as each type stores its values (measured): text
+        # exactly (case and trailing spaces), a NUMBER and a FLOAT by value (1.0 is 1.00, 0.0
+        # is -0.0, NaN is NaN), a VARIANT by value ({"a": 1.0} is {"a": 1.00}), and a zoned time,
+        # stored in UTC, by its instant.
+        _, deleted = self._curated()
+        differs = [f"f.{_qi(c)} IS DISTINCT FROM {v}" for c, v in values.items()]
+        if revives:
+            differs.append(f"f.{_qi(deleted)} IS NOT NULL")
+        return " OR ".join(differs) or None
+
+    def _refill(self, final: str, refill, names, pk) -> int:
+        fill = [c for c in refill if c in names and c not in pk]
+        if not fill:
+            return 0
+        sets = ", ".join(f"{_qi(c)} = COALESCE(f.{_qi(c)}, l.{_qi(c)})" for c in fill)
+        gaps = " OR ".join(f"(f.{_qi(c)} IS NULL AND l.{_qi(c)} IS NOT NULL)" for c in fill)
+        return self._run(
+            f"UPDATE {final} f SET {sets} FROM {self._latest_table} l WHERE {self._match(pk)} AND ({gaps})"
+        )
+
+    def _clear_marks(self, schema: str, table: str, columns) -> None:
+        final = self._ident(schema, table)
+        now = self._columns(schema, table)
+        for c in columns:
+            if now.get(c, {}).get("comment", "").startswith(_REFILLING):
+                self._run(f"ALTER TABLE {final} ALTER COLUMN {_qi(c)} UNSET COMMENT")
+
+    def _count(self, sql: str) -> int:
+        return int(self._rows(sql)[0][0])
+
+    def _refuse_an_empty_snapshot(self, final: str, place: str, soft: bool) -> None:
+        _, deleted = self._curated()
+        live = f" WHERE {_qi(deleted)} IS NULL" if soft else ""
+        existing = self._count(f"SELECT COUNT(*) FROM {final}{live}")
+        if existing:
+            raise RuntimeError(
+                f"The source returned no rows; refusing to remove the {existing} rows "
+                f"in {place}. If the source really is empty, clear the destination table yourself."
+            )
+
+    def _remove_all(self, final: str) -> int:
+        return self._run(f"DELETE FROM {final}")
+
+    def merge_to_final(
+        self,
+        staging_table: str,
+        stream: str,
+        primary_key_columns: list[str],
+        write_mode: WriteMode,
+        delete_strategy: DeleteStrategy,
+        refill: list[str] | None = None,
+    ) -> WriteResult:
+        schema, table = self._schema, stream
+        final = self._ident(schema, table)
+        staging = self._ident(self._schema, staging_table)
+        names = self._stages[staging_table]["names"]
+        pk = [names.get(c, c) for c in primary_key_columns]
+        ts, deleted = self._curated()
+        pairs = self._pairs(staging_table, self._columns(schema, table))
+        data = [name for _, name, _ in pairs]
+        staged = self._count(f"SELECT COUNT(*) FROM {staging}")
+        removes_rows = write_mode == WriteMode.REPLACE or delete_strategy in (
+            DeleteStrategy.HARD_DELETE,
+            DeleteStrategy.SOFT_DELETE,
+        )
+        if staged == 0 and removes_rows:
+            self._refuse_an_empty_snapshot(
+                final,
+                f"{schema}.{table}",
+                soft=write_mode != WriteMode.REPLACE and delete_strategy == DeleteStrategy.SOFT_DELETE,
+            )
+        # DDL commits whatever transaction is open, so _dr_latest is made before the one below.
+        self._latest(staging_table, pairs, pk)
+        cols = ", ".join(_qi(c) for c in data)
+        new_values = ", ".join(f"l.{_qi(c)}" for c in data)
+        self._run("BEGIN")
+        try:
+            deleted_rows = self._remove_all(final) if write_mode == WriteMode.REPLACE else 0
+            inserted = updated = 0
+            if write_mode == WriteMode.MERGE:
+                sets = [f"{_qi(c)} = l.{_qi(c)}" for c in data if c not in pk]
+                sets.append(f"{_qi(ts)} = l._dr_ts")
+                soft = delete_strategy == DeleteStrategy.SOFT_DELETE
+                if soft:
+                    sets.append(f"{_qi(deleted)} = NULL")
+                differs = self._differs({c: f"l.{_qi(c)}" for c in data if c not in pk}, revives=soft)
+                matched = f" WHEN MATCHED AND ({differs}) THEN UPDATE SET {', '.join(sets)}" if differs else ""
+                result = self._rows(
+                    f"MERGE INTO {final} f USING {self._latest_table} l ON {self._match(pk)}{matched} "
+                    f"WHEN NOT MATCHED THEN INSERT ({cols}, {_qi(ts)}) VALUES ({new_values}, l._dr_ts)"
+                )
+                inserted = int(result[0][0])
+                updated = int(result[0][1]) if differs else 0
+            else:
+                # APPEND and REPLACE insert only keys the table lacks.
+                inserted = self._run(
+                    f"INSERT INTO {final} ({cols}, {_qi(ts)}) SELECT {new_values}, l._dr_ts FROM {self._latest_table} l "
+                    f"WHERE NOT EXISTS (SELECT 1 FROM {final} f WHERE {self._match(pk)})"
+                )
+            if refill:
+                updated += self._refill(final, refill, data, pk)
+            if delete_strategy == DeleteStrategy.HARD_DELETE:
+                deleted_rows += self._run(
+                    f"DELETE FROM {final} f WHERE NOT EXISTS (SELECT 1 FROM {self._latest_table} l WHERE {self._match(pk)})"
+                )
+            elif delete_strategy == DeleteStrategy.SOFT_DELETE:
+                # Guarded on IS NULL, so a row keeps the time it was first seen missing.
+                deleted_rows += self._run(
+                    f"UPDATE {final} f SET {_qi(deleted)} = CURRENT_TIMESTAMP() WHERE f.{_qi(deleted)} IS NULL "
+                    f"AND NOT EXISTS (SELECT 1 FROM {self._latest_table} l WHERE {self._match(pk)})"
+                )
+            self._run("COMMIT")
+        except BaseException:
+            self._run("ROLLBACK")
+            raise
+        if refill:
+            self._clear_marks(schema, table, refill)
+        written = inserted + updated
+        return WriteResult(
+            records_written=written,
+            records_skipped=staged - written,
+            records_inserted=inserted,
+            records_updated=updated,
+            records_deleted=deleted_rows,
+        )
+
+    def apply_changes(
+        self,
+        staging_table: str,
+        stream: str,
+        primary_key_columns: list[str],
+        delete_strategy: DeleteStrategy,
+        full_snapshot: bool = False,
+        refill: list[str] | None = None,
+    ) -> WriteResult:
+        schema, table = self._schema, stream
+        final = self._ident(schema, table)
+        staging = self._ident(self._schema, staging_table)
+        names = self._stages[staging_table]["names"]
+        pk = [names.get(c, c) for c in primary_key_columns]
+        ts, deleted_col = self._curated()
+        soft = delete_strategy == DeleteStrategy.SOFT_DELETE
+        pairs = self._pairs(staging_table, self._columns(schema, table))
+        data = [name for _, name, _ in pairs]
+        update_cols = [c for c in data if c not in pk]
+        source_of = {name: src for src, name, _ in pairs}
+        if full_snapshot and delete_strategy in (DeleteStrategy.HARD_DELETE, DeleteStrategy.SOFT_DELETE):
+            snapshot = self._count(
+                f"SELECT COUNT(*) FROM {staging} WHERE _dr_operation IS NULL OR _dr_operation NOT IN ('DELETE', 'TRUNCATE')"
+            )
+            if snapshot == 0:
+                self._refuse_an_empty_snapshot(final, f"{schema}.{table}", soft=soft)
+        staged = self._count(f"SELECT COUNT(*) FROM {staging}")
+        conditions = ["(_dr_operation IS NULL OR _dr_operation <> 'TRUNCATE')"]
+        truncated_at = None
+        if delete_strategy in (DeleteStrategy.HARD_DELETE, DeleteStrategy.SOFT_DELETE):
+            # A source TRUNCATE empties the table at that point in the stream: what came after the
+            # last one is applied (SOFT_DELETE marks the rest instead, below).
+            truncated_at = self._rows(f"SELECT MAX(_dr_seq) FROM {staging} WHERE _dr_operation = 'TRUNCATE'")[0][0]
+            if truncated_at is not None:
+                conditions.append(f"_dr_seq > {int(truncated_at)}")
+        else:
+            conditions.append("(_dr_operation IS NULL OR _dr_operation <> 'DELETE')")
+        where = " AND ".join(conditions)
+
+        # A column some event left out takes the newest value an event of the batch sent for its
+        # key, else the table's current value, as on Postgres.
+        omitted = sorted(
+            {
+                row[0]
+                for row in self._rows(
+                    f"SELECT DISTINCT a.value::VARCHAR FROM {staging} s, LATERAL FLATTEN(INPUT => PARSE_JSON(s._dr_absent)) a "
+                    f"WHERE s._dr_absent IS NOT NULL AND (s._dr_operation IS NULL OR s._dr_operation NOT IN ('DELETE', 'TRUNCATE'))"
+                )
+            }
+            & {source_of[c] for c in update_cols}
+        )
+        by_source = {src: (name, sftype) for src, name, sftype in pairs}
+        extra = ""
+        sent_flags: dict[str, tuple[str, str]] = {}
+        for i, src in enumerate(omitted):
+            name, sftype = by_source[src]
+            sent = f"(s._dr_absent IS NULL OR NOT ARRAY_CONTAINS({_literal(src)}::VARIANT, PARSE_JSON(s._dr_absent)))"
+            sent_order = f"IFF({sent} AND (s._dr_operation IS NULL OR s._dr_operation <> 'DELETE'), s._dr_seq, NULL)"
+            extra += (
+                f", MAX_BY({_convert(f's.{_qi(src)}', sftype)}, {sent_order}) AS {_qi(f'_dr_value_{i}')}"
+                f", COUNT({sent_order}) > 0 AS {_qi(f'_dr_sent_{i}')}"
+            )
+            sent_flags[name] = (f"_dr_value_{i}", f"_dr_sent_{i}")
+        self._latest(staging_table, pairs, pk, where, extra)
+
+        def value(c: str, current: str) -> str:
+            if c not in sent_flags:
+                return f"l.{_qi(c)}"
+            val, flag = sent_flags[c]
+            return f"IFF(l.{_qi(flag)}, l.{_qi(val)}, {current})"
+
+        live = "(l._dr_operation IS NULL OR l._dr_operation <> 'DELETE')"
+        cols = ", ".join(_qi(c) for c in data)
+        self._run("BEGIN")
+        try:
+            deleted = removed = 0
+            if truncated_at is not None and not soft:
+                deleted += self._remove_all(final)
+            if delete_strategy == DeleteStrategy.HARD_DELETE:
+                removed = self._run(
+                    f"DELETE FROM {final} f USING {self._latest_table} l WHERE l._dr_operation = 'DELETE' AND {self._match(pk)}"
+                )
+            elif soft:
+                # A key the table doesn't have is left alone, as on Postgres.
+                removed = self._run(
+                    f"UPDATE {final} f SET {_qi(deleted_col)} = CURRENT_TIMESTAMP() FROM {self._latest_table} l "
+                    f"WHERE f.{_qi(deleted_col)} IS NULL AND l._dr_operation = 'DELETE' AND {self._match(pk)}"
+                )
+            deleted += removed
+            sets = [f"{_qi(c)} = {value(c, f'f.{_qi(c)}')}" for c in update_cols]
+            sets.append(f"{_qi(ts)} = l._dr_ts")
+            if soft:
+                sets.append(f"{_qi(deleted_col)} = NULL")
+            differs = self._differs({c: value(c, f"f.{_qi(c)}") for c in update_cols}, revives=soft)
+            updated = (
+                self._run(
+                    f"UPDATE {final} f SET {', '.join(sets)} FROM {self._latest_table} l "
+                    f"WHERE {self._match(pk)} AND {live} AND ({differs})"
+                )
+                if differs
+                else 0
+            )
+            inserted = self._run(
+                f"INSERT INTO {final} ({cols}, {_qi(ts)}) "
+                f"SELECT {', '.join(value(c, 'NULL') for c in data)}, l._dr_ts FROM {self._latest_table} l "
+                f"WHERE {live} AND NOT EXISTS (SELECT 1 FROM {final} f WHERE {self._match(pk)})"
+            )
+            if soft and truncated_at is not None:
+                # SOFT_DELETE's truncate: every live row no change after it touched.
+                deleted += self._run(
+                    f"UPDATE {final} f SET {_qi(deleted_col)} = CURRENT_TIMESTAMP() WHERE f.{_qi(deleted_col)} IS NULL "
+                    f"AND NOT EXISTS (SELECT 1 FROM {self._latest_table} l WHERE {self._match(pk)})"
+                )
+            if full_snapshot and delete_strategy in (DeleteStrategy.HARD_DELETE, DeleteStrategy.SOFT_DELETE):
+                # Staging holds the whole table plus every change since: a key absent from it was
+                # deleted before the snapshot.
+                keys = " AND ".join(
+                    f"{_convert(f's.{_qi(source_of[c])}', by_source[source_of[c]][1])} = f.{_qi(c)}" for c in pk
+                )
+                absent = (
+                    f"NOT EXISTS (SELECT 1 FROM {staging} s WHERE (s._dr_operation IS NULL OR "
+                    f"s._dr_operation <> 'TRUNCATE') AND {keys})"
+                )
+                deleted += self._run(
+                    f"UPDATE {final} f SET {_qi(deleted_col)} = CURRENT_TIMESTAMP() WHERE f.{_qi(deleted_col)} IS NULL AND {absent}"
+                    if soft
+                    else f"DELETE FROM {final} f WHERE {absent}"
+                )
+            if full_snapshot and refill:
+                updated += self._refill(final, refill, data, pk)
+            self._run("COMMIT")
+        except BaseException:
+            self._run("ROLLBACK")
+            raise
+        if full_snapshot and refill:
+            self._clear_marks(schema, table, refill)
+        return WriteResult(
+            records_written=inserted + updated,
+            records_skipped=max(0, staged - inserted - updated - removed),
+            records_inserted=inserted,
+            records_updated=updated,
+            records_deleted=deleted,
+        )
+
+    # Cleanup -----------------------------------------------------------------------------------
+
+    def cleanup_stale_staging_tables(self, active_pipeline_ids: list[str]) -> int:
+        # Staging is temporary: a run that died left nothing, its session's tables went with it.
+        return 0
+
+    def drop_staging_table(self, staging_table: str) -> None:
+        info = self._stages.pop(staging_table, None)
+        self._run(f"DROP TABLE IF EXISTS {self._ident(self._schema, staging_table)}")
+        if info:
+            self._run(f"DROP STAGE IF EXISTS {self._ident(self._schema, info['stage'])}")
+
+    def drop_final_table(self, stream: str) -> None:
+        self._run(f"DROP TABLE IF EXISTS {self._ident(self._schema, stream)}")

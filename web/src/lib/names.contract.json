@@ -1,0 +1,86 @@
+[
+  {
+    "name": "orderId",
+    "upper_snake": "ORDER_ID"
+  },
+  {
+    "name": "order_id",
+    "upper_snake": "ORDER_ID"
+  },
+  {
+    "name": "OrderID",
+    "upper_snake": "ORDER_ID"
+  },
+  {
+    "name": "userID",
+    "upper_snake": "USER_ID"
+  },
+  {
+    "name": "HTTPServer",
+    "upper_snake": "HTTP_SERVER"
+  },
+  {
+    "name": "getHTTPResponse",
+    "upper_snake": "GET_HTTP_RESPONSE"
+  },
+  {
+    "name": "address2",
+    "upper_snake": "ADDRESS2"
+  },
+  {
+    "name": "address2Line",
+    "upper_snake": "ADDRESS2_LINE"
+  },
+  {
+    "name": "first name",
+    "upper_snake": "FIRST_NAME"
+  },
+  {
+    "name": "first-name",
+    "upper_snake": "FIRST_NAME"
+  },
+  {
+    "name": "first.name",
+    "upper_snake": "FIRST_NAME"
+  },
+  {
+    "name": "first  -- name",
+    "upper_snake": "FIRST_NAME"
+  },
+  {
+    "name": "__private__",
+    "upper_snake": "PRIVATE"
+  },
+  {
+    "name": "2fa",
+    "upper_snake": "_2FA"
+  },
+  {
+    "name": "ORDERS",
+    "upper_snake": "ORDERS"
+  },
+  {
+    "name": "orders",
+    "upper_snake": "ORDERS"
+  },
+  {
+    "name": "$amount",
+    "upper_snake": "AMOUNT"
+  },
+  {
+    "name": "prénom",
+    "upper_snake": null
+  },
+  {
+    "name": "日付",
+    "upper_snake": null
+  },
+  {
+    "name": "---",
+    "upper_snake": null
+  },
+  {
+    "name": "",
+    "upper_snake": null
+  }
+]

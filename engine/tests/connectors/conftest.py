@@ -263,3 +263,52 @@ def lake(azurite, mocker):
         options={**on_storage, "account_key": key},
         container_client=client.get_container_client(container),
     )
+
+
+@pytest.fixture
+def snowflake_config(mocker):
+    # A real account, since Snowflake has no container: the private key (base64 of its PEM) and
+    # the account come from the environment, never the repository. Each test writes a schema of
+    # its own, dropped after. CI sets them in the snowflake job, with FERRYMAN_REQUIRE_SNOWFLAKE.
+    # The endpoint check is patched out, as the Cosmos DB tests do (a sandbox behind a proxy can't
+    # resolve the account's host); test_snowflake_destination.py tests that connect() makes it.
+    import base64
+    import os
+
+    from ferryman.connectors.destinations import snowflake
+    from ferryman.connectors.endpoints import Endpoint
+
+    mocker.patch.object(snowflake, "check_endpoint", return_value=Endpoint("192.0.2.30", False))
+
+    key, account = os.environ.get("SNOWFLAKE_TEST_PRIVATE_KEY_B64"), os.environ.get("SNOWFLAKE_TEST_ACCOUNT")
+    if not key or not account:
+        unavailable("SNOWFLAKE", "no Snowflake test account (SNOWFLAKE_TEST_ACCOUNT, SNOWFLAKE_TEST_PRIVATE_KEY_B64)")
+    try:
+        import snowflake.connector  # noqa: F401 -- only whether it is installed
+    except ImportError:
+        unavailable("SNOWFLAKE", "snowflake-connector-python not installed")
+    from ferryman.connectors.destinations.snowflake import SnowflakeDestination
+
+    config = {
+        "account": account,
+        "user": os.environ.get("SNOWFLAKE_TEST_USER", "FERRYMAN_DEV"),
+        "role": os.environ.get("SNOWFLAKE_TEST_ROLE", "FERRYMAN_DEV_ROLE"),
+        "warehouse": os.environ.get("SNOWFLAKE_TEST_WAREHOUSE", "FERRYMAN_DEV_WH"),
+        "database": os.environ.get("SNOWFLAKE_TEST_DATABASE", "FERRYMAN_DEV"),
+        "schema": f"C_{uuid.uuid4().hex[:12].upper()}",
+        "private_key": base64.b64decode(key).decode(),
+    }
+    admin = SnowflakeDestination()
+    try:
+        admin.connect(config)
+        admin.create_namespace(config["schema"])
+    except Exception as exc:
+        admin.close()
+        unavailable("SNOWFLAKE", f"Snowflake test account unavailable: {exc}", broken=True)
+    try:
+        yield config
+    finally:
+        try:
+            admin._run(f'DROP SCHEMA IF EXISTS "{config["schema"]}"')
+        finally:
+            admin.close()
