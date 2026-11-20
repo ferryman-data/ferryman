@@ -413,6 +413,39 @@ describe('PipelineDetail', () => {
     expect(catalog).toHaveBeenCalledTimes(1)
   })
 
+  it("names the destination's own choice in the Columns group", async () => {
+    stub({
+      pipeline: {
+        ...pipeline,
+        destination_connector: 'snowflake',
+        target_config: { names: 'upper_snake', namespace: 'SALES', table: 'ORDERS' },
+      } as Pipeline,
+    })
+    vi.spyOn(api, 'catalogConnectors').mockResolvedValue([
+      {
+        role: 'destination',
+        name: 'snowflake',
+        target_schema: {
+          properties: {
+            names: {
+              title: 'Names',
+              enum: ['upper_snake', 'as_source'],
+              'x-enum-titles': { upper_snake: 'Upper snake case' },
+            },
+            table: { title: 'Table', type: 'string' },
+          },
+        },
+      },
+    ] as never)
+    renderPage()
+    const names = await waitFor(() => {
+      const dt = [...document.querySelectorAll('.detail-card dl dt')].find((d) => d.textContent === 'Names')
+      expect(dt).toBeDefined()
+      return dt
+    })
+    expect(names?.nextElementSibling?.textContent).toBe('Upper snake case')
+  })
+
   it('asks for no connector catalog for a pipeline with no file settings', async () => {
     stub()
     const catalog = vi.spyOn(api, 'catalogConnectors')

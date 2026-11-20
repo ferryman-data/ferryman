@@ -6,6 +6,7 @@
 const KINDS: Record<string, 'database' | 'storage' | 'documents'> = {
   postgres: 'database',
   azuresql: 'database',
+  snowflake: 'database',
   azureblob: 'storage',
   azurecosmos: 'documents',
 }

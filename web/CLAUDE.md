@@ -72,7 +72,8 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
 - **Contracts:**
   - The wizard's option matrix is `wizard/matrix.ts`, tested against `wizard/matrix.contract.json`.
   - Permissions are read through `auth/permissions.ts` (`canDo`, `useCan`), tested against `auth/permissions.contract.json`.
-  - Regenerate both from the engine; never edit them by hand.
+  - A destination's naming rule (Snowflake's upper snake case) is `lib/names.ts`, tested against `lib/names.contract.json`; `lib/targetOptions.ts` reads a destination's other target settings (`x-names`) and names the default table by it.
+  - Regenerate all three from the engine; never edit them by hand.
 - **Permissions in the UI:**
   - Hide what the user can't do. The API is the boundary.
   - Every route names its permission (`RequirePermission`), and the menu comes from `navItemsFor`, grouped by `navSectionsFor`: Overview, then Data (Pipelines, Connections, Runs, Catalog), Monitoring (Data flow, Alerts, Audit log), Access (Users, Roles, API keys) and Settings (Organization). A section none of whose links the user may see is left out, heading and all.

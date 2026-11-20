@@ -34,6 +34,12 @@ import { clearDraft, loadDraft, saveDraft } from './draft'
 import { columnsChoice, copiedColumns, toggled } from '../lib/columns'
 import ErrorText from '../components/ErrorText'
 import BusyLabel from '../components/BusyLabel'
+import {
+  describeTargetOptions,
+  namedAsWritten,
+  shownTargetOptions,
+  type TargetOptions,
+} from '../lib/targetOptions'
 
 // No source picked yet: one array, so the effect that reads it doesn't run on every render.
 const NO_STRATEGIES: string[] = []
@@ -90,6 +96,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   // empty. Read as "the default", the last character deleted brought the default back under the
   // caret, and typing a new name went on the end of it.
   const [destTableEdit, setDestTableEdit] = useState<string | null>(draft.destTable ?? null)
+  const [targetOptionsEdit, setTargetOptionsEdit] = useState<TargetOptions>(draft.targetOptions ?? {})
   const [destNamespaces, setDestNamespaces] = useState<string[] | null>(null)
   const [targets, setTargets] = useState<WrittenTarget[]>([])
   const [creatingNs, setCreatingNs] = useState(false)
@@ -141,6 +148,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
         destConnId,
         destNamespace: destNsEdit,
         destTable: destTableEdit,
+        targetOptions: targetOptionsEdit,
         readStrategy,
         cursorColumn,
         writeMode,
@@ -169,6 +177,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     destConnId,
     destNsEdit,
     destTableEdit,
+    targetOptionsEdit,
     readStrategy,
     cursorColumn,
     leftOutEdit,
@@ -245,11 +254,17 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     sameName(ns, sourceNamespace) &&
     sameName(table, stream)
   const occupied = (ns: string, table: string) => Boolean(writtenBy(ns, table)) || isSourceTable(ns, table)
-  const baseTable = destTableEdit ?? (defaultOf('table') || stream)
+  // Named as the destination writes names (Snowflake's upper snake case), as the engine's
+  // default_table does.
+  const targetOptions = shownTargetOptions(targetSchema, targetOptionsEdit)
+  const sourceTable = defaultOf('table') || stream
+  const baseTable = destTableEdit ?? namedAsWritten(targetSchema, targetOptions, sourceTable)
   // A default that another pipeline already writes, or that is the source table itself, gets the
   // source's namespace in front of it, if that is free; a typed name is the user's call and is
   // only reported.
-  const suggestion = sourceNamespace ? `${sourceNamespace}_${baseTable}` : ''
+  const suggestion = sourceNamespace
+    ? namedAsWritten(targetSchema, targetOptions, `${sourceNamespace}_${sourceTable}`)
+    : ''
   const targetTable =
     destTableEdit ??
     (occupied(targetNamespace, baseTable) && suggestion && !occupied(targetNamespace, suggestion)
@@ -284,7 +299,11 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   }
   const targetConfig = (): Record<string, string> | undefined =>
     hasTarget
-      ? { ...(destNsInfo && !destFixedNs ? { namespace: targetNamespace } : {}), table: targetTable.trim() }
+      ? {
+          ...targetOptions,
+          ...(destNsInfo && !destFixedNs ? { namespace: targetNamespace } : {}),
+          table: targetTable.trim(),
+        }
       : undefined
 
   // The route: connection, then the namespace and table inside it (components/RouteLabel).
@@ -534,6 +553,8 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   const selectDest = (id: string) => {
     setDestConnId(id)
     resetTargetEdits()
+    // The destination's own choices (Snowflake's names) are its alone: another starts at its defaults.
+    setTargetOptionsEdit({})
     setDestNamespaces(null)
     setTargets([])
     setCreateNsError(null)
@@ -962,6 +983,8 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
                   onTable: setDestTableEdit,
                   destinationName: destConn?.name ?? '',
                   onCreateNamespace: createDestNamespace,
+                  options: targetOptions,
+                  onOption: (key, value) => setTargetOptionsEdit((edits) => ({ ...edits, [key]: value })),
                 }
               : null
           }
@@ -1032,6 +1055,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           typeChange={typeChange}
           primaryKey={primaryKey}
           copiedColumns={columnsSent ?? null}
+          targetSettings={hasTarget ? describeTargetOptions(targetSchema, targetOptions) : []}
           validation={validation}
           validationWarning={validationWarning}
           lossAccepted={lossAccepted}

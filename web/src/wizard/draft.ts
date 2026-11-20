@@ -7,6 +7,8 @@ export type WizardDraft = {
   // until it is typed in, so an emptied field is kept empty.
   destNamespace: string
   destTable: string | null
+  // The destination's other choices the user changed (Snowflake's names); the rest are its defaults.
+  targetOptions: Record<string, string>
   // The read settings the user changed (a folder's file format); the rest come from the server.
   readOptions: Record<string, string | boolean>
   readStrategy: string
@@ -43,6 +45,7 @@ const KINDS: Record<
   destConnId: 'string',
   destNamespace: 'string',
   destTable: 'string?',
+  targetOptions: 'options',
   readOptions: 'options',
   readStrategy: 'string',
   cursorColumn: 'string',
