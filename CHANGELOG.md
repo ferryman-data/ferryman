@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.31.2](https://github.com/ferryman-data/ferryman/compare/v0.31.1...v0.31.2) (2026-11-20)
+
+
+### Bug fixes
+
+* check a Postgres watermark apart from the read, and blame each failure right ([71dac03](https://github.com/ferryman-data/ferryman/commit/71dac03bb30932f6cd2e6dbc4586d55f4c5439ca)), closes [#434](https://github.com/ferryman-data/ferryman/issues/434)
+* check SQL Server watermarks and capped positions against the declared type ([ec0e393](https://github.com/ferryman-data/ferryman/commit/ec0e393109f5f307486343e70d453068eec63809)), closes [#434](https://github.com/ferryman-data/ferryman/issues/434)
+* compare a nested Delta key by its JSON text in a change read ([36abd49](https://github.com/ferryman-data/ferryman/commit/36abd4972270de6d942b42f6681dd255845ab11b)), closes [#434](https://github.com/ferryman-data/ferryman/issues/434)
+* delete the old key when a Delta update changes a row's key ([5d084f8](https://github.com/ferryman-data/ferryman/commit/5d084f896daa156731b16b03cb2dec275c922c2b)), closes [#434](https://github.com/ferryman-data/ferryman/issues/434)
+* keep a SQL Server cancel from crashing the worker ([084ee22](https://github.com/ferryman-data/ferryman/commit/084ee22ff6ce90a3790448d5acc3226eb820e7df)), closes [#434](https://github.com/ferryman-data/ferryman/issues/434)
+* keep SQL Server's message, and the value in it, out of a stored traceback ([d69c3ca](https://github.com/ferryman-data/ferryman/commit/d69c3caa46336faa5a8b5dfc9e6cef41465ace67)), closes [#434](https://github.com/ferryman-data/ferryman/issues/434)
+* let a cancel stop a Postgres read while its watermark is checked ([eef72de](https://github.com/ferryman-data/ferryman/commit/eef72ded1000b547e86a4ef0630c84d97bb7c13c)), closes [#434](https://github.com/ferryman-data/ferryman/issues/434)
+* name no value when a Postgres read fails while planning its query ([23c0d13](https://github.com/ferryman-data/ferryman/commit/23c0d130b7424eec1e5aff11342626ddfe398b91)), closes [#434](https://github.com/ferryman-data/ferryman/issues/434)
+* name the condition, never the value, when a source's read fails on a row ([f24cf7d](https://github.com/ferryman-data/ferryman/commit/f24cf7dd8687d4fc9aab3916e0d99d7223ad61cd)), closes [#434](https://github.com/ferryman-data/ferryman/issues/434)
+* stop a run whose watermark its cursor column can't take, naming its kind ([c2a689e](https://github.com/ferryman-data/ferryman/commit/c2a689e25fed506d3a1a8f47778d4fbf454fafd6)), closes [#434](https://github.com/ferryman-data/ferryman/issues/434)
+
 ## [0.31.1](https://github.com/ferryman-data/ferryman/compare/v0.31.0...v0.31.1) (2026-11-20)
 
 
