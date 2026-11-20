@@ -1706,3 +1706,59 @@ def test_exact_text_cuts_to_fewer_digits_and_never_rounds():
     assert exact_text(value, 0) == "2024-01-02T03:04:05+01:00"
     assert exact_text(datetime(2024, 1, 2, 3, 4, 5, 999999), 3) == "2024-01-02T03:04:05.999"
     assert exact_text(datetime(2024, 1, 2, 3, 4, 5), 3) == "2024-01-02T03:04:05"
+
+
+# A watermark or capped position the column can't take (#442) -----------------------------------
+
+
+def _unique_table(prefix):
+    import uuid
+
+    return f"{prefix}_{uuid.uuid4().hex[:10]}"
+
+
+def test_a_watermark_is_checked_against_the_columns_declared_type(mssql_config):
+    # Against bare decimal, decimal(18,0), a decimal(38,2) watermark past 10^18 doesn't fit, and a
+    # healthy pipeline stopped as a configuration error.
+    table = _unique_table("w")
+    _mssql_exec(
+        mssql_config,
+        f"CREATE TABLE dbo.{table} (id int NOT NULL PRIMARY KEY, amount decimal(38,2))",
+        f"INSERT INTO dbo.{table} VALUES (1, 1000000000000000000.25), (2, 2000000000000000000.50)",
+    )
+    src = AzureSqlSource()
+    src.connect(mssql_config)
+    try:
+        state = {"cursor_column": "amount", "cursor_value": "1000000000000000000.25", "inclusive": True}
+        assert sorted(r.data["id"] for r in src.extract(table, state)) == [1, 2]
+    finally:
+        src.close()
+
+
+@pytest.mark.parametrize("key_type", ["datetime", "datetime2(3)", "int"])
+def test_a_capped_runs_position_its_key_column_cant_take_names_no_value(mssql_config, key_type):
+    # The key column's type changed since the capped run stopped: its position is the user's to
+    # fix, and SQL Server's error, or Python's, quotes the stored value, a row's.
+    import traceback
+
+    from ferryman.errors import PipelineConfigError
+
+    table = _unique_table("p")
+    _mssql_exec(mssql_config, f"CREATE TABLE dbo.{table} (id {key_type} NOT NULL PRIMARY KEY, seq int)")
+    value = "-".join(["SECRET", "4713"])
+    state = {
+        "cursor_column": "seq",
+        "cursor_value": 1,
+        "inclusive": True,
+        "row_limit": 10,
+        "key_columns": ["id"],
+        "resume": {"cursor": 1, "key": [value]},
+    }
+    src = AzureSqlSource()
+    src.connect(mssql_config)
+    try:
+        with pytest.raises(PipelineConfigError, match="Where the last capped run stopped") as failed:
+            list(src.extract(table, state))
+    finally:
+        src.close()
+    assert value not in "".join(traceback.format_exception(failed.value))

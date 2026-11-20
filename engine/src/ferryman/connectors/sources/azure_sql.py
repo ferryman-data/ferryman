@@ -247,6 +247,23 @@ _CHAR_KEY_TYPES = frozenset({"char", "varchar", "nchar", "nvarchar"})
 _FRACTIONAL_KEY_TYPES = frozenset({"datetime2", "time", "datetimeoffset"})
 
 
+def _declared_type(dtype, char_len, precision, scale, dt_precision) -> str | None:
+    # The column's type as declared, from INFORMATION_SCHEMA's row: decimal(38,2), not decimal,
+    # which is decimal(18,0). None: a type that can't be paged on.
+    t = dtype.lower()
+    if t in _PLAIN_KEY_TYPES:
+        return t
+    if t in ("decimal", "numeric"):
+        return f"{t}({precision},{scale or 0})"
+    if t in _SIZED_KEY_TYPES and char_len not in (None, -1):
+        return f"{t}({char_len})"
+    if t in _FRACTIONAL_KEY_TYPES and dt_precision is not None:
+        return f"{t}({dt_precision})"
+    if t in ("timestamp", "rowversion"):
+        return "binary(8)"
+    return None
+
+
 def _key_cast(dtype, char_len, precision, scale, dt_precision, collation) -> str | None:
     # A key value is compared as the column's own declared type: a parameter compared as
     # some other type (a datetime2 against a datetime column) can sort a row before itself.
@@ -254,17 +271,8 @@ def _key_cast(dtype, char_len, precision, scale, dt_precision, collation) -> str
     # them through the database's code page, and a Greek key in a Latin1 database came back
     # as '???' and compared below every row. None: the column can't be paged on.
     t = dtype.lower()
-    if t in _PLAIN_KEY_TYPES:
-        target = t
-    elif t in ("decimal", "numeric"):
-        target = f"{t}({precision},{scale or 0})"
-    elif t in _SIZED_KEY_TYPES and char_len not in (None, -1):
-        target = f"{t}({char_len})"
-    elif t in _FRACTIONAL_KEY_TYPES and dt_precision is not None:
-        target = f"{t}({dt_precision})"
-    elif t in ("timestamp", "rowversion"):
-        target = "binary(8)"
-    else:
+    target = _declared_type(dtype, char_len, precision, scale, dt_precision)
+    if target is None:
         return None
     if t in _CHAR_KEY_TYPES and collation:
         return f"CAST(? COLLATE {collation} AS {target})"
@@ -594,7 +602,15 @@ class AzureSqlSource(BaseSource):
         select_columns = self._select_columns(columns)
         params: list = []
         if state and state.get("cursor_value") is not None:
-            self._check_watermark(schema_name, table, state["cursor_column"], columns, state["cursor_value"])
+            column, value = state["cursor_column"], state["cursor_value"]
+            refused = PipelineConfigError(
+                f"The watermark, {_kind(value)}, isn't a value of {schema_name}.{table}'s {column}"
+            )
+            try:
+                bound = _cursor_param(value, _plain(dict(columns).get(column)))
+            except ValueError:
+                raise refused from None
+            self._check_fits(described, [(column, bound)], refused)
         if state and state.get("row_limit"):
             yield from self._extract_capped(stream, schema_name, table, described, select_columns, state)
             return
@@ -648,30 +664,31 @@ class AzureSqlSource(BaseSource):
         )
         yield from self._extract_one_query(stream, query, params, _exact_columns(select_columns))
 
-    def _check_watermark(self, schema_name, table, column, columns, value) -> None:
-        # A watermark the cursor column can no longer take (its type changed since) is the
-        # user's to fix, never retried; and SQL Server's own error quotes the value, a row's,
-        # which goes out in alerts. So it is bound as the read binds it and cast to the column's
-        # type first. A type the check can't name, or cast to, leaves the read to go on as before.
+    def _check_fits(self, described, checks, refused: PipelineConfigError) -> None:
+        # A watermark, or a capped run's position, that its column can no longer take (its type
+        # changed since) is the user's to fix, never retried; and SQL Server's own error quotes
+        # the value, a row's, which goes out in alerts. So each (column, value bound as the read
+        # binds it) is cast to the column's declared type first. A type the check can't name, or
+        # cast to, leaves the read to go on as before.
         import pyodbc
 
-        sqlserver_type = _plain(dict(columns).get(column))
-        if sqlserver_type is None or not re.fullmatch(r"[a-z0-9_ ]+", sqlserver_type):
-            return
-        refused = PipelineConfigError(
-            f"The watermark, {_kind(value)}, isn't a value of {schema_name}.{table}'s {column}"
-        )
-        try:
-            bound = _cursor_param(value, sqlserver_type)
-        except ValueError:
-            raise refused from None
+        rows = {row[0]: row for row in described}
         cur = self._cursor()
         try:
-            fits = cur.execute(f"SELECT CASE WHEN TRY_CAST(? AS {sqlserver_type}) IS NULL THEN 0 ELSE 1 END", bound)
-            if not fits.fetchone()[0]:
-                raise refused
-        except pyodbc.ProgrammingError:
-            return
+            for column, bound in checks:
+                row = rows.get(column)
+                if bound is None or row is None:
+                    continue
+                target = _declared_type(row[1], row[2], row[3], row[4], row[5]) or row[1].lower()
+                if not re.fullmatch(r"[a-z0-9_ ]+(\(\d+(,\d+)?\))?", target):
+                    continue
+                try:
+                    fits = cur.execute(f"SELECT CASE WHEN TRY_CAST(? AS {target}) IS NULL THEN 0 ELSE 1 END", bound)
+                    fit = fits.fetchone()[0]
+                except pyodbc.ProgrammingError:
+                    continue
+                if not fit:
+                    raise refused
         finally:
             cur.close()
 
@@ -966,11 +983,21 @@ class AzureSqlSource(BaseSource):
         if resume is not None:
             # The bookmark as the page reported it: exact text for the fractional types, bound as
             # the pager binds it (back through a datetime, .1234567 is .123456 and the run reads
-            # the same rows again, forever); the rest as a watermark is.
-            last = [
-                v if v is None or types[n].lower() in _FRACTIONAL_KEY_TYPES else _cursor_param(v, types[n])
-                for n, v in zip(names, [resume["cursor"], *resume["key"]])
-            ]
+            # the same rows again, forever); the rest as a watermark is. Checked as the watermark
+            # is: a key column whose type changed can't take it.
+            values = [resume["cursor"], *resume["key"]]
+            refused = PipelineConfigError(
+                f"Where the last capped run stopped ({', '.join(_kind(v) for v in values)}) isn't a value of "
+                f"{schema_name}.{table}'s {', '.join(names)}: restart the pipeline from the beginning"
+            )
+            try:
+                last = [
+                    v if v is None or types[n].lower() in _FRACTIONAL_KEY_TYPES else _cursor_param(v, types[n])
+                    for n, v in zip(names, values)
+                ]
+            except ValueError:
+                raise refused from None
+            self._check_fits(described, list(zip(names, last)), refused)
         limit = state["row_limit"]
         exact = _exact_columns(select_columns)
         paged = self._has_index_ordered_by(schema_name, table, names)
