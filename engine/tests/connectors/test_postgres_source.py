@@ -686,3 +686,24 @@ def test_without_the_key_in_the_identity_any_changed_column_counts(key):
     change = _update({"id": "1", "name": "new", "note": "n"}, {"id": "1", "name": "old", "note": "n"})
     records, _ = _parsed(key, change)
     assert [op for op, _ in records] == ["DELETE", "UPDATE"] * 3
+
+
+def test_a_value_a_view_fails_on_while_planning_names_no_value(pg_config):
+    # Postgres folds a view's constant expression while planning, which a named cursor's DECLARE
+    # does: the read fails before any row, its message quoting the value. A configuration error
+    # naming the condition, as a failure while fetching is.
+    import traceback
+
+    from ferryman.errors import PipelineConfigError
+
+    _exec(pg_config, "CREATE TABLE public.raw (id integer PRIMARY KEY)")
+    _exec(pg_config, "INSERT INTO public.raw VALUES (1)")
+    _exec(pg_config, "CREATE VIEW public.folded AS SELECT id, ('SECRET-' || '4714')::integer AS n FROM public.raw")
+    src = PostgresSource()
+    src.connect(pg_config)
+    try:
+        with pytest.raises(PipelineConfigError, match="invalid text representation") as failed:
+            list(src.extract("folded", None))
+    finally:
+        src.close()
+    assert "SECRET-4714" not in "".join(traceback.format_exception(failed.value))

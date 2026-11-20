@@ -327,12 +327,13 @@ class PostgresSource(BaseSource):
         cur.itersize = _EXTRACT_ITERSIZE
         try:
             try:
-                # A named cursor's execute is its DECLARE: a bound value the column can't take
-                # fails here, before any row. Postgres's message quotes that value, a row's.
+                # A named cursor's execute is its DECLARE, which plans the query: a bound value
+                # the column can't take fails here, before any row, and so does a view's
+                # expression Postgres folds while planning. Its message quotes the value.
                 cur.execute(query, params or None)
-            except psycopg2.errors.DataError:
+            except psycopg2.errors.DataError as exc:
                 if watermark is None:
-                    raise
+                    raise _unreadable(stream, exc) from None
                 value, place = watermark
                 raise PipelineConfigError(f"The watermark, {_kind(value)}, isn't a value of {place}") from None
             col_names = None
@@ -348,16 +349,7 @@ class PostgresSource(BaseSource):
                         operation=operation,
                     )
             except psycopg2.errors.DataError as exc:
-                # The source's own query failed on a value it holds (a view's cast): Postgres's
-                # message quotes it. The condition and where, never the value; no retry changes it.
-                try:
-                    condition = errorcodes.lookup(exc.pgcode).lower().replace("_", " ")
-                except KeyError:
-                    condition = "a value it can't read"
-                raise PipelineConfigError(
-                    f"Reading {stream} failed on a value it holds: {condition} (SQLSTATE {exc.pgcode}). Correct the "
-                    "row, or the view's definition, at the source"
-                ) from None
+                raise _unreadable(stream, exc) from None
         finally:
             cur.close()
             # Ended here, not at close(): left open, the read's transaction held ACCESS SHARE on
@@ -779,3 +771,16 @@ class PostgresSource(BaseSource):
         if self._conn is not None:
             self._conn.close()
             self._conn = None
+
+
+def _unreadable(stream: str, exc) -> PipelineConfigError:
+    # The source's own query failed on a value it holds (a view's cast): Postgres's message
+    # quotes it. The condition and where, never the value; no retry changes it.
+    try:
+        condition = errorcodes.lookup(exc.pgcode).lower().replace("_", " ")
+    except KeyError:
+        condition = "a value it can't read"
+    return PipelineConfigError(
+        f"Reading {stream} failed on a value it holds: {condition} (SQLSTATE {exc.pgcode}). Correct the row, or "
+        "the view's definition, at the source"
+    )
