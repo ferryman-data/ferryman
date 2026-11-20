@@ -123,6 +123,30 @@ def test_an_encrypted_private_key_reads_with_its_passphrase_and_never_without():
         assert "s3cret" not in str(failed.value)
 
 
+@pytest.mark.parametrize(
+    ("form", "encryption"),
+    [("PKCS8", None), ("PKCS8", b"s3cret"), ("TraditionalOpenSSL", None)],
+    ids=["pkcs8", "encrypted-pkcs8", "pkcs1"],
+)
+def test_a_key_is_read_with_or_without_its_markers_whatever_its_format(form, encryption):
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    pem = key.private_bytes(
+        serialization.Encoding.PEM,
+        getattr(serialization.PrivateFormat, form),
+        serialization.BestAvailableEncryption(encryption) if encryption else serialization.NoEncryption(),
+    ).decode()
+    expected = key.private_bytes(
+        serialization.Encoding.DER, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+    )
+    passphrase = encryption.decode() if encryption else None
+    body = "".join(line for line in pem.splitlines() if not line.startswith("-----"))
+    assert _private_key(pem, passphrase) == expected
+    assert _private_key(body, passphrase) == expected
+
+
 def test_upper_snake_names_are_checked_for_clashes_and_names_without_a_form():
     dest = SnowflakeDestination()
     dest.target_options = {"names": "upper_snake"}

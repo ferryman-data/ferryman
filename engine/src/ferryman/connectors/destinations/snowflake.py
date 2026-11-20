@@ -184,18 +184,27 @@ def _text(value) -> str | None:
 
 def _private_key(text: str, passphrase: str | None) -> bytes:
     # The key as PKCS#8 DER, from the PEM a user pastes: a password field drops its line breaks,
-    # so the body is taken whole between the markers and wrapped again; a bare body is taken too.
+    # so the body is taken whole between the markers and wrapped again. A bare body, with no
+    # markers, is read as the DER it encodes, which says itself whether it is PKCS#8, encrypted
+    # PKCS#8 or PKCS#1.
+    import base64
+    import binascii
+
     from cryptography.hazmat.primitives import serialization
 
     raw = text.strip()
+    password = passphrase.encode() if passphrase else None
     m = re.search(r"-----BEGIN ([A-Z ]+)-----(.*?)-----END \1-----", raw, re.S)
-    label, body = (m.group(1), m.group(2)) if m else ("PRIVATE KEY", raw)
-    body = re.sub(r"\s+", "", body)
-    lines = "\n".join(body[i : i + 64] for i in range(0, len(body), 64))
-    pem = f"-----BEGIN {label}-----\n{lines}\n-----END {label}-----\n".encode()
     try:
-        key = serialization.load_pem_private_key(pem, password=passphrase.encode() if passphrase else None)
-    except (ValueError, TypeError):
+        if m:
+            label, body = m.group(1), re.sub(r"\s+", "", m.group(2))
+            lines = "\n".join(body[i : i + 64] for i in range(0, len(body), 64))
+            pem = f"-----BEGIN {label}-----\n{lines}\n-----END {label}-----\n".encode()
+            key = serialization.load_pem_private_key(pem, password=password)
+        else:
+            der = base64.b64decode(re.sub(r"\s+", "", raw), validate=True)
+            key = serialization.load_der_private_key(der, password=password)
+    except (ValueError, TypeError, binascii.Error):
         # Never the key, nor cryptography's message about it.
         raise PipelineConfigError(
             "The private key isn't a readable PEM private key, or its passphrase is wrong"
