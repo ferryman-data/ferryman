@@ -80,11 +80,12 @@ class GuardedCursor:
     # thread while the run's waits in a statement: SQLCancel wakes it, and its close freed the
     # statement handle while SQLCancel was still using it, which crashed the process (SIGSEGV in
     # CI, #442). The lock is the connector's, which close() takes too.
-    __slots__ = ("_cursor", "_lock")
+    __slots__ = ("_cursor", "_lock", "_closed")
 
     def __init__(self, cursor, lock) -> None:
         object.__setattr__(self, "_cursor", cursor)
         object.__setattr__(self, "_lock", lock)
+        object.__setattr__(self, "_closed", False)
 
     def __getattr__(self, name):
         return getattr(self._cursor, name)
@@ -94,16 +95,13 @@ class GuardedCursor:
 
     def close(self) -> None:
         with self._lock:
+            object.__setattr__(self, "_closed", True)
             self._cursor.close()
 
     def cancel(self) -> None:
-        import pyodbc
-
         with self._lock:
-            try:
+            if not self._closed:  # closed already: nothing runs on it to stop
                 self._cursor.cancel()
-            except pyodbc.ProgrammingError:
-                pass  # closed already: nothing is running on it to stop
 
 
 def open_connection(config: dict, cloud_token: str | None):

@@ -174,3 +174,21 @@ def test_a_cancel_and_a_close_from_two_threads_never_overlap(mssql_config):
         timeout=120,
     )
     assert done.returncode == 0, done.stderr[-2000:]
+
+
+def test_a_guarded_cursor_cancels_until_it_is_closed():
+    # Without pyodbc (the engine job has no driver): a cancel after the close does nothing.
+    import threading
+    from unittest.mock import MagicMock
+
+    from ferryman.connectors.sqlserver import GuardedCursor
+
+    raw = MagicMock()
+    cur = GuardedCursor(raw, threading.Lock())
+    cur.fast_executemany = True
+    cur.cancel()
+    cur.close()
+    cur.cancel()
+    assert raw.fast_executemany is True
+    raw.cancel.assert_called_once()
+    raw.close.assert_called_once()
