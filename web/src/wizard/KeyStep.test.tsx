@@ -22,7 +22,8 @@ describe('KeyStep', () => {
   // UX-18: Next stayed dim with nothing marking the primary key as required.
   it('marks the primary key as required', () => {
     setup()
-    expect(screen.getByText(/^Primary key/)).toHaveTextContent('Primary key — the dedup key *')
+    // The asterisk is hidden from assistive tech, and no one box can take `required`: said in words.
+    expect(screen.getByText(/^Primary key/)).toHaveTextContent('Primary key — the dedup key * (required)')
   })
 
   it('lists every column with its type', () => {

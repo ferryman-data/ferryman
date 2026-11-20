@@ -31,6 +31,8 @@ export default function KeyStep(p: Props) {
     <div className="key-field">
       <div className="label">
         Primary key — the dedup key<span aria-hidden="true"> *</span>
+        {/* No one box can take `required`: any column may be the key, and not every one must be. */}
+        <span className="visually-hidden"> (required)</span>
       </div>
       {p.state === 'loading' && (
         <div role="status">

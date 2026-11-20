@@ -113,6 +113,8 @@ describe('BehaviorStep interaction', () => {
   it('marks the cursor as required', () => {
     setup({ readStrategy: 'INCREMENTAL' })
     expect(screen.getByText(/^Cursor column/)).toHaveTextContent('Cursor column *')
+    // The asterisk is hidden from assistive tech: the control says it.
+    expect(screen.getByRole('combobox', { name: 'Cursor column' })).toBeRequired()
   })
 
   // UX-19: CDC was offered with nothing about what the source database must provide.

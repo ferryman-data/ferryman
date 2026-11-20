@@ -200,6 +200,7 @@ export default function BehaviorStep(p: Props) {
             placeholder="Select a column…"
             options={p.cursorColumns.map((c) => ({ value: c, label: c }))}
             onChange={p.onCursor}
+            required
           />
         </label>
       )}
