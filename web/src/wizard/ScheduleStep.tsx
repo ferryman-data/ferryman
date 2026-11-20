@@ -47,6 +47,13 @@ interface Props {
 export default function ScheduleStep(p: Props) {
   return (
     <>
+      <label>
+        <span>
+          Pipeline name<span aria-hidden="true"> *</span>
+        </span>
+        <input value={p.name} maxLength={255} onChange={(e) => p.onName(e.target.value)} required />
+      </label>
+
       <ScheduleFields
         options={p.options}
         scheduleType={p.scheduleType}
@@ -65,11 +72,6 @@ export default function ScheduleStep(p: Props) {
         onRetries={p.onMaxRetries}
         onDelay={p.onRetryDelay}
       />
-
-      <label>
-        Pipeline name
-        <input value={p.name} maxLength={255} onChange={(e) => p.onName(e.target.value)} required />
-      </label>
 
       <div className="summary">
         <RouteLabel from={p.from} to={p.to} />

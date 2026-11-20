@@ -2363,6 +2363,75 @@ table.grid td.last-run {
 .wizard {
   max-width: var(--w-form-wide);
 }
+/* The wizard's steps by name: done, current, coming. A list, not links. */
+.steps {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
+  color: var(--muted);
+}
+.steps li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+/* The line between two steps. */
+.steps li + li::before {
+  content: '';
+  width: 24px;
+  height: 1px;
+  background: var(--border-control);
+}
+.steps .step-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-full);
+  font-family: var(--font-mono);
+}
+.steps .step-mark svg {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.steps .done {
+  color: var(--text-2);
+}
+.steps [aria-current='step'] {
+  color: var(--text);
+  font-weight: var(--fw-semibold);
+}
+.steps [aria-current='step'] .step-mark {
+  border-color: var(--accent);
+}
+/* A phone has room for the current step's name only; the rest keep their numbers. */
+@media (width <= 640px) {
+  .steps li:not([aria-current='step']) .step-name {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .steps li + li::before {
+    width: var(--space-2);
+  }
+}
 .steps-head {
   display: flex;
   align-items: baseline;

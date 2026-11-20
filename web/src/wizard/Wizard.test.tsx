@@ -207,7 +207,7 @@ const nextButton = () => screen.getByText('Next') as HTMLButtonElement
 
 async function toKeyStep(sourceName = 'pg-src') {
   renderWizard()
-  await screen.findByText('Route')
+  await screen.findByRole('heading', { name: 'Route' })
   await choose(
     'Source connection',
     `${sourceName} (${sourceName === 'pg-src' ? 'PostgreSQL' : 'SQL Server / Azure SQL'})`,
@@ -215,7 +215,7 @@ async function toKeyStep(sourceName = 'pg-src') {
   await choose('Table / stream', 'orders')
   await choose('Destination connection', 'pg-dst (PostgreSQL)')
   fireEvent.click(nextButton())
-  await screen.findByText('Columns & key')
+  await screen.findByRole('heading', { name: 'Columns & key' })
 }
 
 // Ticks the table's first column as the key, then goes on to Behavior.
@@ -229,7 +229,7 @@ async function pickKeyAndGoOn() {
 async function toBehaviorStep(sourceName = 'pg-src') {
   await toKeyStep(sourceName)
   await pickKeyAndGoOn()
-  await screen.findByText('Behavior')
+  await screen.findByRole('heading', { name: 'Behavior' })
 }
 
 describe('Wizard behavior step — only available options are offered', () => {
@@ -307,7 +307,7 @@ describe('Wizard gating', () => {
 
   it('blocks Next on the route step until source, stream and destination are set', async () => {
     renderWizard()
-    await screen.findByText('Route')
+    await screen.findByRole('heading', { name: 'Route' })
     expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(true)
 
     await choose('Source connection', 'pg-src (PostgreSQL)')
@@ -322,7 +322,7 @@ describe('Wizard gating', () => {
   // only when Next could.
   it('is a form whose submit moves on only when Next could', async () => {
     renderWizard()
-    await screen.findByText('Route')
+    await screen.findByRole('heading', { name: 'Route' })
     const next = screen.getByText('Next') as HTMLButtonElement
     expect(next.type).toBe('submit')
     const form = next.closest('form')!
@@ -357,7 +357,7 @@ describe('Wizard gating', () => {
     expect(nextButton()).not.toHaveAttribute('aria-describedby')
 
     fireEvent.click(nextButton())
-    await screen.findByText('Behavior')
+    await screen.findByRole('heading', { name: 'Behavior' })
     await waitFor(() => expect(offered('read').length).toBeGreaterThan(0))
     pick('read', 'INCREMENTAL')
     expect(await screen.findByText('Pick a cursor column for INCREMENTAL.')).toBeInTheDocument()
@@ -408,20 +408,20 @@ describe('Wizard going Back to change the route', () => {
     await waitFor(() => expect(nextButton().disabled).toBe(false))
 
     fireEvent.click(screen.getByText('Back'))
-    await screen.findByText('Columns & key')
+    await screen.findByRole('heading', { name: 'Columns & key' })
     fireEvent.click(screen.getByText('Back'))
-    await screen.findByText('Route')
+    await screen.findByRole('heading', { name: 'Route' })
     await choose('Source connection', 'sql-src (SQL Server / Azure SQL)')
     await choose('Table / stream', 'customers')
     await waitFor(() => expect(nextButton().disabled).toBe(false))
     fireEvent.click(nextButton())
-    await screen.findByText('Columns & key')
+    await screen.findByRole('heading', { name: 'Columns & key' })
   }
 
   async function switchToAzureAndGoOn() {
     await chooseCdcThenSwitchToAzure()
     await pickKeyAndGoOn()
-    await screen.findByText('Behavior')
+    await screen.findByRole('heading', { name: 'Behavior' })
     await waitFor(() => expect(offered('read')).toEqual(['FULL_LOAD', 'INCREMENTAL']))
   }
 
@@ -447,10 +447,10 @@ describe('Wizard going Back to change the route', () => {
     )
 
     fireEvent.click(screen.getByText('Back'))
-    await screen.findByText('Route')
+    await screen.findByRole('heading', { name: 'Route' })
     await choose('Table / stream', 'customers')
     fireEvent.click(nextButton())
-    await screen.findByText('Columns & key')
+    await screen.findByRole('heading', { name: 'Columns & key' })
 
     expect(document.querySelectorAll('table input[aria-label$="in primary key"]').length).toBe(0)
   })
@@ -771,7 +771,7 @@ describe('Wizard file settings', () => {
   it('offers the settings the folder was read with and reads the columns again when they change', async () => {
     const create = vi.spyOn(api, 'createPipeline').mockResolvedValue({} as never)
     renderWizard()
-    await screen.findByText('Route')
+    await screen.findByRole('heading', { name: 'Route' })
     await choose('Source connection', 'blob-src (Azure Blob Storage)')
     await choose('Table / stream', 'orders')
     expect(await screen.findByRole('radio', { name: 'CSV' })).toBeChecked()
@@ -798,9 +798,9 @@ describe('Wizard file settings', () => {
 
     await choose('Destination connection', 'pg-dst (PostgreSQL)')
     fireEvent.click(nextButton())
-    await screen.findByText('Columns & key')
+    await screen.findByRole('heading', { name: 'Columns & key' })
     await pickKeyAndGoOn()
-    await screen.findByText('Behavior')
+    await screen.findByRole('heading', { name: 'Behavior' })
     await waitFor(() => expect(nextButton().disabled).toBe(false))
     fireEvent.click(nextButton())
     fireEvent.click(await screen.findByText('Create pipeline'))
@@ -816,7 +816,7 @@ describe('Wizard file settings', () => {
     const loaded = await api.catalogConnectors()
     vi.mocked(api.catalogConnectors).mockReturnValue(new Promise((resolve) => (answer = resolve)))
     renderWizard()
-    await screen.findByText('Route')
+    await screen.findByRole('heading', { name: 'Route' })
     const label = () =>
       [...document.querySelectorAll('label')].find((l) => l.textContent?.startsWith('Source'))
     const source = () => label()?.querySelector('button[role=combobox]') as HTMLButtonElement
@@ -842,7 +842,7 @@ describe('Wizard file settings', () => {
       pipelines: {},
     })
     renderWizard()
-    await screen.findByText('Route')
+    await screen.findByRole('heading', { name: 'Route' })
     await choose('Source connection', 'blob-src (Azure Blob Storage)')
     const field = await screen.findByRole('combobox', { name: 'Folder' })
     expect(streams.mock.calls.length).toBe(before)
@@ -860,20 +860,20 @@ describe('Wizard file settings', () => {
 
   it('keeps the key from forming on columns read with other settings', async () => {
     renderWizard()
-    await screen.findByText('Route')
+    await screen.findByRole('heading', { name: 'Route' })
     await choose('Source connection', 'blob-src (Azure Blob Storage)')
     await choose('Table / stream', 'orders')
     await choose('Destination connection', 'pg-dst (PostgreSQL)')
     fireEvent.click(nextButton())
-    await screen.findByText('Columns & key')
+    await screen.findByRole('heading', { name: 'Columns & key' })
     await waitFor(() => expect(keyBox()).toBeTruthy())
     fireEvent.click(keyBox())
     fireEvent.click(screen.getByText('Back'))
-    await screen.findByText('Route')
+    await screen.findByRole('heading', { name: 'Route' })
     fireEvent.click(screen.getByRole('radio', { name: 'Semicolon (;)' }))
     await waitFor(() => expect(lastOptions()).toMatchObject({ csv_delimiter: 'semicolon' }))
     fireEvent.click(nextButton())
-    await screen.findByText('Columns & key')
+    await screen.findByRole('heading', { name: 'Columns & key' })
     await waitFor(() => expect(keyBox()).toBeTruthy())
     expect(keyBox().checked).toBe(false)
   })
@@ -886,12 +886,12 @@ describe('Wizard file settings', () => {
       sampled: true,
     }))
     renderWizard()
-    await screen.findByText('Route')
+    await screen.findByRole('heading', { name: 'Route' })
     await choose('Source connection', 'blob-src (Azure Blob Storage)')
     await choose('Table / stream', 'orders')
     await choose('Destination connection', 'pg-dst (PostgreSQL)')
     fireEvent.click(nextButton())
-    await screen.findByText('Columns & key')
+    await screen.findByRole('heading', { name: 'Columns & key' })
     expect(await screen.findByText(/come from a sample of the folder's files/)).toBeInTheDocument()
   })
 
@@ -899,25 +899,25 @@ describe('Wizard file settings', () => {
   it('keeps the key when only how new files are found changes', async () => {
     const create = vi.spyOn(api, 'createPipeline').mockResolvedValue({} as never)
     renderWizard()
-    await screen.findByText('Route')
+    await screen.findByRole('heading', { name: 'Route' })
     await choose('Source connection', 'blob-src (Azure Blob Storage)')
     await choose('Table / stream', 'orders')
     await choose('Destination connection', 'pg-dst (PostgreSQL)')
     fireEvent.click(nextButton())
-    await screen.findByText('Columns & key')
+    await screen.findByRole('heading', { name: 'Columns & key' })
     await waitFor(() => expect(keyBox()).toBeTruthy())
     fireEvent.click(keyBox())
     fireEvent.click(screen.getByText('Back'))
-    await screen.findByText('Route')
+    await screen.findByRole('heading', { name: 'Route' })
     const reads = vi.mocked(api.streamSchema).mock.calls.length
     fireEvent.click(screen.getByRole('radio', { name: "The account's change feed" }))
     expect(screen.getByRole('radio', { name: "The account's change feed" })).toBeChecked()
     expect(vi.mocked(api.streamSchema).mock.calls.length).toBe(reads)
     fireEvent.click(nextButton())
-    await screen.findByText('Columns & key')
+    await screen.findByRole('heading', { name: 'Columns & key' })
     expect(keyBox().checked).toBe(true)
     fireEvent.click(nextButton())
-    await screen.findByText('Behavior')
+    await screen.findByRole('heading', { name: 'Behavior' })
     await waitFor(() => expect(nextButton().disabled).toBe(false))
     fireEvent.click(nextButton())
     fireEvent.click(await screen.findByText('Create pipeline'))
@@ -937,7 +937,7 @@ describe('Wizard request races', () => {
         : Promise.resolve({ streams: ['customers'], pipelines: {} }),
     )
     renderWizard()
-    await screen.findByText('Route')
+    await screen.findByRole('heading', { name: 'Route' })
     await choose('Source connection', 'pg-src (PostgreSQL)')
     await choose('Source connection', 'sql-src (SQL Server / Azure SQL)')
     await screen.findByText('Table / stream')
@@ -958,7 +958,7 @@ describe('Wizard initial load', () => {
         : new Promise((r) => (answer = r)),
     )
     renderWizard()
-    await screen.findByText('Route')
+    await screen.findByRole('heading', { name: 'Route' })
     await choose('Source connection', 'pg-src (PostgreSQL)')
     // The reason as written, not "Error: …".
     expect(await screen.findByText('Could not connect to pg-src')).toBeInTheDocument()
@@ -993,7 +993,7 @@ describe('Wizard survives leaving the page', () => {
     await toKeyStep()
     expect(location).toBe('/pipelines/new?step=2')
     fireEvent.click(screen.getByText('Back'))
-    await screen.findByText('Route')
+    await screen.findByRole('heading', { name: 'Route' })
     expect(location).toBe('/pipelines/new?step=1')
   })
 
@@ -1004,7 +1004,7 @@ describe('Wizard survives leaving the page', () => {
     cleanup()
 
     renderWizard('/pipelines/new?step=2')
-    await screen.findByText('Columns & key')
+    await screen.findByRole('heading', { name: 'Columns & key' })
     await waitFor(() => expect(keyBox()?.checked).toBe(true))
     // UX-29: "pg-src.orders" read as schema.table, a concept H-10 removed.
     expect(screen.getByText(/pg-src · orders → pg-dst/)).toBeInTheDocument()
@@ -1013,7 +1013,7 @@ describe('Wizard survives leaving the page', () => {
 
   it('caps a step the draft has not reached', async () => {
     renderWizard('/pipelines/new?step=4')
-    await screen.findByText('Route')
+    await screen.findByRole('heading', { name: 'Route' })
     await waitFor(() => expect(location).toBe('/pipelines/new?step=1'))
   })
 
@@ -1030,7 +1030,7 @@ describe('Wizard survives leaving the page', () => {
   it('drops a restored connection that no longer exists', async () => {
     seedDraft({ sourceConnId: 'gone', stream: 'orders', destConnId: 'd1', primaryKey: ['id'] })
     renderWizard('/pipelines/new?step=2')
-    await screen.findByText('Route')
+    await screen.findByRole('heading', { name: 'Route' })
     await waitFor(() =>
       expect(JSON.parse(sessionStorage.getItem(DRAFT_KEY) ?? '{}')).toMatchObject({
         sourceConnId: '',
@@ -1069,7 +1069,7 @@ describe('Wizard when the connector catalog arrives after everything else', () =
       primaryKey: ['id'],
     })
     renderWizard('/pipelines/new?step=3')
-    await screen.findByText('Behavior')
+    await screen.findByRole('heading', { name: 'Behavior' })
     await act(async () => release())
     await waitFor(() => expect(draft().writeMode).not.toBe('REPLACE'))
   })
@@ -1085,7 +1085,7 @@ describe('Wizard when the connector catalog arrives after everything else', () =
       primaryKey: ['id'],
     })
     renderWizard('/pipelines/new?step=3')
-    await screen.findByText('Behavior')
+    await screen.findByRole('heading', { name: 'Behavior' })
     await act(async () => release())
     await waitFor(() => expect(draft().readStrategy).toBe('FULL_LOAD'))
   })
@@ -1107,7 +1107,7 @@ describe('Wizard URL and pre-flight edge cases', () => {
     // page was an empty card with Next and Create buttons.
     seedDraft(fullDraft)
     renderWizard('/pipelines/new?step=2.5')
-    await screen.findByText('Route')
+    await screen.findByRole('heading', { name: 'Route' })
     await waitFor(() => expect(location).toBe('/pipelines/new?step=1'))
   })
 
@@ -1123,7 +1123,7 @@ describe('Wizard URL and pre-flight edge cases', () => {
     renderWizard('/pipelines/new?step=4')
     await waitFor(() => expect(answers.length).toBe(1))
     fireEvent.click(screen.getByText('Back'))
-    await screen.findByText('Behavior')
+    await screen.findByRole('heading', { name: 'Behavior' })
     await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false))
     fireEvent.click(screen.getByText('Next'))
     await waitFor(() => expect(answers.length).toBe(2))
@@ -1150,7 +1150,7 @@ describe('Wizard URL and pre-flight edge cases', () => {
     const create = vi.spyOn(api, 'createPipeline').mockResolvedValue({ id: 'p1' } as never)
     renderWizard('/pipelines/new?step=4')
 
-    await screen.findByText('Schedule & review')
+    await screen.findByRole('heading', { name: 'Schedule & review' })
     await screen.findByText("Reading the table's columns…")
     expect(createButton().disabled).toBe(true)
     // Pre-flight waits too: it would have checked a pipeline with no column list.
@@ -1322,7 +1322,7 @@ describe('Wizard column checks', () => {
       primaryKey: ['constructor'],
     })
     renderWizard('/pipelines/new?step=2')
-    await screen.findByText('Columns & key')
+    await screen.findByRole('heading', { name: 'Columns & key' })
     await waitFor(() =>
       expect(document.querySelectorAll('table input[aria-label$="in primary key"]').length).toBe(2),
     )
@@ -1351,7 +1351,7 @@ describe('Wizard source namespace', () => {
 
   async function sourceChosen() {
     renderWizard()
-    await screen.findByText('Route')
+    await screen.findByRole('heading', { name: 'Route' })
     await choose('Source connection', 'pg-src (PostgreSQL)')
   }
 
@@ -1426,16 +1426,16 @@ describe('Wizard source namespace', () => {
   it('clears the primary key chosen under the old schema', async () => {
     await toReview()
     fireEvent.click(screen.getByText('Back'))
-    await screen.findByText('Behavior')
+    await screen.findByRole('heading', { name: 'Behavior' })
     fireEvent.click(screen.getByText('Back'))
-    await screen.findByText('Columns & key')
+    await screen.findByRole('heading', { name: 'Columns & key' })
     fireEvent.click(screen.getByText('Back'))
-    await screen.findByText('Route')
+    await screen.findByRole('heading', { name: 'Route' })
 
     await choose('Schema', 'archive')
     await choose('Table / stream', 'orders')
     fireEvent.click(screen.getByText('Next'))
-    await screen.findByText('Columns & key')
+    await screen.findByRole('heading', { name: 'Columns & key' })
 
     expect(
       document.querySelector<HTMLInputElement>('table input[aria-label$="in primary key"]')?.checked,
@@ -1470,9 +1470,9 @@ describe('Wizard source namespace', () => {
     await choose('Table / stream', 'orders')
     await choose('Destination connection', 'pg-dst (PostgreSQL)')
     fireEvent.click(screen.getByText('Next'))
-    await screen.findByText('Columns & key')
+    await screen.findByRole('heading', { name: 'Columns & key' })
     await pickKeyAndGoOn()
-    await screen.findByText('Behavior')
+    await screen.findByRole('heading', { name: 'Behavior' })
     await waitFor(() => expect(nextButton().disabled).toBe(false))
     fireEvent.click(screen.getByText('Next'))
     return screen.findByText('Create pipeline')
@@ -1494,9 +1494,9 @@ describe('Wizard source namespace', () => {
     await choose('Table / stream', 'orders')
     await choose('Destination connection', 'pg-dst (PostgreSQL)')
     fireEvent.click(screen.getByText('Next'))
-    await screen.findByText('Columns & key')
+    await screen.findByRole('heading', { name: 'Columns & key' })
     await pickKeyAndGoOn()
-    await screen.findByText('Behavior')
+    await screen.findByRole('heading', { name: 'Behavior' })
     await waitFor(() => expect(offered('read').length).toBeGreaterThan(0))
     pick('read', 'INCREMENTAL')
     await choose('Cursor column', 'id')
@@ -1515,14 +1515,14 @@ describe('Wizard source namespace', () => {
     ])
     const create = vi.spyOn(api, 'createPipeline').mockResolvedValue({} as never)
     renderWizard()
-    await screen.findByText('Route')
+    await screen.findByRole('heading', { name: 'Route' })
     await choose('Source connection', 'pg-src (PostgreSQL)')
     await choose('Table / stream', 'orders')
     await choose('Destination connection', 'pg-dst (PostgreSQL)')
     fireEvent.click(screen.getByText('Next'))
-    await screen.findByText('Columns & key')
+    await screen.findByRole('heading', { name: 'Columns & key' })
     await pickKeyAndGoOn()
-    await screen.findByText('Behavior')
+    await screen.findByRole('heading', { name: 'Behavior' })
     await waitFor(() => expect(nextButton().disabled).toBe(false))
     fireEvent.click(screen.getByText('Next'))
     fireEvent.click(await screen.findByText('Create pipeline'))
@@ -1624,7 +1624,7 @@ describe('Wizard destination target', () => {
 
   async function toDestination(sourceSchema = 'sales') {
     renderWizard()
-    await screen.findByText('Route')
+    await screen.findByRole('heading', { name: 'Route' })
     await choose('Source connection', 'pg-src (PostgreSQL)')
     await choose('Schema', sourceSchema)
     await choose('Table / stream', 'orders')
@@ -1667,7 +1667,7 @@ describe('Wizard destination target', () => {
       ),
     )
     renderWizard()
-    await screen.findByText('Route')
+    await screen.findByRole('heading', { name: 'Route' })
     await choose('Source connection', 'pg-src (PostgreSQL)')
     await choose('Table / stream', 'orders')
     await choose('Destination connection', 'pg-dst (PostgreSQL)')
@@ -1783,7 +1783,7 @@ describe('Wizard destination target', () => {
     }
     vi.spyOn(api, 'listConnections').mockResolvedValue([...connections, both])
     renderWizard()
-    await screen.findByText('Route')
+    await screen.findByRole('heading', { name: 'Route' })
     await choose('Source connection', 'pg-both (PostgreSQL)')
     await choose('Schema', 'sales')
     await choose('Table / stream', 'orders')
@@ -1813,7 +1813,7 @@ describe('Wizard destination target', () => {
     }
     vi.spyOn(api, 'listConnections').mockResolvedValue([...connections, same])
     renderWizard()
-    await screen.findByText('Route')
+    await screen.findByRole('heading', { name: 'Route' })
     await choose('Source connection', 'pg-src (PostgreSQL)')
     await choose('Schema', 'sales')
     await choose('Table / stream', 'orders')
@@ -1842,7 +1842,7 @@ describe('Wizard destination target', () => {
       ],
     })
     renderWizard()
-    await screen.findByText('Route')
+    await screen.findByRole('heading', { name: 'Route' })
     await choose('Source connection', 'pg-src (PostgreSQL)')
     await choose('Schema', 'sales')
     await choose('Table / stream', 'orders')
@@ -1890,7 +1890,7 @@ describe('Wizard destination target', () => {
       targets: [{ namespace: 'lake', table: 'orders', pipeline: { id: 'p1', name: 'one' } }],
     })
     renderWizard()
-    await screen.findByText('Route')
+    await screen.findByRole('heading', { name: 'Route' })
     await choose('Source connection', 'pg-src (PostgreSQL)')
     await choose('Schema', 'sales')
     await choose('Table / stream', 'orders')
@@ -1931,19 +1931,19 @@ describe('Wizard destination target', () => {
 
   async function backToRoute() {
     fireEvent.click(screen.getByText('Back'))
-    await screen.findByText('Behavior')
+    await screen.findByRole('heading', { name: 'Behavior' })
     fireEvent.click(screen.getByText('Back'))
-    await screen.findByText('Columns & key')
+    await screen.findByRole('heading', { name: 'Columns & key' })
     fireEvent.click(screen.getByText('Back'))
-    await screen.findByText('Route')
+    await screen.findByRole('heading', { name: 'Route' })
   }
   const nameInput = () => screen.getByLabelText(/Pipeline name/) as HTMLInputElement
   async function forwardToReview() {
     await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false))
     fireEvent.click(screen.getByText('Next'))
-    await screen.findByText('Columns & key')
+    await screen.findByRole('heading', { name: 'Columns & key' })
     await pickKeyAndGoOn()
-    await screen.findByText('Behavior')
+    await screen.findByRole('heading', { name: 'Behavior' })
     await waitFor(() => expect(nextButton().disabled).toBe(false))
     fireEvent.click(screen.getByText('Next'))
     await screen.findByText('Create pipeline')
@@ -2009,7 +2009,7 @@ describe('Wizard destination target', () => {
     })
     destNamespaces = ['public', 'sales']
     renderWizard('/pipelines/new?step=1')
-    await screen.findByText('Route')
+    await screen.findByRole('heading', { name: 'Route' })
     await forwardToReview()
 
     expect(nameInput().value).toBe('sales.orders → pg-dst')
@@ -2026,7 +2026,7 @@ describe('Wizard destination target', () => {
     const long = 'l'.repeat(70)
     vi.mocked(api.listStreams).mockResolvedValue({ streams: [long], pipelines: {} })
     renderWizard()
-    await screen.findByText('Route')
+    await screen.findByRole('heading', { name: 'Route' })
     await choose('Source connection', 'pg-src (PostgreSQL)')
     await choose('Schema', 'sales')
     await choose('Table / stream', long)
@@ -2056,7 +2056,7 @@ describe('Wizard destination target', () => {
       namespaces: id === 'd1' ? ['public'] : [longSchema],
     }))
     renderWizard()
-    await screen.findByText('Route')
+    await screen.findByRole('heading', { name: 'Route' })
     await choose('Source connection', 'pg-src (PostgreSQL)')
     await choose('Schema', longSchema)
     await choose('Table / stream', 'orders')
@@ -2074,7 +2074,7 @@ describe('Wizard destination target', () => {
     const long = 'l'.repeat(70)
     vi.mocked(api.listStreams).mockResolvedValue({ streams: [long], pipelines: {} })
     renderWizard()
-    await screen.findByText('Route')
+    await screen.findByRole('heading', { name: 'Route' })
     await choose('Source connection', 'pg-src (PostgreSQL)')
     await choose('Schema', 'sales')
     await choose('Table / stream', long)
@@ -2110,9 +2110,9 @@ describe('Wizard destination target', () => {
     await toDestination()
     await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false))
     fireEvent.click(screen.getByText('Next'))
-    await screen.findByText('Columns & key')
+    await screen.findByRole('heading', { name: 'Columns & key' })
     await pickKeyAndGoOn()
-    await screen.findByText('Behavior')
+    await screen.findByRole('heading', { name: 'Behavior' })
     await waitFor(() => expect(nextButton().disabled).toBe(false))
     fireEvent.click(screen.getByText('Next'))
     return screen.findByText('Create pipeline')
@@ -2146,15 +2146,15 @@ describe('Wizard destination target', () => {
     vi.spyOn(api, 'catalogConnectors').mockResolvedValue(catalog({ withTarget: false }))
     const create = vi.spyOn(api, 'createPipeline').mockResolvedValue({} as never)
     renderWizard()
-    await screen.findByText('Route')
+    await screen.findByRole('heading', { name: 'Route' })
     await choose('Source connection', 'pg-src (PostgreSQL)')
     await choose('Schema', 'sales')
     await choose('Table / stream', 'orders')
     await choose('Destination connection', 'pg-dst (PostgreSQL)')
     fireEvent.click(screen.getByText('Next'))
-    await screen.findByText('Columns & key')
+    await screen.findByRole('heading', { name: 'Columns & key' })
     await pickKeyAndGoOn()
-    await screen.findByText('Behavior')
+    await screen.findByRole('heading', { name: 'Behavior' })
     await waitFor(() => expect(nextButton().disabled).toBe(false))
     fireEvent.click(screen.getByText('Next'))
     fireEvent.click(await screen.findByText('Create pipeline'))
@@ -2234,12 +2234,12 @@ describe('Wizard source primary key', () => {
 
   async function toKey() {
     renderWizard()
-    await screen.findByText('Route')
+    await screen.findByRole('heading', { name: 'Route' })
     await choose('Source connection', 'pg-src (PostgreSQL)')
     await choose('Table / stream', 'orders')
     await choose('Destination connection', 'pg-dst (PostgreSQL)')
     fireEvent.click(next())
-    await screen.findByText('Columns & key')
+    await screen.findByRole('heading', { name: 'Columns & key' })
   }
 
   it("preselects the source's key and locks it", async () => {
@@ -2258,7 +2258,7 @@ describe('Wizard source primary key', () => {
     await toKey()
     await waitFor(() => expect(next().disabled).toBe(false))
     fireEvent.click(next())
-    await screen.findByText('Behavior')
+    await screen.findByRole('heading', { name: 'Behavior' })
     await waitFor(() => expect(next().disabled).toBe(false))
     fireEvent.click(next())
     fireEvent.click(await screen.findByText('Create pipeline'))
@@ -2295,11 +2295,11 @@ describe('Wizard source primary key', () => {
     fireEvent.click(boxes()[2])
 
     fireEvent.click(screen.getByText('Back'))
-    await screen.findByText('Route')
+    await screen.findByRole('heading', { name: 'Route' })
     vi.mocked(api.streamSchema).mockResolvedValue(sch(['id']))
     await choose('Table / stream', 'items')
     fireEvent.click(next())
-    await screen.findByText('Columns & key')
+    await screen.findByRole('heading', { name: 'Columns & key' })
 
     await waitFor(() => expect(boxes().map((b) => b.checked)).toEqual([true, false, false]))
     expect(boxes().every((b) => b.disabled)).toBe(true)
@@ -2312,11 +2312,11 @@ describe('Wizard source primary key', () => {
     await waitFor(() => expect(boxes().every((b) => b.disabled)).toBe(true))
 
     fireEvent.click(screen.getByText('Back'))
-    await screen.findByText('Route')
+    await screen.findByRole('heading', { name: 'Route' })
     vi.mocked(api.streamSchema).mockResolvedValue(sch([]))
     await choose('Table / stream', 'items')
     fireEvent.click(next())
-    await screen.findByText('Columns & key')
+    await screen.findByRole('heading', { name: 'Columns & key' })
 
     await waitFor(() => expect(boxes().length).toBe(3))
     expect(boxes().every((b) => !b.disabled && !b.checked)).toBe(true)
@@ -2331,7 +2331,7 @@ describe('Wizard source primary key', () => {
       primaryKey: ['name'],
     })
     renderWizard('/pipelines/new?step=2')
-    await screen.findByText('Columns & key')
+    await screen.findByRole('heading', { name: 'Columns & key' })
 
     await waitFor(() => expect(boxes().map((b) => b.checked)).toEqual([true, false, false]))
   })
@@ -2363,7 +2363,7 @@ describe('Wizard column choice (#210)', () => {
     await waitFor(() => expect(keyBox()).toBeTruthy())
     for (const c of untick) fireEvent.click(screen.getByRole('checkbox', { name: `copy ${c}` }))
     await pickKeyAndGoOn()
-    await screen.findByText('Behavior')
+    await screen.findByRole('heading', { name: 'Behavior' })
     await waitFor(() => expect(nextButton().disabled).toBe(false))
     fireEvent.click(nextButton())
     const button = (await screen.findByText('Create pipeline')) as HTMLButtonElement
