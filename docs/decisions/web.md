@@ -1061,3 +1061,4 @@ All five findings were real.
   - `Select` takes `required` and sets `aria-required` on its combobox.
   - The key's label says " (required)" in visually hidden text. Not `required` on the boxes: that would say every column must be ticked.
 - **Checked** by unit tests only; not heard in a screen reader.
+- **Second pass:** the audit log's words for a restart a connection edit caused matched `because: 'connection'`, the pipeline's `restart_from.because`. The audit event records `connection.update` (`routes/connections.py`), so the phrase never showed. It matches the audit's value now, and the test uses it.

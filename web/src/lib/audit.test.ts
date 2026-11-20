@@ -58,7 +58,7 @@ describe('detailText', () => {
     expect(detailText(event({ detail: { permissions: ['pipelines:view', 'runs:view'] } }))).toBe(
       '2 permissions',
     )
-    expect(detailText(event({ detail: { from: 'start', because: 'connection' } }))).toBe(
+    expect(detailText(event({ detail: { from: 'start', because: 'connection.update' } }))).toBe(
       'from the beginning, its connection moved',
     )
   })

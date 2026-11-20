@@ -146,7 +146,8 @@ const DETAIL_WORDS: Record<string, (value: unknown) => string> = {
   drop_destination_table: (v) => (v ? 'destination table dropped' : 'destination table kept'),
   from: (v) =>
     v === 'start' ? 'from the beginning' : v === 'run' ? 'from a past watermark' : `from ${String(v)}`,
-  because: (v) => (v === 'connection' ? 'its connection moved' : `because: ${String(v)}`),
+  // The audit's own word for it (`routes/connections.py`), not the pipeline's `restart_from.because`.
+  because: (v) => (v === 'connection.update' ? 'its connection moved' : `because: ${String(v)}`),
 }
 
 export function detailText(event: AuditEvent): string {
