@@ -26,7 +26,7 @@
   - No change feed (`CDC`), and no **Rows per run** cap.
 - **Delta tables:** a worker or API whose environment sets `AZURE_STORAGE_ACCOUNT_KEY` (or `_ACCESS_KEY`, `_MASTER_KEY`) refuses Delta reads and writes signed with a SAS: delta-rs would sign with that key instead.
 - **Data loss:** the wizard asks you to accept a column the destination holds less of before the pipeline is created, but an edit doesn't: a change of key or of the columns copied that makes a column lossy, or puts a lossy one in the key, is listed on the pipeline's page after the next run, which has already written it. Creating a pipeline through the API accepts what the request names without reading the source.
-- **Values a destination can't hold:** PostgreSQL text can't hold the character U+0000, so it is dropped from text written there (`a\0b` arrives as `ab`); SQL Server and Blob Storage keep it. SQL Server's `float` holds no NaN or infinity: a row with one stops the run as a configuration error naming the column.
+- **Values a destination can't hold:** PostgreSQL text can't hold the character U+0000, so it is dropped from text written there (`a\0b` arrives as `ab`); SQL Server, Blob Storage and Snowflake keep it. SQL Server's `float` holds no NaN or infinity: a row with one stops the run as a configuration error naming the column.
 - **SQL Server destination:**
   - A text key value may be 450 characters and a binary one 900 bytes, and the primary key as a whole 900 bytes. A row past either fails the run as a configuration error, rather than being cut short and landing on another row's key.
   - Keys that differ only in trailing spaces (`a` and `a `) are one key, as SQL Server compares them: a row with one overwrites the row with the other.
@@ -42,9 +42,17 @@
   - A `numeric` without precision is `decimal(38,18)`, rounded to 18 decimal places; one with more than 20 digits before the point fails the run as a configuration error.
   - A column name with spaces or characters such as `,;{}()=` is written as it is; some readers, Spark among them, may refuse it without column mapping (not tested).
   - Not yet verified on an account with a hierarchical namespace (ADLS Gen2).
+- **Snowflake destination:**
+  - The primary key is declared but, as every Snowflake key, not enforced: another writer to the table can add a second row for a key, and Ferryman's merge then updates both.
+  - A `time` of `24:00:00`, which PostgreSQL allows, isn't a Snowflake `TIME`: a row with one stops the run as a configuration error naming the column.
+  - A `numeric` without precision is `NUMBER(38,18)`, rounded to 18 decimal places; one with more than 20 digits before the point fails the run as a configuration error.
+  - Under upper snake case, a source column whose name has a character outside ASCII, or two whose names become one, can't be written: leave them out, or create the pipeline with **As in the source**. The choice is fixed once the pipeline is created.
+  - Every run resumes the warehouse, and it runs until its auto-suspend: a pipeline every few minutes keeps it running.
+  - Signs in with a key pair only: no password, OAuth or cloud credential. Not tested on an account behind PrivateLink.
 - **DNS rebinding:**
   - A SQL Server / Azure SQL connection is checked but not pinned to the checked address, because Azure SQL's gateway refuses a login made to an IP address; its driver resolves the name again. Neither Ferryman's database nor the cloud metadata service speaks SQL Server's protocol.
   - A Delta table is read and written by delta-rs, which makes its own connections and resolves the name again too; that name is always `<account>.blob.core.windows.net`, in Microsoft's zone.
+  - Snowflake's driver makes its own connections too, to `<account>.snowflakecomputing.com`, which is checked first, and to the stage storage that Snowflake names in its answers.
   - An alert sent through an egress proxy (`HTTPS_PROXY`) isn't pinned either: the proxy resolves the name.
 - **Two connections to one database** are known as one by their settings: the same host (or server, or storage account), port and database, ignoring case and with the default port filled in. An IP address and a host name for it, two names for one server, or a different user on the same database aren't matched, so two pipelines writing one table through such connections, or a pipeline writing the table it reads, aren't refused. Give each database one connection, or keep these apart yourself.
 - **Schema changes:**
