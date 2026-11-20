@@ -192,7 +192,14 @@ function RunRows({
           {r.started_at ? (
             shortWhen(r.started_at)
           ) : (
-            <span className="muted">queued {shortWhen(r.queued_at)}</span>
+            // No start to show: the time it was queued, said to be that, and whether a start is
+            // still coming. In grey with one small word it read as a start time.
+            <>
+              {shortWhen(r.queued_at)}
+              <span className="muted small when-note">
+                {isActive(r.status) ? 'queued, not started yet' : 'queued, never started'}
+              </span>
+            </>
           )}
         </td>
         <td className="opt-col card-hide">{formatDuration(r)}</td>

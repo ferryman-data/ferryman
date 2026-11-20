@@ -1208,6 +1208,11 @@ table.grid td.when {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
+/* What a time is when it isn't the column's own (a run's queue time under Started): words. */
+table.grid td.when .when-note {
+  margin-left: var(--space-2);
+  font-family: var(--font-ui);
+}
 table.grid tr.clickable {
   cursor: pointer;
 }
