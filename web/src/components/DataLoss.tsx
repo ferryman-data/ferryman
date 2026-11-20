@@ -29,7 +29,7 @@ export function DataLossRows({ losses }: { losses: DataLoss[] }) {
                 {loss.from} → {loss.to}
               </td>
               <td>{dataLossShort(loss)}</td>
-              <td>{loss.key && <span className="tag accent">Key</span>}</td>
+              <td>{loss.key && <span className="tag word accent">Key</span>}</td>
             </tr>
           ))}
         </tbody>

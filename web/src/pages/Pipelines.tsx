@@ -12,7 +12,7 @@ import { useLatestRequest } from '../lib/latest'
 import { usePolling } from '../lib/usePolling'
 import { behaviorTagClass } from '../lib/behaviorTags'
 import StageProgress from '../components/StageProgress'
-import { FullText } from '../components/Tooltip'
+import Tooltip, { FullText } from '../components/Tooltip'
 import { SourceIcon } from '../components/ConnectorIcon'
 import EmptyRow from '../components/EmptyRow'
 import ErrorText from '../components/ErrorText'
@@ -166,6 +166,34 @@ export default function Pipelines() {
       .map(([value, label]) => ({ value, label }))
       .sort((a, b) => a.label.localeCompare(b.label))
   }, [pipelines])
+  // An empty list asks one more thing, and only of someone who may see connections: whether
+  // there is anything to build a pipeline on. Null: not asked, not answered or not allowed, and
+  // then the page offers what it always did.
+  const empty = pipelines !== null && pipelines.length === 0
+  const canSeeConnections = can('connections:view')
+  const [ends, setEnds] = useState<{ source: boolean; destination: boolean } | null>(null)
+  // Refresh asks again: the list stays empty while someone adds the connections elsewhere, and
+  // nothing else here would change to ask.
+  const [refreshes, setRefreshes] = useState(0)
+  useEffect(() => {
+    if (!empty || !canSeeConnections) return
+    let stale = false
+    api
+      .listConnections()
+      .then((list) => {
+        if (stale) return
+        setEnds({
+          source: list.some((c) => c.roles.includes('source')),
+          destination: list.some((c) => c.roles.includes('destination')),
+        })
+      })
+      // Its failure changes nothing here: the list itself loaded, and the wizard says what it lacks.
+      .catch(() => {})
+    return () => {
+      stale = true
+    }
+  }, [empty, canSeeConnections, refreshes])
+  const nothingToConnect = empty && ends !== null && !(ends.source && ends.destination)
   const filtered = Boolean(needle || standingFilter || connectionId)
   const headingsHidden = useMatches(HIDDEN_HEADINGS_QUERY)
 
@@ -190,9 +218,9 @@ export default function Pipelines() {
             <Select
               ariaLabel="Filter by status"
               value={standingFilter}
-              placeholder="Any status"
+              placeholder="All statuses"
               options={[
-                { value: '', label: 'Any status' },
+                { value: '', label: 'All statuses' },
                 { value: 'failing', label: 'Failing' },
                 { value: 'running', label: 'Running' },
                 { value: 'paused', label: 'Paused' },
@@ -206,8 +234,8 @@ export default function Pipelines() {
             <Select
               ariaLabel="Filter by connection"
               value={connectionId}
-              placeholder="Any connection"
-              options={[{ value: '', label: 'Any connection' }, ...connections]}
+              placeholder="All connections"
+              options={[{ value: '', label: 'All connections' }, ...connections]}
               onChange={(v) => url.set({ connection: v })}
             />
           </div>
@@ -229,13 +257,28 @@ export default function Pipelines() {
           )}
           <div className="list-actions">
             <DensityToggle />
-            <RefreshButton what="pipelines" onRefresh={load} />
-            {can('pipelines:create') && (
-              <Link to="/pipelines/new" className="btn">
-                <PlusIcon />
-                New pipeline
-              </Link>
-            )}
+            <RefreshButton
+              what="pipelines"
+              onRefresh={() => {
+                setRefreshes((n) => n + 1)
+                return load()
+              }}
+            />
+            {can('pipelines:create') &&
+              (nothingToConnect ? (
+                // Its wizard couldn't get past its first field: said here, not found out there.
+                <Tooltip text="New pipeline" reason="Add a source and a destination connection first">
+                  <Link to="/pipelines/new" className="btn">
+                    <PlusIcon />
+                    New pipeline
+                  </Link>
+                </Tooltip>
+              ) : (
+                <Link to="/pipelines/new" className="btn">
+                  <PlusIcon />
+                  New pipeline
+                </Link>
+              ))}
           </div>
         </div>
         <div className="table-scroll">
@@ -337,7 +380,21 @@ export default function Pipelines() {
               )}
               {listStatus(pipelines, error) === 'empty' && (
                 <EmptyRow colSpan={7} title="No pipelines yet">
-                  Create one to start routing data.
+                  {nothingToConnect ? (
+                    <>
+                      A pipeline needs a source and a destination connection.{' '}
+                      {can('connections:create') ? 'Add those first.' : 'Ask an administrator to add them.'}
+                      {can('connections:create') && (
+                        <span className="empty-action">
+                          <Link to="/connections/new" className="btn-secondary">
+                            New connection
+                          </Link>
+                        </span>
+                      )}
+                    </>
+                  ) : (
+                    'Create one to start routing data.'
+                  )}
                 </EmptyRow>
               )}
             </tbody>

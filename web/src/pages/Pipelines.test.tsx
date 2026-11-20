@@ -199,7 +199,7 @@ describe('Pipelines page', () => {
       fireEvent.click(screen.getByRole('combobox', { name: filter }))
       fireEvent.click(await screen.findByRole('option', { name: option }))
     }
-    await pick('Filter by connection', 'Any connection')
+    await pick('Filter by connection', 'All connections')
     await pick('Filter by status', 'Failing')
     // Paused says so before its last run: it is not "failing".
     await waitFor(() => expect(names()).toEqual(['failing-one']))
@@ -453,6 +453,54 @@ describe('Pipelines page', () => {
     renderPage()
     await waitFor(() => expect(screen.getByText('Demo')).toBeInTheDocument())
     expect(screen.getByText('New pipeline').closest('a')).toHaveAttribute('href', '/pipelines/new')
+  })
+})
+
+describe('Pipelines with nothing to connect', () => {
+  // An empty list offered New pipeline, whose wizard can't pass its first field without connections.
+  it('says what a pipeline needs, offers the connection form, and blocks New pipeline with the reason', async () => {
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([])
+    vi.spyOn(api, 'listConnections').mockResolvedValue([{ roles: ['source'] } as never])
+    renderPage()
+    expect(
+      await screen.findByText(/A pipeline needs a source and a destination connection/),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'New connection' })).toHaveAttribute('href', '/connections/new')
+    const create = screen.getByRole('link', { name: 'New pipeline' })
+    expect(create).toHaveAttribute('aria-disabled', 'true')
+    expect(create).toHaveAccessibleDescription('Add a source and a destination connection first')
+  })
+
+  it('offers the wizard as before once both ends exist, and never asks when the list has rows', async () => {
+    const list = vi
+      .spyOn(api, 'listConnections')
+      .mockResolvedValue([{ roles: ['source'] }, { roles: ['destination'] }] as never)
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([])
+    const { unmount } = renderPage()
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(1))
+    expect(await screen.findByText('Create one to start routing data.')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'New pipeline' })).not.toHaveAttribute('aria-disabled')
+    unmount()
+
+    list.mockClear()
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([pipeline()])
+    renderPage()
+    await screen.findByText('Demo')
+    expect(list).not.toHaveBeenCalled()
+  })
+})
+
+describe('Pipelines with nothing to connect, refreshed', () => {
+  // The connections were asked for once: added elsewhere, they left New pipeline blocked until a reload.
+  it('asks for the connections again on Refresh while the list is empty', async () => {
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([])
+    const list = vi.spyOn(api, 'listConnections').mockResolvedValue([{ roles: ['source'] } as never])
+    renderPage()
+    await screen.findByText(/A pipeline needs a source and a destination connection/)
+    list.mockResolvedValue([{ roles: ['source'] }, { roles: ['destination'] }] as never)
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh pipelines' }))
+    expect(await screen.findByText('Create one to start routing data.')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'New pipeline' })).not.toHaveAttribute('aria-disabled')
   })
 })
 

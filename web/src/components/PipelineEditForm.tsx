@@ -384,6 +384,8 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
 
       {options && (
         <>
+          {/* The three groups a pipeline's own page sorts these settings into. */}
+          <h2 className="form-part">Behavior</h2>
           <BehaviorStep
             options={options}
             readStrategy={readStrategy}
@@ -404,6 +406,7 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
             onMaxRowsPerRun={setMaxRowsPerRun}
             cdcPrerequisites={sourceConnector?.cdc_prerequisites}
           />
+          <h2 className="form-part">Columns</h2>
           {canReadColumns ? (
             <KeyStep
               columns={columns}
@@ -465,7 +468,7 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
             </p>
           )}
 
-          <div className="label">Schedule</div>
+          <h2 className="form-part">Schedule</h2>
           <ScheduleFields
             options={options}
             scheduleType={scheduleType}
@@ -487,21 +490,28 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
         </>
       )}
 
-      <div className="actions">
-        <button type="submit" disabled={busy || Boolean(why)} aria-describedby={why ? 'edit-why' : undefined}>
-          <BusyLabel busy={busy} doing="Saving…">
-            Save changes
-          </BusyLabel>
-        </button>
-        <button type="button" className="link" onClick={onCancel}>
-          Cancel
-        </button>
+      {/* Pinned to the window's foot while the form is taller than it: Save was three screens down. */}
+      <div className="form-foot">
+        <div className="actions">
+          <button
+            type="submit"
+            disabled={busy || Boolean(why)}
+            aria-describedby={why ? 'edit-why' : undefined}
+          >
+            <BusyLabel busy={busy} doing="Saving…">
+              Save changes
+            </BusyLabel>
+          </button>
+          <button type="button" className="link" onClick={onCancel}>
+            Cancel
+          </button>
+        </div>
+        {why && (
+          <p id="edit-why" className="muted small wizard-why">
+            {why}
+          </p>
+        )}
       </div>
-      {why && (
-        <p id="edit-why" className="muted small wizard-why">
-          {why}
-        </p>
-      )}
     </form>
   )
 }

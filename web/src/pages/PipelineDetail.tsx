@@ -23,7 +23,6 @@ import { RestartButton, RestartNotice } from '../components/RestartPipeline'
 import { DataLossNotice } from '../components/DataLoss'
 import Pagination from '../components/Pagination'
 import RouteLabel from '../components/RouteLabel'
-import Tooltip from '../components/Tooltip'
 import RunFilters from '../components/RunFilters'
 import { useListParams } from '../lib/listParams'
 import { isActive, pipelineStatusClass, relativeTime, shortWhen, statusClass, statusLabel } from '../lib/runs'
@@ -317,22 +316,24 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
             <span className={pipelineStatusClass(pipeline.status)}>{statusLabel(pipeline.status)}</span>
           </span>
         </div>
+        {/* The two actions used most carry their names, at the end; the rest stay icons. */}
         <div className="row-actions">
-          {can('pipelines:update') && (
-            <Tooltip text="Edit pipeline">
-              <Link
-                to={`/pipelines/${pipeline.id}/edit`}
-                className="btn-icon act-edit"
-                aria-label="Edit pipeline"
-              >
-                <EditIcon />
-              </Link>
-            </Tooltip>
-          )}
           {can('pipelines:update') && canRestart(pipeline.read_strategy) && (
             <RestartButton pipeline={pipeline} onChanged={refresh} />
           )}
-          <PipelineActions pipeline={pipeline} onChanged={refresh} onDeleted={() => navigate('/pipelines')} />
+          <PipelineActions
+            pipeline={pipeline}
+            onChanged={refresh}
+            onDeleted={() => navigate('/pipelines')}
+            labeled
+          >
+            {can('pipelines:update') && (
+              <Link to={`/pipelines/${pipeline.id}/edit`} className="btn-secondary">
+                <EditIcon />
+                Edit
+              </Link>
+            )}
+          </PipelineActions>
         </div>
       </div>
       {error && <ErrorText>{error}</ErrorText>}

@@ -283,13 +283,12 @@ describe('Connections page', () => {
     expect(count).toHaveTextContent('2')
     expect(count).toHaveAttribute('href', '/pipelines?connection=c1')
 
-    fireEvent.click(screen.getByLabelText('Delete localhost'))
-    const dialog = screen.getByRole('dialog', { name: 'Delete connection' })
-    expect(dialog).toHaveTextContent(
-      "localhost can't be deleted while 2 pipelines use it: orders, refunds. Delete them first.",
-    )
-    expect(within(dialog).getByRole('button', { name: 'Delete' })).toBeDisabled()
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    // In use: the button says why and opens nothing, where a dialog with a dead Delete used to.
+    const blocked = screen.getByLabelText('Delete localhost')
+    expect(blocked).toHaveAttribute('aria-disabled', 'true')
+    expect(blocked).toHaveAccessibleDescription('In use by 2 pipelines: orders, refunds')
+    fireEvent.click(blocked)
+    expect(screen.queryByRole('dialog')).toBeNull()
 
     fireEvent.click(screen.getByLabelText('Delete idle'))
     const free = screen.getByRole('dialog', { name: 'Delete connection' })

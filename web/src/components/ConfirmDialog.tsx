@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 
 interface BaseProps {
@@ -12,6 +12,9 @@ interface BaseProps {
   busy?: boolean
   // False keeps the confirm button disabled, for dialogs whose children collect input.
   canConfirm?: boolean
+  // Why the confirm button can't be pressed yet, said on a line under the buttons as every form
+  // says it: a disabled button never goes unexplained.
+  why?: string | null
   // False: no Cancel, and Escape and the backdrop do nothing, for a dialog whose content is
   // lost when it closes (a new API key, shown once).
   dismissible?: boolean
@@ -34,6 +37,7 @@ export default function ConfirmDialog({
   error,
   busy = false,
   canConfirm = true,
+  why,
   dismissible = true,
   asForm = false,
   info = false,
@@ -105,6 +109,9 @@ export default function ConfirmDialog({
 
   const satisfied = requireTyped === undefined || typed === requireTyped
   const enabled = !busy && satisfied && canConfirm
+  const whyId = useId()
+  // Only while it is the reason: not once the dialog may confirm, and not over a request in flight.
+  const reason = !canConfirm && !busy ? why : null
 
   const content = (
     <>
@@ -139,11 +146,17 @@ export default function ConfirmDialog({
               type={asForm ? 'submit' : 'button'}
               className={danger ? 'btn-danger' : ''}
               disabled={!enabled}
+              aria-describedby={reason ? whyId : undefined}
               onClick={asForm ? undefined : onConfirm}
             >
               {confirmLabel}
             </button>
           </>
+        )}
+        {reason && (
+          <p id={whyId} className="muted small modal-why">
+            {reason}
+          </p>
         )}
       </div>
     </>

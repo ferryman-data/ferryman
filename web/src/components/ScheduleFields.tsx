@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { CatalogOptions } from '../api/client'
 import Segmented from './Segmented'
 import FieldHelp from './FieldHelp'
@@ -15,6 +15,7 @@ import {
   formatSeconds,
   retryProblem,
   retryText,
+  scheduleTypeName,
   toSeconds,
 } from '../lib/schedule'
 
@@ -64,8 +65,17 @@ function DurationField({
     custom !== null && custom % 3600 === 0 ? 'hours' : 'minutes',
   )
   const [tooLong, setTooLong] = useState(false)
+  // The custom box and its unit show only once Custom is chosen (or a stored value is one): three
+  // of these on a screen showed nine controls for three values. `true` is "opened by a press",
+  // which takes the focus to the box; a stored custom value opens it without.
+  const [customOpen, setCustomOpen] = useState<boolean | 'stored'>(custom !== null && 'stored')
   const labelId = useId()
   const errorId = useId()
+  const customId = useId()
+  const customInput = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    if (customOpen === true) customInput.current?.focus()
+  }, [customOpen])
 
   const applyCustom = (value: string, u: 'minutes' | 'hours') => {
     setCustomValue(value)
@@ -93,6 +103,7 @@ function DurationField({
             onClick={() => {
               setCustomValue('')
               setTooLong(false)
+              setCustomOpen(false)
               onDefault()
             }}
           >
@@ -109,6 +120,7 @@ function DurationField({
             onClick={() => {
               setCustomValue('')
               setTooLong(false)
+              setCustomOpen(false)
               onChange(pr.seconds)
             }}
           >
@@ -116,34 +128,49 @@ function DurationField({
             {pr.label}
           </button>
         ))}
+        {/* Chosen once a value is typed: until then the preset before it still holds. */}
+        <button
+          type="button"
+          className={customValue !== '' ? 'preset on' : 'preset'}
+          aria-pressed={customValue !== ''}
+          aria-expanded={Boolean(customOpen)}
+          aria-controls={customOpen ? customId : undefined}
+          onClick={() => setCustomOpen(true)}
+        >
+          {customValue !== '' && <ChosenMark />}
+          {customValue !== '' ? 'Custom' : 'Custom…'}
+        </button>
       </div>
-      <div className="field-pair">
-        <label>
-          Custom
-          <input
-            type="number"
-            min={1}
-            placeholder="e.g. 45"
-            value={customValue}
-            aria-invalid={tooLong || undefined}
-            aria-describedby={tooLong ? errorId : undefined}
-            onChange={(e) => applyCustom(e.target.value, unit)}
-          />
-        </label>
-        <div className="seg-field">
-          <span>Unit</span>
-          <Segmented
-            name={`${labelId}-unit`}
-            ariaLabel="Unit"
-            value={unit}
-            options={[
-              { value: 'minutes', label: 'minutes' },
-              { value: 'hours', label: 'hours' },
-            ]}
-            onChange={(v) => applyCustom(customValue, v as 'minutes' | 'hours')}
-          />
+      {customOpen && (
+        <div className="field-pair" id={customId}>
+          <label>
+            Custom
+            <input
+              type="number"
+              ref={customInput}
+              min={1}
+              placeholder="e.g. 45"
+              value={customValue}
+              aria-invalid={tooLong || undefined}
+              aria-describedby={tooLong ? errorId : undefined}
+              onChange={(e) => applyCustom(e.target.value, unit)}
+            />
+          </label>
+          <div className="seg-field">
+            <span>Unit</span>
+            <Segmented
+              name={`${labelId}-unit`}
+              ariaLabel="Unit"
+              value={unit}
+              options={[
+                { value: 'minutes', label: 'minutes' },
+                { value: 'hours', label: 'hours' },
+              ]}
+              onChange={(v) => applyCustom(customValue, v as 'minutes' | 'hours')}
+            />
+          </div>
         </div>
-      </div>
+      )}
       {tooLong && maxSeconds !== undefined && (
         <p className="error small" role="alert" id={errorId}>
           At most {formatSeconds(maxSeconds)}; this value isn't applied.
@@ -167,7 +194,7 @@ export default function ScheduleFields(p: Props) {
             onChange={() => p.onScheduleType(o.value)}
           />
           <span>
-            <span className="t mono">{o.value}</span>
+            <span className="t">{scheduleTypeName(o.value)}</span>
             <span className="d">{o.description}</span>
           </span>
         </label>

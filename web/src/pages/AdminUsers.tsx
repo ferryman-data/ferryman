@@ -13,7 +13,7 @@ import Tooltip, { FullText } from '../components/Tooltip'
 import { loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
 import { listStatus } from '../lib/listState'
-import { newPasswordNote, newPasswordReady } from '../lib/password'
+import { PASSWORD_RULE, newPasswordProblem, newPasswordReady, passwordMismatch } from '../lib/password'
 import EmptyRow from '../components/EmptyRow'
 import ErrorText from '../components/ErrorText'
 import NameFilter from '../components/NameFilter'
@@ -45,6 +45,8 @@ export default function AdminUsers() {
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
   const [resetError, setResetError] = useState<string | null>(null)
+  const [roleChange, setRoleChange] = useState<{ user: UserRow; to: string } | null>(null)
+  const [roleError, setRoleError] = useState<string | null>(null)
 
   const load = useCallback(() => {
     return api
@@ -89,14 +91,33 @@ export default function AdminUsers() {
     roleOptions.find((o) => !o.disabled)?.value ??
     'MEMBER'
 
-  const act = async (fn: () => Promise<unknown>, done: string) => {
+  const roleName = (id: string) => roles.find((r) => r.id === id)?.name ?? id
+  // What the change gives and takes, counted from the two roles' permissions; nothing is said
+  // when either role isn't among those listed.
+  const roleDifference = (from: string, to: string): string | null => {
+    const before = roles.find((r) => r.id === from)?.permissions
+    const after = roles.find((r) => r.id === to)?.permissions
+    if (!before || !after) return null
+    const count = (n: number) => (n === 1 ? '1 permission' : `${n.toLocaleString('en-US')} permissions`)
+    const gained = after.filter((p) => !before.includes(p)).length
+    const lost = before.filter((p) => !after.includes(p)).length
+    if (gained === 0 && lost === 0) return 'The two roles allow the same things.'
+    if (lost === 0) return `They gain ${count(gained)} and lose none.`
+    if (gained === 0) return `They lose ${count(lost)} and gain none.`
+    return `They gain ${count(gained)} and lose ${count(lost)}.`
+  }
+
+  // A refusal stays in the dialog, with the choice that was made.
+  const changeRole = async ({ user, to }: { user: UserRow; to: string }) => {
     setBusy(true)
+    setRoleError(null)
     try {
-      await fn()
-      toast.success(done)
+      await api.setUserRole(user.id, to)
+      toast.success(`${user.email}: now ${roleName(to)}`)
+      setRoleChange(null)
       load()
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Action failed')
+      setRoleError(e instanceof Error ? e.message : 'Could not change the role')
     } finally {
       setBusy(false)
     }
@@ -182,7 +203,7 @@ export default function AdminUsers() {
       <div className="list-card">
         <div className="table-filters">
           <NameFilter
-            word="User"
+            word="Email"
             ariaLabel="Filter users by email"
             value={emailFilter}
             onChange={(v) => url.set({ email: v })}
@@ -226,18 +247,19 @@ export default function AdminUsers() {
                     <td data-label="Role">
                       {isSelf || beyond || !can('users:set_role') || roles.length === 0 ? (
                         // The server refuses these; don't offer the control.
-                        <span className="tag">{roleText}</span>
+                        <span className="tag word">{roleText}</span>
                       ) : (
                         <Select
                           ariaLabel={`Role for ${u.email}`}
                           value={u.role}
                           options={options}
-                          onChange={(v) =>
-                            void act(
-                              () => api.setUserRole(u.id, v),
-                              `${u.email}: now ${roles.find((r) => r.id === v)?.name ?? v}`,
-                            )
-                          }
+                          // Asked first: the select used to save on choice, so one stray click
+                          // changed what someone could do.
+                          onChange={(v) => {
+                            if (v === u.role) return
+                            setRoleError(null)
+                            setRoleChange({ user: u, to: v })
+                          }}
                         />
                       )}
                     </td>
@@ -302,39 +324,75 @@ export default function AdminUsers() {
           asForm
           busy={busy}
           canConfirm={email.trim() !== '' && newPasswordReady(password, passwordConfirm)}
+          why={email.trim() === '' ? 'Enter an email.' : newPasswordProblem(password, passwordConfirm)}
           error={createError}
           onConfirm={() => void create()}
           onCancel={() => setCreating(false)}
         >
           <label className="modal-typed">
-            <span>Email</span>
+            <span>
+              Email<span aria-hidden="true"> *</span>
+            </span>
             {/* users.email is 320 characters, as schemas.Email allows. */}
-            <input type="email" value={email} maxLength={320} onChange={(e) => setEmail(e.target.value)} />
+            <input
+              type="email"
+              value={email}
+              maxLength={320}
+              onChange={(e) => setEmail(e.target.value)}
+              required
+            />
           </label>
           <label className="modal-typed">
-            <span>Initial password</span>
+            <span>
+              Initial password<span aria-hidden="true"> *</span>
+            </span>
             <input
               type="password"
               autoComplete="new-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
+              required
             />
           </label>
+          <p className="muted small">{PASSWORD_RULE}</p>
           <label className="modal-typed">
-            <span>Confirm initial password</span>
+            <span>
+              Confirm initial password<span aria-hidden="true"> *</span>
+            </span>
             <input
               type="password"
               autoComplete="new-password"
               value={passwordConfirm}
               onChange={(e) => setPasswordConfirm(e.target.value)}
+              required
             />
           </label>
-          <p className="muted small">{newPasswordNote(password, passwordConfirm)}</p>
+          {passwordMismatch(password, passwordConfirm) && (
+            <p className="muted small">{passwordMismatch(password, passwordConfirm)}</p>
+          )}
           <label className="modal-typed">
             <span>Role</span>
             <Select ariaLabel="Role" value={role} options={roleOptions} onChange={setRole} />
           </label>
         </ConfirmDialog>
+      )}
+      {roleChange && (
+        <ConfirmDialog
+          title="Change role"
+          body={
+            <>
+              <strong>{roleChange.user.email}</strong> becomes <strong>{roleName(roleChange.to)}</strong>,
+              where they were {roleName(roleChange.user.role)}. It takes effect at once.{' '}
+              {roleDifference(roleChange.user.role, roleChange.to)}
+            </>
+          }
+          confirmLabel="Change role"
+          danger={false}
+          busy={busy}
+          error={roleError}
+          onConfirm={() => void changeRole(roleChange)}
+          onCancel={() => setRoleChange(null)}
+        />
       )}
       {resetting && (
         <ConfirmDialog
@@ -348,30 +406,40 @@ export default function AdminUsers() {
           danger={false}
           busy={busy}
           canConfirm={newPasswordReady(newPassword, confirmPassword)}
+          why={newPasswordProblem(newPassword, confirmPassword)}
           asForm
           error={resetError}
           onConfirm={() => void resetPassword(resetting)}
           onCancel={() => setResetting(null)}
         >
           <label className="modal-typed">
-            <span>New password</span>
+            <span>
+              New password<span aria-hidden="true"> *</span>
+            </span>
             <input
               type="password"
               autoComplete="new-password"
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
+              required
             />
           </label>
+          <p className="muted small">{PASSWORD_RULE}</p>
           <label className="modal-typed">
-            <span>Confirm new password</span>
+            <span>
+              Confirm new password<span aria-hidden="true"> *</span>
+            </span>
             <input
               type="password"
               autoComplete="new-password"
               value={confirmPassword}
               onChange={(e) => setConfirmPassword(e.target.value)}
+              required
             />
           </label>
-          <p className="muted small">{newPasswordNote(newPassword, confirmPassword)}</p>
+          {passwordMismatch(newPassword, confirmPassword) && (
+            <p className="muted small">{passwordMismatch(newPassword, confirmPassword)}</p>
+          )}
           <KeysMadeBy userId={resetting.id} />
         </ConfirmDialog>
       )}

@@ -134,7 +134,7 @@ describe('API keys', () => {
     expect(create_).toBeDisabled()
     expect(screen.getByText('Name the key.')).toBeInTheDocument()
 
-    fireEvent.change(screen.getByLabelText('Name'), { target: { value: ' ci ' } })
+    fireEvent.change(screen.getByLabelText('Name *'), { target: { value: ' ci ' } })
     fireEvent.click(await screen.findByLabelText(CATALOG[1].description))
     expect(screen.getByLabelText('See pipelines and their configuration')).toBeChecked()
     expect(screen.getByLabelText('See run history')).toBeChecked()
@@ -190,7 +190,7 @@ describe('API keys', () => {
     stub([])
     renderPage()
     await newKey()
-    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'ci' } })
+    fireEvent.change(screen.getByLabelText('Name *'), { target: { value: 'ci' } })
     fireEvent.click(await screen.findByLabelText('See run history'))
     fireEvent.click(screen.getByLabelText('Custom'))
     fireEvent.change(screen.getByLabelText('Days'), { target: { value: '400' } })
@@ -222,7 +222,7 @@ describe('API keys', () => {
     vi.spyOn(api, 'createApiKey').mockRejectedValue(new Error('An API key named ci already exists'))
     renderPage()
     await newKey()
-    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'ci' } })
+    fireEvent.change(screen.getByLabelText('Name *'), { target: { value: 'ci' } })
     fireEvent.click(await screen.findByLabelText('See run history'))
     fireEvent.click(screen.getByRole('button', { name: 'Create key' }))
     expect(await screen.findByText('An API key named ci already exists')).toBeInTheDocument()
@@ -348,7 +348,7 @@ describe('API keys and restricted connections', () => {
     const create = vi.spyOn(api, 'createApiKey').mockResolvedValue({ ...key({ name: 'ci' }), token: 'drk_x' })
     renderPage()
     await newKey()
-    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'ci' } })
+    fireEvent.change(screen.getByLabelText('Name *'), { target: { value: 'ci' } })
     fireEvent.click(await screen.findByLabelText('See run history'))
     // Only restricted connections the maker may use are offered.
     fireEvent.click(await screen.findByRole('checkbox', { name: 'finance' }))
@@ -367,7 +367,7 @@ describe('API keys and allowed addresses', () => {
     const create = vi.spyOn(api, 'createApiKey').mockResolvedValue({ ...key({ name: 'ci' }), token: 'drk_x' })
     renderPage()
     await newKey()
-    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'ci' } })
+    fireEvent.change(screen.getByLabelText('Name *'), { target: { value: 'ci' } })
     fireEvent.click(await screen.findByLabelText('See run history'))
     fireEvent.change(screen.getByLabelText('Allowed addresses'), {
       target: { value: '203.0.113.0/24\n 10.0.0.1 \n' },

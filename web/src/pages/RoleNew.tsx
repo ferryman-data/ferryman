@@ -22,7 +22,9 @@ export default function RoleNew() {
   return (
     <div>
       <div className="page-head">
-        <Breadcrumb trail={[{ label: 'Roles', to: '/admin/roles' }, { label: 'New role' }]} />
+        <div className="titles">
+          <Breadcrumb trail={[{ label: 'Roles', to: '/admin/roles' }, { label: 'New role' }]} />
+        </div>
       </div>
       {/* Not before the permission list: the grid showed no boxes, and stayed empty under an error. */}
       {error ? (

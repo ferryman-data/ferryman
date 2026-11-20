@@ -120,6 +120,7 @@ export function RestartButton({ pipeline, onChanged }: Props) {
           busy={busy}
           error={error}
           canConfirm={from === 'start' || (!noPastRun && runId !== '')}
+          why="Choose a watermark to restart from."
           onConfirm={() => void confirm()}
           onCancel={() => setOpen(false)}
         >

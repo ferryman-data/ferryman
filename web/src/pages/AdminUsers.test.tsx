@@ -114,9 +114,9 @@ describe('AdminUsers actions', () => {
     await waitFor(() => expect(screen.getByText('New user')).toBeInTheDocument())
 
     fireEvent.click(screen.getByText('New user'))
-    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'new@x.dev' } })
-    fireEvent.change(screen.getByLabelText('Initial password'), { target: { value: 'password-1' } })
-    fireEvent.change(screen.getByLabelText('Confirm initial password'), { target: { value: 'password-1' } })
+    fireEvent.change(screen.getByLabelText('Email *'), { target: { value: 'new@x.dev' } })
+    fireEvent.change(screen.getByLabelText('Initial password *'), { target: { value: 'password-1' } })
+    fireEvent.change(screen.getByLabelText('Confirm initial password *'), { target: { value: 'password-1' } })
     fireEvent.click(screen.getByText('Create user'))
 
     await waitFor(() =>
@@ -140,14 +140,14 @@ describe('AdminUsers actions', () => {
     await waitFor(() => expect(screen.getByText('New user')).toBeInTheDocument())
     fireEvent.click(screen.getByText('New user'))
     const dialog = screen.getByRole('dialog', { name: 'New user' })
-    fireEvent.change(within(dialog).getByLabelText('Email'), { target: { value: 'taken@x.dev' } })
-    fireEvent.change(within(dialog).getByLabelText('Initial password'), { target: { value: 'password-1' } })
-    fireEvent.change(within(dialog).getByLabelText('Confirm initial password'), {
+    fireEvent.change(within(dialog).getByLabelText('Email *'), { target: { value: 'taken@x.dev' } })
+    fireEvent.change(within(dialog).getByLabelText('Initial password *'), { target: { value: 'password-1' } })
+    fireEvent.change(within(dialog).getByLabelText('Confirm initial password *'), {
       target: { value: 'password-1' },
     })
     fireEvent.click(within(dialog).getByRole('button', { name: 'Create user' }))
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('Email already registered')
-    expect(within(dialog).getByLabelText('Email')).toHaveValue('taken@x.dev')
+    expect(within(dialog).getByLabelText('Email *')).toHaveValue('taken@x.dev')
   })
 
   it('closes only the role list on Escape, not the dialog with what was typed', async () => {
@@ -174,9 +174,9 @@ describe('AdminUsers actions', () => {
     renderPage([me])
     await waitFor(() => expect(screen.getByText('New user')).toBeInTheDocument())
     fireEvent.click(screen.getByText('New user'))
-    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'new@x.dev' } })
-    fireEvent.change(screen.getByLabelText('Initial password'), { target: { value: 'short' } })
-    fireEvent.change(screen.getByLabelText('Confirm initial password'), { target: { value: 'short' } })
+    fireEvent.change(screen.getByLabelText('Email *'), { target: { value: 'new@x.dev' } })
+    fireEvent.change(screen.getByLabelText('Initial password *'), { target: { value: 'short' } })
+    fireEvent.change(screen.getByLabelText('Confirm initial password *'), { target: { value: 'short' } })
     expect(screen.getByText('Create user')).toBeDisabled()
   })
 
@@ -185,12 +185,12 @@ describe('AdminUsers actions', () => {
     renderPage([me])
     await waitFor(() => expect(screen.getByText('New user')).toBeInTheDocument())
     fireEvent.click(screen.getByText('New user'))
-    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'new@x.dev' } })
-    fireEvent.change(screen.getByLabelText('Initial password'), { target: { value: 'password-1' } })
-    fireEvent.change(screen.getByLabelText('Confirm initial password'), { target: { value: 'password-2' } })
+    fireEvent.change(screen.getByLabelText('Email *'), { target: { value: 'new@x.dev' } })
+    fireEvent.change(screen.getByLabelText('Initial password *'), { target: { value: 'password-1' } })
+    fireEvent.change(screen.getByLabelText('Confirm initial password *'), { target: { value: 'password-2' } })
     expect(screen.getByText('Create user')).toBeDisabled()
     expect(screen.getByText("The passwords don't match.")).toBeInTheDocument()
-    expect(screen.getByLabelText('Email')).toHaveAttribute('maxLength', '320')
+    expect(screen.getByLabelText('Email *')).toHaveAttribute('maxLength', '320')
   })
 
   it('changes another user role', async () => {
@@ -207,7 +207,36 @@ describe('AdminUsers actions', () => {
     )
     fireEvent.click(adminOpt as HTMLElement)
 
+    // Asked first: the choice alone used to save, so a stray click changed someone's access.
+    const dialog = screen.getByRole('dialog', { name: 'Change role' })
+    expect(dialog).toHaveTextContent('member@x.dev becomes Admin, where they were Member.')
+    expect(setRole).not.toHaveBeenCalled()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Change role' }))
     await waitFor(() => expect(setRole).toHaveBeenCalledWith('u2', 'ADMIN'))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  it('leaves the role as it was when the change is canceled, and keeps a refusal in the dialog', async () => {
+    renderPage()
+    const setRole = vi
+      .spyOn(api, 'setUserRole')
+      .mockRejectedValue(new Error('That role allows more than yours'))
+    const select = await screen.findByLabelText('Role for member@x.dev')
+    const choose = () => {
+      fireEvent.click(select)
+      fireEvent.click(
+        [...document.querySelectorAll<HTMLElement>('[role=option]')].find((o) => o.textContent === 'Admin')!,
+      )
+    }
+    choose()
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }))
+    expect(setRole).not.toHaveBeenCalled()
+    expect(select).toHaveTextContent('Member')
+
+    choose()
+    const dialog = screen.getByRole('dialog', { name: 'Change role' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Change role' }))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('That role allows more than yours')
   })
 
   it('names roles in sentence case, not as enums', async () => {
@@ -313,9 +342,9 @@ describe('AdminUsers password reset', () => {
     // #282: the dialog was not a form, so Enter did nothing.
     const update = vi.spyOn(api, 'updateUser').mockResolvedValue(other)
     await open()
-    const first = screen.getByLabelText('New password')
+    const first = screen.getByLabelText('New password *')
     fireEvent.change(first, { target: { value: 'new-password' } })
-    fireEvent.change(screen.getByLabelText('Confirm new password'), { target: { value: 'new-password' } })
+    fireEvent.change(screen.getByLabelText('Confirm new password *'), { target: { value: 'new-password' } })
     fireEvent.submit(first.closest('form')!)
     await waitFor(() => expect(update).toHaveBeenCalledWith(other.id, { password: 'new-password' }))
   })
@@ -325,8 +354,8 @@ describe('AdminUsers password reset', () => {
     const update = vi.spyOn(api, 'updateUser').mockResolvedValue(other)
     await open()
     expect(prompt).not.toHaveBeenCalled()
-    const first = screen.getByLabelText('New password')
-    const again = screen.getByLabelText('Confirm new password')
+    const first = screen.getByLabelText('New password *')
+    const again = screen.getByLabelText('Confirm new password *')
     expect(first).toHaveAttribute('type', 'password')
     const confirm = within(screen.getByRole('dialog')).getByRole('button', { name: 'Reset password' })
     fireEvent.change(first, { target: { value: 'new-password' } })
@@ -341,8 +370,8 @@ describe('AdminUsers password reset', () => {
   it('keeps the dialog open with the reason when the reset fails', async () => {
     vi.spyOn(api, 'updateUser').mockRejectedValue(new Error('password: too short'))
     await open()
-    fireEvent.change(screen.getByLabelText('New password'), { target: { value: 'new-password' } })
-    fireEvent.change(screen.getByLabelText('Confirm new password'), {
+    fireEvent.change(screen.getByLabelText('New password *'), { target: { value: 'new-password' } })
+    fireEvent.change(screen.getByLabelText('Confirm new password *'), {
       target: { value: 'new-password' },
     })
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Reset password' }))

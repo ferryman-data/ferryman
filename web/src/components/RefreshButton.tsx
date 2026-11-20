@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { RestartIcon } from './ActionIcons'
+import { RefreshIcon } from './ActionIcons'
 import { SpinnerIcon } from './TestIcons'
 import Tooltip from './Tooltip'
 
@@ -28,7 +28,7 @@ export default function RefreshButton({
         aria-label={`Refresh ${what}`}
         onClick={refresh}
       >
-        {busy ? <SpinnerIcon /> : <RestartIcon />}
+        {busy ? <SpinnerIcon /> : <RefreshIcon />}
       </button>
     </Tooltip>
   )

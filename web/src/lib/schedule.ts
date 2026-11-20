@@ -71,6 +71,16 @@ export function runTimeoutText(seconds: number | null | undefined, defaultSecond
   return seconds ? formatSeconds(seconds) : `${formatSeconds(defaultSeconds)} (default)`
 }
 
+// A schedule type in words, as the lists and a pipeline's page already say it ("Manual",
+// "SLA 1h"); the read, write and delete strategies keep their enum names, these don't.
+const SCHEDULE_TYPE_NAMES: Record<string, string> = {
+  SLA_DRIVEN: 'Freshness SLA',
+  FIXED_INTERVAL: 'Fixed interval',
+  MANUAL: 'Manual',
+}
+export const scheduleTypeName = (scheduleType: string): string =>
+  SCHEDULE_TYPE_NAMES[scheduleType] ?? scheduleType
+
 // Omitted keys fall back to scheduler/evaluator.py's defaults, as the scheduler does.
 export function scheduleText(scheduleType: string, config: Record<string, unknown> | null): string {
   const n = (key: string, fallback: number) =>

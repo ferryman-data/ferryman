@@ -170,8 +170,10 @@ describe('Alerts', () => {
     renderPage()
     await screen.findByText('No alert channels')
     fireEvent.click(screen.getByRole('button', { name: 'New channel' }))
-    fireEvent.change(screen.getByLabelText('Name'), { target: { value: ' data-oncall ' } })
-    fireEvent.change(screen.getByLabelText('Webhook URL'), { target: { value: 'https://hooks.slack.com/x' } })
+    fireEvent.change(screen.getByLabelText('Name *'), { target: { value: ' data-oncall ' } })
+    fireEvent.change(screen.getByLabelText('Webhook URL *'), {
+      target: { value: 'https://hooks.slack.com/x' },
+    })
     fireEvent.click(screen.getByRole('radio', { name: 'JSON' }))
     fireEvent.click(screen.getByRole('button', { name: 'Add channel' }))
     await waitFor(() =>
@@ -192,11 +194,11 @@ describe('Alerts', () => {
     fireEvent.click(screen.getByRole('button', { name: 'New channel' }))
     const dialog = screen.getByRole('dialog', { name: 'New alert channel' })
     expect(within(dialog).getByRole('button', { name: 'Add channel' })).toBeDisabled()
-    fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: 'oncall' } })
-    fireEvent.change(within(dialog).getByLabelText('Webhook URL'), {
+    fireEvent.change(within(dialog).getByLabelText('Name *'), { target: { value: 'oncall' } })
+    fireEvent.change(within(dialog).getByLabelText('Webhook URL *'), {
       target: { value: 'https://h.example/x' },
     })
-    fireEvent.submit(within(dialog).getByLabelText('Name').closest('form')!)
+    fireEvent.submit(within(dialog).getByLabelText('Name *').closest('form')!)
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
 
@@ -206,7 +208,7 @@ describe('Alerts', () => {
     renderPage()
     await screen.findByText('No alert channels')
     fireEvent.click(screen.getByRole('button', { name: 'New channel' }))
-    expect(screen.getByLabelText('Webhook URL')).toHaveAttribute('type', 'password')
+    expect(screen.getByLabelText('Webhook URL *')).toHaveAttribute('type', 'password')
   })
 
   it('sends a test alert and says when it failed', async () => {
@@ -242,12 +244,14 @@ describe('Alerts', () => {
     const dialog = screen.getByRole('dialog', { name: 'Change webhook URL' })
     const save = within(dialog).getByRole('button', { name: 'Change URL' }) as HTMLButtonElement
     expect(save.disabled).toBe(true)
-    fireEvent.change(within(dialog).getByLabelText('New webhook URL'), {
+    fireEvent.change(within(dialog).getByLabelText('New webhook URL *'), {
       target: { value: '  https://hooks.example.com/new  ' },
     })
     fireEvent.click(save)
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('Enter an https URL')
-    expect(within(dialog).getByLabelText('New webhook URL')).toHaveValue('  https://hooks.example.com/new  ')
+    expect(within(dialog).getByLabelText('New webhook URL *')).toHaveValue(
+      '  https://hooks.example.com/new  ',
+    )
     fireEvent.click(save)
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(update).toHaveBeenLastCalledWith('c1', { url: 'https://hooks.example.com/new' })
@@ -260,7 +264,7 @@ describe('Alerts', () => {
     const update = vi.spyOn(api, 'updateAlertChannel').mockResolvedValue(channel())
     renderPage()
     fireEvent.click(await screen.findByRole('button', { name: 'Change the webhook URL of data-oncall' }))
-    const field = screen.getByLabelText('New webhook URL')
+    const field = screen.getByLabelText('New webhook URL *')
     fireEvent.change(field, { target: { value: 'https://hooks.example.com/new' } })
     fireEvent.submit(field.closest('form')!)
     await waitFor(() => expect(update).toHaveBeenCalledWith('c1', { url: 'https://hooks.example.com/new' }))

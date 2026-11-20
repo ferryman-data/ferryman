@@ -34,7 +34,7 @@ test('changing your own password ends every session, this one too, and the new o
   await page.getByRole('button', { name: 'Change password' }).click()
   const dialog = page.getByRole('dialog', { name: 'Change password' })
   await dialog.getByLabel('Current password').fill(who.password)
-  await dialog.getByLabel('New password', { exact: true }).fill(changed.password)
+  await dialog.getByLabel(/^New password/).fill(changed.password)
   await dialog.getByLabel('Confirm new password').fill(changed.password)
   await dialog.getByRole('button', { name: 'Change password' }).click()
 
@@ -64,7 +64,7 @@ test("an admin's reset ends the user's sessions, and only the new password signs
   await page.getByRole('button', { name: `Reset password for ${who.email}` }).click()
   const dialog = page.getByRole('dialog', { name: 'Reset password' })
   await expect(dialog).toContainText(`${who.email} will be signed out everywhere`)
-  await dialog.getByLabel('New password', { exact: true }).fill(reset.password)
+  await dialog.getByLabel(/^New password/).fill(reset.password)
   await dialog.getByLabel('Confirm new password').fill(reset.password)
   await dialog.getByRole('button', { name: 'Reset password' }).click()
   await expect(page.getByRole('dialog')).toHaveCount(0)

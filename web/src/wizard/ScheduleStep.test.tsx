@@ -148,7 +148,7 @@ describe('ScheduleStep summary', () => {
 
   it('reports name edits', () => {
     const p = setup()
-    fireEvent.change(screen.getByLabelText('Pipeline name'), { target: { value: 'nightly' } })
+    fireEvent.change(screen.getByLabelText('Pipeline name *'), { target: { value: 'nightly' } })
     expect(p.onName).toHaveBeenCalledWith('nightly')
   })
 })

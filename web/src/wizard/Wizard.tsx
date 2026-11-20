@@ -32,6 +32,7 @@ import { errorMessage, loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
 import { clearDraft, loadDraft, saveDraft } from './draft'
 import { columnsChoice, copiedColumns, toggled } from '../lib/columns'
+import { CheckIcon } from '../components/ActionIcons'
 import ErrorText from '../components/ErrorText'
 import BusyLabel from '../components/BusyLabel'
 import {
@@ -912,13 +913,30 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
 
   return (
     <form className="card form wizard" noValidate onSubmit={submit}>
+      {/* Every step by name, so the ones ahead are known before they are reached. Not links:
+          Next is the only way on, since it is what checks a step. */}
+      <ol className="steps" aria-label="Steps">
+        {STEPS.map((name, i) => (
+          <li
+            key={name}
+            className={i < step ? 'done' : undefined}
+            aria-current={i === step ? 'step' : undefined}
+          >
+            <span className="step-mark">{i < step ? <CheckIcon /> : i + 1}</span>
+            <span className="step-name">{name}</span>
+            {i < step && <span className="visually-hidden"> (done)</span>}
+          </li>
+        ))}
+      </ol>
       <div className="steps-head">
         <h2 ref={heading} tabIndex={-1}>
           {STEPS[step]}
         </h2>
-        <span className="crumb">
-          {stream && `${routeEndText(fromEnd)} → ${routeEndText(toEnd)} · `}step {step + 1}/{STEPS.length}
-        </span>
+        {stream && (
+          <span className="crumb">
+            {routeEndText(fromEnd)} → {routeEndText(toEnd)}
+          </span>
+        )}
       </div>
       {error && <ErrorText>{error}</ErrorText>}
       {connectionsLoaded && (sourceConns.length === 0 || destConns.length === 0) && (
@@ -1075,11 +1093,6 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
       )}
 
       <div className="actions">
-        {step > 0 && (
-          <button type="button" className="link" onClick={() => goTo(step - 1)}>
-            Back
-          </button>
-        )}
         {step < STEPS.length - 1 ? (
           <button type="submit" disabled={Boolean(why)} aria-describedby={why ? 'wizard-why' : undefined}>
             Next
@@ -1093,6 +1106,11 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
             <BusyLabel busy={creating} doing="Creating…">
               Create pipeline
             </BusyLabel>
+          </button>
+        )}
+        {step > 0 && (
+          <button type="button" className="link" onClick={() => goTo(step - 1)}>
+            Back
           </button>
         )}
         <button

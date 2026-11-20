@@ -7,7 +7,9 @@ export default function PipelineNew() {
   return (
     <div>
       <div className="page-head">
-        <Breadcrumb trail={[{ label: 'Pipelines', to: '/pipelines' }, { label: 'New pipeline' }]} />
+        <div className="titles">
+          <Breadcrumb trail={[{ label: 'Pipelines', to: '/pipelines' }, { label: 'New pipeline' }]} />
+        </div>
       </div>
       <Wizard onDone={() => navigate('/pipelines')} onCancel={() => navigate('/pipelines')} />
     </div>

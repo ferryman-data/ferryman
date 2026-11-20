@@ -228,6 +228,7 @@ export default function Alerts() {
 
       {error && <ErrorText>{error}</ErrorText>}
 
+      <h2 className="label">Channels</h2>
       <div className="list-card">
         <div className="table-filters">
           <div className="list-actions">
@@ -355,9 +356,9 @@ export default function Alerts() {
             <Select
               ariaLabel="Filter sent alerts by status"
               value={sentStatus}
-              placeholder="Any status"
+              placeholder="All statuses"
               options={[
-                { value: '', label: 'Any status' },
+                { value: '', label: 'All statuses' },
                 { value: 'failed', label: STATUS.failed[1] },
                 { value: 'pending', label: STATUS.pending[1] },
                 { value: 'sent', label: STATUS.sent[1] },
@@ -451,21 +452,27 @@ export default function Alerts() {
           asForm
           busy={busy}
           canConfirm={name.trim() !== '' && url.trim() !== ''}
+          why={name.trim() === '' ? 'Name the channel.' : 'Enter the webhook URL.'}
           error={createError}
           onConfirm={() => void create()}
           onCancel={() => setCreating(false)}
         >
           <label className="modal-typed">
-            <span>Name</span>
+            <span>
+              Name<span aria-hidden="true"> *</span>
+            </span>
             <input
               value={name}
               maxLength={100}
               onChange={(e) => setName(e.target.value)}
               placeholder="e.g. data-oncall"
+              required
             />
           </label>
           <label className="modal-typed">
-            <span>Webhook URL</span>
+            <span>
+              Webhook URL<span aria-hidden="true"> *</span>
+            </span>
             {/* A hook URL is a credential: whoever has it can post to the channel. */}
             <input
               type="password"
@@ -474,6 +481,7 @@ export default function Alerts() {
               value={url}
               onChange={(e) => setUrl(e.target.value)}
               placeholder="https://hooks.slack.com/services/…"
+              required
             />
           </label>
           <FieldHelp id="channel-url-help" text="https only. It is stored encrypted and never shown again." />
@@ -503,18 +511,22 @@ export default function Alerts() {
           danger={false}
           busy={busy}
           canConfirm={newUrl.trim() !== ''}
+          why="Enter the new webhook URL."
           asForm
           error={urlError}
           onConfirm={() => void saveUrl(changingUrl)}
           onCancel={() => setChangingUrl(null)}
         >
           <label className="modal-typed">
-            <span>New webhook URL</span>
+            <span>
+              New webhook URL<span aria-hidden="true"> *</span>
+            </span>
             <input
               type="password"
               autoComplete="off"
               value={newUrl}
               onChange={(e) => setNewUrl(e.target.value)}
+              required
             />
           </label>
         </ConfirmDialog>

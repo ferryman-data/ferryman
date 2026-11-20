@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import BehaviorStep from './BehaviorStep'
+import { withheldText } from './matrix'
 import type { CatalogOptions } from '../api/client'
 
 const options = {
@@ -111,8 +112,9 @@ describe('BehaviorStep interaction', () => {
   // UX-18: Next stayed dim with nothing marking the cursor (or the primary key) as required.
   it('marks the cursor as required', () => {
     setup({ readStrategy: 'INCREMENTAL' })
-    const tags = [...document.querySelectorAll('.req')].map((t) => t.parentElement?.textContent)
-    expect(tags).toEqual([expect.stringMatching(/^Cursor column/)])
+    expect(screen.getByText(/^Cursor column/)).toHaveTextContent('Cursor column *')
+    // The asterisk is hidden from assistive tech: the control says it.
+    expect(screen.getByRole('combobox', { name: 'Cursor column' })).toBeRequired()
   })
 
   // UX-19: CDC was offered with nothing about what the source database must provide.
@@ -216,11 +218,29 @@ describe('BehaviorStep groups', () => {
       writeReason: (v) => (v === 'APPEND' ? "destination doesn't support APPEND" : null),
     })
     const read = screen.getByRole('group', { name: 'Read strategy' })
-    expect(read).toHaveTextContent("Not offered here: INCREMENTAL (this table can't be read incrementally).")
+    // The option is named once; a reason that names it too is reworded.
+    expect(read).toHaveTextContent("Not offered here: INCREMENTAL: this table can't be read incrementally.")
     expect(screen.getByRole('group', { name: 'Write mode' })).toHaveTextContent(
-      "Not offered here: APPEND (destination doesn't support APPEND).",
+      "Not offered here: APPEND: the destination doesn't support it.",
     )
     expect(screen.getByRole('group', { name: 'Delete handling' })).not.toHaveTextContent('Not offered')
     expect(offered('read')).toEqual(['FULL_LOAD'])
+  })
+})
+
+describe('withheldText', () => {
+  it('names a hidden option once, whatever its reason says', () => {
+    expect(withheldText('REPLACE', 'REPLACE requires read strategy FULL_LOAD')).toBe(
+      'REPLACE needs read strategy FULL_LOAD.',
+    )
+    expect(
+      withheldText('HARD_DELETE', 'HARD_DELETE requires read strategy FULL_LOAD or CDC or CHANGE_TRACKING'),
+    ).toBe('HARD_DELETE needs read strategy FULL_LOAD, CDC or CHANGE_TRACKING.')
+    expect(withheldText('CHANGE_TRACKING', "source doesn't support CHANGE_TRACKING")).toBe(
+      "CHANGE_TRACKING: the source doesn't support it.",
+    )
+    expect(withheldText('CDC', 'this table has no change feed to read')).toBe(
+      'CDC: this table has no change feed to read.',
+    )
   })
 })

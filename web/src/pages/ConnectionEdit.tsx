@@ -47,9 +47,15 @@ function ConnectionEditPage({ id }: { id: string | undefined }) {
   return (
     <div>
       <div className="page-head">
-        <Breadcrumb
-          trail={[{ label: 'Connections', to: '/connections' }, { label: existing.name }, { label: 'Edit' }]}
-        />
+        <div className="titles">
+          <Breadcrumb
+            trail={[
+              { label: 'Connections', to: '/connections' },
+              { label: existing.name },
+              { label: 'Edit' },
+            ]}
+          />
+        </div>
       </div>
       <ConnectionForm
         catalog={catalog}
