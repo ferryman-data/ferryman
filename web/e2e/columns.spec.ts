@@ -33,7 +33,7 @@ test('a pipeline that leaves a column out copies the rest, and its edit form sho
 
   await expect(page.getByRole('heading', { level: 2, name: 'Schedule & review' })).toBeVisible()
   await expect(page.getByText('id, updated_at', { exact: true })).toBeVisible()
-  await page.getByRole('radio', { name: /^MANUAL/ }).check()
+  await page.getByRole('radio', { name: /^Manual/ }).check()
   await page.getByRole('textbox', { name: 'Pipeline name' }).fill(name)
   await expect(page.getByText('Pre-flight passed')).toBeVisible()
   await page.getByRole('button', { name: 'Create pipeline' }).click()

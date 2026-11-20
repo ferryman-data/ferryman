@@ -33,7 +33,7 @@ test('a pipeline built in the wizard runs and copies the table', async ({ page, 
 
   // Schedule & review
   await expect(page.getByRole('heading', { level: 2, name: 'Schedule & review' })).toBeVisible()
-  await page.getByRole('radio', { name: /^MANUAL/ }).check()
+  await page.getByRole('radio', { name: /^Manual/ }).check()
   await page.getByRole('textbox', { name: 'Pipeline name' }).fill(name)
   await expect(page.getByText('Pre-flight passed')).toBeVisible()
   await page.getByRole('button', { name: 'Create pipeline' }).click()

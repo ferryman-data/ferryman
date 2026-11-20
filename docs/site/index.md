@@ -133,4 +133,4 @@ A run goes through these steps, each one a status you see on the run in the web 
 
 Rows are first written to a staging table; the destination table's data changes only in the final merge (its structure is reconciled at the start of the run). Every write is keyed on the table's primary key, so a retried run never duplicates a row. Each pipeline can set its own retries and their delays; a worker that stops mid-run is noticed by its missing heartbeat, and its run is reclaimed and retried.
 
-Schedules are `FIXED_INTERVAL` (every N), `SLA_DRIVEN` (keep the data no staler than a target) or `MANUAL`. There are no cron expressions.
+Schedules are **Fixed interval** (every N; `FIXED_INTERVAL` in the API), **Freshness SLA** (keep the data no staler than a target; `SLA_DRIVEN`) or **Manual** (`MANUAL`). There are no cron expressions.

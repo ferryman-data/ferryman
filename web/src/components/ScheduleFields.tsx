@@ -15,6 +15,7 @@ import {
   formatSeconds,
   retryProblem,
   retryText,
+  scheduleTypeName,
   toSeconds,
 } from '../lib/schedule'
 
@@ -167,7 +168,7 @@ export default function ScheduleFields(p: Props) {
             onChange={() => p.onScheduleType(o.value)}
           />
           <span>
-            <span className="t mono">{o.value}</span>
+            <span className="t">{scheduleTypeName(o.value)}</span>
             <span className="d">{o.description}</span>
           </span>
         </label>

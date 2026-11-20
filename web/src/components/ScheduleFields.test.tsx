@@ -33,9 +33,11 @@ describe('ScheduleFields', () => {
     // L-24: MANUAL was filtered out and could be chosen nowhere, so editing a manual
     // pipeline showed no schedule selected at all.
     setup({ scheduleType: 'MANUAL' })
-    expect(screen.getByText('FIXED_INTERVAL')).toBeInTheDocument()
-    expect(screen.getByText('SLA_DRIVEN')).toBeInTheDocument()
-    expect(screen.getByRole('radio', { name: /MANUAL/ })).toBeChecked()
+    // In words, as the lists and a pipeline's page say them; never the enum's name.
+    expect(screen.getByText('Fixed interval')).toBeInTheDocument()
+    expect(screen.getByText('Freshness SLA')).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: /^Manual/ })).toBeChecked()
+    expect(screen.queryByText('MANUAL')).toBeNull()
     expect(screen.queryByText('Run every')).toBeNull()
   })
 
@@ -62,7 +64,7 @@ describe('ScheduleFields', () => {
 
   it('reports a schedule type change', () => {
     const p = setup()
-    fireEvent.click(screen.getByText('SLA_DRIVEN'))
+    fireEvent.click(screen.getByText('Freshness SLA'))
     expect(p.onScheduleType).toHaveBeenCalledWith('SLA_DRIVEN')
   })
 

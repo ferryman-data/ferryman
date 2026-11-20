@@ -477,9 +477,9 @@ describe('PipelineEditForm', () => {
     const update = vi.spyOn(api, 'updatePipeline').mockResolvedValue(pipeline())
     const onSaved = vi.fn()
     renderForm(pipeline(), onSaved)
-    await waitFor(() => expect(screen.getByText('SLA_DRIVEN')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText('Freshness SLA')).toBeTruthy())
 
-    fireEvent.click(screen.getByText('SLA_DRIVEN').closest('label')!.querySelector('input')!)
+    fireEvent.click(screen.getByText('Freshness SLA').closest('label')!.querySelector('input')!)
     // Both durations are settable — omitting them silently used the scheduler defaults.
     expect(screen.getByText(/no staler than/i)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '4h' }))
