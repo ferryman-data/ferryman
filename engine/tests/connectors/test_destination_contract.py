@@ -225,16 +225,21 @@ def _azuresql(request) -> Target:
     import pyodbc
 
     from ferryman.connectors.destinations.azure_sql import AzureSqlDestination
+    from ferryman.connectors.sqlserver import _SQL_SS_TIMESTAMPOFFSET, _datetimeoffset
 
     schema = f"c_{uuid.uuid4().hex[:12]}"
 
     def open_(autocommit=True):
-        return pyodbc.connect(
+        conn = pyodbc.connect(
             "DRIVER={ODBC Driver 18 for SQL Server};"
             f"SERVER={base['server']},{base['port']};DATABASE={base['database']};"
             f"UID={base['user']};PWD={{{base['password']}}};Encrypt=no;TrustServerCertificate=yes;",
             autocommit=autocommit,
         )
+        # As the engine's own connections read it: pyodbc has no decoder for datetimeoffset, and
+        # fails the whole fetch, which `query` below takes for a statement with no rows.
+        conn.add_output_converter(_SQL_SS_TIMESTAMPOFFSET, _datetimeoffset)
+        return conn
 
     def query(sql, *params):
         conn = open_()
