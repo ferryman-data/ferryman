@@ -239,6 +239,17 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
     missingRequired.length === 0 &&
     (!byCloud || Boolean(credentialId))
 
+  // Why the form can't be saved yet, on the line under its buttons, as the wizard says it.
+  const why = !connector
+    ? null
+    : !name.trim()
+      ? 'Name the connection.'
+      : missingRequired.length > 0
+        ? `Fill in ${props[missingRequired[0]]?.title ?? missingRequired[0]}.`
+        : byCloud && !credentialId
+          ? 'Choose a cloud credential.'
+          : null
+
   const save = async () => {
     setError(null)
     setBusy(true)
@@ -697,7 +708,7 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
             </p>
           )}
           <div className="actions">
-            <button type="submit" disabled={busy || !canSubmit}>
+            <button type="submit" disabled={busy || !canSubmit} aria-describedby={why ? 'cf-why' : undefined}>
               <BusyLabel busy={busy} doing="Saving…">
                 {editing ? 'Save changes' : 'Create connection'}
               </BusyLabel>
@@ -706,6 +717,11 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
               Cancel
             </button>
           </div>
+          {why && (
+            <p id="cf-why" className="muted small wizard-why">
+              {why}
+            </p>
+          )}
         </>
       )}
       {moving && (

@@ -40,6 +40,7 @@ export default function ChangePasswordDialog({ onClose }: Props) {
       asForm
       busy={busy}
       canConfirm={current !== '' && newPasswordReady(password, confirm)}
+      why={current === '' ? 'Enter your current password.' : newPasswordProblem(password, confirm)}
       error={error}
       onConfirm={() => void save()}
       onCancel={onClose}

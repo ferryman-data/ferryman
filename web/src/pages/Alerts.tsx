@@ -452,6 +452,7 @@ export default function Alerts() {
           asForm
           busy={busy}
           canConfirm={name.trim() !== '' && url.trim() !== ''}
+          why={name.trim() === '' ? 'Name the channel.' : 'Enter the webhook URL.'}
           error={createError}
           onConfirm={() => void create()}
           onCancel={() => setCreating(false)}
@@ -510,6 +511,7 @@ export default function Alerts() {
           danger={false}
           busy={busy}
           canConfirm={newUrl.trim() !== ''}
+          why="Enter the new webhook URL."
           asForm
           error={urlError}
           onConfirm={() => void saveUrl(changingUrl)}

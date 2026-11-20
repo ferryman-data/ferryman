@@ -302,6 +302,7 @@ export default function AdminUsers() {
           asForm
           busy={busy}
           canConfirm={email.trim() !== '' && newPasswordReady(password, passwordConfirm)}
+          why={email.trim() === '' ? 'Enter an email.' : newPasswordProblem(password, passwordConfirm)}
           error={createError}
           onConfirm={() => void create()}
           onCancel={() => setCreating(false)}
@@ -362,6 +363,7 @@ export default function AdminUsers() {
           danger={false}
           busy={busy}
           canConfirm={newPasswordReady(newPassword, confirmPassword)}
+          why={newPasswordProblem(newPassword, confirmPassword)}
           asForm
           error={resetError}
           onConfirm={() => void resetPassword(resetting)}

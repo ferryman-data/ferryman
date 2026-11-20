@@ -200,7 +200,11 @@ export default function ApiKeyNew() {
             One address or range per line. Empty, the key works from any address. You can change this later.
           </span>
           <div className="actions">
-            <button type="submit" disabled={busy || Boolean(why)} aria-describedby="key-why">
+            <button
+              type="submit"
+              disabled={busy || Boolean(why)}
+              aria-describedby={why ? 'key-why' : undefined}
+            >
               <BusyLabel busy={busy} doing="Creating…">
                 Create key
               </BusyLabel>
@@ -208,12 +212,12 @@ export default function ApiKeyNew() {
             <button type="button" className="link" onClick={() => navigate('/admin/api-keys')}>
               Cancel
             </button>
-            {why && (
-              <span id="key-why" className="muted small">
-                {why}
-              </span>
-            )}
           </div>
+          {why && (
+            <p id="key-why" className="muted small wizard-why">
+              {why}
+            </p>
+          )}
         </form>
       )}
       {created && <NewKeyDialog created={created} onDone={() => navigate('/admin/api-keys')} />}
