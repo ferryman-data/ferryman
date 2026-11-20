@@ -9,7 +9,7 @@ from typing import Any
 
 import psycopg2
 import psycopg2.errors
-from psycopg2 import extensions, sql
+from psycopg2 import errorcodes, extensions, sql
 from psycopg2.extras import (
     REPLICATION_LOGICAL,
     LogicalReplicationConnection,
@@ -336,16 +336,28 @@ class PostgresSource(BaseSource):
                 value, place = watermark
                 raise PipelineConfigError(f"The watermark, {_kind(value)}, isn't a value of {place}") from None
             col_names = None
-            for row in cur:
-                if col_names is None:
-                    # Named cursors only populate description after the first fetch.
-                    col_names = [desc.name for desc in cur.description]
-                yield Record(
-                    stream=stream,
-                    data=dict(zip(col_names, row)),
-                    extracted_at=datetime.now(timezone.utc),
-                    operation=operation,
-                )
+            try:
+                for row in cur:
+                    if col_names is None:
+                        # Named cursors only populate description after the first fetch.
+                        col_names = [desc.name for desc in cur.description]
+                    yield Record(
+                        stream=stream,
+                        data=dict(zip(col_names, row)),
+                        extracted_at=datetime.now(timezone.utc),
+                        operation=operation,
+                    )
+            except psycopg2.errors.DataError as exc:
+                # The source's own query failed on a value it holds (a view's cast): Postgres's
+                # message quotes it. The condition and where, never the value; no retry changes it.
+                try:
+                    condition = errorcodes.lookup(exc.pgcode).lower().replace("_", " ")
+                except KeyError:
+                    condition = "a value it can't read"
+                raise PipelineConfigError(
+                    f"Reading {stream} failed on a value it holds: {condition} (SQLSTATE {exc.pgcode}). Correct the "
+                    "row, or the view's definition, at the source"
+                ) from None
         finally:
             cur.close()
             # Ended here, not at close(): left open, the read's transaction held ACCESS SHARE on

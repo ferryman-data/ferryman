@@ -308,6 +308,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - The dispatcher leases deliveries and sends in order per channel and pipeline.
   - Only `alerts.headline` leaves Ferryman, never a traceback.
   - A `PipelineConfigError`'s message is that headline, so it names the file, row and column and the kind of value (`json_values._kind`), never the value.
+  - A source's read that fails on a value it holds (a view's cast) is a `CONFIG_ERROR` naming the stream and the condition or error number, raised `from None` (Postgres `_yield_rows`, SQL Server `extract`): the driver's message quotes the value.
   - Every send passes `check_url` and `check_endpoint`.
 - Record totals (`api/runs.py:_stats`) count successful runs only, summed by the server.
 - `GET /runs/{run_id}` returns a run as the lists do (`api/runs._serialize_page`): change one shape, change both.

@@ -50,6 +50,7 @@ class Source:
     put: Any  # (stream, rows) -> adds these rows, or replaces those with the same id
     typed: Any  # () -> stream: a table of one row, a column of each common kind
     changes: Any  # () -> Changes, or None: the source has no change read
+    unreadable: Any  # (value) -> (stream, options) whose read fails on a row holding value, or None
 
 
 @dataclass
@@ -170,6 +171,17 @@ def _postgres(request) -> Source:
             current=lambda: dict(run(cdc, ("SELECT id, name FROM public.c",))),
         )
 
+    def unreadable(value):
+        # A view whose conversion fails on one row: the read, not Ferryman, meets the value.
+        stream = f"v_{uuid.uuid4().hex[:10]}"
+        run(
+            config,
+            (f"CREATE TABLE public.{stream}_raw (id integer PRIMARY KEY, n text)",),
+            (f"INSERT INTO public.{stream}_raw VALUES (1, '1'), (2, %s)", value),
+            (f"CREATE VIEW public.{stream} AS SELECT id, n::integer AS n FROM public.{stream}_raw",),
+        )
+        return stream, None
+
     return Source(
         name="postgres",
         kind=PostgresSource,
@@ -183,6 +195,7 @@ def _postgres(request) -> Source:
         put=put,
         typed=typed,
         changes=changes,
+        unreadable=unreadable,
     )
 
 
@@ -270,6 +283,16 @@ def _azuresql(request) -> Source:
             current=lambda: dict(run(ct, (f"SELECT id, name FROM dbo.{stream}",))),
         )
 
+    def unreadable(value):
+        stream = f"v_{uuid.uuid4().hex[:10]}"
+        run(
+            config,
+            (f"CREATE TABLE dbo.{stream}_raw (id int NOT NULL PRIMARY KEY, n nvarchar(50))",),
+            (f"INSERT INTO dbo.{stream}_raw VALUES (1, N'1'), (2, ?)", value),
+            (f"CREATE VIEW dbo.{stream} AS SELECT id, CONVERT(int, n) AS n FROM dbo.{stream}_raw",),
+        )
+        return stream, None
+
     return Source(
         name="azuresql",
         kind=AzureSqlSource,
@@ -283,6 +306,7 @@ def _azuresql(request) -> Source:
         put=put,
         typed=typed,
         changes=changes,
+        unreadable=unreadable,
     )
 
 
@@ -371,6 +395,7 @@ def _delta(request) -> Source:
         put=put,
         typed=typed,
         changes=changes,
+        unreadable=lambda value: None,
     )
 
 
@@ -404,6 +429,18 @@ def _files(request) -> Source:
         )
         return stream
 
+    def unreadable(value):
+        # JSON Lines, typed from the newest _SAMPLE_FILES (CSV's columns are text, which any value
+        # fits): a file older than them holds text where they hold a whole number.
+        from ferryman.connectors.sources.azure_blob import _SAMPLE_FILES
+
+        stream = f"u_{uuid.uuid4().hex[:10]}"
+        blobs.put(f"{stream}/old.jsonl", json.dumps({"id": 0, "n": value}).encode(), NOW - timedelta(days=1))
+        for i in range(_SAMPLE_FILES):
+            body = json.dumps({"id": i + 1, "n": i}).encode()
+            blobs.put(f"{stream}/{i:03d}.jsonl", body, NOW - timedelta(hours=1) + timedelta(minutes=i))
+        return stream, {"file_format": "jsonl"}
+
     return Source(
         name="files",
         kind=AzureBlobSource,
@@ -417,6 +454,7 @@ def _files(request) -> Source:
         put=put,
         typed=typed,
         changes=lambda: None,
+        unreadable=unreadable,
     )
 
 
@@ -449,6 +487,17 @@ def _cosmos(request) -> Source:
         )
         return stream
 
+    def unreadable(value):
+        # A document older than the newest _SAMPLE_DOCUMENTS, which typed the property a whole number.
+        from ferryman.connectors.sources.azure_cosmos import _SAMPLE_DOCUMENTS
+
+        stream = f"u_{uuid.uuid4().hex[:10]}"
+        account.containers[stream] = FakeContainer(stream)
+        documents = account.containers[stream].documents
+        documents.append(_document("0", since - 1, n=value))
+        documents.extend(_document(str(i + 1), since + i, n=i) for i in range(_SAMPLE_DOCUMENTS))
+        return stream, None
+
     return Source(
         name="cosmos",
         kind=AzureCosmosSource,
@@ -462,6 +511,7 @@ def _cosmos(request) -> Source:
         put=put,
         typed=typed,
         changes=lambda: None,
+        unreadable=unreadable,
     )
 
 
@@ -487,7 +537,16 @@ class _Pipeline:
     # A pipeline of `source`'s, run as a worker runs it: a fresh connector each run, the
     # executor's own state and checkpoint, a destination that records.
     def __init__(
-        self, session, tenant, source: Source, stream, strategy, write_mode=WriteMode.MERGE, cap=None, config=None
+        self,
+        session,
+        tenant,
+        source: Source,
+        stream,
+        strategy,
+        write_mode=WriteMode.MERGE,
+        cap=None,
+        config=None,
+        options=None,
     ):
         self.session, self.source = session, source
         src = Connection(
@@ -506,8 +565,8 @@ class _Pipeline:
         read_config: dict = {}
         if strategy == ReadStrategy.INCREMENTAL:
             read_config["cursor_column"] = source.cursor
-        if source.options is not None:
-            read_config["options"] = source.options
+        if (options or source.options) is not None:
+            read_config["options"] = options or source.options
         self.pipeline = Pipeline(
             id=uuid.uuid4(),
             tenant_id=tenant.id,
@@ -706,7 +765,22 @@ def test_a_failed_reads_headline_carries_no_value(source, session, tenant, cap):
     session.commit()
     ran = pipeline.run()
     assert ran.run.status == RunStatus.CONFIG_ERROR, ran.run.error_message
-    assert value not in headline(ran.run.error_message)
+    # Not in the stored traceback either, shown on the run's page: the driver's error isn't chained.
+    assert value not in ran.run.error_message
+
+
+def test_a_value_the_read_fails_on_stays_out_of_the_headline(source, session, tenant):
+    # A row the source's own read can't take (a view's conversion; a row outside the sample that
+    # typed its column): the error goes out in alerts, so it names where, never the value.
+    value = "-".join(["SECRET", "4712"])
+    made = source.unreadable(value)
+    if made is None:
+        return
+    stream, options = made
+    ran = _Pipeline(session, tenant, source, stream, ReadStrategy.FULL_LOAD, options=options).run()
+    assert ran.run.status == RunStatus.CONFIG_ERROR, ran.run.error_message
+    # Not in the stored traceback either, shown on the run's page: the driver's error isn't chained.
+    assert value not in ran.run.error_message
 
 
 def test_every_source_is_in_this_suite():

@@ -113,6 +113,17 @@ def _read_columns(described) -> list[tuple[str, str]]:
     ]
 
 
+# SQL Server's errors for a value that doesn't convert that pyodbc raises as a ProgrammingError:
+# 8114, converting to a numeric type; 8115, an arithmetic overflow converting one.
+_VALUE_ERRORS = frozenset({"8114", "8115"})
+
+
+def _error_number(exc) -> str | None:
+    # SQL Server's error number, from the driver's message: "... (245) (SQLFetch)".
+    found = re.search(r"\((\d+)\) \(SQL\w+\)", str(exc.args[-1]) if exc.args else "")
+    return found.group(1) if found else None
+
+
 def _plain(dtype: str | None) -> str | None:
     # A read type as the SQL Server type it names.
     return dtype[: -len("(7)")] if dtype in _EXACT_TYPES else dtype
@@ -556,6 +567,23 @@ class AzureSqlSource(BaseSource):
         return described
 
     def extract(self, stream: str, state: dict | None) -> Iterator[Record]:
+        import pyodbc
+
+        try:
+            yield from self._extract(stream, state)
+        except (pyodbc.DataError, pyodbc.ProgrammingError) as exc:
+            # The source's own query failed on a value it holds (a view's CONVERT): SQL Server's
+            # message quotes it. Its error number and where, never the value; no retry changes it.
+            # A conversion fails as a DataError, or for some types as a ProgrammingError (8114).
+            number = _error_number(exc)
+            if isinstance(exc, pyodbc.ProgrammingError) and number not in _VALUE_ERRORS:
+                raise
+            raise PipelineConfigError(
+                f"Reading {stream} failed on a value it holds (SQL Server error {number}). Correct the row, or "
+                "the view's definition, at the source"
+            ) from None
+
+    def _extract(self, stream: str, state: dict | None) -> Iterator[Record]:
         if state is not None and "checkpoint" in state:
             yield from self._extract_changes(stream, state)
             return
