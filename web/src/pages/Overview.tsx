@@ -110,6 +110,7 @@ export default function Overview() {
       <div className="page-head">
         <div className="titles">
           <h1>Overview</h1>
+          <span className="subtitle">Rows moved and the latest runs across every pipeline.</span>
         </div>
       </div>
       {error && <ErrorText>{error}</ErrorText>}

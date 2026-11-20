@@ -228,6 +228,7 @@ export default function Alerts() {
 
       {error && <ErrorText>{error}</ErrorText>}
 
+      <h2 className="label">Channels</h2>
       <div className="list-card">
         <div className="table-filters">
           <div className="list-actions">
