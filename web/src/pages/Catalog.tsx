@@ -26,7 +26,7 @@ import { useErrorSlots } from '../lib/errorSlots'
 import { shortWhen, statusClass, statusLabel } from '../lib/runs'
 import { placeText, writesToText } from '../lib/target'
 import ErrorText from '../components/ErrorText'
-import { RestartIcon, SearchIcon } from '../components/ActionIcons'
+import { RefreshIcon, SearchIcon } from '../components/ActionIcons'
 import Tooltip from '../components/Tooltip'
 import { SkeletonBlock, SkeletonRows } from '../components/Skeleton'
 import DensityToggle from '../components/DensityToggle'
@@ -579,7 +579,7 @@ function PaneBar({
             aria-label={`Refresh ${name ?? title}`}
             onClick={onRefresh}
           >
-            <RestartIcon />
+            <RefreshIcon />
           </button>
         </Tooltip>
       </div>
