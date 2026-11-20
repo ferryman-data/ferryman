@@ -655,3 +655,94 @@ def test_a_pipeline_may_write_a_table_named_like_the_merges_own(snowflake_config
     finally:
         dest.close()
     assert _query(cfg, f'SELECT "id" FROM "{cfg["schema"]}"."_dr_latest"') == [(1,)]
+
+
+# Second review of #446 ---------------------------------------------------------------------------
+
+
+def test_a_json_number_with_an_exponent_is_written_without_one():
+    # PARSE_JSON makes 1.234567890123456789e0 a DOUBLE and drops digits (measured); plain, it is exact.
+    assert _staged("doc", JsonText('{"a": 1.234567890123456789e0, "b": "1e5"}'), "jsonb") == (
+        '{"a":1.234567890123456789,"b":"1e5"}'
+    )
+    assert _staged("doc", JsonText('{"a": 1.5}'), "json") == '{"a": 1.5}'  # nothing to rewrite: as it was
+    assert _staged("xs", [JsonText("[2.5E2]")], "jsonb[]") == "[[250]]"
+
+
+def test_cdc_array_elements_are_written_as_a_snapshots_are():
+    from datetime import timedelta
+
+    assert _staged("b", '{"\\\\x00ff"}', "bytea[]") == _staged("b", [b"\x00\xff"], "bytea[]") == '["00ff"]'
+    snapshot = [datetime(2024, 1, 2, 3, 4, 5, tzinfo=timezone(timedelta(hours=5)))]
+    assert _staged("t", '{"2024-01-01 22:04:05+00"}', "timestamp with time zone[]") == _staged(
+        "t", snapshot, "timestamp with time zone[]"
+    )
+    assert _staged("t", '{"2024-01-02 03:04:05"}', "timestamp without time zone[]") == '["2024-01-02T03:04:05"]'
+    assert _staged("t", "{infinity}", "timestamp without time zone[]") == '["infinity"]'
+
+
+def test_a_cdc_time_with_a_zone_is_written_as_a_snapshots_is():
+    from datetime import time, timedelta
+
+    snapshot = time(9, 30, tzinfo=timezone(timedelta(hours=2)))
+    assert _staged("t", "09:30:00+02", "time with time zone") == _staged("t", snapshot, "time with time zone")
+
+
+def test_reserved_names_are_checked_by_the_names_the_table_has_in_either_mode():
+    dest = SnowflakeDestination()
+    for names in ("upper_snake", "as_source"):
+        dest.target_options = {"names": names}
+        assert any("_dr_ prefix is reserved" in p for p in dest.name_problems(["_DR_SEQ"])), names
+    dest.target_options = {"names": "as_source"}
+    assert any("collides with a curated column" in p for p in dest.name_problems(["_extracted_at"]))
+    # In upper snake case it is EXTRACTED_AT, which collides with nothing.
+    dest.target_options = {"names": "upper_snake"}
+    assert dest.name_problems(["_extracted_at"]) == []
+
+
+def test_files_a_dead_run_left_on_the_worker_are_removed_and_a_live_runs_kept(tmp_path, monkeypatch):
+    import tempfile
+
+    from ferryman.connectors import local_staging
+    from ferryman.connectors.destinations.snowflake import _SPOOL_ROOT
+
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    live_dir, live_lock = local_staging.take(_SPOOL_ROOT, "_dr_staging_live")
+    crashed = tmp_path / _SPOOL_ROOT / "_dr_staging_dead-x"
+    crashed.mkdir()
+    (crashed / "rows.jsonl").write_text("{}")
+    try:
+        assert SnowflakeDestination().cleanup_stale_staging_tables([]) == 1
+        assert live_dir.exists() and not crashed.exists()
+    finally:
+        local_staging.release(live_dir, live_lock)
+
+
+def test_a_run_canceled_between_its_statements_commits_nothing(snowflake_config):
+    cfg = snowflake_config
+    _load(
+        cfg,
+        [_rec({"orderId": 1, "unitPrice": Decimal("1.00")})],
+        SourceSchema(stream="o", columns={"orderId": "integer", "unitPrice": "numeric(12,2)"}),
+    )
+    dest = _connect(cfg)
+    try:
+        dest.prepare_staging_table(
+            STAGING,
+            "ORDERS",
+            SourceSchema(stream="o", columns={"orderId": "integer", "unitPrice": "numeric(12,2)"}),
+            ["orderId"],
+        )
+        dest.write_staging(STAGING, iter([_rec({"orderId": 1, "unitPrice": Decimal("2.00")})]))
+        latest = dest._latest
+
+        def then_cancel(*args, **kwargs):
+            latest(*args, **kwargs)
+            dest.cancel()  # the claim lost while no statement ran
+
+        dest._latest = then_cancel
+        with pytest.raises(RuntimeError, match="canceled"):
+            dest.merge_to_final(STAGING, "ORDERS", ["orderId"], WriteMode.MERGE, DeleteStrategy.IGNORE)
+    finally:
+        dest.close()
+    assert _query(cfg, f"SELECT UNIT_PRICE FROM {cfg['schema']}.ORDERS") == [(Decimal("1.00"),)]

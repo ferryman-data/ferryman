@@ -131,14 +131,15 @@
 | `timestamp` | `TIMESTAMP_NTZ(9)` |
 | `timestamptz` | `TIMESTAMP_TZ(9)`, in UTC |
 | `time` | `TIME(9)` |
-| `json`, `jsonb`, arrays | `VARIANT` |
+| `json`, `jsonb`, arrays | `VARIANT`, each number written without an exponent, which Snowflake would store as a double |
 | `bytea` | `BINARY` |
 
 Every time keeps nine fractional digits, so none is cut (SQL Server's seven included). Keys compare exactly: `abc`, `ABC` and `abc ` are three keys. The table's primary key is declared, as Snowflake declares every key, without being enforced: Ferryman's merge is what keeps one row per key, and another writer can still add a second. A table whose declared key isn't the pipeline's (one made outside Ferryman, or after the pipeline's key changed) is checked once for two rows with one value of the key: with any, the run stops as a configuration error saying how many; without, the pipeline's key becomes the declared one, and the change is listed when it replaced another. Columns are nullable but for the key's and `_EXTRACTED_AT`: a NOT NULL left by an earlier key, or made by hand, is dropped.
 
 **How a run writes**
 
-- Each run stages its rows in a temporary table and a temporary stage of its own session, then merges them into the table in one transaction. Rows wait on the worker's disk (its temp directory) until 64 MiB have gathered, are uploaded (`PUT`), and are copied into the staging table in one `COPY INTO` when the merge begins. Temporary objects go with the session, so a run that dies leaves none behind and the next run's cleanup has nothing to remove.
+- Each run stages its rows in a temporary table and a temporary stage of its own session, then merges them into the table in one transaction. Rows wait on the worker's disk (its temp directory) until 64 MiB have gathered, are uploaded (`PUT`), and are copied into the staging table in one `COPY INTO` when the merge begins. Temporary objects go with the session, so a run that dies leaves none behind in Snowflake; the files it left on a worker's disk are removed by the next run's cleanup on that worker. A run canceled between its statements (its time limit passed, or its claim lost) rolls back rather than commit.
+- Sessions opt out of Snowflake's DML error logging (`OPT_OUT_ERROR_LOGGING`), so a table with `ERROR_LOGGING = TRUE` can't have a merge skip the rows it can't write and succeed.
 - Cancel stops the statement a run is waiting in (`SYSTEM$CANCEL_ALL_QUERIES` on its session), and its transaction rolls back.
 - On a column whose type changes, `REBUILD` always keeps the old column and adds a new one ([below](#when-source-columns-change)): Snowflake converts a column in place only to a wider type of the same kind, which Ferryman does as a widening. Text has no length, so it never widens, and every integer is `NUMBER(38,0)`, so `integer` to `bigint` changes nothing.
 - The Snowflake driver asks the cloud metadata services what it runs on, for its own telemetry; Ferryman turns that off by setting `SNOWFLAKE_DISABLE_PLATFORM_DETECTION=true` in the API's and workers' environment unless it is already set.

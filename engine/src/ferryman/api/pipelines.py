@@ -543,6 +543,10 @@ def create_pipeline(session, tenant_id, payload, acknowledged_by: str) -> dict:
     assert_not_its_source(src, src_row, dst, dst_row, payload.read_config, target_config, payload.stream)
     lock_database(session, dst, dst_row)
     _assert_target_free(session, dst, dst_row, target_config, payload.stream)
+    if dst.target_options:
+        # Stored with the defaults the request left out (Snowflake's names): the pipeline keeps
+        # the choice it was made with if a default changes, and its page shows it.
+        target_config = {**dst.target_options, **(target_config or {})}
 
     row = Pipeline(
         id=uuid.uuid4(),

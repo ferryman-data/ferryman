@@ -1,10 +1,6 @@
-import fcntl
 import itertools
 import json
-import os
 import re
-import shutil
-import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -14,6 +10,7 @@ from pathlib import Path
 from typing import cast
 
 from ferryman import cloud
+from ferryman.connectors import local_staging
 from ferryman.connectors.base import (
     BaseDestination,
     CatalogColumn,
@@ -44,7 +41,6 @@ _STAGING_PREFIX = "_dr_staging_"
 # Where each run stages its rows: a local Delta table of its own, under the worker's temp
 # directory (TMPDIR).
 _STAGING_ROOT = "ferryman-staging"
-_LOCK_FILE = ".lock"
 
 _CURATED_TS = "_extracted_at"
 _CURATED_DELETED = "_deleted_at"
@@ -708,13 +704,9 @@ class AzureBlobDestination(BaseDestination):
         from deltalake import DeltaTable
 
         self.drop_staging_table(staging_table)
-        root = Path(tempfile.gettempdir()) / _STAGING_ROOT
-        root.mkdir(parents=True, exist_ok=True)
-        path = Path(tempfile.mkdtemp(prefix=f"{staging_table}-", dir=root))
         # Held until the run lets the directory go, and released by the kernel if the process
         # dies: the precise in-use test for another worker's cleanup on this host.
-        lock = os.open(path / _LOCK_FILE, os.O_CREAT | os.O_RDWR, 0o600)
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        path, lock = local_staging.take(_STAGING_ROOT, staging_table)
         schema = pa.schema(
             [pa.field(c, t) for c, t in columns.items()]
             + [
@@ -1142,41 +1134,14 @@ class AzureBlobDestination(BaseDestination):
         )
 
     def cleanup_stale_staging_tables(self, active_pipeline_ids: list[str]) -> int:
-        # Another run's staging left on this host by a crash: removed unless its pipeline is
-        # active or its run still holds the directory's lock.
-        active = {pid.replace("-", "") for pid in active_pipeline_ids}
-        mine = {s.path for s in self._stages.values()}
-        root = Path(tempfile.gettempdir()) / _STAGING_ROOT
-        removed = 0
-        for path in root.iterdir() if root.is_dir() else ():
-            name = path.name
-            if path in mine or not name.startswith(_STAGING_PREFIX):
-                continue
-            if name[len(_STAGING_PREFIX) :].split("-", 1)[0] in active:
-                continue
-            try:
-                lock = os.open(path / _LOCK_FILE, os.O_RDWR)
-            except FileNotFoundError:
-                lock = None
-            try:
-                if lock is not None:
-                    try:
-                        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    except BlockingIOError:
-                        continue
-                shutil.rmtree(path, ignore_errors=True)
-                removed += 1
-            finally:
-                if lock is not None:
-                    os.close(lock)
-        return removed
+        # Another run's staging left on this host by a crash (local_staging.remove_stale).
+        return local_staging.remove_stale(_STAGING_ROOT, active_pipeline_ids, {s.path for s in self._stages.values()})
 
     def drop_staging_table(self, staging_table: str) -> None:
         stage = self._stages.pop(staging_table, None)
         if stage is None:
             return
-        shutil.rmtree(stage.path, ignore_errors=True)
-        os.close(stage.lock)
+        local_staging.release(stage.path, stage.lock)
 
     def drop_final_table(self, stream: str) -> None:
         # Every blob under the table's folder, only when it is a Delta table.

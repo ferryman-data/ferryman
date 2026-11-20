@@ -3,13 +3,14 @@ import logging
 import math
 import os
 import re
-import tempfile
+import threading
 import uuid
 from collections.abc import Iterator
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timezone
 from decimal import Decimal
 from typing import Any
 
+from ferryman.connectors import local_staging
 from ferryman.connectors.base import (
     BaseDestination,
     CatalogColumn,
@@ -54,6 +55,11 @@ _MAX_SCALE = 37
 # of a second or more, so a batch of rows each (FERRYMAN_BATCH_SIZE, 1,000 by default) made a large
 # load thousands of them.
 _SPOOL_BYTES = 64 * 1024 * 1024
+# Where a run's files wait on the worker's disk: a locked directory per run (local_staging).
+_SPOOL_ROOT = "ferryman-snowflake"
+# A JSON number written with an exponent, which PARSE_JSON stores as a DOUBLE (measured:
+# 1.234567890123456789e0 reads back as 1.234567890123457e+00).
+_EXPONENT = re.compile(r"[0-9][eE][+-]?[0-9]")
 _INTEGER_TYPES = ("smallint", "integer", "bigint")
 
 
@@ -212,7 +218,7 @@ def _json(value) -> str:
     if value is None:
         return "null"
     if isinstance(value, JsonText):
-        return str(value)
+        return _plain_numbers(value)
     if isinstance(value, bool):
         return "true" if value else "false"
     if isinstance(value, int):
@@ -226,7 +232,23 @@ def _json(value) -> str:
         return "[" + ",".join(_json(v) for v in value) + "]"
     if isinstance(value, dict):
         return "{" + ",".join(f"{json.dumps(str(k))}:{_json(v)}" for k, v in value.items()) + "}"
+    if isinstance(value, datetime) and value.tzinfo is not None:
+        # One instant, one text: a snapshot's offset is the session's, CDC's the server's.
+        value = value.astimezone(timezone.utc)
     return json.dumps(_text(value))
+
+
+def _plain_numbers(text: str) -> str:
+    # JSON text with every number written without an exponent, which PARSE_JSON keeps exactly
+    # (as a decimal) where it makes one with an exponent a DOUBLE. Text with none is kept as it is;
+    # text that isn't JSON is left for PARSE_JSON to refuse.
+    if not _EXPONENT.search(text):
+        return str(text)
+    try:
+        parsed = json.loads(text, parse_float=Decimal)
+    except ValueError:
+        return str(text)
+    return _json(parsed)
 
 
 def _element(raw: str, element_type: str):
@@ -241,6 +263,24 @@ def _element(raw: str, element_type: str):
         return raw in ("t", "true")
     if element_type in ("json", "jsonb"):
         return JsonText(raw)
+    if element_type == "bytea":
+        # \x and its hex, where a snapshot reads bytes.
+        return bytes.fromhex(raw[2:]) if raw.startswith("\\x") else raw
+    return _clock(raw, element_type)
+
+
+def _clock(raw: str, pg_type: str):
+    # Postgres's text of a date or time (2024-01-02 03:04:05+00, 09:30:00+02), which CDC carries,
+    # as the value a snapshot reads; any other text (infinity) as it is.
+    try:
+        if pg_type.startswith("timestamp"):
+            return datetime.fromisoformat(raw)
+        if pg_type.startswith("time"):
+            return time.fromisoformat(raw)
+        if pg_type == "date":
+            return date.fromisoformat(raw)
+    except ValueError:
+        pass
     return raw
 
 
@@ -305,14 +345,17 @@ def _staged(column: str, value, pg_type: str) -> str | None:
     if value is None:
         text = None
     elif t in ("json", "jsonb"):
-        text = value if isinstance(value, str) else _json(value)
+        text = _plain_numbers(value) if isinstance(value, str) else _json(value)
     elif t.endswith("[]"):
         if isinstance(value, str) and not isinstance(value, JsonText):
             try:
                 value = _pg_array(value, t[:-2])
             except (ValueError, ArithmeticError):
                 raise PipelineConfigError(f"A value of column {column} isn't a {pg_type} array") from None
-        text = value if isinstance(value, JsonText) else _json(value)
+        text = _json(value)
+    elif t.startswith("time") and "with time zone" in t and isinstance(value, str):
+        # Kept as text (VARCHAR), so CDC's 09:30:00+02 is written as a snapshot's 09:30:00+02:00.
+        text = _text(_clock(value, t))
     elif t == "bytea" and isinstance(value, str) and value.startswith("\\x"):
         text = value[2:]
     else:
@@ -484,6 +527,9 @@ class SnowflakeDestination(BaseDestination):
         # table, the temporary stage its files go through and the next row's sequence.
         self._stages: dict[str, dict] = {}
         self._canceled = False
+        # Held by cancel() and around a COMMIT, so a cancel either comes before the commit and
+        # stops it, or after it has committed (_commit).
+        self._commit_lock = threading.Lock()
         self._latest_ident = ""
 
     # Names -------------------------------------------------------------------------------------
@@ -501,9 +547,21 @@ class SnowflakeDestination(BaseDestination):
         return (upper_snake(name) or name) if self._upper() else name
 
     def name_problems(self, columns) -> list[str]:
-        if not self._upper():
-            return []
         problems: list[str] = []
+        curated = set(self._curated())
+        for column in columns:
+            # Any case: Snowflake holds the unquoted staging columns in upper case (_DR_SEQ).
+            if column.lower().startswith("_dr_"):
+                problems.append(
+                    f"source has a column named {column}; the _dr_ prefix is reserved for Ferryman's staging columns"
+                )
+            elif self.column_name(column) in curated:
+                problems.append(
+                    f"source has a column named {column}, which collides with a curated "
+                    f"column Ferryman writes to the final table"
+                )
+        if not self._upper():
+            return problems
         seen: dict[str, str] = {}
         for column in columns:
             out = upper_snake(column)
@@ -574,7 +632,13 @@ class SnowflakeDestination(BaseDestination):
                 enable_server_session_keep_alive_auto_detection=False,
                 # The account's zone is the default (America/Los_Angeles on a trial): UTC, so a
                 # zoned time is stored and compared as one instant whatever the account says.
-                session_parameters={"TIMEZONE": "UTC", "QUOTED_IDENTIFIERS_IGNORE_CASE": False},
+                # A table with ERROR_LOGGING = TRUE would have a MERGE skip the rows it can't write
+                # and succeed; opted out, the statement fails (measured: a session parameter).
+                session_parameters={
+                    "TIMEZONE": "UTC",
+                    "QUOTED_IDENTIFIERS_IGNORE_CASE": False,
+                    "OPT_OUT_ERROR_LOGGING": True,
+                },
             )
         except snowflake.connector.errors.DatabaseError as exc:
             # A refused sign-in (390xxx) is the connection's to fix; its message names no secret.
@@ -614,7 +678,8 @@ class SnowflakeDestination(BaseDestination):
         # Safe from another thread (the connector's connections may be shared between threads):
         # every query of this session stops, and the call the run's thread is in raises.
         # Staged rows wait on the worker's disk between uploads, so a run also stops before its next.
-        self._canceled = True
+        with self._commit_lock:
+            self._canceled = True
         conn = self._conn
         if conn is None or conn.session_id is None:
             return
@@ -623,9 +688,20 @@ class SnowflakeDestination(BaseDestination):
         except Exception:
             log.warning("Could not cancel the Snowflake session's queries", exc_info=True)
 
+    def _commit(self) -> None:
+        # A run canceled between its statements (its claim lost while none was running) rolls
+        # back rather than commit over a newer run's rows.
+        with self._commit_lock:
+            if self._canceled:
+                self._run("ROLLBACK")
+                raise RuntimeError("The Snowflake write was canceled")
+            self._run("COMMIT")
+
     def close(self) -> None:
         for info in self._stages.values():
             self._discard_spool(info)
+            local_staging.release(info["dir"], info["lock"])
+        self._stages.clear()
         if self._conn is not None:
             try:
                 self._conn.close()
@@ -717,18 +793,7 @@ class SnowflakeDestination(BaseDestination):
         primary_key_columns: list[str],
         type_change: TypeChangePolicy = TypeChangePolicy.STOP,
     ) -> SchemaChanges:
-        for column in current_schema.columns:
-            # Any case: Snowflake holds the unquoted staging columns in upper case (_DR_SEQ).
-            if column.lower().startswith("_dr_"):
-                raise PipelineConfigError(
-                    f"source has a column named {column}; the _dr_ prefix is reserved for Ferryman's staging columns"
-                )
-        for curated in ("_extracted_at", "_deleted_at"):
-            if curated in current_schema.columns:
-                raise PipelineConfigError(
-                    f"source has a column named {curated}, which collides with a curated "
-                    f"column Ferryman writes to the final table"
-                )
+        # Reserved names too, by the names the table has (name_problems), as pre-flight checks them.
         problems = self.name_problems(current_schema.columns)
         if problems:
             raise PipelineConfigError("; ".join(problems))
@@ -750,7 +815,14 @@ class SnowflakeDestination(BaseDestination):
         ]
         self._run(f"CREATE OR REPLACE TEMPORARY TABLE {staging} ({', '.join(defs)})")
         self._run(f"CREATE OR REPLACE TEMPORARY STAGE {self._ident(self._schema, stage)}")
+        earlier = self._stages.pop(staging_table, None)
+        if earlier is not None:
+            self._discard_spool(earlier)
+            local_staging.release(earlier["dir"], earlier["lock"])
+        spool_dir, spool_lock = local_staging.take(_SPOOL_ROOT, staging_table)
         self._stages[staging_table] = {
+            "dir": spool_dir,
+            "lock": spool_lock,
             "stage": stage,
             "columns": list(current_schema.columns),
             "types": dict(current_schema.columns),
@@ -902,8 +974,8 @@ class SnowflakeDestination(BaseDestination):
         types: dict[str, str] = info["types"]
         for record in records:
             if info["spool"] is None:
-                fd, path = tempfile.mkstemp(prefix="ferryman-", suffix=".jsonl")
-                info["spool"] = (os.fdopen(fd, "w", encoding="utf-8"), path)
+                path = os.path.join(info["dir"], f"{uuid.uuid4().hex}.jsonl")
+                info["spool"] = (open(path, "w", encoding="utf-8"), path)
                 info["spooled"] = 0
             info["seq"] += 1
             row = {c: _staged(c, record.data.get(c), types[c]) for c in columns}
@@ -923,10 +995,7 @@ class SnowflakeDestination(BaseDestination):
         info["spool"] = None
         try:
             out.close()
-            # The stage keeps the file's name: one of its own, never reused.
-            target = os.path.join(os.path.dirname(path), f"{uuid.uuid4().hex}.jsonl")
-            os.replace(path, target)
-            path = target
+            # The stage keeps the file's name: one of its own (a uuid), never reused.
             stage = self._ident(self._schema, info["stage"])
             self._run(f"PUT {_literal('file://' + path)} @{stage} AUTO_COMPRESS = TRUE OVERWRITE = TRUE")
             info["uploaded"] += 1
@@ -1140,9 +1209,10 @@ class SnowflakeDestination(BaseDestination):
                     f"UPDATE {final} f SET {_qi(deleted)} = CURRENT_TIMESTAMP() WHERE f.{_qi(deleted)} IS NULL "
                     f"AND NOT EXISTS (SELECT 1 FROM {self._latest_table} l WHERE {self._match(pk)})"
                 )
-            self._run("COMMIT")
+            self._commit()
         except BaseException:
-            self._run("ROLLBACK")
+            if self._conn is not None:
+                self._run("ROLLBACK")
             raise
         if refill:
             self._clear_marks(schema, table, refill)
@@ -1289,9 +1359,10 @@ class SnowflakeDestination(BaseDestination):
                 )
             if full_snapshot and refill:
                 updated += self._refill(final, refill, data, pk)
-            self._run("COMMIT")
+            self._commit()
         except BaseException:
-            self._run("ROLLBACK")
+            if self._conn is not None:
+                self._run("ROLLBACK")
             raise
         if full_snapshot and refill:
             self._clear_marks(schema, table, refill)
@@ -1306,8 +1377,9 @@ class SnowflakeDestination(BaseDestination):
     # Cleanup -----------------------------------------------------------------------------------
 
     def cleanup_stale_staging_tables(self, active_pipeline_ids: list[str]) -> int:
-        # Staging is temporary: a run that died left nothing, its session's tables went with it.
-        return 0
+        # Staging in Snowflake is temporary, gone with a dead run's session; what one left on this
+        # host's disk is removed unless its run still holds it (local_staging.remove_stale).
+        return local_staging.remove_stale(_SPOOL_ROOT, active_pipeline_ids, {i["dir"] for i in self._stages.values()})
 
     def drop_staging_table(self, staging_table: str) -> None:
         # Only what this session made: another session's temporary objects went with it, and a
@@ -1316,6 +1388,7 @@ class SnowflakeDestination(BaseDestination):
         if info is None:
             return
         self._discard_spool(info)
+        local_staging.release(info["dir"], info["lock"])
         self._run(f"DROP TABLE IF EXISTS {self._ident(self._schema, staging_table)}")
         self._run(f"DROP STAGE IF EXISTS {self._ident(self._schema, info['stage'])}")
 
