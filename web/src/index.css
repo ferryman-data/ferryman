@@ -488,6 +488,8 @@ button {
   line-height: var(--lh-base);
   font-weight: var(--fw-medium);
   white-space: nowrap;
+  /* A link can be one (a pipeline page's Edit), as a primary button can. */
+  text-decoration: none;
 }
 .btn-secondary:hover,
 .login-card .login-switch:hover,

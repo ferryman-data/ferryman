@@ -42,7 +42,7 @@ test('a pipeline built in the wizard runs and copies the table', async ({ page, 
   await expect(page.getByRole('heading', { level: 1, name: 'Pipelines' })).toBeVisible()
   await page.getByRole('link', { name, exact: true }).click()
   await expect(page.getByRole('heading', { level: 1, name: new RegExp(name) })).toBeVisible()
-  await page.getByRole('button', { name: `Run ${name} now` }).click()
+  await page.getByRole('button', { name: 'Run now', exact: true }).click()
 
   // The page polls while the run is in flight; the run reads and writes every source row.
   const run = page.getByRole('row').filter({ hasText: 'Succeeded' }).first()

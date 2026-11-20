@@ -41,7 +41,7 @@ test('a pipeline that leaves a column out copies the rest, and its edit form sho
   await expect(page.getByRole('heading', { level: 1, name: 'Pipelines' })).toBeVisible()
   await page.getByRole('link', { name, exact: true }).click()
   await expect(page.getByRole('heading', { level: 1, name: new RegExp(name) })).toBeVisible()
-  await page.getByRole('button', { name: `Run ${name} now` }).click()
+  await page.getByRole('button', { name: 'Run now', exact: true }).click()
   const run = page.getByRole('row').filter({ hasText: 'Succeeded' }).first()
   await expect(run).toBeVisible({ timeout: 60_000 })
   expect(Number(await run.locator('[data-label="Extract"]').innerText())).toBeGreaterThan(0)

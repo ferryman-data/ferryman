@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { api, type Pipeline } from '../api/client'
 import { useToast } from '../toast/ToastContext'
 import { DisableIcon, EnableIcon } from './ActionIcons'
@@ -12,6 +12,10 @@ interface Props {
   pipeline: Pipeline
   onChanged: () => void
   onDeleted?: () => void
+  // On the pipeline's own page, whose heading has room for words: Run now is a named primary
+  // button at the end, after `children` (the page's Edit). In a row every action stays an icon.
+  labeled?: boolean
+  children?: ReactNode
 }
 
 // Run is a circled triangle so it stays distinct from the bare triangle used to
@@ -35,7 +39,7 @@ const ResumeIcon = () => (
   </svg>
 )
 
-export default function PipelineActions({ pipeline, onChanged, onDeleted }: Props) {
+export default function PipelineActions({ pipeline, onChanged, onDeleted, labeled, children }: Props) {
   const [busy, setBusy] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const [dropTable, setDropTable] = useState(false)
@@ -66,6 +70,15 @@ export default function PipelineActions({ pipeline, onChanged, onDeleted }: Prop
     }
   }
 
+  const run = () => void act(() => api.triggerRun(pipeline.id), 'run queued')
+
+  const runNow = (
+    <button type="button" className="btn" disabled={busy} onClick={run}>
+      <RunIcon />
+      Run now
+    </button>
+  )
+
   const confirmDelete = async () => {
     setBusy(true)
     setModalError(null)
@@ -94,17 +107,19 @@ export default function PipelineActions({ pipeline, onChanged, onDeleted }: Prop
       <div className="row-actions">
         {canOperate && (
           <>
-            <Tooltip text="Run now" reason={blocked}>
-              <button
-                type="button"
-                className="btn-icon act-run"
-                disabled={busy}
-                aria-label={`Run ${pipeline.name} now`}
-                onClick={() => void act(() => api.triggerRun(pipeline.id), 'run queued')}
-              >
-                <RunIcon />
-              </button>
-            </Tooltip>
+            {!labeled && (
+              <Tooltip text="Run now" reason={blocked}>
+                <button
+                  type="button"
+                  className="btn-icon act-run"
+                  disabled={busy}
+                  aria-label={`Run ${pipeline.name} now`}
+                  onClick={run}
+                >
+                  <RunIcon />
+                </button>
+              </Tooltip>
+            )}
             <Tooltip text={toggleLabel} reason={blocked}>
               <button
                 type="button"
@@ -151,6 +166,17 @@ export default function PipelineActions({ pipeline, onChanged, onDeleted }: Prop
             }}
           />
         )}
+        {labeled && children}
+        {labeled &&
+          canOperate &&
+          // Its name is on it, so it takes a tooltip only to say why it can't run.
+          (blocked ? (
+            <Tooltip text="Run now" reason={blocked}>
+              {runNow}
+            </Tooltip>
+          ) : (
+            runNow
+          ))}
       </div>
       {confirming && (
         <ConfirmDialog

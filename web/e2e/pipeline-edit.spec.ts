@@ -11,7 +11,7 @@ test("a pipeline's edit form saves a new schedule and retries, shown on its page
   const schedule = page.getByRole('region', { name: 'Schedule' })
   await expect(schedule).toContainText('Manual')
 
-  await page.getByRole('link', { name: 'Edit pipeline' }).click()
+  await page.getByRole('link', { name: 'Edit', exact: true }).click()
   await expect(page.getByRole('heading', { level: 1, name: new RegExp(name) })).toBeVisible()
   await expect(page.getByRole('radio', { name: /^Manual/ })).toBeChecked()
   await page.getByRole('radio', { name: /^Fixed interval/ }).check()
