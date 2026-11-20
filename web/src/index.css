@@ -2207,20 +2207,6 @@ table.grid td.last-run {
 }
 
 /* Section-label tag for a choice the step can't continue without (UX-18). */
-.req {
-  display: inline-flex;
-  align-items: center;
-  height: 20px;
-  margin-left: var(--space-2);
-  padding: 0 var(--space-2);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  font-size: var(--fs-sm);
-  line-height: var(--lh-sm);
-  font-weight: var(--fw-regular);
-  color: var(--text-2);
-  vertical-align: middle;
-}
 .wizard-why {
   margin: 0;
 }

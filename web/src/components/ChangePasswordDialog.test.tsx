@@ -11,9 +11,9 @@ const show = (onClose = vi.fn(), passwordChanged = vi.fn()) => {
 }
 
 const fill = (current: string, password: string, confirm: string) => {
-  fireEvent.change(screen.getByLabelText('Current password'), { target: { value: current } })
-  fireEvent.change(screen.getByLabelText('New password'), { target: { value: password } })
-  fireEvent.change(screen.getByLabelText('Confirm new password'), { target: { value: confirm } })
+  fireEvent.change(screen.getByLabelText('Current password *'), { target: { value: current } })
+  fireEvent.change(screen.getByLabelText('New password *'), { target: { value: password } })
+  fireEvent.change(screen.getByLabelText('Confirm new password *'), { target: { value: confirm } })
 }
 
 const submit = () => screen.getByRole('button', { name: 'Change password' })
@@ -49,7 +49,7 @@ describe('ChangePasswordDialog', () => {
     fill('wrong', 'a-new-password', 'a-new-password')
     fireEvent.click(submit())
     expect(await screen.findByRole('alert')).toHaveTextContent('Your current password is incorrect')
-    expect(screen.getByLabelText('Current password')).toHaveValue('wrong')
+    expect(screen.getByLabelText('Current password *')).toHaveValue('wrong')
     expect(onClose).not.toHaveBeenCalled()
     expect(passwordChanged).not.toHaveBeenCalled()
   })

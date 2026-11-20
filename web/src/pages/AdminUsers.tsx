@@ -307,26 +307,40 @@ export default function AdminUsers() {
           onCancel={() => setCreating(false)}
         >
           <label className="modal-typed">
-            <span>Email</span>
+            <span>
+              Email<span aria-hidden="true"> *</span>
+            </span>
             {/* users.email is 320 characters, as schemas.Email allows. */}
-            <input type="email" value={email} maxLength={320} onChange={(e) => setEmail(e.target.value)} />
+            <input
+              type="email"
+              value={email}
+              maxLength={320}
+              onChange={(e) => setEmail(e.target.value)}
+              required
+            />
           </label>
           <label className="modal-typed">
-            <span>Initial password</span>
+            <span>
+              Initial password<span aria-hidden="true"> *</span>
+            </span>
             <input
               type="password"
               autoComplete="new-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
+              required
             />
           </label>
           <label className="modal-typed">
-            <span>Confirm initial password</span>
+            <span>
+              Confirm initial password<span aria-hidden="true"> *</span>
+            </span>
             <input
               type="password"
               autoComplete="new-password"
               value={passwordConfirm}
               onChange={(e) => setPasswordConfirm(e.target.value)}
+              required
             />
           </label>
           <p className="muted small">{newPasswordNote(password, passwordConfirm)}</p>
@@ -354,21 +368,27 @@ export default function AdminUsers() {
           onCancel={() => setResetting(null)}
         >
           <label className="modal-typed">
-            <span>New password</span>
+            <span>
+              New password<span aria-hidden="true"> *</span>
+            </span>
             <input
               type="password"
               autoComplete="new-password"
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
+              required
             />
           </label>
           <label className="modal-typed">
-            <span>Confirm new password</span>
+            <span>
+              Confirm new password<span aria-hidden="true"> *</span>
+            </span>
             <input
               type="password"
               autoComplete="new-password"
               value={confirmPassword}
               onChange={(e) => setConfirmPassword(e.target.value)}
+              required
             />
           </label>
           <p className="muted small">{newPasswordNote(newPassword, confirmPassword)}</p>

@@ -187,7 +187,7 @@ export default function BehaviorStep(p: Props) {
       {p.readStrategy === 'INCREMENTAL' && (
         <label>
           <span>
-            Cursor column <span className="req">Required</span>
+            Cursor column<span aria-hidden="true"> *</span>
           </span>
           <Select
             value={p.cursorColumn}

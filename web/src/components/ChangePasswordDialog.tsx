@@ -45,30 +45,39 @@ export default function ChangePasswordDialog({ onClose }: Props) {
       onCancel={onClose}
     >
       <label className="modal-typed">
-        <span>Current password</span>
+        <span>
+          Current password<span aria-hidden="true"> *</span>
+        </span>
         <input
           type="password"
           autoComplete="current-password"
           value={current}
           onChange={(e) => setCurrent(e.target.value)}
+          required
         />
       </label>
       <label className="modal-typed">
-        <span>New password</span>
+        <span>
+          New password<span aria-hidden="true"> *</span>
+        </span>
         <input
           type="password"
           autoComplete="new-password"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
+          required
         />
       </label>
       <label className="modal-typed">
-        <span>Confirm new password</span>
+        <span>
+          Confirm new password<span aria-hidden="true"> *</span>
+        </span>
         <input
           type="password"
           autoComplete="new-password"
           value={confirm}
           onChange={(e) => setConfirm(e.target.value)}
+          required
         />
       </label>
       <p className="muted small">{newPasswordNote(password, confirm)}</p>

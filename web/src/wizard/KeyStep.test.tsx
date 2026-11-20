@@ -22,8 +22,7 @@ describe('KeyStep', () => {
   // UX-18: Next stayed dim with nothing marking the primary key as required.
   it('marks the primary key as required', () => {
     setup()
-    const tags = [...document.querySelectorAll('.req')].map((t) => t.parentElement?.textContent)
-    expect(tags).toEqual([expect.stringMatching(/^Primary key/)])
+    expect(screen.getByText(/^Primary key/)).toHaveTextContent('Primary key — the dedup key *')
   })
 
   it('lists every column with its type', () => {

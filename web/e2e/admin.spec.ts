@@ -20,7 +20,7 @@ test('a role is made on its own page, then given to a new user from a dialog', a
   await page.getByRole('button', { name: 'New user' }).click()
   const dialog = page.getByRole('dialog', { name: 'New user' })
   await dialog.getByRole('textbox', { name: 'Email' }).fill(email)
-  await dialog.getByLabel('Initial password', { exact: true }).fill('e2e-password')
+  await dialog.getByLabel(/^Initial password/).fill('e2e-password')
   await dialog.getByLabel('Confirm initial password').fill('e2e-password')
   await dialog.getByRole('combobox', { name: 'Role' }).click()
   await page.getByRole('option', { name: role }).click()

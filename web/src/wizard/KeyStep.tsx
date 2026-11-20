@@ -30,7 +30,7 @@ export default function KeyStep(p: Props) {
   return (
     <div className="key-field">
       <div className="label">
-        Primary key — the dedup key <span className="req">Required</span>
+        Primary key — the dedup key<span aria-hidden="true"> *</span>
       </div>
       {p.state === 'loading' && (
         <div role="status">

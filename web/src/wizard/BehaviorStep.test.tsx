@@ -111,8 +111,7 @@ describe('BehaviorStep interaction', () => {
   // UX-18: Next stayed dim with nothing marking the cursor (or the primary key) as required.
   it('marks the cursor as required', () => {
     setup({ readStrategy: 'INCREMENTAL' })
-    const tags = [...document.querySelectorAll('.req')].map((t) => t.parentElement?.textContent)
-    expect(tags).toEqual([expect.stringMatching(/^Cursor column/)])
+    expect(screen.getByText(/^Cursor column/)).toHaveTextContent('Cursor column *')
   })
 
   // UX-19: CDC was offered with nothing about what the source database must provide.

@@ -102,7 +102,9 @@ export default function ApiKeyNew() {
         >
           {formError && <ErrorText>{formError}</ErrorText>}
           <label>
-            Name
+            <span>
+              Name<span aria-hidden="true"> *</span>
+            </span>
             <input
               value={name}
               onChange={(e) => setName(e.target.value)}

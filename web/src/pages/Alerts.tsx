@@ -457,16 +457,21 @@ export default function Alerts() {
           onCancel={() => setCreating(false)}
         >
           <label className="modal-typed">
-            <span>Name</span>
+            <span>
+              Name<span aria-hidden="true"> *</span>
+            </span>
             <input
               value={name}
               maxLength={100}
               onChange={(e) => setName(e.target.value)}
               placeholder="e.g. data-oncall"
+              required
             />
           </label>
           <label className="modal-typed">
-            <span>Webhook URL</span>
+            <span>
+              Webhook URL<span aria-hidden="true"> *</span>
+            </span>
             {/* A hook URL is a credential: whoever has it can post to the channel. */}
             <input
               type="password"
@@ -475,6 +480,7 @@ export default function Alerts() {
               value={url}
               onChange={(e) => setUrl(e.target.value)}
               placeholder="https://hooks.slack.com/services/…"
+              required
             />
           </label>
           <FieldHelp id="channel-url-help" text="https only. It is stored encrypted and never shown again." />
@@ -510,12 +516,15 @@ export default function Alerts() {
           onCancel={() => setChangingUrl(null)}
         >
           <label className="modal-typed">
-            <span>New webhook URL</span>
+            <span>
+              New webhook URL<span aria-hidden="true"> *</span>
+            </span>
             <input
               type="password"
               autoComplete="off"
               value={newUrl}
               onChange={(e) => setNewUrl(e.target.value)}
+              required
             />
           </label>
         </ConfirmDialog>
