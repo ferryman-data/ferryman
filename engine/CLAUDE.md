@@ -208,7 +208,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
 - CDC is wal2json format-version 2 with `numeric-data-types-as-string` and a server-side `add-tables` filter (`_wal2json_name` escaping). One slot per pipeline: `dr_slot_<id.hex>`.
 - **Delta CDC** (`AzureBlobSource`) reads `load_cdf(since + 1, version)`, its checkpoint `{"version": …}`; the executor passes the whole checkpoint in the CDC state (`checkpoint`).
   - Never on a table with deletion vectors or column mapping, or without its feed on (`_change_feed_problems`): checked at pre-flight (`cdc_prerequisite_problems(stream)`) and on every run.
-  - Read the whole range before yielding a row, by version with deletes first, preimages dropped (`_changes`); changes that can't be read (a DeltaError, a vacuumed file) mean a full read, as a re-snapshot.
+  - Read the whole range before yielding a row, by version with deletes first, preimages dropped except a key an update moved a row off, which becomes a delete of it (`_left_keys`); changes that can't be read (a DeltaError, a vacuumed file) mean a full read, as a re-snapshot.
 - **SQL Server `CHANGE_TRACKING`** (`AzureSqlSource._extract_changes`), its checkpoint `{"version": …}`:
   - Version check, current version and `CHANGETABLE(CHANGES …)` in one snapshot transaction, begun by hand with autocommit on (with it off the driver has a transaction open already: error 3951); READ COMMITTED and autocommit off set back after. No version, or one below `CHANGE_TRACKING_MIN_VALID_VERSION`, means the paged full read, its version taken first.
   - Its prerequisites (`cdc_prerequisite_problems`) are refused at pre-flight and on every run, each message carrying the T-SQL that fixes it, names filled in. Never run DDL on a source.

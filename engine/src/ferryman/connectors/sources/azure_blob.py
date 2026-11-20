@@ -1179,7 +1179,12 @@ class AzureBlobSource(BaseSource):
                 problems = _change_feed_problems(folder, table)
                 if problems:
                     raise PipelineConfigError("; ".join(problems))
-                changes = _changes(table, (cast(dict, state)["checkpoint"] or {}).get("version"), version)
+                changes = _changes(
+                    table,
+                    (cast(dict, state)["checkpoint"] or {}).get("version"),
+                    version,
+                    cast(dict, state).get("key_columns"),
+                )
                 # No changes to read from: the whole table, which the destination takes as a
                 # snapshot, deleting the keys it lacks (as Postgres CDC re-snapshots).
                 self._full_snapshot = changes is None
@@ -1374,12 +1379,13 @@ def _change_feed_problems(folder: str, table) -> list[str]:
     return problems
 
 
-def _changes(table, since: int | None, version: int):
+def _changes(table, since: int | None, version: int, key_columns: list[str] | None = None):
     # The changes after version `since` up to `version`, in the order to apply them: by version,
     # deletes first. All of them are read before any is returned, so a run that finds them gone
     # reads the table whole instead, never half of each. None when they can't be read: no
     # version yet, a table replaced by one with fewer versions, the feed off for part of the
-    # range or its log gone (a DeltaError), or a change file vacuumed.
+    # range or its log gone (a DeltaError), or a change file vacuumed. An update that changed a
+    # row's key deletes the old key (_left_keys).
     import pyarrow as pa
     import pyarrow.compute as pc
     from deltalake.exceptions import DeltaError
@@ -1398,9 +1404,37 @@ def _changes(table, since: int | None, version: int):
         raise
     # delta-rs gives text as string_view, which pyarrow can't yet filter or sort a table by.
     changes = changes.cast(pa.schema([field.with_type(_plain(field.type)) for field in changes.schema]))
-    changes = changes.filter(pc.not_equal(changes.column("_change_type"), "update_preimage"))
+    changes = _left_keys(changes, key_columns)
     rank = pc.index_in(changes.column("_change_type"), value_set=pa.array(list(_CHANGES)))
     return changes.append_column("_rank", rank).sort_by([("_commit_version", "ascending"), ("_rank", "ascending")])
+
+
+def _left_keys(changes, key_columns: list[str] | None):
+    # The changes less the updates' preimages, which only say what a row was, except for a key an
+    # update moved a row off: its postimage holds the new key, and the old one would stay at the
+    # destination for good. A preimage whose key no postimage of its version holds left the table
+    # in it, so it becomes a delete of that key, applied before the version's upserts. Pairing
+    # isn't needed: the key is unique at the source, so no other row of the version had it.
+    import pyarrow as pa
+    import pyarrow.compute as pc
+
+    kind = changes.column("_change_type")
+    rest = changes.filter(pc.not_equal(kind, "update_preimage"))
+    if not key_columns or any(k not in changes.column_names for k in key_columns):
+        return rest
+    names = ["_commit_version", *key_columns]
+    before = changes.filter(pc.equal(kind, "update_preimage"))
+    after = changes.filter(pc.equal(kind, "update_postimage")).select(names).to_pylist()
+    kept = {tuple(row[n] for n in names) for row in after}
+    gone = [i for i, row in enumerate(before.select(names).to_pylist()) if tuple(row[n] for n in names) not in kept]
+    if not gone:
+        return rest
+    deletes = before.take(gone)
+    at = deletes.schema.get_field_index("_change_type")
+    deletes = deletes.set_column(
+        at, deletes.schema.field(at), pa.array(["delete"] * len(gone), deletes.schema.field(at).type)
+    )
+    return pa.concat_tables([rest, deletes])
 
 
 def _plain(t):
