@@ -105,6 +105,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   const [writeMode, setWriteMode] = useState(draft.writeMode ?? 'MERGE')
   const [deleteStrategy, setDeleteStrategy] = useState(draft.deleteStrategy ?? 'IGNORE')
   const [typeChange, setTypeChange] = useState(draft.typeChange ?? 'STOP')
+  const [lineage, setLineage] = useState<string[]>(draft.lineage ?? [])
   // What the user ticked; the source's own key, when it has one, wins and cannot be edited.
   const [pkEdit, setPkEdit] = useState<string[]>(draft.primaryKey ?? [])
   const [sourceKey, setSourceKey] = useState<string[]>([])
@@ -155,6 +156,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
         writeMode,
         deleteStrategy,
         typeChange,
+        lineage,
         primaryKey,
         leftOut: leftOutEdit,
         scheduleType,
@@ -185,6 +187,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     writeMode,
     deleteStrategy,
     typeChange,
+    lineage,
     primaryKey,
     scheduleType,
     intervalSeconds,
@@ -469,6 +472,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
         stream,
         read_config: readConfig(),
         target_config: targetConfig(),
+        lineage_columns: lineage,
         ...(rowCap !== null && { max_rows_per_run: rowCap }),
       }
     : null
@@ -880,6 +884,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
         read_config: readConfig(),
         target_config: targetConfig(),
         type_change: typeChange,
+        lineage_columns: lineage,
         schedule_type: scheduleType,
         schedule_config: buildScheduleConfig(scheduleType, {
           intervalSeconds,
@@ -1051,6 +1056,8 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           onMaxRowsPerRun={setMaxRowsPerRun}
           onRowCapInvalid={setRowCapInvalid}
           cdcPrerequisites={sourceConnector?.cdc_prerequisites}
+          lineage={lineage}
+          onLineage={setLineage}
         />
       )}
       {step === 3 && options && (
@@ -1071,6 +1078,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           writeMode={writeMode}
           deleteStrategy={deleteStrategy}
           typeChange={typeChange}
+          lineage={lineage}
           primaryKey={primaryKey}
           copiedColumns={columnsSent ?? null}
           targetSettings={hasTarget ? describeTargetOptions(targetSchema, targetOptions) : []}

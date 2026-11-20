@@ -356,8 +356,12 @@ export interface Pipeline {
   backfill?: Backfill | null
   // STOP or REBUILD.
   type_change: string
+  // The lineage columns it writes (#451): `run_id`, `first_seen_at`.
+  lineage_columns: string[]
   // The destination's columns the source no longer has, as the latest run found them.
   columns_not_in_source: string[]
+  // Ferryman's own columns its table keeps and it no longer writes, as the latest run found them.
+  columns_not_written: string[]
   // What the destination holds less of: accepted, and found by the latest run with nobody's
   // acceptance.
   data_loss_acknowledged: DataLossAcknowledged[]
@@ -411,6 +415,7 @@ export interface PipelineCreate {
   read_config?: Record<string, unknown> | null
   target_config?: Record<string, string> | null
   type_change?: string
+  lineage_columns?: string[]
   schedule_type: string
   schedule_config?: Record<string, unknown> | null
   run_timeout_seconds?: number | null

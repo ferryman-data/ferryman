@@ -96,6 +96,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
   - Each set of options is a `fieldset` named by its `legend` (`option-group`).
   - A row cap that isn't one blocks Next (`onRowCapInvalid`): the cap in state is then an earlier value. The field clears that when it unmounts.
   - Write mode is not narrowed by the delete strategy; the delete strategy auto-corrects instead.
+  - Last, the lineage columns (#451): a switch row each, off by default, words in `lib/lineage.ts`, sent as `lineage_columns` in its order; the edit form says what turning one on or off does to the rows already there (`existing`). The pipeline's page names them in Behavior, and `columns_not_written` in a note.
   - The auto-correct effects in `Wizard.tsx` and `PipelineEditForm.tsx` depend on `writeMode` and the destination connector.
 - **Route changes:**
   - Choices tied to the route reset in the handlers (`selectSource`, `selectStream`, the namespace change), not in effects.

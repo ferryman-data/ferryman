@@ -18,6 +18,7 @@ from ferryman.api.schemas import COLUMN_NAME
 from ferryman.connectors.base import close_quietly
 from ferryman.connectors.registry import get_registry
 from ferryman.connectors.validation import (
+    apply_curated_columns,
     apply_namespace,
     apply_read_options,
     apply_target_options,
@@ -92,6 +93,12 @@ def _enums(read_strategy, write_mode, delete_strategy, schedule_type=None):
         return out
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=f"Invalid value: {exc}")
+
+
+def _lineage(columns) -> list[str] | None:
+    # Stored once each, in one order, and NULL for none: an edit that sends the same choice in
+    # another order changes nothing.
+    return sorted(set(columns or [])) or None
 
 
 def _type_change(value) -> TypeChangePolicy:
@@ -380,6 +387,8 @@ def _serialize(
         "backfill": p.backfill,
         "type_change": p.type_change.value,
         "columns_not_in_source": p.columns_not_in_source or [],
+        "lineage_columns": p.lineage_columns or [],
+        "columns_not_written": p.columns_not_written or [],
         "data_loss_acknowledged": p.data_loss_acknowledged or [],
         "data_loss_unacknowledged": p.data_loss_unacknowledged or [],
         "status": p.status.value,
@@ -409,6 +418,10 @@ def validate_pipeline(session, fernet, tenant_id, payload) -> dict:
         validate_row_cap(spec, src)
     except PipelineConfigError as exc:
         return {"valid": False, "errors": [str(exc)]}
+    # What the run would write beside the source's columns, for the name checks below (#451).
+    apply_curated_columns(
+        dst, SimpleNamespace(delete_strategy=delete_strategy, lineage_columns=payload.lineage_columns)
+    )
     src_row = _config_row(session, tenant_id, payload.source_connection_id, "source")
     try:
         # Every check create makes on what was sent, so pre-flight never passes a body create refuses.
@@ -563,6 +576,7 @@ def create_pipeline(session, tenant_id, payload, acknowledged_by: str) -> dict:
         write_mode=write_mode,
         delete_strategy=delete_strategy,
         type_change=_type_change(payload.type_change),
+        lineage_columns=_lineage(payload.lineage_columns),
         schedule_type=schedule_type,
         schedule_config=payload.schedule_config,
         run_timeout_seconds=payload.run_timeout_seconds,
@@ -620,6 +634,7 @@ _BEHAVIOR_FIELDS = (
     "primary_key_columns",
     "read_config",
     "type_change",
+    "lineage_columns",
 )
 
 
@@ -643,6 +658,7 @@ def update_pipeline(session, actor, pipeline_id, payload) -> dict:
         patch.get("schedule_type", row.schedule_type),
     )
     type_change = _type_change(merged["type_change"])
+    lineage = _lineage(merged["lineage_columns"])
 
     # The executor has already read config for an in-flight run, so a behavior change
     # would only surface on the next one. Compare merged-vs-current so a no-op patch
@@ -654,6 +670,7 @@ def update_pipeline(session, actor, pipeline_id, payload) -> dict:
         or merged["primary_key_columns"] != row.primary_key_columns
         or merged["read_config"] != row.read_config
         or type_change != row.type_change
+        or lineage != row.lineage_columns
     )
     if changed_behavior:
         # A behavior edit re-reads the source through its connection (the wizard's checks), so
@@ -721,6 +738,7 @@ def update_pipeline(session, actor, pipeline_id, payload) -> dict:
     row.primary_key_columns = merged["primary_key_columns"]
     row.read_config = merged["read_config"]
     row.type_change = type_change
+    row.lineage_columns = lineage
     if "name" in patch:
         row.name = patch["name"]
     if "description" in patch:

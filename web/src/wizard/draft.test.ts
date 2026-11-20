@@ -15,6 +15,7 @@ const draft: WizardDraft = {
   writeMode: 'MERGE',
   deleteStrategy: 'IGNORE',
   typeChange: 'REBUILD',
+  lineage: ['run_id'],
   primaryKey: ['id'],
   leftOut: ['secret'],
   scheduleType: 'FIXED_INTERVAL',

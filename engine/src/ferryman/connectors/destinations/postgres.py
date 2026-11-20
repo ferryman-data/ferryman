@@ -16,6 +16,9 @@ from psycopg2.extras import Range
 
 from ferryman import cloud
 from ferryman.connectors.base import (
+    CURATED,
+    FIRST_SEEN_AT,
+    RUN_ID,
     BaseDestination,
     CatalogColumn,
     JsonText,
@@ -45,6 +48,10 @@ _CURATED_TS = "_extracted_at"
 # observed it missing from a snapshot. Like _extracted_at it is exposed to downstream
 # consumers, so it is not _dr_-prefixed and a source column of this name is rejected.
 _CURATED_DELETED = "_deleted_at"
+
+# The lineage columns a pipeline may choose (#451), with their types: the run that last wrote the
+# row (the control plane's run id, a uuid) and when it was first inserted.
+_LINEAGE_TYPES = {RUN_ID: "uuid", FIRST_SEEN_AT: "timestamptz"}
 
 # A rebuild's markers, as comments on the columns it made: kept with the table, so the change and
 # what is still owed for it commit together. A column marked refilling is NULL in the rows that
@@ -739,7 +746,7 @@ class PostgresDestination(BaseDestination):
                 raise PipelineConfigError(
                     f"source has a column named {column}; the _dr_ prefix is reserved for Ferryman's staging columns"
                 )
-        for curated in (_CURATED_TS, _CURATED_DELETED):
+        for curated in self.reserved_columns():
             if curated in current_schema.columns:
                 raise PipelineConfigError(
                     f"source has a column named {curated}, which collides with a curated "
@@ -791,6 +798,11 @@ class PostgresDestination(BaseDestination):
                 if _CURATED_DELETED in self.curated_columns:
                     # Neither NOT NULL nor defaulted: NULL is what marks a row as live.
                     final_defs.append(sql.SQL("{} timestamptz").format(sql.Identifier(_CURATED_DELETED)))
+                final_defs += [
+                    sql.SQL("{} {}").format(sql.Identifier(name), sql.SQL(kind))
+                    for name, kind in _LINEAGE_TYPES.items()
+                    if name in self.curated_columns
+                ]
                 pk_clause = sql.SQL(", PRIMARY KEY ({})").format(pk_idents) if primary_key_columns else sql.SQL("")
                 try:
                     cur.execute(
@@ -825,7 +837,7 @@ class PostgresDestination(BaseDestination):
         # Every column name the table has or this run gives it, so that two rebuilt columns
         # whose long names share a beginning never get one kept name, and none takes the name
         # of a source column the loop has yet to add.
-        taken = set(existing) | set(source_schema.columns) | {_CURATED_TS, _CURATED_DELETED}
+        taken = set(existing) | set(source_schema.columns) | set(CURATED)
 
         # Curated extraction-timestamp column — add to a pre-existing table if absent
         # (nullable; historical rows have no value).
@@ -833,13 +845,13 @@ class PostgresDestination(BaseDestination):
             cur.execute(
                 sql.SQL("ALTER TABLE {} ADD COLUMN {} timestamptz").format(final_ident, sql.Identifier(_CURATED_TS))
             )
-        # Only for a pipeline that soft-deletes (#450); one the table already has is kept.
-        if _CURATED_DELETED in self.curated_columns and _CURATED_DELETED not in existing:
-            cur.execute(
-                sql.SQL("ALTER TABLE {} ADD COLUMN {} timestamptz").format(
-                    final_ident, sql.Identifier(_CURATED_DELETED)
+        # Only for a pipeline that soft-deletes (#450), and the lineage columns it chose (#451),
+        # NULL in the rows already there; one the table already has is kept.
+        for name, kind in {_CURATED_DELETED: "timestamptz", **_LINEAGE_TYPES}.items():
+            if name in self.curated_columns and name not in existing:
+                cur.execute(
+                    sql.SQL("ALTER TABLE {} ADD COLUMN {} {}").format(final_ident, sql.Identifier(name), sql.SQL(kind))
                 )
-            )
 
         # Before the columns: NOT NULL can't be dropped from a column the old key still holds.
         replaced = self._replace_conflicting_key(cur, schema, table, pk_cols, source_schema)
@@ -912,7 +924,7 @@ class PostgresDestination(BaseDestination):
         # an identity column fills itself: its NOT NULL can't be dropped, and needn't be.
         identity = self._identity_columns(cur, schema, table)
         for name in existing_nn - set(source_schema.columns) - set(pk_cols) - identity:
-            if name in (_CURATED_TS, _CURATED_DELETED):
+            if name in CURATED:
                 continue
             cur.execute(
                 sql.SQL("ALTER TABLE {} ALTER COLUMN {} DROP NOT NULL").format(final_ident, sql.Identifier(name))
@@ -920,12 +932,11 @@ class PostgresDestination(BaseDestination):
 
         marks = self._marks(cur, schema, table)
         refill = [c for c in source_schema.columns if (marks.get(c) or "").startswith(_REFILLING)]
+        columns_now = self._final_columns(cur, schema, table)
         not_in_source = [
             c
-            for c in self._final_columns(cur, schema, table)
-            if c not in source_schema.columns
-            and c not in (_CURATED_TS, _CURATED_DELETED)
-            and not (marks.get(c) or "").startswith(_KEPT)
+            for c in columns_now
+            if c not in source_schema.columns and c not in CURATED and not (marks.get(c) or "").startswith(_KEPT)
         ]
         self._refuse_deferrable_key(cur, schema, table, pk_cols)
         if pk_cols and not self._has_unique_on(cur, schema, table, pk_cols):
@@ -951,7 +962,12 @@ class PostgresDestination(BaseDestination):
                     f"{schema}.{table} can't have a unique index on {', '.join(pk_cols)}: a "
                     f"partitioned table's key must include the columns it is partitioned by"
                 ) from None
-        return SchemaChanges(changes=changes, refill=refill, not_in_source=not_in_source)
+        return SchemaChanges(
+            changes=changes,
+            refill=refill,
+            not_in_source=not_in_source,
+            not_written=self.not_written(columns_now, source_schema.columns),
+        )
 
     def _replace_conflicting_key(self, cur, schema, table, pk_cols, source_schema) -> dict | None:
         # A table made with the pipeline's earlier key keeps its PRIMARY KEY after the key is
@@ -1343,6 +1359,19 @@ class PostgresDestination(BaseDestination):
             same=sql.SQL(" AND ").join(same),
         )
 
+    def _lineage(self, extracted_at):
+        # The lineage columns this pipeline writes (#451), each with what an insert gives it and
+        # whether an update rewrites it: `_run_id` wherever `_extracted_at` is written, the run
+        # that wrote the values; `_first_seen_at` once, on insert, never again (an update, a refill,
+        # a soft-delete mark or a row brought back keeps it). `extracted_at`: the read's time, as
+        # the statement names it.
+        out = []
+        if RUN_ID in self.curated_columns:
+            out.append((RUN_ID, sql.SQL("{}::uuid").format(sql.Literal(self.run_id)), True))
+        if FIRST_SEEN_AT in self.curated_columns:
+            out.append((FIRST_SEEN_AT, extracted_at, False))
+        return out
+
     def _latest_per_key(self, staging_ident, select_sql, key_cols, where_sql=None):
         # One row per PK, most-recent-by-_dr_seq wins — dedups in-batch duplicate keys.
         keys = sql.SQL(", ").join(sql.Identifier(c) for c in key_cols)
@@ -1390,8 +1419,15 @@ class PostgresDestination(BaseDestination):
                 deleted = self._truncate_counted(cur, final_ident)
 
             ts_col = sql.Identifier(_CURATED_TS)
-            insert_cols = sql.SQL("{}, {}").format(col_list, ts_col)
-            select_inner = sql.SQL("{}, _dr_extracted_at AS {}").format(col_list, ts_col)
+            lineage = self._lineage(sql.SQL("_dr_extracted_at"))
+            insert_cols = sql.SQL(", ").join([col_list, ts_col, *(sql.Identifier(name) for name, _, _ in lineage)])
+            select_inner = sql.SQL(", ").join(
+                [
+                    col_list,
+                    sql.SQL("_dr_extracted_at AS {}").format(ts_col),
+                    *(sql.SQL("{} AS {}").format(value, sql.Identifier(name)) for name, value, _ in lineage),
+                ]
+            )
 
             conflict = sql.SQL(", ").join(sql.Identifier(c) for c in pk)
             update_cols = [c for c in data_cols if c not in pk]
@@ -1410,6 +1446,11 @@ class PostgresDestination(BaseDestination):
                 )
                 set_parts = [sql.SQL("{0} = EXCLUDED.{0}").format(sql.Identifier(c)) for c in update_cols]
                 set_parts.append(sql.SQL("{0} = EXCLUDED.{0}").format(ts_col))
+                set_parts += [
+                    sql.SQL("{0} = EXCLUDED.{0}").format(sql.Identifier(name))
+                    for name, _, rewritten in lineage
+                    if rewritten
+                ]
                 if delete_strategy == DeleteStrategy.SOFT_DELETE:
                     # A key present in this snapshot is live again. Gated on the strategy so
                     # an IGNORE pipeline never clears markers a previous config set.
@@ -1492,7 +1533,8 @@ class PostgresDestination(BaseDestination):
             # The rows a delete event removed or marked, of `deleted`.
             removed = 0
             ts_col = sql.Identifier(_CURATED_TS)
-            insert_cols = sql.SQL("{}, {}").format(col_list, ts_col)
+            lineage = self._lineage(sql.SQL("l.{}").format(ts_col))
+            insert_cols = sql.SQL(", ").join([col_list, ts_col, *(sql.Identifier(name) for name, _, _ in lineage)])
             deleted = 0
             conditions = [sql.SQL("_dr_operation IS DISTINCT FROM 'TRUNCATE'")]
             truncated_at = None
@@ -1553,6 +1595,11 @@ class PostgresDestination(BaseDestination):
             conflict = sql.SQL(", ").join(sql.Identifier(c) for c in pk)
             set_parts = [sql.SQL("{0} = EXCLUDED.{0}").format(sql.Identifier(c)) for c in update_cols]
             set_parts.append(sql.SQL("{0} = EXCLUDED.{0}").format(ts_col))
+            set_parts += [
+                sql.SQL("{0} = EXCLUDED.{0}").format(sql.Identifier(name))
+                for name, _, rewritten in lineage
+                if rewritten
+            ]
             if soft:
                 # A key inserted or updated after its delete is live again.
                 set_parts.append(sql.SQL("{} = NULL").format(deleted_col))
@@ -1596,7 +1643,7 @@ class PostgresDestination(BaseDestination):
                 cur,
                 sql.SQL(
                     "INSERT INTO {final} ({cols}) "
-                    "SELECT {values}, l.{ts} FROM ({latest}) l {join} "
+                    "SELECT {values}, l.{ts}{lineage} FROM ({latest}) l {join} "
                     "WHERE l._dr_operation IS DISTINCT FROM 'DELETE' AND NOT {unchanged} "
                     "ON CONFLICT ({conflict}) {action}"
                 ).format(
@@ -1604,6 +1651,7 @@ class PostgresDestination(BaseDestination):
                     cols=insert_cols,
                     values=sql.SQL(", ").join(values),
                     ts=ts_col,
+                    lineage=sql.SQL("").join(sql.SQL(", {}").format(value) for _, value, _ in lineage),
                     latest=latest_values,
                     join=join_final,
                     # A change that leaves the row as the table has it (a replayed batch, an

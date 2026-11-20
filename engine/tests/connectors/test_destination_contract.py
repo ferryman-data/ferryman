@@ -110,10 +110,19 @@ def _rec(data, operation=None):
     return Record(stream="t", data=data, extracted_at=datetime.now(timezone.utc), operation=operation)
 
 
-def _load(target, records, schema=SCHEMA, write_mode=WriteMode.MERGE, delete=DeleteStrategy.IGNORE, table="t"):
+def _load(
+    target,
+    records,
+    schema=SCHEMA,
+    write_mode=WriteMode.MERGE,
+    delete=DeleteStrategy.IGNORE,
+    table="t",
+    lineage=(),
+    run_id=None,
+):
     dest = target.connect()
-    # As the executor sets it: which of Ferryman's columns this pipeline writes.
-    apply_curated_columns(dest, SimpleNamespace(delete_strategy=delete))
+    # As the executor sets it: which of Ferryman's columns this pipeline writes, and the run.
+    apply_curated_columns(dest, SimpleNamespace(delete_strategy=delete, lineage_columns=list(lineage)), run_id)
     try:
         changes = dest.prepare_staging_table(STAGING, table, schema, PK)
         dest.write_staging(STAGING, iter(records))
@@ -583,6 +592,101 @@ def test_a_column_the_source_loses_is_kept_and_named(target):
     _, changes = _load(target, [_rec({"id": 2})], SourceSchema(stream="t", columns={"id": "integer"}))
     assert "name" in changes.not_in_source
     assert target.rows("t", ["id", "name"]) == [(1, "a"), (2, None)]
+
+
+# Lineage columns (#451) ----------------------------------------------------------------------------
+
+
+LINEAGE = ("run_id", "first_seen_at")
+
+
+def _lineage(target, table="t"):
+    # id -> (_run_id, _first_seen_at), the run id as lower-case text whatever type holds it.
+    return {
+        i: (None if run is None else str(run).lower(), seen)
+        for i, run, seen in target.rows(table, ["id", "_run_id", "_first_seen_at"])
+    }
+
+
+@pytest.mark.parametrize("lineage", [(), ("run_id",), ("first_seen_at",), LINEAGE])
+def test_a_lineage_column_is_in_the_table_only_when_its_pipeline_chose_it(target, lineage):
+    _load(target, [_rec({"id": 1, "name": "a"})], lineage=lineage)
+    chosen = {f"_{c}" for c in lineage}
+    assert target.columns("t") == {"id", "name", "_extracted_at"} | chosen
+
+
+def test_run_id_is_the_run_that_last_wrote_the_row_and_first_seen_at_never_moves(target):
+    first, second, third = (str(uuid.uuid4()) for _ in range(3))
+    _load(target, [_rec({"id": 1, "name": "a"}), _rec({"id": 2, "name": "b"})], lineage=LINEAGE, run_id=first)
+    before = _lineage(target)
+    assert {i: run for i, (run, _) in before.items()} == {1: first, 2: first}
+    assert all(seen is not None for _, seen in before.values())
+
+    # 1 changes, 2 is read again unchanged: only 1 takes the run, and neither's first time moves.
+    _load(
+        target,
+        [_rec({"id": 1, "name": "A"}), _rec({"id": 2, "name": "b"}), _rec({"id": 3, "name": "c"})],
+        lineage=LINEAGE,
+        run_id=second,
+    )
+    after = _lineage(target)
+    assert {i: run for i, (run, _) in after.items()} == {1: second, 2: first, 3: second}
+    assert after[1][1] == before[1][1] and after[2][1] == before[2][1]
+    assert after[3][1] is not None
+
+    # Under a soft delete, the mark leaves both alone, and a row brought back keeps its first time.
+    soft = DeleteStrategy.SOFT_DELETE
+    _load(
+        target, [_rec({"id": 2, "name": "b"}), _rec({"id": 3, "name": "c"})], delete=soft, lineage=LINEAGE, run_id=third
+    )
+    assert target.marked("t") == {1}
+    assert _lineage(target)[1] == after[1]
+    _load(
+        target,
+        [_rec({"id": 1, "name": "A2"}), _rec({"id": 2, "name": "b"}), _rec({"id": 3, "name": "c"})],
+        delete=soft,
+        lineage=LINEAGE,
+        run_id=third,
+    )
+    assert target.marked("t") == set()
+    assert _lineage(target)[1] == (third, before[1][1])
+
+
+def test_a_lineage_column_turned_on_later_is_empty_in_the_rows_already_there(target):
+    _load(target, [_rec({"id": 1, "name": "a"})])
+    run = str(uuid.uuid4())
+    _load(target, [_rec({"id": 1, "name": "a"}), _rec({"id": 2, "name": "b"})], lineage=LINEAGE, run_id=run)
+    rows = _lineage(target)
+    # Row 1 was read unchanged: nothing wrote it, so neither column has a value for it.
+    assert rows[1] == (None, None)
+    assert rows[2][0] == run and rows[2][1] is not None
+
+
+def test_a_lineage_column_turned_off_is_kept_unwritten_and_reported(target):
+    run = str(uuid.uuid4())
+    _load(target, [_rec({"id": 1, "name": "a"})], lineage=LINEAGE, run_id=run)
+    _, changes = _load(target, [_rec({"id": 1, "name": "A"}), _rec({"id": 2, "name": "b"})], run_id=str(uuid.uuid4()))
+    assert {"_run_id", "_first_seen_at"} <= target.columns("t")
+    assert sorted(changes.not_written) == ["_first_seen_at", "_run_id"]
+    assert changes.not_in_source == []
+    rows = _lineage(target)
+    assert rows[1][0] == run
+    assert rows[2] == (None, None)
+
+
+def test_deleted_at_left_by_soft_deleting_is_reported_as_not_written(target):
+    _load(target, [_rec({"id": 1, "name": "a"})], delete=DeleteStrategy.SOFT_DELETE)
+    _, changes = _load(target, [_rec({"id": 1, "name": "a"})])
+    assert changes.not_written == ["_deleted_at"]
+
+
+@pytest.mark.parametrize("column", ["_run_id", "_first_seen_at"])
+def test_a_source_column_named_as_a_lineage_column_is_refused_only_while_it_is_written(target, column):
+    schema = SourceSchema(stream="t", columns={"id": "integer", column: "text"})
+    _load(target, [_rec({"id": 1, column: "x"})], schema)
+    assert target.rows("t", ["id", column]) == [(1, "x")]
+    with pytest.raises(PipelineConfigError):
+        _load(target, [_rec({"id": 1, column: "x"})], schema, lineage=(column.removeprefix("_"),))
 
 
 @pytest.mark.parametrize("column", ["_dr_seq", "_extracted_at", "_deleted_at"])

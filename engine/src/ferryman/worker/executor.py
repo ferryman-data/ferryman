@@ -274,7 +274,7 @@ class RunExecutor:
             validate_row_cap(pipeline, source)
             validate_chosen_columns(pipeline.read_config, pipeline.read_strategy, pipeline.primary_key_columns)
             apply_target_options(destination, pipeline.target_config)
-            apply_curated_columns(destination, pipeline)
+            apply_curated_columns(destination, pipeline, run_id)
             apply_read_options(source, pipeline.read_config)
             target = pipeline.target_config or {}
             # Resolve all config-level state before touching external systems, so a
@@ -367,6 +367,15 @@ class RunExecutor:
                     sa.update(Pipeline)
                     .where(Pipeline.id == pipeline.id)
                     .values(columns_not_in_source=gone or None)
+                    .execution_options(synchronize_session=False)
+                )
+            # Ferryman's own columns the table keeps and the pipeline no longer writes (#451), for its
+            # page: committed the same way.
+            if set(prepared.not_written) != set(pipeline.columns_not_written or []):
+                self._session.execute(
+                    sa.update(Pipeline)
+                    .where(Pipeline.id == pipeline.id)
+                    .values(columns_not_written=sorted(prepared.not_written) or None)
                     .execution_options(synchronize_session=False)
                 )
             self._housekeep(

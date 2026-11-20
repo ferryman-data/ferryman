@@ -60,6 +60,7 @@
   - An alert sent through an egress proxy (`HTTPS_PROXY`) isn't pinned either: the proxy resolves the name.
 - **Two connections to one database** are known as one by their settings: the same host (or server, or storage account), port and database, ignoring case and with the default port filled in. An IP address and a host name for it, two names for one server, or a different user on the same database aren't matched, so two pipelines writing one table through such connections, or a pipeline writing the table it reads, aren't refused. Give each database one connection, or keep these apart yourself.
 - **Schema changes:**
+  - A lineage column turned on for a pipeline that has already run is empty in the rows already there: a first time for them can't be recovered. One turned off is kept, never dropped, and no longer written.
   - A renamed source column is handled as one column dropped and one added: the old one stays, empty in new rows, and the new one starts empty in the rows already there.
   - A rebuilt column is filled only in the rows the source still has: rows it deleted (kept under `IGNORE`, marked under `SOFT_DELETE`) keep their earlier values only in `<column>_before_<yyyymmdd>`.
   - A key column, and on PostgreSQL a column a view reads, are never rebuilt (the run stops as under `STOP`).

@@ -16,6 +16,8 @@ export type WizardDraft = {
   writeMode: string
   deleteStrategy: string
   typeChange: string
+  // The lineage columns chosen (#451).
+  lineage: string[]
   primaryKey: string[]
   // The columns the user unticked: the pipeline copies the rest.
   leftOut: string[]
@@ -52,6 +54,7 @@ const KINDS: Record<
   writeMode: 'string',
   deleteStrategy: 'string',
   typeChange: 'string',
+  lineage: 'strings',
   primaryKey: 'strings',
   leftOut: 'strings',
   scheduleType: 'string',

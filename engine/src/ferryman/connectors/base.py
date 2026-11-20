@@ -38,9 +38,16 @@ class ExactTime(time):
 
 
 # Ferryman's own columns in a final table. `_extracted_at` is in every one; the others only where
-# the pipeline writes them (#450): `_deleted_at` under SOFT_DELETE.
+# the pipeline writes them: `_deleted_at` under SOFT_DELETE (#450), and the lineage columns it chose
+# (#451), `_run_id` (the run that last wrote the row) and `_first_seen_at` (when it first arrived).
 EXTRACTED_AT = "_extracted_at"
 DELETED_AT = "_deleted_at"
+RUN_ID = "_run_id"
+FIRST_SEEN_AT = "_first_seen_at"
+# A pipeline's lineage_columns, each to the column it writes.
+LINEAGE_COLUMNS = {"run_id": RUN_ID, "first_seen_at": FIRST_SEEN_AT}
+# Every column Ferryman may write beside the source's.
+CURATED = (EXTRACTED_AT, DELETED_AT, RUN_ID, FIRST_SEEN_AT)
 
 _FRACTION = re.compile(r"\.(\d+)")
 
@@ -126,6 +133,9 @@ class SchemaChanges:
     refill: list[str] = field(default_factory=list)
     # The table's columns the source no longer has, the destination's own aside.
     not_in_source: list[str] = field(default_factory=list)
+    # Ferryman's own columns (CURATED) the table has and this pipeline doesn't write: kept, never
+    # dropped, by their names in the table.
+    not_written: list[str] = field(default_factory=list)
     # Columns the table holds less of than the source has, found only against the table as it is
     # (a key column kept narrower than the source's type, since it can't be altered): data_loss
     # entries, added to the destination's lossy_columns by the executor.
@@ -356,11 +366,36 @@ class BaseDestination(ABC):
     # filled in: checked and set on the instance by validation.apply_target_options before
     # connect(), as a source's read_options. Empty when the destination declares none.
     target_options: dict = {}
-    # Which of Ferryman's own columns beyond `_extracted_at` this pipeline writes (`DELETED_AT`),
-    # by their lower-case names: set on the instance by validation.apply_curated_columns before
-    # prepare_staging_table, as target_options is. A table that already has one it doesn't write
-    # keeps it, and its values; nothing writes to it.
+    # Which of Ferryman's own columns beyond `_extracted_at` this pipeline writes (`DELETED_AT`,
+    # `RUN_ID`, `FIRST_SEEN_AT`), by their lower-case names, and the run writing them, for `_run_id`:
+    # set on the instance by validation.apply_curated_columns before prepare_staging_table, as
+    # target_options is. A table that already has one it doesn't write keeps it, and its values;
+    # nothing writes to it.
     curated_columns: frozenset[str] = frozenset()
+    run_id: str | None = None
+
+    def reserved_columns(self) -> tuple[str, ...]:
+        # The curated names a source column may not have: `_extracted_at` and `_deleted_at` always
+        # (a pipeline can switch to SOFT_DELETE later), a lineage column only while the pipeline
+        # writes it (#451). By their lower-case names; a destination that renames maps them.
+        return (EXTRACTED_AT, DELETED_AT) + tuple(c for c in (RUN_ID, FIRST_SEEN_AT) if c in self.curated_columns)
+
+    def curated_name(self, name: str) -> str:
+        # The name one of Ferryman's own columns has in the table (Snowflake's upper case keeps
+        # the underscore: `_RUN_ID`).
+        return name
+
+    def not_written(self, table_columns, source_columns) -> list[str]:
+        # Ferryman's own columns the table has that this pipeline doesn't write, by the names the
+        # table has them under; `source_columns` by theirs there too, since a source column of
+        # that name is the source's.
+        return [
+            self.curated_name(c)
+            for c in CURATED[1:]
+            if c not in self.curated_columns
+            and self.curated_name(c) in table_columns
+            and self.curated_name(c) not in source_columns
+        ]
 
     @classmethod
     def default_table(cls, stream: str, target_options: dict) -> str:

@@ -2471,6 +2471,32 @@ def test_a_column_leaving_the_source_is_recorded_once_and_kept_on_the_pipeline(s
     assert pipeline.columns_not_in_source is None
 
 
+def test_the_destination_is_told_what_to_write_and_what_it_keeps_unwritten_is_recorded(session, tenant):
+    # #450, #451: the run sets which of Ferryman's columns the pipeline writes, and its own id for
+    # _run_id, before the table is prepared; the ones the table keeps unwritten go on the pipeline.
+    pipeline, run, _, _ = _make_full_pipeline(session, tenant)
+    pipeline.delete_strategy = DeleteStrategy.SOFT_DELETE
+    pipeline.lineage_columns = ["run_id"]
+    session.commit()
+    fake_dst = fake_destination(written=WriteResult(records_written=1, records_skipped=0))
+    seen = {}
+
+    def prepare(*args, **kwargs):
+        seen["curated"], seen["run_id"] = fake_dst.curated_columns, fake_dst.run_id
+        return SchemaChanges(not_written=["_first_seen_at"])
+
+    fake_dst.prepare_staging_table.side_effect = prepare
+    registry = MagicMock()
+    registry.get_destination.return_value = fake_dst
+    registry.get_source.return_value = _make_fake_source()
+    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=100).execute(run.id)
+    session.refresh(run)
+    session.refresh(pipeline)
+    assert run.status == RunStatus.SUCCEEDED, run.error_message
+    assert seen == {"curated": frozenset({"_deleted_at", "_run_id"}), "run_id": str(run.id)}
+    assert pipeline.columns_not_written == ["_first_seen_at"]
+
+
 def test_data_loss_nobody_accepted_is_kept_on_the_pipeline_and_the_run_still_writes(session, tenant):
     # #264: what the destination holds less of, found by its types and against its table, less
     # what was accepted; the run writes as it always has.

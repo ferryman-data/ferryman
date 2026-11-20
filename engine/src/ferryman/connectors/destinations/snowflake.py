@@ -12,7 +12,10 @@ from typing import Any
 
 from ferryman.connectors import local_staging
 from ferryman.connectors.base import (
+    CURATED,
     DELETED_AT,
+    FIRST_SEEN_AT,
+    RUN_ID,
     BaseDestination,
     CatalogColumn,
     JsonText,
@@ -422,6 +425,10 @@ def _private_key(text: str, passphrase: str | None) -> bytes:
     )
 
 
+# The lineage columns a pipeline may choose (#451), with their types.
+_LINEAGE_TYPES = {RUN_ID: "VARCHAR(36)", FIRST_SEEN_AT: "TIMESTAMP_TZ(9)"}
+
+
 def _kept_name(column: str, taken: set[str], upper: bool) -> str:
     suffix = f"{'_BEFORE_' if upper else '_before_'}{date.today().strftime('%Y%m%d')}"
     n = 0
@@ -569,7 +576,7 @@ class SnowflakeDestination(BaseDestination):
 
     def name_problems(self, columns) -> list[str]:
         problems: list[str] = []
-        curated = set(self._curated())
+        curated = {self.curated_name(c) for c in self.reserved_columns()}
         for column in columns:
             # Any case: Snowflake holds the unquoted staging columns in upper case (_DR_SEQ).
             if column.lower().startswith("_dr_"):
@@ -609,8 +616,31 @@ class SnowflakeDestination(BaseDestination):
     def _soft(self) -> bool:
         return DELETED_AT in self.curated_columns
 
+    def curated_name(self, name: str) -> str:
+        # Upper case keeps the underscore: upper snake case would make _run_id RUN_ID.
+        return name.upper() if self._upper() else name
+
     def _curated(self) -> tuple[str, str]:
-        return ("_EXTRACTED_AT", "_DELETED_AT") if self._upper() else ("_extracted_at", "_deleted_at")
+        return self.curated_name("_extracted_at"), self.curated_name(DELETED_AT)
+
+    def _lineage(self) -> list[tuple[str, str, bool]]:
+        # The lineage columns this pipeline writes (#451), by their names in the table, each with
+        # what an insert gives it (from the latest rows' `l`) and whether an update rewrites it:
+        # `_run_id` wherever `_extracted_at` is written; `_first_seen_at` once, on insert, never
+        # again. The run id is the control plane's uuid, checked as one before it is put in the
+        # statement.
+        out = []
+        if RUN_ID in self.curated_columns:
+            run = "NULL" if self.run_id is None else f"'{uuid.UUID(self.run_id)}'"
+            out.append((self.curated_name(RUN_ID), run, True))
+        if FIRST_SEEN_AT in self.curated_columns:
+            out.append((self.curated_name(FIRST_SEEN_AT), "l._dr_ts", False))
+        return out
+
+    def _lineage_insert(self) -> tuple[str, str]:
+        # The lineage columns an insert names, and their values: each starting with a comma.
+        lineage = self._lineage()
+        return "".join(f", {_qi(n)}" for n, _, _ in lineage), "".join(f", {v}" for _, v, _ in lineage)
 
     # Connection --------------------------------------------------------------------------------
 
@@ -857,6 +887,9 @@ class SnowflakeDestination(BaseDestination):
             cols.append(f"{_qi(ts)} TIMESTAMP_TZ(9) NOT NULL")
             if self._soft():
                 cols.append(f"{_qi(deleted)} TIMESTAMP_TZ(9)")
+            cols += [
+                f"{_qi(self.curated_name(n))} {kind}" for n, kind in _LINEAGE_TYPES.items() if n in self.curated_columns
+            ]
             if pk:
                 # Informational, as every Snowflake key is: the merge is what keeps one row a key.
                 cols.append(f"PRIMARY KEY ({', '.join(_qi(c) for c in pk)})")
@@ -872,6 +905,10 @@ class SnowflakeDestination(BaseDestination):
         for curated in (ts, deleted) if self._soft() else (ts,):
             if curated not in existing:
                 self._ddl(f"ALTER TABLE {final} ADD COLUMN {_qi(curated)} TIMESTAMP_TZ(9)")
+        # The lineage columns it chose (#451), NULL in the rows already there.
+        for n, kind in _LINEAGE_TYPES.items():
+            if n in self.curated_columns and self.curated_name(n) not in existing:
+                self._ddl(f"ALTER TABLE {final} ADD COLUMN {_qi(self.curated_name(n))} {kind}")
         for column, src_type in source_schema.columns.items():
             name = names[column]
             target = _target_type(src_type)
@@ -908,12 +945,13 @@ class SnowflakeDestination(BaseDestination):
                 self._ddl(f"ALTER TABLE {final} ALTER COLUMN {_qi(c)} DROP NOT NULL")
         mapped = set(names.values())
         refill = [n for n in mapped if now.get(n, {}).get("comment", "").startswith(_REFILLING)]
+        own = {self.curated_name(c) for c in CURATED}
         not_in_source = [
-            c
-            for c, info in now.items()
-            if c not in mapped and c not in (ts, deleted) and not info["comment"].startswith(_KEPT)
+            c for c, info in now.items() if c not in mapped and c not in own and not info["comment"].startswith(_KEPT)
         ]
-        return SchemaChanges(changes=changes, refill=refill, not_in_source=not_in_source)
+        return SchemaChanges(
+            changes=changes, refill=refill, not_in_source=not_in_source, not_written=self.not_written(now, mapped)
+        )
 
     def _take_key(self, schema, table, columns, pk) -> dict | None:
         # Declares the pipeline's key, which Snowflake doesn't enforce, once the table holds no two
@@ -1187,6 +1225,7 @@ class SnowflakeDestination(BaseDestination):
         self._latest(staging_table, pairs, pk)
         cols = ", ".join(_qi(c) for c in data)
         new_values = ", ".join(f"l.{_qi(c)}" for c in data)
+        extra_cols, extra_values = self._lineage_insert()
         self._run("BEGIN")
         try:
             deleted_rows = self._remove_all(final) if write_mode == WriteMode.REPLACE else 0
@@ -1194,6 +1233,7 @@ class SnowflakeDestination(BaseDestination):
             if write_mode == WriteMode.MERGE:
                 sets = [f"{_qi(c)} = l.{_qi(c)}" for c in data if c not in pk]
                 sets.append(f"{_qi(ts)} = l._dr_ts")
+                sets += [f"{_qi(n)} = {v}" for n, v, rewritten in self._lineage() if rewritten]
                 soft = delete_strategy == DeleteStrategy.SOFT_DELETE
                 if soft:
                     sets.append(f"{_qi(deleted)} = NULL")
@@ -1201,7 +1241,7 @@ class SnowflakeDestination(BaseDestination):
                 matched = f" WHEN MATCHED AND ({differs}) THEN UPDATE SET {', '.join(sets)}" if differs else ""
                 result = self._rows(
                     f"MERGE INTO {final} f USING {self._latest_table} l ON {self._match(pk)}{matched} "
-                    f"WHEN NOT MATCHED THEN INSERT ({cols}, {_qi(ts)}) VALUES ({new_values}, l._dr_ts)"
+                    f"WHEN NOT MATCHED THEN INSERT ({cols}, {_qi(ts)}{extra_cols}) VALUES ({new_values}, l._dr_ts{extra_values})"
                 )
                 inserted = int(result[0][0])
                 updated = int(result[0][1]) if differs else 0
@@ -1211,7 +1251,7 @@ class SnowflakeDestination(BaseDestination):
                 # where two such INSERTs both add a key (measured), and no constraint refuses it.
                 result = self._rows(
                     f"MERGE INTO {final} f USING {self._latest_table} l ON {self._match(pk)} "
-                    f"WHEN NOT MATCHED THEN INSERT ({cols}, {_qi(ts)}) VALUES ({new_values}, l._dr_ts)"
+                    f"WHEN NOT MATCHED THEN INSERT ({cols}, {_qi(ts)}{extra_cols}) VALUES ({new_values}, l._dr_ts{extra_values})"
                 )
                 inserted = int(result[0][0])
             if refill:
@@ -1334,6 +1374,8 @@ class SnowflakeDestination(BaseDestination):
             deleted += removed
             sets = [f"{_qi(c)} = {value(c, f'f.{_qi(c)}')}" for c in update_cols]
             sets.append(f"{_qi(ts)} = l._dr_ts")
+            sets += [f"{_qi(n)} = {v}" for n, v, rewritten in self._lineage() if rewritten]
+            extra_cols, extra_values = self._lineage_insert()
             if soft:
                 sets.append(f"{_qi(deleted_col)} = NULL")
             differs = self._differs({c: value(c, f"f.{_qi(c)}") for c in update_cols}, revives=soft)
@@ -1349,8 +1391,8 @@ class SnowflakeDestination(BaseDestination):
             result = self._rows(
                 f"MERGE INTO {final} f USING (SELECT * FROM {self._latest_table} "
                 f"WHERE _dr_operation IS NULL OR _dr_operation <> 'DELETE') l "
-                f"ON {self._match(pk)} WHEN NOT MATCHED THEN INSERT ({cols}, {_qi(ts)}) "
-                f"VALUES ({', '.join(value(c, 'NULL') for c in data)}, l._dr_ts)"
+                f"ON {self._match(pk)} WHEN NOT MATCHED THEN INSERT ({cols}, {_qi(ts)}{extra_cols}) "
+                f"VALUES ({', '.join(value(c, 'NULL') for c in data)}, l._dr_ts{extra_values})"
             )
             inserted = int(result[0][0])
             if soft and truncated_at is not None:
