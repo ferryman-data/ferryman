@@ -324,7 +324,7 @@ def _delta(request) -> Target:
         from ferryman.connectors.destinations.azure_blob import _STAGING_ROOT
 
         root = Path(tempfile.gettempdir()) / _STAGING_ROOT
-        return {STAGING for p in root.glob(f"{STAGING}-*")} if root.exists() else set()
+        return {STAGING for p in root.glob(f"{STAGING}[-~]*")} if root.exists() else set()
 
     def abandon():
         # A run's close() removes its stage; one whose process died leaves the directory, unlocked.

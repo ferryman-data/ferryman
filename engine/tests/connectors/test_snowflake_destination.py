@@ -775,16 +775,19 @@ def test_a_staging_directory_is_never_in_place_without_its_lock(tmp_path, monkey
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     path, lock = local_staging.take("root", "_dr_staging_x")
     try:
-        assert path.name.startswith("_dr_staging_x-") and (path / local_staging.LOCK_FILE).exists()
+        assert path.name.startswith("_dr_staging_x~") and (path / local_staging.LOCK_FILE).exists()
         other = os.open(path / local_staging.LOCK_FILE, os.O_RDWR)
         with pytest.raises(BlockingIOError):
             fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
         os.close(other)
         # An unlocked directory of the same pipeline (an earlier attempt) is removed; this one kept.
-        earlier = path.parent / "_dr_staging_x-earlier"
+        earlier = path.parent / "_dr_staging_x~earlier"
         earlier.mkdir()
+        # An earlier version's directory ("-") may be in place before its lock: kept while active.
+        legacy = path.parent / "_dr_staging_x-legacy"
+        legacy.mkdir()
         assert local_staging.remove_stale("root", ["x"], set()) == 1
-        assert path.exists() and not earlier.exists()
+        assert path.exists() and not earlier.exists() and legacy.exists()
     finally:
         local_staging.release(path, lock)
 

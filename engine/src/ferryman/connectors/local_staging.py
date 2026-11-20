@@ -16,6 +16,10 @@ LOCK_FILE = ".lock"
 _MAKING = ".making-"
 # How long a directory left half-made (its process died before locking it) is kept.
 _MAKING_GRACE_SECONDS = 3600
+# Separates a run's staging table from its directory's suffix in the name. A name with "-" was made
+# by an earlier version, which put the directory in place before locking it: such a directory is
+# kept while its pipeline is active (a rolling upgrade can run both versions on one host).
+_LOCKED_FIRST = "~"
 
 
 def take(root_name: str, staging_table: str) -> tuple[Path, int]:
@@ -25,7 +29,7 @@ def take(root_name: str, staging_table: str) -> tuple[Path, int]:
     making = Path(tempfile.mkdtemp(prefix=_MAKING, dir=root))
     lock = os.open(making / LOCK_FILE, os.O_CREAT | os.O_RDWR, 0o600)
     fcntl.flock(lock, fcntl.LOCK_EX)
-    path = root / f"{staging_table}-{making.name.removeprefix(_MAKING)}"
+    path = root / f"{staging_table}{_LOCKED_FIRST}{making.name.removeprefix(_MAKING)}"
     os.rename(making, path)  # the open lock moves with it
     return path, lock
 
@@ -37,8 +41,11 @@ def release(path: Path, lock: int) -> None:
 
 def remove_stale(root_name: str, active_pipeline_ids: list[str], mine: set[Path]) -> int:
     # A directory left on this host by a run that died: removed when no run holds its lock, the
-    # one test that tells (a directory is never in place without it, take()). Its pipeline being
-    # active says nothing: an earlier attempt of the same pipeline leaves one too.
+    # one test that tells for a directory take() made (never in place without its lock), whatever
+    # its pipeline is doing: an earlier attempt of an active pipeline leaves one too. One an earlier
+    # version made (its name has "-") may be in place before its lock: kept while its pipeline is
+    # active.
+    active = {pid.replace("-", "") for pid in active_pipeline_ids}
     root = Path(tempfile.gettempdir()) / root_name
     removed = 0
     for path in root.iterdir() if root.is_dir() else ():
@@ -54,6 +61,8 @@ def remove_stale(root_name: str, active_pipeline_ids: list[str], mine: set[Path]
             if not old:
                 continue
         elif not name.startswith(STAGING_PREFIX):
+            continue
+        elif _LOCKED_FIRST not in name and name[len(STAGING_PREFIX) :].split("-", 1)[0] in active:
             continue
         try:
             lock = os.open(path / LOCK_FILE, os.O_RDWR)
