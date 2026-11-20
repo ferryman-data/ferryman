@@ -490,6 +490,20 @@ describe('Pipelines with nothing to connect', () => {
   })
 })
 
+describe('Pipelines with nothing to connect, refreshed', () => {
+  // The connections were asked for once: added elsewhere, they left New pipeline blocked until a reload.
+  it('asks for the connections again on Refresh while the list is empty', async () => {
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([])
+    const list = vi.spyOn(api, 'listConnections').mockResolvedValue([{ roles: ['source'] } as never])
+    renderPage()
+    await screen.findByText(/A pipeline needs a source and a destination connection/)
+    list.mockResolvedValue([{ roles: ['source'] }, { roles: ['destination'] }] as never)
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh pipelines' }))
+    expect(await screen.findByText('Create one to start routing data.')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'New pipeline' })).not.toHaveAttribute('aria-disabled')
+  })
+})
+
 describe('Pipelines empty state', () => {
   // L-23: "No pipelines yet" showed while loading and beside a load error.
   it('says loading, not empty, before the list arrives', () => {

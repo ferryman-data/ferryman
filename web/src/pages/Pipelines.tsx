@@ -172,6 +172,9 @@ export default function Pipelines() {
   const empty = pipelines !== null && pipelines.length === 0
   const canSeeConnections = can('connections:view')
   const [ends, setEnds] = useState<{ source: boolean; destination: boolean } | null>(null)
+  // Refresh asks again: the list stays empty while someone adds the connections elsewhere, and
+  // nothing else here would change to ask.
+  const [refreshes, setRefreshes] = useState(0)
   useEffect(() => {
     if (!empty || !canSeeConnections) return
     let stale = false
@@ -189,7 +192,7 @@ export default function Pipelines() {
     return () => {
       stale = true
     }
-  }, [empty, canSeeConnections])
+  }, [empty, canSeeConnections, refreshes])
   const nothingToConnect = empty && ends !== null && !(ends.source && ends.destination)
   const filtered = Boolean(needle || standingFilter || connectionId)
   const headingsHidden = useMatches(HIDDEN_HEADINGS_QUERY)
@@ -254,7 +257,13 @@ export default function Pipelines() {
           )}
           <div className="list-actions">
             <DensityToggle />
-            <RefreshButton what="pipelines" onRefresh={load} />
+            <RefreshButton
+              what="pipelines"
+              onRefresh={() => {
+                setRefreshes((n) => n + 1)
+                return load()
+              }}
+            />
             {can('pipelines:create') &&
               (nothingToConnect ? (
                 // Its wizard couldn't get past its first field: said here, not found out there.
