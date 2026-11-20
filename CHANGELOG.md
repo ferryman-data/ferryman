@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.31.4](https://github.com/ferryman-data/ferryman/compare/v0.31.3...v0.31.4) (2026-11-20)
+
+
+### Bug fixes
+
+* **engine:** answer the review of the Snowflake destination ([16bc82c](https://github.com/ferryman-data/ferryman/commit/16bc82c9c738ad855601a3f1f8ff2e247807cf2b))
+* **engine:** answer the second review of the Snowflake destination ([73a4680](https://github.com/ferryman-data/ferryman/commit/73a468031c38a5a2e44b9885becc32b96641cc3c))
+* **engine:** answer the third review of the Snowflake destination ([c3206cb](https://github.com/ferryman-data/ferryman/commit/c3206cb2df6759a3998f429d4d63789a4c459bac))
+* **engine:** keep an older worker's staging directory while its pipeline runs ([d0f3dc5](https://github.com/ferryman-data/ferryman/commit/d0f3dc5b8eef5cf7c9939ef30c21cc1b52c213cc))
+* **engine:** read a Snowflake private key pasted without its markers in any format ([d3a04f0](https://github.com/ferryman-data/ferryman/commit/d3a04f09ee4db9d08c2fe2124d2466bc7c59d327))
+
 ## [0.31.3](https://github.com/ferryman-data/ferryman/compare/v0.31.2...v0.31.3) (2026-11-20)
 
 
