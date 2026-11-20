@@ -163,7 +163,7 @@ describe('Pipeline detail', () => {
     signInAs('MEMBER')
     stubPipelineApis()
     inShell(<PipelineDetail />)
-    expect(await screen.findByLabelText('Edit pipeline')).toBeInTheDocument()
+    expect(await screen.findByRole('link', { name: 'Edit' })).toBeInTheDocument()
   })
 
   it('hides Edit from a viewer', async () => {
@@ -171,7 +171,7 @@ describe('Pipeline detail', () => {
     stubPipelineApis()
     inShell(<PipelineDetail />)
     await screen.findAllByText('Demo')
-    expect(screen.queryByLabelText('Edit pipeline')).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Edit' })).toBeNull()
   })
 
   it('links the source and destination only to someone who may open a connection', async () => {

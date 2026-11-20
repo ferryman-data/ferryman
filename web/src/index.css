@@ -488,6 +488,8 @@ button {
   line-height: var(--lh-base);
   font-weight: var(--fw-medium);
   white-space: nowrap;
+  /* A link can be one (a pipeline page's Edit), as a primary button can. */
+  text-decoration: none;
 }
 .btn-secondary:hover,
 .login-card .login-switch:hover,
@@ -971,7 +973,10 @@ textarea:disabled {
   flex: 1;
   min-width: 0;
   padding: var(--space-6) var(--space-8) var(--space-12);
-  overflow: auto;
+  /* Clipped sideways, never a scroller: a scroll container here (it was `overflow: auto`, though
+     only the window ever scrolled) is what `position: sticky` sticks to, so a form's pinned foot
+     never pinned. A table that is too wide scrolls in its own .table-scroll. */
+  overflow-x: clip;
 }
 .loading {
   display: flex;
@@ -1205,6 +1210,11 @@ table.grid td.pipeline-cell .link {
 table.grid td.when {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
+}
+/* What a time is when it isn't the column's own (a run's queue time under Started): words. */
+table.grid td.when .when-note {
+  margin-left: var(--space-2);
+  font-family: var(--font-ui);
 }
 table.grid tr.clickable {
   cursor: pointer;
@@ -2207,20 +2217,6 @@ table.grid td.last-run {
 }
 
 /* Section-label tag for a choice the step can't continue without (UX-18). */
-.req {
-  display: inline-flex;
-  align-items: center;
-  height: 20px;
-  margin-left: var(--space-2);
-  padding: 0 var(--space-2);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  font-size: var(--fs-sm);
-  line-height: var(--lh-sm);
-  font-weight: var(--fw-regular);
-  color: var(--text-2);
-  vertical-align: middle;
-}
 .wizard-why {
   margin: 0;
 }
@@ -2362,6 +2358,102 @@ table.grid td.last-run {
 /* ---------- Wizard ---------- */
 .wizard {
   max-width: var(--w-form-wide);
+}
+/* A long form's parts (the pipeline edit form: Behavior, Columns, Schedule), over a divider.
+   Larger than .label, which inside a card names one group of controls. */
+.form-part {
+  margin: var(--space-2) 0 0;
+  padding-top: var(--space-5);
+  border-top: 1px solid var(--border);
+  font-size: var(--fs-md);
+  line-height: var(--lh-md);
+  font-weight: var(--fw-semibold);
+  color: var(--text);
+}
+/* A long form's actions, pinned to the window's foot until the form's own end comes into view.
+   It spans the card's padding and takes its lower corners. */
+.form-foot {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0 calc(var(--space-6) * -1) calc(var(--space-6) * -1);
+  padding: var(--space-3) var(--space-6);
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  border-bottom-left-radius: var(--radius-lg);
+  border-bottom-right-radius: var(--radius-lg);
+}
+/* The wizard's steps by name: done, current, coming. A list, not links. */
+.steps {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
+  color: var(--muted);
+}
+.steps li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+/* The line between two steps. */
+.steps li + li::before {
+  content: '';
+  width: 24px;
+  height: 1px;
+  background: var(--border-control);
+}
+.steps .step-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-full);
+  font-family: var(--font-mono);
+}
+.steps .step-mark svg {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.steps .done {
+  color: var(--text-2);
+}
+.steps [aria-current='step'] {
+  color: var(--text);
+  font-weight: var(--fw-semibold);
+}
+.steps [aria-current='step'] .step-mark {
+  border-color: var(--accent);
+}
+/* A phone has room for the current step's name only; the rest keep their numbers. */
+@media (width <= 640px) {
+  .steps li:not([aria-current='step']) .step-name {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .steps li + li::before {
+    width: var(--space-2);
+  }
 }
 .steps-head {
   display: flex;
@@ -2849,6 +2941,11 @@ input[aria-invalid='true'] {
 /* The darker accent ink: --accent on this wash fell to 4.05:1 over --bg and 4.13:1 on a
    highlighted row in the light theme. --accent-2 is at least 5.19:1 on the wash over every
    surface there, --surface-3 included, and 10:1 in the dark theme. */
+/* A tag holding a word (Destination, Built in), not an identifier: mono is for identifiers and
+   figures. */
+.tag.word {
+  font-family: var(--font-ui);
+}
 .tag.accent {
   color: var(--accent-2);
   background: var(--accent-soft);
@@ -4154,6 +4251,13 @@ td.empty .empty-action {
   margin-bottom: calc(var(--space-6) * -1);
   padding: var(--space-4) 0 var(--space-6);
   background: var(--surface);
+  /* The reason a button is disabled takes a line of its own under the buttons. */
+  flex-wrap: wrap;
+}
+.modal-why {
+  flex-basis: 100%;
+  margin: 0;
+  text-align: end;
 }
 /* The .toggle-field rule is scoped to .form; the modal reuses the control. */
 .modal label.toggle-field {

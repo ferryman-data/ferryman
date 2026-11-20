@@ -24,6 +24,8 @@ interface Props {
   // opened until they arrive.
   loading?: string
   ariaLabel?: string
+  // A choice must be made: said to assistive tech, as an input's `required` is.
+  required?: boolean
 }
 
 const TYPEAHEAD_MS = 500
@@ -37,6 +39,7 @@ export default function Select({
   disabled: disabledProp,
   loading,
   ariaLabel,
+  required,
 }: Props) {
   const disabled = disabledProp || Boolean(loading)
   const listId = useId()
@@ -160,6 +163,7 @@ export default function Select({
         type="button"
         role="combobox"
         aria-label={ariaLabel}
+        aria-required={required || undefined}
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={open ? listId : undefined}

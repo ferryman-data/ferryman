@@ -56,7 +56,9 @@ function RoleEditPage({ id }: { id: string | undefined }) {
   return (
     <div>
       <div className="page-head">
-        <Breadcrumb trail={[{ label: 'Roles', to: '/admin/roles' }, { label: role.name }]} />
+        <div className="titles">
+          <Breadcrumb trail={[{ label: 'Roles', to: '/admin/roles' }, { label: role.name }]} />
+        </div>
       </div>
       <RoleForm catalog={catalog} existing={role} onDone={() => navigate('/admin/roles')} />
     </div>

@@ -44,3 +44,15 @@ export function deleteStrategyInvalidReason(
   }
   return null
 }
+
+// Why a hidden option is hidden, naming it once. The reasons name the option themselves
+// ("REPLACE requires read strategy FULL_LOAD", "source doesn't support CDC"), since other places
+// show them alone; beside the option's name that said it twice.
+export function withheldText(value: string, reason: string): string {
+  const list = (text: string) => text.replaceAll(' or ', ', ').replace(/, ([^,]*)$/, ' or $1')
+  if (reason.startsWith(`${value} requires `))
+    return `${value} needs ${list(reason.slice(value.length + 10))}.`
+  if (reason.endsWith(` doesn't support ${value}`))
+    return `${value}: the ${reason.slice(0, -value.length - 1)} it.`
+  return `${value}: ${reason}.`
+}

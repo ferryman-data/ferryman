@@ -24,11 +24,31 @@ export const EditIcon = () => (
   </svg>
 )
 
-// A turning arrow: start again (a pipeline's restart, a key's rotation).
-export const RestartIcon = () => (
+// One arrow round: read a list again. Only for that: an action that changes something (a
+// restart, a key's rotation) has a glyph of its own below.
+export const RefreshIcon = () => (
   <svg viewBox="0 0 24 24" aria-hidden="true">
     <path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3" />
     <path d="M4.5 4.5v4h4" />
+  </svg>
+)
+
+// Back to the start: a pipeline restarted from an earlier point. Not the refresh arrow, which
+// changes nothing.
+export const RestartIcon = () => (
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    <path d="M19 19 9 12l10-7v14Z" />
+    <path d="M5 19V5" />
+  </svg>
+)
+
+// Two arrows round: a key's secret replaced by a new one.
+export const RotateIcon = () => (
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" />
+    <path d="M21 3v5h-5" />
+    <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" />
+    <path d="M8 16H3v5" />
   </svg>
 )
 

@@ -563,7 +563,9 @@ describe('PipelineDetail', () => {
   it('offers the pipeline actions', async () => {
     stub()
     renderPage()
-    await waitFor(() => expect(screen.getByLabelText('Run Demo now')).toBeInTheDocument())
+    // On its own page the two main actions carry their names; the rest are icon buttons.
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Run now' })).toBeInTheDocument())
+    expect(screen.getByRole('link', { name: 'Edit' })).toBeInTheDocument()
     expect(screen.getByLabelText('Delete Demo')).toBeInTheDocument()
   })
 

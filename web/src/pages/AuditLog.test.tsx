@@ -111,7 +111,7 @@ describe('Audit log', () => {
       total: 2,
     })
     renderPage()
-    await screen.findByText('Changed config')
+    await screen.findByText('Changed settings')
     const details = [...document.querySelectorAll('tbody tr')].map((tr) => tr.lastElementChild as HTMLElement)
     expect(details[0]).toHaveClass('card-hide')
     expect(details[0].dataset.label).toBeUndefined()
@@ -128,7 +128,7 @@ describe('Audit log', () => {
       total: 1,
     })
     renderPage()
-    expect(await screen.findByText('Changed config')).toBeInTheDocument()
+    expect(await screen.findByText('Changed settings')).toBeInTheDocument()
   })
 
   it('shows a loading state, then an empty one', async () => {

@@ -3,7 +3,7 @@ import type { CatalogOptions } from '../api/client'
 import Notice from '../components/Notice'
 import Select from '../components/Select'
 import { MAX_ROWS_PER_RUN } from '../lib/schedule'
-import { CHANGE_READS } from './matrix'
+import { CHANGE_READS, withheldText } from './matrix'
 import FieldHelp from '../components/FieldHelp'
 
 interface EnumOpt {
@@ -156,8 +156,14 @@ function OptionGroup({
       {/* The options stay hidden; why they are is said, or someone who came for CDC can't tell
           whether it is the table, the connector or their other choices. */}
       {withheld.length > 0 && (
-        <p className="muted small">
-          Not offered here: {withheld.map((o) => `${o.value} (${reason(o.value)})`).join(', ')}.
+        <p className="muted small withheld">
+          Not offered here:{withheld.length > 1 ? <br /> : ' '}
+          {withheld.map((o, i) => (
+            <span key={o.value}>
+              {i > 0 && <br />}
+              {withheldText(o.value, reason(o.value) ?? '')}
+            </span>
+          ))}
         </p>
       )}
     </fieldset>
@@ -187,13 +193,14 @@ export default function BehaviorStep(p: Props) {
       {p.readStrategy === 'INCREMENTAL' && (
         <label>
           <span>
-            Cursor column <span className="req">Required</span>
+            Cursor column<span aria-hidden="true"> *</span>
           </span>
           <Select
             value={p.cursorColumn}
             placeholder="Select a column…"
             options={p.cursorColumns.map((c) => ({ value: c, label: c }))}
             onChange={p.onCursor}
+            required
           />
         </label>
       )}

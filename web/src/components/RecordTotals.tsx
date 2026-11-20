@@ -15,20 +15,27 @@ export default function RecordTotals({
   failed?: boolean
 }) {
   const loading = stats === null && !failed
-  const value = (n: number | undefined) => (stats && n !== undefined ? count(n) : '—')
+  // Nothing has succeeded, so nothing was counted: a dash, not a zero that reads as a measurement,
+  // and the reason said once, under the first.
+  const none = stats?.succeeded_runs === 0
+  const value = (n: number | undefined) => (stats && n !== undefined && !none ? count(n) : '—')
   const runs = stats
     ? `${count(stats.succeeded_runs)} successful ${stats.succeeded_runs === 1 ? 'run' : 'runs'}`
     : 'not loaded'
   // Older runs may have been purged (FERRYMAN_RUN_RETENTION_DAYS), so the totals say where
   // they start rather than reading as all-time.
-  const counted = stats?.counted_since ? `${runs} since ${shortWhen(stats.counted_since)}` : runs
+  const counted = none
+    ? 'no successful run yet'
+    : stats?.counted_since
+      ? `${runs} since ${shortWhen(stats.counted_since)}`
+      : runs
   const changes = !stats
     ? 'not loaded'
     : stats.changes_counted_since
       ? `since ${shortWhen(stats.changes_counted_since)}`
       : stats.succeeded_runs > 0
         ? 'not recorded yet'
-        : runs
+        : ''
   return (
     <>
       <MetricCell label="Records read" value={value(stats?.records_read)} sub={counted} loading={loading} />

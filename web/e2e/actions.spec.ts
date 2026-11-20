@@ -116,14 +116,17 @@ test('icon button tooltips show on keyboard focus and explain a disabled button'
   await page.goto(`/pipelines/${id}`)
 
   const tip = page.getByTestId('tooltip')
-  const run = page.getByRole('button', { name: `Run ${name} now` })
-  // Tab from the status under the title, through Edit and Restart, to Run.
+  // On this page Run now carries its name, so it has a tooltip only for a reason; Pause is the
+  // icon button whose label is its tooltip.
+  const pause = page.getByRole('button', { name: `Pause schedule for ${name}` })
+  const run = page.getByRole('button', { name: 'Run now', exact: true })
+  // Tab from the status under the title, through Restart, to Pause.
   await page.getByText('Active', { exact: true }).click()
-  for (let i = 0; i < 6 && !(await run.evaluate((el) => el === document.activeElement)); i++) {
+  for (let i = 0; i < 6 && !(await pause.evaluate((el) => el === document.activeElement)); i++) {
     await page.keyboard.press('Tab')
   }
-  await expect(run).toBeFocused()
-  await expect(tip).toHaveText('Run now')
+  await expect(pause).toBeFocused()
+  await expect(tip).toHaveText('Pause schedule')
   await page.keyboard.press('Escape')
   await expect(tip).toHaveCount(0)
 

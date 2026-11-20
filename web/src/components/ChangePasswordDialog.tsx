@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { api } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
-import { newPasswordNote, newPasswordReady } from '../lib/password'
+import { PASSWORD_RULE, newPasswordProblem, newPasswordReady, passwordMismatch } from '../lib/password'
 import ConfirmDialog from './ConfirmDialog'
 
 interface Props {
@@ -40,38 +40,51 @@ export default function ChangePasswordDialog({ onClose }: Props) {
       asForm
       busy={busy}
       canConfirm={current !== '' && newPasswordReady(password, confirm)}
+      why={current === '' ? 'Enter your current password.' : newPasswordProblem(password, confirm)}
       error={error}
       onConfirm={() => void save()}
       onCancel={onClose}
     >
       <label className="modal-typed">
-        <span>Current password</span>
+        <span>
+          Current password<span aria-hidden="true"> *</span>
+        </span>
         <input
           type="password"
           autoComplete="current-password"
           value={current}
           onChange={(e) => setCurrent(e.target.value)}
+          required
         />
       </label>
       <label className="modal-typed">
-        <span>New password</span>
+        <span>
+          New password<span aria-hidden="true"> *</span>
+        </span>
         <input
           type="password"
           autoComplete="new-password"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
+          required
         />
       </label>
+      <p className="muted small">{PASSWORD_RULE}</p>
       <label className="modal-typed">
-        <span>Confirm new password</span>
+        <span>
+          Confirm new password<span aria-hidden="true"> *</span>
+        </span>
         <input
           type="password"
           autoComplete="new-password"
           value={confirm}
           onChange={(e) => setConfirm(e.target.value)}
+          required
         />
       </label>
-      <p className="muted small">{newPasswordNote(password, confirm)}</p>
+      {passwordMismatch(password, confirm) && (
+        <p className="muted small">{passwordMismatch(password, confirm)}</p>
+      )}
     </ConfirmDialog>
   )
 }

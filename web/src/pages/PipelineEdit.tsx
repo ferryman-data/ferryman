@@ -40,13 +40,15 @@ function PipelineEditPage({ id }: { id: string | undefined }) {
   return (
     <div>
       <div className="page-head">
-        <Breadcrumb
-          trail={[
-            { label: 'Pipelines', to: '/pipelines' },
-            { label: pipeline.name, to: `/pipelines/${pipeline.id}` },
-            { label: 'Edit' },
-          ]}
-        />
+        <div className="titles">
+          <Breadcrumb
+            trail={[
+              { label: 'Pipelines', to: '/pipelines' },
+              { label: pipeline.name, to: `/pipelines/${pipeline.id}` },
+              { label: 'Edit' },
+            ]}
+          />
+        </div>
       </div>
       <PipelineEditForm pipeline={pipeline} onSaved={back} onCancel={back} />
     </div>

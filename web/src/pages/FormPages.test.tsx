@@ -84,7 +84,7 @@ describe('ConnectionNew', () => {
         </ToastProvider>
       </MemoryRouter>,
     )
-    fireEvent.click(await screen.findByText('postgres'))
+    fireEvent.click(await screen.findByRole('button', { name: 'PostgreSQL' }))
     fireEvent.click(await screen.findByText('Cancel'))
     expect(navigate).toHaveBeenCalledWith('/pipelines/new')
   })

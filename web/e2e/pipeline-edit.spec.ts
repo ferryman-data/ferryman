@@ -11,10 +11,10 @@ test("a pipeline's edit form saves a new schedule and retries, shown on its page
   const schedule = page.getByRole('region', { name: 'Schedule' })
   await expect(schedule).toContainText('Manual')
 
-  await page.getByRole('link', { name: 'Edit pipeline' }).click()
+  await page.getByRole('link', { name: 'Edit', exact: true }).click()
   await expect(page.getByRole('heading', { level: 1, name: new RegExp(name) })).toBeVisible()
-  await expect(page.getByRole('radio', { name: /^MANUAL/ })).toBeChecked()
-  await page.getByRole('radio', { name: /^FIXED_INTERVAL/ }).check()
+  await expect(page.getByRole('radio', { name: /^Manual/ })).toBeChecked()
+  await page.getByRole('radio', { name: /^Fixed interval/ }).check()
   await page.getByRole('group', { name: 'Run every' }).getByRole('button', { name: '6h' }).click()
   await page.getByRole('spinbutton', { name: 'Retries after a failure' }).fill('0')
   await expect(page.getByText('A failed run fails for good at once.')).toBeVisible()

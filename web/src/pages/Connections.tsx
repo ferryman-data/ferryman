@@ -114,7 +114,6 @@ export default function Connections() {
     }
   }
 
-  const usedBy = pendingDelete?.pipelines ?? []
   const shown = (connections ?? []).filter((c) =>
     c.name.toLowerCase().includes(nameFilter.trim().toLowerCase()),
   )
@@ -189,21 +188,23 @@ export default function Connections() {
                             <span className="name-text">{c.name}</span>
                           )}
                         </FullText>
-                        {c.access_roles !== null && <span className="tag restricted-tag">Restricted</span>}
+                        {c.access_roles !== null && (
+                          <span className="tag word restricted-tag">Restricted</span>
+                        )}
                       </span>
                     </td>
                     <td data-label="Role">
                       <span className="role-tags">
                         {/* One neutral style: the two roles are equal, and lime is for signal only. */}
                         {c.roles.map((r) => (
-                          <span key={r} className="tag">
+                          <span key={r} className="tag word">
                             {ROLE_WORDS[r]}
                           </span>
                         ))}
                       </span>
                     </td>
                     <td data-label="Connector">
-                      <span className="tag">{connectorName(catalog, c.connector)}</span>
+                      <span className="tag word">{connectorName(catalog, c.connector)}</span>
                     </td>
                     <td className="mono" data-label="Server">
                       <FullText text={c.server ?? '—'}>
@@ -252,6 +253,13 @@ export default function Connections() {
                           <DeleteButton
                             label={`Delete ${c.name}`}
                             title="Delete connection"
+                            // In use: said on the button, which then opens nothing. A null
+                            // `pipelines` wasn't looked up, so the dialog and the server decide.
+                            reason={
+                              c.pipelines && c.pipelines.length > 0
+                                ? `In use by ${pipelineCount(c.pipelines.length)}: ${c.pipelines.map((p) => p.name).join(', ')}`
+                                : null
+                            }
                             onClick={() => {
                               setDeleteError(null)
                               setPendingDelete(c)
@@ -296,13 +304,7 @@ export default function Connections() {
         <ConfirmDialog
           title="Delete connection"
           body={
-            usedBy.length > 0 ? (
-              <>
-                <strong>{pendingDelete.name}</strong> can't be deleted while {pipelineCount(usedBy.length)}{' '}
-                {usedBy.length === 1 ? 'uses' : 'use'} it: {usedBy.map((p) => p.name).join(', ')}. Delete{' '}
-                {usedBy.length === 1 ? 'it' : 'them'} first.
-              </>
-            ) : pendingDelete.pipelines ? (
+            pendingDelete.pipelines ? (
               <>
                 <strong>{pendingDelete.name}</strong> will be removed. No pipeline uses it.
               </>
@@ -313,7 +315,6 @@ export default function Connections() {
               </>
             )
           }
-          canConfirm={usedBy.length === 0}
           busy={deleting}
           error={deleteError}
           onConfirm={() => void remove(pendingDelete)}

@@ -52,14 +52,16 @@ const catalog: ConnectorCatalogEntry[] = [
 
 function pick(cat: ConnectorCatalogEntry[], connectorName: string) {
   const r = render(<ConnectionForm catalog={cat} onCreated={() => {}} onCancel={() => {}} />)
-  fireEvent.click(screen.getByRole('button', { name: new RegExp(connectorName) }))
+  // A card is named by the connector's display name alone; the key is not on it.
+  const shown = cat.find((c) => c.name === connectorName)?.display_name ?? connectorName
+  fireEvent.click(screen.getByRole('button', { name: shown }))
   return r
 }
 
 describe('ConnectionForm single page', () => {
   it('shows connector cards and no fields until one is picked', () => {
     render(<ConnectionForm catalog={catalog} onCreated={() => {}} onCancel={() => {}} />)
-    expect(screen.getByRole('button', { name: /postgres/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'PostgreSQL' })).toBeInTheDocument()
     expect(screen.queryByText('Host', { selector: 'label' })).not.toBeInTheDocument()
     expect(screen.queryByText('Create connection')).not.toBeInTheDocument()
   })
@@ -67,7 +69,7 @@ describe('ConnectionForm single page', () => {
   it('offers the role as radios that say which is chosen, and lists the connectors for it', () => {
     const both: ConnectorCatalogEntry[] = [
       ...catalog,
-      { ...catalog[0], name: 'warehouse', role: 'destination' },
+      { ...catalog[0], name: 'warehouse', display_name: 'Warehouse', role: 'destination' },
     ]
     render(<ConnectionForm catalog={both} onCreated={() => {}} onCancel={() => {}} />)
     const source = screen.getByRole('radio', { name: /^Source/ })
@@ -76,21 +78,21 @@ describe('ConnectionForm single page', () => {
     expect(source).toBeChecked()
     expect(source.closest('.option-card')).toHaveClass('on')
     expect(screen.getByRole('group', { name: 'Role' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /postgres/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'PostgreSQL' })).toBeInTheDocument()
 
     fireEvent.click(destination)
 
     expect(destination).toBeChecked()
     expect(source.closest('.option-card')).not.toHaveClass('on')
-    expect(screen.getByRole('button', { name: /warehouse/ })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /postgres/ })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Warehouse' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'PostgreSQL' })).toBeNull()
   })
 
-  it('titles each connector card by its product name, the key beneath it', () => {
+  it('titles each connector card by its product name alone, never the key a connection stores', () => {
     render(<ConnectionForm catalog={catalog} onCreated={() => {}} onCancel={() => {}} />)
-    const card = screen.getByRole('button', { name: /PostgreSQL/ })
+    const card = screen.getByRole('button', { name: 'PostgreSQL' })
     expect(card.querySelector('.t')).toHaveTextContent('PostgreSQL')
-    expect(card.querySelector('.d')).toHaveTextContent('postgres')
+    expect(card).not.toHaveTextContent('postgres')
 
     fireEvent.click(card)
 
@@ -106,7 +108,7 @@ describe('ConnectionForm single page', () => {
     expect(icon).toHaveAttribute('data-connector', 'postgres')
     expect(icon).toHaveAttribute('aria-hidden', 'true')
     // The card's name is its text alone: the icon adds nothing to it.
-    expect(card).toHaveAccessibleName('PostgreSQLpostgres')
+    expect(card).toHaveAccessibleName('PostgreSQL')
   })
 
   it('stands the picker on the page and puts the settings in a card once a connector is picked', () => {
@@ -132,7 +134,7 @@ describe('ConnectionForm single page', () => {
   it('Change reopens the picker grid', () => {
     pick(catalog, 'postgres')
     fireEvent.click(screen.getByText('Change'))
-    expect(screen.getByRole('button', { name: /postgres/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'PostgreSQL' })).toBeInTheDocument()
   })
 
   it('groups secret fields under a Credentials section', () => {
@@ -178,7 +180,7 @@ describe('ConnectionForm single page', () => {
     render(<ConnectionForm catalog={roles} onCreated={() => {}} onCancel={() => {}} />)
     expect(screen.getByRole('radio', { name: /^Source/ })).toBeInTheDocument()
     expect(screen.getByRole('radio', { name: /^Destination/ })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /postgres/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'PostgreSQL' }))
     expect(screen.getByText('Name', { selector: 'label' })).toHaveTextContent('Name *')
   })
 
@@ -257,7 +259,7 @@ describe('ConnectionForm single page', () => {
       },
     ]
     render(<ConnectionForm catalog={withDesc} onCreated={() => {}} onCancel={() => {}} />)
-    fireEvent.click(screen.getByRole('button', { name: /postgres/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'PostgreSQL' }))
     expect(screen.getByText('Database server hostname.')).toHaveClass('field-help')
   })
 
@@ -278,7 +280,7 @@ describe('ConnectionForm single page', () => {
       },
     ]
     render(<ConnectionForm catalog={withDesc} onCreated={() => {}} onCancel={() => {}} />)
-    fireEvent.click(screen.getByRole('button', { name: /postgres/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'PostgreSQL' }))
     expect(document.querySelector('[title]')).toBeNull()
     const input = screen.getByRole('textbox', { name: 'Host' })
     expect(input).toBeRequired()

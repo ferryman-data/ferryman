@@ -113,8 +113,12 @@ describe('RunsTable', () => {
     // UX-23: Started fell back to queued_at with nothing saying so.
     render(<RunsTable runs={[run({ status: 'QUEUED', started_at: null, completed_at: null })]} />)
     const cell = screen.getAllByRole('cell')[1]
-    expect(cell.textContent).toMatch(/^queued /)
-    expect(cell.querySelector('.muted')).not.toBeNull()
+    expect(cell).toHaveTextContent(/queued, not started yet$/)
+  })
+
+  it('says a finished run never started, where a queued one has not started yet', () => {
+    render(<RunsTable runs={[run({ status: 'FAILED', started_at: null })]} />)
+    expect(screen.getAllByRole('cell')[1]).toHaveTextContent(/queued, never started$/)
   })
 
   it('labels only the phases the run reached', () => {

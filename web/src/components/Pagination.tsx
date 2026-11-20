@@ -47,23 +47,26 @@ export default function Pagination({ page, pageSize, total, onPage, onPageSize, 
         </span>
       )}
 
-      <div className="pager-nav">
-        <button type="button" className="btn-ghost" disabled={atStart} onClick={() => onPage(1)}>
-          First
-        </button>
-        <button type="button" className="btn-ghost" disabled={atStart} onClick={() => onPage(page - 1)}>
-          Prev
-        </button>
-        <span className="pager-page mono">
-          {page} / {pages}
-        </span>
-        <button type="button" className="btn-ghost" disabled={atEnd} onClick={() => onPage(page + 1)}>
-          Next
-        </button>
-        <button type="button" className="btn-ghost" disabled={atEnd} onClick={() => onPage(pages)}>
-          Last
-        </button>
-      </div>
+      {/* One page has nowhere to go: four dead buttons say nothing the range doesn't. */}
+      {pages > 1 && (
+        <div className="pager-nav">
+          <button type="button" className="btn-ghost" disabled={atStart} onClick={() => onPage(1)}>
+            First
+          </button>
+          <button type="button" className="btn-ghost" disabled={atStart} onClick={() => onPage(page - 1)}>
+            Prev
+          </button>
+          <span className="pager-page mono">
+            {page} / {pages}
+          </span>
+          <button type="button" className="btn-ghost" disabled={atEnd} onClick={() => onPage(page + 1)}>
+            Next
+          </button>
+          <button type="button" className="btn-ghost" disabled={atEnd} onClick={() => onPage(pages)}>
+            Last
+          </button>
+        </div>
+      )}
     </div>
   )
 }

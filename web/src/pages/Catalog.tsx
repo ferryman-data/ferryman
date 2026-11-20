@@ -26,7 +26,7 @@ import { useErrorSlots } from '../lib/errorSlots'
 import { shortWhen, statusClass, statusLabel } from '../lib/runs'
 import { placeText, writesToText } from '../lib/target'
 import ErrorText from '../components/ErrorText'
-import { RestartIcon, SearchIcon } from '../components/ActionIcons'
+import { RefreshIcon, SearchIcon } from '../components/ActionIcons'
 import Tooltip from '../components/Tooltip'
 import { SkeletonBlock, SkeletonRows } from '../components/Skeleton'
 import DensityToggle from '../components/DensityToggle'
@@ -299,7 +299,7 @@ export default function Catalog() {
                             key={conn.id}
                             label={conn.name}
                             icon={<ConnectorIcon connector={conn.connector} />}
-                            meta={!conn.usable && <span className="tag restricted-tag">Restricted</span>}
+                            meta={!conn.usable && <span className="tag word restricted-tag">Restricted</span>}
                             expanded={expanded.has(selectionKey(connSel))}
                             selected={selectionKey(selected) === selectionKey(connSel)}
                             // A connection the user may not use is listed, and nothing reads it.
@@ -579,7 +579,7 @@ function PaneBar({
             aria-label={`Refresh ${name ?? title}`}
             onClick={onRefresh}
           >
-            <RestartIcon />
+            <RefreshIcon />
           </button>
         </Tooltip>
       </div>
@@ -909,7 +909,7 @@ function TableInfo({ info }: { info: DestinationTableInfo }) {
             {info.columns.map((c) => (
               <tr key={c.name}>
                 <td className="grow mono">
-                  {c.name} {info.key.includes(c.name) && <span className="tag accent">Key</span>}
+                  {c.name} {info.key.includes(c.name) && <span className="tag word accent">Key</span>}
                 </td>
                 <td className="mono muted">{c.type}</td>
                 <td className={c.nullable ? undefined : 'muted'}>{c.nullable ? 'Allowed' : 'Not allowed'}</td>

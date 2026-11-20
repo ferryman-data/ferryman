@@ -1,4 +1,4 @@
-import { EditIcon, PlusIcon, RestartIcon } from '../components/ActionIcons'
+import { EditIcon, PlusIcon, RotateIcon } from '../components/ActionIcons'
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { api, type ApiKey, type ApiKeyCreated, type PermissionInfo } from '../api/client'
@@ -271,7 +271,7 @@ export default function ApiKeys() {
                                 setRotateError(null)
                               }}
                             >
-                              <RestartIcon />
+                              <RotateIcon />
                             </button>
                           </Tooltip>
                         )}
