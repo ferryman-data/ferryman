@@ -13,7 +13,7 @@ import Tooltip, { FullText } from '../components/Tooltip'
 import { loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
 import { listStatus } from '../lib/listState'
-import { newPasswordNote, newPasswordReady } from '../lib/password'
+import { PASSWORD_RULE, newPasswordProblem, newPasswordReady, passwordMismatch } from '../lib/password'
 import EmptyRow from '../components/EmptyRow'
 import ErrorText from '../components/ErrorText'
 import NameFilter from '../components/NameFilter'
@@ -354,6 +354,7 @@ export default function AdminUsers() {
               required
             />
           </label>
+          <p className="muted small">{PASSWORD_RULE}</p>
           <label className="modal-typed">
             <span>
               Confirm initial password<span aria-hidden="true"> *</span>
@@ -366,7 +367,9 @@ export default function AdminUsers() {
               required
             />
           </label>
-          <p className="muted small">{newPasswordNote(password, passwordConfirm)}</p>
+          {passwordMismatch(password, passwordConfirm) && (
+            <p className="muted small">{passwordMismatch(password, passwordConfirm)}</p>
+          )}
           <label className="modal-typed">
             <span>Role</span>
             <Select ariaLabel="Role" value={role} options={roleOptions} onChange={setRole} />
@@ -421,6 +424,7 @@ export default function AdminUsers() {
               required
             />
           </label>
+          <p className="muted small">{PASSWORD_RULE}</p>
           <label className="modal-typed">
             <span>
               Confirm new password<span aria-hidden="true"> *</span>
@@ -433,7 +437,9 @@ export default function AdminUsers() {
               required
             />
           </label>
-          <p className="muted small">{newPasswordNote(newPassword, confirmPassword)}</p>
+          {passwordMismatch(newPassword, confirmPassword) && (
+            <p className="muted small">{passwordMismatch(newPassword, confirmPassword)}</p>
+          )}
           <KeysMadeBy userId={resetting.id} />
         </ConfirmDialog>
       )}
