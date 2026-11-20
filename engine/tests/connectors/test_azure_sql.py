@@ -1048,12 +1048,15 @@ def test_mapped_types_round_trip_through_postgres(pg_config, pg_type):
 def test_cancel_interrupts_the_newest_cursor():
     from unittest.mock import MagicMock
 
+    older, newest = MagicMock(), MagicMock()
     src = AzureSqlSource()
     src._conn = MagicMock()
+    src._conn.cursor.side_effect = [older, newest]
     src._cursor()
-    newest = src._cursor()
+    src._cursor()
     src.cancel()
     newest.cancel.assert_called_once()
+    older.cancel.assert_not_called()
 
 
 def test_cancel_before_any_statement_does_nothing():

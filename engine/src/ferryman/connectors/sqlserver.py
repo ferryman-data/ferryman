@@ -75,6 +75,37 @@ def _datetimeoffset(raw: bytes) -> datetime:
     return datetime(year, month, day, hour, minute, second, nanos // 1000, tz)
 
 
+class GuardedCursor:
+    # pyodbc's cursor, whose close and cancel never overlap. cancel() comes from the heartbeat's
+    # thread while the run's waits in a statement: SQLCancel wakes it, and its close freed the
+    # statement handle while SQLCancel was still using it, which crashed the process (SIGSEGV in
+    # CI, #442). The lock is the connector's, which close() takes too.
+    __slots__ = ("_cursor", "_lock")
+
+    def __init__(self, cursor, lock) -> None:
+        object.__setattr__(self, "_cursor", cursor)
+        object.__setattr__(self, "_lock", lock)
+
+    def __getattr__(self, name):
+        return getattr(self._cursor, name)
+
+    def __setattr__(self, name, value) -> None:
+        setattr(self._cursor, name, value)
+
+    def close(self) -> None:
+        with self._lock:
+            self._cursor.close()
+
+    def cancel(self) -> None:
+        import pyodbc
+
+        with self._lock:
+            try:
+                self._cursor.cancel()
+            except pyodbc.ProgrammingError:
+                pass  # closed already: nothing is running on it to stop
+
+
 def open_connection(config: dict, cloud_token: str | None):
     import pyodbc  # lazy: the native driver lives in the worker image, not every host
 

@@ -3,6 +3,7 @@ import itertools
 import json
 import logging
 import re
+import threading
 from collections.abc import Iterator
 from datetime import date, datetime, time, timezone
 from decimal import Decimal
@@ -22,7 +23,7 @@ from ferryman.connectors.base import (
     fraction_digits,
 )
 from ferryman.connectors.endpoints import check_endpoint
-from ferryman.connectors.sqlserver import _ALLOWED_DRIVERS, _DEFAULT_DRIVER, _qi, open_connection
+from ferryman.connectors.sqlserver import _ALLOWED_DRIVERS, _DEFAULT_DRIVER, GuardedCursor, _qi, open_connection
 from ferryman.enums import DataLossKind, DeleteStrategy, TypeChangePolicy, WriteMode
 from ferryman.errors import PipelineConfigError
 from ferryman.records import Record
@@ -376,7 +377,9 @@ class AzureSqlDestination(BaseDestination):
 
     def __init__(self) -> None:
         self._conn: Any = None
-        self._last_cursor = None
+        self._last_cursor: GuardedCursor | None = None
+        # Held by a cursor's close or cancel and by close(): see GuardedCursor.
+        self._cursor_lock = threading.Lock()
         self._schema = "dbo"
         # The staging app locks this session holds, released on close.
         self._locks: set[str] = set()
@@ -411,7 +414,7 @@ class AzureSqlDestination(BaseDestination):
 
     def _cursor(self):
         # Every statement runs on the newest cursor, the one cancel() interrupts.
-        self._last_cursor = self._conn.cursor()
+        self._last_cursor = GuardedCursor(self._conn.cursor(), self._cursor_lock)
         return self._last_cursor
 
     def _rows(self, sql: str, *params) -> list:
@@ -1592,5 +1595,6 @@ class AzureSqlDestination(BaseDestination):
                 log.warning("Could not release the staging locks before closing", exc_info=True)
             finally:
                 self._locks.clear()
-                self._conn.close()
+                with self._cursor_lock:
+                    self._conn.close()
                 self._conn = None
