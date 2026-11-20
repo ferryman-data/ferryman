@@ -707,3 +707,50 @@ def test_a_value_a_view_fails_on_while_planning_names_no_value(pg_config):
     finally:
         src.close()
     assert "SECRET-4714" not in "".join(traceback.format_exception(failed.value))
+
+
+@pytest.mark.parametrize("cap", [None, 10], ids=["whole", "capped"])
+def test_a_watermark_whose_kind_the_column_cant_compare_with_names_no_value(pg_config, cap):
+    # The cursor column became text since a run stored an integer watermark: it casts to text
+    # alone, but `text >= integer` has no operator (UndefinedFunction, not a DataError), and the
+    # query Postgres quotes holds the watermark.
+    import traceback
+
+    from ferryman.errors import PipelineConfigError
+
+    _exec(pg_config, "CREATE TABLE public.retyped (id integer PRIMARY KEY, seq text)")
+    _exec(pg_config, "INSERT INTO public.retyped VALUES (1, 'a')")
+    state = {"cursor_column": "seq", "cursor_value": 987654321, "inclusive": True}
+    if cap:
+        state |= {"row_limit": cap, "key_columns": ["id"]}
+    src = PostgresSource()
+    src.connect(pg_config)
+    try:
+        with pytest.raises(PipelineConfigError, match="The watermark, a whole number, isn't a value of") as failed:
+            list(src.extract("retyped", state))
+    finally:
+        src.close()
+    assert "987654321" not in "".join(traceback.format_exception(failed.value))
+
+
+@pytest.mark.parametrize("cap", [None, 10], ids=["whole", "capped"])
+def test_a_view_that_fails_while_planning_isnt_blamed_on_a_good_watermark(pg_config, cap):
+    # A valid watermark is bound, or a capped read's first part binds none: the view's own cast
+    # fails at DECLARE, and restarting can't fix that, so the message names the view's condition.
+    from ferryman.errors import PipelineConfigError
+
+    _exec(pg_config, "CREATE TABLE public.raw2 (id integer PRIMARY KEY)")
+    _exec(pg_config, "INSERT INTO public.raw2 VALUES (1)")
+    _exec(pg_config, "CREATE VIEW public.folded2 AS SELECT id, ('SECRET-' || '4716')::integer AS n FROM public.raw2")
+    state = {"cursor_column": "id", "inclusive": True}
+    if cap:
+        state |= {"row_limit": cap, "key_columns": ["id"]}
+    else:
+        state["cursor_value"] = 0
+    src = PostgresSource()
+    src.connect(pg_config)
+    try:
+        with pytest.raises(PipelineConfigError, match="failed on a value it holds: invalid text representation"):
+            list(src.extract("folded2", state))
+    finally:
+        src.close()

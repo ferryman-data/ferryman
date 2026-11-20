@@ -322,20 +322,25 @@ class PostgresSource(BaseSource):
         else:
             yield from self._extract_query(stream, state)
 
-    def _yield_rows(self, stream, query, params, operation, cursor_name, watermark=None) -> Iterator[Record]:
+    def _yield_rows(self, stream, query, params, operation, cursor_name, refused=None) -> Iterator[Record]:
+        # refused: the error for a watermark, or a capped run's position, whose kind the column
+        # can't be compared with, when one is bound (_check_marks has cast each to its column).
         cur = self._conn.cursor(name=cursor_name)
         cur.itersize = _EXTRACT_ITERSIZE
         try:
             try:
-                # A named cursor's execute is its DECLARE, which plans the query: a bound value
-                # the column can't take fails here, before any row, and so does a view's
-                # expression Postgres folds while planning. Its message quotes the value.
+                # A named cursor's execute is its DECLARE, which plans the query: a view's
+                # expression Postgres folds while planning fails here, before any row, its
+                # message quoting the value. A bound value that cast to its column alone but
+                # can't be compared with it (an integer watermark against a column now text)
+                # fails here too, the query quoting it.
                 cur.execute(query, params or None)
             except psycopg2.errors.DataError as exc:
-                if watermark is None:
-                    raise _unreadable(stream, exc) from None
-                value, place = watermark
-                raise PipelineConfigError(f"The watermark, {_kind(value)}, isn't a value of {place}") from None
+                raise _unreadable(stream, exc) from None
+            except (psycopg2.errors.UndefinedFunction, psycopg2.errors.DatatypeMismatch):
+                if refused is None:
+                    raise
+                raise refused from None
             col_names = None
             try:
                 for row in cur:
@@ -404,10 +409,22 @@ class PostgresSource(BaseSource):
             query += sql.SQL(" WHERE ") + where
         query += sql.SQL(" ORDER BY {} LIMIT %s").format(order)
         params.append(state["row_limit"])
-        mark = state.get("cursor_value") if resume is None else resume["cursor"]
-        watermark = (mark, f"{schema_name}.{table}'s {', '.join([cursor, *keys])}")
+        refused: PipelineConfigError | None
+        if resume is not None:
+            values = [resume["cursor"], *resume["key"]]
+            refused = PipelineConfigError(
+                f"Where the last capped run stopped ({', '.join(_kind(v) for v in values)}) isn't a value of "
+                f"{schema_name}.{table}'s {', '.join([cursor, *keys])}: restart the pipeline from the beginning"
+            )
+            marks = list(zip([cursor, *keys], values))
+        else:
+            refused = _not_a_watermark(state.get("cursor_value"), f"{schema_name}.{table}'s {cursor}")
+            marks = [(cursor, state.get("cursor_value"))]
+        if not params[:-1]:
+            refused = None
+        self._check_marks(schema_name, table, marks, refused)
         count, last = 0, None
-        for record in self._yield_rows(stream, query, params, None, "dr_extract", watermark):
+        for record in self._yield_rows(stream, query, params, None, "dr_extract", refused):
             count += 1
             last = record.data
             yield record
@@ -416,6 +433,33 @@ class PostgresSource(BaseSource):
             if last is not None and count >= state["row_limit"]
             else None
         )
+
+    def _check_marks(self, schema_name: str, table: str, marks, refused) -> None:
+        # A watermark, or a capped run's position, cast alone to its column's declared type
+        # before the read: one the column can no longer take (its type changed since) is the
+        # user's to fix, never retried, and Postgres's error quotes it. Apart from the read, so a
+        # failure the read meets (a view's cast) is never blamed on it. A type the check can't
+        # cast to leaves the read to meet what it meets.
+        marks = [(column, value) for column, value in marks if value is not None]
+        if not marks or refused is None:
+            return
+        with self._conn.cursor() as cur:
+            cur.execute(
+                "SELECT a.attname, format_type(a.atttypid, a.atttypmod) FROM pg_attribute a "
+                "JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace "
+                "WHERE n.nspname = %s AND c.relname = %s AND a.attnum > 0 AND NOT a.attisdropped",
+                (schema_name, table),
+            )
+            types = dict(cur.fetchall())
+            try:
+                for column, value in marks:
+                    if column in types:
+                        cur.execute(sql.SQL("SELECT CAST(%s AS {})").format(sql.SQL(types[column])), (value,))
+            except psycopg2.errors.DataError:
+                self._conn.rollback()
+                raise refused from None
+            except psycopg2.Error:
+                self._conn.rollback()
 
     def _select_list(self) -> sql.Composable:
         # Only the columns the pipeline copies: the rest never leave the database (#210).
@@ -432,7 +476,7 @@ class PostgresSource(BaseSource):
             self._select_list(), sql.Identifier(schema_name), sql.Identifier(table)
         )
         params: list = []
-        watermark = None
+        refused = None
         if state and state.get("cursor_value") is not None:
             operator = sql.SQL(">=") if state.get("inclusive") else sql.SQL(">")
             # NULL never compares past a watermark; re-reading such rows is harmless (writes
@@ -441,8 +485,9 @@ class PostgresSource(BaseSource):
                 col=sql.Identifier(state["cursor_column"]), op=operator
             )
             params.append(state["cursor_value"])
-            watermark = (state["cursor_value"], f"{schema_name}.{table}'s {state['cursor_column']}")
-        yield from self._yield_rows(stream, query, params, None, "dr_extract", watermark)
+            refused = _not_a_watermark(state["cursor_value"], f"{schema_name}.{table}'s {state['cursor_column']}")
+            self._check_marks(schema_name, table, [(state["cursor_column"], state["cursor_value"])], refused)
+        yield from self._yield_rows(stream, query, params, None, "dr_extract", refused)
 
     def _snapshot(self, stream: str) -> Iterator[Record]:
         schema_name, table = self._locate(stream)
@@ -784,3 +829,8 @@ def _unreadable(stream: str, exc) -> PipelineConfigError:
         f"Reading {stream} failed on a value it holds: {condition} (SQLSTATE {exc.pgcode}). Correct the row, or "
         "the view's definition, at the source"
     )
+
+
+def _not_a_watermark(value, place: str) -> PipelineConfigError:
+    # The value's kind, never the value: the message goes out in alerts.
+    return PipelineConfigError(f"The watermark, {_kind(value)}, isn't a value of {place}")

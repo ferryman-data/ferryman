@@ -228,7 +228,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   - The boundary is `>=` for MERGE/REPLACE and `>` for APPEND, reading `(c <op> :w OR c IS NULL)`. Blob Storage is its look-back less the files already read (above).
   - The watermark is serialized and checked before the merge, and saved only on success.
   - A `ServerText` value never becomes a watermark.
-  - A watermark the cursor column can't take (its type changed) is a `CONFIG_ERROR` naming its kind (`json_values._kind`), never the value: Postgres at the named cursor's `DECLARE`, SQL Server `_check_fits` (cast to the column's declared type, `_declared_type`; a capped run's position too), Blob Storage `_watermark_time`, Cosmos DB `_since`, Delta `_cursor_predicate`.
+  - A watermark the cursor column can't take (its type changed) is a `CONFIG_ERROR` naming its kind (`json_values._kind`), never the value: Postgres `_check_marks` (cast alone to the column's `format_type` before the read, a capped run's position too; a kind the column can't be compared with at the cursor's `DECLARE`, so a view's own failure there stays `_unreadable`), SQL Server `_check_fits` (cast to the column's declared type, `_declared_type`; a capped run's position too), Blob Storage `_watermark_time`, Cosmos DB `_since`, Delta `_cursor_predicate`.
 - **Capped runs** (`Pipeline.max_rows_per_run`, INCREMENTAL only, `validate_row_cap`):
   - every capped read is in (cursor, key) order, first run included, and resumes strictly after the last row's (cursor, key), never at the watermark alone;
   - the source gets `row_limit`, `key_columns` and `resume` in its state and returns `resume_position()`; a source that can't stop at a row count says so in `row_cap_problem`;
