@@ -265,14 +265,27 @@ def lake(azurite, mocker):
     )
 
 
+def _snowflake_key(value: str) -> str:
+    # The base64 of a whole PEM decodes to text with its BEGIN line; the PEM's body alone decodes
+    # to the key's DER, which isn't text, and is passed as it is.
+    import base64
+    import binascii
+
+    try:
+        decoded = base64.b64decode(value).decode()
+    except (binascii.Error, UnicodeDecodeError):
+        return value
+    return decoded if "-----BEGIN" in decoded else value
+
+
 @pytest.fixture
 def snowflake_config(mocker):
-    # A real account, since Snowflake has no container: the private key (base64 of its PEM) and
+    # A real account, since Snowflake has no container: the private key (base64 of its PEM, or the
+    # PEM's own base64 body, which the connector takes as it is) and
     # the account come from the environment, never the repository. Each test writes a schema of
     # its own, dropped after. CI sets them in the snowflake job, with FERRYMAN_REQUIRE_SNOWFLAKE.
     # The endpoint check is patched out, as the Cosmos DB tests do (a sandbox behind a proxy can't
     # resolve the account's host); test_snowflake_destination.py tests that connect() makes it.
-    import base64
     import os
 
     from ferryman.connectors.destinations import snowflake
@@ -296,7 +309,7 @@ def snowflake_config(mocker):
         "warehouse": os.environ.get("SNOWFLAKE_TEST_WAREHOUSE", "FERRYMAN_DEV_WH"),
         "database": os.environ.get("SNOWFLAKE_TEST_DATABASE", "FERRYMAN_DEV"),
         "schema": f"C_{uuid.uuid4().hex[:12].upper()}",
-        "private_key": base64.b64decode(key).decode(),
+        "private_key": _snowflake_key(key),
     }
     admin = SnowflakeDestination()
     try:

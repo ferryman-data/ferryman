@@ -23,7 +23,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
   -e TESTCONTAINERS_HOST_OVERRIDE=host.docker.internal -e TESTCONTAINERS_RYUK_DISABLED=true \
   ferryman-worker:dev uv run --extra azuresql pytest tests/connectors/test_azure_sql.py tests/connectors/test_azure_sql_destination.py tests/connectors/test_sqlserver.py -v
 
-# Snowflake tests need a real account: its identifier and the base64 of the user's PEM private key
+# Snowflake tests need a real account: its identifier and the user's PEM private key in base64 (or the PEM's body alone)
 SNOWFLAKE_TEST_ACCOUNT=orgname-accountname SNOWFLAKE_TEST_PRIVATE_KEY_B64=... \
   uv run pytest tests/connectors/test_snowflake_destination.py tests/connectors/test_destination_contract.py -k snowflake
 ```
