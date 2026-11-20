@@ -81,7 +81,7 @@ export default function AdminRoles() {
                     <Link to={`/admin/roles/${r.id}`} className="link">
                       {r.name}
                     </Link>{' '}
-                    {r.builtin && <span className="tag">Built in</span>}
+                    {r.builtin && <span className="tag word">Built in</span>}
                   </td>
                   <td className="grow muted card-full" data-label="Description">
                     {r.description}

@@ -188,21 +188,23 @@ export default function Connections() {
                             <span className="name-text">{c.name}</span>
                           )}
                         </FullText>
-                        {c.access_roles !== null && <span className="tag restricted-tag">Restricted</span>}
+                        {c.access_roles !== null && (
+                          <span className="tag word restricted-tag">Restricted</span>
+                        )}
                       </span>
                     </td>
                     <td data-label="Role">
                       <span className="role-tags">
                         {/* One neutral style: the two roles are equal, and lime is for signal only. */}
                         {c.roles.map((r) => (
-                          <span key={r} className="tag">
+                          <span key={r} className="tag word">
                             {ROLE_WORDS[r]}
                           </span>
                         ))}
                       </span>
                     </td>
                     <td data-label="Connector">
-                      <span className="tag">{connectorName(catalog, c.connector)}</span>
+                      <span className="tag word">{connectorName(catalog, c.connector)}</span>
                     </td>
                     <td className="mono" data-label="Server">
                       <FullText text={c.server ?? '—'}>

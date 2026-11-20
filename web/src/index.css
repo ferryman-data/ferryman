@@ -2911,6 +2911,11 @@ input[aria-invalid='true'] {
 /* The darker accent ink: --accent on this wash fell to 4.05:1 over --bg and 4.13:1 on a
    highlighted row in the light theme. --accent-2 is at least 5.19:1 on the wash over every
    surface there, --surface-3 included, and 10:1 in the dark theme. */
+/* A tag holding a word (Destination, Built in), not an identifier: mono is for identifiers and
+   figures. */
+.tag.word {
+  font-family: var(--font-ui);
+}
 .tag.accent {
   color: var(--accent-2);
   background: var(--accent-soft);

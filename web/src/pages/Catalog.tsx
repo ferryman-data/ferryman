@@ -299,7 +299,7 @@ export default function Catalog() {
                             key={conn.id}
                             label={conn.name}
                             icon={<ConnectorIcon connector={conn.connector} />}
-                            meta={!conn.usable && <span className="tag restricted-tag">Restricted</span>}
+                            meta={!conn.usable && <span className="tag word restricted-tag">Restricted</span>}
                             expanded={expanded.has(selectionKey(connSel))}
                             selected={selectionKey(selected) === selectionKey(connSel)}
                             // A connection the user may not use is listed, and nothing reads it.
@@ -909,7 +909,7 @@ function TableInfo({ info }: { info: DestinationTableInfo }) {
             {info.columns.map((c) => (
               <tr key={c.name}>
                 <td className="grow mono">
-                  {c.name} {info.key.includes(c.name) && <span className="tag accent">Key</span>}
+                  {c.name} {info.key.includes(c.name) && <span className="tag word accent">Key</span>}
                 </td>
                 <td className="mono muted">{c.type}</td>
                 <td className={c.nullable ? undefined : 'muted'}>{c.nullable ? 'Allowed' : 'Not allowed'}</td>

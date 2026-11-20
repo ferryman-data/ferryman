@@ -226,7 +226,7 @@ export default function AdminUsers() {
                     <td data-label="Role">
                       {isSelf || beyond || !can('users:set_role') || roles.length === 0 ? (
                         // The server refuses these; don't offer the control.
-                        <span className="tag">{roleText}</span>
+                        <span className="tag word">{roleText}</span>
                       ) : (
                         <Select
                           ariaLabel={`Role for ${u.email}`}
