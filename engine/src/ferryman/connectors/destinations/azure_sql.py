@@ -811,7 +811,7 @@ class AzureSqlDestination(BaseDestination):
             raise PipelineConfigError(
                 f"Couldn't change {schema}.{table}.{name} to {what}: an index, a constraint or a "
                 f"schema-bound view uses the column. Change or drop it, then run the pipeline again."
-            )
+            ) from None
 
     @staticmethod
     def _pyodbc():
@@ -849,7 +849,7 @@ class AzureSqlDestination(BaseDestination):
             raise PipelineConfigError(
                 f"Final table {schema}.{table} has duplicate primary keys; "
                 f"cannot create the unique index required for MERGE/CDC"
-            )
+            ) from None
         return changes
 
     def _make_key_column(self, schema, table, name, info, target) -> dict | None:
@@ -1043,7 +1043,7 @@ class AzureSqlDestination(BaseDestination):
                 f"Incompatible type change for {schema}.{table}.{name}: {current} -> {target}, "
                 f"and an object depends on the column (a schema-bound view or a computed column). "
                 f"Change it, then run the pipeline again."
-            )
+            ) from None
         if name in marks:
             marks[kept] = marks.pop(name)
         self._set_mark(
@@ -1142,7 +1142,7 @@ class AzureSqlDestination(BaseDestination):
                 ):
                     raise PipelineConfigError(
                         f"A value of column {c} doesn't fit the destination column's type, {final_cols[c]['type']}."
-                    )
+                    ) from None
             raise
 
     def _check_lengths(self, staging: str, final_cols: dict, data_cols) -> None:

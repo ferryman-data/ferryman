@@ -499,9 +499,9 @@ def test_a_value_that_doesnt_fit_its_column_fails_without_naming_the_value(targe
         _load(target, [_rec({"id": 1, "n": value})], schema)
     assert value not in str(failed.value)
     assert str(failed.value).startswith("A value of column n doesn't fit the destination column's type")
-    # The run stores its whole traceback (executor: traceback.format_exc()), which stays in Ferryman
-    # and may hold a value; what leaves, in alerts, is its headline, which must not.
-    assert value not in headline("".join(traceback.format_exception(failed.value)))
+    # The run stores its whole traceback (executor: traceback.format_exc()), shown on the run's page
+    # and readable through the API: the driver's error, which quotes the value, isn't chained into it.
+    assert value not in "".join(traceback.format_exception(failed.value))
 
 
 def test_a_value_that_reads_like_another_column_still_names_its_own(target):
