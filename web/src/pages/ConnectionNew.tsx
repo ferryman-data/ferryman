@@ -26,7 +26,9 @@ export default function ConnectionNew() {
   return (
     <div>
       <div className="page-head">
-        <Breadcrumb trail={[{ label: 'Connections', to: '/connections' }, { label: 'New connection' }]} />
+        <div className="titles">
+          <Breadcrumb trail={[{ label: 'Connections', to: '/connections' }, { label: 'New connection' }]} />
+        </div>
       </div>
       {/* Not before the catalog: the connector picker showed none, and stayed empty under an error. */}
       {error ? (

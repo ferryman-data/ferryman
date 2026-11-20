@@ -85,7 +85,9 @@ export default function ApiKeyNew() {
   return (
     <div>
       <div className="page-head">
-        <Breadcrumb trail={[{ label: 'API keys', to: '/admin/api-keys' }, { label: 'New API key' }]} />
+        <div className="titles">
+          <Breadcrumb trail={[{ label: 'API keys', to: '/admin/api-keys' }, { label: 'New API key' }]} />
+        </div>
       </div>
       {error && <ErrorText>{error}</ErrorText>}
       {/* Not before the permission list: the grid showed no boxes, and stayed empty under an error. */}
