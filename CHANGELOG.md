@@ -1,5 +1,37 @@
 # Changelog
 
+## [0.31.3](https://github.com/ferryman-data/ferryman/compare/v0.31.2...v0.31.3) (2026-11-20)
+
+
+### Design
+
+* ask for the connections again when an empty Pipelines list is refreshed ([e140c89](https://github.com/ferryman-data/ferryman/commit/e140c890c066e089848481142b01972671f11938))
+* confirm a change of role before saving it ([4350cb5](https://github.com/ferryman-data/ferryman/commit/4350cb5c9ccfd37537df53997ddffe27771d9186))
+* give Overview a subtitle and head the Alerts page's channel list ([1e38bb0](https://github.com/ferryman-data/ferryman/commit/1e38bb04773c5e86e3bf80e480dbbe4183af04e7))
+* give Refresh, Restart and Rotate an icon each ([f4eedcf](https://github.com/ferryman-data/ferryman/commit/f4eedcf249d9725f57e0458afc0b914fbb45ecfe))
+* head the pipeline edit form's parts and pin its Save bar ([ecbffd0](https://github.com/ferryman-data/ferryman/commit/ecbffd0f29a86e5386868b13ae79884244c2f71b))
+* make the forms' choices with a description option cards ([62bb823](https://github.com/ferryman-data/ferryman/commit/62bb8231c012ba2cd8e68c924a3e3fb657f05378))
+* mark every required field with an asterisk ([4230691](https://github.com/ferryman-data/ferryman/commit/4230691c0abaf2e4b542db5787b815e6738684d2))
+* name a connector by its display name alone in the picker ([34da2d3](https://github.com/ferryman-data/ferryman/commit/34da2d3a2390c0427be9016800cf46214becc9cd))
+* name a hidden behavior option once in the reason it is hidden ([dda291b](https://github.com/ferryman-data/ferryman/commit/dda291b60de43c5d909f165681d4b49ec2bc27b6))
+* name Edit and Run now on a pipeline's page ([a27428d](https://github.com/ferryman-data/ferryman/commit/a27428d01abafebf01337fb8b723f724d3c1ef55))
+* name the wizard's steps, and put its submit and the pipeline's name first ([29b6a7c](https://github.com/ferryman-data/ferryman/commit/29b6a7c34d107d3ed898d386ca3add0a6ebec133))
+* put the password rule under the password it describes ([7c0a8ba](https://github.com/ferryman-data/ferryman/commit/7c0a8ba09f78334044b1c0cdd4c416570922df89))
+* say a run's time is its queue time when it never started ([157d173](https://github.com/ferryman-data/ferryman/commit/157d173ce6874f1c82df0e03e2f2bc2062bef555))
+* say All in every list filter, and Email on the Users filter ([716d5d9](https://github.com/ferryman-data/ferryman/commit/716d5d95bdcd5d066ecf3dd968cac98466020344))
+* say on the button why a connection in use can't be deleted ([7f0c25c](https://github.com/ferryman-data/ferryman/commit/7f0c25c25481b8f777aa7a5ffd4974be1cda9059))
+* say the wizard's cursor and key are required to assistive tech ([ea2fdc1](https://github.com/ferryman-data/ferryman/commit/ea2fdc155692b728c9aa813007f541606347eb0c))
+* say what an empty Pipelines list needs before a pipeline can be made ([29d44d6](https://github.com/ferryman-data/ferryman/commit/29d44d6f8cf26e8258e7f84278594c04d753c7f1))
+* say why a submit is disabled, on a line under the buttons ([cf8e541](https://github.com/ferryman-data/ferryman/commit/cf8e5419ca5f9c9ab70b97a131ef771341bb0776))
+* seat every page's title the same way ([8ebff39](https://github.com/ferryman-data/ferryman/commit/8ebff392068d36a095d62963d7febc5206fc7f10))
+* set a tag that holds a word in the interface font ([1d958fb](https://github.com/ferryman-data/ferryman/commit/1d958fb8801c4cc6dd44bfbb0ce7f3ffcb7f3f36))
+* show a duration's custom box only once Custom is chosen ([6084d84](https://github.com/ferryman-data/ferryman/commit/6084d8402b19a26a53adeaf7ccbd33f2f2e9d0e3))
+* show dashes, not zeros, before a pipeline's first successful run ([9d9eb0b](https://github.com/ferryman-data/ferryman/commit/9d9eb0b745f9b70848f7b23bdec2bc2df45d3698))
+* show no paging buttons on a single page of results ([d4f26cd](https://github.com/ferryman-data/ferryman/commit/d4f26cdd520df3bf318925965cb87c3c447931e7))
+* show schedule types in words ([65f5ecb](https://github.com/ferryman-data/ferryman/commit/65f5ecbe14aa039fa7969b3af2f9eeeb20a092cb))
+* word a restart a connection edit caused by the audit's own value ([bfda29d](https://github.com/ferryman-data/ferryman/commit/bfda29d03f0b75f011e176537439f37d598932c6))
+* word the audit log's details ([14ce340](https://github.com/ferryman-data/ferryman/commit/14ce3404c423c786a36ef6638279809d5a4fab82))
+
 ## [0.31.2](https://github.com/ferryman-data/ferryman/compare/v0.31.1...v0.31.2) (2026-11-20)
 
 
