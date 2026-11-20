@@ -151,27 +151,29 @@ export default function CloudCredentialForm({ existing, onDone }: Props) {
           <legend>
             <span className="field-name">Cloud</span>
           </legend>
-          {(['azure', 'aws'] as const).map((p) => (
-            <label key={p} className="radio-block">
-              <input
-                type="radio"
-                name="cc-provider"
-                checked={provider === p}
-                onChange={() => {
-                  setProvider(p)
-                  setSettings({})
-                }}
-              />
-              <span>
-                {PROVIDER_NAMES[p]}
-                <span className="muted small">
-                  {p === 'azure'
-                    ? 'A Microsoft Entra service principal: an app registration and its client secret.'
-                    : 'An IAM access key, optionally limited to assuming one role.'}
+          <div className="choice-grid">
+            {(['azure', 'aws'] as const).map((p) => (
+              <label key={p} className={provider === p ? 'option-card on' : 'option-card'}>
+                <input
+                  type="radio"
+                  name="cc-provider"
+                  checked={provider === p}
+                  onChange={() => {
+                    setProvider(p)
+                    setSettings({})
+                  }}
+                />
+                <span>
+                  <span className="t">{PROVIDER_NAMES[p]}</span>
+                  <span className="d">
+                    {p === 'azure'
+                      ? 'A Microsoft Entra service principal: an app registration and its client secret.'
+                      : 'An IAM access key, optionally limited to assuming one role.'}
+                  </span>
                 </span>
-              </span>
-            </label>
-          ))}
+              </label>
+            ))}
+          </div>
         </fieldset>
       )}
       <label>
@@ -237,7 +239,7 @@ export default function CloudCredentialForm({ existing, onDone }: Props) {
         <legend>
           <span className="field-name">Who can give a connection this credential</span>
         </legend>
-        <label className="radio-block">
+        <label className={restricted ? 'option-card on' : 'option-card'}>
           <input
             type="radio"
             name="cc-access"
@@ -246,12 +248,13 @@ export default function CloudCredentialForm({ existing, onDone }: Props) {
             onChange={() => setRestricted(true)}
           />
           <span>
-            Admins and the roles ticked
-            <span className="muted small">Everyone else can still use connections that already have it.</span>
+            <span className="t">Admins and the roles ticked</span>
+            <span className="d">Everyone else can still use connections that already have it.</span>
           </span>
         </label>
-        {/* Under the choice they belong to, as on the connection form: after both radios, they read
-            as part of "Everyone who can create connections". */}
+        {/* Under the choice they belong to, and so the cards are stacked, not side by side as on the
+            connection form: after both, the roles read as part of "Everyone who can create
+            connections". */}
         {restricted && (
           <div className="access-roles" role="group" aria-label="Roles that can use it">
             {roleOptionsError && <ErrorText>{roleOptionsError}</ErrorText>}
@@ -275,7 +278,7 @@ export default function CloudCredentialForm({ existing, onDone }: Props) {
             )}
           </div>
         )}
-        <label className="radio-block">
+        <label className={!restricted ? 'option-card on' : 'option-card'}>
           <input
             type="radio"
             name="cc-access"
@@ -284,8 +287,8 @@ export default function CloudCredentialForm({ existing, onDone }: Props) {
             onChange={() => setRestricted(false)}
           />
           <span>
-            Everyone who can create connections
-            <span className="muted small">
+            <span className="t">Everyone who can create connections</span>
+            <span className="d">
               Anyone who can create a connection can point it at whatever this credential can sign in to.
             </span>
           </span>

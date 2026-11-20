@@ -582,34 +582,36 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
               <legend>
                 <span className="field-name">Sign in with</span>
               </legend>
-              <label className="radio-block">
-                <input
-                  type="radio"
-                  name="cf-sign-in"
-                  checked={!byCloud}
-                  onChange={() => setSignInEdit('password')}
-                />
-                <span>
-                  {ownSignIn}
-                  <span className="muted small">Entered here and stored encrypted.</span>
-                </span>
-              </label>
-              <label className="radio-block">
-                <input
-                  type="radio"
-                  name="cf-sign-in"
-                  checked={byCloud}
-                  disabled={!byCloud && credentials !== null && credentialOptions.length === 0}
-                  onChange={() => setSignInEdit('cloud')}
-                />
-                <span>
-                  Cloud credential
-                  <span className="muted small">
-                    A token from {clouds.map((c) => PROVIDER_NAMES[c]).join(' or ')}, made for each
-                    connection.
+              <div className="choice-grid">
+                <label className={!byCloud ? 'option-card on' : 'option-card'}>
+                  <input
+                    type="radio"
+                    name="cf-sign-in"
+                    checked={!byCloud}
+                    onChange={() => setSignInEdit('password')}
+                  />
+                  <span>
+                    <span className="t">{ownSignIn}</span>
+                    <span className="d">Entered here and stored encrypted.</span>
                   </span>
-                </span>
-              </label>
+                </label>
+                <label className={byCloud ? 'option-card on' : 'option-card'}>
+                  <input
+                    type="radio"
+                    name="cf-sign-in"
+                    checked={byCloud}
+                    disabled={!byCloud && credentials !== null && credentialOptions.length === 0}
+                    onChange={() => setSignInEdit('cloud')}
+                  />
+                  <span>
+                    <span className="t">Cloud credential</span>
+                    <span className="d">
+                      A token from {clouds.map((c) => PROVIDER_NAMES[c]).join(' or ')}, made for each
+                      connection.
+                    </span>
+                  </span>
+                </label>
+              </div>
               {credentials !== null && credentialOptions.length === 0 && (
                 <p className="muted small">
                   There is no cloud credential you can use. An admin adds them under Organization.
@@ -647,33 +649,35 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
             <legend>
               <span className="field-name">Who can use it</span>
             </legend>
-            <label className="radio-block">
-              <input
-                type="radio"
-                name="cf-access"
-                checked={!restricted}
-                onChange={() => setRestricted(false)}
-              />
-              <span>
-                Everyone who can use connections
-                <span className="muted small">Test it, list its tables and build pipelines on it.</span>
-              </span>
-            </label>
-            <label className="radio-block">
-              <input
-                type="radio"
-                name="cf-access"
-                checked={restricted}
-                onChange={() => setRestricted(true)}
-              />
-              <span>
-                Admins and the roles ticked
-                <span className="muted small">
-                  Everyone else still sees it and can run the pipelines already on it, but can't use its
-                  credentials.
+            <div className="choice-grid">
+              <label className={!restricted ? 'option-card on' : 'option-card'}>
+                <input
+                  type="radio"
+                  name="cf-access"
+                  checked={!restricted}
+                  onChange={() => setRestricted(false)}
+                />
+                <span>
+                  <span className="t">Everyone who can use connections</span>
+                  <span className="d">Test it, list its tables and build pipelines on it.</span>
                 </span>
-              </span>
-            </label>
+              </label>
+              <label className={restricted ? 'option-card on' : 'option-card'}>
+                <input
+                  type="radio"
+                  name="cf-access"
+                  checked={restricted}
+                  onChange={() => setRestricted(true)}
+                />
+                <span>
+                  <span className="t">Admins and the roles ticked</span>
+                  <span className="d">
+                    Everyone else still sees it and can run the pipelines already on it, but can't use its
+                    credentials.
+                  </span>
+                </span>
+              </label>
+            </div>
             {restricted && (
               <div className="access-roles" role="group" aria-label="Roles that can use it">
                 {roleOptionsError && <ErrorText>{roleOptionsError}</ErrorText>}
