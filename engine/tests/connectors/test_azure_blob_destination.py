@@ -1044,48 +1044,6 @@ def test_a_column_missing_from_staging_keeps_its_values(lake):
 # --- the catalog (#214) -------------------------------------------------------------------------
 
 
-def test_the_catalog_lists_a_containers_delta_tables_and_marks_the_ones_ferryman_made(lake):
-    _load(lake, [_rec({"id": 1, "name": "Ada"})])
-    write_deltalake(lake.uri("raw/plain"), pa.table({"id": [1]}), storage_options=lake.options)
-    lake.container_client.upload_blob("loose/a.csv", b"id\n1\n")
-    dest = _dest(lake)
-    tables, cut = dest.list_tables("data")
-    assert cut is False
-    assert [(t.name, t.ferryman, t.rows) for t in tables] == [("raw/plain", False, None), ("users", True, None)]
-
-
-def test_the_catalog_reaches_a_table_by_the_start_of_its_path(lake, mocker):
-    # #289: a container's listing stops at a limit, and a table past it could not be reached.
-    _load(lake, [_rec({"id": 1, "name": "Ada"})])
-    write_deltalake(lake.uri("raw/plain"), pa.table({"id": [1]}), storage_options=lake.options)
-    write_deltalake(lake.uri("raw/other"), pa.table({"id": [1]}), storage_options=lake.options)
-    dest = _dest(lake)
-    listed = mocker.spy(dest._service, "blobs")
-
-    assert [t.name for t in dest.list_tables("data", "raw/pl")[0]] == ["raw/plain"]
-    assert [t.name for t in dest.list_tables("data", "raw/")[0]] == ["raw/other", "raw/plain"]
-    assert dest.list_tables("data", "nothing")[0] == []
-    # A prefix reaching into a table's own files matches blobs, but no table is named so.
-    assert dest.list_tables("data", "raw/plain/_delta_log/")[0] == []
-    # The listing itself is narrowed, never a whole one filtered afterwards.
-    assert [call.args[1] for call in listed.call_args_list] == [
-        "raw/pl",
-        "raw/",
-        "nothing",
-        "raw/plain/_delta_log/",
-    ]
-
-
-def test_a_delta_table_the_catalog_cannot_read_never_hides_the_others(lake):
-    _load(lake, [_rec({"id": 1, "name": "Ada"})])
-    lake.container_client.upload_blob("broken/_delta_log/00000000000000000000.json", b"not a commit")
-    dest = _dest(lake)
-    tables, _ = dest.list_tables("data")
-    assert [(t.name, t.ferryman) for t in tables] == [("broken", False), ("users", True)]
-    with pytest.raises(PipelineConfigError, match="Couldn't read the Delta table broken"):
-        dest.describe_table("data", "broken")
-
-
 def test_the_catalog_names_delta_types_as_the_tables_own_schema_does(lake):
     nested = pa.table(
         {
@@ -1116,7 +1074,7 @@ def test_the_catalog_describes_a_delta_table_and_knows_one_it_lacks(lake):
         ("_extracted_at", "timestamp", False),
         ("_deleted_at", "timestamp", True),
     ]
-    assert (table.key, table.rows, table.bytes, table.ferryman) == ([], None, None, True)
+    assert (table.key, table.rows, table.bytes) == ([], None, None)
 
 
 @pytest.mark.parametrize(
@@ -1155,7 +1113,8 @@ def test_a_table_something_else_made_gets_the_curated_columns(lake, write_mode, 
     elif write_mode != WriteMode.REPLACE:
         # A row it never wrote has no stamp: the column is nullable for those.
         assert rows[2]["_extracted_at"] is None
-    assert _dest(lake).describe_table("data", "users").ferryman is True
+    described = _dest(lake).describe_table("data", "users")
+    assert {"_extracted_at", "_deleted_at"} <= {c.name for c in described.columns}
 
 
 @pytest.mark.parametrize(

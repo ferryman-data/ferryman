@@ -1,4 +1,4 @@
-import type { Connection, ConnectorCatalogEntry, DestinationTable } from '../api/client'
+import type { Connection, ConnectorCatalogEntry } from '../api/client'
 import { connectorName } from './connectors'
 
 export interface DestinationGroup {
@@ -27,30 +27,24 @@ export function destinationGroups(
     .sort((a, b) => a.name.localeCompare(b.name))
 }
 
-// What a table is to Ferryman. "written": a pipeline writes it. "no-pipeline": it has Ferryman's
-// columns and no pipeline writes it, what a pipeline's delete leaves when it keeps the table.
-// "ferryman": it has Ferryman's columns, and whether a pipeline writes it wasn't looked up (the
-// viewer may not view pipelines), so it is never called "no pipeline". null: someone else's table.
-export type TableMark = 'written' | 'no-pipeline' | 'ferryman' | null
-
-export function tableMark(
-  table: Pick<DestinationTable, 'ferryman' | 'pipeline'>,
-  pipelinesShown: boolean,
-): TableMark {
-  if (table.pipeline) return 'written'
-  if (!table.ferryman) return null
-  return pipelinesShown ? 'no-pipeline' : 'ferryman'
+// The tables a connection's pipelines write (/connections/{id}/targets), by namespace, both in
+// name order: the Catalog's tree under a connection (#449), never read from the destination.
+export interface Target {
+  namespace: string | null
+  table: string
+  pipeline: { id: string; name: string }
 }
 
-export const MARK_TEXT: Record<Exclude<TableMark, null>, string> = {
-  written: 'Written by a pipeline',
-  'no-pipeline': 'No pipeline',
-  ferryman: 'Ferryman table',
+export function targetsByNamespace(targets: Target[]): { namespace: string; tables: Target[] }[] {
+  const groups = new Map<string, Target[]>()
+  for (const t of targets) groups.set(t.namespace ?? '', [...(groups.get(t.namespace ?? '') ?? []), t])
+  return [...groups.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([namespace, tables]) => ({
+      namespace,
+      tables: [...tables].sort((a, b) => a.table.localeCompare(b.table)),
+    }))
 }
-
-// The filter "Only tables Ferryman writes or wrote".
-export const isFerrymans = (table: Pick<DestinationTable, 'ferryman' | 'pipeline'>) =>
-  table.ferryman || table.pipeline !== null
 
 // A row count is the database's estimate, said as one.
 export function approxRows(rows: number | null): string {

@@ -14,7 +14,6 @@ from ferryman.connectors import local_staging
 from ferryman.connectors.base import (
     BaseDestination,
     CatalogColumn,
-    CatalogTable,
     SchemaChanges,
     SourceSchema,
     TableDescription,
@@ -27,7 +26,6 @@ from ferryman.connectors.blob import (
     _BlobService,
     _delta_reason,
     _Refused,
-    _tables,
     delta_options,
     parse_account,
     parse_sas,
@@ -47,7 +45,6 @@ _CURATED_DELETED = "_deleted_at"
 _CURATED = (_CURATED_TS, _CURATED_DELETED)
 # How many blob names the catalog lists in a container to find its Delta tables, as the Blob
 # Storage source's folder picker does: a container can hold millions of files.
-_CATALOG_LIST_LIMIT = 50_000
 
 # A rebuild's markers, in the column's Delta metadata: committed with the rewrite that makes the
 # column, so a run that dies after it still finds them. An empty value is no marker.
@@ -409,27 +406,6 @@ class AzureBlobDestination(BaseDestination):
                 ) from exc
             raise
 
-    def list_tables(self, namespace: str, prefix: str = "") -> tuple[list[CatalogTable], bool]:
-        # A container's tables are its folders holding a _delta_log. Whether Ferryman made one
-        # takes its schema, read from the log alone (without_files); no row count is kept.
-        # A prefix narrows the listing itself, so a table past the limit of a whole container's
-        # listing can still be reached by the start of its path (#289).
-        blobs, _ = self._service.blobs(namespace, prefix, limit=_CATALOG_LIST_LIMIT)
-        # The table's own path must start with it too: a prefix reaching into a table's log
-        # ("raw/plain/_delta_log/") matches its files, never its name.
-        folders = sorted(t for t in _tables(blob.name for blob in blobs) if t and t.startswith(prefix))
-        tables = []
-        for folder in folders:
-            # A table whose log can't be read (a newer protocol, a damaged log) is still listed,
-            # unmarked, and says why when opened: it never hides the rest.
-            try:
-                table = self._catalog_table(namespace, folder)
-            except PipelineConfigError:
-                table = None
-            names = set() if table is None else {f.name for f in table.schema().fields}
-            tables.append(CatalogTable(name=folder, ferryman=set(_CURATED) <= names))
-        return tables, len(blobs) >= _CATALOG_LIST_LIMIT
-
     def describe_table(self, namespace: str, table: str) -> TableDescription | None:
         found = self._catalog_table(namespace, table.strip("/"))
         if found is None:
@@ -439,7 +415,6 @@ class AzureBlobDestination(BaseDestination):
         return TableDescription(
             columns=[CatalogColumn(name=f.name, type=_delta_type_name(f.type), nullable=f.nullable) for f in fields],
             key=[],
-            ferryman=set(_CURATED) <= {f.name for f in fields},
         )
 
     def _catalog_table(self, container: str, folder: str):

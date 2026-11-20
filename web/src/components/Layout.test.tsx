@@ -51,6 +51,14 @@ describe('navItemsFor', () => {
     expect(labels([])).toEqual(['Overview'])
   })
 
+  it('offers the Catalog only with both connections:use and pipelines:view', () => {
+    expect(labels(['connections:use', 'connections:view'])).not.toContain('Catalog')
+    expect(labels(['pipelines:view', 'runs:view'])).not.toContain('Catalog')
+    expect(labels(['connections:use', 'connections:view', 'pipelines:view', 'runs:view'])).toContain(
+      'Catalog',
+    )
+  })
+
   it('does not treat creating or deleting as permission to see the section', () => {
     expect(labels(['pipelines:create', 'pipelines:delete'])).toEqual(['Overview'])
   })

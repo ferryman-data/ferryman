@@ -4317,12 +4317,6 @@ td.empty .empty-action {
   flex: 1;
   min-width: 0;
 }
-.catalog-filter {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-}
 .tree-group + .tree-group {
   margin-top: var(--space-4);
 }

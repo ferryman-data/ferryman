@@ -18,7 +18,6 @@ from ferryman import cloud
 from ferryman.connectors.base import (
     BaseDestination,
     CatalogColumn,
-    CatalogTable,
     JsonText,
     SchemaChanges,
     SourceSchema,
@@ -530,30 +529,6 @@ class PostgresDestination(BaseDestination):
     def list_namespaces(self) -> list[str]:
         return list_schemas(self._conn)
 
-    def list_tables(self, namespace: str, prefix: str = "") -> tuple[list[CatalogTable], bool]:
-        self._refuse_catalog_of_ferryman(namespace)
-        try:
-            with self._conn.cursor() as cur:
-                # Tables and partitioned tables, never a partition or Ferryman's staging. reltuples
-                # is -1 for a table never analyzed (Postgres 14 and later).
-                cur.execute(
-                    "SELECT c.relname, "
-                    "count(a.attname) FILTER (WHERE a.attname IN (%s, %s)) = 2, "
-                    "CASE WHEN c.reltuples < 0 THEN NULL ELSE c.reltuples::bigint END "
-                    "FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
-                    "LEFT JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped "
-                    "WHERE n.nspname = %s AND c.relkind IN ('r', 'p') AND NOT c.relispartition "
-                    "AND left(c.relname, %s) <> %s "
-                    "GROUP BY c.oid, c.relname, c.reltuples ORDER BY c.relname",
-                    (_CURATED_TS, _CURATED_DELETED, namespace, len(_STAGING_PREFIX), _STAGING_PREFIX),
-                )
-                rows = cur.fetchall()
-        finally:
-            self._conn.rollback()
-        return [
-            CatalogTable(name=name, ferryman=ours, rows=rows) for name, ours, rows in rows if name.startswith(prefix)
-        ], False
-
     def describe_table(self, namespace: str, table: str) -> TableDescription | None:
         self._refuse_catalog_of_ferryman(namespace)
         try:
@@ -606,8 +581,7 @@ class PostgresDestination(BaseDestination):
                     key = [name for (name,) in cur.fetchall()]
         finally:
             self._conn.rollback()
-        ours = {_CURATED_TS, _CURATED_DELETED} <= {c.name for c in columns}
-        return TableDescription(columns=columns, key=key, ferryman=ours, rows=rows, bytes=size)
+        return TableDescription(columns=columns, key=key, rows=rows, bytes=size)
 
     def _refuse_catalog_of_ferryman(self, schema: str) -> None:
         # On the control-plane server, the catalog never shows where Ferryman's own tables live,

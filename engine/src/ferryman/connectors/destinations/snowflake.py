@@ -14,7 +14,6 @@ from ferryman.connectors import local_staging
 from ferryman.connectors.base import (
     BaseDestination,
     CatalogColumn,
-    CatalogTable,
     JsonText,
     SchemaChanges,
     SourceSchema,
@@ -749,30 +748,10 @@ class SnowflakeDestination(BaseDestination):
     def create_namespace(self, name: str) -> None:
         self._run(f"CREATE SCHEMA IF NOT EXISTS {_qi(name)}")
 
-    def list_tables(self, namespace: str, prefix: str = "") -> tuple[list[CatalogTable], bool]:
-        # SHOW reads metadata, so the Catalog never resumes the warehouse; its rows are Snowflake's
-        # own count.
-        limit = 10_000
-        starts = f" STARTS WITH {_literal(prefix)}" if prefix else ""
-        tables = self._rows(f"SHOW TABLES {self._in_schema(namespace)}{starts} LIMIT {limit}")
-        curated = self._curated_tables(namespace)
-        found = [
-            CatalogTable(name=row[1], ferryman=row[1] in curated, rows=row[7])
-            for row in tables
-            if not row[1].startswith(_STAGING_PREFIX)
-        ]
-        return found, len(tables) >= limit
-
     def _in_schema(self, namespace: str) -> str:
         # Qualified with the database: SHOW COLUMNS refuses a schema alone (measured: "Must specify
         # the full search path starting from database"), though SHOW TABLES takes one.
         return f"IN SCHEMA {_qi(self._database)}.{_qi(namespace)}"
-
-    def _curated_tables(self, namespace: str) -> set[str]:
-        by_table: dict[str, set[str]] = {}
-        for row in self._rows(f"SHOW COLUMNS LIKE '%\\\\_AT' {self._in_schema(namespace)}"):
-            by_table.setdefault(row[0], set()).add(row[2].lower())
-        return {table for table, names in by_table.items() if {"_extracted_at", "_deleted_at"} <= names}
 
     def describe_table(self, namespace: str, table: str) -> TableDescription | None:
         described = self._describe(namespace, table)
@@ -781,11 +760,9 @@ class SnowflakeDestination(BaseDestination):
         found = self._rows(f"SHOW TABLES LIKE {_literal(table)} {self._in_schema(namespace)}")
         info = next((row for row in found if row[1] == table), None)
         columns = [CatalogColumn(name=row[0], type=row[1], nullable=row[3] == "Y") for row in described]
-        names = {c.name.lower() for c in columns}
         return TableDescription(
             columns=columns,
             key=[row[0] for row in described if row[5] == "Y"],
-            ferryman={"_extracted_at", "_deleted_at"} <= names,
             rows=info[7] if info else None,
             bytes=info[8] if info else None,
         )

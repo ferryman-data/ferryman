@@ -618,24 +618,6 @@ class TargetsOut(BaseModel):
     targets: list[WrittenTargetOut]
 
 
-class DestinationTableOut(BaseModel):
-    # A table in a destination namespace, as the Catalog lists it (#214): `ferryman` when it has
-    # Ferryman's curated columns, `pipeline` the one writing it, `rows` the database's estimate.
-    name: str
-    ferryman: bool
-    rows: int | None
-    pipeline: TakenStreamOut | None
-
-
-class DestinationTablesOut(BaseModel):
-    tables: list[DestinationTableOut]
-    # The listing was bounded and cut short (Blob Storage).
-    cut: bool
-    # Whether `pipeline` was looked up: only for someone who may view pipelines, so a table
-    # with none is "no pipeline" only when this is true.
-    pipelines_shown: bool
-
-
 class DestinationColumnOut(BaseModel):
     name: str
     type: str
@@ -647,11 +629,11 @@ class DestinationTableInfoOut(BaseModel):
     name: str
     columns: list[DestinationColumnOut]
     key: list[str]
+    # False until the pipeline's first run makes the table: no columns, key or figures yet.
+    exists: bool
     rows: int | None
     bytes: int | None
-    ferryman: bool
-    pipeline: TakenStreamOut | None
-    pipelines_shown: bool
+    pipeline: TakenStreamOut
 
 
 class StreamSchemaOut(BaseModel):

@@ -2500,42 +2500,6 @@ def _catalog(pg_config):
     return dest
 
 
-def test_the_catalog_lists_a_schemas_tables_and_marks_the_ones_ferryman_made(pg_config):
-    dest = PostgresDestination()
-    dest.connect({**pg_config, "schema": "public"})
-    try:
-        dest.prepare_staging_table(STAGING, "users", SCHEMA, PK)
-        dest.write_staging(STAGING, iter([_rec(1, "a"), _rec(2, "b")]))
-        dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.IGNORE)
-    finally:
-        dest.close()
-    # Another table, a partitioned one with its partition, and a staging table left by a run.
-    _exec(
-        pg_config,
-        "CREATE TABLE public.notes (id int)",
-        "CREATE TABLE public.events (id int, at date) PARTITION BY RANGE (at)",
-        "CREATE TABLE public.events_2026 PARTITION OF public.events FOR VALUES FROM ('2026-01-01') TO ('2027-01-01')",
-        f"CREATE TABLE public.{STAGING}_other (id int)",
-        "ANALYZE public.users",
-    )
-    dest = _catalog(pg_config)
-    try:
-        tables, cut = dest.list_tables("public")
-    finally:
-        dest.close()
-    assert cut is False
-    dest = _catalog(pg_config)
-    try:
-        assert [t.name for t in dest.list_tables("public", "no")[0]] == ["notes"]
-    finally:
-        dest.close()
-    by_name = {t.name: t for t in tables}
-    assert sorted(by_name) == ["events", "notes", "users"]
-    assert by_name["users"].ferryman is True and by_name["notes"].ferryman is False
-    assert by_name["users"].rows == 2
-    assert by_name["notes"].rows is None  # never analyzed
-
-
 def test_the_catalog_describes_a_table_and_knows_one_it_lacks(pg_config):
     _exec(
         pg_config,
@@ -2555,7 +2519,7 @@ def test_the_catalog_describes_a_table_and_knows_one_it_lacks(pg_config):
         ("note", "varchar(20)", True),
     ]
     assert table.key == ["id", "region"]  # the key's order, not the table's
-    assert table.rows == 1 and table.bytes > 0 and table.ferryman is False
+    assert table.rows == 1 and table.bytes > 0
 
 
 def test_the_catalog_reads_include_keys_not_null_domains_and_partitioned_sizes(pg_config):
@@ -2612,10 +2576,8 @@ def test_the_catalog_never_shows_where_ferrymans_own_tables_live(pg_config, monk
     dest = _catalog(pg_config)
     try:
         with pytest.raises(PipelineConfigError, match="Ferryman's own tables"):
-            dest.list_tables("public")
-        with pytest.raises(PipelineConfigError, match="Ferryman's own tables"):
             dest.describe_table("public", "alembic_version")
-        assert [t.name for t in dest.list_tables("dst")[0]] == ["facts"]
+        assert dest.describe_table("dst", "facts") is not None
     finally:
         dest.close()
 

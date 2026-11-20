@@ -1062,3 +1062,14 @@ All five findings were real.
   - The key's label says " (required)" in visually hidden text. Not `required` on the boxes: that would say every column must be ticked.
 - **Checked** by unit tests only; not heard in a screen reader.
 - **Second pass:** the audit log's words for a restart a connection edit caused matched `because: 'connection'`, the pipeline's `restart_from.because`. The audit event records `connection.update` (`routes/connections.py`), so the phrase never showed. It matches the audit's value now, and the test uses it.
+
+## The Catalog shows only the tables pipelines write (2026-11-20)
+
+#449. The Catalog listed everything in a destination's schemas and told Ferryman's tables apart by the two columns it adds (`_extracted_at`, `_deleted_at`). #450 adds `_deleted_at` only where a pipeline soft-deletes, and #451 makes the lineage columns opt-in, so that test stops working; and the user wanted the Catalog kept to the tables configured in Ferryman.
+
+- **What it lists** is the control plane's: a connection's tree is `GET /connections/{id}/targets`, which the wizard already used (each pipeline's effective target, grouped by namespace in `targetsByNamespace`). No destination is listed any more, so `list_tables`, the prefix search, the cut listing and the 50,000-file limit for a container went, and so did "No pipeline", "Ferryman table" and the **Only tables Ferryman writes or wrote** switch.
+- **What a table holds** is still read from the destination, only when it is opened: `GET /connections/{id}/table` describes only a table a pipeline on that connection writes, and answers `exists: false` before its first run, which the pane says as **Not made yet**, with no figures.
+- **Permission:** the Catalog asks for `connections:use` and `pipelines:view` both (the user's choice): what it shows is pipelines, and describing a table uses the connection. A role with only `connections:use` loses the page. `RequirePermission` and the menu's `needs` took a list as "any of" (Organization), so `{ all: [...] }` was added (`auth/permissions.ts:PermissionNeed`, `meetsNeed`): a list there would have shown the page to someone with only `pipelines:view`, whose every request it makes is refused.
+- **Refresh** at a table reads its rows, size and columns again (asked for by the user), and keeps them on screen meanwhile, the columns `aria-busy`, rather than blanking the pane; at a connection or schema it reads the targets again. A refresh while one is in flight isn't sent (`asking`).
+- **A restricted connection** still names the tables its pipelines write, as plain text, never a link that would describe them.
+- **Checked** by unit tests and the engine's API and connector tests; `e2e/catalog.spec.ts` was not run here, and the guide's screenshot (`catalog.png`) still shows the switch: retake it with `npm run screenshots` on a fresh stack.

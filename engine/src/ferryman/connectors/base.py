@@ -138,16 +138,6 @@ class WriteResult:
 
 
 @dataclass
-class CatalogTable:
-    # A table a destination namespace holds, as the catalog lists it (#214). `ferryman`: it has
-    # both of Ferryman's curated columns, so Ferryman made it, a strong hint but not proof.
-    # `rows` is the database's own estimate, None when it has none.
-    name: str
-    ferryman: bool
-    rows: int | None = None
-
-
-@dataclass
 class CatalogColumn:
     name: str
     type: str
@@ -157,12 +147,10 @@ class CatalogColumn:
 @dataclass
 class TableDescription:
     # One destination table as it is now: columns in table order, its key's columns (the primary
-    # key's, or without one those of the unique index Ferryman dedups on),
-    # whether it has Ferryman's curated columns (as CatalogTable), and the database's estimates
-    # of its rows and size, None when it has none.
+    # key's, or without one those of the unique index Ferryman dedups on), and the database's
+    # estimates of its rows and size, None when it has none.
     columns: list[CatalogColumn]
     key: list[str]
-    ferryman: bool
     rows: int | None = None
     bytes: int | None = None
 
@@ -399,12 +387,8 @@ class BaseDestination(ABC):
     def create_namespace(self, name: str) -> None:
         raise PipelineConfigError(f"{self.name} cannot create a namespace")
 
-    # The catalog (#214), on an instance connected with connect_for_namespaces: what a namespace
-    # holds, metadata only, never a row. list_tables returns the tables and whether the list was
-    # cut short (a listing it bounds). describe_table returns None for a table it doesn't have.
-    def list_tables(self, namespace: str, prefix: str = "") -> tuple[list[CatalogTable], bool]:
-        raise PipelineConfigError(f"{self.display_name or self.name} can't list its tables")
-
+    # The Catalog (#214, #449), on an instance connected with connect_for_namespaces: one table a
+    # pipeline writes, metadata only, never a row. None for a table it doesn't have (yet).
     def describe_table(self, namespace: str, table: str) -> TableDescription | None:
         raise PipelineConfigError(f"{self.display_name or self.name} can't describe a table")
 

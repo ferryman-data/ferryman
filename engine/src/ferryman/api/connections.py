@@ -718,18 +718,29 @@ def list_targets_for(session, tenant_id, conn_id) -> list[dict]:
     ]
 
 
-def _destination_catalog(session, fernet, tenant_id, conn_id, read, with_pipelines):
-    # The Catalog's reads of a destination (#214), metadata only, through a connection that can't
-    # write (connect_for_namespaces); then the pipelines writing each table, from the control
-    # plane, for someone who may view them.
+def describe_destination_table(session, fernet, tenant_id, conn_id, namespace, table) -> dict:
+    # The Catalog (#214, #449): one table a pipeline writes, metadata only, read through a
+    # connection that can't write (connect_for_namespaces). Only a pipeline's target: which tables
+    # those are is the control plane's answer (targets_on), never a guess from a table's columns.
     row = _find_row(session, tenant_id, conn_id)
     if "destination" not in row.roles:
         raise HTTPException(status_code=400, detail="Only destination connections have a catalog")
+    dst_cls = _connector_for("destination", row.connector)
+    pipeline = next(
+        (
+            {"id": str(pid), "name": name}
+            for pid, name, _, ns, tbl in targets_on(session, dst_cls, row)
+            if same_name(dst_cls, ns, namespace) and same_name(dst_cls, tbl, table)
+        ),
+        None,
+    )
+    if pipeline is None:
+        raise HTTPException(status_code=404, detail=f"No pipeline writes {table} in {namespace}")
     info = get_connection(session, tenant_id, conn_id)
     dst = None
     try:
         dst = _connect(session, fernet, tenant_id, info, "destination", namespaces_only=True)
-        found = read(dst)
+        found = dst.describe_table(namespace, table)
     except HTTPException:
         raise
     except PipelineConfigError as exc:
@@ -738,55 +749,16 @@ def _destination_catalog(session, fernet, tenant_id, conn_id, read, with_pipelin
         raise HTTPException(status_code=400, detail=f"Could not read the destination: {exc}")
     finally:
         close_quietly(dst)
-    written = targets_on(session, dst, row) if with_pipelines else []
-
-    # Narrowed to the namespace once: a schema's listing checks each table against its own
-    # schema's pipelines, not every one on the database.
-    in_namespace: dict = {}
-
-    def pipeline_of(namespace, table):
-        if namespace not in in_namespace:
-            in_namespace[namespace] = [
-                (pid, name, tbl) for pid, name, _, ns, tbl in written if same_name(dst, ns, namespace)
-            ]
-        for pid, name, tbl in in_namespace[namespace]:
-            if same_name(dst, tbl, table):
-                return {"id": str(pid), "name": name}
-        return None
-
-    return found, pipeline_of
-
-
-def list_destination_tables(session, fernet, tenant_id, conn_id, namespace, with_pipelines, prefix="") -> dict:
-    (tables, cut), pipeline_of = _destination_catalog(
-        session, fernet, tenant_id, conn_id, lambda dst: dst.list_tables(namespace, prefix), with_pipelines
-    )
-    return {
-        "tables": [
-            {"name": t.name, "ferryman": t.ferryman, "rows": t.rows, "pipeline": pipeline_of(namespace, t.name)}
-            for t in tables
-        ],
-        "cut": cut,
-        "pipelines_shown": with_pipelines,
-    }
-
-
-def describe_destination_table(session, fernet, tenant_id, conn_id, namespace, table, with_pipelines) -> dict:
-    found, pipeline_of = _destination_catalog(
-        session, fernet, tenant_id, conn_id, lambda dst: dst.describe_table(namespace, table), with_pipelines
-    )
-    if found is None:
-        raise HTTPException(status_code=404, detail=f"{namespace} has no table {table}")
     return {
         "namespace": namespace,
         "name": table,
-        "columns": [{"name": c.name, "type": c.type, "nullable": c.nullable} for c in found.columns],
-        "key": found.key,
-        "rows": found.rows,
-        "bytes": found.bytes,
-        "ferryman": found.ferryman,
-        "pipeline": pipeline_of(namespace, table),
-        "pipelines_shown": with_pipelines,
+        # False until the pipeline's first run makes the table.
+        "exists": found is not None,
+        "columns": [{"name": c.name, "type": c.type, "nullable": c.nullable} for c in found.columns] if found else [],
+        "key": found.key if found else [],
+        "rows": found.rows if found else None,
+        "bytes": found.bytes if found else None,
+        "pipeline": pipeline,
     }
 
 

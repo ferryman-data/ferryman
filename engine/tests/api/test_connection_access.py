@@ -89,7 +89,6 @@ ROUTES = [
     ("GET", "/connections/{id}/stream-folders", None),
     ("GET", "/connections/{id}/namespaces", None),
     ("GET", "/connections/{id}/streams/orders/schema", None),
-    ("GET", "/connections/{id}/tables?namespace=public", None),
     ("GET", "/connections/{id}/table?namespace=public&name=orders", None),
 ]
 

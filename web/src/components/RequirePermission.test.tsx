@@ -68,4 +68,19 @@ describe('RequirePermission', () => {
     expect(screen.getByText('organization:update')).toBeInTheDocument()
     expect(screen.getByText('cloud_credentials:view')).toBeInTheDocument()
   })
+
+  it('opens for all of several permissions only, and names them all, joined by "and"', () => {
+    signInAs(['pipelines:view'])
+    render(
+      <MemoryRouter>
+        <RequirePermission permission={{ all: ['connections:use', 'pipelines:view'] }}>
+          <p>secret page</p>
+        </RequirePermission>
+      </MemoryRouter>,
+    )
+    expect(screen.queryByText('secret page')).toBeNull()
+    expect(screen.getByText(/This page needs/)).toHaveTextContent(
+      'This page needs connections:use and pipelines:view.',
+    )
+  })
 })
