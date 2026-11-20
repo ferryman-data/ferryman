@@ -573,5 +573,5 @@ Issue #106, from the 2026-10-27 audit.
   - **Nothing else:** every source read the quoted names; every value came typed as its canonical type says (PostgreSQL's `bytea` comes as a `memoryview`, which all three writers take); every destination kept names at its limit whole; cancel stopped every read and write it can stop.
 - **Where they differ, on purpose (`OUTCOMES`):** Delta can't be interrupted: its read checks cancel only before each batch delta-rs hands over, and its write before each staged batch, so a merge under way finishes. A Blob Storage file already fetched is read to its end after a cancel; the executor's own check between records stops the run there. Delta has no `max_name_*`: its table name is its folder, ASCII up to 1,024 characters.
 - **How each cancel case was checked:** with the `cancel()` call taken out, each stalled case fails (the read or merge finishes when the lock is released), so the cases measure the cancel, not the stall.
-- **Run time:** the source contract's 51 cases take about 35 seconds locally, and the destination contract's 109 about 2 minutes.
+- **Run time:** in a local run of the whole suite (`--durations=0`, its containers already started by earlier tests), the source contract's 51 cases took about 11 seconds and the destination contract's 109 about 14; the whole suite, 4,104 tests, 8 minutes.
 
