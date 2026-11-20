@@ -458,7 +458,9 @@ class PostgresSource(BaseSource):
             except psycopg2.errors.DataError:
                 self._conn.rollback()
                 raise refused from None
-            except psycopg2.Error:
+            except psycopg2.ProgrammingError:
+                # A cast Postgres won't attempt (SQLSTATE class 42). Only that: a cancel (the
+                # heartbeat's, which comes once) or a lost connection stops the read here.
                 self._conn.rollback()
 
     def _select_list(self) -> sql.Composable:
