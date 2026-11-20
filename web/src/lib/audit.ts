@@ -113,14 +113,53 @@ function lossText(loss: { column?: unknown; kind?: unknown; key?: unknown }): st
   return `${String(loss.column)} (${what}${loss.key ? ', in the key' : ''})`
 }
 
+// A changed field in words; one the list doesn't know is its name with spaces.
+const FIELD_WORDS: Record<string, string> = {
+  config: 'settings',
+  schedule_config: 'schedule',
+  schedule_type: 'schedule type',
+  read_config: 'read settings',
+  target_config: 'destination table',
+  primary_key_columns: 'primary key',
+  max_retries: 'retries',
+  retry_delay_seconds: 'retry delay',
+  run_timeout_seconds: 'time limit',
+  max_rows_per_run: 'rows per run',
+  access_roles: 'who can use it',
+}
+const ROLE_WORDS: Record<string, string> = { ADMIN: 'Admin', MEMBER: 'Member' }
+const PROVIDER_WORDS: Record<string, string> = { azure: 'Microsoft Azure', aws: 'Amazon Web Services' }
+const METHOD_WORDS: Record<string, string> = { password: 'a password', sso: 'single sign-on' }
+
+// What the audit records beside an action, in words: the API's own keys (`pipeline_id`,
+// `method`) are not the page's. A key this doesn't know still shows, as its name and value.
+const DETAIL_WORDS: Record<string, (value: unknown) => string> = {
+  pipeline_id: (v) => `pipeline ${shortId(String(v))}`,
+  connection_id: (v) => `connection ${shortId(String(v))}`,
+  method: (v) => `with ${METHOD_WORDS[String(v)] ?? String(v)}`,
+  provider: (v) => PROVIDER_WORDS[String(v)] ?? String(v),
+  role: (v) => `role ${ROLE_WORDS[String(v)] ?? String(v)}`,
+  permissions: (v) => {
+    const n = Array.isArray(v) ? v.length : String(v).split(',').filter(Boolean).length
+    return n === 1 ? '1 permission' : `${n.toLocaleString('en-US')} permissions`
+  },
+  drop_destination_table: (v) => (v ? 'destination table dropped' : 'destination table kept'),
+  from: (v) =>
+    v === 'start' ? 'from the beginning' : v === 'run' ? 'from a past watermark' : `from ${String(v)}`,
+  because: (v) => (v === 'connection' ? 'its connection moved' : `because: ${String(v)}`),
+}
+
 export function detailText(event: AuditEvent): string {
   const detail = event.detail
   if (!detail) return ''
-  if (Array.isArray(detail.fields)) return `Changed ${detail.fields.join(', ')}`
+  if (Array.isArray(detail.fields)) {
+    const words = detail.fields.map((f) => FIELD_WORDS[String(f)] ?? String(f).replaceAll('_', ' '))
+    return `Changed ${[...new Set(words)].join(', ')}`
+  }
   // The columns whose data loss was accepted (#264): a create's, or an acknowledgement's.
   if (Array.isArray(detail.data_loss))
     return `Data loss accepted: ${detail.data_loss.map(lossText).join(', ')}`
   return Object.entries(detail)
-    .map(([k, v]) => `${k}: ${shortId(String(v))}`)
+    .map(([k, v]) => DETAIL_WORDS[k]?.(v) ?? `${k.replaceAll('_', ' ')}: ${shortId(String(v))}`)
     .join(', ')
 }

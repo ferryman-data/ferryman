@@ -30,7 +30,11 @@ describe('actionLabel', () => {
 
 describe('detailText', () => {
   it('names the fields an update changed', () => {
-    expect(detailText(event({ detail: { fields: ['name', 'config'] } }))).toBe('Changed name, config')
+    expect(detailText(event({ detail: { fields: ['name', 'config'] } }))).toBe('Changed name, settings')
+    // In words, said once: schedule_config and schedule_type are both the schedule to a reader.
+    expect(detailText(event({ detail: { fields: ['schedule_config', 'max_retries', 'new_thing'] } }))).toBe(
+      'Changed schedule, retries, new thing',
+    )
     expect(
       detailText(
         event({
@@ -46,11 +50,21 @@ describe('detailText', () => {
     expect(actionLabel('pipeline.acknowledge_data_loss')).toBe('Accepted data loss')
   })
 
-  it('shows other detail as key and value', () => {
-    expect(detailText(event({ detail: { role: 'ADMIN' } }))).toBe('role: ADMIN')
-    expect(detailText(event({ detail: { drop_destination_table: true } }))).toBe(
-      'drop_destination_table: true',
+  it("says what it knows in words, never the API's key", () => {
+    expect(detailText(event({ detail: { role: 'ADMIN' } }))).toBe('role Admin')
+    expect(detailText(event({ detail: { drop_destination_table: true } }))).toBe('destination table dropped')
+    expect(detailText(event({ detail: { method: 'password' } }))).toBe('with a password')
+    expect(detailText(event({ detail: { provider: 'azure' } }))).toBe('Microsoft Azure')
+    expect(detailText(event({ detail: { permissions: ['pipelines:view', 'runs:view'] } }))).toBe(
+      '2 permissions',
     )
+    expect(detailText(event({ detail: { from: 'start', because: 'connection' } }))).toBe(
+      'from the beginning, its connection moved',
+    )
+  })
+
+  it('still shows a key it has no words for, as its name and value', () => {
+    expect(detailText(event({ detail: { new_setting: 'on' } }))).toBe('new setting: on')
   })
 
   it('is empty when there is none', () => {
@@ -112,6 +126,6 @@ describe('ids', () => {
   })
 
   it('shortens ids in the details', () => {
-    expect(detailText(event({ detail: { pipeline_id: id } }))).toBe('pipeline_id: b7cdff3c')
+    expect(detailText(event({ detail: { pipeline_id: id } }))).toBe('pipeline b7cdff3c')
   })
 })
