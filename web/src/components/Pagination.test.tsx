@@ -25,12 +25,14 @@ describe('Pagination', () => {
     expect(onPage).toHaveBeenCalledWith(59)
   })
 
-  it('disables everything when there is nothing to page', () => {
+  it('offers no paging when there is one page or none: four dead buttons say nothing', () => {
     setup({ total: 0 })
     expect(screen.getByText('0 of 0')).toBeTruthy()
     for (const name of ['First', 'Prev', 'Next', 'Last']) {
-      expect(screen.getByRole('button', { name }).hasAttribute('disabled')).toBe(true)
+      expect(screen.queryByRole('button', { name })).toBeNull()
     }
+    // The page size stays: it is how a long list is put on one page in the first place.
+    expect(screen.getByRole('combobox', { name: 'Rows per page' })).toBeInTheDocument()
   })
 
   it('reports a page-size change', () => {
