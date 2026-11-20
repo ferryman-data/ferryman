@@ -498,7 +498,7 @@ def test_the_staging_table_is_local_to_the_run_and_removed_with_it(lake):
     dest = _dest(lake)
     dest.prepare_staging_table(STAGING, "users", SCHEMA, PK)
     path = dest._stages[STAGING].path
-    assert path.is_dir() and path.name.startswith(STAGING + "-")
+    assert path.is_dir() and path.name.startswith(STAGING + "~")
     dest.write_staging(STAGING, iter([_rec({"id": 1, "name": "Ada"})]))
     dest.close()
     assert not path.exists()
@@ -506,20 +506,25 @@ def test_the_staging_table_is_local_to_the_run_and_removed_with_it(lake):
     assert [b.name for b in lake.container_client.list_blobs() if "_dr_" in b.name] == []
 
 
-def test_stale_staging_is_removed_unless_its_pipeline_is_active_or_a_run_holds_it(lake):
+def test_stale_staging_is_removed_unless_a_run_holds_it(lake):
+    # A directory this version made is never in place without its lock, so an unlocked one goes
+    # even while its pipeline is active (an earlier attempt). One an earlier version made ("-" in
+    # its name) may be in place before its lock: kept while its pipeline is active.
     live, held = _dest(lake), _dest(lake)
     held.prepare_staging_table("_dr_staging_" + "b" * 32, "users", SCHEMA, PK)
-    crashed = Path(held._stages["_dr_staging_" + "b" * 32].path.parent) / ("_dr_staging_" + "c" * 32 + "-x")
-    crashed.mkdir()
-    active = Path(crashed.parent) / ("_dr_staging_" + "d" * 32 + "-x")
-    active.mkdir()
+    root = Path(held._stages["_dr_staging_" + "b" * 32].path.parent)
+    crashed = root / ("_dr_staging_" + "c" * 32 + "-x")
+    earlier = root / ("_dr_staging_" + "d" * 32 + "~x")
+    legacy_active = root / ("_dr_staging_" + "d" * 32 + "-y")
+    for path in (crashed, earlier, legacy_active):
+        path.mkdir()
     try:
-        assert live.cleanup_stale_staging_tables(["d" * 8 + "-" + "d" * 24]) == 1
-        assert not crashed.exists() and active.exists()
+        assert live.cleanup_stale_staging_tables(["d" * 8 + "-" + "d" * 24]) == 2
+        assert not crashed.exists() and not earlier.exists() and legacy_active.exists()
         assert held._stages["_dr_staging_" + "b" * 32].path.exists()
     finally:
         held.close()
-        active.rmdir()
+        legacy_active.rmdir()
 
 
 def test_the_table_goes_only_where_nothing_else_is(lake):

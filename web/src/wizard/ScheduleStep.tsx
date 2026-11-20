@@ -29,6 +29,8 @@ interface Props {
   primaryKey: string[]
   // The columns copied when some are left out; null: every column, any added later too.
   copiedColumns: string[] | null
+  // The destination's other choices in words (Snowflake's names: "Upper snake case").
+  targetSettings: { label: string; value: string }[]
   validation: ValidateResult | null
   validationWarning: string | null
   // Whether the user accepted pre-flight's data loss, for this answer.
@@ -116,6 +118,12 @@ export default function ScheduleStep(p: Props) {
               {p.copiedColumns ? p.copiedColumns.join(', ') : 'Every column, and any the source adds later'}
             </dd>
           </div>
+          {p.targetSettings.map((setting) => (
+            <div key={setting.label}>
+              <dt className="muted">{setting.label}</dt>
+              <dd>{setting.value}</dd>
+            </div>
+          ))}
           <div>
             <dt className="muted">Schedule</dt>
             <dd>

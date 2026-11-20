@@ -32,6 +32,8 @@ function setup(over: Partial<React.ComponentProps<typeof TargetFields>> = {}) {
     onTable: vi.fn(),
     destinationName: 'pg-dst',
     onCreateNamespace: vi.fn(async () => true),
+    options: {} as Record<string, string>,
+    onOption: vi.fn(),
     ...over,
   }
   render(
@@ -50,6 +52,29 @@ const trigger = (text: string) =>
 const options = () => [...document.querySelectorAll<HTMLElement>('[role=option]')].map((o) => o.textContent)
 
 describe('TargetFields', () => {
+  it("offers the destination's own choices, with their help, and says which is chosen", () => {
+    const props = setup({
+      schema: {
+        properties: {
+          names: {
+            type: 'string',
+            title: 'Names',
+            enum: ['upper_snake', 'as_source'],
+            'x-enum-titles': { upper_snake: 'Upper snake case', as_source: 'As in the source' },
+            description: 'How the names are written.',
+          },
+          ...schema.properties,
+        },
+      },
+      options: { names: 'upper_snake' },
+    })
+    const group = screen.getByRole('group', { name: 'Names' })
+    expect(group).toHaveAccessibleDescription('How the names are written.')
+    expect(screen.getByLabelText('Upper snake case')).toBeChecked()
+    fireEvent.click(screen.getByLabelText('As in the source'))
+    expect(props.onOption).toHaveBeenCalledWith('names', 'as_source')
+  })
+
   it('shows the fields the destination declares, in its order, with its titles', () => {
     setup()
     const labels = [...document.querySelectorAll('label')].map((l) => l.textContent ?? '')

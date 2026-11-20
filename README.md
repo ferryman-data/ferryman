@@ -58,7 +58,7 @@ The end-to-end specs (`web/e2e/`) drive the SPA in Chromium against a running st
 
 CI runs them on the production web image with `docker compose -f docker-compose.yml -f docker-compose.e2e.yml up -d --build db demo-db migrate api worker scheduler web`. They create what they use under unique names and never clean up, so point them at a throwaway stack. Run `npx playwright install chromium` once.
 
-Without testcontainers installed, the connector tests skip. With Docker installed but not running they **fail** (a run that quietly skipped 30 tests and passed is worse than one that says so); set `FERRYMAN_ALLOW_SKIP_DOCKER=1` to skip them on purpose. CI sets `FERRYMAN_REQUIRE_DOCKER` and `FERRYMAN_REQUIRE_MSSQL`, so a skip there is a failure. The SQL Server integration tests also need the ODBC driver; CI runs them inside the worker image (the command is in `engine/CLAUDE.md`).
+Without testcontainers installed, the connector tests skip. With Docker installed but not running they **fail** (a run that quietly skipped 30 tests and passed is worse than one that says so); set `FERRYMAN_ALLOW_SKIP_DOCKER=1` to skip them on purpose. CI sets `FERRYMAN_REQUIRE_DOCKER` and `FERRYMAN_REQUIRE_MSSQL`, so a skip there is a failure. The Snowflake tests run against a real account, read from `SNOWFLAKE_TEST_ACCOUNT` and `SNOWFLAKE_TEST_PRIVATE_KEY_B64` (the user's PEM private key in base64, or the PEM's body alone); without them they skip, and CI's `snowflake` job sets `FERRYMAN_REQUIRE_SNOWFLAKE`. The SQL Server integration tests also need the ODBC driver; CI runs them inside the worker image (the command is in `engine/CLAUDE.md`).
 
 Changes land through pull requests. Once per clone, enable the hook that blocks direct pushes to `master`:
 

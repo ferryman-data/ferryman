@@ -157,6 +157,24 @@ def validate_target_config(destination, target_config: dict | None) -> None:
         raise PipelineConfigError(f"{destination.name} target invalid: {exc.message} (at {where})") from exc
 
 
+def target_options(destination, target_config: dict | None) -> dict:
+    # Those of the pipeline's target settings that aren't where it writes (namespace, table), with
+    # the defaults the destination's target_schema declares: Snowflake's `names`.
+    properties = ((getattr(destination, "target_schema", None) or {}).get("properties")) or {}
+    given = target_config or {}
+    return {
+        key: given.get(key, rule.get("default"))
+        for key, rule in properties.items()
+        if key not in ("namespace", "table") and (key in given or "default" in rule)
+    }
+
+
+def apply_target_options(destination, target_config: dict | None) -> None:
+    # Checked, then set on the instance before connect(), as apply_read_options does a source's.
+    validate_target_config(destination, target_config)
+    destination.target_options = target_options(destination, target_config)
+
+
 def effective_namespace(connector, config: dict, override: str | None = None) -> str | None:
     # The namespace a pipeline reads from or writes to: its own choice, else the connection's,
     # else the connector's default; None for a connector with no namespace. The one rule, for
@@ -171,7 +189,8 @@ def effective_target(destination, config: dict, target_config: dict | None, stre
     # (namespace, table) a pipeline writes to, and the stream's name for the table unless the
     # pipeline names one.
     target = target_config or {}
-    return effective_namespace(destination, config, target.get("namespace")), (target.get("table") or stream)
+    table = target.get("table") or destination.default_table(stream, target_options(destination, target_config))
+    return effective_namespace(destination, config, target.get("namespace")), table
 
 
 def database_of(connector, config: dict, exact: bool = False) -> tuple | None:
@@ -208,7 +227,10 @@ def check_column_names(destination, columns) -> None:
     # then tried to add the column again. Unlike the table's name this is checked on every
     # run: a source can grow a long column later.
     for name in columns:
-        _check_name_length(destination, "column", name)
+        _check_name_length(destination, "column", destination.column_name(name))
+    problems = destination.name_problems(columns)
+    if problems:
+        raise PipelineConfigError("; ".join(problems))
 
 
 def _check_name_length(destination, what: str, name: str) -> None:

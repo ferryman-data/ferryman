@@ -37,6 +37,7 @@ import { useNow } from '../lib/useNow'
 import { usePolling } from '../lib/usePolling'
 import { behaviorTagClass } from '../lib/behaviorTags'
 import ErrorText from '../components/ErrorText'
+import { describeTargetOptions } from '../lib/targetOptions'
 
 const RunCharts = lazy(() => import('../components/RunCharts'))
 
@@ -171,18 +172,24 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
       .catch((e) => setErrorFor('options', loadFailed('filter options', e)))
   }, [canEditConnections, setErrorFor])
 
-  // How a folder's files are read is named by the source connector's read schema, which only a
-  // pipeline with such settings needs.
+  // How a folder's files are read is named by the source connector's read schema, and a
+  // destination's own choices (Snowflake's names) by its target schema, which only a pipeline
+  // with such settings needs.
   const readOptions = (pipeline?.read_config as { options?: ReadOptions } | null)?.options
   const hasReadOptions = readOptions != null && Object.keys(readOptions).length > 0
+  const hasTargetOptions = Object.keys(pipeline?.target_config ?? {}).some(
+    (k) => k !== 'namespace' && k !== 'table',
+  )
   const [connectors, setConnectors] = useState<ConnectorCatalogEntry[] | null>(null)
   useEffect(() => {
-    if (!hasReadOptions) return
+    if (!hasReadOptions && !hasTargetOptions) return
     api
       .catalogConnectors()
       .then(setConnectors)
-      .catch((e) => setErrorFor('connectors', loadFailed('the file settings', e)))
-  }, [hasReadOptions, setErrorFor])
+      .catch((e) =>
+        setErrorFor('connectors', loadFailed(hasReadOptions ? 'the file settings' : 'the naming choice', e)),
+      )
+  }, [hasReadOptions, hasTargetOptions, setErrorFor])
 
   // Which of the source's columns are left out (#286): the pipeline carries only the ones it
   // copies, so the rest are read from the source, when someone who may use it asks.
@@ -290,6 +297,11 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
   const readSchema = connectors?.find(
     (c) => c.role === 'source' && c.name === pipeline.source_connector,
   )?.read_schema
+  const targetSettings = describeTargetOptions(
+    connectors?.find((c) => c.role === 'destination' && c.name === pipeline.destination_connector)
+      ?.target_schema,
+    pipeline.target_config ?? {},
+  )
   // With one run, "0 of the last run failed" only repeats the last run's status beside it.
   const showTally = recent !== null && (recent.length > 1 || (!pipeline.last_run && recent.length > 0))
 
@@ -407,6 +419,12 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
                   </dd>
                 </div>
               )}
+              {targetSettings.map((setting) => (
+                <div key={setting.label}>
+                  <dt>{setting.label}</dt>
+                  <dd>{setting.value}</dd>
+                </div>
+              ))}
               <div>
                 <dt>Copied</dt>
                 <dd>

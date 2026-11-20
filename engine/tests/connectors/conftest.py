@@ -263,3 +263,65 @@ def lake(azurite, mocker):
         options={**on_storage, "account_key": key},
         container_client=client.get_container_client(container),
     )
+
+
+def _snowflake_key(value: str) -> str:
+    # The base64 of a whole PEM decodes to text with its BEGIN line; the PEM's body alone decodes
+    # to the key's DER, which isn't text, and is passed as it is.
+    import base64
+    import binascii
+
+    try:
+        decoded = base64.b64decode(value).decode()
+    except (binascii.Error, UnicodeDecodeError):
+        return value
+    return decoded if "-----BEGIN" in decoded else value
+
+
+@pytest.fixture
+def snowflake_config(mocker):
+    # A real account, since Snowflake has no container: the private key (base64 of its PEM, or the
+    # PEM's own base64 body, which the connector takes as it is) and
+    # the account come from the environment, never the repository. Each test writes a schema of
+    # its own, dropped after. CI sets them in the snowflake job, with FERRYMAN_REQUIRE_SNOWFLAKE.
+    # The endpoint check is patched out, as the Cosmos DB tests do (a sandbox behind a proxy can't
+    # resolve the account's host); test_snowflake_destination.py tests that connect() makes it.
+    import os
+
+    from ferryman.connectors.destinations import snowflake
+    from ferryman.connectors.endpoints import Endpoint
+
+    mocker.patch.object(snowflake, "check_endpoint", return_value=Endpoint("192.0.2.30", False))
+
+    key, account = os.environ.get("SNOWFLAKE_TEST_PRIVATE_KEY_B64"), os.environ.get("SNOWFLAKE_TEST_ACCOUNT")
+    if not key or not account:
+        unavailable("SNOWFLAKE", "no Snowflake test account (SNOWFLAKE_TEST_ACCOUNT, SNOWFLAKE_TEST_PRIVATE_KEY_B64)")
+    try:
+        import snowflake.connector  # noqa: F401 -- only whether it is installed
+    except ImportError:
+        unavailable("SNOWFLAKE", "snowflake-connector-python not installed")
+    from ferryman.connectors.destinations.snowflake import SnowflakeDestination
+
+    config = {
+        "account": account,
+        "user": os.environ.get("SNOWFLAKE_TEST_USER", "FERRYMAN_DEV"),
+        "role": os.environ.get("SNOWFLAKE_TEST_ROLE", "FERRYMAN_DEV_ROLE"),
+        "warehouse": os.environ.get("SNOWFLAKE_TEST_WAREHOUSE", "FERRYMAN_DEV_WH"),
+        "database": os.environ.get("SNOWFLAKE_TEST_DATABASE", "FERRYMAN_DEV"),
+        "schema": f"C_{uuid.uuid4().hex[:12].upper()}",
+        "private_key": _snowflake_key(key),
+    }
+    admin = SnowflakeDestination()
+    try:
+        admin.connect(config)
+        admin.create_namespace(config["schema"])
+    except Exception as exc:
+        admin.close()
+        unavailable("SNOWFLAKE", f"Snowflake test account unavailable: {exc}", broken=True)
+    try:
+        yield config
+    finally:
+        try:
+            admin._run(f'DROP SCHEMA IF EXISTS "{config["schema"]}"')
+        finally:
+            admin.close()

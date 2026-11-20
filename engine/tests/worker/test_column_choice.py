@@ -133,6 +133,16 @@ def test_a_column_left_out_is_not_one_the_source_no_longer_has(session, tenant):
     assert pipeline.columns_not_in_source is None
 
 
+def test_a_column_left_out_is_compared_by_the_name_the_destination_writes(session, tenant):
+    # Snowflake's upper snake case: the table has SECRET for the source's secret.
+    dst, _ = _dst(not_in_source=["SECRET"])
+    dst.column_name.side_effect = lambda name: name.upper()
+    run, pipeline = _run(session, tenant, CHOSEN, dst=dst)
+    assert run.status == RunStatus.SUCCEEDED, run.error_message
+    assert run.schema_changes is None
+    assert pipeline.columns_not_in_source is None
+
+
 def test_a_column_that_leaves_the_source_is_still_reported(session, tenant):
     source = _Source({c: t for c, t in COLUMNS.items() if c != "name"})
     dst, staged = _dst(not_in_source=["name", "secret"])

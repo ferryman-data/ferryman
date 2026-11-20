@@ -5,6 +5,7 @@ import pytest
 from ferryman.connectors.destinations.postgres import PostgresDestination
 from ferryman.connectors.validation import (
     apply_namespace,
+    apply_target_options,
     check_column_names,
     check_name_lengths,
     check_target_table,
@@ -384,6 +385,7 @@ def test_postgres_destination_declares_soft_delete():
 
 from ferryman.connectors.destinations.azure_blob import AzureBlobDestination  # noqa: E402
 from ferryman.connectors.destinations.azure_sql import AzureSqlDestination  # noqa: E402
+from ferryman.connectors.destinations.snowflake import SnowflakeDestination  # noqa: E402
 from ferryman.connectors.sources.azure_blob import AzureBlobSource  # noqa: E402
 from ferryman.connectors.sources.azure_cosmos import AzureCosmosSource  # noqa: E402
 from ferryman.connectors.sources.azure_sql import AzureSqlSource  # noqa: E402
@@ -396,8 +398,9 @@ CONNECTORS = [
     AzureBlobSource,
     AzureBlobDestination,
     AzureCosmosSource,
+    SnowflakeDestination,
 ]
-DESTINATIONS = [PostgresDestination, AzureSqlDestination, AzureBlobDestination]
+DESTINATIONS = [PostgresDestination, AzureSqlDestination, AzureBlobDestination, SnowflakeDestination]
 
 
 # The schema checks below run over CONNECTORS: one missing from it is never checked, as the SQL
@@ -630,7 +633,9 @@ def test_the_input_config_is_not_modified():
 def test_target_schema_titles_and_exemplifies_every_field(destination):
     props = destination.target_schema["properties"]
     assert all(p.get("title") for p in props.values())
-    assert all(p.get("examples") for p in props.values())
+    # As in config_schema: free text has examples; a choice (Snowflake's names) has its titles.
+    assert all(p.get("examples") for p in props.values() if "enum" not in p)
+    assert all(p.get("x-enum-titles", {}).keys() == set(p["enum"]) for p in props.values() if "enum" in p)
 
 
 @pytest.mark.parametrize("destination", DESTINATIONS)
@@ -655,6 +660,10 @@ def _target_dest(**over):
         namespace_key="schema",
         default_namespace="public",
         target_schema=PostgresDestination.target_schema,
+        # The base class's naming hooks: names as the source has them.
+        default_table=lambda stream, options: stream,
+        column_name=lambda name: name,
+        name_problems=lambda columns: [],
     )
     return SimpleNamespace(**{**base, **over})
 
@@ -699,6 +708,32 @@ def test_the_effective_target_falls_back_to_the_connectors_default_namespace():
 def test_the_pipelines_target_overrides_the_stream_and_fills_an_unset_namespace():
     got = effective_target(_target_dest(), {}, {"namespace": "archive", "table": "old_orders"}, "orders")
     assert got == ("archive", "old_orders")
+
+
+def test_the_effective_target_names_a_default_table_as_the_destination_writes_names():
+    assert effective_target(SnowflakeDestination, {}, None, "orderLines") == ("PUBLIC", "ORDER_LINES")
+    assert effective_target(SnowflakeDestination, {}, {"names": "as_source"}, "orderLines") == ("PUBLIC", "orderLines")
+    # A table the pipeline names is used as typed.
+    assert effective_target(SnowflakeDestination, {}, {"table": "orderLines"}, "x") == ("PUBLIC", "orderLines")
+
+
+def test_a_destinations_target_options_are_checked_and_set_with_their_defaults():
+    dest = SnowflakeDestination()
+    apply_target_options(dest, {"table": "t"})
+    assert dest.target_options == {"names": "upper_snake"}
+    apply_target_options(dest, {"table": "t", "names": "as_source"})
+    assert dest.target_options == {"names": "as_source"}
+    with pytest.raises(PipelineConfigError, match="snowflake target invalid"):
+        apply_target_options(dest, {"table": "t", "names": "shouting"})
+
+
+def test_column_names_are_checked_as_the_destination_writes_them():
+    dest = SnowflakeDestination()
+    apply_target_options(dest, {"table": "t"})
+    with pytest.raises(PipelineConfigError, match="orderId and order_id are both ORDER_ID"):
+        check_column_names(dest, ["orderId", "order_id"])
+    apply_target_options(dest, {"table": "t", "names": "as_source"})
+    check_column_names(dest, ["orderId", "order_id"])
 
 
 def test_a_destination_without_a_namespace_has_only_a_table():

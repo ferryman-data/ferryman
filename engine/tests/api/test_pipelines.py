@@ -1457,6 +1457,21 @@ def test_a_pipeline_without_a_target_has_none(client, user):
     assert client.post("/pipelines", json=_payload(s, d)).json()["target_config"] is None
 
 
+def test_a_target_option_left_out_is_stored_as_the_default_it_was_made_with(client, user):
+    # Snowflake's names: a later default never changes how an existing pipeline names its columns.
+    login(client, user)
+    s, _ = _connections(client)
+    cfg = {"account": "myorg-acct", "database": "DW", "warehouse": "WH", "user": "U", "private_key": "k"}
+    d = client.post(
+        "/connections", json={"name": "sf", "roles": ["destination"], "connector": "snowflake", "config": cfg}
+    ).json()["id"]
+
+    r = client.post("/pipelines", json=_payload(s, d, target_config={"table": "ORDERS"}))
+
+    assert r.status_code == 201, r.text
+    assert r.json()["target_config"] == {"names": "upper_snake", "table": "ORDERS"}
+
+
 @pytest.mark.parametrize("bad", [{"unknown": "x"}, {"table": ""}, {"namespace": 5}])
 def test_a_target_the_destination_does_not_accept_is_refused(client, user, bad):
     login(client, user)

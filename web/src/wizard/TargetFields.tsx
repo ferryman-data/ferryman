@@ -6,6 +6,9 @@ import { nameMisfit } from '../lib/targetName'
 import { useToast } from '../toast/ToastContext'
 import BusyLabel from '../components/BusyLabel'
 import { isComposing } from '../lib/keys'
+import FieldHelp from '../components/FieldHelp'
+import Segmented, { SEGMENTED_MAX } from '../components/Segmented'
+import type { TargetOptions } from '../lib/targetOptions'
 
 interface Props {
   // What the destination says a pipeline may set, in the order it should be shown.
@@ -33,6 +36,9 @@ interface Props {
   destinationName: string
   // Resolves true once the namespace exists; a failure arrives as createError.
   onCreateNamespace: (name: string) => Promise<boolean>
+  // The destination's other choices (Snowflake's names) as they stand (lib/targetOptions).
+  options: TargetOptions
+  onOption: (key: string, value: string) => void
 }
 
 const CREATE = '__create__'
@@ -155,6 +161,49 @@ export default function TargetFields(p: Props) {
       {Object.entries(props).map(([key, prop]) => {
         const title = prop.title ?? key
         if (key === 'namespace') return p.namespaceLabel ? <div key={key}>{namespaceField(title)}</div> : null
+        if (prop.enum && key in p.options) {
+          // A choice, as a read setting's is shown (ReadOptionFields): two or three as segments.
+          const helpId = `target-${key}-help`
+          return (
+            <fieldset
+              key={key}
+              className="enum-field"
+              aria-label={title}
+              aria-describedby={prop.description ? helpId : undefined}
+            >
+              <legend>
+                <span className="field-name">{title}</span>
+              </legend>
+              {prop.enum.length <= SEGMENTED_MAX ? (
+                <Segmented
+                  name={`target-${key}`}
+                  value={p.options[key]}
+                  options={prop.enum.map((opt) => ({
+                    value: opt,
+                    label: prop['x-enum-titles']?.[opt] ?? opt,
+                  }))}
+                  onChange={(v) => p.onOption(key, v)}
+                />
+              ) : (
+                <div className="radio-row">
+                  {prop.enum.map((opt) => (
+                    <label key={opt} className="radio-inline">
+                      <input
+                        type="radio"
+                        name={`target-${key}`}
+                        value={opt}
+                        checked={p.options[key] === opt}
+                        onChange={() => p.onOption(key, opt)}
+                      />
+                      {prop['x-enum-titles']?.[opt] ?? opt}
+                    </label>
+                  ))}
+                </div>
+              )}
+              {prop.description && <FieldHelp id={helpId} text={prop.description} />}
+            </fieldset>
+          )
+        }
         if (key === 'table') {
           return (
             <div key={key}>

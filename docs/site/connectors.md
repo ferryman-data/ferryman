@@ -97,6 +97,52 @@
 | PostgreSQL | `APPEND`, `MERGE`, `REPLACE` | `IGNORE`, `HARD_DELETE`, `SOFT_DELETE` | Creates the table if it is missing, adds columns the source gains and widens compatible column types; never drops columns. Can write into a table that already exists. Names are limited to Postgres's 63 bytes, so a longer source table name needs a destination table name of its own, and a source column with a longer name must be left out of the columns copied: the run stops as a configuration error naming it. Signs in with a password or an Azure or AWS [cloud credential](./cloud-sign-in.md). |
 | SQL Server / Azure SQL | `APPEND`, `MERGE`, `REPLACE` | `IGNORE`, `HARD_DELETE`, `SOFT_DELETE` | SQL Server 2016 or later, Azure SQL Database or Managed Instance, on a database at compatibility level 130 or later (the default from 2016). Creates the schema and the table if they are missing, adds and widens columns as on PostgreSQL, and can write into a table that already exists. Types follow the source's: `text` and `varchar(n)` become `nvarchar` (`max` past 4,000 characters), `timestamptz` `datetimeoffset`, `uuid` `uniqueidentifier`, `bytea` `varbinary(max)`, `boolean` `bit`, and a `numeric` without precision `decimal(38,18)`; JSON, arrays and types SQL Server has no match for (`interval`, `inet`, enums) are stored as text. A text key column is `nvarchar(450)` with a binary collation, so `abc` and `ABC` are two keys, as at the source. Names may be 128 characters. Needs `db_ddladmin`, `db_datareader` and `db_datawriter` on the database, and the Microsoft ODBC Driver 17 or 18 for SQL Server (the images include 18). Signs in with SQL authentication over TLS or an Azure [cloud credential](./cloud-sign-in.md). See [the limits](./limits.md). |
 | Azure Blob Storage | `APPEND`, `MERGE`, `REPLACE` | `IGNORE`, `HARD_DELETE`, `SOFT_DELETE` | Writes a Delta table into a folder of a container (**Folder**, such as `sales/orders`: letters, digits, `.`, `_` and `-`, each folder starting with a letter or digit), which any Delta reader reads, this connector's source included. The container is the connection's, or picked per pipeline; it isn't created. Each run's write is one Delta commit, so a reader sees all of a run or none of it; another writer committing to the table first makes the run fail and be retried. Creates the table in an empty folder (a folder of other files, or one inside another Delta table, is refused) or writes to a Delta table already there. Adds columns the source gains; widening a column's type, or rebuilding one, rewrites the whole table in one commit. Types follow the source's: integers, decimals, floats, booleans, dates and binary as Delta's own; `timestamptz` as `timestamp` (UTC) and `timestamp` as `timestamp_ntz`, which needs a reader supporting Delta's reader version 3; text, `uuid`, `time`, JSON and arrays as strings; a `numeric` without precision as `decimal(38,18)`. Keys compare exactly: `abc`, `ABC` and `abc ` are three keys. Each run stages its rows on the worker's local disk (its temp directory, `TMPDIR`) and removes them when it ends. Signs in with a SAS token (Read, Add, Create, Write and List, and Delete to drop the table with its pipeline) or an Azure [cloud credential](./cloud-sign-in.md) with Storage Blob Data Contributor. `OPTIMIZE` and `VACUUM` are yours to run: every run adds files, and `REPLACE` and rewrites leave the old ones until a vacuum. See [the limits](./limits.md). |
+| Snowflake | `APPEND`, `MERGE`, `REPLACE` | `IGNORE`, `HARD_DELETE`, `SOFT_DELETE` | Writes a table into a schema of a database, in upper snake case (`ORDER_ID`, Snowflake's own) or with the source's names, chosen per pipeline. Creates the schema and the table if they are missing, adds columns the source gains and widens a `NUMBER`'s precision; can write into a table that already exists. Signs in with a key pair, as a service user. Each run resumes the connection's warehouse. See [Writing to Snowflake](#writing-to-snowflake) and [the limits](./limits.md). |
+
+### Writing to Snowflake
+
+**The connection**
+
+- **Account** is the account identifier, `orgname-accountname` (Snowsight's account menu copies it). Ferryman connects to `<account>.snowflakecomputing.com`, and each run uploads its rows to the account's internal stage, which is cloud storage of Snowflake's (on AWS, an S3 host such as `sfc-…-customer-stage.s3.<region>.amazonaws.com`): the API and the workers need outbound HTTPS to both.
+- It signs in with a key pair only: **User** is a service user (`TYPE = SERVICE`) with the public key set (`ALTER USER … SET RSA_PUBLIC_KEY = '…'`), and **Private key** is its PKCS#8 private key in PEM, with **Private key passphrase** when the key is encrypted. A key pasted without its line breaks still reads. Both are stored encrypted and never shown again.
+- **Warehouse** runs the loads, and each run resumes it if it is suspended: its auto-suspend decides what the runs cost. The Catalog, the table lists and the wizard's checks read Snowflake's metadata (`SHOW`, `DESC`), which needs no warehouse.
+- **Role** defaults to the user's own. It needs `USAGE` on the warehouse and the database, and `CREATE SCHEMA` on the database for Ferryman to create schemas. A schema it creates is its own; on a schema another role owns, Snowflake's documentation asks for `USAGE`, `CREATE TABLE` and `CREATE STAGE` on it (not tested here), and adding a column to a table that already exists needs that table's `OWNERSHIP`. A database or warehouse the role can't use fails **Test** with a message naming it.
+- The session runs in UTC whatever the account's time zone, so a `timestamptz` is stored and compared as one instant.
+
+**Names** (chosen on the wizard's Route step, with the table, and fixed once the pipeline is created)
+
+- **Upper snake case** (the default): `orderId` becomes `ORDER_ID`, `HTTPServer` `HTTP_SERVER`, `first name` `FIRST_NAME`, and a name starting with a digit gains an underscore (`2fa` becomes `_2FA`), so every column can be queried without quotes. The default table name follows it (`orderLines` becomes `ORDER_LINES`); a table name you type is used as typed. Ferryman's own columns are `_EXTRACTED_AT` and `_DELETED_AT`.
+  - Two source columns that become one name (`orderId` and `order_id`) are refused, by pre-flight and by every run, as a configuration error naming both: leave one out of the columns copied.
+  - So is a name with no such form: one with a character outside ASCII (`prénom`), since an unquoted Snowflake name is ASCII, or one of nothing but separators. Choose **As in the source**, or leave the column out.
+- **As in the source:** every name exactly as the source has it, quoted (`"orderId"`), and `_extracted_at` and `_deleted_at`.
+- Names may be 255 characters.
+
+**Types**
+
+| The source's | Snowflake's |
+|---|---|
+| `smallint`, `integer`, `bigint` | `NUMBER(38,0)` |
+| `numeric(p,s)` | `NUMBER(p,s)`, at most 38 digits with at most 37 after the point; a negative scale (`numeric(5,-2)`) `NUMBER(7,0)`; with no declared precision `NUMBER(38,18)` (see [when the destination holds less than the source](#when-the-destination-holds-less-than-the-source)) |
+| `real`, `double precision` | `FLOAT`, NaN and the infinities included |
+| `boolean` | `BOOLEAN` |
+| text of any length, `char`, enums, `interval`, `time with time zone` and anything else | `VARCHAR`, with no length |
+| `uuid` | `VARCHAR(36)` |
+| `date` | `DATE` |
+| `timestamp` | `TIMESTAMP_NTZ(9)` |
+| `timestamptz` | `TIMESTAMP_TZ(9)`, in UTC |
+| `time` | `TIME(9)` |
+| `json`, `jsonb`, arrays | `VARIANT`, each number written without an exponent, which Snowflake would store as a double |
+| `bytea` | `BINARY` |
+
+Every time keeps nine fractional digits, so none is cut (SQL Server's seven included). Keys compare exactly: `abc`, `ABC` and `abc ` are three keys. The table's primary key is declared, as Snowflake declares every key, without being enforced: Ferryman's merge is what keeps one row per key, and another writer can still add a second. A table whose declared key isn't the pipeline's (one made outside Ferryman, or after the pipeline's key changed) is checked once for two rows with one value of the key: with any, the run stops as a configuration error saying how many; without, the pipeline's key becomes the declared one, and the change is listed when it replaced another. Columns are nullable but for the key's and `_EXTRACTED_AT`: a NOT NULL left by an earlier key, or made by hand, is dropped.
+
+**How a run writes**
+
+- Each run stages its rows in a temporary table and a temporary stage of its own session, then merges them into the table in one transaction. Rows wait on the worker's disk (its temp directory) until 64 MiB have gathered, are uploaded (`PUT`), and are copied into the staging table in one `COPY INTO` when the merge begins. Temporary objects go with the session, so a run that dies leaves none behind in Snowflake; the files it left on a worker's disk are removed by the next run's cleanup on that worker. A run canceled between its statements (its time limit passed, or its claim lost) rolls back rather than commit.
+- Sessions opt out of Snowflake's DML error logging (`OPT_OUT_ERROR_LOGGING`), so a table with `ERROR_LOGGING = TRUE` can't have a merge skip the rows it can't write and succeed.
+- Cancel stops the statement a run is waiting in (`SYSTEM$CANCEL_ALL_QUERIES` on its session), and its transaction rolls back.
+- On a column whose type changes, `REBUILD` always keeps the old column and adds a new one ([below](#when-source-columns-change)): Snowflake converts a column in place only to a wider type of the same kind, which Ferryman does as a widening. Text has no length, so it never widens, and every integer is `NUMBER(38,0)`, so `integer` to `bigint` changes nothing.
+- The Snowflake driver asks the cloud metadata services what it runs on, for its own telemetry; Ferryman turns that off by setting `SNOWFLAKE_DISABLE_PLATFORM_DETECTION=true` in the API's and workers' environment unless it is already set.
 
 ### When source columns change
 
@@ -132,7 +178,7 @@ Some source columns can't be written whole, because the destination's type holds
 | The source column | Written to | What is lost |
 |---|---|---|
 | SQL Server `datetime2`, `datetimeoffset` or `time` with seven fractional digits (the default) | PostgreSQL or Blob Storage | The seventh digit: both keep microseconds (a `time` on Blob Storage is a string of six digits at most, so a key already written stays the same key). The value is cut, never rounded. |
-| `numeric` with no declared precision, or a scale past 38 | SQL Server or Blob Storage | Digits past the destination's scale (18 for an undeclared one, else 38) are rounded half away from zero. |
+| `numeric` with no declared precision, or a scale past 38 (past 37 on Snowflake) | SQL Server, Blob Storage or Snowflake | Digits past the destination's scale (18 for an undeclared one, else 38, or 37 on Snowflake) are rounded half away from zero. |
 
 On the wizard's **Schedule & review** step, pre-flight lists each such column among those copied, with both types. You accept it with the switch under the list before **Create pipeline** can be used, and the acceptance is saved with the pipeline, with your name and the time, and recorded in the audit log. When the column is in the primary key, the list says so: two source rows that differ only in what is lost become one row at the destination, and one of them is lost.
 

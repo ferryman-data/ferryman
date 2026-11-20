@@ -2130,6 +2130,50 @@ describe('Wizard destination target', () => {
     expect(create.mock.calls[0][0].target_config).toEqual({ namespace: 'sales', table: 'orders' })
   })
 
+  it("names the default table by the destination's naming choice, and sends the choice", async () => {
+    // Snowflake's: upper snake case by default, as the engine's default_table writes it.
+    const names = {
+      type: 'string',
+      title: 'Names',
+      enum: ['upper_snake', 'as_source'],
+      default: 'upper_snake',
+      'x-enum-titles': { upper_snake: 'Upper snake case', as_source: 'As in the source' },
+      'x-names': true,
+    }
+    vi.spyOn(api, 'catalogConnectors').mockResolvedValue(
+      catalog().map((c) =>
+        c.role === 'destination' && c.target_schema
+          ? { ...c, target_schema: { properties: { names, ...c.target_schema.properties } } }
+          : c,
+      ),
+    )
+    const create = vi.spyOn(api, 'createPipeline').mockResolvedValue({} as never)
+    await toDestination()
+    await waitFor(() => expect(tableInput().value).toBe('ORDERS'))
+    fireEvent.click(screen.getByLabelText('As in the source'))
+    expect(tableInput().value).toBe('orders')
+    fireEvent.click(screen.getByLabelText('Upper snake case'))
+    expect(tableInput().value).toBe('ORDERS')
+
+    await waitFor(() => expect(nextButton().disabled).toBe(false))
+    fireEvent.click(screen.getByText('Next'))
+    await screen.findByRole('heading', { name: 'Columns & key' })
+    await pickKeyAndGoOn()
+    await screen.findByRole('heading', { name: 'Behavior' })
+    await waitFor(() => expect(nextButton().disabled).toBe(false))
+    fireEvent.click(screen.getByText('Next'))
+    const summaryNames = [...document.querySelectorAll('.summary dt')].find((d) => d.textContent === 'Names')
+    expect(summaryNames?.nextElementSibling?.textContent).toBe('Upper snake case')
+    fireEvent.click(await screen.findByText('Create pipeline'))
+
+    await waitFor(() => expect(create).toHaveBeenCalled())
+    expect(create.mock.calls[0][0].target_config).toEqual({
+      names: 'upper_snake',
+      namespace: 'sales',
+      table: 'ORDERS',
+    })
+  })
+
   it('sends only the table when the destination connection fixes the schema', async () => {
     vi.spyOn(api, 'listConnections').mockResolvedValue(
       connections.map((c) => (c.id === 'd1' ? { ...c, config: { schema: 'dst' }, namespace: 'dst' } : c)),

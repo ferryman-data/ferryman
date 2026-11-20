@@ -91,6 +91,9 @@ export interface JsonSchemaProp {
   'x-when'?: Record<string, string | string[]>
   // A read setting an existing pipeline may change, since it doesn't decide the columns.
   'x-editable'?: boolean
+  // A destination's target setting that says how source names become its own: the value
+  // `upper_snake` writes them in upper snake case (lib/names.ts), any other as in the source.
+  'x-names'?: boolean
 }
 
 // A table inside its namespace, as the server says to show it: sales.orders, lake/sales/orders.

@@ -50,24 +50,42 @@ OUTCOMES: dict[str, dict[str, tuple[Any, str]]] = {
         "postgres": ("call", "libpq's cancel fails the waiting statement, and its transaction rolls back"),
         "azuresql": ("call", "SQLCancel on the statement; its transaction rolls back"),
         "delta": ("staging", "a merge or rewrite under way can't be interrupted: seen before each staged batch"),
+        "snowflake": ("call", "SYSTEM$CANCEL_ALL_QUERIES fails the waiting statement, and its transaction rolls back"),
+    },
+    # What a run that died leaves of its staging: a table a later run's cleanup removes, or nothing.
+    "stale_staging": {
+        "postgres": ("cleaned", "a staging table no session holds is dropped by the next cleanup"),
+        "azuresql": ("cleaned", "as on Postgres, its app lock gone with the session"),
+        "delta": ("cleaned", "a staging directory whose flock it can take is removed"),
+        "snowflake": ("none", "staging is a temporary table and stage, gone with the session that made them"),
     },
     # Keys differing only in case or in trailing spaces: how many rows `a`, `A` and `a ` make.
     "keys": {
         "postgres": (3, "text keys compare exactly"),
         "azuresql": (2, "SQL Server's = ignores trailing spaces, whatever the collation: `a` and `a ` are one key"),
         "delta": (3, "keys compare exactly"),
+        "snowflake": (3, "text compares exactly, case and trailing spaces included (measured)"),
+    },
+    # integer to bigint: the column's change, where the destination's types tell them apart.
+    "bigint": {
+        "postgres": (["widened"], "integer to bigint"),
+        "azuresql": (["widened"], "int to bigint"),
+        "delta": (["widened"], "integer to long"),
+        "snowflake": ([], "every integer type is NUMBER(38,0): nothing to widen"),
     },
     # NaN and the infinities in a double precision column.
     "special_floats": {
         "postgres": ("kept", "double precision holds them"),
         "azuresql": ("refused", "SQL Server's float holds no NaN or infinity: a configuration error naming the column"),
         "delta": ("kept", "a double holds them"),
+        "snowflake": ("kept", "FLOAT holds them"),
     },
     # U+0000 in text.
     "nul": {
         "postgres": ("ab", "Postgres text can't hold U+0000: it is dropped, as the rule says"),
         "azuresql": ("a\x00b", "nvarchar holds it"),
         "delta": ("a\x00b", "a string holds it"),
+        "snowflake": ("a\x00b", "VARCHAR holds it (measured)"),
     },
 }
 
@@ -306,7 +324,7 @@ def _delta(request) -> Target:
         from ferryman.connectors.destinations.azure_blob import _STAGING_ROOT
 
         root = Path(tempfile.gettempdir()) / _STAGING_ROOT
-        return {STAGING for p in root.glob(f"{STAGING}-*")} if root.exists() else set()
+        return {STAGING for p in root.glob(f"{STAGING}[-~]*")} if root.exists() else set()
 
     def abandon():
         # A run's close() removes its stage; one whose process died leaves the directory, unlocked.
@@ -332,9 +350,91 @@ def _delta(request) -> Target:
     )
 
 
-@pytest.fixture(params=["postgres", "azuresql", "delta"])
+def _snowflake(request) -> Target:
+    # Run as in the source: the cases name their columns as they write them. Upper snake case has
+    # its own tests in test_snowflake_destination.py.
+    config = request.getfixturevalue("snowflake_config")
+    from ferryman.connectors.destinations.snowflake import SnowflakeDestination
+
+    schema = config["schema"]
+
+    def connect():
+        dest = SnowflakeDestination()
+        dest.target_options = {"names": "as_source"}
+        dest.connect(config)
+        return dest
+
+    reader = connect()
+    request.addfinalizer(reader.close)
+    # Every time with its nine digits and its offset, as the cases parse them.
+    reader._run("ALTER SESSION SET TIMESTAMP_NTZ_OUTPUT_FORMAT = 'YYYY-MM-DD HH24:MI:SS.FF9'")
+    reader._run("ALTER SESSION SET TIMESTAMP_TZ_OUTPUT_FORMAT = 'YYYY-MM-DD HH24:MI:SS.FF9 TZH:TZM'")
+
+    def ident(name):
+        return '"' + name.replace('"', '""') + '"'
+
+    def table_of(table):
+        return f"{ident(schema)}.{ident(table)}"
+
+    def query(sql, *params):
+        return [tuple(r) for r in reader._rows(sql, params or None)]
+
+    def text(table, col):
+        # A fraction's trailing zeros are the format's, not the value's: .999999500 is .9999995.
+        rendered = (r[0] for r in query(f"SELECT TO_VARCHAR({ident(col)}) FROM {table_of(table)}"))
+        return sorted(re.sub(r"(\.\d*?)0+(?=\s|$)", r"\1", v) if v is not None else v for v in rendered)
+
+    def stall(table):
+        # Another session holds the table in an open transaction: a write waits for its lock, seen
+        # in SHOW LOCKS as a lock WAITING (the user's own sessions: IN ACCOUNT needs MONITOR).
+        holder = connect()
+        holder._run("BEGIN")
+        holder._run(f"UPDATE {table_of(table)} SET {ident('name')} = {ident('name')}")
+
+        def release():
+            try:
+                holder._run("ROLLBACK")
+            finally:
+                holder.close()
+
+        def waiting():
+            return any(r[4] == "WAITING" for r in query("SHOW LOCKS"))
+
+        return release, lambda timeout: _until(waiting, timeout)
+
+    def abandon():
+        # A run that dies takes its session, and with it the temporary table and stage it staged in.
+        dest = connect()
+        try:
+            dest.prepare_staging_table(STAGING, "t", SCHEMA, PK)
+            dest.write_staging(STAGING, iter([_rec({"id": 1, "name": "a"})]))
+            assert STAGING in {r[1] for r in dest._rows(f"SHOW TABLES LIKE '{STAGING}' IN SCHEMA {ident(schema)}")}
+        finally:
+            dest.close()
+
+    return Target(
+        name="snowflake",
+        kind=SnowflakeDestination,
+        connect=connect,
+        text=text,
+        rows=lambda table, cols: sorted(query(f"SELECT {', '.join(ident(c) for c in cols)} FROM {table_of(table)}")),
+        columns=lambda table: {r[0] for r in query(f"DESC TABLE {table_of(table)}")},
+        marked=lambda table: {
+            r[0] for r in query(f'SELECT "id" FROM {table_of(table)} WHERE "_deleted_at" IS NOT NULL')
+        },
+        stamp=lambda table, rid: query(f'SELECT "_extracted_at" FROM {table_of(table)} WHERE "id" = %s', rid)[0][0],
+        abandon=abandon,
+        stall=stall,
+        staging_tables=lambda: {
+            r[1] for r in query(f"SHOW TABLES LIKE '\\_dr\\_staging\\_%' IN SCHEMA {ident(schema)}")
+        },
+    )
+
+
+@pytest.fixture(params=["postgres", "azuresql", "delta", "snowflake"])
 def target(request) -> Target:
-    return {"postgres": _postgres, "azuresql": _azuresql, "delta": _delta}[request.param](request)
+    adapters = {"postgres": _postgres, "azuresql": _azuresql, "delta": _delta, "snowflake": _snowflake}
+    return adapters[request.param](request)
 
 
 # Writes dedup on the key --------------------------------------------------------------------------
@@ -438,7 +538,7 @@ def test_a_widened_source_type_widens_the_column(target):
     _load(target, [_rec({"id": 1, "n": 1})], small)
     big = SourceSchema(stream="t", columns={"id": "integer", "n": "bigint"})
     _, changes = _load(target, [_rec({"id": 2, "n": 2**40})], big)
-    assert [c["change"] for c in changes.changes if c["column"] == "n"] == ["widened"]
+    assert [c["change"] for c in changes.changes if c["column"] == "n"] == _outcome("bigint", target)
     assert target.rows("t", ["id", "n"]) == [(1, 1), (2, 2**40)]
 
 
@@ -557,8 +657,9 @@ def test_a_nul_character_has_one_documented_outcome(target):
 
 def _instant(text: str) -> datetime:
     # A zoned timestamp as each database renders it, as an instant: Postgres "+05:30" or "+00",
-    # SQL Server style 121 with seven digits and a space before the offset, Delta's UTC datetime.
-    text = text.replace("T", " ")
+    # SQL Server style 121 with seven digits and a space before the offset, Delta's UTC datetime,
+    # Snowflake's "Z" for a zero offset (measured: its TZH:TZM renders UTC so).
+    text = re.sub(r"\s*Z$", "+00:00", text.replace("T", " "))
     date_part, _, rest = text.partition(" ")
     m = re.fullmatch(r"(\d{2}:\d{2}:\d{2})(?:\.(\d+))?\s*([+-]\d{2})(?::?(\d{2}))?", rest)
     assert m, text
@@ -629,6 +730,9 @@ def test_nothing_reaches_the_final_table_before_the_merge(target):
 
 def test_a_staging_table_no_run_holds_is_cleaned_up(target):
     target.abandon()
+    if _outcome("stale_staging", target) == "none":
+        assert STAGING not in target.staging_tables()
+        return
     assert STAGING in target.staging_tables()
     cleaner = target.connect()
     try:
@@ -683,5 +787,5 @@ def test_every_destination_is_in_this_suite():
     from ferryman.connectors.registry import get_registry
 
     # A new destination gets an adapter above, and its row in OUTCOMES where it differs.
-    covered = {"postgres": "postgres", "azuresql": "azuresql", "azureblob": "delta"}
+    covered = {"postgres": "postgres", "azuresql": "azuresql", "azureblob": "delta", "snowflake": "snowflake"}
     assert set(get_registry().list_destinations()) == set(covered)

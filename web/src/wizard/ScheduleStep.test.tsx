@@ -31,6 +31,7 @@ function setup(over: Partial<Parameters<typeof ScheduleStep>[0]> = {}) {
     typeChange: 'REBUILD',
     primaryKey: ['id', 'region'],
     copiedColumns: null,
+    targetSettings: [] as { label: string; value: string }[],
     validation: null,
     validationWarning: null,
     lossAccepted: false,
@@ -74,6 +75,12 @@ describe('ScheduleStep summary', () => {
   it('names the columns copied when some are left out', () => {
     setup({ copiedColumns: ['id', 'region', 'total'] })
     expect(columnsCell()).toBe('id, region, total')
+  })
+
+  it("shows the destination's own choices in words", () => {
+    setup({ targetSettings: [{ label: 'Names', value: 'Upper snake case' }] })
+    const names = [...document.querySelectorAll('.summary dt')].find((d) => d.textContent === 'Names')
+    expect(names?.nextElementSibling?.textContent).toBe('Upper snake case')
   })
 
   // UX-28: the summary read "FIXED_INTERVAL · 900s" right under a picker that says 15m.

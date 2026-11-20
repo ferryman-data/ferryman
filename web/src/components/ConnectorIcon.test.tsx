@@ -15,6 +15,8 @@ describe('ConnectorIcon', () => {
     expect(postgres).toHaveAttribute('data-kind', 'database')
     expect(azuresql).toHaveAttribute('data-kind', 'database')
     expect(azuresql.innerHTML).toBe(postgres.innerHTML)
+    // A warehouse is a relational database too.
+    expect(drawn('snowflake')).toHaveAttribute('data-kind', 'database')
     expect(azureblob).toHaveAttribute('data-kind', 'storage')
     expect(azureblob.innerHTML).not.toBe(postgres.innerHTML)
     for (const svg of [postgres, azuresql, azureblob]) {
@@ -26,16 +28,16 @@ describe('ConnectorIcon', () => {
   it('draws a document database as its own kind', () => {
     const cosmos = drawn('azurecosmos')
     expect(cosmos).toHaveAttribute('data-kind', 'documents')
-    for (const other of ['postgres', 'azureblob', 'snowflake']) {
+    for (const other of ['postgres', 'azureblob', 'mongodb']) {
       expect(cosmos.innerHTML).not.toBe(drawn(other).innerHTML)
     }
   })
 
   it("gives a connector it doesn't know, or none, the plug", () => {
-    for (const connector of ['snowflake', null, 'toString']) {
+    for (const connector of ['mongodb', null, 'toString']) {
       expect(drawn(connector)).toHaveAttribute('data-kind', 'plug')
     }
-    expect(drawn('snowflake').innerHTML).not.toBe(drawn('postgres').innerHTML)
+    expect(drawn('mongodb').innerHTML).not.toBe(drawn('postgres').innerHTML)
   })
 })
 

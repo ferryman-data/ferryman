@@ -8,6 +8,7 @@ const draft: WizardDraft = {
   destConnId: 'd1',
   destNamespace: 'warehouse',
   destTable: 'orders_copy',
+  targetOptions: { names: 'as_source' },
   readOptions: { file_format: 'csv', csv_header: false },
   readStrategy: 'INCREMENTAL',
   cursorColumn: 'updated_at',
