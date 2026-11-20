@@ -114,7 +114,6 @@ export default function Connections() {
     }
   }
 
-  const usedBy = pendingDelete?.pipelines ?? []
   const shown = (connections ?? []).filter((c) =>
     c.name.toLowerCase().includes(nameFilter.trim().toLowerCase()),
   )
@@ -252,6 +251,13 @@ export default function Connections() {
                           <DeleteButton
                             label={`Delete ${c.name}`}
                             title="Delete connection"
+                            // In use: said on the button, which then opens nothing. A null
+                            // `pipelines` wasn't looked up, so the dialog and the server decide.
+                            reason={
+                              c.pipelines && c.pipelines.length > 0
+                                ? `In use by ${pipelineCount(c.pipelines.length)}: ${c.pipelines.map((p) => p.name).join(', ')}`
+                                : null
+                            }
                             onClick={() => {
                               setDeleteError(null)
                               setPendingDelete(c)
@@ -296,13 +302,7 @@ export default function Connections() {
         <ConfirmDialog
           title="Delete connection"
           body={
-            usedBy.length > 0 ? (
-              <>
-                <strong>{pendingDelete.name}</strong> can't be deleted while {pipelineCount(usedBy.length)}{' '}
-                {usedBy.length === 1 ? 'uses' : 'use'} it: {usedBy.map((p) => p.name).join(', ')}. Delete{' '}
-                {usedBy.length === 1 ? 'it' : 'them'} first.
-              </>
-            ) : pendingDelete.pipelines ? (
+            pendingDelete.pipelines ? (
               <>
                 <strong>{pendingDelete.name}</strong> will be removed. No pipeline uses it.
               </>
@@ -313,7 +313,6 @@ export default function Connections() {
               </>
             )
           }
-          canConfirm={usedBy.length === 0}
           busy={deleting}
           error={deleteError}
           onConfirm={() => void remove(pendingDelete)}
