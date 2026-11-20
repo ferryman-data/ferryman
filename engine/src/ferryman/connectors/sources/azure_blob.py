@@ -665,11 +665,11 @@ class AzureBlobSource(BaseSource):
             # part's last file, else from _LOOKBACK before the watermark; writes dedup on the key.
             resume = state.get("resume") if limit else None
             if resume is not None:
-                after = (datetime.fromisoformat(resume["cursor"]), resume["key"][0])
+                after = (_watermark_time(resume["cursor"], found), resume["key"][0])
                 return [f for f in fresh if (f.modified, f.name) > after], 0
             if state.get("cursor_value") is None:
                 return fresh, 0
-            since = datetime.fromisoformat(state["cursor_value"]) - _LOOKBACK
+            since = _watermark_time(state["cursor_value"], found) - _LOOKBACK
             return [f for f in fresh if f.modified > since], 0
         newest = datetime.fromisoformat(position["newest"])
         read = _seen(position)
@@ -711,7 +711,7 @@ class AzureBlobSource(BaseSource):
         held = found.cutoff if found.by_feed else None
         newest = max(
             [b.modified for b in read if held is None or b.modified < held]
-            + ([datetime.fromisoformat(before)] if before else []),
+            + ([_watermark_time(before, found)] if before else []),
             default=None,
         )
         seen: dict[tuple[str, str], datetime] = {}
@@ -1253,6 +1253,19 @@ class AzureBlobSource(BaseSource):
 
     def close(self) -> None:
         self._service = cast(_BlobService, None)
+
+
+def _watermark_time(value, found: _Found) -> datetime:
+    # A watermark, or a capped run's position, as the executor stored a file's time. One that
+    # isn't one is the user's to fix, never retried, and the message goes out in alerts: the
+    # value's kind, never the value.
+    try:
+        return datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        place = found.prefix.rstrip("/") or "the container"
+        raise PipelineConfigError(
+            f"The watermark, {_kind(value)}, isn't a value of {place}'s {MODIFIED_COLUMN}"
+        ) from None
 
 
 def _seen(position: dict | None) -> list[tuple[str, str, datetime]]:

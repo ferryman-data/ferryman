@@ -8,6 +8,7 @@ from decimal import Decimal
 from typing import Any
 
 import psycopg2
+import psycopg2.errors
 from psycopg2 import extensions, sql
 from psycopg2.extras import (
     REPLICATION_LOGICAL,
@@ -19,8 +20,10 @@ from psycopg2.extras import (
 from ferryman import cloud
 from ferryman.connectors.base import BaseSource, JsonText, ServerText, SourceSchema
 from ferryman.connectors.endpoints import CONNECT_TIMEOUT_SECONDS, check_endpoint
+from ferryman.connectors.json_values import _kind
 from ferryman.connectors.pg_schemas import list_schemas
 from ferryman.enums import Operation, ReadStrategy
+from ferryman.errors import PipelineConfigError
 from ferryman.records import Record
 
 _EXTRACT_ITERSIZE = 1000
@@ -319,11 +322,19 @@ class PostgresSource(BaseSource):
         else:
             yield from self._extract_query(stream, state)
 
-    def _yield_rows(self, stream, query, params, operation, cursor_name) -> Iterator[Record]:
+    def _yield_rows(self, stream, query, params, operation, cursor_name, watermark=None) -> Iterator[Record]:
         cur = self._conn.cursor(name=cursor_name)
         cur.itersize = _EXTRACT_ITERSIZE
         try:
-            cur.execute(query, params or None)
+            try:
+                # A named cursor's execute is its DECLARE: a bound value the column can't take
+                # fails here, before any row. Postgres's message quotes that value, a row's.
+                cur.execute(query, params or None)
+            except psycopg2.errors.DataError:
+                if watermark is None:
+                    raise
+                value, place = watermark
+                raise PipelineConfigError(f"The watermark, {_kind(value)}, isn't a value of {place}") from None
             col_names = None
             for row in cur:
                 if col_names is None:
@@ -389,8 +400,10 @@ class PostgresSource(BaseSource):
             query += sql.SQL(" WHERE ") + where
         query += sql.SQL(" ORDER BY {} LIMIT %s").format(order)
         params.append(state["row_limit"])
+        mark = state.get("cursor_value") if resume is None else resume["cursor"]
+        watermark = (mark, f"{schema_name}.{table}'s {', '.join([cursor, *keys])}")
         count, last = 0, None
-        for record in self._yield_rows(stream, query, params, None, "dr_extract"):
+        for record in self._yield_rows(stream, query, params, None, "dr_extract", watermark):
             count += 1
             last = record.data
             yield record
@@ -415,6 +428,7 @@ class PostgresSource(BaseSource):
             self._select_list(), sql.Identifier(schema_name), sql.Identifier(table)
         )
         params: list = []
+        watermark = None
         if state and state.get("cursor_value") is not None:
             operator = sql.SQL(">=") if state.get("inclusive") else sql.SQL(">")
             # NULL never compares past a watermark; re-reading such rows is harmless (writes
@@ -423,7 +437,8 @@ class PostgresSource(BaseSource):
                 col=sql.Identifier(state["cursor_column"]), op=operator
             )
             params.append(state["cursor_value"])
-        yield from self._yield_rows(stream, query, params, None, "dr_extract")
+            watermark = (state["cursor_value"], f"{schema_name}.{table}'s {state['cursor_column']}")
+        yield from self._yield_rows(stream, query, params, None, "dr_extract", watermark)
 
     def _snapshot(self, stream: str) -> Iterator[Record]:
         schema_name, table = self._locate(stream)

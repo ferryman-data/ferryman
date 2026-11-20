@@ -8,6 +8,7 @@ from typing import Any
 from ferryman import cloud
 from ferryman.connectors.base import BaseSource, ExactDatetime, ExactTime, SourceSchema
 from ferryman.connectors.endpoints import check_endpoint
+from ferryman.connectors.json_values import _kind
 from ferryman.connectors.sqlserver import _ALLOWED_DRIVERS, _DEFAULT_DRIVER, _qi, open_connection
 from ferryman.enums import Operation, ReadStrategy
 from ferryman.errors import PipelineConfigError
@@ -564,6 +565,8 @@ class AzureSqlSource(BaseSource):
         columns = _read_columns(described)
         select_columns = self._select_columns(columns)
         params: list = []
+        if state and state.get("cursor_value") is not None:
+            self._check_watermark(schema_name, table, state["cursor_column"], columns, state["cursor_value"])
         if state and state.get("row_limit"):
             yield from self._extract_capped(stream, schema_name, table, described, select_columns, state)
             return
@@ -616,6 +619,33 @@ class AzureSqlSource(BaseSource):
             columns=select_columns,
         )
         yield from self._extract_one_query(stream, query, params, _exact_columns(select_columns))
+
+    def _check_watermark(self, schema_name, table, column, columns, value) -> None:
+        # A watermark the cursor column can no longer take (its type changed since) is the
+        # user's to fix, never retried; and SQL Server's own error quotes the value, a row's,
+        # which goes out in alerts. So it is bound as the read binds it and cast to the column's
+        # type first. A type the check can't name, or cast to, leaves the read to go on as before.
+        import pyodbc
+
+        sqlserver_type = _plain(dict(columns).get(column))
+        if sqlserver_type is None or not re.fullmatch(r"[a-z0-9_ ]+", sqlserver_type):
+            return
+        refused = PipelineConfigError(
+            f"The watermark, {_kind(value)}, isn't a value of {schema_name}.{table}'s {column}"
+        )
+        try:
+            bound = _cursor_param(value, sqlserver_type)
+        except ValueError:
+            raise refused from None
+        cur = self._cursor()
+        try:
+            fits = cur.execute(f"SELECT CASE WHEN TRY_CAST(? AS {sqlserver_type}) IS NULL THEN 0 ELSE 1 END", bound)
+            if not fits.fetchone()[0]:
+                raise refused
+        except pyodbc.ProgrammingError:
+            return
+        finally:
+            cur.close()
 
     def _select_columns(self, columns, also=()) -> list | None:
         # What a read selects: only the columns the pipeline copies, when it names them, so a

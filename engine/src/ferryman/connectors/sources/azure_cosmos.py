@@ -319,7 +319,7 @@ class AzureCosmosSource(BaseSource):
                 # document written later in the second of the newest one read has the same _ts.
                 # Writes dedup on the key, so the documents read twice are written once.
                 conditions.insert(0, "c._ts >= @since")
-                parameters.insert(0, {"name": "@since", "value": int(state["cursor_value"])})
+                parameters.insert(0, {"name": "@since", "value": _since(state["cursor_value"], stream)})
             query += " WHERE " + " AND ".join(conditions)
         payload = self._payload()
         data_columns = {c: t for c, t in schema.columns.items() if c not in _KEYED}
@@ -394,3 +394,14 @@ class AzureCosmosSource(BaseSource):
         if self._client is not None:
             self._client.close()
             self._client = None
+
+
+def _since(value, stream: str) -> int:
+    # The watermark as the executor stored a _ts. One that isn't one is the user's to fix, never
+    # retried, and the message goes out in alerts: the value's kind, never the value.
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        raise PipelineConfigError(
+            f"The watermark, {_kind(value)}, isn't a value of {stream}'s {MODIFIED_COLUMN}"
+        ) from None
