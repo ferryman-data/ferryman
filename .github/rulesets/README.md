@@ -40,8 +40,8 @@ your own pull request, so requiring one approval on a repo with a single collabo
 every merge impossible. Zero still forces changes through a PR; it just does not demand a
 reviewer who does not exist. Raise it when there is a second maintainer.
 
-**`required_status_checks` names the seven jobs in `.github/workflows/ci.yml`** (`workflows`, `engine`,
-`azure-sql`, `images`, `web`, `docs`, `e2e`). The contexts must match the job ids: a required check
+**`required_status_checks` names the eight jobs in `.github/workflows/ci.yml`** (`workflows`, `engine`,
+`azure-sql`, `snowflake`, `images`, `web`, `docs`, `e2e`). The contexts must match the job ids: a required check
 that never reports blocks the merge button permanently, so rename both together. A job the
 `changes` job skips still reports, as skipped. `strict` means a branch must be up to date with
 `master` before it can merge.
