@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.31.1](https://github.com/ferryman-data/ferryman/compare/v0.31.0...v0.31.1) (2026-11-20)
+
+
+### Bug fixes
+
+* a Postgres COPY failure names no column when more than one fits ([b01cdbd](https://github.com/ferryman-data/ferryman/commit/b01cdbdbd0c291e137379d0c6c6d887185c64cc5))
+* a Postgres value that doesn't fit its column is named by its column, not its value ([2d0354e](https://github.com/ferryman-data/ferryman/commit/2d0354ec052b2c561a90ea79a9569fe3d4d00a79))
+* answer the review of [#440](https://github.com/ferryman-data/ferryman/issues/440) ([7925dea](https://github.com/ferryman-data/ferryman/commit/7925dea668757b028903dd03532789e0fb3ea2f4))
+* SQL Server stops on a NaN or infinite float, naming the column, instead of retrying ([a1b3a07](https://github.com/ferryman-data/ferryman/commit/a1b3a07f5abfcc3d419473f64dfa2aaaaf555ad0))
+
 ## [0.31.0](https://github.com/ferryman-data/ferryman/compare/v0.30.0...v0.31.0) (2026-11-19)
 
 
