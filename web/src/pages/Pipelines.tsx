@@ -190,9 +190,9 @@ export default function Pipelines() {
             <Select
               ariaLabel="Filter by status"
               value={standingFilter}
-              placeholder="Any status"
+              placeholder="All statuses"
               options={[
-                { value: '', label: 'Any status' },
+                { value: '', label: 'All statuses' },
                 { value: 'failing', label: 'Failing' },
                 { value: 'running', label: 'Running' },
                 { value: 'paused', label: 'Paused' },
@@ -206,8 +206,8 @@ export default function Pipelines() {
             <Select
               ariaLabel="Filter by connection"
               value={connectionId}
-              placeholder="Any connection"
-              options={[{ value: '', label: 'Any connection' }, ...connections]}
+              placeholder="All connections"
+              options={[{ value: '', label: 'All connections' }, ...connections]}
               onChange={(v) => url.set({ connection: v })}
             />
           </div>

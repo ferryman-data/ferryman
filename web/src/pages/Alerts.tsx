@@ -355,9 +355,9 @@ export default function Alerts() {
             <Select
               ariaLabel="Filter sent alerts by status"
               value={sentStatus}
-              placeholder="Any status"
+              placeholder="All statuses"
               options={[
-                { value: '', label: 'Any status' },
+                { value: '', label: 'All statuses' },
                 { value: 'failed', label: STATUS.failed[1] },
                 { value: 'pending', label: STATUS.pending[1] },
                 { value: 'sent', label: STATUS.sent[1] },

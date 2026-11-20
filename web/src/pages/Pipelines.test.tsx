@@ -199,7 +199,7 @@ describe('Pipelines page', () => {
       fireEvent.click(screen.getByRole('combobox', { name: filter }))
       fireEvent.click(await screen.findByRole('option', { name: option }))
     }
-    await pick('Filter by connection', 'Any connection')
+    await pick('Filter by connection', 'All connections')
     await pick('Filter by status', 'Failing')
     // Paused says so before its last run: it is not "failing".
     await waitFor(() => expect(names()).toEqual(['failing-one']))
