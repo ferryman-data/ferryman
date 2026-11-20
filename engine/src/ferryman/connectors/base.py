@@ -415,12 +415,14 @@ class BaseDestination(ABC):
         # with one destination name), as messages; checked at pre-flight and on every run. Here,
         # a column named as one of Ferryman's own the pipeline writes (`reserved_columns`), so
         # pre-flight finds it rather than the first run's prepare (review of #453).
-        reserved = {self.curated_name(c) for c in self.reserved_columns()}
+        # As the database compares names: on SQL Server's usual collation _RUN_ID is _run_id.
+        fold = str.lower if self.names_ignore_case else str
+        reserved = {fold(self.curated_name(c)) for c in self.reserved_columns()}
         return [
             f"source has a column named {column}, which collides with a curated column Ferryman writes to the "
             f"final table"
             for column in columns
-            if self.column_name(column) in reserved
+            if fold(self.column_name(column)) in reserved
         ]
 
     @classmethod

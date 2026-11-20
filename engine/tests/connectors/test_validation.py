@@ -1004,3 +1004,16 @@ def test_pre_flight_refuses_a_source_column_named_as_a_column_ferryman_writes(li
             check_column_names(dest, ["id", column])
     else:
         check_column_names(dest, ["id", column])
+
+
+def test_pre_flight_compares_ferrymans_column_names_as_the_database_does():
+    # Review of #453: on SQL Server's case-blind collation a source's _RUN_ID is the lineage column.
+    from ferryman.connectors.destinations.azure_sql import AzureSqlDestination
+
+    dest = AzureSqlDestination()
+    apply_curated_columns(dest, SimpleNamespace(delete_strategy=DeleteStrategy.IGNORE, lineage_columns=["run_id"]))
+    with pytest.raises(PipelineConfigError, match="_RUN_ID"):
+        check_column_names(dest, ["id", "_RUN_ID"])
+    postgres = PostgresDestination()
+    apply_curated_columns(postgres, SimpleNamespace(delete_strategy=DeleteStrategy.IGNORE, lineage_columns=["run_id"]))
+    check_column_names(postgres, ["id", "_RUN_ID"])

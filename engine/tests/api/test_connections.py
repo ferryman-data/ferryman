@@ -1117,6 +1117,34 @@ def test_the_catalog_describes_the_names_its_pipeline_writes_not_the_ones_asked_
     assert (got.json()["namespace"], got.json()["name"]) == ("wh", "people_copy")
 
 
+def test_the_catalog_describes_no_table_of_a_database_named_only_alike(client, user, live_pg):
+    # Review of #453: the targets of a connection whose database's name differs only in case are
+    # grouped with this one's, but can be another database, so none of them is described here.
+    login(client, user)
+    src, dst, _ = _catalog_setup(client, live_pg)
+    other = _live_conn(client, live_pg, role="destination", name="wh-upper", dbname=live_pg["dbname"].upper())
+    r = client.post(
+        "/pipelines",
+        json={
+            "name": "elsewhere",
+            "source_connection_id": src,
+            "destination_connection_id": other,
+            "stream": "people",
+            "read_strategy": "FULL_LOAD",
+            "write_mode": "MERGE",
+            "delete_strategy": "IGNORE",
+            "primary_key_columns": ["id"],
+            "schedule_type": "MANUAL",
+            "target_config": {"namespace": "wh", "table": "other"},
+        },
+    )
+    assert r.status_code == 201, r.text
+
+    got = client.get(f"/connections/{dst}/table", params={"namespace": "wh", "name": "other"})
+
+    assert got.status_code == 404, got.text
+
+
 def test_the_catalog_says_a_pipelines_table_isnt_made_yet(client, user, live_pg):
     login(client, user)
     _, dst, pipeline = _catalog_setup(client, live_pg)

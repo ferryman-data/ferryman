@@ -726,11 +726,16 @@ def describe_destination_table(session, fernet, tenant_id, conn_id, namespace, t
     if "destination" not in row.roles:
         raise HTTPException(status_code=400, detail="Only destination connections have a catalog")
     dst_cls = _connector_for("destination", row.connector)
+    # Only a pipeline writing this very database: targets_on groups connections whose database's
+    # name differs only in case, which can be two databases (review of #453).
+    here = database_of(dst_cls, row.config, exact=True)
     matched = next(
         (
             ({"id": str(pid), "name": name}, ns, tbl)
-            for pid, name, _, ns, tbl in targets_on(session, dst_cls, row)
-            if same_name(dst_cls, ns, namespace) and same_name(dst_cls, tbl, table)
+            for pid, name, conn, ns, tbl in targets_on(session, dst_cls, row)
+            if database_of(dst_cls, conn.config, exact=True) == here
+            and same_name(dst_cls, ns, namespace)
+            and same_name(dst_cls, tbl, table)
         ),
         None,
     )
