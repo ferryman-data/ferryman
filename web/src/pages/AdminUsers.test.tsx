@@ -207,7 +207,36 @@ describe('AdminUsers actions', () => {
     )
     fireEvent.click(adminOpt as HTMLElement)
 
+    // Asked first: the choice alone used to save, so a stray click changed someone's access.
+    const dialog = screen.getByRole('dialog', { name: 'Change role' })
+    expect(dialog).toHaveTextContent('member@x.dev becomes Admin, where they were Member.')
+    expect(setRole).not.toHaveBeenCalled()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Change role' }))
     await waitFor(() => expect(setRole).toHaveBeenCalledWith('u2', 'ADMIN'))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  it('leaves the role as it was when the change is canceled, and keeps a refusal in the dialog', async () => {
+    renderPage()
+    const setRole = vi
+      .spyOn(api, 'setUserRole')
+      .mockRejectedValue(new Error('That role allows more than yours'))
+    const select = await screen.findByLabelText('Role for member@x.dev')
+    const choose = () => {
+      fireEvent.click(select)
+      fireEvent.click(
+        [...document.querySelectorAll<HTMLElement>('[role=option]')].find((o) => o.textContent === 'Admin')!,
+      )
+    }
+    choose()
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }))
+    expect(setRole).not.toHaveBeenCalled()
+    expect(select).toHaveTextContent('Member')
+
+    choose()
+    const dialog = screen.getByRole('dialog', { name: 'Change role' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Change role' }))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('That role allows more than yours')
   })
 
   it('names roles in sentence case, not as enums', async () => {
