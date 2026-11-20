@@ -168,7 +168,7 @@ SNOWFLAKE_TEST_ACCOUNT=orgname-accountname SNOWFLAKE_TEST_PRIVATE_KEY_B64=... \
   - The staging table is `staging_table_name(pipeline_id)`: business columns plus `_dr_extracted_at`, `_dr_operation`, `_dr_absent` and `_dr_seq`.
   - A column is data if and only if it doesn't start with `_dr_`.
   - Staging is always nullable.
-- **The final table** holds business columns plus exactly two curated columns, `_extracted_at` and `_deleted_at`. Source columns with those names, or starting with `_dr_`, are a `CONFIG_ERROR`.
+- **The final table** holds business columns, `_extracted_at`, and the curated columns its pipeline writes (`curated_columns`, set by `validation.apply_curated_columns` before `prepare_staging_table`): `_deleted_at` only under `SOFT_DELETE`. One the table already has and the pipeline doesn't write is kept, never written, and is never in `not_in_source`. Source columns with a curated name, or starting with `_dr_`, are a `CONFIG_ERROR`, whatever the pipeline writes.
 - `write_staging` uses COPY with the hand serializer `_copy_field`; a value COPY refuses is a `PipelineConfigError` naming its column (`_copy_failed_column`), raised `from None`, never Postgres's message, which carries the value:
   - `JsonText` and `ServerText` are written verbatim;
   - a value Python's type can't hold exactly (an infinite or BC date, an interval, a built-in range, a time of `24:00:00`) leaves the Postgres source as `ServerText` (`_register_lossless_types`), never as psycopg2's object;

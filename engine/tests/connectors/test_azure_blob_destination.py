@@ -23,6 +23,15 @@ from ferryman.enums import DeleteStrategy, Operation, TypeChangePolicy, WriteMod
 from ferryman.errors import PipelineConfigError
 from ferryman.records import Record
 
+
+@pytest.fixture(autouse=True)
+def _soft_deleting(monkeypatch):
+    # These tests were written against tables that have _deleted_at, which a destination now adds
+    # only for a pipeline that soft-deletes (#450): every instance here writes it, unless a test
+    # sets curated_columns itself. The rule per strategy is in test_destination_contract.py.
+    monkeypatch.setattr(AzureBlobDestination, "curated_columns", frozenset({"_deleted_at"}))
+
+
 STAGING = "_dr_staging_testpipeline"
 PK = ["id"]
 SCHEMA = SourceSchema(stream="users", columns={"id": "integer", "name": "text"})
@@ -1086,10 +1095,12 @@ def test_the_catalog_describes_a_delta_table_and_knows_one_it_lacks(lake):
         (WriteMode.MERGE, DeleteStrategy.SOFT_DELETE),
     ],
 )
-def test_a_table_something_else_made_gets_the_curated_columns(lake, write_mode, delete):
+def test_a_table_something_else_made_gets_the_curated_columns(lake, write_mode, delete, monkeypatch):
     # #256: only the source's columns were reconciled. On a table made by Spark, delta-rs dropped
     # _extracted_at from the merge without a word, and SOFT_DELETE failed on
-    # "No field named t._deleted_at".
+    # "No field named t._deleted_at". _deleted_at only for a pipeline that soft-deletes (#450).
+    soft = delete == DeleteStrategy.SOFT_DELETE
+    monkeypatch.setattr(AzureBlobDestination, "curated_columns", frozenset({"_deleted_at"} if soft else ()))
     write_deltalake(
         lake.uri("users"),
         pa.table({"id": pa.array([1, 2], pa.int32()), "name": ["Ada", "Bob"]}),
@@ -1103,8 +1114,9 @@ def test_a_table_something_else_made_gets_the_curated_columns(lake, write_mode, 
     # Ferryman's own columns are no change of the source's.
     assert changes.changes == []
     rows = {r["id"]: r for r in _table(lake).to_pyarrow_table().to_pylist()}
-    assert {"_extracted_at", "_deleted_at"} <= set(rows[3])
-    assert rows[3]["_extracted_at"] is not None and rows[3]["_deleted_at"] is None
+    curated = {"_extracted_at", "_deleted_at"} if soft else {"_extracted_at"}
+    assert set(rows[3]) == {"id", "name"} | curated
+    assert rows[3]["_extracted_at"] is not None and rows[3].get("_deleted_at") is None
     if write_mode == WriteMode.MERGE:
         assert rows[1]["name"] == "Ada2" and rows[1]["_extracted_at"] is not None
     if delete == DeleteStrategy.SOFT_DELETE:
@@ -1114,7 +1126,7 @@ def test_a_table_something_else_made_gets_the_curated_columns(lake, write_mode, 
         # A row it never wrote has no stamp: the column is nullable for those.
         assert rows[2]["_extracted_at"] is None
     described = _dest(lake).describe_table("data", "users")
-    assert {"_extracted_at", "_deleted_at"} <= {c.name for c in described.columns}
+    assert curated <= {c.name for c in described.columns}
 
 
 @pytest.mark.parametrize(

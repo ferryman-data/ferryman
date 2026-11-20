@@ -873,3 +873,14 @@ The design is `docs/superpowers/specs/2026-10-28-delta-destination-design.md`; w
   - **`box[]`** separates its elements with `;`, not a comma; `_pg_array` now uses it.
   - **Not fixed: an array's lower bound.** Postgres tells `[0:1]={1,2}` from `{1,2}`; the JSON array written keeps neither bound, as a snapshot's list (psycopg2's) never has and as the other destinations write it. Recorded in `limits.md`.
 - **Fourth review of #446 (Copilot), 1 finding, fixed:** during a rolling upgrade an older worker on the same host still puts its directory in place before locking it, so cleaning by the lock alone could take a live run's. A directory this version makes is named with `~` before its suffix (`_dr_staging_<id>~…`); only that form is cleaned by the lock alone, and the older form (`-`) keeps the active-pipeline protection.
+
+## `_deleted_at` only where a pipeline soft-deletes (2026-11-20)
+
+#450. Every destination added `_deleted_at` to every table, whatever the delete strategy. Under `IGNORE` and `HARD_DELETE` it was always NULL: a column in every table users query, which they had to have explained.
+
+- **The rule:** a final table has `_extracted_at` and, under `SOFT_DELETE`, `_deleted_at`. The merges already named `_deleted_at` only under `SOFT_DELETE`, so the change is the create and reconcile paths of the four destinations.
+- **How a destination knows:** `BaseDestination.curated_columns`, set by `validation.apply_curated_columns(destination, pipeline)` before `prepare_staging_table`, the way `target_options` is. Not a parameter of `prepare_staging_table`: #451's lineage columns use the same attribute, and the merges keep their `delete_strategy` argument, which decides what they do, not what the table has.
+- **A table that has it** (every table made before this change, or one a soft-deleting pipeline wrote) keeps it: Ferryman never drops a column. Its marks stay, and nothing writes it until the pipeline soft-deletes again. It isn't "no longer in the source": it is Ferryman's.
+- **A pipeline switched to `SOFT_DELETE`** gets the column on its next run, as a missing `_extracted_at` was always added, and marks from then on.
+- **A source column named `_deleted_at`** is still refused under every strategy: a pipeline can switch to `SOFT_DELETE` later, and the name would then collide.
+- **Checked:** the destination contract, parametrized by strategy, with a switch to `SOFT_DELETE` and a switch away from it, on Postgres, Delta and Snowflake (a real account) here; SQL Server in CI (no ODBC driver here).

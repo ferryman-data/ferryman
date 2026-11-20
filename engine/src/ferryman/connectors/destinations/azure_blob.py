@@ -508,10 +508,9 @@ class AzureBlobDestination(BaseDestination):
                 fields = [
                     pa.field(name, _delta_type(t), nullable=name not in pk)
                     for name, t in current_schema.columns.items()
-                ] + [
-                    pa.field(_CURATED_TS, pa.timestamp("us", "UTC"), nullable=False),
-                    pa.field(_CURATED_DELETED, pa.timestamp("us", "UTC")),
-                ]
+                ] + [pa.field(_CURATED_TS, pa.timestamp("us", "UTC"), nullable=False)]
+                if _CURATED_DELETED in self.curated_columns:
+                    fields.append(pa.field(_CURATED_DELETED, pa.timestamp("us", "UTC")))
                 from deltalake import DeltaTable
 
                 uri, options = self._location(folder)
@@ -571,9 +570,11 @@ class AzureBlobDestination(BaseDestination):
         # here, as the other destinations add them, and nullable, for the rows it already has:
         # without them delta-rs dropped _extracted_at from a merge without a word, and
         # SOFT_DELETE failed on "No field named t._deleted_at" (#256). Not a schema change of
-        # the source's, so not among `changes`.
+        # the source's, so not among `changes`. _deleted_at only for a pipeline that
+        # soft-deletes (#450).
         stamp = pa.timestamp("us", "UTC")
-        added += [pa.field(name, stamp) for name in _CURATED if name not in by_name]
+        written = [_CURATED_TS] + ([_CURATED_DELETED] if _CURATED_DELETED in self.curated_columns else [])
+        added += [pa.field(name, stamp) for name in written if name not in by_name]
 
         # Key columns are made NOT NULL and the rest nullable: one that left the key with an edit
         # takes empty values again, or a row without it fails the write (#133). A rewrite carries it

@@ -37,6 +37,11 @@ class ExactTime(time):
     text: str
 
 
+# Ferryman's own columns in a final table. `_extracted_at` is in every one; the others only where
+# the pipeline writes them (#450): `_deleted_at` under SOFT_DELETE.
+EXTRACTED_AT = "_extracted_at"
+DELETED_AT = "_deleted_at"
+
 _FRACTION = re.compile(r"\.(\d+)")
 
 
@@ -351,6 +356,11 @@ class BaseDestination(ABC):
     # filled in: checked and set on the instance by validation.apply_target_options before
     # connect(), as a source's read_options. Empty when the destination declares none.
     target_options: dict = {}
+    # Which of Ferryman's own columns beyond `_extracted_at` this pipeline writes (`DELETED_AT`),
+    # by their lower-case names: set on the instance by validation.apply_curated_columns before
+    # prepare_staging_table, as target_options is. A table that already has one it doesn't write
+    # keeps it, and its values; nothing writes to it.
+    curated_columns: frozenset[str] = frozenset()
 
     @classmethod
     def default_table(cls, stream: str, target_options: dict) -> str:

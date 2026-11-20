@@ -12,6 +12,7 @@ from typing import Any
 
 from ferryman.connectors import local_staging
 from ferryman.connectors.base import (
+    DELETED_AT,
     BaseDestination,
     CatalogColumn,
     JsonText,
@@ -605,6 +606,9 @@ class SnowflakeDestination(BaseDestination):
                 seen[out] = column
         return problems
 
+    def _soft(self) -> bool:
+        return DELETED_AT in self.curated_columns
+
     def _curated(self) -> tuple[str, str]:
         return ("_EXTRACTED_AT", "_DELETED_AT") if self._upper() else ("_extracted_at", "_deleted_at")
 
@@ -850,7 +854,9 @@ class SnowflakeDestination(BaseDestination):
                 f"{_qi(names[c])} {_target_type(t)}{' NOT NULL' if names[c] in pk else ''}"
                 for c, t in current_schema.columns.items()
             ]
-            cols += [f"{_qi(ts)} TIMESTAMP_TZ(9) NOT NULL", f"{_qi(deleted)} TIMESTAMP_TZ(9)"]
+            cols.append(f"{_qi(ts)} TIMESTAMP_TZ(9) NOT NULL")
+            if self._soft():
+                cols.append(f"{_qi(deleted)} TIMESTAMP_TZ(9)")
             if pk:
                 # Informational, as every Snowflake key is: the merge is what keeps one row a key.
                 cols.append(f"PRIMARY KEY ({', '.join(_qi(c) for c in pk)})")
@@ -862,7 +868,8 @@ class SnowflakeDestination(BaseDestination):
         final = self._ident(schema, table)
         ts, deleted = self._curated()
         changes: list[dict] = []
-        for curated in (ts, deleted):
+        # _deleted_at only for a pipeline that soft-deletes (#450); one the table already has is kept.
+        for curated in (ts, deleted) if self._soft() else (ts,):
             if curated not in existing:
                 self._ddl(f"ALTER TABLE {final} ADD COLUMN {_qi(curated)} TIMESTAMP_TZ(9)")
         for column, src_type in source_schema.columns.items():

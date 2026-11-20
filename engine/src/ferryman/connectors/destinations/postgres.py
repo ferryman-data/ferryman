@@ -787,9 +787,10 @@ class PostgresDestination(BaseDestination):
                 self._refuse_another_kind(cur, final_schema, final_table)
                 final_defs = self._business_defs(current_schema, current_schema.not_null) + [
                     sql.SQL("{} timestamptz NOT NULL DEFAULT now()").format(sql.Identifier(_CURATED_TS)),
-                    # Neither NOT NULL nor defaulted: NULL is what marks a row as live.
-                    sql.SQL("{} timestamptz").format(sql.Identifier(_CURATED_DELETED)),
                 ]
+                if _CURATED_DELETED in self.curated_columns:
+                    # Neither NOT NULL nor defaulted: NULL is what marks a row as live.
+                    final_defs.append(sql.SQL("{} timestamptz").format(sql.Identifier(_CURATED_DELETED)))
                 pk_clause = sql.SQL(", PRIMARY KEY ({})").format(pk_idents) if primary_key_columns else sql.SQL("")
                 try:
                     cur.execute(
@@ -832,7 +833,8 @@ class PostgresDestination(BaseDestination):
             cur.execute(
                 sql.SQL("ALTER TABLE {} ADD COLUMN {} timestamptz").format(final_ident, sql.Identifier(_CURATED_TS))
             )
-        if _CURATED_DELETED not in existing:
+        # Only for a pipeline that soft-deletes (#450); one the table already has is kept.
+        if _CURATED_DELETED in self.curated_columns and _CURATED_DELETED not in existing:
             cur.execute(
                 sql.SQL("ALTER TABLE {} ADD COLUMN {} timestamptz").format(
                     final_ident, sql.Identifier(_CURATED_DELETED)

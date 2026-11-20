@@ -19,6 +19,7 @@ from ferryman.checkpoints import since_move
 from ferryman.connectors.base import ServerText
 from ferryman.connectors.registry import ConnectorRegistry
 from ferryman.connectors.validation import (
+    apply_curated_columns,
     apply_namespace,
     apply_read_options,
     apply_target_options,
@@ -273,6 +274,7 @@ class RunExecutor:
             validate_row_cap(pipeline, source)
             validate_chosen_columns(pipeline.read_config, pipeline.read_strategy, pipeline.primary_key_columns)
             apply_target_options(destination, pipeline.target_config)
+            apply_curated_columns(destination, pipeline)
             apply_read_options(source, pipeline.read_config)
             target = pipeline.target_config or {}
             # Resolve all config-level state before touching external systems, so a

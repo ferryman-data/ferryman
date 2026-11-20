@@ -643,10 +643,9 @@ class AzureSqlDestination(BaseDestination):
                             collation=_KEY_COLLATION if key else None,
                         )
                     )
-                defs += [
-                    f"{_qi(_CURATED_TS)} datetimeoffset(6) NOT NULL DEFAULT SYSDATETIMEOFFSET()",
-                    f"{_qi(_CURATED_DELETED)} datetimeoffset(6) NULL",
-                ]
+                defs.append(f"{_qi(_CURATED_TS)} datetimeoffset(6) NOT NULL DEFAULT SYSDATETIMEOFFSET()")
+                if _CURATED_DELETED in self.curated_columns:
+                    defs.append(f"{_qi(_CURATED_DELETED)} datetimeoffset(6) NULL")
                 if pk:
                     defs.append(f"PRIMARY KEY ({', '.join(_qi(c) for c in pk)})")
                 self._run(f"CREATE TABLE {self._ident(schema, table)} ({', '.join(defs)})")
@@ -671,7 +670,8 @@ class AzureSqlDestination(BaseDestination):
         added: set[str] = set()
         if _CURATED_TS not in existing:
             self._run(f"ALTER TABLE {final} ADD {_qi(_CURATED_TS)} datetimeoffset(6) NULL")
-        if _CURATED_DELETED not in existing:
+        # Only for a pipeline that soft-deletes (#450); one the table already has is kept.
+        if _CURATED_DELETED in self.curated_columns and _CURATED_DELETED not in existing:
             self._run(f"ALTER TABLE {final} ADD {_qi(_CURATED_DELETED)} datetimeoffset(6) NULL")
         # Before the columns: SQL Server won't alter a column the old key still holds, and a
         # rebuild below commits, which must never fall between dropping the old key and making the

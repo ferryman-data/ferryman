@@ -12,12 +12,14 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from ferryman.alerts import headline
 from ferryman.connectors.base import BaseDestination, JsonText, SourceSchema
+from ferryman.connectors.validation import apply_curated_columns
 from ferryman.enums import DeleteStrategy, WriteMode
 from ferryman.errors import PipelineConfigError
 from ferryman.records import Record
@@ -110,6 +112,8 @@ def _rec(data, operation=None):
 
 def _load(target, records, schema=SCHEMA, write_mode=WriteMode.MERGE, delete=DeleteStrategy.IGNORE, table="t"):
     dest = target.connect()
+    # As the executor sets it: which of Ferryman's columns this pipeline writes.
+    apply_curated_columns(dest, SimpleNamespace(delete_strategy=delete))
     try:
         changes = dest.prepare_staging_table(STAGING, table, schema, PK)
         dest.write_staging(STAGING, iter(records))
@@ -512,15 +516,47 @@ def test_an_empty_full_read_onto_a_table_with_rows_is_refused_and_retried(target
         _load(target, [], delete=delete)
     assert not isinstance(refused.value, PipelineConfigError)
     assert target.rows("t", ["id"]) == [(1,)]
-    assert target.marked("t") == set()
+    if delete == DeleteStrategy.SOFT_DELETE:
+        assert target.marked("t") == set()
 
 
 # The table follows the source -----------------------------------------------------------------------
 
 
-def test_the_final_table_holds_the_business_columns_and_the_two_curated_ones(target):
-    _load(target, [_rec({"id": 1, "name": "a"})])
-    assert target.columns("t") == {"id", "name", "_extracted_at", "_deleted_at"}
+@pytest.mark.parametrize(
+    ("delete", "curated"),
+    [
+        (DeleteStrategy.IGNORE, {"_extracted_at"}),
+        (DeleteStrategy.HARD_DELETE, {"_extracted_at"}),
+        (DeleteStrategy.SOFT_DELETE, {"_extracted_at", "_deleted_at"}),
+    ],
+)
+def test_the_final_table_holds_the_business_columns_and_the_curated_ones_its_pipeline_writes(target, delete, curated):
+    # #450: _deleted_at only where a pipeline soft-deletes; elsewhere it was always NULL.
+    _load(target, [_rec({"id": 1, "name": "a"})], delete=delete)
+    assert target.columns("t") == {"id", "name"} | curated
+
+
+def test_a_pipeline_switched_to_soft_delete_adds_the_column_and_marks_from_then_on(target):
+    _load(target, [_rec({"id": 1, "name": "a"}), _rec({"id": 2, "name": "b"})])
+    assert "_deleted_at" not in target.columns("t")
+    _, changes = _load(target, [_rec({"id": 2, "name": "b"})], delete=DeleteStrategy.SOFT_DELETE)
+    assert "_deleted_at" in target.columns("t")
+    # Ferryman's own column: neither the source's change nor a column it no longer has.
+    assert changes.changes == []
+    assert "_deleted_at" not in changes.not_in_source
+    assert target.marked("t") == {1}
+
+
+def test_a_table_that_has_deleted_at_keeps_it_and_its_marks_when_its_pipeline_stops_soft_deleting(target):
+    _load(target, [_rec({"id": 1, "name": "a"}), _rec({"id": 2, "name": "b"})], delete=DeleteStrategy.SOFT_DELETE)
+    _load(target, [_rec({"id": 2, "name": "b"})], delete=DeleteStrategy.SOFT_DELETE)
+    _, changes = _load(target, [_rec({"id": 2, "name": "c"}), _rec({"id": 3, "name": "d"})])
+    assert "_deleted_at" in target.columns("t")
+    assert "_deleted_at" not in changes.not_in_source
+    # Nothing writes it any more: the old mark stays, and a new row has none.
+    assert target.marked("t") == {1}
+    assert target.rows("t", ["id", "name"]) == [(1, "a"), (2, "c"), (3, "d")]
 
 
 def test_a_column_the_source_gains_is_added_and_empty_in_the_rows_already_there(target):
