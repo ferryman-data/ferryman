@@ -555,3 +555,23 @@ Issue #106, from the 2026-10-27 audit.
 - **Not yet:** names that need quoting, `cancel`, and a source's own types beyond the common kinds. The existing per-connector tests stay where they are: a case moves here only when it holds for every source.
 - **Run time:** about 15 seconds for its 36 cases, measured locally; in the `engine` job the 7 SQL Server cases skip, and the `azure-sql` job runs them.
 
+## The rest of #434: quoting, types, name lengths, cancel and read errors (2026-11-20)
+
+- **Why:** the first passes of both contracts left these out (each record's "Not yet"); they were added before #434's pull request, on the maintainer's order, so it closes the issue.
+- **Added to the source contract:**
+  - names that need quoting: a table and columns, the cursor among them, named with a space, a dot, both quotes and a bracket, read whole and incrementally;
+  - the typed case widened to each source's other kinds: uuid, binary, arrays, times, an interval, a naive timestamp, smallint, bigint, real, money, a Delta list and struct (read as jsonb), a Cosmos DB array and a property that is null;
+  - a row the source's own read fails on: a view whose cast fails on PostgreSQL and SQL Server, and a row outside the sample that typed its column for a folder (JSON Lines; CSV's columns are text, which any value fits) and for Cosmos DB;
+  - cancel from another thread, while the read waits in the source's own I/O (another session's lock on PostgreSQL and SQL Server, a GET or a page held back by the fakes): the read fails rather than finishing.
+- **Added to the destination contract:**
+  - a table and a column named at the limit pre-flight enforces, in characters wider than one unit (`é` on PostgreSQL's 63 bytes, an emoji on SQL Server's 128 UTF-16 units), written and found whole on a second run;
+  - cancel while a merge waits on another session's lock on the final table: the merge fails and the table is as it was;
+  - a value that doesn't fit stays out of the whole stored traceback, not only its headline.
+- **What it found:**
+  - **PostgreSQL and SQL Server named a row's value** when the source's own query failed on it (`invalid input syntax for type integer: "…"`, `Conversion failed when converting the nvarchar value '…'`), as the alert's headline, and retried for ever. Each is now a configuration error naming the stream and the condition (PostgreSQL's SQLSTATE name) or SQL Server's error number.
+  - **SQL Server's destination chained the driver's message** into four configuration errors, so the stored traceback, shown on the run's page, held the value that didn't convert or the duplicate key; the first pass had noted this and left it. They are raised `from None` now, as PostgreSQL's are.
+  - **Nothing else:** every source read the quoted names; every value came typed as its canonical type says (PostgreSQL's `bytea` comes as a `memoryview`, which all three writers take); every destination kept names at its limit whole; cancel stopped every read and write it can stop.
+- **Where they differ, on purpose (`OUTCOMES`):** Delta can't be interrupted: its read checks cancel only before each batch delta-rs hands over, and its write before each staged batch, so a merge under way finishes. A Blob Storage file already fetched is read to its end after a cancel; the executor's own check between records stops the run there. Delta has no `max_name_*`: its table name is its folder, ASCII up to 1,024 characters.
+- **How each cancel case was checked:** with the `cancel()` call taken out, each stalled case fails (the read or merge finishes when the lock is released), so the cases measure the cancel, not the stall.
+- **Run time:** the source contract's 51 cases take about 35 seconds locally, and the destination contract's 109 about 2 minutes.
+

@@ -6,9 +6,10 @@
 # moves here only when it holds for every source.
 import json
 import re
+import threading
 import uuid
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from typing import Any
 from unittest.mock import MagicMock
@@ -16,7 +17,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from ferryman.alerts import headline
-from ferryman.connectors.base import BaseSource, JsonText, SourceSchema
+from ferryman.connectors.base import BaseSource, JsonText, ServerText, SourceSchema
 from ferryman.db.models.connection import Connection
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
@@ -35,6 +36,11 @@ from tests.worker.conftest import fake_destination
 # with no cursor value.
 Rows = list[tuple[int, str, int | None]]
 
+# Names that need quoting in every dialect: a space, a dot, both quote characters and a bracket.
+ODD_TABLE = 'Odd.Table-1 "q"'
+ODD_COLUMNS = ["a b", 'q"t', "x]y"]
+ODD_CURSOR = "up.date"  # where the cursor is a column of the table
+
 
 @dataclass
 class Source:
@@ -48,9 +54,11 @@ class Source:
     row_id: Any  # (record data) -> the row's id
     table: Any  # (rows) -> stream: a table holding these rows
     put: Any  # (stream, rows) -> adds these rows, or replaces those with the same id
-    typed: Any  # () -> stream: a table of one row, a column of each common kind
+    typed: Any  # () -> stream: a table of one row, a column of each kind the source has
     changes: Any  # () -> Changes, or None: the source has no change read
     unreadable: Any  # (value) -> (stream, options) whose read fails on a row holding value, or None
+    odd: Any  # () -> (stream, put, cursor): ODD_TABLE with ODD_COLUMNS, each holding the row's name
+    stall: Any  # (stream) -> release(): the next read of stream waits in the source's I/O; or None
 
 
 @dataclass
@@ -85,6 +93,15 @@ OUTCOMES: dict[str, dict[str, tuple[Any, str]]] = {
         "delta": (True, "the engine's rule"),
         "files": (None, "the cursor is a file's Last-Modified, which every file has"),
         "cosmos": (None, "the cursor is _ts, which every document has"),
+    },
+    # What cancel() from another thread stops: the call the read waits in, or the read before its
+    # next batch.
+    "cancel": {
+        "postgres": ("call", "libpq sends the cancel on a connection of its own: the waiting query fails"),
+        "azuresql": ("call", "SQLCancel on the statement the read waits in"),
+        "delta": ("batch", "delta-rs can't be interrupted: the read stops before the next batch it hands over"),
+        "files": ("call", "a file's fetch stops at its next chunk; a file already fetched is read to its end"),
+        "cosmos": ("call", "the read stops at its next document; a page already requested finishes first"),
     },
     # How a capped read stops: at the row cap, at the end of the file that reaches it, or not at all.
     "row_cap": {
@@ -144,11 +161,13 @@ def _postgres(request) -> Source:
             config,
             (
                 "CREATE TABLE public.typed (id integer PRIMARY KEY, name text, amount numeric(12,2), "
-                "ratio double precision, flag boolean, born date, at timestamptz, doc jsonb)",
+                "ratio double precision, flag boolean, born date, at timestamptz, doc jsonb, "
+                "ref uuid, bin bytea, xs integer[], tags text[], tm time, span interval, local timestamp)",
             ),
             (
                 "INSERT INTO public.typed VALUES (1, 'a', 12.50, 0.25, true, '2026-01-02', "
-                "'2026-01-02 03:04:05.123456+00', '{\"a\": 1.0}')",
+                "'2026-01-02 03:04:05.123456+00', '{\"a\": 1.0}', 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11', "
+                "'\\x00ff', '{1,NULL,3}', '{a,b}', '03:04:05.123456', '1 day 02:00:00', '2026-01-02 03:04:05')",
             ),
         )
         return "typed"
@@ -170,6 +189,28 @@ def _postgres(request) -> Source:
             ),
             current=lambda: dict(run(cdc, ("SELECT id, name FROM public.c",))),
         )
+
+    def odd():
+        q = '"' + ODD_TABLE.replace('"', '""') + '"'
+        names = ", ".join('"' + c.replace('"', '""') + '" text' for c in ODD_COLUMNS)
+        run(config, (f'CREATE TABLE public.{q} (id integer PRIMARY KEY, {names}, "{ODD_CURSOR}" integer)',))
+
+        def put_odd(stream, rows):
+            for id_, name, at in rows:
+                run(config, (f"INSERT INTO public.{q} VALUES (%s, %s, %s, %s, %s)", id_, name, name, name, at))
+
+        return ODD_TABLE, put_odd, ODD_CURSOR
+
+    def stall(stream):
+        # Another session holds the table: the read waits for its lock.
+        conn = psycopg2.connect(**config)
+        conn.cursor().execute(f"LOCK TABLE public.{stream} IN ACCESS EXCLUSIVE MODE")
+
+        def release():
+            conn.rollback()
+            conn.close()
+
+        return release
 
     def unreadable(value):
         # A view whose conversion fails on one row: the read, not Ferryman, meets the value.
@@ -196,6 +237,8 @@ def _postgres(request) -> Source:
         typed=typed,
         changes=changes,
         unreadable=unreadable,
+        odd=odd,
+        stall=stall,
     )
 
 
@@ -241,11 +284,15 @@ def _azuresql(request) -> Source:
             config,
             (
                 f"CREATE TABLE dbo.{stream} (id int NOT NULL PRIMARY KEY, name nvarchar(50), amount decimal(12,2), "
-                "ratio float, flag bit, born date, at datetimeoffset, doc nvarchar(max))",
+                "ratio float, flag bit, born date, at datetimeoffset, doc nvarchar(max), "
+                "ref uniqueidentifier, bin varbinary(16), tm time, tm3 time(3), local datetime2(3), "
+                "small smallint, big bigint, real_ real, money_ money, code varchar(10))",
             ),
             (
                 f"INSERT INTO dbo.{stream} VALUES (1, N'a', 12.50, 0.25, 1, '2026-01-02', "
-                "'2026-01-02 03:04:05.1234567 +00:00', N'{\"a\": 1.0}')",
+                "'2026-01-02 03:04:05.1234567 +00:00', N'{\"a\": 1.0}', 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11', "
+                "0x00ff, '03:04:05.1234567', '03:04:05.123', '2026-01-02 03:04:05.123', 7, 9000000000, 0.5, "
+                "12.3456, 'abc')",
             ),
         )
         return stream
@@ -283,6 +330,32 @@ def _azuresql(request) -> Source:
             current=lambda: dict(run(ct, (f"SELECT id, name FROM dbo.{stream}",))),
         )
 
+    def odd():
+        def ident(name):
+            return "[" + name.replace("]", "]]") + "]"
+
+        names = ", ".join(f"{ident(c)} nvarchar(20)" for c in ODD_COLUMNS)
+        run(
+            config,
+            (f"CREATE TABLE dbo.{ident(ODD_TABLE)} (id int NOT NULL PRIMARY KEY, {names}, {ident(ODD_CURSOR)} int)",),
+        )
+
+        def put_odd(stream, rows):
+            for id_, name, at in rows:
+                run(config, (f"INSERT INTO dbo.{ident(ODD_TABLE)} VALUES (?, ?, ?, ?, ?)", id_, name, name, name, at))
+
+        return ODD_TABLE, put_odd, ODD_CURSOR
+
+    def stall(stream):
+        conn = pyodbc.connect(_build_connection_string(config), autocommit=False)
+        conn.cursor().execute(f"SELECT TOP 1 1 FROM dbo.{stream} WITH (TABLOCKX, HOLDLOCK)").fetchall()
+
+        def release():
+            conn.rollback()
+            conn.close()
+
+        return release
+
     def unreadable(value):
         stream = f"v_{uuid.uuid4().hex[:10]}"
         run(
@@ -307,6 +380,8 @@ def _azuresql(request) -> Source:
         typed=typed,
         changes=changes,
         unreadable=unreadable,
+        odd=odd,
+        stall=stall,
     )
 
 
@@ -353,10 +428,28 @@ def _delta(request) -> Source:
                     "at": pa.array(
                         [datetime(2026, 1, 2, 3, 4, 5, 123456, tzinfo=timezone.utc)], pa.timestamp("us", "UTC")
                     ),
+                    "local": pa.array([datetime(2026, 1, 2, 3, 4, 5)], pa.timestamp("us")),
+                    "bin": pa.array([b"\x00\xff"], pa.binary()),
+                    "xs": pa.array([[1, None, 3]], pa.list_(pa.int64())),
+                    "small": pa.array([7], pa.int16()),
+                    "f32": pa.array([0.5], pa.float32()),
+                    "st": pa.array([{"a": 1}], pa.struct([("a", pa.int64())])),
                 }
             ),
         )
         return stream
+
+    def odd():
+        # A folder may hold any of these characters; the columns are the table's own.
+        stream = f"{ODD_TABLE} {uuid.uuid4().hex[:6]}"
+
+        def put_odd(stream, rows):
+            columns = {"id": pa.array([r[0] for r in rows], pa.int64())}
+            columns |= {c: [r[1] for r in rows] for c in ODD_COLUMNS}
+            columns[ODD_CURSOR] = pa.array([r[2] for r in rows], pa.int64())
+            write_deltalake(str(place(stream)), pa.table(columns), mode="append")
+
+        return stream, put_odd, ODD_CURSOR
 
     def changes():
         stream = f"c_{uuid.uuid4().hex[:10]}"
@@ -396,6 +489,8 @@ def _delta(request) -> Source:
         typed=typed,
         changes=changes,
         unreadable=lambda value: None,
+        odd=odd,
+        stall=None,
     )
 
 
@@ -429,6 +524,23 @@ def _files(request) -> Source:
         )
         return stream
 
+    def odd():
+        stream = f"{ODD_TABLE} {uuid.uuid4().hex[:6]}"
+
+        def put_odd(stream, rows):
+            header = ",".join(["id", *('"' + c.replace('"', '""') + '"' for c in ODD_COLUMNS)])
+            for id_, name, at in rows:
+                body = f"{header}\n{id_},{name},{name},{name}\n".encode()
+                blobs.put(f"{stream}/{next(written):06d}.csv", body, NOW - timedelta(hours=1) + timedelta(minutes=at))
+
+        return stream, put_odd, "_file_modified_at"
+
+    def stall(stream):
+        # Storage answers no GET until released, as a slow one would.
+        go = threading.Event()
+        blobs.on_get = lambda name: go.wait(30)
+        return go.set
+
     def unreadable(value):
         # JSON Lines, typed from the newest _SAMPLE_FILES (CSV's columns are text, which any value
         # fits): a file older than them holds text where they hold a whole number.
@@ -455,6 +567,8 @@ def _files(request) -> Source:
         typed=typed,
         changes=lambda: None,
         unreadable=unreadable,
+        odd=odd,
+        stall=stall,
     )
 
 
@@ -483,9 +597,30 @@ def _cosmos(request) -> Source:
         stream = f"typed_{uuid.uuid4().hex[:10]}"
         account.containers[stream] = FakeContainer(stream)
         account.containers[stream].documents.append(
-            _document("1", since, name="a", amount=12.5, flag=True, count=3, doc={"a": 1.0})
+            _document(
+                "1", since, name="a", amount=12.5, flag=True, count=3, doc={"a": 1.0}, xs=[1, None, 3], nothing=None
+            )
         )
         return stream
+
+    def odd():
+        # A container's name can't hold a slash, a backslash, ? or #; these it can.
+        stream = f"{ODD_TABLE} {uuid.uuid4().hex[:6]}"
+        account.containers[stream] = FakeContainer(stream)
+
+        def put_odd(stream, rows):
+            for id_, name, at in rows:
+                account.containers[stream].documents.append(
+                    _document(str(id_), since + at, **dict.fromkeys(ODD_COLUMNS, name))
+                )
+
+        return stream, put_odd, "_ts"
+
+    def stall(stream):
+        # The next page waits until released, as a slow one would; the first document is in hand.
+        go = threading.Event()
+        account.containers[stream].between_pages = lambda: go.wait(30)
+        return go.set
 
     def unreadable(value):
         # A document older than the newest _SAMPLE_DOCUMENTS, which typed the property a whole number.
@@ -512,6 +647,8 @@ def _cosmos(request) -> Source:
         typed=typed,
         changes=lambda: None,
         unreadable=unreadable,
+        odd=odd,
+        stall=stall,
     )
 
 
@@ -547,30 +684,36 @@ class _Pipeline:
         cap=None,
         config=None,
         options=None,
+        cursor=None,
     ):
         self.session, self.source = session, source
         src = Connection(
             is_source=True,
             id=uuid.uuid4(),
             tenant_id=tenant.id,
-            name="src",
+            name=f"src-{uuid.uuid4().hex[:8]}",
             connector=source.connector,
             config=config or source.config,
         )
         dst = Connection(
-            is_destination=True, id=uuid.uuid4(), tenant_id=tenant.id, name="dst", connector="fake", config={}
+            is_destination=True,
+            id=uuid.uuid4(),
+            tenant_id=tenant.id,
+            name=f"dst-{uuid.uuid4().hex[:8]}",
+            connector="fake",
+            config={},
         )
         session.add_all([src, dst])
         session.flush()
         read_config: dict = {}
         if strategy == ReadStrategy.INCREMENTAL:
-            read_config["cursor_column"] = source.cursor
+            read_config["cursor_column"] = cursor or source.cursor
         if (options or source.options) is not None:
             read_config["options"] = options or source.options
         self.pipeline = Pipeline(
             id=uuid.uuid4(),
             tenant_id=tenant.id,
-            name="contract",
+            name=f"contract-{uuid.uuid4().hex[:8]}",
             source_config_id=src.id,
             destination_config_id=dst.id,
             stream=stream,
@@ -644,6 +787,11 @@ _TYPES: dict[str, Any] = {
     "timestamp without time zone": datetime,
     "json": JsonText,
     "jsonb": JsonText,
+    "uuid": str,
+    "bytea": (bytes, memoryview),
+    "time without time zone": time,
+    # A value Python's type can't hold exactly (an interval, an infinite date) is the server's text.
+    "interval": ServerText,
 }
 
 
@@ -659,11 +807,16 @@ def test_what_a_read_hands_on_is_what_discover_said(source, session, tenant):
         value = record.data[column]
         if value is None:
             continue
+        if canonical.endswith("[]"):
+            assert isinstance(value, list), f"{column}: {canonical} read as {type(value).__name__}"
+            continue
         base = re.sub(r"\(.*?\)", "", canonical).strip()  # timestamp(7) with time zone: SQL Server's seven digits
         assert base in _TYPES, f"{column}: {canonical} has no expected Python type here"
         assert isinstance(value, _TYPES[base]), f"{column}: {canonical} read as {type(value).__name__}"
         if base == "date":
             assert not isinstance(value, datetime), column
+        if base == "uuid":
+            uuid.UUID(value)
         if base == "timestamp with time zone":
             assert value.tzinfo is not None, column
         if base == "timestamp without time zone":
@@ -711,6 +864,25 @@ def test_a_capped_read_reads_every_row_once_and_ends(source, session, tenant):
     else:
         pytest.fail("the capped read never ended")
     assert sorted(read) == [r[0] for r in rows]
+
+
+def test_names_that_need_quoting_are_read(source, session, tenant):
+    # A table and columns, the cursor among them, named with a space, a dot, quotes and a bracket:
+    # every place a source writes a name into a query or a predicate quotes it.
+    stream, put, cursor = source.odd()
+    put(stream, [(1, "a", 1), (2, "b", 2)])
+    [record] = [
+        r
+        for r in _Pipeline(session, tenant, source, stream, ReadStrategy.FULL_LOAD).ok().records
+        if source.row_id(r.data) == 1
+    ]
+    assert {c: record.data[c] for c in ODD_COLUMNS} == dict.fromkeys(ODD_COLUMNS, "a")
+
+    pipeline = _Pipeline(session, tenant, source, stream, ReadStrategy.INCREMENTAL, cursor=cursor)
+    assert _ids(source, pipeline.ok()) == [1, 2]
+    put(stream, [(3, "c", 3)])
+    assert 3 in _ids(source, pipeline.ok())
+    assert 1 not in _ids(source, pipeline.ok())
 
 
 def test_a_change_read_delivers_inserts_updates_deletes_and_key_changes(source, session, tenant):
@@ -781,6 +953,47 @@ def test_a_value_the_read_fails_on_stays_out_of_the_headline(source, session, te
     assert ran.run.status == RunStatus.CONFIG_ERROR, ran.run.error_message
     # Not in the stored traceback either, shown on the run's page: the driver's error isn't chained.
     assert value not in ran.run.error_message
+
+
+def test_cancel_from_another_thread_stops_a_read(source):
+    # What the heartbeat does to a run past its time limit or whose claim is gone (on_lost): the
+    # read fails rather than finishing, and the connector closes after it.
+    from ferryman.connectors.validation import apply_read_options
+
+    rows: Rows = [(i, f"n{i}", i) for i in range(1, 6)]
+    stream = source.table(rows)
+    connector = source.kind()
+    apply_read_options(connector, {"options": source.options} if source.options else None)
+    connector.connect(source.config)
+    try:
+        connector.discover(stream)
+        if _outcome("cancel", source) == "batch":
+            connector.cancel()
+            with pytest.raises(RuntimeError, match="canceled"):
+                next(iter(connector.extract(stream, None)))
+            return
+        read: list = []
+        failed: list = []
+
+        def run():
+            try:
+                read.extend(connector.extract(stream, None))
+            except Exception as exc:
+                failed.append(exc)
+
+        release = source.stall(stream)
+        thread = threading.Thread(target=run)
+        try:
+            thread.start()
+            thread.join(1)
+            connector.cancel()
+        finally:
+            release()
+        thread.join(15)
+        assert not thread.is_alive(), "the read went on after cancel"
+        assert failed and len(read) < len(rows), (failed, len(read))
+    finally:
+        connector.close()
 
 
 def test_every_source_is_in_this_suite():
