@@ -28,6 +28,13 @@ function setup(over: Partial<Parameters<typeof ScheduleFields>[0]> = {}) {
   return props
 }
 
+// The custom box shows once Custom is chosen, or when the stored value is no preset.
+function customBox(scope: Pick<typeof screen, 'queryByRole' | 'getByLabelText'> = screen) {
+  const chip = scope.queryByRole('button', { name: 'Custom…' })
+  if (chip) fireEvent.click(chip)
+  return scope.getByLabelText('Custom')
+}
+
 describe('ScheduleFields', () => {
   it('offers MANUAL, and shows it as the current schedule of a manual pipeline', () => {
     // L-24: MANUAL was filtered out and could be chosen nowhere, so editing a manual
@@ -44,21 +51,22 @@ describe('ScheduleFields', () => {
   it('gives the custom field a real placeholder', () => {
     // UX-27: it showed "—", which the form-layouts spec replaced with real placeholders.
     setup()
-    expect(screen.getByLabelText('Custom')).toHaveAttribute('placeholder', 'e.g. 45')
+    expect(customBox()).toHaveAttribute('placeholder', 'e.g. 45')
   })
 
   it('shows a stored interval that is not a preset as the custom value', () => {
     // L-24: 7200 s matched no preset and the custom field started empty, so the current
     // schedule was invisible.
     setup({ intervalSeconds: 7200 })
-    expect(screen.getByLabelText('Custom')).toHaveValue(2)
+    expect(customBox()).toHaveValue(2)
     expect(screen.getByRole('radio', { name: 'hours' })).toBeChecked()
-    expect(document.querySelector('.preset.on')).toBeNull()
+    // The chosen chip is Custom, and no preset.
+    expect(document.querySelector('.preset.on')).toHaveTextContent('Custom')
   })
 
   it('shows a non-preset interval in minutes when it is not whole hours', () => {
     setup({ intervalSeconds: 5400 })
-    expect(screen.getByLabelText('Custom')).toHaveValue(90)
+    expect(customBox()).toHaveValue(90)
     expect(screen.getByRole('radio', { name: 'minutes' })).toBeChecked()
   })
 
@@ -104,7 +112,7 @@ describe('ScheduleFields', () => {
 
   it('converts a custom value using the selected unit', async () => {
     const p = setup()
-    fireEvent.change(screen.getByLabelText('Custom'), { target: { value: '45' } })
+    fireEvent.change(customBox(), { target: { value: '45' } })
     expect(p.onInterval).toHaveBeenLastCalledWith(45 * 60)
 
     expect(screen.getByRole('radiogroup', { name: 'Unit' })).toBeInTheDocument()
@@ -114,15 +122,31 @@ describe('ScheduleFields', () => {
 
   it('ignores a custom value that is empty or not a positive number', () => {
     const p = setup()
-    fireEvent.change(screen.getByLabelText('Custom'), { target: { value: '' } })
-    fireEvent.change(screen.getByLabelText('Custom'), { target: { value: '-5' } })
+    fireEvent.change(customBox(), { target: { value: '' } })
+    fireEvent.change(customBox(), { target: { value: '-5' } })
     expect(p.onInterval).not.toHaveBeenCalled()
+  })
+
+  it('keeps the custom box and its unit away until Custom is chosen, and the preset until a value is typed', () => {
+    // Three of these on a screen showed nine controls for three values.
+    setup({ intervalSeconds: 900 })
+    expect(screen.queryByLabelText('Custom')).toBeNull()
+    expect(screen.queryByRole('radiogroup', { name: 'Unit' })).toBeNull()
+    const chip = screen.getByRole('button', { name: 'Custom…' })
+    expect(chip).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(chip)
+    expect(chip).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByLabelText('Custom')).toHaveFocus()
+    expect(screen.getByText('15m').className).toContain('on')
+    // A preset puts the box away again.
+    fireEvent.click(screen.getByText('30m'))
+    expect(screen.queryByLabelText('Custom')).toBeNull()
   })
 
   it('drops the preset highlight once a custom value is typed', () => {
     setup({ intervalSeconds: 900 })
     expect(screen.getByText('15m').className).toContain('on')
-    fireEvent.change(screen.getByLabelText('Custom'), { target: { value: '15' } })
+    fireEvent.change(customBox(), { target: { value: '15' } })
     expect(screen.getByText('15m').className).not.toContain('on')
   })
 })
@@ -138,7 +162,7 @@ describe('RunTimeoutField', () => {
   it("offers the deployment's default first, named by its length, and marks it when unset", () => {
     limit(null)
     const chips = screen.getAllByRole('button').map((b) => b.textContent)
-    expect(chips).toEqual(['Default (24h)', '1h', '6h', '12h', '2d'])
+    expect(chips).toEqual(['Default (24h)', '1h', '6h', '12h', '2d', 'Custom…'])
     expect(screen.getByText('Default (24h)').className).toContain('on')
   })
 
@@ -154,17 +178,17 @@ describe('RunTimeoutField', () => {
 
   it('shows a stored limit that is no preset as the custom value', () => {
     limit(5400)
-    expect(screen.getByLabelText('Custom')).toHaveValue(90)
-    expect(document.querySelector('.preset.on')).toBeNull()
+    expect(customBox()).toHaveValue(90)
+    expect(document.querySelector('.preset.on')).toHaveTextContent('Custom')
   })
 
   it('refuses a custom limit past 30 days and says so instead of sending it', () => {
     // The API refuses more than 30 days; the old value would have been saved without a word.
     const onChange = limit(null)
-    fireEvent.change(screen.getByLabelText('Custom'), { target: { value: '43201' } })
+    fireEvent.change(customBox(), { target: { value: '43201' } })
     expect(onChange).not.toHaveBeenCalled()
     expect(screen.getByRole('alert')).toHaveTextContent("At most 30d; this value isn't applied.")
-    fireEvent.change(screen.getByLabelText('Custom'), { target: { value: '43200' } })
+    fireEvent.change(customBox(), { target: { value: '43200' } })
     expect(onChange).toHaveBeenLastCalledWith(30 * 86400)
     expect(screen.queryByRole('alert')).toBeNull()
   })
@@ -210,7 +234,7 @@ describe('RetryFields', () => {
   it('takes a delay under a minute, which the server allows', () => {
     const p = retries()
     const delay = within(screen.getByRole('group', { name: 'First retry after' }))
-    fireEvent.change(delay.getByLabelText('Custom'), { target: { value: '0.5' } })
+    fireEvent.change(customBox(delay), { target: { value: '0.5' } })
     expect(p.onDelay).toHaveBeenLastCalledWith(30)
   })
 
