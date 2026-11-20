@@ -212,3 +212,11 @@ There is no row hashing — dedup is by the business primary key in SQL (`ON CON
 - **Not the other connections' row locks,** which the issue suggested first: each request holds its own connection's row by then, so two taking each other's deadlock, and an edit would hold up every create on the database for as long as it runs. This is the control plane's first advisory lock; the connectors' staging locks are the session kind, on the destination.
 - **Verified** on PostgreSQL 16 (`tests/connectors/test_pipeline_create_lock.py`): each test fails without its lock call. On SQLite, under the API tests, it is a no-op.
 - **Still open:** two connections whose settings don't match (an address and a name for it) are two databases to this lock as to the check, as the guide's limits say.
+
+## A SQL Server cancel and a cursor's close crashed the process (2026-11-20)
+
+- **What happened:** the source contract's cancel case (#434, PR #442) crashed the `azure-sql` CI job with a segmentation fault inside `AzureSqlSource.cancel`. The heartbeat's thread calls pyodbc's `Cursor.cancel`, which is `SQLCancel` with the GIL released. That wakes the run's thread, whose statement it canceled, and the run's thread closes the cursor at once, freeing the statement handle `SQLCancel` was still using. A worker cancelling a run past its time limit, or one whose claim was gone, could crash the same way and take every run on the worker with it.
+- **Measured:** the case passed 15 times in a row locally, so the race is rare there. A loop that does nothing else (one thread runs a 20 ms statement and closes its cursor; the other cancels it in a tight loop) crashed with exit 139 on every one of three tries without a guard, and ran about 800 rounds without a crash on every one of three tries with it.
+- **Decision:** every statement of the SQL Server source and destination runs on a `sqlserver.GuardedCursor`, whose `close` and `cancel` hold the connector's lock, which `close()` takes before closing the connection too. A cancel on a cursor already closed does nothing. That loop is now a test (`test_sqlserver.py`, in a process of its own, so a crash fails the test rather than ending the run), which fails without the lock.
+- **Not a fix:** waiting longer before the cancel, or catching the error: the crash is in native code, and nothing in Python sees it.
+

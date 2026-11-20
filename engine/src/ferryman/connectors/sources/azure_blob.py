@@ -665,11 +665,11 @@ class AzureBlobSource(BaseSource):
             # part's last file, else from _LOOKBACK before the watermark; writes dedup on the key.
             resume = state.get("resume") if limit else None
             if resume is not None:
-                after = (datetime.fromisoformat(resume["cursor"]), resume["key"][0])
+                after = (_watermark_time(resume["cursor"], found), resume["key"][0])
                 return [f for f in fresh if (f.modified, f.name) > after], 0
             if state.get("cursor_value") is None:
                 return fresh, 0
-            since = datetime.fromisoformat(state["cursor_value"]) - _LOOKBACK
+            since = _watermark_time(state["cursor_value"], found) - _LOOKBACK
             return [f for f in fresh if f.modified > since], 0
         newest = datetime.fromisoformat(position["newest"])
         read = _seen(position)
@@ -711,7 +711,7 @@ class AzureBlobSource(BaseSource):
         held = found.cutoff if found.by_feed else None
         newest = max(
             [b.modified for b in read if held is None or b.modified < held]
-            + ([datetime.fromisoformat(before)] if before else []),
+            + ([_watermark_time(before, found)] if before else []),
             default=None,
         )
         seen: dict[tuple[str, str], datetime] = {}
@@ -1179,7 +1179,12 @@ class AzureBlobSource(BaseSource):
                 problems = _change_feed_problems(folder, table)
                 if problems:
                     raise PipelineConfigError("; ".join(problems))
-                changes = _changes(table, (cast(dict, state)["checkpoint"] or {}).get("version"), version)
+                changes = _changes(
+                    table,
+                    (cast(dict, state)["checkpoint"] or {}).get("version"),
+                    version,
+                    cast(dict, state).get("key_columns"),
+                )
                 # No changes to read from: the whole table, which the destination takes as a
                 # snapshot, deleting the keys it lacks (as Postgres CDC re-snapshots).
                 self._full_snapshot = changes is None
@@ -1253,6 +1258,19 @@ class AzureBlobSource(BaseSource):
 
     def close(self) -> None:
         self._service = cast(_BlobService, None)
+
+
+def _watermark_time(value, found: _Found) -> datetime:
+    # A watermark, or a capped run's position, as the executor stored a file's time. One that
+    # isn't one is the user's to fix, never retried, and the message goes out in alerts: the
+    # value's kind, never the value.
+    try:
+        return datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        place = found.prefix.rstrip("/") or "the container"
+        raise PipelineConfigError(
+            f"The watermark, {_kind(value)}, isn't a value of {place}'s {MODIFIED_COLUMN}"
+        ) from None
 
 
 def _seen(position: dict | None) -> list[tuple[str, str, datetime]]:
@@ -1361,12 +1379,13 @@ def _change_feed_problems(folder: str, table) -> list[str]:
     return problems
 
 
-def _changes(table, since: int | None, version: int):
+def _changes(table, since: int | None, version: int, key_columns: list[str] | None = None):
     # The changes after version `since` up to `version`, in the order to apply them: by version,
     # deletes first. All of them are read before any is returned, so a run that finds them gone
     # reads the table whole instead, never half of each. None when they can't be read: no
     # version yet, a table replaced by one with fewer versions, the feed off for part of the
-    # range or its log gone (a DeltaError), or a change file vacuumed.
+    # range or its log gone (a DeltaError), or a change file vacuumed. An update that changed a
+    # row's key deletes the old key (_left_keys).
     import pyarrow as pa
     import pyarrow.compute as pc
     from deltalake.exceptions import DeltaError
@@ -1385,9 +1404,45 @@ def _changes(table, since: int | None, version: int):
         raise
     # delta-rs gives text as string_view, which pyarrow can't yet filter or sort a table by.
     changes = changes.cast(pa.schema([field.with_type(_plain(field.type)) for field in changes.schema]))
-    changes = changes.filter(pc.not_equal(changes.column("_change_type"), "update_preimage"))
+    changes = _left_keys(changes, key_columns)
     rank = pc.index_in(changes.column("_change_type"), value_set=pa.array(list(_CHANGES)))
     return changes.append_column("_rank", rank).sort_by([("_commit_version", "ascending"), ("_rank", "ascending")])
+
+
+def _left_keys(changes, key_columns: list[str] | None):
+    # The changes less the updates' preimages, which only say what a row was, except for a key an
+    # update moved a row off: its postimage holds the new key, and the old one would stay at the
+    # destination for good. A preimage whose key no postimage of its version holds left the table
+    # in it, so it becomes a delete of that key, applied before the version's upserts. Pairing
+    # isn't needed: the key is unique at the source, so no other row of the version had it.
+    import pyarrow as pa
+    import pyarrow.compute as pc
+
+    kind = changes.column("_change_type")
+    rest = changes.filter(pc.not_equal(kind, "update_preimage"))
+    if not key_columns or any(k not in changes.column_names for k in key_columns):
+        return rest
+    names = ["_commit_version", *key_columns]
+
+    def key(row):
+        # A struct or list key column comes as a dict or a list, which can't be hashed: compared
+        # as its JSON text, keys sorted, as the jsonb column it is read into.
+        return tuple(
+            json.dumps(row[n], sort_keys=True, default=str) if isinstance(row[n], (dict, list)) else row[n]
+            for n in names
+        )
+
+    before = changes.filter(pc.equal(kind, "update_preimage"))
+    kept = {key(row) for row in changes.filter(pc.equal(kind, "update_postimage")).select(names).to_pylist()}
+    gone = [i for i, row in enumerate(before.select(names).to_pylist()) if key(row) not in kept]
+    if not gone:
+        return rest
+    deletes = before.take(gone)
+    at = deletes.schema.get_field_index("_change_type")
+    deletes = deletes.set_column(
+        at, deletes.schema.field(at), pa.array(["delete"] * len(gone), deletes.schema.field(at).type)
+    )
+    return pa.concat_tables([rest, deletes])
 
 
 def _plain(t):

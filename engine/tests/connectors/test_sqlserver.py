@@ -122,3 +122,73 @@ def test_identifiers_are_bracket_quoted_with_a_bracket_doubled():
 def test_a_datetimeoffset_keeps_its_offset_and_microseconds():
     raw = struct.pack("<6hI2h", 2026, 1, 2, 3, 4, 5, 123_456_789, -5, -30)
     assert _datetimeoffset(raw) == datetime(2026, 1, 2, 3, 4, 5, 123_456, timezone(-timedelta(hours=5, minutes=30)))
+
+
+_RACE = """
+import sys, threading, time
+import pyodbc
+from ferryman.connectors.sqlserver import GuardedCursor, _build_connection_string
+
+pyodbc.pooling = False
+config = {"server": sys.argv[1], "port": int(sys.argv[2]), "database": "tempdb", "user": "sa",
+          "password": sys.argv[3], "encrypt": "no", "trust_server_certificate": "yes"}
+conn = pyodbc.connect(_build_connection_string(config), autocommit=True)
+lock, last, stop = threading.Lock(), [None], time.monotonic() + float(sys.argv[4])
+
+def run():
+    while time.monotonic() < stop:
+        last[0] = cur = GuardedCursor(conn.cursor(), lock)
+        try:
+            cur.execute("WAITFOR DELAY '00:00:00.020'")
+        except pyodbc.Error:
+            pass
+        finally:
+            cur.close()
+
+thread = threading.Thread(target=run)
+thread.start()
+while thread.is_alive():
+    if last[0] is not None:
+        try:
+            last[0].cancel()
+        except pyodbc.Error:
+            pass
+thread.join()
+"""
+
+
+def test_a_cancel_and_a_close_from_two_threads_never_overlap(mssql_config):
+    # The heartbeat cancels from its thread while the run's waits in a statement, which wakes and
+    # closes its cursor. SQLCancel and SQLFreeHandle on one statement handle at once crashed the
+    # process (SIGSEGV, #442's CI); without the guard this loop crashes within seconds, every time.
+    # In a process of its own, so a crash fails the test rather than ending the run.
+    import subprocess
+    import sys
+
+    from tests.connectors.conftest import _MSSQL_PASSWORD
+
+    done = subprocess.run(
+        [sys.executable, "-c", _RACE, mssql_config["server"], str(mssql_config["port"]), _MSSQL_PASSWORD, "5"],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert done.returncode == 0, done.stderr[-2000:]
+
+
+def test_a_guarded_cursor_cancels_until_it_is_closed():
+    # Without pyodbc (the engine job has no driver): a cancel after the close does nothing.
+    import threading
+    from unittest.mock import MagicMock
+
+    from ferryman.connectors.sqlserver import GuardedCursor
+
+    raw = MagicMock()
+    cur = GuardedCursor(raw, threading.Lock())
+    cur.fast_executemany = True
+    cur.cancel()
+    cur.close()
+    cur.cancel()
+    assert raw.fast_executemany is True
+    raw.cancel.assert_called_once()
+    raw.close.assert_called_once()

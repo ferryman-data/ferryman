@@ -2196,6 +2196,32 @@ def test_cdc_reads_the_table_whole_first_then_its_changes_in_order(delta):
     assert _cdc(source, checkpoint={"version": 4}) == ([], False, {"version": 4})
 
 
+def test_cdc_deletes_only_the_keys_an_update_moved_rows_off(delta):
+    # One commit moves 1 to 2 and 2 to 3: key 1 left the table, but 2 is still a key (the row
+    # that was 1), so only 1 is deleted, before the version's updates. No pairing of preimage
+    # and postimage is needed, since the key is unique at the source.
+    path = str(delta("sales"))
+    write_deltalake(path, pa.table({"id": [1, 2, 4], "v": ["a", "b", "d"]}), configuration=FEED)
+    DeltaTable(path).update(predicate="id < 3", updates={"id": "id + 1"})
+    state = {"slot": "dr_slot_x", "lsn": None, "table": "sales", "checkpoint": {"version": 0}, "key_columns": ["id"]}
+    records = [(r.operation.value, r.data["id"], r.data["v"]) for r in _source().extract("sales", state)]
+    assert records[0] == ("DELETE", 1, "a")
+    assert sorted(records[1:]) == [("UPDATE", 2, "a"), ("UPDATE", 3, "b")]
+
+
+def test_cdc_compares_a_nested_key_by_its_json(delta):
+    # A struct key column comes as a dict, which can't be hashed: compared as its JSON text, an
+    # update that keeps the key is an update, and one that moves it deletes the old key.
+    path = str(delta("sales"))
+    keys = pa.array([{"a": 1}, {"a": 2}], pa.struct([("a", pa.int64())]))
+    write_deltalake(path, pa.table({"k": keys, "v": ["x", "y"]}), configuration=FEED)
+    DeltaTable(path).update(predicate="v = 'x'", updates={"v": "'xx'"})  # 1: the key kept
+    DeltaTable(path).update(predicate="v = 'y'", updates={"k": "named_struct('a', 3)"})  # 2: the key moved
+    state = {"slot": "dr_slot_x", "lsn": None, "table": "sales", "checkpoint": {"version": 0}, "key_columns": ["k"]}
+    records = [(r.operation.value, r.data["k"], r.data["v"]) for r in _source().extract("sales", state)]
+    assert records == [("UPDATE", '{"a":1}', "xx"), ("DELETE", '{"a":2}', "y"), ("UPDATE", '{"a":3}', "y")]
+
+
 def test_cdc_reads_the_table_whole_when_its_changes_are_gone(delta):
     path = delta("sales")
     write_deltalake(str(path), pa.table({"id": [1, 2, 3], "v": ["a", "b", "c"]}), configuration=FEED)  # 0

@@ -686,3 +686,118 @@ def test_without_the_key_in_the_identity_any_changed_column_counts(key):
     change = _update({"id": "1", "name": "new", "note": "n"}, {"id": "1", "name": "old", "note": "n"})
     records, _ = _parsed(key, change)
     assert [op for op, _ in records] == ["DELETE", "UPDATE"] * 3
+
+
+def test_a_value_a_view_fails_on_while_planning_names_no_value(pg_config):
+    # Postgres folds a view's constant expression while planning, which a named cursor's DECLARE
+    # does: the read fails before any row, its message quoting the value. A configuration error
+    # naming the condition, as a failure while fetching is.
+    import traceback
+
+    from ferryman.errors import PipelineConfigError
+
+    _exec(pg_config, "CREATE TABLE public.raw (id integer PRIMARY KEY)")
+    _exec(pg_config, "INSERT INTO public.raw VALUES (1)")
+    _exec(pg_config, "CREATE VIEW public.folded AS SELECT id, ('SECRET-' || '4714')::integer AS n FROM public.raw")
+    src = PostgresSource()
+    src.connect(pg_config)
+    try:
+        with pytest.raises(PipelineConfigError, match="invalid text representation") as failed:
+            list(src.extract("folded", None))
+    finally:
+        src.close()
+    assert "SECRET-4714" not in "".join(traceback.format_exception(failed.value))
+
+
+@pytest.mark.parametrize("cap", [None, 10], ids=["whole", "capped"])
+def test_a_watermark_whose_kind_the_column_cant_compare_with_names_no_value(pg_config, cap):
+    # The cursor column became text since a run stored an integer watermark: it casts to text
+    # alone, but `text >= integer` has no operator (UndefinedFunction, not a DataError), and the
+    # query Postgres quotes holds the watermark.
+    import traceback
+
+    from ferryman.errors import PipelineConfigError
+
+    _exec(pg_config, "CREATE TABLE public.retyped (id integer PRIMARY KEY, seq text)")
+    _exec(pg_config, "INSERT INTO public.retyped VALUES (1, 'a')")
+    state = {"cursor_column": "seq", "cursor_value": 987654321, "inclusive": True}
+    if cap:
+        state |= {"row_limit": cap, "key_columns": ["id"]}
+    src = PostgresSource()
+    src.connect(pg_config)
+    try:
+        with pytest.raises(PipelineConfigError, match="The watermark, a whole number, isn't a value of") as failed:
+            list(src.extract("retyped", state))
+    finally:
+        src.close()
+    assert "987654321" not in "".join(traceback.format_exception(failed.value))
+
+
+@pytest.mark.parametrize("cap", [None, 10], ids=["whole", "capped"])
+def test_a_view_that_fails_while_planning_isnt_blamed_on_a_good_watermark(pg_config, cap):
+    # A valid watermark is bound, or a capped read's first part binds none: the view's own cast
+    # fails at DECLARE, and restarting can't fix that, so the message names the view's condition.
+    from ferryman.errors import PipelineConfigError
+
+    _exec(pg_config, "CREATE TABLE public.raw2 (id integer PRIMARY KEY)")
+    _exec(pg_config, "INSERT INTO public.raw2 VALUES (1)")
+    _exec(pg_config, "CREATE VIEW public.folded2 AS SELECT id, ('SECRET-' || '4716')::integer AS n FROM public.raw2")
+    state = {"cursor_column": "id", "inclusive": True}
+    if cap:
+        state |= {"row_limit": cap, "key_columns": ["id"]}
+    else:
+        state["cursor_value"] = 0
+    src = PostgresSource()
+    src.connect(pg_config)
+    try:
+        with pytest.raises(PipelineConfigError, match="failed on a value it holds: invalid text representation"):
+            list(src.extract("folded2", state))
+    finally:
+        src.close()
+
+
+def test_a_cancel_while_the_watermark_is_checked_stops_the_read(pg_config, mocker):
+    # The heartbeat cancels once: one that lands on the watermark's check must stop the read,
+    # never be taken for a cast the check can't attempt, after which the read would start anyway.
+    import psycopg2.extensions
+
+    _exec(pg_config, "CREATE TABLE public.checked (id integer PRIMARY KEY, seq integer)")
+    _exec(pg_config, "INSERT INTO public.checked VALUES (1, 1)")
+    src = PostgresSource()
+    src.connect(pg_config)
+    real = src._conn
+
+    class Cursor:
+        def __init__(self, cur):
+            self._cur = cur
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            self._cur.close()
+
+        def execute(self, query, params=None):
+            if "CAST" in (query if isinstance(query, str) else query.as_string(real)):
+                raise psycopg2.extensions.QueryCanceledError("canceling statement due to user request")
+            return self._cur.execute(query, params)
+
+        def __getattr__(self, name):
+            return getattr(self._cur, name)
+
+    class Connection:
+        def cursor(self, *args, **kwargs):
+            return Cursor(real.cursor(*args, **kwargs)) if not args and not kwargs else real.cursor(*args, **kwargs)
+
+        def __getattr__(self, name):
+            return getattr(real, name)
+
+    src._conn = Connection()
+    read = mocker.spy(src, "_yield_rows")
+    try:
+        with pytest.raises(psycopg2.extensions.QueryCanceledError):
+            list(src.extract("checked", {"cursor_column": "seq", "cursor_value": 0, "inclusive": True}))
+    finally:
+        src._conn = real
+        src.close()
+    read.assert_not_called()

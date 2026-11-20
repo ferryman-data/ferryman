@@ -57,7 +57,7 @@
 
 - A folder with a `_delta_log` is read as the table, never as its Parquet files: its current rows, deletion vectors and column mapping included, its columns and types from the table's schema, and `_delta_version` (the table version read) in place of the file columns. Its partition folders aren't offered.
 - `INCREMENTAL` on a Delta table follows a column of the table, as on Postgres: any integer, decimal, float, text, date or timestamp column (such as `updated_at`), read from the last run's highest value on (`>=`, or `>` under `APPEND`), plus the rows where it is NULL. Files whose statistics rule a run's range out aren't opened. It needs a column the table's writers keep up to date, and deletes reach the destination only under `FULL_LOAD` with `HARD_DELETE` or `SOFT_DELETE`.
-- `CDC` reads a Delta table's change data feed: the first run reads the table whole and records its version, and each later run reads the changes after that version, deletes included. See [Delta CDC prerequisites](#delta-cdc-prerequisites).
+- `CDC` reads a Delta table's change data feed: the first run reads the table whole and records its version, and each later run reads the changes after that version, deletes included. An update that changes a row's key removes the old key at the destination. See [Delta CDC prerequisites](#delta-cdc-prerequisites).
 
 ### Reading Azure Cosmos DB
 

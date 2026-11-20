@@ -1,5 +1,6 @@
 import logging
 import re
+import threading
 from collections.abc import Iterable, Iterator
 from datetime import datetime, timedelta, timezone
 from functools import partial
@@ -8,7 +9,8 @@ from typing import Any
 from ferryman import cloud
 from ferryman.connectors.base import BaseSource, ExactDatetime, ExactTime, SourceSchema
 from ferryman.connectors.endpoints import check_endpoint
-from ferryman.connectors.sqlserver import _ALLOWED_DRIVERS, _DEFAULT_DRIVER, _qi, open_connection
+from ferryman.connectors.json_values import _kind
+from ferryman.connectors.sqlserver import _ALLOWED_DRIVERS, _DEFAULT_DRIVER, GuardedCursor, _qi, open_connection
 from ferryman.enums import Operation, ReadStrategy
 from ferryman.errors import PipelineConfigError
 from ferryman.records import Record
@@ -110,6 +112,17 @@ def _read_columns(described) -> list[tuple[str, str]]:
         (row[0], f"{row[1].lower()}(7)" if row[1].lower() in _FRACTIONAL_KEY_TYPES and row[5] == 7 else row[1])
         for row in described
     ]
+
+
+# SQL Server's errors for a value that doesn't convert that pyodbc raises as a ProgrammingError:
+# 8114, converting to a numeric type; 8115, an arithmetic overflow converting one.
+_VALUE_ERRORS = frozenset({"8114", "8115"})
+
+
+def _error_number(exc) -> str | None:
+    # SQL Server's error number, from the driver's message: "... (245) (SQLFetch)".
+    found = re.search(r"\((\d+)\) \(SQL\w+\)", str(exc.args[-1]) if exc.args else "")
+    return found.group(1) if found else None
 
 
 def _plain(dtype: str | None) -> str | None:
@@ -235,6 +248,23 @@ _CHAR_KEY_TYPES = frozenset({"char", "varchar", "nchar", "nvarchar"})
 _FRACTIONAL_KEY_TYPES = frozenset({"datetime2", "time", "datetimeoffset"})
 
 
+def _declared_type(dtype, char_len, precision, scale, dt_precision) -> str | None:
+    # The column's type as declared, from INFORMATION_SCHEMA's row: decimal(38,2), not decimal,
+    # which is decimal(18,0). None: a type that can't be paged on.
+    t = dtype.lower()
+    if t in _PLAIN_KEY_TYPES:
+        return t
+    if t in ("decimal", "numeric"):
+        return f"{t}({precision},{scale or 0})"
+    if t in _SIZED_KEY_TYPES and char_len not in (None, -1):
+        return f"{t}({char_len})"
+    if t in _FRACTIONAL_KEY_TYPES and dt_precision is not None:
+        return f"{t}({dt_precision})"
+    if t in ("timestamp", "rowversion"):
+        return "binary(8)"
+    return None
+
+
 def _key_cast(dtype, char_len, precision, scale, dt_precision, collation) -> str | None:
     # A key value is compared as the column's own declared type: a parameter compared as
     # some other type (a datetime2 against a datetime column) can sort a row before itself.
@@ -242,17 +272,8 @@ def _key_cast(dtype, char_len, precision, scale, dt_precision, collation) -> str
     # them through the database's code page, and a Greek key in a Latin1 database came back
     # as '???' and compared below every row. None: the column can't be paged on.
     t = dtype.lower()
-    if t in _PLAIN_KEY_TYPES:
-        target = t
-    elif t in ("decimal", "numeric"):
-        target = f"{t}({precision},{scale or 0})"
-    elif t in _SIZED_KEY_TYPES and char_len not in (None, -1):
-        target = f"{t}({char_len})"
-    elif t in _FRACTIONAL_KEY_TYPES and dt_precision is not None:
-        target = f"{t}({dt_precision})"
-    elif t in ("timestamp", "rowversion"):
-        target = "binary(8)"
-    else:
+    target = _declared_type(dtype, char_len, precision, scale, dt_precision)
+    if target is None:
         return None
     if t in _CHAR_KEY_TYPES and collation:
         return f"CAST(? COLLATE {collation} AS {target})"
@@ -454,7 +475,9 @@ class AzureSqlSource(BaseSource):
 
     def __init__(self) -> None:
         self._conn: Any = None
-        self._last_cursor = None
+        self._last_cursor: GuardedCursor | None = None
+        # Held by a cursor's close or cancel and by close(): see GuardedCursor.
+        self._cursor_lock = threading.Lock()
         self._schema = "dbo"
         self._page_size = _DEFAULT_PAGE_SIZE
         self._resume: dict | None = None
@@ -555,6 +578,23 @@ class AzureSqlSource(BaseSource):
         return described
 
     def extract(self, stream: str, state: dict | None) -> Iterator[Record]:
+        import pyodbc
+
+        try:
+            yield from self._extract(stream, state)
+        except (pyodbc.DataError, pyodbc.ProgrammingError) as exc:
+            # The source's own query failed on a value it holds (a view's CONVERT): SQL Server's
+            # message quotes it. Its error number and where, never the value; no retry changes it.
+            # A conversion fails as a DataError, or for some types as a ProgrammingError (8114).
+            number = _error_number(exc)
+            if isinstance(exc, pyodbc.ProgrammingError) and number not in _VALUE_ERRORS:
+                raise
+            raise PipelineConfigError(
+                f"Reading {stream} failed on a value it holds (SQL Server error {number}). Correct the row, or "
+                "the view's definition, at the source"
+            ) from None
+
+    def _extract(self, stream: str, state: dict | None) -> Iterator[Record]:
         if state is not None and "checkpoint" in state:
             yield from self._extract_changes(stream, state)
             return
@@ -564,6 +604,16 @@ class AzureSqlSource(BaseSource):
         columns = _read_columns(described)
         select_columns = self._select_columns(columns)
         params: list = []
+        if state and state.get("cursor_value") is not None:
+            column, value = state["cursor_column"], state["cursor_value"]
+            refused = PipelineConfigError(
+                f"The watermark, {_kind(value)}, isn't a value of {schema_name}.{table}'s {column}"
+            )
+            try:
+                bound = _cursor_param(value, _plain(dict(columns).get(column)))
+            except ValueError:
+                raise refused from None
+            self._check_fits(described, [(column, bound)], refused)
         if state and state.get("row_limit"):
             yield from self._extract_capped(stream, schema_name, table, described, select_columns, state)
             return
@@ -616,6 +666,34 @@ class AzureSqlSource(BaseSource):
             columns=select_columns,
         )
         yield from self._extract_one_query(stream, query, params, _exact_columns(select_columns))
+
+    def _check_fits(self, described, checks, refused: PipelineConfigError) -> None:
+        # A watermark, or a capped run's position, that its column can no longer take (its type
+        # changed since) is the user's to fix, never retried; and SQL Server's own error quotes
+        # the value, a row's, which goes out in alerts. So each (column, value bound as the read
+        # binds it) is cast to the column's declared type first. A type the check can't name, or
+        # cast to, leaves the read to go on as before.
+        import pyodbc
+
+        rows = {row[0]: row for row in described}
+        cur = self._cursor()
+        try:
+            for column, bound in checks:
+                row = rows.get(column)
+                if bound is None or row is None:
+                    continue
+                target = _declared_type(row[1], row[2], row[3], row[4], row[5]) or row[1].lower()
+                if not re.fullmatch(r"[a-z0-9_ ]+(\(\d+(,\d+)?\))?", target):
+                    continue
+                try:
+                    fits = cur.execute(f"SELECT CASE WHEN TRY_CAST(? AS {target}) IS NULL THEN 0 ELSE 1 END", bound)
+                    fit = fits.fetchone()[0]
+                except pyodbc.ProgrammingError:
+                    continue
+                if not fit:
+                    raise refused
+        finally:
+            cur.close()
 
     def _select_columns(self, columns, also=()) -> list | None:
         # What a read selects: only the columns the pipeline copies, when it names them, so a
@@ -908,11 +986,21 @@ class AzureSqlSource(BaseSource):
         if resume is not None:
             # The bookmark as the page reported it: exact text for the fractional types, bound as
             # the pager binds it (back through a datetime, .1234567 is .123456 and the run reads
-            # the same rows again, forever); the rest as a watermark is.
-            last = [
-                v if v is None or types[n].lower() in _FRACTIONAL_KEY_TYPES else _cursor_param(v, types[n])
-                for n, v in zip(names, [resume["cursor"], *resume["key"]])
-            ]
+            # the same rows again, forever); the rest as a watermark is. Checked as the watermark
+            # is: a key column whose type changed can't take it.
+            values = [resume["cursor"], *resume["key"]]
+            refused = PipelineConfigError(
+                f"Where the last capped run stopped ({', '.join(_kind(v) for v in values)}) isn't a value of "
+                f"{schema_name}.{table}'s {', '.join(names)}: restart the pipeline from the beginning"
+            )
+            try:
+                last = [
+                    v if v is None or types[n].lower() in _FRACTIONAL_KEY_TYPES else _cursor_param(v, types[n])
+                    for n, v in zip(names, values)
+                ]
+            except ValueError:
+                raise refused from None
+            self._check_fits(described, list(zip(names, last)), refused)
         limit = state["row_limit"]
         exact = _exact_columns(select_columns)
         paged = self._has_index_ordered_by(schema_name, table, names)
@@ -996,7 +1084,7 @@ class AzureSqlSource(BaseSource):
 
     def _cursor(self):
         # Every statement runs on the newest cursor, which is the one cancel() interrupts.
-        self._last_cursor = self._conn.cursor()
+        self._last_cursor = GuardedCursor(self._conn.cursor(), self._cursor_lock)
         return self._last_cursor
 
     def cancel(self) -> None:
@@ -1008,5 +1096,6 @@ class AzureSqlSource(BaseSource):
 
     def close(self) -> None:
         if self._conn is not None:
-            self._conn.close()
+            with self._cursor_lock:
+                self._conn.close()
             self._conn = None

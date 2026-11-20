@@ -6,6 +6,7 @@
 import json
 import math
 import re
+import time
 import traceback
 import uuid
 from dataclasses import dataclass
@@ -38,10 +39,18 @@ class Target:
     staging_tables: Any  # () -> names of staging tables left in the database
     abandon: Any  # () -> leaves STAGING as a run that died would, held by nothing
     text: Any  # (table, column) -> its values as the database renders them, as text, sorted
+    stall: Any  # (table) -> (release, blocked): a write to the final table waits for a lock until released; or None
 
 
 # Where a destination differs, on purpose: case -> (outcome, why). Read by the cases below.
 OUTCOMES: dict[str, dict[str, tuple[Any, str]]] = {
+    # What cancel() from another thread stops: the statement a merge waits in, rolled back, or the
+    # write before its next staged batch.
+    "cancel": {
+        "postgres": ("call", "libpq's cancel fails the waiting statement, and its transaction rolls back"),
+        "azuresql": ("call", "SQLCancel on the statement; its transaction rolls back"),
+        "delta": ("staging", "a merge or rewrite under way can't be interrupted: seen before each staged batch"),
+    },
     # Keys differing only in case or in trailing spaces: how many rows `a`, `A` and `a ` make.
     "keys": {
         "postgres": (3, "text keys compare exactly"),
@@ -61,6 +70,16 @@ OUTCOMES: dict[str, dict[str, tuple[Any, str]]] = {
         "delta": ("a\x00b", "a string holds it"),
     },
 }
+
+
+def _until(check, timeout=10.0) -> bool:
+    # Polls check() until it holds or the time is up: a thread has reached a wait no event marks.
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if check():
+            return True
+        time.sleep(0.05)
+    return False
 
 
 def _outcome(case: str, target: Target):
@@ -120,6 +139,23 @@ def _postgres(request) -> Target:
     def ident(name):
         return '"' + name.replace('"', '""') + '"'
 
+    def stall(table):
+        # Another session holds the table: a write waits for its lock, seen as one not granted.
+        conn = psycopg2.connect(**config)
+        conn.cursor().execute(f"LOCK TABLE public.{ident(table)} IN ACCESS EXCLUSIVE MODE")
+
+        def release():
+            conn.rollback()
+            conn.close()
+
+        def waiting():
+            [(n,)] = query(
+                "SELECT count(*) FROM pg_locks WHERE NOT granted AND relation = %s::regclass", f"public.{ident(table)}"
+            )
+            return n > 0
+
+        return release, lambda timeout: _until(waiting, timeout)
+
     return Target(
         name="postgres",
         kind=PostgresDestination,
@@ -140,6 +176,7 @@ def _postgres(request) -> Target:
         },
         stamp=lambda table, rid: query(f"SELECT _extracted_at FROM public.{ident(table)} WHERE id = %s", rid)[0][0],
         abandon=lambda: _left_by_a_closed_run(connect),
+        stall=stall,
         staging_tables=lambda: {
             r[0]
             for r in query(
@@ -160,13 +197,16 @@ def _azuresql(request) -> Target:
 
     schema = f"c_{uuid.uuid4().hex[:12]}"
 
-    def query(sql, *params):
-        conn = pyodbc.connect(
+    def open_(autocommit=True):
+        return pyodbc.connect(
             "DRIVER={ODBC Driver 18 for SQL Server};"
             f"SERVER={base['server']},{base['port']};DATABASE={base['database']};"
             f"UID={base['user']};PWD={{{base['password']}}};Encrypt=no;TrustServerCertificate=yes;",
-            autocommit=True,
+            autocommit=autocommit,
         )
+
+    def query(sql, *params):
+        conn = open_()
         try:
             cur = conn.cursor()
             cur.execute(sql, *params)
@@ -187,6 +227,22 @@ def _azuresql(request) -> Target:
 
     def ident(name):
         return "[" + name.replace("]", "]]") + "]"
+
+    def stall(table):
+        # Another session holds the table: a write waits for its lock, seen as a request it blocks.
+        conn = open_(autocommit=False)
+        holder = conn.cursor().execute("SELECT @@SPID").fetchone()[0]
+        conn.cursor().execute(f"SELECT TOP 1 1 FROM {schema}.{ident(table)} WITH (TABLOCKX, HOLDLOCK)").fetchall()
+
+        def release():
+            conn.rollback()
+            conn.close()
+
+        def waiting():
+            [(n,)] = query("SELECT COUNT(*) FROM sys.dm_exec_requests WHERE blocking_session_id = ?", holder)
+            return n > 0
+
+        return release, lambda timeout: _until(waiting, timeout)
 
     return Target(
         name="azuresql",
@@ -213,6 +269,7 @@ def _azuresql(request) -> Target:
             rid,
         )[0][0],
         abandon=lambda: _left_by_a_closed_run(connect),
+        stall=stall,
         staging_tables=lambda: {
             r[0]
             for r in query(
@@ -270,6 +327,7 @@ def _delta(request) -> Target:
         marked=lambda table: {r["id"] for r in table_rows(table) if r["_deleted_at"] is not None},
         stamp=lambda table, rid: next(r["_extracted_at"] for r in table_rows(table) if r["id"] == rid),
         abandon=abandon,
+        stall=None,
         staging_tables=stagings,
     )
 
@@ -405,6 +463,36 @@ def test_names_that_need_quoting_are_written_as_named(target):
     assert target.rows("Odd.Table-1", ["id", *names]) == [(1, *names)]
 
 
+def _longest(target, letter: str) -> str:
+    # A name at the destination's limit, made of characters wider than one unit, so a limit counted
+    # in the wrong units cuts it: Postgres counts UTF-8 bytes (é is two), SQL Server UTF-16 units
+    # (an emoji is two). A destination with none (Delta: its folder rule, ASCII up to 1,024
+    # characters, is the table's) takes a long one.
+    kind = target.kind
+    if kind.max_name_bytes:
+        name = "é" * ((kind.max_name_bytes - 1) // 2)
+        name += letter * (kind.max_name_bytes - len(name.encode()))
+        assert len(name.encode()) == kind.max_name_bytes
+        return name
+    if kind.max_name_chars:
+        name = "\U0001f600" + letter * (kind.max_name_chars - 2)
+        assert len(name.encode("utf-16-le")) // 2 == kind.max_name_chars
+        return name
+    return letter * 200
+
+
+def test_names_at_the_length_limit_are_written_whole(target):
+    # A table and a column named at the limit that pre-flight enforces (validation.check_name_lengths):
+    # written and found again whole, the names a destination derives from them (its key's index, its
+    # staging) included, on a second run as on the first.
+    table, column = _longest(target, "t"), _longest(target, "c")
+    schema = SourceSchema(stream="t", columns={"id": "integer", column: "text"})
+    _load(target, [_rec({"id": 1, column: "x"})], schema, table=table)
+    _load(target, [_rec({"id": 1, column: "y"}), _rec({"id": 2, column: "z"})], schema, table=table)
+    assert column in target.columns(table)
+    assert target.rows(table, ["id", column]) == [(1, "y"), (2, "z")]
+
+
 # Values ---------------------------------------------------------------------------------------------
 
 
@@ -499,9 +587,9 @@ def test_a_value_that_doesnt_fit_its_column_fails_without_naming_the_value(targe
         _load(target, [_rec({"id": 1, "n": value})], schema)
     assert value not in str(failed.value)
     assert str(failed.value).startswith("A value of column n doesn't fit the destination column's type")
-    # The run stores its whole traceback (executor: traceback.format_exc()), which stays in Ferryman
-    # and may hold a value; what leaves, in alerts, is its headline, which must not.
-    assert value not in headline("".join(traceback.format_exception(failed.value)))
+    # The run stores its whole traceback (executor: traceback.format_exc()), shown on the run's page
+    # and readable through the API: the driver's error, which quotes the value, isn't chained into it.
+    assert value not in "".join(traceback.format_exception(failed.value))
 
 
 def test_a_value_that_reads_like_another_column_still_names_its_own(target):
@@ -548,6 +636,47 @@ def test_a_staging_table_no_run_holds_is_cleaned_up(target):
     finally:
         cleaner.close()
     assert STAGING not in target.staging_tables()
+
+
+def test_cancel_from_another_thread_stops_a_write_and_keeps_the_table(target):
+    # What the heartbeat does to a run past its time limit or whose claim is gone (on_lost): the
+    # write fails, and the final table is as it was.
+    import threading
+
+    _load(target, [_rec({"id": 1, "name": "a"})])
+    dest = target.connect()
+    try:
+        changes = dest.prepare_staging_table(STAGING, "t", SCHEMA, PK)
+        if _outcome("cancel", target) == "staging":
+            dest.cancel()
+            with pytest.raises(RuntimeError, match="canceled"):
+                dest.write_staging(STAGING, iter([_rec({"id": 1, "name": "b"})]))
+        else:
+            dest.write_staging(STAGING, iter([_rec({"id": 1, "name": "b"}), _rec({"id": 2, "name": "c"})]))
+            failed: list = []
+
+            def merge():
+                try:
+                    dest.merge_to_final(STAGING, "t", PK, WriteMode.MERGE, DeleteStrategy.IGNORE, refill=changes.refill)
+                except Exception as exc:
+                    failed.append(exc)
+
+            release, blocked = target.stall("t")
+            thread = threading.Thread(target=merge)
+            try:
+                thread.start()
+                # Canceled only once the merge waits on the lock: a cancel before any statement
+                # is active stops nothing, and the merge would finish once released.
+                assert blocked(10), "the merge never reached the stall"
+                dest.cancel()
+            finally:
+                release()
+            thread.join(15)
+            assert not thread.is_alive(), "the merge went on after cancel"
+            assert failed
+    finally:
+        dest.close()
+    assert target.rows("t", ["id", "name"]) == [(1, "a")]
 
 
 def test_every_destination_is_in_this_suite():
