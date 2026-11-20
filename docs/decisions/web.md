@@ -1053,3 +1053,11 @@ All five findings were real.
 - **Titles** on new, edit and detail pages sat 2px lower than on list pages; all now use `.titles`.
 - **Checked:** lint, format, `npm test` (1,368), `npm run build`, `npm run e2e` (36: 35 in the full run and `catalog.spec.ts` alone). That spec failed in the full run because its `getByRole('link', { name: 'Catalog' })` also matched Overview's links to a pipeline named "Product catalog" in the stack's demo data; it passes once other runs fill Overview. The spec's locator wants `exact: true`; left for the owner. Each change was looked at in Chromium at 1440, and the pinned bar at 390.
 - **Seen and left:** the restart dialog's "Start from" is still radios with descriptions (a dialog, 460px wide); the pipeline edit page's loading skeleton doesn't draw the three headings; the audit log's native date inputs.
+
+## Review of #444 (Copilot): Refresh asks for the connections again, and the wizard's two required fields say so to assistive tech (2026-11-20)
+
+- **Refresh on an empty Pipelines list** read only the pipelines. The connections were asked for once, by an effect whose inputs (the list being empty, the permission) never changed afterwards, so connections added in another tab left New pipeline blocked until a reload. Refresh now asks for both.
+- **The cursor and the key lost their required state for a screen reader.** The asterisk that replaced the "Required" chip is `aria-hidden`, and neither field had a control that took `required`, which the rule written in the same change asks for: the cursor is a `Select` (a button, which has no `required`), the key a table of boxes.
+  - `Select` takes `required` and sets `aria-required` on its combobox.
+  - The key's label says " (required)" in visually hidden text. Not `required` on the boxes: that would say every column must be ticked.
+- **Checked** by unit tests only; not heard in a screen reader.
