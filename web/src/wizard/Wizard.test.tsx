@@ -2157,9 +2157,9 @@ describe('Wizard destination target', () => {
 
     await waitFor(() => expect(nextButton().disabled).toBe(false))
     fireEvent.click(screen.getByText('Next'))
-    await screen.findByText('Columns & key')
+    await screen.findByRole('heading', { name: 'Columns & key' })
     await pickKeyAndGoOn()
-    await screen.findByText('Behavior')
+    await screen.findByRole('heading', { name: 'Behavior' })
     await waitFor(() => expect(nextButton().disabled).toBe(false))
     fireEvent.click(screen.getByText('Next'))
     const summaryNames = [...document.querySelectorAll('.summary dt')].find((d) => d.textContent === 'Names')
