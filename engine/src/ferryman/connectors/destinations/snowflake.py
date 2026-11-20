@@ -1,5 +1,6 @@
 import json
 import logging
+import math
 import os
 import re
 import tempfile
@@ -13,6 +14,7 @@ from ferryman.connectors.base import (
     BaseDestination,
     CatalogColumn,
     CatalogTable,
+    JsonText,
     SchemaChanges,
     SourceSchema,
     TableDescription,
@@ -45,6 +47,14 @@ _KEPT = "DataRoute: kept"
 # type here, whatever an account's largest is.
 _MAX_VARCHAR = 16_777_216
 _MAX_BINARY = 8_388_608
+# A NUMBER's scale is at most 37, its precision 38 (measured: NUMBER(38,38) is refused).
+_MAX_PRECISION = 38
+_MAX_SCALE = 37
+# How much a run stages on the worker's disk before uploading it: each PUT and COPY is a round trip
+# of a second or more, so a batch of rows each (FERRYMAN_BATCH_SIZE, 1,000 by default) made a large
+# load thousands of them.
+_SPOOL_BYTES = 64 * 1024 * 1024
+_INTEGER_TYPES = ("smallint", "integer", "bigint")
 
 
 def _qi(name: str) -> str:
@@ -62,14 +72,19 @@ def _target_type(pg_type: str) -> str:
     t = pg_type.strip().lower()
     if t.endswith("[]") or t in ("json", "jsonb"):
         return "VARIANT"
-    if t in ("smallint", "integer", "bigint"):
+    if t in _INTEGER_TYPES:
         return "NUMBER(38,0)"
     if t.startswith(("numeric", "decimal")):
-        p = [int(x) for x in re.findall(r"\d+", t)]
-        if not p:
+        declared = _numeric(t)
+        if declared is None:
             return "NUMBER(38,18)"
-        precision, scale = min(p[0], 38), p[1] if len(p) > 1 else 0
-        return f"NUMBER({precision},{min(scale, precision)})"
+        p, s = declared
+        if s < 0:
+            # Postgres rounds to tens or hundreds before the point: p - s digits, all whole.
+            return f"NUMBER({min(p - s, _MAX_PRECISION)},0)"
+        # A scale past the precision (Postgres allows numeric(3,5)) needs that many digits.
+        precision = min(max(p, s), _MAX_PRECISION)
+        return f"NUMBER({precision},{min(s, _MAX_SCALE, precision)})"
     if t in ("real", "double precision"):
         return "FLOAT"
     if t == "boolean":
@@ -85,6 +100,15 @@ def _target_type(pg_type: str) -> str:
     if t == "bytea":
         return "BINARY"
     return "VARCHAR"
+
+
+def _numeric(pg_type: str) -> tuple[int, int] | None:
+    # A numeric's declared (precision, scale), the scale signed (Postgres allows numeric(5,-2)),
+    # or None when it declares neither.
+    found = [int(x) for x in re.findall(r"-?\d+", pg_type)]
+    if not found:
+        return None
+    return found[0], found[1] if len(found) > 1 else 0
 
 
 def _base(sftype: str) -> str:
@@ -180,6 +204,126 @@ def _text(value) -> str | None:
     if isinstance(value, (list, dict)):
         return json.dumps(value, default=str)
     return str(value)
+
+
+def _json(value) -> str:
+    # A value inside a VARIANT, as JSON text: a decimal a number with every digit (json.dumps made
+    # it a string), a JsonText the document itself (it made it a string holding the document).
+    if value is None:
+        return "null"
+    if isinstance(value, JsonText):
+        return str(value)
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, Decimal):
+        return format(value, "f") if value.is_finite() else json.dumps(str(value))
+    if isinstance(value, float):
+        # JSON has no NaN or infinity: their names, as strings.
+        return repr(value) if math.isfinite(value) else json.dumps(repr(value))
+    if isinstance(value, (list, tuple)):
+        return "[" + ",".join(_json(v) for v in value) + "]"
+    if isinstance(value, dict):
+        return "{" + ",".join(f"{json.dumps(str(k))}:{_json(v)}" for k, v in value.items()) + "}"
+    return json.dumps(_text(value))
+
+
+def _element(raw: str, element_type: str):
+    # One element of a Postgres array literal, as the Python value a snapshot reads.
+    if element_type in _INTEGER_TYPES:
+        return int(raw)
+    if element_type.startswith(("numeric", "decimal")):
+        return Decimal(raw)
+    if element_type in ("real", "double precision"):
+        return float(raw)
+    if element_type == "boolean":
+        return raw in ("t", "true")
+    if element_type in ("json", "jsonb"):
+        return JsonText(raw)
+    return raw
+
+
+def _pg_array(text: str, element_type: str) -> list:
+    # A Postgres array literal ({1,2}, {{"a b",NULL}}), which CDC carries where a snapshot reads a
+    # list. ValueError when it isn't one.
+    s = text.strip()
+    if s.startswith("["):  # explicit bounds: [0:1]={1,2}
+        s = s[s.index("=") + 1 :]
+    pos = 0
+
+    def parse() -> list:
+        nonlocal pos
+        if s[pos] != "{":
+            raise ValueError("not an array")
+        pos += 1
+        out: list = []
+        if s[pos] == "}":
+            pos += 1
+            return out
+        while True:
+            if s[pos] == "{":
+                out.append(parse())
+            elif s[pos] == '"':
+                pos += 1
+                chars = []
+                while s[pos] != '"':
+                    if s[pos] == "\\":
+                        pos += 1
+                    chars.append(s[pos])
+                    pos += 1
+                pos += 1
+                out.append(_element("".join(chars), element_type))
+            else:
+                start = pos
+                while s[pos] not in ",}":
+                    pos += 1
+                raw = s[start:pos].strip()
+                out.append(None if raw.upper() == "NULL" else _element(raw, element_type))
+            if s[pos] == ",":
+                pos += 1
+            elif s[pos] == "}":
+                pos += 1
+                return out
+            else:
+                raise ValueError("not an array")
+
+    try:
+        result = parse()
+    except (IndexError, ArithmeticError) as exc:
+        raise ValueError("not an array") from exc
+    if s[pos:].strip():
+        raise ValueError("not an array")
+    return result
+
+
+def _staged(column: str, value, pg_type: str) -> str | None:
+    # A source value as the text its staging column holds, by the source column's type. CDC carries
+    # some values as Postgres's text where a snapshot reads Python's: an array as its literal, a
+    # bytea as \x and its hex.
+    t = pg_type.strip().lower()
+    if value is None:
+        text = None
+    elif t in ("json", "jsonb"):
+        text = value if isinstance(value, str) else _json(value)
+    elif t.endswith("[]"):
+        if isinstance(value, str) and not isinstance(value, JsonText):
+            try:
+                value = _pg_array(value, t[:-2])
+            except (ValueError, ArithmeticError):
+                raise PipelineConfigError(f"A value of column {column} isn't a {pg_type} array") from None
+        text = value if isinstance(value, JsonText) else _json(value)
+    elif t == "bytea" and isinstance(value, str) and value.startswith("\\x"):
+        text = value[2:]
+    else:
+        text = _text(value)
+    if text is not None:
+        # Checked here: a COPY that fails on one names no column, and is retried.
+        if t == "bytea" and len(text) // 2 > _MAX_BINARY:
+            raise PipelineConfigError(f"A value of column {column} is larger than Snowflake's {_MAX_BINARY} bytes")
+        if len(text) > _MAX_VARCHAR // 4 and len(text.encode()) > _MAX_VARCHAR:
+            raise PipelineConfigError(f"A value of column {column} is larger than Snowflake's {_MAX_VARCHAR} bytes")
+    return text
 
 
 def _private_key(text: str, passphrase: str | None) -> bytes:
@@ -339,6 +483,8 @@ class SnowflakeDestination(BaseDestination):
         # Per staging table: where it merges to, the source columns and their names in the
         # table, the temporary stage its files go through and the next row's sequence.
         self._stages: dict[str, dict] = {}
+        self._canceled = False
+        self._latest_ident = ""
 
     # Names -------------------------------------------------------------------------------------
 
@@ -361,7 +507,13 @@ class SnowflakeDestination(BaseDestination):
         seen: dict[str, str] = {}
         for column in columns:
             out = upper_snake(column)
-            if out is None:
+            if len(column) > MAX_NAME_CHARS:
+                # Staged under its own name, which Snowflake refuses past its limit.
+                problems.append(
+                    f"Column {column[:30]}… is {len(column)} characters, more than Snowflake's {MAX_NAME_CHARS}: "
+                    f"leave it out"
+                )
+            elif out is None:
                 problems.append(
                     f"Column {column} has no upper snake case form (Snowflake's unquoted names are ASCII letters, "
                     f"digits and underscores): set the pipeline's names to as in the source"
@@ -388,8 +540,8 @@ class SnowflakeDestination(BaseDestination):
         for name, src_type in columns.items():
             target = _target_type(src_type)
             if _base(target) == "NUMBER" and src_type.strip().lower().startswith(("numeric", "decimal")):
-                digits = [int(x) for x in re.findall(r"\d+", src_type)]
-                if not digits or (len(digits) > 1 and digits[1] > _params(target)[1]):
+                declared = _numeric(src_type.strip().lower())
+                if declared is None or declared[1] > _params(target)[1]:
                     out.append(data_loss(name, DataLossKind.NUMERIC_ROUNDED, src_type, target, name in key))
         return out
 
@@ -461,6 +613,8 @@ class SnowflakeDestination(BaseDestination):
     def cancel(self) -> None:
         # Safe from another thread (the connector's connections may be shared between threads):
         # every query of this session stops, and the call the run's thread is in raises.
+        # Staged rows wait on the worker's disk between uploads, so a run also stops before its next.
+        self._canceled = True
         conn = self._conn
         if conn is None or conn.session_id is None:
             return
@@ -470,6 +624,8 @@ class SnowflakeDestination(BaseDestination):
             log.warning("Could not cancel the Snowflake session's queries", exc_info=True)
 
     def close(self) -> None:
+        for info in self._stages.values():
+            self._discard_spool(info)
         if self._conn is not None:
             try:
                 self._conn.close()
@@ -538,7 +694,12 @@ class SnowflakeDestination(BaseDestination):
     def _columns(self, schema: str, table: str) -> dict[str, dict]:
         described = self._describe(schema, table) or []
         return {
-            row[0]: {"type": _normalized(row[1]), "nullable": row[3] == "Y", "comment": row[9] or ""}
+            row[0]: {
+                "type": _normalized(row[1]),
+                "nullable": row[3] == "Y",
+                "pk": row[5] == "Y",
+                "comment": row[9] or "",
+            }
             for row in described
             if row[2] == "COLUMN"
         }
@@ -557,7 +718,8 @@ class SnowflakeDestination(BaseDestination):
         type_change: TypeChangePolicy = TypeChangePolicy.STOP,
     ) -> SchemaChanges:
         for column in current_schema.columns:
-            if column.startswith("_dr_"):
+            # Any case: Snowflake holds the unquoted staging columns in upper case (_DR_SEQ).
+            if column.lower().startswith("_dr_"):
                 raise PipelineConfigError(
                     f"source has a column named {column}; the _dr_ prefix is reserved for Ferryman's staging columns"
                 )
@@ -591,8 +753,13 @@ class SnowflakeDestination(BaseDestination):
         self._stages[staging_table] = {
             "stage": stage,
             "columns": list(current_schema.columns),
+            "types": dict(current_schema.columns),
             "names": names,
             "seq": 0,
+            # The file being written on the worker's disk, its size, and how many are uploaded.
+            "spool": None,
+            "spooled": 0,
+            "uploaded": 0,
         }
 
         existing = self._columns(schema, table)
@@ -620,12 +787,21 @@ class SnowflakeDestination(BaseDestination):
             name = names[column]
             target = _target_type(src_type)
             if name not in existing:
+                kept = self._kept_for(existing, name)
+                if kept is not None:
+                    # A rebuild stopped between renaming the old column and adding the new: finished.
+                    self._add_refilling(final, name, target)
+                    changes.append({"column": name, "change": "kept_as", "to": target, "kept_as": kept})
+                    continue
                 self._run(f"ALTER TABLE {final} ADD COLUMN {_qi(name)} {target}")
                 changes.append({"column": name, "change": "added", "to": target})
                 continue
             current = existing[name]["type"]
             if current == target or _widening(target, current):
-                # The same type, or one that already holds every value of the source's.
+                # The same type, or one that already holds every value of the source's. A rebuild that
+                # marked the column and stopped before renaming it leaves its mark: cleared.
+                if existing[name]["comment"].startswith(_KEPT):
+                    self._run(f"ALTER TABLE {final} ALTER COLUMN {_qi(name)} UNSET COMMENT")
                 continue
             if _widening(current, target):
                 self._run(f"ALTER TABLE {final} ALTER COLUMN {_qi(name)} SET DATA TYPE {target}")
@@ -633,6 +809,14 @@ class SnowflakeDestination(BaseDestination):
                 continue
             changes.append(self._rebuild(schema, table, name, current, target, pk, type_change, set(names.values())))
         now = self._columns(schema, table)
+        replaced = self._take_key(schema, table, now, pk)
+        if replaced:
+            changes.append(replaced)
+        # Nullable but for the key and _extracted_at: a NOT NULL left by an earlier key, a kept
+        # column or the table's maker fails every row without a value there.
+        for c, info in now.items():
+            if not info["nullable"] and c not in pk and c != ts:
+                self._run(f"ALTER TABLE {final} ALTER COLUMN {_qi(c)} DROP NOT NULL")
         mapped = set(names.values())
         refill = [n for n in mapped if now.get(n, {}).get("comment", "").startswith(_REFILLING)]
         not_in_source = [
@@ -640,16 +824,52 @@ class SnowflakeDestination(BaseDestination):
             for c, info in now.items()
             if c not in mapped and c not in (ts, deleted) and not info["comment"].startswith(_KEPT)
         ]
-        # A column the source no longer sends must accept NULL, or every insert fails on it.
-        for c in not_in_source:
-            if not now[c]["nullable"] and c not in pk:
-                self._run(f"ALTER TABLE {final} ALTER COLUMN {_qi(c)} DROP NOT NULL")
         return SchemaChanges(changes=changes, refill=refill, not_in_source=not_in_source)
+
+    def _take_key(self, schema, table, columns, pk) -> dict | None:
+        # Declares the pipeline's key, which Snowflake doesn't enforce, once the table holds no two
+        # rows with one value of it; the declared key is what says a table was checked, so a table
+        # whose key already is the pipeline's is never scanned. Returns the change when it replaced
+        # another key.
+        declared = [c for c, info in columns.items() if info["pk"]]
+        if not pk or set(declared) == set(pk):
+            return None
+        final = self._ident(schema, table)
+        keyed = " AND ".join(f"{_qi(c)} IS NOT NULL" for c in pk)
+        group = ", ".join(_qi(c) for c in pk)
+        doubled = self._count(
+            f"SELECT COUNT(*) FROM (SELECT 1 FROM {final} WHERE {keyed} GROUP BY {group} HAVING COUNT(*) > 1)"
+        )
+        if doubled:
+            # Snowflake's MERGE would update every such row and the rest would stay: never a value.
+            raise PipelineConfigError(
+                f"{schema}.{table} has {doubled} values of the key ({', '.join(pk)}) held by more than one row: "
+                f"remove the extra rows, or choose a key that is unique there"
+            )
+        if declared:
+            self._run(f"ALTER TABLE {final} DROP PRIMARY KEY")
+        self._run(f"ALTER TABLE {final} ADD PRIMARY KEY ({group})")
+        if not declared:
+            return None
+        return {"column": ", ".join(pk), "change": "key_replaced", "from": ", ".join(declared), "to": ", ".join(pk)}
+
+    @staticmethod
+    def _kept_for(columns, name: str) -> str | None:
+        # The column a rebuild of `name` renamed, found by the mark it put on it first.
+        mark = f"{_KEPT}: the values of {name} before its type changed from "
+        return next((c for c, info in columns.items() if info["comment"].startswith(mark)), None)
+
+    def _add_refilling(self, final: str, name: str, target: str) -> None:
+        # Added with its mark in one statement, so no state has the column without it.
+        refilling = f"{_REFILLING} from the source after its type changed; cleared by the next run that fills it."
+        self._run(f"ALTER TABLE {final} ADD COLUMN IF NOT EXISTS {_qi(name)} {target} COMMENT {_literal(refilling)}")
 
     def _rebuild(self, schema, table, name, current, target, pk, type_change, incoming) -> dict:
         # Snowflake converts a column in place only to a wider type of the same kind (above), so a
         # rebuild always keeps the old column under another name and adds the new one, marked to
-        # be refilled from a full read.
+        # be refilled from a full read. Each DDL statement commits alone, so each step leaves a
+        # state the next run finishes from: the old column is marked before it is renamed, and the
+        # new one is added with its mark (_reconcile, _kept_for).
         if type_change != TypeChangePolicy.REBUILD:
             raise PipelineConfigError(
                 f"Incompatible type change for {schema}.{table}.{name}: {current} -> {target} "
@@ -664,54 +884,85 @@ class SnowflakeDestination(BaseDestination):
             )
         final = self._ident(schema, table)
         kept = _kept_name(name, set(self._columns(schema, table)) | incoming, self._upper())
-        self._run(f"ALTER TABLE {final} RENAME COLUMN {_qi(name)} TO {_qi(kept)}")
         why = f"{_KEPT}: the values of {name} before its type changed from {current} to {target}."
-        self._run(f"ALTER TABLE {final} ALTER COLUMN {_qi(kept)} COMMENT {_literal(why)}")
-        self._run(f"ALTER TABLE {final} ADD COLUMN {_qi(name)} {target}")
-        refilling = f"{_REFILLING} from the source after its type changed; cleared by the next run that fills it."
-        self._run(f"ALTER TABLE {final} ALTER COLUMN {_qi(name)} COMMENT {_literal(refilling)}")
+        self._run(f"ALTER TABLE {final} ALTER COLUMN {_qi(name)} COMMENT {_literal(why)}")
+        self._run(f"ALTER TABLE {final} RENAME COLUMN {_qi(name)} TO {_qi(kept)}")
+        self._add_refilling(final, name, target)
         return {"column": name, "change": "kept_as", "from": current, "to": target, "kept_as": kept}
 
     def write_staging(self, staging_table: str, records: Iterator[Record]) -> None:
+        # Rows go to a JSON Lines file on the worker's disk, every value text or null, so nothing is
+        # typed until the merge, which converts each column to its type (as SQL Server's text
+        # staging). A file is uploaded once it holds _SPOOL_BYTES, and the merge copies them all
+        # into the staging table (_flush).
+        if self._canceled:
+            raise RuntimeError("The Snowflake write was canceled")
         info = self._stages[staging_table]
         columns: list[str] = info["columns"]
-        records = iter(records)
-        first = next(records, None)
-        if first is None:
-            return
-        # One file a batch, as JSON Lines: every value is text or null, so nothing is typed until
-        # the merge, which converts each column to its type (as SQL Server's text staging).
-        fd, path = tempfile.mkstemp(prefix="ferryman-", suffix=".jsonl")
+        types: dict[str, str] = info["types"]
+        for record in records:
+            if info["spool"] is None:
+                fd, path = tempfile.mkstemp(prefix="ferryman-", suffix=".jsonl")
+                info["spool"] = (os.fdopen(fd, "w", encoding="utf-8"), path)
+                info["spooled"] = 0
+            info["seq"] += 1
+            row = {c: _staged(c, record.data.get(c), types[c]) for c in columns}
+            absent = [c for c in columns if c not in record.data]
+            row["_dr_extracted_at"] = _text(record.extracted_at)
+            row["_dr_operation"] = record.operation.value if record.operation is not None else None
+            row["_dr_absent"] = json.dumps(absent) if absent else None
+            row["_dr_seq"] = str(info["seq"])
+            line = json.dumps(row) + "\n"
+            info["spool"][0].write(line)
+            info["spooled"] += len(line)
+            if info["spooled"] >= _SPOOL_BYTES:
+                self._upload(info)
+
+    def _upload(self, info: dict) -> None:
+        out, path = info["spool"]
+        info["spool"] = None
         try:
-            with os.fdopen(fd, "w", encoding="utf-8") as out:
-                for record in [first, *records]:
-                    info["seq"] += 1
-                    row = {c: _text(record.data.get(c)) for c in columns}
-                    absent = [c for c in columns if c not in record.data]
-                    row["_dr_extracted_at"] = _text(record.extracted_at)
-                    row["_dr_operation"] = record.operation.value if record.operation is not None else None
-                    row["_dr_absent"] = json.dumps(absent) if absent else None
-                    row["_dr_seq"] = str(info["seq"])
-                    out.write(json.dumps(row) + "\n")
-            stage = self._ident(self._schema, info["stage"])
-            name = f"{uuid.uuid4().hex}.jsonl"
-            target = os.path.join(os.path.dirname(path), name)
+            out.close()
+            # The stage keeps the file's name: one of its own, never reused.
+            target = os.path.join(os.path.dirname(path), f"{uuid.uuid4().hex}.jsonl")
             os.replace(path, target)
             path = target
+            stage = self._ident(self._schema, info["stage"])
             self._run(f"PUT {_literal('file://' + path)} @{stage} AUTO_COMPRESS = TRUE OVERWRITE = TRUE")
-            own = ["_dr_extracted_at", "_dr_operation", "_dr_absent", "_dr_seq"]
-            fields = [*columns, *own]
-            values = ", ".join(f"$1[{_literal(c)}]::VARCHAR" for c in fields)
-            # The staging columns are unquoted, so Snowflake holds them in upper case, and every
-            # statement names them unquoted; the source's are quoted, as named.
-            targets = ", ".join([*(_qi(c) for c in columns), *own])
-            self._run(
-                f"COPY INTO {self._ident(self._schema, staging_table)} ({targets}) "
-                f"FROM (SELECT {values} FROM @{stage}/{name}.gz) FILE_FORMAT = (TYPE = JSON) PURGE = TRUE"
-            )
+            info["uploaded"] += 1
         finally:
             if os.path.exists(path):
                 os.unlink(path)
+
+    def _discard_spool(self, info: dict) -> None:
+        if info.get("spool") is not None:
+            out, path = info["spool"]
+            info["spool"] = None
+            out.close()
+            if os.path.exists(path):
+                os.unlink(path)
+
+    def _flush(self, staging_table: str) -> None:
+        # Every file staged so far, uploaded and copied into the staging table in one COPY.
+        if self._canceled:
+            raise RuntimeError("The Snowflake write was canceled")
+        info = self._stages[staging_table]
+        if info["spool"] is not None:
+            self._upload(info)
+        if not info["uploaded"]:
+            return
+        columns: list[str] = info["columns"]
+        own = ["_dr_extracted_at", "_dr_operation", "_dr_absent", "_dr_seq"]
+        values = ", ".join(f"$1[{_literal(c)}]::VARCHAR" for c in [*columns, *own])
+        # The staging columns are unquoted, so Snowflake holds them in upper case, and every
+        # statement names them unquoted; the source's are quoted, as named.
+        targets = ", ".join([*(_qi(c) for c in columns), *own])
+        stage = self._ident(self._schema, info["stage"])
+        self._run(
+            f"COPY INTO {self._ident(self._schema, staging_table)} ({targets}) "
+            f"FROM (SELECT {values} FROM @{stage}) FILE_FORMAT = (TYPE = JSON) PURGE = TRUE"
+        )
+        info["uploaded"] = 0
 
     # Merging -----------------------------------------------------------------------------------
 
@@ -726,6 +977,8 @@ class SnowflakeDestination(BaseDestination):
         import snowflake.connector
 
         staging = self._ident(self._schema, staging_table)
+        # A name of the run's own: one shared by every run would shadow a table a pipeline names so.
+        self._latest_ident = self._ident(self._schema, f"_dr_latest_{staging_table.removeprefix(_STAGING_PREFIX)}")
         by_name = {name: (src, sftype) for src, name, sftype in pairs}
         for name in pk:
             src, _ = by_name[name]
@@ -763,8 +1016,8 @@ class SnowflakeDestination(BaseDestination):
     @property
     def _latest_table(self) -> str:
         # Temporary, so it is this session's alone, but in the connection's schema: a session
-        # has no current schema to make it in otherwise.
-        return self._ident(self._schema, "_dr_latest")
+        # has no current schema to make it in otherwise. Named by _latest.
+        return self._latest_ident
 
     def _match(self, pk, left: str = "f", right: str = "l") -> str:
         return " AND ".join(f"{left}.{_qi(c)} = {right}.{_qi(c)}" for c in pk)
@@ -830,6 +1083,7 @@ class SnowflakeDestination(BaseDestination):
         names = self._stages[staging_table]["names"]
         pk = [names.get(c, c) for c in primary_key_columns]
         ts, deleted = self._curated()
+        self._flush(staging_table)
         pairs = self._pairs(staging_table, self._columns(schema, table))
         data = [name for _, name, _ in pairs]
         staged = self._count(f"SELECT COUNT(*) FROM {staging}")
@@ -866,11 +1120,14 @@ class SnowflakeDestination(BaseDestination):
                 inserted = int(result[0][0])
                 updated = int(result[0][1]) if differs else 0
             else:
-                # APPEND and REPLACE insert only keys the table lacks.
-                inserted = self._run(
-                    f"INSERT INTO {final} ({cols}, {_qi(ts)}) SELECT {new_values}, l._dr_ts FROM {self._latest_table} l "
-                    f"WHERE NOT EXISTS (SELECT 1 FROM {final} f WHERE {self._match(pk)})"
+                # APPEND and REPLACE insert only keys the table lacks. A MERGE, never INSERT ... WHERE
+                # NOT EXISTS: a MERGE waits for another session's on the table and then sees its rows,
+                # where two such INSERTs both add a key (measured), and no constraint refuses it.
+                result = self._rows(
+                    f"MERGE INTO {final} f USING {self._latest_table} l ON {self._match(pk)} "
+                    f"WHEN NOT MATCHED THEN INSERT ({cols}, {_qi(ts)}) VALUES ({new_values}, l._dr_ts)"
                 )
+                inserted = int(result[0][0])
             if refill:
                 updated += self._refill(final, refill, data, pk)
             if delete_strategy == DeleteStrategy.HARD_DELETE:
@@ -914,6 +1171,7 @@ class SnowflakeDestination(BaseDestination):
         pk = [names.get(c, c) for c in primary_key_columns]
         ts, deleted_col = self._curated()
         soft = delete_strategy == DeleteStrategy.SOFT_DELETE
+        self._flush(staging_table)
         pairs = self._pairs(staging_table, self._columns(schema, table))
         data = [name for _, name, _ in pairs]
         update_cols = [c for c in data if c not in pk]
@@ -1000,11 +1258,14 @@ class SnowflakeDestination(BaseDestination):
                 if differs
                 else 0
             )
-            inserted = self._run(
-                f"INSERT INTO {final} ({cols}, {_qi(ts)}) "
-                f"SELECT {', '.join(value(c, 'NULL') for c in data)}, l._dr_ts FROM {self._latest_table} l "
-                f"WHERE {live} AND NOT EXISTS (SELECT 1 FROM {final} f WHERE {self._match(pk)})"
+            # A MERGE, as merge_to_final's inserts are.
+            result = self._rows(
+                f"MERGE INTO {final} f USING (SELECT * FROM {self._latest_table} "
+                f"WHERE _dr_operation IS NULL OR _dr_operation <> 'DELETE') l "
+                f"ON {self._match(pk)} WHEN NOT MATCHED THEN INSERT ({cols}, {_qi(ts)}) "
+                f"VALUES ({', '.join(value(c, 'NULL') for c in data)}, l._dr_ts)"
             )
+            inserted = int(result[0][0])
             if soft and truncated_at is not None:
                 # SOFT_DELETE's truncate: every live row no change after it touched.
                 deleted += self._run(
@@ -1049,10 +1310,14 @@ class SnowflakeDestination(BaseDestination):
         return 0
 
     def drop_staging_table(self, staging_table: str) -> None:
+        # Only what this session made: another session's temporary objects went with it, and a
+        # table of that name another session sees is a permanent one, never this run's.
         info = self._stages.pop(staging_table, None)
+        if info is None:
+            return
+        self._discard_spool(info)
         self._run(f"DROP TABLE IF EXISTS {self._ident(self._schema, staging_table)}")
-        if info:
-            self._run(f"DROP STAGE IF EXISTS {self._ident(self._schema, info['stage'])}")
+        self._run(f"DROP STAGE IF EXISTS {self._ident(self._schema, info['stage'])}")
 
     def drop_final_table(self, stream: str) -> None:
         self._run(f"DROP TABLE IF EXISTS {self._ident(self._schema, stream)}")

@@ -122,7 +122,7 @@
 | The source's | Snowflake's |
 |---|---|
 | `smallint`, `integer`, `bigint` | `NUMBER(38,0)` |
-| `numeric(p,s)` | `NUMBER(p,s)`, at most 38 digits; with no declared precision `NUMBER(38,18)` (see [when the destination holds less than the source](#when-the-destination-holds-less-than-the-source)) |
+| `numeric(p,s)` | `NUMBER(p,s)`, at most 38 digits with at most 37 after the point; a negative scale (`numeric(5,-2)`) `NUMBER(7,0)`; with no declared precision `NUMBER(38,18)` (see [when the destination holds less than the source](#when-the-destination-holds-less-than-the-source)) |
 | `real`, `double precision` | `FLOAT`, NaN and the infinities included |
 | `boolean` | `BOOLEAN` |
 | text of any length, `char`, enums, `interval`, `time with time zone` and anything else | `VARCHAR`, with no length |
@@ -134,11 +134,11 @@
 | `json`, `jsonb`, arrays | `VARIANT` |
 | `bytea` | `BINARY` |
 
-Every time keeps nine fractional digits, so none is cut (SQL Server's seven included). Keys compare exactly: `abc`, `ABC` and `abc ` are three keys. The table's primary key is declared, as Snowflake declares every key, without being enforced: Ferryman's merge is what keeps one row per key, and another writer can still add a second.
+Every time keeps nine fractional digits, so none is cut (SQL Server's seven included). Keys compare exactly: `abc`, `ABC` and `abc ` are three keys. The table's primary key is declared, as Snowflake declares every key, without being enforced: Ferryman's merge is what keeps one row per key, and another writer can still add a second. A table whose declared key isn't the pipeline's (one made outside Ferryman, or after the pipeline's key changed) is checked once for two rows with one value of the key: with any, the run stops as a configuration error saying how many; without, the pipeline's key becomes the declared one, and the change is listed when it replaced another. Columns are nullable but for the key's and `_EXTRACTED_AT`: a NOT NULL left by an earlier key, or made by hand, is dropped.
 
 **How a run writes**
 
-- Each run stages its rows in a temporary table and a temporary stage of its own session (`PUT`, then `COPY INTO`), then merges them into the table in one transaction. Temporary objects go with the session, so a run that dies leaves none behind and the next run's cleanup has nothing to remove.
+- Each run stages its rows in a temporary table and a temporary stage of its own session, then merges them into the table in one transaction. Rows wait on the worker's disk (its temp directory) until 64 MiB have gathered, are uploaded (`PUT`), and are copied into the staging table in one `COPY INTO` when the merge begins. Temporary objects go with the session, so a run that dies leaves none behind and the next run's cleanup has nothing to remove.
 - Cancel stops the statement a run is waiting in (`SYSTEM$CANCEL_ALL_QUERIES` on its session), and its transaction rolls back.
 - On a column whose type changes, `REBUILD` always keeps the old column and adds a new one ([below](#when-source-columns-change)): Snowflake converts a column in place only to a wider type of the same kind, which Ferryman does as a widening. Text has no length, so it never widens, and every integer is `NUMBER(38,0)`, so `integer` to `bigint` changes nothing.
 - The Snowflake driver asks the cloud metadata services what it runs on, for its own telemetry; Ferryman turns that off by setting `SNOWFLAKE_DISABLE_PLATFORM_DETECTION=true` in the API's and workers' environment unless it is already set.
@@ -177,7 +177,7 @@ Some source columns can't be written whole, because the destination's type holds
 | The source column | Written to | What is lost |
 |---|---|---|
 | SQL Server `datetime2`, `datetimeoffset` or `time` with seven fractional digits (the default) | PostgreSQL or Blob Storage | The seventh digit: both keep microseconds (a `time` on Blob Storage is a string of six digits at most, so a key already written stays the same key). The value is cut, never rounded. |
-| `numeric` with no declared precision, or a scale past 38 | SQL Server, Blob Storage or Snowflake | Digits past the destination's scale (18 for an undeclared one, else 38) are rounded half away from zero. |
+| `numeric` with no declared precision, or a scale past 38 (past 37 on Snowflake) | SQL Server, Blob Storage or Snowflake | Digits past the destination's scale (18 for an undeclared one, else 38, or 37 on Snowflake) are rounded half away from zero. |
 
 On the wizard's **Schedule & review** step, pre-flight lists each such column among those copied, with both types. You accept it with the switch under the list before **Create pipeline** can be used, and the acceptance is saved with the pipeline, with your name and the time, and recorded in the audit log. When the column is in the primary key, the list says so: two source rows that differ only in what is lost become one row at the destination, and one of them is lost.
 

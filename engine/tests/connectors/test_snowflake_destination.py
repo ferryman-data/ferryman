@@ -3,11 +3,13 @@ from decimal import Decimal
 
 import pytest
 
-from ferryman.connectors.base import SourceSchema
+from ferryman.connectors.base import JsonText, SourceSchema
 from ferryman.connectors.destinations.snowflake import (
     SnowflakeDestination,
     _normalized,
+    _pg_array,
     _private_key,
+    _staged,
     _target_type,
     _text,
     _widening,
@@ -33,7 +35,10 @@ def _rec(data, operation=None):
         ("bigint", "NUMBER(38,0)"),
         ("numeric(12,2)", "NUMBER(12,2)"),
         ("numeric", "NUMBER(38,18)"),
-        ("numeric(50,40)", "NUMBER(38,38)"),
+        ("numeric(50,40)", "NUMBER(38,37)"),
+        ("numeric(38,38)", "NUMBER(38,37)"),
+        ("numeric(5,-2)", "NUMBER(7,0)"),
+        ("numeric(3,5)", "NUMBER(5,5)"),
         ("double precision", "FLOAT"),
         ("real", "FLOAT"),
         ("boolean", "BOOLEAN"),
@@ -82,6 +87,51 @@ def test_values_are_staged_as_the_text_the_merge_reads():
     assert _text([1, None]) == "[1, null]"
     assert _text(datetime(2026, 1, 2, 3, 4, 5, 123456, tzinfo=timezone.utc)) == "2026-01-02T03:04:05.123456+00:00"
     assert _text(None) is None
+
+
+def test_a_numeric_is_listed_as_cut_only_where_snowflakes_scale_is_less():
+    lossy = {
+        loss["column"]
+        for loss in SnowflakeDestination.lossy_columns(
+            {"a": "numeric", "b": "numeric(38,38)", "c": "numeric(5,-2)", "d": "numeric(12,2)"}, []
+        )
+    }
+    assert lossy == {"a", "b"}
+
+
+def test_an_array_keeps_its_elements_types():
+    assert _staged("xs", [Decimal("1.50"), None, 2], "numeric[]") == "[1.50,null,2]"
+    assert _staged("xs", [JsonText('{"a": 1.0}')], "jsonb[]") == '[{"a": 1.0}]'
+    assert _staged("xs", [float("nan")], "double precision[]") == '["nan"]'
+    assert _staged("xs", ['a"b'], "text[]") == '["a\\"b"]'
+
+
+def test_an_array_cdc_carries_as_postgres_text_is_read_as_a_snapshot_reads_it():
+    assert _staged("xs", "{1,2}", "integer[]") == "[1,2]"
+    assert _staged("xs", "{}", "integer[]") == "[]"
+    assert _staged("xs", "{{1.50,NULL},{2,3}}", "numeric[]") == "[[1.50,null],[2,3]]"
+    assert _staged("xs", '{"a b","c\\"d",NULL,"NULL"}', "text[]") == '["a b","c\\"d",null,"NULL"]'
+    assert _staged("xs", "{t,f}", "boolean[]") == "[true,false]"
+    assert _staged("xs", '{"{\\"a\\": 1}"}', "jsonb[]") == '[{"a": 1}]'
+    assert _staged("xs", "[0:1]={1,2}", "integer[]") == "[1,2]"
+    with pytest.raises(PipelineConfigError, match="A value of column xs isn't a integer\\[\\] array") as failed:
+        _staged("xs", "{1,x}", "integer[]")
+    assert "{1,x}" not in str(failed.value)
+    with pytest.raises(ValueError):
+        _pg_array("{1,2", "integer")
+
+
+def test_a_bytea_cdc_carries_as_hex_text_is_staged_as_hex():
+    assert _staged("b", "\\x00ff", "bytea") == "00ff"
+    assert _staged("b", b"\x00\xff", "bytea") == "00ff"
+
+
+def test_a_value_larger_than_snowflake_holds_is_refused_naming_its_column():
+    with pytest.raises(PipelineConfigError, match="A value of column b is larger than Snowflake's 8388608 bytes"):
+        _staged("b", b"\x00" * (8_388_608 + 1), "bytea")
+    _staged("b", b"\x00" * 8_388_608, "bytea")
+    with pytest.raises(PipelineConfigError, match="A value of column t is larger than Snowflake's 16777216 bytes"):
+        _staged("t", "é" * (16_777_216 // 2 + 1), "text")
 
 
 def test_a_private_key_pasted_without_its_line_breaks_still_reads():
@@ -154,6 +204,9 @@ def test_upper_snake_names_are_checked_for_clashes_and_names_without_a_form():
     problems = dest.name_problems(["orderId", "order_id", "prénom"])
     assert any("orderId and order_id are both ORDER_ID" in p for p in problems)
     assert any("prénom has no upper snake case form" in p for p in problems)
+    # Staged under its own name, which Snowflake limits, whatever its upper snake case form.
+    long = "x" + "_" * 255 + "y"
+    assert any("is 257 characters, more than Snowflake's 255" in p for p in dest.name_problems([long]))
     dest.target_options = {"names": "as_source"}
     assert dest.column_name("orderId") == "orderId"
     assert dest.name_problems(["orderId", "order_id", "prénom"]) == []
@@ -458,3 +511,147 @@ def test_the_catalog_lists_and_describes_what_ferryman_wrote(snowflake_config):
         assert dest.describe_table(cfg["schema"], "NOPE") is None
     finally:
         dest.close()
+
+
+# Review of #446 ----------------------------------------------------------------------------------
+
+
+def test_a_source_column_named_like_a_staging_column_in_any_case_is_refused():
+    schema = SourceSchema(stream="orders", columns={"orderId": "integer", "_DR_SEQ": "text"})
+    with pytest.raises(PipelineConfigError, match="_DR_SEQ; the _dr_ prefix is reserved"):
+        SnowflakeDestination().prepare_staging_table(STAGING, "ORDERS", schema, ["orderId"])
+
+
+def test_a_rebuild_stopped_after_renaming_the_old_column_is_finished_by_the_next_run(snowflake_config):
+    cfg = snowflake_config
+    _load(
+        cfg,
+        [_rec({"orderId": 1, "note": "12"})],
+        SourceSchema(stream="o", columns={"orderId": "integer", "note": "text"}),
+    )
+    # What _rebuild had done when it stopped: the old column marked and renamed, the new not added.
+    t = f"{cfg['schema']}.ORDERS"
+    mark = "DataRoute: kept: the values of NOTE before its type changed from VARCHAR to NUMBER(38,0)."
+    _query(cfg, f"ALTER TABLE {t} ALTER COLUMN NOTE COMMENT '{mark}'")
+    _query(cfg, f"ALTER TABLE {t} RENAME COLUMN NOTE TO NOTE_BEFORE_20260101")
+    narrow = SourceSchema(stream="o", columns={"orderId": "integer", "note": "integer"})
+    dest = _connect(cfg)
+    try:
+        changes = dest.prepare_staging_table(
+            STAGING, "ORDERS", narrow, ["orderId"], type_change=TypeChangePolicy.REBUILD
+        )
+    finally:
+        dest.close()
+    assert [(c["change"], c["kept_as"]) for c in changes.changes] == [("kept_as", "NOTE_BEFORE_20260101")]
+    assert changes.refill == ["NOTE"] and changes.not_in_source == []
+
+
+def test_a_new_key_is_declared_and_the_old_keys_not_null_dropped(snowflake_config):
+    cfg = snowflake_config
+    schema = SourceSchema(stream="t", columns={"id": "integer", "region": "text"})
+    dest = _connect(cfg, "as_source")
+    try:
+        dest.prepare_staging_table(STAGING, "t", schema, ["id"])
+        dest.write_staging(STAGING, iter([_rec({"id": 1, "region": "a"})]))
+        dest.merge_to_final(STAGING, "t", ["id"], WriteMode.MERGE, DeleteStrategy.IGNORE)
+        changes = dest.prepare_staging_table(STAGING, "t", schema, ["region"])
+        assert [c for c in changes.changes if c["change"] == "key_replaced"] == [
+            {"column": "region", "change": "key_replaced", "from": "id", "to": "region"}
+        ]
+        # A row with no id, which the old key's NOT NULL refused.
+        dest.write_staging(STAGING, iter([_rec({"id": None, "region": "b"})]))
+        dest.merge_to_final(STAGING, "t", ["region"], WriteMode.MERGE, DeleteStrategy.IGNORE)
+        described = dest.describe_table(cfg["schema"], "t")
+    finally:
+        dest.close()
+    assert described is not None and described.key == ["region"]
+    assert _users_of(cfg, "t", '"id", "region"') == [(1, "a"), (None, "b")]
+
+
+def test_a_table_holding_one_key_value_twice_is_refused_before_anything_is_written(snowflake_config):
+    cfg = snowflake_config
+    _query(cfg, f'CREATE TABLE "{cfg["schema"]}"."t" ("id" NUMBER, "name" VARCHAR)')
+    _query(cfg, f"""INSERT INTO "{cfg["schema"]}"."t" VALUES (1, 'a'), (1, 'b'), (NULL, 'c'), (NULL, 'd')""")
+    dest = _connect(cfg, "as_source")
+    try:
+        with pytest.raises(PipelineConfigError, match=r"has 1 values of the key \(id\) held by more than one row") as e:
+            dest.prepare_staging_table(
+                STAGING, "t", SourceSchema(stream="t", columns={"id": "integer", "name": "text"}), ["id"]
+            )
+        assert "'a'" not in str(e.value)
+    finally:
+        dest.close()
+
+
+def _users_of(config, table, columns):
+    return sorted(
+        _query(config, f'SELECT {columns} FROM "{config["schema"]}"."{table}"'),
+        key=lambda row: tuple((v is None, v) for v in row),
+    )
+
+
+def test_dropping_staging_a_session_never_made_leaves_a_table_of_that_name(snowflake_config):
+    cfg = snowflake_config
+    _query(cfg, f'CREATE TABLE "{cfg["schema"]}"."{STAGING}" (X NUMBER)')
+    dest = _connect(cfg)
+    try:
+        dest.drop_staging_table(STAGING)
+    finally:
+        dest.close()
+    assert _query(cfg, f'SELECT COUNT(*) FROM "{cfg["schema"]}"."{STAGING}"') == [(0,)]
+
+
+def test_rows_staged_over_many_batches_and_uploads_are_all_merged(snowflake_config, monkeypatch):
+    from ferryman.connectors.destinations import snowflake
+
+    monkeypatch.setattr(snowflake, "_SPOOL_BYTES", 2_000)  # a few uploads, then one COPY
+    cfg = snowflake_config
+    schema = SourceSchema(stream="t", columns={"id": "integer", "name": "text"})
+    dest = _connect(cfg, "as_source")
+    try:
+        dest.prepare_staging_table(STAGING, "t", schema, ["id"])
+        for start in range(0, 300, 100):
+            dest.write_staging(STAGING, iter(_rec({"id": i, "name": f"n{i}"}) for i in range(start, start + 100)))
+        result = dest.merge_to_final(STAGING, "t", ["id"], WriteMode.APPEND, DeleteStrategy.IGNORE)
+    finally:
+        dest.close()
+    assert result.records_inserted == 300
+    assert _query(cfg, f'SELECT COUNT(*), COUNT(DISTINCT "id") FROM "{cfg["schema"]}"."t"') == [(300, 300)]
+
+
+def test_arrays_from_a_snapshot_and_from_cdc_land_as_the_same_variant(snowflake_config):
+    import json
+
+    cfg = snowflake_config
+    schema = SourceSchema(stream="t", columns={"id": "integer", "xs": "numeric[]"})
+    dest = _connect(cfg, "as_source")
+    try:
+        dest.prepare_staging_table(STAGING, "t", schema, ["id"])
+        dest.write_staging(STAGING, iter([_rec({"id": 1, "xs": [Decimal("1.50"), None]}, Operation.INSERT)]))
+        dest.write_staging(
+            STAGING,
+            iter(
+                [_rec({"id": 2, "xs": "{1.50,NULL}"}, Operation.INSERT), _rec({"id": 3, "xs": "{}"}, Operation.INSERT)]
+            ),
+        )
+        dest.apply_changes(STAGING, "t", ["id"], DeleteStrategy.HARD_DELETE)
+    finally:
+        dest.close()
+    rows = _query(cfg, f'SELECT "id", TO_JSON("xs") FROM "{cfg["schema"]}"."t" ORDER BY "id"')
+    assert [(i, json.loads(x)) for i, x in rows] == [(1, [1.5, None]), (2, [1.5, None]), (3, [])]
+
+
+def test_a_pipeline_may_write_a_table_named_like_the_merges_own(snowflake_config):
+    cfg = snowflake_config
+    schema = SourceSchema(stream="t", columns={"id": "integer"})
+    dest = _connect(cfg, "as_source")
+    try:
+        dest.prepare_staging_table(STAGING, "_dr_latest", schema, ["id"])
+        dest.write_staging(STAGING, iter([_rec({"id": 1})]))
+        assert (
+            dest.merge_to_final(STAGING, "_dr_latest", ["id"], WriteMode.MERGE, DeleteStrategy.IGNORE).records_inserted
+            == 1
+        )
+    finally:
+        dest.close()
+    assert _query(cfg, f'SELECT "id" FROM "{cfg["schema"]}"."_dr_latest"') == [(1,)]

@@ -324,7 +324,9 @@ class RunExecutor:
                 type_change=pipeline.type_change,
             )
             # A column left out is still the source's: not one it no longer has.
-            gone = [c for c in prepared.not_in_source if c not in schema.columns]
+            # The destination's names: under Snowflake's upper snake case, unitPrice is UNIT_PRICE there.
+            written_as = {destination.column_name(c) for c in schema.columns}
+            gone = [c for c in prepared.not_in_source if c not in written_as]
             if prepared.refill:
                 # A rebuilt column is NULL in the rows that existed before its type changed:
                 # this run reads the source in full, as a restart from the beginning would,
