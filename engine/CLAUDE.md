@@ -64,6 +64,7 @@ docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
 - If `test_cdc_drain_deadline_checkpoints_only_what_was_received` fails again, investigate it; never retry or skip it.
 - Delta tests run on Azurite 3.37.0 (the `azurite` fixture): 3.35.0 refuses every commit after version 1.
 - Every destination passes `tests/connectors/test_destination_contract.py` (#434): a new one gets an adapter there, and where it differs on purpose, a row in its `OUTCOMES` saying how and why, never a skipped case. A rule learned on one destination becomes a case there when it holds for all.
+- Every source passes `tests/connectors/test_source_contract.py` (#434), through a real run with a recording destination: a new one gets an adapter there, and where it differs on purpose, a row in its `OUTCOMES`, never a skipped case.
 
 ## Connectors (why: `docs/decisions/engine-data.md`)
 
