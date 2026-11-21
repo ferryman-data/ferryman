@@ -21,6 +21,10 @@ interface Props {
   cursorColumn: string
   // What the cursor can be: the source's choices, else every column.
   cursorColumns: string[]
+  // A choice's own words, by column (several tables: how many of them have it); else its name.
+  cursorLabels?: Record<string, string>
+  // The choices are still being read: said in the select, which waits for them.
+  cursorLoading?: string
   readReason: (v: string) => string | null
   writeReason: (v: string) => string | null
   deleteReason: (v: string) => string | null
@@ -252,7 +256,8 @@ export default function BehaviorStep(p: Props) {
           <Select
             value={p.cursorColumn}
             placeholder="Select a column…"
-            options={p.cursorColumns.map((c) => ({ value: c, label: c }))}
+            loading={p.cursorLoading}
+            options={p.cursorColumns.map((c) => ({ value: c, label: p.cursorLabels?.[c] ?? c }))}
             onChange={p.onCursor}
             required
           />

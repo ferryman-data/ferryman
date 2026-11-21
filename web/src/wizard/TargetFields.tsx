@@ -23,15 +23,18 @@ interface Props {
   creatable: boolean
   // The longest a name may be, in UTF-8 bytes; null when the destination gives none.
   nameLimit: NameLimit | null
-  table: string
+  // The wizard of several tables names no table: each takes its default, so neither the field
+  // nor who already writes it is shown.
+  noTable?: boolean
+  table?: string
   // The pipeline already writing this place, if any.
-  takenBy: string | null
+  takenBy?: string | null
   // The chosen namespace is not on the destination.
   missing: boolean
   creating: boolean
   createError: string | null
   onNamespace: (n: string) => void
-  onTable: (t: string) => void
+  onTable?: (t: string) => void
   // The destination connection's name, for the message that confirms a namespace was created.
   destinationName: string
   // Resolves true once the namespace exists; a failure arrives as createError.
@@ -205,24 +208,26 @@ export default function TargetFields(p: Props) {
           )
         }
         if (key === 'table') {
+          if (p.noTable) return null
+          const table = p.table ?? ''
           return (
             <div key={key}>
               <label>
                 {title}
                 <input
-                  value={p.table}
+                  value={table}
                   placeholder={String(prop.examples?.[0] ?? '')}
-                  onChange={(e) => p.onTable(e.target.value)}
+                  onChange={(e) => p.onTable?.(e.target.value)}
                 />
               </label>
-              {over(p.table) && (
+              {over(table) && (
                 <p className="error small" role="status">
-                  {tooLong(title, p.table)}
+                  {tooLong(title, table)}
                 </p>
               )}
-              {!over(p.table) && nameMisfit(prop, p.table.trim()) && (
+              {!over(table) && nameMisfit(prop, table.trim()) && (
                 <p className="error small" role="status">
-                  {title} {nameMisfit(prop, p.table.trim())}
+                  {title} {nameMisfit(prop, table.trim())}
                 </p>
               )}
             </div>
@@ -230,7 +235,7 @@ export default function TargetFields(p: Props) {
         }
         return null
       })}
-      {p.takenBy && (
+      {!p.noTable && p.takenBy && (
         <p className="error small" role="status">
           {p.takenBy} already writes this {tableNoun}. Choose another {tableNoun}
           {noun ? ` or ${noun}` : ''}.
