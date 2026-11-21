@@ -39,6 +39,22 @@ Leave a connection's schema empty to choose one per pipeline in the wizard, or s
 
 ![Wizard step 4, Schedule & review: the schedule, the summary and a passed pre-flight check](./screenshots/wizard-schedule.png)
 
+### Pipelines for several tables at once
+
+Above the wizard, **Several tables** makes a pipeline for each of the tables you tick, in one pass:
+
+1. **Route:** one source connection and schema, the tables ticked, and one destination connection and schema. A name filter narrows the list and **Select all shown** ticks what it leaves. Tables that already have a pipeline are shown but can't be ticked. Up to 200 tables a pass.
+2. **Behavior** and **Schedule:** chosen once, for every table. For `INCREMENTAL` the cursor is one column name for all; the list shows how many of the ticked tables have each column.
+3. **Review & create:** every ticked table, the pipeline it gets and where it writes. Each is checked against the source as a single pipeline is.
+
+What is shared is the source, the destination, the behavior and the schedule. Each table keeps its own primary key, its own destination table (named as the wizard of one names it) and its own pipeline, named `<schema.table> → <destination connection>`. Columns, keys and names can't be changed here: edit a pipeline afterwards, or make it on its own.
+
+A table that can't take the shared setup is **left out**, with the reason beside it, and is never given another setup: one with no primary key at the source, one without the cursor column, one whose destination table or pipeline name is already taken, one the pre-flight check refuses. For a schema whose tables need different setups, make two passes: the tables done in the first can't be ticked in the second.
+
+Each pipeline is created on its own, so one that fails stops none of the others, and **Retry failed** tries only those again. With a schedule other than Manual, every pipeline's first run is queued as soon as it is created; they run as workers are free, ahead of runs queued after them.
+
+A source whose streams are folders (Blob Storage), or that has read settings of its own (Cosmos DB), is set up one pipeline at a time.
+
 A pipeline's page shows where it reads and writes, its settings, row totals, when it runs next, the destination columns no longer in the source, the data loss accepted and any a run found that nobody has, charts of its last 30 successful runs and its run history. Its actions:
 
 | Action | What it does |

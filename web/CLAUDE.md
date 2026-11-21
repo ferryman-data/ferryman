@@ -37,7 +37,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
 - Never run Prettier without `web/.prettierrc`, which means no semicolons, single quotes and 110 columns.
 - `prettier` is pinned exactly.
 - Locally, run `git config blame.ignoreRevsFile .git-blame-ignore-revs` once per clone.
-- An ESLint disable carries its reason, as the two auto-correct effects' `react-hooks/set-state-in-effect` disables do.
+- An ESLint disable carries its reason, as the auto-correct effects' `react-hooks/exhaustive-deps` disables do (`wizard/behavior.ts`).
 - tsconfig has `erasableSyntaxOnly`, so no TypeScript parameter properties.
 - In `web/Dockerfile`, keep `dev` the last stage.
 - The web image sends the security headers in `web/security-headers.conf` on everything it serves itself, included in every `location` of `nginx.conf.template` that has an `add_header` (one there replaces the server's). Its content security policy names only `'self'`: never an inline `<script>` or `<style>`, a `style` attribute in markup (React's `style` prop goes through the DOM and is fine), or anything loaded from another host. The e2e fixture fails a spec on anything the policy refuses, and `check-image.sh` asserts the headers.
@@ -97,7 +97,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
   - A row cap that isn't one blocks Next (`onRowCapInvalid`): the cap in state is then an earlier value. The field clears that when it unmounts.
   - Write mode is not narrowed by the delete strategy; the delete strategy auto-corrects instead.
   - Last, the lineage columns (#451): a switch row each, off by default, words in `lib/lineage.ts`, sent as `lineage_columns` in its order; the edit form says what turning one on or off does to the rows already there (`existing`). The pipeline's page names them in Behavior, and `columns_not_written` in a note.
-  - The auto-correct effects in `Wizard.tsx` and `PipelineEditForm.tsx` depend on `writeMode` and the destination connector.
+  - The auto-correct effects (`wizard/behavior.ts:useBehaviorCorrection`, which both wizards call, and `PipelineEditForm.tsx`'s own) depend on `writeMode` and the destination connector.
 - **Route changes:**
   - Choices tied to the route reset in the handlers (`selectSource`, `selectStream`, the namespace change), not in effects.
   - Neither end can be chosen until the connector catalog has loaded (`catalogReady`): what choosing one asks for is the catalog's answer.
@@ -119,6 +119,15 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
   - Without `connections:use` the edit form reads no columns (`canReadColumns`): the read strategy and the key stay as saved and the cursor offers only the saved one, said once in visible text; everything else can change, as the server lets it.
   - Until the table's schema has loaded, or if it fails to (`schemaKnown`), the edit form offers only the saved read strategy, as without `connections:use`. A saved strategy the schema rules out gets a notice saying why, and Save refuses it.
   - It deselects a saved key or cursor column the table no longer has, and blocks Save with a notice.
+- **Several tables** (#426, `wizard/ManyWizard.tsx`, `/pipelines/new?tables=many`):
+  - The page renders the choice (`wizard/TablesSwitch`) above the card, never a wizard: it has to outlive the wizard it replaces. The two wizards share no state and each keeps its own draft (`wizard/manyDraft.ts`).
+  - Neither wizard works out a target table's name, the body pre-flight and create send (`pipelineSpec`, `createBody`), or why an option isn't offered: both call `wizard/route.ts` and `wizard/behavior.ts`. A change to one of those rules, or a field added to a pipeline, is made there.
+  - What each ticked table gets, or why it is left out, is `wizard/many.ts:fitTables`, pure. A table that can't take the shared setup is left out with its reason, never given another setup. Target tables and pipeline names are given out in the source's listing order. A table pre-flight refuses is left out there too (`Setup.refused`), so it holds no name a later table could take.
+  - Its steps are Route → Behavior → Schedule → Review & create. Each table's columns are read on leaving Route, and pre-flight asked on the review, `POOL` at a time (`lib/pool.ts`), each answer kept by what was asked, and all of them forgotten each time the review opens, as the wizard of one asks afresh. Pre-flights go through one queue, so no more than `POOL` are out however the review was reached, and one for a setup left behind is dropped unasked. Creates go one after another, each its own request; a second press while a pass is out does nothing, and a pass stops when the wizard is left.
+  - Once Create is pressed the review's list is the one created from: nothing read afterwards moves a row. The wizard then stays on the review wherever the address goes.
+  - The data-loss acceptance is for the requests and the list shown (`lossKey`), as in the wizard of one: a changed setup asks again.
+  - A row's result wraps (`td.reason`), never cut: the reason a table was left out is the point of the list.
+  - A source whose streams are folders, or with a `read_schema`, is listed disabled with the reason.
 - **Wizard persistence:**
   - The wizard is `/pipelines/new?step=N`. Only an integer names a step.
   - Its draft lives in `sessionStorage` (`wizard/draft.ts`), type-checked on load, kept with its maker's user id and given back only to them, and cleared on create and Cancel.

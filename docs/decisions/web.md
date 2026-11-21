@@ -1073,3 +1073,29 @@ All five findings were real.
 - **Refresh** at a table reads its rows, size and columns again (asked for by the user), and keeps them on screen meanwhile, the columns `aria-busy`, rather than blanking the pane; at a connection or schema it reads the targets again. A refresh while one is in flight isn't sent (`asking`).
 - **A restricted connection** still names the tables its pipelines write, as plain text, never a link that would describe them.
 - **Checked** by unit tests and the engine's API and connector tests; `e2e/catalog.spec.ts` was not run here, and the guide's screenshot (`catalog.png`) still shows the switch: retake it with `npm run screenshots` on a fresh stack.
+
+## The wizard makes pipelines for several tables at once (2026-11-21)
+
+#426, from the adoption review: loading a warehouse means whole schemas, and the wizard made one pipeline a pass. The design is `docs/superpowers/specs/2026-11-21-many-tables-wizard-design.md`.
+
+- **Decided by the maintainer:**
+  - It lives in the wizard, as a second path chosen above it (`?tables=many`), not in the Catalog, which lists only the destination tables pipelines write (#449).
+  - One pass is one source and schema and one destination and schema, with one behavior and schedule for every table ticked. No per-table strategy: a grid of four choices a table was judged too much for a schema of 200, and a mixed schema takes two passes.
+  - Tables are ticked by hand, with a name filter and "Select all shown". Nothing is picked for the user.
+  - A table that can't take the shared setup is left out with its reason. Never a fallback strategy, which gives a pipeline nobody chose.
+  - One `POST /pipelines` per table, from the browser, with a result per table. No bulk route: create connects to nothing and is cheap, a bulk route would be a second way to make a pipeline, all-or-none would hold the connection and database locks across every insert, and #425 (pipelines in files) needs per-pipeline create with per-item results anyway.
+  - Names are the wizard's existing default. No staggering of first runs: the review says how many will queue.
+- **A sibling flow, not a mode in `Wizard.tsx`**, which is built around one table throughout (its columns, key, cursor, draft, pre-flight and `blocker`). What both need is shared instead: where a pipeline writes by default and what a request carries (`wizard/route.ts`), and which options are offered (`wizard/behavior.ts`). `PipelineEditForm.tsx` keeps its own copy of the option corrections, as before this change.
+- **The builder's calls,** not the maintainer's:
+  - 200 tables a pass, since each costs two connections to the source (its columns, then pre-flight); four requests at a time; creates one after another.
+  - The cursor is offered as the ticked tables' column names with how many have each, not a typed name.
+  - A source with read settings of its own (Cosmos DB's `json_columns`) is not offered, like a folder source.
+  - A default pipeline name already taken leaves the table out before create, when the user may list pipelines; without `pipelines:view` it is the API's 409 on that row.
+  - Target tables and pipeline names are given out in the source's listing order, so of two tables the destination folds to one name the later moves to `<schema>_<table>` or is left out.
+  - A pre-flight that couldn't run counts as ready, as in the wizard of one.
+  - The choice between the wizards is rendered by the page, above the card. Inside a wizard it was replaced with the wizard on a change, and lost the focus.
+  - The many-tables wizard has its own source, schema and destination selects: `RouteStep` takes one stream.
+- **Verified:** unit tests for the shared functions, the picker, the per-table logic and the wizard (every left-out reason, a create failing mid-pass, two fast presses, a setup changed after its checks were asked); `e2e/pipelines-many.spec.ts` against the compose stack; `Wizard.test.tsx` passes unedited.
+- **A review of the whole branch** (a fresh reviewer, before the pull request) found the refactor of `Wizard.tsx` faithful and six faults, fixed there, each with a test that failed first: a long left-out reason was cut with no way to read it; pre-flights were bounded per batch, not in all, and a setup left behind was still checked; a pass of creates went on after the wizard was left, a sign-in after an expired session included; the data-loss acceptance carried over to a changed setup that named the same columns; the earlier steps could be reached once a pass had started, and changed what Retry failed sent; and a restored table the source no longer listed, or that had gained a pipeline, stayed ticked with no box to untick. Six lesser findings were fixed afterwards at the maintainer's word, the same way: the body pre-flight and create send is now built by one pair of functions for both wizards (`route.ts:pipelineSpec`, `createBody`); the route's three selects are marked required (the wizard of one's `RouteStep` still isn't, which is older drift and its own change); Try again names its table and is not offered once a pass has started; each visit to the review asks pre-flight afresh, as the wizard of one does, so a refusal for something since put right is lifted; a table pre-flight refuses holds no target or pipeline name a later table could take; and a default pipeline name past the API's 255 characters leaves its table out before create.
+- **Not verified:** a real phone, a screen reader, and a schema of hundreds of tables against a real source: the 200 limit and the pool of four are not measured.
+- **Still open:** the guide's four wizard screenshots predate the choice above the card and need `npm run screenshots` on a fresh stack. Choosing CDC for many tables of one Postgres source can run it out of replication slots with no warning (#464). A burst of first runs is claimed ahead of everything queued after it, and nothing limits runs per source (#465).
