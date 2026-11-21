@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.32.1](https://github.com/ferryman-data/ferryman/compare/v0.32.0...v0.32.1) (2026-11-21)
+
+
+### Bug fixes
+
+* **web:** clip an opening row's detail so its controls can't slide under the pointer ([1aea529](https://github.com/ferryman-data/ferryman/commit/1aea529cf8189a78ff5e5fe0daaaa7c1bec31249))
+
 ## [0.32.0](https://github.com/ferryman-data/ferryman/compare/v0.31.4...v0.32.0) (2026-11-21)
 
 
