@@ -63,9 +63,11 @@ export function defaultTargetTable(
 ): string {
   const held = (table: string) =>
     Boolean(writer(ctx, table)) || isSourceTable(ctx, stream, table) || Boolean(alsoHeld?.(table))
-  const plain = namedAsWritten(ctx.schema, ctx.options, stream)
+  // As the name is sent (targetConfigOf trims it): judged with a space at its end, a name passed
+  // as free that, sent, was a table something else holds.
+  const plain = namedAsWritten(ctx.schema, ctx.options, stream).trim()
   const fallback = ctx.sourceNamespace
-    ? namedAsWritten(ctx.schema, ctx.options, `${ctx.sourceNamespace}_${stream}`)
+    ? namedAsWritten(ctx.schema, ctx.options, `${ctx.sourceNamespace}_${stream}`).trim()
     : ''
   return held(plain) && fallback && !held(fallback) ? fallback : plain
 }

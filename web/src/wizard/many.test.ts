@@ -323,6 +323,22 @@ describe('fitTables, from the review of the pull request', () => {
   })
 })
 
+describe('fitTables, from the third review of the pull request', () => {
+  it('gives out a target as it is sent, without the space a table name ends in', () => {
+    const fits = fitTables(['orders ', 'orders'], { 'orders ': ok(), orders: ok() }, setup())
+    expect(fits.map((f) => fitsOf(f).targetTable)).toEqual(['orders', 'src_orders'])
+  })
+
+  it('never lands a table on another ticked table through the space its own name ends in', () => {
+    const same = setup({ target: target({ sameDatabase: true, namespace: 'src' }) })
+    const fits = fitTables(['orders ', 'orders'], { 'orders ': ok(), orders: ok() }, same)
+    expect(fitsOf(fits[0]).targetTable).toBe('src_orders')
+    expect(reasonOf(fits[1])).toBe(
+      'src.orders is the table this pipeline reads. Name another destination table or schema.',
+    )
+  })
+})
+
 describe('cursorChoices', () => {
   it('counts each column over the tables that can follow it, most common first, then by name', () => {
     const schemas: Schemas = {

@@ -1058,3 +1058,52 @@ describe('ManyWizard, from the second review of the pull request', () => {
     )
   })
 })
+
+describe('ManyWizard, from the third review of the pull request', () => {
+  it('finds a pipeline that was made though its answer was lost, before trying it again', async () => {
+    const createPipeline = vi.spyOn(api, 'createPipeline').mockImplementation(async (body) => {
+      // Made on the server, and the answer never arrives.
+      if (body.stream === 'orders') throw new Error('Failed to fetch')
+      return { id: `id-${body.name}`, name: body.name } as Pipeline
+    })
+    renderWizard()
+    await fillRoute()
+    await waitFor(() => expect(next()).toBeEnabled())
+    fireEvent.click(next())
+    await waitFor(() => expect(stepHeading()).toBe('Behavior'))
+    await waitFor(() => expect(next()).toBeEnabled())
+    fireEvent.click(next())
+    await waitFor(() => expect(stepHeading()).toBe('Schedule'))
+    fireEvent.click(next())
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Create 3 pipelines' })).toBeEnabled())
+    fireEvent.click(screen.getByRole('button', { name: 'Create 3 pipelines' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Retry failed' })).toBeInTheDocument())
+    expect(createPipeline).toHaveBeenCalledTimes(3)
+    vi.mocked(api.listPipelines).mockResolvedValue([
+      {
+        id: 'p-orders',
+        name: 'orders → pg-dst',
+        source_connection_id: 's1',
+        destination_connection_id: 'd1',
+        stream: 'orders',
+      } as Pipeline,
+      // Another pipeline of that name's table through other connections is not this one.
+      {
+        id: 'p-x',
+        name: 'x',
+        source_connection_id: 's9',
+        destination_connection_id: 'd1',
+        stream: 'orders',
+      } as Pipeline,
+    ])
+    fireEvent.click(screen.getByRole('button', { name: 'Retry failed' }))
+    await waitFor(() =>
+      expect(screen.getByRole('link', { name: 'orders → pg-dst' })).toHaveAttribute(
+        'href',
+        '/pipelines/p-orders',
+      ),
+    )
+    expect(createPipeline).toHaveBeenCalledTimes(3)
+    expect(screen.queryByRole('button', { name: 'Retry failed' })).toBeNull()
+  })
+})

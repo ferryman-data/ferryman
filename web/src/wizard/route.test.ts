@@ -99,6 +99,14 @@ describe('defaultTargetTable', () => {
   })
 })
 
+describe('defaultTargetTable, as the name is sent', () => {
+  it('is the name without a space at its end, and is judged as that', () => {
+    expect(defaultTargetTable(ctx(), 'orders ')).toBe('orders')
+    expect(defaultTargetTable(ctx({ written: [written('orders')] }), 'orders ')).toBe('src_orders')
+    expect(defaultTargetTable(ctx(), 'orders ', (t) => t === 'orders')).toBe('src_orders')
+  })
+})
+
 describe('writerOf', () => {
   it('names the pipeline already writing the place', () => {
     expect(writerOf(ctx({ written: [written('orders', 'nightly')] }), 'orders')).toBe('nightly')

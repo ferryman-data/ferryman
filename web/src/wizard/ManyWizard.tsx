@@ -520,12 +520,27 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
   // second press while a pass is out does nothing.
   const [creating, setCreating] = useState(false)
   const passOut = useRef(false)
-  const createRows = async (wanted: ReviewRow[]) => {
+  const createRows = async (wanted: ReviewRow[], again = false) => {
     if (passOut.current) return
     passOut.current = true
     setCreating(true)
+    // A create that failed may have been made all the same, its answer lost on the way back.
+    // Before a row is tried again, a pipeline of its name on this very route and table is taken
+    // for it: sent again it would only be refused for its name, and stay Failed with no link.
+    const existing = again && canList ? await api.listPipelines().catch(() => []) : []
     for (const row of wanted) {
       if (!alive.current) break
+      const already = existing.find(
+        (p) =>
+          p.name === row.name &&
+          p.source_connection_id === sourceConnId &&
+          p.destination_connection_id === destConnId &&
+          p.stream === row.table,
+      )
+      if (already) {
+        setMade((prev) => ({ ...prev, [row.table]: { state: 'created', pipelineId: already.id } }))
+        continue
+      }
       setMade((prev) => ({ ...prev, [row.table]: { state: 'creating' } }))
       try {
         const pipeline = await api.createPipeline(
@@ -1046,7 +1061,7 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
         )}
         {pass && !creating && <button type="submit">Done</button>}
         {pass && !creating && failed.length > 0 && (
-          <button type="button" className="link" onClick={() => void createRows(failed)}>
+          <button type="button" className="link" onClick={() => void createRows(failed, true)}>
             Retry failed
           </button>
         )}
