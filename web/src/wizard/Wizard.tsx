@@ -10,7 +10,7 @@ import {
   type ValidateResult,
   type ReadOptions,
 } from '../api/client'
-import { deleteStrategyInvalidReason, writeModeInvalidReason } from './matrix'
+import { deleteReasonOf, readReasonOf, useBehaviorCorrection, writeReasonOf } from './behavior'
 import { nameLimit } from '../lib/bytes'
 import { placeText, routeEndText } from '../lib/target'
 import { suggestName } from '../lib/schedule'
@@ -361,57 +361,24 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   // No cursor columns at all: the table can't be followed (a Delta table with no column
   // that orders).
   const noIncremental = cursorColumns?.length === 0
-  const readReason = (rs: string) => {
-    if (!supportedRead.includes(rs)) return `source doesn't support ${rs}`
-    if (rs === 'CDC' && noCdc) return 'this table has no change feed to read'
-    return rs === 'INCREMENTAL' && noIncremental ? "this table can't be read incrementally" : null
-  }
-  const writeReason = (m: string) => {
-    if (destConnector && !destConnector.supported_write_modes?.includes(m))
-      return `destination doesn't support ${m}`
-    return options ? writeModeInvalidReason(m, readStrategy, options.constraints) : null
-  }
-  const deleteReason = (d: string) => {
-    if (destConnector && !destConnector.supported_delete_strategies?.includes(d))
-      return `destination doesn't support ${d}`
-    return options ? deleteStrategyInvalidReason(d, readStrategy, writeMode, options.constraints) : null
-  }
+  const limits = { noCdc, noIncremental }
+  const readReason = (rs: string) => readReasonOf(supportedRead, limits, rs)
+  const writeReason = (m: string) => writeReasonOf(destConnector, options, readStrategy, m)
+  const deleteReason = (d: string) => deleteReasonOf(destConnector, options, readStrategy, writeMode, d)
 
-  // The form only offers valid options, so a selection can be left pointing at one that has
-  // since disappeared — move it to something still on offer. writeMode is a dependency
-  // because delete handling narrows on it, so changing the write mode can retire the
-  // selected delete strategy.
-  useEffect(() => {
-    if (!options) return
-    if (writeReason(writeMode)) {
-      const ok = options.write_modes.find((m) => !writeReason(m.value))
-      // Deliberate: the correction depends on options that arrive asynchronously, so it
-      // can't live only in the change handlers (see "Wizard and forms" in web/CLAUDE.md).
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      if (ok) setWriteMode(ok.value)
-    }
-    if (deleteReason(deleteStrategy)) {
-      const ok = options.delete_strategies.find((d) => !deleteReason(d.value))
-      if (ok) setDeleteStrategy(ok.value)
-    }
-    // destConnector, not just destConnId: the connector only exists once the catalog has
-    // loaded, which can be after the options, and the correction must run again then.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [readStrategy, destConnId, destConnector, writeMode, options])
-
-  // selectSource moves the read strategy when the catalog is already loaded; a draft restored
-  // before it arrives has no such moment, and would stay on a strategy the source rejects.
-  // The table's schema, which says whether it can be read incrementally, arrives the same way.
-  useEffect(() => {
-    const offered = supportedRead.filter(
-      (rs) => (rs !== 'INCREMENTAL' || !noIncremental) && (rs !== 'CDC' || !noCdc),
-    )
-    if (offered.length > 0 && !offered.includes(readStrategy)) {
-      // Deliberate, like the effect above: it depends on data that arrives asynchronously.
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setReadStrategy(offered[0])
-    }
-  }, [supportedRead, readStrategy, noIncremental, noCdc])
+  useBehaviorCorrection({
+    options,
+    supportedRead,
+    limits,
+    dest: destConnector,
+    destConnId,
+    readStrategy,
+    writeMode,
+    deleteStrategy,
+    onRead: setReadStrategy,
+    onWrite: setWriteMode,
+    onDelete: setDeleteStrategy,
+  })
 
   const readConfig = () =>
     readConfigOf({

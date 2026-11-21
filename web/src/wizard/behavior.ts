@@ -1,0 +1,97 @@
+import { useEffect } from 'react'
+import type { CatalogOptions, ConnectorCatalogEntry } from '../api/client'
+import { deleteStrategyInvalidReason, writeModeInvalidReason } from './matrix'
+
+// Which read strategies, write modes and delete handlings a pipeline is offered, and why not,
+// for the wizard of one table and the wizard of several.
+
+// What one table rules out though its source supports it.
+export interface TableLimits {
+  // No change feed to read (a folder that isn't a Delta table).
+  noCdc: boolean
+  // No column the source can follow (a Delta table with no column that orders).
+  noIncremental: boolean
+}
+
+export function readReasonOf(supported: string[], limits: TableLimits, strategy: string): string | null {
+  if (!supported.includes(strategy)) return `source doesn't support ${strategy}`
+  if (strategy === 'CDC' && limits.noCdc) return 'this table has no change feed to read'
+  return strategy === 'INCREMENTAL' && limits.noIncremental ? "this table can't be read incrementally" : null
+}
+
+export function writeReasonOf(
+  dest: ConnectorCatalogEntry | undefined,
+  options: CatalogOptions | null,
+  readStrategy: string,
+  mode: string,
+): string | null {
+  if (dest && !dest.supported_write_modes?.includes(mode)) return `destination doesn't support ${mode}`
+  return options ? writeModeInvalidReason(mode, readStrategy, options.constraints) : null
+}
+
+export function deleteReasonOf(
+  dest: ConnectorCatalogEntry | undefined,
+  options: CatalogOptions | null,
+  readStrategy: string,
+  writeMode: string,
+  strategy: string,
+): string | null {
+  if (dest && !dest.supported_delete_strategies?.includes(strategy))
+    return `destination doesn't support ${strategy}`
+  return options ? deleteStrategyInvalidReason(strategy, readStrategy, writeMode, options.constraints) : null
+}
+
+// The forms only offer valid options, so a selection can be left pointing at one that has since
+// disappeared: this moves it to something still on offer.
+export function useBehaviorCorrection(a: {
+  options: CatalogOptions | null
+  supportedRead: string[]
+  limits: TableLimits
+  dest: ConnectorCatalogEntry | undefined
+  destConnId: string
+  readStrategy: string
+  writeMode: string
+  deleteStrategy: string
+  onRead: (v: string) => void
+  onWrite: (v: string) => void
+  onDelete: (v: string) => void
+}): void {
+  const { options, supportedRead, dest, destConnId, readStrategy, writeMode, deleteStrategy } = a
+  const { noCdc, noIncremental } = a.limits
+  const { onRead, onWrite, onDelete } = a
+
+  // writeMode is a dependency because delete handling narrows on it, so changing the write mode
+  // can retire the selected delete strategy.
+  useEffect(() => {
+    if (!options) return
+    if (writeReasonOf(dest, options, readStrategy, writeMode)) {
+      const ok = options.write_modes.find((m) => !writeReasonOf(dest, options, readStrategy, m.value))
+      // Deliberate: the correction depends on options that arrive asynchronously, so it
+      // can't live only in the change handlers (see "Wizard and forms" in web/CLAUDE.md).
+      if (ok) onWrite(ok.value)
+    }
+    if (deleteReasonOf(dest, options, readStrategy, writeMode, deleteStrategy)) {
+      const ok = options.delete_strategies.find(
+        (d) => !deleteReasonOf(dest, options, readStrategy, writeMode, d.value),
+      )
+      if (ok) onDelete(ok.value)
+    }
+    // dest, not just destConnId: the connector only exists once the catalog has loaded, which
+    // can be after the options, and the correction must run again then. The setters are the
+    // caller's and change nothing about when a correction is due.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [readStrategy, destConnId, dest, writeMode, options])
+
+  // A source chosen while the catalog is loaded moves the read strategy in its handler; a draft
+  // restored before it arrives has no such moment, and would stay on a strategy the source
+  // rejects. The table's schema, which says whether it can be read incrementally, arrives the
+  // same way.
+  useEffect(() => {
+    const offered = supportedRead.filter(
+      (rs) => (rs !== 'INCREMENTAL' || !noIncremental) && (rs !== 'CDC' || !noCdc),
+    )
+    // Deliberate, like the effect above: it depends on data that arrives asynchronously.
+    if (offered.length > 0 && !offered.includes(readStrategy)) onRead(offered[0])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [supportedRead, readStrategy, noIncremental, noCdc])
+}
