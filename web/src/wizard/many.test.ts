@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { StreamSchema, TargetSchema } from '../api/client'
-import { cursorChoices, cursorLabel, fitTables, type Fit, type Schemas, type Setup } from './many'
+import type { Pipeline, PipelineCreate, StreamSchema, TargetSchema } from '../api/client'
+import { cursorChoices, cursorLabel, fitTables, sameAsSent, type Fit, type Schemas, type Setup } from './many'
 import type { TargetContext } from './route'
 
 const targetSchema: TargetSchema = {
@@ -379,5 +379,74 @@ describe('cursorLabel', () => {
     expect(cursorLabel('updated_at', 31, 40)).toBe('updated_at: 31 of 40 tables')
     expect(cursorLabel('id', 1, 1)).toBe('id: 1 of 1 table')
     expect(cursorLabel('id', 1200, 2000)).toBe('id: 1,200 of 2,000 tables')
+  })
+})
+
+describe('sameAsSent', () => {
+  const sent: PipelineCreate = {
+    name: 'src.orders → dwh',
+    source_connection_id: 's1',
+    destination_connection_id: 'd1',
+    stream: 'orders',
+    read_strategy: 'INCREMENTAL',
+    write_mode: 'MERGE',
+    delete_strategy: 'IGNORE',
+    primary_key_columns: ['id'],
+    read_config: { cursor_column: 'updated_at', namespace: 'src' },
+    target_config: { namespace: 'dst', table: 'orders' },
+    type_change: 'STOP',
+    lineage_columns: ['run_id'],
+    schedule_type: 'FIXED_INTERVAL',
+    schedule_config: { interval_seconds: 900 },
+    max_rows_per_run: 5000,
+    max_retries: 3,
+    retry_delay_seconds: 60,
+  }
+  // The pipeline as the API lists it after that create.
+  const stored = (over: Partial<Pipeline> = {}) =>
+    ({
+      id: 'p1',
+      ...sent,
+      // Stored with its keys in another order, and what was not sent as null.
+      read_config: { namespace: 'src', cursor_column: 'updated_at' },
+      run_timeout_seconds: null,
+      ...over,
+    }) as Pipeline
+
+  it('knows the pipeline it sent', () => {
+    expect(sameAsSent(stored(), sent)).toBe(true)
+  })
+
+  it('takes nothing sent, null and no settings for one', () => {
+    const bare = { ...sent, read_strategy: 'FULL_LOAD', read_config: null, target_config: undefined }
+    expect(
+      sameAsSent(stored({ read_strategy: 'FULL_LOAD', read_config: {}, target_config: null }), bare),
+    ).toBe(true)
+  })
+
+  it.each<[string, Partial<Pipeline>]>([
+    ['another name', { name: 'other' }],
+    ['another source', { source_connection_id: 's9' }],
+    ['another destination', { destination_connection_id: 'd9' }],
+    ['another table', { stream: 'customers' }],
+    ['another read strategy', { read_strategy: 'FULL_LOAD' }],
+    ['another write mode', { write_mode: 'APPEND' }],
+    ['another delete handling', { delete_strategy: 'SOFT_DELETE' }],
+    ['another key', { primary_key_columns: ['id', 'region'] }],
+    ['another source schema', { read_config: { cursor_column: 'updated_at', namespace: 'sales' } }],
+    ['another cursor', { read_config: { cursor_column: 'created_at', namespace: 'src' } }],
+    ['a column list it did not send', { read_config: { ...sent.read_config, columns: ['id'] } }],
+    ['another destination table', { target_config: { namespace: 'dst', table: 'orders_v2' } }],
+    ['another destination schema', { target_config: { namespace: 'raw', table: 'orders' } }],
+    ['another type-change policy', { type_change: 'REBUILD' }],
+    ['other lineage columns', { lineage_columns: [] }],
+    ['another schedule type', { schedule_type: 'MANUAL' }],
+    ['another interval', { schedule_config: { interval_seconds: 3600 } }],
+    ['another row cap', { max_rows_per_run: null }],
+    ['other retries', { max_retries: 5 }],
+    ['another retry delay', { retry_delay_seconds: 300 }],
+    ['a time limit it did not send', { run_timeout_seconds: 7200 }],
+  ])('does not take a pipeline with %s for it', (_what, over) => {
+    expect(sameAsSent(stored(over), sent)).toBe(false)
   })
 })

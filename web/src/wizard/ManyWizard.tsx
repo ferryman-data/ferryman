@@ -33,7 +33,16 @@ import { placeText } from '../lib/target'
 import { shownTargetOptions, type TargetOptions } from '../lib/targetOptions'
 import BehaviorStep from './BehaviorStep'
 import { deleteReasonOf, readReasonOf, useBehaviorCorrection, writeReasonOf } from './behavior'
-import { cursorChoices, cursorLabel, fitTables, MAX_TABLES, POOL, type Schemas, type Setup } from './many'
+import {
+  cursorChoices,
+  cursorLabel,
+  fitTables,
+  MAX_TABLES,
+  POOL,
+  sameAsSent,
+  type Schemas,
+  type Setup,
+} from './many'
 import ManyReview, { type ReviewRow } from './ManyReview'
 import { clearManyDraft, loadManyDraft, saveManyDraft } from './manyDraft'
 import { createBody, type TargetContext, type WrittenTarget } from './route'
@@ -485,7 +494,7 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
   // Once Create is pressed the list is the one that was created from: nothing read or checked
   // afterwards moves a row. Each row's outcome is laid over it as it lands.
   const [made, setMade] = useState<
-    Record<string, Pick<ReviewRow, 'state' | 'reason' | 'pipelineId' | 'unsure'>>
+    Record<string, Pick<ReviewRow, 'state' | 'reason' | 'pipelineId' | 'unsure' | 'sent'>>
   >({})
   const rows = (pass ?? liveRows).map((row) =>
     Object.hasOwn(made, row.table) ? { ...row, ...made[row.table] } : row,
@@ -528,49 +537,36 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
     passOut.current = true
     setCreating(true)
     // A create that failed with no refusal from the API (its answer lost, a server error) may have
-    // been made all the same. Before such a row is tried again, a pipeline that is the one it sent
-    // (its name, route, table, strategies and key) is taken for it: sent again it would only be
+    // been made all the same. Before such a row is tried again, a pipeline that is the very one it
+    // sent, setting for setting (many.ts:sameAsSent), is taken for it: sent again it would only be
     // refused for its name, and stay Failed with no link. One the API refused is simply sent again.
     const unsure = again && canList && wanted.some((row) => row.unsure)
     const existing = unsure ? await api.listPipelines().catch(() => []) : []
     for (const row of wanted) {
       if (!alive.current) break
-      const sent = row.spec ?? {}
-      const already = row.unsure
-        ? existing.find(
-            (p) =>
-              p.name === row.name &&
-              p.source_connection_id === sent.source_connection_id &&
-              p.destination_connection_id === sent.destination_connection_id &&
-              p.stream === sent.stream &&
-              p.read_strategy === sent.read_strategy &&
-              p.write_mode === sent.write_mode &&
-              p.delete_strategy === sent.delete_strategy &&
-              JSON.stringify(p.primary_key_columns) === JSON.stringify(sent.primary_key_columns),
-          )
-        : undefined
+      const sent = row.sent
+      const already = row.unsure && sent ? existing.find((p) => sameAsSent(p, sent)) : undefined
       if (already) {
         setMade((prev) => ({ ...prev, [row.table]: { state: 'created', pipelineId: already.id } }))
         continue
       }
       setMade((prev) => ({ ...prev, [row.table]: { state: 'creating' } }))
+      const body = createBody(row.spec ?? {}, {
+        name: row.name ?? '',
+        typeChange,
+        scheduleType,
+        scheduleConfig: buildScheduleConfig(scheduleType, {
+          intervalSeconds,
+          slaSeconds,
+          minIntervalSeconds,
+        }),
+        runTimeoutSeconds,
+        maxRetries,
+        retryDelaySeconds,
+        dataLoss: row.losses ?? [],
+      })
       try {
-        const pipeline = await api.createPipeline(
-          createBody(row.spec ?? {}, {
-            name: row.name ?? '',
-            typeChange,
-            scheduleType,
-            scheduleConfig: buildScheduleConfig(scheduleType, {
-              intervalSeconds,
-              slaSeconds,
-              minIntervalSeconds,
-            }),
-            runTimeoutSeconds,
-            maxRetries,
-            retryDelaySeconds,
-            dataLoss: row.losses ?? [],
-          }),
-        )
+        const pipeline = await api.createPipeline(body)
         setMade((prev) => ({ ...prev, [row.table]: { state: 'created', pipelineId: pipeline.id } }))
       } catch (e) {
         setMade((prev) => ({
@@ -580,6 +576,7 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
             reason: errorMessage(e, 'Failed to create pipeline'),
             // Only a 4xx is the API saying no; anything else leaves the outcome unknown.
             unsure: !(e instanceof ApiError && e.status >= 400 && e.status < 500),
+            sent: body,
           },
         }))
       }

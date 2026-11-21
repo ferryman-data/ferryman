@@ -1091,7 +1091,15 @@ describe('ManyWizard, from the third review of the pull request', () => {
         write_mode: 'MERGE',
         delete_strategy: 'IGNORE',
         primary_key_columns: ['id'],
-      } as Pipeline,
+        read_config: null,
+        target_config: null,
+        type_change: 'STOP',
+        lineage_columns: [],
+        schedule_type: 'FIXED_INTERVAL',
+        schedule_config: { interval_seconds: 900 },
+        max_retries: 3,
+        retry_delay_seconds: 60,
+      } as unknown as Pipeline,
       // Another pipeline of that name's table through other connections is not this one.
       {
         id: 'p-x',
@@ -1125,6 +1133,14 @@ describe('ManyWizard, a create that failed and what Retry failed takes for it', 
       write_mode: 'MERGE',
       delete_strategy: 'IGNORE',
       primary_key_columns: ['id'],
+      read_config: null,
+      target_config: null,
+      type_change: 'STOP',
+      lineage_columns: [],
+      schedule_type: 'FIXED_INTERVAL',
+      schedule_config: { interval_seconds: 900 },
+      max_retries: 3,
+      retry_delay_seconds: 60,
       ...over,
     }) as Pipeline
 
@@ -1163,6 +1179,14 @@ describe('ManyWizard, a create that failed and what Retry failed takes for it', 
   it('takes no pipeline whose settings are not the ones it sent', async () => {
     const createPipeline = await failedPass(new Error('Failed to fetch'))
     vi.mocked(api.listPipelines).mockResolvedValue([twin({ write_mode: 'APPEND' })])
+    fireEvent.click(screen.getByRole('button', { name: 'Retry failed' }))
+    await waitFor(() => expect(createPipeline).toHaveBeenCalledTimes(4))
+    expect(screen.queryByRole('link', { name: 'orders → pg-dst' })).toBeNull()
+  })
+
+  it('takes no pipeline that runs on another schedule than the one it sent', async () => {
+    const createPipeline = await failedPass(new Error('Failed to fetch'))
+    vi.mocked(api.listPipelines).mockResolvedValue([twin({ schedule_config: { interval_seconds: 3600 } })])
     fireEvent.click(screen.getByRole('button', { name: 'Retry failed' }))
     await waitFor(() => expect(createPipeline).toHaveBeenCalledTimes(4))
     expect(screen.queryByRole('link', { name: 'orders → pg-dst' })).toBeNull()

@@ -1,4 +1,4 @@
-import type { StreamSchema } from '../api/client'
+import type { Pipeline, PipelineCreate, StreamSchema } from '../api/client'
 import { suggestName } from '../lib/schedule'
 import { placeText } from '../lib/target'
 import {
@@ -165,4 +165,44 @@ export function fitTables(tables: string[], schemas: Schemas, setup: Setup): Fit
     names.add(name)
     return { table, state: 'fits', name, targetTable, writesTo, spec }
   })
+}
+
+// A setting as it is compared: nothing sent, null and an object with nothing in it are one, and
+// an object's keys in any order.
+function settled(value: unknown): unknown {
+  if (value === undefined || value === null) return null
+  if (Array.isArray(value)) return value.map(settled)
+  if (typeof value !== 'object') return value
+  const entries = Object.entries(value as Record<string, unknown>)
+    .map(([key, v]) => [key, settled(v)] as const)
+    .filter(([, v]) => v !== null)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+  return entries.length > 0 ? entries : null
+}
+const alike = (a: unknown, b: unknown) => JSON.stringify(settled(a)) === JSON.stringify(settled(b))
+
+// Whether a pipeline the API lists is the one this body would have made: every setting a create
+// stores, as it stores them (the read and target settings are kept as sent). For a create whose
+// answer was lost: only the very pipeline that was sent may be taken for it.
+export function sameAsSent(pipeline: Pipeline, sent: PipelineCreate): boolean {
+  return (
+    pipeline.name === sent.name &&
+    pipeline.source_connection_id === sent.source_connection_id &&
+    pipeline.destination_connection_id === sent.destination_connection_id &&
+    pipeline.stream === sent.stream &&
+    pipeline.read_strategy === sent.read_strategy &&
+    pipeline.write_mode === sent.write_mode &&
+    pipeline.delete_strategy === sent.delete_strategy &&
+    pipeline.schedule_type === sent.schedule_type &&
+    pipeline.type_change === (sent.type_change ?? 'STOP') &&
+    pipeline.max_retries === sent.max_retries &&
+    pipeline.retry_delay_seconds === sent.retry_delay_seconds &&
+    alike(pipeline.primary_key_columns, sent.primary_key_columns) &&
+    alike(pipeline.lineage_columns, sent.lineage_columns ?? []) &&
+    alike(pipeline.read_config, sent.read_config) &&
+    alike(pipeline.target_config, sent.target_config) &&
+    alike(pipeline.schedule_config, sent.schedule_config) &&
+    alike(pipeline.max_rows_per_run, sent.max_rows_per_run) &&
+    alike(pipeline.run_timeout_seconds, sent.run_timeout_seconds)
+  )
 }

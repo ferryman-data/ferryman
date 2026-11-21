@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom'
-import type { DataLoss } from '../api/client'
+import type { DataLoss, PipelineCreate } from '../api/client'
 import ListFoot from '../components/ListFoot'
 import { FullText } from '../components/Tooltip'
 
@@ -19,6 +19,8 @@ export interface ReviewRow {
   // Its create failed with no word from the API that it was refused (the answer was lost, or the
   // server failed): the pipeline may exist all the same.
   unsure?: boolean
+  // The create that failed, as it was sent: what a pipeline found afterwards is held against.
+  sent?: PipelineCreate
   // What pre-flight is asked about, and what it said the destination would lose.
   spec?: Record<string, unknown>
   losses?: DataLoss[]
