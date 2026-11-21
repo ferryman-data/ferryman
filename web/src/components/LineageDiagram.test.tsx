@@ -131,6 +131,21 @@ describe('LineageDiagram', () => {
     expect(within(card('refunds') as HTMLElement).getByText('Failed')).toBeInTheDocument()
   })
 
+  it('marks a paused or disabled pipeline as held, and no other', () => {
+    const held = [
+      pipe({ id: 'orders' }),
+      pipe({ id: 'refunds', status: 'PAUSED' }),
+      pipe({ id: 'returns', status: 'DISABLED' }),
+    ]
+    draw(tableLineage(held, 'wh'), ['Tables read', 'Pipelines', 'Tables written'])
+    const card = (name: string) => screen.getByRole('link', { name }).closest('.lineage-card')!
+    expect(card('orders')).not.toHaveClass('held')
+    expect(card('refunds')).toHaveClass('held')
+    expect(within(card('refunds') as HTMLElement).getByText('Paused')).toBeInTheDocument()
+    expect(card('returns')).toHaveClass('held')
+    expect(within(card('returns') as HTMLElement).getByText('Disabled')).toBeInTheDocument()
+  })
+
   it("ends each line in an arrowhead the diagram defines, in the line's own kind", () => {
     const box = { left: 0, top: 0, right: 100, bottom: 40, width: 100, height: 40, x: 0, y: 0 }
     vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({ ...box, toJSON: () => box })

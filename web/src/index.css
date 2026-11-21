@@ -3523,8 +3523,9 @@ td.empty .empty-action {
 }
 
 /* Data flow (#212): a lineage diagram. Cards in columns, lines drawn behind them in an SVG the
-   size of the diagram, on its card itself (the Harbor style): a faint dot grid, no frame or fill of
-   its own. A failing pipeline is outlined in --danger, its lines dashed, its status said in words. */
+   size of the diagram, on a canvas the page's color (--bg) with a faint dot grid, so its cards are
+   told from it by their fill as every card is from the page. A failing pipeline is outlined in
+   --danger, its lines dashed, its status said in words; a paused or disabled one in dashes. */
 .lineage {
   position: relative;
   display: grid;
@@ -3532,6 +3533,7 @@ td.empty .empty-action {
   min-width: 0;
   padding: var(--space-5) var(--space-6) var(--space-6);
   /* A faint dot grid: the canvas the cards are laid on. */
+  background-color: var(--bg);
   background-image: radial-gradient(var(--border-strong) 1px, transparent 1px);
   background-size: var(--space-4) var(--space-4);
 }
@@ -3576,8 +3578,8 @@ td.empty .empty-action {
 .list-help + .lineage {
   padding-top: var(--space-2);
 }
-/* A card as every in-page surface is: outlined, its status in words with its dot, its figures at
-   the end of its second line. */
+/* A card on the canvas: outlined as a control is (a connection's is a button), 3:1 against the
+   canvas, its status in words with its dot, its figures at the end of its second line. */
 .lineage-card {
   display: flex;
   flex-direction: column;
@@ -3586,7 +3588,7 @@ td.empty .empty-action {
   padding: var(--space-3) var(--space-4);
   background: var(--surface);
   color: var(--text);
-  border: 1px solid var(--border-container);
+  border: 1px solid var(--border-control);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-sm);
   font: inherit;
@@ -3599,6 +3601,10 @@ td.empty .empty-action {
 }
 .lineage-card.fail {
   border-color: color-mix(in srgb, var(--danger) 60%, var(--border-container));
+}
+/* Paused or disabled: not running on purpose. Told from a running one by its dashes, not a color. */
+.lineage-card.held {
+  border-style: dashed;
 }
 .lineage-card.action,
 .lineage-card.clickable {

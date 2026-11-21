@@ -82,6 +82,8 @@ export type LineageNode =
       name: string
       pipelineId: string
       standing: { text: string; tone: Tone }
+      // Paused or disabled: not running on purpose, which its card shows in a dashed outline.
+      held: boolean
       runs: number
       rows: number
     }
@@ -223,6 +225,7 @@ export function tableLineage(pipelines: FlowPipeline[], connectionId: string): L
       name: p.name,
       pipelineId: p.id,
       standing: s,
+      held: p.status === 'PAUSED' || p.status === 'DISABLED',
       runs: p.succeeded_runs,
       rows: p.rows,
     })

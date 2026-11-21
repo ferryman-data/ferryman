@@ -405,3 +405,13 @@ Issue #143, from the 2026-10-28 full-stack review.
 - **Compact is dropped** ("Comfortable and compact rows, per user" above is superseded): its rows were 28 and 32px with 24px buttons, which is nearly what every list now is, and a toggle that moves rows 4px is not worth a control on every list. The maintainer chose dropping it over a smaller step of its own. `lib/density`, `DensityToggle` and the `data-density` rules are removed; a `dr-density:<id>` key left in a browser is never read.
 - **Measured:** the wizard's Behavior step is 1,525px tall at 1280px, from 1,583px.
 - **Left open:** on a phone a row's buttons are now 24px, the least WCAG 2.2's target size (2.5.8) allows, from 28px. Nothing was changed for touch.
+
+## The Data flow diagram's cards stand off their canvas (2026-11-21)
+
+- **Reported by the maintainer:** the diagram's boxes were lost against their background in both themes, the dark one most.
+- **Measured:** the boxes were `--surface` on a list card that is `--surface`, 1:1, against the rule that a card is told from what it sits on by its fill. Only the `--border-container` outline separated them: 1.68:1 on the dark theme, 1.49:1 on the light.
+- **Now** the diagram area is a canvas in the page's color (`--bg`), so a box against it is 1.11:1 (dark) and 1.13:1 (light), what every card has against the page, and the boxes are outlined in `--border-control`: 3.94:1 and 3.21:1 against the canvas. A connection's box is a button, so its boundary is held to a control's 3:1.
+- **Chosen from renders** of both themes beside two others: the canvas alone (outline 1.86:1 and 1.32:1, still faint on dark), and lighter boxes on the card (`--surface-3`, 1.24:1 and 1.21:1), which read as grey, disabled boxes on the light theme's white card.
+- **Only failing has a color.** Outlining every state in its own (succeeded, running, paused) was asked about and not done: the red outline works because it is the exception; a connection's or a table's box stands for several pipelines and has no one state, where "any failing" does roll up; each pipeline's box already says its state in words beside a colored dot; and a green outline beside the lime of a followed box would be hard to tell apart.
+- **Paused and disabled are dashed.** A pipeline that is not running on purpose looked like a healthy one but for its dot. Its box (`held`) now has a dashed outline in the same neutral color: a shape, not a color.
+- **Checked** by renders of both levels in both themes against a mocked API, with a failing, a running, a paused and succeeded pipelines.
