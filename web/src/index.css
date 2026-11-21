@@ -4552,9 +4552,12 @@ td.empty .empty-action {
   grid-template-rows: 1fr;
   animation: row-open var(--dur-enter) var(--ease);
 }
+/* Clipped, never scrollable: under `hidden` a control still out of sight could be scrolled into
+   view while the row grew (focus, or a test's click), and what it showed then slid back under the
+   pointer frame by frame, so a press and its release landed on different things (#448). */
 .row-open > .row-detail {
   min-height: 0;
-  overflow: hidden;
+  overflow: clip;
 }
 /* The drawer's backdrop fades in as the drawer slides, in step with it. */
 .sidebar-backdrop {

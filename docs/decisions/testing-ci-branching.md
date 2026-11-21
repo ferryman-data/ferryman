@@ -575,3 +575,13 @@ Issue #106, from the 2026-10-27 audit.
 - **How each cancel case was checked:** with the `cancel()` call taken out, each stalled case fails (the read or merge finishes when the lock is released), so the cases measure the cancel, not the stall.
 - **Run time:** in a local run of the whole suite (`--durations=0`, its containers already started by earlier tests), the source contract's 51 cases took about 11 seconds and the destination contract's 109 about 14; the whole suite, 4,104 tests, 8 minutes.
 
+
+## The runs spec's lost click was a panel scrolled while it opened (2026-11-21)
+
+#448: `e2e/runs.spec.ts` timed out waiting for the Cancel run dialog, once on #446 and once on #453, and passed when re-run.
+
+- **Found in the trace** of the #453 failure: the click on **Cancel run** was reported done, and no dialog ever rendered. At the click the opening row's `.row-detail` had a scroll offset of 102px, and 71px a frame later.
+- **Why.** An opened row grows over `--dur-enter` (180ms) inside `.row-detail`, which was `overflow: hidden`. The spec clicks **Cancel run**, the panel's last control, as soon as it exists, about 70ms in, while it is still cut off. `hidden` still lets a script scroll the box, so Playwright's scroll-into-view scrolled the panel to show the button; as the row went on growing, the browser took that offset back about 16px a frame, sliding the content under the pointer. With a frame between the press and the release, they landed on different elements, the click went to their common ancestor, and the button never got it. No frame in between, and it worked: hence once in a while.
+- **Reproduced** here against the built SPA with the API mocked: with 30ms between press and release, the dialog was missing 12 times of 12 (press on **Copy run id**, release on the line above it). A plain `click()` didn't miss in 115 tries here, CPU throttled or not; the runner's timing is what it takes.
+- **Fixed in the SPA, not the spec:** `.row-detail` is `overflow: clip`, which nothing can scroll. Playwright then waits until the button is really in view, and the content never moves. 60 clicks after it, throttled and not: the offset stays 0 and none missed. A keyboard user who tabbed to a control in a still-opening row had the same slide; a wait added to the spec would have left that.
+- **Not checked here:** the spec itself against the stack, which this container can't build; CI's `e2e` job runs it.
