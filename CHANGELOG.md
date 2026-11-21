@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.32.2](https://github.com/ferryman-data/ferryman/compare/v0.32.1...v0.32.2) (2026-11-21)
+
+
+### Design
+
+* Data flow boxes stand off their canvas, paused ones dashed ([089758b](https://github.com/ferryman-data/ferryman/commit/089758be26bfd020632a7ee46ee7aaa48948b5ef))
+* Inter and Geist Mono, on a smaller type scale ([4d0177c](https://github.com/ferryman-data/ferryman/commit/4d0177c23b14e2e7e9ed07cd5638702262584e6d)), closes [#452](https://github.com/ferryman-data/ferryman/issues/452)
+* smaller controls and rows, and no Compact toggle ([c43a54d](https://github.com/ferryman-data/ferryman/commit/c43a54d46e2352c2be9c3a1911dfd327f1a47379))
+
 ## [0.32.1](https://github.com/ferryman-data/ferryman/compare/v0.32.0...v0.32.1) (2026-11-21)
 
 
