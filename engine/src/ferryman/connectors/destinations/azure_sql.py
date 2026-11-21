@@ -25,6 +25,7 @@ from ferryman.connectors.base import (
     data_loss,
     exact_text,
     fraction_digits,
+    refuse_lineage_type,
 )
 from ferryman.connectors.endpoints import check_endpoint
 from ferryman.connectors.sqlserver import _ALLOWED_DRIVERS, _DEFAULT_DRIVER, GuardedCursor, _qi, open_connection
@@ -680,6 +681,8 @@ class AzureSqlDestination(BaseDestination):
         # Only for a pipeline that soft-deletes (#450), and the lineage columns it chose (#451),
         # NULL in the rows already there; one the table already has is kept.
         for name, kind in {_CURATED_DELETED: "datetimeoffset(6)", **_LINEAGE_TYPES}.items():
+            if name in self.curated_columns and name in existing and name in _LINEAGE_TYPES:
+                refuse_lineage_type(f"{schema}.{table}", name, existing[name]["type"], kind)
             if name in self.curated_columns and name not in existing:
                 self._run(f"ALTER TABLE {final} ADD {_qi(name)} {kind} NULL")
         # Before the columns: SQL Server won't alter a column the old key still holds, and a

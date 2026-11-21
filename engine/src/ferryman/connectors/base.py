@@ -52,6 +52,19 @@ CURATED = (EXTRACTED_AT, DELETED_AT, RUN_ID, FIRST_SEEN_AT)
 # and their NOT NULL is Ferryman's own. A lineage name can be a source column's while unchosen.
 ALWAYS_CURATED = (EXTRACTED_AT, DELETED_AT)
 
+
+def refuse_lineage_type(place: str, column: str, has: str, wants: str) -> None:
+    # A lineage column the pipeline writes (#451) that the table already has as another type: a
+    # source's own column of that name, copied while the lineage column was off (#455). Writing
+    # run ids or times into it would fail on the database's own error or mix two kinds of value,
+    # and it is the user's column, never altered or dropped here.
+    if has != wants:
+        raise PipelineConfigError(
+            f"{place} already has a column named {column} of type {has}, which isn't the lineage column Ferryman "
+            f"writes ({wants}): rename or drop that column, or turn the lineage column off"
+        )
+
+
 _FRACTION = re.compile(r"\.(\d+)")
 
 

@@ -29,6 +29,7 @@ from ferryman.connectors.base import (
     WriteResult,
     data_loss,
     fraction_digits,
+    refuse_lineage_type,
 )
 from ferryman.connectors.endpoints import CONNECT_TIMEOUT_SECONDS, check_endpoint
 from ferryman.connectors.pg_schemas import MAX_IDENTIFIER_BYTES, create_schema, list_schemas
@@ -53,6 +54,8 @@ _CURATED_DELETED = "_deleted_at"
 # The lineage columns a pipeline may choose (#451), with their types: the run that last wrote the
 # row (the control plane's run id, a uuid) and when it was first inserted.
 _LINEAGE_TYPES = {RUN_ID: "uuid", FIRST_SEEN_AT: "timestamptz"}
+# The same types as format_type names them, which is how a table's columns are read.
+_LINEAGE_HELD = {RUN_ID: "uuid", FIRST_SEEN_AT: "timestamp with time zone"}
 
 # A rebuild's markers, as comments on the columns it made: kept with the table, so the change and
 # what is still owed for it commit together. A column marked refilling is NULL in the rows that
@@ -849,6 +852,8 @@ class PostgresDestination(BaseDestination):
         # Only for a pipeline that soft-deletes (#450), and the lineage columns it chose (#451),
         # NULL in the rows already there; one the table already has is kept.
         for name, kind in {_CURATED_DELETED: "timestamptz", **_LINEAGE_TYPES}.items():
+            if name in self.curated_columns and name in existing and name in _LINEAGE_HELD:
+                refuse_lineage_type(f"{schema}.{table}", name, existing[name], _LINEAGE_HELD[name])
             if name in self.curated_columns and name not in existing:
                 cur.execute(
                     sql.SQL("ALTER TABLE {} ADD COLUMN {} {}").format(final_ident, sql.Identifier(name), sql.SQL(kind))

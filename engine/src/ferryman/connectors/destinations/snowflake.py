@@ -25,6 +25,7 @@ from ferryman.connectors.base import (
     WriteResult,
     data_loss,
     exact_text,
+    refuse_lineage_type,
 )
 from ferryman.connectors.endpoints import CONNECT_TIMEOUT_SECONDS, check_endpoint
 from ferryman.connectors.names import upper_snake
@@ -907,6 +908,9 @@ class SnowflakeDestination(BaseDestination):
                 self._ddl(f"ALTER TABLE {final} ADD COLUMN {_qi(curated)} TIMESTAMP_TZ(9)")
         # The lineage columns it chose (#451), NULL in the rows already there.
         for n, kind in _LINEAGE_TYPES.items():
+            if n in self.curated_columns and self.curated_name(n) in existing:
+                held = existing[self.curated_name(n)]["type"]
+                refuse_lineage_type(f"{schema}.{table}", self.curated_name(n), held, kind)
             if n in self.curated_columns and self.curated_name(n) not in existing:
                 self._ddl(f"ALTER TABLE {final} ADD COLUMN {_qi(self.curated_name(n))} {kind}")
         for column, src_type in source_schema.columns.items():
