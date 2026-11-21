@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { runPool } from './pool'
+import { describe, expect, it, vi } from 'vitest'
+import { workQueue } from './pool'
 
 // A piece of work the test settles by hand.
 function deferred() {
@@ -14,14 +14,19 @@ function deferred() {
 
 const tick = () => new Promise((r) => setTimeout(r, 0))
 
-describe('runPool', () => {
-  it('never has more than its limit in flight, and starts the next as one finishes', async () => {
-    const gates = [deferred(), deferred(), deferred(), deferred(), deferred()]
+describe('workQueue', () => {
+  it('never has more than its limit out, however many times work is added', async () => {
+    const gates = Array.from({ length: 6 }, deferred)
     const started: number[] = []
-    const done = runPool([0, 1, 2, 3, 4], 2, (i) => {
-      started.push(i)
-      return gates[i].promise
+    const queue = workQueue<number>(2, {
+      wanted: () => true,
+      work: (i) => {
+        started.push(i)
+        return gates[i].promise
+      },
     })
+    queue.add([0, 1, 2])
+    queue.add([3, 4, 5])
     await tick()
     expect(started).toEqual([0, 1])
     gates[0].resolve()
@@ -31,35 +36,49 @@ describe('runPool', () => {
     gates[2].resolve()
     await tick()
     expect(started).toEqual([0, 1, 2, 3, 4])
-    gates[3].resolve()
-    gates[4].resolve()
-    await done
   })
 
-  it('resolves only after every item has settled', async () => {
-    const gates = [deferred(), deferred()]
-    let finished = false
-    const done = runPool([0, 1], 4, (i) => gates[i].promise).then(() => {
-      finished = true
-    })
-    gates[0].resolve()
+  it('drops, unworked, an item no longer wanted when its turn comes', async () => {
+    const gate = deferred()
+    let wanted = true
+    const work = vi.fn((i: number) => (i === 0 ? gate.promise : Promise.resolve()))
+    const dropped = vi.fn()
+    const queue = workQueue<number>(1, { wanted: () => wanted, work, dropped })
+    queue.add([0, 1, 2])
     await tick()
-    expect(finished).toBe(false)
-    gates[1].resolve()
-    await done
-    expect(finished).toBe(true)
+    wanted = false
+    gate.resolve()
+    await tick()
+    expect(work.mock.calls.map((c) => c[0])).toEqual([0])
+    expect(dropped.mock.calls.map((c) => c[0])).toEqual([1, 2])
   })
 
   it('goes on with the rest when one item rejects', async () => {
     const seen: number[] = []
-    await runPool([0, 1, 2], 1, async (i) => {
-      seen.push(i)
-      if (i === 1) throw new Error('boom')
+    const queue = workQueue<number>(1, {
+      wanted: () => true,
+      work: async (i) => {
+        seen.push(i)
+        if (i === 1) throw new Error('boom')
+      },
     })
+    queue.add([0, 1, 2])
+    await tick()
+    await tick()
     expect(seen).toEqual([0, 1, 2])
   })
 
-  it('resolves at once for nothing to do', async () => {
-    await expect(runPool([], 4, async () => {})).resolves.toBeUndefined()
+  it('forgets what it holds when cleared, without touching what is out', async () => {
+    const gate = deferred()
+    const work = vi.fn((i: number) => (i === 0 ? gate.promise : Promise.resolve()))
+    const queue = workQueue<number>(1, { wanted: () => true, work })
+    queue.add([0, 1, 2])
+    await tick()
+    queue.clear()
+    gate.resolve()
+    await tick()
+    queue.add([3])
+    await tick()
+    expect(work.mock.calls.map((c) => c[0])).toEqual([0, 3])
   })
 })

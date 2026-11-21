@@ -296,6 +296,33 @@ describe('fitTables, from the review of the branch', () => {
   })
 })
 
+describe('fitTables, from the review of the pull request', () => {
+  it("never moves a table onto another ticked table when both ends are one database's schema", () => {
+    const same = setup({ target: target({ sameDatabase: true, namespace: 'src' }) })
+    const fits = fitTables(['orders', 'src_orders'], { orders: ok(), src_orders: ok() }, same)
+    expect(fits.map(reasonOf)).toEqual([
+      'src.orders is the table this pipeline reads. Name another destination table or schema.',
+      'fits',
+    ])
+    expect(fitsOf(fits[1]).targetTable).toBe('src_src_orders')
+  })
+
+  it('keeps a ticked table reserved though it is itself left out', () => {
+    const same = setup({ target: target({ sameDatabase: true, namespace: 'src' }) })
+    const fits = fitTables(
+      ['orders', 'src_orders'],
+      { orders: ok(), src_orders: ok({ primary_key: [] }) },
+      same,
+    )
+    expect(fits.map((f) => f.state)).toEqual(['out', 'out'])
+  })
+
+  it('reserves nothing when the ends are different databases', () => {
+    const fits = fitTables(['orders', 'src_orders'], { orders: ok(), src_orders: ok() }, setup())
+    expect(fits.map((f) => fitsOf(f).targetTable)).toEqual(['orders', 'src_orders'])
+  })
+})
+
 describe('cursorChoices', () => {
   it('counts each column over the tables that can follow it, most common first, then by name', () => {
     const schemas: Schemas = {

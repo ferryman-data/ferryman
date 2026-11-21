@@ -20,7 +20,7 @@ import { connectorName } from '../lib/connectors'
 import { errorMessage, loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
 import { useLatestRequest } from '../lib/latest'
-import { runPool } from '../lib/pool'
+import { workQueue } from '../lib/pool'
 import {
   DEFAULT_MAX_RETRIES,
   DEFAULT_RETRY_DELAY_SECONDS,
@@ -57,6 +57,9 @@ function fixedNamespace(conn: Connection | undefined): string {
 // (route.ts, behavior.ts); what each table gets, or why it is left out, is many.ts's.
 export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; onCancel: () => void }) {
   const can = useCan()
+  // Listing pipelines, and what they write, is for someone who may view them; without it the
+  // API is the one to refuse a name or a table already taken.
+  const canList = can('pipelines:view')
   // The route only renders for someone signed in.
   const owner = useAuth().user?.id ?? ''
   const [draft] = useState(() => loadManyDraft(owner))
@@ -233,22 +236,34 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
   useEffect(() => {
     scopeNow.current = scope
   }, [scope])
-  const readSchemas = (wanted: string[]) => {
-    const mine = scope
-    const todo = wanted.filter((t) => !asked.current.has(`${mine}\u0000${t}`))
-    for (const t of todo) asked.current.add(`${mine}\u0000${t}`)
-    void runPool(todo, POOL, async (table) => {
-      let answer: Schemas[string]
-      try {
-        answer = {
-          ok: true,
-          schema: await api.streamSchema(sourceConnId, table, chosenNamespace || undefined),
+  // One queue for every read, POOL out at once however often Route is left; a read for a source
+  // or namespace left behind is dropped when its turn comes.
+  type SchemaRead = { table: string; scope: string; connId: string; namespace: string }
+  const schemaQueue = useRef(
+    workQueue<SchemaRead>(POOL, {
+      wanted: (read) => alive.current && read.scope === scopeNow.current,
+      dropped: (read) => asked.current.delete(`${read.scope}\u0000${read.table}`),
+      work: async (read) => {
+        let answer: Schemas[string]
+        try {
+          answer = {
+            ok: true,
+            schema: await api.streamSchema(read.connId, read.table, read.namespace || undefined),
+          }
+        } catch (e) {
+          answer = { ok: false, error: errorMessage(e) }
         }
-      } catch (e) {
-        answer = { ok: false, error: errorMessage(e) }
-      }
-      if (scopeNow.current === mine) setSchemas((prev) => ({ ...prev, [table]: answer }))
-    })
+        if (alive.current && scopeNow.current === read.scope)
+          setSchemas((prev) => ({ ...prev, [read.table]: answer }))
+      },
+    }),
+  )
+  const readSchemas = (wanted: string[]) => {
+    const todo = wanted.filter((t) => !asked.current.has(`${scope}\u0000${t}`))
+    for (const t of todo) asked.current.add(`${scope}\u0000${t}`)
+    schemaQueue.current.add(
+      todo.map((table) => ({ table, scope, connId: sourceConnId, namespace: chosenNamespace })),
+    )
   }
   const answered = tables.filter((t) => Object.hasOwn(schemas, t)).length
   const reading = answered < tables.length
@@ -350,7 +365,6 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
   // The review. The organization's pipeline names, so a default name already taken is found
   // before create: asked each time the review opens, and only of someone who may list them.
   const onReview = step === 3 && ready
-  const canList = can('pipelines:view')
   const beginNamesRequest = useLatestRequest()
   // undefined: not answered yet; null: they couldn't be listed.
   const [existingNames, setExistingNames] = useState<string[] | null | undefined>(undefined)
@@ -403,41 +417,35 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
   // a table whose request is still that one, so a change of setup asks again and an answer
   // that lands late for the old one changes nothing.
   // One queue for every pre-flight of this wizard, POOL out at once however the review was
-  // reached: a spec is queued once, and dropped unasked if it is no longer what would be sent.
+  // reached: a spec is queued once a visit, and dropped unasked if it is no longer what would be
+  // sent. An answer counts only for the visit to the review that asked it: one from an earlier
+  // visit, for the very same request, must not make a row Ready before this visit's answers.
   const checked = useRef(new Set<string>())
   const wantedNow = useRef(new Set<string>())
-  const queue = useRef<Record<string, unknown>[]>([])
-  const out = useRef(0)
-  const pump = () => {
-    while (alive.current && out.current < POOL && queue.current.length > 0) {
-      const spec = queue.current.shift() as Record<string, unknown>
-      const key = JSON.stringify(spec)
-      if (!wantedNow.current.has(key)) {
-        checked.current.delete(key)
-        continue
-      }
-      out.current++
-      api
-        .validatePipeline(spec)
+  const visit = useRef(0)
+  type Check = { spec: Record<string, unknown>; key: string; visit: number }
+  const checkQueue = useRef(
+    workQueue<Check>(POOL, {
+      wanted: (c) => alive.current && c.visit === visit.current && wantedNow.current.has(c.key),
+      dropped: (c) => {
+        if (c.visit === visit.current) checked.current.delete(c.key)
+      },
+      work: async (c) => {
         // It couldn't run: the server validates on create, as the wizard of one says.
-        .catch(() => null)
-        .then((result) => {
-          out.current--
-          if (alive.current) setChecks((prev) => ({ ...prev, [key]: result }))
-          pump()
-        })
-    }
-  }
+        const result = await api.validatePipeline(c.spec).catch(() => null)
+        if (alive.current && c.visit === visit.current) setChecks((prev) => ({ ...prev, [c.key]: result }))
+      },
+    }),
+  )
   const specs = namesKnown ? fits.flatMap((f) => (f.state === 'fits' ? [f.spec] : [])) : []
   const specKeys = specs.map((spec) => JSON.stringify(spec))
   useEffect(() => {
     wantedNow.current = new Set(specKeys)
-    specs.forEach((spec, i) => {
-      if (checked.current.has(specKeys[i])) return
-      checked.current.add(specKeys[i])
-      queue.current.push(spec)
-    })
-    pump()
+    const todo = specs.flatMap((spec, i) =>
+      checked.current.has(specKeys[i]) ? [] : [{ spec, key: specKeys[i] }],
+    )
+    for (const c of todo) checked.current.add(c.key)
+    checkQueue.current.add(todo.map((c) => ({ ...c, visit: visit.current })))
     // The keys are the specs as text: the specs are new objects on every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [specKeys.join('\n')])
@@ -631,7 +639,7 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
     // The pipelines already writing here come from the control plane, never the destination:
     // asked for on their own, so a destination that can't be reached doesn't hide them.
     const loads: Promise<void>[] = []
-    if (connector?.target_schema)
+    if (connector?.target_schema && canList)
       loads.push(
         api.listTargets(conn.id).then(({ targets }) => {
           if (isCurrent()) setTargets(targets)
@@ -725,9 +733,10 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
       // Each visit to the review asks pre-flight afresh, as the wizard of one does: a refusal for
       // something since put right is not kept.
       if (step === STEPS.length - 2) {
+        visit.current++
         setChecks({})
         checked.current.clear()
-        queue.current = []
+        checkQueue.current.clear()
       }
       goTo(step + 1)
     } else if (!pass) startPass()

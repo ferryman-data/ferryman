@@ -893,3 +893,103 @@ describe('ManyWizard, the findings left at the review', () => {
     await waitFor(() => expect(summary()).toBe('3 tables: 3 ready, 0 left out'))
   })
 })
+
+describe('ManyWizard, from the review of the pull request', () => {
+  const summary = () => document.querySelector('.many-summary')?.textContent ?? ''
+  async function toSchedule(tables = TABLES) {
+    renderWizard()
+    await fillRoute(tables)
+    await waitFor(() => expect(next()).toBeEnabled())
+    fireEvent.click(next())
+    await waitFor(() => expect(stepHeading()).toBe('Behavior'))
+    await waitFor(() => expect(next()).toBeEnabled())
+    fireEvent.click(next())
+    await waitFor(() => expect(stepHeading()).toBe('Schedule'))
+  }
+
+  it('takes no pre-flight answer from an earlier visit to the review, though the request is the same', async () => {
+    const answers: ((refuse: boolean) => void)[] = []
+    vi.mocked(api.validatePipeline).mockImplementation(
+      () =>
+        new Promise((resolve) =>
+          answers.push((refuse) =>
+            resolve(
+              refuse ? { valid: false, errors: ['an answer from before'] } : { valid: true, errors: [] },
+            ),
+          ),
+        ),
+    )
+    await toSchedule()
+    fireEvent.click(next())
+    await waitFor(() => expect(answers.length).toBe(3))
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    await waitFor(() => expect(stepHeading()).toBe('Schedule'))
+    fireEvent.click(next())
+    await waitFor(() => expect(stepHeading()).toBe('Review & create'))
+    // The first visit's three answer now, as refusals: none of them is this visit's.
+    await act(async () => {
+      answers.splice(0, 3).forEach((answer) => answer(true))
+      await Promise.resolve()
+    })
+    expect(screen.queryByText(/an answer from before/)).toBeNull()
+    await waitFor(() => expect(answers.length).toBe(3))
+    expect(summary()).toBe('3 tables: 0 ready, 0 left out, 3 checking')
+    await act(async () => {
+      answers.splice(0).forEach((answer) => answer(false))
+      await Promise.resolve()
+    })
+    await waitFor(() => expect(summary()).toBe('3 tables: 3 ready, 0 left out'))
+  })
+
+  it("never has more than four tables' columns being read, however often Route is left", async () => {
+    const many = Array.from({ length: 9 }, (_, i) => `t${i}`)
+    vi.mocked(api.listStreams).mockResolvedValue({ streams: many, pipelines: {} })
+    let inFlight = 0
+    let most = 0
+    const release: (() => void)[] = []
+    vi.mocked(api.streamSchema).mockImplementation(async (_id, stream) => {
+      inFlight++
+      most = Math.max(most, inFlight)
+      await new Promise<void>((r) => release.push(r))
+      inFlight--
+      return schemaOf(stream)
+    })
+    renderWizard()
+    await fillRoute(many.slice(0, 5))
+    await waitFor(() => expect(next()).toBeEnabled())
+    fireEvent.click(next())
+    await waitFor(() => expect(release.length).toBe(4))
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    await waitFor(() => expect(stepHeading()).toBe('Route'))
+    for (const t of many.slice(5)) tick(t)
+    fireEvent.click(next())
+    await waitFor(() => expect(stepHeading()).toBe('Behavior'))
+    for (let i = 0; i < 30; i++)
+      await act(async () => {
+        release.splice(0).forEach((r) => r())
+        await Promise.resolve()
+      })
+    expect(most).toBe(4)
+    expect(
+      vi
+        .mocked(api.streamSchema)
+        .mock.calls.map((c) => c[1])
+        .sort(),
+    ).toEqual([...many].sort())
+  })
+
+  it('asks for no targets of someone who may not view pipelines', async () => {
+    signInAs(['pipelines:create', 'connections:use'])
+    vi.mocked(api.catalogConnectors).mockResolvedValue(
+      connectors.map((c) =>
+        c.role === 'destination' ? { ...c, target_schema: { properties: { table: { type: 'string' } } } } : c,
+      ),
+    )
+    const listTargets = vi.spyOn(api, 'listTargets').mockRejectedValue(new Error('Forbidden'))
+    renderWizard()
+    await fillRoute(['orders'])
+    await waitFor(() => expect(next()).toBeEnabled())
+    expect(listTargets).not.toHaveBeenCalled()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+})

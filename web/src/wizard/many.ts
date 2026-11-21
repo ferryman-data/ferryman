@@ -96,6 +96,9 @@ export function fitTables(tables: string[], schemas: Schemas, setup: Setup): Fit
   const targets: { table: string; by: string }[] = []
   const names = new Set<string>()
   const holder = (target: string) => targets.find((t) => same(t.table, target))
+  // Both ends are one database's one namespace: every ticked table is then a place a target
+  // could land on.
+  const oneSchema = ctx.sameDatabase && same(ctx.namespace, ctx.sourceNamespace)
 
   return tables.map((table): Fit => {
     const out = (reason: string): Fit => ({ table, state: 'out', reason })
@@ -110,7 +113,13 @@ export function fitTables(tables: string[], schemas: Schemas, setup: Setup): Fit
       return out(`It has no column ${setup.cursor} to read incrementally by`)
     if (setup.readStrategy === 'CDC' && schema.cdc === false) return out('It has no change feed to read')
 
-    const targetTable = defaultTargetTable(ctx, table, (t) => Boolean(holder(t)))
+    // A fallback name must not land on another table this pass reads, fitting or left out: with
+    // both ends in one schema that pipeline's target would be this pass's own source.
+    const targetTable = defaultTargetTable(
+      ctx,
+      table,
+      (t) => Boolean(holder(t)) || (oneSchema && tables.some((other) => same(other, t))),
+    )
     const writesTo = ctx.schema ? placeText(ctx.namespace, targetTable, ctx.separator) : null
     if (ctx.schema) {
       const other = holder(targetTable)
