@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import html from '../index.html?raw'
-import monoLicense from '../node_modules/@fontsource/ibm-plex-mono/LICENSE?raw'
-import sansLicense from '../node_modules/@fontsource/ibm-plex-sans/LICENSE?raw'
-import monoServed from '../public/licenses/IBM-Plex-Mono-OFL.txt?raw'
-import sansServed from '../public/licenses/IBM-Plex-Sans-OFL.txt?raw'
+import monoLicense from '../node_modules/@fontsource/geist-mono/LICENSE?raw'
+import sansLicense from '../node_modules/@fontsource/inter/LICENSE?raw'
+import monoServed from '../public/licenses/Geist-Mono-OFL.txt?raw'
+import sansServed from '../public/licenses/Inter-OFL.txt?raw'
 import main from './main.tsx?raw'
 
 describe('the fonts ship with the app (#316)', () => {
@@ -15,11 +15,11 @@ describe('the fonts ship with the app (#316)', () => {
   it('imports the five weights the design system uses, and no other', () => {
     const imports = [...main.matchAll(/import '@fontsource\/([^']+)'/g)].map((m) => m[1])
     expect(imports).toEqual([
-      'ibm-plex-sans/400.css',
-      'ibm-plex-sans/500.css',
-      'ibm-plex-sans/600.css',
-      'ibm-plex-mono/400.css',
-      'ibm-plex-mono/500.css',
+      'inter/400.css',
+      'inter/500.css',
+      'inter/600.css',
+      'geist-mono/400.css',
+      'geist-mono/500.css',
     ])
   })
 

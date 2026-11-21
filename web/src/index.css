@@ -13,22 +13,20 @@
   --space-8: 32px;
   --space-10: 40px;
   --space-12: 48px;
-  /* Type: size / line-height pairs. 14px is the UI size, 12px the floor for labels and
-     metadata; 11px is for counters only, never for content someone has to read. */
-  --fs-xs: 11px;
-  --lh-xs: 16px;
-  --fs-sm: 12px;
+  /* Type: size / line-height pairs. 12px is the UI size, 11px the floor, for labels and
+     metadata (#452). */
+  --fs-sm: 11px;
   --lh-sm: 16px;
-  --fs-base: 14px;
-  --lh-base: 20px;
-  --fs-md: 16px;
-  --lh-md: 24px;
-  --fs-lg: 18px;
+  --fs-base: 12px;
+  --lh-base: 16px;
+  --fs-md: 14px;
+  --lh-md: 20px;
+  --fs-lg: 16px;
   --lh-lg: 24px;
-  --fs-xl: 22px;
-  --lh-xl: 28px;
-  --fs-2xl: 28px;
-  --lh-2xl: 32px;
+  --fs-xl: 20px;
+  --lh-xl: 24px;
+  --fs-2xl: 24px;
+  --lh-2xl: 28px;
   --fw-regular: 400;
   --fw-medium: 500;
   --fw-semibold: 600;
@@ -209,9 +207,9 @@
   --ease: cubic-bezier(0.2, 0, 0, 1);
   --t: var(--dur) var(--ease);
 
-  /* One family for interface and headings, its mono sibling for identifiers and code. */
-  --font-ui: 'IBM Plex Sans', system-ui, -apple-system, sans-serif;
-  --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  /* Inter for interface and headings, Geist Mono for identifiers and code (#452). */
+  --font-ui: 'Inter', system-ui, -apple-system, sans-serif;
+  --font-mono: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 
   font-family: var(--font-ui);
   font-size: var(--fs-base);
@@ -528,7 +526,7 @@ table.grid td > button.link {
 }
 
 /* Inputs — the same height as a button, so a filter beside a button lines up. The size is
-   set here, not inherited: a form label is 12px, and inputs inside one rendered at 11px. */
+   set here, not inherited: a form label is smaller, and inputs inside one rendered smaller still. */
 input,
 select,
 textarea {
@@ -1153,7 +1151,7 @@ table.grid td.grow {
   fill: var(--surface);
   stroke: none;
   font-family: var(--font-mono);
-  /* The heaviest Plex Mono the app loads (index.html). */
+  /* The heaviest Geist Mono the app loads (main.tsx). */
   font-weight: var(--fw-medium);
 }
 .connector-icon {
@@ -2318,7 +2316,7 @@ table.grid td.last-run {
     wait-in 0s linear var(--dur-wait) backwards,
     busy-line var(--dur-pulse) ease-in-out infinite;
 }
-/* A bar takes the line the figure or the note would (24px in the figure's 32, 12px in the note's
+/* A bar takes the line the figure or the note would (24px in the figure's 28, 12px in the note's
    16): inline, so it sits in that line and its margins can't collapse into the card's. */
 .cell .n .skeleton,
 .cell .sub .skeleton {
@@ -4634,7 +4632,7 @@ td.empty .empty-action {
   width: 140px;
 }
 /* A bar in the line of what it stands for, so it takes that line's height: the section heading's
-   16px, the chart title's 24px and a small line's 16px. Inline, so its height can't change theirs. */
+   16px, the chart title's 20px and a small line's 16px. Inline, so its height can't change theirs. */
 .sk-line {
   font-size: var(--fs-sm);
   line-height: var(--lh-sm);
