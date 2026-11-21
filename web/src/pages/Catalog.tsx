@@ -26,7 +26,6 @@ import ErrorText from '../components/ErrorText'
 import { RefreshIcon, SearchIcon } from '../components/ActionIcons'
 import Tooltip from '../components/Tooltip'
 import { SkeletonBlock, SkeletonRows } from '../components/Skeleton'
-import DensityToggle from '../components/DensityToggle'
 import ListFoot from '../components/ListFoot'
 
 // A request the tree made for a node: what came back, or why it didn't.
@@ -422,7 +421,7 @@ function Loaded<T>({
 }
 
 // The pane's toolbar: where the chosen level is, as a breadcrumb back up the tree (its last part
-// the pane's heading), then the density and a button that reads the level again.
+// the pane's heading), then a button that reads the level again.
 function PaneBar({
   trail,
   title,
@@ -457,7 +456,6 @@ function PaneBar({
         </h2>
       </div>
       <div className="list-actions">
-        <DensityToggle />
         <Tooltip text="Refresh">
           <button
             type="button"

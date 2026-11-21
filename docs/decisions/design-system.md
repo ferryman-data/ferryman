@@ -397,3 +397,11 @@ Issue #143, from the 2026-10-28 full-stack review.
 - **Shipped as before** ("The fonts ship with the app" above): `@fontsource/inter` and `@fontsource/geist-mono`, pinned exactly, the same five weights, each family's license at `/licenses/` and held to its package's copy by `fonts.test.ts`.
 - **Checked** in Chromium against the built app and a mocked API, at 1280, 1024 and 375px: no page scrolls sideways; the Pipelines list cuts the ten routes it cut in Plex at 1280px, and nothing else is cut there; the sign-in page draws in Inter (CDP `CSS.getPlatformFontsForNode`) and asks no host but the app's.
 - **Not done here:** the guide's screenshots still show the old type. They are retaken from a running stack (`npm run screenshots`), which the session that made this change could not start.
+
+## Smaller controls and rows, and no Compact (2026-11-21)
+
+- **Asked for by the maintainer** with the scale above, from a render of it with the heights a step down: at 12px text, 32px controls and 40px rows kept the app looking large.
+- **Now** `--h-xs/sm/md/lg` are 20/24/28/32 (from 24/28/32/36), `--row-h` 28 and `--row-h-actions` 36 (from 32 and 40). A row's icon buttons are `--h-sm`, so 24px, with the same 6px above and below that keeps the buttons of neighboring rows apart. Spacing and icon sizes are unchanged.
+- **Compact is dropped** ("Comfortable and compact rows, per user" above is superseded): its rows were 28 and 32px with 24px buttons, which is nearly what every list now is, and a toggle that moves rows 4px is not worth a control on every list. The maintainer chose dropping it over a smaller step of its own. `lib/density`, `DensityToggle` and the `data-density` rules are removed; a `dr-density:<id>` key left in a browser is never read.
+- **Measured:** the wizard's Behavior step is 1,525px tall at 1280px, from 1,583px.
+- **Left open:** on a phone a row's buttons are now 24px, the least WCAG 2.2's target size (2.5.8) allows, from 28px. Nothing was changed for touch.

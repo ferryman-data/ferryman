@@ -31,16 +31,16 @@
   --fw-medium: 500;
   --fw-semibold: 600;
   /* Control heights: every button, input and select is one of these. */
-  --h-xs: 24px;
-  --h-sm: 28px;
-  --h-md: 32px;
-  --h-lg: 36px;
+  --h-xs: 20px;
+  --h-sm: 24px;
+  --h-md: 28px;
+  --h-lg: 32px;
   /* The sticky top bar of the drawer layout; scroll-padding-top is measured from it. */
   --topbar-h: 48px;
-  --row-h: 32px;
-  /* Rows carrying 28px action buttons: 6px above and below, so buttons in neighboring rows
+  --row-h: 28px;
+  /* Rows carrying 24px action buttons: 6px above and below, so buttons in neighboring rows
      don't touch (at --row-h they sat 4px apart). */
-  --row-h-actions: 40px;
+  --row-h-actions: 36px;
   --icon-sm: 14px;
   --icon-md: 16px;
   /* A file icon with its format written in it: 16px left the label unreadable. */
@@ -1020,7 +1020,7 @@ table.grid td {
   white-space: nowrap;
   vertical-align: middle;
 }
-/* As tall as a row with buttons, so the heading follows the user's density (40px, compact 32px). */
+/* As tall as a row with buttons, so the heading is a row's height (36px). */
 table.grid th {
   height: var(--row-h-actions);
   padding: 0 var(--space-3);
@@ -1237,7 +1237,7 @@ table.grid.col-table td:last-child {
 table.grid.col-table td {
   height: var(--h-md);
 }
-/* The Catalog's columns have no boxes to fit: their rows follow the density, as a list's do. */
+/* The Catalog's columns have no boxes to fit: their rows are a list's height. */
 .catalog-pane table.grid.col-table td {
   height: var(--row-h);
 }
@@ -1485,7 +1485,7 @@ table.grid.col-table input[type='checkbox'] {
 .search-box input {
   padding-left: var(--space-8);
 }
-/* Row density, Refresh (components/RefreshButton) and the list's create button, in that order, a
+/* Refresh (components/RefreshButton) and the list's create button, in that order, a
    group pushed to the end of the filter row: when the filters leave no room it wraps onto a line
    of its own, at the right, and never splits. */
 .table-filters .list-actions {
@@ -1493,16 +1493,6 @@ table.grid.col-table input[type='checkbox'] {
   align-items: center;
   gap: var(--space-3);
   margin-left: auto;
-}
-/* Compact rows, the signed-in user's choice (lib/density): 28px, and 32px with 24px row buttons,
-   which keeps 8px between the buttons of neighboring rows, as the comfortable 40 and 28 do. */
-:root[data-density='compact'] {
-  --row-h: 28px;
-  --row-h-actions: 32px;
-}
-:root[data-density='compact'] table.grid .btn-icon {
-  width: var(--h-xs);
-  height: var(--h-xs);
 }
 table.grid td.last-run {
   white-space: nowrap;
@@ -3934,10 +3924,6 @@ td.empty .empty-action {
 @media (width <= 640px) {
   .content {
     padding: var(--space-5) var(--space-4) var(--space-8);
-  }
-  /* A list is cards here, which have no row height to choose. */
-  .table-filters .density-toggle {
-    display: none;
   }
   /* A phone's rows are cards of their own: the list's card gives up its surface, and the filter
      row and pager sit on the page as they did. Not the Catalog's two cards: neither holds rows

@@ -22,7 +22,6 @@ import { useToast } from '../toast/ToastContext'
 import EmptyRow from '../components/EmptyRow'
 import ErrorText from '../components/ErrorText'
 import { SkeletonRows } from '../components/Skeleton'
-import DensityToggle from '../components/DensityToggle'
 import RefreshButton from '../components/RefreshButton'
 
 const FORMATS = [
@@ -232,7 +231,6 @@ export default function Alerts() {
       <div className="list-card">
         <div className="table-filters">
           <div className="list-actions">
-            <DensityToggle />
             <RefreshButton what="alert channels" onRefresh={loadChannels} />
             {can('alerts:create') && (
               <button type="button" className="btn" onClick={openCreate}>
@@ -367,7 +365,6 @@ export default function Alerts() {
             />
           </div>
           <div className="list-actions">
-            <DensityToggle />
             <RefreshButton what="sent alerts" onRefresh={loadDeliveries} />
           </div>
         </div>

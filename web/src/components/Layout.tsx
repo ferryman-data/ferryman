@@ -3,7 +3,6 @@ import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
 import { meetsNeed, type PermissionNeed } from '../auth/permissions'
 import { useTheme } from '../theme'
-import { loadDensity } from '../lib/density'
 import { loadSidebar, useSidebarCollapsed } from '../lib/sidebar'
 import { useMarkSlide } from '../lib/useMarkSlide'
 import { useMatches } from '../lib/useMatches'
@@ -235,13 +234,10 @@ export default function Layout() {
   useEffect(() => {
     document.title = pageTitle(pathname)
   }, [pathname])
-  // The signed-in user's row density on every table; signed out, the next user starts from theirs.
-  // The same goes for whether the sidebar is folded.
+  // Whether the signed-in user's sidebar is folded; signed out, the next user starts from theirs.
   useEffect(() => {
-    loadDensity(user?.id ?? null)
     loadSidebar(user?.id ?? null)
     return () => {
-      loadDensity(null)
       loadSidebar(null)
     }
   }, [user?.id])

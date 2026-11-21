@@ -25,7 +25,6 @@ import { FullText } from '../components/Tooltip'
 import EmptyRow from '../components/EmptyRow'
 import ErrorText from '../components/ErrorText'
 import { SkeletonRows } from '../components/Skeleton'
-import DensityToggle from '../components/DensityToggle'
 import RefreshButton from '../components/RefreshButton'
 import BusyLabel from '../components/BusyLabel'
 
@@ -193,7 +192,6 @@ export default function AuditLog() {
             />
           </label>
           <div className="list-actions">
-            <DensityToggle />
             <RefreshButton what="the audit log" onRefresh={load} />
             <button
               type="button"
