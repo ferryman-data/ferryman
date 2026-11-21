@@ -396,6 +396,7 @@ Issue #143, from the 2026-10-28 full-stack review.
 - **`--fs-xs` is gone.** It was 11px, "for counters only", and nothing used it; 11px is now the label size and nothing is smaller. A chart's axis labels, a number in code (`RunCharts`' `AXIS_TICK`), follow the label size, 12 to 11.
 - **Shipped as before** ("The fonts ship with the app" above): `@fontsource/inter` and `@fontsource/geist-mono`, pinned exactly, the same five weights, each family's license at `/licenses/` and held to its package's copy by `fonts.test.ts`.
 - **Checked** in Chromium against the built app and a mocked API, at 1280, 1024 and 375px: no page scrolls sideways; the Pipelines list cuts the ten routes it cut in Plex at 1280px, and nothing else is cut there; the sign-in page draws in Inter (CDP `CSS.getPlatformFontsForNode`) and asks no host but the app's.
+- **Nothing is inlined** (review of #460's first e2e run): Inter's and Geist Mono's smallest subsets are under Vite's 4 kB inline limit, so the build wrote eight of them into the stylesheet as `data:` URIs, which the content security policy (`font-src 'self'`) refuses; 36 specs failed on it. Plex's subsets were all larger. `vite.config.ts` sets `assetsInlineLimit: 0`, held by `fonts.test.ts`. A preview server sends no policy, which is why the local render did not show it.
 - **Not done here:** the guide's screenshots still show the old type. They are retaken from a running stack (`npm run screenshots`), which the session that made this change could not start.
 
 ## Smaller controls and rows, and no Compact (2026-11-21)

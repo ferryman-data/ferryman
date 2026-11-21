@@ -12,6 +12,12 @@ const apiTarget = process.env.VITE_API_TARGET ?? 'http://localhost:8000'
 
 export default defineConfig({
   plugins: [react()],
+  build: {
+    // Never inline an asset as a data: URI. The content security policy names only 'self'
+    // (security-headers.conf), which refuses a data: font, and the fonts' smallest subsets
+    // (a few kB each) are under Vite's default limit.
+    assetsInlineLimit: 0,
+  },
   server: {
     host: true,
     proxy: {

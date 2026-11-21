@@ -5,11 +5,18 @@ import sansLicense from '../node_modules/@fontsource/inter/LICENSE?raw'
 import monoServed from '../public/licenses/Geist-Mono-OFL.txt?raw'
 import sansServed from '../public/licenses/Inter-OFL.txt?raw'
 import main from './main.tsx?raw'
+import viteConfig from '../vite.config.ts?raw'
 
 describe('the fonts ship with the app (#316)', () => {
   it('asks no other host for a font or a stylesheet', () => {
     expect(html).not.toMatch(/fonts\.googleapis\.com|fonts\.gstatic\.com/)
     expect(html).not.toMatch(/<link[^>]+rel="stylesheet"/)
+  })
+
+  it('builds every font as a file, never inlined', () => {
+    // The content security policy's font-src is 'self': a small subset inlined as a data: URI
+    // is refused, and the page draws in a fallback font.
+    expect(viteConfig).toMatch(/assetsInlineLimit: 0,/)
   })
 
   it('imports the five weights the design system uses, and no other', () => {
