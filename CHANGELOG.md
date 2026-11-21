@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.32.0](https://github.com/ferryman-data/ferryman/compare/v0.31.4...v0.32.0) (2026-11-21)
+
+
+### ⚠ BREAKING CHANGES
+
+* migration 0038 adds pipelines.lineage_columns and pipelines.columns_not_written; run it before starting the new version.
+* **engine:** a table a pipeline with IGNORE or HARD_DELETE makes from now on has no _deleted_at column, so a query of it that filters on _deleted_at IS NULL fails; drop the filter for those tables. Tables that already exist keep the column.
+* the Catalog needs pipelines:view as well as connections:use, so a custom role holding only connections:use no longer sees it. GET /connections/{id}/tables is removed, and GET /connections/{id}/table now needs pipelines:view and describes only a table a pipeline on that connection writes (404 otherwise).
+
+### Features
+
+* **engine:** add _deleted_at only for a pipeline that soft-deletes ([69df9c5](https://github.com/ferryman-data/ferryman/commit/69df9c5a2316f8e23de2848e5eb067e5f96cd3c5))
+* let a pipeline opt in to _run_id and _first_seen_at ([7af550a](https://github.com/ferryman-data/ferryman/commit/7af550ae4e77e316589732d55bc62af491bd3c76))
+* show only the tables pipelines write in the Catalog ([e925ff1](https://github.com/ferryman-data/ferryman/commit/e925ff1f2a853f8aaf2766c037c247b960591208))
+
+
+### Bug fixes
+
+* answer the review of the Catalog and curated columns ([9b48f57](https://github.com/ferryman-data/ferryman/commit/9b48f573031d4e334d0ac455865fb3280714010e))
+* answer the second review of the Catalog and curated columns ([542aac5](https://github.com/ferryman-data/ferryman/commit/542aac527f60d09db6c054ed47161d486ec5d87b))
+
 ## [0.31.4](https://github.com/ferryman-data/ferryman/compare/v0.31.3...v0.31.4) (2026-11-20)
 
 
