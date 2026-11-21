@@ -417,6 +417,28 @@ describe('sameAsSent', () => {
     expect(sameAsSent(stored(), sent)).toBe(true)
   })
 
+  it('knows it with both lineage columns, which the API stores in its own order', () => {
+    const both = { ...sent, lineage_columns: ['run_id', 'first_seen_at'] }
+    expect(sameAsSent(stored({ lineage_columns: ['first_seen_at', 'run_id'] }), both)).toBe(true)
+    expect(sameAsSent(stored({ lineage_columns: ['first_seen_at'] }), both)).toBe(false)
+  })
+
+  it("knows it with the destination's default options, which the API stores though they were not sent", () => {
+    const stored_ = stored({ target_config: { names: 'upper_snake', namespace: 'dst', table: 'orders' } })
+    expect(sameAsSent(stored_, sent)).toBe(true)
+    // An option that was sent is held to what was sent.
+    const chosen = { ...sent, target_config: { names: 'as_source', namespace: 'dst', table: 'orders' } }
+    expect(sameAsSent(stored_, chosen)).toBe(false)
+    // And where it writes is compared both ways: a schema stored that was not sent is another place.
+    const noSchema = { ...sent, target_config: { table: 'orders' } }
+    expect(sameAsSent(stored_, noSchema)).toBe(false)
+  })
+
+  it('still tells a key in another order apart', () => {
+    const two = { ...sent, primary_key_columns: ['id', 'region'] }
+    expect(sameAsSent(stored({ primary_key_columns: ['region', 'id'] }), two)).toBe(false)
+  })
+
   it('takes nothing sent, null and no settings for one', () => {
     const bare = { ...sent, read_strategy: 'FULL_LOAD', read_config: null, target_config: undefined }
     expect(

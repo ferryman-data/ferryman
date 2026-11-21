@@ -181,8 +181,18 @@ function settled(value: unknown): unknown {
 }
 const alike = (a: unknown, b: unknown) => JSON.stringify(settled(a)) === JSON.stringify(settled(b))
 
+// Where a pipeline writes (its namespace and table) is compared both ways. Its destination's other
+// options are held to what was sent: one stored that was not sent is a default the API filled in
+// (create stores them with the pipeline, so a default that changes later doesn't move it).
+function sameTarget(stored: Pipeline['target_config'], sent: PipelineCreate['target_config']): boolean {
+  const a = stored ?? {}
+  const b = sent ?? {}
+  return ['namespace', 'table', ...Object.keys(b)].every((key) => alike(a[key], b[key]))
+}
+
 // Whether a pipeline the API lists is the one this body would have made: every setting a create
-// stores, as it stores them (the read and target settings are kept as sent). For a create whose
+// stores, as it stores them (the read settings as sent, the lineage columns sorted, the target
+// settings with the destination's defaults filled in). For a create whose
 // answer was lost: only the very pipeline that was sent may be taken for it.
 export function sameAsSent(pipeline: Pipeline, sent: PipelineCreate): boolean {
   return (
@@ -198,9 +208,10 @@ export function sameAsSent(pipeline: Pipeline, sent: PipelineCreate): boolean {
     pipeline.max_retries === sent.max_retries &&
     pipeline.retry_delay_seconds === sent.retry_delay_seconds &&
     alike(pipeline.primary_key_columns, sent.primary_key_columns) &&
-    alike(pipeline.lineage_columns, sent.lineage_columns ?? []) &&
+    // Stored once each, sorted (the API's `_lineage`), whatever order they were sent in.
+    alike([...new Set(pipeline.lineage_columns)].sort(), [...new Set(sent.lineage_columns ?? [])].sort()) &&
     alike(pipeline.read_config, sent.read_config) &&
-    alike(pipeline.target_config, sent.target_config) &&
+    sameTarget(pipeline.target_config, sent.target_config) &&
     alike(pipeline.schedule_config, sent.schedule_config) &&
     alike(pipeline.max_rows_per_run, sent.max_rows_per_run) &&
     alike(pipeline.run_timeout_seconds, sent.run_timeout_seconds)
