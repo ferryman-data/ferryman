@@ -364,7 +364,9 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
 
   // The review. The organization's pipeline names, so a default name already taken is found
   // before create: asked each time the review opens, and only of someone who may list them.
-  const onReview = step === 3 && ready
+  // Nothing is judged until the source has listed its tables for this visit: a restored table
+  // it no longer lists, or that has a pipeline now, is unticked by that answer first.
+  const onReview = step === 3 && ready && streams !== null
   const beginNamesRequest = useLatestRequest()
   // undefined: not answered yet; null: they couldn't be listed.
   const [existingNames, setExistingNames] = useState<string[] | null | undefined>(undefined)
@@ -423,6 +425,24 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
   const checked = useRef(new Set<string>())
   const wantedNow = useRef(new Set<string>())
   const visit = useRef(0)
+  // Each arrival at the review is a visit, however it was reached (Next, the browser's Back and
+  // Forward, a typed address), and asks pre-flight afresh, as the wizard of one does: a refusal
+  // for something since put right is not kept. The step is watched as it renders, so the answers
+  // of the visit before are gone before this one's first paint.
+  const [visitNo, setVisitNo] = useState(0)
+  const [stepSeen, setStepSeen] = useState(step)
+  if (stepSeen !== step) {
+    setStepSeen(step)
+    if (step === STEPS.length - 1) {
+      setVisitNo((n) => n + 1)
+      setChecks({})
+    }
+  }
+  useEffect(() => {
+    visit.current = visitNo
+    checked.current.clear()
+    checkQueue.current.clear()
+  }, [visitNo])
   type Check = { spec: Record<string, unknown>; key: string; visit: number }
   const checkQueue = useRef(
     workQueue<Check>(POOL, {
@@ -448,7 +468,7 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
     checkQueue.current.add(todo.map((c) => ({ ...c, visit: visit.current })))
     // The keys are the specs as text: the specs are new objects on every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [specKeys.join('\n')])
+  }, [specKeys.join('\n'), visitNo])
 
   const liveRows: ReviewRow[] = fits.map((fit) => {
     if (fit.state === 'waiting') return { table: fit.table, state: 'checking' }
@@ -485,6 +505,10 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
 
   const reviewBlocker = (): string | null => {
     if (pass) return null
+    if (streams === null)
+      return errors.streams
+        ? "The source's tables could not be listed: go back to Route."
+        : "Reading the source's tables…"
     if (checking > 0)
       return `Checking ${checking.toLocaleString('en-US')} ${checking === 1 ? 'table' : 'tables'}…`
     if (readyRows.length === 0) return 'No table can take this setup.'
@@ -730,14 +754,6 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
     e.preventDefault()
     if (why) return
     if (step < STEPS.length - 1) {
-      // Each visit to the review asks pre-flight afresh, as the wizard of one does: a refusal for
-      // something since put right is not kept.
-      if (step === STEPS.length - 2) {
-        visit.current++
-        setChecks({})
-        checked.current.clear()
-        checkQueue.current.clear()
-      }
       goTo(step + 1)
     } else if (!pass) startPass()
     else if (!creating) onDone()
@@ -805,7 +821,7 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
           A pipeline needs a source and a destination connection.{' '}
           {can('connections:create') ? (
             <>
-              <Link to="/connections/new?from=wizard">Add a connection</Link> first.
+              <Link to="/connections/new?from=wizard&tables=many">Add a connection</Link> first.
             </>
           ) : (
             'Ask an administrator to add one.'

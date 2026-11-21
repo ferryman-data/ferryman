@@ -993,3 +993,68 @@ describe('ManyWizard, from the review of the pull request', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 })
+
+describe('ManyWizard, from the second review of the pull request', () => {
+  const summary = () => document.querySelector('.many-summary')?.textContent ?? ''
+
+  it('readies nothing on a reload at the review until the source has listed its tables', async () => {
+    let list: () => void = () => {}
+    vi.mocked(api.listStreams).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          list = () =>
+            resolve({ streams: TABLES, pipelines: { orders: { id: 'p1', name: 'orders, by hand' } } })
+        }),
+    )
+    seedDraft({ sourceConnId: 's1', namespace: '', tables: ['customers', 'orders'], destConnId: 'd1' })
+    renderWizard('/pipelines/new?tables=many&step=4')
+    await waitFor(() => expect(stepHeading()).toBe('Review & create'))
+    await waitFor(() => expect(why()).toBe("Reading the source's tables…"))
+    expect(screen.getByRole('button', { name: /^Create/ })).toBeDisabled()
+    expect(api.validatePipeline).not.toHaveBeenCalled()
+    await act(async () => {
+      list()
+      await Promise.resolve()
+    })
+    // The table that gained a pipeline since is unticked before anything is checked or offered.
+    await waitFor(() => expect(summary()).toBe('1 table: 1 ready, 0 left out'))
+    expect(vi.mocked(api.validatePipeline).mock.calls.map((c) => c[0].stream)).toEqual(['customers'])
+  })
+
+  it("says so on the review when the source's tables could not be listed", async () => {
+    vi.mocked(api.listStreams).mockRejectedValue(new Error('connection refused'))
+    seedDraft({ sourceConnId: 's1', namespace: '', tables: ['customers'], destConnId: 'd1' })
+    renderWizard('/pipelines/new?tables=many&step=4')
+    await waitFor(() => expect(why()).toBe("The source's tables could not be listed: go back to Route."))
+    expect(screen.getByRole('button', { name: /^Create/ })).toBeDisabled()
+  })
+
+  it('asks pre-flight afresh when the review is reached through the history, not only by Next', async () => {
+    renderWizard()
+    await fillRoute()
+    await waitFor(() => expect(next()).toBeEnabled())
+    fireEvent.click(next())
+    await waitFor(() => expect(stepHeading()).toBe('Behavior'))
+    await waitFor(() => expect(next()).toBeEnabled())
+    fireEvent.click(next())
+    await waitFor(() => expect(stepHeading()).toBe('Schedule'))
+    fireEvent.click(next())
+    await waitFor(() => expect(summary()).toBe('3 tables: 3 ready, 0 left out'))
+    expect(api.validatePipeline).toHaveBeenCalledTimes(3)
+    act(() => go('/pipelines/new?tables=many&step=3'))
+    await waitFor(() => expect(stepHeading()).toBe('Schedule'))
+    act(() => go('/pipelines/new?tables=many&step=4'))
+    await waitFor(() => expect(stepHeading()).toBe('Review & create'))
+    await waitFor(() => expect(api.validatePipeline).toHaveBeenCalledTimes(6))
+    await waitFor(() => expect(summary()).toBe('3 tables: 3 ready, 0 left out'))
+  })
+
+  it('comes back to itself from adding a connection', async () => {
+    vi.mocked(api.listConnections).mockResolvedValue([])
+    renderWizard()
+    expect(await screen.findByRole('link', { name: 'Add a connection' })).toHaveAttribute(
+      'href',
+      '/connections/new?from=wizard&tables=many',
+    )
+  })
+})
