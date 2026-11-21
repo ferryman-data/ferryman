@@ -694,6 +694,21 @@ def test_a_source_column_named_as_a_lineage_column_is_refused_only_while_it_is_w
         _load(target, [_rec({"id": 1, column: "x"})], schema, lineage=(column.removeprefix("_"),))
 
 
+@pytest.mark.parametrize("column", ["_run_id", "_first_seen_at"])
+def test_a_lineage_column_turned_on_over_a_column_of_another_type_is_refused(target, column):
+    # #455: the source's own column of that name, copied while lineage was off, stays in the table
+    # when it leaves the source. Turning the lineage column on wrote run ids or times into it.
+    owned = SourceSchema(stream="t", columns={"id": "integer", column: "integer"})
+    _load(target, [_rec({"id": 1, column: 7})], owned)
+    plain = SourceSchema(stream="t", columns={"id": "integer"})
+    with pytest.raises(PipelineConfigError, match=column) as refused:
+        _load(target, [_rec({"id": 2})], plain, lineage=(column.removeprefix("_"),), run_id=str(uuid.uuid4()))
+    assert "lineage" in str(refused.value)
+    # The user's column and its values are as they were, and the pipeline runs again without it.
+    _load(target, [_rec({"id": 2})], plain)
+    assert target.rows("t", ["id", column]) == [(1, 7), (2, None)]
+
+
 def test_a_source_column_named_run_id_that_leaves_the_source_lets_go_of_its_not_null(target):
     # Review of #453: with lineage off, _run_id can be the source's own, NOT NULL there. Exempted as
     # one of Ferryman's columns, it kept NOT NULL after leaving the source, and every insert failed.

@@ -25,6 +25,7 @@ from ferryman.connectors.base import (
     WriteResult,
     data_loss,
     fraction_digits,
+    refuse_lineage_type,
 )
 from ferryman.connectors.blob import (
     _DELTA_LOG,
@@ -539,6 +540,9 @@ class AzureBlobDestination(BaseDestination):
 
         existing = list(pa.schema(table.schema().to_arrow()))
         by_name = {f.name: f for f in existing}
+        for n, t in _lineage_types().items():
+            if n in self.curated_columns and n in by_name:
+                refuse_lineage_type(folder, n, _type_name(by_name[n].type), _type_name(t))
         for name in pk:
             if name not in by_name:
                 raise PipelineConfigError(
