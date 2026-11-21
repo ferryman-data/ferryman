@@ -147,10 +147,13 @@ def run():
 
 thread = threading.Thread(target=run)
 thread.start()
+seen = None
 while thread.is_alive():
-    if last[0] is not None:
+    cur = last[0]
+    if cur is not None and cur is not seen:
+        seen = cur
         try:
-            last[0].cancel()
+            cur.cancel()
         except pyodbc.Error:
             pass
 thread.join()
@@ -162,6 +165,8 @@ def test_a_cancel_and_a_close_from_two_threads_never_overlap(mssql_config):
     # closes its cursor. SQLCancel and SQLFreeHandle on one statement handle at once crashed the
     # process (SIGSEGV, #442's CI); without the guard this loop crashes within seconds, every time.
     # In a process of its own, so a crash fails the test rather than ending the run.
+    # Each cursor is canceled once, as the heartbeat cancels: cancels in a tight loop crash in
+    # unixODBC itself, whose SQLCancel frees the statement's errors while execute reads them (#459).
     import subprocess
     import sys
 
