@@ -1,0 +1,119 @@
+import type { ReadOptions, TargetSchema } from '../api/client'
+import type { NameLimit } from '../lib/bytes'
+import { placeText } from '../lib/target'
+import { nameMisfit } from '../lib/targetName'
+import { namedAsWritten, type TargetOptions } from '../lib/targetOptions'
+
+// Where a pipeline writes and what it sends, worked out once for the wizard of one table and
+// the wizard of several: neither decides a target's name or a request's body itself.
+
+export type WrittenTarget = {
+  namespace: string | null
+  table: string
+  pipeline: { id: string; name: string }
+}
+
+// What deciding a target table needs, the same for every table of a route.
+export interface TargetContext {
+  // The destination's target_schema; undefined for a destination that declares none.
+  schema: TargetSchema | undefined
+  options: TargetOptions
+  // The destination namespace written to; empty for a destination without one.
+  namespace: string
+  sourceNamespace: string
+  // Names compared as the destination's database compares them (the catalog's names_ignore_case).
+  ignoreCase: boolean
+  // Both ends reach one database (equal database_keys): the table read is then a place.
+  sameDatabase: boolean
+  // The pipelines already writing the destination (listTargets).
+  written: WrittenTarget[]
+  limit: NameLimit | null
+  separator?: string
+  // The destination's word for its namespace, lower case; empty when it has none.
+  noun: string
+}
+
+export function sameNameIn(ignoreCase: boolean): (a: string, b: string) => boolean {
+  return (a, b) => (ignoreCase ? a.toLowerCase() === b.toLowerCase() : a === b)
+}
+
+function writer(ctx: TargetContext, table: string): WrittenTarget | undefined {
+  const same = sameNameIn(ctx.ignoreCase)
+  return ctx.written.find((t) => same(t.namespace ?? '', ctx.namespace) && same(t.table, table))
+}
+
+function isSourceTable(ctx: TargetContext, stream: string, table: string): boolean {
+  const same = sameNameIn(ctx.ignoreCase)
+  return ctx.sameDatabase && same(ctx.namespace, ctx.sourceNamespace) && same(table, stream)
+}
+
+// The pipeline already writing this table of the context's namespace, if any.
+export function writerOf(ctx: TargetContext, table: string): string | null {
+  return writer(ctx, table)?.pipeline.name ?? null
+}
+
+// The table a pipeline reading `stream` writes when nobody names one: the stream's name as the
+// destination writes names. One that another pipeline already writes, or that is the table read,
+// gets the source's namespace in front of it, if that is free. `alsoHeld` adds names held by
+// something the context can't see (the other tables of one pass).
+export function defaultTargetTable(
+  ctx: TargetContext,
+  stream: string,
+  alsoHeld?: (table: string) => boolean,
+): string {
+  const held = (table: string) =>
+    Boolean(writer(ctx, table)) || isSourceTable(ctx, stream, table) || Boolean(alsoHeld?.(table))
+  const plain = namedAsWritten(ctx.schema, ctx.options, stream)
+  const fallback = ctx.sourceNamespace
+    ? namedAsWritten(ctx.schema, ctx.options, `${ctx.sourceNamespace}_${stream}`)
+    : ''
+  return held(plain) && fallback && !held(fallback) ? fallback : plain
+}
+
+// The first thing wrong with writing `table` for a pipeline reading `stream`; null when nothing is.
+export function targetTableProblem(ctx: TargetContext, stream: string, table: string): string | null {
+  if (!table.trim()) return 'Give the destination table a name.'
+  const rule = ctx.schema?.properties?.table
+  const misfit = nameMisfit(rule, table.trim())
+  if (misfit) return `The ${(rule?.title ?? 'table').toLowerCase()} name ${misfit}`
+  if (ctx.limit && ctx.limit.size(table) > ctx.limit.max)
+    return `The table name is ${ctx.limit.size(table)} ${ctx.limit.unit}; the destination allows ${ctx.limit.max}. Name the destination table.`
+  const place = placeText(ctx.namespace, table, ctx.separator)
+  const takenBy = writerOf(ctx, table)
+  if (takenBy) return `${takenBy} already writes ${place}.`
+  if (isSourceTable(ctx, stream, table))
+    return `${place} is the table this pipeline reads. Name another destination table${ctx.noun ? ` or ${ctx.noun}` : ''}.`
+  return null
+}
+
+export interface ReadChoice {
+  readStrategy: string
+  cursor: string
+  // The source namespace the pipeline carries; empty when the connection fixes it.
+  namespace: string
+  options: ReadOptions | null
+  // The columns copied; undefined: every column, a later one too.
+  columns: string[] | undefined
+}
+
+export function readConfigOf(choice: ReadChoice): Record<string, unknown> | null {
+  const config: Record<string, unknown> = {}
+  if (choice.readStrategy === 'INCREMENTAL') config.cursor_column = choice.cursor
+  if (choice.namespace) config.namespace = choice.namespace
+  if (choice.options && Object.keys(choice.options).length > 0) config.options = choice.options
+  if (choice.columns) config.columns = choice.columns
+  return Object.keys(config).length > 0 ? config : null
+}
+
+export function targetConfigOf(
+  ctx: TargetContext,
+  table: string,
+  namespaceFixed: boolean,
+): Record<string, string> | undefined {
+  if (!ctx.schema) return undefined
+  return {
+    ...ctx.options,
+    ...(ctx.namespace && !namespaceFixed ? { namespace: ctx.namespace } : {}),
+    table: table.trim(),
+  }
+}

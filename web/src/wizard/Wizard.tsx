@@ -12,10 +12,18 @@ import {
 } from '../api/client'
 import { deleteStrategyInvalidReason, writeModeInvalidReason } from './matrix'
 import { nameLimit } from '../lib/bytes'
-import { nameMisfit } from '../lib/targetName'
 import { placeText, routeEndText } from '../lib/target'
 import { suggestName } from '../lib/schedule'
 import RouteStep from './RouteStep'
+import {
+  defaultTargetTable,
+  readConfigOf,
+  targetConfigOf,
+  targetTableProblem,
+  writerOf,
+  type TargetContext,
+  type WrittenTarget,
+} from './route'
 import BehaviorStep from './BehaviorStep'
 import KeyStep from './KeyStep'
 import { readOptionProblem, shownReadOptions } from './readOptions'
@@ -35,23 +43,12 @@ import { columnsChoice, copiedColumns, toggled } from '../lib/columns'
 import { CheckIcon } from '../components/ActionIcons'
 import ErrorText from '../components/ErrorText'
 import BusyLabel from '../components/BusyLabel'
-import {
-  describeTargetOptions,
-  namedAsWritten,
-  shownTargetOptions,
-  type TargetOptions,
-} from '../lib/targetOptions'
+import { describeTargetOptions, shownTargetOptions, type TargetOptions } from '../lib/targetOptions'
 
 // No source picked yet: one array, so the effect that reads it doesn't run on every render.
 const NO_STRATEGIES: string[] = []
 
 const STEPS = ['Route', 'Columns & key', 'Behavior', 'Schedule & review']
-
-type WrittenTarget = {
-  namespace: string | null
-  table: string
-  pipeline: { id: string; name: string }
-}
 
 type SchemaState = 'none' | 'loading' | 'loaded' | 'failed'
 
@@ -244,44 +241,37 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   const targetNamespace = destNsInfo
     ? destFixedNs || destNsEdit || defaultOf('namespace') || destNsInfo.default || ''
     : ''
-  // Names compared as the destination's database compares them: SQL Server takes dbo.Orders and
-  // DBO.orders for one table (the catalog's names_ignore_case), so the server refuses both.
-  const sameName = (a: string, b: string) =>
-    destConnector?.names_ignore_case ? a.toLowerCase() === b.toLowerCase() : a === b
-  const writtenBy = (ns: string, table: string) =>
-    targets.find((t) => sameName(t.namespace ?? '', ns) && sameName(t.table, table))
-  // Both ends can be one database (one connection that is both, or two that reach it, by the
-  // server's database_key); there the default target is the table read.
-  const isSourceTable = (ns: string, table: string) =>
-    Boolean(sourceConn && destConn) &&
-    sourceConn?.database_key === destConn?.database_key &&
-    sameName(ns, sourceNamespace) &&
-    sameName(table, stream)
-  const occupied = (ns: string, table: string) => Boolean(writtenBy(ns, table)) || isSourceTable(ns, table)
   // Named as the destination writes names (Snowflake's upper snake case), as the engine's
   // default_table does.
   const targetOptions = shownTargetOptions(targetSchema, targetOptionsEdit)
-  const sourceTable = defaultOf('table') || stream
-  const baseTable = destTableEdit ?? namedAsWritten(targetSchema, targetOptions, sourceTable)
+  const destNoun = (destNsInfo?.label ?? '').toLowerCase()
+  const limit = nameLimit(destConnector)
+  // Both ends can be one database (one connection that is both, or two that reach it, by the
+  // server's database_key); there the default target is the table read. Names are compared as
+  // the destination's database compares them: SQL Server takes dbo.Orders and DBO.orders for one
+  // table (the catalog's names_ignore_case), so the server refuses both.
+  const targetContext: TargetContext = {
+    schema: targetSchema,
+    options: targetOptions,
+    namespace: targetNamespace,
+    sourceNamespace,
+    ignoreCase: Boolean(destConnector?.names_ignore_case),
+    sameDatabase: Boolean(sourceConn && destConn) && sourceConn?.database_key === destConn?.database_key,
+    written: targets,
+    limit,
+    separator: destNsInfo?.separator,
+    noun: destNoun,
+  }
   // A default that another pipeline already writes, or that is the source table itself, gets the
   // source's namespace in front of it, if that is free; a typed name is the user's call and is
   // only reported.
-  const suggestion = sourceNamespace
-    ? namedAsWritten(targetSchema, targetOptions, `${sourceNamespace}_${sourceTable}`)
-    : ''
-  const targetTable =
-    destTableEdit ??
-    (occupied(targetNamespace, baseTable) && suggestion && !occupied(targetNamespace, suggestion)
-      ? suggestion
-      : baseTable)
-  const takenBy = hasTarget ? (writtenBy(targetNamespace, targetTable)?.pipeline.name ?? null) : null
+  const targetTable = destTableEdit ?? defaultTargetTable(targetContext, stream)
+  const takenBy = hasTarget ? writerOf(targetContext, targetTable) : null
   // Exactly, as pre-flight and the run check it: only the collision checks fold case, where
   // folding can only refuse a place, never pass a schema the database doesn't have.
   const nsMissing = Boolean(
     destNsInfo?.creatable && destNamespaces && targetNamespace && !destNamespaces.includes(targetNamespace),
   )
-  const destNoun = (destNsInfo?.label ?? '').toLowerCase()
-  const limit = nameLimit(destConnector)
   const targetProblem = (): string | null => {
     if (!hasTarget || !destConnId) return null
     if (destNsInfo && !targetNamespace) return `Pick a ${destNoun}.`
@@ -289,26 +279,9 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     if (limit && limit.size(targetNamespace) > limit.max)
       return `The ${destNoun} name is ${limit.size(targetNamespace)} ${limit.unit}; the destination allows ${limit.max}.`
     if (nsMissing) return `Create ${destNoun} '${targetNamespace}' or pick another.`
-    if (!targetTable.trim()) return 'Give the destination table a name.'
-    const tableRule = targetSchema?.properties?.table
-    const misfit = nameMisfit(tableRule, targetTable.trim())
-    if (misfit) return `The ${(tableRule?.title ?? 'table').toLowerCase()} name ${misfit}`
-    if (limit && limit.size(targetTable) > limit.max)
-      return `The table name is ${limit.size(targetTable)} ${limit.unit}; the destination allows ${limit.max}. Name the destination table.`
-    if (takenBy)
-      return `${takenBy} already writes ${placeText(targetNamespace, targetTable, destNsInfo?.separator)}.`
-    if (isSourceTable(targetNamespace, targetTable))
-      return `${placeText(targetNamespace, targetTable, destNsInfo?.separator)} is the table this pipeline reads. Name another destination table${destNoun ? ` or ${destNoun}` : ''}.`
-    return null
+    return targetTableProblem(targetContext, stream, targetTable)
   }
-  const targetConfig = (): Record<string, string> | undefined =>
-    hasTarget
-      ? {
-          ...targetOptions,
-          ...(destNsInfo && !destFixedNs ? { namespace: targetNamespace } : {}),
-          table: targetTable.trim(),
-        }
-      : undefined
+  const targetConfig = () => targetConfigOf(targetContext, targetTable, Boolean(destFixedNs))
 
   // The route: connection, then the namespace and table inside it (components/RouteLabel).
   const sourcePlace = placeText(configuredNamespace || namespace, stream, namespaceInfo?.separator)
@@ -440,14 +413,14 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     }
   }, [supportedRead, readStrategy, noIncremental, noCdc])
 
-  const readConfig = () => {
-    const config: Record<string, unknown> = {}
-    if (readStrategy === 'INCREMENTAL') config.cursor_column = cursor
-    if (chosenNamespace) config.namespace = chosenNamespace
-    if (readOptions && Object.keys(readOptions).length > 0) config.options = readOptions
-    if (columnsSent) config.columns = columnsSent
-    return Object.keys(config).length > 0 ? config : null
-  }
+  const readConfig = () =>
+    readConfigOf({
+      readStrategy,
+      cursor,
+      namespace: chosenNamespace,
+      options: readOptions,
+      columns: columnsSent,
+    })
 
   const next = () => {
     if (step === 2) {
