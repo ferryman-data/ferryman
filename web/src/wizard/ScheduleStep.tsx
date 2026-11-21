@@ -6,6 +6,7 @@ import ScheduleFields, { RetryFields, RunTimeoutField } from '../components/Sche
 import type { RouteEnd } from '../lib/target'
 import { buildScheduleConfig, retryText, rowCapText, runTimeoutText, scheduleText } from '../lib/schedule'
 import { behaviorTagClass } from '../lib/behaviorTags'
+import { lineageColumns } from '../lib/lineage'
 
 interface Props {
   options: CatalogOptions
@@ -26,6 +27,7 @@ interface Props {
   writeMode: string
   deleteStrategy: string
   typeChange: string
+  lineage: string[]
   primaryKey: string[]
   // The columns copied when some are left out; null: every column, any added later too.
   copiedColumns: string[] | null
@@ -100,6 +102,12 @@ export default function ScheduleStep(p: Props) {
             <dt className="muted">Type changes</dt>
             <dd>
               <span className={behaviorTagClass(p.typeChange)}>{p.typeChange}</span>
+            </dd>
+          </div>
+          <div>
+            <dt className="muted">Lineage columns</dt>
+            <dd>
+              {p.lineage.length > 0 ? <span className="mono">{lineageColumns(p.lineage)}</span> : 'None'}
             </dd>
           </div>
           {p.readStrategy === 'INCREMENTAL' && (

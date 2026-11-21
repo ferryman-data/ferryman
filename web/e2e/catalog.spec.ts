@@ -31,7 +31,9 @@ test('the catalog browses a destination down to the columns of a table a pipelin
 
   await tree.getByRole('button', { name: table, exact: true }).click()
   await expect(details.getByRole('heading', { name: `dst.${table}` })).toBeVisible()
-  for (const column of ['id', 'name', 'updated_at', '_extracted_at', '_deleted_at'])
+  for (const column of ['id', 'name', 'updated_at', '_extracted_at'])
     await expect(details.getByRole('cell', { name: new RegExp(`^${column}\\b`) })).toBeVisible()
   await expect(details.getByRole('row').filter({ hasText: /^id/ })).toContainText('Key')
+  // #450: the fixture's pipeline doesn't soft-delete, so its table has no _deleted_at.
+  await expect(details.getByRole('cell', { name: /^_deleted_at\b/ })).toHaveCount(0)
 })

@@ -60,6 +60,7 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   const [writeMode, setWriteMode] = useState(pipeline.write_mode)
   const [deleteStrategy, setDeleteStrategy] = useState(pipeline.delete_strategy)
   const [typeChange, setTypeChange] = useState(pipeline.type_change)
+  const [lineage, setLineage] = useState<string[]>(pipeline.lineage_columns ?? [])
   const [primaryKey, setPrimaryKey] = useState<string[]>(pipeline.primary_key_columns)
   const [scheduleType, setScheduleType] = useState(pipeline.schedule_type)
   const cfg = pipeline.schedule_config as {
@@ -296,6 +297,7 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
         write_mode: writeMode,
         delete_strategy: deleteStrategy,
         type_change: typeChange,
+        lineage_columns: lineage,
         primary_key_columns: primaryKey,
         schedule_type: scheduleType,
         schedule_config: buildScheduleConfig(scheduleType, {
@@ -405,6 +407,9 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
             maxRowsPerRun={maxRowsPerRun}
             onMaxRowsPerRun={setMaxRowsPerRun}
             cdcPrerequisites={sourceConnector?.cdc_prerequisites}
+            lineage={lineage}
+            onLineage={setLineage}
+            existing
           />
           <h2 className="form-part">Columns</h2>
           {canReadColumns ? (

@@ -18,6 +18,15 @@ from ferryman.enums import DeleteStrategy, Operation, TypeChangePolicy, WriteMod
 from ferryman.errors import PipelineConfigError
 from ferryman.records import Record
 
+
+@pytest.fixture(autouse=True)
+def _soft_deleting(monkeypatch):
+    # These tests were written against tables that have _deleted_at, which a destination now adds
+    # only for a pipeline that soft-deletes (#450): every instance here writes it, unless a test
+    # sets curated_columns itself. The rule per strategy is in test_destination_contract.py.
+    monkeypatch.setattr(SnowflakeDestination, "curated_columns", frozenset({"_deleted_at"}))
+
+
 STAGING = "_dr_staging_snowflaketest"
 
 
@@ -295,6 +304,21 @@ def test_upper_snake_writes_snowflakes_own_names(snowflake_config):
     assert rows == [(1, Decimal("9.50"), True)]
 
 
+def test_upper_snake_names_the_lineage_columns_with_their_underscore(snowflake_config, monkeypatch):
+    # #451: upper snake case would make _run_id RUN_ID, a name a source column can have.
+    monkeypatch.setattr(
+        SnowflakeDestination, "curated_columns", frozenset({"_deleted_at", "_run_id", "_first_seen_at"})
+    )
+    monkeypatch.setattr(SnowflakeDestination, "run_id", "6f1c2b4e-0d6a-4a52-9a3e-2f0c7f3d1b11")
+    schema = SourceSchema(stream="orders", columns={"orderId": "integer", "runId": "text"})
+    _load(snowflake_config, [_rec({"orderId": 1, "runId": "theirs"})], schema)
+    rows = _query(
+        snowflake_config,
+        f"SELECT RUN_ID, _RUN_ID, _FIRST_SEEN_AT = _EXTRACTED_AT FROM {snowflake_config['schema']}.ORDERS",
+    )
+    assert rows == [("theirs", "6f1c2b4e-0d6a-4a52-9a3e-2f0c7f3d1b11", True)]
+
+
 def test_as_in_the_source_keeps_every_name(snowflake_config):
     schema = SourceSchema(stream="orders", columns={"orderId": "integer", "unitPrice": "numeric(12,2)"})
     _load(
@@ -491,23 +515,20 @@ def test_a_narrowed_type_stops_or_keeps_the_old_column_and_refills(snowflake_con
     assert _query(cfg, f"SELECT ORDER_ID, NOTE, {kept} FROM {cfg['schema']}.ORDERS") == [(1, 12, "12")]
 
 
-def test_the_catalog_lists_and_describes_what_ferryman_wrote(snowflake_config):
+def test_the_catalog_describes_what_ferryman_wrote(snowflake_config):
     cfg = snowflake_config
     schema = SourceSchema(stream="orders", columns={"orderId": "integer", "unitPrice": "numeric(12,2)"})
     _load(cfg, [_rec({"orderId": 1, "unitPrice": Decimal("9.50")})], schema)
     dest = _connect(cfg)
     try:
         assert cfg["schema"] in dest.list_namespaces()
-        tables, cut = dest.list_tables(cfg["schema"])
-        assert [(t.name, t.ferryman) for t in tables] == [("ORDERS", True)] and not cut
-        assert dest.list_tables(cfg["schema"], prefix="X")[0] == []
         described = dest.describe_table(cfg["schema"], "ORDERS")
         assert described is not None
         assert [(c.name, c.type) for c in described.columns][:2] == [
             ("ORDER_ID", "NUMBER(38,0)"),
             ("UNIT_PRICE", "NUMBER(12,2)"),
         ]
-        assert described.key == ["ORDER_ID"] and described.ferryman
+        assert described.key == ["ORDER_ID"]
         assert dest.describe_table(cfg["schema"], "NOPE") is None
     finally:
         dest.close()

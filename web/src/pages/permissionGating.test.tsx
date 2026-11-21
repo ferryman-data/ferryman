@@ -41,6 +41,8 @@ const pipeline = {
   retry_delay_seconds: 60,
   type_change: 'STOP',
   columns_not_in_source: [],
+  lineage_columns: [],
+  columns_not_written: [],
   data_loss_acknowledged: [],
   data_loss_unacknowledged: [],
   status: 'ACTIVE',

@@ -5,6 +5,7 @@ import Select from '../components/Select'
 import { MAX_ROWS_PER_RUN } from '../lib/schedule'
 import { CHANGE_READS, withheldText } from './matrix'
 import FieldHelp from '../components/FieldHelp'
+import { LINEAGE, LINEAGE_LATER, lineageList } from '../lib/lineage'
 
 interface EnumOpt {
   value: string
@@ -35,6 +36,59 @@ interface Props {
   // earlier one, which the wizard must not go on with.
   onRowCapInvalid?: (invalid: boolean) => void
   cdcPrerequisites?: string[]
+  // The lineage columns chosen (#451), and whether the pipeline may already have written rows
+  // (the edit form), which a column turned on now leaves empty.
+  lineage: string[]
+  onLineage: (v: string[]) => void
+  existing?: boolean
+}
+
+// One switch per lineage column, each with what it adds under its name.
+function LineageFields({
+  chosen,
+  onChange,
+  existing,
+}: {
+  chosen: string[]
+  onChange: (v: string[]) => void
+  existing?: boolean
+}) {
+  const id = useId()
+  return (
+    <fieldset className="option-group" aria-describedby={existing ? `${id}-later` : undefined}>
+      <legend className="label">Lineage columns</legend>
+      {LINEAGE.map((l) => (
+        <div key={l.value} className="field toggle-field">
+          <span className="toggle-text">
+            <span className="field-name">
+              <label htmlFor={`${id}-${l.value}`} className="field-label">
+                {l.title}
+              </label>
+            </span>
+            <FieldHelp id={`${id}-${l.value}-help`} text={l.help} />
+          </span>
+          <span className="switch">
+            <input
+              id={`${id}-${l.value}`}
+              type="checkbox"
+              role="switch"
+              aria-describedby={`${id}-${l.value}-help`}
+              checked={chosen.includes(l.value)}
+              onChange={(e) =>
+                onChange(
+                  lineageList(e.target.checked ? [...chosen, l.value] : chosen.filter((c) => c !== l.value)),
+                )
+              }
+            />
+            <span className="track" aria-hidden>
+              <span className="knob" />
+            </span>
+          </span>
+        </div>
+      ))}
+      {existing && <FieldHelp id={`${id}-later`} text={LINEAGE_LATER} />}
+    </fieldset>
+  )
 }
 
 function OptionCard({
@@ -231,6 +285,7 @@ export default function BehaviorStep(p: Props) {
         reason={() => null}
         onPick={p.onTypeChange}
       />
+      <LineageFields chosen={p.lineage} onChange={p.onLineage} existing={p.existing} />
     </>
   )
 }

@@ -1,22 +1,22 @@
 import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
-import { canDo } from '../auth/permissions'
+import { meetsNeed, needList, type PermissionNeed } from '../auth/permissions'
 
 // Cosmetic only. The API is the boundary: a user who reaches this route by typing the URL
 // would get a 403 from every call regardless. This exists so they get an explanation instead
 // of a raw error string from a failed fetch. A page with sections for different permissions
-// takes a list, and opens for any of them.
+// takes a list, and opens for any of them; one whose every request needs several takes `{ all }`.
 export default function RequirePermission({
   permission,
   children,
 }: {
-  permission: string | string[]
+  permission: PermissionNeed
   children: ReactNode
 }) {
   const { user } = useAuth()
-  const any = typeof permission === 'string' ? [permission] : permission
-  if (any.some((p) => canDo(user, p))) return <>{children}</>
+  if (meetsNeed(user?.permissions, permission)) return <>{children}</>
+  const { all, permissions } = needList(permission)
 
   return (
     <div>
@@ -29,9 +29,9 @@ export default function RequirePermission({
       <div className="card">
         <p className="muted">
           This page needs{' '}
-          {any.map((p, i) => (
+          {permissions.map((p, i) => (
             <span key={p}>
-              {i > 0 && ' or '}
+              {i > 0 && (all ? ' and ' : ' or ')}
               <span className="tag">{p}</span>
             </span>
           ))}

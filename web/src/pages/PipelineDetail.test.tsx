@@ -48,6 +48,8 @@ const pipeline = {
   retry_delay_seconds: 60,
   type_change: 'STOP',
   columns_not_in_source: [],
+  lineage_columns: [],
+  columns_not_written: [],
   data_loss_acknowledged: [],
   data_loss_unacknowledged: [],
   status: 'ACTIVE',
@@ -192,6 +194,7 @@ describe('PipelineDetail', () => {
       'Write',
       'Delete',
       'Type changes',
+      'Lineage columns',
       'Primary key',
       'Cursor',
       'Copied',
@@ -235,7 +238,7 @@ describe('PipelineDetail', () => {
     await waitFor(() => expect(screen.getByText('Demo')).toBeInTheDocument())
     const group = (name: string) =>
       [...screen.getByRole('region', { name }).querySelectorAll('dt')].map((d) => d.textContent)
-    expect(group('Behavior')).toEqual(['Read', 'Write', 'Delete', 'Type changes'])
+    expect(group('Behavior')).toEqual(['Read', 'Write', 'Delete', 'Type changes', 'Lineage columns'])
     expect(group('Columns')).toEqual(['Primary key', 'Cursor', 'Copied'])
     expect(group('Schedule')).toEqual(['Runs', 'Time limit', 'Retries'])
     for (const name of ['Behavior', 'Columns', 'Schedule'])
@@ -945,6 +948,17 @@ describe('PipelineDetail schema evolution', () => {
     expect(screen.getByText('REBUILD')).toHaveClass('tag', 'tone-violet')
     expect(screen.getByRole('note')).toHaveTextContent(
       'No longer in the source: legacy, old_code. Kept in the destination, empty in new rows.',
+    )
+  })
+
+  it('names the lineage columns written, and those its table keeps that it no longer writes', async () => {
+    // #451: a column turned off is kept, never dropped; so is _deleted_at after soft deletes (#450).
+    stub({ pipeline: { ...pipeline, lineage_columns: ['run_id'], columns_not_written: ['_first_seen_at'] } })
+    renderPage()
+    await waitFor(() => expect(screen.getByText('Lineage columns')).toBeInTheDocument())
+    expect(screen.getByText('Lineage columns').nextElementSibling).toHaveTextContent('_run_id')
+    expect(screen.getByRole('note')).toHaveTextContent(
+      "No longer written: _first_seen_at. Ferryman's own column is kept in the destination, empty in new rows.",
     )
   })
 

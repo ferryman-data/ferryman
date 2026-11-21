@@ -162,33 +162,18 @@ export interface ConnectorCatalogEntry {
 
 export type ConnectionRole = 'source' | 'destination'
 
-// A table in a destination namespace, as the Catalog lists it (#214): `ferryman` when it has
-// Ferryman's two curated columns, `pipeline` the one writing it (looked up only when
-// `pipelines_shown`), `rows` the database's own estimate.
-export interface DestinationTable {
-  name: string
-  ferryman: boolean
-  rows: number | null
-  pipeline: { id: string; name: string } | null
-}
-
-export interface DestinationTables {
-  tables: DestinationTable[]
-  // The listing was bounded and cut short (a Blob Storage container).
-  cut: boolean
-  pipelines_shown: boolean
-}
-
+// One table a pipeline writes, as the Catalog describes it (#214, #449): read from the
+// destination, metadata only. `exists` is false until the pipeline's first run makes it, with no
+// columns, key or figures; `rows` and `bytes` are the database's own estimates.
 export interface DestinationTableInfo {
   namespace: string
   name: string
+  exists: boolean
   columns: { name: string; type: string; nullable: boolean }[]
   key: string[]
   rows: number | null
   bytes: number | null
-  ferryman: boolean
-  pipeline: { id: string; name: string } | null
-  pipelines_shown: boolean
+  pipeline: { id: string; name: string }
 }
 
 export interface Connection {
@@ -371,8 +356,12 @@ export interface Pipeline {
   backfill?: Backfill | null
   // STOP or REBUILD.
   type_change: string
+  // The lineage columns it writes (#451): `run_id`, `first_seen_at`.
+  lineage_columns: string[]
   // The destination's columns the source no longer has, as the latest run found them.
   columns_not_in_source: string[]
+  // Ferryman's own columns its table keeps and it no longer writes, as the latest run found them.
+  columns_not_written: string[]
   // What the destination holds less of: accepted, and found by the latest run with nobody's
   // acceptance.
   data_loss_acknowledged: DataLossAcknowledged[]
@@ -426,6 +415,7 @@ export interface PipelineCreate {
   read_config?: Record<string, unknown> | null
   target_config?: Record<string, string> | null
   type_change?: string
+  lineage_columns?: string[]
   schedule_type: string
   schedule_config?: Record<string, unknown> | null
   run_timeout_seconds?: number | null
@@ -846,13 +836,6 @@ export const api = {
   // The Catalog: a destination namespace's tables, and one table, metadata only.
   // With a prefix: only the tables whose name (a Delta table's path) starts with it, which
   // reaches past a listing that was cut short.
-  listDestinationTables: (connId: string, namespace: string, prefix?: string) =>
-    request<DestinationTables>(
-      'GET',
-      `/connections/${connId}/tables?namespace=${encodeURIComponent(namespace)}${
-        prefix ? `&prefix=${encodeURIComponent(prefix)}` : ''
-      }`,
-    ),
   describeDestinationTable: (connId: string, namespace: string, name: string) =>
     request<DestinationTableInfo>(
       'GET',

@@ -4,6 +4,7 @@ import json
 import logging
 import re
 import threading
+import uuid
 from collections.abc import Iterator
 from datetime import date, datetime, time, timezone
 from decimal import Decimal
@@ -11,9 +12,12 @@ from typing import Any
 
 from ferryman import cloud
 from ferryman.connectors.base import (
+    ALWAYS_CURATED,
+    CURATED,
+    FIRST_SEEN_AT,
+    RUN_ID,
     BaseDestination,
     CatalogColumn,
-    CatalogTable,
     SchemaChanges,
     SourceSchema,
     TableDescription,
@@ -35,7 +39,8 @@ _STAGING_PREFIX = "_dr_staging_"
 # saw the row missing from a snapshot (NULL while live).
 _CURATED_TS = "_extracted_at"
 _CURATED_DELETED = "_deleted_at"
-_CURATED = (_CURATED_TS, _CURATED_DELETED)
+# The lineage columns a pipeline may choose (#451), with their types.
+_LINEAGE_TYPES = {RUN_ID: "uniqueidentifier", FIRST_SEEN_AT: "datetimeoffset(6)"}
 # SQL Server refuses a name past 128 characters rather than cutting it.
 MAX_NAME_CHARS = 128
 # The default collation (SQL_Latin1_General_CP1_CI_AS) compares 'abc' and 'ABC' as equal, so a
@@ -453,27 +458,6 @@ class AzureSqlDestination(BaseDestination):
             )
         ]
 
-    def list_tables(self, namespace: str, prefix: str = "") -> tuple[list[CatalogTable], bool]:
-        # sys.partitions' rows are SQL Server's count as of its last statistics, its own estimate.
-        rows = self._rows(
-            "SELECT t.name, "
-            "(SELECT COUNT(*) FROM sys.columns c WHERE c.object_id = t.object_id AND c.name IN (?, ?)), "
-            "(SELECT SUM(p.rows) FROM sys.partitions p WHERE p.object_id = t.object_id AND p.index_id IN (0, 1)) "
-            "FROM sys.tables t JOIN sys.schemas s ON s.schema_id = t.schema_id "
-            "WHERE s.name = ? AND t.is_ms_shipped = 0 AND LEFT(t.name, ?) <> ? ORDER BY t.name",
-            _CURATED_TS,
-            _CURATED_DELETED,
-            namespace,
-            len(_STAGING_PREFIX),
-            _STAGING_PREFIX,
-        )
-        self._conn.rollback()
-        return [
-            CatalogTable(name=name, ferryman=curated == 2, rows=None if count is None else int(count))
-            for name, curated, count in rows
-            if name.startswith(prefix)
-        ], False
-
     def describe_table(self, namespace: str, table: str) -> TableDescription | None:
         found = self._rows(
             "SELECT t.object_id, (SELECT SUM(p.rows) FROM sys.partitions p "
@@ -511,7 +495,6 @@ class AzureSqlDestination(BaseDestination):
         return TableDescription(
             columns=columns,
             key=key,
-            ferryman=set(_CURATED) <= {c.name for c in columns},
             rows=None if count is None else int(count),
         )
 
@@ -625,7 +608,7 @@ class AzureSqlDestination(BaseDestination):
                 raise PipelineConfigError(
                     f"source has a column named {column}; the _dr_ prefix is reserved for Ferryman's staging columns"
                 )
-        for curated in _CURATED:
+        for curated in self.reserved_columns():
             if curated in current_schema.columns:
                 raise PipelineConfigError(
                     f"source has a column named {curated}, which collides with a curated "
@@ -666,10 +649,10 @@ class AzureSqlDestination(BaseDestination):
                             collation=_KEY_COLLATION if key else None,
                         )
                     )
-                defs += [
-                    f"{_qi(_CURATED_TS)} datetimeoffset(6) NOT NULL DEFAULT SYSDATETIMEOFFSET()",
-                    f"{_qi(_CURATED_DELETED)} datetimeoffset(6) NULL",
-                ]
+                defs.append(f"{_qi(_CURATED_TS)} datetimeoffset(6) NOT NULL DEFAULT SYSDATETIMEOFFSET()")
+                if _CURATED_DELETED in self.curated_columns:
+                    defs.append(f"{_qi(_CURATED_DELETED)} datetimeoffset(6) NULL")
+                defs += [f"{_qi(n)} {kind} NULL" for n, kind in _LINEAGE_TYPES.items() if n in self.curated_columns]
                 if pk:
                     defs.append(f"PRIMARY KEY ({', '.join(_qi(c) for c in pk)})")
                 self._run(f"CREATE TABLE {self._ident(schema, table)} ({', '.join(defs)})")
@@ -694,8 +677,11 @@ class AzureSqlDestination(BaseDestination):
         added: set[str] = set()
         if _CURATED_TS not in existing:
             self._run(f"ALTER TABLE {final} ADD {_qi(_CURATED_TS)} datetimeoffset(6) NULL")
-        if _CURATED_DELETED not in existing:
-            self._run(f"ALTER TABLE {final} ADD {_qi(_CURATED_DELETED)} datetimeoffset(6) NULL")
+        # Only for a pipeline that soft-deletes (#450), and the lineage columns it chose (#451),
+        # NULL in the rows already there; one the table already has is kept.
+        for name, kind in {_CURATED_DELETED: "datetimeoffset(6)", **_LINEAGE_TYPES}.items():
+            if name in self.curated_columns and name not in existing:
+                self._run(f"ALTER TABLE {final} ADD {_qi(name)} {kind} NULL")
         # Before the columns: SQL Server won't alter a column the old key still holds, and a
         # rebuild below commits, which must never fall between dropping the old key and making the
         # unique index on the new one.
@@ -786,7 +772,8 @@ class AzureSqlDestination(BaseDestination):
                 changes.append({"column": name, "change": "not_null_dropped"})
         # A column the source no longer sends must accept NULL, or every insert fails on it.
         for name, info in now.items():
-            if name in source_schema.columns or name in pk or name in _CURATED or info["nullable"]:
+            # Ferryman's own two keep theirs; a lineage name may be a source column's (review of #453).
+            if name in source_schema.columns or name in pk or name in ALWAYS_CURATED or info["nullable"]:
                 continue
             self._alter(
                 schema,
@@ -798,12 +785,19 @@ class AzureSqlDestination(BaseDestination):
 
         marks = self._marks(schema, table)
         refill = [c for c in source_schema.columns if (marks.get(c) or "").startswith(_REFILLING)]
+        columns_now = self._columns(schema, table)
         not_in_source = [
             c
-            for c in self._columns(schema, table)
-            if c not in source_schema.columns and c not in _CURATED and not (marks.get(c) or "").startswith(_KEPT)
+            for c in columns_now
+            if c not in source_schema.columns and c not in CURATED and not (marks.get(c) or "").startswith(_KEPT)
         ]
-        return SchemaChanges(changes=changes, refill=refill, not_in_source=not_in_source, data_loss=cut)
+        return SchemaChanges(
+            changes=changes,
+            refill=refill,
+            not_in_source=not_in_source,
+            data_loss=cut,
+            not_written=self.not_written(columns_now, source_schema.columns),
+        )
 
     def _alter(self, schema: str, table: str, name: str, definition: str, what: str) -> None:
         # ALTER COLUMN fails on a column an index, a constraint or a schema-bound view uses: a
@@ -1037,7 +1031,7 @@ class AzureSqlDestination(BaseDestination):
 
         # Read now: a rebuild earlier in this run has taken a name `existing` doesn't have. And
         # never the name of a source column this run has yet to add.
-        kept = _kept_name(name, set(self._columns(schema, table)) | incoming | set(_CURATED))
+        kept = _kept_name(name, set(self._columns(schema, table)) | incoming | set(CURATED))
         marks = self._marks(schema, table)
         try:
             self._run("EXEC sp_rename ?, ?, N'COLUMN'", f"{final}.{col}", kept)
@@ -1236,6 +1230,19 @@ class AzureSqlDestination(BaseDestination):
         gaps = " OR ".join(f"(f.{_qi(c)} IS NULL AND l.{_qi(c)} IS NOT NULL)" for c in fill)
         return self._run(f"UPDATE f SET {sets} FROM {final} f JOIN #dr_latest l ON {self._match(pk)} WHERE {gaps}")
 
+    def _lineage(self) -> list[tuple[str, str, bool]]:
+        # The lineage columns this pipeline writes (#451), each with what an insert gives it (from
+        # #dr_latest's `l`) and whether an update rewrites it: `_run_id` wherever `_extracted_at` is
+        # written; `_first_seen_at` once, on insert, never again. The run id is the control plane's
+        # uuid, checked as one before it is put in the statement.
+        out = []
+        if RUN_ID in self.curated_columns:
+            run = "NULL" if self.run_id is None else f"CONVERT(uniqueidentifier, '{uuid.UUID(self.run_id)}')"
+            out.append((RUN_ID, run, True))
+        if FIRST_SEEN_AT in self.curated_columns:
+            out.append((FIRST_SEEN_AT, "l._dr_ts", False))
+        return out
+
     def merge_to_final(
         self,
         staging_table: str,
@@ -1273,6 +1280,7 @@ class AzureSqlDestination(BaseDestination):
             if write_mode == WriteMode.MERGE:
                 sets = [f"{_qi(c)} = l.{_qi(c)}" for c in data_cols if c not in pk]
                 sets.append(f"{_qi(_CURATED_TS)} = l._dr_ts")
+                sets += [f"{_qi(n)} = {v}" for n, v, rewritten in self._lineage() if rewritten]
                 if delete_strategy == DeleteStrategy.SOFT_DELETE:
                     # A key in this snapshot is live again.
                     sets.append(f"{_qi(_CURATED_DELETED)} = NULL")
@@ -1288,9 +1296,12 @@ class AzureSqlDestination(BaseDestination):
                     )
             cols = ", ".join(_qi(c) for c in data_cols)
             # APPEND and REPLACE insert only keys the table lacks; MERGE updated the rest above.
+            lineage = self._lineage()
+            extra_cols = "".join(f", {_qi(n)}" for n, _, _ in lineage)
+            extra_values = "".join(f", {v}" for _, v, _ in lineage)
             inserted = self._run(
-                f"INSERT INTO {final} ({cols}, {_qi(_CURATED_TS)}) "
-                f"SELECT {', '.join(f'l.{_qi(c)}' for c in data_cols)}, l._dr_ts FROM #dr_latest l "
+                f"INSERT INTO {final} ({cols}, {_qi(_CURATED_TS)}{extra_cols}) "
+                f"SELECT {', '.join(f'l.{_qi(c)}' for c in data_cols)}, l._dr_ts{extra_values} FROM #dr_latest l "
                 f"WHERE NOT EXISTS (SELECT 1 FROM {final} f WHERE {self._match(pk)})"
             )
             if refill:
@@ -1421,6 +1432,8 @@ class AzureSqlDestination(BaseDestination):
             live = "(l._dr_operation IS NULL OR l._dr_operation <> 'DELETE')"
             sets = [f"{_qi(c)} = {value(c, f'f.{_qi(c)}')}" for c in update_cols]
             sets.append(f"{_qi(_CURATED_TS)} = l._dr_ts")
+            lineage = self._lineage()
+            sets += [f"{_qi(n)} = {v}" for n, v, rewritten in lineage if rewritten]
             if soft:
                 # A key inserted or updated after its delete is live again.
                 sets.append(f"{deleted_col} = NULL")
@@ -1440,9 +1453,11 @@ class AzureSqlDestination(BaseDestination):
                 else 0
             )
             cols = ", ".join(_qi(c) for c in data_cols)
+            extra_cols = "".join(f", {_qi(n)}" for n, _, _ in lineage)
+            extra_values = "".join(f", {v}" for _, v, _ in lineage)
             inserted = self._run(
-                f"INSERT INTO {final} ({cols}, {_qi(_CURATED_TS)}) "
-                f"SELECT {', '.join(value(c, 'NULL') for c in data_cols)}, l._dr_ts FROM #dr_latest l "
+                f"INSERT INTO {final} ({cols}, {_qi(_CURATED_TS)}{extra_cols}) "
+                f"SELECT {', '.join(value(c, 'NULL') for c in data_cols)}, l._dr_ts{extra_values} FROM #dr_latest l "
                 f"WHERE {live} AND NOT EXISTS (SELECT 1 FROM {final} f WHERE {self._match(pk)})"
             )
             if soft and truncated_at is not None:

@@ -1061,25 +1061,9 @@ def _catalog_setup(client, live_pg):
     return src, dst, r.json()
 
 
-def test_the_catalog_lists_a_namespaces_tables_with_the_pipeline_writing_each(client, user, live_pg):
-    login(client, user)
-    _, dst, pipeline = _catalog_setup(client, live_pg)
-
-    got = client.get(f"/connections/{dst}/tables", params={"namespace": "wh"})
-
-    assert got.status_code == 200, got.text
-    assert got.json() == {
-        "cut": False,
-        "pipelines_shown": True,
-        "tables": [
-            {"name": "kept", "ferryman": True, "rows": None, "pipeline": None},
-            {"name": "other", "ferryman": False, "rows": None, "pipeline": None},
-            {"name": "people_copy", "ferryman": True, "rows": None, "pipeline": {"id": pipeline["id"], "name": "copy"}},
-        ],
-    }
-
-
-def test_the_catalog_describes_a_table_through_a_connection_that_cannot_write(client, user, live_pg, mocker):
+def test_the_catalog_describes_a_table_a_pipeline_writes_through_a_connection_that_cannot_write(
+    client, user, live_pg, mocker
+):
     from ferryman.connectors.destinations.postgres import PostgresDestination
 
     plain = mocker.spy(PostgresDestination, "connect")
@@ -1096,33 +1080,86 @@ def test_the_catalog_describes_a_table_through_a_connection_that_cannot_write(cl
         ("_extracted_at", "timestamptz", True),
         ("_deleted_at", "timestamptz", True),
     ]
-    assert (body["namespace"], body["name"], body["key"], body["ferryman"]) == ("wh", "people_copy", ["id"], True)
-    assert (body["pipeline"], body["pipelines_shown"]) == ({"id": pipeline["id"], "name": "copy"}, True)
+    assert (body["namespace"], body["name"], body["key"], body["exists"]) == ("wh", "people_copy", ["id"], True)
+    assert body["pipeline"] == {"id": pipeline["id"], "name": "copy"}
     assert body["bytes"] > 0
+    assert "ferryman" not in body and "pipelines_shown" not in body
     plain.assert_not_called()
 
 
-def test_the_catalog_lists_only_tables_starting_with_a_prefix(client, user, live_pg):
-    # #289: for a listing cut short, the tables under the start of a name, with their pipelines.
+def test_the_catalog_describes_only_tables_a_pipeline_writes(client, user, live_pg):
+    # #449: a table no pipeline writes isn't the Catalog's, whatever columns it has.
     login(client, user)
-    _, dst, pipeline = _catalog_setup(client, live_pg)
+    _, dst, _ = _catalog_setup(client, live_pg)
 
-    got = client.get(f"/connections/{dst}/tables", params={"namespace": "wh", "prefix": "people"})
+    for name in ("kept", "other"):
+        got = client.get(f"/connections/{dst}/table", params={"namespace": "wh", "name": name})
+        assert got.status_code == 404, name
+        assert got.json()["detail"] == f"No pipeline writes {name} in wh"
+    assert client.get(f"/connections/{dst}/tables", params={"namespace": "wh"}).status_code in (404, 405)
+
+
+def test_the_catalog_describes_the_names_its_pipeline_writes_not_the_ones_asked_for(client, user, live_pg, mocker):
+    # Review of #453: matched as a case-blind database compares names (SQL Server's
+    # names_ignore_case), the names asked for could be another table where the database tells
+    # case apart. The pipeline's own are read.
+    from ferryman.connectors.destinations.postgres import PostgresDestination
+
+    mocker.patch.object(PostgresDestination, "names_ignore_case", True)
+    described = mocker.spy(PostgresDestination, "describe_table")
+    login(client, user)
+    _, dst, _ = _catalog_setup(client, live_pg)
+
+    got = client.get(f"/connections/{dst}/table", params={"namespace": "WH", "name": "People_Copy"})
 
     assert got.status_code == 200, got.text
-    assert [(t["name"], t["pipeline"]) for t in got.json()["tables"]] == [
-        ("people_copy", {"id": pipeline["id"], "name": "copy"}),
-    ]
-    none = client.get(f"/connections/{dst}/tables", params={"namespace": "wh", "prefix": "zzz"})
-    assert none.json()["tables"] == []
-    long = client.get(f"/connections/{dst}/tables", params={"namespace": "wh", "prefix": "x" * 1025})
-    assert long.status_code == 422
+    assert described.call_args.args[1:] == ("wh", "people_copy")
+    assert (got.json()["namespace"], got.json()["name"]) == ("wh", "people_copy")
 
 
-def test_the_catalog_names_no_pipeline_to_someone_who_may_not_view_pipelines(
-    client, user, live_pg, new_client, api_engine
-):
-    # They may use the connection, so they see its tables; which pipelines write them is not theirs.
+def test_the_catalog_describes_no_table_of_a_database_named_only_alike(client, user, live_pg):
+    # Review of #453: the targets of a connection whose database's name differs only in case are
+    # grouped with this one's, but can be another database, so none of them is described here.
+    login(client, user)
+    src, dst, _ = _catalog_setup(client, live_pg)
+    other = _live_conn(client, live_pg, role="destination", name="wh-upper", dbname=live_pg["dbname"].upper())
+    r = client.post(
+        "/pipelines",
+        json={
+            "name": "elsewhere",
+            "source_connection_id": src,
+            "destination_connection_id": other,
+            "stream": "people",
+            "read_strategy": "FULL_LOAD",
+            "write_mode": "MERGE",
+            "delete_strategy": "IGNORE",
+            "primary_key_columns": ["id"],
+            "schedule_type": "MANUAL",
+            "target_config": {"namespace": "wh", "table": "other"},
+        },
+    )
+    assert r.status_code == 201, r.text
+
+    got = client.get(f"/connections/{dst}/table", params={"namespace": "wh", "name": "other"})
+
+    assert got.status_code == 404, got.text
+
+
+def test_the_catalog_says_a_pipelines_table_isnt_made_yet(client, user, live_pg):
+    login(client, user)
+    _, dst, pipeline = _catalog_setup(client, live_pg)
+    _live_exec(live_pg, "DROP TABLE wh.people_copy")
+
+    got = client.get(f"/connections/{dst}/table", params={"namespace": "wh", "name": "people_copy"})
+
+    assert got.status_code == 200, got.text
+    body = got.json()
+    assert (body["exists"], body["columns"], body["key"], body["rows"], body["bytes"]) == (False, [], [], None, None)
+    assert body["pipeline"] == {"id": pipeline["id"], "name": "copy"}
+
+
+def test_the_catalog_needs_pipelines_view_too(client, user, live_pg, new_client, api_engine):
+    # Which tables pipelines write is pipeline information, gated as /targets is.
     from tests.api.test_connection_access import _user_with_role
 
     login(client, user)
@@ -1132,38 +1169,22 @@ def test_the_catalog_names_no_pipeline_to_someone_who_may_not_view_pipelines(
     browser = new_client()
     login(browser, _user_with_role(api_engine, user.tenant_id, role.json()["id"], "browser@b.com"))
 
-    tables = browser.get(f"/connections/{dst}/tables", params={"namespace": "wh"}).json()
-    table = browser.get(f"/connections/{dst}/table", params={"namespace": "wh", "name": "people_copy"}).json()
+    got = browser.get(f"/connections/{dst}/table", params={"namespace": "wh", "name": "people_copy"})
 
-    assert tables["pipelines_shown"] is False
-    assert [(t["name"], t["ferryman"], t["pipeline"]) for t in tables["tables"]] == [
-        ("kept", True, None),
-        ("other", False, None),
-        ("people_copy", True, None),
-    ]
-    assert (table["pipeline"], table["pipelines_shown"]) == (None, False)
-
-
-def test_the_catalog_says_when_a_table_is_not_there(client, user, live_pg):
-    login(client, user)
-    _, dst, _ = _catalog_setup(client, live_pg)
-
-    got = client.get(f"/connections/{dst}/table", params={"namespace": "wh", "name": "gone"})
-
-    assert got.status_code == 404
-    assert got.json()["detail"] == "wh has no table gone"
+    assert got.status_code == 403
 
 
 def test_the_catalog_is_for_destinations_only(client, user, live_pg):
     login(client, user)
     src = _live_conn(client, live_pg)
 
-    assert client.get(f"/connections/{src}/tables", params={"namespace": "public"}).status_code == 400
+    got = client.get(f"/connections/{src}/table", params={"namespace": "public", "name": "people"})
+
+    assert got.status_code == 400
 
 
 def test_the_catalog_needs_a_login(client):
     conn = uuid.uuid4()
-    assert client.get(f"/connections/{conn}/tables", params={"namespace": "public"}).status_code == 401
     assert client.get(f"/connections/{conn}/table", params={"namespace": "public", "name": "t"}).status_code == 401
 
 

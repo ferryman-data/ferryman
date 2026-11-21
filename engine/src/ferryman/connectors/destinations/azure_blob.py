@@ -1,6 +1,7 @@
 import itertools
 import json
 import re
+import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -12,9 +13,12 @@ from typing import cast
 from ferryman import cloud
 from ferryman.connectors import local_staging
 from ferryman.connectors.base import (
+    ALWAYS_CURATED,
+    CURATED,
+    FIRST_SEEN_AT,
+    RUN_ID,
     BaseDestination,
     CatalogColumn,
-    CatalogTable,
     SchemaChanges,
     SourceSchema,
     TableDescription,
@@ -27,7 +31,6 @@ from ferryman.connectors.blob import (
     _BlobService,
     _delta_reason,
     _Refused,
-    _tables,
     delta_options,
     parse_account,
     parse_sas,
@@ -44,10 +47,8 @@ _STAGING_ROOT = "ferryman-staging"
 
 _CURATED_TS = "_extracted_at"
 _CURATED_DELETED = "_deleted_at"
-_CURATED = (_CURATED_TS, _CURATED_DELETED)
 # How many blob names the catalog lists in a container to find its Delta tables, as the Blob
 # Storage source's folder picker does: a container can hold millions of files.
-_CATALOG_LIST_LIMIT = 50_000
 
 # A rebuild's markers, in the column's Delta metadata: committed with the rewrite that makes the
 # column, so a run that dies after it still finds them. An empty value is no marker.
@@ -67,6 +68,13 @@ _MAX_FOLDER = 1024
 _WIDE = Context(prec=80)
 _INT_RANK = {"int8": 0, "int16": 1, "int32": 2, "int64": 3}
 _INT_DIGITS = {"int8": 3, "int16": 5, "int32": 10, "int64": 19}
+
+
+def _lineage_types():
+    # The lineage columns' types (#451): the run's uuid as text, and a time as _extracted_at's.
+    import pyarrow as pa
+
+    return {RUN_ID: pa.string(), FIRST_SEEN_AT: pa.timestamp("us", "UTC")}
 
 
 def _q(name: str) -> str:
@@ -409,27 +417,6 @@ class AzureBlobDestination(BaseDestination):
                 ) from exc
             raise
 
-    def list_tables(self, namespace: str, prefix: str = "") -> tuple[list[CatalogTable], bool]:
-        # A container's tables are its folders holding a _delta_log. Whether Ferryman made one
-        # takes its schema, read from the log alone (without_files); no row count is kept.
-        # A prefix narrows the listing itself, so a table past the limit of a whole container's
-        # listing can still be reached by the start of its path (#289).
-        blobs, _ = self._service.blobs(namespace, prefix, limit=_CATALOG_LIST_LIMIT)
-        # The table's own path must start with it too: a prefix reaching into a table's log
-        # ("raw/plain/_delta_log/") matches its files, never its name.
-        folders = sorted(t for t in _tables(blob.name for blob in blobs) if t and t.startswith(prefix))
-        tables = []
-        for folder in folders:
-            # A table whose log can't be read (a newer protocol, a damaged log) is still listed,
-            # unmarked, and says why when opened: it never hides the rest.
-            try:
-                table = self._catalog_table(namespace, folder)
-            except PipelineConfigError:
-                table = None
-            names = set() if table is None else {f.name for f in table.schema().fields}
-            tables.append(CatalogTable(name=folder, ferryman=set(_CURATED) <= names))
-        return tables, len(blobs) >= _CATALOG_LIST_LIMIT
-
     def describe_table(self, namespace: str, table: str) -> TableDescription | None:
         found = self._catalog_table(namespace, table.strip("/"))
         if found is None:
@@ -439,7 +426,6 @@ class AzureBlobDestination(BaseDestination):
         return TableDescription(
             columns=[CatalogColumn(name=f.name, type=_delta_type_name(f.type), nullable=f.nullable) for f in fields],
             key=[],
-            ferryman=set(_CURATED) <= {f.name for f in fields},
         )
 
     def _catalog_table(self, container: str, folder: str):
@@ -517,7 +503,7 @@ class AzureBlobDestination(BaseDestination):
                 raise PipelineConfigError(
                     f"source has a column named {column}; the _dr_ prefix is reserved for Ferryman's staging columns"
                 )
-        for curated in _CURATED:
+        for curated in self.reserved_columns():
             if curated in current_schema.columns:
                 raise PipelineConfigError(
                     f"source has a column named {curated}, which collides with a curated "
@@ -533,10 +519,10 @@ class AzureBlobDestination(BaseDestination):
                 fields = [
                     pa.field(name, _delta_type(t), nullable=name not in pk)
                     for name, t in current_schema.columns.items()
-                ] + [
-                    pa.field(_CURATED_TS, pa.timestamp("us", "UTC"), nullable=False),
-                    pa.field(_CURATED_DELETED, pa.timestamp("us", "UTC")),
-                ]
+                ] + [pa.field(_CURATED_TS, pa.timestamp("us", "UTC"), nullable=False)]
+                if _CURATED_DELETED in self.curated_columns:
+                    fields.append(pa.field(_CURATED_DELETED, pa.timestamp("us", "UTC")))
+                fields += [pa.field(n, t) for n, t in _lineage_types().items() if n in self.curated_columns]
                 from deltalake import DeltaTable
 
                 uri, options = self._location(folder)
@@ -596,14 +582,19 @@ class AzureBlobDestination(BaseDestination):
         # here, as the other destinations add them, and nullable, for the rows it already has:
         # without them delta-rs dropped _extracted_at from a merge without a word, and
         # SOFT_DELETE failed on "No field named t._deleted_at" (#256). Not a schema change of
-        # the source's, so not among `changes`.
+        # the source's, so not among `changes`. _deleted_at only for a pipeline that
+        # soft-deletes (#450).
         stamp = pa.timestamp("us", "UTC")
-        added += [pa.field(name, stamp) for name in _CURATED if name not in by_name]
+        written = [_CURATED_TS] + ([_CURATED_DELETED] if _CURATED_DELETED in self.curated_columns else [])
+        added += [pa.field(name, stamp) for name in written if name not in by_name]
+        # The lineage columns it chose (#451), NULL in the rows already there.
+        added += [pa.field(n, t) for n, t in _lineage_types().items() if n in self.curated_columns and n not in by_name]
 
         # Key columns are made NOT NULL and the rest nullable: one that left the key with an edit
         # takes empty values again, or a row without it fails the write (#133). A rewrite carries it
         # in its schema; otherwise only the table's metadata changes.
-        loosen = {f.name for f, _ in plan if not f.nullable and f.name not in pk and f.name not in _CURATED}
+        # Ferryman's own two keep theirs; a lineage name may be a source column's (review of #453).
+        loosen = {f.name for f, _ in plan if not f.nullable and f.name not in pk and f.name not in ALWAYS_CURATED}
         plan = [(f.with_nullable(True), src) if f.name in loosen else (f, src) for f, src in plan]
         if rewrite:
             self._rewrite(folder, table, [*plan, *((f, None) for f in added)])
@@ -622,10 +613,11 @@ class AzureBlobDestination(BaseDestination):
             f.name
             for f in fields
             if f.name not in source_schema.columns
-            and f.name not in _CURATED
+            and f.name not in CURATED
             and not marks.get(f.name, "").startswith(_KEPT)
         ]
-        return SchemaChanges(changes=changes, refill=refill, not_in_source=not_in_source), {
+        not_written = self.not_written({f.name for f in fields}, source_schema.columns)
+        return SchemaChanges(changes=changes, refill=refill, not_in_source=not_in_source, not_written=not_written), {
             f.name: f.type for f in fields
         }
 
@@ -646,7 +638,7 @@ class AzureBlobDestination(BaseDestination):
         if self._converts(table, name, current.type, target):
             plan = [(f.with_type(target), src) if f.name == name else (f, src) for f, src in plan]
             return {"column": name, "change": "converted", "from": cur, "to": new}, plan, []
-        kept = _kept_name(name, set(by_name) | {f.name for f, _ in plan} | set(_CURATED))
+        kept = _kept_name(name, set(by_name) | {f.name for f, _ in plan} | set(CURATED))
         meta = {_MARK: f"{_KEPT}: the values of {name} before its type changed from {cur} to {new}."}
         plan = [(f.with_name(kept).with_metadata(meta), src) if f.name == name else (f, src) for f, src in plan]
         refilling = pa.field(
@@ -834,6 +826,19 @@ class AzureBlobDestination(BaseDestination):
             )
         return marks
 
+    def _lineage(self) -> list[tuple[str, str, bool]]:
+        # The lineage columns this pipeline writes (#451), each with what an insert gives it (from
+        # the stage's `s`) and whether an update rewrites it: `_run_id` wherever `_extracted_at` is
+        # written; `_first_seen_at` once, on insert, never again. The run id is the control plane's
+        # uuid, checked as one before it is put in the condition.
+        out = []
+        if RUN_ID in self.curated_columns:
+            run = "NULL" if self.run_id is None else f"'{uuid.UUID(self.run_id)}'"
+            out.append((RUN_ID, run, True))
+        if FIRST_SEEN_AT in self.curated_columns:
+            out.append((FIRST_SEEN_AT, "s._dr_extracted_at", False))
+        return out
+
     def merge_to_final(
         self,
         staging_table: str,
@@ -879,6 +884,8 @@ class AzureBlobDestination(BaseDestination):
             else:
                 values = {_q(c): f"s.{_q(c)}" for c in data_cols}
                 values[_q(_CURATED_TS)] = "s._dr_extracted_at"
+                lineage = self._lineage()
+                values.update({_q(n): v for n, v, _ in lineage})
                 merger = table.merge(latest, predicate=self._on(pk), source_alias="s", target_alias="t")
                 if write_mode == WriteMode.MERGE:
                     keys = {_q(c) for c in pk}
@@ -886,7 +893,9 @@ class AzureBlobDestination(BaseDestination):
                         {_q(c): f"s.{_q(c)}" for c in data_cols if _q(c) not in keys},
                         revives=soft,
                     )
-                    updates = {k: v for k, v in values.items() if k not in keys}
+                    # `_first_seen_at` only on insert (#451).
+                    once = {_q(n) for n, _, rewritten in lineage if not rewritten}
+                    updates = {k: v for k, v in values.items() if k not in keys and k not in once}
                     if soft:
                         # A key present in this snapshot is live again.
                         updates[_q(_CURATED_DELETED)] = "NULL"
@@ -952,8 +961,10 @@ class AzureBlobDestination(BaseDestination):
                 for f in schema:
                     if f.name in names:
                         arrays.append(batch.column(f.name).cast(f.type))
-                    elif f.name == _CURATED_TS:
+                    elif f.name == _CURATED_TS or (f.name == FIRST_SEEN_AT and f.name in self.curated_columns):
                         arrays.append(batch.column("_dr_extracted_at").cast(f.type))
+                    elif f.name == RUN_ID and f.name in self.curated_columns:
+                        arrays.append(pa.array([self.run_id] * batch.num_rows, f.type))
                     else:
                         arrays.append(pa.nulls(batch.num_rows, f.type))
                 yield pa.RecordBatch.from_arrays(arrays, schema=schema)
@@ -1080,6 +1091,8 @@ class AzureBlobDestination(BaseDestination):
             sets[_q(_CURATED_TS)] = "s._dr_extracted_at"
             inserts = {_q(c): f"s.{_q(c)}" for c in data_cols}
             inserts[_q(_CURATED_TS)] = "s._dr_extracted_at"
+            lineage = self._lineage()
+            inserts.update({_q(n): v for n, v, _ in lineage})
             merger = table.merge(latest, predicate=self._on(pk), source_alias="s", target_alias="t")
             if delete_strategy == DeleteStrategy.HARD_DELETE:
                 merger = merger.when_matched_delete(predicate="s._dr_operation = 'DELETE'")
@@ -1097,6 +1110,7 @@ class AzureBlobDestination(BaseDestination):
                 {c: v for c, v in sets.items() if c not in (_q(_CURATED_TS), deleted_col)},
                 revives=soft,
             )
+            sets.update({_q(n): v for n, v, rewritten in lineage if rewritten})
             if differs:
                 merger = merger.when_matched_update(
                     updates=sets,

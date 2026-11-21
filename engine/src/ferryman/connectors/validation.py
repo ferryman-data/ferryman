@@ -2,7 +2,7 @@ from typing import cast
 
 import jsonschema
 
-from ferryman.connectors.base import BaseDestination, BaseSource, SourceSchema
+from ferryman.connectors.base import DELETED_AT, LINEAGE_COLUMNS, BaseDestination, BaseSource, SourceSchema
 from ferryman.enums import CHANGE_READS, DeleteStrategy, ReadStrategy, WriteMode
 from ferryman.errors import PipelineConfigError
 
@@ -173,6 +173,18 @@ def apply_target_options(destination, target_config: dict | None) -> None:
     # Checked, then set on the instance before connect(), as apply_read_options does a source's.
     validate_target_config(destination, target_config)
     destination.target_options = target_options(destination, target_config)
+
+
+def curated_columns(pipeline) -> frozenset[str]:
+    # Ferryman's columns beyond _extracted_at that a pipeline writes: `_deleted_at` only under
+    # SOFT_DELETE, where it marks a row gone (#450), and the lineage columns it chose (#451).
+    soft = {DELETED_AT} if pipeline.delete_strategy == DeleteStrategy.SOFT_DELETE else set()
+    return frozenset(soft | {LINEAGE_COLUMNS[c] for c in getattr(pipeline, "lineage_columns", None) or []})
+
+
+def apply_curated_columns(destination, pipeline, run_id=None) -> None:
+    destination.curated_columns = curated_columns(pipeline)
+    destination.run_id = str(run_id) if run_id is not None else None
 
 
 def effective_namespace(connector, config: dict, override: str | None = None) -> str | None:

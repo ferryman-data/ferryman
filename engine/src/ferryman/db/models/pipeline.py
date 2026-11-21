@@ -52,6 +52,13 @@ class Pipeline(Base):
     # The destination's columns the source no longer has, as the latest run to prepare the
     # destination found them (its own kept columns aside). NULL when there are none.
     columns_not_in_source: Mapped[list | None] = mapped_column(sa.JSON(none_as_null=True), nullable=True)
+    # The lineage columns the pipeline writes to its table (#451): "run_id" (`_run_id`) and
+    # "first_seen_at" (`_first_seen_at`), each opt-in. NULL when it writes neither.
+    lineage_columns: Mapped[list | None] = mapped_column(sa.JSON(none_as_null=True), nullable=True)
+    # Ferryman's own columns the table has that the pipeline doesn't write (a lineage column turned
+    # off, `_deleted_at` once it stops soft-deleting), as its latest run to prepare the destination
+    # found them: kept, never dropped. NULL when there are none.
+    columns_not_written: Mapped[list | None] = mapped_column(sa.JSON(none_as_null=True), nullable=True)
     # Columns the destination holds less of than the source has (#264): a time's digits cut, a
     # numeric rounded. `data_loss_acknowledged` is every one someone accepted, each a data_loss
     # entry with who (`by`) and when (`at`), saved with the create, edit or acknowledgement that

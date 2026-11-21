@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
+import { meetsNeed, type PermissionNeed } from '../auth/permissions'
 import { useTheme } from '../theme'
 import { loadDensity } from '../lib/density'
 import { loadSidebar, useSidebarCollapsed } from '../lib/sidebar'
@@ -20,7 +21,7 @@ type NavItem = {
   to: string
   label: string
   end: boolean
-  needs: string | string[] | null
+  needs: PermissionNeed | null
   section: Section | null
   d: string
 }
@@ -60,12 +61,13 @@ const NAV: NavItem[] = [
     section: 'Data',
     d: 'M12 7.5V12l3 2.5M20.5 12a8.5 8.5 0 1 1-17 0 8.5 8.5 0 0 1 17 0',
   },
-  // What each destination holds: read through the connections, so for whoever may use them.
+  // The tables pipelines write (#449): read from the pipelines, and described through the
+  // connections, so for whoever may do both.
   {
     to: '/catalog',
     label: 'Catalog',
     end: false,
-    needs: 'connections:use',
+    needs: { all: ['connections:use', 'pipelines:view'] },
     section: 'Data',
     d: 'M4 6.5c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 6.5v11c0 1.7 3.6 3 8 3s8-1.3 8-3v-11M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3',
   },
@@ -132,11 +134,7 @@ const NAV: NavItem[] = [
 // Pure so the gating rule is testable without rendering the shell's two contexts. Hiding a
 // link is cosmetic; the API refuses the call regardless.
 export function navItemsFor(permissions: readonly string[] | undefined) {
-  return NAV.filter(
-    (n) =>
-      n.needs === null ||
-      (typeof n.needs === 'string' ? [n.needs] : n.needs).some((p) => permissions?.includes(p)),
-  )
+  return NAV.filter((n) => n.needs === null || meetsNeed(permissions, n.needs))
 }
 
 // A page's title, for the tab, the history and a screen reader: the section the path is in, then

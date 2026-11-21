@@ -227,6 +227,10 @@ class AccessRoleOut(BaseModel):
     name: str
 
 
+# A lineage column a pipeline may write to its table (#451): `_run_id` and `_first_seen_at`.
+LineageColumn = Literal["run_id", "first_seen_at"]
+
+
 class _PipelineSpec(BaseModel):
     # What create and pre-flight both take, in one place: a field added for create alone was one
     # pre-flight ignored, passing a body create then refused (#134, #271).
@@ -240,6 +244,8 @@ class _PipelineSpec(BaseModel):
     target_config: dict | None = None
     # What a run does when a source column's type changes incompatibly: STOP or REBUILD.
     type_change: str = "STOP"
+    # The lineage columns the pipeline writes (#451): none unless asked for.
+    lineage_columns: list[LineageColumn] = Field(default_factory=list, max_length=2)
     schedule_config: dict | None = None
     # None: the deployment's default (FERRYMAN_RUN_TIMEOUT_SECONDS).
     run_timeout_seconds: RunTimeout | None = None
@@ -305,6 +311,7 @@ class PipelineUpdate(BaseModel):
     primary_key_columns: list[ColumnName] | None = None
     read_config: dict | None = None
     type_change: str | None = None
+    lineage_columns: list[LineageColumn] | None = Field(default=None, max_length=2)
     schedule_type: str | None = None
     schedule_config: dict | None = None
     # Explicit null goes back to the deployment's default.
@@ -429,6 +436,11 @@ class PipelineOut(BaseModel):
     type_change: str = "STOP"
     # The destination's columns the source no longer has, as the latest run found them.
     columns_not_in_source: list[str] = []
+    # The lineage columns it writes (#451), and Ferryman's own columns its table keeps that it no
+    # longer writes (a lineage column turned off, `_deleted_at` after soft deletes), as the latest
+    # run found them.
+    lineage_columns: list[str] = []
+    columns_not_written: list[str] = []
     # What the destination holds less of than the source (#264): accepted, with who and when, and
     # found by the latest run with nobody's acceptance.
     data_loss_acknowledged: list[DataLossAcknowledgedOut] = []
@@ -618,24 +630,6 @@ class TargetsOut(BaseModel):
     targets: list[WrittenTargetOut]
 
 
-class DestinationTableOut(BaseModel):
-    # A table in a destination namespace, as the Catalog lists it (#214): `ferryman` when it has
-    # Ferryman's curated columns, `pipeline` the one writing it, `rows` the database's estimate.
-    name: str
-    ferryman: bool
-    rows: int | None
-    pipeline: TakenStreamOut | None
-
-
-class DestinationTablesOut(BaseModel):
-    tables: list[DestinationTableOut]
-    # The listing was bounded and cut short (Blob Storage).
-    cut: bool
-    # Whether `pipeline` was looked up: only for someone who may view pipelines, so a table
-    # with none is "no pipeline" only when this is true.
-    pipelines_shown: bool
-
-
 class DestinationColumnOut(BaseModel):
     name: str
     type: str
@@ -647,11 +641,11 @@ class DestinationTableInfoOut(BaseModel):
     name: str
     columns: list[DestinationColumnOut]
     key: list[str]
+    # False until the pipeline's first run makes the table: no columns, key or figures yet.
+    exists: bool
     rows: int | None
     bytes: int | None
-    ferryman: bool
-    pipeline: TakenStreamOut | None
-    pipelines_shown: bool
+    pipeline: TakenStreamOut
 
 
 class StreamSchemaOut(BaseModel):

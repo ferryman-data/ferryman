@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Connection, ConnectorCatalogEntry } from '../api/client'
-import { approxRows, destinationGroups, isFerrymans, sizeText, tableMark } from './destinationCatalog'
+import { approxRows, destinationGroups, sizeText, targetsByNamespace } from './destinationCatalog'
 
 const conn = (name: string, connector: string, roles: Connection['roles'] = ['destination']) =>
   ({ id: name, name, connector, roles }) as Connection
@@ -32,20 +32,25 @@ describe('destinationGroups', () => {
   })
 })
 
-describe('tableMark', () => {
-  const pipeline = { id: 'p1', name: 'orders' }
+describe('targetsByNamespace', () => {
+  const p = (id: string) => ({ id, name: id })
 
-  it('says a pipeline writes it, or that none does, only when pipelines were looked up', () => {
-    expect(tableMark({ ferryman: true, pipeline }, true)).toBe('written')
-    expect(tableMark({ ferryman: true, pipeline: null }, true)).toBe('no-pipeline')
-    expect(tableMark({ ferryman: true, pipeline: null }, false)).toBe('ferryman')
-    expect(tableMark({ ferryman: false, pipeline: null }, true)).toBeNull()
+  it('groups the tables pipelines write by namespace, both in name order', () => {
+    const groups = targetsByNamespace([
+      { namespace: 'sales', table: 'refunds', pipeline: p('p1') },
+      { namespace: 'analytics', table: 'orders', pipeline: p('p2') },
+      { namespace: 'sales', table: 'orders', pipeline: p('p3') },
+    ])
+    expect(groups.map((g) => [g.namespace, g.tables.map((t) => t.table)])).toEqual([
+      ['analytics', ['orders']],
+      ['sales', ['orders', 'refunds']],
+    ])
   })
 
-  it('keeps tables Ferryman writes or wrote for the filter', () => {
-    expect(isFerrymans({ ferryman: false, pipeline })).toBe(true)
-    expect(isFerrymans({ ferryman: true, pipeline: null })).toBe(true)
-    expect(isFerrymans({ ferryman: false, pipeline: null })).toBe(false)
+  it('puts a target with no namespace under an empty one', () => {
+    expect(targetsByNamespace([{ namespace: null, table: 'orders', pipeline: p('p1') }])).toEqual([
+      { namespace: '', tables: [{ namespace: null, table: 'orders', pipeline: p('p1') }] },
+    ])
   })
 })
 

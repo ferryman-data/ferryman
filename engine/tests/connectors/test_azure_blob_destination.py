@@ -23,6 +23,15 @@ from ferryman.enums import DeleteStrategy, Operation, TypeChangePolicy, WriteMod
 from ferryman.errors import PipelineConfigError
 from ferryman.records import Record
 
+
+@pytest.fixture(autouse=True)
+def _soft_deleting(monkeypatch):
+    # These tests were written against tables that have _deleted_at, which a destination now adds
+    # only for a pipeline that soft-deletes (#450): every instance here writes it, unless a test
+    # sets curated_columns itself. The rule per strategy is in test_destination_contract.py.
+    monkeypatch.setattr(AzureBlobDestination, "curated_columns", frozenset({"_deleted_at"}))
+
+
 STAGING = "_dr_staging_testpipeline"
 PK = ["id"]
 SCHEMA = SourceSchema(stream="users", columns={"id": "integer", "name": "text"})
@@ -1044,48 +1053,6 @@ def test_a_column_missing_from_staging_keeps_its_values(lake):
 # --- the catalog (#214) -------------------------------------------------------------------------
 
 
-def test_the_catalog_lists_a_containers_delta_tables_and_marks_the_ones_ferryman_made(lake):
-    _load(lake, [_rec({"id": 1, "name": "Ada"})])
-    write_deltalake(lake.uri("raw/plain"), pa.table({"id": [1]}), storage_options=lake.options)
-    lake.container_client.upload_blob("loose/a.csv", b"id\n1\n")
-    dest = _dest(lake)
-    tables, cut = dest.list_tables("data")
-    assert cut is False
-    assert [(t.name, t.ferryman, t.rows) for t in tables] == [("raw/plain", False, None), ("users", True, None)]
-
-
-def test_the_catalog_reaches_a_table_by_the_start_of_its_path(lake, mocker):
-    # #289: a container's listing stops at a limit, and a table past it could not be reached.
-    _load(lake, [_rec({"id": 1, "name": "Ada"})])
-    write_deltalake(lake.uri("raw/plain"), pa.table({"id": [1]}), storage_options=lake.options)
-    write_deltalake(lake.uri("raw/other"), pa.table({"id": [1]}), storage_options=lake.options)
-    dest = _dest(lake)
-    listed = mocker.spy(dest._service, "blobs")
-
-    assert [t.name for t in dest.list_tables("data", "raw/pl")[0]] == ["raw/plain"]
-    assert [t.name for t in dest.list_tables("data", "raw/")[0]] == ["raw/other", "raw/plain"]
-    assert dest.list_tables("data", "nothing")[0] == []
-    # A prefix reaching into a table's own files matches blobs, but no table is named so.
-    assert dest.list_tables("data", "raw/plain/_delta_log/")[0] == []
-    # The listing itself is narrowed, never a whole one filtered afterwards.
-    assert [call.args[1] for call in listed.call_args_list] == [
-        "raw/pl",
-        "raw/",
-        "nothing",
-        "raw/plain/_delta_log/",
-    ]
-
-
-def test_a_delta_table_the_catalog_cannot_read_never_hides_the_others(lake):
-    _load(lake, [_rec({"id": 1, "name": "Ada"})])
-    lake.container_client.upload_blob("broken/_delta_log/00000000000000000000.json", b"not a commit")
-    dest = _dest(lake)
-    tables, _ = dest.list_tables("data")
-    assert [(t.name, t.ferryman) for t in tables] == [("broken", False), ("users", True)]
-    with pytest.raises(PipelineConfigError, match="Couldn't read the Delta table broken"):
-        dest.describe_table("data", "broken")
-
-
 def test_the_catalog_names_delta_types_as_the_tables_own_schema_does(lake):
     nested = pa.table(
         {
@@ -1116,7 +1083,7 @@ def test_the_catalog_describes_a_delta_table_and_knows_one_it_lacks(lake):
         ("_extracted_at", "timestamp", False),
         ("_deleted_at", "timestamp", True),
     ]
-    assert (table.key, table.rows, table.bytes, table.ferryman) == ([], None, None, True)
+    assert (table.key, table.rows, table.bytes) == ([], None, None)
 
 
 @pytest.mark.parametrize(
@@ -1128,10 +1095,12 @@ def test_the_catalog_describes_a_delta_table_and_knows_one_it_lacks(lake):
         (WriteMode.MERGE, DeleteStrategy.SOFT_DELETE),
     ],
 )
-def test_a_table_something_else_made_gets_the_curated_columns(lake, write_mode, delete):
+def test_a_table_something_else_made_gets_the_curated_columns(lake, write_mode, delete, monkeypatch):
     # #256: only the source's columns were reconciled. On a table made by Spark, delta-rs dropped
     # _extracted_at from the merge without a word, and SOFT_DELETE failed on
-    # "No field named t._deleted_at".
+    # "No field named t._deleted_at". _deleted_at only for a pipeline that soft-deletes (#450).
+    soft = delete == DeleteStrategy.SOFT_DELETE
+    monkeypatch.setattr(AzureBlobDestination, "curated_columns", frozenset({"_deleted_at"} if soft else ()))
     write_deltalake(
         lake.uri("users"),
         pa.table({"id": pa.array([1, 2], pa.int32()), "name": ["Ada", "Bob"]}),
@@ -1145,8 +1114,9 @@ def test_a_table_something_else_made_gets_the_curated_columns(lake, write_mode, 
     # Ferryman's own columns are no change of the source's.
     assert changes.changes == []
     rows = {r["id"]: r for r in _table(lake).to_pyarrow_table().to_pylist()}
-    assert {"_extracted_at", "_deleted_at"} <= set(rows[3])
-    assert rows[3]["_extracted_at"] is not None and rows[3]["_deleted_at"] is None
+    curated = {"_extracted_at", "_deleted_at"} if soft else {"_extracted_at"}
+    assert set(rows[3]) == {"id", "name"} | curated
+    assert rows[3]["_extracted_at"] is not None and rows[3].get("_deleted_at") is None
     if write_mode == WriteMode.MERGE:
         assert rows[1]["name"] == "Ada2" and rows[1]["_extracted_at"] is not None
     if delete == DeleteStrategy.SOFT_DELETE:
@@ -1155,7 +1125,8 @@ def test_a_table_something_else_made_gets_the_curated_columns(lake, write_mode, 
     elif write_mode != WriteMode.REPLACE:
         # A row it never wrote has no stamp: the column is nullable for those.
         assert rows[2]["_extracted_at"] is None
-    assert _dest(lake).describe_table("data", "users").ferryman is True
+    described = _dest(lake).describe_table("data", "users")
+    assert curated <= {c.name for c in described.columns}
 
 
 @pytest.mark.parametrize(

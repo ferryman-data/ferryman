@@ -36,6 +36,7 @@ import { writesToText } from '../lib/target'
 import { useNow } from '../lib/useNow'
 import { usePolling } from '../lib/usePolling'
 import { behaviorTagClass } from '../lib/behaviorTags'
+import { lineageColumns } from '../lib/lineage'
 import ErrorText from '../components/ErrorText'
 import { describeTargetOptions } from '../lib/targetOptions'
 
@@ -388,6 +389,16 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
                   <span className={behaviorTagClass(pipeline.type_change)}>{pipeline.type_change}</span>
                 </dd>
               </div>
+              <div>
+                <dt>Lineage columns</dt>
+                <dd>
+                  {pipeline.lineage_columns.length > 0 ? (
+                    <span className="mono">{lineageColumns(pipeline.lineage_columns)}</span>
+                  ) : (
+                    'None'
+                  )}
+                </dd>
+              </div>
               {pipeline.read_strategy === 'INCREMENTAL' && pipeline.max_rows_per_run != null && (
                 <div>
                   <dt>Rows per run</dt>
@@ -521,6 +532,13 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
         {pipeline.columns_not_in_source.length > 0 && (
           <p className="muted small" role="note">
             No longer in the source: {pipeline.columns_not_in_source.join(', ')}. Kept in the destination,
+            empty in new rows.
+          </p>
+        )}
+        {pipeline.columns_not_written.length > 0 && (
+          <p className="muted small" role="note">
+            No longer written: {pipeline.columns_not_written.join(', ')}. Ferryman's own{' '}
+            {pipeline.columns_not_written.length === 1 ? 'column is' : 'columns are'} kept in the destination,
             empty in new rows.
           </p>
         )}

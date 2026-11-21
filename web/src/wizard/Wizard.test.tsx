@@ -504,6 +504,23 @@ describe('Wizard going Back to change the route', () => {
     expect(create.mock.calls[0][0].name).toBe('orders')
   })
 
+  it('sends the lineage columns chosen on the Behavior step, to pre-flight and to create', async () => {
+    // #451: opt-in, none unless a switch is turned on.
+    const create = vi.spyOn(api, 'createPipeline').mockResolvedValue({} as never)
+    await switchToAzureAndGoOn()
+    fireEvent.click(screen.getByRole('switch', { name: 'When each row first arrived' }))
+    await waitFor(() => expect(nextButton().disabled).toBe(false))
+    fireEvent.click(nextButton())
+    expect(await screen.findByText('_first_seen_at')).toBeInTheDocument()
+    await waitFor(() => expect(api.validatePipeline).toHaveBeenCalled())
+    expect(vi.mocked(api.validatePipeline).mock.lastCall?.[0]).toMatchObject({
+      lineage_columns: ['first_seen_at'],
+    })
+    fireEvent.click(await screen.findByText('Create pipeline'))
+    await waitFor(() => expect(create).toHaveBeenCalled())
+    expect(create.mock.calls[0][0].lineage_columns).toEqual(['first_seen_at'])
+  })
+
   it('submits only choices that belong to the current route', async () => {
     const create = vi.spyOn(api, 'createPipeline').mockResolvedValue({} as never)
     await switchToAzureAndGoOn()
@@ -521,6 +538,7 @@ describe('Wizard going Back to change the route', () => {
     })
     // No limit picked: the pipeline follows the deployment's default.
     expect(body).not.toHaveProperty('run_timeout_seconds')
+    expect(body.lineage_columns).toEqual([])
   })
 
   it('sends the time limit picked on the schedule step', async () => {

@@ -44,6 +44,7 @@ function setup(over: Partial<Parameters<typeof ScheduleStep>[0]> = {}) {
     onMaxRetries: vi.fn(),
     onRetryDelay: vi.fn(),
     onName: vi.fn(),
+    lineage: [] as string[],
     ...over,
   }
   render(<ScheduleStep {...props} />)
@@ -61,6 +62,14 @@ describe('ScheduleStep summary', () => {
     expect(summary).toContain('SOFT_DELETE')
     expect(summary).toContain('REBUILD')
     expect(summary).toContain('id, region')
+    expect(summary).toContain('Lineage columnsNone')
+  })
+
+  it('names the lineage columns chosen', () => {
+    setup({ lineage: ['run_id', 'first_seen_at'] })
+    expect(document.querySelector('.summary')?.textContent).toContain(
+      'Lineage columns_run_id, _first_seen_at',
+    )
   })
 
   const columnsCell = () =>

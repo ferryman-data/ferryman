@@ -134,7 +134,6 @@ def test_a_namespace_is_bounded_before_anything_connects(client, user):
         f"/connections/{d}/streams?namespace={long}",
         f"/connections/{d}/stream-folders?namespace={long}",
         f"/connections/{d}/streams/orders/schema?namespace={long}",
-        f"/connections/{d}/tables?namespace={long}",
         f"/connections/{d}/table?namespace={long}&name=t",
         f"/connections/{d}/table?namespace=public&name={'t' * 1025}",
     ):

@@ -19,6 +19,7 @@ import AdminRoles from './pages/AdminRoles'
 import RoleNew from './pages/RoleNew'
 import RoleEdit from './pages/RoleEdit'
 import RequirePermission from './components/RequirePermission'
+import type { PermissionNeed } from './auth/permissions'
 import AuditLog from './pages/AuditLog'
 import Alerts from './pages/Alerts'
 import ApiKeys from './pages/ApiKeys'
@@ -29,7 +30,7 @@ import CloudCredentialEdit from './pages/CloudCredentialEdit'
 import NotFound from './pages/NotFound'
 
 // The route table names the permission each page needs, in one place.
-const guard = (permission: string | string[], page: ReactNode) => (
+const guard = (permission: PermissionNeed, page: ReactNode) => (
   <RequirePermission permission={permission}>{page}</RequirePermission>
 )
 
@@ -56,7 +57,7 @@ export default function App() {
         <Route path="/connections/new" element={guard('connections:create', <ConnectionNew />)} />
         <Route path="/connections/:id/edit" element={guard('connections:update', <ConnectionEdit />)} />
         <Route path="/runs" element={guard('runs:view', <Runs />)} />
-        <Route path="/catalog" element={guard('connections:use', <Catalog />)} />
+        <Route path="/catalog" element={guard({ all: ['connections:use', 'pipelines:view'] }, <Catalog />)} />
         <Route path="/flow" element={guard('pipelines:view', <DataFlow />)} />
         <Route path="/admin/users" element={guard('users:view', <AdminUsers />)} />
         <Route path="/admin/roles" element={guard('roles:view', <AdminRoles />)} />

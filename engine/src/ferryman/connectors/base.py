@@ -37,6 +37,21 @@ class ExactTime(time):
     text: str
 
 
+# Ferryman's own columns in a final table. `_extracted_at` is in every one; the others only where
+# the pipeline writes them: `_deleted_at` under SOFT_DELETE (#450), and the lineage columns it chose
+# (#451), `_run_id` (the run that last wrote the row) and `_first_seen_at` (when it first arrived).
+EXTRACTED_AT = "_extracted_at"
+DELETED_AT = "_deleted_at"
+RUN_ID = "_run_id"
+FIRST_SEEN_AT = "_first_seen_at"
+# A pipeline's lineage_columns, each to the column it writes.
+LINEAGE_COLUMNS = {"run_id": RUN_ID, "first_seen_at": FIRST_SEEN_AT}
+# Every column Ferryman may write beside the source's.
+CURATED = (EXTRACTED_AT, DELETED_AT, RUN_ID, FIRST_SEEN_AT)
+# Those never a source's, whatever the pipeline writes: a source column of either name is refused,
+# and their NOT NULL is Ferryman's own. A lineage name can be a source column's while unchosen.
+ALWAYS_CURATED = (EXTRACTED_AT, DELETED_AT)
+
 _FRACTION = re.compile(r"\.(\d+)")
 
 
@@ -121,6 +136,9 @@ class SchemaChanges:
     refill: list[str] = field(default_factory=list)
     # The table's columns the source no longer has, the destination's own aside.
     not_in_source: list[str] = field(default_factory=list)
+    # Ferryman's own columns (CURATED) the table has and this pipeline doesn't write: kept, never
+    # dropped, by their names in the table.
+    not_written: list[str] = field(default_factory=list)
     # Columns the table holds less of than the source has, found only against the table as it is
     # (a key column kept narrower than the source's type, since it can't be altered): data_loss
     # entries, added to the destination's lossy_columns by the executor.
@@ -138,16 +156,6 @@ class WriteResult:
 
 
 @dataclass
-class CatalogTable:
-    # A table a destination namespace holds, as the catalog lists it (#214). `ferryman`: it has
-    # both of Ferryman's curated columns, so Ferryman made it, a strong hint but not proof.
-    # `rows` is the database's own estimate, None when it has none.
-    name: str
-    ferryman: bool
-    rows: int | None = None
-
-
-@dataclass
 class CatalogColumn:
     name: str
     type: str
@@ -157,12 +165,10 @@ class CatalogColumn:
 @dataclass
 class TableDescription:
     # One destination table as it is now: columns in table order, its key's columns (the primary
-    # key's, or without one those of the unique index Ferryman dedups on),
-    # whether it has Ferryman's curated columns (as CatalogTable), and the database's estimates
-    # of its rows and size, None when it has none.
+    # key's, or without one those of the unique index Ferryman dedups on), and the database's
+    # estimates of its rows and size, None when it has none.
     columns: list[CatalogColumn]
     key: list[str]
-    ferryman: bool
     rows: int | None = None
     bytes: int | None = None
 
@@ -363,6 +369,36 @@ class BaseDestination(ABC):
     # filled in: checked and set on the instance by validation.apply_target_options before
     # connect(), as a source's read_options. Empty when the destination declares none.
     target_options: dict = {}
+    # Which of Ferryman's own columns beyond `_extracted_at` this pipeline writes (`DELETED_AT`,
+    # `RUN_ID`, `FIRST_SEEN_AT`), by their lower-case names, and the run writing them, for `_run_id`:
+    # set on the instance by validation.apply_curated_columns before prepare_staging_table, as
+    # target_options is. A table that already has one it doesn't write keeps it, and its values;
+    # nothing writes to it.
+    curated_columns: frozenset[str] = frozenset()
+    run_id: str | None = None
+
+    def reserved_columns(self) -> tuple[str, ...]:
+        # The curated names a source column may not have: `_extracted_at` and `_deleted_at` always
+        # (a pipeline can switch to SOFT_DELETE later), a lineage column only while the pipeline
+        # writes it (#451). By their lower-case names; a destination that renames maps them.
+        return ALWAYS_CURATED + tuple(c for c in (RUN_ID, FIRST_SEEN_AT) if c in self.curated_columns)
+
+    def curated_name(self, name: str) -> str:
+        # The name one of Ferryman's own columns has in the table (Snowflake's upper case keeps
+        # the underscore: `_RUN_ID`).
+        return name
+
+    def not_written(self, table_columns, source_columns) -> list[str]:
+        # Ferryman's own columns the table has that this pipeline doesn't write, by the names the
+        # table has them under; `source_columns` by theirs there too, since a source column of
+        # that name is the source's.
+        return [
+            self.curated_name(c)
+            for c in CURATED[1:]
+            if c not in self.curated_columns
+            and self.curated_name(c) in table_columns
+            and self.curated_name(c) not in source_columns
+        ]
 
     @classmethod
     def default_table(cls, stream: str, target_options: dict) -> str:
@@ -376,8 +412,18 @@ class BaseDestination(ABC):
 
     def name_problems(self, columns) -> list[str]:
         # Why these source columns can't be written as named under target_options (two of them
-        # with one destination name), as messages; checked at pre-flight and on every run.
-        return []
+        # with one destination name), as messages; checked at pre-flight and on every run. Here,
+        # a column named as one of Ferryman's own the pipeline writes (`reserved_columns`), so
+        # pre-flight finds it rather than the first run's prepare (review of #453).
+        # As the database compares names: on SQL Server's usual collation _RUN_ID is _run_id.
+        fold = str.lower if self.names_ignore_case else str
+        reserved = {fold(self.curated_name(c)) for c in self.reserved_columns()}
+        return [
+            f"source has a column named {column}, which collides with a curated column Ferryman writes to the "
+            f"final table"
+            for column in columns
+            if fold(self.column_name(column)) in reserved
+        ]
 
     @classmethod
     def lossy_columns(cls, columns: dict[str, str], key: list[str]) -> list[dict]:
@@ -399,12 +445,8 @@ class BaseDestination(ABC):
     def create_namespace(self, name: str) -> None:
         raise PipelineConfigError(f"{self.name} cannot create a namespace")
 
-    # The catalog (#214), on an instance connected with connect_for_namespaces: what a namespace
-    # holds, metadata only, never a row. list_tables returns the tables and whether the list was
-    # cut short (a listing it bounds). describe_table returns None for a table it doesn't have.
-    def list_tables(self, namespace: str, prefix: str = "") -> tuple[list[CatalogTable], bool]:
-        raise PipelineConfigError(f"{self.display_name or self.name} can't list its tables")
-
+    # The Catalog (#214, #449), on an instance connected with connect_for_namespaces: one table a
+    # pipeline writes, metadata only, never a row. None for a table it doesn't have (yet).
     def describe_table(self, namespace: str, table: str) -> TableDescription | None:
         raise PipelineConfigError(f"{self.display_name or self.name} can't describe a table")
 

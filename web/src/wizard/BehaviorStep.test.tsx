@@ -42,6 +42,8 @@ function setup(over: Partial<Parameters<typeof BehaviorStep>[0]> = {}) {
     onCursor: vi.fn(),
     maxRowsPerRun: null as number | null,
     onMaxRowsPerRun: vi.fn(),
+    lineage: [] as string[],
+    onLineage: vi.fn(),
     ...over,
   }
   render(<BehaviorStep {...props} />)
@@ -52,6 +54,28 @@ const offered = (group: string) =>
   [...document.querySelectorAll<HTMLInputElement>('.option-card input')]
     .filter((i) => i.name === group)
     .map((i) => i.closest('label')?.querySelector('.t')?.textContent)
+
+describe('BehaviorStep lineage columns', () => {
+  it('offers each lineage column as its own switch, off by default, and keeps one order', () => {
+    const props = setup({ lineage: ['first_seen_at'] })
+    const run = screen.getByRole('switch', { name: 'Run that wrote each row' })
+    const seen = screen.getByRole('switch', { name: 'When each row first arrived' })
+    expect(run).not.toBeChecked()
+    expect(seen).toBeChecked()
+    expect(run).toHaveAccessibleDescription(/Adds _run_id/)
+    fireEvent.click(run)
+    expect(props.onLineage).toHaveBeenLastCalledWith(['run_id', 'first_seen_at'])
+    fireEvent.click(seen)
+    expect(props.onLineage).toHaveBeenLastCalledWith([])
+  })
+
+  it('says on an existing pipeline what turning one on or off does to the rows there', () => {
+    setup({ existing: true })
+    expect(screen.getByRole('group', { name: 'Lineage columns' })).toHaveAccessibleDescription(
+      /Rows already in the table have no value in a column turned on now/,
+    )
+  })
+})
 
 describe('BehaviorStep option filtering', () => {
   it('offers every option when nothing is disallowed', () => {

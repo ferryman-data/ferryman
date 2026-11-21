@@ -2191,6 +2191,45 @@ def test_the_type_change_policy_is_a_behavior_edit(client, user, api_engine):
     assert client.patch(f"/pipelines/{p['id']}", json={"type_change": "REBUILD"}).status_code == 200
 
 
+def test_a_pipeline_writes_no_lineage_column_unless_it_asks_for_one(client, user):
+    # #451: opt-in, each on its own.
+    login(client, user)
+    s, d = _connections(client)
+    plain = client.post("/pipelines", json=_payload(s, d)).json()
+    assert plain["lineage_columns"] == [] and plain["columns_not_written"] == []
+    both = client.post(
+        "/pipelines",
+        json=_payload(s, d, name="p2", stream="o2", lineage_columns=["run_id", "first_seen_at"]),
+    )
+    assert both.status_code == 201
+    # Stored in one order, whatever order they were sent in.
+    assert both.json()["lineage_columns"] == ["first_seen_at", "run_id"]
+    bad = client.post("/pipelines", json=_payload(s, d, name="p3", stream="o3", lineage_columns=["row_hash"]))
+    assert bad.status_code == 422
+
+
+def test_the_lineage_columns_are_a_behavior_edit(client, user, api_engine):
+    # They change what the next run writes to the table: edited like the write mode, not mid-run.
+    login(client, user)
+    p = _make(client)
+    res = client.patch(f"/pipelines/{p['id']}", json={"lineage_columns": ["run_id"]})
+    assert res.status_code == 200
+    assert res.json()["lineage_columns"] == ["run_id"]
+    _mark_running(api_engine, p["id"], user.tenant_id)
+    blocked = client.patch(f"/pipelines/{p['id']}", json={"lineage_columns": []})
+    assert blocked.status_code == 409
+    assert client.patch(f"/pipelines/{p['id']}", json={"lineage_columns": ["run_id"]}).status_code == 200
+
+
+def test_pre_flight_checks_the_lineage_choice(client, user):
+    login(client, user)
+    s, d = _connections(client)
+    body = {k: v for k, v in _payload(s, d, lineage_columns=["run_id"]).items() if k not in ("name", "stream")}
+    assert client.post("/pipelines/validate", json=body).json()["valid"] is True
+    body["lineage_columns"] = ["everything"]
+    assert client.post("/pipelines/validate", json=body).status_code == 422
+
+
 def test_a_pipeline_and_its_runs_show_what_changed_in_the_destination(client, user, api_engine):
     from datetime import datetime, timezone
 
