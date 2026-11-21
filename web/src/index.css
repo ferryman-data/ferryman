@@ -13,36 +13,34 @@
   --space-8: 32px;
   --space-10: 40px;
   --space-12: 48px;
-  /* Type: size / line-height pairs. 14px is the UI size, 12px the floor for labels and
-     metadata; 11px is for counters only, never for content someone has to read. */
-  --fs-xs: 11px;
-  --lh-xs: 16px;
-  --fs-sm: 12px;
+  /* Type: size / line-height pairs. 12px is the UI size, 11px the floor, for labels and
+     metadata (#452). */
+  --fs-sm: 11px;
   --lh-sm: 16px;
-  --fs-base: 14px;
-  --lh-base: 20px;
-  --fs-md: 16px;
-  --lh-md: 24px;
-  --fs-lg: 18px;
+  --fs-base: 12px;
+  --lh-base: 16px;
+  --fs-md: 14px;
+  --lh-md: 20px;
+  --fs-lg: 16px;
   --lh-lg: 24px;
-  --fs-xl: 22px;
-  --lh-xl: 28px;
-  --fs-2xl: 28px;
-  --lh-2xl: 32px;
+  --fs-xl: 20px;
+  --lh-xl: 24px;
+  --fs-2xl: 24px;
+  --lh-2xl: 28px;
   --fw-regular: 400;
   --fw-medium: 500;
   --fw-semibold: 600;
   /* Control heights: every button, input and select is one of these. */
-  --h-xs: 24px;
-  --h-sm: 28px;
-  --h-md: 32px;
-  --h-lg: 36px;
+  --h-xs: 20px;
+  --h-sm: 24px;
+  --h-md: 28px;
+  --h-lg: 32px;
   /* The sticky top bar of the drawer layout; scroll-padding-top is measured from it. */
   --topbar-h: 48px;
-  --row-h: 32px;
-  /* Rows carrying 28px action buttons: 6px above and below, so buttons in neighboring rows
+  --row-h: 28px;
+  /* Rows carrying 24px action buttons: 6px above and below, so buttons in neighboring rows
      don't touch (at --row-h they sat 4px apart). */
-  --row-h-actions: 40px;
+  --row-h-actions: 36px;
   --icon-sm: 14px;
   --icon-md: 16px;
   /* A file icon with its format written in it: 16px left the label unreadable. */
@@ -209,9 +207,9 @@
   --ease: cubic-bezier(0.2, 0, 0, 1);
   --t: var(--dur) var(--ease);
 
-  /* One family for interface and headings, its mono sibling for identifiers and code. */
-  --font-ui: 'IBM Plex Sans', system-ui, -apple-system, sans-serif;
-  --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  /* Inter for interface and headings, Geist Mono for identifiers and code (#452). */
+  --font-ui: 'Inter', system-ui, -apple-system, sans-serif;
+  --font-mono: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 
   font-family: var(--font-ui);
   font-size: var(--fs-base);
@@ -528,7 +526,7 @@ table.grid td > button.link {
 }
 
 /* Inputs — the same height as a button, so a filter beside a button lines up. The size is
-   set here, not inherited: a form label is 12px, and inputs inside one rendered at 11px. */
+   set here, not inherited: a form label is smaller, and inputs inside one rendered smaller still. */
 input,
 select,
 textarea {
@@ -1022,7 +1020,7 @@ table.grid td {
   white-space: nowrap;
   vertical-align: middle;
 }
-/* As tall as a row with buttons, so the heading follows the user's density (40px, compact 32px). */
+/* As tall as a row with buttons, so the heading is a row's height (36px). */
 table.grid th {
   height: var(--row-h-actions);
   padding: 0 var(--space-3);
@@ -1153,7 +1151,7 @@ table.grid td.grow {
   fill: var(--surface);
   stroke: none;
   font-family: var(--font-mono);
-  /* The heaviest Plex Mono the app loads (index.html). */
+  /* The heaviest Geist Mono the app loads (main.tsx). */
   font-weight: var(--fw-medium);
 }
 .connector-icon {
@@ -1239,7 +1237,7 @@ table.grid.col-table td:last-child {
 table.grid.col-table td {
   height: var(--h-md);
 }
-/* The Catalog's columns have no boxes to fit: their rows follow the density, as a list's do. */
+/* The Catalog's columns have no boxes to fit: their rows are a list's height. */
 .catalog-pane table.grid.col-table td {
   height: var(--row-h);
 }
@@ -1487,7 +1485,7 @@ table.grid.col-table input[type='checkbox'] {
 .search-box input {
   padding-left: var(--space-8);
 }
-/* Row density, Refresh (components/RefreshButton) and the list's create button, in that order, a
+/* Refresh (components/RefreshButton) and the list's create button, in that order, a
    group pushed to the end of the filter row: when the filters leave no room it wraps onto a line
    of its own, at the right, and never splits. */
 .table-filters .list-actions {
@@ -1495,16 +1493,6 @@ table.grid.col-table input[type='checkbox'] {
   align-items: center;
   gap: var(--space-3);
   margin-left: auto;
-}
-/* Compact rows, the signed-in user's choice (lib/density): 28px, and 32px with 24px row buttons,
-   which keeps 8px between the buttons of neighboring rows, as the comfortable 40 and 28 do. */
-:root[data-density='compact'] {
-  --row-h: 28px;
-  --row-h-actions: 32px;
-}
-:root[data-density='compact'] table.grid .btn-icon {
-  width: var(--h-xs);
-  height: var(--h-xs);
 }
 table.grid td.last-run {
   white-space: nowrap;
@@ -2318,7 +2306,7 @@ table.grid td.last-run {
     wait-in 0s linear var(--dur-wait) backwards,
     busy-line var(--dur-pulse) ease-in-out infinite;
 }
-/* A bar takes the line the figure or the note would (24px in the figure's 32, 12px in the note's
+/* A bar takes the line the figure or the note would (24px in the figure's 28, 12px in the note's
    16): inline, so it sits in that line and its margins can't collapse into the card's. */
 .cell .n .skeleton,
 .cell .sub .skeleton {
@@ -3535,8 +3523,9 @@ td.empty .empty-action {
 }
 
 /* Data flow (#212): a lineage diagram. Cards in columns, lines drawn behind them in an SVG the
-   size of the diagram, on its card itself (the Harbor style): a faint dot grid, no frame or fill of
-   its own. A failing pipeline is outlined in --danger, its lines dashed, its status said in words. */
+   size of the diagram, on a canvas the page's color (--bg) with a faint dot grid, so its cards are
+   told from it by their fill as every card is from the page. A failing pipeline is outlined in
+   --danger, its lines dashed, its status said in words; a paused or disabled one in dashes. */
 .lineage {
   position: relative;
   display: grid;
@@ -3544,6 +3533,7 @@ td.empty .empty-action {
   min-width: 0;
   padding: var(--space-5) var(--space-6) var(--space-6);
   /* A faint dot grid: the canvas the cards are laid on. */
+  background-color: var(--bg);
   background-image: radial-gradient(var(--border-strong) 1px, transparent 1px);
   background-size: var(--space-4) var(--space-4);
 }
@@ -3588,8 +3578,8 @@ td.empty .empty-action {
 .list-help + .lineage {
   padding-top: var(--space-2);
 }
-/* A card as every in-page surface is: outlined, its status in words with its dot, its figures at
-   the end of its second line. */
+/* A card on the canvas: outlined as a control is (a connection's is a button), 3:1 against the
+   canvas, its status in words with its dot, its figures at the end of its second line. */
 .lineage-card {
   display: flex;
   flex-direction: column;
@@ -3598,7 +3588,7 @@ td.empty .empty-action {
   padding: var(--space-3) var(--space-4);
   background: var(--surface);
   color: var(--text);
-  border: 1px solid var(--border-container);
+  border: 1px solid var(--border-control);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-sm);
   font: inherit;
@@ -3611,6 +3601,10 @@ td.empty .empty-action {
 }
 .lineage-card.fail {
   border-color: color-mix(in srgb, var(--danger) 60%, var(--border-container));
+}
+/* Paused or disabled: not running on purpose. Told from a running one by its dashes, not a color. */
+.lineage-card.held {
+  border-style: dashed;
 }
 .lineage-card.action,
 .lineage-card.clickable {
@@ -3936,10 +3930,6 @@ td.empty .empty-action {
 @media (width <= 640px) {
   .content {
     padding: var(--space-5) var(--space-4) var(--space-8);
-  }
-  /* A list is cards here, which have no row height to choose. */
-  .table-filters .density-toggle {
-    display: none;
   }
   /* A phone's rows are cards of their own: the list's card gives up its surface, and the filter
      row and pager sit on the page as they did. Not the Catalog's two cards: neither holds rows
@@ -4634,7 +4624,7 @@ td.empty .empty-action {
   width: 140px;
 }
 /* A bar in the line of what it stands for, so it takes that line's height: the section heading's
-   16px, the chart title's 24px and a small line's 16px. Inline, so its height can't change theirs. */
+   16px, the chart title's 20px and a small line's 16px. Inline, so its height can't change theirs. */
 .sk-line {
   font-size: var(--fs-sm);
   line-height: var(--lh-sm);

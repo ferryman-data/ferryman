@@ -19,7 +19,6 @@ import ErrorText from '../components/ErrorText'
 import NameFilter from '../components/NameFilter'
 import { useListParams } from '../lib/listParams'
 import { SkeletonRows } from '../components/Skeleton'
-import DensityToggle from '../components/DensityToggle'
 import RefreshButton from '../components/RefreshButton'
 import ListFoot from '../components/ListFoot'
 
@@ -209,7 +208,6 @@ export default function AdminUsers() {
             onChange={(v) => url.set({ email: v })}
           />
           <div className="list-actions">
-            <DensityToggle />
             <RefreshButton what="users" onRefresh={load} />
             {can('users:create') && (
               <button type="button" className="btn" onClick={openCreate}>

@@ -17,7 +17,6 @@ import ErrorText from '../components/ErrorText'
 import NameFilter from '../components/NameFilter'
 import { useListParams } from '../lib/listParams'
 import { SkeletonRows } from '../components/Skeleton'
-import DensityToggle from '../components/DensityToggle'
 import RefreshButton from '../components/RefreshButton'
 import ListFoot from '../components/ListFoot'
 import { PlusIcon } from '../components/ActionIcons'
@@ -135,7 +134,6 @@ export default function Connections() {
             onChange={(v) => url.set({ name: v })}
           />
           <div className="list-actions">
-            <DensityToggle />
             <RefreshButton what="connections" onRefresh={load} />
             {can('connections:create') && (
               <Link to="/connections/new" className="btn">

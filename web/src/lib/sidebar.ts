@@ -1,8 +1,8 @@
 import { useSyncExternalStore } from 'react'
 
 // Whether the signed-in user has folded the sidebar into its rail of icons (Layout's edge handle).
-// One key per user, kept in the browser as the density is (lib/density.ts): it doesn't follow a
-// user to another one, and without storage (a private window, blocked site data) the sidebar is
+// One key per user, kept in the browser as the theme is: it doesn't follow a user to another
+// one, and without storage (a private window, blocked site data) the sidebar is
 // open and a change lasts until reload.
 const PREFIX = 'dr-sidebar:'
 

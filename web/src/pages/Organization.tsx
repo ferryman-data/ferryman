@@ -17,7 +17,6 @@ import ErrorText from '../components/ErrorText'
 import { SkeletonRows } from '../components/Skeleton'
 import BusyLabel from '../components/BusyLabel'
 import { PlusIcon } from '../components/ActionIcons'
-import DensityToggle from '../components/DensityToggle'
 import RefreshButton from '../components/RefreshButton'
 import ListFoot from '../components/ListFoot'
 
@@ -175,7 +174,6 @@ function CloudCredentials() {
       <div className="list-card">
         <div className="table-filters">
           <div className="list-actions">
-            <DensityToggle />
             <RefreshButton what="cloud credentials" onRefresh={load} />
             {can('cloud_credentials:create') && (
               <Link to="/admin/organization/cloud-credentials/new" className="btn">

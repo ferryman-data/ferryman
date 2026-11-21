@@ -1,7 +1,6 @@
 import type { EnumOption, Pipeline } from '../api/client'
 import { statusLabel } from '../lib/runs'
 import Select from './Select'
-import DensityToggle from './DensityToggle'
 import RefreshButton from './RefreshButton'
 
 interface Props {
@@ -60,7 +59,6 @@ export default function RunFilters({
         />
       </div>
       <div className="list-actions">
-        <DensityToggle />
         <RefreshButton what="runs" onRefresh={onRefresh} />
       </div>
     </div>

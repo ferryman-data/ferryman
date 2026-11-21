@@ -119,6 +119,7 @@ describe('tableLineage', () => {
         name: 'orders',
         pipelineId: 'orders',
         standing: { text: 'Succeeded', tone: 'ok' },
+        held: false,
         runs: 3,
         rows: 1234,
       }),

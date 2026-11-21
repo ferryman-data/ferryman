@@ -6,7 +6,6 @@ import { loadFailed } from '../lib/errors'
 import { listStatus } from '../lib/listState'
 import ErrorText from '../components/ErrorText'
 import { SkeletonRows } from '../components/Skeleton'
-import DensityToggle from '../components/DensityToggle'
 import RefreshButton from '../components/RefreshButton'
 import ListFoot from '../components/ListFoot'
 import { PlusIcon } from '../components/ActionIcons'
@@ -47,7 +46,6 @@ export default function AdminRoles() {
       <div className="list-card">
         <div className="table-filters">
           <div className="list-actions">
-            <DensityToggle />
             <RefreshButton what="roles" onRefresh={load} />
             {can('roles:create') && (
               <Link to="/admin/roles/new" className="btn">

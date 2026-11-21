@@ -11,7 +11,6 @@ import { useLatestRequest } from '../lib/latest'
 import { isActive } from '../lib/runs'
 import { usePolling } from '../lib/usePolling'
 import ErrorText from '../components/ErrorText'
-import DensityToggle from '../components/DensityToggle'
 import RefreshButton from '../components/RefreshButton'
 
 export default function Overview() {
@@ -189,7 +188,6 @@ export default function Overview() {
           <div className="list-card">
             <div className="table-filters">
               <div className="list-actions">
-                <DensityToggle />
                 <RefreshButton what="recent runs" onRefresh={loadRuns} />
               </div>
             </div>

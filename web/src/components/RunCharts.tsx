@@ -26,7 +26,7 @@ import {
 import { shortWhen } from '../lib/runs'
 
 const HEIGHT = 220
-const AXIS_TICK = { fill: 'var(--muted)', fontSize: 12 }
+const AXIS_TICK = { fill: 'var(--muted)', fontSize: 11 }
 // The right margin leaves room for the last tick's label, which centers on the last point.
 const MARGIN = { top: 8, right: 24, bottom: 0, left: 0 }
 

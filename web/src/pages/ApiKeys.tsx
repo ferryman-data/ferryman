@@ -24,7 +24,6 @@ import { useToast } from '../toast/ToastContext'
 import EmptyRow from '../components/EmptyRow'
 import ErrorText from '../components/ErrorText'
 import { SkeletonBlock, SkeletonRows } from '../components/Skeleton'
-import DensityToggle from '../components/DensityToggle'
 import RefreshButton from '../components/RefreshButton'
 import ListFoot from '../components/ListFoot'
 
@@ -169,7 +168,6 @@ export default function ApiKeys() {
             </div>
           )}
           <div className="list-actions">
-            <DensityToggle />
             <RefreshButton what="API keys" onRefresh={load} />
             {mayCreate && (
               <Link to="/admin/api-keys/new" className="btn">
