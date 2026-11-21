@@ -434,6 +434,27 @@ describe('sameAsSent', () => {
     expect(sameAsSent(stored_, noSchema)).toBe(false)
   })
 
+  it('holds the data loss accepted to what was sent, whoever accepted it and when', () => {
+    const loss = { column: 'at', kind: 'FRACTION_CUT' as const, from: 'a', to: 'b', key: false }
+    const other = { ...loss, column: 'paid_at' }
+    const accepting = { ...sent, acknowledged_data_loss: [loss, other] }
+    const by = { by: 'admin@ferryman.dev', at: '2026-11-21T00:00:00Z' }
+    expect(
+      sameAsSent(
+        stored({
+          data_loss_acknowledged: [
+            { ...other, ...by },
+            { ...loss, ...by },
+          ],
+        }),
+        accepting,
+      ),
+    ).toBe(true)
+    expect(sameAsSent(stored({ data_loss_acknowledged: [{ ...loss, ...by }] }), accepting)).toBe(false)
+    expect(sameAsSent(stored({ data_loss_acknowledged: [{ ...loss, ...by }] }), sent)).toBe(false)
+    expect(sameAsSent(stored({ data_loss_acknowledged: [] }), sent)).toBe(true)
+  })
+
   it('still tells a key in another order apart', () => {
     const two = { ...sent, primary_key_columns: ['id', 'region'] }
     expect(sameAsSent(stored({ primary_key_columns: ['region', 'id'] }), two)).toBe(false)

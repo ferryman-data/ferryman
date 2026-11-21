@@ -1,4 +1,4 @@
-import type { Pipeline, PipelineCreate, StreamSchema } from '../api/client'
+import type { DataLoss, Pipeline, PipelineCreate, StreamSchema } from '../api/client'
 import { suggestName } from '../lib/schedule'
 import { placeText } from '../lib/target'
 import {
@@ -190,6 +190,12 @@ function sameTarget(stored: Pipeline['target_config'], sent: PipelineCreate['tar
   return ['namespace', 'table', ...Object.keys(b)].every((key) => alike(a[key], b[key]))
 }
 
+// The data loss a pipeline was created accepting, as an acceptance covers it (the column, the
+// kind, both types and whether it is in the key), whoever accepted it and when, in any order.
+function accepted(losses: DataLoss[] | null | undefined): string[] {
+  return (losses ?? []).map((l) => [l.column, l.kind, l.from, l.to, l.key].join('\u0000')).sort()
+}
+
 // Whether a pipeline the API lists is the one this body would have made: every setting a create
 // stores, as it stores them (the read settings as sent, the lineage columns sorted, the target
 // settings with the destination's defaults filled in). For a create whose
@@ -214,6 +220,7 @@ export function sameAsSent(pipeline: Pipeline, sent: PipelineCreate): boolean {
     sameTarget(pipeline.target_config, sent.target_config) &&
     alike(pipeline.schedule_config, sent.schedule_config) &&
     alike(pipeline.max_rows_per_run, sent.max_rows_per_run) &&
-    alike(pipeline.run_timeout_seconds, sent.run_timeout_seconds)
+    alike(pipeline.run_timeout_seconds, sent.run_timeout_seconds) &&
+    alike(accepted(pipeline.data_loss_acknowledged), accepted(sent.acknowledged_data_loss))
   )
 }
