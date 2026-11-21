@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { TargetSchema } from '../api/client'
 import {
+  createBody,
   defaultTargetTable,
+  pipelineSpec,
   readConfigOf,
   sameNameIn,
   targetConfigOf,
@@ -186,5 +188,67 @@ describe('targetConfigOf', () => {
 
   it('names no namespace for a destination without one', () => {
     expect(targetConfigOf(ctx({ noun: '', namespace: '' }), 'orders', false)).toEqual({ table: 'orders' })
+  })
+})
+
+describe('pipelineSpec and createBody', () => {
+  const parts = {
+    sourceConnId: 's1',
+    destConnId: 'd1',
+    stream: 'orders',
+    readStrategy: 'INCREMENTAL',
+    writeMode: 'MERGE',
+    deleteStrategy: 'IGNORE',
+    primaryKey: ['id'],
+    readConfig: { cursor_column: 'updated_at' },
+    targetConfig: { table: 'orders' },
+    lineage: ['run_id'],
+    rowCap: null as number | null,
+  }
+  const spec = {
+    source_connection_id: 's1',
+    destination_connection_id: 'd1',
+    read_strategy: 'INCREMENTAL',
+    write_mode: 'MERGE',
+    delete_strategy: 'IGNORE',
+    primary_key_columns: ['id'],
+    stream: 'orders',
+    read_config: { cursor_column: 'updated_at' },
+    target_config: { table: 'orders' },
+    lineage_columns: ['run_id'],
+  }
+  const rest = {
+    name: ' orders → dwh ',
+    typeChange: 'STOP',
+    scheduleType: 'FIXED_INTERVAL',
+    scheduleConfig: { interval_seconds: 900 },
+    runTimeoutSeconds: null as number | null,
+    maxRetries: 3,
+    retryDelaySeconds: 60,
+    dataLoss: [],
+  }
+
+  it('is what pre-flight is asked about, with a row cap only when there is one', () => {
+    expect(pipelineSpec(parts)).toEqual(spec)
+    expect(pipelineSpec({ ...parts, rowCap: 5000 })).toEqual({ ...spec, max_rows_per_run: 5000 })
+  })
+
+  it('adds to it what only a create carries', () => {
+    expect(createBody(pipelineSpec(parts), rest)).toEqual({
+      ...spec,
+      name: 'orders → dwh',
+      type_change: 'STOP',
+      schedule_type: 'FIXED_INTERVAL',
+      schedule_config: { interval_seconds: 900 },
+      max_retries: 3,
+      retry_delay_seconds: 60,
+    })
+  })
+
+  it('carries a time limit and the data loss accepted only when there is any', () => {
+    const loss = { column: 'at', kind: 'FRACTION_CUT' as const, from: 'a', to: 'b', key: false }
+    const body = createBody(pipelineSpec(parts), { ...rest, runTimeoutSeconds: 7200, dataLoss: [loss] })
+    expect(body.run_timeout_seconds).toBe(7200)
+    expect(body.acknowledged_data_loss).toEqual([loss])
   })
 })

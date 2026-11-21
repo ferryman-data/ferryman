@@ -1554,7 +1554,7 @@ table.grid td.last-run {
 .form
   label:not(.option-card):not(.toggle-field):not(.field-label):not(.radio-inline):not(.perm):not(
     .radio-block
-  ):not(.seg-option),
+  ):not(.seg-option):not(.pager-filter),
 .form .field {
   display: flex;
   flex-direction: column;
@@ -2374,6 +2374,10 @@ table.grid td.last-run {
   border-bottom-left-radius: var(--radius-lg);
   border-bottom-right-radius: var(--radius-lg);
 }
+/* One table or several, over the wizard's card. */
+.wizard-kind {
+  margin-bottom: var(--space-4);
+}
 /* The wizard's steps by name: done, current, coming. A list, not links. */
 .steps {
   display: flex;
@@ -2767,6 +2771,52 @@ input[aria-invalid='true'] {
 }
 .form label.perm input:disabled + span {
   color: var(--muted);
+}
+/* The wizard of several tables' list: a box to tick per table, in a scrolling panel, under one
+   box that ticks all the name filter leaves. */
+.table-picker-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--gap-actions);
+}
+.table-picker-count {
+  margin: 0;
+}
+/* A row's result in the review, whole: a reason wraps over as many lines as it takes. */
+table.grid td.reason {
+  min-width: 240px;
+  padding-top: var(--space-1);
+  padding-bottom: var(--space-1);
+  white-space: normal;
+}
+/* The review's count of what is ready, left out and made, over its list. */
+.many-summary {
+  margin: 0;
+  font-weight: var(--fw-medium);
+}
+.table-picker-list {
+  margin: 0;
+  padding: var(--space-1) var(--space-3);
+  list-style: none;
+  max-height: 320px;
+  overflow-y: auto;
+  background: var(--field-bg);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-md);
+}
+.table-picker-list li {
+  margin: 0 calc(var(--space-3) * -1);
+  padding: 0 var(--space-3);
+}
+.table-picker-list li:has(input:checked) {
+  background: var(--highlight);
+}
+.form .table-picker-list label.perm {
+  padding: var(--space-1) 0;
+  flex-wrap: wrap;
+  align-items: center;
 }
 .perm-moved {
   margin: 0;
@@ -4742,6 +4792,11 @@ td.empty .empty-action {
    in the system's own colors. A status dot keeps its own color, which is the data; its status is
    in words beside it. */
 @media (forced-colors: active) {
+  /* A ticked table's row is told by its box; the fill is dropped, so outline the row too. */
+  .table-picker-list li:has(input:checked) {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
   /* The chosen segment is told by its fill, which forced colors drop. */
   .seg-option.on {
     outline: 2px solid Highlight;

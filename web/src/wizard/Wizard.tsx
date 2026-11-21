@@ -16,7 +16,9 @@ import { placeText, routeEndText } from '../lib/target'
 import { suggestName } from '../lib/schedule'
 import RouteStep from './RouteStep'
 import {
+  createBody,
   defaultTargetTable,
+  pipelineSpec,
   readConfigOf,
   targetConfigOf,
   targetTableProblem,
@@ -401,21 +403,21 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   // at this step neither had arrived, and it checked a pipeline with the default namespace and
   // target and no column list, then never ran again.
   const preflightReady = step === 3 && connectionsLoaded && connectorsLoaded && schemaState === 'loaded'
-  const preflightBody = preflightReady
-    ? {
-        source_connection_id: sourceConnId,
-        destination_connection_id: destConnId,
-        read_strategy: readStrategy,
-        write_mode: writeMode,
-        delete_strategy: deleteStrategy,
-        primary_key_columns: primaryKey,
-        stream,
-        read_config: readConfig(),
-        target_config: targetConfig(),
-        lineage_columns: lineage,
-        ...(rowCap !== null && { max_rows_per_run: rowCap }),
-      }
-    : null
+  const spec = () =>
+    pipelineSpec({
+      sourceConnId,
+      destConnId,
+      stream,
+      readStrategy,
+      writeMode,
+      deleteStrategy,
+      primaryKey,
+      readConfig: readConfig(),
+      targetConfig: targetConfig(),
+      lineage,
+      rowCap,
+    })
+  const preflightBody = preflightReady ? spec() : null
   // What it sends can still change on this step: the pipelines already writing the destination
   // arrive apart from the columns and move the default target, and a strategy auto-corrects. An
   // answer for the earlier request is then not shown, and the new one is asked.
@@ -812,31 +814,22 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     setCreating(true)
     setErrorFor('create', null)
     try {
-      await api.createPipeline({
-        name: name.trim(),
-        source_connection_id: sourceConnId,
-        destination_connection_id: destConnId,
-        stream,
-        read_strategy: readStrategy,
-        write_mode: writeMode,
-        delete_strategy: deleteStrategy,
-        primary_key_columns: primaryKey,
-        read_config: readConfig(),
-        target_config: targetConfig(),
-        type_change: typeChange,
-        lineage_columns: lineage,
-        schedule_type: scheduleType,
-        schedule_config: buildScheduleConfig(scheduleType, {
-          intervalSeconds,
-          slaSeconds,
-          minIntervalSeconds,
+      await api.createPipeline(
+        createBody(spec(), {
+          name,
+          typeChange,
+          scheduleType,
+          scheduleConfig: buildScheduleConfig(scheduleType, {
+            intervalSeconds,
+            slaSeconds,
+            minIntervalSeconds,
+          }),
+          runTimeoutSeconds,
+          maxRetries,
+          retryDelaySeconds,
+          dataLoss,
         }),
-        ...(runTimeoutSeconds !== null && { run_timeout_seconds: runTimeoutSeconds }),
-        ...(rowCap !== null && { max_rows_per_run: rowCap }),
-        max_retries: maxRetries,
-        retry_delay_seconds: retryDelaySeconds,
-        ...(dataLoss.length > 0 && { acknowledged_data_loss: dataLoss }),
-      })
+      )
       clearDraft()
       onDone()
     } catch (e) {

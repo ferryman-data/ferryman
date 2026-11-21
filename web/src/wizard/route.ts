@@ -1,4 +1,4 @@
-import type { ReadOptions, TargetSchema } from '../api/client'
+import type { DataLoss, PipelineCreate, ReadOptions, TargetSchema } from '../api/client'
 import type { NameLimit } from '../lib/bytes'
 import { placeText } from '../lib/target'
 import { nameMisfit } from '../lib/targetName'
@@ -115,5 +115,66 @@ export function targetConfigOf(
     ...ctx.options,
     ...(ctx.namespace && !namespaceFixed ? { namespace: ctx.namespace } : {}),
     table: table.trim(),
+  }
+}
+
+// What a pipeline is, before its name and schedule: the body pre-flight is asked about, and the
+// part of a create that pre-flight checked.
+export interface SpecParts {
+  sourceConnId: string
+  destConnId: string
+  stream: string
+  readStrategy: string
+  writeMode: string
+  deleteStrategy: string
+  primaryKey: string[]
+  readConfig: Record<string, unknown> | null
+  targetConfig: Record<string, string> | undefined
+  lineage: string[]
+  // Sent for a capped INCREMENTAL read only; null: no cap.
+  rowCap: number | null
+}
+
+export function pipelineSpec(p: SpecParts): Record<string, unknown> {
+  return {
+    source_connection_id: p.sourceConnId,
+    destination_connection_id: p.destConnId,
+    read_strategy: p.readStrategy,
+    write_mode: p.writeMode,
+    delete_strategy: p.deleteStrategy,
+    primary_key_columns: p.primaryKey,
+    stream: p.stream,
+    read_config: p.readConfig,
+    target_config: p.targetConfig,
+    lineage_columns: p.lineage,
+    ...(p.rowCap !== null && { max_rows_per_run: p.rowCap }),
+  }
+}
+
+// What only a create carries, on top of what pre-flight was asked about.
+export interface CreateParts {
+  name: string
+  typeChange: string
+  scheduleType: string
+  scheduleConfig: Record<string, unknown> | null
+  // null: the deployment's default.
+  runTimeoutSeconds: number | null
+  maxRetries: number
+  retryDelaySeconds: number
+  // The data loss pre-flight named that the user accepted; none: nothing to accept.
+  dataLoss: DataLoss[]
+}
+
+export function createBody(spec: Record<string, unknown>, c: CreateParts): PipelineCreate {
+  return {
+    ...(spec as Omit<PipelineCreate, 'name' | 'schedule_type'>),
+    name: c.name.trim(),
+    type_change: c.typeChange,
+    schedule_type: c.scheduleType,
+    schedule_config: c.scheduleConfig,
+    ...(c.runTimeoutSeconds !== null && { run_timeout_seconds: c.runTimeoutSeconds }),
+    max_retries: c.maxRetries,
+    retry_delay_seconds: c.retryDelaySeconds,
+    ...(c.dataLoss.length > 0 && { acknowledged_data_loss: c.dataLoss }),
   }
 }

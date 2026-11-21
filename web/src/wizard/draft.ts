@@ -37,10 +37,10 @@ export type WizardDraft = {
 
 export const DRAFT_KEY = 'dr-pipeline-draft'
 
-const KINDS: Record<
-  keyof WizardDraft,
-  'string' | 'string?' | 'number' | 'number?' | 'boolean' | 'strings' | 'options'
-> = {
+// What a stored field must be to be given back: a draft is read from storage anyone can write.
+export type DraftKind = 'string' | 'string?' | 'number' | 'number?' | 'boolean' | 'strings' | 'options'
+
+const KINDS: Record<keyof WizardDraft, DraftKind> = {
   sourceConnId: 'string',
   namespace: 'string',
   stream: 'string',
@@ -69,7 +69,7 @@ const KINDS: Record<
   nameTouched: 'boolean',
 }
 
-function fits(kind: (typeof KINDS)[keyof WizardDraft], v: unknown): boolean {
+export function fits(kind: DraftKind, v: unknown): boolean {
   if (kind === 'strings') return Array.isArray(v) && v.every((x) => typeof x === 'string')
   if (kind === 'options')
     return (
