@@ -122,6 +122,9 @@ export function fitTables(tables: string[], schemas: Schemas, setup: Setup): Fit
     )
     const writesTo = ctx.schema ? placeText(ctx.namespace, targetTable, ctx.separator) : null
     if (ctx.schema) {
+      // No name was free of them: the name it is left with is still a table this pass reads.
+      if (oneSchema && tables.some((read) => read !== table && same(read, targetTable)))
+        return out(`${writesTo} is a table this pass reads: create this one on its own to name its table`)
       const other = holder(targetTable)
       if (other) return out(`${other.by} in this list would write ${writesTo} too`)
       const problem = targetTableProblem(ctx, table, targetTable)

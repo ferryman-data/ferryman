@@ -339,6 +339,19 @@ describe('fitTables, from the third review of the pull request', () => {
   })
 })
 
+describe('fitTables, a target that still lands on a ticked table', () => {
+  it('leaves the table out when neither its name nor its fallback is free of the tables this pass reads', () => {
+    const same = setup({ target: target({ sameDatabase: true, namespace: 'src' }) })
+    const tables = ['orders ', 'orders', 'src_orders']
+    const fits = fitTables(tables, { 'orders ': ok(), orders: ok(), src_orders: ok() }, same)
+    expect(reasonOf(fits[0])).toBe(
+      'src.orders is a table this pass reads: create this one on its own to name its table',
+    )
+    // And it holds no name for the tables after it.
+    expect(fitsOf(fits[2]).targetTable).toBe('src_src_orders')
+  })
+})
+
 describe('cursorChoices', () => {
   it('counts each column over the tables that can follow it, most common first, then by name', () => {
     const schemas: Schemas = {

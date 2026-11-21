@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import {
   api,
+  ApiError,
   type CatalogOptions,
   type Connection,
   type ConnectorCatalogEntry,
@@ -483,7 +484,9 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
 
   // Once Create is pressed the list is the one that was created from: nothing read or checked
   // afterwards moves a row. Each row's outcome is laid over it as it lands.
-  const [made, setMade] = useState<Record<string, Pick<ReviewRow, 'state' | 'reason' | 'pipelineId'>>>({})
+  const [made, setMade] = useState<
+    Record<string, Pick<ReviewRow, 'state' | 'reason' | 'pipelineId' | 'unsure'>>
+  >({})
   const rows = (pass ?? liveRows).map((row) =>
     Object.hasOwn(made, row.table) ? { ...row, ...made[row.table] } : row,
   )
@@ -524,19 +527,28 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
     if (passOut.current) return
     passOut.current = true
     setCreating(true)
-    // A create that failed may have been made all the same, its answer lost on the way back.
-    // Before a row is tried again, a pipeline of its name on this very route and table is taken
-    // for it: sent again it would only be refused for its name, and stay Failed with no link.
-    const existing = again && canList ? await api.listPipelines().catch(() => []) : []
+    // A create that failed with no refusal from the API (its answer lost, a server error) may have
+    // been made all the same. Before such a row is tried again, a pipeline that is the one it sent
+    // (its name, route, table, strategies and key) is taken for it: sent again it would only be
+    // refused for its name, and stay Failed with no link. One the API refused is simply sent again.
+    const unsure = again && canList && wanted.some((row) => row.unsure)
+    const existing = unsure ? await api.listPipelines().catch(() => []) : []
     for (const row of wanted) {
       if (!alive.current) break
-      const already = existing.find(
-        (p) =>
-          p.name === row.name &&
-          p.source_connection_id === sourceConnId &&
-          p.destination_connection_id === destConnId &&
-          p.stream === row.table,
-      )
+      const sent = row.spec ?? {}
+      const already = row.unsure
+        ? existing.find(
+            (p) =>
+              p.name === row.name &&
+              p.source_connection_id === sent.source_connection_id &&
+              p.destination_connection_id === sent.destination_connection_id &&
+              p.stream === sent.stream &&
+              p.read_strategy === sent.read_strategy &&
+              p.write_mode === sent.write_mode &&
+              p.delete_strategy === sent.delete_strategy &&
+              JSON.stringify(p.primary_key_columns) === JSON.stringify(sent.primary_key_columns),
+          )
+        : undefined
       if (already) {
         setMade((prev) => ({ ...prev, [row.table]: { state: 'created', pipelineId: already.id } }))
         continue
@@ -563,7 +575,12 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
       } catch (e) {
         setMade((prev) => ({
           ...prev,
-          [row.table]: { state: 'failed', reason: errorMessage(e, 'Failed to create pipeline') },
+          [row.table]: {
+            state: 'failed',
+            reason: errorMessage(e, 'Failed to create pipeline'),
+            // Only a 4xx is the API saying no; anything else leaves the outcome unknown.
+            unsure: !(e instanceof ApiError && e.status >= 400 && e.status < 500),
+          },
         }))
       }
     }

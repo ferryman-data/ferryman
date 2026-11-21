@@ -16,6 +16,9 @@ export interface ReviewRow {
   retry?: boolean
   // The pipeline made for it.
   pipelineId?: string
+  // Its create failed with no word from the API that it was refused (the answer was lost, or the
+  // server failed): the pipeline may exist all the same.
+  unsure?: boolean
   // What pre-flight is asked about, and what it said the destination would lose.
   spec?: Record<string, unknown>
   losses?: DataLoss[]

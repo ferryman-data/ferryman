@@ -9,6 +9,7 @@ import { ToastProvider } from '../toast/ToastContext'
 import { expectCardLabels } from '../test/cards'
 import {
   api,
+  ApiError,
   type CatalogOptions,
   type Connection,
   type ConnectorCatalogEntry,
@@ -1086,6 +1087,10 @@ describe('ManyWizard, from the third review of the pull request', () => {
         source_connection_id: 's1',
         destination_connection_id: 'd1',
         stream: 'orders',
+        read_strategy: 'FULL_LOAD',
+        write_mode: 'MERGE',
+        delete_strategy: 'IGNORE',
+        primary_key_columns: ['id'],
       } as Pipeline,
       // Another pipeline of that name's table through other connections is not this one.
       {
@@ -1105,5 +1110,74 @@ describe('ManyWizard, from the third review of the pull request', () => {
     )
     expect(createPipeline).toHaveBeenCalledTimes(3)
     expect(screen.queryByRole('button', { name: 'Retry failed' })).toBeNull()
+  })
+})
+
+describe('ManyWizard, a create that failed and what Retry failed takes for it', () => {
+  const twin = (over: Partial<Pipeline> = {}) =>
+    ({
+      id: 'p-orders',
+      name: 'orders → pg-dst',
+      source_connection_id: 's1',
+      destination_connection_id: 'd1',
+      stream: 'orders',
+      read_strategy: 'FULL_LOAD',
+      write_mode: 'MERGE',
+      delete_strategy: 'IGNORE',
+      primary_key_columns: ['id'],
+      ...over,
+    }) as Pipeline
+
+  // A pass in which the create for `orders` fails with `error`, up to the Retry failed button.
+  async function failedPass(error: Error) {
+    const createPipeline = vi.spyOn(api, 'createPipeline').mockImplementation(async (body) => {
+      if (body.stream === 'orders') throw error
+      return { id: `id-${body.name}`, name: body.name } as Pipeline
+    })
+    renderWizard()
+    await fillRoute()
+    await waitFor(() => expect(next()).toBeEnabled())
+    fireEvent.click(next())
+    await waitFor(() => expect(stepHeading()).toBe('Behavior'))
+    await waitFor(() => expect(next()).toBeEnabled())
+    fireEvent.click(next())
+    await waitFor(() => expect(stepHeading()).toBe('Schedule'))
+    fireEvent.click(next())
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Create 3 pipelines' })).toBeEnabled())
+    fireEvent.click(screen.getByRole('button', { name: 'Create 3 pipelines' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Retry failed' })).toBeInTheDocument())
+    expect(createPipeline).toHaveBeenCalledTimes(3)
+    return createPipeline
+  }
+
+  it('sends a create the API refused again, whatever pipelines exist', async () => {
+    const createPipeline = await failedPass(new ApiError(409, 'Another pipeline already writes dst.orders'))
+    vi.mocked(api.listPipelines).mockClear()
+    vi.mocked(api.listPipelines).mockResolvedValue([twin()])
+    fireEvent.click(screen.getByRole('button', { name: 'Retry failed' }))
+    await waitFor(() => expect(createPipeline).toHaveBeenCalledTimes(4))
+    expect(api.listPipelines).not.toHaveBeenCalled()
+    expect(screen.queryByRole('link', { name: 'orders → pg-dst' })).toBeNull()
+  })
+
+  it('takes no pipeline whose settings are not the ones it sent', async () => {
+    const createPipeline = await failedPass(new Error('Failed to fetch'))
+    vi.mocked(api.listPipelines).mockResolvedValue([twin({ write_mode: 'APPEND' })])
+    fireEvent.click(screen.getByRole('button', { name: 'Retry failed' }))
+    await waitFor(() => expect(createPipeline).toHaveBeenCalledTimes(4))
+    expect(screen.queryByRole('link', { name: 'orders → pg-dst' })).toBeNull()
+  })
+
+  it('takes a server error for an answer that may have been lost', async () => {
+    const createPipeline = await failedPass(new ApiError(502, 'Bad gateway'))
+    vi.mocked(api.listPipelines).mockResolvedValue([twin()])
+    fireEvent.click(screen.getByRole('button', { name: 'Retry failed' }))
+    await waitFor(() =>
+      expect(screen.getByRole('link', { name: 'orders → pg-dst' })).toHaveAttribute(
+        'href',
+        '/pipelines/p-orders',
+      ),
+    )
+    expect(createPipeline).toHaveBeenCalledTimes(3)
   })
 })
