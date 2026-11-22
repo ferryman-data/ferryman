@@ -677,6 +677,9 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
     setDestNamespaces(null)
     setTargets([])
     setCreateNsError(null)
+    // A create still out belongs to the destination left: its answer is dropped, so nothing else
+    // would say it is over.
+    setCreatingNs(false)
     beginCreateNsRequest()
     const conn = connections.find((c) => c.id === id)
     void loadDestination(

@@ -1470,3 +1470,33 @@ describe('ManyWizard, what the eleventh review left to a person', () => {
     expect(screen.queryByText(/could not be read/)).toBeNull()
   })
 })
+
+describe('ManyWizard, what the twelfth review left to a person', () => {
+  it('offers the create again when the destination is chosen while a schema is being created', async () => {
+    vi.mocked(api.catalogConnectors).mockResolvedValue(
+      connectors.map((c) =>
+        c.role === 'destination'
+          ? {
+              ...c,
+              namespace: { key: 'schema', label: 'Schema', default: 'public', creatable: true },
+              target_schema: {
+                properties: {
+                  namespace: { type: 'string', title: 'Schema' },
+                  table: { type: 'string', title: 'Table' },
+                },
+              },
+            }
+          : c,
+      ),
+    )
+    vi.spyOn(api, 'listTargets').mockResolvedValue({ targets: [] })
+    // Never answers: the destination is chosen again while it is out.
+    const createNamespace = vi.spyOn(api, 'createNamespace').mockImplementation(() => new Promise(() => {}))
+    renderWizard()
+    await fillRoute()
+    fireEvent.click(await screen.findByRole('button', { name: 'Create it' }))
+    await waitFor(() => expect(createNamespace).toHaveBeenCalled())
+    await choose('Destination connection', 'pg-dst')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Create it' })).toBeEnabled())
+  })
+})
