@@ -580,8 +580,12 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
           [row.table]: {
             state: 'failed',
             reason: errorMessage(e, 'Failed to create pipeline'),
-            // Only a 4xx is the API saying no; anything else leaves the outcome unknown.
-            unsure: !(e instanceof ApiError && e.status >= 400 && e.status < 500),
+            // Only a 4xx is the API saying no; anything else leaves the outcome unknown. And a
+            // conflict on a row whose first answer was lost settles nothing: it is what the API
+            // says when that first create was made.
+            unsure:
+              !(e instanceof ApiError && e.status >= 400 && e.status < 500) ||
+              (Boolean(row.unsure) && e instanceof ApiError && e.status === 409),
             sent: body,
           },
         }))
@@ -593,6 +597,9 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
     passOut.current = false
     setCreating(false)
   }
+  // Nothing was made only when the API said so of every row: a create whose answer was lost may
+  // exist, and until Retry failed has settled it (found, or refused) the setup stays as sent.
+  const madeNothing = rows.every((r) => r.state !== 'created' && !(r.state === 'failed' && r.unsure))
   // A pass that made nothing (every create refused, say for a schedule the API won't take) is no
   // reason to start over: the review lets go of it, and the setup can be changed.
   const undoPass = () => {
@@ -1100,7 +1107,7 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
             Back
           </button>
         )}
-        {pass && !creating && count('created') === 0 && (
+        {pass && !creating && madeNothing && (
           <button type="button" className="link" onClick={undoPass}>
             Back
           </button>

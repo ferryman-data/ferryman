@@ -1299,3 +1299,73 @@ describe('ManyWizard, the two areas the seventh review left to a person', () => 
     expect(sessionStorage.getItem(MANY_DRAFT_KEY)).toBeNull()
   })
 })
+
+describe('ManyWizard, no way back while a create may have been made', () => {
+  async function passWhere(fail: () => Error) {
+    const createPipeline = vi.spyOn(api, 'createPipeline').mockImplementation(async () => {
+      throw fail()
+    })
+    renderWizard()
+    await fillRoute()
+    await waitFor(() => expect(next()).toBeEnabled())
+    fireEvent.click(next())
+    await waitFor(() => expect(stepHeading()).toBe('Behavior'))
+    await waitFor(() => expect(next()).toBeEnabled())
+    fireEvent.click(next())
+    await waitFor(() => expect(stepHeading()).toBe('Schedule'))
+    fireEvent.click(next())
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Create 3 pipelines' })).toBeEnabled())
+    fireEvent.click(screen.getByRole('button', { name: 'Create 3 pipelines' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Retry failed' })).toBeInTheDocument())
+    return createPipeline
+  }
+
+  it('offers no Back when every answer was lost: the pipelines may all exist', async () => {
+    await passWhere(() => new Error('Failed to fetch'))
+    expect(screen.queryByRole('button', { name: 'Back' })).toBeNull()
+    // And what was chosen is kept, for the rows to be settled against.
+    expect(JSON.parse(sessionStorage.getItem(MANY_DRAFT_KEY) ?? '{}').tables).toHaveLength(3)
+  })
+
+  it('offers Back once Retry failed has the API refuse each of them', async () => {
+    let lost = true
+    const createPipeline = await passWhere(() =>
+      lost ? new Error('Failed to fetch') : new ApiError(400, 'schedule_config is not valid'),
+    )
+    expect(screen.queryByRole('button', { name: 'Back' })).toBeNull()
+    lost = false
+    fireEvent.click(screen.getByRole('button', { name: 'Retry failed' }))
+    await waitFor(() => expect(createPipeline).toHaveBeenCalledTimes(6))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Back' })).toBeInTheDocument())
+  })
+})
+
+describe('ManyWizard, a lost answer and then a conflict', () => {
+  it('still offers no Back when the retry is refused as a conflict: that is what a pipeline already made looks like', async () => {
+    // Nobody here may list pipelines, so there is nothing to find the first create in.
+    signInAs(['pipelines:create', 'connections:use'])
+    let lost = true
+    const createPipeline = vi.spyOn(api, 'createPipeline').mockImplementation(async () => {
+      throw lost
+        ? new Error('Failed to fetch')
+        : new ApiError(409, 'A pipeline with this name already exists')
+    })
+    renderWizard()
+    await fillRoute()
+    await waitFor(() => expect(next()).toBeEnabled())
+    fireEvent.click(next())
+    await waitFor(() => expect(stepHeading()).toBe('Behavior'))
+    await waitFor(() => expect(next()).toBeEnabled())
+    fireEvent.click(next())
+    await waitFor(() => expect(stepHeading()).toBe('Schedule'))
+    fireEvent.click(next())
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Create 3 pipelines' })).toBeEnabled())
+    fireEvent.click(screen.getByRole('button', { name: 'Create 3 pipelines' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Retry failed' })).toBeInTheDocument())
+    lost = false
+    fireEvent.click(screen.getByRole('button', { name: 'Retry failed' }))
+    await waitFor(() => expect(createPipeline).toHaveBeenCalledTimes(6))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Retry failed' })).toBeInTheDocument())
+    expect(screen.queryByRole('button', { name: 'Back' })).toBeNull()
+  })
+})
