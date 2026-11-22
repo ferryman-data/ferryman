@@ -237,6 +237,16 @@ def test_expire_keeps_the_runs_place_for_as_long_as_it_is_told(file_engine):
     assert before + timedelta(seconds=600) <= until <= datetime.now(timezone.utc) + timedelta(seconds=600)
 
 
+def test_expire_records_whose_hold_it_is(file_engine):
+    token = uuid.uuid4()
+    run_id = _claimed_run(file_engine, token)
+
+    assert ClaimHeartbeat(file_engine, run_id, token, interval_seconds=60, release_hold_seconds=600).expire()
+
+    with Session(file_engine) as s:
+        assert s.get(PipelineRun, run_id).releasing_token == token
+
+
 def test_expire_holds_no_place_when_told_no_time(file_engine):
     token = uuid.uuid4()
     run_id = _claimed_run(file_engine, token)

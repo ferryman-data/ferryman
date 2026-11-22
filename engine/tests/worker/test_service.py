@@ -78,10 +78,30 @@ def test_worker_claims_queued_run(session, tenant):
     claim = session.scalar(sa.select(RunClaim).where(RunClaim.run_id == run.id))
     assert claim is not None
     assert claim.worker_id == "batch-worker-0"
-    executor.execute.assert_called_once_with(run.id)
+    executor.execute.assert_called_once()
+    assert executor.execute.call_args.args[0] == run.id
     session.refresh(run)
     assert run.status == RunStatus.CLAIMED
     assert run.worker_id == "batch-worker-0"
+
+
+def test_worker_tells_the_executor_which_claim_it_runs_under(session, tenant):
+    # So an execution that finds its run already canceled can give up that claim's hold, and no
+    # other's.
+    pipeline, run = _seed_queued_run(session, tenant)
+    executor = MagicMock()
+    seen = {}
+    executor.execute.side_effect = lambda run_id, token: seen.update(
+        token=token, row=session.scalar(sa.select(PipelineRun.claim_token).where(PipelineRun.id == run_id))
+    )
+    worker = BatchWorker(
+        session=session, executor=executor, worker_id="w", poll_interval_seconds=0, shutdown_flag=ShutdownFlag()
+    )
+
+    worker.run_once()
+
+    assert seen["token"] is not None
+    assert seen["token"] == seen["row"]
 
 
 def test_each_claim_gets_a_fresh_token(session, tenant):
@@ -117,7 +137,8 @@ def test_worker_run_loop_processes_one_iteration(session, tenant):
 
     worker.run()
 
-    executor.execute.assert_called_once_with(run.id)
+    executor.execute.assert_called_once()
+    assert executor.execute.call_args.args[0] == run.id
     session.refresh(run)
     assert run.status == RunStatus.CLAIMED
 
@@ -241,7 +262,7 @@ def test_the_busy_gauge_is_one_while_a_run_executes_and_zero_after(session, tena
     _seed_queued_run(session, tenant)
     seen = []
     executor = MagicMock()
-    executor.execute.side_effect = lambda run_id: seen.append(REGISTRY.get_sample_value("ferryman_worker_busy"))
+    executor.execute.side_effect = lambda run_id, token: seen.append(REGISTRY.get_sample_value("ferryman_worker_busy"))
     worker = BatchWorker(
         session=session,
         executor=executor,

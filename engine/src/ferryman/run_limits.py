@@ -91,13 +91,34 @@ def limited(session: Session, pipeline_ids: Collection[uuid.UUID]) -> dict[uuid.
     return found
 
 
-def hold_until(now: datetime, seconds: float | None):
-    # For the UPDATE that ends a run from outside its worker (a cancel, its time limit): until
-    # when it still counts, if a worker held it as the row stands, else nothing. One statement
-    # with the ending, so the run never leaves the count in between.
+def hold(now: datetime, seconds: float | None) -> dict:
+    # The values, for the UPDATE that ends a run from outside its worker (a cancel, its time
+    # limit): until when it still counts and the claim that was ended, if a worker held it as the
+    # row stands, else nothing. One statement with the ending, so the run never leaves the count
+    # in between; the CASEs read the row as it was.
     if not seconds:
-        return sa.null()
-    return sa.case((PipelineRun.status.in_(_HELD), now + timedelta(seconds=seconds)), else_=sa.null())
+        return {"releasing_until": sa.null(), "releasing_token": sa.null()}
+    was_held = PipelineRun.status.in_(_HELD)
+    return {
+        "releasing_until": sa.case((was_held, now + timedelta(seconds=seconds)), else_=sa.null()),
+        "releasing_token": sa.case((was_held, PipelineRun.claim_token), else_=sa.null()),
+    }
+
+
+def let_go(session: Session, run_id: uuid.UUID, claim_token: uuid.UUID) -> None:
+    # By the execution whose claim was ended, once nothing of it is open. Another claim's hold on
+    # the same row matches nothing.
+    session.execute(
+        sa.update(PipelineRun)
+        .where(PipelineRun.id == run_id, PipelineRun.releasing_token == claim_token)
+        .values(releasing_until=None, releasing_token=None)
+        .execution_options(synchronize_session=False)
+    )
+
+
+def holding(now: datetime | None = None) -> sa.ColumnElement[bool]:
+    # A run still holding its place after its ending: not to be deleted or purged meanwhile.
+    return PipelineRun.releasing_until > (now or datetime.now(timezone.utc))
 
 
 def lock_key(connection_id: uuid.UUID) -> int:

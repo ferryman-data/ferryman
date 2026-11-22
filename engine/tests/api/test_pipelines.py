@@ -493,6 +493,69 @@ def test_delete_blocks_while_a_run_is_active(client, user, api_engine, mocker):
     assert client.get(f"/pipelines/{created['id']}").status_code == 200
 
 
+def _stopping_run(api_engine, pipeline_id, tenant_id, until):
+    # A run canceled while a worker held it: its worker has not let go yet (or never will).
+    from sqlalchemy.orm import Session
+
+    from ferryman.db.models.pipeline_run import PipelineRun
+    from ferryman.enums import RunStatus
+
+    with Session(api_engine) as s:
+        run = PipelineRun(
+            id=uuid.uuid4(),
+            tenant_id=tenant_id,
+            pipeline_id=pipeline_id,
+            status=RunStatus.CANCELED,
+            releasing_until=until,
+            releasing_token=uuid.uuid4(),
+        )
+        s.add(run)
+        s.commit()
+        return run.id
+
+
+def test_delete_waits_for_a_canceled_run_whose_worker_has_not_let_go(client, user, api_engine, mocker):
+    # Deleting the run's row would drop its hold on its connections' limits, and its worker may
+    # still be writing the table a delete can drop (Copilot's review of #480).
+    from datetime import datetime, timedelta, timezone
+
+    _fake_dest(mocker)
+    login(client, user)
+    s, d = _connections(client)
+    created = client.post("/pipelines", json=_payload(s, d)).json()
+    run_id = _stopping_run(
+        api_engine, uuid.UUID(created["id"]), user.tenant_id, datetime.now(timezone.utc) + timedelta(minutes=5)
+    )
+
+    r = client.delete(f"/pipelines/{created['id']}")
+    assert r.status_code == 409
+    assert "still stopping" in r.json()["detail"]
+    assert client.get(f"/pipelines/{created['id']}").status_code == 200
+
+    from sqlalchemy.orm import Session
+
+    from ferryman.db.models.pipeline_run import PipelineRun
+
+    with Session(api_engine) as session:
+        session.get(PipelineRun, run_id).releasing_until = None
+        session.commit()
+    assert client.delete(f"/pipelines/{created['id']}").status_code in (200, 204)
+
+
+def test_delete_does_not_wait_for_a_hold_that_has_run_out(client, user, api_engine, mocker):
+    from datetime import datetime, timedelta, timezone
+
+    _fake_dest(mocker)
+    login(client, user)
+    s, d = _connections(client)
+    created = client.post("/pipelines", json=_payload(s, d)).json()
+    _stopping_run(
+        api_engine, uuid.UUID(created["id"]), user.tenant_id, datetime.now(timezone.utc) - timedelta(seconds=1)
+    )
+
+    assert client.delete(f"/pipelines/{created['id']}").status_code in (200, 204)
+
+
 def test_delete_allowed_when_runs_are_terminal(client, user, api_engine, mocker):
     _fake_dest(mocker)
     login(client, user)

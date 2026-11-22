@@ -1034,3 +1034,27 @@ def test_a_canceled_run_holds_the_next_one_back_until_it_has_let_go(client, user
         s.get(PipelineRun, uuid.UUID(running)).releasing_until = None
         s.commit()
     assert client.get(f"/runs/{waiting}").json()["waiting_on"] is None
+
+
+def test_a_cancel_records_whose_hold_it_is(client, user, api_engine):
+    # The claim it ended: only that execution's teardown may give the place up.
+    run_id = _active_run(api_engine, user, status="RUNNING", claimed=True)
+    with Session(api_engine) as s:
+        token = s.get(PipelineRun, run_id).claim_token
+    login(client, user)
+
+    assert client.post(f"/runs/{run_id}/cancel").status_code == 200
+
+    with Session(api_engine) as s:
+        run = s.get(PipelineRun, run_id)
+        assert (run.releasing_token, run.claim_token) == (token, None)
+
+
+def test_canceling_a_queued_run_records_no_hold_of_anyones(client, user, api_engine):
+    run_id = _active_run(api_engine, user)
+    login(client, user)
+
+    assert client.post(f"/runs/{run_id}/cancel").status_code == 200
+
+    with Session(api_engine) as s:
+        assert s.get(PipelineRun, run_id).releasing_token is None

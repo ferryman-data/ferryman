@@ -529,7 +529,7 @@ def test_executor_stops_without_writing_when_its_run_is_canceled(session, tenant
     assert session.get(PipelineRun, run.id).status == RunStatus.CANCELED
 
 
-def _canceled_mid_write(session, tenant, **executor):
+def _canceled_mid_write(session, tenant, close_error=None, **executor):
     # A run canceled, as the API cancels, while the executor is writing its staged rows; with what
     # the run's hold on its place read as each connector was closed.
     from types import SimpleNamespace
@@ -551,6 +551,8 @@ def _canceled_mid_write(session, tenant, **executor):
         session, tenant.id, run.id, SimpleNamespace(label="ops@x.com")
     )
     fake_dst.close.side_effect = lambda: seen.setdefault("destination", hold())
+    if close_error is not None:
+        fake_dst.close.side_effect = close_error
     registry = MagicMock()
     registry.get_source.return_value = fake_src
     registry.get_destination.return_value = fake_dst
@@ -567,6 +569,115 @@ def test_a_canceled_run_lets_go_of_its_place_once_its_connectors_are_closed(sess
     assert run.status == RunStatus.CANCELED
     assert seen["source"] is not None and seen["destination"] is not None, "let go before a connector was closed"
     assert run.releasing_until is None
+
+
+def test_a_hold_stays_when_a_connector_could_not_be_closed(session, tenant, mocker):
+    # A close that raised may have left the session open: the place is not given up on a guess.
+    mocker.patch("ferryman.worker.executor.log")
+    run, _ = _canceled_mid_write(session, tenant, close_error=RuntimeError("spool cleanup failed"))
+
+    assert run.status == RunStatus.CANCELED
+    assert run.releasing_until is not None
+
+
+def test_a_teardown_leaves_another_claims_hold(session, tenant):
+    # This execution's run was taken back and claimed again by another worker, which was then
+    # canceled: that hold is the other worker's to give up, its connectors still open.
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    run.claim_token = uuid.uuid4()
+    session.commit()
+    others = uuid.uuid4()
+    until = datetime.now(timezone.utc) + timedelta(minutes=5)
+
+    def taken_over_then_canceled(*a):
+        session.execute(
+            sa.update(PipelineRun)
+            .where(PipelineRun.id == run.id)
+            .values(status=RunStatus.CANCELED, claim_token=None, releasing_until=until, releasing_token=others)
+        )
+        session.commit()
+
+    fake_dst = fake_destination(written=WriteResult(1, 0))
+    fake_dst.write_staging.side_effect = taken_over_then_canceled
+    registry = MagicMock()
+    registry.get_source.return_value = _make_fake_source()
+    registry.get_destination.return_value = fake_dst
+
+    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0").execute(run.id)
+
+    session.expire_all()
+    left = session.get(PipelineRun, run.id)
+    assert left.releasing_until is not None
+    assert left.releasing_token == others
+
+
+def test_a_run_canceled_just_before_a_connector_fails_still_lets_go(session, tenant, mocker):
+    # The failure is what the executor sees; recording it finds the claim revoked. The place was
+    # then held for the whole stale threshold with nothing open.
+    from types import SimpleNamespace
+
+    from ferryman.api.runs import cancel_run
+
+    mocker.patch("ferryman.worker.executor.log")
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    run.claim_token = uuid.uuid4()
+    session.commit()
+
+    def cancel_then_fail(*a):
+        cancel_run(session, tenant.id, run.id, SimpleNamespace(label="ops@x.com"))
+        raise RuntimeError("connection reset")
+
+    fake_dst = fake_destination(written=WriteResult(1, 0))
+    fake_dst.write_staging.side_effect = cancel_then_fail
+    registry = MagicMock()
+    registry.get_source.return_value = _make_fake_source()
+    registry.get_destination.return_value = fake_dst
+
+    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0").execute(run.id)
+
+    session.expire_all()
+    left = session.get(PipelineRun, run.id)
+    assert left.status == RunStatus.CANCELED
+    assert left.releasing_until is None
+
+
+def _canceled_before_it_started(session, tenant):
+    # Claimed, then canceled before the executor read it: no connector was ever opened.
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    token = uuid.uuid4()
+    session.execute(
+        sa.update(PipelineRun)
+        .where(PipelineRun.id == run.id)
+        .values(
+            status=RunStatus.CANCELED,
+            claim_token=None,
+            releasing_until=datetime.now(timezone.utc) + timedelta(minutes=10),
+            releasing_token=token,
+        )
+    )
+    session.commit()
+    registry = MagicMock()
+    return run, token, RunExecutor(session=session, registry=registry, worker_id="batch-worker-0"), registry
+
+
+def test_a_run_canceled_before_it_started_lets_go_at_once(session, tenant):
+    run, token, executor, registry = _canceled_before_it_started(session, tenant)
+
+    executor.execute(run.id, token)
+
+    registry.get_source.assert_not_called()
+    session.expire_all()
+    assert session.get(PipelineRun, run.id).releasing_until is None
+
+
+def test_a_run_canceled_before_it_started_keeps_a_hold_that_is_not_this_claims(session, tenant):
+    run, token, executor, _ = _canceled_before_it_started(session, tenant)
+
+    executor.execute(run.id, uuid.uuid4())
+    executor.execute(run.id)
+
+    session.expire_all()
+    assert session.get(PipelineRun, run.id).releasing_until is not None
 
 
 def test_a_hold_that_cannot_be_cleared_is_logged_and_left_to_run_out(session, tenant, mocker):

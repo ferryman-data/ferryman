@@ -223,3 +223,24 @@ def test_purges_old_sent_alerts_and_keeps_pending_ones(session, tenant):
 
     assert purge_deliveries(session, CUTOFF) == 2
     assert set(session.scalars(sa.select(AlertDelivery.id))) == {owed, recent}
+
+
+def test_never_purges_a_run_still_holding_its_place_under_a_limit(session, tenant):
+    # Canceled while a worker held it, and that worker has not let go: its row is what keeps
+    # another run off its connections (Copilot's review of #480).
+    from datetime import datetime, timezone
+
+    p = _pipeline(session, tenant)
+    stopping = _run(session, p, 200, RunStatus.CANCELED)
+    run_out = _run(session, p, 199, RunStatus.CANCELED)
+    _run(session, p, 1)
+    now = datetime.now(timezone.utc)
+    session.get(PipelineRun, stopping).releasing_until = now + timedelta(minutes=5)
+    session.get(PipelineRun, run_out).releasing_until = now - timedelta(seconds=1)
+    session.commit()
+
+    purge_runs(session, CUTOFF)
+
+    left = _left(session, p)
+    assert stopping in left
+    assert run_out not in left

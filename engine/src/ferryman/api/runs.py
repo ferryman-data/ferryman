@@ -19,7 +19,7 @@ from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.run_claim import RunClaim
 from ferryman.db.session import database_now
 from ferryman.enums import ACTIVE_RUN_STATUSES, PipelineStatus, RunStatus
-from ferryman.run_limits import held, hold_until, limited
+from ferryman.run_limits import held, hold, limited
 
 
 def _iso(dt):
@@ -351,7 +351,7 @@ def cancel_run(session, tenant_id, run_id, actor) -> dict:
             # A worker holding it is only asked to stop, at its next heartbeat: until it has let
             # go (it clears this), or been silent as long as a worker may be, the run still
             # counts against its connections' limits (#478).
-            releasing_until=hold_until(now, Settings().stale_claim_threshold_seconds),
+            **hold(now, Settings().stale_claim_threshold_seconds),
             error_message=f"Canceled by {actor.label}",
             claim_token=None,
             worker_id=None,

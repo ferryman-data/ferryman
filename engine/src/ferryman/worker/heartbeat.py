@@ -16,7 +16,7 @@ from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.run_claim import RunClaim
 from ferryman.db.session import rows_changed
 from ferryman.enums import ACTIVE_RUN_STATUSES, RunStatus
-from ferryman.run_limits import hold_until
+from ferryman.run_limits import hold
 
 _STOP_TIMEOUT_SECONDS = 10
 log = logging.getLogger(__name__)
@@ -126,7 +126,7 @@ class ClaimHeartbeat:
                     status=RunStatus.FAILED,
                     completed_at=now,
                     error_message=self._timeout_message,
-                    releasing_until=hold_until(now, self._release_hold),
+                    **hold(now, self._release_hold),
                     claim_token=None,
                     worker_id=None,
                 )

@@ -51,6 +51,7 @@ from ferryman.enums import (
     WriteMode,
 )
 from ferryman.errors import PipelineConfigError
+from ferryman.run_limits import holding
 from ferryman.scheduler.evaluator import upcoming_run
 from ferryman.secrets import resolve_stored
 from ferryman.slots import unused_slots
@@ -860,6 +861,17 @@ def _assert_no_active_run(session, pipeline_id, *, waiting_allowed: bool = False
     active = session.scalars(query.limit(1)).first()
     if active is not None:
         raise HTTPException(status_code=409, detail="Pipeline has a run in progress")
+    # Canceled or timed out, and its worker not yet let go: deleting its row would drop its hold
+    # on its connections' limits, and that worker may still be writing the table a delete drops.
+    stopping = session.scalars(
+        select(PipelineRun.id).where(PipelineRun.pipeline_id == pipeline_id, holding()).limit(1)
+    ).first()
+    if stopping is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="The pipeline's last run is still stopping: its worker has not let go of the connections "
+            "yet. Try again in a moment.",
+        )
 
 
 def _assert_table_not_shared(session, row, dst, dst_row, namespace, table) -> None:

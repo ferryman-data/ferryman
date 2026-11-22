@@ -40,6 +40,10 @@ class PipelineRun(Base):
     # until its worker has closed its connectors and cleared this, it still counts against its
     # connections' limits (run_limits). NULL on every other run.
     releasing_until: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
+    # The claim that was ended, set with it: only that execution's teardown clears the hold. A run
+    # taken back and claimed again is another claim's, whatever an earlier worker still unwinding
+    # thinks.
+    releasing_token: Mapped[uuid.UUID | None] = mapped_column(sa.Uuid, nullable=True)
     records_extracted: Mapped[int] = mapped_column(sa.BigInteger, nullable=False, default=0, server_default="0")
     records_written: Mapped[int] = mapped_column(sa.BigInteger, nullable=False, default=0, server_default="0")
     records_skipped: Mapped[int] = mapped_column(sa.BigInteger, nullable=False, default=0, server_default="0")
