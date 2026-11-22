@@ -158,11 +158,27 @@ def _blocked_run(pg_config, control_plane):
         except BaseException as exc:  # reported through the assertions below
             outcome["error"] = exc
 
-    worker = threading.Thread(target=execute)
-    worker.start()
-    # The run's own session, waiting on the table's lock.
-    _until(lambda: [pid for pid, waiting in _sessions(pg_config, ours) if waiting == "Lock"])
+    # A daemon, so a run that never comes back can't keep the test process from ending.
+    worker = threading.Thread(target=execute, daemon=True)
+    try:
+        worker.start()
+        # The run's own session, waiting on the table's lock.
+        _until(lambda: [pid for pid, waiting in _sessions(pg_config, ours) if waiting == "Lock"])
+    except BaseException:
+        # The tests' own cleanup starts only once this returns: without this the lock stayed
+        # held and the run blocked, and the next test's reset of the database waited on both.
+        _let_the_run_end(blocker, worker)
+        raise
     return ids, blocker, ours, worker, outcome
+
+
+def _let_the_run_end(blocker, worker):
+    try:
+        blocker.rollback()
+    finally:
+        blocker.close()
+        if worker.is_alive():
+            worker.join(30)
 
 
 def _room(control_plane, pipeline_id):
@@ -217,9 +233,7 @@ def test_a_canceled_run_holds_its_place_for_as_long_as_its_call_cannot_be_stoppe
         assert _room(control_plane, ids.waiting_pipeline) is False, "the place was given up under an open session"
         assert left == []
     finally:
-        blocker.rollback()
-        blocker.close()
-        worker.join(30)
+        _let_the_run_end(blocker, worker)
 
     assert not worker.is_alive()
     assert "error" not in outcome, outcome.get("error")
@@ -249,6 +263,4 @@ def test_a_canceled_runs_blocked_query_is_stopped_and_its_place_given_up_after_i
         assert _sessions(pg_config, ours) == []
         assert _room(control_plane, ids.waiting_pipeline) is True
     finally:
-        blocker.rollback()
-        blocker.close()
-        worker.join(30)
+        _let_the_run_end(blocker, worker)
