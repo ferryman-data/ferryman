@@ -9,6 +9,7 @@ from ferryman.db.models.audit import AuditEvent
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.enums import TERMINAL_RUN_STATUSES
+from ferryman.run_limits import holding
 
 PURGE_BATCH = 1000
 
@@ -48,6 +49,9 @@ def purge_runs(session: Session, cutoff: datetime, limit: int = PURGE_BATCH) -> 
             PipelineRun.queued_at < cutoff,
             PipelineRun.status.in_(list(TERMINAL_RUN_STATUSES)),
             ~sa.exists().where(protected.c.id == PipelineRun.id),
+            # Ended, and its worker not yet let go: the row is what keeps another run off its
+            # connections.
+            sa.or_(PipelineRun.releasing_until.is_(None), ~holding()),
         )
         .limit(limit)
     ).all()

@@ -42,6 +42,7 @@ class BatchWorker:
         self._poll_interval = poll_interval_seconds
         self._shutdown = shutdown_flag
         self._progress = progress
+        self._claimed_token: uuid.UUID | None = None
 
     def run(self) -> None:
         while not self._shutdown.is_set():
@@ -60,7 +61,7 @@ class BatchWorker:
         run_id = self._try_claim_next_run()
         if run_id is not None:
             with BUSY.track_inprogress():
-                self._executor.execute(run_id)
+                self._executor.execute(run_id, self._claimed_token)
 
     def _try_claim_next_run(self) -> uuid.UUID | None:
         now = datetime.now(timezone.utc)
@@ -93,10 +94,11 @@ class BatchWorker:
             if not has_room(self._session, pipeline_id):
                 self._session.rollback()
                 return False
+            token = uuid.uuid4()
             result = self._session.execute(
                 sa.update(PipelineRun)
                 .where(PipelineRun.id == run_id, PipelineRun.status == RunStatus.QUEUED)
-                .values(status=RunStatus.CLAIMED, worker_id=self._worker_id, claim_token=uuid.uuid4())
+                .values(status=RunStatus.CLAIMED, worker_id=self._worker_id, claim_token=token)
             )
             if rows_changed(result) != 1:
                 self._session.rollback()
@@ -112,6 +114,8 @@ class BatchWorker:
             self._session.flush()
 
             self._session.commit()
+            # For the executor: a run canceled before it reads the row has no token left there.
+            self._claimed_token = token
             return True
         except IntegrityError:
             self._session.rollback()

@@ -16,6 +16,7 @@ from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.run_claim import RunClaim
 from ferryman.db.session import rows_changed
 from ferryman.enums import ACTIVE_RUN_STATUSES, RunStatus
+from ferryman.run_limits import hold
 
 _STOP_TIMEOUT_SECONDS = 10
 log = logging.getLogger(__name__)
@@ -46,7 +47,11 @@ class ClaimHeartbeat:
         timeout_message: str = "",
         on_timeout: Callable[[], None] | None = None,
         on_lost: Callable[[], None] | None = None,
+        release_hold_seconds: float | None = None,
     ) -> None:
+        # How long a run this expires still counts against its connections' limits, unless its
+        # executor lets go first (the stale-claim threshold; None: not at all).
+        self._release_hold = release_hold_seconds
         self._engine = engine
         self._on_beat = on_beat
         self._deadline = deadline
@@ -108,6 +113,7 @@ class ClaimHeartbeat:
         # blocked in a call that never returns. Fenced like every write to the run, and it
         # revokes the token and the claim as a cancel does: the stuck thread's later writes
         # stop matching, and the pipeline is free for its retry at once.
+        now = datetime.now(timezone.utc)
         with Session(self._engine) as session:
             result = session.execute(
                 sa.update(PipelineRun)
@@ -118,8 +124,9 @@ class ClaimHeartbeat:
                 )
                 .values(
                     status=RunStatus.FAILED,
-                    completed_at=datetime.now(timezone.utc),
+                    completed_at=now,
                     error_message=self._timeout_message,
+                    **hold(now, self._release_hold),
                     claim_token=None,
                     worker_id=None,
                 )

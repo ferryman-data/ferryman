@@ -217,6 +217,54 @@ def test_expire_fails_the_run_and_revokes_its_claim(file_engine):
     assert (status, message, claim_token, claim) == (RunStatus.FAILED, "too long", None, None)
 
 
+def _releasing_until(engine, run_id):
+    with Session(engine) as s:
+        until = s.get(PipelineRun, run_id).releasing_until
+    return until if until is None or until.tzinfo else until.replace(tzinfo=timezone.utc)
+
+
+def test_expire_keeps_the_runs_place_for_as_long_as_it_is_told(file_engine):
+    # The run's thread may be blocked in a call that outlives this: until it has let go, the run
+    # still counts against its connections' limits (#478).
+    token = uuid.uuid4()
+    run_id = _claimed_run(file_engine, token)
+    hb = ClaimHeartbeat(file_engine, run_id, token, interval_seconds=60, release_hold_seconds=600)
+    before = datetime.now(timezone.utc)
+
+    assert hb.expire() is True
+
+    until = _releasing_until(file_engine, run_id)
+    assert before + timedelta(seconds=600) <= until <= datetime.now(timezone.utc) + timedelta(seconds=600)
+
+
+def test_expire_records_whose_hold_it_is(file_engine):
+    token = uuid.uuid4()
+    run_id = _claimed_run(file_engine, token)
+
+    assert ClaimHeartbeat(file_engine, run_id, token, interval_seconds=60, release_hold_seconds=600).expire()
+
+    with Session(file_engine) as s:
+        assert s.get(PipelineRun, run_id).releasing_token == token
+
+
+def test_expire_holds_no_place_when_told_no_time(file_engine):
+    token = uuid.uuid4()
+    run_id = _claimed_run(file_engine, token)
+
+    assert ClaimHeartbeat(file_engine, run_id, token, interval_seconds=60).expire() is True
+
+    assert _releasing_until(file_engine, run_id) is None
+
+
+def test_expire_stamps_nothing_on_a_run_it_does_not_own(file_engine):
+    run_id = _claimed_run(file_engine, uuid.uuid4())
+    hb = ClaimHeartbeat(file_engine, run_id, uuid.uuid4(), interval_seconds=60, release_hold_seconds=600)
+
+    assert hb.expire() is False
+
+    assert _releasing_until(file_engine, run_id) is None
+
+
 def test_expire_out_of_retries_raises_the_alert_in_the_same_commit(file_engine):
     from ferryman.db.models.alert import AlertDelivery
 

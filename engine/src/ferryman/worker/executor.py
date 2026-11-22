@@ -50,6 +50,7 @@ from ferryman.errors import PipelineConfigError
 from ferryman.logs import bind_log_context, log_context
 from ferryman.ops import Progress
 from ferryman.records import Record
+from ferryman.run_limits import let_go
 from ferryman.secrets import EnvSecretResolver, SecretResolver, resolve_connection
 from ferryman.slots import unused_slots
 from ferryman.worker.heartbeat import ClaimHeartbeat, owns_run
@@ -182,7 +183,11 @@ class RunExecutor:
         shutdown: ShutdownFlag | None = None,
         progress: Progress | None = None,
         run_timeout_seconds: float | None = None,
+        stale_claim_threshold_seconds: float | None = None,
     ) -> None:
+        # How long a run expired at its time limit keeps its place under its connections' limits,
+        # unless this executor lets go first (_let_go).
+        self._release_hold = stale_claim_threshold_seconds
         self._session = session
         self._registry = registry
         self._worker_id = worker_id
@@ -193,11 +198,13 @@ class RunExecutor:
         self._progress = progress
         self._run_timeout = run_timeout_seconds
 
-    def execute(self, run_id: uuid.UUID) -> None:
+    def execute(self, run_id: uuid.UUID, claim_token: uuid.UUID | None = None) -> None:
+        # claim_token: the claim this execution runs under, as the worker took it. The row no
+        # longer has it once the run is canceled.
         with log_context(run_id=run_id):
-            self._execute(run_id)
+            self._execute(run_id, claim_token)
 
-    def _execute(self, run_id: uuid.UUID) -> None:
+    def _execute(self, run_id: uuid.UUID, claimed: uuid.UUID | None = None) -> None:
         run = self._session.get(PipelineRun, run_id)
         if run is None:
             self._session.execute(sa.delete(RunClaim).where(RunClaim.run_id == run_id))
@@ -212,6 +219,15 @@ class RunExecutor:
         if token is None:
             # Cancel and the stale-claim sweep clear the token, and `claim_token = NULL`
             # would match it, so every fenced write below would resurrect the run.
+            # A cancel that came between the claim and here kept the run's place under its
+            # connections' limits for a worker with nothing open: give it up at once.
+            self._give_up_place(run_id, claimed)
+            return
+        if claimed is not None and token != claimed:
+            # Taken back and claimed again by another worker before this one got here: the row's
+            # token is that claim's. Run under it, this execution would fence its writes on, and
+            # at its end give up the hold of, a claim that is not its own. It opens nothing.
+            log.info("Run not started: another worker has claimed it since")
             return
         log.info("Run started (attempt %d)", run.attempt)
         pipeline = self._session.get(Pipeline, run.pipeline_id)
@@ -244,6 +260,7 @@ class RunExecutor:
                 ),
                 on_timeout=lambda: _cancel_calls(connectors),
                 on_lost=lambda: _cancel_calls(connectors),
+                release_hold_seconds=self._release_hold,
             )
             heartbeat.start()
 
@@ -600,15 +617,18 @@ class RunExecutor:
                 log.info("Run finished: %s after %.1fs", outcome, elapsed)
             if heartbeat is not None:
                 heartbeat.stop()
+            closed = True
             if source is not None:
                 try:
                     source.close()
                 except Exception:
+                    closed = False
                     log.warning("Run %s: could not close the source connection", run_id, exc_info=True)
             if destination is not None:
                 try:
                     destination.close()
                 except Exception:
+                    closed = False
                     log.warning("Run %s: could not close the destination connection", run_id, exc_info=True)
             try:
                 self._session.rollback()
@@ -622,6 +642,33 @@ class RunExecutor:
                     run_id,
                     exc_info=True,
                 )
+            # A run ended from outside this thread (canceled, or expired at its time limit) kept
+            # its place under its connections' limits: only here, with both connectors closed, is
+            # the database let go of. Not for a run this thread ended itself, which was never held
+            # so (a hand-back that found the claim revoked was, and matching the claim's token
+            # makes it nothing for one that wasn't); and not after a close that failed, which may
+            # have left a session open.
+            if not finished and closed:
+                self._give_up_place(run_id, token)
+
+    def _give_up_place(self, run_id: uuid.UUID, token: uuid.UUID | None) -> None:
+        if token is None:
+            return
+        try:
+            self._let_go(run_id, token)
+        except Exception:
+            log.warning(
+                "Run %s: could not give up its place under its connections' limits; it runs out by itself",
+                run_id,
+                exc_info=True,
+            )
+            self._session.rollback()
+
+    def _let_go(self, run_id: uuid.UUID, token: uuid.UUID) -> None:
+        # Matched on the claim that was ended, kept beside the hold: the row's own token is
+        # cleared, and a later claim's hold on this row is that claim's to give up.
+        let_go(self._session, run_id, token)
+        self._session.commit()
 
     def _stop_if_shutting_down(self) -> None:
         if self._shutdown is not None and self._shutdown.is_set():

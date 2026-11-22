@@ -212,3 +212,67 @@ def test_room_is_what_every_limited_connection_has_left(session, tenant):
     session.execute(sa.update(PipelineRun).where(PipelineRun.id == on_destination.id).values(status=RunStatus.FAILED))
     session.commit()
     assert has_room(session, p.id) is True
+
+
+def _released(session, tenant, source, destination, status, until):
+    run = _run(session, tenant, source, destination, status)
+    session.execute(sa.update(PipelineRun).where(PipelineRun.id == run.id).values(releasing_until=until))
+    session.commit()
+    return run
+
+
+@pytest.mark.parametrize("status", [RunStatus.CANCELED, RunStatus.FAILED])
+def test_a_run_ended_from_outside_keeps_its_place_until_its_worker_lets_go(status, session, tenant, dest_config):
+    # Canceled, or expired at its time limit: its worker is only asked to stop, and still holds
+    # the connection (#478).
+    source = _connection(session, tenant, limit=1)
+    _released(session, tenant, source, dest_config, status, datetime.now(timezone.utc) + timedelta(minutes=5))
+    waiting = _run(session, tenant, source, dest_config)
+
+    assert _startable(session) == set()
+    assert held(session, [source.id]) == {source.id: 1}
+    assert has_room(session, waiting.pipeline_id) is False
+
+
+def test_the_place_is_free_once_the_worker_has_let_go(session, tenant, dest_config):
+    source = _connection(session, tenant, limit=1)
+    ended = _released(
+        session, tenant, source, dest_config, RunStatus.CANCELED, datetime.now(timezone.utc) + timedelta(minutes=5)
+    )
+    waiting = _run(session, tenant, source, dest_config)
+
+    session.execute(sa.update(PipelineRun).where(PipelineRun.id == ended.id).values(releasing_until=None))
+    session.commit()
+
+    assert _startable(session) == {waiting.id}
+    assert held(session, [source.id]) == {source.id: 0}
+
+
+def test_a_hold_nobody_let_go_of_runs_out(session, tenant, dest_config):
+    # Its worker died, or its call never returns: the place is not held for good.
+    source = _connection(session, tenant, limit=1)
+    _released(
+        session, tenant, source, dest_config, RunStatus.CANCELED, datetime.now(timezone.utc) - timedelta(seconds=1)
+    )
+    waiting = _run(session, tenant, source, dest_config)
+
+    assert _startable(session) == {waiting.id}
+    assert held(session, [source.id]) == {source.id: 0}
+    assert has_room(session, waiting.pipeline_id) is True
+
+
+def test_a_releasing_run_on_one_connection_for_both_ends_counts_once(session, tenant):
+    both = _connection(session, tenant, limit=2, both=True)
+    _released(session, tenant, both, both, RunStatus.CANCELED, datetime.now(timezone.utc) + timedelta(minutes=5))
+
+    assert held(session, [both.id]) == {both.id: 1}
+
+
+def test_a_held_run_and_a_releasing_one_count_together(session, tenant, dest_config):
+    source = _connection(session, tenant, limit=2)
+    _run(session, tenant, source, dest_config, RunStatus.RUNNING)
+    _released(session, tenant, source, dest_config, RunStatus.FAILED, datetime.now(timezone.utc) + timedelta(minutes=5))
+    _run(session, tenant, source, dest_config)
+
+    assert held(session, [source.id]) == {source.id: 2}
+    assert _startable(session) == set()

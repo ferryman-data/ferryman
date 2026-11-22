@@ -78,10 +78,30 @@ def test_worker_claims_queued_run(session, tenant):
     claim = session.scalar(sa.select(RunClaim).where(RunClaim.run_id == run.id))
     assert claim is not None
     assert claim.worker_id == "batch-worker-0"
-    executor.execute.assert_called_once_with(run.id)
+    executor.execute.assert_called_once()
+    assert executor.execute.call_args.args[0] == run.id
     session.refresh(run)
     assert run.status == RunStatus.CLAIMED
     assert run.worker_id == "batch-worker-0"
+
+
+def test_worker_tells_the_executor_which_claim_it_runs_under(session, tenant):
+    # So an execution that finds its run already canceled can give up that claim's hold, and no
+    # other's.
+    pipeline, run = _seed_queued_run(session, tenant)
+    executor = MagicMock()
+    seen = {}
+    executor.execute.side_effect = lambda run_id, token: seen.update(
+        token=token, row=session.scalar(sa.select(PipelineRun.claim_token).where(PipelineRun.id == run_id))
+    )
+    worker = BatchWorker(
+        session=session, executor=executor, worker_id="w", poll_interval_seconds=0, shutdown_flag=ShutdownFlag()
+    )
+
+    worker.run_once()
+
+    assert seen["token"] is not None
+    assert seen["token"] == seen["row"]
 
 
 def test_each_claim_gets_a_fresh_token(session, tenant):
@@ -117,7 +137,8 @@ def test_worker_run_loop_processes_one_iteration(session, tenant):
 
     worker.run()
 
-    executor.execute.assert_called_once_with(run.id)
+    executor.execute.assert_called_once()
+    assert executor.execute.call_args.args[0] == run.id
     session.refresh(run)
     assert run.status == RunStatus.CLAIMED
 
@@ -241,7 +262,7 @@ def test_the_busy_gauge_is_one_while_a_run_executes_and_zero_after(session, tena
     _seed_queued_run(session, tenant)
     seen = []
     executor = MagicMock()
-    executor.execute.side_effect = lambda run_id: seen.append(REGISTRY.get_sample_value("ferryman_worker_busy"))
+    executor.execute.side_effect = lambda run_id, token: seen.append(REGISTRY.get_sample_value("ferryman_worker_busy"))
     worker = BatchWorker(
         session=session,
         executor=executor,
@@ -399,3 +420,63 @@ def test_the_claim_refuses_a_run_whose_connection_filled_since_the_candidates_we
     assert _worker(session)._attempt_claim(late.id, late.pipeline_id) is False
     assert _status(session, late) == RunStatus.QUEUED
     assert session.scalar(sa.select(RunClaim).where(RunClaim.run_id == late.id)) is None
+
+
+def test_worker_leaves_a_canceled_runs_place_until_its_worker_has_let_go(session, tenant, dest_config):
+    # Canceled while a worker held it: that worker still has the connection open (#478).
+    source = _limited_connection(session, tenant, 1)
+    canceled = _run_on(session, tenant, source, dest_config, RunStatus.CANCELED)
+    canceled.releasing_until = datetime.now(timezone.utc) + timedelta(minutes=10)
+    session.commit()
+    waiting = _run_on(session, tenant, source, dest_config)
+    worker = _worker(session)
+
+    assert worker._try_claim_next_run() is None
+    assert worker._attempt_claim(waiting.id, waiting.pipeline_id) is False
+
+    session.execute(sa.update(PipelineRun).where(PipelineRun.id == canceled.id).values(releasing_until=None))
+    session.commit()
+    assert worker._try_claim_next_run() == waiting.id
+
+
+def test_a_run_canceled_between_its_claim_and_its_start_gives_its_place_up_at_once(session, tenant, dest_config):
+    # The whole path, worker to executor: the claim commits, a cancel lands before the executor
+    # reads the row, and the hold it set must not stand for the stale threshold with nothing open
+    # (Copilot's review of #480).
+    from types import SimpleNamespace
+
+    from ferryman.api.runs import cancel_run
+    from ferryman.worker.executor import RunExecutor
+
+    source = _limited_connection(session, tenant, 1)
+    first = _run_on(session, tenant, source, dest_config, age=30)
+    second = _run_on(session, tenant, source, dest_config, age=10)
+    registry = MagicMock()
+    executor = RunExecutor(session=session, registry=registry, worker_id="batch-worker-0")
+    worker = BatchWorker(
+        session=session,
+        executor=executor,
+        worker_id="batch-worker-0",
+        poll_interval_seconds=0,
+        shutdown_flag=ShutdownFlag(),
+    )
+    claim = worker._try_claim_next_run
+
+    def claim_then_cancel():
+        run_id = claim()
+        if run_id == first.id:
+            cancel_run(session, tenant.id, run_id, SimpleNamespace(label="ops@x.com"))
+            held = session.get(PipelineRun, run_id)
+            assert held.releasing_until is not None and held.releasing_token is not None
+        return run_id
+
+    worker._try_claim_next_run = claim_then_cancel
+
+    worker.run_once()
+
+    registry.get_source.assert_not_called()
+    session.expire_all()
+    canceled = session.get(PipelineRun, first.id)
+    assert (canceled.status, canceled.releasing_until, canceled.releasing_token) == (RunStatus.CANCELED, None, None)
+    # And the place is the next run's at the very next poll.
+    assert claim() == second.id
