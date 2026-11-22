@@ -85,6 +85,11 @@ def limited(session: Session, pipeline_ids: Collection[uuid.UUID]) -> dict[uuid.
     return found
 
 
+def lock_key(connection_id: uuid.UUID) -> int:
+    digest = hashlib.sha256(b"run-limit:" + connection_id.bytes).digest()
+    return int.from_bytes(digest[:8], "big", signed=True)
+
+
 def lock(session: Session, connection_ids: Iterable[uuid.UUID]) -> None:
     # Held to the end of the transaction: two claims that count one connection's runs go one after
     # the other, so the second sees the first's claim. In id order, so two claims that each need the
@@ -93,8 +98,7 @@ def lock(session: Session, connection_ids: Iterable[uuid.UUID]) -> None:
     if session.get_bind().dialect.name != "postgresql":
         return
     for connection_id in sorted(connection_ids):
-        digest = hashlib.sha256(b"run-limit:" + connection_id.bytes).digest()
-        session.execute(sa.select(sa.func.pg_advisory_xact_lock(int.from_bytes(digest[:8], "big", signed=True))))
+        session.execute(sa.select(sa.func.pg_advisory_xact_lock(lock_key(connection_id))))
 
 
 def has_room(session: Session, pipeline_id: uuid.UUID) -> bool:

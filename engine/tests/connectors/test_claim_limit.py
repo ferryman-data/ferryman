@@ -111,12 +111,33 @@ def _claim_at_once(engine, runs):
     return claimed
 
 
+def _waits_for_a_lock(engine, connection_id, waiting=1):
+    # Until that many sessions are waiting on that connection's limit lock: each claim has read its
+    # limits and stands at the lock. Bounded, so a claim that takes no lock fails the test.
+    waiters = sa.text(
+        "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted "
+        "AND ((classid::bigint << 32) | objid::bigint) = :key"
+    )
+    found = 0
+    for _ in range(500):
+        with engine.connect() as c:
+            found = c.scalar(waiters, {"key": run_limits.lock_key(connection_id)})
+        if found >= waiting:
+            return
+        time.sleep(0.02)
+    raise AssertionError(f"{found} of {waiting} claims ever waited on the connection's lock")
+
+
 def _statuses(engine, run_ids):
     with Session(engine) as s:
         return [s.get(PipelineRun, run_id).status for run_id, _ in run_ids]
 
 
 def test_workers_claiming_at_once_never_pass_the_limit(pg_config):
+    # Every claim is made to stand at the lock at once, having read its limits and with its count
+    # still to take: started together and left to chance, they sometimes went one after another
+    # and the test passed with the lock removed (the reviews of #472). Without the lock none of
+    # them ever waits, and this fails on that alone.
     engine = _engine(pg_config)
     with Session(engine) as s:
         tenant = Tenant(id=uuid.uuid4(), name=f"t-{uuid.uuid4().hex[:8]}")
@@ -124,15 +145,47 @@ def test_workers_claiming_at_once_never_pass_the_limit(pg_config):
         s.flush()
         source = _connection(s, tenant, limit=2)
         destination = _connection(s, tenant, limit=None)
-        run_ids = [_queued(s, tenant, source, destination, age) for age in range(12)]
+        run_ids = [_queued(s, tenant, source, destination, age) for age in range(8)]
+        source_id = source.id
         s.commit()
 
-    claimed = _claim_at_once(engine, run_ids)
+    claimed: list[bool] = []
+    errors: list[BaseException] = []
 
+    def claim(run):
+        try:
+            with Session(engine) as s:
+                worker = BatchWorker(
+                    session=s,
+                    executor=MagicMock(),
+                    worker_id="w",
+                    poll_interval_seconds=0,
+                    shutdown_flag=ShutdownFlag(),
+                )
+                claimed.append(worker._attempt_claim(*run))
+        except BaseException as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=claim, args=(run,)) for run in run_ids]
+    with Session(engine) as holder:
+        run_limits.lock(holder, [source_id])
+        try:
+            for t in threads:
+                t.start()
+            _waits_for_a_lock(engine, source_id, waiting=len(run_ids))
+        finally:
+            # Let go whatever happened, and see every claim out, so none is left running.
+            holder.rollback()
+            for t in threads:
+                t.join(timeout=30)
+    assert not any(t.is_alive() for t in threads), "a claim never came back"
+
+    # An answer from every claim: one that raised leaves its run queued, as a refusal does.
+    assert errors == []
+    assert sorted(claimed) == [False] * 6 + [True] * 2
     statuses = _statuses(engine, run_ids)
     assert statuses.count(RunStatus.CLAIMED) == 2, statuses
-    assert statuses.count(RunStatus.QUEUED) == 10
-    assert len(claimed) == 2
+    assert statuses.count(RunStatus.QUEUED) == 6
     engine.dispose()
 
 
@@ -162,43 +215,38 @@ def test_runs_needing_the_same_two_limited_connections_do_not_deadlock(pg_config
     engine.dispose()
 
 
-def _waits_for_a_lock(engine):
-    # Until some session is waiting on an advisory lock: the claim has read its limits and stands
-    # at the lock.
-    for _ in range(300):
-        with engine.connect() as c:
-            waiting = c.scalar(sa.text("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted"))
-        if waiting:
-            return
-        time.sleep(0.02)
-    raise AssertionError("no claim ever waited on the lock")
-
-
 def _claim_behind_a_held_lock(engine, source_id, run, meanwhile):
     # A claim that has read its limits and waits on the source's lock, which another claim holds;
     # `meanwhile` runs while it waits, then the lock is let go.
     result: list[bool] = []
+    errors: list[BaseException] = []
     with Session(engine) as holder:
         run_limits.lock(holder, [source_id])
 
         def claim():
-            with Session(engine) as s:
-                worker = BatchWorker(
-                    session=s,
-                    executor=MagicMock(),
-                    worker_id="w",
-                    poll_interval_seconds=0,
-                    shutdown_flag=ShutdownFlag(),
-                )
-                result.append(worker._attempt_claim(*run))
+            try:
+                with Session(engine) as s:
+                    worker = BatchWorker(
+                        session=s,
+                        executor=MagicMock(),
+                        worker_id="w",
+                        poll_interval_seconds=0,
+                        shutdown_flag=ShutdownFlag(),
+                    )
+                    result.append(worker._attempt_claim(*run))
+            except BaseException as exc:
+                errors.append(exc)
 
         t = threading.Thread(target=claim)
         t.start()
-        _waits_for_a_lock(engine)
-        meanwhile()
-        holder.rollback()
-    t.join(timeout=30)
+        try:
+            _waits_for_a_lock(engine, source_id)
+            meanwhile()
+        finally:
+            holder.rollback()
+            t.join(timeout=30)
     assert not t.is_alive()
+    assert errors == []
     return result[0]
 
 
