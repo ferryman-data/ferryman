@@ -398,6 +398,16 @@ describe('Connections page access', () => {
     expect(financeRow.querySelectorAll('[title]')).toHaveLength(0)
   })
 
+  it('shows the limit of a connection that has one, and nothing for one that has none', async () => {
+    const limited = { ...pg, id: 'c5', name: 'orders', max_concurrent_runs: 3 }
+    const one = { ...pg, id: 'c6', name: 'single', max_concurrent_runs: 1 }
+    vi.spyOn(api, 'listConnections').mockResolvedValue([pg, limited, one])
+    renderPage()
+    expect((await screen.findByText('orders')).closest('tr')).toHaveTextContent('At most 3 runs at once')
+    expect(screen.getByText('single').closest('tr')).toHaveTextContent('At most 1 run at once')
+    expect(screen.getByText('localhost').closest('tr')).not.toHaveTextContent(/at once/)
+  })
+
   it('says nothing about restriction when no connection is restricted', async () => {
     vi.spyOn(api, 'listConnections').mockResolvedValue([pg])
     renderPage()

@@ -1036,6 +1036,37 @@ def test_the_queue_gauges_count_active_runs_and_age_the_oldest_claimable_one(ses
     assert 120 <= _metric("ferryman_oldest_queued_run_age_seconds") < 130
 
 
+def _on_one_limited_source(session, tenant, limit):
+    held = _make_pipeline(session, tenant, name="limit-held")
+    waiting = _make_pipeline(session, tenant, name="limit-waiting")
+    waiting.source_config_id = held.source_config_id
+    session.get(Connection, held.source_config_id).max_concurrent_runs = limit
+    session.commit()
+    return held, waiting
+
+
+def test_the_queue_age_ignores_a_run_waiting_on_its_connections_limit(session, tenant):
+    # It waits on a setting the operator chose, not on workers: no number of them would start it.
+    held, waiting = _on_one_limited_source(session, tenant, limit=1)
+    _queued(session, tenant, held, age_seconds=30, status=RunStatus.RUNNING)
+    _queued(session, tenant, waiting, age_seconds=3600)
+
+    SchedulerService(session=session, stale_claim_threshold_seconds=600).observe_queue()
+
+    assert _metric("ferryman_runs_active", status="QUEUED") == 1
+    assert _metric("ferryman_oldest_queued_run_age_seconds") == 0
+
+
+def test_the_queue_age_counts_a_run_its_connections_limit_has_room_for(session, tenant):
+    held, waiting = _on_one_limited_source(session, tenant, limit=2)
+    _queued(session, tenant, held, age_seconds=30, status=RunStatus.RUNNING)
+    _queued(session, tenant, waiting, age_seconds=3600)
+
+    SchedulerService(session=session, stale_claim_threshold_seconds=600).observe_queue()
+
+    assert 3600 <= _metric("ferryman_oldest_queued_run_age_seconds") < 3610
+
+
 def test_an_empty_queue_has_no_oldest_run(session):
     SchedulerService(session=session, stale_claim_threshold_seconds=600).observe_queue()
     assert _metric("ferryman_oldest_queued_run_age_seconds") == 0

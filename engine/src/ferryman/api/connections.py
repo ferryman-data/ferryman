@@ -9,7 +9,7 @@ from sqlalchemy import delete as sa_delete
 from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 
-from ferryman import cloud
+from ferryman import cloud, run_limits
 from ferryman.api.cloud_credentials import can_attach
 from ferryman.api.connection_access import check_access_roles, require_use
 from ferryman.api.places import (
@@ -176,6 +176,7 @@ def _serialize(row, credential: CloudCredential | None = None) -> dict:
         "server": server,
         "namespace": namespace,
         "access_roles": row.access_roles,
+        "max_concurrent_runs": row.max_concurrent_runs,
         "cloud_credential": (
             {"id": str(credential.id), "name": credential.name, "provider": credential.provider}
             if credential is not None
@@ -235,6 +236,7 @@ def create_connection(session, fernet, actor: Principal, payload) -> dict:
         is_destination="destination" in connectors,
         access_roles=check_access_roles(session, tenant_id, payload.access_roles),
         cloud_credential_id=credential.id if credential else None,
+        max_concurrent_runs=payload.max_concurrent_runs,
     )
     session.add(row)
     with _named(session, row.name):
@@ -285,6 +287,15 @@ def update_connection(session, fernet, actor: Principal, conn_id, payload, dry_r
     row = _find_row(session, tenant_id, conn_id, lock=True)
     # Again, on the row as locked: the route checked it before an edit restricting it committed.
     require_use(session, actor, conn_id)
+    new_limit = (
+        "max_concurrent_runs" in payload.model_fields_set and payload.max_concurrent_runs != row.max_concurrent_runs
+    )
+    if new_limit:
+        # The lock a claim counts under, held to the commit or rollback: a claim that read the old
+        # limit commits before this does, and none reads a limit this is about to replace. Taken
+        # here, before anything below touches a run: a claim holds it and then updates its run, so
+        # a save that canceled a run first and asked for it second would deadlock with one.
+        run_limits.lock(session, [row.id])
     roles = payload.roles if payload.roles is not None else row.roles
     for role in set(row.roles) - set(roles):
         in_use = _pipelines_using(session, role, row.id)
@@ -362,6 +373,10 @@ def update_connection(session, fernet, actor: Principal, conn_id, payload, dry_r
         row.cloud_credential_id = credential.id if credential else None
         if "access_roles" in payload.model_fields_set:
             row.access_roles = check_access_roles(session, tenant_id, payload.access_roles, row.access_roles)
+        # Not a setting of where it points: it moves no pipeline and needs no secret again. It
+        # applies to the next claim, and stops no run already going.
+        if new_limit:
+            row.max_concurrent_runs = payload.max_concurrent_runs
         _drop_unreferenced_secrets(session, tenant_id, replaced)
         _check_new_places(session, row, connectors, moving)
         # The clock runs are queued by (database_now): since_move compares the two.

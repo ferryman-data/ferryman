@@ -162,3 +162,81 @@ def test_a_move_s_lock_does_not_hold_up_a_run_being_queued(pg_config):
             queuer.join(15)
     assert queued, f"the run's insert waited for the move's lock: {outcome}"
     engine.dispose()
+
+
+def test_a_save_that_moves_and_changes_the_limit_holds_no_run_while_it_waits_for_the_limits_lock(pg_config):
+    # A worker's claim holds the connection's limit lock, then updates its run. The save canceled
+    # the moved pipeline's waiting retry (holding that run's row) and only then asked for the limit
+    # lock: with the retry come due, a worker claiming it held the lock and waited for the row, and
+    # Postgres aborted one of the two (Copilot's review of #472). The save now takes the limit lock
+    # before it touches a run.
+    import time
+    from datetime import datetime, timedelta, timezone
+
+    from ferryman import run_limits
+    from ferryman.db.models.pipeline_run import PipelineRun
+    from ferryman.enums import RunStatus
+
+    engine = sa.create_engine(
+        f"postgresql+psycopg2://{pg_config['user']}:{pg_config['password']}"
+        f"@{pg_config['host']}:{pg_config['port']}/{pg_config['dbname']}"
+    )
+    Base.metadata.create_all(engine)
+    tenant_id, dst_id, pipeline_id = _seed(engine)
+    with Session(engine) as s:
+        s.get(Connection, dst_id).max_concurrent_runs = 2
+        retry = PipelineRun(
+            id=uuid.uuid4(),
+            tenant_id=tenant_id,
+            pipeline_id=pipeline_id,
+            status=RunStatus.QUEUED,
+            attempt=2,
+            scheduled_for=datetime.now(timezone.utc) + timedelta(hours=1),
+        )
+        s.add(retry)
+        s.commit()
+        retry_id = retry.id
+    actor = Principal(
+        kind="user",
+        id=uuid.uuid4(),
+        tenant_id=tenant_id,
+        name="admin",
+        permissions=frozenset({"connections:use", "connections:update", "pipelines:update"}),
+    )
+    payload = ConnectionUpdate(
+        name="d", config={**_CONFIG, "host": "elsewhere", "password": "s3cret"}, max_concurrent_runs=1
+    )
+    fernet = build_fernet(Fernet.generate_key().decode())
+    outcome: dict = {}
+
+    def save():
+        try:
+            with Session(engine) as s:
+                outcome["result"] = connections_service.update_connection(s, fernet, actor, dst_id, payload)
+        except BaseException as exc:  # reported through the assertions below
+            outcome["error"] = exc
+
+    claim = Session(engine)
+    run_limits.lock(claim, [dst_id])
+    saver = threading.Thread(target=save)
+    saver.start()
+    try:
+        for _ in range(300):
+            with engine.connect() as c:
+                if c.scalar(sa.text("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted")):
+                    break
+            time.sleep(0.02)
+        else:
+            raise AssertionError(f"the save never waited for the limit's lock: {outcome}")
+        # What the claim does next, holding the lock: it must not find the save on its run.
+        claim.execute(sa.select(PipelineRun.id).where(PipelineRun.id == retry_id).with_for_update(nowait=True))
+        claim.rollback()
+    finally:
+        claim.close()
+        saver.join(15)
+
+    assert "error" not in outcome, outcome.get("error")
+    with Session(engine) as s:
+        assert s.get(Connection, dst_id).max_concurrent_runs == 1
+        assert s.get(PipelineRun, retry_id).status == RunStatus.CANCELED
+    engine.dispose()

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react'
 import {
   api,
   type AccessRole,
@@ -12,6 +12,7 @@ import {
   type JsonSchemaProp,
 } from '../api/client'
 import { PROVIDER_NAMES } from '../lib/cloud'
+import { MAX_CONCURRENT_RUNS } from '../lib/runs'
 import ConfirmDialog from './ConfirmDialog'
 import ConnectorIcon from './ConnectorIcon'
 import FieldHelp from './FieldHelp'
@@ -101,6 +102,15 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
   // and the roles ticked.
   const [restricted, setRestricted] = useState(existing?.access_roles != null)
   const [accessRoles, setAccessRoles] = useState<string[]>(existing?.access_roles ?? [])
+  // The limit on runs at once, as typed: empty is no limit.
+  const [runLimit, setRunLimit] = useState(
+    existing?.max_concurrent_runs != null ? String(existing.max_concurrent_runs) : '',
+  )
+  // Text the browser could not read as a number: a number field hands that over as empty, which
+  // would otherwise save as no limit while the field still shows what was typed.
+  const [runLimitUnread, setRunLimitUnread] = useState(false)
+  const runLimitHintId = useId()
+  const runLimitErrorId = useId()
   const [roleOptions, setRoleOptions] = useState<AccessRole[] | null>(null)
   const [roleOptionsError, setRoleOptionsError] = useState<string | null>(null)
   // A password, or one of the organization's cloud credentials, for a connector that can take
@@ -193,6 +203,7 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
     setInitialConfig(cfg)
     setRestricted(existing.access_roles != null)
     setAccessRoles(existing.access_roles ?? [])
+    setRunLimit(existing.max_concurrent_runs != null ? String(existing.max_concurrent_runs) : '')
     setInitDone(true)
     /* eslint-enable react-hooks/set-state-in-effect */
   }, [existing, catalog, initDone])
@@ -233,11 +244,17 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
     if (props[k]?.['x-secret'] && keptSecret(k)) return false // existing secret kept
     return true
   })
+  // Empty, or a whole number the API takes.
+  const runLimitFits =
+    !runLimitUnread &&
+    (runLimit === '' ||
+      (/^\d+$/.test(runLimit) && Number(runLimit) >= 1 && Number(runLimit) <= MAX_CONCURRENT_RUNS))
   const canSubmit =
     Boolean(connector) &&
     Boolean(name.trim()) &&
     missingRequired.length === 0 &&
-    (!byCloud || Boolean(credentialId))
+    (!byCloud || Boolean(credentialId)) &&
+    runLimitFits
 
   // Why the form can't be saved yet, on the line under its buttons, as the wizard says it.
   const why = !connector
@@ -248,7 +265,9 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
         ? `Fill in ${props[missingRequired[0]]?.title ?? missingRequired[0]}.`
         : byCloud && !credentialId
           ? 'Choose a cloud credential.'
-          : null
+          : !runLimitFits
+            ? 'Correct Runs at once.'
+            : null
 
   const save = async () => {
     setError(null)
@@ -268,11 +287,12 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
       built[key] = prop.type === 'integer' || prop.type === 'number' ? Number(raw) : raw
     }
     const access_roles = restricted ? accessRoles : null
+    const max_concurrent_runs = runLimit === '' ? null : Number(runLimit)
     const signInWith = offersCloud ? { cloud_credential_id: byCloud ? credentialId : null } : {}
     try {
       const roles = ROLES_OF[role]
       if (editing && existing) {
-        const body = { name, roles, config: built, access_roles, ...signInWith }
+        const body = { name, roles, config: built, access_roles, max_concurrent_runs, ...signInWith }
         // A change that moves pipelines restarts them from the beginning: the server says which,
         // and the save waits for a confirmation that names them. The save sends the pipelines
         // confirmed (none, here), so one that would restart others is refused, not done.
@@ -284,7 +304,15 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
         }
         onCreated(await api.updateConnection(existing.id, { ...body, confirmed_restarts: [] }))
       } else {
-        await api.createConnection({ name, roles, connector, config: built, access_roles, ...signInWith })
+        await api.createConnection({
+          name,
+          roles,
+          connector,
+          config: built,
+          access_roles,
+          max_concurrent_runs,
+          ...signInWith,
+        })
         onCreated()
       }
     } catch (err) {
@@ -703,6 +731,35 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
               </div>
             )}
           </fieldset>
+          <div className="form-section">Load</div>
+          <div className="field">
+            <label>
+              Runs at once
+              <input
+                className="short"
+                type="number"
+                inputMode="numeric"
+                min={1}
+                max={MAX_CONCURRENT_RUNS}
+                step={1}
+                value={runLimit}
+                aria-describedby={runLimitFits ? runLimitHintId : `${runLimitHintId} ${runLimitErrorId}`}
+                aria-invalid={!runLimitFits || undefined}
+                onChange={(e) => setRunLimit(e.target.value)}
+                onInput={(e) => setRunLimitUnread(e.currentTarget.validity.badInput)}
+              />
+            </label>
+            <FieldHelp
+              id={runLimitHintId}
+              text="The most runs that use this connection at one time. Empty: no limit."
+            />
+            {!runLimitFits && (
+              <p className="error small" role="alert" id={runLimitErrorId}>
+                Enter a whole number from 1 to {MAX_CONCURRENT_RUNS.toLocaleString('en-US')}, or leave it
+                empty for no limit.
+              </p>
+            )}
+          </div>
           {editing && (
             <p className="muted small">
               Pointing it somewhere else (another server, database, schema or container) restarts the

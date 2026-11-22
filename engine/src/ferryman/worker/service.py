@@ -12,6 +12,7 @@ from ferryman.db.models.run_claim import RunClaim
 from ferryman.db.session import rows_changed
 from ferryman.enums import RunStatus
 from ferryman.ops import Progress
+from ferryman.run_limits import has_room, may_start
 from ferryman.worker.executor import RunExecutor
 from ferryman.worker.signals import ShutdownFlag, sleep_unless_stopping
 
@@ -63,27 +64,35 @@ class BatchWorker:
 
     def _try_claim_next_run(self) -> uuid.UUID | None:
         now = datetime.now(timezone.utc)
-        candidate_ids = self._session.scalars(
-            sa.select(PipelineRun.id)
+        # Runs a connection's limit holds back are left out here, so they never fill the ten and
+        # hide a run that could start; _attempt_claim decides, under the connections' lock.
+        candidates = self._session.execute(
+            sa.select(PipelineRun.id, PipelineRun.pipeline_id)
             .where(
                 PipelineRun.status == RunStatus.QUEUED,
                 sa.or_(
                     PipelineRun.scheduled_for.is_(None),
                     PipelineRun.scheduled_for <= now,
                 ),
+                may_start(),
             )
             .order_by(PipelineRun.queued_at.asc())
             .limit(10)
         ).all()
 
-        for run_id in candidate_ids:
-            if self._attempt_claim(run_id):
+        for run_id, pipeline_id in candidates:
+            if self._attempt_claim(run_id, pipeline_id):
                 return run_id
 
         return None
 
-    def _attempt_claim(self, run_id: uuid.UUID) -> bool:
+    def _attempt_claim(self, run_id: uuid.UUID, pipeline_id: uuid.UUID) -> bool:
         try:
+            # Before the UPDATE, in its transaction: the lock is what makes the count the rule, and
+            # the commit or rollback below lets it go.
+            if not has_room(self._session, pipeline_id):
+                self._session.rollback()
+                return False
             result = self._session.execute(
                 sa.update(PipelineRun)
                 .where(PipelineRun.id == run_id, PipelineRun.status == RunStatus.QUEUED)

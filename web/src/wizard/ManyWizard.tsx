@@ -198,6 +198,12 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
 
   const destConn = connections.find((c) => c.id === destConnId)
   const destConnector = connectors.find((c) => c.role === 'destination' && c.name === destConn?.connector)
+  // The most first runs that go at once: the smaller of the two connections' limits, null when
+  // neither has one and only the workers bound it.
+  const limits = [sourceConn?.max_concurrent_runs, destConn?.max_concurrent_runs].filter(
+    (n): n is number => n != null,
+  )
+  const atATime = limits.length > 0 ? Math.min(...limits) : null
   const targetSchema = destConnector?.target_schema
   const destNsInfo = destConnector?.namespace
   const destFixedNs = destNsInfo ? fixedNamespace(destConn) : ''
@@ -1090,7 +1096,7 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
             <p className="muted small">
               {readyRows.length === 1
                 ? '1 first run will queue as soon as the pipeline is created, and run when a worker is free.'
-                : `${readyRows.length.toLocaleString('en-US')} first runs will queue as soon as the pipelines are created, and run as workers are free.`}
+                : `${readyRows.length.toLocaleString('en-US')} first runs will queue as soon as the pipelines are created, and run ${atATime === null ? 'as workers are free' : `at most ${atATime.toLocaleString('en-US')} at a time`}.`}
             </p>
           )}
         </>

@@ -103,3 +103,6 @@ ACTIVE_RUN_STATUSES = frozenset(
         RunStatus.MERGING,
     }
 )
+
+# The active runs a worker has claimed: what a connection's limit counts. A queued run holds nothing.
+HELD_RUN_STATUSES = ACTIVE_RUN_STATUSES - {RunStatus.QUEUED}

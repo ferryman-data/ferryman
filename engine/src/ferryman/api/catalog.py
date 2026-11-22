@@ -42,7 +42,7 @@ _DESCRIPTIONS = {
         "MANUAL": "Run only when triggered manually.",
     },
     "run_status": {
-        "QUEUED": "Waiting for a worker to pick it up.",
+        "QUEUED": "Waiting for a worker, or for room under its connection's limit.",
         "CLAIMED": "A worker has claimed it, not started yet.",
         "RUNNING": "Extracting from the source.",
         "STAGED": "Extracted; writing to the destination.",

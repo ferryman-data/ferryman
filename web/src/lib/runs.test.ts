@@ -11,6 +11,7 @@ import {
   shortWhen,
   statusClass,
   statusLabel,
+  waitingLine,
 } from './runs'
 import { VIEWER_CLOCK } from './clock'
 
@@ -228,5 +229,39 @@ describe('relativeTime', () => {
 
   it('dashes a missing time', () => {
     expect(relativeTime(null, now)).toBe('—')
+  })
+})
+
+describe('waitingLine', () => {
+  it('names the connection a queued run waits on', () => {
+    expect(
+      waitingLine(
+        run({
+          status: 'QUEUED',
+          waiting_on: { connection_id: 'c', connection_name: 'Orders DB', limit: 2 },
+        }),
+      ),
+    ).toBe('Waiting: Orders DB runs at most 2 at once')
+  })
+
+  it('says only the limit when the connection is not named', () => {
+    expect(
+      waitingLine(
+        run({ status: 'QUEUED', waiting_on: { connection_id: null, connection_name: null, limit: 1 } }),
+      ),
+    ).toBe('Waiting: its connection runs at most 1 at once')
+  })
+
+  it('groups the digits of a large limit', () => {
+    expect(
+      waitingLine(
+        run({ status: 'QUEUED', waiting_on: { connection_id: 'c', connection_name: 'wh', limit: 1000 } }),
+      ),
+    ).toBe('Waiting: wh runs at most 1,000 at once')
+  })
+
+  it('says nothing for a run that waits on nothing', () => {
+    expect(waitingLine(run({ status: 'QUEUED', waiting_on: null }))).toBeNull()
+    expect(waitingLine(run({ status: 'QUEUED' }))).toBeNull()
   })
 })

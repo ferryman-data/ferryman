@@ -514,6 +514,38 @@ describe('ManyWizard review', () => {
     ).toBeInTheDocument()
   })
 
+  it("says how many first runs run at a time under the connections' limits", async () => {
+    vi.mocked(api.listConnections).mockResolvedValue(
+      connections.map((c) =>
+        c.id === 's1'
+          ? { ...c, max_concurrent_runs: 4 }
+          : c.id === 'd1'
+            ? { ...c, max_concurrent_runs: 2 }
+            : c,
+      ),
+    )
+    await toReview()
+    await waitFor(() => expect(summary()).toContain('3 ready'))
+    expect(
+      screen.getByText(
+        '3 first runs will queue as soon as the pipelines are created, and run at most 2 at a time.',
+      ),
+    ).toBeInTheDocument()
+  })
+
+  it('takes the one limit there is', async () => {
+    vi.mocked(api.listConnections).mockResolvedValue(
+      connections.map((c) => (c.id === 's1' ? { ...c, max_concurrent_runs: 1 } : c)),
+    )
+    await toReview()
+    await waitFor(() => expect(summary()).toContain('3 ready'))
+    expect(
+      screen.getByText(
+        '3 first runs will queue as soon as the pipelines are created, and run at most 1 at a time.',
+      ),
+    ).toBeInTheDocument()
+  })
+
   it('says nothing about first runs for a manual schedule', async () => {
     await toReview('FULL_LOAD', 'Manual')
     await waitFor(() => expect(summary()).toContain('3 ready'))

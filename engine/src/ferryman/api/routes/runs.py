@@ -14,6 +14,12 @@ router = APIRouter()
 _STATUSES = len(RunStatus)
 
 
+def _names(actor) -> bool:
+    # Whether a waiting run may name the connection it waits on: runs:view doesn't imply seeing
+    # pipelines or the places they use (#138).
+    return "pipelines:view" in actor.permissions
+
+
 @router.get("/runs", response_model=RunPage)
 def list_runs(
     pipeline_id: uuid.UUID | None = None,
@@ -25,7 +31,9 @@ def list_runs(
     actor=Depends(require("runs:view")),
     db=Depends(get_session),
 ):
-    return svc.list_runs(db, actor.tenant_id, pipeline_id, status, limit, offset, queued_after, queued_before)
+    return svc.list_runs(
+        db, actor.tenant_id, pipeline_id, status, limit, offset, queued_after, queued_before, names=_names(actor)
+    )
 
 
 @router.get("/runs/stats", response_model=RunStatsOut)
@@ -36,7 +44,7 @@ def run_stats(actor=Depends(require("runs:view")), db=Depends(get_session)):
 # After /runs/stats, which it would otherwise take as an id.
 @router.get("/runs/{run_id}", response_model=RunOut)
 def get_run(run_id: uuid.UUID, actor=Depends(require("runs:view")), db=Depends(get_session)):
-    return svc.get_run(db, actor.tenant_id, run_id)
+    return svc.get_run(db, actor.tenant_id, run_id, names=_names(actor))
 
 
 @router.get("/pipelines/{pipeline_id}/runs", response_model=RunPage)
@@ -50,7 +58,9 @@ def list_pipeline_runs(
     actor=Depends(require("runs:view")),
     db=Depends(get_session),
 ):
-    return svc.list_pipeline_runs(db, actor.tenant_id, pipeline_id, status, limit, offset, queued_after, queued_before)
+    return svc.list_pipeline_runs(
+        db, actor.tenant_id, pipeline_id, status, limit, offset, queued_after, queued_before, names=_names(actor)
+    )
 
 
 @router.get("/pipelines/{pipeline_id}/stats", response_model=RunStatsOut)
@@ -60,7 +70,7 @@ def pipeline_stats(pipeline_id: uuid.UUID, actor=Depends(require("runs:view")), 
 
 @router.post("/pipelines/{pipeline_id}/runs", response_model=RunOut, status_code=201)
 def trigger_run(pipeline_id: uuid.UUID, actor=Depends(require("pipelines:operate")), db=Depends(get_session)):
-    out = svc.trigger_run(db, actor.tenant_id, pipeline_id)
+    out = svc.trigger_run(db, actor.tenant_id, pipeline_id, names=_names(actor))
     audit.record(db, actor, "run.trigger", "run", out["id"], None, {"pipeline_id": str(pipeline_id)})
     return out
 

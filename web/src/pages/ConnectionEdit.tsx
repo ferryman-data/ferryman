@@ -40,7 +40,7 @@ function ConnectionEditPage({ id }: { id: string | undefined }) {
       <PageState
         section={{ label: 'Connections', to: '/connections' }}
         error={error}
-        loading={<FormSkeleton className="card form form-page" fields={7} label="Loading the connection…" />}
+        loading={<FormSkeleton className="card form form-page" fields={8} label="Loading the connection…" />}
       />
     )
 

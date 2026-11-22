@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch
 
 import sqlalchemy as sa
@@ -151,7 +151,7 @@ def test_worker_does_not_reclaim_terminal_run(session, tenant):
         shutdown_flag=flag,
     )
 
-    claimed = worker._attempt_claim(run.id)
+    claimed = worker._attempt_claim(run.id, run.pipeline_id)
 
     assert claimed is False
     session.refresh(run)
@@ -271,3 +271,131 @@ def test_a_failed_loop_iteration_is_counted(session):
     ):
         worker.run()
     assert REGISTRY.get_sample_value("ferryman_worker_loop_errors_total") == before + 1
+
+
+def _worker(session):
+    return BatchWorker(
+        session=session,
+        executor=MagicMock(),
+        worker_id="batch-worker-0",
+        poll_interval_seconds=0,
+        shutdown_flag=ShutdownFlag(),
+    )
+
+
+def _limited_connection(session, tenant, limit, both=False):
+    c = Connection(
+        is_source=True,
+        is_destination=both,
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name=f"c-{uuid.uuid4().hex[:8]}",
+        connector="fake",
+        config={},
+        max_concurrent_runs=limit,
+    )
+    session.add(c)
+    session.flush()
+    return c
+
+
+def _run_on(session, tenant, source, destination, status=RunStatus.QUEUED, age=0):
+    p = Pipeline(
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name=f"p-{uuid.uuid4().hex[:8]}",
+        source_config_id=source.id,
+        destination_config_id=destination.id,
+        stream="tbl",
+        read_strategy=ReadStrategy.FULL_LOAD,
+        primary_key_columns=["id"],
+        write_mode=WriteMode.MERGE,
+        delete_strategy=DeleteStrategy.IGNORE,
+        schedule_type=ScheduleType.MANUAL,
+        status=PipelineStatus.ACTIVE,
+    )
+    session.add(p)
+    session.flush()
+    run = PipelineRun(
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        pipeline_id=p.id,
+        status=status,
+        queued_at=datetime.now(timezone.utc) - timedelta(seconds=age),
+    )
+    session.add(run)
+    session.commit()
+    return run
+
+
+def _status(session, run):
+    session.expire_all()
+    return session.get(PipelineRun, run.id).status
+
+
+def test_worker_passes_over_a_run_whose_connection_is_full(session, tenant, source_config, dest_config):
+    full = _limited_connection(session, tenant, 1)
+    _run_on(session, tenant, full, dest_config, RunStatus.RUNNING)
+    older = _run_on(session, tenant, full, dest_config, age=60)
+    newer = _run_on(session, tenant, source_config, dest_config, age=5)
+
+    assert _worker(session)._try_claim_next_run() == newer.id
+    assert _status(session, older) == RunStatus.QUEUED
+
+
+def test_worker_claims_up_to_the_limit_and_no_further(session, tenant, dest_config):
+    source = _limited_connection(session, tenant, 2)
+    runs = [_run_on(session, tenant, source, dest_config, age=age) for age in (30, 20, 10)]
+    worker = _worker(session)
+
+    claimed = [worker._try_claim_next_run() for _ in range(3)]
+
+    assert claimed == [runs[0].id, runs[1].id, None]
+    assert _status(session, runs[2]) == RunStatus.QUEUED
+
+
+def test_worker_takes_the_oldest_run_that_may_start(session, tenant, source_config, dest_config):
+    full = _limited_connection(session, tenant, 1)
+    _run_on(session, tenant, full, dest_config, RunStatus.RUNNING)
+    _run_on(session, tenant, full, dest_config, age=90)
+    _run_on(session, tenant, source_config, dest_config, age=10)
+    oldest_free = _run_on(session, tenant, source_config, dest_config, age=50)
+
+    assert _worker(session)._try_claim_next_run() == oldest_free.id
+
+
+def test_a_run_needing_two_limited_connections_waits_for_both(session, tenant, source_config, dest_config):
+    source = _limited_connection(session, tenant, 1)
+    destination = _limited_connection(session, tenant, 1, both=True)
+    on_source = _run_on(session, tenant, source, dest_config, RunStatus.RUNNING)
+    waiting = _run_on(session, tenant, source, destination)
+    worker = _worker(session)
+
+    assert worker._try_claim_next_run() is None
+
+    session.execute(sa.update(PipelineRun).where(PipelineRun.id == on_source.id).values(status=RunStatus.SUCCEEDED))
+    session.commit()
+    assert worker._try_claim_next_run() == waiting.id
+
+
+def test_lowering_a_limit_cancels_nothing(session, tenant, dest_config):
+    source = _limited_connection(session, tenant, 2)
+    running = [_run_on(session, tenant, source, dest_config, RunStatus.RUNNING) for _ in range(2)]
+    third = _run_on(session, tenant, source, dest_config)
+
+    source.max_concurrent_runs = 1
+    session.commit()
+
+    assert _worker(session)._try_claim_next_run() is None
+    assert [_status(session, r) for r in running] == [RunStatus.RUNNING, RunStatus.RUNNING]
+    assert _status(session, third) == RunStatus.QUEUED
+
+
+def test_the_claim_refuses_a_run_whose_connection_filled_since_the_candidates_were_read(session, tenant, dest_config):
+    source = _limited_connection(session, tenant, 1)
+    _run_on(session, tenant, source, dest_config, RunStatus.RUNNING)
+    late = _run_on(session, tenant, source, dest_config)
+
+    assert _worker(session)._attempt_claim(late.id, late.pipeline_id) is False
+    assert _status(session, late) == RunStatus.QUEUED
+    assert session.scalar(sa.select(RunClaim).where(RunClaim.run_id == late.id)) is None

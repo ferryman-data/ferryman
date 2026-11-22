@@ -14,6 +14,8 @@ Leave a connection's schema empty to choose one per pipeline in the wizard, or s
 
 **Access** limits who can use a connection's credentials. By default everyone who may use connections can; restrict it and only admins and the roles you tick can test it, browse its schemas and tables, edit or delete it, build a pipeline on it, change a pipeline's behavior on it, or drop its destination table when deleting a pipeline. Everyone still sees it in the list, marked **Restricted**, and in the wizard it is shown but can't be picked. Existing pipelines on it can still be viewed, run, paused and restarted by whoever may operate pipelines: running a pipeline does only what was configured.
 
+**Runs at once** limits how many runs use a connection at one time, for a server that shouldn't carry every worker's load at once. It counts the runs a worker has started that read or write through the connection; a pipeline that does both through one connection counts once. Leave it empty for no limit, which is what every connection has until you set one. The limit is the connection's own: two connections to one server each have theirs. A run it holds back stays queued and says what it waits on, and the workers take other pipelines' runs meanwhile. Lowering it stops no run already going: it applies from the next run to start.
+
 ![The Connections page: each connection with its role, connector, server and schema](./screenshots/connections.png)
 
 ![Choosing a new connection's role (source, destination or both) and its connector](./screenshots/connection-new.png)
@@ -51,7 +53,7 @@ What is shared is the source, the destination, the behavior and the schedule. Ea
 
 A table that can't take the shared setup is **left out**, with the reason beside it, and is never given another setup: one with no primary key at the source, one without the cursor column, one whose destination table or pipeline name is already taken, one the pre-flight check refuses. For a schema whose tables need different setups, make two passes: the tables done in the first can't be ticked in the second.
 
-Each pipeline is created on its own, so one that fails stops none of the others, and **Retry failed** tries only those again. With a schedule other than Manual, every pipeline's first run is queued as soon as it is created; they run as workers are free, ahead of runs queued after them.
+Each pipeline is created on its own, so one that fails stops none of the others, and **Retry failed** tries only those again. With a schedule other than Manual, every pipeline's first run is queued as soon as it is created; they run as workers are free, ahead of runs queued after them. To keep them from all loading one server at once, set **Runs at once** on its connection first: the review then says the most that go at a time.
 
 A source whose streams are folders (Blob Storage), or that has read settings of its own (Cosmos DB), is set up one pipeline at a time.
 
@@ -125,7 +127,7 @@ A capped read goes in cursor order, then primary key order. Add an index on the 
 
 ## Runs
 
-**Runs** lists every run, newest first, filterable by pipeline and status. The filters and the page are in the address, so a filtered view can be bookmarked or sent to someone, and Back returns to it. A run in progress shows its stage and a live count of rows read. A failed run leads with its error and says whether another attempt is coming; the full traceback is one click away. A run's details list what it changed in the destination table: columns added, widened, converted or kept, and columns no longer in the source. A run can be canceled while it is queued or running. The database call it is in is interrupted within a heartbeat (`FERRYMAN_WORKER_HEARTBEAT_SECONDS`), which on PostgreSQL and SQL Server rolls back a merge under way; a Delta table's commit already under way still completes. A `CONFIG_ERROR` means the pipeline or a connection needs fixing; it is never retried.
+**Runs** lists every run, newest first, filterable by pipeline and status. The filters and the page are in the address, so a filtered view can be bookmarked or sent to someone, and Back returns to it. A run in progress shows its stage and a live count of rows read. A failed run leads with its error and says whether another attempt is coming; the full traceback is one click away. A queued run held back by a connection's **Runs at once** says so, naming the connection for someone who may see pipelines. A run's details list what it changed in the destination table: columns added, widened, converted or kept, and columns no longer in the source. A run can be canceled while it is queued or running. The database call it is in is interrupted within a heartbeat (`FERRYMAN_WORKER_HEARTBEAT_SECONDS`), which on PostgreSQL and SQL Server rolls back a merge under way; a Delta table's commit already under way still completes. A `CONFIG_ERROR` means the pipeline or a connection needs fixing; it is never retried.
 
 ![The Runs page, with a failed run opened to show its error](./screenshots/runs.png)
 

@@ -10,6 +10,7 @@ import {
   isActive,
   isRetryable,
   retryLine,
+  waitingLine,
   shortWhen,
   statusClass,
   statusLabel,
@@ -144,7 +145,8 @@ function RunRows({
   const can = useCan()
   const cols = showPipeline ? 7 : 6
   const headline = r.error_message ? errorHeadline(r.error_message) : null
-  const verdict = retryLine(r)
+  // One or the other: a failed run says whether it is retried, a queued one what it waits on.
+  const verdict = retryLine(r) ?? waitingLine(r)
   return (
     <>
       <tr className="clickable" onClick={onToggle}>

@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime, timezone
+from typing import cast
 
 from fastapi import HTTPException
 from sqlalchemy import delete, func, select, update
@@ -17,6 +18,7 @@ from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.run_claim import RunClaim
 from ferryman.db.session import database_now
 from ferryman.enums import ACTIVE_RUN_STATUSES, PipelineStatus, RunStatus
+from ferryman.run_limits import held, limited
 
 
 def _iso(dt):
@@ -40,7 +42,7 @@ def _checkpoint_view(checkpoint: dict | None, connector: str | None) -> dict | N
     return {**rest, "discovery": summary}
 
 
-def _serialize(r, pipeline, retry=None, next_attempt_at=None, connector=None) -> dict:
+def _serialize(r, pipeline, retry=None, next_attempt_at=None, connector=None, waiting_on=None) -> dict:
     return {
         "id": str(r.id),
         "pipeline_id": str(r.pipeline_id),
@@ -52,6 +54,7 @@ def _serialize(r, pipeline, retry=None, next_attempt_at=None, connector=None) ->
         "max_attempts": pipeline.max_retries + 1 if r.attempt <= pipeline.max_retries + 1 else None,
         "retry": retry,
         "next_attempt_at": _iso(next_attempt_at),
+        "waiting_on": waiting_on,
         "scheduled_for": _iso(r.scheduled_for),
         "worker_id": r.worker_id,
         "queued_at": _iso(r.queued_at),
@@ -109,7 +112,36 @@ def _following_runs(session, runs) -> dict:
     return {run_id: loaded.get(following) for run_id, following in pairs}
 
 
-def _serialize_page(session, runs) -> list[dict]:
+def _waiting(session, runs, names: bool) -> dict:
+    # What each queued run of the page waits on, by run id: the first of its pipeline's connections
+    # (the source's first) already holding its limit. Only a run a worker could otherwise take: a
+    # retry in its backoff waits on its time, by the rule the worker claims by. The connection is
+    # named only for someone who may see pipelines; the limit alone still says why it waits.
+    now = datetime.now(timezone.utc)
+    due = [
+        r for r in runs if r.status == RunStatus.QUEUED and (r.scheduled_for is None or _utc(r.scheduled_for) <= now)
+    ]
+    if not due:
+        return {}
+    connections = limited(session, {r.pipeline_id for r in due})
+    if not connections:
+        return {}
+    counts = held(session, {c.id for found in connections.values() for c in found})
+    waiting = {}
+    for r in due:
+        full = next(
+            (c for c in connections.get(r.pipeline_id, []) if counts[c.id] >= cast(int, c.max_concurrent_runs)), None
+        )
+        if full is not None:
+            waiting[r.id] = {
+                "connection_id": str(full.id) if names else None,
+                "connection_name": full.name if names else None,
+                "limit": full.max_concurrent_runs,
+            }
+    return waiting
+
+
+def _serialize_page(session, runs, names: bool) -> list[dict]:
     pipelines = {
         p.id: p for p in session.scalars(select(Pipeline).where(Pipeline.id.in_({r.pipeline_id for r in runs})))
     }
@@ -121,8 +153,15 @@ def _serialize_page(session, runs) -> list[dict]:
             )
         ).all()
     )
+    waiting = _waiting(session, runs, names)
     return [
-        _serialize(r, p, *_retry_state(r, p, following.get(r.id)), connector=connectors.get(p.source_config_id))
+        _serialize(
+            r,
+            p,
+            *_retry_state(r, p, following.get(r.id)),
+            connector=connectors.get(p.source_config_id),
+            waiting_on=waiting.get(r.id),
+        )
         for r in runs
         for p in (pipelines[r.pipeline_id],)
     ]
@@ -142,6 +181,7 @@ def list_runs(
     offset=0,
     queued_after: datetime | None = None,
     queued_before: datetime | None = None,
+    names: bool = False,
 ) -> dict:
     limit, offset = page(limit, offset)
 
@@ -170,7 +210,7 @@ def list_runs(
         .limit(limit)
         .offset(offset)
     )
-    return {"items": _serialize_page(session, session.scalars(stmt).all()), "total": total or 0}
+    return {"items": _serialize_page(session, session.scalars(stmt).all(), names), "total": total or 0}
 
 
 def list_pipeline_runs(
@@ -182,6 +222,7 @@ def list_pipeline_runs(
     offset=0,
     queued_after: datetime | None = None,
     queued_before: datetime | None = None,
+    names: bool = False,
 ) -> dict:
     _pipeline(session, tenant_id, pipeline_id)
     return list_runs(
@@ -193,16 +234,17 @@ def list_pipeline_runs(
         offset=offset,
         queued_after=queued_after,
         queued_before=queued_before,
+        names=names,
     )
 
 
-def get_run(session, tenant_id, run_id) -> dict:
+def get_run(session, tenant_id, run_id, names: bool = False) -> dict:
     # As a list shows it, retry state and checkpoint view included: a script that queued a run
     # reads it by the id it was given, where it had to page a list and search (#272).
     run = session.get(PipelineRun, run_id)
     if run is None or run.tenant_id != tenant_id:
         raise HTTPException(status_code=404, detail="Run not found")
-    return _serialize_page(session, [run])[0]
+    return _serialize_page(session, [run], names)[0]
 
 
 def _stats(session, *scope) -> dict:
@@ -244,7 +286,7 @@ def run_stats(session, tenant_id) -> dict:
     return _stats(session, PipelineRun.tenant_id == tenant_id)
 
 
-def trigger_run(session, tenant_id, pipeline_id) -> dict:
+def trigger_run(session, tenant_id, pipeline_id, names: bool = False) -> dict:
     # Row-lock the pipeline so two simultaneous triggers serialize: without it both
     # requests read "no active run" before either commits and both queue a run.
     # (No-op on SQLite, which the API tests use; real on Postgres.)
@@ -287,7 +329,8 @@ def trigger_run(session, tenant_id, pipeline_id) -> dict:
         session.rollback()
         raise HTTPException(status_code=409, detail="A run is already in progress")
     session.refresh(run)
-    return _serialize(run, pipeline)
+    # As a list shows it: Run now on a connection at its limit says what the run waits on.
+    return _serialize_page(session, [run], names)[0]
 
 
 def cancel_run(session, tenant_id, run_id, actor) -> dict:

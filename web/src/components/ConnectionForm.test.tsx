@@ -914,3 +914,114 @@ describe('ConnectionForm roles', () => {
     expect(await screen.findByText(/Used as a source by pipelines: orders/)).toBeInTheDocument()
   })
 })
+
+describe('ConnectionForm runs at once', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  const fill = () => {
+    fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'pg' } })
+    fireEvent.change(screen.getByLabelText(/^Host/), { target: { value: 'h' } })
+    fireEvent.change(screen.getByLabelText(/^Database/), { target: { value: 'd' } })
+    fireEvent.change(screen.getByLabelText(/^User/), { target: { value: 'u' } })
+  }
+  const limit = () => screen.getByLabelText(/^Runs at once/)
+  const submit = () =>
+    fireEvent.submit(screen.getByRole('button', { name: /Create connection|Save changes/ }).closest('form')!)
+  const stored: Connection = {
+    id: 'c1',
+    name: 'prod-pg',
+    roles: ['source'],
+    connector: 'postgres',
+    database_key: 'c1',
+    access_roles: null,
+    max_concurrent_runs: 3,
+    cloud_credential: null,
+    usable: true,
+    config: { host: 'h', dbname: 'd', user: 'u', password: 'kv:abc123' },
+  }
+
+  it('sends no limit for a field left empty, and says what the field does', async () => {
+    vi.spyOn(api, 'accessRoles').mockResolvedValue([])
+    const create = vi.spyOn(api, 'createConnection').mockResolvedValue({} as Connection)
+    pick(catalog, 'postgres')
+    fill()
+    expect(limit()).toHaveValue(null)
+    expect(limit()).toHaveAccessibleDescription(
+      'The most runs that use this connection at one time. Empty: no limit.',
+    )
+    submit()
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1))
+    expect(create.mock.calls[0][0].max_concurrent_runs).toBeNull()
+  })
+
+  it('sends the limit typed', async () => {
+    vi.spyOn(api, 'accessRoles').mockResolvedValue([])
+    const create = vi.spyOn(api, 'createConnection').mockResolvedValue({} as Connection)
+    pick(catalog, 'postgres')
+    fill()
+    fireEvent.change(limit(), { target: { value: '4' } })
+    submit()
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1))
+    expect(create.mock.calls[0][0].max_concurrent_runs).toBe(4)
+  })
+
+  it.each(['0', '1001', '2.5', '-1'])('refuses %s before anything is sent', async (value) => {
+    vi.spyOn(api, 'accessRoles').mockResolvedValue([])
+    const create = vi.spyOn(api, 'createConnection').mockResolvedValue({} as Connection)
+    pick(catalog, 'postgres')
+    fill()
+    fireEvent.change(limit(), { target: { value } })
+    fireEvent.blur(limit())
+    expect(limit()).toBeInvalid()
+    expect(
+      screen.getByText('Enter a whole number from 1 to 1,000, or leave it empty for no limit.'),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Create connection' })).toBeDisabled()
+    submit()
+    await Promise.resolve()
+    expect(create).not.toHaveBeenCalled()
+  })
+
+  it('refuses text the browser could not read as a number, which it hands over as empty', async () => {
+    // A number field holding "e" or "--" has the value "": without this it would save as no limit
+    // while the field still shows what was typed.
+    vi.spyOn(api, 'accessRoles').mockResolvedValue([])
+    const create = vi.spyOn(api, 'createConnection').mockResolvedValue({} as Connection)
+    pick(catalog, 'postgres')
+    fill()
+    Object.defineProperty(limit(), 'validity', { value: { badInput: true }, configurable: true })
+    fireEvent.change(limit(), { target: { value: '' } })
+    fireEvent.input(limit())
+    expect(limit()).toBeInvalid()
+    expect(screen.getByRole('button', { name: 'Create connection' })).toBeDisabled()
+    submit()
+    await Promise.resolve()
+    expect(create).not.toHaveBeenCalled()
+  })
+
+  it('shows the stored limit, and sends it back unchanged with another edit', async () => {
+    vi.spyOn(api, 'accessRoles').mockResolvedValue([])
+    const update = vi
+      .spyOn(api, 'updateConnection')
+      .mockResolvedValue({ ...stored, restarted: [], warnings: [] })
+    render(<ConnectionForm catalog={catalog} existing={stored} onCreated={() => {}} onCancel={() => {}} />)
+    expect(limit()).toHaveValue(3)
+    fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'renamed' } })
+    submit()
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(2))
+    expect(update.mock.calls[1][1].max_concurrent_runs).toBe(3)
+  })
+
+  it('lifts the stored limit when the field is emptied', async () => {
+    vi.spyOn(api, 'accessRoles').mockResolvedValue([])
+    const update = vi
+      .spyOn(api, 'updateConnection')
+      .mockResolvedValue({ ...stored, restarted: [], warnings: [] })
+    render(<ConnectionForm catalog={catalog} existing={stored} onCreated={() => {}} onCancel={() => {}} />)
+    fireEvent.change(limit(), { target: { value: '' } })
+    submit()
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(2))
+    expect(update.mock.calls[0][1].max_concurrent_runs).toBeNull()
+    expect(update.mock.calls[1][1].max_concurrent_runs).toBeNull()
+  })
+})
