@@ -47,7 +47,7 @@ SNOWFLAKE_TEST_ACCOUNT=orgname-accountname SNOWFLAKE_TEST_PRIVATE_KEY_B64=... \
 - Every new model is imported in `db/models/__init__.py`, which alembic and the tests' `create_all` import; `tests/test_models_registry.py` fails on one that isn't.
 - Timestamps take both `default=lambda: datetime.now(timezone.utc)` and `server_default=sa.func.now()`.
 - Types are dialect-agnostic (`sa.JSON`, `sa.Uuid`), never `JSONB` or `UUID(as_uuid=True)`.
-- Migrations are hand-written and sequential (`0040` next). `tests/connectors/test_migrations.py` fails on any model the migrations don't match.
+- Migrations are hand-written and sequential (`0041` next). `tests/connectors/test_migrations.py` fails on any model the migrations don't match.
 - `sa.JSON` stores `None` as JSON `null`, which `IS NOT NULL`. Either never write `None` to a JSON column whose nullness is tested (`checkpoint_data`), or declare it `sa.JSON(none_as_null=True)` (`restart_from`).
 - SQLite returns naive datetimes from `DateTime(timezone=True)`: normalize before comparing.
 - `pipelines.active_run_id` has no FK (circular), and nothing sets, clears or reads it: the one-active-run index is the guard.
@@ -273,6 +273,7 @@ SNOWFLAKE_TEST_ACCOUNT=orgname-accountname SNOWFLAKE_TEST_PRIVATE_KEY_B64=... \
 - **Claim and fencing:**
   - A claim is a status-guarded `UPDATE` plus a `RunClaim` insert and a fresh `claim_token`.
   - A connection's `max_concurrent_runs` is enforced in the claim: `run_limits.has_room` locks the run's limited connections in id order, then reads their limits again and counts the runs held through each (`HELD_RUN_STATUSES`), before the `UPDATE`. Never decide a claim on a count or a limit read before that lock. An edit that changes a limit takes the same lock (`api/connections.update_connection`), before it touches a run: a claim holds the lock and then updates its run. The worker's candidates and the scheduler's queue-age gauge take `run_limits.may_start()`, and a run's `waiting_on` reads the same counts (`api/runs._waiting`).
+  - A run ended from outside its worker keeps its place until that worker lets go (#478): `cancel_run` and `ClaimHeartbeat.expire` set `releasing_until` in the `UPDATE` that ends it (`run_limits.hold_until`, the stale-claim threshold, only for a run a worker held), and `RunExecutor._let_go` clears it after both connectors are closed. A new way to end a held run from another thread sets it too; nothing else writes it, and the count treats one in the past as unset.
   - Every executor write to its run is `WHERE id AND claim_token` and an active status (`_set_run`). A mismatch means the claim was lost: write nothing more. Nothing after the SUCCEEDED commit may raise into the run's handlers.
   - Never fence on `worker_id`, and never assign a run's status through the ORM.
 - The heartbeat beats from its own thread and connection for the whole of `execute()`. It also enforces the run time limit through `expire()`.
