@@ -999,6 +999,27 @@ describe('ConnectionForm runs at once', () => {
     expect(create).not.toHaveBeenCalled()
   })
 
+  it('forgets unreadable text once the connector is chosen again, when the field comes back empty', async () => {
+    // The field is unmounted while the picker is open: what the browser couldn't read went with it.
+    vi.spyOn(api, 'accessRoles').mockResolvedValue([])
+    const create = vi.spyOn(api, 'createConnection').mockResolvedValue({} as Connection)
+    pick(catalog, 'postgres')
+    Object.defineProperty(limit(), 'validity', { value: { badInput: true }, configurable: true })
+    fireEvent.input(limit())
+    expect(limit()).toBeInvalid()
+
+    fireEvent.click(screen.getByText('Change'))
+    fireEvent.click(screen.getByRole('button', { name: 'PostgreSQL' }))
+    fill()
+
+    expect(limit()).toHaveValue(null)
+    expect(limit()).toBeValid()
+    expect(screen.getByRole('button', { name: 'Create connection' })).toBeEnabled()
+    submit()
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1))
+    expect(create.mock.calls[0][0].max_concurrent_runs).toBeNull()
+  })
+
   it('shows the stored limit, and sends it back unchanged with another edit', async () => {
     vi.spyOn(api, 'accessRoles').mockResolvedValue([])
     const update = vi

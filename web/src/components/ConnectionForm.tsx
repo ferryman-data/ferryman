@@ -223,6 +223,9 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
   const pickConnector = (c: string) => {
     setConnector(c)
     setConfig(defaultsFor(forRole.find((x) => x.name === c)))
+    // The limit's field was unmounted with the picker open, and comes back holding only what was
+    // read: text the browser couldn't read went with it.
+    setRunLimitUnread(false)
     setPickerOpen(false)
   }
 
