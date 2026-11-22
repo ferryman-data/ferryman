@@ -2,9 +2,18 @@
 
 ## [0.34.2](https://github.com/ferryman-data/ferryman/compare/v0.34.1...v0.34.2) (2026-11-22)
 
+This release carries a migration and a setting the API must now be given, under a patch number: release-please left three of its commits out of its count, the two below with a breaking change among them (they were made on a branch begun before 0.34.1 was released). It was merged as it stood.
+
+### ⚠ BREAKING CHANGES
+
+* migration 0040 adds pipeline_runs.releasing_until, pipeline_runs.releasing_token and an index; run alembic upgrade head.
+* the API now reads FERRYMAN_STALE_CLAIM_THRESHOLD_SECONDS; where it is set for the workers and the scheduler, set it for the API too, with FERRYMAN_WORKER_HEARTBEAT_SECONDS beside it.
 
 ### Bug fixes
 
+* a canceled or timed-out run keeps its place under a limit until its worker lets go ([2e51270](https://github.com/ferryman-data/ferryman/commit/2e512701ff385aeb874d8bf69fb124952855e7e7))
+* a hold on a place under a limit is its own claim's, and outlives a delete ([12e896a](https://github.com/ferryman-data/ferryman/commit/12e896a90b0b10f6119519318ebed37aa2f783c5))
+* a run still letting go of its place counts against its connections' limits ([2e3b7bb](https://github.com/ferryman-data/ferryman/commit/2e3b7bb88b8a96fad5a2de38114de147fc653f0b))
 * an execution runs only under the claim its worker took, and a stopped worker's canceled run lets go ([971f453](https://github.com/ferryman-data/ferryman/commit/971f45374ea646a0a329a879d67c714ddec2c7db))
 * only a delete waits for a canceled run to let go, not a restart ([25aefcb](https://github.com/ferryman-data/ferryman/commit/25aefcb26af33ef6de508ed88275db881842abb5))
 
