@@ -165,7 +165,7 @@ describe('ConnectionEdit', () => {
     const { container } = wrap(<ConnectionEdit />)
     const card = container.querySelector('.card.form.form-page')
     expect(card).toHaveTextContent('Loading the connection…')
-    expect(card!.querySelectorAll('.field .sk-input')).toHaveLength(7)
+    expect(card!.querySelectorAll('.field .sk-input')).toHaveLength(8)
   })
 })
 

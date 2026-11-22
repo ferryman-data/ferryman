@@ -1104,3 +1104,9 @@ All five findings were real.
 - **Not verified:** a real phone, a screen reader, and a schema of hundreds of tables against a real source: the 200 limit and the pool of four are not measured.
 - **The guide's screenshots** were retaken on a fresh stack (2026-11-21), the four of the wizard now with the choice above the card. The several-tables path has no screenshot of its own.
 - **Still open:** Choosing CDC for many tables of one Postgres source can run it out of replication slots with no warning (#464). A burst of first runs is claimed ahead of everything queued after it, and nothing limits runs per source (#465).
+
+## A connection's form has a limit on runs at once, and its skeleton an eighth field (2026-11-22)
+
+- **The field** (#465): "Runs at once" under a Load section, a number field as the retries field is, empty for no limit. Text the browser can't read as a number reaches the page as an empty value, which would have saved as no limit while the field still showed what was typed: `validity.badInput` refuses it.
+- **The skeleton follows the form** (Copilot's third review of #472, in its summary alone): the edit page's `FormSkeleton` drew seven fields, "as the loaded forms have them" (the 2026-11-18 section), and the form now has eight. It draws eight. The skeleton's card is a screen's height either way, so one more bar moves nothing when the form arrives; the count is kept true so the next field added is one more, not a guess.
+- **Not verified:** the field, the list's limit tag and a queued run's waiting line were tested and built, not looked at in a browser.
