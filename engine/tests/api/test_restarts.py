@@ -413,3 +413,28 @@ def test_a_restart_from_the_beginning_does_not_hold_up_an_edit(client, user, api
     login(client, user)
     client.put(f"/pipelines/{pid}/restart", json={"from": "start"})
     assert client.patch(f"/pipelines/{pid}", json={"read_config": {"cursor_column": "created_at"}}).status_code == 200
+
+
+def test_a_restart_can_be_set_while_a_canceled_run_is_still_letting_go(client, user, api_engine):
+    # That run's hold on its connections' limits is on its own row, which setting the next run's
+    # start doesn't touch: only a delete waits for it (Copilot's review of #480).
+    from datetime import datetime, timedelta, timezone
+
+    pipeline_id = _pipeline(api_engine, user.tenant_id)
+    with Session(api_engine) as s:
+        s.add(
+            PipelineRun(
+                id=uuid.uuid4(),
+                tenant_id=user.tenant_id,
+                pipeline_id=pipeline_id,
+                status=RunStatus.CANCELED,
+                releasing_until=datetime.now(timezone.utc) + timedelta(minutes=10),
+                releasing_token=uuid.uuid4(),
+            )
+        )
+        s.commit()
+    login(client, user)
+
+    r = client.put(f"/pipelines/{pipeline_id}/restart", json={"from": "start"})
+
+    assert r.status_code == 200, r.text

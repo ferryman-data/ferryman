@@ -861,8 +861,12 @@ def _assert_no_active_run(session, pipeline_id, *, waiting_allowed: bool = False
     active = session.scalars(query.limit(1)).first()
     if active is not None:
         raise HTTPException(status_code=409, detail="Pipeline has a run in progress")
-    # Canceled or timed out, and its worker not yet let go: deleting its row would drop its hold
-    # on its connections' limits, and that worker may still be writing the table a delete drops.
+
+
+def _assert_no_run_stopping(session, pipeline_id) -> None:
+    # For a delete only: a run canceled or timed out whose worker has not yet let go. Deleting its
+    # row would drop its hold on its connections' limits, and that worker may still be writing the
+    # table a delete drops. Anything that leaves the run's row alone (a restart) doesn't wait.
     stopping = session.scalars(
         select(PipelineRun.id).where(PipelineRun.pipeline_id == pipeline_id, holding()).limit(1)
     ).first()
@@ -939,6 +943,7 @@ def _lock_and_recheck(session, pipeline_id) -> None:
     # whose table may be dropped. The pipeline is DISABLED, so a worker would cancel it anyway.
     cancel_queued(session, [pipeline_id], "Canceled: the pipeline was deleted", waiting_only=False)
     _assert_no_active_run(session, pipeline_id)
+    _assert_no_run_stopping(session, pipeline_id)
 
 
 def delete_pipeline(session, fernet, tenant_id, pipeline_id, drop_destination_table=False):
@@ -963,6 +968,7 @@ def delete_pipeline(session, fernet, tenant_id, pipeline_id, drop_destination_ta
         # the pipeline's lock: locking its run row here, across the destination work, took the
         # locks in the reverse of the pipeline-then-run order everything else uses.
         _assert_no_active_run(session, row.id, waiting_allowed=True)
+        _assert_no_run_stopping(session, row.id)
         dest_row = session.get(Connection, row.destination_config_id)
         try:
             dst_cls = get_registry().get_destination(dest_row.connector)
