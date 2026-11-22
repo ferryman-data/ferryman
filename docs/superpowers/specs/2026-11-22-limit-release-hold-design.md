@@ -41,20 +41,28 @@ For a limit set to bound load that hardly matters. For one set because the serve
 
 ### The column
 
-`pipeline_runs.releasing_until`: nullable timestamp with time zone. NULL on every run except one that was canceled or expired while a worker held it and whose worker has not yet let go. Migration `0040`, with a partial index on `pipeline_id` where it is not NULL (a handful of rows: the count reads it on every claim poll).
+`pipeline_runs.releasing_until`: nullable timestamp with time zone. NULL on every run except one that was canceled or expired while a worker held it and whose worker has not yet let go. Beside it `releasing_token`: the claim that was ended (the row's `claim_token` as the ending found it), so that only that claim's execution gives the place up. Migration `0040`, with a partial index on `pipeline_id` where it is not NULL (a handful of rows: the count reads it on every claim poll).
 
 ### Who sets it
 
 Both in the `UPDATE` that already writes the ending, so there is no moment between the two:
 
-- `cancel_run`: `releasing_until` is the database's time plus the bound when the row's status is one of `HELD_RUN_STATUSES`, else NULL (a `CASE` on the status as it was: a QUEUED run holds nothing).
+- `cancel_run`: `releasing_until` is now plus the bound, and `releasing_token` the row's claim token, when the row's status is one of `HELD_RUN_STATUSES`, else NULL (`CASE`s on the row as it was: a QUEUED run holds nothing). The process's clock, as `completed_at` in the same statement.
 - `ClaimHeartbeat.expire`: the same. An expired run is always held.
 
 ### Who clears it
 
-`RunExecutor.execute`'s `finally`, after the source and the destination are closed, when the run ended as `claim_lost` or `timed_out`: one `UPDATE … SET releasing_until = NULL WHERE id = :run AND releasing_until IS NOT NULL`. Not fenced on the token, which the cancel cleared: the row is terminal, nothing else writes this column, and the statement can only give a place up. A failure to write it is logged and left to the bound, as a claim that can't be released is left to the sweep.
+The execution whose claim was ended, and no other: `UPDATE … SET releasing_until = NULL, releasing_token = NULL WHERE id = :run AND releasing_token = :its own claim's token` (`run_limits.let_go`). The worker hands the executor the token it claimed with, since a canceled row no longer has it.
 
-A run reclaimed or handed back is never stamped, so a row put back to QUEUED never carries one.
+- **At teardown:** in `RunExecutor.execute`'s `finally`, after the source and the destination are closed, whenever this thread did not record the run's ending itself (`not finished`), whatever the outcome is called: a cancel followed by a connector's error ends as `failed`, and one landing as the worker stops as `handed_back`. Only when both `close()` calls returned: one that raised may have left a session open, and the hold is then left to its deadline.
+- **Before anything is opened:** an execution that finds its row's token gone (canceled between the claim and here) gives the place up at once.
+- **Never another claim's:** an execution whose row holds a different token than the one its worker claimed with opens nothing and clears nothing. A run taken back by the sweep and claimed again is the second claim's.
+
+A failure to write the clear is logged and left to the deadline, as a claim that can't be released is left to the sweep. A run reclaimed or truly handed back was never stamped, and the statement matches nothing.
+
+### What keeps the row
+
+A run still holding is not purged by retention, and its pipeline can't be deleted (409, "still stopping") in the delete's early check and its locked one: deleting the row would drop the hold, and that worker may still be writing the table a delete drops. Nothing else waits for it: setting a restart leaves the row alone.
 
 ### What counts
 
@@ -78,12 +86,17 @@ Accepted: a call still running past the bound overlaps the run that takes its pl
 - **`run_limits` (SQLite):** a terminal run with `releasing_until` ahead counts and holds a queued run back; one behind, or NULL, does not; it counts once for a pipeline using one connection twice.
 - **`cancel_run` (API):** canceling a RUNNING run stamps it with now plus the threshold; canceling a QUEUED run stamps nothing; the answer and the audit event are unchanged.
 - **`expire` (worker):** stamps the run it fails.
-- **Executor:** a run canceled mid-extract clears its stamp after both connectors are closed, in that order; one expired does too; a failure to clear is logged and raises nothing; a run that ends by itself writes no such `UPDATE`.
+- **Executor:** a run canceled mid-write clears its stamp after both connectors are closed; one expired does too; a close that raised leaves it; another claim's stamp is left; a cancel followed by a connector's error, and one landing as the worker stops, both clear it; a run canceled before it started clears it at once with its own token and not with another; an execution whose row holds another token opens nothing; a failure to clear is logged and raises nothing; a run that ends by itself writes no such `UPDATE`.
+- **Delete, retention, restart:** a delete waits for a holding run and goes through once it is cleared or run out; retention keeps one; a restart is set regardless.
 - **Worker claim:** with a limit of 1, a canceled run's place is not taken until the stamp is cleared, and is taken once it is, or once the bound has passed.
 - **Real Postgres:** the claim's lock and count with a releasing run in the count.
 - **Migration:** `test_migrations.py` matches the model.
 
-## To confirm with the maintainer
+## Confirmed with the maintainer (2026-11-22), and as built
+
+The bound is the setting, never a number in the code. The gaps in the first cut that Copilot's reviews of #480 found (the claim's token, a failed close, a cancel before the start, after a failure and during a stop, the delete and retention, the restart) are in the sections above and in `docs/decisions/engine-execution.md`.
+
+## Put to the maintainer before the build
 
 1. **The bound:** the stale-claim threshold (above), so no new setting, at the cost of the API reading it. The alternative is a fixed bound in code.
 2. **A retry now waits** for its timed-out run's worker on a limited connection. I think that is right; it is the visible change.
