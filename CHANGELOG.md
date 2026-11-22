@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.33.0](https://github.com/ferryman-data/ferryman/compare/v0.32.2...v0.33.0) (2026-11-22)
+
+
+### Features
+
+* create pipelines for several tables of a source at once ([058f4aa](https://github.com/ferryman-data/ferryman/commit/058f4aa5f38ecb7bb4c7d944fbc36e72af7cf0d8)), closes [#426](https://github.com/ferryman-data/ferryman/issues/426)
+
+
+### Bug fixes
+
+* a way back from a pass that made nothing, and no columns from a route left ([d74e3a3](https://github.com/ferryman-data/ferryman/commit/d74e3a366dd826255459faabda7b54496842a30a))
+* answer the eighth review of [#469](https://github.com/ferryman-data/ferryman/issues/469) ([027c3c8](https://github.com/ferryman-data/ferryman/commit/027c3c856e791ad5e3598b899b0aeb6112c3ddef))
+* answer the eleventh review of [#469](https://github.com/ferryman-data/ferryman/issues/469) ([f4427d5](https://github.com/ferryman-data/ferryman/commit/f4427d50554db38ee35638b4d4d61a0383be9159))
+* answer the fifth review of [#469](https://github.com/ferryman-data/ferryman/issues/469) ([9b9bdca](https://github.com/ferryman-data/ferryman/commit/9b9bdca9af72e96873f2ecc0a55480aa7fd97da8))
+* answer the fourth review of [#469](https://github.com/ferryman-data/ferryman/issues/469) ([93996e3](https://github.com/ferryman-data/ferryman/commit/93996e3fc2869f450fd44960fb8c2eb7620e9627))
+* answer the review of [#469](https://github.com/ferryman-data/ferryman/issues/469) ([a0239e0](https://github.com/ferryman-data/ferryman/commit/a0239e0644c42d2d0b228c5da73301644f59e03a))
+* answer the second review of [#469](https://github.com/ferryman-data/ferryman/issues/469) ([f174b55](https://github.com/ferryman-data/ferryman/commit/f174b55105a652c0c0cc3d2880e4dd3a6ba56c71))
+* answer the third review of [#469](https://github.com/ferryman-data/ferryman/issues/469) ([60c9316](https://github.com/ferryman-data/ferryman/commit/60c931687557080b6d713afbfea15fee3556be57))
+* compare the data loss accepted when looking for a lost create ([16b1004](https://github.com/ferryman-data/ferryman/commit/16b10045ca553fac26ae4e0a0af12926cd02d33c))
+* finish the answer to the third review of [#469](https://github.com/ferryman-data/ferryman/issues/469) ([098a17e](https://github.com/ferryman-data/ferryman/commit/098a17eaec519ac9ba1373181cff76886d13eb1a))
+* judge a pipeline's name and its target table as they are sent ([fc264a8](https://github.com/ferryman-data/ferryman/commit/fc264a8a41ad0cc0367d9a6fbd9025e6518a151f))
+* never default a target onto a source table that isn't ticked ([836cd9b](https://github.com/ferryman-data/ferryman/commit/836cd9b257f78a3a356a49c9bb4afd1a57a32926))
+* offer a namespace's create again after the destination changes ([3c4f5ae](https://github.com/ferryman-data/ferryman/commit/3c4f5ae160de89669b1953374f31ba2a18112691))
+
 ## [0.32.2](https://github.com/ferryman-data/ferryman/compare/v0.32.1...v0.32.2) (2026-11-21)
 
 
