@@ -85,6 +85,7 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
   const [namespace, setNamespace] = useState(draft.namespace ?? '')
   const [namespaces, setNamespaces] = useState<string[] | null>(null)
   const [tables, setTables] = useState<string[]>(draft.tables ?? [])
+  const [turn, setTurn] = useState(0)
   const [streams, setStreams] = useState<string[] | null>(null)
   const [taken, setTaken] = useState<Record<string, { id: string; name: string }>>({})
   // Each ticked table's columns as the source answered, kept while the source and its
@@ -240,7 +241,9 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
 
   // The ticked tables' columns, read when Route is left and kept for this source and namespace.
   // A table is asked for once; an answer for a source left behind is dropped.
-  const scope = `${sourceConnId}\u0000${chosenNamespace}`
+  // `turn` counts the changes of source and namespace: a read asked before one is not this
+  // route's, though the route is changed back to the very same source and namespace.
+  const scope = `${turn}\u0000${sourceConnId}\u0000${chosenNamespace}`
   const scopeNow = useRef(scope)
   const asked = useRef(new Set<string>())
   useEffect(() => {
@@ -540,6 +543,7 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
     // been made all the same. Before such a row is tried again, a pipeline that is the very one it
     // sent, setting for setting (many.ts:sameAsSent), is taken for it: sent again it would only be
     // refused for its name, and stay Failed with no link. One the API refused is simply sent again.
+    let madeAny = false
     const unsure = again && canList && wanted.some((row) => row.unsure)
     const existing = unsure ? await api.listPipelines().catch(() => []) : []
     for (const row of wanted) {
@@ -548,6 +552,7 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
       const already = row.unsure && sent ? existing.find((p) => sameAsSent(p, sent)) : undefined
       if (already) {
         setMade((prev) => ({ ...prev, [row.table]: { state: 'created', pipelineId: already.id } }))
+        madeAny = true
         continue
       }
       setMade((prev) => ({ ...prev, [row.table]: { state: 'creating' } }))
@@ -568,6 +573,7 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
       try {
         const pipeline = await api.createPipeline(body)
         setMade((prev) => ({ ...prev, [row.table]: { state: 'created', pipelineId: pipeline.id } }))
+        madeAny = true
       } catch (e) {
         setMade((prev) => ({
           ...prev,
@@ -581,12 +587,21 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
         }))
       }
     }
+    // The draft is the user's until a pipeline exists: a pass that made nothing can be put right
+    // and run again (below), and one that made any has used the draft up.
+    if (madeAny) clearManyDraft()
     passOut.current = false
     setCreating(false)
   }
+  // A pass that made nothing (every create refused, say for a schedule the API won't take) is no
+  // reason to start over: the review lets go of it, and the setup can be changed.
+  const undoPass = () => {
+    setPass(null)
+    setMade({})
+    goTo(STEPS.length - 2)
+  }
   const startPass = () => {
     if (passOut.current || pass) return
-    clearManyDraft()
     // A row left out for columns that couldn't be read offers no second read: it changes nothing now.
     setPass(liveRows.map((row) => ({ ...row, retry: false })))
     void createRows(readyRows)
@@ -607,6 +622,7 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
   // Choices made for one source don't carry over to another: its tables are other tables, and it
   // may not support the read strategy.
   const resetSourceChoices = () => {
+    setTurn((n) => n + 1)
     setTables([])
     setSchemas({})
     asked.current.clear()
@@ -1081,6 +1097,11 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
         )}
         {step > 0 && !pass && (
           <button type="button" className="link" onClick={() => goTo(step - 1)}>
+            Back
+          </button>
+        )}
+        {pass && !creating && count('created') === 0 && (
+          <button type="button" className="link" onClick={undoPass}>
             Back
           </button>
         )}

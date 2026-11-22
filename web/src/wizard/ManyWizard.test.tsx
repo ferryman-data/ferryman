@@ -1205,3 +1205,97 @@ describe('ManyWizard, a create that failed and what Retry failed takes for it', 
     expect(createPipeline).toHaveBeenCalledTimes(3)
   })
 })
+
+describe('ManyWizard, the two areas the seventh review left to a person', () => {
+  it("takes no table's columns read before the source was changed, though it is changed back", async () => {
+    // Each read answers when the test says, with the columns the test gives it.
+    const reads: ((columns: Record<string, string>) => void)[] = []
+    vi.mocked(api.streamSchema).mockImplementation(
+      (_id, stream) =>
+        new Promise((resolve) => reads.push((columns) => resolve(schemaOf(stream, { columns })))),
+    )
+    renderWizard()
+    await fillRoute(['orders'])
+    await waitFor(() => expect(next()).toBeEnabled())
+    fireEvent.click(next())
+    await waitFor(() => expect(reads.length).toBe(1))
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    await waitFor(() => expect(stepHeading()).toBe('Route'))
+    // Away to another source and back: the same source, schema and table as the read still out.
+    await choose('Source connection', 'multi')
+    await choose('Source connection', 'pg-src')
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'orders' })).not.toBeChecked())
+    tick('orders')
+    await waitFor(() => expect(next()).toBeEnabled())
+    fireEvent.click(next())
+    await waitFor(() => expect(stepHeading()).toBe('Behavior'))
+    pick('read', 'INCREMENTAL')
+    await waitFor(() => expect(reads.length).toBe(2))
+    const cursor = () =>
+      [...document.querySelectorAll('label')]
+        .find((l) => l.textContent?.startsWith('Cursor column'))
+        ?.querySelector('button[role=combobox]') as HTMLElement
+    await act(async () => {
+      reads[0]({ id: 'integer', stale: 'text' })
+      await Promise.resolve()
+    })
+    expect(cursor()).toHaveTextContent('Reading 0 of 1 tables…')
+    await act(async () => {
+      reads[1]({ id: 'integer', updated_at: 'timestamp' })
+      await Promise.resolve()
+    })
+    await waitFor(() => expect(cursor()).toBeEnabled())
+    fireEvent.click(cursor())
+    expect([...document.querySelectorAll('[role=option]')].map((o) => o.textContent)).toEqual([
+      'id: 1 of 1 table',
+      'updated_at: 1 of 1 table',
+    ])
+  })
+
+  it('lets the setup be put right when a pass made nothing, and keeps what was chosen', async () => {
+    const createPipeline = vi
+      .spyOn(api, 'createPipeline')
+      .mockRejectedValue(new ApiError(400, 'schedule_config.interval_seconds must be at least 60'))
+    renderWizard()
+    await fillRoute()
+    await waitFor(() => expect(next()).toBeEnabled())
+    fireEvent.click(next())
+    await waitFor(() => expect(stepHeading()).toBe('Behavior'))
+    await waitFor(() => expect(next()).toBeEnabled())
+    fireEvent.click(next())
+    await waitFor(() => expect(stepHeading()).toBe('Schedule'))
+    fireEvent.click(next())
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Create 3 pipelines' })).toBeEnabled())
+    fireEvent.click(screen.getByRole('button', { name: 'Create 3 pipelines' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Retry failed' })).toBeInTheDocument())
+    expect(createPipeline).toHaveBeenCalledTimes(3)
+    // Nothing was made, so nothing is lost by going back: the draft is still the user's.
+    expect(JSON.parse(sessionStorage.getItem(MANY_DRAFT_KEY) ?? '{}').tables).toHaveLength(3)
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    await waitFor(() => expect(stepHeading()).toBe('Schedule'))
+    fireEvent.click(next())
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Create 3 pipelines' })).toBeEnabled())
+    expect(document.querySelector('.many-summary')?.textContent).toBe('3 tables: 3 ready, 0 left out')
+  })
+
+  it('offers no way back once a pass has made a pipeline', async () => {
+    vi.spyOn(api, 'createPipeline').mockImplementation(async (body) => {
+      if (body.stream === 'orders') throw new ApiError(400, 'refused')
+      return { id: `id-${body.name}`, name: body.name } as Pipeline
+    })
+    renderWizard()
+    await fillRoute()
+    await waitFor(() => expect(next()).toBeEnabled())
+    fireEvent.click(next())
+    await waitFor(() => expect(stepHeading()).toBe('Behavior'))
+    await waitFor(() => expect(next()).toBeEnabled())
+    fireEvent.click(next())
+    await waitFor(() => expect(stepHeading()).toBe('Schedule'))
+    fireEvent.click(next())
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Create 3 pipelines' })).toBeEnabled())
+    fireEvent.click(screen.getByRole('button', { name: 'Create 3 pipelines' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Retry failed' })).toBeInTheDocument())
+    expect(screen.queryByRole('button', { name: 'Back' })).toBeNull()
+    expect(sessionStorage.getItem(MANY_DRAFT_KEY)).toBeNull()
+  })
+})
