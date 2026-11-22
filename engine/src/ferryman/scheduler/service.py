@@ -16,6 +16,7 @@ from ferryman.db.session import database_now, rows_changed
 from ferryman.enums import ACTIVE_RUN_STATUSES, PipelineStatus, RunStatus
 from ferryman.ops import Progress
 from ferryman.retention import PURGE_BATCH, purge_audit, purge_deliveries, purge_runs
+from ferryman.run_limits import may_start
 from ferryman.scheduler.evaluator import upcoming_run
 from ferryman.worker.cleanup import reclaim_run
 from ferryman.worker.signals import ShutdownFlag, sleep_unless_stopping
@@ -177,12 +178,14 @@ class SchedulerService:
         for status in ACTIVE_RUN_STATUSES:
             RUNS_ACTIVE.labels(status.value).set(counts.get(status, 0))
         now = datetime.now(timezone.utc)
-        # The worker's own claim filter: a retry waiting out its backoff is queued but not
-        # yet claimable, and counting it would read as workers falling behind.
+        # The worker's own claim filter: a retry waiting out its backoff, or a run its connection's
+        # limit holds back, is queued but not yet claimable, and counting it would read as workers
+        # falling behind.
         oldest = self._session.scalar(
             sa.select(sa.func.min(PipelineRun.queued_at)).where(
                 PipelineRun.status == RunStatus.QUEUED,
                 sa.or_(PipelineRun.scheduled_for.is_(None), PipelineRun.scheduled_for <= now),
+                may_start(),
             )
         )
         if oldest is not None and oldest.tzinfo is None:

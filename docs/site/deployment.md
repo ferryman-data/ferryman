@@ -159,7 +159,7 @@ No metric carries a pipeline or organization label: series would grow with every
 | `ferryman_worker_loop_errors_total` | counter | worker | Claiming or bookkeeping that raised, apart from runs' own failures. |
 | `ferryman_heartbeat_failures_total` | counter | worker | Claim heartbeats that could not reach the database. Enough in a row and the sweep re-queues a live run. |
 | `ferryman_runs_active{status}` | gauge | scheduler | Runs in each active status (`QUEUED` … `MERGING`), across the deployment, as of the last tick. |
-| `ferryman_oldest_queued_run_age_seconds` | gauge | scheduler | How long the oldest run a worker could claim has waited; a retry still in its backoff doesn't count. |
+| `ferryman_oldest_queued_run_age_seconds` | gauge | scheduler | How long the oldest run a worker could claim has waited; a retry still in its backoff doesn't count, nor a run waiting for room under its connection's limit. |
 | `ferryman_runs_enqueued_total{kind}` | counter | scheduler | Runs queued: `scheduled`, `retry`, or `continue` (the next part of a capped read). |
 | `ferryman_stale_claims_reclaimed_total` | counter | scheduler | Runs taken back from a worker that stopped heartbeating. |
 | `ferryman_scheduler_tick_duration_seconds` | histogram | scheduler | Time per tick. |
