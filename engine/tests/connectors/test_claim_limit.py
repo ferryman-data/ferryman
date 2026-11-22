@@ -111,16 +111,21 @@ def _claim_at_once(engine, runs):
     return claimed
 
 
-def _waits_for_a_lock(engine, waiting=1):
-    # Until that many sessions are waiting on an advisory lock: each claim has read its limits and
-    # stands at the lock.
+def _waits_for_a_lock(engine, connection_id, waiting=1):
+    # Until that many sessions are waiting on that connection's limit lock: each claim has read its
+    # limits and stands at the lock. Bounded, so a claim that takes no lock fails the test.
+    waiters = sa.text(
+        "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted "
+        "AND ((classid::bigint << 32) | objid::bigint) = :key"
+    )
+    found = 0
     for _ in range(500):
         with engine.connect() as c:
-            found = c.scalar(sa.text("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted"))
+            found = c.scalar(waiters, {"key": run_limits.lock_key(connection_id)})
         if found >= waiting:
             return
         time.sleep(0.02)
-    raise AssertionError(f"{found} of {waiting} claims ever waited on the lock")
+    raise AssertionError(f"{found} of {waiting} claims ever waited on the connection's lock")
 
 
 def _statuses(engine, run_ids):
@@ -156,12 +161,15 @@ def test_workers_claiming_at_once_never_pass_the_limit(pg_config):
     threads = [threading.Thread(target=claim, args=(run,)) for run in run_ids]
     with Session(engine) as holder:
         run_limits.lock(holder, [source_id])
-        for t in threads:
-            t.start()
-        _waits_for_a_lock(engine, waiting=len(run_ids))
-        holder.rollback()
-    for t in threads:
-        t.join(timeout=30)
+        try:
+            for t in threads:
+                t.start()
+            _waits_for_a_lock(engine, source_id, waiting=len(run_ids))
+        finally:
+            # Let go whatever happened, and see every claim out, so none is left running.
+            holder.rollback()
+            for t in threads:
+                t.join(timeout=30)
     assert not any(t.is_alive() for t in threads), "a claim never came back"
 
     statuses = _statuses(engine, run_ids)
@@ -217,10 +225,12 @@ def _claim_behind_a_held_lock(engine, source_id, run, meanwhile):
 
         t = threading.Thread(target=claim)
         t.start()
-        _waits_for_a_lock(engine)
-        meanwhile()
-        holder.rollback()
-    t.join(timeout=30)
+        try:
+            _waits_for_a_lock(engine, source_id)
+            meanwhile()
+        finally:
+            holder.rollback()
+            t.join(timeout=30)
     assert not t.is_alive()
     return result[0]
 
