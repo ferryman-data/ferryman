@@ -228,6 +228,9 @@ jobs:
           # three; CI builds the web image without this cache).
           cache-from: type=gha,scope=${{ matrix.image }}
           cache-to: type=gha,mode=max,scope=${{ matrix.image }},ignore-error=true
+          # The web image's last stage is built anew every time: its `apk upgrade` brings what is
+          # fixed that day, and a cached layer of it holds the packages of the day it was built.
+          no-cache-filters: ${{ matrix.target }}
 
   scan:
     # Each published image against the known vulnerabilities in what it holds (Grype). It fails
