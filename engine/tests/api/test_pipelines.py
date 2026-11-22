@@ -530,7 +530,14 @@ def test_delete_waits_for_a_canceled_run_whose_worker_has_not_let_go(client, use
     r = client.delete(f"/pipelines/{created['id']}")
     assert r.status_code == 409
     assert "still stopping" in r.json()["detail"]
-    assert client.get(f"/pipelines/{created['id']}").status_code == 200
+    # Refused whole: the pipeline is as it was, and the run's row and hold are still there.
+    assert client.get(f"/pipelines/{created['id']}").json()["status"] == "ACTIVE"
+    from sqlalchemy.orm import Session as _Session
+
+    from ferryman.db.models.pipeline_run import PipelineRun as _Run
+
+    with _Session(api_engine) as session:
+        assert session.get(_Run, run_id).releasing_until is not None
 
     from sqlalchemy.orm import Session
 

@@ -319,3 +319,72 @@ def test_a_claim_is_left_for_the_next_poll_when_another_of_its_connections_gaine
     assert _statuses(engine, [run]) == [RunStatus.QUEUED]
     assert _claim_at_once(engine, [run]) == [run[0]]
     engine.dispose()
+
+
+def test_a_cancel_landing_while_a_claim_waits_keeps_the_place_until_it_is_let_go(pg_config):
+    # The replacement's claim has read its limits and stands at the lock when the held run is
+    # canceled: the run leaves RUNNING and takes its hold in one statement, so the count the claim
+    # then takes still finds the connection full (Copilot's review of #480).
+    from types import SimpleNamespace
+
+    from ferryman.api.runs import cancel_run
+
+    engine = _engine(pg_config)
+    with Session(engine) as s:
+        tenant = Tenant(id=uuid.uuid4(), name=f"t-{uuid.uuid4().hex[:8]}")
+        s.add(tenant)
+        s.flush()
+        source = _connection(s, tenant, limit=1)
+        destination = _connection(s, tenant, limit=None)
+        held_id, _ = _queued(s, tenant, source, destination, 5)
+        token = uuid.uuid4()
+        running = s.get(PipelineRun, held_id)
+        running.status, running.claim_token = RunStatus.RUNNING, token
+        run = _queued(s, tenant, source, destination, 1)
+        source_id, tenant_id = source.id, tenant.id
+        s.commit()
+
+    def cancel():
+        with Session(engine) as s:
+            cancel_run(s, tenant_id, held_id, SimpleNamespace(label="ops@x.com"))
+
+    assert _claim_behind_a_held_lock(engine, source_id, run, cancel) is False
+    assert _statuses(engine, [(held_id, None), run]) == [RunStatus.CANCELED, RunStatus.QUEUED]
+
+    # Its worker lets go: the next claim takes the place.
+    with Session(engine) as s:
+        run_limits.let_go(s, held_id, token)
+        s.commit()
+    assert _claim_at_once(engine, [run]) == [run[0]]
+    engine.dispose()
+
+
+def test_an_expiry_landing_while_a_claim_waits_keeps_the_place_until_it_is_let_go(pg_config):
+    from ferryman.worker.heartbeat import ClaimHeartbeat
+
+    engine = _engine(pg_config)
+    with Session(engine) as s:
+        tenant = Tenant(id=uuid.uuid4(), name=f"t-{uuid.uuid4().hex[:8]}")
+        s.add(tenant)
+        s.flush()
+        source = _connection(s, tenant, limit=1)
+        destination = _connection(s, tenant, limit=None)
+        held_id, _ = _queued(s, tenant, source, destination, 5)
+        token = uuid.uuid4()
+        running = s.get(PipelineRun, held_id)
+        running.status, running.claim_token = RunStatus.RUNNING, token
+        run = _queued(s, tenant, source, destination, 1)
+        source_id = source.id
+        s.commit()
+
+    def expire():
+        assert ClaimHeartbeat(engine, held_id, token, interval_seconds=60, release_hold_seconds=600).expire()
+
+    assert _claim_behind_a_held_lock(engine, source_id, run, expire) is False
+    assert _statuses(engine, [(held_id, None), run]) == [RunStatus.FAILED, RunStatus.QUEUED]
+
+    with Session(engine) as s:
+        run_limits.let_go(s, held_id, token)
+        s.commit()
+    assert _claim_at_once(engine, [run]) == [run[0]]
+    engine.dispose()
