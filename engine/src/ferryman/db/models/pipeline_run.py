@@ -36,6 +36,10 @@ class PipelineRun(Base):
     started_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
     staged_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
+    # Set on a run canceled, or expired at its time limit, while a worker held it: until then, or
+    # until its worker has closed its connectors and cleared this, it still counts against its
+    # connections' limits (run_limits). NULL on every other run.
+    releasing_until: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
     records_extracted: Mapped[int] = mapped_column(sa.BigInteger, nullable=False, default=0, server_default="0")
     records_written: Mapped[int] = mapped_column(sa.BigInteger, nullable=False, default=0, server_default="0")
     records_skipped: Mapped[int] = mapped_column(sa.BigInteger, nullable=False, default=0, server_default="0")
@@ -109,5 +113,12 @@ class PipelineRun(Base):
             "pipeline_id",
             postgresql_where=_HELD,
             sqlite_where=_HELD,
+        ),
+        # The runs still letting go of their place, fewer still: counted with the held ones.
+        sa.Index(
+            "ix_pipeline_runs_releasing",
+            "pipeline_id",
+            postgresql_where=sa.text("releasing_until IS NOT NULL"),
+            sqlite_where=sa.text("releasing_until IS NOT NULL"),
         ),
     )

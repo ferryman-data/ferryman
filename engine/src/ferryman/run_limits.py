@@ -1,6 +1,7 @@
 import hashlib
 import uuid
 from collections.abc import Collection, Iterable
+from datetime import datetime, timezone
 from typing import cast
 
 import sqlalchemy as sa
@@ -13,7 +14,8 @@ from ferryman.enums import HELD_RUN_STATUSES
 
 # A connection's max_concurrent_runs: the most runs that read or write through it at one time.
 # A run counts while a worker holds it (HELD_RUN_STATUSES), once for a pipeline that uses one
-# connection for both ends.
+# connection for both ends. One ended from outside its worker (canceled, or expired at its time
+# limit) counts on until that worker has let go, or its releasing_until has passed.
 
 _HELD = sorted(HELD_RUN_STATUSES, key=lambda status: status.value)
 
@@ -22,7 +24,11 @@ def _uses(pipeline, connection) -> sa.ColumnElement[bool]:
     return sa.or_(pipeline.source_config_id == connection.id, pipeline.destination_config_id == connection.id)
 
 
-def may_start() -> sa.ColumnElement[bool]:
+def _holds(run, now: datetime | None) -> sa.ColumnElement[bool]:
+    return sa.or_(run.status.in_(_HELD), run.releasing_until > (now or datetime.now(timezone.utc)))
+
+
+def may_start(now: datetime | None = None) -> sa.ColumnElement[bool]:
     # For a select from PipelineRun: no connection of the run's pipeline that has a limit already
     # holds that many runs. The worker's candidates and the scheduler's queue age share it; the
     # claim itself decides with has_room, under the lock.
@@ -34,7 +40,7 @@ def may_start() -> sa.ColumnElement[bool]:
         sa.select(sa.func.count())
         .select_from(run)
         .join(other, other.id == run.pipeline_id)
-        .where(run.status.in_(_HELD), _uses(other, connection))
+        .where(_holds(run, now), _uses(other, connection))
         .correlate(connection)
         .scalar_subquery()
     )
@@ -52,7 +58,7 @@ def may_start() -> sa.ColumnElement[bool]:
     return ~full.exists()
 
 
-def held(session: Session, connection_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, int]:
+def held(session: Session, connection_ids: Collection[uuid.UUID], now: datetime | None = None) -> dict[uuid.UUID, int]:
     counts = dict.fromkeys(connection_ids, 0)
     if not counts:
         return counts
@@ -61,7 +67,7 @@ def held(session: Session, connection_ids: Collection[uuid.UUID]) -> dict[uuid.U
         .select_from(PipelineRun)
         .join(Pipeline, Pipeline.id == PipelineRun.pipeline_id)
         .join(Connection, _uses(Pipeline, Connection))
-        .where(PipelineRun.status.in_(_HELD), Connection.id.in_(counts))
+        .where(_holds(PipelineRun, now), Connection.id.in_(counts))
         .group_by(Connection.id)
     ).all()
     counts.update((connection_id, count) for connection_id, count in rows)
