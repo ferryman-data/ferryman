@@ -150,13 +150,21 @@ def test_workers_claiming_at_once_never_pass_the_limit(pg_config):
         s.commit()
 
     claimed: list[bool] = []
+    errors: list[BaseException] = []
 
     def claim(run):
-        with Session(engine) as s:
-            worker = BatchWorker(
-                session=s, executor=MagicMock(), worker_id="w", poll_interval_seconds=0, shutdown_flag=ShutdownFlag()
-            )
-            claimed.append(worker._attempt_claim(*run))
+        try:
+            with Session(engine) as s:
+                worker = BatchWorker(
+                    session=s,
+                    executor=MagicMock(),
+                    worker_id="w",
+                    poll_interval_seconds=0,
+                    shutdown_flag=ShutdownFlag(),
+                )
+                claimed.append(worker._attempt_claim(*run))
+        except BaseException as exc:
+            errors.append(exc)
 
     threads = [threading.Thread(target=claim, args=(run,)) for run in run_ids]
     with Session(engine) as holder:
@@ -172,10 +180,12 @@ def test_workers_claiming_at_once_never_pass_the_limit(pg_config):
                 t.join(timeout=30)
     assert not any(t.is_alive() for t in threads), "a claim never came back"
 
+    # An answer from every claim: one that raised leaves its run queued, as a refusal does.
+    assert errors == []
+    assert sorted(claimed) == [False] * 6 + [True] * 2
     statuses = _statuses(engine, run_ids)
     assert statuses.count(RunStatus.CLAIMED) == 2, statuses
     assert statuses.count(RunStatus.QUEUED) == 6
-    assert claimed.count(True) == 2
     engine.dispose()
 
 
@@ -209,19 +219,23 @@ def _claim_behind_a_held_lock(engine, source_id, run, meanwhile):
     # A claim that has read its limits and waits on the source's lock, which another claim holds;
     # `meanwhile` runs while it waits, then the lock is let go.
     result: list[bool] = []
+    errors: list[BaseException] = []
     with Session(engine) as holder:
         run_limits.lock(holder, [source_id])
 
         def claim():
-            with Session(engine) as s:
-                worker = BatchWorker(
-                    session=s,
-                    executor=MagicMock(),
-                    worker_id="w",
-                    poll_interval_seconds=0,
-                    shutdown_flag=ShutdownFlag(),
-                )
-                result.append(worker._attempt_claim(*run))
+            try:
+                with Session(engine) as s:
+                    worker = BatchWorker(
+                        session=s,
+                        executor=MagicMock(),
+                        worker_id="w",
+                        poll_interval_seconds=0,
+                        shutdown_flag=ShutdownFlag(),
+                    )
+                    result.append(worker._attempt_claim(*run))
+            except BaseException as exc:
+                errors.append(exc)
 
         t = threading.Thread(target=claim)
         t.start()
@@ -232,6 +246,7 @@ def _claim_behind_a_held_lock(engine, source_id, run, meanwhile):
             holder.rollback()
             t.join(timeout=30)
     assert not t.is_alive()
+    assert errors == []
     return result[0]
 
 
