@@ -13,13 +13,18 @@ RUN npm run build
 # Build it with `docker build --target web`.
 FROM nginxinc/nginx-unprivileged:1.30-alpine@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03 AS web
 
-# The base's own packages, brought up to their distribution's fixes: the pinned base is rebuilt
-# less often than Alpine fixes what is in it, and the release's scan fails on a fixable finding.
-# Not nginx itself: it comes from nginx.org's packages, which the base does not keep as a
-# repository, so nginx moves only with the base's tag and digest.
+# The base's packages brought up to their fixes: the pinned base is rebuilt less often than its
+# packages are fixed, and the release's scan fails on a fixable finding.
+# Alpine's come from the repositories the base keeps. nginx and its modules come from nginx.org's
+# packages, which the base installs at one exact version and keeps no repository for: they are
+# let move within their minor (the minor moves by hand, with the base's tag) and upgraded from
+# nginx.org, whose key the base holds. The base's own nginx.conf and default.conf stay; the
+# package's copies beside them are dropped.
 # As root, then back to the base's unprivileged user (uid 101).
 USER root
-RUN apk upgrade --no-cache
+RUN sed -i -E 's/^(nginx[^=]*)=([0-9]+\.[0-9]+)\..*/\1~\2/' /etc/apk/world \
+    && apk upgrade --no-cache -X "https://nginx.org/packages/alpine/v$(cut -d. -f1,2 /etc/alpine-release)/main" \
+    && rm -f /etc/nginx/nginx.conf.apk-new /etc/nginx/conf.d/default.conf.apk-new
 USER 101
 
 ENV API_UPSTREAM=http://api:8000
