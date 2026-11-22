@@ -5,6 +5,7 @@
   - From 1 to 1,000, or none. It is per connection, not per server: several connections to one server each need their own, and their limits don't add up to one for the server.
   - A run that needs two limited connections can be passed over by newer runs that need only one of them ([operating notes](./operations.md)).
   - A pipeline's page, the Catalog and Data flow show a held-back run as queued; the run itself, in a runs list, says what it waits on.
+  - A canceled run, or one past its time limit, gives up its place at once, and its worker stops the database call at its next heartbeat (`FERRYMAN_WORKER_HEARTBEAT_SECONDS`). For up to that long another run may start, so a connection can briefly carry one run more than its limit. The limit bounds load; it is not a cap on connections.
 - **Rows per run:**
   - Each part reads the rows past where the last one stopped in cursor, then key, order. Without an index on the cursor column then the key, each part scans and sorts the rest of the table: a 100-million-row backfill in parts of one million reads the table about 50 times in all. SQL Server logs a warning when it finds no such index.
   - Rows with a NULL cursor come last on PostgreSQL and first on SQL Server, where each one's index puts them. They are read on every run, as without a cap, so many of them make every run a backfill of their own.
