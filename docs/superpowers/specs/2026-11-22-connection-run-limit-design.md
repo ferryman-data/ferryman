@@ -76,7 +76,7 @@ The query is the fast path; the locked count is the rule. Because a claim sets C
 
 The lock key is derived from the connection's id, with a prefix that keeps it apart from `lock_database`'s keys. On SQLite no lock is taken and the count still runs, as `lock_database` does.
 
-**Order.** Candidates stay oldest first among the runs that may start. A run is not given a place on one connection while it waits for another, so a run that needs two limited connections starts only at a poll that finds room on both (see Open question).
+**Order.** Candidates stay oldest first among the runs that may start. A run is not given a place on one connection while it waits for another, so a run that needs two limited connections starts only at a poll that finds room on both (below).
 
 **The control plane's isolation.** The locked count relies on READ COMMITTED, Postgres's default, which nothing under `engine/src/ferryman` changes: the count is a new statement after the lock is held, so it sees every claim committed before it.
 
@@ -129,14 +129,13 @@ The lock key is derived from the connection's id, with a prefix that keeps it ap
 | SLA | A waiting run counts as late. |
 | First runs yielding | Not in this change. |
 
-## Open question (the maintainer's)
+## A run that needs two limited connections (decided 2026-11-22)
 
-**A run that needs two limited connections can be passed over repeatedly.** It is a candidate only at a poll that finds room on both its connections. While it waits for one, newer runs that need only the other may take that one's places, and the reverse, for as long as that pattern holds. Oldest-first makes it the first taken whenever both have room, and a run finishing frees a place on both of its connections at once, so the common case (every run through one source and one warehouse) does not starve. It is still not ruled out.
+It is a candidate only at a poll that finds room on both its connections. While it waits for one, newer runs that need only the other may take that one's places, and the reverse, for as long as that pattern holds. Oldest-first makes it the first taken whenever both have room, and a run finishing frees a place on both of its connections at once, so the common case (every run through one source and one warehouse) does not starve. It is still not ruled out.
 
-- *As written (recommended):* accept it, and say so in the guide.
-- *Alternative:* strict queue order per limited connection: a run may start only if it is among the oldest due runs waiting for each of its connections, up to the room each has. No starvation; a place can then stand idle while the run ahead waits on its other connection, and the candidate query must rank the waiting runs of each limited connection on every poll.
+**Decided: accept it, and say so in the guide.** The alternative, strict queue order per limited connection, was turned down: a place could stand idle while the run ahead waits on its other connection, and the candidate query would rank the waiting runs of each limited connection on every poll.
 
-## Calls made after the builder check (the designer's, to be checked)
+## Calls made after the builder check (confirmed by the maintainer, 2026-11-22)
 
 - The queue-age gauge leaves out runs held by a limit.
 - A connection's name in `waiting_on` needs `pipelines:view`.
