@@ -68,6 +68,9 @@ export interface Setup {
   rowCap: number | null
   // The organization's pipeline names; null when they can't be listed.
   existingNames: string[] | null
+  // Every table the source lists in the namespace read, ticked or not: with both ends in one
+  // database's namespace, each is a place a default target must not land on.
+  listed: string[]
   // Pre-flight's refusal of this very request, in its words; null when it passed, couldn't run
   // or hasn't answered. A table refused holds no name another table could take.
   refused: (spec: Record<string, unknown>) => string | null
@@ -99,6 +102,8 @@ export function fitTables(tables: string[], schemas: Schemas, setup: Setup): Fit
   // Both ends are one database's one namespace: every ticked table is then a place a target
   // could land on.
   const oneSchema = ctx.sameDatabase && same(ctx.namespace, ctx.sourceNamespace)
+  // The ticked tables with them: a table ticked from a draft may no longer be listed.
+  const sourceTables = oneSchema ? [...new Set([...tables, ...setup.listed])] : []
 
   return tables.map((table): Fit => {
     const out = (reason: string): Fit => ({ table, state: 'out', reason })
@@ -113,18 +118,19 @@ export function fitTables(tables: string[], schemas: Schemas, setup: Setup): Fit
       return out(`It has no column ${setup.cursor} to read incrementally by`)
     if (setup.readStrategy === 'CDC' && schema.cdc === false) return out('It has no change feed to read')
 
-    // A fallback name must not land on another table this pass reads, fitting or left out: with
-    // both ends in one schema that pipeline's target would be this pass's own source.
+    // A fallback name must not land on another table of the source, ticked or not, fitting or
+    // left out: with both ends in one schema that pipeline would write over a table it doesn't
+    // read, and REPLACE would empty it.
     const targetTable = defaultTargetTable(
       ctx,
       table,
-      (t) => Boolean(holder(t)) || (oneSchema && tables.some((other) => same(other, t))),
+      (t) => Boolean(holder(t)) || sourceTables.some((other) => same(other, t)),
     )
     const writesTo = ctx.schema ? placeText(ctx.namespace, targetTable, ctx.separator) : null
     if (ctx.schema) {
-      // No name was free of them: the name it is left with is still a table this pass reads.
-      if (oneSchema && tables.some((read) => read !== table && same(read, targetTable)))
-        return out(`${writesTo} is a table this pass reads: create this one on its own to name its table`)
+      // No name was free of them: the name it is left with is still another of the source's tables.
+      if (sourceTables.some((other) => other !== table && same(other, targetTable)))
+        return out(`${writesTo} is another table of the source: create this one on its own to name its table`)
       const other = holder(targetTable)
       if (other) return out(`${other.by} in this list would write ${writesTo} too`)
       const problem = targetTableProblem(ctx, table, targetTable)

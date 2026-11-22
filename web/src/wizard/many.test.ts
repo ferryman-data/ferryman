@@ -56,6 +56,7 @@ function setup(over: Partial<Setup> = {}): Setup {
     lineage: [],
     rowCap: null,
     existingNames: [],
+    listed: [],
     refused: () => null,
     ...over,
   }
@@ -345,10 +346,40 @@ describe('fitTables, a target that still lands on a ticked table', () => {
     const tables = ['orders ', 'orders', 'src_orders']
     const fits = fitTables(tables, { 'orders ': ok(), orders: ok(), src_orders: ok() }, same)
     expect(reasonOf(fits[0])).toBe(
-      'src.orders is a table this pass reads: create this one on its own to name its table',
+      'src.orders is another table of the source: create this one on its own to name its table',
     )
     // And it holds no name for the tables after it.
     expect(fitsOf(fits[2]).targetTable).toBe('src_src_orders')
+  })
+})
+
+describe('fitTables, a table of the source that is not ticked', () => {
+  const same = (listed: string[]) =>
+    setup({ listed, target: target({ sameDatabase: true, namespace: 'src' }) })
+
+  it('never moves a table onto one the source lists, ticked or not', () => {
+    // `orders` is its own source, and its fallback is a table nobody ticked.
+    const [fit] = fitTables(['orders'], { orders: ok() }, same(['orders', 'src_orders']))
+    expect(reasonOf(fit)).toBe(
+      'src.orders is the table this pipeline reads. Name another destination table or schema.',
+    )
+  })
+
+  it('leaves out a table whose name, as it is sent, is another table the source lists', () => {
+    const [fit] = fitTables(['orders '], { 'orders ': ok() }, same(['orders ', 'orders', 'src_orders']))
+    expect(reasonOf(fit)).toBe(
+      'src.orders is another table of the source: create this one on its own to name its table',
+    )
+  })
+
+  it('takes the fallback when the source lists no such table', () => {
+    const [fit] = fitTables(['orders'], { orders: ok() }, same(['orders', 'customers']))
+    expect(fitsOf(fit).targetTable).toBe('src_orders')
+  })
+
+  it("minds the source's tables only where both ends are one database's schema", () => {
+    const [fit] = fitTables(['orders'], { orders: ok() }, setup({ listed: ['orders', 'src_orders'] }))
+    expect(fitsOf(fit).targetTable).toBe('orders')
   })
 })
 

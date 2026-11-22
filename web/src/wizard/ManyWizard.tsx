@@ -420,6 +420,7 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
     lineage,
     rowCap,
     existingNames: canList ? (existingNames ?? null) : null,
+    listed: streams ?? [],
     refused: (spec) => {
       const key = JSON.stringify(spec)
       const check = Object.hasOwn(checks, key) ? checks[key] : null
