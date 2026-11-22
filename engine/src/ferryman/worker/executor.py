@@ -223,6 +223,12 @@ class RunExecutor:
             # connections' limits for a worker with nothing open: give it up at once.
             self._give_up_place(run_id, claimed)
             return
+        if claimed is not None and token != claimed:
+            # Taken back and claimed again by another worker before this one got here: the row's
+            # token is that claim's. Run under it, this execution would fence its writes on, and
+            # at its end give up the hold of, a claim that is not its own. It opens nothing.
+            log.info("Run not started: another worker has claimed it since")
+            return
         log.info("Run started (attempt %d)", run.attempt)
         pipeline = self._session.get(Pipeline, run.pipeline_id)
         if pipeline is not None:
@@ -638,9 +644,11 @@ class RunExecutor:
                 )
             # A run ended from outside this thread (canceled, or expired at its time limit) kept
             # its place under its connections' limits: only here, with both connectors closed, is
-            # the database let go of. Not for a run this thread ended or handed back, which was
-            # never held so; and not after a close that failed, which may have left a session open.
-            if not finished and outcome != "handed_back" and closed:
+            # the database let go of. Not for a run this thread ended itself, which was never held
+            # so (a hand-back that found the claim revoked was, and matching the claim's token
+            # makes it nothing for one that wasn't); and not after a close that failed, which may
+            # have left a session open.
+            if not finished and closed:
                 self._give_up_place(run_id, token)
 
     def _give_up_place(self, run_id: uuid.UUID, token: uuid.UUID | None) -> None:

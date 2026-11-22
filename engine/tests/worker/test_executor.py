@@ -641,6 +641,63 @@ def test_a_run_canceled_just_before_a_connector_fails_still_lets_go(session, ten
     assert left.releasing_until is None
 
 
+def test_an_execution_whose_claim_was_taken_over_opens_nothing(session, tenant):
+    # This worker claimed the run, stalled, and the sweep gave it to another: the row's token is
+    # the other's. Run under it, this execution would fence its writes on, and later give up the
+    # hold of, a claim that is not its own (Copilot's review of #480).
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    others = uuid.uuid4()
+    run.claim_token = others
+    session.commit()
+    registry = MagicMock()
+
+    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0").execute(run.id, uuid.uuid4())
+
+    registry.get_source.assert_not_called()
+    registry.get_destination.assert_not_called()
+    session.expire_all()
+    left = session.get(PipelineRun, run.id)
+    assert (left.status, left.claim_token) == (RunStatus.CLAIMED, others)
+
+
+def test_a_run_canceled_as_its_worker_stops_still_lets_go(session, tenant, mocker):
+    # The stop is what the executor acts on; handing the run back finds the claim revoked and
+    # changes nothing. The hold then stayed for the whole stale threshold with nothing open.
+    from types import SimpleNamespace
+
+    from ferryman.api.runs import cancel_run
+    from ferryman.worker.signals import ShutdownFlag
+
+    mocker.patch("ferryman.worker.executor.log")
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    run.claim_token = uuid.uuid4()
+    session.commit()
+    stopping = ShutdownFlag()
+
+    def rows(*a):
+        # Before the first record reaches the loop, whose stop check comes ahead of any write.
+        cancel_run(session, tenant.id, run.id, SimpleNamespace(label="ops@x.com"))
+        stopping.set()
+        yield Record(stream="users", data={"id": 1, "name": "Alice"}, extracted_at=datetime.now(timezone.utc))
+
+    fake_src = _make_fake_source()
+    fake_src.extract.side_effect = rows
+    fake_dst = fake_destination(written=WriteResult(1, 0))
+    registry = MagicMock()
+    registry.get_source.return_value = fake_src
+    registry.get_destination.return_value = fake_dst
+
+    handed_back = _metric("ferryman_runs_finished_total", outcome="handed_back")
+    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", shutdown=stopping).execute(run.id)
+
+    assert _metric("ferryman_runs_finished_total", outcome="handed_back") == handed_back + 1
+    fake_dst.merge_to_final.assert_not_called()
+    session.expire_all()
+    left = session.get(PipelineRun, run.id)
+    assert left.status == RunStatus.CANCELED
+    assert left.releasing_until is None
+
+
 def _canceled_before_it_started(session, tenant):
     # Claimed, then canceled before the executor read it: no connector was ever opened.
     pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
