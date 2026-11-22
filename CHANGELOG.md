@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.34.0](https://github.com/ferryman-data/ferryman/compare/v0.33.1...v0.34.0) (2026-11-22)
+
+
+### Bug fixes
+
+* an unreadable run limit is forgotten once the connector is chosen again ([b8da7e6](https://github.com/ferryman-data/ferryman/commit/b8da7e607c0e5b05867a3af9a127e3be386c681b))
+
+
+### Chores
+
+* release 0.34.0 ([005e4da](https://github.com/ferryman-data/ferryman/commit/005e4dae7e3200e7af2ae48061860d8475ae9cae))
+
 ## [0.33.1](https://github.com/ferryman-data/ferryman/compare/v0.33.0...v0.33.1) (2026-11-22)
 
 This release carries a feature and a migration under a patch number, by mistake: its release was merged while it was being rewritten as 0.34.0. Upgrading to it needs `alembic upgrade head`. 0.34.0 follows it so the version says what changed.
