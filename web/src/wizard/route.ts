@@ -74,16 +74,18 @@ export function defaultTargetTable(
 
 // The first thing wrong with writing `table` for a pipeline reading `stream`; null when nothing is.
 export function targetTableProblem(ctx: TargetContext, stream: string, table: string): string | null {
-  if (!table.trim()) return 'Give the destination table a name.'
+  // As the name is sent (targetConfigOf trims it): a space typed after it is no part of the table.
+  const sent = table.trim()
+  if (!sent) return 'Give the destination table a name.'
   const rule = ctx.schema?.properties?.table
-  const misfit = nameMisfit(rule, table.trim())
+  const misfit = nameMisfit(rule, sent)
   if (misfit) return `The ${(rule?.title ?? 'table').toLowerCase()} name ${misfit}`
-  if (ctx.limit && ctx.limit.size(table) > ctx.limit.max)
-    return `The table name is ${ctx.limit.size(table)} ${ctx.limit.unit}; the destination allows ${ctx.limit.max}. Name the destination table.`
-  const place = placeText(ctx.namespace, table, ctx.separator)
-  const takenBy = writerOf(ctx, table)
+  if (ctx.limit && ctx.limit.size(sent) > ctx.limit.max)
+    return `The table name is ${ctx.limit.size(sent)} ${ctx.limit.unit}; the destination allows ${ctx.limit.max}. Name the destination table.`
+  const place = placeText(ctx.namespace, sent, ctx.separator)
+  const takenBy = writerOf(ctx, sent)
   if (takenBy) return `${takenBy} already writes ${place}.`
-  if (isSourceTable(ctx, stream, table))
+  if (isSourceTable(ctx, stream, sent))
     return `${place} is the table this pipeline reads. Name another destination table${ctx.noun ? ` or ${ctx.noun}` : ''}.`
   return null
 }

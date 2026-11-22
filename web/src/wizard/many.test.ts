@@ -383,6 +383,38 @@ describe('fitTables, a table of the source that is not ticked', () => {
   })
 })
 
+describe('fitTables, a pipeline name as the API takes it', () => {
+  it('counts a name in characters, as the API does, not in UTF-16 units', () => {
+    // 125 characters outside the basic plane: 131 characters with the rest, 256 units.
+    const place = '\u{1F600}'.repeat(125)
+    const [fit] = fitTables(['orders'], { orders: ok() }, setup({ sourcePlaceOf: () => place }))
+    expect(fitsOf(fit).name).toBe(`${place} → dwh`)
+  })
+
+  it('says how many characters a name too long has', () => {
+    const place = '\u{1F600}'.repeat(250)
+    const [fit] = fitTables(['orders'], { orders: ok() }, setup({ sourcePlaceOf: () => place }))
+    expect(reasonOf(fit)).toBe(
+      'Its pipeline name would be 256 characters, and the most is 255: create this one on its own to name it',
+    )
+  })
+
+  it('judges a name as it is sent, without the spaces around it', () => {
+    const padded = setup({ sourcePlaceOf: (table) => ` ${table}`, existingNames: ['orders → dwh'] })
+    const fits = fitTables(['orders', 'regions'], { orders: ok(), regions: ok() }, padded)
+    expect(reasonOf(fits[0])).toBe(
+      'A pipeline named orders → dwh already exists: create this one on its own to name it',
+    )
+    expect(fitsOf(fits[1]).name).toBe('regions → dwh')
+  })
+
+  it('measures a name without the spaces around it', () => {
+    const place = `${' '.repeat(10)}${'a'.repeat(249)}`
+    const [fit] = fitTables(['orders'], { orders: ok() }, setup({ sourcePlaceOf: () => place }))
+    expect(fitsOf(fit).name).toHaveLength(255)
+  })
+})
+
 describe('cursorChoices', () => {
   it('counts each column over the tables that can follow it, most common first, then by name', () => {
     const schemas: Schemas = {

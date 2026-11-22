@@ -268,7 +268,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   // source's namespace in front of it, if that is free; a typed name is the user's call and is
   // only reported.
   const targetTable = destTableEdit ?? defaultTargetTable(targetContext, stream)
-  const takenBy = hasTarget ? writerOf(targetContext, targetTable) : null
+  const takenBy = hasTarget ? writerOf(targetContext, targetTable.trim()) : null
   // Exactly, as pre-flight and the run check it: only the collision checks fold case, where
   // folding can only refuse a place, never pass a schema the database doesn't have.
   const nsMissing = Boolean(

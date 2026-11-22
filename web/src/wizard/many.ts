@@ -137,10 +137,13 @@ export function fitTables(tables: string[], schemas: Schemas, setup: Setup): Fit
       if (problem) return out(problem)
     }
 
-    const name = suggestName(setup.sourcePlaceOf(table), setup.destName)
-    if (name.length > MAX_NAME)
+    // As the name is sent (createBody trims it) and as the API measures it: in characters, where
+    // one outside the basic plane is one, not the two units JavaScript's length counts.
+    const name = suggestName(setup.sourcePlaceOf(table), setup.destName).trim()
+    const nameLength = [...name].length
+    if (nameLength > MAX_NAME)
       return out(
-        `Its pipeline name would be ${name.length.toLocaleString('en-US')} characters, and the most is ${MAX_NAME}: create this one on its own to name it`,
+        `Its pipeline name would be ${nameLength.toLocaleString('en-US')} characters, and the most is ${MAX_NAME}: create this one on its own to name it`,
       )
     if (setup.existingNames?.includes(name) || names.has(name))
       return out(`A pipeline named ${name} already exists: create this one on its own to name it`)

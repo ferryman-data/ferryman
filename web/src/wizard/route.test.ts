@@ -158,6 +158,26 @@ describe('targetTableProblem', () => {
   })
 })
 
+describe('targetTableProblem, a name as it is sent', () => {
+  it('measures a name without the spaces around it', () => {
+    const limit = { max: 6, unit: 'bytes' as const, size: (t: string) => t.length }
+    expect(targetTableProblem(ctx({ limit }), 'customers', ' orders ')).toBeNull()
+  })
+
+  it('names the pipeline that writes the table a padded name is sent as', () => {
+    expect(targetTableProblem(ctx({ written: [written('orders', 'nightly')] }), 'customers', 'orders ')).toBe(
+      'nightly already writes dst.orders.',
+    )
+  })
+
+  it('refuses the table the pipeline reads, typed with a space after it', () => {
+    const same = ctx({ sameDatabase: true, namespace: 'src' })
+    expect(targetTableProblem(same, 'orders', 'orders ')).toBe(
+      'src.orders is the table this pipeline reads. Name another destination table or schema.',
+    )
+  })
+})
+
 describe('readConfigOf', () => {
   const none = { readStrategy: 'FULL_LOAD', cursor: '', namespace: '', options: null, columns: undefined }
 
