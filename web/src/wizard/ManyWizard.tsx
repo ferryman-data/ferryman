@@ -1096,7 +1096,7 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
             <p className="muted small">
               {readyRows.length === 1
                 ? '1 first run will queue as soon as the pipeline is created, and run when a worker is free.'
-                : `${readyRows.length.toLocaleString('en-US')} first runs will queue as soon as the pipelines are created, and run ${atATime === null ? 'as workers are free' : `${atATime.toLocaleString('en-US')} at a time`}.`}
+                : `${readyRows.length.toLocaleString('en-US')} first runs will queue as soon as the pipelines are created, and run ${atATime === null ? 'as workers are free' : `at most ${atATime.toLocaleString('en-US')} at a time`}.`}
             </p>
           )}
         </>

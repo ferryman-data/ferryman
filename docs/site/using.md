@@ -53,7 +53,7 @@ What is shared is the source, the destination, the behavior and the schedule. Ea
 
 A table that can't take the shared setup is **left out**, with the reason beside it, and is never given another setup: one with no primary key at the source, one without the cursor column, one whose destination table or pipeline name is already taken, one the pre-flight check refuses. For a schema whose tables need different setups, make two passes: the tables done in the first can't be ticked in the second.
 
-Each pipeline is created on its own, so one that fails stops none of the others, and **Retry failed** tries only those again. With a schedule other than Manual, every pipeline's first run is queued as soon as it is created; they run as workers are free, ahead of runs queued after them. To keep them from all loading one server at once, set **Runs at once** on its connection first: the review then says how many go at a time.
+Each pipeline is created on its own, so one that fails stops none of the others, and **Retry failed** tries only those again. With a schedule other than Manual, every pipeline's first run is queued as soon as it is created; they run as workers are free, ahead of runs queued after them. To keep them from all loading one server at once, set **Runs at once** on its connection first: the review then says the most that go at a time.
 
 A source whose streams are folders (Blob Storage), or that has read settings of its own (Cosmos DB), is set up one pipeline at a time.
 

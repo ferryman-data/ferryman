@@ -527,7 +527,9 @@ describe('ManyWizard review', () => {
     await toReview()
     await waitFor(() => expect(summary()).toContain('3 ready'))
     expect(
-      screen.getByText('3 first runs will queue as soon as the pipelines are created, and run 2 at a time.'),
+      screen.getByText(
+        '3 first runs will queue as soon as the pipelines are created, and run at most 2 at a time.',
+      ),
     ).toBeInTheDocument()
   })
 
@@ -538,7 +540,9 @@ describe('ManyWizard review', () => {
     await toReview()
     await waitFor(() => expect(summary()).toContain('3 ready'))
     expect(
-      screen.getByText('3 first runs will queue as soon as the pipelines are created, and run 1 at a time.'),
+      screen.getByText(
+        '3 first runs will queue as soon as the pipelines are created, and run at most 1 at a time.',
+      ),
     ).toBeInTheDocument()
   })
 
