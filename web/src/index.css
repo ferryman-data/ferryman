@@ -1121,6 +1121,19 @@ table.grid td.grow {
 .name-cell .pill {
   flex-shrink: 0;
 }
+/* A name with tags after it (a connection's Restricted and its limit): the tags go to a line of
+   their own before they take the name's room. Without this two tags left the name no width. */
+.name-cell.tagged {
+  flex-wrap: wrap;
+  row-gap: var(--space-1);
+}
+.name-cell.tagged .link,
+.name-cell.tagged .name-text {
+  flex: 1 1 20ch;
+}
+.name-cell.tagged .tag {
+  flex-shrink: 0;
+}
 /* A connector's product icon (components/ConnectorIcon), before its name: in the app's line
    style, not the vendor's colors. */
 .icon-slot {

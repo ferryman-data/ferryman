@@ -403,9 +403,20 @@ describe('Connections page access', () => {
     const one = { ...pg, id: 'c6', name: 'single', max_concurrent_runs: 1 }
     vi.spyOn(api, 'listConnections').mockResolvedValue([pg, limited, one])
     renderPage()
-    expect((await screen.findByText('orders')).closest('tr')).toHaveTextContent('At most 3 runs at once')
-    expect(screen.getByText('single').closest('tr')).toHaveTextContent('At most 1 run at once')
+    expect((await screen.findByText('orders')).closest('tr')).toHaveTextContent('At most 3 at once')
+    expect(screen.getByText('single').closest('tr')).toHaveTextContent('At most 1 at once')
     expect(screen.getByText('localhost').closest('tr')).not.toHaveTextContent(/at once/)
+    // What the tag means is said once under the list, as Restricted's is.
+    expect(
+      screen.getByText('At most N at once: the most runs that use the connection at one time.'),
+    ).toBeVisible()
+  })
+
+  it('says nothing about limits when no connection has one', async () => {
+    vi.spyOn(api, 'listConnections').mockResolvedValue([pg])
+    renderPage()
+    await screen.findByText('localhost')
+    expect(screen.queryByText(/^At most N at once:/)).toBeNull()
   })
 
   it('says nothing about restriction when no connection is restricted', async () => {

@@ -89,7 +89,7 @@ The lock key is derived from the connection's id, with a prefix that keeps it ap
 ### What a waiting run says
 
 - The API's run (`api/runs._serialize`, used by the lists and `GET /runs/{id}`) gains `waiting_on`: null, or `{connection_id, connection_name, limit}` for a QUEUED run that is due and whose pipeline has a connection at its limit (the source's first when both are).
-- `_serialize_page` computes it for the page with one query for the limited connections of the page's QUEUED runs and their held counts. A page with no QUEUED run, or a deployment with no limit, adds no query.
+- `_serialize_page` computes it for the page with one query for the limited connections of the page's QUEUED runs and their held counts. A page with no due QUEUED run adds no query; one with such a run adds one, and a second when a connection there has a limit (as built: the first is how it learns there is none).
 - `connection_id` and `connection_name` are given only to someone holding `pipelines:view`; otherwise they are null and the limit alone is returned. `runs:view` does not imply `pipelines:view` (#138), and a run's answer names no place today.
 - "Due" is the worker's rule (`scheduled_for` null or not after now), by the API process's clock as the worker uses its own: a retry waiting out its backoff is not waiting on a limit.
 - `trigger_run`'s answer goes through the same computation (Run now on a full connection is the case someone looks at). `cancel_run`'s is always null: the run is no longer QUEUED.

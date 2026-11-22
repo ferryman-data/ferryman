@@ -1,4 +1,4 @@
-import { DEMO_DB, apiAs, expect, signIn, test, uid } from './fixtures'
+import { DEMO_DB, apiAs, createConnection, expect, signIn, test, uid } from './fixtures'
 
 for (const role of ['Source', 'Destination', 'Both'] as const) {
   test(`a ${role.toLowerCase()} connection is created through the form and tests ok`, async ({ page }) => {
@@ -69,3 +69,64 @@ for (const [width, sideBySide] of [
     )
   })
 }
+
+test("a connection's limit on runs at once is set, shown in the list, kept by another edit and lifted", async ({
+  page,
+  baseURL,
+}) => {
+  const api = await apiAs(baseURL!)
+  const { id, name } = await createConnection(api, 'source', 'src')
+  await signIn(page)
+
+  await page.goto(`/connections/${id}/edit`)
+  const limit = page.getByRole('spinbutton', { name: 'Runs at once' })
+  await expect(limit).toHaveValue('')
+  await limit.fill('0')
+  await expect(
+    page.getByText('Enter a whole number from 1 to 1,000, or leave it empty for no limit.'),
+  ).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Save changes' })).toBeDisabled()
+  await limit.fill('3')
+  await page.getByRole('button', { name: 'Save changes' }).click()
+
+  await expect(page.getByRole('heading', { level: 1, name: 'Connections' })).toBeVisible()
+  const row = page.getByRole('row').filter({ hasText: name })
+  await expect(row).toContainText('At most 3 at once')
+
+  // An edit of something else sends the limit back as it was.
+  await page.goto(`/connections/${id}/edit`)
+  await expect(limit).toHaveValue('3')
+  await page.getByRole('textbox', { name: 'Name' }).fill(`${name}-b`)
+  await page.getByRole('button', { name: 'Save changes' }).click()
+  await expect(page.getByRole('row').filter({ hasText: `${name}-b` })).toContainText('At most 3 at once')
+
+  await page.goto(`/connections/${id}/edit`)
+  await limit.fill('')
+  await page.getByRole('button', { name: 'Save changes' }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Connections' })).toBeVisible()
+  await expect(page.getByRole('row').filter({ hasText: `${name}-b` })).not.toContainText('at once')
+  expect((await (await api.get(`connections/${id}`)).json()).max_concurrent_runs).toBeNull()
+})
+
+test('a restricted connection with a limit still shows its name beside both tags', async ({
+  page,
+  baseURL,
+}) => {
+  // Both tags in the name's cell once took all of its width, and the name none.
+  const api = await apiAs(baseURL!)
+  const { id, name } = await createConnection(api, 'source', 'src')
+  const stored = await (await api.get(`connections/${id}`)).json()
+  const saved = await api.patch(`connections/${id}`, {
+    data: { name, config: stored.config, access_roles: [], max_concurrent_runs: 1000 },
+  })
+  expect(saved.ok()).toBe(true)
+  await signIn(page)
+  await page.goto('/connections')
+
+  const row = page.getByRole('row').filter({ hasText: name })
+  await expect(row).toContainText('Restricted')
+  await expect(row).toContainText('At most 1,000 at once')
+  const shown = await row.getByRole('link', { name }).boundingBox()
+  expect(shown!.width).toBeGreaterThan(100)
+  await expect(page.getByText(/^At most N at once: /)).toBeVisible()
+})
