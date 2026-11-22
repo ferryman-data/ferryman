@@ -33,6 +33,8 @@ class Connection(Base):
     cloud_credential_id: Mapped[uuid.UUID | None] = mapped_column(
         sa.Uuid, sa.ForeignKey("cloud_credentials.id"), nullable=True
     )
+    # The most runs that read or write through it at one time (run_limits); NULL is no limit.
+    max_concurrent_runs: Mapped[int | None] = mapped_column(sa.Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         sa.DateTime(timezone=True),
         nullable=False,

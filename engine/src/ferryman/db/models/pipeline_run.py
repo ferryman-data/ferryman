@@ -5,9 +5,10 @@ import sqlalchemy as sa
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ferryman.db.base import Base
-from ferryman.enums import ACTIVE_RUN_STATUSES, RunStatus
+from ferryman.enums import ACTIVE_RUN_STATUSES, HELD_RUN_STATUSES, RunStatus
 
 _ACTIVE = sa.text("status IN (" + ", ".join(f"'{s.value}'" for s in sorted(ACTIVE_RUN_STATUSES)) + ")")
+_HELD = sa.text("status IN (" + ", ".join(f"'{s.value}'" for s in sorted(HELD_RUN_STATUSES)) + ")")
 
 
 class PipelineRun(Base):
@@ -100,5 +101,13 @@ class PipelineRun(Base):
             "queued_at",
             postgresql_where=sa.text("status = 'SUCCEEDED'"),
             sqlite_where=sa.text("status = 'SUCCEEDED'"),
+        ),
+        # The runs workers hold, a handful at any time: what a connection's limit counts on every
+        # claim poll (run_limits), without walking a pipeline's history.
+        sa.Index(
+            "ix_pipeline_runs_held",
+            "pipeline_id",
+            postgresql_where=_HELD,
+            sqlite_where=_HELD,
         ),
     )

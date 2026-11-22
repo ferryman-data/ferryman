@@ -1,5 +1,6 @@
 from ferryman.enums import (
     ACTIVE_RUN_STATUSES,
+    HELD_RUN_STATUSES,
     TERMINAL_RUN_STATUSES,
     Operation,
     ReadStrategy,
@@ -71,3 +72,7 @@ def test_schedule_type_no_cron():
     assert "SLA_DRIVEN" in values
     assert "FIXED_INTERVAL" in values
     assert "MANUAL" in values
+
+
+def test_held_statuses_are_the_active_ones_a_worker_has_claimed():
+    assert HELD_RUN_STATUSES == ACTIVE_RUN_STATUSES - {RunStatus.QUEUED}
