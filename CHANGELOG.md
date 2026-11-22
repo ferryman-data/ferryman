@@ -2,7 +2,7 @@
 
 ## [0.34.2](https://github.com/ferryman-data/ferryman/compare/v0.34.1...v0.34.2) (2026-11-22)
 
-This release carries a migration and a setting the API must now be given, under a patch number: release-please left three of its commits out of its count, the two below with a breaking change among them (they were made on a branch begun before 0.34.1 was released). It was merged as it stood.
+**Treat this as a breaking upgrade, whatever its number says.** It carries a migration and a setting the API must now be given. Before starting 0.34.2, run `alembic upgrade head` and give the API the two settings named below; to go back to 0.34.1, run `alembic downgrade 0039` first. It has a patch number by mistake: release-please left three of its commits out of its count, the two with a breaking change among them, and it was merged as it stood.
 
 ### ⚠ BREAKING CHANGES
 

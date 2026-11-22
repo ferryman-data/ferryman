@@ -597,9 +597,25 @@ Issue #106, from the 2026-10-27 audit.
 
 ## 0.34.2 carries a migration: release-please left three commits out of its count (2026-11-22)
 
-- **What happened.** #480 (a canceled run's hold on its place under a limit; migration 0040, and the API reading the stale-claim threshold, each under a `BREAKING CHANGE` footer) was merged at 21:59 UTC. Its Release run finished, and the release PR it wrote (#482) said 0.34.2 with two bug fixes. It was merged at 22:17.
-- **Why.** #480's branch was begun at 19:20, before 0.34.1 was released at 20:11, and merged after. Its three commits made before 20:11 (the two with the footers among them) were left out of release-please's commits since the last release; the two made after were counted. Read from the dates, not from release-please's source: `git log v0.34.1..master` lists all five.
-- **Not caught:** the rule written that afternoon said to wait for the Release run and to see the PR name one version. It did both. It did not say to check that the version was the right one, and nobody checked the PR's list against #480's commits before it was merged.
-- **Decided** (maintainer): 0.34.2 stands, and its records are corrected after the fact, as 0.33.1's were. `CHANGELOG.md`'s section now lists the three commits and the two breaking changes, with a line saying so; the GitHub release's notes follow once it is published.
-- **Publishing was held up separately:** the Release run for #482's merge did not start, GitHub refusing every job of the account for a failed payment or a spending limit. No tag, release or image for 0.34.2 existed when this was written; the run is to be started again once that is cleared.
-- **The rule now** (`CLAUDE.md`, Releases): check the release PR's list against what was merged, and rebase a branch that was begun before a release onto `master` before merging it, or name the version with `Release-As`.
+- **What happened:**
+  - 21:59 UTC: #480 merged (a canceled run's hold on its place under a limit).
+  - Its Release run finished and wrote the release PR, #482: 0.34.2, two bug fixes.
+  - 22:17: #482 merged as it stood.
+- **What #480 held:** five `fix` commits, two of them with a `BREAKING CHANGE` footer.
+  - *Left out of the release PR* (made before 0.34.1 was released at 20:11):
+    - `2e3b7bb8`, 19:25: the count of releasing runs, and migration 0040 (breaking);
+    - `2e512701`, 19:33: the cancel and the expiry set the hold; the API reads the stale-claim threshold (breaking);
+    - `12e896a9`, 20:00: the hold is its own claim's, and outlives a delete.
+  - *Counted* (made after 20:11):
+    - `971f4537`, 20:19: an execution runs only under its own claim;
+    - `25aefcb2`, 20:37: only a delete waits for a hold, not a restart.
+- **Why.** #480's branch was begun before 0.34.1 was released and merged after it. release-please left out the commits dated before that release. This is read from the dates above, not from release-please's source; `git log v0.34.1..master` lists all five.
+- **Not caught.** The rule written that afternoon said to wait for the Release run and to see the PR name one version. Both were done. Nobody compared the PR's list with #480's commits, and the rule did not ask for it.
+- **Decided** (maintainer): 0.34.2 stands, and its records are corrected after the fact, as 0.33.1's were.
+  - `CHANGELOG.md`'s section lists all five fixes and both breaking changes, and opens by saying to treat it as a breaking upgrade, with what to run before starting it and before going back.
+  - The GitHub release's notes follow once it is published.
+  - Not re-cut as 0.35.0: that needed the merged release PR relabeled before anything tagged it, and its version commits reverted, neither done here before.
+- **Publishing was held up separately.** The Release run for #482's merge did not start: GitHub refused every job of the account for a failed payment or a spending limit. No tag, release or image for 0.34.2 existed when this was written.
+- **To do before every release PR is merged** (now in `CLAUDE.md`, Releases):
+  - compare the PR with `git log --oneline <last tag>..master`: every `feat`, `fix` and `perf` is an entry, every `BREAKING CHANGE` is under its breaking changes, and the version is the one they call for;
+  - rebase a branch begun before a release onto `master` before merging it; if one is already merged, name the version with `Release-As`.
