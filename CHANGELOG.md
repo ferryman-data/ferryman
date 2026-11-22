@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.33.1](https://github.com/ferryman-data/ferryman/compare/v0.33.0...v0.33.1) (2026-11-22)
+
+
+### Bug fixes
+
+* bring the web image's nginx up to its fixes ([e6a13cc](https://github.com/ferryman-data/ferryman/commit/e6a13cc805289a66cf916f3d9599cf2276d203d2))
+* build the release's web image with that day's package fixes ([207f07f](https://github.com/ferryman-data/ferryman/commit/207f07ffc5689122a59a7d78df0ca702c82ad7aa))
+
 ## [0.33.0](https://github.com/ferryman-data/ferryman/compare/v0.32.2...v0.33.0) (2026-11-22)
 
 
