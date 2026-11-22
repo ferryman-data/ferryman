@@ -1,12 +1,30 @@
 # Changelog
 
-## [0.33.1](https://github.com/ferryman-data/ferryman/compare/v0.33.0...v0.33.1) (2026-11-22)
+## [0.34.0](https://github.com/ferryman-data/ferryman/compare/v0.33.0...v0.34.0) (2026-11-22)
+
+
+### ⚠ BREAKING CHANGES
+
+* migration 0039 adds connections.max_concurrent_runs and an index on pipeline_runs; run alembic upgrade head.
+
+### Features
+
+* a connection can hold a limit on runs at once ([9718ea8](https://github.com/ferryman-data/ferryman/commit/9718ea87df7dba3c8b1abcb559cfbe00e27abd1e))
+* set a connection's run limit in the app, and show what a queued run waits on ([987cbd1](https://github.com/ferryman-data/ferryman/commit/987cbd1ddff582beae8567e6205ea725b5c410fa))
+* set a connection's run limit through the API, and name it on a waiting run ([f75ee65](https://github.com/ferryman-data/ferryman/commit/f75ee65fee7661a63bc8952d9f923391872db6e5))
+* the queue-age gauge leaves out runs a connection's limit holds ([f05aef2](https://github.com/ferryman-data/ferryman/commit/f05aef2923b6adbf046b5b356d86fc0cbd01717f))
+* work out which queued runs a connection's limit lets start ([95ff6ee](https://github.com/ferryman-data/ferryman/commit/95ff6ee02ce978d0880c95f609710fe82bb55e6c))
+* workers hold no more runs through a connection than its limit ([1e73072](https://github.com/ferryman-data/ferryman/commit/1e730729fcae4329d7c3fdf187823d167901c3df))
 
 
 ### Bug fixes
 
+* a claim follows a connection's limit as it is once the claim holds the lock ([bff5150](https://github.com/ferryman-data/ferryman/commit/bff51509c067b1da3da306fd66af2fd3edd356ae))
+* a connection save takes the limit lock before it touches a run ([894106d](https://github.com/ferryman-data/ferryman/commit/894106dec0314e11984bac8b27efa0e2666edbc9))
 * bring the web image's nginx up to its fixes ([e6a13cc](https://github.com/ferryman-data/ferryman/commit/e6a13cc805289a66cf916f3d9599cf2276d203d2))
 * build the release's web image with that day's package fixes ([207f07f](https://github.com/ferryman-data/ferryman/commit/207f07ffc5689122a59a7d78df0ca702c82ad7aa))
+* say a connection's limit is the most first runs at a time, not how many run ([4442076](https://github.com/ferryman-data/ferryman/commit/44420769e76232fac794d1ebe31b6bd574924957))
+* the connection edit page's skeleton has the form's eight fields ([2cc3946](https://github.com/ferryman-data/ferryman/commit/2cc39467f5b0f5d2572ff1025d2856e68704416d))
 
 ## [0.33.0](https://github.com/ferryman-data/ferryman/compare/v0.32.2...v0.33.0) (2026-11-22)
 
