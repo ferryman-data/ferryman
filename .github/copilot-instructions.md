@@ -9,6 +9,7 @@ The rules are in `CLAUDE.md` (everywhere), `engine/CLAUDE.md` and `web/CLAUDE.md
 - **A write that can duplicate a row on retry.** Every write dedups on the pipeline's primary key (`ON CONFLICT (pk)`); delivery is at-least-once.
 - **A read that can skip rows.** An incremental boundary is `>=` for MERGE and REPLACE and `>` for APPEND; a capped read resumes after its last row's (cursor, key). Any new path that reads strictly past a watermark must show that every row at it was read.
 - **A run's write that isn't fenced on its `claim_token`**, or a terminal status written without `alerts.record_run_finished` in the same transaction.
+- **A claim that counts a connection's runs without `run_limits.lock`**, or a second way of deciding which queued runs may start beside `run_limits.may_start()`.
 - **A failure misclassified.** `PipelineConfigError` is `CONFIG_ERROR`, never retried; anything else is FAILED and retried.
 - **The tenant taken from the client** instead of the user or API key; a route that checks a role instead of a permission; a new route missing from `engine/tests/api/test_route_permissions.py`.
 - **A secret stored, logged or returned**, or a `kv:` ref resolved outside an `x-secret` field. A traceback leaving Ferryman (alerts send `alerts.headline` only).
