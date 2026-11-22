@@ -1,0 +1,106 @@
+import hashlib
+import uuid
+from collections.abc import Collection, Iterable
+from typing import cast
+
+import sqlalchemy as sa
+from sqlalchemy.orm import Session, aliased
+
+from ferryman.db.models.connection import Connection
+from ferryman.db.models.pipeline import Pipeline
+from ferryman.db.models.pipeline_run import PipelineRun
+from ferryman.enums import HELD_RUN_STATUSES
+
+# A connection's max_concurrent_runs: the most runs that read or write through it at one time.
+# A run counts while a worker holds it (HELD_RUN_STATUSES), once for a pipeline that uses one
+# connection for both ends.
+
+_HELD = sorted(HELD_RUN_STATUSES, key=lambda status: status.value)
+
+
+def _uses(pipeline, connection) -> sa.ColumnElement[bool]:
+    return sa.or_(pipeline.source_config_id == connection.id, pipeline.destination_config_id == connection.id)
+
+
+def may_start() -> sa.ColumnElement[bool]:
+    # For a select from PipelineRun: no connection of the run's pipeline that has a limit already
+    # holds that many runs. The worker's candidates and the scheduler's queue age share it; the
+    # claim itself decides with has_room, under the lock.
+    connection = aliased(Connection)
+    own = aliased(Pipeline)
+    other = aliased(Pipeline)
+    run = aliased(PipelineRun)
+    holding = (
+        sa.select(sa.func.count())
+        .select_from(run)
+        .join(other, other.id == run.pipeline_id)
+        .where(run.status.in_(_HELD), _uses(other, connection))
+        .correlate(connection)
+        .scalar_subquery()
+    )
+    full = (
+        sa.select(sa.literal(1))
+        .select_from(own)
+        .join(connection, _uses(own, connection))
+        .where(
+            own.id == PipelineRun.pipeline_id,
+            connection.max_concurrent_runs.is_not(None),
+            holding >= connection.max_concurrent_runs,
+        )
+        .correlate(PipelineRun)
+    )
+    return ~full.exists()
+
+
+def held(session: Session, connection_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, int]:
+    counts = dict.fromkeys(connection_ids, 0)
+    if not counts:
+        return counts
+    rows = session.execute(
+        sa.select(Connection.id, sa.func.count())
+        .select_from(PipelineRun)
+        .join(Pipeline, Pipeline.id == PipelineRun.pipeline_id)
+        .join(Connection, _uses(Pipeline, Connection))
+        .where(PipelineRun.status.in_(_HELD), Connection.id.in_(counts))
+        .group_by(Connection.id)
+    ).all()
+    counts.update((connection_id, count) for connection_id, count in rows)
+    return counts
+
+
+def limited(session: Session, pipeline_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, list[Connection]]:
+    # Each pipeline's connections that have a limit, the source's first; a pipeline with none is absent.
+    if not pipeline_ids:
+        return {}
+    rows = session.execute(
+        sa.select(Pipeline.id, Pipeline.source_config_id, Connection)
+        .join(Connection, _uses(Pipeline, Connection))
+        .where(Pipeline.id.in_(pipeline_ids), Connection.max_concurrent_runs.is_not(None))
+    ).all()
+    found: dict[uuid.UUID, list[Connection]] = {}
+    for pipeline_id, _source_id, connection in sorted(rows, key=lambda row: row[2].id != row[1]):
+        found.setdefault(pipeline_id, []).append(connection)
+    return found
+
+
+def lock(session: Session, connection_ids: Iterable[uuid.UUID]) -> None:
+    # Held to the end of the transaction: two claims that count one connection's runs go one after
+    # the other, so the second sees the first's claim. In id order, so two claims that each need the
+    # same two connections never wait on each other. (No-op on SQLite, which the control-plane
+    # tests use; real on Postgres.)
+    if session.get_bind().dialect.name != "postgresql":
+        return
+    for connection_id in sorted(connection_ids):
+        digest = hashlib.sha256(b"run-limit:" + connection_id.bytes).digest()
+        session.execute(sa.select(sa.func.pg_advisory_xact_lock(int.from_bytes(digest[:8], "big", signed=True))))
+
+
+def has_room(session: Session, pipeline_id: uuid.UUID) -> bool:
+    # The rule a claim follows, in the claim's own transaction and before its UPDATE: lock, then
+    # count. Never the other way round, and never a count read before the lock.
+    connections = limited(session, [pipeline_id]).get(pipeline_id, [])
+    if not connections:
+        return True
+    lock(session, [c.id for c in connections])
+    counts = held(session, [c.id for c in connections])
+    return all(counts[c.id] < cast(int, c.max_concurrent_runs) for c in connections)
