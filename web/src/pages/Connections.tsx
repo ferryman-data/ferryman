@@ -175,7 +175,7 @@ export default function Connections() {
                     }
                   >
                     <td className="grow">
-                      <span className="name-cell">
+                      <span className="name-cell tagged">
                         <ConnectorIcon connector={c.connector} />
                         <FullText text={c.name}>
                           {editable ? (
@@ -191,9 +191,7 @@ export default function Connections() {
                         )}
                         {c.max_concurrent_runs != null && (
                           <span className="tag word restricted-tag">
-                            {c.max_concurrent_runs === 1
-                              ? 'At most 1 run at once'
-                              : `At most ${c.max_concurrent_runs.toLocaleString('en-US')} runs at once`}
+                            At most {c.max_concurrent_runs.toLocaleString('en-US')} at once
                           </span>
                         )}
                       </span>
@@ -303,6 +301,9 @@ export default function Connections() {
         <p className="muted small">
           Restricted: only admins and the roles chosen for it can use the connection.
         </p>
+      )}
+      {(connections ?? []).some((c) => c.max_concurrent_runs != null) && (
+        <p className="muted small">At most N at once: the most runs that use the connection at one time.</p>
       )}
 
       {pendingDelete && (
