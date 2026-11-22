@@ -1,4 +1,5 @@
 import threading
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock
@@ -7,6 +8,7 @@ import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
 import ferryman.db.models  # noqa: F401  (registers every model)
+from ferryman import run_limits
 from ferryman.db.base import Base
 from ferryman.db.models.connection import Connection
 from ferryman.db.models.pipeline import Pipeline
@@ -157,4 +159,115 @@ def test_runs_needing_the_same_two_limited_connections_do_not_deadlock(pg_config
                 .values(status=RunStatus.CANCELED)
             )
             s.commit()
+    engine.dispose()
+
+
+def _waits_for_a_lock(engine):
+    # Until some session is waiting on an advisory lock: the claim has read its limits and stands
+    # at the lock.
+    for _ in range(300):
+        with engine.connect() as c:
+            waiting = c.scalar(sa.text("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted"))
+        if waiting:
+            return
+        time.sleep(0.02)
+    raise AssertionError("no claim ever waited on the lock")
+
+
+def _claim_behind_a_held_lock(engine, source_id, run, meanwhile):
+    # A claim that has read its limits and waits on the source's lock, which another claim holds;
+    # `meanwhile` runs while it waits, then the lock is let go.
+    result: list[bool] = []
+    with Session(engine) as holder:
+        run_limits.lock(holder, [source_id])
+
+        def claim():
+            with Session(engine) as s:
+                worker = BatchWorker(
+                    session=s,
+                    executor=MagicMock(),
+                    worker_id="w",
+                    poll_interval_seconds=0,
+                    shutdown_flag=ShutdownFlag(),
+                )
+                result.append(worker._attempt_claim(*run))
+
+        t = threading.Thread(target=claim)
+        t.start()
+        _waits_for_a_lock(engine)
+        meanwhile()
+        holder.rollback()
+    t.join(timeout=30)
+    assert not t.is_alive()
+    return result[0]
+
+
+def _set_limit(engine, connection_id, limit):
+    with Session(engine) as s:
+        s.get(Connection, connection_id).max_concurrent_runs = limit
+        s.commit()
+
+
+def test_a_claim_follows_a_limit_lowered_while_it_waited_for_the_lock(pg_config):
+    # It read a limit of 2, waited, and counted one run held: under the limit it read, over the one
+    # saved since (Copilot's review of #472).
+    engine = _engine(pg_config)
+    with Session(engine) as s:
+        tenant = Tenant(id=uuid.uuid4(), name=f"t-{uuid.uuid4().hex[:8]}")
+        s.add(tenant)
+        s.flush()
+        source = _connection(s, tenant, limit=2)
+        destination = _connection(s, tenant, limit=None)
+        held_id, _ = _queued(s, tenant, source, destination, 5)
+        s.get(PipelineRun, held_id).status = RunStatus.RUNNING
+        run = _queued(s, tenant, source, destination, 1)
+        source_id = source.id
+        s.commit()
+
+    claimed = _claim_behind_a_held_lock(engine, source_id, run, lambda: _set_limit(engine, source_id, 1))
+
+    assert claimed is False
+    assert _statuses(engine, [run]) == [RunStatus.QUEUED]
+    engine.dispose()
+
+
+def test_a_claim_follows_a_limit_raised_while_it_waited_for_the_lock(pg_config):
+    engine = _engine(pg_config)
+    with Session(engine) as s:
+        tenant = Tenant(id=uuid.uuid4(), name=f"t-{uuid.uuid4().hex[:8]}")
+        s.add(tenant)
+        s.flush()
+        source = _connection(s, tenant, limit=1)
+        destination = _connection(s, tenant, limit=None)
+        held_id, _ = _queued(s, tenant, source, destination, 5)
+        s.get(PipelineRun, held_id).status = RunStatus.RUNNING
+        run = _queued(s, tenant, source, destination, 1)
+        source_id = source.id
+        s.commit()
+
+    claimed = _claim_behind_a_held_lock(engine, source_id, run, lambda: _set_limit(engine, source_id, 2))
+
+    assert claimed is True
+    engine.dispose()
+
+
+def test_a_claim_is_left_for_the_next_poll_when_another_of_its_connections_gained_a_limit(pg_config):
+    # The destination had no limit when the claim read its connections, so it holds no lock for it:
+    # it can't count under one now, and the next poll reads both.
+    engine = _engine(pg_config)
+    with Session(engine) as s:
+        tenant = Tenant(id=uuid.uuid4(), name=f"t-{uuid.uuid4().hex[:8]}")
+        s.add(tenant)
+        s.flush()
+        source = _connection(s, tenant, limit=5)
+        destination = _connection(s, tenant, limit=None)
+        run = _queued(s, tenant, source, destination, 1)
+        source_id, destination_id = source.id, destination.id
+        s.commit()
+
+    claimed = _claim_behind_a_held_lock(engine, source_id, run, lambda: _set_limit(engine, destination_id, 5))
+
+    assert claimed is False
+    assert _statuses(engine, [run]) == [RunStatus.QUEUED]
+    assert _claim_at_once(engine, [run]) == [run[0]]
     engine.dispose()

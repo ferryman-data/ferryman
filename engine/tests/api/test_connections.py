@@ -5,6 +5,7 @@ from cryptography.fernet import Fernet
 from sqlalchemy.orm import Session
 from tests.api.conftest import login
 
+from ferryman.api import connections as connections_service
 from ferryman.api.security import hash_password
 from ferryman.db.models.tenant import Tenant
 from ferryman.db.models.user import User
@@ -1987,3 +1988,19 @@ def test_the_audit_event_names_the_run_limit_and_not_its_value(client, user, api
         event = s.scalars(select(AuditEvent).where(AuditEvent.action == "connection.update")).one()
     assert "max_concurrent_runs" in event.detail["fields"]
     assert "437" not in str(event.detail)
+
+
+def test_an_edit_of_the_run_limit_takes_the_lock_claims_count_under(client, user, mocker):
+    # So a claim counting against the old limit commits before the new one is saved, and none
+    # counts against a limit an uncommitted edit is about to replace.
+    login(client, user)
+    created = client.post("/connections", json={**_PG, "max_concurrent_runs": 2}).json()
+    same = {"name": created["name"], "config": created["config"]}
+    lock = mocker.spy(connections_service.run_limits, "lock")
+
+    assert client.patch(f"/connections/{created['id']}", json={**same, "name": "renamed"}).status_code == 200
+    assert lock.call_count == 0
+
+    assert client.patch(f"/connections/{created['id']}", json={**same, "max_concurrent_runs": 1}).status_code == 200
+    assert lock.call_count == 1
+    assert [str(i) for i in lock.call_args.args[1]] == [created["id"]]

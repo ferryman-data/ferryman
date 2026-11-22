@@ -272,7 +272,7 @@ SNOWFLAKE_TEST_ACCOUNT=orgname-accountname SNOWFLAKE_TEST_PRIVATE_KEY_B64=... \
   - Extract into staging first; never touch the final table while extracting.
 - **Claim and fencing:**
   - A claim is a status-guarded `UPDATE` plus a `RunClaim` insert and a fresh `claim_token`.
-  - A connection's `max_concurrent_runs` is enforced in the claim: `run_limits.has_room` locks the run's limited connections in id order, then counts the runs held through each (`HELD_RUN_STATUSES`), before the `UPDATE`. Never decide a claim on a count read without that lock. The worker's candidates and the scheduler's queue-age gauge take `run_limits.may_start()`, and a run's `waiting_on` reads the same counts (`api/runs._waiting`).
+  - A connection's `max_concurrent_runs` is enforced in the claim: `run_limits.has_room` locks the run's limited connections in id order, then reads their limits again and counts the runs held through each (`HELD_RUN_STATUSES`), before the `UPDATE`. Never decide a claim on a count or a limit read before that lock. An edit that changes a limit takes the same lock (`api/connections.update_connection`). The worker's candidates and the scheduler's queue-age gauge take `run_limits.may_start()`, and a run's `waiting_on` reads the same counts (`api/runs._waiting`).
   - Every executor write to its run is `WHERE id AND claim_token` and an active status (`_set_run`). A mismatch means the claim was lost: write nothing more. Nothing after the SUCCEEDED commit may raise into the run's handlers.
   - Never fence on `worker_id`, and never assign a run's status through the ORM.
 - The heartbeat beats from its own thread and connection for the whole of `execute()`. It also enforces the run time limit through `expire()`.

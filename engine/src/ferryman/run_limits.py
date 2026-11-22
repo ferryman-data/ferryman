@@ -76,6 +76,8 @@ def limited(session: Session, pipeline_ids: Collection[uuid.UUID]) -> dict[uuid.
         sa.select(Pipeline.id, Pipeline.source_config_id, Connection)
         .join(Connection, _uses(Pipeline, Connection))
         .where(Pipeline.id.in_(pipeline_ids), Connection.max_concurrent_runs.is_not(None))
+        # As they are now, not as this session loaded them: has_room reads them a second time.
+        .execution_options(populate_existing=True)
     ).all()
     found: dict[uuid.UUID, list[Connection]] = {}
     for pipeline_id, _source_id, connection in sorted(rows, key=lambda row: row[2].id != row[1]):
@@ -97,10 +99,18 @@ def lock(session: Session, connection_ids: Iterable[uuid.UUID]) -> None:
 
 def has_room(session: Session, pipeline_id: uuid.UUID) -> bool:
     # The rule a claim follows, in the claim's own transaction and before its UPDATE: lock, then
-    # count. Never the other way round, and never a count read before the lock.
-    connections = limited(session, [pipeline_id]).get(pipeline_id, [])
-    if not connections:
+    # read the limits and count. Never a count or a limit read before the lock: an edit that
+    # lowered the limit while this waited would be missed (it takes the same lock, so it also
+    # waits for a claim counting against the limit it replaces).
+    before = limited(session, [pipeline_id]).get(pipeline_id, [])
+    if not before:
         return True
-    lock(session, [c.id for c in connections])
+    locked = {c.id for c in before}
+    lock(session, locked)
+    connections = limited(session, [pipeline_id]).get(pipeline_id, [])
+    # Another of its connections was given a limit meanwhile: no lock is held for that one, and
+    # taking it now would be out of id order. The next poll reads both.
+    if not {c.id for c in connections} <= locked:
+        return False
     counts = held(session, [c.id for c in connections])
     return all(counts[c.id] < cast(int, c.max_concurrent_runs) for c in connections)

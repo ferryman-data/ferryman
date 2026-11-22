@@ -9,7 +9,7 @@ from sqlalchemy import delete as sa_delete
 from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 
-from ferryman import cloud
+from ferryman import cloud, run_limits
 from ferryman.api.cloud_credentials import can_attach
 from ferryman.api.connection_access import check_access_roles, require_use
 from ferryman.api.places import (
@@ -366,7 +366,10 @@ def update_connection(session, fernet, actor: Principal, conn_id, payload, dry_r
             row.access_roles = check_access_roles(session, tenant_id, payload.access_roles, row.access_roles)
         # Not a setting of where it points: it moves no pipeline and needs no secret again. It
         # applies to the next claim, and stops no run already going.
-        if "max_concurrent_runs" in payload.model_fields_set:
+        if "max_concurrent_runs" in payload.model_fields_set and payload.max_concurrent_runs != row.max_concurrent_runs:
+            # The lock a claim counts under: a claim that read the old limit commits before this
+            # does, and none reads a limit this is about to replace.
+            run_limits.lock(session, [row.id])
             row.max_concurrent_runs = payload.max_concurrent_runs
         _drop_unreferenced_secrets(session, tenant_id, replaced)
         _check_new_places(session, row, connectors, moving)
