@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.34.1](https://github.com/ferryman-data/ferryman/compare/v0.34.0...v0.34.1) (2026-11-22)
+
+
+### Bug fixes
+
+* a connection's name keeps its place beside its tags in the list ([3ed792e](https://github.com/ferryman-data/ferryman/commit/3ed792e5982a85e5ec6934b86e6ecf46784c23f2))
+
 ## [0.34.0](https://github.com/ferryman-data/ferryman/compare/v0.33.1...v0.34.0) (2026-11-22)
 
 
