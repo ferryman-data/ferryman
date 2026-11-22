@@ -268,3 +268,29 @@ describe('withheldText', () => {
     )
   })
 })
+
+describe('BehaviorStep cursor for several tables', () => {
+  const cursorBox = () =>
+    [...document.querySelectorAll('label')]
+      .find((l) => l.textContent?.startsWith('Cursor column'))
+      ?.querySelector('button[role=combobox]') as HTMLButtonElement
+
+  it('labels a cursor choice when given a label, else by its name', () => {
+    setup({
+      readStrategy: 'INCREMENTAL',
+      cursorColumns: ['updated_at', 'id'],
+      cursorLabels: { updated_at: 'updated_at: 31 of 40 tables' },
+    })
+    fireEvent.click(cursorBox())
+    expect([...document.querySelectorAll('[role=option]')].map((o) => o.textContent)).toEqual([
+      'updated_at: 31 of 40 tables',
+      'id',
+    ])
+  })
+
+  it('says its choices are still being read', () => {
+    setup({ readStrategy: 'INCREMENTAL', cursorLoading: 'Reading 12 of 40 tables…' })
+    expect(cursorBox()).toBeDisabled()
+    expect(cursorBox()).toHaveTextContent('Reading 12 of 40 tables…')
+  })
+})

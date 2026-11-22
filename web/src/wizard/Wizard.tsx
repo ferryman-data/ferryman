@@ -10,12 +10,22 @@ import {
   type ValidateResult,
   type ReadOptions,
 } from '../api/client'
-import { deleteStrategyInvalidReason, writeModeInvalidReason } from './matrix'
+import { deleteReasonOf, readReasonOf, useBehaviorCorrection, writeReasonOf } from './behavior'
 import { nameLimit } from '../lib/bytes'
-import { nameMisfit } from '../lib/targetName'
 import { placeText, routeEndText } from '../lib/target'
 import { suggestName } from '../lib/schedule'
 import RouteStep from './RouteStep'
+import {
+  createBody,
+  defaultTargetTable,
+  pipelineSpec,
+  readConfigOf,
+  targetConfigOf,
+  targetTableProblem,
+  writerOf,
+  type TargetContext,
+  type WrittenTarget,
+} from './route'
 import BehaviorStep from './BehaviorStep'
 import KeyStep from './KeyStep'
 import { readOptionProblem, shownReadOptions } from './readOptions'
@@ -35,23 +45,12 @@ import { columnsChoice, copiedColumns, toggled } from '../lib/columns'
 import { CheckIcon } from '../components/ActionIcons'
 import ErrorText from '../components/ErrorText'
 import BusyLabel from '../components/BusyLabel'
-import {
-  describeTargetOptions,
-  namedAsWritten,
-  shownTargetOptions,
-  type TargetOptions,
-} from '../lib/targetOptions'
+import { describeTargetOptions, shownTargetOptions, type TargetOptions } from '../lib/targetOptions'
 
 // No source picked yet: one array, so the effect that reads it doesn't run on every render.
 const NO_STRATEGIES: string[] = []
 
 const STEPS = ['Route', 'Columns & key', 'Behavior', 'Schedule & review']
-
-type WrittenTarget = {
-  namespace: string | null
-  table: string
-  pipeline: { id: string; name: string }
-}
 
 type SchemaState = 'none' | 'loading' | 'loaded' | 'failed'
 
@@ -244,44 +243,37 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   const targetNamespace = destNsInfo
     ? destFixedNs || destNsEdit || defaultOf('namespace') || destNsInfo.default || ''
     : ''
-  // Names compared as the destination's database compares them: SQL Server takes dbo.Orders and
-  // DBO.orders for one table (the catalog's names_ignore_case), so the server refuses both.
-  const sameName = (a: string, b: string) =>
-    destConnector?.names_ignore_case ? a.toLowerCase() === b.toLowerCase() : a === b
-  const writtenBy = (ns: string, table: string) =>
-    targets.find((t) => sameName(t.namespace ?? '', ns) && sameName(t.table, table))
-  // Both ends can be one database (one connection that is both, or two that reach it, by the
-  // server's database_key); there the default target is the table read.
-  const isSourceTable = (ns: string, table: string) =>
-    Boolean(sourceConn && destConn) &&
-    sourceConn?.database_key === destConn?.database_key &&
-    sameName(ns, sourceNamespace) &&
-    sameName(table, stream)
-  const occupied = (ns: string, table: string) => Boolean(writtenBy(ns, table)) || isSourceTable(ns, table)
   // Named as the destination writes names (Snowflake's upper snake case), as the engine's
   // default_table does.
   const targetOptions = shownTargetOptions(targetSchema, targetOptionsEdit)
-  const sourceTable = defaultOf('table') || stream
-  const baseTable = destTableEdit ?? namedAsWritten(targetSchema, targetOptions, sourceTable)
+  const destNoun = (destNsInfo?.label ?? '').toLowerCase()
+  const limit = nameLimit(destConnector)
+  // Both ends can be one database (one connection that is both, or two that reach it, by the
+  // server's database_key); there the default target is the table read. Names are compared as
+  // the destination's database compares them: SQL Server takes dbo.Orders and DBO.orders for one
+  // table (the catalog's names_ignore_case), so the server refuses both.
+  const targetContext: TargetContext = {
+    schema: targetSchema,
+    options: targetOptions,
+    namespace: targetNamespace,
+    sourceNamespace,
+    ignoreCase: Boolean(destConnector?.names_ignore_case),
+    sameDatabase: Boolean(sourceConn && destConn) && sourceConn?.database_key === destConn?.database_key,
+    written: targets,
+    limit,
+    separator: destNsInfo?.separator,
+    noun: destNoun,
+  }
   // A default that another pipeline already writes, or that is the source table itself, gets the
   // source's namespace in front of it, if that is free; a typed name is the user's call and is
   // only reported.
-  const suggestion = sourceNamespace
-    ? namedAsWritten(targetSchema, targetOptions, `${sourceNamespace}_${sourceTable}`)
-    : ''
-  const targetTable =
-    destTableEdit ??
-    (occupied(targetNamespace, baseTable) && suggestion && !occupied(targetNamespace, suggestion)
-      ? suggestion
-      : baseTable)
-  const takenBy = hasTarget ? (writtenBy(targetNamespace, targetTable)?.pipeline.name ?? null) : null
+  const targetTable = destTableEdit ?? defaultTargetTable(targetContext, stream)
+  const takenBy = hasTarget ? writerOf(targetContext, targetTable.trim()) : null
   // Exactly, as pre-flight and the run check it: only the collision checks fold case, where
   // folding can only refuse a place, never pass a schema the database doesn't have.
   const nsMissing = Boolean(
     destNsInfo?.creatable && destNamespaces && targetNamespace && !destNamespaces.includes(targetNamespace),
   )
-  const destNoun = (destNsInfo?.label ?? '').toLowerCase()
-  const limit = nameLimit(destConnector)
   const targetProblem = (): string | null => {
     if (!hasTarget || !destConnId) return null
     if (destNsInfo && !targetNamespace) return `Pick a ${destNoun}.`
@@ -289,26 +281,9 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     if (limit && limit.size(targetNamespace) > limit.max)
       return `The ${destNoun} name is ${limit.size(targetNamespace)} ${limit.unit}; the destination allows ${limit.max}.`
     if (nsMissing) return `Create ${destNoun} '${targetNamespace}' or pick another.`
-    if (!targetTable.trim()) return 'Give the destination table a name.'
-    const tableRule = targetSchema?.properties?.table
-    const misfit = nameMisfit(tableRule, targetTable.trim())
-    if (misfit) return `The ${(tableRule?.title ?? 'table').toLowerCase()} name ${misfit}`
-    if (limit && limit.size(targetTable) > limit.max)
-      return `The table name is ${limit.size(targetTable)} ${limit.unit}; the destination allows ${limit.max}. Name the destination table.`
-    if (takenBy)
-      return `${takenBy} already writes ${placeText(targetNamespace, targetTable, destNsInfo?.separator)}.`
-    if (isSourceTable(targetNamespace, targetTable))
-      return `${placeText(targetNamespace, targetTable, destNsInfo?.separator)} is the table this pipeline reads. Name another destination table${destNoun ? ` or ${destNoun}` : ''}.`
-    return null
+    return targetTableProblem(targetContext, stream, targetTable)
   }
-  const targetConfig = (): Record<string, string> | undefined =>
-    hasTarget
-      ? {
-          ...targetOptions,
-          ...(destNsInfo && !destFixedNs ? { namespace: targetNamespace } : {}),
-          table: targetTable.trim(),
-        }
-      : undefined
+  const targetConfig = () => targetConfigOf(targetContext, targetTable, Boolean(destFixedNs))
 
   // The route: connection, then the namespace and table inside it (components/RouteLabel).
   const sourcePlace = placeText(configuredNamespace || namespace, stream, namespaceInfo?.separator)
@@ -388,66 +363,33 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   // No cursor columns at all: the table can't be followed (a Delta table with no column
   // that orders).
   const noIncremental = cursorColumns?.length === 0
-  const readReason = (rs: string) => {
-    if (!supportedRead.includes(rs)) return `source doesn't support ${rs}`
-    if (rs === 'CDC' && noCdc) return 'this table has no change feed to read'
-    return rs === 'INCREMENTAL' && noIncremental ? "this table can't be read incrementally" : null
-  }
-  const writeReason = (m: string) => {
-    if (destConnector && !destConnector.supported_write_modes?.includes(m))
-      return `destination doesn't support ${m}`
-    return options ? writeModeInvalidReason(m, readStrategy, options.constraints) : null
-  }
-  const deleteReason = (d: string) => {
-    if (destConnector && !destConnector.supported_delete_strategies?.includes(d))
-      return `destination doesn't support ${d}`
-    return options ? deleteStrategyInvalidReason(d, readStrategy, writeMode, options.constraints) : null
-  }
+  const limits = { noCdc, noIncremental }
+  const readReason = (rs: string) => readReasonOf(supportedRead, limits, rs)
+  const writeReason = (m: string) => writeReasonOf(destConnector, options, readStrategy, m)
+  const deleteReason = (d: string) => deleteReasonOf(destConnector, options, readStrategy, writeMode, d)
 
-  // The form only offers valid options, so a selection can be left pointing at one that has
-  // since disappeared — move it to something still on offer. writeMode is a dependency
-  // because delete handling narrows on it, so changing the write mode can retire the
-  // selected delete strategy.
-  useEffect(() => {
-    if (!options) return
-    if (writeReason(writeMode)) {
-      const ok = options.write_modes.find((m) => !writeReason(m.value))
-      // Deliberate: the correction depends on options that arrive asynchronously, so it
-      // can't live only in the change handlers (see "Wizard and forms" in web/CLAUDE.md).
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      if (ok) setWriteMode(ok.value)
-    }
-    if (deleteReason(deleteStrategy)) {
-      const ok = options.delete_strategies.find((d) => !deleteReason(d.value))
-      if (ok) setDeleteStrategy(ok.value)
-    }
-    // destConnector, not just destConnId: the connector only exists once the catalog has
-    // loaded, which can be after the options, and the correction must run again then.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [readStrategy, destConnId, destConnector, writeMode, options])
+  useBehaviorCorrection({
+    options,
+    supportedRead,
+    limits,
+    dest: destConnector,
+    destConnId,
+    readStrategy,
+    writeMode,
+    deleteStrategy,
+    onRead: setReadStrategy,
+    onWrite: setWriteMode,
+    onDelete: setDeleteStrategy,
+  })
 
-  // selectSource moves the read strategy when the catalog is already loaded; a draft restored
-  // before it arrives has no such moment, and would stay on a strategy the source rejects.
-  // The table's schema, which says whether it can be read incrementally, arrives the same way.
-  useEffect(() => {
-    const offered = supportedRead.filter(
-      (rs) => (rs !== 'INCREMENTAL' || !noIncremental) && (rs !== 'CDC' || !noCdc),
-    )
-    if (offered.length > 0 && !offered.includes(readStrategy)) {
-      // Deliberate, like the effect above: it depends on data that arrives asynchronously.
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setReadStrategy(offered[0])
-    }
-  }, [supportedRead, readStrategy, noIncremental, noCdc])
-
-  const readConfig = () => {
-    const config: Record<string, unknown> = {}
-    if (readStrategy === 'INCREMENTAL') config.cursor_column = cursor
-    if (chosenNamespace) config.namespace = chosenNamespace
-    if (readOptions && Object.keys(readOptions).length > 0) config.options = readOptions
-    if (columnsSent) config.columns = columnsSent
-    return Object.keys(config).length > 0 ? config : null
-  }
+  const readConfig = () =>
+    readConfigOf({
+      readStrategy,
+      cursor,
+      namespace: chosenNamespace,
+      options: readOptions,
+      columns: columnsSent,
+    })
 
   const next = () => {
     if (step === 2) {
@@ -461,21 +403,21 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   // at this step neither had arrived, and it checked a pipeline with the default namespace and
   // target and no column list, then never ran again.
   const preflightReady = step === 3 && connectionsLoaded && connectorsLoaded && schemaState === 'loaded'
-  const preflightBody = preflightReady
-    ? {
-        source_connection_id: sourceConnId,
-        destination_connection_id: destConnId,
-        read_strategy: readStrategy,
-        write_mode: writeMode,
-        delete_strategy: deleteStrategy,
-        primary_key_columns: primaryKey,
-        stream,
-        read_config: readConfig(),
-        target_config: targetConfig(),
-        lineage_columns: lineage,
-        ...(rowCap !== null && { max_rows_per_run: rowCap }),
-      }
-    : null
+  const spec = () =>
+    pipelineSpec({
+      sourceConnId,
+      destConnId,
+      stream,
+      readStrategy,
+      writeMode,
+      deleteStrategy,
+      primaryKey,
+      readConfig: readConfig(),
+      targetConfig: targetConfig(),
+      lineage,
+      rowCap,
+    })
+  const preflightBody = preflightReady ? spec() : null
   // What it sends can still change on this step: the pipelines already writing the destination
   // arrive apart from the columns and move the default target, and a strategy auto-corrects. An
   // answer for the earlier request is then not shown, and the new one is asked.
@@ -563,6 +505,9 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     setDestNamespaces(null)
     setTargets([])
     setCreateNsError(null)
+    // A create still out belongs to the destination left: its answer is dropped, so nothing else
+    // would say it is over.
+    setCreatingNs(false)
     beginCreateNsRequest()
     const conn = connections.find((c) => c.id === id)
     void loadDestination(
@@ -872,31 +817,22 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     setCreating(true)
     setErrorFor('create', null)
     try {
-      await api.createPipeline({
-        name: name.trim(),
-        source_connection_id: sourceConnId,
-        destination_connection_id: destConnId,
-        stream,
-        read_strategy: readStrategy,
-        write_mode: writeMode,
-        delete_strategy: deleteStrategy,
-        primary_key_columns: primaryKey,
-        read_config: readConfig(),
-        target_config: targetConfig(),
-        type_change: typeChange,
-        lineage_columns: lineage,
-        schedule_type: scheduleType,
-        schedule_config: buildScheduleConfig(scheduleType, {
-          intervalSeconds,
-          slaSeconds,
-          minIntervalSeconds,
+      await api.createPipeline(
+        createBody(spec(), {
+          name,
+          typeChange,
+          scheduleType,
+          scheduleConfig: buildScheduleConfig(scheduleType, {
+            intervalSeconds,
+            slaSeconds,
+            minIntervalSeconds,
+          }),
+          runTimeoutSeconds,
+          maxRetries,
+          retryDelaySeconds,
+          dataLoss,
         }),
-        ...(runTimeoutSeconds !== null && { run_timeout_seconds: runTimeoutSeconds }),
-        ...(rowCap !== null && { max_rows_per_run: rowCap }),
-        max_retries: maxRetries,
-        retry_delay_seconds: retryDelaySeconds,
-        ...(dataLoss.length > 0 && { acknowledged_data_loss: dataLoss }),
-      })
+      )
       clearDraft()
       onDone()
     } catch (e) {

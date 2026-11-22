@@ -348,3 +348,18 @@ describe('TargetFields', () => {
     expect(screen.getByText(/64 bytes; this destination allows 63/)).toBeInTheDocument()
   })
 })
+
+describe('TargetFields without a table', () => {
+  it('asks for the namespace and no table name', () => {
+    setup({ noTable: true, table: undefined, onTable: undefined, takenBy: 'nightly' })
+    expect(trigger('Schema')).toBeDefined()
+    expect(screen.queryByLabelText('Table')).toBeNull()
+    expect(screen.queryByText(/already writes/)).toBeNull()
+  })
+
+  it('still asks for the table by default', () => {
+    setup({ takenBy: 'nightly' })
+    expect(screen.getByLabelText('Table')).toHaveValue('orders')
+    expect(screen.getByText(/nightly already writes/)).toBeInTheDocument()
+  })
+})

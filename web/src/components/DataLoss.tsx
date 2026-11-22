@@ -49,6 +49,31 @@ export function DataLossReview({ losses, children }: { losses: DataLoss[]; child
   )
 }
 
+// The wizard of several tables': each table's columns under its name, and one switch for all.
+export function DataLossByTable({
+  tables,
+  children,
+}: {
+  tables: { table: string; losses: DataLoss[] }[]
+  children: ReactNode
+}) {
+  const total = tables.reduce((n, t) => n + t.losses.length, 0)
+  return (
+    <Notice
+      tone="warn"
+      title={`${columnsText(total)} in ${tables.length.toLocaleString('en-US')} ${tables.length === 1 ? 'table' : 'tables'} will lose data at the destination`}
+    >
+      {tables.map((t) => (
+        <section key={t.table}>
+          <h3 className="label">{t.table}</h3>
+          <DataLossRows losses={t.losses} />
+        </section>
+      ))}
+      {children}
+    </Notice>
+  )
+}
+
 // On a pipeline's page: what the latest run found that nobody accepted, and a way to accept it,
 // for whoever may edit the pipeline. The run wrote as it always has; accepting records who and when.
 export function DataLossNotice({ pipeline, onChanged }: { pipeline: Pipeline; onChanged: () => void }) {

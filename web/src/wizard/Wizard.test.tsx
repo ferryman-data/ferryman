@@ -1718,6 +1718,17 @@ describe('Wizard destination target', () => {
     await waitFor(() => expect((screen.getByText('Next') as HTMLButtonElement).disabled).toBe(false))
   })
 
+  it('offers the create again when the destination is chosen while one is out', async () => {
+    destNamespaces = ['public']
+    // Never answers: the destination is chosen again while it is out.
+    vi.mocked(api.createNamespace).mockImplementation(() => new Promise(() => {}))
+    await toDestination()
+    fireEvent.click(await screen.findByRole('button', { name: 'Create it' }))
+    await waitFor(() => expect(api.createNamespace).toHaveBeenCalled())
+    await choose('Destination connection', 'pg-dst (PostgreSQL)')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Create it' })).toBeEnabled())
+  })
+
   it('shows why a create failed and stays blocked', async () => {
     destNamespaces = ['public']
     vi.mocked(api.createNamespace).mockRejectedValue(new Error('permission denied for database'))

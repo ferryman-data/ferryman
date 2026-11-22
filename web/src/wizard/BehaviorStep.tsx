@@ -21,6 +21,13 @@ interface Props {
   cursorColumn: string
   // What the cursor can be: the source's choices, else every column.
   cursorColumns: string[]
+  // A choice's own words, by column (several tables: how many of them have it); else its name.
+  cursorLabels?: Record<string, string>
+  // The choices are still being read: said in the select, which waits for them.
+  cursorLoading?: string
+  // Tables whose columns couldn't be read, so offer no cursor (several tables): said under the
+  // cursor, with a way to read them again.
+  cursorUnread?: { text: string; onRetry: () => void }
   readReason: (v: string) => string | null
   writeReason: (v: string) => string | null
   deleteReason: (v: string) => string | null
@@ -252,11 +259,20 @@ export default function BehaviorStep(p: Props) {
           <Select
             value={p.cursorColumn}
             placeholder="Select a column…"
-            options={p.cursorColumns.map((c) => ({ value: c, label: c }))}
+            loading={p.cursorLoading}
+            options={p.cursorColumns.map((c) => ({ value: c, label: p.cursorLabels?.[c] ?? c }))}
             onChange={p.onCursor}
             required
           />
         </label>
+      )}
+      {p.readStrategy === 'INCREMENTAL' && p.cursorUnread && (
+        <p className="muted" role="status">
+          {p.cursorUnread.text}{' '}
+          <button type="button" className="link" onClick={p.cursorUnread.onRetry}>
+            Try again
+          </button>
+        </p>
       )}
       {p.readStrategy === 'INCREMENTAL' && (
         <RowCapField rows={p.maxRowsPerRun} onChange={p.onMaxRowsPerRun} onInvalid={p.onRowCapInvalid} />

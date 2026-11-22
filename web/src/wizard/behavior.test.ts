@@ -1,0 +1,178 @@
+import { renderHook } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
+import type { CatalogOptions, ConnectorCatalogEntry } from '../api/client'
+import { deleteReasonOf, readReasonOf, useBehaviorCorrection, writeReasonOf } from './behavior'
+import { deleteStrategyInvalidReason, writeModeInvalidReason } from './matrix'
+
+const options: CatalogOptions = {
+  read_strategies: [
+    { value: 'FULL_LOAD', description: 'whole table' },
+    { value: 'INCREMENTAL', description: 'past a cursor' },
+    { value: 'CDC', description: 'change stream' },
+  ],
+  write_modes: [
+    { value: 'APPEND', description: 'insert only' },
+    { value: 'MERGE', description: 'upsert' },
+    { value: 'REPLACE', description: 'truncate and load' },
+  ],
+  delete_strategies: [
+    { value: 'HARD_DELETE', description: 'remove' },
+    { value: 'SOFT_DELETE', description: 'mark' },
+    { value: 'IGNORE', description: 'keep' },
+  ],
+  type_change_policies: [{ value: 'STOP', description: 'stop' }],
+  schedule_types: [{ value: 'MANUAL', description: 'on demand' }],
+  run_statuses: [{ value: 'SUCCEEDED', description: 'ok' }],
+  run_timeout_default_seconds: 86400,
+  constraints: {
+    read_strategy_forces_write_mode: { CDC: 'MERGE' },
+    write_mode_requires_read_strategy: { REPLACE: ['FULL_LOAD'] },
+    delete_strategy_requires_read_strategy: {
+      HARD_DELETE: ['FULL_LOAD', 'CDC'],
+      SOFT_DELETE: ['FULL_LOAD'],
+    },
+    delete_strategy_requires_write_mode: { SOFT_DELETE: ['MERGE'] },
+    primary_key_required: true,
+  },
+}
+
+const dest = {
+  name: 'postgres',
+  display_name: 'PostgreSQL',
+  role: 'destination',
+  config_schema: {},
+  supported_write_modes: ['APPEND', 'MERGE', 'REPLACE'],
+  supported_delete_strategies: ['HARD_DELETE', 'SOFT_DELETE', 'IGNORE'],
+} as ConnectorCatalogEntry
+
+const anyTable = { noCdc: false, noIncremental: false }
+
+describe('readReasonOf', () => {
+  const supported = ['FULL_LOAD', 'INCREMENTAL', 'CDC']
+
+  it('offers what the source supports', () => {
+    expect(readReasonOf(supported, anyTable, 'CDC')).toBeNull()
+  })
+
+  it("says the source doesn't support a strategy", () => {
+    expect(readReasonOf(['FULL_LOAD'], anyTable, 'CDC')).toBe("source doesn't support CDC")
+  })
+
+  it('says a table has no change feed', () => {
+    expect(readReasonOf(supported, { ...anyTable, noCdc: true }, 'CDC')).toBe(
+      'this table has no change feed to read',
+    )
+  })
+
+  it("says a table can't be read incrementally", () => {
+    expect(readReasonOf(supported, { ...anyTable, noIncremental: true }, 'INCREMENTAL')).toBe(
+      "this table can't be read incrementally",
+    )
+    expect(readReasonOf(supported, { ...anyTable, noIncremental: true }, 'FULL_LOAD')).toBeNull()
+  })
+})
+
+describe('writeReasonOf', () => {
+  it("says the destination doesn't support a mode", () => {
+    const appendOnly = { ...dest, supported_write_modes: ['APPEND'] }
+    expect(writeReasonOf(appendOnly, options, 'FULL_LOAD', 'MERGE')).toBe("destination doesn't support MERGE")
+  })
+
+  it("gives the matrix's reason", () => {
+    const reason = writeModeInvalidReason('REPLACE', 'INCREMENTAL', options.constraints)
+    expect(reason).not.toBeNull()
+    expect(writeReasonOf(dest, options, 'INCREMENTAL', 'REPLACE')).toBe(reason)
+    expect(writeReasonOf(dest, options, 'FULL_LOAD', 'REPLACE')).toBeNull()
+  })
+
+  it('has no reason before the options or the connector arrive', () => {
+    expect(writeReasonOf(undefined, null, 'INCREMENTAL', 'REPLACE')).toBeNull()
+  })
+})
+
+describe('deleteReasonOf', () => {
+  it("says the destination doesn't support a strategy", () => {
+    const keepOnly = { ...dest, supported_delete_strategies: ['IGNORE'] }
+    expect(deleteReasonOf(keepOnly, options, 'FULL_LOAD', 'MERGE', 'HARD_DELETE')).toBe(
+      "destination doesn't support HARD_DELETE",
+    )
+  })
+
+  it("gives the matrix's reason", () => {
+    const reason = deleteStrategyInvalidReason('SOFT_DELETE', 'FULL_LOAD', 'APPEND', options.constraints)
+    expect(reason).not.toBeNull()
+    expect(deleteReasonOf(dest, options, 'FULL_LOAD', 'APPEND', 'SOFT_DELETE')).toBe(reason)
+    expect(deleteReasonOf(dest, options, 'FULL_LOAD', 'MERGE', 'SOFT_DELETE')).toBeNull()
+  })
+})
+
+describe('useBehaviorCorrection', () => {
+  const base = {
+    options,
+    supportedRead: ['FULL_LOAD', 'INCREMENTAL', 'CDC'],
+    limits: anyTable,
+    dest,
+    destConnId: 'd1',
+    readStrategy: 'FULL_LOAD',
+    writeMode: 'MERGE',
+    deleteStrategy: 'IGNORE',
+  }
+  const spies = () => ({ onRead: vi.fn(), onWrite: vi.fn(), onDelete: vi.fn() })
+
+  it('leaves choices that are all still offered', () => {
+    const s = spies()
+    renderHook(() => useBehaviorCorrection({ ...base, ...s }))
+    expect(s.onRead).not.toHaveBeenCalled()
+    expect(s.onWrite).not.toHaveBeenCalled()
+    expect(s.onDelete).not.toHaveBeenCalled()
+  })
+
+  it('moves the write mode to the first one still offered', () => {
+    const s = spies()
+    renderHook(() =>
+      useBehaviorCorrection({ ...base, readStrategy: 'INCREMENTAL', writeMode: 'REPLACE', ...s }),
+    )
+    expect(s.onWrite).toHaveBeenCalledWith('APPEND')
+  })
+
+  it('moves the delete handling to the first one still offered', () => {
+    const s = spies()
+    renderHook(() =>
+      useBehaviorCorrection({ ...base, readStrategy: 'INCREMENTAL', deleteStrategy: 'HARD_DELETE', ...s }),
+    )
+    expect(s.onDelete).toHaveBeenCalledWith('IGNORE')
+  })
+
+  it("moves the read strategy off one the source doesn't support", () => {
+    const s = spies()
+    renderHook(() => useBehaviorCorrection({ ...base, supportedRead: ['INCREMENTAL', 'CDC'], ...s }))
+    expect(s.onRead).toHaveBeenCalledWith('INCREMENTAL')
+  })
+
+  it("moves the read strategy off one this table can't take", () => {
+    const s = spies()
+    renderHook(() =>
+      useBehaviorCorrection({
+        ...base,
+        readStrategy: 'INCREMENTAL',
+        limits: { noCdc: false, noIncremental: true },
+        ...s,
+      }),
+    )
+    expect(s.onRead).toHaveBeenCalledWith('FULL_LOAD')
+  })
+
+  it('waits for the options before correcting a write mode', () => {
+    const s = spies()
+    renderHook(() =>
+      useBehaviorCorrection({
+        ...base,
+        options: null,
+        readStrategy: 'INCREMENTAL',
+        writeMode: 'REPLACE',
+        ...s,
+      }),
+    )
+    expect(s.onWrite).not.toHaveBeenCalled()
+  })
+})

@@ -10,9 +10,11 @@ import { SkeletonBlock } from '../components/Skeleton'
 export default function ConnectionNew() {
   const navigate = useNavigate()
   // The pipeline wizard links here when a route is missing a connection; its draft is in
-  // sessionStorage, so going back to it resumes where the user left off.
+  // sessionStorage, so going back to it resumes where the user left off. The wizard of several
+  // tables says which it is (`tables=many`): its draft is its own.
   const [params] = useSearchParams()
-  const back = params.get('from') === 'wizard' ? '/pipelines/new' : '/connections'
+  const wizard = params.get('tables') === 'many' ? '/pipelines/new?tables=many' : '/pipelines/new'
+  const back = params.get('from') === 'wizard' ? wizard : '/connections'
   const [catalog, setCatalog] = useState<ConnectorCatalogEntry[] | null>(null)
   const [error, setError] = useState<string | null>(null)
 
