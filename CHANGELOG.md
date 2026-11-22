@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.34.2](https://github.com/ferryman-data/ferryman/compare/v0.34.1...v0.34.2) (2026-11-22)
+
+
+### Bug fixes
+
+* an execution runs only under the claim its worker took, and a stopped worker's canceled run lets go ([971f453](https://github.com/ferryman-data/ferryman/commit/971f45374ea646a0a329a879d67c714ddec2c7db))
+* only a delete waits for a canceled run to let go, not a restart ([25aefcb](https://github.com/ferryman-data/ferryman/commit/25aefcb26af33ef6de508ed88275db881842abb5))
+
 ## [0.34.1](https://github.com/ferryman-data/ferryman/compare/v0.34.0...v0.34.1) (2026-11-22)
 
 
