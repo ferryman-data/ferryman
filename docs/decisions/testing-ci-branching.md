@@ -617,5 +617,5 @@ Issue #106, from the 2026-10-27 audit.
   - Not re-cut as 0.35.0: that needed the merged release PR relabeled before anything tagged it, and its version commits reverted, neither done here before.
 - **Publishing was held up separately.** The Release run for #482's merge did not start: GitHub refused every job of the account for a failed payment or a spending limit. No tag, release or image for 0.34.2 existed when this was written.
 - **To do before every release PR is merged** (now in `CLAUDE.md`, Releases):
-  - compare the PR with `git log --oneline <last tag>..master`: every `feat`, `fix` and `perf` is an entry, every `BREAKING CHANGE` is under its breaking changes, and the version is the one they call for;
+  - compare the PR with `git log <last tag>..master` (whole messages: a `BREAKING CHANGE` footer is in a commit's body, which `--oneline` hides): every `feat`, `fix` and `perf` is an entry, every `BREAKING CHANGE` is under its breaking changes, and the version is the one they call for;
   - rebase a branch begun before a release onto `master` before merging it; if one is already merged, name the version with `Release-As`.
