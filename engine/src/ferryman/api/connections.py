@@ -176,6 +176,7 @@ def _serialize(row, credential: CloudCredential | None = None) -> dict:
         "server": server,
         "namespace": namespace,
         "access_roles": row.access_roles,
+        "max_concurrent_runs": row.max_concurrent_runs,
         "cloud_credential": (
             {"id": str(credential.id), "name": credential.name, "provider": credential.provider}
             if credential is not None
@@ -235,6 +236,7 @@ def create_connection(session, fernet, actor: Principal, payload) -> dict:
         is_destination="destination" in connectors,
         access_roles=check_access_roles(session, tenant_id, payload.access_roles),
         cloud_credential_id=credential.id if credential else None,
+        max_concurrent_runs=payload.max_concurrent_runs,
     )
     session.add(row)
     with _named(session, row.name):
@@ -362,6 +364,10 @@ def update_connection(session, fernet, actor: Principal, conn_id, payload, dry_r
         row.cloud_credential_id = credential.id if credential else None
         if "access_roles" in payload.model_fields_set:
             row.access_roles = check_access_roles(session, tenant_id, payload.access_roles, row.access_roles)
+        # Not a setting of where it points: it moves no pipeline and needs no secret again. It
+        # applies to the next claim, and stops no run already going.
+        if "max_concurrent_runs" in payload.model_fields_set:
+            row.max_concurrent_runs = payload.max_concurrent_runs
         _drop_unreferenced_secrets(session, tenant_id, replaced)
         _check_new_places(session, row, connectors, moving)
         # The clock runs are queued by (database_now): since_move compares the two.

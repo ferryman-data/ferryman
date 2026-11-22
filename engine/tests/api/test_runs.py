@@ -783,3 +783,199 @@ def test_runs_are_filtered_by_when_they_were_queued_and_by_several_statuses(clie
         bad = client.get(path, params={"status": ["FAILED", "NOPE", "WHAT"]})
         assert (bad.status_code, bad.json()["detail"]) == (400, "Invalid status: NOPE, WHAT")
         assert client.get(path, params={"queued_after": "yesterday"}).status_code == 422
+
+
+def _limited(api_engine, tenant_id, *, source_limit=None, destination_limit=None):
+    # One source and one destination, each with its limit, and a way to add a pipeline's run on them.
+    with Session(api_engine) as s:
+        sc = Connection(
+            is_source=True,
+            id=uuid.uuid4(),
+            tenant_id=tenant_id,
+            name="Orders DB",
+            connector="postgres",
+            config={},
+            max_concurrent_runs=source_limit,
+        )
+        dc = Connection(
+            is_destination=True,
+            id=uuid.uuid4(),
+            tenant_id=tenant_id,
+            name="Warehouse",
+            connector="postgres",
+            config={},
+            max_concurrent_runs=destination_limit,
+        )
+        s.add_all([sc, dc])
+        s.commit()
+        source_id, destination_id = sc.id, dc.id
+
+    def run(status=RunStatus.QUEUED, scheduled_in=None, with_run=True):
+        with Session(api_engine) as s:
+            p = Pipeline(
+                id=uuid.uuid4(),
+                tenant_id=tenant_id,
+                name=f"p-{uuid.uuid4().hex[:8]}",
+                source_config_id=source_id,
+                destination_config_id=destination_id,
+                stream="orders",
+                read_strategy=ReadStrategy.FULL_LOAD,
+                primary_key_columns=["id"],
+                write_mode=WriteMode.MERGE,
+                delete_strategy=DeleteStrategy.IGNORE,
+                schedule_type=ScheduleType.MANUAL,
+                status=PipelineStatus.ACTIVE,
+            )
+            s.add(p)
+            s.flush()
+            if not with_run:
+                s.commit()
+                return str(p.id)
+            now = datetime.now(timezone.utc)
+            r = PipelineRun(
+                id=uuid.uuid4(),
+                tenant_id=tenant_id,
+                pipeline_id=p.id,
+                status=status,
+                queued_at=now,
+                scheduled_for=None if scheduled_in is None else now + timedelta(seconds=scheduled_in),
+            )
+            s.add(r)
+            s.commit()
+            return str(r.id)
+
+    return str(source_id), str(destination_id), run
+
+
+def test_a_queued_run_on_a_full_connection_says_what_it_waits_on(client, user, api_engine):
+    source_id, _, run = _limited(api_engine, user.tenant_id, source_limit=1)
+    run(RunStatus.RUNNING)
+    waiting = run()
+    login(client, user)
+
+    want = {"connection_id": source_id, "connection_name": "Orders DB", "limit": 1}
+    assert _by_id(client)[waiting]["waiting_on"] == want
+    assert client.get(f"/runs/{waiting}").json()["waiting_on"] == want
+
+
+def test_a_run_waiting_on_its_destination_names_it(client, user, api_engine):
+    _, destination_id, run = _limited(api_engine, user.tenant_id, destination_limit=2)
+    run(RunStatus.MERGING)
+    run(RunStatus.CLAIMED)
+    waiting = run()
+    login(client, user)
+
+    want = {"connection_id": destination_id, "connection_name": "Warehouse", "limit": 2}
+    assert client.get(f"/runs/{waiting}").json()["waiting_on"] == want
+
+
+def test_the_source_is_named_when_both_connections_are_full(client, user, api_engine):
+    source_id, _, run = _limited(api_engine, user.tenant_id, source_limit=1, destination_limit=1)
+    run(RunStatus.RUNNING)
+    waiting = run()
+    login(client, user)
+
+    assert client.get(f"/runs/{waiting}").json()["waiting_on"]["connection_id"] == source_id
+
+
+def test_a_run_under_the_limit_waits_on_nothing(client, user, api_engine):
+    _, _, run = _limited(api_engine, user.tenant_id, source_limit=2)
+    run(RunStatus.RUNNING)
+    queued = run()
+    login(client, user)
+
+    assert client.get(f"/runs/{queued}").json()["waiting_on"] is None
+
+
+def test_a_run_on_connections_with_no_limit_waits_on_nothing(client, user, api_engine):
+    _, _, run = _limited(api_engine, user.tenant_id)
+    run(RunStatus.RUNNING)
+    queued = run()
+    login(client, user)
+
+    assert client.get(f"/runs/{queued}").json()["waiting_on"] is None
+
+
+def test_a_retry_in_its_backoff_waits_on_nothing(client, user, api_engine):
+    # It is not due: the limit is not what holds it.
+    _, _, run = _limited(api_engine, user.tenant_id, source_limit=1)
+    run(RunStatus.RUNNING)
+    backing_off = run(scheduled_in=3600)
+    due = run(scheduled_in=-60)
+    login(client, user)
+
+    assert client.get(f"/runs/{backing_off}").json()["waiting_on"] is None
+    assert client.get(f"/runs/{due}").json()["waiting_on"]["limit"] == 1
+
+
+def test_only_a_queued_run_waits(client, user, api_engine):
+    _, _, run = _limited(api_engine, user.tenant_id, source_limit=1)
+    running = run(RunStatus.RUNNING)
+    run()
+    login(client, user)
+
+    assert client.get(f"/runs/{running}").json()["waiting_on"] is None
+
+
+def test_without_pipelines_view_the_connection_is_not_named(client, new_client, user, api_engine):
+    # runs:view doesn't imply seeing pipelines or their places (#138): the limit alone says why.
+    _, _, run = _limited(api_engine, user.tenant_id, source_limit=1)
+    run(RunStatus.RUNNING)
+    waiting = run()
+    login(client, user)
+    token = client.post("/api-keys", json={"name": "runs only", "permissions": ["runs:view"]}).json()["token"]
+    key = {"Authorization": f"Bearer {token}"}
+    bare = new_client(csrf=False)
+
+    want = {"connection_id": None, "connection_name": None, "limit": 1}
+    assert bare.get(f"/runs/{waiting}", headers=key).json()["waiting_on"] == want
+    listed = {r["id"]: r for r in bare.get("/runs", headers=key).json()["items"]}
+    assert listed[waiting]["waiting_on"] == want
+
+
+def test_run_now_on_a_full_connection_answers_with_what_it_waits_on(client, user, api_engine):
+    source_id, _, run = _limited(api_engine, user.tenant_id, source_limit=1)
+    run(RunStatus.RUNNING)
+    pipeline_id = run(with_run=False)
+    login(client, user)
+
+    r = client.post(f"/pipelines/{pipeline_id}/runs")
+
+    assert r.status_code == 201, r.text
+    assert r.json()["waiting_on"] == {"connection_id": source_id, "connection_name": "Orders DB", "limit": 1}
+
+
+def test_a_canceled_run_waits_on_nothing(client, user, api_engine):
+    _, _, run = _limited(api_engine, user.tenant_id, source_limit=1)
+    run(RunStatus.RUNNING)
+    waiting = run()
+    login(client, user)
+
+    r = client.post(f"/runs/{waiting}/cancel")
+
+    assert r.status_code == 200, r.text
+    assert r.json()["waiting_on"] is None
+
+
+def test_a_page_with_no_queued_run_asks_nothing_more_for_a_limit(client, user, api_engine):
+    _seed(api_engine, user.tenant_id)
+    login(client, user)
+    before = _statements_for_runs_page(client, api_engine, 2)
+
+    _, _, run = _limited(api_engine, user.tenant_id, source_limit=1)
+    finished = run(RunStatus.SUCCEEDED)
+    with Session(api_engine) as s:
+        s.get(PipelineRun, uuid.UUID(finished)).queued_at = datetime.now(timezone.utc) - timedelta(days=1)
+        s.commit()
+
+    assert _statements_for_runs_page(client, api_engine, 2) == before
+
+
+def test_a_page_of_waiting_runs_asks_the_same_however_many_wait(client, user, api_engine):
+    _, _, run = _limited(api_engine, user.tenant_id, source_limit=1)
+    run(RunStatus.RUNNING)
+    for _ in range(40):
+        run()
+    login(client, user)
+
+    assert _statements_for_runs_page(client, api_engine, 40) == _statements_for_runs_page(client, api_engine, 2)

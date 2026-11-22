@@ -93,6 +93,8 @@ RowCap = Annotated[int, Field(strict=True, ge=1, le=2**31 - 1)]
 # How often a failed run is retried, and the wait before the first retry, which doubles with each
 # attempt; api/pipelines._check_retries bounds the last wait. web/src/lib/schedule.ts keeps the same.
 MaxRetries = Annotated[int, Field(strict=True, ge=0, le=10)]
+# A connection's limit on runs at once (run_limits); the SPA's MAX_CONCURRENT_RUNS is the same bound.
+MaxConcurrentRuns = Annotated[int, Field(strict=True, ge=1, le=1000)]
 RetryDelay = Annotated[int, Field(strict=True, ge=1, le=3600)]
 
 
@@ -158,6 +160,8 @@ class ConnectionCreate(BaseModel):
     access_roles: list[str] | None = None
     # A cloud credential to sign in with instead of a password.
     cloud_credential_id: uuid.UUID | None = None
+    # The most runs that read or write through it at one time; None is no limit.
+    max_concurrent_runs: MaxConcurrentRuns | None = None
 
 
 class ConnectionUpdate(BaseModel):
@@ -169,6 +173,8 @@ class ConnectionUpdate(BaseModel):
     access_roles: list[str] | None = None
     # Omitted keeps the stored credential; an explicit null signs in with a password again.
     cloud_credential_id: uuid.UUID | None = None
+    # Omitted keeps the stored limit; an explicit null lifts it.
+    max_concurrent_runs: MaxConcurrentRuns | None = None
     # The pipelines the user confirmed this change restarts, from its dry run: when sent, a save
     # that would restart any others is refused, so nothing restarts unnamed. Never stored.
     confirmed_restarts: list[uuid.UUID] | None = None
@@ -199,6 +205,7 @@ class ConnectionOut(BaseModel):
     server: str | None = None
     namespace: str | None = None
     access_roles: list[str] | None
+    max_concurrent_runs: int | None = None
     cloud_credential: ConnectionCredentialOut | None
     usable: bool  # whether the caller may use it (connection_access.can_use)
     # The pipelines that read or write through it, by name. None when they were not looked up:
@@ -458,6 +465,13 @@ class RunPage(BaseModel):
     total: int
 
 
+class WaitingOnOut(BaseModel):
+    # The connection is null for a caller who may not see pipelines; the limit is always given.
+    connection_id: str | None
+    connection_name: str | None
+    limit: int
+
+
 class RunOut(BaseModel):
     id: str
     pipeline_id: str
@@ -471,6 +485,8 @@ class RunOut(BaseModel):
     # FAILED runs only: exhausted | retried | pending | superseded | inactive.
     retry: str | None
     next_attempt_at: str | None
+    # A QUEUED run that is due and held back by a connection's limit on runs at once; else None.
+    waiting_on: WaitingOnOut | None = None
     scheduled_for: str | None
     worker_id: str | None
     queued_at: str | None

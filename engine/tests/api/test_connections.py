@@ -1889,3 +1889,101 @@ def test_a_move_onto_a_name_the_destination_would_cut_is_refused(client, user):
     assert r.status_code == 409
     assert r.json()["detail"].startswith("After this change inc could not run:")
     assert "63" in r.json()["detail"]
+
+
+def test_a_connection_is_created_with_a_limit_on_runs_at_once(client, user):
+    login(client, user)
+    r = client.post("/connections", json={**_PG, "max_concurrent_runs": 3})
+    assert r.status_code == 201, r.text
+    assert r.json()["max_concurrent_runs"] == 3
+    assert client.get(f"/connections/{r.json()['id']}").json()["max_concurrent_runs"] == 3
+    assert client.get("/connections").json()[0]["max_concurrent_runs"] == 3
+
+
+def test_a_connection_has_no_run_limit_unless_given_one(client, user):
+    login(client, user)
+    assert client.post("/connections", json=_PG).json()["max_concurrent_runs"] is None
+
+
+@pytest.mark.parametrize("bad", [0, -1, 1001, "3", 2.5, True])
+def test_a_run_limit_outside_1_to_1000_is_refused(bad, client, user):
+    login(client, user)
+    assert client.post("/connections", json={**_PG, "max_concurrent_runs": bad}).status_code == 422
+    created = client.post("/connections", json=_PG).json()
+    body = {"name": created["name"], "config": created["config"], "max_concurrent_runs": bad}
+    assert client.patch(f"/connections/{created['id']}", json=body).status_code == 422
+    assert client.get(f"/connections/{created['id']}").json()["max_concurrent_runs"] is None
+
+
+@pytest.mark.parametrize("limit", [1, 1000])
+def test_a_run_limit_at_either_bound_is_taken(limit, client, user):
+    login(client, user)
+    assert (
+        client.post("/connections", json={**_PG, "max_concurrent_runs": limit}).json()["max_concurrent_runs"] == limit
+    )
+
+
+def test_an_update_sets_and_clears_the_run_limit(client, user):
+    login(client, user)
+    created = client.post("/connections", json=_PG).json()
+    same = {"name": created["name"], "config": created["config"]}
+
+    r = client.patch(f"/connections/{created['id']}", json={**same, "max_concurrent_runs": 5})
+    assert r.status_code == 200, r.text
+    assert r.json()["max_concurrent_runs"] == 5
+
+    r = client.patch(f"/connections/{created['id']}", json={**same, "max_concurrent_runs": None})
+    assert r.status_code == 200, r.text
+    assert r.json()["max_concurrent_runs"] is None
+    assert client.get(f"/connections/{created['id']}").json()["max_concurrent_runs"] is None
+
+
+def test_an_update_without_the_run_limit_keeps_it(client, user):
+    login(client, user)
+    created = client.post("/connections", json={**_PG, "max_concurrent_runs": 4}).json()
+    r = client.patch(f"/connections/{created['id']}", json={"name": "renamed", "config": created["config"]})
+    assert r.status_code == 200, r.text
+    assert r.json()["max_concurrent_runs"] == 4
+
+
+def test_changing_only_the_run_limit_needs_no_secret_and_restarts_nothing(client, user):
+    login(client, user)
+    src = client.post("/connections", json=_PG).json()
+    wh = client.post("/connections", json=_WH).json()
+    cdc = _pipeline_on(client, src["id"], wh["id"], "inc")
+    r = client.patch(
+        f"/connections/{src['id']}",
+        json={"name": src["name"], "config": src["config"], "max_concurrent_runs": 2},
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["restarted"] == []
+    assert r.json()["config"]["password"] == src["config"]["password"]
+    assert client.get(f"/pipelines/{cdc['id']}").json()["restart"] is None
+
+
+def test_a_dry_run_checks_the_run_limit_and_saves_nothing(client, user):
+    login(client, user)
+    created = client.post("/connections", json=_PG).json()
+    same = {"name": created["name"], "config": created["config"]}
+
+    r = client.patch(f"/connections/{created['id']}?dry_run=true", json={**same, "max_concurrent_runs": 7})
+    assert r.status_code == 200, r.text
+    assert client.get(f"/connections/{created['id']}").json()["max_concurrent_runs"] is None
+
+    r = client.patch(f"/connections/{created['id']}?dry_run=true", json={**same, "max_concurrent_runs": 0})
+    assert r.status_code == 422
+
+
+def test_the_audit_event_names_the_run_limit_and_not_its_value(client, user, api_engine):
+    from sqlalchemy import select
+
+    from ferryman.db.models.audit import AuditEvent
+
+    login(client, user)
+    created = client.post("/connections", json=_PG).json()
+    body = {"name": created["name"], "config": created["config"], "max_concurrent_runs": 437}
+    assert client.patch(f"/connections/{created['id']}", json=body).status_code == 200
+    with Session(api_engine) as s:
+        event = s.scalars(select(AuditEvent).where(AuditEvent.action == "connection.update")).one()
+    assert "max_concurrent_runs" in event.detail["fields"]
+    assert "437" not in str(event.detail)
