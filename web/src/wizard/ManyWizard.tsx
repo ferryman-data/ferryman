@@ -298,6 +298,10 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
     onDelete: setDeleteStrategy,
   })
   const cursors = cursorChoices(tables, schemas)
+  // The ticked tables whose columns couldn't be read: none of them offers a cursor, and the review,
+  // where each can be read again from its row, is past the cursor's choice.
+  const unread = tables.filter((t) => Object.hasOwn(schemas, t) && !schemas[t].ok)
+  const unreadWhy = unread.length > 0 ? schemas[unread[0]] : undefined
   const rowCap = readStrategy === 'INCREMENTAL' ? maxRowsPerRun : null
 
   // The first unmet requirement of each step, in the order the step shows its fields.
@@ -369,11 +373,12 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
   }, [step > 0, ready, tables, scope])
 
   // A table whose columns couldn't be read is asked for again from its row.
-  const retrySchema = (table: string) => {
-    asked.current.delete(`${scope}\u0000${table}`)
-    setSchemas((prev) => Object.fromEntries(Object.entries(prev).filter(([t]) => t !== table)))
-    readSchemas([table])
+  const retrySchemas = (again: string[]) => {
+    for (const table of again) asked.current.delete(`${scope}\u0000${table}`)
+    setSchemas((prev) => Object.fromEntries(Object.entries(prev).filter(([t]) => !again.includes(t))))
+    readSchemas(again)
   }
+  const retrySchema = (table: string) => retrySchemas([table])
 
   // The review. The organization's pipeline names, so a default name already taken is found
   // before create: asked each time the review opens, and only of someone who may list them.
@@ -544,7 +549,12 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
     // been made all the same. Before such a row is tried again, a pipeline that is the very one it
     // sent, setting for setting (many.ts:sameAsSent), is taken for it: sent again it would only be
     // refused for its name, and stay Failed with no link. One the API refused is simply sent again.
-    let madeAny = false
+    // The draft is the user's until a pipeline exists (a pass that made nothing can be put right
+    // and run again, below), and is let go with the first one made, while the wizard is still on
+    // the page: an answer that lands after it was left must not clear a draft begun since.
+    const used = () => {
+      if (alive.current) clearManyDraft()
+    }
     const unsure = again && canList && wanted.some((row) => row.unsure)
     const existing = unsure ? await api.listPipelines().catch(() => []) : []
     for (const row of wanted) {
@@ -553,7 +563,7 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
       const already = row.unsure && sent ? existing.find((p) => sameAsSent(p, sent)) : undefined
       if (already) {
         setMade((prev) => ({ ...prev, [row.table]: { state: 'created', pipelineId: already.id } }))
-        madeAny = true
+        used()
         continue
       }
       setMade((prev) => ({ ...prev, [row.table]: { state: 'creating' } }))
@@ -574,7 +584,7 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
       try {
         const pipeline = await api.createPipeline(body)
         setMade((prev) => ({ ...prev, [row.table]: { state: 'created', pipelineId: pipeline.id } }))
-        madeAny = true
+        used()
       } catch (e) {
         setMade((prev) => ({
           ...prev,
@@ -592,9 +602,6 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
         }))
       }
     }
-    // The draft is the user's until a pipeline exists: a pass that made nothing can be put right
-    // and run again (below), and one that made any has used the draft up.
-    if (madeAny) clearManyDraft()
     passOut.current = false
     setCreating(false)
   }
@@ -992,6 +999,14 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
           cursorLoading={
             reading
               ? `Reading ${answered.toLocaleString('en-US')} of ${tables.length.toLocaleString('en-US')} tables…`
+              : undefined
+          }
+          cursorUnread={
+            unreadWhy && !unreadWhy.ok
+              ? {
+                  text: `The columns of ${unread.length.toLocaleString('en-US')} of ${tables.length.toLocaleString('en-US')} ${tables.length === 1 ? 'table' : 'tables'} could not be read: ${unreadWhy.error}.`,
+                  onRetry: () => retrySchemas(unread),
+                }
               : undefined
           }
           readReason={readReason}

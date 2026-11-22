@@ -1369,3 +1369,104 @@ describe('ManyWizard, a lost answer and then a conflict', () => {
     expect(screen.queryByRole('button', { name: 'Back' })).toBeNull()
   })
 })
+
+describe('ManyWizard, what the eleventh review left to a person', () => {
+  const made = (name: string) => ({ id: `id-${name}`, name }) as Pipeline
+
+  it('leaves alone a draft begun after it was left, when its last create answers', async () => {
+    const release: (() => void)[] = []
+    const createPipeline = vi.spyOn(api, 'createPipeline').mockImplementation(async (body) => {
+      await new Promise<void>((r) => release.push(r))
+      return made(body.name)
+    })
+    const view = renderWizard()
+    await fillRoute()
+    await waitFor(() => expect(next()).toBeEnabled())
+    fireEvent.click(next())
+    await waitFor(() => expect(stepHeading()).toBe('Behavior'))
+    await waitFor(() => expect(next()).toBeEnabled())
+    fireEvent.click(next())
+    await waitFor(() => expect(stepHeading()).toBe('Schedule'))
+    fireEvent.click(next())
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Create 3 pipelines' })).toBeEnabled())
+    fireEvent.click(screen.getByRole('button', { name: 'Create 3 pipelines' }))
+    await waitFor(() => expect(createPipeline).toHaveBeenCalledTimes(1))
+    view.unmount()
+    // The wizard opened again since, and something chosen in it.
+    sessionStorage.setItem(MANY_DRAFT_KEY, '{"sourceConnId":"s4"}')
+    for (let i = 0; i < 10; i++)
+      await act(async () => {
+        release.splice(0).forEach((r) => r())
+        await Promise.resolve()
+      })
+    expect(sessionStorage.getItem(MANY_DRAFT_KEY)).toBe('{"sourceConnId":"s4"}')
+  })
+
+  it('lets go of its draft with the first pipeline made, not at the end of the pass', async () => {
+    const release: (() => void)[] = []
+    const createPipeline = vi.spyOn(api, 'createPipeline').mockImplementation(async (body) => {
+      await new Promise<void>((r) => release.push(r))
+      return made(body.name)
+    })
+    renderWizard()
+    await fillRoute()
+    await waitFor(() => expect(next()).toBeEnabled())
+    fireEvent.click(next())
+    await waitFor(() => expect(stepHeading()).toBe('Behavior'))
+    await waitFor(() => expect(next()).toBeEnabled())
+    fireEvent.click(next())
+    await waitFor(() => expect(stepHeading()).toBe('Schedule'))
+    fireEvent.click(next())
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Create 3 pipelines' })).toBeEnabled())
+    fireEvent.click(screen.getByRole('button', { name: 'Create 3 pipelines' }))
+    await waitFor(() => expect(createPipeline).toHaveBeenCalledTimes(1))
+    expect(sessionStorage.getItem(MANY_DRAFT_KEY)).not.toBeNull()
+    await act(async () => {
+      release.splice(0).forEach((r) => r())
+      await Promise.resolve()
+    })
+    await waitFor(() => expect(createPipeline).toHaveBeenCalledTimes(2))
+    expect(sessionStorage.getItem(MANY_DRAFT_KEY)).toBeNull()
+  })
+
+  it("offers to read the columns again beside the cursor, when a table's could not be read", async () => {
+    schemas = { customers: new Error('gone'), orders: new Error('gone'), regions: new Error('gone') }
+    renderWizard()
+    await fillRoute()
+    await waitFor(() => expect(next()).toBeEnabled())
+    fireEvent.click(next())
+    await waitFor(() => expect(stepHeading()).toBe('Behavior'))
+    pick('read', 'INCREMENTAL')
+    expect(
+      await screen.findByText(/The columns of 3 of 3 tables could not be read: gone/),
+    ).toBeInTheDocument()
+    expect(why()).toBe('Pick a cursor column for INCREMENTAL.')
+    vi.mocked(api.streamSchema).mockClear()
+    schemas = {}
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await openSelect('Cursor column')
+    await waitFor(() =>
+      expect([...document.querySelectorAll('[role=option]')].map((o) => o.textContent)).toContain(
+        'updated_at: 3 of 3 tables',
+      ),
+    )
+    expect(
+      vi
+        .mocked(api.streamSchema)
+        .mock.calls.map((c) => c[1])
+        .sort(),
+    ).toEqual(TABLES)
+    expect(screen.queryByText(/could not be read/)).toBeNull()
+  })
+
+  it('says nothing about unread columns for a read that follows no cursor', async () => {
+    schemas = { regions: new Error('gone') }
+    renderWizard()
+    await fillRoute()
+    await waitFor(() => expect(next()).toBeEnabled())
+    fireEvent.click(next())
+    await waitFor(() => expect(stepHeading()).toBe('Behavior'))
+    await waitFor(() => expect(next()).toBeEnabled())
+    expect(screen.queryByText(/could not be read/)).toBeNull()
+  })
+})
