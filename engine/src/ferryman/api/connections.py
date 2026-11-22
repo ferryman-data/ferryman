@@ -287,6 +287,15 @@ def update_connection(session, fernet, actor: Principal, conn_id, payload, dry_r
     row = _find_row(session, tenant_id, conn_id, lock=True)
     # Again, on the row as locked: the route checked it before an edit restricting it committed.
     require_use(session, actor, conn_id)
+    new_limit = (
+        "max_concurrent_runs" in payload.model_fields_set and payload.max_concurrent_runs != row.max_concurrent_runs
+    )
+    if new_limit:
+        # The lock a claim counts under, held to the commit or rollback: a claim that read the old
+        # limit commits before this does, and none reads a limit this is about to replace. Taken
+        # here, before anything below touches a run: a claim holds it and then updates its run, so
+        # a save that canceled a run first and asked for it second would deadlock with one.
+        run_limits.lock(session, [row.id])
     roles = payload.roles if payload.roles is not None else row.roles
     for role in set(row.roles) - set(roles):
         in_use = _pipelines_using(session, role, row.id)
@@ -366,10 +375,7 @@ def update_connection(session, fernet, actor: Principal, conn_id, payload, dry_r
             row.access_roles = check_access_roles(session, tenant_id, payload.access_roles, row.access_roles)
         # Not a setting of where it points: it moves no pipeline and needs no secret again. It
         # applies to the next claim, and stops no run already going.
-        if "max_concurrent_runs" in payload.model_fields_set and payload.max_concurrent_runs != row.max_concurrent_runs:
-            # The lock a claim counts under: a claim that read the old limit commits before this
-            # does, and none reads a limit this is about to replace.
-            run_limits.lock(session, [row.id])
+        if new_limit:
             row.max_concurrent_runs = payload.max_concurrent_runs
         _drop_unreferenced_secrets(session, tenant_id, replaced)
         _check_new_places(session, row, connectors, moving)
