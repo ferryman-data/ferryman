@@ -191,6 +191,8 @@ export interface Connection {
   namespace?: string | null
   // The roles, besides Admin, that may use it; null is everyone who can use connections.
   access_roles: string[] | null
+  // The most runs that read or write through it at one time; null or absent when it has no limit.
+  max_concurrent_runs?: number | null
   // The cloud credential it signs in with instead of a password; null when it uses a password.
   cloud_credential: ConnectionCredential | null
   // Whether the signed-in user (or key) may use it: test it, list its tables, build on it.
@@ -208,6 +210,8 @@ export interface ConnectionChange {
   roles?: ConnectionRole[]
   config: Record<string, unknown>
   access_roles: string[] | null
+  // Omitted keeps the stored limit; null lifts it.
+  max_concurrent_runs?: number | null
   cloud_credential_id?: string | null
   // The pipelines the user confirmed this change restarts: the save is refused if it would
   // restart any others.
@@ -445,6 +449,9 @@ export interface Run {
   // FAILED runs only, worked out by the API beside the scheduler's retry rule.
   retry: 'exhausted' | 'retried' | 'pending' | 'superseded' | 'inactive' | null
   next_attempt_at: string | null
+  // A queued run that is due and held back by a connection's limit on runs at once. The
+  // connection is null for a viewer who may not see pipelines; the limit is always given.
+  waiting_on?: { connection_id: string | null; connection_name: string | null; limit: number } | null
   scheduled_for: string | null
   worker_id: string | null
   queued_at: string | null
@@ -804,6 +811,7 @@ export const api = {
     connector: string
     config: Record<string, unknown>
     access_roles: string[] | null
+    max_concurrent_runs?: number | null
     cloud_credential_id?: string | null
   }) => request<Connection>('POST', '/connections', body),
   updateConnection: (

@@ -79,6 +79,16 @@ export function relativeTime(iso: string | null, now: Date = new Date()): string
   return `${Math.floor(s / 86400)}d ago`
 }
 
+// The most a connection's limit on runs at once may be (the API's MaxConcurrentRuns).
+export const MAX_CONCURRENT_RUNS = 1000
+
+// Why a queued run has not started, when it is a connection's limit that holds it.
+export function waitingLine(run: Run): string | null {
+  const on = run.waiting_on
+  if (!on) return null
+  return `Waiting: ${on.connection_name ?? 'its connection'} runs at most ${on.limit.toLocaleString('en-US')} at once`
+}
+
 export function retryLine(run: Run): string | null {
   if (run.status === 'CONFIG_ERROR')
     return "Terminal — fix the pipeline configuration; this run won't be retried."

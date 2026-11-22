@@ -259,6 +259,27 @@ describe('RunsTable', () => {
     expect(details?.querySelector('pre')?.textContent).toBe(trace)
   })
 
+  it('says what a queued run waits on, where a failed run says whether it is retried', () => {
+    render(
+      <RunsTable
+        runs={[
+          run({
+            status: 'QUEUED',
+            waiting_on: { connection_id: 'c1', connection_name: 'Orders DB', limit: 2 },
+          }),
+        ]}
+      />,
+    )
+    fireEvent.click(screen.getByText('Queued'))
+    expect(screen.getByText('Waiting: Orders DB runs at most 2 at once')).toHaveClass('muted')
+  })
+
+  it('says nothing more of a queued run that waits on no limit', () => {
+    render(<RunsTable runs={[run({ status: 'QUEUED', waiting_on: null })]} />)
+    fireEvent.click(screen.getByText('Queued'))
+    expect(screen.queryByText(/^Waiting:/)).toBeNull()
+  })
+
   it('shows the attempt count and retry state of a failed run', () => {
     render(
       <RunsTable runs={[run({ status: 'FAILED', attempt: 4, retry: 'exhausted', error_message: 'x' })]} />,

@@ -189,6 +189,13 @@ export default function Connections() {
                         {c.access_roles !== null && (
                           <span className="tag word restricted-tag">Restricted</span>
                         )}
+                        {c.max_concurrent_runs != null && (
+                          <span className="tag word restricted-tag">
+                            {c.max_concurrent_runs === 1
+                              ? 'At most 1 run at once'
+                              : `At most ${c.max_concurrent_runs.toLocaleString('en-US')} runs at once`}
+                          </span>
+                        )}
                       </span>
                     </td>
                     <td data-label="Role">
