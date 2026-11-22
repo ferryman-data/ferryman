@@ -594,3 +594,30 @@ Issue #106, from the 2026-10-27 audit.
 - **Also lost for a while:** three commits pushed to #472's branch after it had merged (a form fix and two changes to the race tests), and two status reports that named a review as pending on a pull request already merged. They are in the pull request that carries this section.
 - **What it shows:** a release PR is safe to merge only once the Release run of the last merge to `master` has finished, and its title, description and version commit agree. Not yet a rule in `CLAUDE.md`.
 - **Since** (the same day): `Release-As` did what it says, #476 came out as 0.34.0 in its title, description, `pyproject.toml` and `uv.lock`, and `v0.34.0` is tagged. The rule is now in `CLAUDE.md`, under Releases.
+
+## 0.34.2 carries a migration: release-please left three commits out of its count (2026-11-22)
+
+- **What happened:**
+  - 21:59 UTC: #480 merged (a canceled run's hold on its place under a limit).
+  - Its Release run finished and wrote the release PR, #482: 0.34.2, two bug fixes.
+  - 22:17: #482 merged as it stood.
+- **What #480 held:** five `fix` commits, two of them with a `BREAKING CHANGE` footer.
+  - *Left out of the release PR* (made before 0.34.1 was released at 20:11):
+    - `2e3b7bb8`, 19:25: the count of releasing runs, and migration 0040 (breaking);
+    - `2e512701`, 19:33: the cancel and the expiry set the hold; the API reads the stale-claim threshold (breaking);
+    - `12e896a9`, 20:00: the hold is its own claim's, and outlives a delete.
+  - *Counted* (made after 20:11):
+    - `971f4537`, 20:19: an execution runs only under its own claim;
+    - `25aefcb2`, 20:37: only a delete waits for a hold, not a restart.
+- **Why.** #480's branch was begun before 0.34.1 was released and merged after it. release-please left out the commits dated before that release. This is read from the dates above, not from release-please's source; `git log v0.34.1..master` lists all five.
+- **Not caught.** The rule written that afternoon said to wait for the Release run and to see the PR name one version. Both were done. Nobody compared the PR's list with #480's commits, and the rule did not ask for it.
+- **Decided** (maintainer): 0.34.2 stands, and its records are corrected after the fact, as 0.33.1's were.
+  - `CHANGELOG.md`'s section lists all five fixes and both breaking changes, and opens by saying to treat it as a breaking upgrade, with what to run before starting it and before going back.
+  - The GitHub release's notes follow once it is published.
+  - Not re-cut as 0.35.0: that needed the merged release PR relabeled before anything tagged it, and its version commits reverted, neither done here before.
+- **Publishing was held up separately.** The Release run for #482's merge did not start: GitHub refused every job of the account for a failed payment or a spending limit. No tag, release or image for 0.34.2 existed when this was written.
+- **To do before every release PR is merged** (now in `CLAUDE.md`, Releases):
+  - compare the PR with `git log <last tag>..master` (whole messages: a `BREAKING CHANGE` footer is in a commit's body, which `--oneline` hides): every `feat`, `fix` and `perf` is an entry, every `BREAKING CHANGE` is under its breaking changes, and the version is the one they call for;
+  - rebase a branch begun before a release onto `master` before merging it;
+  - if one is already merged, name the version with `Release-As`, which sets the number and nothing else, and write the left-out entries and breaking changes by hand, before merging the release PR, into both `CHANGELOG.md` on its branch and its description, which the GitHub release's notes are made from; last of all, since release-please rewrites both on the next merge to `master`. Not yet done here: 0.34.2's were corrected after it was merged.
+- **Since:** Actions ran again once the organization's billing was put right; `v0.34.2` was tagged and its four images published and scanned by 23:32 UTC (the tag at 23:15), and the release's notes were then replaced with the corrected section.
