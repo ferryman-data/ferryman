@@ -55,6 +55,7 @@ def _run(settings: Settings) -> None:
             shutdown=shutdown,
             progress=progress,
             run_timeout_seconds=settings.run_timeout_seconds,
+            stale_claim_threshold_seconds=settings.stale_claim_threshold_seconds,
         )
         worker = BatchWorker(
             session=session,

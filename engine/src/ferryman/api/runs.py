@@ -11,6 +11,7 @@ from ferryman.alerts import record_run_finished
 from ferryman.api.paging import DEFAULT_LIMIT, page
 from ferryman.api.pipelines import _pipeline
 from ferryman.api.queued import cancel_queued
+from ferryman.config import Settings
 from ferryman.connectors.registry import get_registry
 from ferryman.db.models.connection import Connection
 from ferryman.db.models.pipeline import Pipeline
@@ -18,7 +19,7 @@ from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.run_claim import RunClaim
 from ferryman.db.session import database_now
 from ferryman.enums import ACTIVE_RUN_STATUSES, PipelineStatus, RunStatus
-from ferryman.run_limits import held, limited
+from ferryman.run_limits import held, hold_until, limited
 
 
 def _iso(dt):
@@ -340,12 +341,17 @@ def cancel_run(session, tenant_id, run_id, actor) -> dict:
     # Revoking the claim token is what stops a worker that is executing the run: its next
     # fenced write (or heartbeat) no longer matches, so it stops without writing. Best
     # effort: a merge already in flight on the destination still commits.
+    now = datetime.now(timezone.utc)
     canceled = session.execute(
         update(PipelineRun)
         .where(PipelineRun.id == run_id, PipelineRun.status.in_(list(ACTIVE_RUN_STATUSES)))
         .values(
             status=RunStatus.CANCELED,
-            completed_at=datetime.now(timezone.utc),
+            completed_at=now,
+            # A worker holding it is only asked to stop, at its next heartbeat: until it has let
+            # go (it clears this), or been silent as long as a worker may be, the run still
+            # counts against its connections' limits (#478).
+            releasing_until=hold_until(now, Settings().stale_claim_threshold_seconds),
             error_message=f"Canceled by {actor.label}",
             claim_token=None,
             worker_id=None,

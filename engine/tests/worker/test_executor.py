@@ -529,6 +529,71 @@ def test_executor_stops_without_writing_when_its_run_is_canceled(session, tenant
     assert session.get(PipelineRun, run.id).status == RunStatus.CANCELED
 
 
+def _canceled_mid_write(session, tenant, **executor):
+    # A run canceled, as the API cancels, while the executor is writing its staged rows; with what
+    # the run's hold on its place read as each connector was closed.
+    from types import SimpleNamespace
+
+    from ferryman.api.runs import cancel_run
+
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    run.claim_token = uuid.uuid4()
+    session.commit()
+    seen: dict = {}
+
+    def hold():
+        return session.scalar(sa.select(PipelineRun.releasing_until).where(PipelineRun.id == run.id))
+
+    fake_src = _make_fake_source()
+    fake_src.close.side_effect = lambda: seen.setdefault("source", hold())
+    fake_dst = fake_destination(written=WriteResult(1, 0))
+    fake_dst.write_staging.side_effect = lambda *a: cancel_run(
+        session, tenant.id, run.id, SimpleNamespace(label="ops@x.com")
+    )
+    fake_dst.close.side_effect = lambda: seen.setdefault("destination", hold())
+    registry = MagicMock()
+    registry.get_source.return_value = fake_src
+    registry.get_destination.return_value = fake_dst
+    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", **executor).execute(run.id)
+    session.expire_all()
+    return session.get(PipelineRun, run.id), seen
+
+
+def test_a_canceled_run_lets_go_of_its_place_once_its_connectors_are_closed(session, tenant):
+    # The cancel kept its place under its connections' limits; only the worker knows when the
+    # database is let go of (#478).
+    run, seen = _canceled_mid_write(session, tenant)
+
+    assert run.status == RunStatus.CANCELED
+    assert seen["source"] is not None and seen["destination"] is not None, "let go before a connector was closed"
+    assert run.releasing_until is None
+
+
+def test_a_hold_that_cannot_be_cleared_is_logged_and_left_to_run_out(session, tenant, mocker):
+    log = mocker.patch("ferryman.worker.executor.log")
+    mocker.patch.object(RunExecutor, "_let_go", side_effect=sa.exc.OperationalError("x", {}, Exception("down")))
+
+    run, _ = _canceled_mid_write(session, tenant)
+
+    assert run.status == RunStatus.CANCELED
+    assert run.releasing_until is not None
+    assert any("could not give up" in str(c.args[0]) for c in log.warning.call_args_list)
+
+
+def test_a_run_that_ends_by_itself_has_no_hold_to_let_go_of(session, tenant, mocker):
+    let_go = mocker.spy(RunExecutor, "_let_go")
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    registry = MagicMock()
+    registry.get_source.return_value = _make_fake_source()
+    registry.get_destination.return_value = fake_destination(written=WriteResult(1, 0))
+
+    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0").execute(run.id)
+
+    session.expire_all()
+    assert session.get(PipelineRun, run.id).status == RunStatus.SUCCEEDED
+    let_go.assert_not_called()
+
+
 def test_a_failing_cleanup_does_not_fail_the_run(session, tenant):
     # Staging/slot cleanup is housekeeping for other pipelines; a DROP that fails (another
     # owner) or a slot listing that errors must not fail this run.
@@ -2051,7 +2116,7 @@ def test_a_config_error_logs_its_message_without_a_traceback(session, tenant, mo
     log.exception.assert_not_called()
 
 
-def _blocked_until_canceled(session, tenant, *, pipeline_limit=None, worker_limit=None):
+def _blocked_until_canceled(session, tenant, *, pipeline_limit=None, worker_limit=None, at_close=None, **executor):
     # A merge that never returns on its own, as on a destination lock or a dead network path,
     # until the destination's cancel() interrupts it the way a driver's cancel does.
     import threading
@@ -2072,6 +2137,8 @@ def _blocked_until_canceled(session, tenant, *, pipeline_limit=None, worker_limi
     fake_dst = fake_destination()
     fake_dst.merge_to_final.side_effect = merge
     fake_dst.cancel.side_effect = canceled.set
+    if at_close is not None:
+        fake_dst.close.side_effect = lambda: at_close(run.id)
     registry = MagicMock()
     registry.get_source.return_value = _make_fake_source()
     registry.get_destination.return_value = fake_dst
@@ -2081,6 +2148,7 @@ def _blocked_until_canceled(session, tenant, *, pipeline_limit=None, worker_limi
         worker_id="w",
         heartbeat_interval_seconds=0.1,
         run_timeout_seconds=worker_limit,
+        **executor,
     ).execute(run.id)
     session.expire_all()
     return session.get(PipelineRun, run.id), fake_dst
@@ -2102,6 +2170,27 @@ def test_a_run_past_its_pipelines_time_limit_is_failed_and_its_blocked_call_canc
     assert _metric("ferryman_runs_finished_total", outcome="timed_out") == timed_out + 1
     # Not reported as a failure of its own: the canceled call's error is the stop, not a cause.
     log.exception.assert_not_called()
+
+
+def test_a_run_past_its_time_limit_holds_its_place_until_its_connectors_are_closed(file_session, mocker):
+    from sqlalchemy.orm import Session
+
+    session, tenant = file_session
+    mocker.patch("ferryman.worker.executor.log")
+    mocker.patch("ferryman.worker.heartbeat.log")
+    seen: dict = {}
+
+    def at_close(run_id):
+        with Session(session.get_bind()) as other:
+            seen["hold"] = other.scalar(sa.select(PipelineRun.releasing_until).where(PipelineRun.id == run_id))
+
+    run, fake_dst = _blocked_until_canceled(
+        session, tenant, pipeline_limit=1, worker_limit=3600, stale_claim_threshold_seconds=600, at_close=at_close
+    )
+
+    assert run.status == RunStatus.FAILED
+    assert seen["hold"] is not None, "the expired run held no place while its connectors were open"
+    assert run.releasing_until is None
 
 
 def test_canceling_a_run_interrupts_the_call_it_is_blocked_in(file_session, mocker):

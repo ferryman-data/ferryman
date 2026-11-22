@@ -399,3 +399,20 @@ def test_the_claim_refuses_a_run_whose_connection_filled_since_the_candidates_we
     assert _worker(session)._attempt_claim(late.id, late.pipeline_id) is False
     assert _status(session, late) == RunStatus.QUEUED
     assert session.scalar(sa.select(RunClaim).where(RunClaim.run_id == late.id)) is None
+
+
+def test_worker_leaves_a_canceled_runs_place_until_its_worker_has_let_go(session, tenant, dest_config):
+    # Canceled while a worker held it: that worker still has the connection open (#478).
+    source = _limited_connection(session, tenant, 1)
+    canceled = _run_on(session, tenant, source, dest_config, RunStatus.CANCELED)
+    canceled.releasing_until = datetime.now(timezone.utc) + timedelta(minutes=10)
+    session.commit()
+    waiting = _run_on(session, tenant, source, dest_config)
+    worker = _worker(session)
+
+    assert worker._try_claim_next_run() is None
+    assert worker._attempt_claim(waiting.id, waiting.pipeline_id) is False
+
+    session.execute(sa.update(PipelineRun).where(PipelineRun.id == canceled.id).values(releasing_until=None))
+    session.commit()
+    assert worker._try_claim_next_run() == waiting.id

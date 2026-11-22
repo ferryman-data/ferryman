@@ -182,7 +182,11 @@ class RunExecutor:
         shutdown: ShutdownFlag | None = None,
         progress: Progress | None = None,
         run_timeout_seconds: float | None = None,
+        stale_claim_threshold_seconds: float | None = None,
     ) -> None:
+        # How long a run expired at its time limit keeps its place under its connections' limits,
+        # unless this executor lets go first (_let_go).
+        self._release_hold = stale_claim_threshold_seconds
         self._session = session
         self._registry = registry
         self._worker_id = worker_id
@@ -244,6 +248,7 @@ class RunExecutor:
                 ),
                 on_timeout=lambda: _cancel_calls(connectors),
                 on_lost=lambda: _cancel_calls(connectors),
+                release_hold_seconds=self._release_hold,
             )
             heartbeat.start()
 
@@ -622,6 +627,30 @@ class RunExecutor:
                     run_id,
                     exc_info=True,
                 )
+            if outcome in ("claim_lost", "timed_out"):
+                # Ended from outside this thread, which kept the run's place under its connections'
+                # limits: only here, with both connectors closed, is the database let go of.
+                try:
+                    self._let_go(run_id)
+                except Exception:
+                    log.warning(
+                        "Run %s: could not give up its place under its connections' limits; it runs out by itself",
+                        run_id,
+                        exc_info=True,
+                    )
+                    self._session.rollback()
+
+    def _let_go(self, run_id: uuid.UUID) -> None:
+        # Not fenced on the claim token, which the cancel or the expiry cleared: nothing else
+        # writes this column, and the statement can only give a place up. A run another worker
+        # took over was never stamped, and matches nothing.
+        self._session.execute(
+            sa.update(PipelineRun)
+            .where(PipelineRun.id == run_id, PipelineRun.releasing_until.is_not(None))
+            .values(releasing_until=None)
+            .execution_options(synchronize_session=False)
+        )
+        self._session.commit()
 
     def _stop_if_shutting_down(self) -> None:
         if self._shutdown is not None and self._shutdown.is_set():

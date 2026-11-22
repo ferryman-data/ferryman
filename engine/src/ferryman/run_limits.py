@@ -1,7 +1,7 @@
 import hashlib
 import uuid
 from collections.abc import Collection, Iterable
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import cast
 
 import sqlalchemy as sa
@@ -89,6 +89,15 @@ def limited(session: Session, pipeline_ids: Collection[uuid.UUID]) -> dict[uuid.
     for pipeline_id, _source_id, connection in sorted(rows, key=lambda row: row[2].id != row[1]):
         found.setdefault(pipeline_id, []).append(connection)
     return found
+
+
+def hold_until(now: datetime, seconds: float | None):
+    # For the UPDATE that ends a run from outside its worker (a cancel, its time limit): until
+    # when it still counts, if a worker held it as the row stands, else nothing. One statement
+    # with the ending, so the run never leaves the count in between.
+    if not seconds:
+        return sa.null()
+    return sa.case((PipelineRun.status.in_(_HELD), now + timedelta(seconds=seconds)), else_=sa.null())
 
 
 def lock_key(connection_id: uuid.UUID) -> int:

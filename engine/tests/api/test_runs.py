@@ -979,3 +979,58 @@ def test_a_page_of_waiting_runs_asks_the_same_however_many_wait(client, user, ap
     login(client, user)
 
     assert _statements_for_runs_page(client, api_engine, 40) == _statements_for_runs_page(client, api_engine, 2)
+
+
+def _releasing_until(api_engine, run_id):
+    with Session(api_engine) as s:
+        until = s.get(PipelineRun, run_id).releasing_until
+    return until if until is None or until.tzinfo else until.replace(tzinfo=timezone.utc)
+
+
+def test_canceling_a_run_a_worker_holds_keeps_its_place_for_the_stale_threshold(client, user, api_engine):
+    # Its worker is only asked to stop; until it has let go, or been silent that long, the run
+    # still counts against its connections' limits (#478).
+    run_id = _active_run(api_engine, user, status="RUNNING", claimed=True)
+    login(client, user)
+    before = datetime.now(timezone.utc)
+
+    assert client.post(f"/runs/{run_id}/cancel").status_code == 200
+
+    until = _releasing_until(api_engine, run_id)
+    assert before + timedelta(seconds=600) <= until <= datetime.now(timezone.utc) + timedelta(seconds=600)
+
+
+def test_the_hold_follows_the_stale_claim_threshold_as_set(client, user, api_engine, monkeypatch):
+    monkeypatch.setenv("FERRYMAN_STALE_CLAIM_THRESHOLD_SECONDS", "120")
+    run_id = _active_run(api_engine, user, status="MERGING", claimed=True)
+    login(client, user)
+    before = datetime.now(timezone.utc)
+
+    assert client.post(f"/runs/{run_id}/cancel").status_code == 200
+
+    until = _releasing_until(api_engine, run_id)
+    assert before + timedelta(seconds=120) <= until <= datetime.now(timezone.utc) + timedelta(seconds=120)
+
+
+def test_canceling_a_queued_run_holds_no_place(client, user, api_engine):
+    run_id = _active_run(api_engine, user)
+    login(client, user)
+
+    assert client.post(f"/runs/{run_id}/cancel").status_code == 200
+
+    assert _releasing_until(api_engine, run_id) is None
+
+
+def test_a_canceled_run_holds_the_next_one_back_until_it_has_let_go(client, user, api_engine):
+    source_id, _, run = _limited(api_engine, user.tenant_id, source_limit=1)
+    running = run(RunStatus.RUNNING)
+    waiting = run()
+    login(client, user)
+
+    assert client.post(f"/runs/{running}/cancel").status_code == 200
+    assert client.get(f"/runs/{waiting}").json()["waiting_on"]["connection_id"] == source_id
+
+    with Session(api_engine) as s:
+        s.get(PipelineRun, uuid.UUID(running)).releasing_until = None
+        s.commit()
+    assert client.get(f"/runs/{waiting}").json()["waiting_on"] is None
