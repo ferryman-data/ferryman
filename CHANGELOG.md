@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.39.0](https://github.com/ferryman-data/ferryman/compare/v0.38.0...v0.39.0) (2026-11-23)
+
+
+### Features
+
+* an API key may go on using a connection it creates or restricts ([36f22f5](https://github.com/ferryman-data/ferryman/commit/36f22f5400e3569ab82f551bf7e3920e23e7ae26))
+* ferryman apply makes a deployment as the files have it ([#425](https://github.com/ferryman-data/ferryman/issues/425)) ([0a35ea6](https://github.com/ferryman-data/ferryman/commit/0a35ea68a0a93b72ebb9148da150bcadf3063214))
+
+
+### Bug fixes
+
+* a key's list of connections is changed under its lock, and rotation drops what its new maker cannot use ([afb1610](https://github.com/ferryman-data/ferryman/commit/afb1610fb231bbe77af46b0d739a77f909d6ba30))
+* a rotation locks its key and a connection's delete locks the connection first ([24755b3](https://github.com/ferryman-data/ferryman/commit/24755b3a419341d4695902219556cb2d278f9429))
+* apply counts a pipeline it did not replace on the connection it still runs through ([9446578](https://github.com/ferryman-data/ferryman/commit/9446578297580f7ef0eae09b768ff0410d295e32))
+* apply does not replace a stopped pipeline with a key that could not stop it again ([83d44ac](https://github.com/ferryman-data/ferryman/commit/83d44ac0bed7abe72f944ff47f11999e03425531))
+* apply does not take a pipeline through active on a connection that was not changed ([695052b](https://github.com/ferryman-data/ferryman/commit/695052b224bc912c02169140498bf96cf9d431dc))
+* apply makes a connection active only after its pipelines are changed ([91ec86c](https://github.com/ferryman-data/ferryman/commit/91ec86c4baa4ce76e70b9324603908f1378d9efb))
+* apply makes no connection active while its pipeline's other connection failed to change ([0d20818](https://github.com/ferryman-data/ferryman/commit/0d20818898068855afad1cfbc4ca5c43b51dad0e))
+* apply pauses a disabled connection at once, never leaving it active meanwhile ([e07fca5](https://github.com/ferryman-data/ferryman/commit/e07fca5a7e4ba958e3c830d807dd1b492dab04ba))
+* apply prunes and replaces only what its plan showed could be, and stops a pipeline the second plan faults ([921549f](https://github.com/ferryman-data/ferryman/commit/921549f38f97cdcc546c68ce5cc7d99467a32705))
+* apply replaces a stopped pipeline only when its document says its status ([7804ed6](https://github.com/ferryman-data/ferryman/commit/7804ed61969ca26ab29d2b9cb50055ec44c2c069))
+* apply replaces only what its plan showed, and pauses a connection it cannot yet disable ([d71f24b](https://github.com/ferryman-data/ferryman/commit/d71f24b9188c0cb0c4a47f98414f7abf51313551))
+* apply stops what the files stop first, and makes no connection active while a pipeline on it failed to change ([1954d87](https://github.com/ferryman-data/ferryman/commit/1954d8702689586a77f8bed3df8843b8193778f9))
+* apply waits to stop a pipeline it has just made, and says so when it cannot ([e0a5248](https://github.com/ferryman-data/ferryman/commit/e0a5248852102140c12d9c4f335a24feedc016a7))
+
 ## [0.38.0](https://github.com/ferryman-data/ferryman/compare/v0.37.0...v0.38.0) (2026-11-23)
 
 
