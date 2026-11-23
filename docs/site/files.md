@@ -96,7 +96,7 @@ A key without the last two still gets every difference, with a line saying what 
 
 ## The files
 
-Each file holds one document. A file may hold several, separated by `---`, and files may be in any directories under the one you name, hidden ones excepted. Only `true` and `false` are booleans (a column may be named `no`), a key is written once in a mapping, and YAML's merge key (`<<`) is not read.
+Each file holds one document. A file may hold several, separated by `---`, and files may be in any directories under the one you name, hidden ones excepted. Only `true` and `false` are booleans (a column may be named `no`), a date is the text it was written as, a key is written once in a mapping, and YAML's merge key (`<<`) is not read.
 
 ```yaml
 apiVersion: ferryman/v1

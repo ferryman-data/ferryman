@@ -314,6 +314,11 @@ def _same(old: Any, new: Any) -> bool:
         return bool(old == new)
 
 
+def _same_in(old: dict, new: dict, key: str) -> bool:
+    # A key written as null is not one left out, where the API takes what is written.
+    return (key in old) == (key in new) and _same(old.get(key), new.get(key))
+
+
 def _set(value: Any) -> Any:
     # Unset, null and empty are one setting, as they are to the API.
     return None if value in (None, "") else value
@@ -401,7 +406,7 @@ def _pipeline_differences(
             before, after = before or {}, after or {}
             if not keeps:
                 for option in dict.fromkeys([*before, *after]):
-                    if not _same(before.get(option), after.get(option)):
+                    if not _same_in(before, after, option):
                         differences.append(
                             Difference(f"read_config.options.{option}", before.get(option), after.get(option))
                         )
@@ -414,11 +419,11 @@ def _pipeline_differences(
             if not _same(fixed_after, fixed_before) and (fixed_after or not editable):
                 for option in dict.fromkeys([*fixed_before, *fixed_after]):
                     was, now = fixed_before.get(option), fixed_after.get(option)
-                    if not _same(was, now):
+                    if not _same_in(fixed_before, fixed_after, option):
                         differences.append(Difference(f"read_config.options.{option}", was, now))
                 replace = True
             for option, now in after.items():
-                if option in editable and not _same(before.get(option), now):
+                if option in editable and not _same_in(before, after, option):
                     differences.append(Difference(f"read_config.options.{option}", before.get(option), now))
     return differences, replace
 

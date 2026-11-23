@@ -803,3 +803,18 @@ def test_a_setting_the_api_takes_for_the_same_keeps_the_secret(api, deployment):
     assert _differences(change) == {"config.port": (5433, 5433.0)}
     assert (change.secrets, change.unchecked, change.errors) == ([], [], [])
     assert plan.exit_code(strict=True) == 2
+
+
+def test_an_option_written_as_null_is_not_one_left_out():
+    # The API merges an editable option over the stored ones as written, null included, and
+    # then refuses it: taken for left out, the file would plan as unchanged.
+    from ferryman.cli.plan import _pipeline_differences
+
+    old = _options(file_format="csv")
+    found, replaced = _pipeline_differences(_options(file_format="csv", file_discovery=None), old, {"file_discovery"})
+    assert ([(d.setting, d.old, d.new) for d in found], replaced) == (
+        [("read_config.options.file_discovery", None, None)],
+        False,
+    )
+    found, replaced = _pipeline_differences(_options(file_format="csv", quote=None), old, {"file_discovery"})
+    assert ([d.setting for d in found], replaced) == (["read_config.options.quote"], True)

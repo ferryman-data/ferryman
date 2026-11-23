@@ -1,3 +1,4 @@
+import json
 import re
 import uuid
 from dataclasses import dataclass, field
@@ -80,8 +81,10 @@ def _mapping(loader: yaml.SafeLoader, node: yaml.MappingNode) -> dict:
 _Loader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _mapping)
 # PyYAML reads YAML 1.1's booleans: a column named no, on or off would become False or True.
 _BOOL = "tag:yaml.org,2002:bool"
+# Nor does it make a date of 2026-01-01: that is no JSON value, and a request could not carry it.
+_TIMESTAMP = "tag:yaml.org,2002:timestamp"
 _Loader.yaml_implicit_resolvers = {
-    first: [(tag, pattern) for tag, pattern in resolvers if tag != _BOOL]
+    first: [(tag, pattern) for tag, pattern in resolvers if tag not in (_BOOL, _TIMESTAMP)]
     for first, resolvers in yaml.SafeLoader.yaml_implicit_resolvers.items()
 }
 _Loader.add_implicit_resolver(_BOOL, re.compile(r"^(?:true|True|TRUE|false|False|FALSE)$"), list("tTfF"))
@@ -169,6 +172,11 @@ def _yaml_problem(exc: yaml.YAMLError) -> str:
 def _document(body: object, path: Path, index: int) -> tuple[Document | None, list[str]]:
     if not isinstance(body, dict):
         return None, ["a document is a mapping with apiVersion, kind, name and spec"]
+    try:
+        # Whatever a tag made that a request could not carry (a date, bytes, a set).
+        json.dumps(body)
+    except (TypeError, ValueError):
+        return None, ["a value is not text, a number, true, false, a list or a mapping"]
     unknown = [str(key) for key in body if key not in _KEYS]
     if unknown:
         return None, [f"unknown key: {key}" for key in unknown]

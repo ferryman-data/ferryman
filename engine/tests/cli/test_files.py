@@ -412,3 +412,18 @@ def test_every_connector_s_secrets_take_the_placeholder():
             assert constraints == {"type"}, (name, roles, setting, constraints)
             assert rule["type"] == "string"
     assert isinstance(SECRET_PLACEHOLDER, str) and SECRET_PLACEHOLDER
+
+
+def test_a_date_is_read_as_the_text_it_was_written_as(tmp_path):
+    # PyYAML makes a date of 2026-01-01, which is no JSON value: a request could not carry it.
+    text = _pipeline(read_config={"cursor_column": "at"}).replace("cursor_column: at", "cursor_column: 2026-01-01")
+    _write(tmp_path, "one.yaml", text)
+    assert load(tmp_path)[0].spec["read_config"] == {"cursor_column": "2026-01-01"}
+
+
+def test_a_value_json_cannot_carry_is_refused(tmp_path):
+    text = _pipeline(read_config={"cursor_column": "at"}).replace("cursor_column: at", "since: !!timestamp 2026-01-01")
+    path = _write(tmp_path, "one.yaml", text)
+    assert _problems(tmp_path) == [
+        f"{path}: document 1: a value is not text, a number, true, false, a list or a mapping"
+    ]
