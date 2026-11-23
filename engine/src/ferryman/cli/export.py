@@ -44,7 +44,18 @@ def documents(api: Api) -> list[Document]:
     connections = _by_name(api.get_list("connections"))
     secrets = {row["name"]: _secrets(row) for row in connections}
     found = [_connection(row, roles, secrets[row["name"]]) for row in connections]
-    return found + [_pipeline(row) for row in _by_name(api.get_list("pipelines"))]
+    names = {row["name"] for row in connections}
+    for pipeline in (_pipeline(row) for row in _by_name(api.get_list("pipelines"))):
+        # Three requests are not one moment: a connection renamed or made between them would
+        # leave a pipeline naming one no file has.
+        for end, does in (("source", "reads from"), ("destination", "writes to")):
+            if pipeline.spec[end] not in names:
+                raise ExportError(
+                    f"Pipeline {pipeline.name} {does} {pipeline.spec[end]}, which was not among the "
+                    "connections read a moment before: the deployment changed meanwhile. Run the export again"
+                )
+        found.append(pipeline)
+    return found
 
 
 def _by_name(rows: list[dict]) -> list[dict]:

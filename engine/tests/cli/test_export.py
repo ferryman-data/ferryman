@@ -393,3 +393,27 @@ def test_a_name_windows_keeps_for_a_device_is_never_a_file_s_name(name, start):
 @pytest.mark.parametrize("name", ["console", "com10", "contacts", "null"])
 def test_a_name_that_only_begins_like_a_device_is_plain(name):
     assert _stem(name) == name
+
+
+def test_a_connection_renamed_while_the_deployment_is_read_is_said(api, client, monkeypatch):
+    # Three requests are not one moment: the pipelines would name a connection no file has.
+    crm = _connection(client, "crm")
+    _pipeline(
+        client, "orders", crm, _connection(client, "warehouse", roles=("destination",), config={**PG, "dbname": "dw"})
+    )
+    read = api.get_list
+
+    def renaming(path):
+        rows = read(path)
+        if path == "connections":
+            stored = client.get(f"/connections/{crm['id']}").json()
+            _made(client.patch(f"/connections/{crm['id']}", json={"name": "crm2", "config": stored["config"]}))
+        return rows
+
+    monkeypatch.setattr(api, "get_list", renaming)
+    with pytest.raises(ExportError) as refused:
+        documents(api)
+    assert str(refused.value) == (
+        "Pipeline orders reads from crm2, which was not among the connections read a moment before: "
+        "the deployment changed meanwhile. Run the export again"
+    )
