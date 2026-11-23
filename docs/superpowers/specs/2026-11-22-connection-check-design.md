@@ -85,7 +85,7 @@ With no schema set on the connection there is no place to ask about: the check s
 ### The app
 
 - **A check dialog** (new, built on `ConfirmDialog`): one line a check, by role, each running, passed, failed or not checked, with the reason and the fix under a failure.
-- **Create:** Create connection opens it and runs the check. All passed (or not checked): the dialog's Create saves. Any failed: no save is offered; Back to the form closes the dialog with the form as it was; Check again runs it again.
+- **Create:** Create connection opens it and runs the check. Every check passed: the connection is saved at once, with no second press (confirmed by the maintainer, 2026-11-23). Something not checked: the dialog's Create saves. Any failed: no save is offered; Back to the form closes the dialog with the form as it was; Check again runs it again.
 - **Edit:** Save changes asks the dry run first, as now, then opens the dialog and runs the check. If the edit restarts pipelines, the dialog shows the warning that the "Restart pipelines" dialog shows today, naming them, under the checks; saving from it confirms those restarts (`confirmed_restarts`). One dialog, not two.
 - **Test on the list:** opens the same dialog with the saved connection's checks, read-only, in place of the toast.
 - The form's own refusals (a required field, the secret to type again) come first, as now: the dialog opens only on a form that could be saved.
