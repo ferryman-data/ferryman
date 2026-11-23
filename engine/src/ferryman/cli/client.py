@@ -1,4 +1,5 @@
 import os
+import re
 from collections.abc import Mapping
 from typing import Any
 
@@ -17,6 +18,9 @@ class ApiError(Exception):
 
 class Api:
     def __init__(self, client: httpx.Client, key: str) -> None:
+        # Visible ASCII only: httpx refuses any other header, with an error that quotes it.
+        if not re.fullmatch(r"[\x21-\x7e]+", key):
+            raise ApiError(f"{KEY_VARIABLE} is not an API key")
         self._client = client
         self._key = key
 
@@ -47,7 +51,8 @@ class Api:
                 method, path, headers={"Authorization": f"Bearer {self._key}"}, follow_redirects=False
             )
         except httpx.HTTPError as exc:
-            raise ApiError(f"Could not reach {self.url}: {exc}") from None
+            # An error about the request may quote its headers.
+            raise ApiError(f"Could not reach {self.url}: {str(exc).replace(self._key, '***')}") from None
         if answer.is_redirect:
             raise ApiError(
                 f"{self.url} redirects ({answer.status_code}) to {answer.headers.get('location')}; "

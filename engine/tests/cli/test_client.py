@@ -83,6 +83,23 @@ def test_a_server_that_does_not_answer_names_the_address_and_never_the_key():
     assert KEY not in str(refused.value)
 
 
+def test_a_transport_error_that_quotes_the_request_does_not_say_the_key():
+    def handler(request):
+        raise httpx.LocalProtocolError(f"Illegal header value b'Bearer {KEY}'", request=request)
+
+    with pytest.raises(ApiError) as refused:
+        _answering(handler).get("connections")
+    assert str(refused.value) == "Could not reach https://ferryman.test/api/: Illegal header value b'Bearer ***'"
+
+
+@pytest.mark.parametrize("key", ["drk_abc\ndef", "drk_abc def", "drk_abc\x00", "drk_é", ""])
+def test_a_key_that_could_not_be_a_header_is_refused_before_it_is_sent(key):
+    # httpx refuses such a header with an error that quotes it.
+    with pytest.raises(ApiError) as refused:
+        from_env({"FERRYMAN_URL": "https://ferryman.test/api", "FERRYMAN_API_KEY": f"x{key}x" if key else key})
+    assert str(refused.value) in ("FERRYMAN_API_KEY is not an API key", "Set FERRYMAN_API_KEY to an API key")
+
+
 def test_a_validation_refusal_names_each_field():
     detail = [{"loc": ["body", "name"], "msg": "Field required", "type": "missing"}]
     api = _answering(lambda request: httpx.Response(422, json={"detail": detail}))
