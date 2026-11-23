@@ -20,6 +20,8 @@
 
 * a run's waiting_on.limit is null unless its reason is limit; read waiting_on.reason for why a queued run waits.
 * migration 0041 adds connections.status; run alembic upgrade head.
+* POST /connections/{id}/test answers ok: false, with the checks it made, for a connection that connects but whose credentials lack a right; it answered ok: true. Read its checks for which one.
+* a SQL Server or Azure SQL destination's user needs SELECT, INSERT, UPDATE and DELETE on its schema, beside CREATE TABLE and ALTER: without them the connection's check fails when it is next edited or tested. A destination without SELECT or INSERT could not write before either; one missing only a right its pipelines never use (DELETE, for APPEND with IGNORE) wrote before and now fails the check, so grant all four before upgrading.
 
 ### Features
 
