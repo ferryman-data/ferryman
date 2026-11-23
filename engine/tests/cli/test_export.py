@@ -7,7 +7,7 @@ import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
 from ferryman.cli.client import ApiError
-from ferryman.cli.export import ExportError, _file_mark, _variable, documents, write
+from ferryman.cli.export import ExportError, _file_mark, _stem, _variable, documents, write
 from ferryman.cli.files import Document, load
 from ferryman.db.models.connection import Connection
 
@@ -368,3 +368,14 @@ def test_two_objects_are_never_written_to_one_file(tmp_path, monkeypatch):
     with pytest.raises(ExportError, match="Connection b would be written over Connection a"):
         write([Document("Connection", name, SPEC) for name in ("a", "b")], tmp_path, force=False)
     assert not (tmp_path / "connections").exists()
+
+
+@pytest.mark.parametrize("name", ["con", "nul", "aux", "prn", "com1", "lpt9", "con.eu", "nul.orders"])
+def test_a_name_windows_keeps_for_a_device_is_never_a_file_s_name(name):
+    # con.yaml cannot be made, or checked out of a repository, on Windows.
+    assert re.fullmatch(rf"{re.escape(name)}-[0-9a-f]{{16}}", _stem(name))
+
+
+@pytest.mark.parametrize("name", ["console", "com10", "contacts", "null"])
+def test_a_name_that_only_begins_like_a_device_is_plain(name):
+    assert _stem(name) == name

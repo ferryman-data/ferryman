@@ -30,6 +30,7 @@ _PIPELINE_SETTINGS = (
 )
 _LOSS = ("column", "kind", "from", "to", "key")
 _STEM_BYTES = 200
+_DEVICE = re.compile(r"con|prn|aux|nul|com[0-9]|lpt[0-9]")
 _MARKED = re.compile(r"-[0-9a-f]{16}$")
 _WORDS = re.compile(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*")
 
@@ -130,7 +131,15 @@ def _stem(name: str) -> str:
     # Plain only where the name is the file's name on any disk: a disk may hold Orders and
     # orders as one file, and é in two forms as one name.
     # And never where it reads as a marked name, which would then be two objects' file.
-    if stem == name and name.isascii() and name == name.lower() and not _MARKED.search(name):
+    # Nor a name Windows keeps for a device, with or without an ending: con.yaml can't be made
+    # there, or checked out of a repository.
+    if (
+        stem == name
+        and name.isascii()
+        and name == name.lower()
+        and not _MARKED.search(name)
+        and not _DEVICE.fullmatch(name.split(".")[0])
+    ):
         return stem
     return f"{stem or 'unnamed'}-{_file_mark(name)}"
 
