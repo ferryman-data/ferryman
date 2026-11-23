@@ -521,3 +521,14 @@ def test_a_pipeline_is_not_brought_back_on_a_connection_that_was_not_changed(api
     ]
     assert outcomes[1].detail == "its source, crm, was not changed"
     assert _row(api, "pipelines", "refunds")["status"] == "DISABLED"
+
+
+def test_a_pipeline_is_not_taken_through_active_on_a_connection_that_was_not_changed(api, deployment):  # noqa: F811
+    # Disabled to paused goes by way of enabled: it would be active, on the old database, between.
+    found = _edit(_moved(api), "Pipeline", "refunds", top={"status": "PAUSED"})
+    outcomes = _apply(api, found)
+    assert [(o.result, o.did, o.name) for o in outcomes] == [
+        ("refused", "updated", "crm"),
+        ("skipped", "status", "refunds"),
+    ]
+    assert _row(api, "pipelines", "refunds")["status"] == "DISABLED"

@@ -168,7 +168,9 @@ def run(
         current = found.status or "ACTIVE"
         if current == document.status:
             continue
-        held = _held(document, going.stopped) if document.kind == "Pipeline" and document.status == "ACTIVE" else None
+        # By way of active too: disabled to paused is enabled, then paused.
+        through = document.status == "ACTIVE" or "enable" in _STEPS.get((current, document.status), ())
+        held = _held(document, going.stopped) if document.kind == "Pipeline" and through else None
         if held is not None:
             # Brought back, it would run through a connection that is not as the files have it.
             going.said(Outcome("Pipeline", document.name, "status", SKIPPED, held))

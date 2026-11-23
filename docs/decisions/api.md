@@ -530,3 +530,6 @@ Notes:
   - *Rotating a key that had kept a connection its maker could no longer use was refused,* where this record said the connection would be dropped. Rotation drops what whoever rotates may not use.
   - *An error the second plan found on a pipeline with nothing more to change* (a run ended between the two) was dropped, and its status still set. It fails that pipeline.
   - *A pipeline the files resume or enable was brought back although its connection's change had failed,* to run against the database the files had left. It is skipped, as its edit would be.
+- **From Copilot's second review of #497** (2026-11-23):
+  - *Rotation rewrote a key's list from an unlocked read,* and a connection's delete took its keys' locks before the connection's own, where a save takes the connection first: one could lose an addition, the other deadlock. Rotation reads the key afresh under its lock, and a delete locks the connection first. Neither is shown by a test: the API's tests run on SQLite, which has no row locks.
+  - *A status that passes through active* (disabled to paused: enabled, then paused) was not held back when the pipeline's connection had failed to change, though one that ends at active was. Both are, with a failing test first.
