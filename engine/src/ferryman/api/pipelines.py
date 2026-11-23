@@ -15,6 +15,7 @@ from ferryman.api.connection_access import require_use
 from ferryman.api.places import assert_not_its_source, lock_database, others_writing, target_label
 from ferryman.api.queued import cancel_queued
 from ferryman.api.schemas import COLUMN_NAME
+from ferryman.connection_state import disabled_reason, run_is_held
 from ferryman.connectors.base import close_quietly
 from ferryman.connectors.registry import get_registry
 from ferryman.connectors.validation import (
@@ -41,6 +42,7 @@ from ferryman.db.models.pipeline_slot import PipelineSlot
 from ferryman.db.models.run_claim import RunClaim
 from ferryman.enums import (
     ACTIVE_RUN_STATUSES,
+    ConnectionStatus,
     DeleteStrategy,
     DiscoveryMode,
     PipelineStatus,
@@ -65,6 +67,13 @@ def _config_row(session, tenant_id, cid, role):
     if role not in row.roles:
         raise HTTPException(status_code=400, detail=f"Connection '{row.name}' is not a {role}")
     return row
+
+
+def _refuse_disabled(*rows) -> None:
+    # A disabled connection takes no new pipeline (#484); a paused one does, and it waits.
+    for row in rows:
+        if row.status == ConnectionStatus.DISABLED:
+            raise HTTPException(status_code=409, detail=disabled_reason(row))
 
 
 def _connectors(session, tenant_id, source_id, dest_id):
@@ -442,6 +451,7 @@ def validate_pipeline(session, fernet, tenant_id, payload) -> dict:
     dst_row = _config_row(session, tenant_id, payload.destination_connection_id, "destination")
     target_config = payload.target_config or None
     try:
+        _refuse_disabled(src_row, dst_row)
         _check_target(dst, dst_row, target_config)
         if payload.stream:
             _check_target_names(dst, dst_row, target_config, payload.stream)
@@ -551,6 +561,8 @@ def create_pipeline(session, tenant_id, payload, acknowledged_by: str) -> dict:
     _check_schedule_config(schedule_type, payload.schedule_config)
     _check_retries(payload.max_retries, payload.retry_delay_seconds)
     dst_row = _config_row(session, tenant_id, payload.destination_connection_id, "destination")
+    # Read under the lock the route took on both rows, so a disable can't commit in between.
+    _refuse_disabled(src_row, dst_row)
     target_config = payload.target_config or None
     _check_target(dst, dst_row, target_config)
     _check_target_names(dst, dst_row, target_config, payload.stream)
@@ -856,7 +868,9 @@ def _assert_no_active_run(session, pipeline_id, *, waiting_allowed: bool = False
                 (PipelineRun.status == RunStatus.QUEUED)
                 & PipelineRun.scheduled_for.is_not(None)
                 & (PipelineRun.scheduled_for > datetime.now(timezone.utc))
-            )
+            ),
+            # Nor one a paused or disabled connection holds: canceled with the waiting ones.
+            ~((PipelineRun.status == RunStatus.QUEUED) & run_is_held()),
         )
     active = session.scalars(query.limit(1)).first()
     if active is not None:
@@ -942,6 +956,8 @@ def _lock_and_recheck(session, pipeline_id) -> None:
     # have fallen due during the destination work, and refusing now would restore a pipeline
     # whose table may be dropped. The pipeline is DISABLED, so a worker would cancel it anyway.
     cancel_queued(session, [pipeline_id], "Canceled: the pipeline was deleted", waiting_only=False)
+    # And a run its connection holds, a manual one included: no worker can take it.
+    cancel_queued(session, [pipeline_id], "Canceled: the pipeline was deleted", waiting_only=True)
     _assert_no_active_run(session, pipeline_id)
     _assert_no_run_stopping(session, pipeline_id)
 

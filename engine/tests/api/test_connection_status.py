@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import select
@@ -226,3 +226,182 @@ def test_a_restricted_connection_is_paused_only_by_someone_who_may_use_it(client
 
     assert r.status_code in (403, 404)
     assert client.get(f"/connections/{conn['id']}").json()["status"] == "ACTIVE"
+
+
+# --- what a held connection refuses, and what gives way to it ---
+
+
+def _queued_run(api_engine, tenant_id, pipeline_id, *, scheduled_ago=60):
+    # Due: a scheduled run whose time has come (or a manual one, scheduled_ago=None).
+    from ferryman.db.models.pipeline_run import PipelineRun
+    from ferryman.enums import RunStatus
+
+    now = datetime.now(timezone.utc)
+    with Session(api_engine) as s:
+        run = PipelineRun(
+            id=uuid.uuid4(),
+            tenant_id=tenant_id,
+            pipeline_id=uuid.UUID(pipeline_id),
+            status=RunStatus.QUEUED,
+            queued_at=now,
+            scheduled_for=None if scheduled_ago is None else now - timedelta(seconds=scheduled_ago),
+        )
+        s.add(run)
+        s.commit()
+        return str(run.id)
+
+
+def _run_status(client, run_id):
+    return client.get(f"/runs/{run_id}").json()["status"]
+
+
+@pytest.mark.parametrize("end", ["source", "destination"])
+@pytest.mark.parametrize("hold", ["pause", "disable"])
+def test_run_now_is_refused_while_either_connection_is_held(end, hold, client, user):
+    login(client, user)
+    src, wh = _connections(client)
+    p = _pipeline(client, src["id"], wh["id"], "manual")
+    held = src if end == "source" else wh
+    assert client.post(f"/connections/{held['id']}/{hold}").status_code == 200
+
+    r = client.post(f"/pipelines/{p['id']}/runs")
+
+    assert r.status_code == 409
+    state = "paused" if hold == "pause" else "disabled"
+    assert r.json()["detail"].startswith(f"{held['name']} is {state}: nothing runs through it until it is ")
+    assert client.get(f"/pipelines/{p['id']}/runs").json()["total"] == 0
+
+
+def test_run_now_works_again_once_the_connection_is_back(client, user):
+    login(client, user)
+    src, wh = _connections(client)
+    p = _pipeline(client, src["id"], wh["id"], "manual")
+    assert client.post(f"/connections/{src['id']}/pause").status_code == 200
+    assert client.post(f"/connections/{src['id']}/resume").status_code == 200
+
+    assert client.post(f"/pipelines/{p['id']}/runs").status_code == 201
+
+
+@pytest.mark.parametrize("end", ["source", "destination"])
+def test_no_pipeline_is_created_on_a_disabled_connection(end, client, user):
+    login(client, user)
+    src, wh = _connections(client)
+    held = src if end == "source" else wh
+    assert client.post(f"/connections/{held['id']}/disable").status_code == 200
+    body = {
+        "name": "new",
+        "source_connection_id": src["id"],
+        "destination_connection_id": wh["id"],
+        "stream": "orders",
+        "read_strategy": "FULL_LOAD",
+        "write_mode": "MERGE",
+        "delete_strategy": "IGNORE",
+        "primary_key_columns": ["id"],
+        "schedule_type": "MANUAL",
+    }
+
+    r = client.post("/pipelines", json=body)
+
+    assert r.status_code == 409
+    assert r.json()["detail"] == f"{held['name']} is disabled: no pipeline can be created on it until it is enabled."
+    assert client.get("/pipelines").json() == []
+
+
+def test_a_pipeline_is_created_on_a_paused_connection(client, user):
+    login(client, user)
+    src, wh = _connections(client)
+    assert client.post(f"/connections/{src['id']}/pause").status_code == 200
+
+    assert _pipeline(client, src["id"], wh["id"], "waits")["status"] == "ACTIVE"
+
+
+def test_validating_a_pipeline_on_a_disabled_connection_says_so(client, user, mocker):
+    login(client, user)
+    src, wh = _connections(client)
+    assert client.post(f"/connections/{wh['id']}/disable").status_code == 200
+    body = {
+        "source_connection_id": src["id"],
+        "destination_connection_id": wh["id"],
+        "stream": "orders",
+        "read_strategy": "FULL_LOAD",
+        "write_mode": "MERGE",
+        "delete_strategy": "IGNORE",
+        "primary_key_columns": ["id"],
+    }
+
+    r = client.post("/pipelines/validate", json=body)
+
+    assert r.status_code == 200, r.text
+    assert r.json()["valid"] is False
+    assert r.json()["errors"] == ["wh is disabled: no pipeline can be created on it until it is enabled."]
+
+
+def test_a_held_queued_run_does_not_stop_its_connection_being_moved(client, user, api_engine):
+    # The maintenance case itself: pause, point the connection at the new server, resume. A queued
+    # run that is due counts as a run in progress to the move, which would refuse.
+    login(client, user)
+    src, wh = _connections(client)
+    p = _pipeline(client, src["id"], wh["id"], "moved")
+    scheduled = _queued_run(api_engine, user.tenant_id, p["id"])
+    assert client.post(f"/connections/{wh['id']}/pause").status_code == 200
+    config = {**wh["config"], "password": "s3cret", "host": "new-host"}
+
+    r = client.patch(f"/connections/{wh['id']}", json={"name": wh["name"], "config": config})
+
+    assert r.status_code == 200, r.text
+    assert _run_status(client, scheduled) == "CANCELED"
+
+
+def test_a_due_queued_run_still_stops_a_move_when_nothing_holds_it(client, user, api_engine):
+    login(client, user)
+    src, wh = _connections(client)
+    p = _pipeline(client, src["id"], wh["id"], "moved")
+    scheduled = _queued_run(api_engine, user.tenant_id, p["id"])
+    config = {**wh["config"], "password": "s3cret", "host": "new-host"}
+
+    r = client.patch(f"/connections/{wh['id']}", json={"name": wh["name"], "config": config})
+
+    assert r.status_code == 409
+    assert _run_status(client, scheduled) == "QUEUED"
+
+
+@pytest.mark.parametrize("scheduled_ago", [60, None])
+def test_a_held_queued_run_does_not_stop_its_pipeline_being_deleted(scheduled_ago, client, user, api_engine, mocker):
+    dest = mocker.Mock()
+    mocker.patch("ferryman.api.pipelines._connected_destination", return_value=dest)
+    login(client, user)
+    src, wh = _connections(client)
+    p = _pipeline(client, src["id"], wh["id"], "gone")
+    _queued_run(api_engine, user.tenant_id, p["id"], scheduled_ago=scheduled_ago)
+    assert client.post(f"/connections/{src['id']}/pause").status_code == 200
+
+    r = client.delete(f"/pipelines/{p['id']}")
+
+    assert r.status_code in (200, 204), r.text
+    assert client.get(f"/pipelines/{p['id']}").status_code == 404
+
+
+def test_a_held_queued_run_does_not_stop_its_pipelines_behavior_being_edited(client, user, api_engine):
+    login(client, user)
+    src, wh = _connections(client)
+    p = _pipeline(client, src["id"], wh["id"], "edited")
+    scheduled = _queued_run(api_engine, user.tenant_id, p["id"])
+    assert client.post(f"/connections/{src['id']}/pause").status_code == 200
+
+    r = client.patch(f"/pipelines/{p['id']}", json={"write_mode": "APPEND"})
+
+    assert r.status_code == 200, r.text
+    assert _run_status(client, scheduled) == "CANCELED"
+
+
+def test_pausing_a_pipeline_still_leaves_a_manual_run_its_connection_holds(client, user, api_engine):
+    # A pipeline's own pause cancels what the scheduler queued, never a run someone asked for.
+    login(client, user)
+    src, wh = _connections(client)
+    p = _pipeline(client, src["id"], wh["id"], "kept")
+    manual = _queued_run(api_engine, user.tenant_id, p["id"], scheduled_ago=None)
+    assert client.post(f"/connections/{src['id']}/pause").status_code == 200
+
+    assert client.post(f"/pipelines/{p['id']}/pause").status_code == 200
+
+    assert _run_status(client, manual) == "QUEUED"

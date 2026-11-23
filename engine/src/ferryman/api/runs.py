@@ -12,6 +12,7 @@ from ferryman.api.paging import DEFAULT_LIMIT, page
 from ferryman.api.pipelines import _pipeline
 from ferryman.api.queued import cancel_queued
 from ferryman.config import Settings
+from ferryman.connection_state import held_reason, holders
 from ferryman.connectors.registry import get_registry
 from ferryman.db.models.connection import Connection
 from ferryman.db.models.pipeline import Pipeline
@@ -297,6 +298,11 @@ def trigger_run(session, tenant_id, pipeline_id, names: bool = False) -> dict:
     # manual runs either. Paused deliberately still allows manual runs.
     if pipeline.status == PipelineStatus.DISABLED:
         raise HTTPException(status_code=409, detail="Pipeline is disabled")
+    # Nor through a connection that is paused or disabled (#484): stricter than a paused
+    # pipeline, which a person may still run. A run queued here would only wait.
+    holder = holders(session, [pipeline_id]).get(pipeline_id)
+    if holder is not None:
+        raise HTTPException(status_code=409, detail=held_reason(holder))
 
     # A retry waiting out its backoff is replaced by the run asked for now (#126).
     cancel_queued(session, [pipeline_id], "Canceled: replaced by Run now", waiting_only=True)

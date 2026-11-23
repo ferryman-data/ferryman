@@ -60,3 +60,16 @@ def holders(session: Session, pipeline_ids: Collection[uuid.UUID]) -> dict[uuid.
     for pipeline_id, _source_id, connection in by_weight:
         found.setdefault(pipeline_id, connection)
     return found
+
+
+_BACK = {ConnectionStatus.PAUSED: "resumed", ConnectionStatus.DISABLED: "enabled"}
+
+
+def held_reason(connection: Connection) -> str:
+    # Why nothing runs through it, for whoever asked for a run.
+    state = connection.status.value.lower()
+    return f"{connection.name} is {state}: nothing runs through it until it is {_BACK[connection.status]}."
+
+
+def disabled_reason(connection: Connection) -> str:
+    return f"{connection.name} is disabled: no pipeline can be created on it until it is enabled."
