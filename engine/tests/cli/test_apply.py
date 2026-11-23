@@ -532,3 +532,50 @@ def test_a_pipeline_is_not_taken_through_active_on_a_connection_that_was_not_cha
         ("skipped", "status", "refunds"),
     ]
     assert _row(api, "pipelines", "refunds")["status"] == "DISABLED"
+
+
+def test_a_replacement_the_plan_did_not_show_is_not_made(api, deployment, client, monkeypatch):  # noqa: F811
+    # The plan showed an edit. Meanwhile someone made the pipeline anew under its name: the
+    # second plan would replace theirs, which nobody was shown.
+    found = _edit(documents(api), "Pipeline", "orders", max_retries=5)
+    planned = plan.build(found, api, EVERY)
+    orders = _row(api, "pipelines", "orders")
+    assert client.delete(f"/pipelines/{orders['id']}").status_code == 200
+    body = {key: orders[key] for key in ("name", "source_connection_id", "destination_connection_id", "read_strategy")}
+    body |= {"stream": "elsewhere", "write_mode": "MERGE", "delete_strategy": "IGNORE", "primary_key_columns": ["id"]}
+    body |= {"read_config": {"cursor_column": "updated_at"}, "schedule_type": "MANUAL"}
+    theirs = _made(client.post("/pipelines", json=body))
+    outcomes = run(planned, found, api, EVERY, Options(replace=True))
+    assert [(o.result, o.did, o.name) for o in outcomes] == [("refused", "replaced", "orders")]
+    assert outcomes[0].detail == "the plan did not show it would be replaced: it changed since. Run apply again"
+    assert _row(api, "pipelines", "orders")["id"] == theirs["id"]
+
+
+def test_a_connection_is_paused_not_disabled_while_a_pipeline_on_it_is_still_to_be_made(api, deployment, monkeypatch):  # noqa: F811
+    # Disabled, it would take no pipeline, and the next apply could not finish what this one left.
+    post = api.post
+
+    def refusing(path, body):
+        if path == "pipelines":
+            raise ApiError("refused", 409, "try again")
+        return post(path, body)
+
+    monkeypatch.setattr(api, "post", refusing)
+    found = [*documents(api), dataclasses.replace(LAKE, status="DISABLED"), _customers(api)]
+    outcomes = _apply(api, found)
+    assert [(o.result, o.did, o.name) for o in outcomes] == [
+        ("done", "created", "lake"),
+        ("failed", "created", "customers"),
+        ("failed", "status", "lake"),
+    ]
+    assert outcomes[2].detail == (
+        "it is paused, not disabled: customers is still to be made on it, and nothing is made on a "
+        "disabled connection. Run apply again"
+    )
+    assert _row(api, "connections", "lake")["status"] == "PAUSED"
+    monkeypatch.setattr(api, "post", post)
+    assert _said(_apply(api, found)) == [
+        ("done", "created", "Pipeline customers"),
+        ("done", "status", "Connection lake"),
+    ]
+    assert _row(api, "connections", "lake")["status"] == "DISABLED"

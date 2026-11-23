@@ -140,13 +140,26 @@ def run(
     second = going.read_again("after the connections", partial(plan.build, documents, api, environ))
     if second is None:
         return going.outcomes
+    # What the plan that was shown said would be replaced, by the pipeline's id: one made anew
+    # under its name since is somebody else's, and nobody was shown its delete.
+    to_replace = {
+        work.found[1]["id"]
+        for change, work in zip(planned.changes, planned.work)
+        if change.kind == "Pipeline" and change.action == "replace" and work.found is not None
+    }
+    # Connections a pipeline of the files is still to be made on.
+    unfinished: dict[str, list[str]] = {}
     for change, work in _of(second, "Pipeline"):
         document = work.document
         if document is None:
             continue
         if change.action in ("create", "replace", "update", "rename"):
-            act = partial(_pipeline, api, change, work, document, options, going.stopped)
+            planned_so = change.action != "replace" or (work.found is not None and work.found[1]["id"] in to_replace)
+            act = partial(_pipeline, api, change, work, document, options, going.stopped, planned_so)
             going.attempt("Pipeline", document.name, _DID[change.action], act)
+            if change.action in ("create", "replace") and going.outcomes[-1].result != DONE:
+                for end in _ENDS:
+                    unfinished.setdefault(document.spec[end], []).append(document.name)
         elif change.errors:
             # An error the plan had not when it was shown (a run ended meanwhile): whatever was
             # left to do to it, its status too, is not done.
@@ -175,6 +188,13 @@ def run(
             # Brought back, it would run through a connection that is not as the files have it.
             going.said(Outcome("Pipeline", document.name, "status", SKIPPED, held))
             continue
+        waiting = unfinished.get(document.name) if document.kind == "Connection" else None
+        if waiting and document.status == "DISABLED":
+            # Disabled, it would take no pipeline, and the next apply could not finish what this
+            # one left. Paused holds its pipelines as well, and takes new ones.
+            act = partial(_paused_for_now, api, row["id"], current, sorted(set(waiting)))
+            going.attempt("Connection", document.name, "status", act)
+            continue
         act = partial(_status, api, document.kind, row["id"], current, document.status)
         going.attempt(document.kind, document.name, "status", act)
 
@@ -187,6 +207,16 @@ def run(
         }
         _prune(going, documents, {key: found for key, found in now.items() if found[1]["id"] in shown})
     return going.outcomes
+
+
+def _paused_for_now(api: Api, object_id: str, current: str, waiting: list[str], outcome: Outcome) -> None:
+    if current != "PAUSED":
+        _status(api, "Connection", object_id, current, "PAUSED", outcome)
+    raise _Stopped(
+        FAILED,
+        f"it is paused, not disabled: {', '.join(waiting)} is still to be made on it, and nothing is made on a "
+        "disabled connection. Run apply again",
+    )
 
 
 def _held(document: Document, stopped: dict[tuple[str, str], str]) -> str | None:
@@ -295,11 +325,14 @@ def _pipeline(
     document: Document,
     options: Options,
     stopped: dict[tuple[str, str], str],
+    shown: bool,
     outcome: Outcome,
 ) -> None:
     held = _held(document, stopped)
     if held is not None:
         raise _Stopped(SKIPPED, held)
+    if not shown:
+        raise _Stopped(REFUSED, "the plan did not show it would be replaced: it changed since. Run apply again")
     if change.errors:
         raise _Stopped(FAILED, "; ".join(change.errors))
     if change.action in ("create", "replace"):
