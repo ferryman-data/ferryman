@@ -335,9 +335,10 @@ def test_a_key_without_the_permission_is_refused_in_the_api_s_words(api_as, depl
     ]
 
 
-def test_a_replaced_pipeline_keeps_the_status_the_files_do_not_manage(api, deployment):  # noqa: F811
-    # refunds is disabled, and its exported document says so. One that says nothing of status
-    # leaves it as it is: made again, it must not come back active and run from the beginning.
+def test_a_stopped_pipeline_is_replaced_only_when_its_document_says_its_status(api, deployment):  # noqa: F811
+    # Made again it is active. Were its status only remembered while this apply ran, a delete
+    # followed by a failed create would lose it: the next apply would make it active, to run from
+    # the beginning. Written in the document, every apply knows it.
     found = _edit(
         documents(api),
         "Pipeline",
@@ -346,6 +347,16 @@ def test_a_replaced_pipeline_keeps_the_status_the_files_do_not_manage(api, deplo
         stream="refunds_v2",
         top={"status": None},
     )
+    before = _row(api, "pipelines", "refunds")["id"]
+    (outcome,) = _apply(api, found, replace=True)
+    assert (outcome.result, outcome.did) == ("refused", "replaced")
+    assert outcome.detail == (
+        "it is disabled, and its document does not say what status it is to have: made again it would be active. "
+        "Write its status (status: DISABLED) and apply again"
+    )
+    assert _row(api, "pipelines", "refunds")["id"] == before
+
+    found = _edit(found, "Pipeline", "refunds", top={"status": "DISABLED"})
     assert _said(_apply(api, found, replace=True)) == [("done", "replaced", "Pipeline refunds")]
     assert _row(api, "pipelines", "refunds")["status"] == "DISABLED"
     assert _left(api, found) == {}
@@ -606,7 +617,7 @@ def test_a_pipeline_is_not_replaced_by_a_key_that_could_not_stop_it_again(api_as
 
 
 def test_a_replaced_pipeline_is_stopped_again_once_the_key_s_limit_lets_it(api, deployment, monkeypatch):  # noqa: F811
-    # Its status is not in its document, so no later apply would set it: told to wait, apply waits.
+    # Active and to be disabled, it runs: told to wait, apply waits, and does not leave it so.
     post, waited, calls = api.post, [], []
 
     def limited(path, body):
@@ -623,7 +634,6 @@ def test_a_replaced_pipeline_is_stopped_again_once_the_key_s_limit_lets_it(api, 
         "refunds",
         drop=("acknowledged_data_loss",),
         stream="refunds_v2",
-        top={"status": None},
     )
     outcomes = _apply(api, found, replace=True, wait=waited.append)
     assert _said(outcomes) == [("done", "replaced", "Pipeline refunds")]
@@ -631,7 +641,7 @@ def test_a_replaced_pipeline_is_stopped_again_once_the_key_s_limit_lets_it(api, 
     assert _row(api, "pipelines", "refunds")["status"] == "DISABLED"
 
 
-def test_a_pipeline_left_active_says_what_to_do(api, deployment, monkeypatch):  # noqa: F811
+def test_a_pipeline_left_active_says_so(api, deployment, monkeypatch):  # noqa: F811
     post, calls = api.post, []
 
     def refusing(path, body):
@@ -642,16 +652,9 @@ def test_a_pipeline_left_active_says_what_to_do(api, deployment, monkeypatch):  
         return post(path, body)
 
     monkeypatch.setattr(api, "post", refusing)
-    found = _edit(
-        documents(api),
-        "Pipeline",
-        "refunds",
-        drop=("acknowledged_data_loss",),
-        stream="refunds_v2",
-        top={"status": None},
-    )
+    found = _edit(documents(api), "Pipeline", "refunds", drop=("acknowledged_data_loss",), stream="refunds_v2")
     (outcome,) = _apply(api, found, replace=True)
-    assert outcome.detail == (
-        "it was made, and is active where it was to be disabled: Cannot disable it now. "
-        "Disable it yourself: its status is not in its document, so no apply will"
-    )
+    assert outcome.detail == "it was made, and is active where it was to be disabled: Cannot disable it now"
+    # Its document says disabled: the next apply sets it.
+    monkeypatch.setattr(api, "post", post)
+    assert _said(_apply(api, found, replace=True)) == [("done", "status", "Pipeline refunds")]

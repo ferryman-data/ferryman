@@ -373,9 +373,8 @@ def _made(
     outcome: Outcome,
 ) -> None:
     body = bodies.pipeline_body(document, work.lookups)
-    # A new pipeline is active. One the files pause or disable is set so at once, and a replaced
-    # one whose status the files do not manage is set back as it was: left active until the
-    # statuses are set, it would be queued, and run from the beginning.
+    # A new pipeline is active. One the files pause or disable is set so at once: left active
+    # until the statuses are set, it would be queued, and run from the beginning.
     wanted = document.status or "ACTIVE"
     if change.action == "replace":
         if not options.replace:
@@ -385,8 +384,16 @@ def _made(
             why = "; ".join(change.unchecked)
             raise _Stopped(REFUSED, f"it is not deleted while its pre-flight cannot be checked: {why}")
         if work.found is not None:
-            if document.status is None:
-                wanted = work.found[0].status or "ACTIVE"
+            was = work.found[0].status or "ACTIVE"
+            if document.status is None and was != "ACTIVE":
+                # Made again it is active. Its status, kept only while this apply ran, would be
+                # lost with a delete that a failed create followed: the next apply would make it
+                # active, to run from the beginning. In its document, every apply knows it.
+                raise _Stopped(
+                    REFUSED,
+                    f"it is {was.lower()}, and its document does not say what status it is to have: made again it "
+                    f"would be active. Write its status (status: {was}) and apply again",
+                )
             _still_passes(api, body, work.found[1]["id"], document)
             if wanted != "ACTIVE":
                 # Made again it is active. That it can be stopped again is shown on the one that
@@ -429,10 +436,10 @@ def _made(
             if exc.status != 429 or exc.retry_after is None:
                 break
             wait(exc.retry_after)
-    said = f"it was made, and is active where it was to be {wanted.lower()}: {refused.detail or refused}"
-    if document.status is None:
-        said += f". {wanted.capitalize()[:-1]} it yourself: its status is not in its document, so no apply will"
-    raise _Stopped(FAILED, said)
+    # Its document says the status, so the next apply sets it.
+    raise _Stopped(
+        FAILED, f"it was made, and is active where it was to be {wanted.lower()}: {refused.detail or refused}"
+    )
 
 
 def _still_passes(api: Api, body: dict, row_id: str, document: Document) -> None:
