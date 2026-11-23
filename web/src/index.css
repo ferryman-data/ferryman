@@ -2004,13 +2004,13 @@ table.grid td.last-run {
   padding: 0;
   list-style: none;
 }
-.check {
+.check-list > .check {
   display: flex;
   align-items: flex-start;
   gap: var(--space-2);
 }
-.check svg,
-.check .check-none {
+.check-list > .check svg,
+.check-list > .check .check-none {
   flex: none;
   width: var(--icon-sm);
   height: var(--icon-sm);
@@ -2021,11 +2021,11 @@ table.grid td.last-run {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.check.passed svg {
+.check-list > .check.passed svg {
   color: var(--ok);
 }
-.check.failed svg,
-.check.failed .check-outcome {
+.check-list > .check.failed svg,
+.check-list > .check.failed .check-outcome {
   color: var(--danger);
 }
 .check-body {
