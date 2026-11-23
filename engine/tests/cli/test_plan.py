@@ -479,6 +479,8 @@ def test_a_plan_as_json_is_every_change_and_the_counts(api, deployment):  # noqa
         "checks": [],
         "unchecked": [],
         "errors": [],
+        "restarts": [],
+        "accepts": [],
     }
     json.dumps(out)
 
@@ -818,3 +820,25 @@ def test_an_option_written_as_null_is_not_one_left_out():
     )
     found, replaced = _pipeline_differences(_options(file_format="csv", quote=None), old, {"file_discovery"})
     assert ([d.setting for d in found], replaced) == (["read_config.options.quote"], True)
+
+
+def test_a_pipeline_on_a_connection_the_files_enable_is_not_pre_flighted_while_it_is_disabled(api, deployment, client):  # noqa: F811
+    _made(client.post(f"/connections/{deployment['warehouse']['id']}/disable"))
+    found = _edit(documents(api), "Connection", "warehouse", top={"status": "ACTIVE"})
+    found.append(Document("Pipeline", "customers", {**_of_spec(api, "orders"), "stream": "customers"}))
+    change = _of(build(found, api, {}), "customers")
+    assert (change.action, change.errors) == ("create", [])
+    assert change.unchecked == ["pre-flight: its destination, warehouse, is disabled until these files are applied"]
+
+
+def test_two_documents_are_not_one_object(api, deployment):  # noqa: F811
+    # The loader refuses this of files; a plan built of documents refuses it too.
+    found = documents(api)
+    found.append(dataclasses.replace(_of_document(found, "crm"), name="crm2", previously="crm"))
+    plan = build(found, api, {})
+    assert _of(plan, "crm2").errors == ["crm has another document in these files"]
+
+
+def _of_document(found, name):
+    (document,) = (d for d in found if d.name == name)
+    return document

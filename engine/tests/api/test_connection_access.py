@@ -497,3 +497,103 @@ def test_a_change_that_restarts_pipelines_needs_pipelines_update(admin, new_clie
         "Missing permission: pipelines:update. This change restarts pipelines from the beginning: inc",
     )
     assert renamed.status_code == 200, renamed.text
+
+
+_KEY_BODY = {"name": "made-by-key", "roles": ["source"], "connector": "postgres", "config": CFG}
+_MAKES = ("connections:view", "connections:create", "connections:update", "connections:use")
+
+
+def _as_key(new_client, key):
+    client = new_client(csrf=False)
+    client.headers["Authorization"] = f"Bearer {key['token']}"
+    return client
+
+
+def test_a_key_may_use_the_restricted_connection_it_creates(admin, new_client):
+    # #425: files applied with a key make connections restricted to roles, and the key that made
+    # one was then refused its every use. It gave the credentials itself: it gains nothing.
+    maker = _key(admin, permissions=_MAKES)
+    made = _as_key(new_client, maker).post("/connections", json={**_KEY_BODY, "access_roles": ["MEMBER"]})
+    assert (made.status_code, made.json()["usable"]) == (201, True)
+    conn = made.json()["id"]
+    assert _as_key(new_client, maker).post(f"/connections/{conn}/pause").status_code == 200
+    listed = {k["id"]: k["connection_ids"] for k in admin.get("/api-keys").json()}
+    assert listed[maker["id"]] == [conn]
+
+    other = _key(admin, permissions=_MAKES)
+    assert _as_key(new_client, other).post(f"/connections/{conn}/pause").status_code == 403
+    assert {k["id"]: k["connection_ids"] for k in admin.get("/api-keys").json()}[other["id"]] == []
+
+
+def test_a_key_that_creates_an_open_connection_is_given_nothing(admin, new_client):
+    maker = _key(admin, permissions=_MAKES)
+    assert _as_key(new_client, maker).post("/connections", json=_KEY_BODY).status_code == 201
+    assert admin.get("/api-keys").json()[0]["connection_ids"] == []
+
+
+def test_a_key_that_restricts_a_connection_it_uses_keeps_the_use_of_it(admin, new_client):
+    # Open, it was the key's to use; closing it to some roles takes nothing from the key.
+    open_ = _connection(admin)
+    maker = _key(admin, permissions=_MAKES)
+    key = _as_key(new_client, maker)
+    stored = key.get(f"/connections/{open_['id']}").json()
+    edited = key.patch(
+        f"/connections/{open_['id']}", json={"name": stored["name"], "config": stored["config"], "access_roles": []}
+    )
+    assert (edited.status_code, edited.json()["usable"]) == (200, True)
+    assert key.post(f"/connections/{open_['id']}/pause").status_code == 200
+
+
+def test_a_dry_run_gives_a_key_nothing(admin, new_client):
+    open_ = _connection(admin)
+    maker = _key(admin, permissions=_MAKES)
+    key = _as_key(new_client, maker)
+    stored = key.get(f"/connections/{open_['id']}").json()
+    body = {"name": stored["name"], "config": stored["config"], "access_roles": []}
+    assert key.patch(f"/connections/{open_['id']}?dry_run=true", json=body).status_code == 200
+    assert admin.get("/api-keys").json()[0]["connection_ids"] == []
+
+
+def test_a_key_gains_no_connection_it_could_not_use_by_editing_it(admin, new_client):
+    closed = _connection(admin, access_roles=[])
+    maker = _key(admin, permissions=_MAKES)
+    key = _as_key(new_client, maker)
+    stored = admin.get(f"/connections/{closed['id']}").json()
+    body = {"name": stored["name"], "config": stored["config"], "access_roles": ["MEMBER"]}
+    assert key.patch(f"/connections/{closed['id']}", json=body).status_code == 403
+    assert admin.get("/api-keys").json()[0]["connection_ids"] == []
+
+
+def test_a_key_that_creates_a_restricted_connection_under_a_taken_name_is_told_so(admin, new_client):
+    _connection(admin, name="made-by-key")
+    maker = _key(admin, permissions=_MAKES)
+    again = _as_key(new_client, maker).post("/connections", json={**_KEY_BODY, "access_roles": []})
+    assert (again.status_code, again.json()["detail"]) == (409, "A connection named made-by-key already exists")
+
+
+def test_a_deleted_connection_leaves_no_key_s_list(admin, new_client):
+    maker = _key(admin, permissions=(*_MAKES, "connections:delete"))
+    key = _as_key(new_client, maker)
+    made = key.post("/connections", json={**_KEY_BODY, "access_roles": []}).json()
+    assert key.delete(f"/connections/{made['id']}").status_code == 204
+    assert admin.get("/api-keys").json()[0]["connection_ids"] == []
+
+
+def test_rotating_a_key_drops_a_connection_its_new_maker_cannot_use(admin, new_client, api_engine, tenant):
+    # A key that restricts an open connection to admins keeps the use of it, which its maker
+    # then has not. Rotating must not be refused for that: the connection leaves the list.
+    grants = [*_MAKES, "api_keys:view", "api_keys:create"]
+    role = _role(admin, "builders", grants)
+    builder = _user_with_role(api_engine, tenant.id, role, "builder@b.com")
+    session = new_client()
+    login(session, builder)
+    open_ = _connection(admin)
+    made = session.post("/api-keys", json={"name": "theirs", "permissions": list(_MAKES)})
+    assert made.status_code == 201, made.text
+    key = _as_key(new_client, made.json())
+    stored = key.get(f"/connections/{open_['id']}").json()
+    body = {"name": stored["name"], "config": stored["config"], "access_roles": []}
+    assert key.patch(f"/connections/{open_['id']}", json=body).status_code == 200
+
+    rotated = session.post(f"/api-keys/{made.json()['id']}/rotate", json={})
+    assert (rotated.status_code, rotated.json()["connection_ids"]) == (200, [])

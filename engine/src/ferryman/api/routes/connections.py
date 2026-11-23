@@ -1,4 +1,5 @@
 import uuid
+from dataclasses import replace
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 
@@ -6,6 +7,7 @@ from ferryman.api import audit, cloud_credentials
 from ferryman.api import connection_access as access
 from ferryman.api import connections as svc
 from ferryman.api.deps import get_fernet, get_session, require
+from ferryman.api.principal import API_KEY
 from ferryman.api.schemas import (
     AccessRoleOut,
     ConnectionCheck,
@@ -38,6 +40,14 @@ def _out(actor, db, connection: dict, using: dict | None = None) -> dict:
     return {**connection, "usable": usable, "pipelines": using.get(connection["id"], [])}
 
 
+def _with_its_own(actor, connection: dict):
+    # The key as the save left it (connections._keep_for_its_key): the principal was read before,
+    # and the answer says whether the caller may use what it just made or restricted.
+    if actor.kind != API_KEY or connection["access_roles"] is None:
+        return actor
+    return replace(actor, connection_ids=actor.connection_ids | {connection["id"]})
+
+
 @router.post("/connections", response_model=ConnectionOut, status_code=201)
 def create(
     body: ConnectionCreate,
@@ -47,7 +57,7 @@ def create(
 ):
     out = svc.create_connection(db, fernet, actor, body)
     audit.record(db, actor, "connection.create", "connection", out["id"], out["name"])
-    return _out(actor, db, out)
+    return _out(_with_its_own(actor, out), db, out)
 
 
 @router.get("/connections", response_model=list[ConnectionOut])
@@ -88,6 +98,8 @@ def update_connection(
 ):
     access.require_use(db, actor, conn_id)
     out = svc.update_connection(db, fernet, actor, conn_id, body, dry_run=dry_run)
+    # It passed the access check above, and an edit that restricts it keeps that for its key.
+    actor = _with_its_own(actor, out)
     if dry_run:
         return _out(actor, db, out)
     changed = audit.changed_fields(body)
