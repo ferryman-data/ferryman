@@ -351,8 +351,10 @@ def test_test_connects_with_a_token_from_the_cloud_as_the_password(admin, monkey
         lambda self, config: connected.append((config, self.cloud_token)),
     )
     monkeypatch.setattr(PostgresSource, "close", lambda self: None)
+    # Its connect is stood in for, so there is no database to ask what the user may do (#288).
+    monkeypatch.setattr(PostgresSource, "access_checks", lambda self: [])
     r = admin.post(f"/connections/{conn['id']}/test")
-    assert r.json() == {"ok": True, "error": None}
+    assert (r.json()["ok"], r.json()["error"]) == (True, None)
     assert asked == [(AZURE, "cloud-secret", cloud.AZURE_POSTGRES_SCOPE)]
     config, token = connected[0]
     # On the connector, never in the config.
@@ -370,10 +372,10 @@ def test_a_cloud_refusal_is_the_test_s_answer(admin, monkeypatch):
 
     monkeypatch.setattr(cloud, "azure_token", refuse)
     r = admin.post(f"/connections/{conn['id']}/test").json()
-    assert r == {
-        "ok": False,
-        "error": "Microsoft Entra refused the sign-in: AADSTS7000215: Invalid client secret provided.",
-    }
+    refusal = "Microsoft Entra refused the sign-in: AADSTS7000215: Invalid client secret provided."
+    assert (r["ok"], r["error"]) == (False, refusal)
+    # And as the one check it got to (#288).
+    assert [(c["check"], c["outcome"], c["detail"]) for c in r["checks"]] == [("Connects", "failed", refusal)]
 
 
 # --- Azure SQL ---

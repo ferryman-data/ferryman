@@ -26,7 +26,7 @@ from ferryman.api.principal import Principal
 from ferryman.api.queued import cancel_queued
 from ferryman.checkpoints import since_move
 from ferryman.connection_state import pipeline_is_held
-from ferryman.connectors.base import BaseSource, close_quietly
+from ferryman.connectors.base import FAILED, PASSED, BaseSource, close_quietly
 from ferryman.connectors.registry import get_registry
 from ferryman.connectors.validation import (
     CONNECTION_ROLES,
@@ -332,6 +332,103 @@ def get_connection(session, tenant_id, conn_id) -> dict:
     return _with_credential(session, _find_row(session, tenant_id, conn_id))
 
 
+def _edited(session, fernet, actor: Principal, row, payload, roles):
+    # An edit as it would be saved: its connectors, its cloud credential, and its settings with
+    # every secret stored (flushed, not committed). The one place an edit's secrets are worked
+    # out, for the save and for the check before it (#288): a stored secret is kept only for the
+    # connection it belongs to and only while no other setting changed, so neither sends one to a
+    # host just typed.
+    connectors = _connectors_for(row.connector, roles)
+    connector = next(iter(connectors.values()))
+    schema = connection_schema(connectors)
+    secrets = secret_fields(schema)
+    # Omitted keeps the credential; an explicit null goes back to a password.
+    credential_id = (
+        payload.cloud_credential_id if "cloud_credential_id" in payload.model_fields_set else row.cloud_credential_id
+    )
+    if credential_id is None:
+        # An omitted secret field means "keep the stored one" (it was deleted). It is merged as
+        # the stored ref, so _store_secrets still demands re-entry if any setting changed.
+        config = {**{k: v for k, v in row.config.items() if k in secrets}, **payload.config}
+    else:
+        # A stored password sent back unchanged is dropped: the credential replaces it.
+        config = {k: v for k, v in payload.config.items() if not (k in secrets and v == row.config.get(k))}
+    try:
+        validate_connector_config(connector, config, schema)
+    except PipelineConfigError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    changed = credential_id != row.cloud_credential_id or (_settings(config, schema) != _settings(row.config, schema))
+    credential = _cloud_sign_in(session, actor, connector, config, credential_id, changed=changed)
+    stored = _store_secrets(config, schema, actor.tenant_id, fernet, session, existing=row.config)
+    return connectors, credential, stored
+
+
+def _run_checks(connectors: dict, resolved: dict) -> dict:
+    # Each role connects, then says what its credentials may do there (access_checks). A role
+    # that doesn't connect is asked nothing more. Nothing here changes a database, and no
+    # transaction of ours is open while a connector is.
+    checks: list[dict] = []
+    for role, connector in connectors.items():
+
+        def said(check, outcome, detail=None, fix=None, role=role) -> None:
+            checks.append({"role": role, "check": check, "outcome": outcome, "detail": detail, "fix": fix})
+
+        try:
+            try:
+                connector.connect(resolved[role])
+            except Exception as exc:
+                said("Connects", FAILED, str(exc))
+                continue
+            said("Connects", PASSED)
+            try:
+                for c in connector.access_checks():
+                    said(c.check, c.outcome, c.detail, c.fix)
+            except Exception as exc:
+                said("What it may do", FAILED, f"Could not ask: {exc}")
+        finally:
+            close_quietly(connector)
+    return {"ok": not any(c["outcome"] == FAILED for c in checks), "checks": checks}
+
+
+def check_connection(session, fernet, actor: Principal, payload) -> dict:
+    # What a save of this connection would connect with, checked, and nothing saved (#288). Its
+    # secrets are worked out exactly as the save works them out, inside a transaction that is
+    # rolled back before anything connects: no row is locked and nothing is held while it does.
+    tenant_id = actor.tenant_id
+    try:
+        if payload.connection_id is None:
+            connectors = _connectors_for(payload.connector, payload.roles)
+            connector = next(iter(connectors.values()))
+            schema = connection_schema(connectors)
+            try:
+                validate_connector_config(connector, payload.config, schema)
+            except PipelineConfigError as exc:
+                raise HTTPException(status_code=400, detail=str(exc))
+            credential = _cloud_sign_in(
+                session, actor, connector, payload.config, payload.cloud_credential_id, changed=True
+            )
+            stored = _store_secrets(payload.config, schema, tenant_id, fernet, session)
+        else:
+            row = _find_row(session, tenant_id, payload.connection_id)
+            roles = payload.roles if payload.roles is not None else row.roles
+            connectors, credential, stored = _edited(session, fernet, actor, row, payload, roles)
+        credential_id = credential.id if credential else None
+        try:
+            resolved = {
+                role: resolve_stored(session, fernet, stored, credential_id, connector=c, tenant_id=tenant_id)
+                for role, c in connectors.items()
+            }
+        except Exception as exc:
+            return {"ok": False, "checks": [_refused(next(iter(connectors)), exc)]}
+    finally:
+        session.rollback()
+    return _run_checks(connectors, resolved)
+
+
+def _refused(role: str, exc: Exception) -> dict:
+    return {"role": role, "check": "Connects", "outcome": FAILED, "detail": str(exc), "fix": None}
+
+
 def update_connection(session, fernet, actor: Principal, conn_id, payload, dry_run: bool = False) -> dict:
     # The connector is immutable; name, roles and config change. Secret fields kept as their
     # existing kv: ref pass straight through _store_secrets; a new plaintext value is re-encrypted.
@@ -358,28 +455,7 @@ def update_connection(session, fernet, actor: Principal, conn_id, payload, dry_r
                 detail=f"Used as a {role} by pipelines: {', '.join(sorted(in_use))}. "
                 f"Delete them first, or keep it a {role}.",
             )
-    connectors = _connectors_for(row.connector, roles)
-    connector = next(iter(connectors.values()))
-    schema = connection_schema(connectors)
-    secrets = secret_fields(schema)
-    # Omitted keeps the credential; an explicit null goes back to a password.
-    credential_id = (
-        payload.cloud_credential_id if "cloud_credential_id" in payload.model_fields_set else row.cloud_credential_id
-    )
-    if credential_id is None:
-        # An omitted secret field means "keep the stored one" (it was deleted). It is merged as
-        # the stored ref, so _store_secrets still demands re-entry if any setting changed.
-        config = {**{k: v for k, v in row.config.items() if k in secrets}, **payload.config}
-    else:
-        # A stored password sent back unchanged is dropped: the credential replaces it.
-        config = {k: v for k, v in payload.config.items() if not (k in secrets and v == row.config.get(k))}
-    try:
-        validate_connector_config(connector, config, schema)
-    except PipelineConfigError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-    changed = credential_id != row.cloud_credential_id or (_settings(config, schema) != _settings(row.config, schema))
-    credential = _cloud_sign_in(session, actor, connector, config, credential_id, changed=changed)
-    stored = _store_secrets(config, schema, tenant_id, fernet, session, existing=row.config)
+    connectors, credential, stored = _edited(session, fernet, actor, row, payload, roles)
     replaced = _secret_refs(row.config) - _secret_refs(stored)
     _check_namespaces(session, row, stored, connectors)
     moving = moved(session, row, row.config, stored, connectors)
@@ -658,20 +734,30 @@ def delete_connection(session, tenant_id, conn_id) -> None:
 
 
 def test_connection(session, fernet, tenant_id, conn_id) -> dict:
-    # A connection that is both is tested as each: a destination may connect where a source
-    # may not (FERRYMAN_ALLOW_CONTROL_PLANE_DESTINATION).
+    # The saved connection's check (#288): the same as before it was saved, so the two never
+    # disagree. A connection that is both is checked as each: a destination may connect where a
+    # source may not (FERRYMAN_ALLOW_CONTROL_PLANE_DESTINATION). `ok` and `error` (the first thing
+    # that failed) are what it always answered.
     info = get_connection(session, tenant_id, conn_id)
-    for role in info["roles"]:
-        connector = _connector_for(role, info["connector"])
+    connectors = _connectors_for(info["connector"], info["roles"])
+    both = len(connectors) > 1
+    resolved = {}
+    for role, connector in connectors.items():
         try:
-            resolved = resolve_stored(
+            resolved[role] = resolve_stored(
                 session, fernet, info["config"], _credential_id(info), connector=connector, tenant_id=tenant_id
             )
-            connector.connect(resolved)
-            connector.close()
         except Exception as exc:
-            return {"ok": False, "error": f"As a {role}: {exc}" if len(info["roles"]) > 1 else str(exc)}
-    return {"ok": True, "error": None}
+            session.rollback()
+            return {"ok": False, "error": f"As a {role}: {exc}" if both else str(exc), "checks": [_refused(role, exc)]}
+    session.rollback()
+    out = _run_checks(connectors, resolved)
+    failed = next((c for c in out["checks"] if c["outcome"] == FAILED), None)
+    error = None
+    if failed is not None:
+        said = failed["detail"] if failed["check"] == "Connects" else f"{failed['check']}: {failed['detail']}"
+        error = f"As a {failed['role']}: {said}" if both else said
+    return {**out, "error": error}
 
 
 def _credential_id(info: dict):

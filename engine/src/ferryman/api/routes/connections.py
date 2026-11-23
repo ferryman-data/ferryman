@@ -1,6 +1,6 @@
 import uuid
 
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 
 from ferryman.api import audit, cloud_credentials
 from ferryman.api import connection_access as access
@@ -8,6 +8,8 @@ from ferryman.api import connections as svc
 from ferryman.api.deps import get_fernet, get_session, require
 from ferryman.api.schemas import (
     AccessRoleOut,
+    ConnectionCheck,
+    ConnectionCheckOut,
     ConnectionCreate,
     ConnectionCredentialOut,
     ConnectionOut,
@@ -105,6 +107,35 @@ def delete_connection(conn_id: uuid.UUID, actor=Depends(require("connections:del
     svc.delete_connection(db, actor.tenant_id, conn_id)
     audit.record(db, actor, "connection.delete", "connection", conn_id, before["name"])
     return Response(status_code=204)
+
+
+# Before /connections/{conn_id}'s own routes, and saving nothing: no audit event.
+@router.post("/connections/check", response_model=ConnectionCheckOut)
+def check_connection(
+    body: ConnectionCheck,
+    request: Request,
+    actor=Depends(require("connections:view")),
+    db=Depends(get_session),
+    fernet=Depends(get_fernet),
+):
+    # The check a save is made behind (#288), for whoever may make that save: creating for a new
+    # connection, editing (and the connection's own access) for one that exists. Not
+    # connections:test: this is part of saving. Creating gives no right to an existing
+    # connection's stored secret, which an edit's check connects with.
+    needed = "connections:create" if body.connection_id is None else "connections:update"
+    if needed not in actor.permissions:
+        raise HTTPException(status_code=403, detail=f"Missing permission: {needed}")
+    if body.connection_id is not None:
+        access.require_use(db, actor, body.connection_id)
+    # It connects to a host the caller just typed: a bounded number a minute, counted first.
+    wait = request.app.state.check_rate_limit.take((actor.kind, actor.id))
+    if wait is not None:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Too many connection checks: try again in {wait} seconds.",
+            headers={"Retry-After": str(wait)},
+        )
+    return svc.check_connection(db, fernet, actor, body)
 
 
 def _set_status(action: str):

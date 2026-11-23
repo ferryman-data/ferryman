@@ -164,6 +164,24 @@ class ConnectionCreate(BaseModel):
     max_concurrent_runs: MaxConcurrentRuns | None = None
 
 
+class ConnectionCheck(BaseModel):
+    # What a save would send, to be checked and not saved (#288): a new connection's body, or an
+    # edit's with the connection it edits.
+    connection_id: uuid.UUID | None = None
+    # Needed for a new connection; an edit keeps its connector.
+    connector: str | None = None
+    # Needed for a new connection; omitted on an edit keeps the stored roles.
+    roles: list[ConnectionRole] | None = Field(default=None, min_length=1)
+    config: dict
+    cloud_credential_id: uuid.UUID | None = None
+
+    @model_validator(mode="after")
+    def _a_new_one_names_itself(self) -> "ConnectionCheck":
+        if self.connection_id is None and (self.connector is None or self.roles is None):
+            raise ValueError("A new connection's check needs its connector and roles")
+        return self
+
+
 class ConnectionUpdate(BaseModel):
     name: Name
     config: dict  # the connector is immutable; secret fields may be kv: refs (kept) or plaintext
@@ -619,9 +637,28 @@ class CatalogConnectorOut(BaseModel):
     cloud_needs: dict[str, str] | None = None
 
 
-class ConnectionTestOut(BaseModel):
+class AccessCheckOut(BaseModel):
+    # One thing a connection was checked for, as one of its roles (#288).
+    role: str
+    # "Connects", or what its credentials were asked about, in words.
+    check: str
+    # passed | failed | not_checked (the database can't be asked without changing it).
+    outcome: str
+    detail: str | None = None
+    # A statement that grants what a failed check lacks, where there is one.
+    fix: str | None = None
+
+
+class ConnectionCheckOut(BaseModel):
+    # False when any check failed. One that was not checked does not fail it.
     ok: bool
+    checks: list[AccessCheckOut]
+
+
+class ConnectionTestOut(ConnectionCheckOut):
+    # The first thing that failed, in a line: what Test always answered.
     error: str | None
+    checks: list[AccessCheckOut] = []
 
 
 class TakenStreamOut(BaseModel):

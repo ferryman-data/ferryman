@@ -19,6 +19,7 @@ EXPECTED = {
     ("GET", "/connections/{conn_id}"): {"connections:view"},
     ("PATCH", "/connections/{conn_id}"): {"connections:update"},
     ("DELETE", "/connections/{conn_id}"): {"connections:delete"},
+    ("POST", "/connections/check"): {"connections:view"},
     ("POST", "/connections/{conn_id}/test"): {"connections:test"},
     ("POST", "/connections/{conn_id}/pause"): {"connections:update"},
     ("POST", "/connections/{conn_id}/resume"): {"connections:update"},
