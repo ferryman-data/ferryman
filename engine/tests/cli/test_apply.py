@@ -728,3 +728,17 @@ def test_a_connection_is_not_made_active_while_its_pipeline_s_other_end_was_not_
     ]
     assert outcomes[1].detail == "it is not made active: orders, refunds, on it, would run though crm was not changed"
     assert _row(api, "connections", "warehouse")["status"] == "PAUSED"
+
+
+def test_a_connection_is_not_made_active_while_a_pipeline_it_still_carries_was_not_replaced(api, deployment):  # noqa: F811
+    # The files move orders off warehouse, to both ways; without --replace it stays on warehouse,
+    # as it was. Warehouse resumed, it would run there.
+    found = _edit(documents(api), "Pipeline", "orders", destination="both ways")
+    found = _edit(found, "Connection", "warehouse", top={"status": "ACTIVE"})
+    outcomes = _apply(api, found)
+    assert [(o.result, o.did, o.name) for o in outcomes] == [
+        ("refused", "replaced", "orders"),
+        ("skipped", "status", "warehouse"),
+    ]
+    assert outcomes[1].detail == "it is not made active: orders, on it, was not changed"
+    assert _row(api, "connections", "warehouse")["status"] == "PAUSED"

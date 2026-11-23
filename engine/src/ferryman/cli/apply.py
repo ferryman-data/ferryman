@@ -155,6 +155,8 @@ def run(
     }
     # Connections a pipeline of the files is still to be made on.
     unfinished: dict[str, list[str]] = {}
+    # Connections that carry, as the deployment has it, a pipeline that was not changed.
+    still_on: dict[str, set[str]] = {}
     for change, work in _of(second, "Pipeline"):
         document = work.document
         if document is None:
@@ -172,6 +174,11 @@ def run(
             did = "status" if change.action == "status" else "checked"
             going.said(Outcome("Pipeline", document.name, did, FAILED, "; ".join(change.errors)))
             going.stopped[("Pipeline", document.name)] = "was not changed"
+        if ("Pipeline", document.name) in going.stopped and work.found is not None:
+            # Where it runs now, which is not always where its document puts it: one that was to
+            # be moved to another connection and was not is still on the one it had.
+            for end in _ENDS:
+                still_on.setdefault(work.found[0].spec[end], set()).add(document.name)
 
     # Statuses last, from the deployment as it now is: a paused or disabled connection is made
     # active, has its pipelines made, and is then set as the files have it.
@@ -209,7 +216,8 @@ def run(
                 for d in documents
                 if d.kind == "Pipeline" and document.name in (d.spec["source"], d.spec["destination"])
             ]
-            behind = sorted(d.name for d in on_it if ("Pipeline", d.name) in going.stopped)
+            named = {d.name for d in on_it if ("Pipeline", d.name) in going.stopped}
+            behind = sorted(named | still_on.get(document.name, set()))
             others = sorted(
                 {d.spec[end] for d in on_it for end in _ENDS if ("Connection", d.spec[end]) in going.stopped}
             )
