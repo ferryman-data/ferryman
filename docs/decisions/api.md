@@ -497,3 +497,4 @@ Notes:
 - **From Copilot's eighth review of #495** (2026-11-23), two remarks in its summary with no issue filed, each a failing test first:
   - *A read option written as null was taken for one left out,* where the API merges what is written over the stored options, null included, and then refuses it. An option is compared by whether it is written as well as by its value, as a schedule's settings are.
   - *PyYAML makes a date of `2026-01-01`,* which is no JSON value: the plan's output and every request body would have failed on it with a traceback. The loader reads a date as the text it was written as, and refuses whatever else a tag makes that JSON cannot carry.
+- **From Copilot's ninth review of #495** (2026-11-23), a remark in its summary with no issue filed: `.inf` and `.nan` are YAML numbers that JSON has none for, and Python's encoder writes them all the same. The loader refuses them with the other values a request cannot carry.

@@ -427,3 +427,14 @@ def test_a_value_json_cannot_carry_is_refused(tmp_path):
     assert _problems(tmp_path) == [
         f"{path}: document 1: a value is not text, a number, true, false, a list or a mapping"
     ]
+
+
+@pytest.mark.parametrize("number", [".inf", "-.inf", ".nan"])
+def test_a_number_json_cannot_carry_is_refused(tmp_path, number):
+    text = _pipeline(schedule_config={"interval_seconds": 900}).replace(
+        "interval_seconds: 900", f"interval_seconds: {number}"
+    )
+    path = _write(tmp_path, "one.yaml", text)
+    assert _problems(tmp_path) == [
+        f"{path}: document 1: a value is not text, a number, true, false, a list or a mapping"
+    ]

@@ -173,8 +173,8 @@ def _document(body: object, path: Path, index: int) -> tuple[Document | None, li
     if not isinstance(body, dict):
         return None, ["a document is a mapping with apiVersion, kind, name and spec"]
     try:
-        # Whatever a tag made that a request could not carry (a date, bytes, a set).
-        json.dumps(body)
+        # Whatever a request could not carry: what a tag made (a date, bytes, a set), an infinity.
+        json.dumps(body, allow_nan=False)
     except (TypeError, ValueError):
         return None, ["a value is not text, a number, true, false, a list or a mapping"]
     unknown = [str(key) for key in body if key not in _KEYS]
