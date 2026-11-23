@@ -487,3 +487,6 @@ Notes:
   - *A replacement showed its read settings as an edit would keep them,* hiding that a schema or file settings the document leaves out are lost: a replacement is made from the document alone. Once a pipeline is to be replaced, they are compared that way.
   - *A loss accepted before and left out of the document was said to be unaccepted* when an edit's pre-flight found it again. What was accepted stands for an edit.
 - **From Copilot's fourth review of #495** (2026-11-23): empty read options written where none are stored planned as unchanged, though the API refuses that edit (with nothing an edit may change, options written at all must be the stored ones, and none is not empty). It is a replace, and so reaches pre-flight.
+- **From Copilot's fifth review of #495** (2026-11-23), two remarks in its summary with no issue filed, each a failing test first:
+  - *A list that is a set was compared as written:* a role or a lineage column named twice differed from the one the API keeps, and the update would have been planned for ever. Roles, access roles and lineage columns are compared as sets.
+  - *A read setting written as null was compared as left out and sent as null,* which pre-flight could refuse. The body leaves it out, as it does a target's.

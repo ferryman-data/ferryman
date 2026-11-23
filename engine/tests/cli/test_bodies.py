@@ -134,3 +134,8 @@ def test_a_target_setting_written_as_null_is_not_sent():
     assert pipeline_body(Document("Pipeline", "orders", spec), LOOKUPS)["target_config"] == {"table": "orders_copy"}
     spec = {**ORDERS.spec, "target_config": {"namespace": None, "table": None}}
     assert pipeline_body(Document("Pipeline", "orders", spec), LOOKUPS)["target_config"] is None
+
+
+def test_a_read_setting_written_as_null_is_not_sent():
+    spec = {**ORDERS.spec, "read_config": {"namespace": None, "columns": ["id"]}}
+    assert pipeline_body(Document("Pipeline", "orders", spec), LOOKUPS)["read_config"] == {"columns": ["id"]}

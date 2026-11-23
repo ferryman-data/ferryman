@@ -745,3 +745,21 @@ def test_a_loss_accepted_before_is_not_said_to_be_unaccepted_on_an_edit(api, dep
     found = _edit(documents(api), "Pipeline", "refunds", drop=("acknowledged_data_loss",), type_change="STOP")
     change = _of(build(found, api, {}), "refunds")
     assert (change.action, change.errors, change.checks) == ("update", [], [])
+
+
+def test_a_name_written_twice_in_a_list_that_is_a_set_is_no_change(api, deployment):  # noqa: F811
+    # The API keeps one of each: compared as written, the update would be planned for ever.
+    found = _edit(documents(api), "Connection", "crm", access_roles=["Member", "Analysts", "Member"])
+    found = _edit(found, "Connection", "both ways", roles=["source", "destination", "source"])
+    found = _edit(found, "Pipeline", "refunds", lineage_columns=["run_id", "run_id"])
+    assert _actions(build(found, api, {})) == {}
+
+
+def test_a_read_setting_written_as_null_is_not_sent(api, deployment, monkeypatch):  # noqa: F811
+    bodies = []
+    post = api.post
+    monkeypatch.setattr(api, "post", lambda path, body: bodies.append(body) or post(path, body))
+    read = {"cursor_column": "modified_at", "namespace": None, "columns": None, "options": None}
+    change = _of(build(_edit(documents(api), "Pipeline", "orders", read_config=read), api, {}), "orders")
+    assert (change.action, change.errors) == ("update", [])
+    assert bodies[0]["read_config"] == {"cursor_column": "modified_at"}

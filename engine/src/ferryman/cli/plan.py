@@ -234,8 +234,8 @@ def _connection(
     # Whether a setting changed, as the API means it (connections._settings): the declared ones
     # that are not secrets. Roles, access and the limit are not settings.
     moved = False
-    if sorted(spec["roles"]) != sorted(was["roles"]):
-        differences.append(Difference("roles", sorted(was["roles"]), sorted(spec["roles"])))
+    if set(spec["roles"]) != set(was["roles"]):
+        differences.append(Difference("roles", sorted(set(was["roles"])), sorted(set(spec["roles"]))))
     kept = bodies.secrets_of(stored)
     try:
         declared: set[str] | None = set(connection_schema_of(spec).get("properties", {}))
@@ -257,7 +257,7 @@ def _connection(
     for setting in ("access_roles", "cloud_credential", "max_concurrent_runs"):
         old, new = was.get(setting), spec.get(setting)
         if setting == "access_roles":
-            old, new = (sorted(value) if value is not None else None for value in (old, new))
+            old, new = (sorted(set(value)) if value is not None else None for value in (old, new))
         if old != new:
             differences.append(Difference(setting, old, new))
     _status(document, stored, change)
@@ -327,7 +327,7 @@ def _whole(spec: dict, by_name: dict[str, Document]) -> dict:
     whole = {end: spec[end] for end in _ENDS}
     for setting in export.PIPELINE_SETTINGS:
         whole[setting] = spec.get(setting, _default(setting))
-    whole["lineage_columns"] = sorted(whole["lineage_columns"] or [])
+    whole["lineage_columns"] = sorted(set(whole["lineage_columns"] or []))
     # A read setting written as null is one left out. A schedule's is not: the API refuses a
     # null there, so it is kept, to differ and be asked about.
     whole["read_config"] = {key: value for key, value in (whole["read_config"] or {}).items() if value is not None}
@@ -432,7 +432,7 @@ def _to_write(losses: list[dict]) -> str:
 def _kept_read(new: dict | None, old: dict | None, editable: set[str]) -> dict | None:
     # An edit's read settings as the API would save them (pipelines._kept_namespace): the fixed
     # ones it leaves out are the stored ones, and the options an edit may change go over those.
-    kept, stored = dict(new or {}), old or {}
+    kept, stored = {key: value for key, value in (new or {}).items() if value is not None}, old or {}
     if kept.get("namespace") is None and stored.get("namespace") is not None:
         kept["namespace"] = stored["namespace"]
     if kept.get("options") is None:
