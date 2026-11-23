@@ -1,4 +1,5 @@
 import re
+import unicodedata
 import uuid
 
 import pytest
@@ -6,7 +7,7 @@ import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
 from ferryman.cli.client import ApiError
-from ferryman.cli.export import ExportError, _variable, documents, write
+from ferryman.cli.export import ExportError, _file_mark, _variable, documents, write
 from ferryman.cli.files import Document, load
 from ferryman.db.models.connection import Connection
 
@@ -112,7 +113,7 @@ def test_each_object_gets_a_file_of_its_own(api, deployment, tmp_path):
     paths = write(documents(api), tmp_path, force=False)
     assert [str(p.relative_to(tmp_path)) for p in paths] == [
         "connections/azure.yaml",
-        "connections/both-ways.yaml",
+        f"connections/both-ways-{_file_mark('both ways')}.yaml",
         "connections/crm.yaml",
         "connections/warehouse.yaml",
         "pipelines/orders.yaml",
@@ -289,24 +290,33 @@ def test_a_key_that_may_not_see_connections_is_refused_in_the_api_s_words(api_as
         documents(api_as(["pipelines:view", "runs:view"]))
 
 
+SPEC = {"roles": ["source"], "connector": "postgres", "config": {}}
+
+
 def test_file_names_stay_inside_the_directory_and_apart(tmp_path):
-    spec = {"roles": ["source"], "connector": "postgres", "config": {}}
-    names = ["a/b", "../up", "..", "Orders", "orders", "ORDERS", "né", "", ".hidden", "a b"]
-    paths = write([Document("Connection", name, spec) for name in names], tmp_path, force=False)
-    assert [p.name for p in paths] == [
-        "a-b.yaml",
-        "up.yaml",
-        "unnamed.yaml",
-        "Orders.yaml",
-        "orders-2.yaml",
-        "ORDERS-3.yaml",
-        "né.yaml",
-        "unnamed-2.yaml",
-        "hidden.yaml",
-        "a-b-2.yaml",
-    ]
+    names = ["a/b", "../up", "..", "Orders", "orders", "ORDERS", "né", "", ".hidden", "a b", "a-b", "eu_prod.2"]
+    paths = write([Document("Connection", name, SPEC) for name in names], tmp_path, force=False)
     assert all(p.parent == tmp_path / "connections" and p.is_file() for p in paths)
-    assert len({p.name.casefold() for p in paths}) == len(paths)
+    assert len({unicodedata.normalize("NFC", p.name).casefold() for p in paths}) == len(paths)
+    stems = dict(zip(names, (p.stem for p in paths)))
+    # A name that is its own file name, letter for letter and on any disk, is that.
+    assert (stems["orders"], stems["a-b"], stems["eu_prod.2"]) == ("orders", "a-b", "eu_prod.2")
+    # Any other carries a mark of its own.
+    for name, start in [("a/b", "a-b"), ("../up", "up"), ("..", "unnamed"), ("Orders", "Orders"), ("né", "né")]:
+        assert re.fullmatch(rf"{start}-[0-9a-f]{{16}}", stems[name]), (name, stems[name])
+
+
+def test_a_file_s_name_is_its_object_s_whichever_others_exist(tmp_path):
+    # A forced export after another object came or went writes each object over its own file:
+    # were names told apart by their order, one would be written twice and the files refused.
+    spec = {**SPEC, "config": {"host": "h", "dbname": "d", "user": "u"}}
+    one = [Document("Connection", "orders", spec)]
+    both = [Document("Connection", "Orders", spec), *one]
+    write(one, tmp_path, force=False)
+    write(both, tmp_path, force=True)
+    assert sorted(d.name for d in load(tmp_path)) == ["Orders", "orders"]
+    write(both, tmp_path, force=True)
+    assert len(list((tmp_path / "connections").iterdir())) == 2
 
 
 def test_a_directory_with_something_in_it_is_left_alone(tmp_path):
@@ -319,8 +329,7 @@ def test_a_directory_with_something_in_it_is_left_alone(tmp_path):
 
 def test_force_writes_into_a_directory_with_something_in_it(tmp_path):
     (tmp_path / "notes.txt").write_text("mine")
-    spec = {"roles": ["source"], "connector": "postgres", "config": {}}
-    (path,) = write([Document("Connection", "crm", spec)], tmp_path, force=True)
+    (path,) = write([Document("Connection", "crm", SPEC)], tmp_path, force=True)
     assert path.is_file()
     assert (tmp_path / "notes.txt").read_text() == "mine"
 
@@ -332,9 +341,8 @@ def test_a_file_where_the_directory_should_be_is_said(tmp_path):
 
 
 def test_a_long_name_is_a_file_name_the_disk_takes(tmp_path):
-    spec = {"roles": ["source"], "connector": "postgres", "config": {}}
     names = ["n" * 255, "n" * 254 + "m", "数" * 255]
-    paths = write([Document("Connection", name, spec) for name in names], tmp_path, force=False)
+    paths = write([Document("Connection", name, SPEC) for name in names], tmp_path, force=False)
     assert all(len(p.name.encode()) <= 255 and p.is_file() for p in paths)
     assert len({p.name for p in paths}) == 3
 

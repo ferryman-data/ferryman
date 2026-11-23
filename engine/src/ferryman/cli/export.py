@@ -1,6 +1,5 @@
 import hashlib
 import re
-import unicodedata
 from pathlib import Path
 
 from ferryman.api.schemas import PipelineCreate
@@ -117,24 +116,21 @@ def _status(row: dict) -> str | None:
     return None if row["status"] == "ACTIVE" else row["status"]
 
 
-def _free(name: str, taken: set[str], separator: str) -> str:
-    # A disk may hold Orders and orders as one file, and é in two forms as one name.
-    def key(candidate: str) -> str:
-        return unicodedata.normalize("NFC", candidate).casefold()
-
-    candidate, count = name, 1
-    while key(candidate) in taken:
-        count += 1
-        candidate = f"{name}{separator}{count}"
-    taken.add(key(candidate))
-    return candidate
+def _file_mark(name: str) -> str:
+    return hashlib.sha256(name.encode()).hexdigest()[:16]
 
 
 def _stem(name: str) -> str:
-    # Never a path of its own: a name may hold a slash or be "..".
-    # Nor longer than a disk takes: a name may be 255 characters, each several bytes.
-    stem = re.sub(r"[^\w.-]+", "-", name).strip(".-")
-    return stem.encode()[:_STEM_BYTES].decode(errors="ignore") or "unnamed"
+    # A file's name is worked out from its object's name alone, as a secret's variable is: a
+    # forced export after another object came or went then writes each over its own file.
+    # Never a path of its own (a name may hold a slash or be ".."), nor longer than a disk takes
+    # (a name may be 255 characters, each several bytes).
+    stem = re.sub(r"[^\w.-]+", "-", name).strip(".-").encode()[:_STEM_BYTES].decode(errors="ignore")
+    # Plain only where the name is the file's name on any disk: a disk may hold Orders and
+    # orders as one file, and é in two forms as one name.
+    if stem == name and name.isascii() and name == name.lower():
+        return stem
+    return f"{stem or 'unnamed'}-{_file_mark(name)}"
 
 
 def write(documents: list[Document], directory: Path, *, force: bool) -> list[Path]:
@@ -144,12 +140,11 @@ def write(documents: list[Document], directory: Path, *, force: bool) -> list[Pa
         raise ExportError(f"{directory} is not empty; export into an empty directory, or pass --force")
     # Made even for nothing, so that what was exported can be read back.
     directory.mkdir(parents=True, exist_ok=True)
-    taken: dict[str, set[str]] = {kind: set() for kind in DIRECTORIES}
     paths = []
     for document in documents:
         folder = directory / DIRECTORIES[document.kind]
         folder.mkdir(parents=True, exist_ok=True)
-        path = folder / f"{_free(_stem(document.name), taken[document.kind], '-')}.yaml"
+        path = folder / f"{_stem(document.name)}.yaml"
         path.write_text(dump(document), encoding="utf-8")
         paths.append(path)
     return paths
