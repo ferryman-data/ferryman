@@ -43,7 +43,7 @@ pipelines/orders.yaml
 ```
 
 - A file is named for its object. A character that cannot be in a file name becomes `-`, and two names that would be one file get a number.
-- It writes only into an empty directory, or one that does not exist yet. `--force` writes into a directory that has files: it replaces the files it writes and leaves every other one, the file of an object deleted since included.
+- It writes only into an empty directory, or one that does not exist yet, which it makes. `--force` writes into a directory that has files: it replaces the files it writes and leaves every other one, the file of an object deleted since included.
 - It prints each file it wrote and then the secrets the files name.
 - A connection the key may not use is still written, as the API shows it.
 - It changes nothing in the deployment.
@@ -97,7 +97,7 @@ spec:
 - **A pipeline's `source` and `destination`** are connections' names.
 - **A connection's `cloud_credential`** is a [cloud credential](./cloud-sign-in.md)'s name.
 - **A connection's `access_roles`** are roles' names. Left out, everyone who may use connections may use it; an empty list is admins only.
-- **A secret** is never in a file. Where a connection has one (a password, a key, a token), the file names an environment variable instead: `password: { env: WAREHOUSE_PASSWORD }`. Export names it for the connection and the setting (`WAREHOUSE_PASSWORD`); rename it as you like. Two connections whose names would give one variable each get a mark of their own on the end, so a variable never passes from one connection to another.
+- **A secret** is never in a file. Where a connection has one (a password, a key, a token), the file names an environment variable instead: `password: { env: WAREHOUSE_PASSWORD }`. Export names it for the connection and the setting: `WAREHOUSE_PASSWORD` for the password of `warehouse`. A connection whose name is not lowercase letters, digits and underscores (`Warehouse EU`) also gets a mark of its own on the end (`WAREHOUSE_EU_PASSWORD_3F9A01C2`): two such names can give the same variable, and a variable must never pass from one connection to another, whichever of them exist. Rename a variable as you like.
 
 What a file leaves out:
 

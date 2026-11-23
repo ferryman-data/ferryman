@@ -60,26 +60,31 @@ def _secrets(row: dict) -> list[str]:
 
 
 def _variables(secrets: dict[str, list[str]]) -> dict[tuple[str, str], str]:
-    # A variable is named from its own connection and setting alone. Two that come out alike both
-    # get a mark of their own, never a number by their order: a connection made later would take
-    # the name an environment already sets for another, and be sent its password.
     names = {
         (connection, setting): _variable(connection, setting)
         for connection in secrets
         for setting in secrets[connection]
     }
+    # What is left once every name is its own: a_b's c and a's b_c.
     shared = {name for name, count in Counter(names.values()).items() if count > 1}
-    for pair, name in names.items():
-        if name in shared:
-            mark = hashlib.sha256("\0".join(pair).encode()).hexdigest()[:8].upper()
-            names[pair] = f"{name}_{mark}"
-    return names
+    return {pair: f"{name}_{_mark(*pair)}" if name in shared else name for pair, name in names.items()}
+
+
+def _mark(connection: str, setting: str) -> str:
+    return hashlib.sha256(f"{connection}\0{setting}".encode()).hexdigest()[:8].upper()
 
 
 def _variable(connection: str, setting: str) -> str:
+    # A variable is named from its own connection and setting, whichever others exist: were one
+    # of two alike told apart only while both exist, the one left when the other is deleted would
+    # take the name an environment still sets for it, and be sent its password. So a name that
+    # is not its variable letter for letter (eu-prod, eu prod and EU_PROD all give EU_PROD)
+    # always carries a mark of its own.
     name = re.sub(r"[^A-Za-z0-9]+", "_", f"{connection}_{setting}").upper()
     if name[0].isdigit():
         name = f"_{name}"
+    if not re.fullmatch(r"[a-z][a-z0-9_]*", connection):
+        name = f"{name}_{_mark(connection, setting)}"
     # FERRYMAN_API_KEY, FERRYMAN_SECRET_KEY: what the command and the server read for themselves.
     return f"CONNECTION_{name}" if name.startswith("FERRYMAN_") else name
 
@@ -147,6 +152,8 @@ def write(documents: list[Document], directory: Path, *, force: bool) -> list[Pa
         raise ExportError(f"{directory} is not a directory")
     if not force and directory.exists() and any(directory.iterdir()):
         raise ExportError(f"{directory} is not empty; export into an empty directory, or pass --force")
+    # Made even for nothing, so that what was exported can be read back.
+    directory.mkdir(parents=True, exist_ok=True)
     taken: dict[str, set[str]] = {kind: set() for kind in DIRECTORIES}
     paths = []
     for document in documents:

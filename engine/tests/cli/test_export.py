@@ -134,7 +134,7 @@ def test_a_connection_is_written_as_its_create_body_with_names(api, deployment):
         },
     )
     assert connections["both ways"].spec["access_roles"] == []
-    assert connections["both ways"].spec["config"]["password"] == {"env": "BOTH_WAYS_PASSWORD"}
+    assert re.fullmatch(r"BOTH_WAYS_PASSWORD_[0-9A-F]{8}", connections["both ways"].spec["config"]["password"]["env"])
     assert "access_roles" not in connections["warehouse"].spec
     assert "max_concurrent_runs" not in connections["warehouse"].spec
 
@@ -214,34 +214,45 @@ def test_a_role_that_no_longer_exists_is_left_out(api, deployment, api_engine):
 
 
 def test_a_variable_is_named_for_its_connection_and_setting(api, client):
-    for name in ("9 lives", "données", "eu prod"):
+    for name in ("crm", "eu_prod_2"):
         _connection(client, name)
     variables = {d.name: d.spec["config"]["password"]["env"] for d in documents(api)}
-    assert variables == {
-        "9 lives": "_9_LIVES_PASSWORD",
-        "données": "DONN_ES_PASSWORD",
-        "eu prod": "EU_PROD_PASSWORD",
-    }
+    assert variables == {"crm": "CRM_PASSWORD", "eu_prod_2": "EU_PROD_2_PASSWORD"}
 
 
-def test_a_variable_never_passes_from_one_connection_to_another(api, client):
-    # Were the second of two alike given a number, a connection made later could take the name
-    # an environment already sets for another, and be sent its password.
-    _connection(client, "eu-prod")
+def test_a_name_that_is_not_its_variable_s_letter_for_letter_gets_a_mark_of_its_own(api, client):
+    # Two names can give one variable (eu-prod, eu prod, EU_PROD). Whichever exist, each has a
+    # name no other could have, so a variable an environment sets is never read for another.
+    for name in ("9 lives", "données", "eu prod", "eu-prod", "EU_PROD", "Warehouse"):
+        _connection(client, name)
+    variables = {d.name: d.spec["config"]["password"]["env"] for d in documents(api)}
+    assert len(set(variables.values())) == 6
+    for name, stem in [
+        ("9 lives", "_9_LIVES"),
+        ("données", "DONN_ES"),
+        ("eu prod", "EU_PROD"),
+        ("eu-prod", "EU_PROD"),
+        ("EU_PROD", "EU_PROD"),
+        ("Warehouse", "WAREHOUSE"),
+    ]:
+        assert re.fullmatch(rf"{stem}_PASSWORD_[0-9A-F]{{8}}", variables[name]), (name, variables[name])
+
+
+def test_a_variable_does_not_change_when_another_connection_comes_or_goes(api, client):
+    first = _connection(client, "eu-prod")
     (alone,) = (d.spec["config"]["password"]["env"] for d in documents(api))
     _connection(client, "eu prod")
     both = {d.name: d.spec["config"]["password"]["env"] for d in documents(api)}
-    assert alone == "EU_PROD_PASSWORD"
-    assert alone not in both.values()
-    assert both["eu-prod"] != both["eu prod"]
-    assert all(re.fullmatch(r"EU_PROD_PASSWORD_[0-9A-F]{8}", name) for name in both.values())
-    assert both == {d.name: d.spec["config"]["password"]["env"] for d in documents(api)}
+    assert both["eu-prod"] == alone
+    assert client.delete(f"/connections/{first['id']}").status_code == 204
+    (left,) = (d.spec["config"]["password"]["env"] for d in documents(api))
+    assert left == both["eu prod"] != alone
 
 
 def test_a_variable_is_never_one_the_command_or_the_server_reads(api, client):
     _connection(client, "ferryman api")
     (name,) = (d.spec["config"]["password"]["env"] for d in documents(api))
-    assert name == "CONNECTION_FERRYMAN_API_PASSWORD"
+    assert re.fullmatch(r"CONNECTION_FERRYMAN_API_PASSWORD_[0-9A-F]{8}", name)
 
 
 def test_a_connection_the_key_may_not_use_is_still_exported(api_as, client, tmp_path):
@@ -304,3 +315,8 @@ def test_a_long_name_is_a_file_name_the_disk_takes(tmp_path):
     paths = write([Document("Connection", name, spec) for name in names], tmp_path, force=False)
     assert all(len(p.name.encode()) <= 255 and p.is_file() for p in paths)
     assert len({p.name for p in paths}) == 3
+
+
+def test_a_directory_is_made_even_for_nothing(tmp_path):
+    assert write([], tmp_path / "new" / "files", force=False) == []
+    assert load(tmp_path / "new" / "files") == []
