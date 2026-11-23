@@ -8,6 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ferryman.alerts import check_key_expiry, check_sla
+from ferryman.connection_state import pipeline_is_held
 from ferryman.db.models.alert import AlertDelivery
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
@@ -252,7 +253,11 @@ class SchedulerService:
         # One pass, and one latest-run query (indexed) per active pipeline: upcoming_run alone
         # says what comes next, a retry, a capped read's next part or a scheduled run. Bounded by
         # pipelines, never by run history.
-        pipelines = self._session.scalars(sa.select(Pipeline).where(Pipeline.status == PipelineStatus.ACTIVE)).all()
+        # Not one whose connection is paused or disabled: nothing is queued through it, a retry
+        # or a capped read's next part included, until it is back, and then on the next tick.
+        pipelines = self._session.scalars(
+            sa.select(Pipeline).where(Pipeline.status == PipelineStatus.ACTIVE, ~pipeline_is_held())
+        ).all()
 
         for pipeline in pipelines:
             try:

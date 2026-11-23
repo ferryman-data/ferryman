@@ -225,6 +225,82 @@ def test_latest_run_breaks_ties_deterministically(session, tenant):
     assert svc._latest_run(pipeline.id).id == high.id
 
 
+def _hold(session, pipeline, end, status):
+    from ferryman.enums import ConnectionStatus
+
+    connection_id = pipeline.source_config_id if end == "source" else pipeline.destination_config_id
+    session.get(Connection, connection_id).status = ConnectionStatus(status)
+    session.commit()
+
+
+def _runs_of(session, pipeline):
+    return session.scalars(sa.select(PipelineRun).where(PipelineRun.pipeline_id == pipeline.id)).all()
+
+
+@pytest.mark.parametrize("end", ["source", "destination"])
+@pytest.mark.parametrize("status", ["PAUSED", "DISABLED"])
+def test_scheduler_queues_nothing_for_a_pipeline_whose_connection_is_held(end, status, session, tenant):
+    # Nothing runs through a paused or disabled connection (#484); the pipeline's own status is
+    # untouched, so it is due again the moment the connection is back.
+    pipeline = _make_pipeline(session, tenant)
+    _hold(session, pipeline, end, status)
+
+    SchedulerService(session=session, stale_claim_threshold_seconds=600).tick()
+
+    assert _runs_of(session, pipeline) == []
+    session.refresh(pipeline)
+    assert pipeline.status == PipelineStatus.ACTIVE
+
+
+def test_scheduler_queues_a_held_pipeline_on_the_tick_after_its_connection_is_back(session, tenant):
+    pipeline = _make_pipeline(session, tenant)
+    _hold(session, pipeline, "source", "PAUSED")
+    svc = SchedulerService(session=session, stale_claim_threshold_seconds=600)
+    svc.tick()
+    assert _runs_of(session, pipeline) == []
+
+    _hold(session, pipeline, "source", "ACTIVE")
+    svc.tick()
+
+    assert [r.status for r in _runs_of(session, pipeline)] == [RunStatus.QUEUED]
+
+
+def test_scheduler_queues_no_retry_while_the_connection_is_held(session, tenant):
+    # A run that was in progress when the connection was paused, and failed: its retry waits too.
+    pipeline = _make_pipeline(session, tenant)
+    session.add(
+        PipelineRun(
+            id=uuid.uuid4(),
+            tenant_id=tenant.id,
+            pipeline_id=pipeline.id,
+            status=RunStatus.FAILED,
+            attempt=1,
+            queued_at=datetime.now(timezone.utc) - timedelta(minutes=5),
+            completed_at=datetime.now(timezone.utc) - timedelta(minutes=4),
+        )
+    )
+    session.commit()
+    _hold(session, pipeline, "destination", "PAUSED")
+    svc = SchedulerService(session=session, stale_claim_threshold_seconds=600)
+
+    svc.tick()
+    assert [r.status for r in _runs_of(session, pipeline)] == [RunStatus.FAILED]
+
+    _hold(session, pipeline, "destination", "ACTIVE")
+    svc.tick()
+    assert sorted(r.attempt for r in _runs_of(session, pipeline)) == [1, 2]
+
+
+def test_the_queue_age_ignores_a_run_held_by_a_paused_connection(session, tenant):
+    pipeline = _make_pipeline(session, tenant, name="held-age")
+    _queued(session, tenant, pipeline, age_seconds=3600)
+    _hold(session, pipeline, "source", "PAUSED")
+
+    SchedulerService(session=session, stale_claim_threshold_seconds=600).observe_queue()
+
+    assert _metric("ferryman_oldest_queued_run_age_seconds") == 0
+
+
 def test_scheduler_does_not_retry_config_error_run(session, tenant):
     pipeline = _make_pipeline(session, tenant, schedule_type=ScheduleType.FIXED_INTERVAL, name="config-error-no-retry")
     bad_run = PipelineRun(

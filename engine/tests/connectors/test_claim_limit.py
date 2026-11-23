@@ -388,3 +388,34 @@ def test_an_expiry_landing_while_a_claim_waits_keeps_the_place_until_it_is_let_g
         s.commit()
     assert _claim_at_once(engine, [run]) == [run[0]]
     engine.dispose()
+
+
+def test_claims_made_at_once_take_no_run_of_a_paused_connection(pg_config):
+    # The claim's own UPDATE carries the connection's state (#484): candidates read before a pause
+    # committed are refused by it, on Postgres as on SQLite.
+    from ferryman.enums import ConnectionStatus
+
+    engine = _engine(pg_config)
+    with Session(engine) as s:
+        tenant = Tenant(id=uuid.uuid4(), name=f"t-{uuid.uuid4().hex[:8]}")
+        s.add(tenant)
+        s.flush()
+        source = _connection(s, tenant, limit=None)
+        destination = _connection(s, tenant, limit=None)
+        other = _connection(s, tenant, limit=None)
+        held = [_queued(s, tenant, source, destination, age) for age in range(6)]
+        free = [_queued(s, tenant, other, destination, age) for age in range(2)]
+        source.status = ConnectionStatus.PAUSED
+        source_id = source.id
+        s.commit()
+
+    claimed = _claim_at_once(engine, held + free)
+
+    assert sorted(claimed) == sorted(run_id for run_id, _ in free)
+    assert _statuses(engine, held) == [RunStatus.QUEUED] * 6
+
+    with Session(engine) as s:
+        s.get(Connection, source_id).status = ConnectionStatus.ACTIVE
+        s.commit()
+    assert sorted(_claim_at_once(engine, held)) == sorted(run_id for run_id, _ in held)
+    engine.dispose()

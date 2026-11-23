@@ -480,3 +480,65 @@ def test_a_run_canceled_between_its_claim_and_its_start_gives_its_place_up_at_on
     assert (canceled.status, canceled.releasing_until, canceled.releasing_token) == (RunStatus.CANCELED, None, None)
     # And the place is the next run's at the very next poll.
     assert claim() == second.id
+
+
+def _held_connection(session, tenant, status, both=False):
+    from ferryman.enums import ConnectionStatus
+
+    c = _limited_connection(session, tenant, None, both=both)
+    c.status = ConnectionStatus(status)
+    session.commit()
+    return c
+
+
+def test_worker_leaves_a_run_whose_connection_is_paused_and_takes_the_next(session, tenant, source_config, dest_config):
+    # Queued, not canceled: it starts when the connection is resumed (#484).
+    paused = _held_connection(session, tenant, "PAUSED")
+    held = _run_on(session, tenant, paused, dest_config, age=60)
+    free = _run_on(session, tenant, source_config, dest_config, age=5)
+    worker = _worker(session)
+
+    assert worker._try_claim_next_run() == free.id
+    assert worker._try_claim_next_run() is None
+    assert _status(session, held) == RunStatus.QUEUED
+
+
+def test_worker_leaves_a_run_whose_destination_is_disabled(session, tenant, source_config):
+    disabled = _held_connection(session, tenant, "DISABLED", both=True)
+    held = _run_on(session, tenant, source_config, disabled)
+
+    assert _worker(session)._try_claim_next_run() is None
+    assert _status(session, held) == RunStatus.QUEUED
+
+
+def test_the_claim_itself_refuses_a_run_whose_connection_is_held(session, tenant, dest_config):
+    # The candidates were read before the pause committed.
+    paused = _held_connection(session, tenant, "PAUSED")
+    held = _run_on(session, tenant, paused, dest_config)
+
+    assert _worker(session)._attempt_claim(held.id, held.pipeline_id) is False
+    assert _status(session, held) == RunStatus.QUEUED
+    assert session.scalar(sa.select(RunClaim).where(RunClaim.run_id == held.id)) is None
+
+
+def test_worker_takes_a_held_run_once_its_connection_is_active_again(session, tenant, dest_config):
+    from ferryman.enums import ConnectionStatus
+
+    paused = _held_connection(session, tenant, "PAUSED")
+    held = _run_on(session, tenant, paused, dest_config)
+    worker = _worker(session)
+    assert worker._try_claim_next_run() is None
+
+    paused.status = ConnectionStatus.ACTIVE
+    session.commit()
+
+    assert worker._try_claim_next_run() == held.id
+
+
+def test_a_run_in_progress_is_untouched_by_its_connection_being_paused(session, tenant, dest_config):
+    paused = _held_connection(session, tenant, "PAUSED")
+    running = _run_on(session, tenant, paused, dest_config, RunStatus.RUNNING)
+
+    _worker(session)._try_claim_next_run()
+
+    assert _status(session, running) == RunStatus.RUNNING
