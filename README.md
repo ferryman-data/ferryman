@@ -29,7 +29,7 @@ The guide is published at **https://docs.ferrymandata.dev/** with each release, 
 - [Connectors](docs/site/connectors.md): what each source and destination reads and writes, and the CDC prerequisites
 - [Using Ferryman](docs/site/using.md): connections, pipelines, runs, alerts, the organization, users and roles, API keys
 - [Cloud sign-in](docs/site/cloud-sign-in.md): Azure and AWS credentials, set up and checked end to end
-- [Connections and pipelines as files](docs/site/files.md): the `ferryman` command and the files it writes
+- [Connections and pipelines as files](docs/site/files.md): the `ferryman` command, the files it writes and what applying them would change
 - [Running locally](docs/site/running-locally.md)
 - [Deployment](docs/site/deployment.md): what to run, releases and upgrading, serving the web app, probes, metrics and logs
 - [Configuration](docs/site/configuration.md): every `FERRYMAN_*` setting

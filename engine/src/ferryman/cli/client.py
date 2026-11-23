@@ -11,9 +11,11 @@ TIMEOUT_SECONDS = 30
 
 
 class ApiError(Exception):
-    def __init__(self, message: str, status: int | None = None) -> None:
+    def __init__(self, message: str, status: int | None = None, detail: str | None = None) -> None:
         super().__init__(message)
         self.status = status
+        # The API's own words for a refusal, without ours around them.
+        self.detail = detail
 
 
 class Api:
@@ -31,6 +33,12 @@ class Api:
     def get(self, path: str) -> Any:
         return self._ask("GET", path)
 
+    def post(self, path: str, body: dict) -> Any:
+        return self._ask("POST", path, body)
+
+    def patch(self, path: str, body: dict, *, params: dict | None = None) -> Any:
+        return self._ask("PATCH", path, body, params)
+
     def get_list(self, path: str) -> list[dict]:
         rows = self.get(path)
         if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
@@ -43,12 +51,17 @@ class Api:
             f"Set {URL_VARIABLE} to the API's address: behind the web image it ends in /api"
         )
 
-    def _ask(self, method: str, path: str) -> Any:
+    def _ask(self, method: str, path: str, body: dict | None = None, params: dict | None = None) -> Any:
         try:
             # The key rides on each request, never on the client: a client made for a test, or
             # one that followed a redirect, would carry it elsewhere.
             answer = self._client.request(
-                method, path, headers={"Authorization": f"Bearer {self._key}"}, follow_redirects=False
+                method,
+                path,
+                json=body,
+                params=params,
+                headers={"Authorization": f"Bearer {self._key}"},
+                follow_redirects=False,
             )
         except httpx.HTTPError as exc:
             # An error about the request may quote its headers.
@@ -60,22 +73,27 @@ class Api:
                 answer.status_code,
             )
         if answer.status_code >= 300:
-            raise ApiError(_refusal(answer), answer.status_code)
+            raise _refusal(answer)
         try:
             return answer.json()
         except ValueError:
             raise ApiError(self._not_the_api()) from None
 
 
-def _refusal(answer: httpx.Response) -> str:
+def _refusal(answer: httpx.Response) -> ApiError:
     said = f"The API refused {KEY_VARIABLE}" if answer.status_code == 401 else "The API refused"
     said += f" ({answer.status_code})"
+    detail = _detail(answer)
+    return ApiError(f"{said}: {detail}" if detail else said, answer.status_code, detail)
+
+
+def _detail(answer: httpx.Response) -> str | None:
     try:
         detail = answer.json()["detail"]
     except (ValueError, KeyError, TypeError):
-        return said
+        return None
     if isinstance(detail, str):
-        return f"{said}: {detail}"
+        return detail
     if isinstance(detail, list):
         # A 422: each field and what is wrong with it, without "body".
         fields = []
@@ -84,9 +102,8 @@ def _refusal(answer: httpx.Response) -> str:
                 continue
             where = ".".join(str(part) for part in item.get("loc", ()) if part != "body")
             fields.append(f"{where}: {item.get('msg')}" if where else str(item.get("msg")))
-        if fields:
-            return f"{said}: {'; '.join(fields)}"
-    return said
+        return "; ".join(fields) or None
+    return None
 
 
 def from_env(environ: Mapping[str, str] = os.environ) -> Api:

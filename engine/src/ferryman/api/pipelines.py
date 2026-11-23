@@ -197,9 +197,9 @@ def _check_target_names(dst, dst_row, target_config: dict | None, stream: str) -
         raise HTTPException(status_code=400, detail=f"{exc}{hint}")
 
 
-def _assert_target_free(session, dst, dst_row, target_config, stream) -> None:
+def _assert_target_free(session, dst, dst_row, target_config, stream, exclude_id=None) -> None:
     namespace, table = effective_target(dst, dst_row.config, target_config, stream)
-    others = others_writing(session, dst, dst_row, namespace, table)
+    others = others_writing(session, dst, dst_row, namespace, table, exclude_id)
     if others:
         raise HTTPException(
             status_code=409,
@@ -428,6 +428,8 @@ def _serialize(
 
 
 def validate_pipeline(session, fernet, tenant_id, payload) -> dict:
+    if payload.pipeline_id is not None:
+        _pipeline(session, tenant_id, payload.pipeline_id)
     src, dst = _connectors(session, tenant_id, payload.source_connection_id, payload.destination_connection_id)
     read_strategy, write_mode, delete_strategy, *schedule_type = _enums(
         payload.read_strategy, payload.write_mode, payload.delete_strategy, payload.schedule_type
@@ -473,7 +475,7 @@ def validate_pipeline(session, fernet, tenant_id, payload) -> dict:
         if payload.stream:
             _check_target_names(dst, dst_row, target_config, payload.stream)
             assert_not_its_source(src, src_row, dst, dst_row, payload.read_config, target_config, payload.stream)
-            _assert_target_free(session, dst, dst_row, target_config, payload.stream)
+            _assert_target_free(session, dst, dst_row, target_config, payload.stream, payload.pipeline_id)
     except HTTPException as exc:
         return {"valid": False, "errors": [exc.detail]}
     losses: list[dict] = []

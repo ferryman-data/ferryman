@@ -4,7 +4,7 @@ A deployment's connections and pipelines can be written out as YAML files: to re
 
 The `ferryman` command does it. It is a client of the API with an [API key](./using.md#api-keys), so it sees what that key may see and nothing else.
 
-**What it does today is write the files** (`ferryman export`). Showing what a set of files would change in a deployment, and applying them, are not built yet.
+**What it does today** is write the files (`ferryman export`) and say what a set of files would change in a deployment (`ferryman plan`). Neither changes anything. Applying the files is not built yet.
 
 ## Running the command
 
@@ -13,7 +13,7 @@ The `ferryman` command does it. It is a client of the API with an [API key](./us
 | Variable | What it is |
 |---|---|
 | `FERRYMAN_URL` | The API's address. Through the web image it ends in `/api` (`https://ferryman.example.com/api`); straight to the API it does not (`http://api:8000`). |
-| `FERRYMAN_API_KEY` | An API key. For `export` it needs `connections:view` and `pipelines:view` (which itself needs `runs:view`). |
+| `FERRYMAN_API_KEY` | An API key. `export` and `plan` need `connections:view` and `pipelines:view` (which itself needs `runs:view`); for what more `plan` asks, see [its permissions](#what-the-key-needs). |
 
 ```bash
 mkdir -p ferryman
@@ -30,7 +30,7 @@ docker run --rm \
 - `-e FERRYMAN_API_KEY` with no value passes the variable from your shell, so the key is never in the command.
 - Use the image of the version the deployment runs: the command knows that version's connectors and settings.
 
-It exits `0` when it is done and `1` when it is not, with the reason on standard error. `ferryman --help` lists the commands.
+`ferryman --help` lists the commands. A command exits `0` when it is done and `1` when it is not, with the reason on standard error; `plan` also exits `2`, for a plan with changes.
 
 ## Export
 
@@ -48,9 +48,55 @@ pipelines/orders.yaml
 - A connection the key may not use is still written, as the API shows it.
 - It changes nothing in the deployment.
 
+## Plan
+
+`ferryman plan <directory>` reads the files and the deployment and says what applying the files would do, one line for each object that would change, with what differs under it:
+
+```
+update     Connection crm
+    config.host: "db.internal" -> "db2.internal"
+    secret password: sent from CRM__PASSWORD (set)
+    restarts orders from the beginning
+update     Pipeline orders
+    max_retries: 3 -> 5
+unmanaged  Pipeline scratch
+Plan: 0 to create, 2 to update, 0 to replace, 0 to rename, 0 to change status; 14 unchanged, 1 unmanaged.
+```
+
+| Line | What it means |
+|---|---|
+| `create` | The files have it and the deployment does not. |
+| `update` | Both have it and a setting differs. Each is listed, as it is and as the file has it. |
+| `replace` | A pipeline whose connections, table, target or the fixed part of how it reads differ. Those cannot be edited: it would be deleted and made again, and start from the beginning. |
+| `rename` | Only its name differs. A document says what it was called with `previously: <old name>`, beside `name`; without it a new name is a new object, and the old one is unmanaged. |
+| `status` | Only its status differs. A document with no `status` leaves the object's as it is. |
+| `unmanaged` | The deployment has it and no file does. It is left alone. |
+| `unchanged` | Counted, and listed with `--verbose`. |
+
+It changes nothing, and asks the server two things without saving:
+
+- **What a connection's change would restart.** A change to where a connection points restarts its pipelines from the beginning, and the plan names each. The API wants the connection's secrets again whenever another of its settings changes, so `plan` reads their variables for this; with one unset it says the restarts were not checked.
+- **Whether a pipeline passes pre-flight,** the check the wizard makes, for which the server connects to the source and the destination: a new pipeline, a replaced one, and one whose way of reading or writing changes. An edit of a schedule, a retry or a time limit is saved without a look at either database: its settings alone are asked about, and nothing connects. An edit keeps the schema and the file settings a pipeline reads with when its document leaves them out, and is pre-flighted with them. What pre-flight refuses is an error in the plan. A pipeline on a connection the same files create or point elsewhere is not pre-flighted, since the check would be of a connection that is not there yet, or of the old one; nor is any edit on a disabled connection, where pre-flight answers only that nothing can be created.
+
+**Secrets.** A plan never shows a secret's value: it says which variable a secret will be sent from and whether that variable is set. A connection's stored secret is kept, and its variable not read, unless the connection is new or one of its settings changes. Its roles, who may use it and its limit on runs are not settings in that sense. A secret the document no longer names is removed from the connection.
+
+**Data loss.** Where pre-flight finds that the destination would hold less than the source has (a time's digits cut, a number rounded), a new pipeline is an error until its document accepts exactly those losses as `acknowledged_data_loss`; the plan prints the list to write. For a pipeline that exists, only what a run found can be accepted: the plan says when its last run found a loss nobody has accepted, and writing that list in its document accepts it. A loss pre-flight finds for an edit is said and stops nothing, since the edit is saved either way and the next run records it. An acceptance is not withdrawn by leaving it out.
+
+**Exit codes.** `0`: nothing would change. `2`: something would. `1`: the plan has an error, or with `--strict`, something could not be checked or a secret it would send has no variable set. `--json` prints the plan as one JSON document, for a CI step to read.
+
+### What the key needs
+
+| To | The key needs |
+|---|---|
+| See the differences | `connections:view`, `pipelines:view` |
+| Ask what a connection's change would restart | `connections:update`, and `pipelines:update` when it would restart any |
+| Pre-flight a pipeline | `connections:use`, `pipelines:create` |
+
+A key without the last two still gets every difference, with a line saying what was not checked. What a key may not ask about, it may not do either. A connection restricted to some roles must also be one the key lists, which is chosen when the key is made.
+
 ## The files
 
-Each file holds one document. A file may hold several, separated by `---`, and files may be in any directories under the one you name, hidden ones excepted. Only `true` and `false` are booleans (a column may be named `no`), a key is written once in a mapping, and YAML's merge key (`<<`) is not read.
+Each file holds one document. A file may hold several, separated by `---`, and files may be in any directories under the one you name, hidden ones excepted. Only `true` and `false` are booleans (a column may be named `no`), a date is the text it was written as, a key is written once in a mapping, and YAML's merge key (`<<`) is not read.
 
 ```yaml
 apiVersion: ferryman/v1

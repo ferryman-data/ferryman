@@ -10,7 +10,7 @@ from ferryman.secrets import secret_fields
 DIRECTORIES = {"Connection": "connections", "Pipeline": "pipelines"}
 
 # A pipeline's settings in the order they are written; its connections come first, by name.
-_PIPELINE_SETTINGS = (
+PIPELINE_SETTINGS = (
     "stream",
     "description",
     "read_strategy",
@@ -28,7 +28,7 @@ _PIPELINE_SETTINGS = (
     "max_retries",
     "retry_delay_seconds",
 )
-_LOSS = ("column", "kind", "from", "to", "key")
+LOSS = ("column", "kind", "from", "to", "key")
 _STEM_BYTES = 200
 _DEVICE = re.compile(r"con|prn|aux|nul|com[0-9]|lpt[0-9]")
 _MARKED = re.compile(r"-[0-9a-f]{16}$")
@@ -40,12 +40,17 @@ class ExportError(Exception):
 
 
 def documents(api: Api) -> list[Document]:
+    return [document for document, _ in snapshot(api)]
+
+
+def snapshot(api: Api) -> list[tuple[Document, dict]]:
+    # Each object as its document, beside the API's own answer for it (its id, its stored config).
     roles = {role["key"]: role["name"] for role in api.get_list("connections/access-roles")}
     connections = _by_name(api.get_list("connections"))
     secrets = {row["name"]: _secrets(row) for row in connections}
-    found = [_connection(row, roles, secrets[row["name"]]) for row in connections]
+    found = [(_connection(row, roles, secrets[row["name"]]), row) for row in connections]
     names = {row["id"]: row["name"] for row in connections}
-    return found + [_pipeline(row, names) for row in _by_name(api.get_list("pipelines"))]
+    return found + [(_pipeline(row, names), row) for row in _by_name(api.get_list("pipelines"))]
 
 
 def _by_name(rows: list[dict]) -> list[dict]:
@@ -113,12 +118,12 @@ def _pipeline(row: dict, connections: dict[str, str]) -> Document:
                 "the deployment changed meanwhile. Run the export again"
             )
         spec[end] = name
-    for setting in _PIPELINE_SETTINGS:
+    for setting in PIPELINE_SETTINGS:
         # What the API would fill in is left out: the file says what was chosen.
         if row[setting] != PipelineCreate.model_fields[setting].get_default(call_default_factory=True):
             spec[setting] = row[setting]
     if row["data_loss_acknowledged"]:
-        spec["acknowledged_data_loss"] = [{key: loss[key] for key in _LOSS} for loss in row["data_loss_acknowledged"]]
+        spec["acknowledged_data_loss"] = [{key: loss[key] for key in LOSS} for loss in row["data_loss_acknowledged"]]
     return Document("Pipeline", row["name"], spec, _status(row))
 
 

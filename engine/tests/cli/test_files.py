@@ -279,6 +279,8 @@ def _pipeline(**over) -> str:
         ({"max_retries": 11}, "spec.max_retries: Input should be less than or equal to 10"),
         ({"primary_key_columns": "id"}, "spec.primary_key_columns: Input should be a valid list"),
         ({"lineage_columns": ["rid"]}, "spec.lineage_columns.0: Input should be 'run_id' or 'first_seen_at'"),
+        ({"read_config": {"options": "typo"}}, "spec.read_config.options: must be a mapping"),
+        ({"read_config": {"namespace": ["a"]}}, "spec.read_config.namespace: must be a string"),
     ],
 )
 def test_a_pipeline_the_api_would_refuse_is_refused_naming_the_setting(tmp_path, over, problem):
@@ -410,3 +412,29 @@ def test_every_connector_s_secrets_take_the_placeholder():
             assert constraints == {"type"}, (name, roles, setting, constraints)
             assert rule["type"] == "string"
     assert isinstance(SECRET_PLACEHOLDER, str) and SECRET_PLACEHOLDER
+
+
+def test_a_date_is_read_as_the_text_it_was_written_as(tmp_path):
+    # PyYAML makes a date of 2026-01-01, which is no JSON value: a request could not carry it.
+    text = _pipeline(read_config={"cursor_column": "at"}).replace("cursor_column: at", "cursor_column: 2026-01-01")
+    _write(tmp_path, "one.yaml", text)
+    assert load(tmp_path)[0].spec["read_config"] == {"cursor_column": "2026-01-01"}
+
+
+def test_a_value_json_cannot_carry_is_refused(tmp_path):
+    text = _pipeline(read_config={"cursor_column": "at"}).replace("cursor_column: at", "since: !!timestamp 2026-01-01")
+    path = _write(tmp_path, "one.yaml", text)
+    assert _problems(tmp_path) == [
+        f"{path}: document 1: a value is not text, a number, true, false, a list or a mapping"
+    ]
+
+
+@pytest.mark.parametrize("number", [".inf", "-.inf", ".nan"])
+def test_a_number_json_cannot_carry_is_refused(tmp_path, number):
+    text = _pipeline(schedule_config={"interval_seconds": 900}).replace(
+        "interval_seconds: 900", f"interval_seconds: {number}"
+    )
+    path = _write(tmp_path, "one.yaml", text)
+    assert _problems(tmp_path) == [
+        f"{path}: document 1: a value is not text, a number, true, false, a list or a mapping"
+    ]

@@ -289,6 +289,9 @@ class PipelineValidateRequest(_PipelineSpec):
     stream: Stream | None = None
     # Checked as create checks it when sent; the wizard asks before the schedule is chosen.
     schedule_type: str | None = None
+    # The existing pipeline these settings are for (#425): the table it already writes is then
+    # not taken by another. Nothing else of it is read.
+    pipeline_id: uuid.UUID | None = None
 
 
 class DataLoss(BaseModel):

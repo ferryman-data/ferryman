@@ -10,6 +10,7 @@ from ferryman.cli.client import ApiError
 from ferryman.cli.export import ExportError, _file_mark, _stem, _variable, documents, write
 from ferryman.cli.files import Document, load
 from ferryman.db.models.connection import Connection
+from tests.api.conftest import login
 
 PG = {"host": "db.internal", "dbname": "app", "user": "reader", "password": "hunter2"}
 AZURE = {"directory_id": "11111111-2222-3333-4444-555555555555", "client_id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"}
@@ -55,8 +56,9 @@ def _by_name(found: list[Document], kind: str) -> dict[str, Document]:
 
 
 @pytest.fixture
-def deployment(api, client):
-    # `api` signed `client` in as the admin: what the app would have made.
+def deployment(client, user):
+    # What the app would have made, as the admin.
+    login(client, user)
     role = _made(client.post("/roles", json={"name": "Analysts", "permissions": ["pipelines:view", "runs:view"]}))
     credential = _made(
         client.post(
@@ -66,7 +68,9 @@ def deployment(api, client):
     )
     crm = _connection(client, "crm", max_concurrent_runs=4, access_roles=["MEMBER", role["id"]])
     warehouse = _connection(client, "warehouse", roles=("destination",), config={**PG, "dbname": "dw", "port": 5433})
-    _connection(client, "both ways", roles=("source", "destination"), config={**PG, "dbname": "ops"}, access_roles=[])
+    both = _connection(
+        client, "both ways", roles=("source", "destination"), config={**PG, "dbname": "ops"}, access_roles=[]
+    )
     _connection(
         client,
         "azure",
@@ -92,7 +96,7 @@ def deployment(api, client):
         acknowledged_data_loss=[LOSS],
     )
     _made(client.post(f"/pipelines/{refunds['id']}/disable"))
-    return {"crm": crm, "warehouse": warehouse, "refunds": refunds, "role": role}
+    return {"crm": crm, "warehouse": warehouse, "both": both, "refunds": refunds, "role": role}
 
 
 def test_what_is_exported_is_read_back_as_the_same_documents(api, deployment, tmp_path):
