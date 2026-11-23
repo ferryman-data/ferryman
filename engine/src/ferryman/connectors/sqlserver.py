@@ -167,7 +167,9 @@ def schema_access(cursor, schema: str | None, *, create: bool) -> list[AccessChe
         return [AccessCheck(check, FAILED, detail, fix)]
     check = f"May read the tables in schema {schema}"
     grant = f"GRANT SELECT ON SCHEMA::{name} TO {who};"
-    if may_read:
+    # Each table it sees is asked: a DENY on a table outweighs a GRANT on its schema. The schema's
+    # own right decides only where there is no table to ask about.
+    if may_read and readable == visible:
         return [AccessCheck(check, PASSED)]
     if readable:
         tables = "1 table" if readable == 1 else f"{readable:,} tables"

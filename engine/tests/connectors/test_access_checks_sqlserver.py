@@ -156,3 +156,48 @@ def test_a_check_creates_nothing(mssql_config, login):
     _checks(AzureSqlDestination(), _as(mssql_config, name, schema="nowhere"))
 
     assert _objects(mssql_config) == before
+
+
+def test_a_source_denied_every_table_fails_though_it_may_read_the_schema(mssql_config, login):
+    # A DENY on a table outweighs a GRANT on its schema: what counts is each table. Another right
+    # keeps them in its sight: a table it is denied and holds nothing else on is hidden from it,
+    # and a schema of those looks empty (the test below).
+    name, src, _ = login
+    _admin(
+        mssql_config,
+        f"GRANT SELECT ON SCHEMA::{src} TO {name}",
+        f"DENY SELECT ON {src}.orders TO {name}",
+        f"DENY SELECT ON {src}.users TO {name}",
+        f"GRANT INSERT ON {src}.orders TO {name}",
+        f"GRANT INSERT ON {src}.users TO {name}",
+    )
+
+    (check,) = _checks(AzureSqlSource(), _as(mssql_config, name, schema=src))
+
+    assert check.outcome == "failed"
+    assert check.detail == f"{name} may not read any of the 2 tables it sees in schema {src}."
+
+
+def test_a_source_with_a_schema_it_may_read_and_no_tables_yet_passes(mssql_config, login):
+    name, _, dst = login
+    _admin(mssql_config, f"GRANT SELECT ON SCHEMA::{dst} TO {name}")
+
+    (check,) = _checks(AzureSqlSource(), _as(mssql_config, name, schema=dst))
+
+    assert (check.outcome, check.detail) == ("passed", None)
+
+
+def test_tables_denied_and_so_hidden_cannot_be_told_from_an_empty_schema(mssql_config, login):
+    # The check's limit, kept on record: SQL Server hides a table the user is denied, so the
+    # connection cannot ask about it. The pipeline's own check names the table when one is made.
+    name, src, _ = login
+    _admin(
+        mssql_config,
+        f"GRANT SELECT ON SCHEMA::{src} TO {name}",
+        f"DENY SELECT ON {src}.orders TO {name}",
+        f"DENY SELECT ON {src}.users TO {name}",
+    )
+
+    (check,) = _checks(AzureSqlSource(), _as(mssql_config, name, schema=src))
+
+    assert check.outcome == "passed"
