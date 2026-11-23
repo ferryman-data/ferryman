@@ -122,6 +122,27 @@ describe('ConnectionCheckDialog', () => {
     expect(screen.getByRole('status')).toHaveTextContent('The connection is saved, with a warning.')
   })
 
+  it('speaks of no save for a warning in Test, which saves nothing', async () => {
+    // Test on the list has no Save button, and the connection is saved already (Copilot's review
+    // of #490).
+    open({
+      readOnly: true,
+      onSave: undefined,
+      check: vi.fn().mockResolvedValue({
+        ok: true,
+        checks: [
+          {
+            ...passed('destination', 'May update and delete rows'),
+            outcome: 'warning',
+            detail: 'No DELETE.',
+          },
+        ],
+      }),
+    })
+    await screen.findByRole('listitem')
+    expect(screen.getByRole('status')).toHaveTextContent(/^Nothing failed\. There is a warning\.$/)
+  })
+
   it('says saved after the button too, and what could not be checked', async () => {
     const props = open({
       onSaved: vi.fn(),

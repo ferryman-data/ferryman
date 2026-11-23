@@ -122,7 +122,9 @@ export default function ConnectionCheckDialog({
               : result.checks.some((c) => c.outcome === 'warning')
                 ? saved
                   ? 'The connection is saved, with a warning.'
-                  : 'Nothing failed. Read the warning before you save.'
+                  : readOnly
+                    ? 'Nothing failed. There is a warning.'
+                    : 'Nothing failed. Read the warning before you save.'
                 : result.checks.some((c) => c.outcome === 'not_checked')
                   ? saved
                     ? 'The connection is saved. Some of it could not be checked.'
