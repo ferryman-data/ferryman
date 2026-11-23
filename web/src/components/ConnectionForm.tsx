@@ -13,7 +13,7 @@ import {
 } from '../api/client'
 import { PROVIDER_NAMES } from '../lib/cloud'
 import { MAX_CONCURRENT_RUNS } from '../lib/runs'
-import ConfirmDialog from './ConfirmDialog'
+import ConnectionCheckDialog from './ConnectionCheckDialog'
 import ConnectorIcon from './ConnectorIcon'
 import FieldHelp from './FieldHelp'
 import Segmented, { SEGMENTED_MAX } from './Segmented'
@@ -81,10 +81,13 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
     }
   }, [])
   // What a dry run said this edit restarts, waiting for confirmation; null when nothing is asked.
-  const [moving, setMoving] = useState<{ restarted: RestartedPipeline[]; body: ConnectionChange } | null>(
-    null,
-  )
-  const [moveError, setMoveError] = useState<string | null>(null)
+  // What Save has built and is checking before it is saved (#288): the body as the save sends it,
+  // and for an edit the pipelines its dry run said it restarts. The check dialog stands between
+  // the form and the save, and saves exactly this, whatever the fields say since.
+  const [checking, setChecking] = useState<{
+    body: ConnectionChange
+    restarted: RestartedPipeline[]
+  } | null>(null)
   const [pickerOpen, setPickerOpen] = useState(!existing)
   const [filter, setFilter] = useState('')
   const [role, setRole] = useState<Role>('source')
@@ -301,22 +304,12 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
         // confirmed (none, here), so one that would restart others is refused, not done.
         const preview = await api.updateConnection(existing.id, body, { dryRun: true })
         if (!mounted.current) return
-        if (preview.restarted.length > 0) {
-          setMoving({ restarted: preview.restarted, body })
-          return
-        }
-        onCreated(await api.updateConnection(existing.id, { ...body, confirmed_restarts: [] }))
+        setChecking({ body, restarted: preview.restarted })
       } else {
-        await api.createConnection({
-          name,
-          roles,
-          connector,
-          config: built,
-          access_roles,
-          max_concurrent_runs,
-          ...signInWith,
+        setChecking({
+          body: { name, roles, config: built, access_roles, max_concurrent_runs, ...signInWith },
+          restarted: [],
         })
-        onCreated()
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save connection')
@@ -325,23 +318,35 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
     }
   }
 
-  // Saves exactly what the dry run was asked about, whatever the fields say now, and only if it
+  // The check asks about exactly what the save will send: for an edit, the connection it edits,
+  // whose stored secrets the server uses as the save would.
+  const runCheck = () => {
+    const { body } = checking!
+    const signIn = 'cloud_credential_id' in body ? { cloud_credential_id: body.cloud_credential_id } : {}
+    return api.checkConnection(
+      editing && existing
+        ? { connection_id: existing.id, roles: body.roles, config: body.config, ...signIn }
+        : { connector, roles: body.roles, config: body.config, ...signIn },
+    )
+  }
+
+  // Saves exactly what was checked, whatever the fields say now, and for an edit only if it
   // still restarts exactly the pipelines named.
-  const confirmMove = async () => {
-    if (!existing || !moving) return
-    setMoveError(null)
-    setBusy(true)
-    try {
+  const saveChecked = async () => {
+    const { body, restarted } = checking!
+    if (editing && existing) {
       const saved = await api.updateConnection(existing.id, {
-        ...moving.body,
-        confirmed_restarts: moving.restarted.map((p) => p.id),
+        ...body,
+        confirmed_restarts: restarted.map((p) => p.id),
       })
-      setMoving(null)
+      if (!mounted.current) return
+      setChecking(null)
       onCreated(saved)
-    } catch (err) {
-      setMoveError(err instanceof Error ? err.message : 'Failed to save connection')
-    } finally {
-      setBusy(false)
+    } else {
+      await api.createConnection({ ...body, roles: body.roles!, connector })
+      if (!mounted.current) return
+      setChecking(null)
+      onCreated()
     }
   }
 
@@ -787,29 +792,41 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
           )}
         </>
       )}
-      {moving && (
-        <ConfirmDialog
-          title="Restart pipelines"
-          body="This change points the connection somewhere else. These pipelines will read everything again from the beginning, since what they read so far came from the old place:"
-          confirmLabel="Save and restart"
-          busy={busy}
-          error={moveError}
-          onConfirm={() => void confirmMove()}
-          onCancel={() => {
-            setMoving(null)
-            setMoveError(null)
-          }}
-        >
-          <ul>
-            {moving.restarted.map((p) => (
-              <li key={p.id}>
-                <strong>{p.name}</strong>: its {p.ends.join(' and ')} moves
-                {p.drops_slot && '; its replication slot on the old server is dropped'}
-                {p.deletes_missing && "; rows the new source doesn't have are deleted from its destination"}
-              </li>
-            ))}
-          </ul>
-        </ConfirmDialog>
+      {checking && (
+        <ConnectionCheckDialog
+          title={checking.restarted.length > 0 ? 'Restart pipelines' : 'Check connection'}
+          confirmLabel={
+            checking.restarted.length > 0
+              ? 'Save and restart'
+              : editing
+                ? 'Save changes'
+                : 'Create connection'
+          }
+          danger={checking.restarted.length > 0}
+          check={runCheck}
+          onSave={saveChecked}
+          onCancel={() => setChecking(null)}
+          warning={
+            checking.restarted.length > 0 ? (
+              <>
+                <p>
+                  This change points the connection somewhere else. These pipelines will read everything again
+                  from the beginning, since what they read so far came from the old place:
+                </p>
+                <ul>
+                  {checking.restarted.map((p) => (
+                    <li key={p.id}>
+                      <strong>{p.name}</strong>: its {p.ends.join(' and ')} moves
+                      {p.drops_slot && '; its replication slot on the old server is dropped'}
+                      {p.deletes_missing &&
+                        "; rows the new source doesn't have are deleted from its destination"}
+                    </li>
+                  ))}
+                </ul>
+              </>
+            ) : undefined
+          }
+        />
       )}
     </form>
   )

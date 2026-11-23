@@ -245,8 +245,24 @@ export interface AccessRole {
   name: string
 }
 
-export interface TestResult {
+// One thing a connection was checked for, as one of its roles (#288): that it connects, or what
+// its credentials were asked about. `fix` is a statement that grants what a failed one lacks.
+export interface AccessCheck {
+  role: ConnectionRole
+  check: string
+  outcome: 'passed' | 'failed' | 'not_checked'
+  detail: string | null
+  fix: string | null
+}
+
+// False when any check failed. One that could not be checked does not fail it.
+export interface ConnectionCheckResult {
   ok: boolean
+  checks: AccessCheck[]
+}
+
+export interface TestResult extends ConnectionCheckResult {
+  // The first thing that failed, in a line.
   error: string | null
 }
 
@@ -843,6 +859,15 @@ export const api = {
   connectionCloudCredentials: () => request<ConnectionCredential[]>('GET', '/connections/cloud-credentials'),
   deleteConnection: (id: string) => request<void>('DELETE', `/connections/${id}`),
   testConnection: (id: string) => request<TestResult>('POST', `/connections/${id}/test`),
+  // What a save would send, checked and not saved: a new connection's body, or an edit's with the
+  // connection it edits.
+  checkConnection: (body: {
+    connection_id?: string
+    connector?: string
+    roles?: ConnectionRole[]
+    config: Record<string, unknown>
+    cloud_credential_id?: string | null
+  }) => request<ConnectionCheckResult>('POST', '/connections/check', body),
   setConnectionStatus: (id: string, action: 'pause' | 'resume' | 'disable' | 'enable') =>
     request<Connection>('POST', `/connections/${id}/${action}`),
 

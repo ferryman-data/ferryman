@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { signInAs } from '../test/signIn'
 import { MemoryRouter } from 'react-router-dom'
 import Connections from './Connections'
-import { api, ApiError, type Connection, type ConnectorCatalogEntry } from '../api/client'
+import { api, ApiError, type Connection, type ConnectorCatalogEntry, type TestResult } from '../api/client'
 import { expectCardLabels } from '../test/cards'
 import { ToastProvider } from '../toast/ToastContext'
 
@@ -184,43 +184,83 @@ describe('Connections page', () => {
     await waitFor(() => expect(screen.getByText('No connections yet')).toBeInTheDocument())
   })
 
-  it('reports a passing connection test as a toast', async () => {
+  it('shows a test of a connection as its checks, in a dialog named for it', async () => {
     vi.spyOn(api, 'listConnections').mockResolvedValue([pg])
-    vi.spyOn(api, 'testConnection').mockResolvedValue({ ok: true, error: null })
-    renderPage()
-    await waitFor(() => expect(screen.getByText('localhost')).toBeInTheDocument())
-
-    fireEvent.click(screen.getByLabelText('Test localhost'))
-    expect(await screen.findByText('localhost: connected')).toBeInTheDocument()
-  })
-
-  it('reports a failing test with the server reason', async () => {
-    vi.spyOn(api, 'listConnections').mockResolvedValue([pg])
-    vi.spyOn(api, 'testConnection').mockResolvedValue({ ok: false, error: 'auth failed' })
-    renderPage()
-    await waitFor(() => expect(screen.getByText('localhost')).toBeInTheDocument())
-
-    fireEvent.click(screen.getByLabelText('Test localhost'))
-    expect(await screen.findByText('localhost: auth failed')).toBeInTheDocument()
-  })
-
-  it('shows a spinner and disables the button while testing', async () => {
-    vi.spyOn(api, 'listConnections').mockResolvedValue([pg])
-    let release: (v: { ok: boolean; error: null }) => void = () => {}
-    vi.spyOn(api, 'testConnection').mockImplementation(() => new Promise((r) => (release = r as never)))
-    renderPage()
-    await waitFor(() => expect(screen.getByText('localhost')).toBeInTheDocument())
-
-    fireEvent.click(screen.getByLabelText('Test localhost'))
-    await waitFor(() => {
-      const btn = screen.getByLabelText('Test localhost')
-      expect(btn).toBeDisabled()
-      expect(btn.className).toContain('busy')
-      expect(btn.querySelector('.spinner')).toBeTruthy()
+    const test = vi.spyOn(api, 'testConnection').mockResolvedValue({
+      ok: true,
+      error: null,
+      checks: [
+        { role: 'source', check: 'Connects', outcome: 'passed', detail: null, fix: null },
+        { role: 'source', check: 'May use schema src', outcome: 'passed', detail: null, fix: null },
+      ],
     })
+    renderPage()
+    await waitFor(() => expect(screen.getByText('localhost')).toBeInTheDocument())
 
-    release({ ok: true, error: null })
-    await waitFor(() => expect(screen.getByLabelText('Test localhost')).toBeEnabled())
+    fireEvent.click(screen.getByLabelText('Test localhost'))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Test localhost' })
+    expect(await within(dialog).findByText('May use schema src')).toBeInTheDocument()
+    expect(within(dialog).getByRole('status')).toHaveTextContent('Every check passed.')
+    expect(test).toHaveBeenCalledWith('c1')
+    // Nothing to save: only a Close.
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  it('shows what failed in a test, with why and the fix', async () => {
+    vi.spyOn(api, 'listConnections').mockResolvedValue([pg])
+    vi.spyOn(api, 'testConnection').mockResolvedValue({
+      ok: false,
+      error: 'May use schema src: app has no USAGE on schema src.',
+      checks: [
+        { role: 'source', check: 'Connects', outcome: 'passed', detail: null, fix: null },
+        {
+          role: 'source',
+          check: 'May use schema src',
+          outcome: 'failed',
+          detail: 'app has no USAGE on schema src.',
+          fix: 'GRANT USAGE ON SCHEMA "src" TO "app";',
+        },
+      ],
+    })
+    renderPage()
+    await waitFor(() => expect(screen.getByText('localhost')).toBeInTheDocument())
+
+    fireEvent.click(screen.getByLabelText('Test localhost'))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Test localhost' })
+    expect(await within(dialog).findByText('app has no USAGE on schema src.')).toBeInTheDocument()
+    expect(within(dialog).getByText('GRANT USAGE ON SCHEMA "src" TO "app";')).toBeInTheDocument()
+  })
+
+  it('says so in the dialog when the test could not be asked for', async () => {
+    vi.spyOn(api, 'listConnections').mockResolvedValue([pg])
+    vi.spyOn(api, 'testConnection').mockRejectedValue(new Error('gateway timeout'))
+    renderPage()
+    await waitFor(() => expect(screen.getByText('localhost')).toBeInTheDocument())
+
+    fireEvent.click(screen.getByLabelText('Test localhost'))
+
+    expect(await within(await screen.findByRole('dialog')).findByRole('alert')).toHaveTextContent(
+      'gateway timeout',
+    )
+  })
+
+  it('says it is checking while a test is out', async () => {
+    // The dialog, open over the list, is what says a test is running: the button had a spinner.
+    vi.spyOn(api, 'listConnections').mockResolvedValue([pg])
+    let release: (v: TestResult) => void = () => {}
+    vi.spyOn(api, 'testConnection').mockImplementation(() => new Promise((r) => (release = r)))
+    renderPage()
+    await waitFor(() => expect(screen.getByText('localhost')).toBeInTheDocument())
+
+    fireEvent.click(screen.getByLabelText('Test localhost'))
+    const dialog = await screen.findByRole('dialog', { name: 'Test localhost' })
+    expect(within(dialog).getByRole('status')).toHaveTextContent('Checking the connection…')
+
+    release({ ok: true, error: null, checks: [] })
+    await waitFor(() => expect(within(dialog).getByRole('status')).toHaveTextContent('Every check passed.'))
   })
 
   it('confirms before deleting, and only deletes on confirm', async () => {
