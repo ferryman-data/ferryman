@@ -405,3 +405,145 @@ def test_pausing_a_pipeline_still_leaves_a_manual_run_its_connection_holds(clien
     assert client.post(f"/pipelines/{p['id']}/pause").status_code == 200
 
     assert _run_status(client, manual) == "QUEUED"
+
+
+# --- what a held pipeline and its queued run answer ---
+
+
+@pytest.mark.parametrize("hold, state", [("pause", "PAUSED"), ("disable", "DISABLED")])
+def test_a_held_pipeline_says_which_connection_holds_it(hold, state, client, user):
+    login(client, user)
+    src, wh = _connections(client)
+    p = _pipeline(client, src["id"], wh["id"], "held")
+    assert p["held_by"] is None
+    assert client.post(f"/connections/{wh['id']}/{hold}").status_code == 200
+
+    want = {"connection_id": wh["id"], "connection_name": "wh", "state": state}
+    one = client.get(f"/pipelines/{p['id']}").json()
+    assert one["held_by"] == want
+    assert one["status"] == "ACTIVE", "the pipeline's own status is not the connection's"
+    assert client.get("/pipelines").json()[0]["held_by"] == want
+    flow = client.get("/flow").json()
+    assert [f["held_by"] for f in flow["pipelines"] if f["id"] == p["id"]] == [want]
+
+
+def test_a_held_pipeline_has_no_next_run(client, user):
+    login(client, user)
+    src, wh = _connections(client)
+    p = _pipeline(
+        client,
+        src["id"],
+        wh["id"],
+        "scheduled",
+        schedule_type="FIXED_INTERVAL",
+        schedule_config={"interval_seconds": 3600},
+    )
+    assert client.get(f"/pipelines/{p['id']}").json()["next_run"] is not None
+    assert client.post(f"/connections/{src['id']}/pause").status_code == 200
+
+    assert client.get(f"/pipelines/{p['id']}").json()["next_run"] is None
+    assert client.get("/pipelines").json()[0]["next_run"] is None
+
+    assert client.post(f"/connections/{src['id']}/resume").status_code == 200
+    assert client.get(f"/pipelines/{p['id']}").json()["next_run"] is not None
+
+
+@pytest.mark.parametrize("hold, reason", [("pause", "paused"), ("disable", "disabled")])
+def test_a_queued_run_says_it_waits_on_a_held_connection(hold, reason, client, user, api_engine):
+    login(client, user)
+    src, wh = _connections(client)
+    p = _pipeline(client, src["id"], wh["id"], "waiting")
+    run_id = _queued_run(api_engine, user.tenant_id, p["id"])
+    assert client.get(f"/runs/{run_id}").json()["waiting_on"] is None
+    assert client.post(f"/connections/{src['id']}/{hold}").status_code == 200
+
+    want = {"connection_id": src["id"], "connection_name": "prod-pg", "limit": None, "reason": reason}
+    assert client.get(f"/runs/{run_id}").json()["waiting_on"] == want
+    listed = {r["id"]: r for r in client.get("/runs").json()["items"]}
+    assert listed[run_id]["waiting_on"] == want
+
+
+def test_a_run_waiting_on_a_limit_says_so_as_its_reason(client, user, api_engine):
+    from ferryman.db.models.pipeline_run import PipelineRun
+    from ferryman.enums import RunStatus
+
+    login(client, user)
+    src = client.post("/connections", json={**_PG, "max_concurrent_runs": 1}).json()
+    wh = client.post("/connections", json=_WH).json()
+    first = _pipeline(client, src["id"], wh["id"], "first")
+    second = _pipeline(client, src["id"], wh["id"], "second", target_config={"table": "t2"})
+    running = _queued_run(api_engine, user.tenant_id, first["id"])
+    with Session(api_engine) as s:
+        s.get(PipelineRun, uuid.UUID(running)).status = RunStatus.RUNNING
+        s.commit()
+    waiting = _queued_run(api_engine, user.tenant_id, second["id"])
+
+    assert client.get(f"/runs/{waiting}").json()["waiting_on"] == {
+        "connection_id": src["id"],
+        "connection_name": "prod-pg",
+        "limit": 1,
+        "reason": "limit",
+    }
+
+
+def test_a_held_connection_is_named_before_a_full_one(client, user, api_engine):
+    from ferryman.db.models.pipeline_run import PipelineRun
+    from ferryman.enums import RunStatus
+
+    login(client, user)
+    src = client.post("/connections", json={**_PG, "max_concurrent_runs": 1}).json()
+    wh = client.post("/connections", json=_WH).json()
+    first = _pipeline(client, src["id"], wh["id"], "first")
+    second = _pipeline(client, src["id"], wh["id"], "second", target_config={"table": "t2"})
+    running = _queued_run(api_engine, user.tenant_id, first["id"])
+    with Session(api_engine) as s:
+        s.get(PipelineRun, uuid.UUID(running)).status = RunStatus.RUNNING
+        s.commit()
+    waiting = _queued_run(api_engine, user.tenant_id, second["id"])
+    assert client.post(f"/connections/{wh['id']}/pause").status_code == 200
+
+    on = client.get(f"/runs/{waiting}").json()["waiting_on"]
+
+    assert (on["connection_id"], on["reason"], on["limit"]) == (wh["id"], "paused", None)
+
+
+def test_a_retry_in_its_backoff_on_a_held_connection_says_it_waits_too(client, user, api_engine):
+    # Unlike a limit: the connection holds it whether or not its time has come.
+    login(client, user)
+    src, wh = _connections(client)
+    p = _pipeline(client, src["id"], wh["id"], "backing-off")
+    run_id = _queued_run(api_engine, user.tenant_id, p["id"], scheduled_ago=-3600)
+    assert client.post(f"/connections/{src['id']}/pause").status_code == 200
+
+    assert client.get(f"/runs/{run_id}").json()["waiting_on"]["reason"] == "paused"
+
+
+def test_a_run_in_progress_on_a_held_connection_waits_on_nothing(client, user, api_engine):
+    from ferryman.db.models.pipeline_run import PipelineRun
+    from ferryman.enums import RunStatus
+
+    login(client, user)
+    src, wh = _connections(client)
+    p = _pipeline(client, src["id"], wh["id"], "running")
+    run_id = _queued_run(api_engine, user.tenant_id, p["id"])
+    with Session(api_engine) as s:
+        s.get(PipelineRun, uuid.UUID(run_id)).status = RunStatus.RUNNING
+        s.commit()
+    assert client.post(f"/connections/{src['id']}/pause").status_code == 200
+
+    assert client.get(f"/runs/{run_id}").json()["waiting_on"] is None
+
+
+def test_without_pipelines_view_a_held_run_names_no_connection(client, new_client, user, api_engine):
+    login(client, user)
+    src, wh = _connections(client)
+    p = _pipeline(client, src["id"], wh["id"], "private")
+    run_id = _queued_run(api_engine, user.tenant_id, p["id"])
+    assert client.post(f"/connections/{src['id']}/pause").status_code == 200
+    made = client.post("/api-keys", json={"name": "runs only", "permissions": ["runs:view"]})
+    assert made.status_code == 201, made.text
+    bare = new_client(csrf=False)
+
+    on = bare.get(f"/runs/{run_id}", headers={"Authorization": f"Bearer {made.json()['token']}"}).json()["waiting_on"]
+
+    assert on == {"connection_id": None, "connection_name": None, "limit": None, "reason": "paused"}

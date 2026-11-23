@@ -853,7 +853,7 @@ def test_a_queued_run_on_a_full_connection_says_what_it_waits_on(client, user, a
     waiting = run()
     login(client, user)
 
-    want = {"connection_id": source_id, "connection_name": "Orders DB", "limit": 1}
+    want = {"connection_id": source_id, "connection_name": "Orders DB", "limit": 1, "reason": "limit"}
     assert _by_id(client)[waiting]["waiting_on"] == want
     assert client.get(f"/runs/{waiting}").json()["waiting_on"] == want
 
@@ -865,7 +865,7 @@ def test_a_run_waiting_on_its_destination_names_it(client, user, api_engine):
     waiting = run()
     login(client, user)
 
-    want = {"connection_id": destination_id, "connection_name": "Warehouse", "limit": 2}
+    want = {"connection_id": destination_id, "connection_name": "Warehouse", "limit": 2, "reason": "limit"}
     assert client.get(f"/runs/{waiting}").json()["waiting_on"] == want
 
 
@@ -927,7 +927,7 @@ def test_without_pipelines_view_the_connection_is_not_named(client, new_client, 
     key = {"Authorization": f"Bearer {token}"}
     bare = new_client(csrf=False)
 
-    want = {"connection_id": None, "connection_name": None, "limit": 1}
+    want = {"connection_id": None, "connection_name": None, "limit": 1, "reason": "limit"}
     assert bare.get(f"/runs/{waiting}", headers=key).json()["waiting_on"] == want
     listed = {r["id"]: r for r in bare.get("/runs", headers=key).json()["items"]}
     assert listed[waiting]["waiting_on"] == want
@@ -942,7 +942,12 @@ def test_run_now_on_a_full_connection_answers_with_what_it_waits_on(client, user
     r = client.post(f"/pipelines/{pipeline_id}/runs")
 
     assert r.status_code == 201, r.text
-    assert r.json()["waiting_on"] == {"connection_id": source_id, "connection_name": "Orders DB", "limit": 1}
+    assert r.json()["waiting_on"] == {
+        "connection_id": source_id,
+        "connection_name": "Orders DB",
+        "limit": 1,
+        "reason": "limit",
+    }
 
 
 def test_a_canceled_run_waits_on_nothing(client, user, api_engine):

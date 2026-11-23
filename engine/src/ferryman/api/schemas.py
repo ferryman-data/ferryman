@@ -361,6 +361,13 @@ class LastRunOut(BaseModel):
     completed_at: str | None
 
 
+class HeldByOut(BaseModel):
+    connection_id: str
+    connection_name: str
+    # PAUSED or DISABLED.
+    state: str
+
+
 class NextRunOut(BaseModel):
     at: str
     attempt: int
@@ -457,6 +464,9 @@ class PipelineOut(BaseModel):
     status: str
     last_run: LastRunOut | None = None
     next_run: NextRunOut | None = None
+    # The connection that holds it, when one of its two is paused or disabled (#484): nothing
+    # runs for it, though its own status says nothing of that. Null when neither is.
+    held_by: HeldByOut | None = None
     reads_from: PlaceOut | None = None
     writes_to: PlaceOut | None = None
     restart: RestartOut | None = None
@@ -468,10 +478,13 @@ class RunPage(BaseModel):
 
 
 class WaitingOnOut(BaseModel):
-    # The connection is null for a caller who may not see pipelines; the limit is always given.
+    # The connection is null for a caller who may not see pipelines; the reason is always given.
     connection_id: str | None
     connection_name: str | None
-    limit: int
+    # The connection's limit on runs at once, when that is the reason; else null.
+    limit: int | None
+    # limit | paused | disabled: the connection is full, or held (#484).
+    reason: str
 
 
 class RunOut(BaseModel):
@@ -512,6 +525,7 @@ class FlowPipelineOut(BaseModel):
     id: str
     name: str
     status: str
+    held_by: HeldByOut | None = None
     last_run: LastRunOut | None = None
     source_connection_id: str
     source_connection_name: str | None = None

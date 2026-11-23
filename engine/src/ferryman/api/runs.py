@@ -115,31 +115,42 @@ def _following_runs(session, runs) -> dict:
 
 
 def _waiting(session, runs, names: bool) -> dict:
-    # What each queued run of the page waits on, by run id: the first of its pipeline's connections
-    # (the source's first) already holding its limit. Only a run a worker could otherwise take: a
-    # retry in its backoff waits on its time, by the rule the worker claims by. The connection is
-    # named only for someone who may see pipelines; the limit alone still says why it waits.
+    # What each queued run of the page waits on, by run id, and why (`reason`):
+    # - `paused` or `disabled`: a connection of its pipeline is held (#484), due or not;
+    # - `limit`: the first of its connections (the source's first) already holding its limit, only
+    #   for a run a worker could otherwise take: a retry in its backoff waits on its time.
+    # A held connection comes before a full one. The connection is named only for someone who may
+    # see pipelines; the reason, and a limit, still say why it waits.
+    queued = [r for r in runs if r.status == RunStatus.QUEUED]
+    if not queued:
+        return {}
+
+    def on(connection, reason, limit=None) -> dict:
+        return {
+            "connection_id": str(connection.id) if names else None,
+            "connection_name": connection.name if names else None,
+            "limit": limit,
+            "reason": reason,
+        }
+
+    holding_now = holders(session, {r.pipeline_id for r in queued})
+    waiting = {
+        r.id: on(holding_now[r.pipeline_id], holding_now[r.pipeline_id].status.value.lower())
+        for r in queued
+        if r.pipeline_id in holding_now
+    }
     now = datetime.now(timezone.utc)
-    due = [
-        r for r in runs if r.status == RunStatus.QUEUED and (r.scheduled_for is None or _utc(r.scheduled_for) <= now)
-    ]
-    if not due:
-        return {}
-    connections = limited(session, {r.pipeline_id for r in due})
+    due = [r for r in queued if r.id not in waiting and (r.scheduled_for is None or _utc(r.scheduled_for) <= now)]
+    connections = limited(session, {r.pipeline_id for r in due}) if due else {}
     if not connections:
-        return {}
+        return waiting
     counts = held(session, {c.id for found in connections.values() for c in found})
-    waiting = {}
     for r in due:
         full = next(
             (c for c in connections.get(r.pipeline_id, []) if counts[c.id] >= cast(int, c.max_concurrent_runs)), None
         )
         if full is not None:
-            waiting[r.id] = {
-                "connection_id": str(full.id) if names else None,
-                "connection_name": full.name if names else None,
-                "limit": full.max_concurrent_runs,
-            }
+            waiting[r.id] = on(full, "limit", full.max_concurrent_runs)
     return waiting
 
 

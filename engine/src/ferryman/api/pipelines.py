@@ -15,7 +15,7 @@ from ferryman.api.connection_access import require_use
 from ferryman.api.places import assert_not_its_source, lock_database, others_writing, target_label
 from ferryman.api.queued import cancel_queued
 from ferryman.api.schemas import COLUMN_NAME
-from ferryman.connection_state import disabled_reason, run_is_held
+from ferryman.connection_state import disabled_reason, holders, run_is_held
 from ferryman.connectors.base import close_quietly
 from ferryman.connectors.registry import get_registry
 from ferryman.connectors.validation import (
@@ -357,8 +357,21 @@ def _places(session, pipelines) -> dict:
     return out
 
 
+def holding_connections(session, pipeline_ids) -> dict:
+    # The connection holding each held pipeline, as the answers give it. One query for a list.
+    return {
+        pipeline_id: {"connection_id": str(c.id), "connection_name": c.name, "state": c.status.value}
+        for pipeline_id, c in holders(session, list(pipeline_ids)).items()
+    }
+
+
 def _one(session, p) -> dict:
-    return _serialize(p, _latest_runs(session, [p.id]).get(p.id), *_places(session, [p])[p.id])
+    return _serialize(
+        p,
+        _latest_runs(session, [p.id]).get(p.id),
+        *_places(session, [p])[p.id],
+        held_by=holding_connections(session, [p.id]).get(p.id),
+    )
 
 
 def _serialize(
@@ -370,6 +383,8 @@ def _serialize(
     destination_connector=None,
     source_connection_name=None,
     destination_connection_name=None,
+    *,
+    held_by=None,
 ) -> dict:
     return {
         "id": str(p.id),
@@ -403,7 +418,9 @@ def _serialize(
         "data_loss_unacknowledged": p.data_loss_unacknowledged or [],
         "status": p.status.value,
         "last_run": _run_summary(last_run),
-        "next_run": _next_run(p, last_run),
+        # Nothing is queued for a pipeline its connection holds, whatever its schedule says.
+        "next_run": None if held_by else _next_run(p, last_run),
+        "held_by": held_by,
         "reads_from": reads_from,
         "writes_to": writes_to,
         "restart": p.restart_from,
@@ -625,7 +642,8 @@ def list_pipelines(session, tenant_id, status=None, name=None) -> list[dict]:
     rows = session.scalars(query).all()
     latest = _latest_runs(session, [p.id for p in rows])
     places = _places(session, rows)
-    return [_serialize(p, latest.get(p.id), *places[p.id]) for p in rows]
+    held = holding_connections(session, [p.id for p in rows])
+    return [_serialize(p, latest.get(p.id), *places[p.id], held_by=held.get(p.id)) for p in rows]
 
 
 def _pipeline(session, tenant_id, pipeline_id, lock=False) -> Pipeline:
