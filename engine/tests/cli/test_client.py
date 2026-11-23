@@ -133,3 +133,19 @@ def test_the_address_and_the_key_come_from_the_environment(environ, said):
 def test_a_path_is_added_to_the_address_whether_or_not_it_ends_in_a_slash(url):
     api = from_env({"FERRYMAN_URL": url, "FERRYMAN_API_KEY": KEY})
     assert str(api.url) == "https://ferryman.test/api/"
+
+
+def test_a_body_is_sent_as_json_with_the_key_and_its_query():
+    seen = []
+
+    def handler(request):
+        seen.append((request.method, str(request.url), request.headers["authorization"], request.content))
+        return httpx.Response(200, json={"ok": True})
+
+    api = _answering(handler)
+    assert api.post("pipelines/validate", {"a": 1}) == {"ok": True}
+    assert api.patch("connections/1", {"b": 2}, params={"dry_run": "true"}) == {"ok": True}
+    assert seen == [
+        ("POST", "https://ferryman.test/api/pipelines/validate", f"Bearer {KEY}", b'{"a":1}'),
+        ("PATCH", "https://ferryman.test/api/connections/1?dry_run=true", f"Bearer {KEY}", b'{"b":2}'),
+    ]
