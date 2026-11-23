@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.36.0](https://github.com/ferryman-data/ferryman/compare/v0.35.0...v0.36.0) (2026-11-23)
+
+
+### Features
+
+* a saved connection's check stays on screen, saying it saved, until it is closed ([2ffa044](https://github.com/ferryman-data/ferryman/commit/2ffa04476bdcd48d44f83e40ec51a3103ffdb2b0))
+
+
+### Bug fixes
+
+* an error inside a catalog card no longer sits against the card's edge ([aa293f4](https://github.com/ferryman-data/ferryman/commit/aa293f4e38c50025d86b7e02d75d4050cee2f5f6))
+* the saved dialog takes the focus when the button that saved is gone ([2e7b668](https://github.com/ferryman-data/ferryman/commit/2e7b668dcd5d317eecd722adb8467cd7e10b2c5b))
+
 ## [0.35.0](https://github.com/ferryman-data/ferryman/compare/v0.34.2...v0.35.0) (2026-11-23)
 
 
