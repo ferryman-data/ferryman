@@ -311,6 +311,18 @@ def set_status(session, actor: Principal, conn_id, action: str) -> dict:
     row.status = status
     if was_held and status == _ACTIVE:
         session.flush()
+        # Its pipelines are locked before who else holds them is read: two connections of one
+        # pipeline resumed at once each saw the other still held, uncommitted, and neither moved
+        # the SLA's start. The second now waits here for the first, and reads it as committed.
+        # Connection, then pipelines in id order, as an edit takes them.
+        _lock_pipelines(
+            session,
+            session.scalars(
+                select(Pipeline).where(
+                    or_(Pipeline.source_config_id == row.id, Pipeline.destination_config_id == row.id)
+                )
+            ).all(),
+        )
         # Their SLA counts from here, as a resumed pipeline's does: time held isn't lateness.
         # Only pipelines that are themselves active and that nothing else still holds.
         session.execute(
