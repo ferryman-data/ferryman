@@ -444,3 +444,4 @@ Notes:
 - **From Copilot's fourth review of #492** (2026-11-23), two remarks in its summary with no issue filed:
   - *A built-in tag on a value it can't read* (`!!int`, `!!float`, `!!timestamp`) raised Python's own error, which quotes the value, as a traceback. Whatever PyYAML raises that is not its own error is now "not valid YAML".
   - *A pipeline whose accepted losses number more than 1,000* exports a list the loader refuses, since the create body takes 1,000. Left: it is the API's limit on one request, and what to do past it (send them in parts, or raise the limit) is `apply`'s to decide, where the list is sent. Until then the loader says which pipeline and that the list is too long.
+- **From Copilot's fifth review of #492** (2026-11-23), a remark in its summary with no issue filed: the twice-written refusal named the key, and under a secret setting a key may be what someone typed for the secret. It says the line and not the key.

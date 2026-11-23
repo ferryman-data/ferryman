@@ -349,6 +349,7 @@ def test_yaml_that_does_not_parse_names_its_file_and_line_and_quotes_nothing(tmp
         ("password: !!timestamp hunter2", "not valid YAML"),
         ("password: !!binary hunter2~", "a tag (!) is not read"),
         ("? [hunter2]\n: x", "a key is not a plain value"),
+        ("password:\n  hunter2: 1\n  hunter2: 2", "a key is written twice"),
         ("password: hunter2: x", "not valid YAML"),
     ],
 )
@@ -362,7 +363,7 @@ def test_no_yaml_error_says_what_was_typed(tmp_path, line, problem):
 def test_a_key_written_twice_is_refused(tmp_path):
     text = dump(WAREHOUSE).replace("    host: db.internal\n", "    host: db.internal\n    host: db.other\n")
     path = _write(tmp_path, "one.yaml", text)
-    assert _problems(tmp_path) == [f"{path}: line 10: the key host is written twice"]
+    assert _problems(tmp_path) == [f"{path}: line 10: a key is written twice"]
 
 
 def test_a_file_that_is_not_text_is_said(tmp_path):

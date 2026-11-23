@@ -72,7 +72,7 @@ def _mapping(loader: yaml.SafeLoader, node: yaml.MappingNode) -> dict:
         except TypeError:
             raise _Refused(None, None, "a key is not a plain value", key_node.start_mark)
         if again:
-            raise _Refused(None, None, f"the key {key} is written twice", key_node.start_mark)
+            raise _Refused(None, None, "a key is written twice", key_node.start_mark)
         seen.add(key)
     return loader.construct_mapping(node, deep=True)
 
