@@ -44,18 +44,8 @@ def documents(api: Api) -> list[Document]:
     connections = _by_name(api.get_list("connections"))
     secrets = {row["name"]: _secrets(row) for row in connections}
     found = [_connection(row, roles, secrets[row["name"]]) for row in connections]
-    names = {row["name"] for row in connections}
-    for pipeline in (_pipeline(row) for row in _by_name(api.get_list("pipelines"))):
-        # Three requests are not one moment: a connection renamed or made between them would
-        # leave a pipeline naming one no file has.
-        for end, does in (("source", "reads from"), ("destination", "writes to")):
-            if pipeline.spec[end] not in names:
-                raise ExportError(
-                    f"Pipeline {pipeline.name} {does} {pipeline.spec[end]}, which was not among the "
-                    "connections read a moment before: the deployment changed meanwhile. Run the export again"
-                )
-        found.append(pipeline)
-    return found
+    names = {row["id"]: row["name"] for row in connections}
+    return found + [_pipeline(row, names) for row in _by_name(api.get_list("pipelines"))]
 
 
 def _by_name(rows: list[dict]) -> list[dict]:
@@ -109,12 +99,19 @@ def _connection(row: dict, roles: dict[str, str], secrets: list[str]) -> Documen
     return Document("Connection", row["name"], spec, _status(row))
 
 
-def _pipeline(row: dict) -> Document:
+def _pipeline(row: dict, connections: dict[str, str]) -> Document:
     spec: dict = {}
-    for end in ("source", "destination"):
-        name = row[f"{end}_connection_name"]
-        if name is None:
-            raise ExportError(f"Pipeline {row['name']}: the API did not name its {end} connection")
+    for end, does in (("source", "reads from"), ("destination", "writes to")):
+        # Three requests are not one moment. The connection is found by its id among those read,
+        # and must have the name the pipeline's answer gives it: a name that has since become
+        # another connection's would put this pipeline on that one's settings.
+        name, read_as = row[f"{end}_connection_name"], connections.get(row[f"{end}_connection_id"])
+        if name is None or name != read_as:
+            was = f"was {read_as} when the connections were read" if read_as else "was not among the connections read"
+            raise ExportError(
+                f"Pipeline {row['name']} {does} {name}, which {was} a moment before: "
+                "the deployment changed meanwhile. Run the export again"
+            )
         spec[end] = name
     for setting in _PIPELINE_SETTINGS:
         # What the API would fill in is left out: the file says what was chosen.

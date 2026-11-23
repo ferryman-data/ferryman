@@ -414,6 +414,33 @@ def test_a_connection_renamed_while_the_deployment_is_read_is_said(api, client, 
     with pytest.raises(ExportError) as refused:
         documents(api)
     assert str(refused.value) == (
-        "Pipeline orders reads from crm2, which was not among the connections read a moment before: "
+        "Pipeline orders reads from crm2, which was crm when the connections were read a moment before: "
+        "the deployment changed meanwhile. Run the export again"
+    )
+
+
+def test_a_name_passed_to_another_connection_while_the_deployment_is_read_is_said(api, client, monkeypatch):
+    # The pipeline's connection is found by its id among those read, never by a name that may
+    # since have become another connection's.
+    crm = _connection(client, "crm")
+    other = _connection(client, "other", config={**PG, "dbname": "elsewhere"})
+    _pipeline(
+        client, "orders", crm, _connection(client, "warehouse", roles=("destination",), config={**PG, "dbname": "dw"})
+    )
+    read = api.get_list
+
+    def swapping(path):
+        rows = read(path)
+        if path == "connections":
+            for made, name in ((crm, "between"), (other, "crm"), (crm, "other")):
+                stored = client.get(f"/connections/{made['id']}").json()
+                _made(client.patch(f"/connections/{made['id']}", json={"name": name, "config": stored["config"]}))
+        return rows
+
+    monkeypatch.setattr(api, "get_list", swapping)
+    with pytest.raises(ExportError) as refused:
+        documents(api)
+    assert str(refused.value) == (
+        "Pipeline orders reads from other, which was crm when the connections were read a moment before: "
         "the deployment changed meanwhile. Run the export again"
     )
