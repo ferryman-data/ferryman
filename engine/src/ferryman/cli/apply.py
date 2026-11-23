@@ -1,0 +1,359 @@
+import time
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from functools import partial
+from typing import Any
+
+from ferryman.api.schemas import PipelineCreate
+from ferryman.cli import bodies, export, plan
+from ferryman.cli.bodies import BodyError
+from ferryman.cli.client import Api, ApiError
+from ferryman.cli.files import Document
+from ferryman.cli.plan import Change, Plan, Work
+
+DONE, FAILED, SKIPPED, REFUSED = "done", "failed", "skipped", "refused"
+RESULTS = (DONE, FAILED, SKIPPED, REFUSED)
+
+# The actions that take an object from one status to another, as the API allows them
+# (connections._STATUS_ACTIONS, pipelines._TRANSITIONS): paused is two steps from disabled.
+_STEPS = {
+    ("ACTIVE", "PAUSED"): ("pause",),
+    ("ACTIVE", "DISABLED"): ("disable",),
+    ("PAUSED", "ACTIVE"): ("resume",),
+    ("PAUSED", "DISABLED"): ("disable",),
+    ("DISABLED", "ACTIVE"): ("enable",),
+    ("DISABLED", "PAUSED"): ("enable", "pause"),
+}
+# Where each action leaves an object.
+_LEAVES = {"pause": "PAUSED", "resume": "ACTIVE", "enable": "ACTIVE", "disable": "DISABLED"}
+_PATHS = {"Connection": "connections", "Pipeline": "pipelines"}
+_ENDS = ("source", "destination")
+# What a pipeline's edit never sends: its name goes by itself, and the rest is not an edit's.
+_NOT_SENT = {"name", "status", "acknowledged_data_loss", *_ENDS, "stream", "target_config"}
+_DID = {"create": "created", "replace": "replaced", "rename": "renamed", "update": "updated"}
+
+
+@dataclass
+class Options:
+    allow_restarts: bool = False
+    replace: bool = False
+    prune: bool = False
+    rotate_secrets: bool = False
+
+
+@dataclass
+class Outcome:
+    kind: str
+    name: str
+    # What was to be done: created, updated, renamed, replaced, status, deleted; or stopped.
+    did: str
+    result: str
+    detail: str = ""
+    # What the check before a save could not ask or warned of, and what the API warned of when
+    # it saved: said, and stops nothing.
+    notes: list[str] = field(default_factory=list)
+    # The secrets sent while it was done, struck from whatever is said of it. Emptied once it is.
+    sent: list[str] = field(default_factory=list, repr=False)
+
+
+def exit_code(outcomes: list[Outcome]) -> int:
+    return 0 if all(outcome.result == DONE for outcome in outcomes) else 1
+
+
+class _Stopped(Exception):
+    def __init__(self, result: str, detail: str) -> None:
+        super().__init__(detail)
+        self.result = result
+
+
+@dataclass
+class _Run:
+    api: Api
+    report: Callable[[Outcome], Any] | None
+    outcomes: list[Outcome] = field(default_factory=list)
+    # Objects that did not get as far as the files ask: nothing more is done to them, and
+    # nothing is built on a connection among them.
+    stopped: dict[tuple[str, str], str] = field(default_factory=dict)
+
+    def said(self, outcome: Outcome) -> None:
+        # Whatever is said of it, in the API's words or the check's, has what was sent struck.
+        sent = tuple(outcome.sent)
+        outcome.detail = plan.struck(outcome.detail, sent)
+        outcome.notes = [plan.struck(note, sent) for note in outcome.notes]
+        outcome.sent = []
+        self.outcomes.append(outcome)
+        if self.report is not None:
+            # As each is done: what was done is known even if what follows never ends.
+            self.report(outcome)
+
+    def attempt(self, kind: str, name: str, did: str, act: Callable[[Outcome], None]) -> None:
+        outcome = Outcome(kind, name, did, DONE)
+        try:
+            act(outcome)
+        except _Stopped as exc:
+            outcome.result, outcome.detail = exc.result, str(exc)
+        except BodyError as exc:
+            outcome.result, outcome.detail = FAILED, str(exc)
+        except ApiError as exc:
+            outcome.result, outcome.detail = FAILED, exc.detail or str(exc)
+        self.said(outcome)
+        if outcome.result != DONE:
+            self.stopped[(kind, name)] = "was not made" if did == "created" else "was not changed"
+
+    def read_again(self, after: str, read: Callable[[], Any]) -> Any:
+        try:
+            return read()
+        except (ApiError, export.ExportError) as exc:
+            detail = f"the deployment could not be read again: {exc}. What is above was done"
+            self.said(Outcome("Apply", after, "stopped", FAILED, detail))
+            return None
+
+
+def run(
+    planned: Plan,
+    documents: list[Document],
+    api: Api,
+    environ: Mapping[str, str],
+    options: Options,
+    *,
+    wait: Callable[[float], Any] = time.sleep,
+    report: Callable[[Outcome], Any] | None = None,
+) -> list[Outcome]:
+    going = _Run(api, report)
+    # Connections first: pipelines are made on them. One the files take out of disabled or
+    # paused is made active here, since nothing is made on a disabled one; a status other than
+    # active is set at the end.
+    for change, work in _of(planned, "Connection"):
+        document = work.document
+        if document is None:
+            continue
+        if change.action in ("create", "update", "rename"):
+            act = partial(_connection, api, change, work, environ, options, wait)
+            going.attempt("Connection", document.name, _DID[change.action], act)
+        back = [d for d in change.differences if d.setting == "status" and d.old != "ACTIVE" and d.new != "DISABLED"]
+        if back and ("Connection", document.name) not in going.stopped and work.found is not None:
+            act = partial(_status, api, "Connection", work.found[1]["id"], back[0].old, "ACTIVE")
+            going.attempt("Connection", document.name, "status", act)
+
+    # The pipelines are planned again, now that their connections are as the files have them:
+    # one that could not be pre-flighted before can be now.
+    second = going.read_again("after the connections", partial(plan.build, documents, api, environ))
+    if second is None:
+        return going.outcomes
+    for change, work in _of(second, "Pipeline"):
+        document = work.document
+        if document is None or change.action not in ("create", "replace", "update", "rename"):
+            continue
+        act = partial(_pipeline, api, change, work, document, options, going.stopped)
+        going.attempt("Pipeline", document.name, _DID[change.action], act)
+
+    # Statuses last, from the deployment as it now is: a paused or disabled connection is made
+    # active, has its pipelines made, and is then set as the files have it.
+    snapshot = going.read_again("after the pipelines", partial(export.snapshot, api))
+    if snapshot is None:
+        return going.outcomes
+    now = {(found.kind, found.name): (found, row) for found, row in snapshot}
+    for document in sorted(documents, key=lambda d: (d.kind, d.name)):
+        key = (document.kind, document.name)
+        if document.status is None or key in going.stopped or key not in now:
+            continue
+        found, row = now[key]
+        current = found.status or "ACTIVE"
+        if current != document.status:
+            act = partial(_status, api, document.kind, row["id"], current, document.status)
+            going.attempt(document.kind, document.name, "status", act)
+
+    if options.prune:
+        _prune(going, documents, now)
+    return going.outcomes
+
+
+def _of(planned: Plan, kind: str) -> list[tuple[Change, Work]]:
+    pairs = [(change, work) for change, work in zip(planned.changes, planned.work) if change.kind == kind]
+    return sorted(pairs, key=lambda pair: pair[0].name)
+
+
+def _warned(answer: Any, outcome: Outcome) -> None:
+    # What a save or a delete could not clean up after itself (a replication slot, a staging
+    # table): the API says so beside its answer.
+    if isinstance(answer, dict):
+        outcome.notes += [str(warning) for warning in answer.get("warnings") or []]
+
+
+def _checked(api: Api, body: dict, wait: Callable[[float], Any], outcome: Outcome) -> None:
+    # As the app does before every save (#288). The one place apply waits: the check is limited
+    # to so many a minute for a key.
+    while True:
+        try:
+            answer = api.post("connections/check", body)
+            break
+        except ApiError as exc:
+            if exc.status != 429 or exc.retry_after is None:
+                raise
+            wait(exc.retry_after)
+    checks = [c for c in (answer.get("checks") or []) if isinstance(c, dict)] if isinstance(answer, dict) else []
+    said = [
+        f"as a {check.get('role')}, {check.get('check')}" + (f": {check['detail']}" if check.get("detail") else "")
+        for check in checks
+    ]
+    failed = [text for text, check in zip(said, checks) if check.get("outcome") == "failed"]
+    if failed or not (isinstance(answer, dict) and answer.get("ok")):
+        raise _Stopped(FAILED, "its check failed: " + ("; ".join(failed) or "the API did not say why"))
+    outcome.notes += [
+        f"{check['outcome'].replace('_', ' ')}: {text}"
+        for text, check in zip(said, checks)
+        if check.get("outcome") in ("not_checked", "warning")
+    ]
+
+
+def _connection(
+    api: Api,
+    change: Change,
+    work: Work,
+    environ: Mapping[str, str],
+    options: Options,
+    wait: Callable[[float], Any],
+    outcome: Outcome,
+) -> None:
+    document = work.document
+    if document is None:
+        return
+    secrets = bodies.secrets_of(document)
+    if change.action == "create":
+        body = bodies.connection_body(document, work.lookups, environ)
+        # Only the secrets: its host and its user are not struck from what the API says.
+        outcome.sent += [body["config"][setting] for setting in secrets if isinstance(body["config"][setting], str)]
+        _checked(
+            api, {key: body[key] for key in ("connector", "roles", "config", "cloud_credential_id")}, wait, outcome
+        )
+        api.post("connections", body)
+        return
+    if work.found is None:
+        return
+    row = work.found[1]
+    if change.restarts and not options.allow_restarts:
+        names = ", ".join(restart["name"] for restart in change.restarts)
+        raise _Stopped(REFUSED, f"it would restart {names}: pass --allow-restarts")
+    body = bodies.connection_body(document, work.lookups, environ, stored=row["config"], send=work.send, drop=work.drop)
+    del body["connector"]
+    outcome.sent += [body["config"][setting] for setting in work.send if isinstance(body["config"].get(setting), str)]
+    check = {key: body[key] for key in ("roles", "config", "cloud_credential_id")}
+    _checked(api, {**check, "connection_id": row["id"]}, wait, outcome)
+    # Exactly the pipelines the plan showed: were the server to name another now, it refuses.
+    body["confirmed_restarts"] = [restart["id"] for restart in change.restarts]
+    _warned(api.patch(f"connections/{row['id']}", body), outcome)
+
+
+def _status(api: Api, kind: str, object_id: str, current: str, wanted: str, outcome: Outcome) -> None:
+    at = current
+    for step in _STEPS.get((current, wanted), ()):
+        try:
+            api.post(f"{_PATHS[kind]}/{object_id}/{step}", {})
+        except ApiError as exc:
+            if at == current:
+                raise
+            # Half way: it is not as it was, and not as the files have it.
+            said = exc.detail or str(exc)
+            where = f"it is now {at.lower()}, where it was {current.lower()} and was to be {wanted.lower()}"
+            raise _Stopped(FAILED, f"{where}: {said}") from None
+        at = _LEAVES[step]
+
+
+def _pipeline(
+    api: Api,
+    change: Change,
+    work: Work,
+    document: Document,
+    options: Options,
+    stopped: dict[tuple[str, str], str],
+    outcome: Outcome,
+) -> None:
+    for end in _ENDS:
+        why = stopped.get(("Connection", document.spec[end]))
+        if why is not None:
+            raise _Stopped(SKIPPED, f"its {end}, {document.spec[end]}, {why}")
+    if change.errors:
+        raise _Stopped(FAILED, "; ".join(change.errors))
+    if change.action in ("create", "replace"):
+        _made(api, change, work, document, options, outcome)
+        return
+    if work.found is None:
+        return
+    stored, row = work.found
+    settings = {difference.setting.split(".")[0] for difference in change.differences}
+    body: dict[str, Any] = {}
+    if "name" in settings:
+        body["name"] = document.name
+    for setting in sorted(settings - _NOT_SENT):
+        default = PipelineCreate.model_fields[setting].get_default(call_default_factory=True)
+        body[setting] = document.spec.get(setting, default)
+    if "read_config" in body:
+        # With the fixed read settings the document leaves out, which the API keeps.
+        read = plan.kept_read(document.spec.get("read_config"), stored.spec.get("read_config"), work.editable)
+        body["read_config"] = read
+    if body:
+        api.patch(f"pipelines/{row['id']}", body)
+    if change.accepts:
+        api.post(f"pipelines/{row['id']}/data-loss/acknowledge", {"losses": change.accepts})
+
+
+def _made(api: Api, change: Change, work: Work, document: Document, options: Options, outcome: Outcome) -> None:
+    body = bodies.pipeline_body(document, work.lookups)
+    # A new pipeline is active. One the files pause or disable is set so at once, and a replaced
+    # one whose status the files do not manage is set back as it was: left active until the
+    # statuses are set, it would be queued, and run from the beginning.
+    wanted = document.status or "ACTIVE"
+    if change.action == "replace":
+        if not options.replace:
+            raise _Stopped(REFUSED, "it would be deleted and made again, from the beginning: pass --replace")
+        if change.unchecked:
+            # Whether it can be made again is not known, and its delete is not taken back.
+            why = "; ".join(change.unchecked)
+            raise _Stopped(REFUSED, f"it is not deleted while its pre-flight cannot be checked: {why}")
+        if work.found is not None:
+            if document.status is None:
+                wanted = work.found[0].status or "ACTIVE"
+            _warned(api.delete(f"pipelines/{work.found[1]['id']}"), outcome)
+    try:
+        made = api.post("pipelines", body)
+    except ApiError as exc:
+        if change.action != "replace":
+            raise
+        said = exc.detail or str(exc)
+        raise _Stopped(FAILED, f"it was deleted and could not be made again: {said}") from None
+    if wanted == "ACTIVE":
+        return
+    made_id = made.get("id") if isinstance(made, dict) else None
+    try:
+        if made_id is None:
+            raise ApiError("the API did not say which pipeline it made")
+        _status(api, "Pipeline", made_id, "ACTIVE", wanted, outcome)
+    except ApiError as exc:
+        said = exc.detail or str(exc)
+        raise _Stopped(FAILED, f"it was made, and is active where it was to be {wanted.lower()}: {said}") from None
+
+
+def _prune(going: _Run, documents: list[Document], now: dict[tuple[str, str], tuple[Document, dict]]) -> None:
+    # What the deployment has and no file does. Never one a file says it was renamed from: were
+    # the rename not made, the object would still be there under its old name.
+    named = {(d.kind, d.name) for d in documents} | {(d.kind, d.previously) for d in documents if d.previously}
+    unmanaged = sorted(key for key in now if key not in named)
+    for kind, name in unmanaged:
+        if kind == "Pipeline":
+            act = partial(_delete, going.api, f"pipelines/{now[(kind, name)][1]['id']}")
+            going.attempt(kind, name, "deleted", act)
+    pipelines = [d for d in documents if d.kind == "Pipeline"]
+    for kind, name in unmanaged:
+        if kind != "Connection":
+            continue
+        using = sorted(d.name for d in pipelines if name in (d.spec["source"], d.spec["destination"]))
+        if using:
+            detail = f"pipelines in the files use it: {', '.join(using)}"
+            going.said(Outcome(kind, name, "deleted", SKIPPED, detail))
+            continue
+        act = partial(_delete, going.api, f"connections/{now[(kind, name)][1]['id']}")
+        going.attempt(kind, name, "deleted", act)
+
+
+def _delete(api: Api, path: str, outcome: Outcome) -> None:
+    _warned(api.delete(path), outcome)

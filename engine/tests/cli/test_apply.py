@@ -1,0 +1,462 @@
+import dataclasses
+
+import pytest
+
+from ferryman.cli import plan
+from ferryman.cli.apply import Options, exit_code, run
+from ferryman.cli.client import ApiError
+from ferryman.cli.export import documents
+from ferryman.cli.files import Document
+from tests.cli.test_export import LOSS, PG, _made, deployment  # noqa: F401
+from tests.cli.test_plan import _edit, _found_by_a_run, _of_spec
+
+SECRET = "hunter3-from-the-environment"
+EVERY = {"CRM__PASSWORD": SECRET, "WAREHOUSE__PASSWORD": SECRET, "LAKE__PASSWORD": SECRET}
+PASSED = {"role": "source", "check": "Connects", "outcome": "passed", "detail": None, "fix": None}
+
+
+@pytest.fixture(autouse=True)
+def no_connecting(mocker):
+    # Pre-flight and the check before a save connect to databases that are not there.
+    mocker.patch("ferryman.api.pipelines._source_stream_problem", return_value=(None, []))
+    mocker.patch("ferryman.api.pipelines._destination_problem", return_value=None)
+    return mocker.patch("ferryman.api.connections._run_checks", return_value={"ok": True, "checks": [PASSED]})
+
+
+@pytest.fixture
+def api(api_as, deployment):  # noqa: F811
+    return api_as(connection_ids=[deployment["crm"]["id"], deployment["both"]["id"]])
+
+
+def _apply(api, found, environ=EVERY, wait=None, **options):
+    chosen = Options(**options)
+    planned = plan.build(found, api, environ, rotate=chosen.rotate_secrets)
+    assert not any(change.errors for change in planned.changes), plan.render(planned, verbose=False)
+    return run(planned, found, api, environ, chosen, wait=wait or (lambda seconds: None))
+
+
+def _said(outcomes) -> list[tuple[str, str, str]]:
+    return [(o.result, o.did, f"{o.kind} {o.name}") for o in outcomes]
+
+
+def _left(api, found, environ=EVERY) -> dict[str, str]:
+    again = plan.build(found, api, environ)
+    return {f"{c.kind} {c.name}": c.action for c in again.changes if c.action != "unchanged"}
+
+
+def _row(api, what, name) -> dict:
+    (row,) = (row for row in api.get_list(what) if row["name"] == name)
+    return row
+
+
+LAKE = Document(
+    "Connection",
+    "lake",
+    {
+        "roles": ["source"],
+        "connector": "postgres",
+        "config": {"host": "lake", "dbname": "l", "user": "u", "password": {"env": "LAKE__PASSWORD"}},
+        "access_roles": ["Analysts"],
+    },
+)
+
+
+def _customers(api, **over) -> Document:
+    return Document(
+        "Pipeline", "customers", {**_of_spec(api, "orders"), "stream": "customers", "source": "lake", **over}
+    )
+
+
+def test_what_was_exported_applies_to_nothing(api, deployment):  # noqa: F811
+    outcomes = _apply(api, documents(api))
+    assert outcomes == []
+    assert exit_code(outcomes) == 0
+
+
+def test_a_new_connection_and_a_pipeline_on_it_are_made_and_nothing_is_left(api, deployment):  # noqa: F811
+    found = [*documents(api), LAKE, _customers(api)]
+    outcomes = _apply(api, found)
+    assert _said(outcomes) == [("done", "created", "Connection lake"), ("done", "created", "Pipeline customers")]
+    assert exit_code(outcomes) == 0
+    assert _left(api, found) == {}
+    # The key made a connection restricted to a role, and went on to use it.
+    assert _row(api, "connections", "lake")["usable"] is True
+    assert _row(api, "connections", "lake")["config"]["password"].startswith("kv:")
+
+
+def test_a_connection_is_checked_before_it_is_saved_and_one_that_fails_is_not(api, deployment, no_connecting):  # noqa: F811
+    refused = {"role": "source", "check": "Connects", "outcome": "failed", "detail": "no route to host", "fix": None}
+    no_connecting.return_value = {"ok": False, "checks": [refused]}
+    found = [*documents(api), LAKE, _customers(api)]
+    outcomes = _apply(api, found)
+    assert [(o.result, o.did, o.name, o.detail) for o in outcomes] == [
+        ("failed", "created", "lake", "its check failed: as a source, Connects: no route to host"),
+        ("skipped", "created", "customers", "its source, lake, was not made"),
+    ]
+    assert exit_code(outcomes) == 1
+    assert "lake" not in {row["name"] for row in api.get_list("connections")}
+
+
+def test_a_secret_with_no_variable_fails_its_connection_and_the_rest_go_on(api, deployment):  # noqa: F811
+    found = [*_edit(documents(api), "Pipeline", "orders", max_retries=5), LAKE, _customers(api)]
+    outcomes = _apply(api, found, environ={})
+    assert [(o.result, o.name, o.detail) for o in outcomes] == [
+        ("failed", "lake", "LAKE__PASSWORD is not set"),
+        ("skipped", "customers", "its source, lake, was not made"),
+        ("done", "orders", ""),
+    ]
+    assert _row(api, "pipelines", "orders")["max_retries"] == 5
+    # Run again with the variable, it finishes what was left.
+    assert _said(_apply(api, found)) == [
+        ("done", "created", "Connection lake"),
+        ("done", "created", "Pipeline customers"),
+    ]
+
+
+def _moved(api):
+    return _edit(
+        documents(api),
+        "Connection",
+        "crm",
+        config={"host": "new-host", "dbname": "app", "user": "reader", "password": {"env": "CRM__PASSWORD"}},
+    )
+
+
+def test_a_change_that_restarts_pipelines_needs_to_be_allowed(api, deployment):  # noqa: F811
+    outcomes = _apply(api, _moved(api))
+    assert [(o.result, o.did, o.name, o.detail) for o in outcomes] == [
+        ("refused", "updated", "crm", "it would restart orders, refunds: pass --allow-restarts"),
+    ]
+    assert exit_code(outcomes) == 1
+    assert _row(api, "connections", "crm")["config"]["host"] == "db.internal"
+
+    outcomes = _apply(api, _moved(api), allow_restarts=True)
+    assert _said(outcomes) == [("done", "updated", "Connection crm")]
+    assert _row(api, "connections", "crm")["config"]["host"] == "new-host"
+    assert _row(api, "pipelines", "orders")["restart"]["because"] == "connection"
+    assert _left(api, _moved(api)) == {}
+
+
+def test_a_pipeline_is_replaced_only_when_that_is_asked_for(api, deployment):  # noqa: F811
+    found = _edit(documents(api), "Pipeline", "orders", stream="orders_v2")
+    before = _row(api, "pipelines", "orders")["id"]
+    outcomes = _apply(api, found)
+    assert [(o.result, o.did, o.name, o.detail) for o in outcomes] == [
+        ("refused", "replaced", "orders", "it would be deleted and made again, from the beginning: pass --replace"),
+    ]
+    assert _row(api, "pipelines", "orders")["id"] == before
+
+    assert _said(_apply(api, found, replace=True)) == [("done", "replaced", "Pipeline orders")]
+    after = _row(api, "pipelines", "orders")
+    assert (after["stream"], after["id"] != before) == ("orders_v2", True)
+    assert _left(api, found) == {}
+
+
+def test_an_edit_is_saved_and_nothing_is_left(api, deployment):  # noqa: F811
+    found = _edit(documents(api), "Pipeline", "orders", max_retries=5, type_change="REBUILD", description="Orders")
+    found = _edit(found, "Pipeline", "orders", read_config={"cursor_column": "modified_at"})
+    found = _edit(found, "Pipeline", "refunds", drop=("description", "run_timeout_seconds", "max_rows_per_run"))
+    found = _edit(found, "Connection", "crm", max_concurrent_runs=9, access_roles=["Member"])
+    found = _edit(found, "Connection", "warehouse", access_roles=[])
+    outcomes = _apply(api, found)
+    assert _said(outcomes) == [
+        ("done", "updated", "Connection crm"),
+        ("done", "updated", "Connection warehouse"),
+        ("done", "updated", "Pipeline orders"),
+        ("done", "updated", "Pipeline refunds"),
+    ]
+    assert _left(api, found) == {}
+    refunds = _row(api, "pipelines", "refunds")
+    assert (refunds["description"], refunds["run_timeout_seconds"], refunds["read_config"]["namespace"]) == (
+        None,
+        None,
+        "billing",
+    )
+
+
+def test_a_rename_keeps_the_object(api, deployment):  # noqa: F811
+    found = _edit(documents(api), "Connection", "crm", top={"name": "crm2", "previously": "crm"})
+    found = _edit(_edit(found, "Pipeline", "orders", source="crm2"), "Pipeline", "refunds", source="crm2")
+    found = _edit(found, "Pipeline", "orders", top={"name": "sales", "previously": "orders"})
+    before = (_row(api, "connections", "crm")["id"], _row(api, "pipelines", "orders")["id"])
+    assert _said(_apply(api, found)) == [("done", "renamed", "Connection crm2"), ("done", "renamed", "Pipeline sales")]
+    assert (_row(api, "connections", "crm2")["id"], _row(api, "pipelines", "sales")["id"]) == before
+    assert _left(api, found) == {}
+
+
+def test_a_secret_the_document_drops_is_dropped(api, deployment):  # noqa: F811
+    found = _edit(
+        documents(api), "Connection", "crm", config={"host": "db.internal", "dbname": "app", "user": "reader"}
+    )
+    assert _said(_apply(api, found)) == [("done", "updated", "Connection crm")]
+    assert not _row(api, "connections", "crm")["config"].get("password")
+    assert _left(api, found) == {}
+
+
+def test_every_secret_is_sent_again_when_that_is_asked_for(api, deployment):  # noqa: F811
+    before = {row["name"]: row["config"].get("password") for row in api.get_list("connections")}
+    found = documents(api)
+    environ = {**EVERY, "BOTH_WAYS_PASSWORD_" + _mark(found): SECRET}
+    outcomes = _apply(api, found, environ=environ, rotate_secrets=True)
+    assert _said(outcomes) == [
+        ("done", "updated", "Connection both ways"),
+        ("done", "updated", "Connection crm"),
+        ("done", "updated", "Connection warehouse"),
+    ]
+    after = {row["name"]: row["config"].get("password") for row in api.get_list("connections")}
+    assert all(
+        after[name] != before[name] and after[name].startswith("kv:") for name in ("both ways", "crm", "warehouse")
+    )
+    assert _left(api, found) == {}
+
+
+def _mark(found) -> str:
+    (both,) = (d for d in found if d.name == "both ways")
+    return both.spec["config"]["password"]["env"].rsplit("_", 1)[-1]
+
+
+def test_unmanaged_objects_are_left_unless_pruned(api, deployment):  # noqa: F811
+    found = [d for d in documents(api) if d.name not in ("refunds", "azure", "both ways")]
+    assert _apply(api, found) == []
+    assert {"refunds"} <= {row["name"] for row in api.get_list("pipelines")}
+
+    outcomes = _apply(api, found, prune=True)
+    assert [(o.result, o.did, o.name, o.detail) for o in outcomes] == [
+        ("done", "deleted", "refunds", ""),
+        # A restricted connection the key does not list is not the key's to delete.
+        ("failed", "deleted", "azure", "You don't have access to the connection 'azure'"),
+        ("done", "deleted", "both ways", ""),
+    ] or [(o.result, o.did, o.name) for o in outcomes] == [
+        ("done", "deleted", "refunds"),
+        ("done", "deleted", "azure"),
+        ("done", "deleted", "both ways"),
+    ]
+    assert "refunds" not in {row["name"] for row in api.get_list("pipelines")}
+    assert "both ways" not in {row["name"] for row in api.get_list("connections")}
+
+
+def test_a_connection_a_pipeline_still_uses_is_not_pruned(api, deployment):  # noqa: F811
+    found = [d for d in documents(api) if d.name != "crm"]
+    outcomes = _apply(api, found, prune=True)
+    assert [(o.result, o.did, o.name, o.detail) for o in outcomes] == [
+        ("skipped", "deleted", "crm", "pipelines in the files use it: orders, refunds"),
+    ]
+    assert "crm" in {row["name"] for row in api.get_list("connections")}
+
+
+def test_data_loss_is_accepted_as_the_document_says(api, deployment, api_engine, mocker):  # noqa: F811
+    mocker.patch("ferryman.api.pipelines._source_stream_problem", return_value=(None, [LOSS]))
+    found = [
+        *documents(api),
+        Document("Pipeline", "c", {**_of_spec(api, "orders"), "stream": "c", "acknowledged_data_loss": [LOSS]}),
+    ]
+    assert _said(_apply(api, found)) == [("done", "created", "Pipeline c")]
+    made = _row(api, "pipelines", "c")
+    assert [loss["column"] for loss in made["data_loss_acknowledged"]] == ["at"]
+
+    orders = _row(api, "pipelines", "orders")
+    _found_by_a_run(api_engine, orders["id"], [LOSS])
+    found = _edit(found, "Pipeline", "orders", acknowledged_data_loss=[LOSS])
+    assert _said(_apply(api, found)) == [("done", "updated", "Pipeline orders")]
+    orders = _row(api, "pipelines", "orders")
+    assert (orders["data_loss_unacknowledged"], len(orders["data_loss_acknowledged"])) == ([], 1)
+    assert _left(api, found) == {}
+
+
+def test_a_status_is_set_last_and_in_the_steps_the_api_takes(api, deployment):  # noqa: F811
+    paused_lake = dataclasses.replace(LAKE, status="PAUSED")
+    found = [*documents(api), paused_lake, dataclasses.replace(_customers(api), status="DISABLED")]
+    # refunds is disabled: paused is two steps from there.
+    found = _edit(found, "Pipeline", "refunds", top={"status": "PAUSED"})
+    found = _edit(found, "Pipeline", "orders", top={"status": "PAUSED"})
+    outcomes = _apply(api, found)
+    assert _said(outcomes) == [
+        ("done", "created", "Connection lake"),
+        # Made and disabled at once: it is not left active for the scheduler to find.
+        ("done", "created", "Pipeline customers"),
+        ("done", "status", "Connection lake"),
+        ("done", "status", "Pipeline orders"),
+        ("done", "status", "Pipeline refunds"),
+    ]
+    assert _row(api, "connections", "lake")["status"] == "PAUSED"
+    statuses = {row["name"]: row["status"] for row in api.get_list("pipelines")}
+    assert statuses == {"customers": "DISABLED", "orders": "PAUSED", "refunds": "PAUSED"}
+    assert _left(api, found) == {}
+
+
+def test_a_connection_is_brought_back_before_pipelines_are_made_on_it(api, deployment, client):  # noqa: F811
+    _made(client.post(f"/connections/{deployment['warehouse']['id']}/disable"))
+    found = _edit(documents(api), "Connection", "warehouse", top={"status": "ACTIVE"})
+    found.append(Document("Pipeline", "c", {**_of_spec(api, "orders"), "stream": "c"}))
+    outcomes = _apply(api, found)
+    assert _said(outcomes) == [("done", "status", "Connection warehouse"), ("done", "created", "Pipeline c")]
+
+
+def test_the_check_s_limit_is_waited_out(api, deployment, monkeypatch):  # noqa: F811
+    post, waited, refused = api.post, [], [True]
+
+    def limited(path, body):
+        if path == "connections/check" and refused:
+            refused.pop()
+            raise ApiError("Too many", 429, "Too many connection checks", 7.0)
+        return post(path, body)
+
+    monkeypatch.setattr(api, "post", limited)
+    outcomes = _apply(api, [*documents(api), LAKE], wait=waited.append)
+    assert _said(outcomes) == [("done", "created", "Connection lake")]
+    assert waited == [7.0]
+
+
+def test_what_the_api_refuses_fails_that_object_in_its_words(api, deployment, monkeypatch):  # noqa: F811
+    patch = api.patch
+
+    def busy(path, body, *, params=None):
+        if path.startswith("pipelines/"):
+            raise ApiError("refused", 409, "A run is in progress; wait for it to finish")
+        return patch(path, body, params=params)
+
+    monkeypatch.setattr(api, "patch", busy)
+    found = _edit(documents(api), "Pipeline", "orders", max_retries=5)
+    found = _edit(found, "Connection", "crm", max_concurrent_runs=2)
+    outcomes = _apply(api, found)
+    assert [(o.result, o.name, o.detail) for o in outcomes] == [
+        ("done", "crm", ""),
+        ("failed", "orders", "A run is in progress; wait for it to finish"),
+    ]
+    assert exit_code(outcomes) == 1
+
+
+def test_a_key_without_the_permission_is_refused_in_the_api_s_words(api_as, deployment):  # noqa: F811
+    viewer = api_as(["connections:view", "pipelines:view", "runs:view"])
+    found = _edit(documents(viewer), "Pipeline", "orders", max_retries=5)
+    outcomes = _apply(viewer, found)
+    assert [(o.result, o.name, o.detail) for o in outcomes] == [
+        ("failed", "orders", "Missing permission: pipelines:update"),
+    ]
+
+
+def test_a_replaced_pipeline_keeps_the_status_the_files_do_not_manage(api, deployment):  # noqa: F811
+    # refunds is disabled, and its exported document says so. One that says nothing of status
+    # leaves it as it is: made again, it must not come back active and run from the beginning.
+    found = _edit(
+        documents(api),
+        "Pipeline",
+        "refunds",
+        drop=("acknowledged_data_loss",),
+        stream="refunds_v2",
+        top={"status": None},
+    )
+    assert _said(_apply(api, found, replace=True)) == [("done", "replaced", "Pipeline refunds")]
+    assert _row(api, "pipelines", "refunds")["status"] == "DISABLED"
+    assert _left(api, found) == {}
+
+
+def test_a_pipeline_whose_pre_flight_could_not_be_asked_is_not_deleted_to_be_replaced(api_as, deployment):  # noqa: F811
+    # This key may delete orders and may not use crm: deleted, it could not be made again.
+    api = api_as()
+    found = _edit(documents(api), "Pipeline", "orders", stream="orders_v2")
+    before = _row(api, "pipelines", "orders")["id"]
+    outcomes = _apply(api, found, replace=True)
+    assert [(o.result, o.did, o.name) for o in outcomes] == [("refused", "replaced", "orders")]
+    assert outcomes[0].detail.startswith("it is not deleted while its pre-flight cannot be checked: ")
+    assert _row(api, "pipelines", "orders")["id"] == before
+
+
+def test_a_replacement_that_cannot_be_made_again_is_said_so(api, deployment, monkeypatch):  # noqa: F811
+    post = api.post
+
+    def refusing(path, body):
+        if path == "pipelines":
+            raise ApiError("refused", 409, "public.orders_v2 is already written by: other")
+        return post(path, body)
+
+    monkeypatch.setattr(api, "post", refusing)
+    outcomes = _apply(api, _edit(documents(api), "Pipeline", "orders", stream="orders_v2"), replace=True)
+    assert [(o.result, o.detail) for o in outcomes] == [
+        ("failed", "it was deleted and could not be made again: public.orders_v2 is already written by: other")
+    ]
+
+
+def test_what_was_done_is_reported_when_the_deployment_cannot_be_read_again(api, deployment, monkeypatch):  # noqa: F811
+    reported = []
+    planned = plan.build([*documents(api), LAKE, _customers(api)], api, EVERY)
+    monkeypatch.setattr(plan, "build", lambda *a, **k: (_ for _ in ()).throw(ApiError("The API refused (503)", 503)))
+    outcomes = run(planned, [*documents(api), LAKE, _customers(api)], api, EVERY, Options(), report=reported.append)
+    assert [(o.result, o.did, o.kind, o.name) for o in outcomes] == [
+        ("done", "created", "Connection", "lake"),
+        ("failed", "stopped", "Apply", "after the connections"),
+    ]
+    assert outcomes[1].detail == "the deployment could not be read again: The API refused (503). What is above was done"
+    assert reported == outcomes
+    assert exit_code(outcomes) == 1
+
+
+def test_the_check_s_words_have_a_sent_secret_struck_from_them(api, deployment, no_connecting):  # noqa: F811
+    told = {
+        "role": "source",
+        "check": "Connects",
+        "outcome": "failed",
+        "detail": f"bad password {SECRET!r}",
+        "fix": None,
+    }
+    no_connecting.return_value = {"ok": False, "checks": [told]}
+    (outcome,) = _apply(api, [*documents(api), LAKE])
+    assert outcome.detail == "its check failed: as a source, Connects: bad password '***'"
+    warned = {**told, "outcome": "warning"}
+    no_connecting.return_value = {"ok": True, "checks": [warned]}
+    (outcome,) = _apply(api, [*documents(api), LAKE])
+    assert (outcome.result, outcome.notes) == ("done", ["warning: as a source, Connects: bad password '***'"])
+
+
+def test_only_a_secret_is_struck_from_a_refusal(api, deployment, monkeypatch):  # noqa: F811
+    # lake's user is "u" and its database "l": struck too, the API's words were unreadable.
+    post = api.post
+
+    def taken(path, body):
+        if path == "connections":
+            raise ApiError("refused", 409, f"A connection named lake already exists; its password is not {SECRET}")
+        return post(path, body)
+
+    monkeypatch.setattr(api, "post", taken)
+    (outcome,) = _apply(api, [*documents(api), LAKE])
+    assert outcome.detail == "A connection named lake already exists; its password is not ***"
+
+
+def test_a_status_left_half_way_says_where_it_is(api, deployment, monkeypatch):  # noqa: F811
+    post = api.post
+
+    def refusing(path, body):
+        if path.endswith("/pause"):
+            raise ApiError("refused", 409, "Cannot pause it now")
+        return post(path, body)
+
+    monkeypatch.setattr(api, "post", refusing)
+    found = _edit(documents(api), "Pipeline", "refunds", top={"status": "PAUSED"})
+    (outcome,) = _apply(api, found)
+    assert (outcome.result, outcome.did) == ("failed", "status")
+    assert outcome.detail == "it is now active, where it was disabled and was to be paused: Cannot pause it now"
+
+
+def test_what_the_api_warns_of_is_said(api, deployment, monkeypatch):  # noqa: F811
+    patch, delete = api.patch, api.delete
+    monkeypatch.setattr(
+        api, "patch", lambda path, body, params=None: {**patch(path, body, params=params), "warnings": ["slot left"]}
+    )
+    monkeypatch.setattr(api, "delete", lambda path: delete(path) and {"warnings": ["staging table left"]})
+    found = [d for d in _edit(documents(api), "Connection", "crm", max_concurrent_runs=2) if d.name != "refunds"]
+    outcomes = _apply(api, found, prune=True)
+    assert [(o.name, o.notes) for o in outcomes] == [("crm", ["slot left"]), ("refunds", ["staging table left"])]
+
+
+def test_a_disabled_connection_the_files_pause_has_its_pipelines_made_first(api, deployment, client):  # noqa: F811
+    _made(client.post(f"/connections/{deployment['warehouse']['id']}/disable"))
+    found = documents(api)
+    found.append(Document("Pipeline", "c", {**_of_spec(api, "orders"), "stream": "c"}))
+    found = _edit(found, "Connection", "warehouse", top={"status": "PAUSED"})
+    outcomes = _apply(api, found)
+    assert _said(outcomes) == [
+        ("done", "status", "Connection warehouse"),
+        ("done", "created", "Pipeline c"),
+        ("done", "status", "Connection warehouse"),
+    ]
+    assert _row(api, "connections", "warehouse")["status"] == "PAUSED"

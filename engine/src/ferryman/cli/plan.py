@@ -15,6 +15,7 @@ from ferryman.connectors.validation import target_options
 # What applying the files does to an object, and the order a summary counts them in.
 CHANGING = ("create", "update", "replace", "rename", "status")
 A_SECRET = "(a secret)"
+SENT_AGAIN = "(a secret, sent again)"
 # The least of a secret worth striking alone: shorter, and ordinary words would go too.
 _A_PART = 8
 
@@ -57,11 +58,31 @@ class Change:
     # What could not be asked of it, and why.
     unchecked: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
+    # The pipelines a connection's change restarts: {"id", "name"}, as its dry run named them.
+    restarts: list[dict] = field(default_factory=list)
+    # The losses its last run found that the document accepts.
+    accepts: list[dict] = field(default_factory=list)
+
+
+@dataclass
+class Work:
+    # What apply needs to carry a change out, kept apart from the change itself: none of it is
+    # printed, and a change is.
+    document: Document | None
+    found: "Found | None"
+    lookups: Lookups
+    # A connection's secrets to send again, and those the document no longer names.
+    send: set[str] = field(default_factory=set)
+    drop: set[str] = field(default_factory=set)
+    # A pipeline's read options an edit may change, by its source's connector.
+    editable: set[str] = field(default_factory=set)
 
 
 @dataclass
 class Plan:
     changes: list[Change]
+    # One for each change, in step.
+    work: list[Work] = field(default_factory=list)
 
     def exit_code(self, *, strict: bool) -> int:
         if any(change.errors for change in self.changes):
@@ -83,7 +104,8 @@ class _Set(dict):
 Found = tuple[Document, dict]
 
 
-def build(documents: list[Document], api: Api, environ: Mapping[str, str]) -> Plan:
+def build(documents: list[Document], api: Api, environ: Mapping[str, str], *, rotate: bool = False) -> Plan:
+    # rotate: every secret a connection has is sent again, whether or not anything else changed.
     actual: dict[tuple[str, str], Found] = {
         (found.kind, found.name): (found, row) for found, row in export.snapshot(api)
     }
@@ -92,15 +114,20 @@ def build(documents: list[Document], api: Api, environ: Mapping[str, str]) -> Pl
         credentials={row["name"]: row["id"] for row in api.get_list("connections/cloud-credentials")},
     )
     changes: list[Change] = []
+    work: list[Work] = []
     matched: set[tuple[str, str]] = set()
     pairs: list[tuple[Document, Found | None, Change]] = []
     for document in documents:
         change = Change(document.kind, document.name, "create")
         found = _match(document, actual, change)
         if found is not None:
+            if (found[0].kind, found[0].name) in matched:
+                # The loader refuses this of files: one object, and two documents for it.
+                change.errors.append(f"{found[0].name} has another document in these files")
             matched.add((found[0].kind, found[0].name))
         pairs.append((document, found, change))
         changes.append(change)
+        work.append(Work(document, found, lookups))
 
     connections = [pair for pair in pairs if pair[0].kind == "Connection"]
     # A connection the files rename is the same connection to the pipelines that name it.
@@ -117,23 +144,31 @@ def build(documents: list[Document], api: Api, environ: Mapping[str, str]) -> Pl
 
     stored = {renamed.get(name, name): found for (kind, name), (found, _) in actual.items() if kind == "Connection"}
     ends = _Ends(creating=creating, by_name=by_name, renamed=renamed)
+    does = {id(change): its for change, its in zip(changes, work)}
     for document, found, change in connections:
         if change.errors:
             continue
-        _connection(document, found, change, lookups, environ, api)
+        _connection(document, found, change, lookups, environ, api, does[id(change)], rotate)
         # Where it points, how it signs in, or what it may be used for: a pipeline's pre-flight
         # would be of the old one.
         stale = ("roles", "cloud_credential")
         if any(d.setting.startswith("config.") or d.setting in stale for d in change.differences):
             ends.moving.add(document.name)
     ends.disabled = {name for name, found in stored.items() if found.status == "DISABLED"}
+    ends.enabling = {
+        change.name
+        for _, _, change in connections
+        if any(d.setting == "status" and d.old == "DISABLED" for d in change.differences)
+    }
     for document, found, change in pairs:
         if document.kind == "Pipeline" and not change.errors:
+            does[id(change)].editable = _editable(by_name, document.spec["source"])
             _pipeline(document, found, change, lookups, api, ends)
     for key, (found_document, _) in actual.items():
         if key not in matched:
             changes.append(Change(found_document.kind, found_document.name, "unmanaged"))
-    return Plan(changes)
+            work.append(Work(None, actual[key], lookups))
+    return Plan(changes, work)
 
 
 @dataclass
@@ -144,6 +179,8 @@ class _Ends:
     renamed: dict[str, str]
     moving: set[str] = field(default_factory=set)
     disabled: set[str] = field(default_factory=set)
+    # Disabled now, and made active by the files.
+    enabling: set[str] = field(default_factory=set)
 
 
 def _match(document: Document, actual: dict[tuple[str, str], Found], change: Change) -> Found | None:
@@ -184,6 +221,16 @@ def _status(document: Document, found: Document, change: Change) -> None:
         change.differences.append(Difference("status", stored, document.status))
 
 
+def struck(said: str, sent: tuple[str, ...]) -> str:
+    # The API's words for a refusal may quote what it was sent, as it is or escaped.
+    for secret in sent:
+        # Whole, and line by line: a refusal may quote the one line of a key it stopped at.
+        parts = [line for line in secret.splitlines() if len(line) >= _A_PART]
+        for written in (secret, repr(secret)[1:-1], json.dumps(secret)[1:-1], *parts):
+            said = said.replace(written, "***")
+    return said
+
+
 def _asked(change: Change, what: str, ask: Callable[[], Any], sent: tuple[str, ...] = ()) -> Any:
     try:
         answer = ask()
@@ -192,13 +239,7 @@ def _asked(change: Change, what: str, ask: Callable[[], Any], sent: tuple[str, .
             return None
         return answer
     except ApiError as exc:
-        said = exc.detail or str(exc)
-        # The API's words for a refusal may quote what it was sent, as it is or escaped.
-        for secret in sent:
-            # Whole, and line by line: a refusal may quote the one line of a key it stopped at.
-            parts = [line for line in secret.splitlines() if len(line) >= _A_PART]
-            for written in (secret, repr(secret)[1:-1], json.dumps(secret)[1:-1], *parts):
-                said = said.replace(written, "***")
+        said = struck(exc.detail or str(exc), sent)
         if exc.status == 403:
             change.unchecked.append(f"{what}: the key may not ask ({said})")
         else:
@@ -207,7 +248,14 @@ def _asked(change: Change, what: str, ask: Callable[[], Any], sent: tuple[str, .
 
 
 def _connection(
-    document: Document, found: Found | None, change: Change, lookups: Lookups, environ: Mapping[str, str], api: Api
+    document: Document,
+    found: Found | None,
+    change: Change,
+    lookups: Lookups,
+    environ: Mapping[str, str],
+    api: Api,
+    does: Work,
+    rotate: bool,
 ) -> None:
     secrets = bodies.secrets_of(document)
 
@@ -267,20 +315,23 @@ def _connection(
         if not _same(old, new):
             differences.append(Difference(setting, old, new))
     _status(document, stored, change)
+    if rotate:
+        differences += [Difference(f"config.{setting}", A_SECRET, SENT_AGAIN) for setting in secrets if setting in kept]
     change.action = _action(differences)
     if change.action not in ("update", "rename"):
         return
     # The API takes a stored secret back only while no other setting changed; a new one is sent.
-    send = {setting for setting in secrets if moved or setting not in kept}
+    send = {setting for setting in secrets if moved or rotate or setting not in kept}
     change.secrets = sent(send)
+    does.send, does.drop = send, set(kept) - set(secrets)
     if row["cloud_credential"] is not None:
         # The credential it already has is its own to keep, whether or not the key may give it to
         # another: only giving one, or changing where its token goes, needs that right.
         has = row["cloud_credential"]
         lookups = dataclasses.replace(lookups, credentials={has["name"]: has["id"], **lookups.credentials})
+        does.lookups = lookups
     try:
-        drop = set(kept) - set(secrets)
-        body = bodies.connection_body(document, lookups, environ, stored=row["config"], send=send, drop=drop)
+        body = bodies.connection_body(document, lookups, environ, stored=row["config"], send=send, drop=does.drop)
     except MissingVariable as exc:
         change.unchecked.append(f"what it would restart: {exc}")
         return
@@ -296,6 +347,7 @@ def _connection(
         read,
     )
     for restarted in (answer or {}).get("restarted") or []:
+        change.restarts.append({"id": restarted.get("id"), "name": restarted["name"]})
         said = f"restarts {restarted['name']} from the beginning"
         if restarted.get("drops_slot"):
             said += "; its replication slot on the old server is dropped"
@@ -449,7 +501,7 @@ def _to_write(losses: list[dict]) -> str:
     return f"acknowledged_data_loss: {json.dumps(losses)}"
 
 
-def _kept_read(new: dict | None, old: dict | None, editable: set[str]) -> dict | None:
+def kept_read(new: dict | None, old: dict | None, editable: set[str]) -> dict | None:
     # An edit's read settings as the API would save them (pipelines._kept_namespace): the fixed
     # ones it leaves out are the stored ones, and the options an edit may change go over those.
     kept, stored = {key: value for key, value in (new or {}).items() if value is not None}, old or {}
@@ -475,6 +527,9 @@ def _pipeline(document: Document, found: Found | None, change: Change, lookups: 
         elif name not in lookups.connections:
             change.errors.append(f"its {end}, {name}, is a connection neither the files nor the deployment has")
             return
+        elif name in ends.enabling:
+            # Nothing is made on a disabled connection, which is all pre-flight would answer.
+            absent.append(f"pre-flight: its {end}, {name}, is disabled until these files are applied")
         elif name in ends.moving:
             moved.append(f"pre-flight: its {end}, {name}, is changed by these files")
     accepted = _losses(spec.get("acknowledged_data_loss"))
@@ -509,7 +564,8 @@ def _pipeline(document: Document, found: Found | None, change: Change, lookups: 
     if edit:
         # Pre-flight answers for a pipeline being made, and none is made on a disabled connection:
         # an edit there is the API's to take, and can't be asked about this way.
-        unasked += [f"pre-flight: its {end}, {spec[end]}, is disabled" for end in _ENDS if spec[end] in ends.disabled]
+        held = [end for end in _ENDS if spec[end] in ends.disabled - ends.enabling]
+        unasked += [f"pre-flight: its {end}, {spec[end]}, is disabled" for end in held]
     if unasked:
         change.unchecked += unasked
         return
@@ -523,7 +579,7 @@ def _pipeline(document: Document, found: Found | None, change: Change, lookups: 
         body["pipeline_id"] = row["id"]
     if edit:
         editable = _editable(ends.by_name, spec["source"])
-        body["read_config"] = _kept_read(spec.get("read_config"), was.get("read_config"), editable)
+        body["read_config"] = kept_read(spec.get("read_config"), was.get("read_config"), editable)
     answer = _asked(change, "pre-flight", lambda: api.post("pipelines/validate", body))
     if answer is None:
         return
@@ -570,6 +626,7 @@ def _accepting(change: Change, accepted: list[dict], already: list[dict], found_
         change.differences.append(
             Difference("acknowledged_data_loss", None, f"accepts what its last run found: {_named(more)}")
         )
+        change.accepts = more
         return
     change.errors.append(
         "acknowledged_data_loss: for a pipeline that exists, only what its last run found can be accepted, "

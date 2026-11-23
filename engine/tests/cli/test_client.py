@@ -149,3 +149,21 @@ def test_a_body_is_sent_as_json_with_the_key_and_its_query():
         ("POST", "https://ferryman.test/api/pipelines/validate", f"Bearer {KEY}", b'{"a":1}'),
         ("PATCH", "https://ferryman.test/api/connections/1?dry_run=true", f"Bearer {KEY}", b'{"b":2}'),
     ]
+
+
+def test_a_delete_with_nothing_to_say_answers_nothing():
+    seen = []
+
+    def handler(request):
+        seen.append(request.method)
+        return httpx.Response(204)
+
+    assert _answering(handler).delete("connections/1") is None
+    assert seen == ["DELETE"]
+
+
+def test_a_refusal_for_asking_too_often_says_how_long_to_wait():
+    api = _answering(lambda request: httpx.Response(429, json={"detail": "Too many"}, headers={"Retry-After": "7"}))
+    with pytest.raises(ApiError) as refused:
+        api.post("connections/check", {})
+    assert (refused.value.status, refused.value.retry_after) == (429, 7.0)

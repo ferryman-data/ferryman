@@ -11,11 +11,15 @@ TIMEOUT_SECONDS = 30
 
 
 class ApiError(Exception):
-    def __init__(self, message: str, status: int | None = None, detail: str | None = None) -> None:
+    def __init__(
+        self, message: str, status: int | None = None, detail: str | None = None, retry_after: float | None = None
+    ) -> None:
         super().__init__(message)
         self.status = status
         # The API's own words for a refusal, without ours around them.
         self.detail = detail
+        # How long a refusal for asking too often says to wait, in seconds.
+        self.retry_after = retry_after
 
 
 class Api:
@@ -38,6 +42,9 @@ class Api:
 
     def patch(self, path: str, body: dict, *, params: dict | None = None) -> Any:
         return self._ask("PATCH", path, body, params)
+
+    def delete(self, path: str) -> Any:
+        return self._ask("DELETE", path)
 
     def get_list(self, path: str) -> list[dict]:
         rows = self.get(path)
@@ -74,6 +81,8 @@ class Api:
             )
         if answer.status_code >= 300:
             raise _refusal(answer)
+        if answer.status_code == 204:
+            return None
         try:
             return answer.json()
         except ValueError:
@@ -84,7 +93,11 @@ def _refusal(answer: httpx.Response) -> ApiError:
     said = f"The API refused {KEY_VARIABLE}" if answer.status_code == 401 else "The API refused"
     said += f" ({answer.status_code})"
     detail = _detail(answer)
-    return ApiError(f"{said}: {detail}" if detail else said, answer.status_code, detail)
+    try:
+        wait: float | None = float(answer.headers["retry-after"])
+    except (KeyError, ValueError):
+        wait = None
+    return ApiError(f"{said}: {detail}" if detail else said, answer.status_code, detail, wait)
 
 
 def _detail(answer: httpx.Response) -> str | None:

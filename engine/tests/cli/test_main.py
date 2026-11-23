@@ -142,3 +142,148 @@ def test_plan_strict_exits_1_for_what_could_not_be_checked(api_as, client, tmp_p
     assert main(["plan", str(tmp_path)], connect=lambda: viewer) == 2
     assert main(["plan", "--strict", str(tmp_path)], connect=lambda: viewer) == 1
     assert "not checked: pre-flight: the key may not ask" in capsys.readouterr().out
+
+
+@pytest.fixture
+def applying(mocker):
+    # Pre-flight and the check before a save connect to databases that are not there.
+    mocker.patch("ferryman.api.pipelines._source_stream_problem", return_value=(None, []))
+    mocker.patch("ferryman.api.pipelines._destination_problem", return_value=None)
+    passed = {"role": "source", "check": "Connects", "outcome": "passed", "detail": None, "fix": None}
+    mocker.patch("ferryman.api.connections._run_checks", return_value={"ok": True, "checks": [passed]})
+
+
+def _unindented(capsys) -> list[str]:
+    # Without the notes under an outcome: here, that the staging table of a pipeline deleted from
+    # a database that is not there could not be cleaned up.
+    return [line for line in capsys.readouterr().out.splitlines() if not line.startswith(" ")]
+
+
+def _edited(api, client, tmp_path, old="schedule_type:", new="max_retries: 5\n  schedule_type:"):
+    _exported(api, client, tmp_path)
+    path = tmp_path / "pipelines" / "orders.yaml"
+    path.write_text(path.read_text().replace(old, new))
+
+
+def test_apply_carries_out_the_plan_it_prints(api, client, tmp_path, capsys, applying):
+    _edited(api, client, tmp_path)
+    capsys.readouterr()
+    assert main(["apply", "--yes", str(tmp_path)], connect=lambda: api) == 0
+    out, err = capsys.readouterr()
+    assert out.splitlines() == [
+        "update     Pipeline orders",
+        "    max_retries: 3 -> 5",
+        "Plan: 0 to create, 1 to update, 0 to replace, 0 to rename, 0 to change status; 2 unchanged, 0 unmanaged.",
+        "",
+        "updated    Pipeline orders",
+        "Applied: 1 done.",
+    ]
+    assert err == ""
+    assert main(["plan", str(tmp_path)], connect=lambda: api) == 0
+
+
+def test_apply_with_nothing_to_do_says_so_and_asks_nothing(api, client, tmp_path, capsys):
+    _exported(api, client, tmp_path)
+    capsys.readouterr()
+    assert main(["apply", str(tmp_path)], connect=lambda: api) == 0
+    assert capsys.readouterr().out.splitlines()[-1] == "Nothing to apply."
+
+
+def test_apply_without_a_terminal_needs_yes(api, client, tmp_path, capsys, applying, monkeypatch):
+    _edited(api, client, tmp_path)
+    monkeypatch.setattr("sys.stdin.isatty", lambda: False)
+    capsys.readouterr()
+    assert main(["apply", str(tmp_path)], connect=lambda: api) == 1
+    assert capsys.readouterr().err == "ferryman: nothing was applied: pass --yes to apply without being asked\n"
+    assert main(["plan", str(tmp_path)], connect=lambda: api) == 2
+
+
+@pytest.mark.parametrize("answer, code, left", [("y", 0, 0), ("yes", 0, 0), ("", 1, 2), ("n", 1, 2)])
+def test_apply_at_a_terminal_asks_once(api, client, tmp_path, capsys, applying, monkeypatch, answer, code, left):
+    _edited(api, client, tmp_path)
+    asked = []
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda prompt: asked.append(prompt) or answer)
+    assert main(["apply", str(tmp_path)], connect=lambda: api) == code
+    assert asked == ["Apply these changes? [y/N] "]
+    assert main(["plan", str(tmp_path)], connect=lambda: api) == left
+
+
+def test_apply_of_a_plan_with_an_error_applies_nothing(api, client, tmp_path, capsys, applying):
+    _edited(api, client, tmp_path)
+    (tmp_path / "pipelines" / "bad.yaml").write_text(
+        (tmp_path / "pipelines" / "orders.yaml")
+        .read_text()
+        .replace("name: orders", "name: bad")
+        .replace("crm", "nowhere")
+    )
+    capsys.readouterr()
+    assert main(["apply", "--yes", str(tmp_path)], connect=lambda: api) == 1
+    out, err = capsys.readouterr()
+    assert err == "ferryman: nothing was applied: the plan has an error\n"
+    assert "error: its source, nowhere, is a connection neither the files nor the deployment has" in out
+    (tmp_path / "pipelines" / "bad.yaml").unlink()
+    assert main(["plan", str(tmp_path)], connect=lambda: api) == 2
+
+
+def test_apply_says_what_was_refused_and_exits_1(api, client, tmp_path, capsys, applying):
+    _edited(api, client, tmp_path, old="stream: orders", new="stream: orders_v2")
+    capsys.readouterr()
+    assert main(["apply", "--yes", str(tmp_path)], connect=lambda: api) == 1
+    assert capsys.readouterr().out.splitlines()[-2:] == [
+        "refused    Pipeline orders: it would be deleted and made again, from the beginning: pass --replace",
+        "Applied: 0 done, 1 refused.",
+    ]
+    assert main(["apply", "--yes", "--replace", str(tmp_path)], connect=lambda: api) == 0
+    assert _unindented(capsys)[-2:] == ["replaced   Pipeline orders", "Applied: 1 done."]
+
+
+def test_apply_as_json_is_the_plan_and_what_was_done(api, client, tmp_path, capsys, applying):
+    _edited(api, client, tmp_path)
+    capsys.readouterr()
+    assert main(["apply", "--yes", "--json", str(tmp_path)], connect=lambda: api) == 0
+    answer = json.loads(capsys.readouterr().out)
+    assert answer["plan"]["summary"]["update"] == 1
+    assert answer["outcomes"] == [
+        {"kind": "Pipeline", "name": "orders", "did": "updated", "result": "done", "detail": "", "notes": []}
+    ]
+    assert answer["interrupted"] is False
+
+
+def test_apply_as_json_asks_nobody(api, client, tmp_path, capsys, applying, monkeypatch):
+    _edited(api, client, tmp_path)
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    capsys.readouterr()
+    assert main(["apply", "--json", str(tmp_path)], connect=lambda: api) == 1
+    assert capsys.readouterr().err == "ferryman: nothing was applied: pass --yes to apply without being asked\n"
+
+
+def test_apply_prunes_what_no_file_has_only_when_asked(api, client, tmp_path, capsys, applying):
+    _exported(api, client, tmp_path)
+    (tmp_path / "pipelines" / "orders.yaml").unlink()
+    capsys.readouterr()
+    assert main(["apply", "--yes", str(tmp_path)], connect=lambda: api) == 0
+    assert capsys.readouterr().out.splitlines()[-1] == "Nothing to apply."
+    assert main(["apply", "--yes", "--prune", str(tmp_path)], connect=lambda: api) == 0
+    assert _unindented(capsys)[-2:] == ["deleted    Pipeline orders", "Applied: 1 done."]
+
+
+def test_apply_interrupted_says_what_was_done_before(api, client, tmp_path, capsys, applying, monkeypatch):
+    _edited(api, client, tmp_path)
+    path = tmp_path / "connections" / "crm.yaml"
+    path.write_text(path.read_text() + "  max_concurrent_runs: 3\n")
+    patch = api.patch
+
+    def interrupted(path, body, *, params=None):
+        if path.startswith("pipelines/"):
+            raise KeyboardInterrupt
+        return patch(path, body, params=params)
+
+    monkeypatch.setattr(api, "patch", interrupted)
+    capsys.readouterr()
+    assert main(["apply", "--yes", str(tmp_path)], connect=lambda: api) == 1
+    out, err = capsys.readouterr()
+    assert out.splitlines()[-1] == "updated    Connection crm"
+    assert err == "ferryman: interrupted: what is listed above was done, and nothing after it is known\n"
+    assert main(["apply", "--yes", "--json", str(tmp_path)], connect=lambda: api) == 1
+    assert json.loads(capsys.readouterr().out)["outcomes"] == []

@@ -6,7 +6,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import ferryman
-from ferryman.cli import export, files, plan
+from ferryman.cli import apply, export, files, plan
 from ferryman.cli.client import Api, ApiError, from_env
 from ferryman.cli.files import FilesError, env_name
 
@@ -43,6 +43,21 @@ def _parser() -> _Parser:
     planning.add_argument("--verbose", action="store_true", help="list what would not change too")
     planning.add_argument("--strict", action="store_true", help="exit 1 when something could not be checked")
     planning.set_defaults(run=_plan)
+    applying = commands.add_parser(
+        "apply",
+        help="make the deployment as the files have it",
+        description="Prints the plan, then carries it out. Exits 0 when all of it was done, 1 otherwise.",
+    )
+    applying.add_argument("directory", type=Path, help="where the files are")
+    applying.add_argument("--yes", action="store_true", help="apply without being asked")
+    applying.add_argument("--allow-restarts", action="store_true", help="let a connection's change restart pipelines")
+    applying.add_argument(
+        "--replace", action="store_true", help="delete and make again a pipeline that cannot be edited"
+    )
+    applying.add_argument("--prune", action="store_true", help="delete what the deployment has and no file does")
+    applying.add_argument("--rotate-secrets", action="store_true", help="send every connection's secrets again")
+    applying.add_argument("--json", action="store_true", help="print the plan and what was done as JSON")
+    applying.set_defaults(run=_apply)
     return parser
 
 
@@ -59,6 +74,77 @@ def _plan(args: argparse.Namespace, connect: Callable[[], Api]) -> int:
     else:
         print(plan.render(planned, verbose=args.verbose))
     return planned.exit_code(strict=args.strict)
+
+
+def _refused(why: str) -> int:
+    print(f"ferryman: nothing was applied: {why}", file=sys.stderr)
+    return 1
+
+
+def _apply(args: argparse.Namespace, connect: Callable[[], Api]) -> int:
+    documents = files.load(args.directory)
+    api = connect()
+    options = apply.Options(
+        allow_restarts=args.allow_restarts, replace=args.replace, prune=args.prune, rotate_secrets=args.rotate_secrets
+    )
+    planned = plan.build(documents, api, os.environ, rotate=options.rotate_secrets)
+    if not args.json:
+        print(plan.render(planned, verbose=False))
+    if any(change.errors for change in planned.changes):
+        if args.json:
+            print(json.dumps({"plan": plan.as_json(planned), "outcomes": []}, indent=2, ensure_ascii=False))
+        return _refused("the plan has an error")
+    pruning = args.prune and any(change.action == "unmanaged" for change in planned.changes)
+    if planned.exit_code(strict=False) == 0 and not pruning:
+        if args.json:
+            print(json.dumps({"plan": plan.as_json(planned), "outcomes": []}, indent=2, ensure_ascii=False))
+        else:
+            print("Nothing to apply.")
+        return 0
+    if pruning and not args.json:
+        print("With --prune, what is unmanaged is deleted.")
+    if not args.yes:
+        # Asked once, at a terminal, with the plan above it. Anywhere else, and where the
+        # output is for a program to read, only --yes applies.
+        if args.json or not sys.stdin.isatty():
+            return _refused("pass --yes to apply without being asked")
+        if input("Apply these changes? [y/N] ").strip().lower() not in ("y", "yes"):
+            return _refused("you did not say yes")
+    outcomes: list[apply.Outcome] = []
+
+    def said(outcome: apply.Outcome) -> None:
+        # As each is done, so that what was done is on the screen whatever comes after.
+        outcomes.append(outcome)
+        if args.json:
+            return
+        if len(outcomes) == 1:
+            print()
+        word = outcome.did if outcome.result == apply.DONE else outcome.result
+        named = f"{outcome.kind} {outcome.name}".rstrip()
+        print(f"{word:<10} {named}" + (f": {outcome.detail}" if outcome.detail else ""), flush=True)
+        for note in outcome.notes:
+            print(f"    {note}", flush=True)
+
+    interrupted = False
+    try:
+        apply.run(planned, documents, api, os.environ, options, report=said)
+    except KeyboardInterrupt:
+        interrupted = True
+    if args.json:
+        done = [
+            {"kind": o.kind, "name": o.name, "did": o.did, "result": o.result, "detail": o.detail, "notes": o.notes}
+            for o in outcomes
+        ]
+        answer = {"plan": plan.as_json(planned), "outcomes": done, "interrupted": interrupted}
+        print(json.dumps(answer, indent=2, ensure_ascii=False))
+    if interrupted:
+        print("ferryman: interrupted: what is listed above was done, and nothing after it is known", file=sys.stderr)
+        return 1
+    if not args.json:
+        counts = [(result, sum(o.result == result for o in outcomes)) for result in apply.RESULTS]
+        said_of = ", ".join(f"{count} {result}" for result, count in counts if count or result == apply.DONE)
+        print(f"Applied: {said_of}.")
+    return apply.exit_code(outcomes)
 
 
 def _export(args: argparse.Namespace, connect: Callable[[], Api]) -> int:
