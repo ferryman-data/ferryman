@@ -29,6 +29,8 @@ _LEAVES = {"pause": "PAUSED", "resume": "ACTIVE", "enable": "ACTIVE", "disable":
 # The action that leaves an object in the status it already has.
 _SAME = {"PAUSED": "pause", "DISABLED": "disable"}
 _PATHS = {"Connection": "connections", "Pipeline": "pipelines"}
+# How many times a pipeline just made is tried to be stopped, when told to wait.
+_TRIES = 4
 _ENDS = ("source", "destination")
 # What a pipeline's edit never sends: its name goes by itself, and the rest is not an edit's.
 _NOT_SENT = {"name", "status", "acknowledged_data_loss", *_ENDS, "stream", "target_config"}
@@ -157,7 +159,7 @@ def run(
             continue
         if change.action in ("create", "replace", "update", "rename"):
             planned_so = change.action != "replace" or (work.found is not None and work.found[1]["id"] in to_replace)
-            act = partial(_pipeline, api, change, work, document, options, going.stopped, planned_so)
+            act = partial(_pipeline, api, change, work, document, options, going.stopped, planned_so, wait)
             going.attempt("Pipeline", document.name, _DID[change.action], act)
             if change.action in ("create", "replace") and going.outcomes[-1].result != DONE:
                 for end in _ENDS:
@@ -328,6 +330,7 @@ def _pipeline(
     options: Options,
     stopped: dict[tuple[str, str], str],
     shown: bool,
+    wait: Callable[[float], Any],
     outcome: Outcome,
 ) -> None:
     held = _held(document, stopped)
@@ -338,7 +341,7 @@ def _pipeline(
     if change.errors:
         raise _Stopped(FAILED, "; ".join(change.errors))
     if change.action in ("create", "replace"):
-        _made(api, change, work, document, options, outcome)
+        _made(api, change, work, document, options, wait, outcome)
         return
     if work.found is None:
         return
@@ -360,7 +363,15 @@ def _pipeline(
         api.post(f"pipelines/{row['id']}/data-loss/acknowledge", {"losses": change.accepts})
 
 
-def _made(api: Api, change: Change, work: Work, document: Document, options: Options, outcome: Outcome) -> None:
+def _made(
+    api: Api,
+    change: Change,
+    work: Work,
+    document: Document,
+    options: Options,
+    wait: Callable[[float], Any],
+    outcome: Outcome,
+) -> None:
     body = bodies.pipeline_body(document, work.lookups)
     # A new pipeline is active. One the files pause or disable is set so at once, and a replaced
     # one whose status the files do not manage is set back as it was: left active until the
@@ -405,13 +416,23 @@ def _made(api: Api, change: Change, work: Work, document: Document, options: Opt
     if wanted == "ACTIVE":
         return
     made_id = made.get("id") if isinstance(made, dict) else None
-    try:
-        if made_id is None:
-            raise ApiError("the API did not say which pipeline it made")
-        _status(api, "Pipeline", made_id, "ACTIVE", wanted, outcome)
-    except ApiError as exc:
-        said = exc.detail or str(exc)
-        raise _Stopped(FAILED, f"it was made, and is active where it was to be {wanted.lower()}: {said}") from None
+    # A pipeline that is active and should not be runs. Told to wait (a key's limit on requests),
+    # apply waits here too, a few times: nothing later would stop it.
+    for _ in range(_TRIES):
+        try:
+            if made_id is None:
+                raise ApiError("the API did not say which pipeline it made")
+            _status(api, "Pipeline", made_id, "ACTIVE", wanted, outcome)
+            return
+        except ApiError as exc:
+            refused = exc
+            if exc.status != 429 or exc.retry_after is None:
+                break
+            wait(exc.retry_after)
+    said = f"it was made, and is active where it was to be {wanted.lower()}: {refused.detail or refused}"
+    if document.status is None:
+        said += f". {wanted.capitalize()[:-1]} it yourself: its status is not in its document, so no apply will"
+    raise _Stopped(FAILED, said)
 
 
 def _still_passes(api: Api, body: dict, row_id: str, document: Document) -> None:

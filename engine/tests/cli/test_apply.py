@@ -603,3 +603,55 @@ def test_a_pipeline_is_not_replaced_by_a_key_that_could_not_stop_it_again(api_as
     )
     after = _row(api, "pipelines", "refunds")
     assert (after["id"], after["status"]) == (before["id"], "DISABLED")
+
+
+def test_a_replaced_pipeline_is_stopped_again_once_the_key_s_limit_lets_it(api, deployment, monkeypatch):  # noqa: F811
+    # Its status is not in its document, so no later apply would set it: told to wait, apply waits.
+    post, waited, calls = api.post, [], []
+
+    def limited(path, body):
+        if path.endswith("/disable"):
+            calls.append(path)
+            if len(calls) == 2:
+                raise ApiError("Too many", 429, "Too many requests", 3.0)
+        return post(path, body)
+
+    monkeypatch.setattr(api, "post", limited)
+    found = _edit(
+        documents(api),
+        "Pipeline",
+        "refunds",
+        drop=("acknowledged_data_loss",),
+        stream="refunds_v2",
+        top={"status": None},
+    )
+    outcomes = _apply(api, found, replace=True, wait=waited.append)
+    assert _said(outcomes) == [("done", "replaced", "Pipeline refunds")]
+    assert waited == [3.0]
+    assert _row(api, "pipelines", "refunds")["status"] == "DISABLED"
+
+
+def test_a_pipeline_left_active_says_what_to_do(api, deployment, monkeypatch):  # noqa: F811
+    post, calls = api.post, []
+
+    def refusing(path, body):
+        if path.endswith("/disable"):
+            calls.append(path)
+            if len(calls) > 1:
+                raise ApiError("refused", 409, "Cannot disable it now")
+        return post(path, body)
+
+    monkeypatch.setattr(api, "post", refusing)
+    found = _edit(
+        documents(api),
+        "Pipeline",
+        "refunds",
+        drop=("acknowledged_data_loss",),
+        stream="refunds_v2",
+        top={"status": None},
+    )
+    (outcome,) = _apply(api, found, replace=True)
+    assert outcome.detail == (
+        "it was made, and is active where it was to be disabled: Cannot disable it now. "
+        "Disable it yourself: its status is not in its document, so no apply will"
+    )
