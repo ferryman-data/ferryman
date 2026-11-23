@@ -684,3 +684,34 @@ def test_a_pipeline_left_active_says_so(api, deployment, monkeypatch):  # noqa: 
     # Its document says disabled: the next apply sets it.
     monkeypatch.setattr(api, "post", post)
     assert _said(_apply(api, found, replace=True)) == [("done", "status", "Pipeline refunds")]
+
+
+def test_a_connection_is_not_made_active_while_a_pipeline_on_it_was_not_changed(api, deployment, monkeypatch):  # noqa: F811
+    # warehouse is paused. Its pipeline's edit is refused: active, it would run as it was.
+    patch = api.patch
+
+    def busy(path, body, *, params=None):
+        if path.startswith("pipelines/"):
+            raise ApiError("refused", 409, "try again")
+        return patch(path, body, params=params)
+
+    monkeypatch.setattr(api, "patch", busy)
+    found = _edit(documents(api), "Connection", "warehouse", top={"status": "ACTIVE"})
+    found = _edit(found, "Pipeline", "orders", max_retries=5)
+    outcomes = _apply(api, found)
+    assert [(o.result, o.did, o.name) for o in outcomes] == [
+        ("failed", "updated", "orders"),
+        ("skipped", "status", "warehouse"),
+    ]
+    assert outcomes[1].detail == "it is not made active: orders, on it, was not changed"
+    assert _row(api, "connections", "warehouse")["status"] == "PAUSED"
+
+
+def test_what_is_to_be_stopped_is_stopped_before_anything_is_made_active(api, deployment):  # noqa: F811
+    # warehouse comes back and orders, on it, is to be paused: orders first, or it runs meanwhile.
+    found = _edit(documents(api), "Connection", "warehouse", top={"status": "ACTIVE"})
+    found = _edit(found, "Pipeline", "orders", top={"status": "PAUSED"})
+    assert _said(_apply(api, found)) == [
+        ("done", "status", "Pipeline orders"),
+        ("done", "status", "Connection warehouse"),
+    ]

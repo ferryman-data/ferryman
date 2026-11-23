@@ -179,7 +179,14 @@ def run(
     if snapshot is None:
         return going.outcomes
     now = {(found.kind, found.name): (found, row) for found, row in snapshot}
-    for document in sorted(documents, key=lambda d: (d.kind, d.name)):
+
+    # What is to be stopped first, and only then what is to be made active, pipelines before the
+    # connections they run through: nothing runs that the files stop, nor before it is changed.
+    def turn(d: Document) -> tuple[bool, int, str, str]:
+        active = d.status == "ACTIVE"
+        return (active, 1 if active and d.kind == "Connection" else 0, d.kind, d.name)
+
+    for document in sorted(documents, key=turn):
         key = (document.kind, document.name)
         if document.status is None or key in going.stopped or key not in now:
             continue
@@ -194,6 +201,18 @@ def run(
             # Brought back, it would run through a connection that is not as the files have it.
             going.said(Outcome("Pipeline", document.name, "status", SKIPPED, held))
             continue
+        if document.kind == "Connection" and document.status == "ACTIVE":
+            # Not while a pipeline of the files on it is not as the files have it: it would run.
+            behind = sorted(
+                d.name
+                for d in documents
+                if d.kind == "Pipeline" and document.name in (d.spec["source"], d.spec["destination"])
+                if ("Pipeline", d.name) in going.stopped
+            )
+            if behind:
+                why = f"it is not made active: {', '.join(behind)}, on it, was not changed"
+                going.said(Outcome("Connection", document.name, "status", SKIPPED, why))
+                continue
         waiting = unfinished.get(document.name) if document.kind == "Connection" else None
         if waiting and document.status == "DISABLED":
             # Disabled, it would take no pipeline, and the next apply could not finish what this
