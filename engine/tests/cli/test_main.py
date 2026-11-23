@@ -22,8 +22,8 @@ def test_export_writes_the_files_and_says_which(api, client, tmp_path, capsys):
         "pipelines/orders.yaml",
         f"Wrote 2 connections and 1 pipeline to {tmp_path}.",
         "The files name these secrets, to be set where they are applied:",
-        "  CRM_PASSWORD",
-        "  WAREHOUSE_PASSWORD",
+        "  CRM__PASSWORD",
+        "  WAREHOUSE__PASSWORD",
     ]
     assert err == ""
     assert (tmp_path / "pipelines" / "orders.yaml").is_file()

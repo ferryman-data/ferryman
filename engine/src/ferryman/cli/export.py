@@ -1,7 +1,6 @@
 import hashlib
 import re
 import unicodedata
-from collections import Counter
 from pathlib import Path
 
 from ferryman.api.schemas import PipelineCreate
@@ -32,6 +31,7 @@ _PIPELINE_SETTINGS = (
 )
 _LOSS = ("column", "kind", "from", "to", "key")
 _STEM_BYTES = 200
+_WORDS = re.compile(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*")
 
 
 class ExportError(Exception):
@@ -42,8 +42,7 @@ def documents(api: Api) -> list[Document]:
     roles = {role["key"]: role["name"] for role in api.get_list("connections/access-roles")}
     connections = _by_name(api.get_list("connections"))
     secrets = {row["name"]: _secrets(row) for row in connections}
-    variables = _variables(secrets)
-    found = [_connection(row, roles, secrets[row["name"]], variables) for row in connections]
+    found = [_connection(row, roles, secrets[row["name"]]) for row in connections]
     return found + [_pipeline(row) for row in _by_name(api.get_list("pipelines"))]
 
 
@@ -59,42 +58,32 @@ def _secrets(row: dict) -> list[str]:
     return [key for key in row["config"] if key in secret_fields(schema) and row["config"][key] not in (None, "")]
 
 
-def _variables(secrets: dict[str, list[str]]) -> dict[tuple[str, str], str]:
-    names = {
-        (connection, setting): _variable(connection, setting)
-        for connection in secrets
-        for setting in secrets[connection]
-    }
-    # What is left once every name is its own: a_b's c and a's b_c.
-    shared = {name for name, count in Counter(names.values()).items() if count > 1}
-    return {pair: f"{name}_{_mark(*pair)}" if name in shared else name for pair, name in names.items()}
-
-
 def _mark(connection: str, setting: str) -> str:
     return hashlib.sha256(f"{connection}\0{setting}".encode()).hexdigest()[:8].upper()
 
 
 def _variable(connection: str, setting: str) -> str:
-    # A variable is named from its own connection and setting, whichever others exist: were one
-    # of two alike told apart only while both exist, the one left when the other is deleted would
-    # take the name an environment still sets for it, and be sent its password. So a name that
-    # is not its variable letter for letter (eu-prod, eu prod and EU_PROD all give EU_PROD)
-    # always carries a mark of its own.
-    name = re.sub(r"[^A-Za-z0-9]+", "_", f"{connection}_{setting}").upper()
-    if name[0].isdigit():
-        name = f"_{name}"
-    if not re.fullmatch(r"[a-z][a-z0-9_]*", connection):
-        name = f"{name}_{_mark(connection, setting)}"
+    # Worked out from the one connection and setting, with nothing else to see: were a name told
+    # apart from another only while both exist, the one left when the other is deleted would
+    # take the name an environment still sets for it, and be sent its password.
+    # Two forms that can never be one another. A plain one, CONNECTION__SETTING, only where it
+    # reads back as exactly that pair: both are lowercase words joined by single underscores, so
+    # the one double underscore is where they meet. Any other name (eu-prod, eu prod and EU_PROD
+    # all give EU_PROD) has no double underscore and ends in a mark of its own.
+    plain = f"{connection}__{setting}".upper()
+    if _WORDS.fullmatch(connection) and _WORDS.fullmatch(setting) and not plain.startswith("FERRYMAN_"):
+        return plain
+    name = re.sub(r"[^A-Za-z0-9]+", "_", f"{connection}_{setting}").rstrip("_").upper()
     # FERRYMAN_API_KEY, FERRYMAN_SECRET_KEY: what the command and the server read for themselves.
-    return f"CONNECTION_{name}" if name.startswith("FERRYMAN_") else name
+    if name[0].isdigit() or name.startswith("FERRYMAN_"):
+        name = f"_{name}"
+    return f"{name}_{_mark(connection, setting)}"
 
 
-def _connection(
-    row: dict, roles: dict[str, str], secrets: list[str], variables: dict[tuple[str, str], str]
-) -> Document:
+def _connection(row: dict, roles: dict[str, str], secrets: list[str]) -> Document:
     spec: dict = {"roles": row["roles"], "connector": row["connector"]}
     spec["config"] = {
-        key: {"env": variables[(row["name"], key)]} if key in secrets else value for key, value in row["config"].items()
+        key: {"env": _variable(row["name"], key)} if key in secrets else value for key, value in row["config"].items()
     }
     if row["access_roles"] is not None:
         # A role deleted since is left out, as a save leaves it out (check_access_roles). By name,

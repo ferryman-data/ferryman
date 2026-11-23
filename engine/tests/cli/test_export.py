@@ -6,7 +6,7 @@ import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
 from ferryman.cli.client import ApiError
-from ferryman.cli.export import ExportError, documents, write
+from ferryman.cli.export import ExportError, _variable, documents, write
 from ferryman.cli.files import Document, load
 from ferryman.db.models.connection import Connection
 
@@ -128,7 +128,7 @@ def test_a_connection_is_written_as_its_create_body_with_names(api, deployment):
         spec={
             "roles": ["source"],
             "connector": "postgres",
-            "config": {"host": "db.internal", "dbname": "app", "user": "reader", "password": {"env": "CRM_PASSWORD"}},
+            "config": {"host": "db.internal", "dbname": "app", "user": "reader", "password": {"env": "CRM__PASSWORD"}},
             "access_roles": ["Analysts", "Member"],
             "max_concurrent_runs": 4,
         },
@@ -217,7 +217,7 @@ def test_a_variable_is_named_for_its_connection_and_setting(api, client):
     for name in ("crm", "eu_prod_2"):
         _connection(client, name)
     variables = {d.name: d.spec["config"]["password"]["env"] for d in documents(api)}
-    assert variables == {"crm": "CRM_PASSWORD", "eu_prod_2": "EU_PROD_2_PASSWORD"}
+    assert variables == {"crm": "CRM__PASSWORD", "eu_prod_2": "EU_PROD_2__PASSWORD"}
 
 
 def test_a_name_that_is_not_its_variable_s_letter_for_letter_gets_a_mark_of_its_own(api, client):
@@ -249,10 +249,27 @@ def test_a_variable_does_not_change_when_another_connection_comes_or_goes(api, c
     assert left == both["eu prod"] != alone
 
 
-def test_a_variable_is_never_one_the_command_or_the_server_reads(api, client):
-    _connection(client, "ferryman api")
-    (name,) = (d.spec["config"]["password"]["env"] for d in documents(api))
-    assert re.fullmatch(r"CONNECTION_FERRYMAN_API_PASSWORD_[0-9A-F]{8}", name)
+@pytest.mark.parametrize(
+    "one, other",
+    [
+        (("crm", "password"), ("crm_", "password")),
+        (("crm", "password"), ("crm__", "password")),
+        (("ferryman_api", "key"), ("connection_ferryman_api", "key")),
+        (("warehouse", "private_key"), ("warehouse_private", "key")),
+        (("a", "b__c"), ("a__b", "c")),
+        (("eu-prod", "password"), ("eu prod", "password")),
+        (("Warehouse", "password"), ("warehouse", "password")),
+    ],
+)
+def test_no_two_secrets_share_a_variable_whichever_exist(one, other):
+    # The name is worked out from the one connection and setting, with nothing else to see: so
+    # it is the same alone, beside the other, and after the other is gone.
+    assert _variable(*one) != _variable(*other)
+
+
+@pytest.mark.parametrize("connection", ["ferryman", "ferryman_api", "Ferryman API"])
+def test_a_variable_is_never_one_the_command_or_the_server_reads(connection):
+    assert not _variable(connection, "key").startswith("FERRYMAN_")
 
 
 def test_a_connection_the_key_may_not_use_is_still_exported(api_as, client, tmp_path):
