@@ -289,7 +289,25 @@ def test_a_connection_is_brought_back_before_pipelines_are_made_on_it(api, deplo
     found = _edit(documents(api), "Connection", "warehouse", top={"status": "ACTIVE"})
     found.append(Document("Pipeline", "c", {**_of_spec(api, "orders"), "stream": "c"}))
     outcomes = _apply(api, found)
-    assert _said(outcomes) == [("done", "status", "Connection warehouse"), ("done", "created", "Pipeline c")]
+    # Out of disabled to paused, where it takes the new pipeline and runs none; active at the
+    # end, once its pipelines are as the files have them.
+    assert _said(outcomes) == [
+        ("done", "status", "Connection warehouse"),
+        ("done", "created", "Pipeline c"),
+        ("done", "status", "Connection warehouse"),
+    ]
+    assert _row(api, "connections", "warehouse")["status"] == "ACTIVE"
+
+
+def test_a_paused_connection_is_resumed_only_after_its_pipelines_are_changed(api, deployment):  # noqa: F811
+    # warehouse is paused. Resumed first, its pipelines would run as they were, and an edit of
+    # one would meet its run in progress.
+    found = _edit(documents(api), "Connection", "warehouse", top={"status": "ACTIVE"})
+    found = _edit(found, "Pipeline", "orders", max_retries=5)
+    assert _said(_apply(api, found)) == [
+        ("done", "updated", "Pipeline orders"),
+        ("done", "status", "Connection warehouse"),
+    ]
 
 
 def test_the_check_s_limit_is_waited_out(api, deployment, monkeypatch):  # noqa: F811
