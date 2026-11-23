@@ -124,9 +124,9 @@ def run(
     report: Callable[[Outcome], Any] | None = None,
 ) -> list[Outcome]:
     going = _Run(api, report)
-    # Connections first: pipelines are made on them. One the files take out of disabled or
-    # paused is made active here, since nothing is made on a disabled one; a status other than
-    # active is set at the end.
+    # Connections first: pipelines are made on them. One the files take out of disabled is taken
+    # out here, to active or to paused, since nothing is made on a disabled one; a status that
+    # stops one that is running is set at the end.
     for change, work in _of(planned, "Connection"):
         document = work.document
         if document is None:
@@ -136,7 +136,9 @@ def run(
             going.attempt("Connection", document.name, _DID[change.action], act)
         back = [d for d in change.differences if d.setting == "status" and d.old != "ACTIVE" and d.new != "DISABLED"]
         if back and ("Connection", document.name) not in going.stopped and work.found is not None:
-            act = partial(_status, api, "Connection", work.found[1]["id"], back[0].old, "ACTIVE")
+            # Straight to what the files say: to paused from disabled is enabled and paused at
+            # once, never left active for the pipelines it has to run meanwhile.
+            act = partial(_status, api, "Connection", work.found[1]["id"], back[0].old, back[0].new)
             going.attempt("Connection", document.name, "status", act)
 
     # The pipelines are planned again, now that their connections are as the files have them:

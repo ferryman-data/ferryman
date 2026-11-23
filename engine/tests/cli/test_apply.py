@@ -465,11 +465,19 @@ def test_a_disabled_connection_the_files_pause_has_its_pipelines_made_first(api,
     found.append(Document("Pipeline", "c", {**_of_spec(api, "orders"), "stream": "c"}))
     found = _edit(found, "Connection", "warehouse", top={"status": "PAUSED"})
     outcomes = _apply(api, found)
-    assert _said(outcomes) == [
-        ("done", "status", "Connection warehouse"),
-        ("done", "created", "Pipeline c"),
-        ("done", "status", "Connection warehouse"),
-    ]
+    # Paused at once, not active until the end: paused, it takes new pipelines and still holds
+    # the ones it has, whatever becomes of the rest of this apply.
+    assert _said(outcomes) == [("done", "status", "Connection warehouse"), ("done", "created", "Pipeline c")]
+    assert _row(api, "connections", "warehouse")["status"] == "PAUSED"
+
+
+def test_a_disabled_connection_the_files_pause_is_never_left_active(api, deployment, client, monkeypatch):  # noqa: F811
+    _made(client.post(f"/connections/{deployment['warehouse']['id']}/disable"))
+    found = _edit(documents(api), "Connection", "warehouse", top={"status": "PAUSED"})
+    planned = plan.build(found, api, EVERY)
+    monkeypatch.setattr(plan, "build", lambda *a, **k: (_ for _ in ()).throw(ApiError("The API refused (503)", 503)))
+    outcomes = run(planned, found, api, EVERY, Options())
+    assert [(o.result, o.did) for o in outcomes] == [("done", "status"), ("failed", "stopped")]
     assert _row(api, "connections", "warehouse")["status"] == "PAUSED"
 
 
