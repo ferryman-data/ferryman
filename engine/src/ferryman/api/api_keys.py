@@ -236,8 +236,10 @@ def create_key(db, actor: Principal, payload) -> dict:
     return {**_serialize(key, now), "token": token}
 
 
-def _key_in_tenant(db, tenant_id, key_id) -> ApiKey:
-    key = db.get(ApiKey, key_id)
+def _key_in_tenant(db, tenant_id, key_id, lock: bool = False) -> ApiKey:
+    # lock: read afresh under its row lock, by whoever rewrites its list of connections, which a
+    # connection's save or delete may be changing at that moment.
+    key = db.get(ApiKey, key_id, with_for_update=lock, populate_existing=lock)
     if key is None or key.tenant_id != tenant_id:
         raise HTTPException(status_code=404, detail="API key not found")
     return key
@@ -248,7 +250,7 @@ def rotate_key(db, actor: Principal, key_id, payload) -> dict:
     # stops working at once. It hands out a secret carrying the key's permissions, so it takes
     # what creating that key would: api_keys:create and every permission the key holds. Whoever
     # rotates becomes the key's creator, since they now hold the only copy of its secret.
-    key = _key_in_tenant(db, actor.tenant_id, key_id)
+    key = _key_in_tenant(db, actor.tenant_id, key_id, lock=True)
     _clean_permissions(actor, key.permissions)
     # A connection deleted since is dropped from the list rather than failing the rotation. So is
     # one whoever rotates may not use: a key keeps what it restricts (connections._keep_for_its_key),

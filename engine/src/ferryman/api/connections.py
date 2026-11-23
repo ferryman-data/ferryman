@@ -753,7 +753,8 @@ def _pipelines_using(session, role: str, conn_id) -> list[str]:
 def delete_connection(session, tenant_id, conn_id) -> None:
     # Pipelines reference connections by foreign key, so a delete would otherwise surface
     # as a raw 500 from the database.
-    row = _find_row(session, tenant_id, conn_id)
+    # Locked, and before any key: connection, then keys, the order a save takes them.
+    row = _find_row(session, tenant_id, conn_id, lock=True)
     in_use = {name for role in row.roles for name in _pipelines_using(session, role, row.id)}
     if in_use:
         raise HTTPException(
