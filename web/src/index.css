@@ -2024,6 +2024,9 @@ table.grid td.last-run {
 .check-list > .check.passed svg {
   color: var(--ok);
 }
+.check-list > .check.warning .check-outcome {
+  color: var(--warn);
+}
 .check-list > .check.failed svg,
 .check-list > .check.failed .check-outcome {
   color: var(--danger);

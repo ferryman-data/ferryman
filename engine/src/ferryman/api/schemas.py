@@ -643,7 +643,8 @@ class AccessCheckOut(BaseModel):
     role: str
     # "Connects", or what its credentials were asked about, in words.
     check: str
-    # passed | failed | not_checked (the database can't be asked without changing it).
+    # passed | failed | not_checked (the database can't be asked without changing it) | warning
+    # (a right only some pipelines need is missing: never stops a save).
     outcome: str
     detail: str | None = None
     # A statement that grants what a failed check lacks, where there is one.

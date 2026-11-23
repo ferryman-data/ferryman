@@ -97,7 +97,7 @@ Before a connection is saved, and when it is tested, each connector is asked wha
 | Connector | As a source | As a destination |
 |---|---|---|
 | PostgreSQL | usage of the schema; that it may read its tables (`has_schema_privilege`, `has_table_privilege`) | usage of the schema and the right to create tables in it |
-| SQL Server, Azure SQL | the right to read the schema's tables, or some columns of one (`HAS_PERMS_BY_NAME`) | `CREATE TABLE` in the database and `ALTER` on the schema, and `SELECT`, `INSERT`, `UPDATE` and `DELETE` on the schema: a table made there belongs to the schema's owner |
+| SQL Server, Azure SQL | the right to read the schema's tables, or some columns of one (`HAS_PERMS_BY_NAME`) | `CREATE TABLE` in the database and `ALTER` on the schema, and `SELECT` and `INSERT` on the schema: a table made there belongs to the schema's owner. Without `UPDATE` (a pipeline that merges or soft-deletes, and any pipeline when a column is rebuilt for a changed type) or `DELETE` (one that hard-deletes) the check warns and the save is yours: a pipeline that only appends and ignores deletes needs neither until a column is rebuilt |
 | Snowflake | | connecting checks the database and warehouse; what the role may create is not checked |
 | Blob Storage | connecting lists the container | writing can't be asked without writing: not checked |
 | Cosmos DB | connecting reads the database | |

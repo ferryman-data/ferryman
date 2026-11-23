@@ -250,7 +250,7 @@ export interface AccessRole {
 export interface AccessCheck {
   role: ConnectionRole
   check: string
-  outcome: 'passed' | 'failed' | 'not_checked'
+  outcome: 'passed' | 'failed' | 'not_checked' | 'warning'
   detail: string | null
   fix: string | null
 }

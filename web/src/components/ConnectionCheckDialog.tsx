@@ -5,8 +5,8 @@ import ConfirmDialog from './ConfirmDialog'
 
 // The check a connection gets before it is saved (#288): it connects as each of its roles and is
 // asked what its credentials may do. The dialog runs the check and lists what was asked and how it
-// came out. Nothing is saved while a check has failed; what could not be checked is said, and
-// leaves the save to the person. Once saved it stays, saying so over the checks, until it is
+// came out. Nothing is saved while a check has failed; what could not be checked, and a warning (a
+// right only some pipelines need), is said and leaves the save to the person. Once saved it stays, saying so over the checks, until it is
 // closed: the checks that passed are there to be read. Read-only, it is what Test on the list shows.
 interface Props {
   title: string
@@ -29,7 +29,12 @@ interface Props {
   onCancel: () => void
 }
 
-const OUTCOME = { passed: 'Passed', failed: 'Failed', not_checked: 'Not checked' } as const
+const OUTCOME = {
+  passed: 'Passed',
+  failed: 'Failed',
+  not_checked: 'Not checked',
+  warning: 'Warning',
+} as const
 
 export default function ConnectionCheckDialog({
   title,
@@ -114,13 +119,19 @@ export default function ConnectionCheckDialog({
             ? ''
             : failed
               ? 'A check failed.'
-              : result.checks.some((c) => c.outcome === 'not_checked')
+              : result.checks.some((c) => c.outcome === 'warning')
                 ? saved
-                  ? 'The connection is saved. Some of it could not be checked.'
-                  : 'Nothing failed. Some of it could not be checked.'
-                : saved
-                  ? 'Every check passed. The connection is saved.'
-                  : 'Every check passed.'}
+                  ? 'The connection is saved, with a warning.'
+                  : readOnly
+                    ? 'Nothing failed. There is a warning.'
+                    : 'Nothing failed. Read the warning before you save.'
+                : result.checks.some((c) => c.outcome === 'not_checked')
+                  ? saved
+                    ? 'The connection is saved. Some of it could not be checked.'
+                    : 'Nothing failed. Some of it could not be checked.'
+                  : saved
+                    ? 'Every check passed. The connection is saved.'
+                    : 'Every check passed.'}
       </p>
       {result && (
         <ul className="check-list" aria-label="Checks">

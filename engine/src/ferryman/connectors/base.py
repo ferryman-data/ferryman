@@ -193,14 +193,17 @@ class AccessCheck:
     # - passed;
     # - failed, with why in `detail` and, where a statement grants it, that statement in `fix`;
     # - not_checked, with why in `detail`: the database can't be asked without changing it, or
-    #   there is no place named to ask about.
+    #   there is no place named to ask about;
+    # - warning, with what in `detail` and its statement in `fix`: a right only some pipelines
+    #   need is missing. The connection can't know what its pipelines will do, so it never
+    #   stops a save; the app waits for the person.
     check: str
     outcome: str
     detail: str | None = None
     fix: str | None = None
 
 
-PASSED, FAILED, NOT_CHECKED = "passed", "failed", "not_checked"
+PASSED, FAILED, NOT_CHECKED, WARNING = "passed", "failed", "not_checked", "warning"
 
 
 class BaseSource(ABC):

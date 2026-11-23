@@ -161,17 +161,52 @@ def test_a_destination_that_may_create_tables_it_may_not_write_fails(mssql_confi
         cur.execute(f"INSERT INTO {dst}.made VALUES (1)")
     conn.close()
 
+    # Every write reads and inserts: without those it fails. What only some pipelines need
+    # (UPDATE, DELETE) is not asked about until those are held.
     create, data = _checks(AzureSqlDestination(), _as(mssql_config, name, schema=dst))
 
     assert create.outcome == "passed"
     assert data.outcome == "failed"
-    assert data.detail == f"{name} has no {_DATA} on schema {dst}."
-    assert data.fix == f"GRANT {_DATA} ON SCHEMA::[{dst}] TO [{name}];"
+    assert data.detail == f"{name} has no SELECT, INSERT on schema {dst}."
+    assert data.fix == f"GRANT SELECT, INSERT ON SCHEMA::[{dst}] TO [{name}];"
 
-    _admin(mssql_config, f"GRANT SELECT, INSERT ON SCHEMA::{dst} TO {name}")
+    _admin(mssql_config, f"GRANT SELECT ON SCHEMA::{dst} TO {name}")
     _, some = _checks(AzureSqlDestination(), _as(mssql_config, name, schema=dst))
-    assert some.detail == f"{name} has no UPDATE, DELETE on schema {dst}."
-    assert some.fix == f"GRANT UPDATE, DELETE ON SCHEMA::[{dst}] TO [{name}];"
+    assert (some.outcome, some.detail) == ("failed", f"{name} has no INSERT on schema {dst}.")
+    assert some.fix == f"GRANT INSERT ON SCHEMA::[{dst}] TO [{name}];"
+
+
+def test_a_destination_that_may_only_append_is_warned_not_refused(mssql_config, login):
+    # 0.35.0 failed this user, whose APPEND pipelines that ignore deletes ran before it: they
+    # issue no UPDATE and no DELETE (Copilot's review of #489). The connection can't know what
+    # its pipelines will do, so what only some need is a warning, and the save is the person's.
+    name, _, dst = login
+    _admin(
+        mssql_config,
+        f"GRANT CREATE TABLE TO {name}",
+        f"GRANT ALTER ON SCHEMA::{dst} TO {name}",
+        f"GRANT SELECT, INSERT ON SCHEMA::{dst} TO {name}",
+    )
+
+    create, data, more = _checks(AzureSqlDestination(), _as(mssql_config, name, schema=dst))
+
+    assert (create.outcome, data.outcome) == ("passed", "passed")
+    assert (more.check, more.outcome) == (f"May update and delete rows in schema {dst}", "warning")
+    assert more.detail == (
+        f"{name} has no UPDATE, DELETE on schema {dst}. A pipeline that merges or soft-deletes needs UPDATE, "
+        "as does any pipeline when a column is rebuilt for a changed type; one that hard-deletes needs DELETE. "
+        "One that only appends and ignores deletes needs neither until a column is rebuilt."
+    )
+    assert more.fix == f"GRANT UPDATE, DELETE ON SCHEMA::[{dst}] TO [{name}];"
+
+    _admin(mssql_config, f"GRANT UPDATE ON SCHEMA::{dst} TO {name}")
+    _, _, one = _checks(AzureSqlDestination(), _as(mssql_config, name, schema=dst))
+    assert one.outcome == "warning"
+    assert one.detail == (
+        f"{name} has no DELETE on schema {dst}. A pipeline that hard-deletes needs DELETE; "
+        "one that only appends and ignores deletes does not."
+    )
+    assert one.fix == f"GRANT DELETE ON SCHEMA::[{dst}] TO [{name}];"
 
 
 def test_a_destination_missing_either_right_to_create_fails_naming_it(mssql_config, login):
