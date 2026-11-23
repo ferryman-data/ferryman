@@ -55,3 +55,15 @@ describe("a connection's check list", () => {
     expect(selectors).toContain('.check-list > .check')
   })
 })
+
+describe('a failure said inside a list card', () => {
+  // The catalog's pane puts a table's load error straight in the card, where it sat against the
+  // card's edge (seen on 0.35.0).
+  it('is inset as the card’s help line is', () => {
+    const rule = /\.list-card > \.error \{([^}]*)\}/.exec(css)?.[1] ?? ''
+    const help = /\.list-card > \.list-help \{([^}]*)\}/.exec(css)?.[1] ?? ''
+    const padding = /padding: ([^;]+);/.exec(help)?.[1]
+    expect(padding).toBeTruthy()
+    expect(rule).toContain(`padding: ${padding};`)
+  })
+})

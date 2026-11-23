@@ -1,4 +1,4 @@
-import { DEMO_DB, apiAs, createConnection, expect, signIn, test, uid } from './fixtures'
+import { DEMO_DB, apiAs, closeSaved, createConnection, expect, signIn, test, uid } from './fixtures'
 
 for (const role of ['Source', 'Destination', 'Both'] as const) {
   test(`a ${role.toLowerCase()} connection is created through the form and tests ok`, async ({ page }) => {
@@ -17,6 +17,7 @@ for (const role of ['Source', 'Destination', 'Both'] as const) {
     await page.getByRole('textbox', { name: 'User' }).fill(DEMO_DB.user)
     await page.getByRole('textbox', { name: 'Password' }).fill(DEMO_DB.password)
     await page.getByRole('button', { name: 'Create connection' }).click()
+    await closeSaved(page)
 
     await expect(page.getByRole('heading', { level: 1, name: 'Connections' })).toBeVisible()
     const row = page.getByRole('row').filter({ hasText: name })
@@ -95,6 +96,7 @@ test("a connection's limit on runs at once is set, shown in the list, kept by an
   await expect(page.getByRole('button', { name: 'Save changes' })).toBeDisabled()
   await limit.fill('3')
   await page.getByRole('button', { name: 'Save changes' }).click()
+  await closeSaved(page)
 
   await expect(page.getByRole('heading', { level: 1, name: 'Connections' })).toBeVisible()
   const row = page.getByRole('row').filter({ hasText: name })
@@ -105,11 +107,13 @@ test("a connection's limit on runs at once is set, shown in the list, kept by an
   await expect(limit).toHaveValue('3')
   await page.getByRole('textbox', { name: 'Name' }).fill(`${name}-b`)
   await page.getByRole('button', { name: 'Save changes' }).click()
+  await closeSaved(page)
   await expect(page.getByRole('row').filter({ hasText: `${name}-b` })).toContainText('At most 3 at once')
 
   await page.goto(`/connections/${id}/edit`)
   await limit.fill('')
   await page.getByRole('button', { name: 'Save changes' }).click()
+  await closeSaved(page)
   await expect(page.getByRole('heading', { level: 1, name: 'Connections' })).toBeVisible()
   await expect(page.getByRole('row').filter({ hasText: `${name}-b` })).not.toContainText('at once')
   expect((await (await api.get(`connections/${id}`)).json()).max_concurrent_runs).toBeNull()
@@ -169,6 +173,7 @@ test('a connection that does not connect is not created, and is once it is corre
   await expect(page.getByRole('textbox', { name: 'Host' })).toHaveValue(DEMO_DB.host)
   await page.getByRole('textbox', { name: 'Password' }).fill(DEMO_DB.password)
   await page.getByRole('button', { name: 'Create connection' }).click()
+  await closeSaved(page)
 
   await expect(page.getByRole('heading', { level: 1, name: 'Connections' })).toBeVisible()
   await expect(page.getByRole('row').filter({ hasText: name })).toBeVisible()
