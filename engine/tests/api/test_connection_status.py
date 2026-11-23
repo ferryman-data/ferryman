@@ -572,3 +572,29 @@ def test_a_failed_run_on_a_held_connection_says_its_retry_waits_for_the_connecti
 
     assert client.post(f"/connections/{wh['id']}/resume").status_code == 200
     assert client.get(f"/runs/{run_id}").json()["retry"] == "pending"
+
+
+def test_a_delete_is_not_undone_by_its_connection_coming_back_while_it_drops_the_table(
+    client, user, api_engine, mocker
+):
+    # The held manual run passed the delete's early check as held. Were the connection resumed
+    # during the destination work, the last check found a run in progress and restored a pipeline
+    # whose table was already dropped (Copilot's review of #485). It is canceled first.
+    login(client, user)
+    src, wh = _connections(client)
+    p = _pipeline(client, src["id"], wh["id"], "gone")
+    manual = _queued_run(api_engine, user.tenant_id, p["id"], scheduled_ago=None)
+    assert client.post(f"/connections/{src['id']}/pause").status_code == 200
+    resumer = client
+
+    def back_during_the_drop(*args, **kwargs):
+        assert resumer.post(f"/connections/{src['id']}/resume").status_code == 200
+        return mocker.Mock()
+
+    mocker.patch("ferryman.api.pipelines._connected_destination", side_effect=back_during_the_drop)
+
+    r = client.delete(f"/pipelines/{p['id']}?drop_destination_table=true")
+
+    assert r.status_code in (200, 204), r.text
+    assert client.get(f"/pipelines/{p['id']}").status_code == 404
+    assert client.get(f"/runs/{manual}").status_code == 404

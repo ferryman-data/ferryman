@@ -15,7 +15,7 @@ from ferryman.api.connection_access import require_use
 from ferryman.api.places import assert_not_its_source, lock_database, others_writing, target_label
 from ferryman.api.queued import cancel_queued
 from ferryman.api.schemas import COLUMN_NAME
-from ferryman.connection_state import disabled_reason, holders, run_is_held
+from ferryman.connection_state import disabled_reason, holders
 from ferryman.connectors.base import close_quietly
 from ferryman.connectors.registry import get_registry
 from ferryman.connectors.validation import (
@@ -887,8 +887,6 @@ def _assert_no_active_run(session, pipeline_id, *, waiting_allowed: bool = False
                 & PipelineRun.scheduled_for.is_not(None)
                 & (PipelineRun.scheduled_for > datetime.now(timezone.utc))
             ),
-            # Nor one a paused or disabled connection holds: canceled with the waiting ones.
-            ~((PipelineRun.status == RunStatus.QUEUED) & run_is_held()),
         )
     active = session.scalars(query.limit(1)).first()
     if active is not None:
@@ -974,8 +972,6 @@ def _lock_and_recheck(session, pipeline_id) -> None:
     # have fallen due during the destination work, and refusing now would restore a pipeline
     # whose table may be dropped. The pipeline is DISABLED, so a worker would cancel it anyway.
     cancel_queued(session, [pipeline_id], "Canceled: the pipeline was deleted", waiting_only=False)
-    # And a run its connection holds, a manual one included: no worker can take it.
-    cancel_queued(session, [pipeline_id], "Canceled: the pipeline was deleted", waiting_only=True)
     _assert_no_active_run(session, pipeline_id)
     _assert_no_run_stopping(session, pipeline_id)
 
@@ -991,6 +987,13 @@ def delete_pipeline(session, fernet, tenant_id, pipeline_id, drop_destination_ta
     # deleted the row meanwhile, touching it in an error handler raises over the real error.
     pid = row.id
     row.status = PipelineStatus.DISABLED
+    # A run its connection holds goes now, in the transaction that disables the pipeline (pipeline,
+    # then runs): no worker can take it while it is held, and left for the last step it was no
+    # longer held if the connection came back during the destination work, counted there as a run
+    # in progress, and the pipeline was restored with its table already dropped. A manual run
+    # among them: the delete was asked for after it.
+    session.flush()
+    cancel_queued(session, [pid], "Canceled: the pipeline was deleted", waiting_only=False, held_only=True)
     session.commit()
 
     staging = staging_table_name(row.id)

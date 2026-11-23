@@ -12,7 +12,9 @@ from ferryman.db.models.run_claim import RunClaim
 from ferryman.enums import RunStatus
 
 
-def cancel_queued(session, pipeline_ids, reason: str, *, waiting_only: bool) -> list[uuid.UUID]:
+def cancel_queued(
+    session, pipeline_ids, reason: str, *, waiting_only: bool, held_only: bool = False
+) -> list[uuid.UUID]:
     # Cancels, in the caller's transaction, the runs the scheduler queued for these pipelines that
     # no worker has claimed: a retry waiting out its backoff, the next part of a capped read, a
     # scheduled run. A manual run (scheduled_for NULL) is one only when a connection holds it
@@ -23,7 +25,11 @@ def cancel_queued(session, pipeline_ids, reason: str, *, waiting_only: bool) -> 
     now = datetime.now(timezone.utc)
     conditions = [PipelineRun.pipeline_id.in_(list(pipeline_ids)), PipelineRun.status == RunStatus.QUEUED]
     scheduled = PipelineRun.scheduled_for.is_not(None)
-    if waiting_only:
+    if held_only:
+        # Only what a paused or disabled connection holds, for a delete's first step: its other
+        # queued runs go in its last, under the pipeline's lock.
+        conditions.append(run_is_held())
+    elif waiting_only:
         # And a run a paused or disabled connection holds, due or not, asked for by hand or not
         # (#484): no worker can claim it either, and counted as a run in progress it would stop a
         # held connection being pointed somewhere else, which is what it was paused for.
