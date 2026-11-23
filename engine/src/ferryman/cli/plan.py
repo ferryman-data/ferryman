@@ -8,7 +8,7 @@ from ferryman.api.schemas import PipelineCreate
 from ferryman.cli import bodies, export
 from ferryman.cli.bodies import BodyError, Lookups, MissingVariable
 from ferryman.cli.client import Api, ApiError
-from ferryman.cli.files import Document
+from ferryman.cli.files import Document, connection_schema_of
 from ferryman.connectors.registry import get_registry
 from ferryman.connectors.validation import target_options
 
@@ -237,13 +237,19 @@ def _connection(
     if sorted(spec["roles"]) != sorted(was["roles"]):
         differences.append(Difference("roles", sorted(was["roles"]), sorted(spec["roles"])))
     kept = bodies.secrets_of(stored)
+    try:
+        declared: set[str] | None = set(connection_schema_of(spec).get("properties", {}))
+    except KeyError:
+        declared = None
     for setting in dict.fromkeys([*was["config"], *spec["config"]]):
         if setting in secrets or setting in kept:
             continue
         old, new = _set(was["config"].get(setting)), _set(spec["config"].get(setting))
         if old != new:
             differences.append(Difference(f"config.{setting}", old, new))
-            moved = True
+            # A setting only a role it no longer has declared (Azure SQL's page_size) goes with
+            # the role, and is none of the settings the API compares.
+            moved = moved or declared is None or setting in declared
     for setting in dict.fromkeys([*kept, *secrets]):
         if (setting in kept) != (setting in secrets):
             old, new = (A_SECRET if setting in side else None for side in (kept, secrets))
@@ -343,7 +349,11 @@ def _editable(by_name: dict[str, Document], source: str) -> set[str]:
     return {key for key, rule in properties.items() if rule.get("x-editable")}
 
 
-def _pipeline_differences(new: dict, old: dict, editable: set[str]) -> tuple[list[Difference], bool]:
+def _pipeline_differences(
+    new: dict, old: dict, editable: set[str], *, keeps: bool = True
+) -> tuple[list[Difference], bool]:
+    # keeps: as an edit, which keeps the fixed read settings its document leaves out. Without it,
+    # as a pipeline made anew from the document alone, which is what a replacement is.
     differences: list[Difference] = []
     replace = False
     for setting in (*_ENDS, *export.PIPELINE_SETTINGS):
@@ -361,13 +371,21 @@ def _pipeline_differences(new: dict, old: dict, editable: set[str]) -> tuple[lis
                 continue
             # As pipelines._kept_namespace takes an edit: a fixed read setting the document
             # leaves out is kept, and one it writes differently is another pipeline.
-            if after is None:
+            if after is None and keeps:
                 continue
             if key == "namespace":
                 differences.append(Difference("read_config.namespace", before, after))
                 replace = True
                 continue
-            before = before or {}
+            before, after = before or {}, after or {}
+            if not keeps:
+                for option in dict.fromkeys([*before, *after]):
+                    if before.get(option) != after.get(option):
+                        differences.append(
+                            Difference(f"read_config.options.{option}", before.get(option), after.get(option))
+                        )
+                replace = True
+                continue
             fixed_before = {o: v for o, v in before.items() if o not in editable}
             fixed_after = {o: v for o, v in after.items() if o not in editable}
             # Options an edit may change are merged over the stored ones, and with any of those
@@ -436,16 +454,18 @@ def _pipeline(document: Document, found: Found | None, change: Change, lookups: 
     accepted = _losses(spec.get("acknowledged_data_loss"))
     row: dict | None = None
     was: dict = {}
+    already: list[dict] = []
     if found is not None:
         stored, row = found
         was = {**stored.spec, **{end: ends.renamed.get(stored.spec[end], stored.spec[end]) for end in _ENDS}}
         _top(document, stored, change)
-        differences, replace = _pipeline_differences(
-            _whole(spec, ends.by_name), _whole(was, ends.by_name), _editable(ends.by_name, spec["source"])
-        )
+        sides = (_whole(spec, ends.by_name), _whole(was, ends.by_name), _editable(ends.by_name, spec["source"]))
+        differences, replace = _pipeline_differences(*sides)
+        if replace:
+            differences, _ = _pipeline_differences(*sides, keeps=False)
         change.differences += differences
+        already = _losses(was.get("acknowledged_data_loss"))
         if not replace:
-            already = _losses(was.get("acknowledged_data_loss"))
             _accepting(change, accepted, already, _losses(row["data_loss_unacknowledged"]))
         _status(document, stored, change)
         change.action = _action(change.differences, replace=replace)
@@ -485,7 +505,9 @@ def _pipeline(document: Document, found: Found | None, change: Change, lookups: 
         change.errors += [f"pre-flight: {error}" for error in answer.get("errors") or ["refused"]]
         return
     would_lose = _losses(answer.get("data_loss"))
-    unaccepted = [loss for loss in would_lose if loss not in accepted]
+    # What was accepted before stays accepted for an edit, whether or not the document repeats it.
+    stands = [*accepted, *(already if edit else [])]
+    unaccepted = [loss for loss in would_lose if loss not in stands]
     if edit:
         # The edit is saved whatever pre-flight finds, and only what a run found can be accepted
         # for a pipeline that exists: an error here could be answered by nothing in the document.

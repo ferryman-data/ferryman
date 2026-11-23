@@ -127,3 +127,10 @@ def test_a_secret_the_document_no_longer_has_is_sent_empty_so_the_edit_drops_it(
         drop={"password"},
     )
     assert body["config"] == {"host": "db", "dbname": "dw", "user": "loader", "password": ""}
+
+
+def test_a_target_setting_written_as_null_is_not_sent():
+    spec = {**ORDERS.spec, "target_config": {"namespace": None, "table": "orders_copy"}}
+    assert pipeline_body(Document("Pipeline", "orders", spec), LOOKUPS)["target_config"] == {"table": "orders_copy"}
+    spec = {**ORDERS.spec, "target_config": {"namespace": None, "table": None}}
+    assert pipeline_body(Document("Pipeline", "orders", spec), LOOKUPS)["target_config"] is None

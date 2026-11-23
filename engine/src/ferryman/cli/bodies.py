@@ -87,4 +87,8 @@ def pipeline_body(document: Document, lookups: Lookups) -> dict:
         if name not in lookups.connections:
             raise BodyError(f"its {end}, {name}, is not a connection in the deployment")
         body[f"{end}_connection_id"] = lookups.connections[name]
-    return {**body, **{key: value for key, value in document.spec.items() if key not in ("source", "destination")}}
+    body.update({key: value for key, value in document.spec.items() if key not in ("source", "destination")})
+    if "target_config" in body:
+        # A target setting written as null is one left out, which the API would read as a value.
+        body["target_config"] = {k: v for k, v in (body["target_config"] or {}).items() if v is not None} or None
+    return body

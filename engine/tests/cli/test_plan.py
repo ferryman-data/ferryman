@@ -687,3 +687,50 @@ def test_a_schedule_setting_written_as_null_is_not_one_left_out(api, deployment,
     assert change.action == "update"
     assert [d.setting for d in change.differences] == ["schedule_config.jitter"]
     assert len(change.errors) == 1 and change.errors[0].startswith("pre-flight: Invalid schedule_config")
+
+
+def test_a_null_target_setting_is_not_sent_to_pre_flight(api, deployment, monkeypatch):  # noqa: F811
+    bodies = []
+    post = api.post
+    monkeypatch.setattr(api, "post", lambda path, body: bodies.append(body) or post(path, body))
+    found = _edit(
+        documents(api), "Pipeline", "orders", type_change="REBUILD", target_config={"namespace": None, "table": None}
+    )
+    change = _of(build(found, api, {}), "orders")
+    assert (change.action, change.errors) == ("update", [])
+    assert bodies[0].get("target_config") is None
+
+
+def test_a_setting_the_new_roles_do_not_declare_does_not_ask_for_the_secret(api_as, client, deployment):  # noqa: F811
+    # Azure SQL's page_size is the source's alone. Dropping that role drops the setting, which the
+    # API does not count as a setting changed: it compares what the roles asked for declare.
+    config = {"server": "s.database.windows.net", "database": "d", "user": "u", "password": "p", "page_size": 500}
+    body = {"name": "sql", "roles": ["source", "destination"], "connector": "azuresql", "config": config}
+    _made(client.post("/connections", json=body))
+    api = api_as()
+    kept = {key: value for key, value in _of_spec(api, "sql")["config"].items() if key != "page_size"}
+    found = _edit(documents(api), "Connection", "sql", roles=["destination"], config=kept)
+    plan = build(found, api, {})
+    change = _of(plan, "sql")
+    assert set(_differences(change)) == {"roles", "config.page_size"}
+    assert (change.secrets, change.unchecked, change.errors) == ([], [], [])
+    assert plan.exit_code(strict=True) == 2
+
+
+def test_a_replacement_shows_the_read_settings_it_would_lose(api, deployment):  # noqa: F811
+    # refunds reads namespace billing. An edit that leaves it out keeps it; a replacement is a
+    # new pipeline, made from the document alone, and reads the default schema.
+    found = _edit(
+        documents(api), "Pipeline", "refunds", stream="refunds_v2", read_config={"cursor_column": "updated_at"}
+    )
+    change = _of(build(found, api, {}), "refunds")
+    assert change.action == "replace"
+    assert _differences(change)["read_config.namespace"] == ("billing", None)
+
+
+def test_a_loss_accepted_before_is_not_said_to_be_unaccepted_on_an_edit(api, deployment, no_connecting):  # noqa: F811
+    # refunds was made with LOSS accepted. A document that leaves it out withdraws nothing.
+    no_connecting.return_value = (None, [LOSS])
+    found = _edit(documents(api), "Pipeline", "refunds", drop=("acknowledged_data_loss",), type_change="STOP")
+    change = _of(build(found, api, {}), "refunds")
+    assert (change.action, change.errors, change.checks) == ("update", [], [])

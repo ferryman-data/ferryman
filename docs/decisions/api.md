@@ -481,3 +481,8 @@ Notes:
 - **From Copilot's second review of #495** (2026-11-23), two it had missed, each a failing test first:
   - *A connection whose roles the files change* was not counted among those a pipeline's pre-flight would be stale for, so a new pipeline writing to a connection the same files make a destination was refused against the old roles. It is "not checked", as for a changed setting. The rule for sending a secret again is untouched: roles are still not settings.
   - *A schedule setting written as null was dropped as if left out,* so the file planned as unchanged and never reached the API, which refuses a null there. A schedule's null is kept and differs from an absent key. A read setting's null is still one left out, as the API reads it.
+- **From Copilot's third review of #495** (2026-11-23), four it had missed, each a failing test first:
+  - *A target setting written as null was compared as left out and sent as written,* so pre-flight refused a target the comparison had passed. The body leaves it out too (`bodies.pipeline_body`).
+  - *A setting that goes with a role the connection no longer has* (Azure SQL's `page_size`, the source's alone) was taken for a changed setting, and asked for the secret again. Only a setting the new roles declare is one the API compares.
+  - *A replacement showed its read settings as an edit would keep them,* hiding that a schema or file settings the document leaves out are lost: a replacement is made from the document alone. Once a pipeline is to be replaced, they are compared that way.
+  - *A loss accepted before and left out of the document was said to be unaccepted* when an edit's pre-flight found it again. What was accepted stands for an edit.
