@@ -43,12 +43,18 @@ azurecosmos = [
 snowflake = [
     "snowflake-connector-python>=5.2",
 ]
+# The `ferryman` command (ferryman.cli): a client of the API, installed in the API image only.
+cli = [
+    "httpx>=0.28.1",
+    "pyyaml>=6.0",
+]
 
 [project.scripts]
 ferryman-worker = "ferryman.worker.__main__:main"
 ferryman-scheduler = "ferryman.scheduler.__main__:main"
 ferryman-api = "ferryman.api.__main__:main"
 ferryman-rotate-secrets = "ferryman.secret_rotation:main"
+ferryman = "ferryman.cli.__main__:main"
 
 [build-system]
 requires = ["hatchling"]
@@ -75,6 +81,7 @@ dev = [
     "pytest>=8.0",
     "pytest-cov>=5.0",
     "pytest-mock>=3.12",
+    "pyyaml>=6.0",
     "ruff>=0.17.5",
     "snowflake-connector-python>=5.2",
     "testcontainers>=4.14.2",
@@ -113,5 +120,5 @@ files = ["src/ferryman"]
 
 # Drivers and libraries that ship no types: what comes from them is `Any`.
 [[tool.mypy.overrides]]
-module = ["psycopg2.*", "pyodbc", "botocore.*", "pyarrow.*", "jsonschema.*"]
+module = ["psycopg2.*", "pyodbc", "botocore.*", "pyarrow.*", "jsonschema.*", "yaml"]
 ignore_missing_imports = true

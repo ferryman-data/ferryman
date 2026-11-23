@@ -1,0 +1,306 @@
+import re
+import uuid
+
+import pytest
+import sqlalchemy as sa
+from sqlalchemy.orm import Session
+
+from ferryman.cli.client import ApiError
+from ferryman.cli.export import ExportError, documents, write
+from ferryman.cli.files import Document, load
+from ferryman.db.models.connection import Connection
+
+PG = {"host": "db.internal", "dbname": "app", "user": "reader", "password": "hunter2"}
+AZURE = {"directory_id": "11111111-2222-3333-4444-555555555555", "client_id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"}
+LOSS = {
+    "column": "at",
+    "kind": "FRACTION_CUT",
+    "from": "timestamp(7) without time zone",
+    "to": "timestamp without time zone",
+    "key": False,
+}
+
+
+def _made(answer) -> dict:
+    assert answer.status_code in (200, 201), answer.text
+    return answer.json()
+
+
+def _connection(client, name, roles=("source",), config=PG, **over) -> dict:
+    body = {"name": name, "roles": list(roles), "connector": "postgres", "config": config, **over}
+    return _made(client.post("/connections", json=body))
+
+
+def _pipeline(client, name, source, destination, **over) -> dict:
+    body = {
+        "name": name,
+        "source_connection_id": source["id"],
+        "destination_connection_id": destination["id"],
+        "stream": name,
+        "read_strategy": "INCREMENTAL",
+        "write_mode": "MERGE",
+        "delete_strategy": "IGNORE",
+        "primary_key_columns": ["id"],
+        "read_config": {"cursor_column": "updated_at"},
+        "schedule_type": "FIXED_INTERVAL",
+        "schedule_config": {"interval_seconds": 900},
+        **over,
+    }
+    return _made(client.post("/pipelines", json=body))
+
+
+def _by_name(found: list[Document], kind: str) -> dict[str, Document]:
+    return {d.name: d for d in found if d.kind == kind}
+
+
+@pytest.fixture
+def deployment(api, client):
+    # `api` signed `client` in as the admin: what the app would have made.
+    role = _made(client.post("/roles", json={"name": "Analysts", "permissions": ["pipelines:view", "runs:view"]}))
+    credential = _made(
+        client.post(
+            "/cloud-credentials",
+            json={"name": "entra", "provider": "azure", "settings": AZURE, "secret": "cloud-secret"},
+        )
+    )
+    crm = _connection(client, "crm", max_concurrent_runs=4, access_roles=["MEMBER", role["id"]])
+    warehouse = _connection(client, "warehouse", roles=("destination",), config={**PG, "dbname": "dw", "port": 5433})
+    _connection(client, "both ways", roles=("source", "destination"), config={**PG, "dbname": "ops"}, access_roles=[])
+    _connection(
+        client,
+        "azure",
+        config={"host": "prod.postgres.database.azure.com", "dbname": "app", "user": "app", "sslmode": "require"},
+        cloud_credential_id=credential["id"],
+    )
+    _made(client.post(f"/connections/{warehouse['id']}/pause"))
+    _pipeline(client, "orders", crm, warehouse)
+    refunds = _pipeline(
+        client,
+        "refunds",
+        crm,
+        warehouse,
+        description="Refunds, hourly",
+        read_config={"cursor_column": "updated_at", "namespace": "billing"},
+        target_config={"namespace": "archive", "table": "refunds_copy"},
+        type_change="REBUILD",
+        lineage_columns=["run_id"],
+        max_retries=5,
+        retry_delay_seconds=30,
+        run_timeout_seconds=600,
+        max_rows_per_run=1000,
+        acknowledged_data_loss=[LOSS],
+    )
+    _made(client.post(f"/pipelines/{refunds['id']}/disable"))
+    return {"crm": crm, "warehouse": warehouse, "refunds": refunds, "role": role}
+
+
+def test_what_is_exported_is_read_back_as_the_same_documents(api, deployment, tmp_path):
+    found = documents(api)
+    write(found, tmp_path / "files", force=False)
+    assert load(tmp_path / "files") == found
+    assert [(d.kind, d.name) for d in found] == [
+        ("Connection", "azure"),
+        ("Connection", "both ways"),
+        ("Connection", "crm"),
+        ("Connection", "warehouse"),
+        ("Pipeline", "orders"),
+        ("Pipeline", "refunds"),
+    ]
+
+
+def test_each_object_gets_a_file_of_its_own(api, deployment, tmp_path):
+    paths = write(documents(api), tmp_path, force=False)
+    assert [str(p.relative_to(tmp_path)) for p in paths] == [
+        "connections/azure.yaml",
+        "connections/both-ways.yaml",
+        "connections/crm.yaml",
+        "connections/warehouse.yaml",
+        "pipelines/orders.yaml",
+        "pipelines/refunds.yaml",
+    ]
+
+
+def test_a_connection_is_written_as_its_create_body_with_names(api, deployment):
+    connections = _by_name(documents(api), "Connection")
+    assert connections["crm"] == Document(
+        kind="Connection",
+        name="crm",
+        spec={
+            "roles": ["source"],
+            "connector": "postgres",
+            "config": {"host": "db.internal", "dbname": "app", "user": "reader", "password": {"env": "CRM_PASSWORD"}},
+            "access_roles": ["Analysts", "Member"],
+            "max_concurrent_runs": 4,
+        },
+    )
+    assert connections["both ways"].spec["access_roles"] == []
+    assert connections["both ways"].spec["config"]["password"] == {"env": "BOTH_WAYS_PASSWORD"}
+    assert "access_roles" not in connections["warehouse"].spec
+    assert "max_concurrent_runs" not in connections["warehouse"].spec
+
+
+def test_a_secret_is_named_and_never_written(api, deployment, tmp_path):
+    written = "".join(p.read_text() for p in write(documents(api), tmp_path, force=False))
+    assert "hunter2" not in written
+    assert "cloud-secret" not in written
+    assert "kv:" not in written
+
+
+def test_nothing_of_the_deployment_s_own_is_written(api, deployment, tmp_path):
+    written = "".join(p.read_text() for p in write(documents(api), tmp_path, force=False))
+    for made in deployment.values():
+        assert made["id"] not in written
+    for answer_only in ("database_key", "usable", "last_run", "held_by", "writes_to", "data_loss_un", "a@b.com"):
+        assert answer_only not in written
+
+
+def test_a_cloud_credential_is_written_by_its_name(api, deployment):
+    azure = _by_name(documents(api), "Connection")["azure"]
+    assert azure.spec["cloud_credential"] == "entra"
+    assert "password" not in azure.spec["config"]
+
+
+def test_a_status_is_written_only_when_it_is_not_active(api, deployment):
+    found = documents(api)
+    assert {d.name: d.status for d in found} == {
+        "azure": None,
+        "both ways": None,
+        "crm": None,
+        "warehouse": "PAUSED",
+        "orders": None,
+        "refunds": "DISABLED",
+    }
+
+
+def test_a_pipeline_names_its_connections_and_leaves_out_what_is_the_default(api, deployment):
+    pipelines = _by_name(documents(api), "Pipeline")
+    assert pipelines["orders"].spec == {
+        "source": "crm",
+        "destination": "warehouse",
+        "stream": "orders",
+        "read_strategy": "INCREMENTAL",
+        "write_mode": "MERGE",
+        "delete_strategy": "IGNORE",
+        "primary_key_columns": ["id"],
+        "read_config": {"cursor_column": "updated_at"},
+        "schedule_type": "FIXED_INTERVAL",
+        "schedule_config": {"interval_seconds": 900},
+    }
+
+
+def test_a_pipeline_s_own_settings_are_written(api, deployment):
+    refunds = _by_name(documents(api), "Pipeline")["refunds"].spec
+    assert refunds["description"] == "Refunds, hourly"
+    assert refunds["read_config"] == {"cursor_column": "updated_at", "namespace": "billing"}
+    assert refunds["target_config"] == {"namespace": "archive", "table": "refunds_copy"}
+    assert refunds["type_change"] == "REBUILD"
+    assert refunds["lineage_columns"] == ["run_id"]
+    assert (refunds["max_retries"], refunds["retry_delay_seconds"]) == (5, 30)
+    assert (refunds["run_timeout_seconds"], refunds["max_rows_per_run"]) == (600, 1000)
+    # What was accepted, without who and when.
+    assert refunds["acknowledged_data_loss"] == [LOSS]
+
+
+def test_a_role_that_no_longer_exists_is_left_out(api, deployment, api_engine):
+    gone = str(uuid.uuid4())
+    with Session(api_engine) as session:
+        session.execute(
+            sa.update(Connection)
+            .where(Connection.id == uuid.UUID(deployment["crm"]["id"]))
+            .values(access_roles=["MEMBER", gone])
+        )
+        session.commit()
+    assert _by_name(documents(api), "Connection")["crm"].spec["access_roles"] == ["Member"]
+
+
+def test_a_variable_is_named_for_its_connection_and_setting(api, client):
+    for name in ("9 lives", "données", "eu prod"):
+        _connection(client, name)
+    variables = {d.name: d.spec["config"]["password"]["env"] for d in documents(api)}
+    assert variables == {
+        "9 lives": "_9_LIVES_PASSWORD",
+        "données": "DONN_ES_PASSWORD",
+        "eu prod": "EU_PROD_PASSWORD",
+    }
+
+
+def test_a_variable_never_passes_from_one_connection_to_another(api, client):
+    # Were the second of two alike given a number, a connection made later could take the name
+    # an environment already sets for another, and be sent its password.
+    _connection(client, "eu-prod")
+    (alone,) = (d.spec["config"]["password"]["env"] for d in documents(api))
+    _connection(client, "eu prod")
+    both = {d.name: d.spec["config"]["password"]["env"] for d in documents(api)}
+    assert alone == "EU_PROD_PASSWORD"
+    assert alone not in both.values()
+    assert both["eu-prod"] != both["eu prod"]
+    assert all(re.fullmatch(r"EU_PROD_PASSWORD_[0-9A-F]{8}", name) for name in both.values())
+    assert both == {d.name: d.spec["config"]["password"]["env"] for d in documents(api)}
+
+
+def test_a_variable_is_never_one_the_command_or_the_server_reads(api, client):
+    _connection(client, "ferryman api")
+    (name,) = (d.spec["config"]["password"]["env"] for d in documents(api))
+    assert name == "CONNECTION_FERRYMAN_API_PASSWORD"
+
+
+def test_a_connection_the_key_may_not_use_is_still_exported(api_as, client, tmp_path):
+    api = api_as(["connections:view", "pipelines:view", "runs:view"])
+    _connection(client, "admins only", access_roles=[])
+    (only,) = documents(api)
+    assert (only.name, only.spec["access_roles"]) == ("admins only", [])
+
+
+def test_a_key_that_may_not_see_connections_is_refused_in_the_api_s_words(api_as):
+    with pytest.raises(ApiError, match="Missing permission: connections:view"):
+        documents(api_as(["pipelines:view", "runs:view"]))
+
+
+def test_file_names_stay_inside_the_directory_and_apart(tmp_path):
+    spec = {"roles": ["source"], "connector": "postgres", "config": {}}
+    names = ["a/b", "../up", "..", "Orders", "orders", "ORDERS", "né", "", ".hidden", "a b"]
+    paths = write([Document("Connection", name, spec) for name in names], tmp_path, force=False)
+    assert [p.name for p in paths] == [
+        "a-b.yaml",
+        "up.yaml",
+        "unnamed.yaml",
+        "Orders.yaml",
+        "orders-2.yaml",
+        "ORDERS-3.yaml",
+        "né.yaml",
+        "unnamed-2.yaml",
+        "hidden.yaml",
+        "a-b-2.yaml",
+    ]
+    assert all(p.parent == tmp_path / "connections" and p.is_file() for p in paths)
+    assert len({p.name.casefold() for p in paths}) == len(paths)
+
+
+def test_a_directory_with_something_in_it_is_left_alone(tmp_path):
+    (tmp_path / "notes.txt").write_text("mine")
+    with pytest.raises(ExportError) as refused:
+        write([], tmp_path, force=False)
+    assert str(refused.value) == f"{tmp_path} is not empty; export into an empty directory, or pass --force"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["notes.txt"]
+
+
+def test_force_writes_into_a_directory_with_something_in_it(tmp_path):
+    (tmp_path / "notes.txt").write_text("mine")
+    spec = {"roles": ["source"], "connector": "postgres", "config": {}}
+    (path,) = write([Document("Connection", "crm", spec)], tmp_path, force=True)
+    assert path.is_file()
+    assert (tmp_path / "notes.txt").read_text() == "mine"
+
+
+def test_a_file_where_the_directory_should_be_is_said(tmp_path):
+    (tmp_path / "files").write_text("x")
+    with pytest.raises(ExportError, match="is not a directory"):
+        write([], tmp_path / "files", force=False)
+
+
+def test_a_long_name_is_a_file_name_the_disk_takes(tmp_path):
+    spec = {"roles": ["source"], "connector": "postgres", "config": {}}
+    names = ["n" * 255, "n" * 254 + "m", "数" * 255]
+    paths = write([Document("Connection", name, spec) for name in names], tmp_path, force=False)
+    assert all(len(p.name.encode()) <= 255 and p.is_file() for p in paths)
+    assert len({p.name for p in paths}) == 3
