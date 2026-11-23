@@ -19,6 +19,8 @@ EXPECTED = {
     ("GET", "/connections/{conn_id}"): {"connections:view"},
     ("PATCH", "/connections/{conn_id}"): {"connections:update"},
     ("DELETE", "/connections/{conn_id}"): {"connections:delete"},
+    # The least it needs. Which more (create, or update and the connection's own access) depends on
+    # the body, so it is decided in the route: tests/api/test_connection_check.py.
     ("POST", "/connections/check"): {"connections:view"},
     ("POST", "/connections/{conn_id}/test"): {"connections:test"},
     ("POST", "/connections/{conn_id}/pause"): {"connections:update"},

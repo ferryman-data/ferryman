@@ -80,7 +80,19 @@ def test_a_source_that_may_read_some_tables_says_how_many(mssql_config, login):
 
     (check,) = _checks(AzureSqlSource(), _as(mssql_config, name, schema=src))
 
-    assert (check.outcome, check.detail) == ("passed", f"1 table in schema {src} is visible to {name}.")
+    assert (check.outcome, check.detail) == ("passed", f"{name} may read 1 table in schema {src}.")
+
+
+def test_a_source_that_sees_a_table_it_may_not_read_fails(mssql_config, login):
+    # Any right on a table shows it: seeing one is not being allowed to read it.
+    name, src, _ = login
+    _admin(mssql_config, f"GRANT INSERT ON {src}.orders TO {name}")
+
+    (check,) = _checks(AzureSqlSource(), _as(mssql_config, name, schema=src))
+
+    assert check.outcome == "failed"
+    assert check.detail == f"{name} may not read the 1 table it sees in schema {src}."
+    assert check.fix == f"GRANT SELECT ON SCHEMA::[{src}] TO [{name}];"
 
 
 def test_a_source_that_sees_no_table_fails_with_the_grant(mssql_config, login):

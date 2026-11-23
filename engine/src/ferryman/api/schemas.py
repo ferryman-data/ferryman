@@ -515,7 +515,8 @@ class RunOut(BaseModel):
     attempt: int
     # None when the run's attempt is past the pipeline's current limit (its retries lowered since).
     max_attempts: int | None
-    # FAILED runs only: exhausted | retried | pending | superseded | inactive.
+    # FAILED runs only: exhausted | retried | pending | superseded | inactive | held (its retry waits
+    # for a paused or disabled connection).
     retry: str | None
     next_attempt_at: str | None
     # A QUEUED run that is due and held back by a connection's limit on runs at once; else None.

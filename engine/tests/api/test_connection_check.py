@@ -159,6 +159,21 @@ def test_a_check_that_itself_fails_is_reported_not_raised(client, user, mocker):
     closed.assert_called()
 
 
+def test_a_panic_inside_a_connector_is_a_failed_check_not_a_500(client, user, mocker):
+    # delta-rs panics arrive as a BaseException, which `except Exception` lets by.
+    class Panic(BaseException):
+        pass
+
+    mocker.patch(f"{_SRC}.connect", side_effect=Panic("rust panicked"))
+    mocker.patch(f"{_SRC}.close")
+    login(client, user)
+
+    r = client.post("/connections/check", json=_PG)
+
+    assert r.status_code == 200
+    assert (r.json()["ok"], r.json()["checks"][0]["detail"]) == (False, "rust panicked")
+
+
 def test_settings_a_save_would_refuse_are_refused_the_same_way(client, user, connected):
     login(client, user)
 

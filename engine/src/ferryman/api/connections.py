@@ -374,16 +374,22 @@ def _run_checks(connectors: dict, resolved: dict) -> dict:
             checks.append({"role": role, "check": check, "outcome": outcome, "detail": detail, "fix": fix})
 
         try:
+            # Not only Exception, as the executor: a Rust panic inside a connector's library
+            # (delta-rs) is a BaseException, and is a failed check, never a 500.
             try:
                 connector.connect(resolved[role])
-            except Exception as exc:
+            except (KeyboardInterrupt, SystemExit):
+                raise
+            except BaseException as exc:
                 said("Connects", FAILED, str(exc))
                 continue
             said("Connects", PASSED)
             try:
                 for c in connector.access_checks():
                     said(c.check, c.outcome, c.detail, c.fix)
-            except Exception as exc:
+            except (KeyboardInterrupt, SystemExit):
+                raise
+            except BaseException as exc:
                 said("What it may do", FAILED, f"Could not ask: {exc}")
         finally:
             close_quietly(connector)

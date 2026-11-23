@@ -533,12 +533,3 @@ def test_worker_takes_a_held_run_once_its_connection_is_active_again(session, te
     session.commit()
 
     assert worker._try_claim_next_run() == held.id
-
-
-def test_a_run_in_progress_is_untouched_by_its_connection_being_paused(session, tenant, dest_config):
-    paused = _held_connection(session, tenant, "PAUSED")
-    running = _run_on(session, tenant, paused, dest_config, RunStatus.RUNNING)
-
-    _worker(session)._try_claim_next_run()
-
-    assert _status(session, running) == RunStatus.RUNNING

@@ -15,7 +15,8 @@ from ferryman.enums import RunStatus
 def cancel_queued(session, pipeline_ids, reason: str, *, waiting_only: bool) -> list[uuid.UUID]:
     # Cancels, in the caller's transaction, the runs the scheduler queued for these pipelines that
     # no worker has claimed: a retry waiting out its backoff, the next part of a capped read, a
-    # scheduled run. A manual run (scheduled_for NULL) is never one. waiting_only keeps it to those
+    # scheduled run. A manual run (scheduled_for NULL) is one only when a connection holds it
+    # (below). waiting_only keeps it to those
     # not yet due, which no worker can claim: what a delete, an edit, a restart, a move or Run now
     # replaces (#126); a pipeline's pause takes every one the scheduler queued (#127). Guarded on QUEUED, so a run claimed
     # meanwhile is left to the caller's "run in progress" check.

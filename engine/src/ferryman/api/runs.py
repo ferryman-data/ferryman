@@ -75,10 +75,11 @@ def _serialize(r, pipeline, retry=None, next_attempt_at=None, connector=None, wa
     }
 
 
-def _retry_state(run, pipeline, following) -> tuple[str | None, datetime | None]:
+def _retry_state(run, pipeline, following, held: bool = False) -> tuple[str | None, datetime | None]:
     # Mirrors the retry branch of scheduler.evaluator.upcoming_run: only the latest run of an ACTIVE pipeline is
     # retried, while attempt <= max_retries, and the retry is the very next run, at attempt + 1. A retry that
-    # exists is told first: lowering max_retries leaves one already queued, or run, in place.
+    # exists is told first: lowering max_retries leaves one already queued, or run, in place. And the
+    # scheduler's pass, which queues none while a connection holds the pipeline (`held`, #484).
     if run.status != RunStatus.FAILED:
         return None, None
     if following is not None and following.attempt == run.attempt + 1:
@@ -90,6 +91,8 @@ def _retry_state(run, pipeline, following) -> tuple[str | None, datetime | None]
         return "superseded", None
     if pipeline.status != PipelineStatus.ACTIVE:
         return "inactive", None
+    if held:
+        return "held", None
     return "pending", None
 
 
@@ -167,11 +170,14 @@ def _serialize_page(session, runs, names: bool) -> list[dict]:
         ).all()
     )
     waiting = _waiting(session, runs, names)
+    # The pipelines a connection holds, among those with a failed run on the page: their retry waits.
+    failed = {r.pipeline_id for r in runs if r.status == RunStatus.FAILED}
+    held_now = set(holders(session, failed)) if failed else set()
     return [
         _serialize(
             r,
             p,
-            *_retry_state(r, p, following.get(r.id)),
+            *_retry_state(r, p, following.get(r.id), held=r.pipeline_id in held_now),
             connector=connectors.get(p.source_config_id),
             waiting_on=waiting.get(r.id),
         )

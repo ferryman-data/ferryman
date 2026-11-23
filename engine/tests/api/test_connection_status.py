@@ -547,3 +547,28 @@ def test_without_pipelines_view_a_held_run_names_no_connection(client, new_clien
     on = bare.get(f"/runs/{run_id}", headers={"Authorization": f"Bearer {made.json()['token']}"}).json()["waiting_on"]
 
     assert on == {"connection_id": None, "connection_name": None, "limit": None, "reason": "paused"}
+
+
+def test_a_failed_run_on_a_held_connection_says_its_retry_waits_for_the_connection(client, user, api_engine):
+    # The scheduler queues no retry while the connection is held: "will be retried shortly" was
+    # untrue for the whole of a maintenance window (the branch's review).
+    from ferryman.db.models.pipeline_run import PipelineRun
+    from ferryman.enums import RunStatus
+
+    login(client, user)
+    src, wh = _connections(client)
+    p = _pipeline(client, src["id"], wh["id"], "failing")
+    run_id = _queued_run(api_engine, user.tenant_id, p["id"])
+    with Session(api_engine) as s:
+        run = s.get(PipelineRun, uuid.UUID(run_id))
+        run.status, run.attempt, run.error_message = RunStatus.FAILED, 1, "boom"
+        s.commit()
+    assert client.get(f"/runs/{run_id}").json()["retry"] == "pending"
+
+    assert client.post(f"/connections/{wh['id']}/pause").status_code == 200
+    assert client.get(f"/runs/{run_id}").json()["retry"] == "held"
+    listed = {r["id"]: r for r in client.get("/runs").json()["items"]}
+    assert listed[run_id]["retry"] == "held"
+
+    assert client.post(f"/connections/{wh['id']}/resume").status_code == 200
+    assert client.get(f"/runs/{run_id}").json()["retry"] == "pending"

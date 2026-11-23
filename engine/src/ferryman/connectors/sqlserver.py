@@ -136,13 +136,17 @@ def schema_access(cursor, schema: str | None, *, create: bool) -> list[AccessChe
     cursor.execute(
         "SELECT USER_NAME(), SCHEMA_ID(?), HAS_PERMS_BY_NAME(?, 'SCHEMA', 'SELECT'), "
         "HAS_PERMS_BY_NAME(?, 'SCHEMA', 'ALTER'), HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', 'CREATE TABLE'), "
-        "(SELECT COUNT(*) FROM sys.objects WHERE schema_id = SCHEMA_ID(?) AND type IN ('U', 'V'))",
+        "(SELECT COUNT(*) FROM sys.objects WHERE schema_id = SCHEMA_ID(?) AND type IN ('U', 'V')), "
+        # Seeing a table is not reading it: any right on it shows it. Asked of each one.
+        "(SELECT COUNT(*) FROM sys.objects WHERE schema_id = SCHEMA_ID(?) AND type IN ('U', 'V') "
+        "AND HAS_PERMS_BY_NAME(QUOTENAME(SCHEMA_NAME(schema_id)) + '.' + QUOTENAME(name), 'OBJECT', 'SELECT') = 1)",
         schema,
         name,
         name,
+        schema,
         schema,
     )
-    user, schema_id, may_read, may_alter, may_create, visible = cursor.fetchone()
+    user, schema_id, may_read, may_alter, may_create, visible, readable = cursor.fetchone()
     who = _qi(user)
     if create:
         check = f"May create tables in schema {schema}"
@@ -165,10 +169,12 @@ def schema_access(cursor, schema: str | None, *, create: bool) -> list[AccessChe
     grant = f"GRANT SELECT ON SCHEMA::{name} TO {who};"
     if may_read:
         return [AccessCheck(check, PASSED)]
+    if readable:
+        tables = "1 table" if readable == 1 else f"{readable:,} tables"
+        return [AccessCheck(check, PASSED, f"{user} may read {tables} in schema {schema}.")]
     if visible:
-        tables = "1 table" if visible == 1 else f"{visible:,} tables"
-        verb = "is" if visible == 1 else "are"
-        return [AccessCheck(check, PASSED, f"{tables} in schema {schema} {verb} visible to {user}.")]
+        tables = "the 1 table" if visible == 1 else f"any of the {visible:,} tables"
+        return [AccessCheck(check, FAILED, f"{user} may not read {tables} it sees in schema {schema}.", grant)]
     if schema_id is None:
         return [AccessCheck(check, FAILED, f"Schema {schema} does not exist in this database.")]
     return [
