@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.36.1](https://github.com/ferryman-data/ferryman/compare/v0.36.0...v0.36.1) (2026-11-23)
+
+
+### Bug fixes
+
+* a SQL Server destination missing only UPDATE or DELETE is warned, not refused ([f5ec762](https://github.com/ferryman-data/ferryman/commit/f5ec7622caecd31402d9e05d3659b793b0fa8537))
+* Test's warning speaks of no save, and the guide says which missing rights fail it ([ee7a9a1](https://github.com/ferryman-data/ferryman/commit/ee7a9a1e8d1174c9d340569d3d4b268333f744af))
+* the warning says UPDATE is also needed when a column is rebuilt ([10f46b1](https://github.com/ferryman-data/ferryman/commit/10f46b1e5957673a2b00777f8cd8f59a84a97f09))
+
 ## [0.36.0](https://github.com/ferryman-data/ferryman/compare/v0.35.0...v0.36.0) (2026-11-23)
 
 
