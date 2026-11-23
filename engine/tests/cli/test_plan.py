@@ -665,3 +665,25 @@ def test_an_answer_of_another_shape_is_an_error_not_a_crash(api, deployment, mon
     plan = build(found, api, EVERY)
     assert _of(plan, "crm").errors == ["what it would restart: the API's answer was not what was asked for"]
     assert _of(plan, "customers").errors == ["pre-flight: the API's answer was not what was asked for"]
+
+
+def test_a_pipeline_on_a_connection_whose_roles_the_files_change_is_not_pre_flighted_against_the_old_ones(
+    api,
+    deployment,  # noqa: F811
+):
+    # crm is a source only; the files make it a destination too and write a pipeline to it.
+    found = _edit(documents(api), "Connection", "crm", roles=["source", "destination"])
+    spec = {**_of_spec(api, "orders"), "stream": "customers", "source": "both ways", "destination": "crm"}
+    found.append(Document("Pipeline", "customers", spec))
+    change = _of(build(found, api, {}), "customers")
+    assert (change.action, change.errors) == ("create", [])
+    assert change.unchecked == ["pre-flight: its destination, crm, is changed by these files"]
+
+
+def test_a_schedule_setting_written_as_null_is_not_one_left_out(api, deployment, no_connecting):  # noqa: F811
+    # The API refuses a null there; dropped, the file would plan as unchanged and never be asked.
+    found = _edit(documents(api), "Pipeline", "orders", schedule_config={"interval_seconds": 900, "jitter": None})
+    change = _of(build(found, api, {}), "orders")
+    assert change.action == "update"
+    assert [d.setting for d in change.differences] == ["schedule_config.jitter"]
+    assert len(change.errors) == 1 and change.errors[0].startswith("pre-flight: Invalid schedule_config")

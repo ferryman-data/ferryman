@@ -119,8 +119,10 @@ def build(documents: list[Document], api: Api, environ: Mapping[str, str]) -> Pl
         if change.errors:
             continue
         _connection(document, found, change, lookups, environ, api)
-        # Where it points, or how it signs in: a pipeline's pre-flight would be of the old one.
-        if any(d.setting.startswith("config.") or d.setting == "cloud_credential" for d in change.differences):
+        # Where it points, how it signs in, or what it may be used for: a pipeline's pre-flight
+        # would be of the old one.
+        stale = ("roles", "cloud_credential")
+        if any(d.setting.startswith("config.") or d.setting in stale for d in change.differences):
             ends.moving.add(document.name)
     ends.disabled = {name for name, found in stored.items() if found.status == "DISABLED"}
     for document, found, change in pairs:
@@ -320,8 +322,10 @@ def _whole(spec: dict, by_name: dict[str, Document]) -> dict:
     for setting in export.PIPELINE_SETTINGS:
         whole[setting] = spec.get(setting, _default(setting))
     whole["lineage_columns"] = sorted(whole["lineage_columns"] or [])
-    for setting in ("read_config", "schedule_config"):
-        whole[setting] = {key: value for key, value in (whole[setting] or {}).items() if value is not None}
+    # A read setting written as null is one left out. A schedule's is not: the API refuses a
+    # null there, so it is kept, to differ and be asked about.
+    whole["read_config"] = {key: value for key, value in (whole["read_config"] or {}).items() if value is not None}
+    whole["schedule_config"] = dict(whole["schedule_config"] or {})
     target = {key: value for key, value in (whole["target_config"] or {}).items() if value is not None} or None
     destination = _connector(by_name, spec["destination"], "destination")
     if destination is not None:
@@ -350,7 +354,7 @@ def _pipeline_differences(new: dict, old: dict, editable: set[str]) -> tuple[lis
             continue
         for key in dict.fromkeys([*old[setting], *new[setting]]):
             before, after = old[setting].get(key), new[setting].get(key)
-            if before == after:
+            if before == after and (key in old[setting]) == (key in new[setting]):
                 continue
             if setting != "read_config" or key not in ("namespace", "options"):
                 differences.append(Difference(f"{setting}.{key}", before, after))
