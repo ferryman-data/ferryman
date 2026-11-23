@@ -193,6 +193,9 @@ describe('retryLine', () => {
     expect(retryLine(run({ status: 'FAILED', retry: 'pending' }))).toMatch(/will be retried shortly/)
     expect(retryLine(run({ status: 'FAILED', retry: 'superseded' }))).toMatch(/a later run replaced it/)
     expect(retryLine(run({ status: 'FAILED', retry: 'inactive' }))).toMatch(/paused or disabled/)
+    expect(retryLine(run({ status: 'FAILED', attempt: 1, max_attempts: 4, retry: 'held' }))).toBe(
+      'Attempt 1 of 4 · retried once its connection is active again',
+    )
   })
 
   it('says nothing for other statuses', () => {

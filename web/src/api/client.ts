@@ -466,7 +466,7 @@ export interface Run {
   // null when the run is past the pipeline's current limit: its retries were lowered since.
   max_attempts: number | null
   // FAILED runs only, worked out by the API beside the scheduler's retry rule.
-  retry: 'exhausted' | 'retried' | 'pending' | 'superseded' | 'inactive' | null
+  retry: 'exhausted' | 'retried' | 'pending' | 'superseded' | 'inactive' | 'held' | null
   next_attempt_at: string | null
   // Why a queued run has not started, when a connection is why: it is paused or disabled (#484),
   // or at its limit on runs at once, whose number `limit` then is. The connection is null for a

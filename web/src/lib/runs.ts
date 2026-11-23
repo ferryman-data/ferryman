@@ -125,6 +125,9 @@ export function retryLine(run: Run): string | null {
       return `${count} · not retried — a later run replaced it`
     case 'inactive':
       return `${count} · not retried while the pipeline is paused or disabled`
+    case 'held':
+      // Its connection is paused or disabled (#484): the retry is queued once it is back.
+      return `${count} · retried once its connection is active again`
     default:
       return count
   }

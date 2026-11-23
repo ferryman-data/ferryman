@@ -158,6 +158,36 @@ describe('ConnectionEdit', () => {
     expect(screen.queryByText(/localhost/)).toBeNull()
   })
 
+  it('says a paused connection is paused, and resumes it from its own page', async () => {
+    // Someone repointing a paused connection is on this page, not the list (the branch's review).
+    vi.spyOn(api, 'catalogConnectors').mockResolvedValue([])
+    vi.spyOn(api, 'getConnection').mockResolvedValue({ ...conn, status: 'PAUSED' })
+    const set = vi.spyOn(api, 'setConnectionStatus').mockResolvedValue({ ...conn, status: 'ACTIVE' })
+    wrap(<ConnectionEdit />)
+
+    const head = (await screen.findByRole('button', { name: `Resume ${conn.name}` })).closest('.page-head')!
+    expect(head).toHaveTextContent('Paused')
+    expect(screen.queryByRole('button', { name: `Pause ${conn.name}` })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: `Resume ${conn.name}` }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Resume connection' }))
+
+    await waitFor(() => expect(set).toHaveBeenCalledWith(conn.id, 'resume'))
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: `Pause ${conn.name}` })).toBeInTheDocument(),
+    )
+    expect(head).not.toHaveTextContent('Paused')
+  })
+
+  it('offers no pause or disable there to someone who may not edit connections', async () => {
+    signInAs(['connections:view', 'connections:use'])
+    vi.spyOn(api, 'catalogConnectors').mockResolvedValue([])
+    vi.spyOn(api, 'getConnection').mockResolvedValue(conn)
+    wrap(<ConnectionEdit />)
+    await screen.findByText(conn.name)
+    expect(screen.queryByRole('button', { name: new RegExp(`^(Pause|Disable) ${conn.name}`) })).toBeNull()
+  })
+
   // In the form's own card and columns, not a generic block of bars.
   it("loads in the form's own shape", () => {
     vi.spyOn(api, 'catalogConnectors').mockImplementation(() => new Promise(() => {}))

@@ -20,7 +20,8 @@ import { useListParams } from '../lib/listParams'
 import { SkeletonRows } from '../components/Skeleton'
 import RefreshButton from '../components/RefreshButton'
 import ListFoot from '../components/ListFoot'
-import { DisableIcon, EnableIcon, PauseIcon, PlusIcon, ResumeIcon } from '../components/ActionIcons'
+import { PlusIcon } from '../components/ActionIcons'
+import ConnectionStateActions from '../components/ConnectionStateActions'
 import { pipelineStatusClass, statusLabel } from '../lib/runs'
 
 const ROLE_WORDS = { source: 'Source', destination: 'Destination' } as const
@@ -30,44 +31,6 @@ const ROLE_WORDS = { source: 'Source', destination: 'Destination' } as const
 const NAMESPACE_FALLBACK = 'Namespace'
 
 const pipelineCount = (n: number) => (n === 1 ? '1 pipeline' : `${n.toLocaleString('en-US')} pipelines`)
-
-type StateAction = 'pause' | 'resume' | 'disable' | 'enable'
-
-const STATE_ACTIONS: Record<StateAction, { title: string; done: string }> = {
-  pause: { title: 'Pause connection', done: 'paused' },
-  resume: { title: 'Resume connection', done: 'resumed' },
-  disable: { title: 'Disable connection', done: 'disabled' },
-  enable: { title: 'Enable connection', done: 'enabled' },
-}
-
-// What a change of a connection's state does, said before it is made (#484). Its pipelines keep
-// their own status throughout: one paused or disabled itself stays so when the connection is back.
-function stateBody(c: Connection, action: StateAction) {
-  const using =
-    c.pipelines == null
-      ? null
-      : c.pipelines.length === 1
-        ? '1 pipeline uses it.'
-        : `${c.pipelines.length.toLocaleString('en-US')} pipelines use it.`
-  if (action === 'pause' || action === 'disable')
-    return (
-      <>
-        Nothing will run through <strong>{c.name}</strong> until it is{' '}
-        {action === 'pause' ? 'resumed' : 'enabled'}
-        {action === 'disable' && ', and no pipeline can be created on it'}. Runs in progress finish, and
-        queued runs wait. {using}
-      </>
-    )
-  return (
-    <>
-      Runs go through <strong>{c.name}</strong> again. Pipelines that are due are queued at once
-      {c.max_concurrent_runs != null
-        ? `, and start at most ${c.max_concurrent_runs.toLocaleString('en-US')} at a time`
-        : ''}
-      . A pipeline that was paused or disabled itself stays as it is. {using}
-    </>
-  )
-}
 
 export default function Connections() {
   const can = useCan()
@@ -87,12 +50,6 @@ export default function Connections() {
   const [pendingDelete, setPendingDelete] = useState<Connection | null>(null)
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [deleting, setDeleting] = useState(false)
-  // The change of state a person asked for and has yet to confirm (#484).
-  const [pendingState, setPendingState] = useState<{ connection: Connection; action: StateAction } | null>(
-    null,
-  )
-  const [stateError, setStateError] = useState<string | null>(null)
-  const [changingState, setChangingState] = useState(false)
   const toast = useToast()
 
   const load = useCallback(() => {
@@ -121,21 +78,6 @@ export default function Connections() {
     ]
     return labels.length ? labels.join(' / ') : NAMESPACE_FALLBACK
   }, [connections, catalog])
-
-  const changeState = async (c: Connection, action: StateAction) => {
-    setChangingState(true)
-    setStateError(null)
-    try {
-      await api.setConnectionStatus(c.id, action)
-      toast.success(`${c.name}: ${STATE_ACTIONS[action].done}`)
-      setPendingState(null)
-      load()
-    } catch (e) {
-      setStateError(e instanceof Error ? e.message : String(e))
-    } finally {
-      setChangingState(false)
-    }
-  }
 
   const remove = async (c: Connection) => {
     setDeleting(true)
@@ -292,54 +234,7 @@ export default function Connections() {
                             </button>
                           </Tooltip>
                         )}
-                        {canEdit && c.usable && (
-                          <>
-                            {/* Whoever may edit it: using it, or operating its pipelines, is not
-                                enough. A disabled connection is enabled, never paused or resumed. */}
-                            {c.status !== 'DISABLED' && (
-                              <Tooltip
-                                text={c.status === 'PAUSED' ? 'Resume connection' : 'Pause connection'}
-                              >
-                                <button
-                                  type="button"
-                                  className={
-                                    c.status === 'PAUSED' ? 'btn-icon act-resume' : 'btn-icon act-pause'
-                                  }
-                                  aria-label={`${c.status === 'PAUSED' ? 'Resume' : 'Pause'} ${c.name}`}
-                                  onClick={() => {
-                                    setStateError(null)
-                                    setPendingState({
-                                      connection: c,
-                                      action: c.status === 'PAUSED' ? 'resume' : 'pause',
-                                    })
-                                  }}
-                                >
-                                  {c.status === 'PAUSED' ? <ResumeIcon /> : <PauseIcon />}
-                                </button>
-                              </Tooltip>
-                            )}
-                            <Tooltip
-                              text={c.status === 'DISABLED' ? 'Enable connection' : 'Disable connection'}
-                            >
-                              <button
-                                type="button"
-                                className={
-                                  c.status === 'DISABLED' ? 'btn-icon act-enable' : 'btn-icon act-disable'
-                                }
-                                aria-label={`${c.status === 'DISABLED' ? 'Enable' : 'Disable'} ${c.name}`}
-                                onClick={() => {
-                                  setStateError(null)
-                                  setPendingState({
-                                    connection: c,
-                                    action: c.status === 'DISABLED' ? 'enable' : 'disable',
-                                  })
-                                }}
-                              >
-                                {c.status === 'DISABLED' ? <EnableIcon /> : <DisableIcon />}
-                              </button>
-                            </Tooltip>
-                          </>
-                        )}
+                        {canEdit && c.usable && <ConnectionStateActions connection={c} onChanged={load} />}
                         {can('connections:delete') && c.usable && (
                           <DeleteButton
                             label={`Delete ${c.name}`}
@@ -400,18 +295,6 @@ export default function Connections() {
           readOnly
           check={() => api.testConnection(testingConnection.id)}
           onCancel={() => setTestingConnection(null)}
-        />
-      )}
-      {pendingState && (
-        <ConfirmDialog
-          title={STATE_ACTIONS[pendingState.action].title}
-          body={stateBody(pendingState.connection, pendingState.action)}
-          confirmLabel={STATE_ACTIONS[pendingState.action].title}
-          danger={pendingState.action === 'pause' || pendingState.action === 'disable'}
-          busy={changingState}
-          error={stateError}
-          onConfirm={() => void changeState(pendingState.connection, pendingState.action)}
-          onCancel={() => setPendingState(null)}
         />
       )}
       {pendingDelete && (
