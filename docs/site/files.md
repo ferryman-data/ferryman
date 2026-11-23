@@ -138,6 +138,49 @@ A key without what a check needs still gets every difference, with a line saying
 
 **Restricted connections.** A key may use a connection restricted to some roles only if it lists that connection, which is chosen when the key is made, or if the key itself made or restricted it: a connection `apply` creates with `access_roles` is the key's to go on using. A [cloud credential](./cloud-sign-in.md) must be one open to every role that can create connections, since a key can be given no other.
 
+## From staging to production
+
+The same files make the same connections and pipelines in another deployment, given that deployment's secrets. A way to work:
+
+1. **Export staging once,** into a repository:
+
+   ```bash
+   mkdir -p ferryman
+   docker run --rm --user "$(id -u):$(id -g)" \
+     -e FERRYMAN_URL=https://staging.example.com/api -e FERRYMAN_API_KEY \
+     -v "$PWD/ferryman":/files ghcr.io/ferryman-data/ferryman-api:<version> \
+     ferryman export /files
+   ```
+
+   Read what it wrote. A setting that differs between the two deployments (a host, a database) is a line to change before production reads it, or a reason for a directory for each.
+
+2. **Change the files in a pull request,** and have CI plan them against staging. `plan` exits `2` when something would change, so a step that only reports treats `2` as success, and `--strict` makes it fail when a check could not be made:
+
+   ```bash
+   docker run --rm -e FERRYMAN_URL -e FERRYMAN_API_KEY -e CRM__PASSWORD \
+     -v "$PWD/ferryman":/files:ro ghcr.io/ferryman-data/ferryman-api:<version> \
+     ferryman plan --strict /files || [ $? -eq 2 ]
+   ```
+
+3. **Apply to staging when it is merged,** with `--yes`, and each secret the files name passed from the CI system's own secrets:
+
+   ```bash
+   docker run --rm -e FERRYMAN_URL -e FERRYMAN_API_KEY -e CRM__PASSWORD -e WAREHOUSE__PASSWORD \
+     -v "$PWD/ferryman":/files:ro ghcr.io/ferryman-data/ferryman-api:<version> \
+     ferryman apply --yes /files
+   ```
+
+4. **Apply the same files to production,** with production's address, key and secrets. The first time, every object is a `create`; after that, only what changed.
+
+What to decide for your own pipeline:
+
+- **Which flags CI may pass.** Without `--allow-restarts`, `--replace` and `--prune`, CI can only add and edit. A change that needs one of them fails with a line saying which, for a person to run.
+- **Whether the files hold the whole deployment.** What no file has is `unmanaged` and left alone, so files and the app can be used side by side. With `--prune` the files are the whole of it.
+- **What the key may do.** A key for `plan` needs less than a key for `apply` ([what the key needs](#what-the-key-needs)); a key limited to the CI system's addresses can be used from nowhere else ([API keys](./using.md#api-keys)).
+- **Statuses.** A document with no `status` leaves the object's as it is, so pausing a pipeline in the app is not undone by the next apply. Write `status` where the files should decide it.
+
+A change made in the app shows in the next `plan` as a difference, and the next `apply` sets it back to what the files say.
+
 ## The files
 
 Each file holds one document. A file may hold several, separated by `---`, and files may be in any directories under the one you name, hidden ones excepted. Only `true` and `false` are booleans (a column may be named `no`), a date is the text it was written as, a key is written once in a mapping, and YAML's merge key (`<<`) is not read.
