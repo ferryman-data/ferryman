@@ -579,3 +579,27 @@ def test_a_connection_is_paused_not_disabled_while_a_pipeline_on_it_is_still_to_
         ("done", "status", "Connection lake"),
     ]
     assert _row(api, "connections", "lake")["status"] == "DISABLED"
+
+
+def test_a_pipeline_is_not_replaced_by_a_key_that_could_not_stop_it_again(api_as, deployment):  # noqa: F811
+    # Made again it is active. This key may delete and make pipelines and may not pause or
+    # disable one: refunds, disabled, would be left running from the beginning.
+    grants = [
+        "connections:view",
+        "connections:use",
+        "pipelines:view",
+        "runs:view",
+        "pipelines:create",
+        "pipelines:delete",
+    ]
+    api = api_as(grants, connection_ids=[deployment["crm"]["id"], deployment["both"]["id"]])
+    found = _edit(documents(api), "Pipeline", "refunds", drop=("acknowledged_data_loss",), stream="refunds_v2")
+    before = _row(api, "pipelines", "refunds")
+    outcomes = _apply(api, found, replace=True)
+    assert [(o.result, o.did, o.name) for o in outcomes] == [("refused", "replaced", "refunds")]
+    assert outcomes[0].detail == (
+        "it is not deleted: made again it would be active, and it could not be disabled again "
+        "(Missing permission: pipelines:operate)"
+    )
+    after = _row(api, "pipelines", "refunds")
+    assert (after["id"], after["status"]) == (before["id"], "DISABLED")

@@ -26,6 +26,8 @@ _STEPS = {
 }
 # Where each action leaves an object.
 _LEAVES = {"pause": "PAUSED", "resume": "ACTIVE", "enable": "ACTIVE", "disable": "DISABLED"}
+# The action that leaves an object in the status it already has.
+_SAME = {"PAUSED": "pause", "DISABLED": "disable"}
 _PATHS = {"Connection": "connections", "Pipeline": "pipelines"}
 _ENDS = ("source", "destination")
 # What a pipeline's edit never sends: its name goes by itself, and the rest is not an edit's.
@@ -375,6 +377,23 @@ def _made(api: Api, change: Change, work: Work, document: Document, options: Opt
             if document.status is None:
                 wanted = work.found[0].status or "ACTIVE"
             _still_passes(api, body, work.found[1]["id"], document)
+            if wanted != "ACTIVE":
+                # Made again it is active. That it can be stopped again is shown on the one that
+                # is there: a key that may delete and make pipelines may not operate them. One
+                # that is stopped is set as it already is, which changes nothing and never
+                # starts it; an active one is stopped as the new one is to be.
+                old = work.found[0].status or "ACTIVE"
+                steps = _STEPS[(old, wanted)] if old == "ACTIVE" else (_SAME[old],)
+                try:
+                    for step in steps:
+                        api.post(f"pipelines/{work.found[1]['id']}/{step}", {})
+                except ApiError as exc:
+                    said = exc.detail or str(exc)
+                    raise _Stopped(
+                        REFUSED,
+                        "it is not deleted: made again it would be active, and it could not be "
+                        f"{wanted.lower()} again ({said})",
+                    ) from None
             _warned(api.delete(f"pipelines/{work.found[1]['id']}"), outcome)
     try:
         made = api.post("pipelines", body)
