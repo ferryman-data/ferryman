@@ -94,10 +94,10 @@ With no schema set on the connection there is no place to ask about: the check s
 
 `docs/site/using.md` (connections), `connectors.md` (what each connector's check asks, and what it can't), `docs/decisions/api.md`, the rule lines in `engine/CLAUDE.md` (the hook, read-only; the route's guards) and `web/CLAUDE.md` (the dialog), `.github/copilot-instructions.md`.
 
-## To confirm with the maintainer
+## Confirmed with the maintainer (2026-11-22)
 
-4. **Where it is enforced.** As designed, the app always checks before it saves, and the API's create and update still save what they are sent: a script, a key or a test can save a connection without the check. Proposed: so. Enforcing it in the API means connecting inside every save, and refusing a connection whose database the API can't reach yet (an automation that makes connections ahead of the database; the tests' and the guide's own fixtures).
-5. **"Not checked" does not block.** A check the database can't answer without a write (a Delta destination's right to write; a connection with no schema set) is shown as not checked and the save goes on, as decided for "says what it could not check". Confirming that reading, since it is the one way a connection is saved without every right confirmed.
+4. **Enforced by the app, offered by the API.** The app always checks before it saves. The API's create and update still save what they are sent, so a script, a key or a test can save a connection without the check; the guide says so.
+5. **"Not checked" does not block.** A check the database can't answer without a write is shown as not checked and the save goes on.
 
 ## Tests
 

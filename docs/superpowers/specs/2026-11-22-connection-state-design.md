@@ -90,11 +90,11 @@ Resume and enable change the connection's row and, in the same transaction, set 
 
 `docs/site/using.md` (connections, pipelines, runs), `operations.md` (maintenance windows, the SLA, what resumes), `docs/decisions/engine-execution.md`, the rule lines in `engine/CLAUDE.md` and `web/CLAUDE.md`, `.github/copilot-instructions.md`, and `web/src/lib/audit.ts` for the four events.
 
-## To confirm with the maintainer
+## Confirmed with the maintainer (2026-11-22)
 
-1. **Edits and deletes while runs are held.** A queued run that is due counts as "in progress", so today these are refused while one exists: a connection edit that moves its pipelines (another host or database, the maintenance case itself), a pipeline's delete, and an edit of a pipeline's behavior. Proposed: a queued run held by a connection is treated as a waiting retry is, and those three cancel it and go on. The alternative is to refuse them until the connection is back.
-2. **A run that was in progress and fails for good during the hold** raises its failure alert as now. Proposed: yes; "no alerts while held" is read as the SLA's. The alternative suppresses it, and the failure is then seen only on the pipeline.
-3. **The Pipelines list's status filter** stays on the pipeline's own status: filtering for Paused does not list pipelines held by a paused connection (they show the pill, with the connection's name). The alternative makes the filter follow what is shown.
+1. **Edits and deletes while runs are held.** A queued run held by a connection is treated as a waiting retry is: a connection edit that moves its pipelines, a pipeline's delete and an edit of a pipeline's behavior cancel it and go on. They are not refused until the connection is back: repointing a paused connection is the maintenance case.
+2. **A run that was in progress and fails for good during the hold raises its failure alert,** as now. "No alerts while held" is the SLA's.
+3. **The Pipelines list's status filter stays on the pipeline's own status.** A pipeline held by a paused connection shows the pill and is not listed by a filter for Paused.
 
 ## Tests
 
