@@ -22,7 +22,7 @@ from ferryman.api.places import (
     target_label,
     targets_on,
 )
-from ferryman.api.principal import Principal
+from ferryman.api.principal import API_KEY, Principal
 from ferryman.api.queued import cancel_queued
 from ferryman.checkpoints import since_move
 from ferryman.connection_state import pipeline_is_held
@@ -40,6 +40,7 @@ from ferryman.connectors.validation import (
     effective_target,
     validate_connector_config,
 )
+from ferryman.db.models.api_key import ApiKey
 from ferryman.db.models.cloud_credential import CloudCredential
 from ferryman.db.models.connection import Connection
 from ferryman.db.models.pipeline import Pipeline
@@ -251,9 +252,26 @@ def create_connection(session, fernet, actor: Principal, payload) -> dict:
     )
     session.add(row)
     with _named(session, row.name):
+        # Inside: reading the key flushes the new row, which is where a taken name is met.
+        _keep_for_its_key(session, actor, row)
         session.commit()
     session.refresh(row)
     return _serialize(row, credential)
+
+
+def _keep_for_its_key(session, actor: Principal, row) -> None:
+    # A key that makes a connection restricted to roles, or restricts one it could use, may go
+    # on using it (#425): a key's restricted connections are otherwise a list fixed when the key
+    # was made, so files applied with it would lock it out of what it just made. It gave the
+    # credentials itself, or could use them already: it gains nothing it did not have. In the
+    # transaction that restricts it, so a dry run, rolled back, gives nothing.
+    if actor.kind != API_KEY or row.access_roles is None:
+        return
+    # Read afresh under its lock, as _find_row reads a connection: two saves by one key each add
+    # to the list the other left.
+    key = session.get(ApiKey, actor.id, with_for_update=True, populate_existing=True)
+    if key is not None and str(row.id) not in (key.connection_ids or []):
+        key.connection_ids = sorted({*(key.connection_ids or []), str(row.id)})
 
 
 @contextmanager
@@ -520,6 +538,7 @@ def update_connection(session, fernet, actor: Principal, conn_id, payload, dry_r
         row.cloud_credential_id = credential.id if credential else None
         if "access_roles" in payload.model_fields_set:
             row.access_roles = check_access_roles(session, tenant_id, payload.access_roles, row.access_roles)
+            _keep_for_its_key(session, actor, row)
         # Not a setting of where it points: it moves no pipeline and needs no secret again. It
         # applies to the next claim, and stops no run already going.
         if new_limit:
@@ -743,6 +762,11 @@ def delete_connection(session, tenant_id, conn_id) -> None:
         )
     refs = _secret_refs(row.config)
     try:
+        # No key goes on listing it: a list grows by what its key makes (_keep_for_its_key).
+        listed = str(row.id)
+        for key in session.scalars(select(ApiKey).where(ApiKey.tenant_id == tenant_id)):
+            if listed in (key.connection_ids or []):
+                key.connection_ids = [c for c in key.connection_ids if c != listed]
         session.delete(row)
         _drop_unreferenced_secrets(session, tenant_id, refs)
         session.commit()
