@@ -1111,3 +1111,16 @@ All five findings were real.
 - **The skeleton follows the form** (Copilot's third review of #472, in its summary alone): the edit page's `FormSkeleton` drew seven fields, "as the loaded forms have them" (the 2026-11-18 section), and the form now has eight. It draws eight. The skeleton's card is a screen's height either way, so one more bar moves nothing when the form arrives; the count is kept true so the next field added is one more, not a guess.
 - **Not verified:** the field, the list's limit tag and a queued run's waiting line were tested and built, not looked at in a browser.
 - **Looked at in a browser the next day's work** (2026-11-22, on the compose stack at 0.34.0): the form's field, its refusal and the waiting line read as meant. The list did not: a connection both restricted and limited showed its two tags and no name, since the tags are in the name's cell and the name was the only part allowed to shrink. The cell now wraps (`name-cell tagged`): the name keeps 20 characters' room and the tags go under it; the limit's tag is "At most N at once", and the list says once under the table what it means, as it does for Restricted. An end-to-end test measures the name's width beside both tags.
+
+## A connection's check dialog, and its state on the list (2026-11-22)
+
+- **The check dialog** (`components/ConnectionCheckDialog`, #288): Create and Save build what they would send, then open it. It runs the check and lists each thing asked, as each role, with how it came out, and under a failure why and the statement that grants it. Nothing is offered to save while a check has failed.
+- **A check that passed whole saves at once** (the designer's call): with nothing failed and nothing left unchecked there is nothing for the person to decide, and a second press would be ceremony. What could not be checked, or an edit that restarts pipelines, waits for the button.
+- **One dialog for an edit.** The "Restart pipelines" confirmation is now the check dialog with the warning under its checks, the same title and "Save and restart"; the dry run still comes first, so the form's own refusals are seen before anything connects.
+- **Only the check asked for last is acted on:** under StrictMode the opening effect runs twice, and both answers saved.
+- **Test on the list** opens the same dialog, read-only, in place of a toast and a spinner on the button.
+- **A connection's state** (#484): a Paused or Disabled pill beside the name, and Pause or Resume, Disable or Enable, for whoever may edit it and may use it, each confirmed with what it stops or starts and how many pipelines use it. A disabled connection offers Enable alone.
+- **A held pipeline** shows its connection's state as a pill with "by" and the connection's name, where its own status would be if it had one to show; Run now says why it can't. Its own schedule is still its own to pause.
+- **A held queued run** shows Paused or Disabled where it showed Queued (`runs.shownStatus`); what is stored stays QUEUED.
+- **The wizards' pickers** take the choice from one rule (`route.connectionChoice`): no access, then disabled (not choosable), then paused (choosable, saying its pipelines wait).
+- **Looked at** through the end-to-end suite on the compose stack (43 tests, the new flows among them); not otherwise looked at in a browser, and not at phone width.
