@@ -1,5 +1,42 @@
 # Changelog
 
+## [0.35.0](https://github.com/ferryman-data/ferryman/compare/v0.34.2...v0.35.0) (2026-11-23)
+
+
+### ⚠ BREAKING CHANGES
+
+* a run's waiting_on.limit is null unless its reason is limit; read waiting_on.reason for why a queued run waits.
+* migration 0041 adds connections.status; run alembic upgrade head.
+
+### Features
+
+* a connection has a status of its own ([f2617ee](https://github.com/ferryman-data/ferryman/commit/f2617ee89c0487cd1875cd11e869c62734a21545))
+* a held connection takes no manual run, a disabled one no new pipeline ([c374736](https://github.com/ferryman-data/ferryman/commit/c374736fc66ef3d6710bff4f41bbf4a81b6b9d23))
+* a pipeline says which connection holds it, and a queued run why it waits ([d70a45b](https://github.com/ferryman-data/ferryman/commit/d70a45b579f9a3e169c13195872b01be366aab44))
+* check a connection before it is saved, and Test runs the same checks ([0fc596e](https://github.com/ferryman-data/ferryman/commit/0fc596e230e7ed441fe4e9a2ea96155647f33bf8))
+* no SLA alert for a pipeline a paused or disabled connection holds ([5156daa](https://github.com/ferryman-data/ferryman/commit/5156daa96c0fa9dd17346d8c81b863ad6c92b421))
+* nothing is queued or claimed through a paused or disabled connection ([abdb058](https://github.com/ferryman-data/ferryman/commit/abdb0580dd76404c6fd5fe823d6dca25d6cf8bb0))
+* pause, resume, disable and enable a connection in the app ([46b2bde](https://github.com/ferryman-data/ferryman/commit/46b2bde0dfe46e641f772e712b9d6613bf4a4c7d))
+* pause, resume, disable and enable a connection through the API ([6baa6a6](https://github.com/ferryman-data/ferryman/commit/6baa6a6dff70f8b12adbb71c3024dcea4cfa3c93))
+* Postgres says what a connection's credentials may do, without trying it ([d6195ba](https://github.com/ferryman-data/ferryman/commit/d6195bac9b8573fc0061e746e34aa9815e486998))
+* SQL Server says what a connection's credentials may do; Snowflake and Delta say what they can't ask ([98e155c](https://github.com/ferryman-data/ferryman/commit/98e155c34e4507754ebf3ed5cb8acff772797eaf))
+* the app checks a connection before it creates or edits it ([0885d92](https://github.com/ferryman-data/ferryman/commit/0885d92f5b5c32cd3046c519248619050f644cac))
+
+
+### Bug fixes
+
+* a connection's state and its actions are on its edit page too ([b183410](https://github.com/ferryman-data/ferryman/commit/b1834103c5928ddcc14595f22237af9928277af7))
+* a delete cancels the runs a held connection holds before it touches the destination ([193e7cd](https://github.com/ferryman-data/ferryman/commit/193e7cdfccf4d466d50202aed167cc511e9ec275))
+* a failed run on a held connection says its retry waits, and SQL Server's check asks what is readable ([5342263](https://github.com/ferryman-data/ferryman/commit/534226381c2030dd1314efc8c6498daa6ed0bfae))
+* a PostgreSQL source granted some columns of a table may read it ([1f3cb3b](https://github.com/ferryman-data/ferryman/commit/1f3cb3b3e206bb3e8ed5a99473884d76dbe5979f))
+* Run now is refused by a pause that lands while it is being queued ([6a91551](https://github.com/ferryman-data/ferryman/commit/6a91551b28a9f3f9b9326410b25229f1c5982f1c))
+* SQL Server's check counts column grants, and asks a destination for the rights to write ([2789635](https://github.com/ferryman-data/ferryman/commit/2789635693452d5c8aac7704e8c1166f86ff3a45))
+* SQL Server's source check asks each table it sees, not only the schema ([dbf70b2](https://github.com/ferryman-data/ferryman/commit/dbf70b204835d3856b8b63cad3a9c6dd10af0a2a))
+* the check dialog's row styles no longer reach the column table's Key and Copy cells ([bc51168](https://github.com/ferryman-data/ferryman/commit/bc51168c2335350f1ffa9f2a1a84879fb84b0d71))
+* the data flow says a pipeline's own pause before its connection's disabling ([724c649](https://github.com/ferryman-data/ferryman/commit/724c6492c284e7a766e9e4e66e698aa3089002a8))
+* the scheduler's insert itself refuses a pipeline whose connection is held ([b7637ad](https://github.com/ferryman-data/ferryman/commit/b7637ad16e0a67d2f62dece6d5edccf93fe335dd))
+* two connections of one pipeline resumed at once still start its SLA afresh ([0c94e86](https://github.com/ferryman-data/ferryman/commit/0c94e86d066c28cdf1a2674232cabf3e1f16ae15))
+
 ## [0.34.2](https://github.com/ferryman-data/ferryman/compare/v0.34.1...v0.34.2) (2026-11-22)
 
 **Treat this as a breaking upgrade, whatever its number says.** It carries a migration and a setting the API must now be given. Before starting 0.34.2, run `alembic upgrade head` and give the API the two settings named below; to go back to 0.34.1, run `alembic downgrade 0039` first. It has a patch number by mistake: release-please left three of its commits out of its count, the two with a breaking change among them, and it was merged as it stood.
