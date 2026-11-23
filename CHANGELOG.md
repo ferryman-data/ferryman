@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.37.0](https://github.com/ferryman-data/ferryman/compare/v0.36.1...v0.37.0) (2026-11-23)
+
+
+### Features
+
+* a deployment's connections and pipelines are exported as files ([#425](https://github.com/ferryman-data/ferryman/issues/425)) ([a1d347e](https://github.com/ferryman-data/ferryman/commit/a1d347e44e0932e7fdfb0d9e507d01d3b11c3b7c))
+
+
+### Bug fixes
+
+* a built-in YAML tag on a value it can't read is not valid YAML, not a traceback ([04eb35d](https://github.com/ferryman-data/ferryman/commit/04eb35d05e94a2be3c6ee480209246ae69a9070e))
+* a key written twice in a file is told by its line, not its name ([9d1ecd6](https://github.com/ferryman-data/ferryman/commit/9d1ecd6d2d8dff7911c0a56f4f2e7359e62e9688))
+* a name Windows keeps for a device is never an exported file's name ([a596f5b](https://github.com/ferryman-data/ferryman/commit/a596f5bcf416e548ab2689d51a51d2e1342239a4))
+* a plain exported file name is never another object's marked one ([bfe01cb](https://github.com/ferryman-data/ferryman/commit/bfe01cbdbe118ce683e3d43f178097a715566571))
+* a YAML error in a file says its kind and line, never PyYAML's words ([4f4740c](https://github.com/ferryman-data/ferryman/commit/4f4740c66ac5753851668d2a4b807bfb27359d55))
+* an error reaching the API never says the key ([77bee27](https://github.com/ferryman-data/ferryman/commit/77bee27bfee8d21e1eadb58287dd92fc16cd3c20))
+* an export stops when a connection was renamed while it read the deployment ([3cd728f](https://github.com/ferryman-data/ferryman/commit/3cd728f96a02fefc2041f500e5efaad73614a6a1))
+* an exported file's name is worked out from its object's name alone ([3caa777](https://github.com/ferryman-data/ferryman/commit/3caa777dbda749f874b3adc89f3ea68674e7f0bd))
+* an exported file's name never begins with a Windows device and a dot ([ae89bf8](https://github.com/ferryman-data/ferryman/commit/ae89bf8a60dd1279cb0adc3fc7db3cd6d7a4bf36))
+* an exported pipeline's connection is found by its id among those read ([41b0733](https://github.com/ferryman-data/ferryman/commit/41b07331d5b13a7869ef1ec0a1fe0698fad37a57))
+* an exported secret's variable is named from its own connection alone ([25308db](https://github.com/ferryman-data/ferryman/commit/25308db97758b72c1ca68020488f6534b928e641))
+* an exported secret's variable is worked out from its own pair, with no other in sight ([a0bc9cf](https://github.com/ferryman-data/ferryman/commit/a0bc9cf24a3ab6759e6e4d11fbe858120ad04fe9))
+* the mark on an exported secret's variable is sixteen digits ([d493e8c](https://github.com/ferryman-data/ferryman/commit/d493e8cf7381277f477eab21a637f0d5a2363785))
+
 ## [0.36.1](https://github.com/ferryman-data/ferryman/compare/v0.36.0...v0.36.1) (2026-11-23)
 
 
