@@ -202,15 +202,27 @@ def run(
             going.said(Outcome("Pipeline", document.name, "status", SKIPPED, held))
             continue
         if document.kind == "Connection" and document.status == "ACTIVE":
-            # Not while a pipeline of the files on it is not as the files have it: it would run.
-            behind = sorted(
-                d.name
+            # Not while a pipeline of the files on it is not as the files have it, nor while one's
+            # other connection is not: it would run.
+            on_it = [
+                d
                 for d in documents
                 if d.kind == "Pipeline" and document.name in (d.spec["source"], d.spec["destination"])
-                if ("Pipeline", d.name) in going.stopped
+            ]
+            behind = sorted(d.name for d in on_it if ("Pipeline", d.name) in going.stopped)
+            others = sorted(
+                {d.spec[end] for d in on_it for end in _ENDS if ("Connection", d.spec[end]) in going.stopped}
             )
+            why = None
             if behind:
                 why = f"it is not made active: {', '.join(behind)}, on it, was not changed"
+            elif others:
+                waiting_on = sorted(d.name for d in on_it if _held(d, going.stopped) is not None)
+                why = (
+                    f"it is not made active: {', '.join(waiting_on)}, on it, would run though "
+                    f"{', '.join(others)} was not changed"
+                )
+            if why is not None:
                 going.said(Outcome("Connection", document.name, "status", SKIPPED, why))
                 continue
         waiting = unfinished.get(document.name) if document.kind == "Connection" else None

@@ -715,3 +715,16 @@ def test_what_is_to_be_stopped_is_stopped_before_anything_is_made_active(api, de
         ("done", "status", "Pipeline orders"),
         ("done", "status", "Connection warehouse"),
     ]
+
+
+def test_a_connection_is_not_made_active_while_its_pipeline_s_other_end_was_not_changed(api, deployment):  # noqa: F811
+    # orders reads crm and writes warehouse, which is paused and holds it. crm's move is refused:
+    # warehouse resumed, orders would run from the database the files have left.
+    found = _edit(_moved(api), "Connection", "warehouse", top={"status": "ACTIVE"})
+    outcomes = _apply(api, found)
+    assert [(o.result, o.did, o.name) for o in outcomes] == [
+        ("refused", "updated", "crm"),
+        ("skipped", "status", "warehouse"),
+    ]
+    assert outcomes[1].detail == "it is not made active: orders, refunds, on it, would run though crm was not changed"
+    assert _row(api, "connections", "warehouse")["status"] == "PAUSED"
