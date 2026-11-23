@@ -3219,6 +3219,12 @@ table.grid tbody tr:hover td.actions-cell {
   font-size: var(--fs-sm);
   line-height: var(--lh-sm);
 }
+/* A failure said inside a card (the catalog's pane: a table that couldn't be read) is inset as
+   the card's other lines are; bare, it sat against the card's edge. */
+.list-card > .error {
+  margin: 0;
+  padding: var(--space-3) var(--space-5);
+}
 /* A whole list's foot (components/ListFoot): how many rows show, and the chosen order. */
 .list-foot {
   display: flex;
