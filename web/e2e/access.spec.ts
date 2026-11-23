@@ -1,4 +1,4 @@
-import { DEMO_DB, MEMBER, apiAs, expect, signIn, test, uid } from './fixtures'
+import { DEMO_DB, MEMBER, apiAs, closeSaved, expect, signIn, test, uid } from './fixtures'
 
 test('a connection restricted to admins is listed for a member, but they cannot use it', async ({
   page,
@@ -19,6 +19,7 @@ test('a connection restricted to admins is listed for a member, but they cannot 
   await page.getByRole('radio', { name: /^Admins and the roles ticked/ }).check()
   await expect(page.getByText('With none ticked, only admins can use it.')).toBeVisible()
   await page.getByRole('button', { name: 'Create connection' }).click()
+  await closeSaved(page)
   await expect(page.getByRole('heading', { level: 1, name: 'Connections' })).toBeVisible()
   await expect(page.getByRole('row').filter({ hasText: name })).toContainText('Restricted')
 

@@ -6,7 +6,8 @@ import ConfirmDialog from './ConfirmDialog'
 // The check a connection gets before it is saved (#288): it connects as each of its roles and is
 // asked what its credentials may do. The dialog runs the check and lists what was asked and how it
 // came out. Nothing is saved while a check has failed; what could not be checked is said, and
-// leaves the save to the person. Read-only, it is what Test on the list shows.
+// leaves the save to the person. Once saved it stays, saying so over the checks, until it is
+// closed: the checks that passed are there to be read. Read-only, it is what Test on the list shows.
 interface Props {
   title: string
   // Asks the server for the check. Called when the dialog opens and on Check again.
@@ -23,6 +24,8 @@ interface Props {
   // What saving will also do (the pipelines it restarts), shown under the checks. With one, the
   // button is always waited for.
   warning?: ReactNode
+  // The saved dialog was closed: the form's own way on (back to the list).
+  onSaved?: () => void
   onCancel: () => void
 }
 
@@ -37,11 +40,13 @@ export default function ConnectionCheckDialog({
   onSave,
   autoSave = true,
   warning,
+  onSaved,
   onCancel,
 }: Props) {
   const [result, setResult] = useState<ConnectionCheckResult | null>(null)
   const [checking, setChecking] = useState(true)
   const [saving, setSaving] = useState(false)
+  const [saved, setSaved] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const alive = useRef(true)
   // The props as last rendered: a check that answers late saves with them, and the effect that
@@ -58,6 +63,7 @@ export default function ConnectionCheckDialog({
     setError(null)
     try {
       await onSave()
+      if (alive.current) setSaved(true)
     } catch (e) {
       if (alive.current) setError(e instanceof Error ? e.message : 'Failed to save connection')
     } finally {
@@ -109,8 +115,12 @@ export default function ConnectionCheckDialog({
             : failed
               ? 'A check failed.'
               : result.checks.some((c) => c.outcome === 'not_checked')
-                ? 'Nothing failed. Some of it could not be checked.'
-                : 'Every check passed.'}
+                ? saved
+                  ? 'The connection is saved. Some of it could not be checked.'
+                  : 'Nothing failed. Some of it could not be checked.'
+                : saved
+                  ? 'Every check passed. The connection is saved.'
+                  : 'Every check passed.'}
       </p>
       {result && (
         <ul className="check-list" aria-label="Checks">
@@ -135,15 +145,22 @@ export default function ConnectionCheckDialog({
           ))}
         </ul>
       )}
-      {!checking && (
+      {!checking && !saved && (
         <button type="button" className="link" disabled={saving} onClick={() => void run()}>
           Check again
         </button>
       )}
-      {!failed && warning}
+      {!failed && !saved && warning}
     </>
   )
 
+  // Saved: nothing left to decide, so one Close, which is the way on.
+  if (saved)
+    return (
+      <ConfirmDialog title="Connection saved" info onCancel={() => onSaved?.()}>
+        {body}
+      </ConfirmDialog>
+    )
   if (readOnly)
     return (
       <ConfirmDialog title={title} info error={error} onCancel={onCancel}>

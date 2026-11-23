@@ -339,15 +339,17 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
         ...body,
         confirmed_restarts: restarted.map((p) => p.id),
       })
-      if (!mounted.current) return
-      setChecking(null)
-      onCreated(saved)
+      savedAs.current = saved
     } else {
       await api.createConnection({ ...body, roles: body.roles!, connector })
-      if (!mounted.current) return
-      setChecking(null)
-      onCreated()
+      savedAs.current = undefined
     }
+  }
+  // The dialog stays, saying it saved over its checks; closing it is the way on.
+  const savedAs = useRef<ConnectionUpdated | undefined>(undefined)
+  const closeSaved = () => {
+    setChecking(null)
+    onCreated(savedAs.current)
   }
 
   const fieldId = (key: string) => `cf-${key}`
@@ -805,6 +807,7 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
           danger={checking.restarted.length > 0}
           check={runCheck}
           onSave={saveChecked}
+          onSaved={closeSaved}
           onCancel={() => setChecking(null)}
           warning={
             checking.restarted.length > 0 ? (

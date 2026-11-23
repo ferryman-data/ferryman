@@ -33,6 +33,14 @@ export async function signIn(page: Page, who = ADMIN) {
 }
 
 // A signed-in API client for setting up what a spec isn't about. baseURL is the web app's.
+// A connection saved from its form: the check dialog stays, saying so over its checks, until it is
+// closed. Returns once it has been.
+export async function closeSaved(page: Page, status = 'Every check passed. The connection is saved.') {
+  const saved = page.getByRole('dialog', { name: 'Connection saved' })
+  await expect(saved.getByRole('status')).toHaveText(status)
+  await saved.getByRole('button', { name: 'Close' }).click()
+}
+
 export async function apiAs(baseURL: string, who = ADMIN) {
   const api = await request.newContext({
     baseURL: `${baseURL}/api/`,

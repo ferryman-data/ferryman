@@ -445,6 +445,10 @@ describe('ConnectionForm edit keeps a stored secret only while settings are unch
     await waitFor(() => expect(screen.getByRole('button', { name: 'Save and restart' })).toBeEnabled())
     expect(onCreated).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Save and restart' }))
+    await screen.findByRole('dialog', { name: 'Connection saved' })
+    expect(onCreated).not.toHaveBeenCalled()
+    // Saved, the dialog stays with its checks until it is closed, which is the way on.
+    fireEvent.click(await screen.findByRole('button', { name: 'Close' }))
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith(saved))
     expect(update).toHaveBeenCalledTimes(2)
     expect(update.mock.calls[1][2]).toBeUndefined()
@@ -474,6 +478,8 @@ describe('ConnectionForm edit keeps a stored secret only while settings are unch
       </StrictMode>,
     )
     fireEvent.click(screen.getAllByText('Save changes').at(-1)!)
+    // Saved, the dialog stays with its checks until it is closed, which is the way on.
+    fireEvent.click(await screen.findByRole('button', { name: 'Close' }))
     await waitFor(() => expect(onCreated).toHaveBeenCalled())
     expect(update).toHaveBeenCalledTimes(2)
   })
@@ -529,6 +535,8 @@ describe('ConnectionForm edit keeps a stored secret only while settings are unch
     const onCreated = vi.fn()
     render(<ConnectionForm catalog={catalog} existing={existing} onCreated={onCreated} onCancel={() => {}} />)
     fireEvent.click(screen.getAllByText('Save changes').at(-1)!)
+    // Saved, the dialog stays with its checks until it is closed, which is the way on.
+    fireEvent.click(await screen.findByRole('button', { name: 'Close' }))
     await waitFor(() => expect(onCreated).toHaveBeenCalled())
     expect(update.mock.calls.map((c) => c[2])).toEqual([{ dryRun: true }, undefined])
     // Confirming none: the server refuses a save that would restart one after all.
@@ -721,6 +729,8 @@ describe('ConnectionForm sign-in', () => {
     // Each save asks for a dry run first: count the saves.
     const saves = () => update.mock.calls.filter((c) => !c[2]?.dryRun)
     await waitFor(() => expect(saves()).toHaveLength(1))
+    // Saved, the dialog stays with its checks until it is closed, which is the way on.
+    fireEvent.click(await screen.findByRole('button', { name: 'Close' }))
     expect(saves()[0][1].cloud_credential_id).toBe('c9')
 
     fireEvent.click(screen.getByRole('radio', { name: /^Password/ }))
