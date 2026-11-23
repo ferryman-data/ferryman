@@ -4,7 +4,7 @@ A deployment's connections and pipelines can be written out as YAML files: to re
 
 The `ferryman` command does it. It is a client of the API with an [API key](./using.md#api-keys), so it sees what that key may see and nothing else.
 
-**What it does today** is write the files (`ferryman export`) and say what a set of files would change in a deployment (`ferryman plan`). Neither changes anything. Applying the files is not built yet.
+It writes the files (`ferryman export`), says what a set of files would change in a deployment (`ferryman plan`), and makes the deployment as the files have it (`ferryman apply`). The first two change nothing.
 
 ## Running the command
 
@@ -13,7 +13,7 @@ The `ferryman` command does it. It is a client of the API with an [API key](./us
 | Variable | What it is |
 |---|---|
 | `FERRYMAN_URL` | The API's address. Through the web image it ends in `/api` (`https://ferryman.example.com/api`); straight to the API it does not (`http://api:8000`). |
-| `FERRYMAN_API_KEY` | An API key. `export` and `plan` need `connections:view` and `pipelines:view` (which itself needs `runs:view`); for what more `plan` asks, see [its permissions](#what-the-key-needs). |
+| `FERRYMAN_API_KEY` | An API key. `export` and `plan` need `connections:view` and `pipelines:view` (which itself needs `runs:view`); for what more `plan` and `apply` need, see [what the key needs](#what-the-key-needs). |
 
 ```bash
 mkdir -p ferryman
@@ -30,7 +30,7 @@ docker run --rm \
 - `-e FERRYMAN_API_KEY` with no value passes the variable from your shell, so the key is never in the command.
 - Use the image of the version the deployment runs: the command knows that version's connectors and settings.
 
-`ferryman --help` lists the commands. A command exits `0` when it is done and `1` when it is not, with the reason on standard error; `plan` also exits `2`, for a plan with changes.
+`ferryman --help` lists the commands. A command exits `0` when it is done and `1` when it is not. What stops a command altogether is said on standard error; what `apply` did and did not do, object by object, is on standard output; `plan` also exits `2`, for a plan with changes. A secret a file names is read from the environment of the command, so pass each with `-e NAME` as the key is passed.
 
 ## Export
 
@@ -84,15 +84,59 @@ It changes nothing, and asks the server two things without saving:
 
 **Exit codes.** `0`: nothing would change. `2`: something would. `1`: the plan has an error, or with `--strict`, something could not be checked or a secret it would send has no variable set. `--json` prints the plan as one JSON document, for a CI step to read.
 
+## Apply
+
+`ferryman apply <directory>` prints the plan and then carries it out. At a terminal it asks once before it starts; anywhere else it needs `--yes`.
+
+```
+update     Pipeline orders
+    max_retries: 3 -> 5
+create     Connection lake
+    secret password: sent from LAKE__PASSWORD (set)
+Plan: 1 to create, 1 to update, 0 to replace, 0 to rename, 0 to change status; 14 unchanged, 0 unmanaged.
+
+created    Connection lake
+updated    Pipeline orders
+Applied: 2 done.
+```
+
+A plan with an error in it is not applied at all. Otherwise each change is its own request to the API, as in the app, in this order: connections, then pipelines, then statuses, then what `--prune` deletes.
+
+- **A connection is checked before it is saved,** as the app checks it: that it connects, and what its credentials may do. A check that fails stops that connection; what could not be checked, and a warning, are printed under it and stop nothing. The check is limited to a number a minute for a key, and `apply` waits when it is told to.
+- **A secret** is read from its variable when it is sent: for a new connection, for one whose settings change, and for every connection with `--rotate-secrets`. A variable that is not set fails that connection, before anything is sent.
+- **Pipelines are planned again once the connections are done,** so one on a connection the files just made is pre-flighted then.
+- **A status** is set last: a connection the files pause or disable has its pipelines made first. One that is disabled or paused, and that the files make active or paused, is made active first, since nothing is made on a disabled connection. A new pipeline whose document pauses or disables it is set so as it is made. Where the API takes two steps (from disabled to paused: enabled, then paused) and the second fails, the outcome says where the object was left.
+- **One failure does not stop the rest.** A pipeline whose connection failed is skipped and said so; everything else is carried out. Run `apply` again to finish what is left: what was done plans as unchanged (`--rotate-secrets` sends every secret again each time it is given).
+- **Each outcome is printed as it happens,** with what the API warned of under it (a replication slot or a staging table it could not clean up). Interrupted, or unable to read the deployment again part-way, it says so: what is listed was done.
+- **It is not one transaction.** What was done before a failure stays done.
+
+It exits `0` when everything was done and `1` when anything failed, was skipped or was refused. `--json` prints the plan and what was done as one JSON document; it never asks, so it needs `--yes`.
+
+What it does only when told to:
+
+| Flag | Without it | With it |
+|---|---|---|
+| `--allow-restarts` | A connection's change that would restart pipelines is refused, naming them. | It is saved, restarting exactly the pipelines the plan named. If the server would restart any other, it refuses. |
+| `--replace` | A pipeline to be replaced is refused. | It is deleted and made again. Its table in the destination is kept, and it starts from the beginning. One that was paused or disabled is paused or disabled again, unless its document sets a status. One whose pre-flight could not be checked is not deleted: whether it could be made again is not known. |
+| `--prune` | What is unmanaged is left alone. | Unmanaged pipelines are deleted, then unmanaged connections that no pipeline in the files uses. No table is ever dropped. |
+| `--rotate-secrets` | A stored secret is kept. | Every connection's secrets are sent again from their variables. |
+
+Accepting a loss of data is never a flag: it is the `acknowledged_data_loss` list in the pipeline's document, as [the plan](#plan) says.
+
 ### What the key needs
 
 | To | The key needs |
 |---|---|
 | See the differences | `connections:view`, `pipelines:view` |
 | Ask what a connection's change would restart | `connections:update`, and `pipelines:update` when it would restart any |
-| Pre-flight a pipeline | `connections:use`, `pipelines:create` |
+| Pre-flight a pipeline, or ask about an edit's settings | `connections:use`, `pipelines:create` |
+| Make, change or delete a connection | `connections:create`, `connections:update`, `connections:delete` |
+| Make, change or delete a pipeline | `pipelines:create` and `connections:use`, `pipelines:update`, `pipelines:delete` |
+| Pause, resume, disable or enable | `connections:update` for a connection, `pipelines:operate` for a pipeline |
 
-A key without the last two still gets every difference, with a line saying what was not checked. What a key may not ask about, it may not do either. A connection restricted to some roles must also be one the key lists, which is chosen when the key is made.
+A key without what a check needs still gets every difference, with a line saying what was not checked. What a key may not ask about, it may not do either.
+
+**Restricted connections.** A key may use a connection restricted to some roles only if it lists that connection, which is chosen when the key is made, or if the key itself made or restricted it: a connection `apply` creates with `access_roles` is the key's to go on using. A [cloud credential](./cloud-sign-in.md) must be one open to every role that can create connections, since a key can be given no other.
 
 ## The files
 
