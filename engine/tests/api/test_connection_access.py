@@ -577,3 +577,23 @@ def test_a_deleted_connection_leaves_no_key_s_list(admin, new_client):
     made = key.post("/connections", json={**_KEY_BODY, "access_roles": []}).json()
     assert key.delete(f"/connections/{made['id']}").status_code == 204
     assert admin.get("/api-keys").json()[0]["connection_ids"] == []
+
+
+def test_rotating_a_key_drops_a_connection_its_new_maker_cannot_use(admin, new_client, api_engine, tenant):
+    # A key that restricts an open connection to admins keeps the use of it, which its maker
+    # then has not. Rotating must not be refused for that: the connection leaves the list.
+    grants = [*_MAKES, "api_keys:view", "api_keys:create"]
+    role = _role(admin, "builders", grants)
+    builder = _user_with_role(api_engine, tenant.id, role, "builder@b.com")
+    session = new_client()
+    login(session, builder)
+    open_ = _connection(admin)
+    made = session.post("/api-keys", json={"name": "theirs", "permissions": list(_MAKES)})
+    assert made.status_code == 201, made.text
+    key = _as_key(new_client, made.json())
+    stored = key.get(f"/connections/{open_['id']}").json()
+    body = {"name": stored["name"], "config": stored["config"], "access_roles": []}
+    assert key.patch(f"/connections/{open_['id']}", json=body).status_code == 200
+
+    rotated = session.post(f"/api-keys/{made.json()['id']}/rotate", json={})
+    assert (rotated.status_code, rotated.json()["connection_ids"]) == (200, [])

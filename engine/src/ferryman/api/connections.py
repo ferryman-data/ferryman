@@ -763,8 +763,11 @@ def delete_connection(session, tenant_id, conn_id) -> None:
     refs = _secret_refs(row.config)
     try:
         # No key goes on listing it: a list grows by what its key makes (_keep_for_its_key).
+        # Each key read afresh under its lock, as a save that adds to its list reads it: two
+        # writers of one list would otherwise each put back what the other took out or added.
         listed = str(row.id)
-        for key in session.scalars(select(ApiKey).where(ApiKey.tenant_id == tenant_id)):
+        keys = select(ApiKey).where(ApiKey.tenant_id == tenant_id).order_by(ApiKey.id).with_for_update()
+        for key in session.scalars(keys.execution_options(populate_existing=True)):
             if listed in (key.connection_ids or []):
                 key.connection_ids = [c for c in key.connection_ids if c != listed]
         session.delete(row)

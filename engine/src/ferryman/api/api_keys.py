@@ -10,10 +10,11 @@ from sqlalchemy import or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from ferryman.api import roles
-from ferryman.api.connection_access import connection_exists, require_use
+from ferryman.api.connection_access import can_use, connection_exists, require_use
 from ferryman.api.principal import API_KEY, Principal
 from ferryman.api.throttle import KeyRateLimit
 from ferryman.db.models.api_key import ApiKey
+from ferryman.db.models.connection import Connection
 from ferryman.permissions import KEY_GRANTABLE, check_permission_set
 
 # Recognisable to secret scanners (GitHub custom patterns, gitleaks) wherever a key leaks.
@@ -182,6 +183,11 @@ def _clean_connections(db, actor: Principal, connection_ids) -> list[str]:
     return sorted({str(conn_id) for conn_id in connection_ids})
 
 
+def _usable(db, actor: Principal, conn_id) -> bool:
+    row = db.get(Connection, uuid.UUID(str(conn_id)))
+    return row is not None and row.tenant_id == actor.tenant_id and can_use(actor, row.id, row.access_roles)
+
+
 def _clean_ips(entries) -> list[str]:
     out = []
     for entry in (e.strip() for e in entries):
@@ -244,10 +250,10 @@ def rotate_key(db, actor: Principal, key_id, payload) -> dict:
     # rotates becomes the key's creator, since they now hold the only copy of its secret.
     key = _key_in_tenant(db, actor.tenant_id, key_id)
     _clean_permissions(actor, key.permissions)
-    # A connection deleted since is dropped from the list rather than failing the rotation.
-    key.connection_ids = _clean_connections(
-        db, actor, [c for c in key.connection_ids or [] if connection_exists(db, actor.tenant_id, c)]
-    )
+    # A connection deleted since is dropped from the list rather than failing the rotation. So is
+    # one whoever rotates may not use: a key keeps what it restricts (connections._keep_for_its_key),
+    # which its maker may then not have, and the list is theirs from here on.
+    key.connection_ids = _clean_connections(db, actor, [c for c in key.connection_ids or [] if _usable(db, actor, c)])
     now = datetime.now(timezone.utc)
     token = generate()
     key.prefix = token[:PREFIX_LENGTH]
