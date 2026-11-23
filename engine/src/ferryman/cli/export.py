@@ -59,7 +59,8 @@ def _secrets(row: dict) -> list[str]:
 
 
 def _mark(connection: str, setting: str) -> str:
-    return hashlib.sha256(f"{connection}\0{setting}".encode()).hexdigest()[:8].upper()
+    # Sixteen digits: eight were found alike for two names that clean to one variable.
+    return hashlib.sha256(f"{connection}\0{setting}".encode()).hexdigest()[:16].upper()
 
 
 def _variable(connection: str, setting: str) -> str:

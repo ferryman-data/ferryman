@@ -134,7 +134,7 @@ def test_a_connection_is_written_as_its_create_body_with_names(api, deployment):
         },
     )
     assert connections["both ways"].spec["access_roles"] == []
-    assert re.fullmatch(r"BOTH_WAYS_PASSWORD_[0-9A-F]{8}", connections["both ways"].spec["config"]["password"]["env"])
+    assert re.fullmatch(r"BOTH_WAYS_PASSWORD_[0-9A-F]{16}", connections["both ways"].spec["config"]["password"]["env"])
     assert "access_roles" not in connections["warehouse"].spec
     assert "max_concurrent_runs" not in connections["warehouse"].spec
 
@@ -235,7 +235,7 @@ def test_a_name_that_is_not_its_variable_s_letter_for_letter_gets_a_mark_of_its_
         ("EU_PROD", "EU_PROD"),
         ("Warehouse", "WAREHOUSE"),
     ]:
-        assert re.fullmatch(rf"{stem}_PASSWORD_[0-9A-F]{{8}}", variables[name]), (name, variables[name])
+        assert re.fullmatch(rf"{stem}_PASSWORD_[0-9A-F]{{16}}", variables[name]), (name, variables[name])
 
 
 def test_a_variable_does_not_change_when_another_connection_comes_or_goes(api, client):
@@ -259,6 +259,11 @@ def test_a_variable_does_not_change_when_another_connection_comes_or_goes(api, c
         (("a", "b__c"), ("a__b", "c")),
         (("eu-prod", "password"), ("eu prod", "password")),
         (("Warehouse", "password"), ("warehouse", "password")),
+        # Alike once cleaned, and alike in the first eight digits of their marks.
+        (
+            ("eu prod data_warehouse.north.region_team-etl_app db", "password"),
+            ("eu prod_data warehouse north.region.team etl-app_db", "password"),
+        ),
     ],
 )
 def test_no_two_secrets_share_a_variable_whichever_exist(one, other):

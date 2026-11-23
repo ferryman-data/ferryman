@@ -97,7 +97,7 @@ spec:
 - **A pipeline's `source` and `destination`** are connections' names.
 - **A connection's `cloud_credential`** is a [cloud credential](./cloud-sign-in.md)'s name.
 - **A connection's `access_roles`** are roles' names. Left out, everyone who may use connections may use it; an empty list is admins only.
-- **A secret** is never in a file. Where a connection has one (a password, a key, a token), the file names an environment variable instead: `password: { env: WAREHOUSE__PASSWORD }`. Export names it for the connection and the setting, with two underscores between them: `WAREHOUSE__PASSWORD` for the password of `warehouse`. A connection whose name is not lowercase words joined by single underscores (`Warehouse EU`) gets a mark of its own on the end instead (`WAREHOUSE_EU_PASSWORD_3F9A01C2`): two such names can give the same variable, and a variable must never pass from one connection to another, whichever of them exist. Rename a variable as you like.
+- **A secret** is never in a file. Where a connection has one (a password, a key, a token), the file names an environment variable instead: `password: { env: WAREHOUSE__PASSWORD }`. Export names it for the connection and the setting, with two underscores between them: `WAREHOUSE__PASSWORD` for the password of `warehouse`. A connection whose name is not lowercase words joined by single underscores (`Warehouse EU`) gets a mark of its own on the end instead (`WAREHOUSE_EU_PASSWORD_3F9A01C2D47B55E0`): two such names can give the same variable, and a variable must never pass from one connection to another, whichever of them exist. Rename a variable as you like.
 
 What a file leaves out:
 
