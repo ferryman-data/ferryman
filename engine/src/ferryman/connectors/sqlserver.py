@@ -138,22 +138,47 @@ def schema_access(cursor, schema: str | None, *, create: bool) -> list[AccessChe
         "HAS_PERMS_BY_NAME(?, 'SCHEMA', 'ALTER'), HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', 'CREATE TABLE'), "
         "(SELECT COUNT(*) FROM sys.objects WHERE schema_id = SCHEMA_ID(?) AND type IN ('U', 'V')), "
         # Seeing a table is not reading it: any right on it shows it. Asked of each one.
-        "(SELECT COUNT(*) FROM sys.objects WHERE schema_id = SCHEMA_ID(?) AND type IN ('U', 'V') "
-        "AND HAS_PERMS_BY_NAME(QUOTENAME(SCHEMA_NAME(schema_id)) + '.' + QUOTENAME(name), 'OBJECT', 'SELECT') = 1)",
+        # Or of any of its columns: a pipeline copies the columns it is granted.
+        "(SELECT COUNT(*) FROM sys.objects o WHERE o.schema_id = SCHEMA_ID(?) AND o.type IN ('U', 'V') AND ("
+        "HAS_PERMS_BY_NAME(QUOTENAME(SCHEMA_NAME(o.schema_id)) + '.' + QUOTENAME(o.name), 'OBJECT', 'SELECT') = 1 "
+        "OR EXISTS (SELECT 1 FROM sys.columns c WHERE c.object_id = o.object_id AND HAS_PERMS_BY_NAME("
+        "QUOTENAME(SCHEMA_NAME(o.schema_id)) + '.' + QUOTENAME(o.name), 'OBJECT', 'SELECT', c.name, 'COLUMN') = 1))), "
+        "HAS_PERMS_BY_NAME(?, 'SCHEMA', 'INSERT'), HAS_PERMS_BY_NAME(?, 'SCHEMA', 'UPDATE'), "
+        "HAS_PERMS_BY_NAME(?, 'SCHEMA', 'DELETE')",
         schema,
         name,
         name,
         schema,
         schema,
+        name,
+        name,
+        name,
     )
-    user, schema_id, may_read, may_alter, may_create, visible, readable = cursor.fetchone()
+    (user, schema_id, may_read, may_alter, may_create, visible, readable, may_insert, may_update, may_delete) = (
+        cursor.fetchone()
+    )
     who = _qi(user)
     if create:
         check = f"May create tables in schema {schema}"
         if schema_id is None:
             return [AccessCheck(check, FAILED, f"Schema {schema} does not exist in this database.")]
         if may_create and may_alter:
-            return [AccessCheck(check, PASSED)]
+            # A table made in a schema belongs to the schema's owner, not to who made it: the
+            # rights to fill and merge it are asked for themselves.
+            data = f"May read and write tables in schema {schema}"
+            held = {"SELECT": may_read, "INSERT": may_insert, "UPDATE": may_update, "DELETE": may_delete}
+            missing = ", ".join(right for right, has in held.items() if not has)
+            if not missing:
+                return [AccessCheck(check, PASSED), AccessCheck(data, PASSED)]
+            return [
+                AccessCheck(check, PASSED),
+                AccessCheck(
+                    data,
+                    FAILED,
+                    f"{user} has no {missing} on schema {schema}.",
+                    f"GRANT {missing} ON SCHEMA::{name} TO {who};",
+                ),
+            ]
         table, alter = f"GRANT CREATE TABLE TO {who};", f"GRANT ALTER ON SCHEMA::{name} TO {who};"
         if not may_create and not may_alter:
             detail, fix = (

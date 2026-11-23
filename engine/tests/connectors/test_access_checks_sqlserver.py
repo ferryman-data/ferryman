@@ -124,27 +124,77 @@ def test_a_connection_with_no_schema_set_says_what_it_could_not_ask(connector, m
     assert check.detail == "No schema is set: what it may do in one is checked when a pipeline names it."
 
 
-def test_a_destination_that_may_create_tables_in_its_schema_passes(mssql_config, login):
+_DATA = "SELECT, INSERT, UPDATE, DELETE"
+
+
+def test_a_destination_that_may_create_tables_and_write_them_passes(mssql_config, login):
     name, _, dst = login
-    _admin(mssql_config, f"GRANT CREATE TABLE TO {name}", f"GRANT ALTER ON SCHEMA::{dst} TO {name}")
+    _admin(
+        mssql_config,
+        f"GRANT CREATE TABLE TO {name}",
+        f"GRANT ALTER ON SCHEMA::{dst} TO {name}",
+        f"GRANT {_DATA} ON SCHEMA::{dst} TO {name}",
+    )
 
     checks = _checks(AzureSqlDestination(), _as(mssql_config, name, schema=dst))
 
-    assert [(c.outcome, c.check) for c in checks] == [("passed", f"May create tables in schema {dst}")]
+    assert [(c.outcome, c.check) for c in checks] == [
+        ("passed", f"May create tables in schema {dst}"),
+        ("passed", f"May read and write tables in schema {dst}"),
+    ]
 
 
-def test_a_destination_missing_either_right_fails_naming_it(mssql_config, login):
+def test_a_destination_that_may_create_tables_it_may_not_write_fails(mssql_config, login):
+    # A table made in a schema belongs to the schema's owner: the right to create one is not the
+    # right to fill it (Copilot's second review of #485). Shown first on the server itself.
+    import pyodbc
+
+    from ferryman.connectors.sqlserver import open_connection
+
+    name, _, dst = login
+    _admin(mssql_config, f"GRANT CREATE TABLE TO {name}", f"GRANT ALTER ON SCHEMA::{dst} TO {name}")
+    conn = open_connection(_as(mssql_config, name), None)
+    conn.autocommit = True
+    cur = conn.cursor()
+    cur.execute(f"CREATE TABLE {dst}.made (id int)")
+    with pytest.raises(pyodbc.Error):
+        cur.execute(f"INSERT INTO {dst}.made VALUES (1)")
+    conn.close()
+
+    create, data = _checks(AzureSqlDestination(), _as(mssql_config, name, schema=dst))
+
+    assert create.outcome == "passed"
+    assert data.outcome == "failed"
+    assert data.detail == f"{name} has no {_DATA} on schema {dst}."
+    assert data.fix == f"GRANT {_DATA} ON SCHEMA::[{dst}] TO [{name}];"
+
+    _admin(mssql_config, f"GRANT SELECT, INSERT ON SCHEMA::{dst} TO {name}")
+    _, some = _checks(AzureSqlDestination(), _as(mssql_config, name, schema=dst))
+    assert some.detail == f"{name} has no UPDATE, DELETE on schema {dst}."
+    assert some.fix == f"GRANT UPDATE, DELETE ON SCHEMA::[{dst}] TO [{name}];"
+
+
+def test_a_destination_missing_either_right_to_create_fails_naming_it(mssql_config, login):
     name, _, dst = login
 
-    (neither,) = _checks(AzureSqlDestination(), _as(mssql_config, name, schema=dst))
+    neither = _checks(AzureSqlDestination(), _as(mssql_config, name, schema=dst))[0]
     assert neither.outcome == "failed"
     assert neither.detail == f"{name} has neither CREATE TABLE in the database nor ALTER on schema {dst}."
     assert neither.fix == f"GRANT CREATE TABLE TO [{name}]; GRANT ALTER ON SCHEMA::[{dst}] TO [{name}];"
 
     _admin(mssql_config, f"GRANT CREATE TABLE TO {name}")
-    (one,) = _checks(AzureSqlDestination(), _as(mssql_config, name, schema=dst))
+    one = _checks(AzureSqlDestination(), _as(mssql_config, name, schema=dst))[0]
     assert (one.outcome, one.detail) == ("failed", f"{name} has no ALTER on schema {dst}.")
     assert one.fix == f"GRANT ALTER ON SCHEMA::[{dst}] TO [{name}];"
+
+
+def test_a_source_granted_only_some_columns_of_a_table_may_read_it(mssql_config, login):
+    name, src, _ = login
+    _admin(mssql_config, f"GRANT SELECT (id) ON {src}.orders TO {name}")
+
+    (check,) = _checks(AzureSqlSource(), _as(mssql_config, name, schema=src))
+
+    assert (check.outcome, check.detail) == ("passed", f"{name} may read 1 table in schema {src}.")
 
 
 def test_a_check_creates_nothing(mssql_config, login):
