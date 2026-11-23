@@ -377,6 +377,12 @@ def _pipeline_differences(
                 differences.append(Difference("read_config.namespace", before, after))
                 replace = True
                 continue
+            if before is None and after == {} and not editable:
+                # No options and empty ones are not the same to the API, which refuses the edit:
+                # with nothing an edit may change, options written at all must be the stored ones.
+                differences.append(Difference("read_config.options", None, {}))
+                replace = True
+                continue
             before, after = before or {}, after or {}
             if not keeps:
                 for option in dict.fromkeys([*before, *after]):

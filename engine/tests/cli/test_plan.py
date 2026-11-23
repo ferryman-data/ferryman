@@ -513,6 +513,17 @@ def test_read_options_are_compared_as_an_edit_takes_them(new, editable, differin
     assert ([d.setting.rsplit(".", 1)[-1] for d in found], replaced) == (differing, replace)
 
 
+def test_empty_options_written_where_none_are_stored_are_not_the_same_as_none():
+    # The API refuses the edit (options written are not the stored ones, which are none), so it
+    # must not plan as unchanged and never be asked.
+    from ferryman.cli.plan import _pipeline_differences
+
+    old = {**_options(), "read_config": {}}
+    found, replaced = _pipeline_differences(_options(), old, set())
+    assert ([(d.setting, d.old, d.new) for d in found], replaced) == ([("read_config.options", None, {})], True)
+    assert _pipeline_differences(_options(), old, {"file_discovery"}) == ([], False)
+
+
 def test_an_edit_s_pre_flight_is_of_the_read_settings_the_api_would_keep(api, deployment, monkeypatch):  # noqa: F811
     # refunds reads namespace billing; a document that leaves it out keeps it, and the pipeline
     # pre-flighted must be the one that will run, not one reading the default schema.
