@@ -473,3 +473,8 @@ Notes:
   - *A pipeline on a connection the same files point elsewhere was pre-flighted against the old place,* and said nothing of it. It is "not checked", as on a connection the files create.
   - *Smaller:* a null in `target_config` is not set; a fixed read setting the document leaves out is kept, as the API keeps it, and is no replace; an answer of another shape is an error, not a traceback.
   - *Left for `apply`:* a status the API reaches only in two steps (disabled to paused); two new pipelines in one set of files that write one table, where pre-flight passes both and create refuses the second.
+- **From Copilot's first review of #495** (2026-11-23), each a failing test first:
+  - *An edit's pre-flight was of the document as written,* so one that left out the schema it reads (kept by the API) was checked against the default schema: another table. The body now carries the read settings the API would save (`plan._kept_read`, after `_kept_namespace`); a replacement's stays the document's own.
+  - *An edit that changes no behavior was asked nothing,* so a schedule of zero seconds planned clean and the API would refuse it. Its settings are asked of pre-flight without a stream, which runs create's checks on them and connects to nothing. It needs the permissions pre-flight does; a key without them is told "not checked".
+  - *Read options were compared key by key,* missing that with nothing an edit may change, options written at all (an empty mapping too) must be the stored ones. They are compared as `_kept_namespace` takes them.
+  - *`read_config.options` written as a string crashed the comparison.* The loader refuses options that are not a mapping, and a namespace that is not a string.

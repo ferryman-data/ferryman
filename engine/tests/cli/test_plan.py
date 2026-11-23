@@ -483,25 +483,57 @@ def test_a_plan_as_json_is_every_change_and_the_counts(api, deployment):  # noqa
     json.dumps(out)
 
 
-def test_a_read_option_an_edit_may_change_is_an_update_and_any_other_a_replace():
+def _options(**options) -> dict:
+    return {
+        **{setting: None for setting in ("source", "destination", *PIPELINE_SETTINGS)},
+        "read_config": {"options": options},
+        "schedule_config": {},
+    }
+
+
+@pytest.mark.parametrize(
+    "new, editable, differing, replace",
+    [
+        # As pipelines._kept_namespace takes an edit's options.
+        ({"file_format": "csv", "file_discovery": "change_feed"}, {"file_discovery"}, ["file_discovery"], False),
+        ({"file_format": "parquet", "file_discovery": "listing"}, {"file_discovery"}, ["file_format"], True),
+        ({"file_discovery": "change_feed"}, {"file_discovery"}, ["file_discovery"], False),
+        ({}, {"file_discovery"}, [], False),
+        ({"file_format": "csv"}, {"file_discovery"}, [], False),
+        ({"file_discovery": "listing"}, set(), ["file_format"], True),
+        # With nothing an edit may change, options written at all must be the stored ones.
+        ({}, set(), ["file_format", "file_discovery"], True),
+    ],
+)
+def test_read_options_are_compared_as_an_edit_takes_them(new, editable, differing, replace):
     from ferryman.cli.plan import _pipeline_differences
 
-    def whole(**options):
-        return {
-            **{setting: None for setting in ("source", "destination", *PIPELINE_SETTINGS)},
-            "read_config": {"options": options},
-            "schedule_config": {},
-        }
+    old = _options(file_format="csv", file_discovery="listing")
+    found, replaced = _pipeline_differences(_options(**new), old, editable)
+    assert ([d.setting.rsplit(".", 1)[-1] for d in found], replaced) == (differing, replace)
 
-    old = whole(file_format="csv", file_discovery="listing")
-    found, replace = _pipeline_differences(
-        whole(file_format="csv", file_discovery="change_feed"), old, {"file_discovery"}
+
+def test_an_edit_s_pre_flight_is_of_the_read_settings_the_api_would_keep(api, deployment, monkeypatch):  # noqa: F811
+    # refunds reads namespace billing; a document that leaves it out keeps it, and the pipeline
+    # pre-flighted must be the one that will run, not one reading the default schema.
+    bodies = []
+    post = api.post
+    monkeypatch.setattr(api, "post", lambda path, body: bodies.append(body) or post(path, body))
+    found = _edit(documents(api), "Pipeline", "refunds", read_config={"cursor_column": "modified_at"})
+    change = _of(build(found, api, {}), "refunds")
+    assert _differences(change) == {"read_config.cursor_column": ("updated_at", "modified_at")}
+    (body,) = bodies
+    assert body["read_config"] == {"cursor_column": "modified_at", "namespace": "billing"}
+
+
+def test_an_edit_that_changes_no_behavior_has_its_settings_checked_without_a_connect(api, deployment, no_connecting):  # noqa: F811
+    found = _edit(documents(api), "Pipeline", "orders", schedule_config={"interval_seconds": 0})
+    change = _of(build(found, api, {}), "orders")
+    assert change.action == "update"
+    assert len(change.errors) == 1 and change.errors[0].startswith(
+        "pre-flight: Invalid schedule_config for FIXED_INTERVAL"
     )
-    assert ([d.setting for d in found], replace) == (["read_config.options.file_discovery"], False)
-    found, replace = _pipeline_differences(
-        whole(file_format="parquet", file_discovery="listing"), old, {"file_discovery"}
-    )
-    assert ([d.setting for d in found], replace) == (["read_config.options.file_format"], True)
+    no_connecting.assert_not_called()
 
 
 def test_what_the_api_says_of_a_refused_check_never_holds_a_secret_that_was_sent(api, deployment, monkeypatch):  # noqa: F811
@@ -547,7 +579,9 @@ def test_an_edit_that_changes_no_behavior_is_not_pre_flighted(api_as, deployment
     found = _edit(documents(api), "Pipeline", "orders", max_retries=5, retry_delay_seconds=30, run_timeout_seconds=600)
     found = _edit(found, "Pipeline", "orders", schedule_config={"interval_seconds": 60}, description="Orders")
     change = _of(build(found, api, {}), "orders")
-    assert (change.action, change.errors, change.unchecked) == ("update", [], [])
+    assert (change.action, change.errors) == ("update", [])
+    # Its settings are still asked of the API, which a disabled connection answers for nothing.
+    assert change.unchecked == ["pre-flight: its destination, warehouse, is disabled"]
     no_connecting.assert_not_called()
 
 

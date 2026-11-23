@@ -29,6 +29,8 @@ _BEHAVIOR = (
     "type_change",
     "lineage_columns",
 )
+# Differences the API has no check for.
+_NOT_ASKED = {"name", "status", "description", "acknowledged_data_loss"}
 _ENDS = ("source", "destination")
 
 
@@ -341,31 +343,40 @@ def _pipeline_differences(new: dict, old: dict, editable: set[str]) -> tuple[lis
     differences: list[Difference] = []
     replace = False
     for setting in (*_ENDS, *export.PIPELINE_SETTINGS):
-        if setting in ("read_config", "schedule_config"):
-            for key in dict.fromkeys([*old[setting], *new[setting]]):
-                before, after = old[setting].get(key), new[setting].get(key)
-                if before == after:
-                    continue
-                if setting == "read_config" and key in ("namespace", "options"):
-                    # An edit that leaves a fixed read setting out keeps it (pipelines._kept_namespace):
-                    # only one the document writes, and writes differently, is another pipeline.
-                    if key == "namespace" and after is not None:
-                        differences.append(Difference("read_config.namespace", before, after))
-                        replace = True
-                    for option, now in (after or {}).items() if key == "options" else ():
-                        was = (before or {}).get(option)
-                        if was != now:
-                            differences.append(Difference(f"read_config.options.{option}", was, now))
-                            replace = replace or option not in editable
-                    fixed = [option for option in (after or {}) if option not in editable] if key == "options" else []
-                    for option in [o for o in (before or {}) if fixed and o not in editable and o not in after]:
-                        differences.append(Difference(f"read_config.options.{option}", before[option], None))
-                        replace = True
-                    continue
+        if setting not in ("read_config", "schedule_config"):
+            if old[setting] != new[setting]:
+                differences.append(Difference(setting, old[setting], new[setting]))
+                replace = replace or setting in _FIXED
+            continue
+        for key in dict.fromkeys([*old[setting], *new[setting]]):
+            before, after = old[setting].get(key), new[setting].get(key)
+            if before == after:
+                continue
+            if setting != "read_config" or key not in ("namespace", "options"):
                 differences.append(Difference(f"{setting}.{key}", before, after))
-        elif old[setting] != new[setting]:
-            differences.append(Difference(setting, old[setting], new[setting]))
-            replace = replace or setting in _FIXED
+                continue
+            # As pipelines._kept_namespace takes an edit: a fixed read setting the document
+            # leaves out is kept, and one it writes differently is another pipeline.
+            if after is None:
+                continue
+            if key == "namespace":
+                differences.append(Difference("read_config.namespace", before, after))
+                replace = True
+                continue
+            before = before or {}
+            fixed_before = {o: v for o, v in before.items() if o not in editable}
+            fixed_after = {o: v for o, v in after.items() if o not in editable}
+            # Options an edit may change are merged over the stored ones, and with any of those
+            # the fixed ones may be left out; with none, what is written must be what is stored.
+            if fixed_after != fixed_before and (fixed_after or not editable):
+                for option in dict.fromkeys([*fixed_before, *fixed_after]):
+                    was, now = fixed_before.get(option), fixed_after.get(option)
+                    if was != now:
+                        differences.append(Difference(f"read_config.options.{option}", was, now))
+                replace = True
+            for option, now in after.items():
+                if option in editable and before.get(option) != now:
+                    differences.append(Difference(f"read_config.options.{option}", before.get(option), now))
     return differences, replace
 
 
@@ -390,20 +401,37 @@ def _to_write(losses: list[dict]) -> str:
     return f"acknowledged_data_loss: {json.dumps(losses)}"
 
 
+def _kept_read(new: dict | None, old: dict | None, editable: set[str]) -> dict | None:
+    # An edit's read settings as the API would save them (pipelines._kept_namespace): the fixed
+    # ones it leaves out are the stored ones, and the options an edit may change go over those.
+    kept, stored = dict(new or {}), old or {}
+    if kept.get("namespace") is None and stored.get("namespace") is not None:
+        kept["namespace"] = stored["namespace"]
+    if kept.get("options") is None:
+        kept.pop("options", None)
+        if stored.get("options"):
+            kept["options"] = stored["options"]
+    elif editable:
+        changed = {option: value for option, value in kept["options"].items() if option in editable}
+        kept["options"] = {**(stored.get("options") or {}), **changed}
+    return kept or None
+
+
 def _pipeline(document: Document, found: Found | None, change: Change, lookups: Lookups, api: Api, ends: _Ends) -> None:
     spec = document.spec
-    unasked = []
+    absent, moved = [], []
     for end in _ENDS:
         name = spec[end]
         if name in ends.creating:
-            unasked.append(f"pre-flight: its {end}, {name}, does not exist yet")
+            absent.append(f"pre-flight: its {end}, {name}, does not exist yet")
         elif name not in lookups.connections:
             change.errors.append(f"its {end}, {name}, is a connection neither the files nor the deployment has")
             return
         elif name in ends.moving:
-            unasked.append(f"pre-flight: its {end}, {name}, is changed by these files")
+            moved.append(f"pre-flight: its {end}, {name}, is changed by these files")
     accepted = _losses(spec.get("acknowledged_data_loss"))
     row: dict | None = None
+    was: dict = {}
     if found is not None:
         stored, row = found
         was = {**stored.spec, **{end: ends.renamed.get(stored.spec[end], stored.spec[end]) for end in _ENDS}}
@@ -417,13 +445,17 @@ def _pipeline(document: Document, found: Found | None, change: Change, lookups: 
             _accepting(change, accepted, already, _losses(row["data_loss_unacknowledged"]))
         _status(document, stored, change)
         change.action = _action(change.differences, replace=replace)
-    if change.errors:
+    if change.errors or change.action not in ("create", "replace", "update"):
         return
     edit = change.action == "update"
-    if edit and not any(d.setting.split(".")[0] in _BEHAVIOR for d in change.differences):
+    settings = {difference.setting.split(".")[0] for difference in change.differences}
+    if edit and not settings - _NOT_ASKED:
         return
-    if change.action not in ("create", "replace", "update"):
-        return
+    # An edit of what the API checks against the databases is pre-flighted whole, as a new
+    # pipeline is. Any other edit is saved without a look at either: its settings alone are
+    # asked about, which with no stream connects to nothing.
+    connects = not edit or bool(settings & set(_BEHAVIOR))
+    unasked = absent + (moved if connects else [])
     if edit:
         # Pre-flight answers for a pipeline being made, and none is made on a disabled connection:
         # an edit there is the API's to take, and can't be asked about this way.
@@ -434,9 +466,14 @@ def _pipeline(document: Document, found: Found | None, change: Change, lookups: 
     body = bodies.pipeline_body(document, lookups)
     for left_out in ("name", "description", "acknowledged_data_loss"):
         body.pop(left_out, None)
+    if not connects:
+        del body["stream"]
     if row is not None:
         # The table it already writes is its own, and a replaced pipeline's is given up to it.
         body["pipeline_id"] = row["id"]
+    if edit:
+        editable = _editable(ends.by_name, spec["source"])
+        body["read_config"] = _kept_read(spec.get("read_config"), was.get("read_config"), editable)
     answer = _asked(change, "pre-flight", lambda: api.post("pipelines/validate", body))
     if answer is None:
         return
