@@ -186,6 +186,23 @@ class TableDescription:
     bytes: int | None = None
 
 
+@dataclass(frozen=True)
+class AccessCheck:
+    # One thing a connection's credentials were asked about (#288), in the words its form shows
+    # ("May read the tables in schema src"), and how it came out:
+    # - passed;
+    # - failed, with why in `detail` and, where a statement grants it, that statement in `fix`;
+    # - not_checked, with why in `detail`: the database can't be asked without changing it, or
+    #   there is no place named to ask about.
+    check: str
+    outcome: str
+    detail: str | None = None
+    fix: str | None = None
+
+
+PASSED, FAILED, NOT_CHECKED = "passed", "failed", "not_checked"
+
+
 class BaseSource(ABC):
     name: str
     # The product name people pick a connector by ("PostgreSQL"); `name` is the stable key
@@ -307,6 +324,13 @@ class BaseSource(ABC):
         # The columns a CDC DELETE event identifies its row by. None: can't determine, or
         # the source has no CDC (default).
         return None
+
+    def access_checks(self) -> list[AccessCheck]:
+        # What these credentials may do as a source, on a connected instance (#288). By rule it only
+        # asks: the catalog and the database's own privilege functions, never a statement that
+        # changes anything, as cdc_prerequisite_problems never does. Default: nothing beyond
+        # connecting, which is then the whole check.
+        return []
 
     def cdc_prerequisite_problems(self, stream: str) -> list[str]:
         # What the source server, or the stream itself (a Delta table's settings), lacks for
@@ -511,6 +535,12 @@ class BaseDestination(ABC):
 
     def drop_staging_table(self, staging_table: str) -> None:
         raise NotImplementedError
+
+    def access_checks(self) -> list[AccessCheck]:
+        # What these credentials may do as a destination, on a connected instance (#288): asked,
+        # never tried. No table, schema or row is made to find out; what can't be asked is
+        # answered as not checked. Default: nothing beyond connecting.
+        return []
 
     def cancel(self) -> None:  # noqa: B027 (optional: the default does nothing)
         # As BaseSource.cancel: abort the destination call a timed-out run is blocked in.

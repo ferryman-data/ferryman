@@ -18,10 +18,10 @@ from psycopg2.extras import (
 )
 
 from ferryman import cloud
-from ferryman.connectors.base import BaseSource, JsonText, ServerText, SourceSchema
+from ferryman.connectors.base import AccessCheck, BaseSource, JsonText, ServerText, SourceSchema
 from ferryman.connectors.endpoints import CONNECT_TIMEOUT_SECONDS, check_endpoint
 from ferryman.connectors.json_values import _kind
-from ferryman.connectors.pg_schemas import list_schemas
+from ferryman.connectors.pg_schemas import list_schemas, schema_access
 from ferryman.enums import Operation, ReadStrategy
 from ferryman.errors import PipelineConfigError
 from ferryman.records import Record
@@ -252,6 +252,11 @@ class PostgresSource(BaseSource):
         register_default_json(self._conn, loads=JsonText)
         register_default_jsonb(self._conn, loads=JsonText)
         _register_lossless_types(self._conn)
+
+    def access_checks(self) -> list[AccessCheck]:
+        # The schema the connection names, never the default it falls back to: with none named,
+        # each pipeline names its own.
+        return schema_access(self._conn, self._config.get("schema"), create=False)
 
     def _locate(self, stream: str) -> tuple[str, str]:
         # A stream is a bare table name in the connection's schema; a dot is part of the
