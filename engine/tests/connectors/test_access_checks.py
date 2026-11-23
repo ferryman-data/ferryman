@@ -110,6 +110,22 @@ def test_a_source_that_may_read_no_table_fails_and_one_that_may_read_some_says_h
     assert (some.outcome, some.detail) == ("passed", "1 of the 2 tables in schema src.")
 
 
+def test_a_source_granted_only_some_columns_of_a_table_may_read_it(pg_config, role):
+    # A pipeline can copy the columns it is granted: which ones it picks is the pipeline's check
+    # (Copilot's second review of #485).
+    _admin(
+        pg_config,
+        "CREATE SCHEMA src",
+        "CREATE TABLE src.orders (id int PRIMARY KEY, name text, secret text)",
+        f"GRANT USAGE ON SCHEMA src TO {role}",
+        f"GRANT SELECT (id, name) ON src.orders TO {role}",
+    )
+
+    checks = _checks(PostgresSource(), _as(pg_config, role, schema="src"))
+
+    assert [c.outcome for c in checks] == ["passed", "passed"]
+
+
 def test_a_source_whose_schema_has_no_tables_yet_is_not_checked_for_reading(pg_config, role):
     _admin(pg_config, "CREATE SCHEMA src", f"GRANT USAGE ON SCHEMA src TO {role}")
 

@@ -90,7 +90,9 @@ def schema_access(conn, schema: str | None, *, create: bool) -> list[AccessCheck
                     )
                 return checks
             cur.execute(
-                "SELECT count(*), count(*) FILTER (WHERE has_table_privilege(c.oid, 'SELECT')) "
+                # Any column counts, the whole table included: a pipeline copies the columns it is
+                # granted, and which ones it picks is its own check.
+                "SELECT count(*), count(*) FILTER (WHERE has_any_column_privilege(c.oid, 'SELECT')) "
                 "FROM pg_class c WHERE c.relnamespace = %s AND c.relkind IN ('r', 'p', 'v', 'm', 'f')",
                 (oid,),
             )
