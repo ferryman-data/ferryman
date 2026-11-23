@@ -76,3 +76,9 @@ def test_schedule_type_no_cron():
 
 def test_held_statuses_are_the_active_ones_a_worker_has_claimed():
     assert HELD_RUN_STATUSES == ACTIVE_RUN_STATUSES - {RunStatus.QUEUED}
+
+
+def test_a_connection_is_active_paused_or_disabled():
+    from ferryman.enums import ConnectionStatus
+
+    assert {s.value for s in ConnectionStatus} == {"ACTIVE", "PAUSED", "DISABLED"}

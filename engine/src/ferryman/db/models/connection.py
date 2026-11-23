@@ -5,6 +5,7 @@ import sqlalchemy as sa
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ferryman.db.base import Base
+from ferryman.enums import ConnectionStatus
 
 
 class Connection(Base):
@@ -32,6 +33,14 @@ class Connection(Base):
     # the token the cloud gives for it is sent as the password (secrets.resolve_connection).
     cloud_credential_id: Mapped[uuid.UUID | None] = mapped_column(
         sa.Uuid, sa.ForeignKey("cloud_credentials.id"), nullable=True
+    )
+    # ACTIVE, or held: PAUSED or DISABLED, when nothing runs through it (connection_state). Changed
+    # only by its four actions, never by an edit.
+    status: Mapped[ConnectionStatus] = mapped_column(
+        sa.Enum(ConnectionStatus, name="connection_status", native_enum=False, length=50),
+        nullable=False,
+        default=ConnectionStatus.ACTIVE,
+        server_default=ConnectionStatus.ACTIVE.value,
     )
     # The most runs that read or write through it at one time (run_limits); NULL is no limit.
     max_concurrent_runs: Mapped[int | None] = mapped_column(sa.Integer, nullable=True)
