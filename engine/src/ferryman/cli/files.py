@@ -54,6 +54,10 @@ class _Loader(yaml.SafeLoader):
     pass
 
 
+class _Refused(yaml.constructor.ConstructorError):
+    pass
+
+
 def _mapping(loader: yaml.SafeLoader, node: yaml.MappingNode) -> dict:
     # PyYAML keeps the last of a key written twice and says nothing: a file would then hold a
     # setting nobody reading it sees applied.
@@ -61,16 +65,14 @@ def _mapping(loader: yaml.SafeLoader, node: yaml.MappingNode) -> dict:
     for key_node, _ in node.value:
         if key_node.tag == _MERGE:
             # What it merges in can set a key a second time, unseen by the check below.
-            raise yaml.constructor.ConstructorError(
-                None, None, "a merge key (<<) is not read; write the settings out", key_node.start_mark
-            )
+            raise _Refused(None, None, "a merge key (<<) is not read; write the settings out", key_node.start_mark)
         key = loader.construct_object(key_node, deep=True)
         try:
             again = key in seen
         except TypeError:
-            raise yaml.constructor.ConstructorError(None, None, "a key is not a plain value", key_node.start_mark)
+            raise _Refused(None, None, "a key is not a plain value", key_node.start_mark)
         if again:
-            raise yaml.constructor.ConstructorError(None, None, f"the key {key} is written twice", key_node.start_mark)
+            raise _Refused(None, None, f"the key {key} is written twice", key_node.start_mark)
         seen.add(key)
     return loader.construct_mapping(node, deep=True)
 
@@ -145,9 +147,17 @@ def _files(directory: Path) -> list[Path]:
 
 
 def _yaml_problem(exc: yaml.YAMLError) -> str:
-    # Never the error's own text: it quotes the line, which may hold a secret someone typed.
+    # Never PyYAML's own words: its text quotes the line, and its short reason an alias's or a
+    # tag's name, any of which may be a secret someone typed. Only our own refusals are kept.
+    if isinstance(exc, _Refused):
+        problem = str(exc.problem)
+    elif isinstance(exc, yaml.composer.ComposerError):
+        problem = "an alias (*) names no anchor in this file"
+    elif isinstance(exc, yaml.constructor.ConstructorError):
+        problem = "a tag (!) is not read"
+    else:
+        problem = "not valid YAML"
     mark = getattr(exc, "problem_mark", None)
-    problem = getattr(exc, "problem", None) or "not valid YAML"
     return f"line {mark.line + 1}: {problem}" if mark is not None else problem
 
 
