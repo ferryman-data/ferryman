@@ -196,7 +196,7 @@ Sign-in is by email and password. An email's case and surrounding spaces don't m
 
 ## API keys
 
-Scripts and CI call the API with an API key. Under **API keys**, choose a name, the permissions the key gets and when it expires (1 to 365 days, 90 by default). The key is shown once; Ferryman stores only its SHA-256.
+Scripts and CI call the API with an API key; so does the `ferryman` command, which writes the connections and pipelines out [as files](./files.md). Under **API keys**, choose a name, the permissions the key gets and when it expires (1 to 365 days, 90 by default). The key is shown once; Ferryman stores only its SHA-256.
 
 - **It belongs to the organization**, not to the person who made it, so automation keeps working after they leave. The list shows who created each key and can be filtered by creator.
 - **Its permissions are its own**, fixed when it is created: never more than its creator holds, and never any to manage users, roles, other keys, the organization or cloud credentials, so a leaked key can't leave access behind once revoked.

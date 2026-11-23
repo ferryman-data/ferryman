@@ -9,6 +9,7 @@ Ferryman is four images (three engine images and the web image), published for e
 | Control-plane Postgres | Any Postgres 16 you operate | 1 | Holds all state and the job queue. Back it up. |
 | Migrations | `engine/Dockerfile.api` image, `alembic upgrade head` | Once per release | Run to completion before starting the new API, scheduler and workers. |
 | Secret rotation | `engine/Dockerfile.api` image, `ferryman-rotate-secrets` | When you rotate `FERRYMAN_SECRET_KEY` | Re-encrypts stored secrets under the first key. See [Operating notes](./operations.md). |
+| Files | `engine/Dockerfile.api` image, `ferryman export` | When you want them | Writes the connections and pipelines as YAML files, through the API with an API key. See [Connections and pipelines as files](./files.md). |
 | API | `engine/Dockerfile.api`, `ferryman-api` | 1 or more | Listens on `8000`, which also answers its health probes. Metrics on `9110`. |
 | Scheduler | `engine/Dockerfile.scheduler`, `ferryman-scheduler` | 1 | More is safe: the database prevents duplicate runs and duplicate alerts. Probes and metrics on `9110`. |
 | Worker | `engine/Dockerfile.worker`, `ferryman-worker` | 1 or more | Scale out for throughput; workers claim runs through the database. Includes the SQL Server ODBC driver. Probes and metrics on `9110`. |
