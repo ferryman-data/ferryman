@@ -598,3 +598,30 @@ def test_a_delete_is_not_undone_by_its_connection_coming_back_while_it_drops_the
     assert r.status_code in (200, 204), r.text
     assert client.get(f"/pipelines/{p['id']}").status_code == 404
     assert client.get(f"/runs/{manual}").status_code == 404
+
+
+def test_run_now_is_refused_by_a_pause_that_lands_after_it_read_the_connection(client, user, api_engine, mocker):
+    # The pipeline's lock does not hold back its connection's pause: one committed after the
+    # held check and before the insert got a run queued in the hold (Copilot's second review of
+    # #485). The insert asks again itself.
+    from ferryman.api import runs as runs_service
+    from ferryman.db.models.pipeline_run import PipelineRun
+
+    login(client, user)
+    src, wh = _connections(client)
+    p = _pipeline(client, src["id"], wh["id"], "raced")
+    assert client.post(f"/connections/{wh['id']}/pause").status_code == 200
+    real, calls = runs_service.holders, []
+
+    def stale_once(session, ids):
+        calls.append(1)
+        return {} if len(calls) == 1 else real(session, ids)
+
+    mocker.patch("ferryman.api.runs.holders", side_effect=stale_once)
+
+    r = client.post(f"/pipelines/{p['id']}/runs")
+
+    assert r.status_code == 409, r.text
+    assert "paused" in r.json()["detail"]
+    with Session(api_engine) as s:
+        assert s.scalars(select(PipelineRun).where(PipelineRun.pipeline_id == uuid.UUID(p["id"]))).all() == []

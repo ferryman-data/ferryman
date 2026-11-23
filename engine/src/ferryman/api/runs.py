@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from typing import cast
 
 from fastapi import HTTPException
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import DateTime, Integer, Uuid, delete, func, insert, literal, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased
 
@@ -12,13 +12,13 @@ from ferryman.api.paging import DEFAULT_LIMIT, page
 from ferryman.api.pipelines import _pipeline
 from ferryman.api.queued import cancel_queued
 from ferryman.config import Settings
-from ferryman.connection_state import held_reason, holders
+from ferryman.connection_state import held_reason, holders, pipeline_is_held
 from ferryman.connectors.registry import get_registry
 from ferryman.db.models.connection import Connection
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.run_claim import RunClaim
-from ferryman.db.session import database_now
+from ferryman.db.session import database_now, rows_changed
 from ferryman.enums import ACTIVE_RUN_STATUSES, PipelineStatus, RunStatus
 from ferryman.run_limits import held, hold, limited
 
@@ -337,22 +337,37 @@ def trigger_run(session, tenant_id, pipeline_id, names: bool = False) -> dict:
 
     # scheduled_for stays NULL: the worker claims null-scheduled runs immediately, and
     # NULL is excluded from the scheduler's partial unique dedup index.
-    run = PipelineRun(
-        id=uuid.uuid4(),
-        tenant_id=tenant_id,
-        pipeline_id=pipeline_id,
-        status=RunStatus.QUEUED,
-        attempt=1,
-        scheduled_for=None,
-        queued_at=database_now(session),
-    )
-    session.add(run)
+    # The insert asks again whether a connection holds the pipeline, as the scheduler's does: the
+    # pipeline's lock does not hold back a connection's pause, and one committed since the check
+    # above would get this run queued in the hold.
+    run_id = uuid.uuid4()
+    columns = {
+        "id": literal(run_id, type_=Uuid),
+        "tenant_id": literal(tenant_id, type_=Uuid),
+        "pipeline_id": Pipeline.id,
+        "status": literal(RunStatus.QUEUED, type_=PipelineRun.status.type),
+        "attempt": literal(1, type_=Integer),
+        "queued_at": literal(database_now(session), type_=DateTime(timezone=True)),
+    }
     try:
+        inserted = session.execute(
+            insert(PipelineRun).from_select(
+                list(columns),
+                select(*columns.values()).where(Pipeline.id == pipeline_id, ~pipeline_is_held()),
+                include_defaults=False,
+            )
+        )
+        if rows_changed(inserted) != 1:
+            # Nothing of this request is kept, the retry it canceled above included.
+            session.rollback()
+            holder = holders(session, [pipeline_id]).get(pipeline_id)
+            detail = held_reason(holder) if holder is not None else "The pipeline's connection is paused or disabled"
+            raise HTTPException(status_code=409, detail=detail)
         session.commit()
     except IntegrityError:
         session.rollback()
         raise HTTPException(status_code=409, detail="A run is already in progress")
-    session.refresh(run)
+    run = session.get(PipelineRun, run_id)
     # As a list shows it: Run now on a connection at its limit says what the run waits on.
     return _serialize_page(session, [run], names)[0]
 
