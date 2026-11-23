@@ -350,3 +350,21 @@ def test_a_long_name_is_a_file_name_the_disk_takes(tmp_path):
 def test_a_directory_is_made_even_for_nothing(tmp_path):
     assert write([], tmp_path / "new" / "files", force=False) == []
     assert load(tmp_path / "new" / "files") == []
+
+
+def test_a_plain_name_is_never_another_s_marked_one(tmp_path):
+    spec = {**SPEC, "config": {"host": "h", "dbname": "d", "user": "u"}}
+    marked = f"a-b-{_file_mark('a b')}"
+    both = [Document("Connection", name, spec) for name in ("a b", marked)]
+    paths = write(both, tmp_path, force=False)
+    assert len(set(paths)) == 2
+    write(both, tmp_path, force=True)
+    assert sorted(d.name for d in load(tmp_path)) == ["a b", marked]
+
+
+def test_two_objects_are_never_written_to_one_file(tmp_path, monkeypatch):
+    # Whatever the naming comes to, one document is never written over another and both reported.
+    monkeypatch.setattr("ferryman.cli.export._stem", lambda name: "same")
+    with pytest.raises(ExportError, match="Connection b would be written over Connection a"):
+        write([Document("Connection", name, SPEC) for name in ("a", "b")], tmp_path, force=False)
+    assert not (tmp_path / "connections").exists()

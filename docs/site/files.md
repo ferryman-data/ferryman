@@ -42,7 +42,7 @@ connections/crm.yaml
 pipelines/orders.yaml
 ```
 
-- A file is named for its object: `orders.yaml` for `orders`. A name that is not lowercase letters, digits, `.`, `_` and `-` (`Orders EU`) has what cannot be in a file name made `-` and a mark of its own on the end (`Orders-EU-3f9a01c2d47b55e0.yaml`), so an object's file is the same whichever others exist.
+- A file is named for its object: `orders.yaml` for `orders`. A name that is not lowercase letters, digits, `.`, `_` and `-` (`Orders EU`) has what cannot be in a file name made `-` and a mark of its own on the end (`Orders-EU-3f9a01c2d47b55e0.yaml`), and so does a name that itself ends like such a mark, so an object's file is the same whichever others exist.
 - It writes only into an empty directory, or one that does not exist yet, which it makes. `--force` writes into a directory that has files: it writes each object over its own file and leaves every other file, that of an object deleted or renamed since included: remove those yourself.
 - It prints each file it wrote and then the secrets the files name.
 - A connection the key may not use is still written, as the API shows it.

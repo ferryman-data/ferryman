@@ -30,6 +30,7 @@ _PIPELINE_SETTINGS = (
 )
 _LOSS = ("column", "kind", "from", "to", "key")
 _STEM_BYTES = 200
+_MARKED = re.compile(r"-[0-9a-f]{16}$")
 _WORDS = re.compile(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*")
 
 
@@ -128,7 +129,8 @@ def _stem(name: str) -> str:
     stem = re.sub(r"[^\w.-]+", "-", name).strip(".-").encode()[:_STEM_BYTES].decode(errors="ignore")
     # Plain only where the name is the file's name on any disk: a disk may hold Orders and
     # orders as one file, and é in two forms as one name.
-    if stem == name and name.isascii() and name == name.lower():
+    # And never where it reads as a marked name, which would then be two objects' file.
+    if stem == name and name.isascii() and name == name.lower() and not _MARKED.search(name):
         return stem
     return f"{stem or 'unnamed'}-{_file_mark(name)}"
 
@@ -140,11 +142,16 @@ def write(documents: list[Document], directory: Path, *, force: bool) -> list[Pa
         raise ExportError(f"{directory} is not empty; export into an empty directory, or pass --force")
     # Made even for nothing, so that what was exported can be read back.
     directory.mkdir(parents=True, exist_ok=True)
-    paths = []
+    paths: dict[Path, Document] = {}
     for document in documents:
-        folder = directory / DIRECTORIES[document.kind]
-        folder.mkdir(parents=True, exist_ok=True)
-        path = folder / f"{_stem(document.name)}.yaml"
+        path = directory / DIRECTORIES[document.kind] / f"{_stem(document.name)}.yaml"
+        first = paths.setdefault(path, document)
+        if first is not document:
+            raise ExportError(
+                f"{document.kind} {document.name} would be written over {first.kind} {first.name} "
+                f"({path.name}); nothing was written"
+            )
+    for path, document in paths.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(dump(document), encoding="utf-8")
-        paths.append(path)
-    return paths
+    return list(paths)
