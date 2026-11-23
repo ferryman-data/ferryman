@@ -792,3 +792,14 @@ def test_a_part_of_a_secret_is_struck_from_a_refusal_too(api, deployment, monkey
     monkeypatch.setattr(api, "patch", refusing)
     change = _of(build(_moved(api), api, {"CRM__PASSWORD": key}), "crm")
     assert change.errors == ["what it would restart: could not read the key at '***'"]
+
+
+def test_a_setting_the_api_takes_for_the_same_keeps_the_secret(api, deployment):  # noqa: F811
+    # 5433 and 5433.0 differ and are shown; to the API's own test of "a setting changed" they
+    # are one, so it takes the stored secret back and its variable is not needed.
+    config = {**_of_spec(api, "warehouse")["config"], "port": 5433.0}
+    plan = build(_edit(documents(api), "Connection", "warehouse", config=config), api, {})
+    change = _of(plan, "warehouse", "Connection")
+    assert _differences(change) == {"config.port": (5433, 5433.0)}
+    assert (change.secrets, change.unchecked, change.errors) == ([], [], [])
+    assert plan.exit_code(strict=True) == 2

@@ -253,7 +253,9 @@ def _connection(
             differences.append(Difference(f"config.{setting}", old, new))
             # A setting only a role it no longer has declared (Azure SQL's page_size) goes with
             # the role, and is none of the settings the API compares.
-            moved = moved or declared is None or setting in declared
+            # And by the API's own test of a setting changed, which is Python's: 5433 and 5433.0
+            # are shown as the difference they are, and are one setting there.
+            moved = moved or (old != new and (declared is None or setting in declared))
     for setting in dict.fromkeys([*kept, *secrets]):
         if (setting in kept) != (setting in secrets):
             old, new = (A_SECRET if setting in side else None for side in (kept, secrets))
