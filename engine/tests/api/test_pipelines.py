@@ -2979,3 +2979,43 @@ def test_the_sla_counts_from_a_resume_an_enable_and_a_switch_to_sla_driven(clien
     client.post(f"/pipelines/{pid}/disable")
     client.post(f"/pipelines/{pid}/enable")
     assert _sla_since(api_engine, pid) > resumed
+
+
+def _preflight_without_connecting(mocker):
+    mocker.patch("ferryman.api.pipelines._source_stream_problem", return_value=(None, []))
+    mocker.patch("ferryman.api.pipelines._destination_problem", return_value=None)
+
+
+def test_pre_flight_of_an_existing_pipeline_does_not_refuse_it_its_own_table(client, user, mocker):
+    # #425: an edit could not be pre-flighted, since the table it writes is "already written" by itself.
+    _preflight_without_connecting(mocker)
+    login(client, user)
+    s, d = _connections(client)
+    made = client.post("/pipelines", json=_payload(s, d, name="a")).json()
+    body = {k: v for k, v in _payload(s, d).items() if k != "name"}
+
+    assert client.post("/pipelines/validate", json=body).json()["errors"] == [
+        "public.orders is already written by: a. Choose another table or schema."
+    ]
+    own = client.post("/pipelines/validate", json={**body, "pipeline_id": made["id"], "max_retries": 5})
+    assert own.json() == {"valid": True, "errors": [], "data_loss": []}
+
+
+def test_pre_flight_of_an_existing_pipeline_still_refuses_another_s_table(client, user, mocker):
+    _preflight_without_connecting(mocker)
+    login(client, user)
+    s, d = _connections(client)
+    client.post("/pipelines", json=_payload(s, d, name="a"))
+    other = client.post("/pipelines", json=_payload(s, d, name="b", stream="refunds")).json()
+    body = {k: v for k, v in _payload(s, d).items() if k != "name"}
+
+    r = client.post("/pipelines/validate", json={**body, "pipeline_id": other["id"]})
+    assert r.json()["errors"] == ["public.orders is already written by: a. Choose another table or schema."]
+
+
+def test_pre_flight_of_a_pipeline_that_is_not_there_is_404(client, user):
+    login(client, user)
+    s, d = _connections(client)
+    body = {k: v for k, v in _payload(s, d).items() if k != "name"}
+    r = client.post("/pipelines/validate", json={**body, "pipeline_id": str(uuid.uuid4())})
+    assert r.status_code == 404
