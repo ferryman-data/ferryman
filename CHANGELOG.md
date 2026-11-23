@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.38.0](https://github.com/ferryman-data/ferryman/compare/v0.37.0...v0.38.0) (2026-11-23)
+
+
+### Features
+
+* ferryman plan says what a set of files would change ([#425](https://github.com/ferryman-data/ferryman/issues/425)) ([3e7f747](https://github.com/ferryman-data/ferryman/commit/3e7f7479ea68aa3999a46c0e7d3df968c405ddbf))
+* pre-flight takes the pipeline its settings are for ([6639989](https://github.com/ferryman-data/ferryman/commit/663998966b49631a4a6832d1f3c4106ecf7d9eb1))
+
+
+### Bug fixes
+
+* a file's date is the text it was written as, and a read option written as null is not one left out ([9aea8e4](https://github.com/ferryman-data/ferryman/commit/9aea8e422ce00c86671a5a8783a7f27b2f2be26a))
+* a file's infinite or not-a-number value is refused ([5a75c43](https://github.com/ferryman-data/ferryman/commit/5a75c43140be34b5720552341cd629f8be26e8a6))
+* a file's read options must be a mapping and its namespace a string ([d895ae8](https://github.com/ferryman-data/ferryman/commit/d895ae89078de6512d2f4c9578b0385f84d83d4b))
+* a plan asks about a null schedule setting and holds off a pipeline on a connection whose roles change ([f77f06c](https://github.com/ferryman-data/ferryman/commit/f77f06cddf2ff2ada64d65b7478633ad2306f4de))
+* a plan checks an edit as the API would save it ([b2eaa41](https://github.com/ferryman-data/ferryman/commit/b2eaa419cf12c07896e39be5c11efbfa29416190))
+* a plan compares sets as sets and sends no null read setting ([0c6a47d](https://github.com/ferryman-data/ferryman/commit/0c6a47d24cf4cf510649f219006b87d60d590d26))
+* a plan compares values as the API reads them and strikes each line of a secret ([4a7c2fc](https://github.com/ferryman-data/ferryman/commit/4a7c2fc06e7b535395320d718e791ed4916186a9))
+* a plan's request and its comparison agree, and a replacement is compared as made anew ([25ebaa8](https://github.com/ferryman-data/ferryman/commit/25ebaa8fdc5b883eff8fa3cf6dcc2b207895ea77))
+* empty read options written where none are stored are not planned as unchanged ([c4307ce](https://github.com/ferryman-data/ferryman/commit/c4307ced1d6527ec02bdd62d9287c7fd2aa87a20))
+* whether a plan sends a secret again goes by the API's own equality ([bb7d034](https://github.com/ferryman-data/ferryman/commit/bb7d034d7cadff22ae2099e78e4889ad1cb2741c))
+
 ## [0.37.0](https://github.com/ferryman-data/ferryman/compare/v0.36.1...v0.37.0) (2026-11-23)
 
 
