@@ -344,13 +344,18 @@ def test_yaml_that_does_not_parse_names_its_file_and_line_and_quotes_nothing(tmp
         ("password: !hunter2 x", "a tag (!) is not read"),
         ("password: !!python/object:os.system hunter2", "a tag (!) is not read"),
         ("password: 'hunter2", "not valid YAML"),
+        ("password: !!int hunter2", "not valid YAML"),
+        ("password: !!float hunter2", "not valid YAML"),
+        ("password: !!timestamp hunter2", "not valid YAML"),
+        ("password: !!binary hunter2~", "a tag (!) is not read"),
+        ("? [hunter2]\n: x", "a key is not a plain value"),
         ("password: hunter2: x", "not valid YAML"),
     ],
 )
 def test_no_yaml_error_says_what_was_typed(tmp_path, line, problem):
     path = _write(tmp_path, "bad.yaml", f"apiVersion: ferryman/v1\n{line}\n")
     (said,) = _problems(tmp_path)
-    assert said.startswith(f"{path}: line ") and said.endswith(f": {problem}")
+    assert said.startswith(f"{path}: ") and said.endswith(f": {problem}")
     assert "hunter2" not in said
 
 

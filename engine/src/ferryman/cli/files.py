@@ -122,6 +122,11 @@ def load(directory: Path) -> list[Document]:
         except yaml.YAMLError as exc:
             problems.append(f"{path}: {_yaml_problem(exc)}")
             continue
+        except Exception:
+            # A built-in tag on a value it can't read (!!int, !!float, !!timestamp) raises what
+            # Python does, quoting the value. Whatever else PyYAML raises is treated the same.
+            problems.append(f"{path}: not valid YAML")
+            continue
         for index, body in enumerate(bodies, 1):
             if body is None:
                 continue
