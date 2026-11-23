@@ -460,3 +460,64 @@ def test_a_disabled_connection_the_files_pause_has_its_pipelines_made_first(api,
         ("done", "status", "Connection warehouse"),
     ]
     assert _row(api, "connections", "warehouse")["status"] == "PAUSED"
+
+
+def test_only_what_the_plan_showed_as_unmanaged_is_pruned(api, deployment, client):  # noqa: F811
+    # Made by someone else while the plan was on the screen: nobody agreed to its deletion.
+    found = [d for d in documents(api) if d.name != "refunds"]
+    planned = plan.build(found, api, EVERY)
+    late = dict(_row(api, "pipelines", "orders"))
+    body = {key: late[key] for key in ("source_connection_id", "destination_connection_id", "read_strategy")}
+    body |= {"name": "late", "stream": "late", "write_mode": "MERGE", "delete_strategy": "IGNORE"}
+    body |= {"primary_key_columns": ["id"], "read_config": {"cursor_column": "at"}, "schedule_type": "MANUAL"}
+    _made(client.post("/pipelines", json=body))
+    outcomes = run(planned, found, api, EVERY, Options(prune=True))
+    assert _said(outcomes) == [("done", "deleted", "Pipeline refunds")]
+    assert "late" in {row["name"] for row in api.get_list("pipelines")}
+
+
+def test_a_replacement_is_pre_flighted_again_just_before_its_delete(api, deployment):  # noqa: F811
+    # Both pass pre-flight while the table is free. Once aaa is made on it, orders deleted could
+    # not be made again: it is asked again, and left alone.
+    shared = {"table": "shared"}
+    found = _edit(documents(api), "Pipeline", "orders", target_config=shared)
+    found.append(Document("Pipeline", "aaa", {**_of_spec(api, "orders"), "stream": "aaa", "target_config": shared}))
+    before = _row(api, "pipelines", "orders")["id"]
+    outcomes = _apply(api, found, replace=True)
+    assert [(o.result, o.did, o.name) for o in outcomes] == [
+        ("done", "created", "aaa"),
+        ("refused", "replaced", "orders"),
+    ]
+    assert outcomes[1].detail.startswith("it is not deleted: pre-flight now refuses it: ")
+    assert _row(api, "pipelines", "orders")["id"] == before
+
+
+def test_an_error_the_second_plan_finds_stops_that_pipeline_whatever_was_to_be_done(api, deployment, monkeypatch):  # noqa: F811
+    found = _edit(documents(api), "Pipeline", "orders", top={"status": "PAUSED"})
+    planned = plan.build(found, api, EVERY)
+    build = plan.build
+
+    def changed_since(*args, **kwargs):
+        second = build(*args, **kwargs)
+        (orders,) = (c for c in second.changes if c.name == "orders")
+        orders.errors.append("its last run found something else")
+        return second
+
+    monkeypatch.setattr(plan, "build", changed_since)
+    outcomes = run(planned, found, api, EVERY, Options())
+    assert [(o.result, o.did, o.name, o.detail) for o in outcomes] == [
+        ("failed", "status", "orders", "its last run found something else"),
+    ]
+    assert _row(api, "pipelines", "orders")["status"] == "ACTIVE"
+
+
+def test_a_pipeline_is_not_brought_back_on_a_connection_that_was_not_changed(api, deployment):  # noqa: F811
+    # crm's move is refused; refunds would be enabled against the database the files left behind.
+    found = _edit(_moved(api), "Pipeline", "refunds", top={"status": "ACTIVE"})
+    outcomes = _apply(api, found)
+    assert [(o.result, o.did, o.name) for o in outcomes] == [
+        ("refused", "updated", "crm"),
+        ("skipped", "status", "refunds"),
+    ]
+    assert outcomes[1].detail == "its source, crm, was not changed"
+    assert _row(api, "pipelines", "refunds")["status"] == "DISABLED"

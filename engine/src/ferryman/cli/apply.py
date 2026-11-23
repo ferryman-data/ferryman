@@ -142,10 +142,17 @@ def run(
         return going.outcomes
     for change, work in _of(second, "Pipeline"):
         document = work.document
-        if document is None or change.action not in ("create", "replace", "update", "rename"):
+        if document is None:
             continue
-        act = partial(_pipeline, api, change, work, document, options, going.stopped)
-        going.attempt("Pipeline", document.name, _DID[change.action], act)
+        if change.action in ("create", "replace", "update", "rename"):
+            act = partial(_pipeline, api, change, work, document, options, going.stopped)
+            going.attempt("Pipeline", document.name, _DID[change.action], act)
+        elif change.errors:
+            # An error the plan had not when it was shown (a run ended meanwhile): whatever was
+            # left to do to it, its status too, is not done.
+            did = "status" if change.action == "status" else "checked"
+            going.said(Outcome("Pipeline", document.name, did, FAILED, "; ".join(change.errors)))
+            going.stopped[("Pipeline", document.name)] = "was not changed"
 
     # Statuses last, from the deployment as it now is: a paused or disabled connection is made
     # active, has its pipelines made, and is then set as the files have it.
@@ -159,13 +166,33 @@ def run(
             continue
         found, row = now[key]
         current = found.status or "ACTIVE"
-        if current != document.status:
-            act = partial(_status, api, document.kind, row["id"], current, document.status)
-            going.attempt(document.kind, document.name, "status", act)
+        if current == document.status:
+            continue
+        held = _held(document, going.stopped) if document.kind == "Pipeline" and document.status == "ACTIVE" else None
+        if held is not None:
+            # Brought back, it would run through a connection that is not as the files have it.
+            going.said(Outcome("Pipeline", document.name, "status", SKIPPED, held))
+            continue
+        act = partial(_status, api, document.kind, row["id"], current, document.status)
+        going.attempt(document.kind, document.name, "status", act)
 
     if options.prune:
-        _prune(going, documents, now)
+        # Only what the plan showed as unmanaged: what someone made since, nobody agreed to delete.
+        shown = {
+            work.found[1]["id"]
+            for change, work in zip(planned.changes, planned.work)
+            if change.action == "unmanaged" and work.found is not None
+        }
+        _prune(going, documents, {key: found for key, found in now.items() if found[1]["id"] in shown})
     return going.outcomes
+
+
+def _held(document: Document, stopped: dict[tuple[str, str], str]) -> str | None:
+    for end in _ENDS:
+        why = stopped.get(("Connection", document.spec[end]))
+        if why is not None:
+            return f"its {end}, {document.spec[end]}, {why}"
+    return None
 
 
 def _of(planned: Plan, kind: str) -> list[tuple[Change, Work]]:
@@ -268,10 +295,9 @@ def _pipeline(
     stopped: dict[tuple[str, str], str],
     outcome: Outcome,
 ) -> None:
-    for end in _ENDS:
-        why = stopped.get(("Connection", document.spec[end]))
-        if why is not None:
-            raise _Stopped(SKIPPED, f"its {end}, {document.spec[end]}, {why}")
+    held = _held(document, stopped)
+    if held is not None:
+        raise _Stopped(SKIPPED, held)
     if change.errors:
         raise _Stopped(FAILED, "; ".join(change.errors))
     if change.action in ("create", "replace"):
@@ -313,6 +339,7 @@ def _made(api: Api, change: Change, work: Work, document: Document, options: Opt
         if work.found is not None:
             if document.status is None:
                 wanted = work.found[0].status or "ACTIVE"
+            _still_passes(api, body, work.found[1]["id"], document)
             _warned(api.delete(f"pipelines/{work.found[1]['id']}"), outcome)
     try:
         made = api.post("pipelines", body)
@@ -331,6 +358,26 @@ def _made(api: Api, change: Change, work: Work, document: Document, options: Opt
     except ApiError as exc:
         said = exc.detail or str(exc)
         raise _Stopped(FAILED, f"it was made, and is active where it was to be {wanted.lower()}: {said}") from None
+
+
+def _still_passes(api: Api, body: dict, row_id: str, document: Document) -> None:
+    # Asked again at the last moment: the plan's pre-flight was before anything was made, and a
+    # pipeline made since may have taken its table. Its delete is not taken back.
+    asked = {k: v for k, v in body.items() if k not in ("name", "description", "acknowledged_data_loss")}
+    try:
+        answer = api.post("pipelines/validate", {**asked, "pipeline_id": row_id})
+    except ApiError as exc:
+        raise _Stopped(
+            REFUSED, f"it is not deleted: its pre-flight could not be asked again: {exc.detail or exc}"
+        ) from None
+    if not (isinstance(answer, dict) and answer.get("valid")):
+        errors = answer.get("errors") if isinstance(answer, dict) else None
+        raise _Stopped(
+            REFUSED, "it is not deleted: pre-flight now refuses it: " + "; ".join(errors or ["no reason given"])
+        )
+    accepted = plan.losses(document.spec.get("acknowledged_data_loss"))
+    if sorted(map(str, plan.losses(answer.get("data_loss")))) != sorted(map(str, accepted)):
+        raise _Stopped(REFUSED, "it is not deleted: the data it would lose is no longer what its document accepts")
 
 
 def _prune(going: _Run, documents: list[Document], now: dict[tuple[str, str], tuple[Document, dict]]) -> None:

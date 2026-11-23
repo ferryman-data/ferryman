@@ -480,7 +480,7 @@ def _pipeline_differences(
     return differences, replace
 
 
-def _losses(entries: list[dict] | None) -> list[dict]:
+def losses(entries: list[dict] | None) -> list[dict]:
     return [
         {
             "column": entry["column"],
@@ -532,7 +532,7 @@ def _pipeline(document: Document, found: Found | None, change: Change, lookups: 
             absent.append(f"pre-flight: its {end}, {name}, is disabled until these files are applied")
         elif name in ends.moving:
             moved.append(f"pre-flight: its {end}, {name}, is changed by these files")
-    accepted = _losses(spec.get("acknowledged_data_loss"))
+    accepted = losses(spec.get("acknowledged_data_loss"))
     row: dict | None = None
     was: dict = {}
     already: list[dict] = []
@@ -545,9 +545,9 @@ def _pipeline(document: Document, found: Found | None, change: Change, lookups: 
         if replace:
             differences, _ = _pipeline_differences(*sides, keeps=False)
         change.differences += differences
-        already = _losses(was.get("acknowledged_data_loss"))
+        already = losses(was.get("acknowledged_data_loss"))
         if not replace:
-            _accepting(change, accepted, already, _losses(row["data_loss_unacknowledged"]))
+            _accepting(change, accepted, already, losses(row["data_loss_unacknowledged"]))
         _status(document, stored, change)
         change.action = _action(change.differences, replace=replace)
     if change.errors or change.action not in ("create", "replace", "update"):
@@ -586,7 +586,7 @@ def _pipeline(document: Document, found: Found | None, change: Change, lookups: 
     if not answer.get("valid"):
         change.errors += [f"pre-flight: {error}" for error in answer.get("errors") or ["refused"]]
         return
-    would_lose = _losses(answer.get("data_loss"))
+    would_lose = losses(answer.get("data_loss"))
     # What was accepted before stays accepted for an edit, whether or not the document repeats it.
     stands = [*accepted, *(already if edit else [])]
     unaccepted = [loss for loss in would_lose if loss not in stands]

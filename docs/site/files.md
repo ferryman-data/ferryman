@@ -117,8 +117,8 @@ What it does only when told to:
 | Flag | Without it | With it |
 |---|---|---|
 | `--allow-restarts` | A connection's change that would restart pipelines is refused, naming them. | It is saved, restarting exactly the pipelines the plan named. If the server would restart any other, it refuses. |
-| `--replace` | A pipeline to be replaced is refused. | It is deleted and made again. Its table in the destination is kept, and it starts from the beginning. One that was paused or disabled is paused or disabled again, unless its document sets a status. One whose pre-flight could not be checked is not deleted: whether it could be made again is not known. |
-| `--prune` | What is unmanaged is left alone. | Unmanaged pipelines are deleted, then unmanaged connections that no pipeline in the files uses. No table is ever dropped. |
+| `--replace` | A pipeline to be replaced is refused. | It is deleted and made again. Its table in the destination is kept, and it starts from the beginning. One that was paused or disabled is paused or disabled again, unless its document sets a status. One whose pre-flight could not be checked is not deleted: whether it could be made again is not known. It is pre-flighted once more just before its delete. |
+| `--prune` | What is unmanaged is left alone. | Unmanaged pipelines are deleted, then unmanaged connections that no pipeline in the files uses: only those the plan showed, never one made while it ran. No table is ever dropped. |
 | `--rotate-secrets` | A stored secret is kept. | Every connection's secrets are sent again from their variables. |
 
 Accepting a loss of data is never a flag: it is the `acknowledged_data_loss` list in the pipeline's document, as [the plan](#plan) says.

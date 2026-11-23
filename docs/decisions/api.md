@@ -523,3 +523,10 @@ Notes:
   - *A deleted connection stayed on its keys' lists,* which now grow by what a key makes. A delete takes it off them.
   - *Smaller:* the key's row is read afresh under its lock; two documents for one object are an error in a plan built of documents, as they are in the loader.
   - *Known and kept:* a key made by a member that restricts an open connection to admins keeps the use of it, though its maker could not then use it. The key could use it before, and rotating the key drops it from the list (`_clean_connections`).
+- **From Copilot's first review of #497** (2026-11-23), each a failing test first:
+  - *A connection's delete rewrote each key's list from an unlocked read,* so a list a save was adding to at that moment lost the addition. Each key is read afresh under its lock, connection first and then keys, the order a save takes them.
+  - *`--prune` deleted from the deployment as it was at the end,* so a pipeline someone made while apply ran was deleted unseen. Only what the plan showed as unmanaged is pruned.
+  - *A replacement was pre-flighted with every other pipeline, before any was made:* a new pipeline taking the table it was to move to left it deleted and unmakeable. It is pre-flighted once more just before its delete, and left alone if that no longer passes.
+  - *Rotating a key that had kept a connection its maker could no longer use was refused,* where this record said the connection would be dropped. Rotation drops what whoever rotates may not use.
+  - *An error the second plan found on a pipeline with nothing more to change* (a run ended between the two) was dropped, and its status still set. It fails that pipeline.
+  - *A pipeline the files resume or enable was brought back although its connection's change had failed,* to run against the database the files had left. It is skipped, as its edit would be.
