@@ -547,3 +547,11 @@ Notes:
 - **From Copilot's twelfth review of #497** (2026-11-23), which found nothing to change and named two things for the maintainer:
   - *The locks on a key's list had no test,* SQLite having none. `tests/connectors/test_key_connection_list_lock.py` now runs them on PostgreSQL: connections one key makes at once are all on its list, and a delete among saves leaves the list right. Both fail with the key read unlocked. Rotation's lock is the same read and has no test of its own.
   - *A key may keep the use of a connection its maker no longer has* (it restricted an open one to admins). Kept, and the maintainer's to confirm: the key could use the connection before, gains nothing, and loses it when rotated.
+
+## Connections and pipelines as files: the end-to-end check (2026-11-23)
+
+- **The fourth and last part of #425.** `engine/check-files-command.sh` runs `ferryman` from the API image against the compose stack: a key made through the API, two connections to the demo database and a pipeline, written as files, planned, applied, exported, edited, refused and replaced, and pruned. Nothing is stood in for: the check before a save connects, pre-flight reads the source. The `e2e` job runs it after the browser's specs, on the stack they ran on.
+- **What it settled,** which the three parts before it had each listed as not verified: the command from the built image against a running deployment; the dry run, the check and pre-flight against real databases; a key that makes a connection and goes on to use it. Run locally against a stack built from `master` with some 740 connections and 280 pipelines of other tests: 23 checks, all passed.
+- **It prunes safely on a shared stack** by exporting everything, removing its own three files and applying that with `--prune`: the plan then shows exactly its own objects as unmanaged.
+- **A shell script and not a pytest or Playwright file:** what is under test is the image's entry point, the mounted directory, the user it runs as and the variables passed by name, which is how the guide tells an operator to run it.
+- **Not covered:** `--rotate-secrets` and `--allow-restarts` carried through to a restart (the in-process tests cover both); connectors other than PostgreSQL.

@@ -74,7 +74,7 @@ jobs:
       - run: >-
           uvx --from actionlint-py==1.7.12.25 actionlint
           -shellcheck "$(uvx --from shellcheck-py==0.11.0.1 which shellcheck)"
-      - run: uvx --from shellcheck-py==0.11.0.1 shellcheck --severity=warning web/check-image.sh .githooks/pre-push
+      - run: uvx --from shellcheck-py==0.11.0.1 shellcheck --severity=warning web/check-image.sh engine/check-files-command.sh .githooks/pre-push
       # Every action is named by a full commit, with its version in a comment for Dependabot to
       # keep: a tag can be moved to other code, and the release job holds a write token.
       - name: Every action is pinned to a commit
@@ -302,6 +302,10 @@ jobs:
         working-directory: web
         env:
           E2E_BASE_URL: http://localhost:5180
+      # The `ferryman` command from the API image, against the same stack: export, plan and apply
+      # with a real key and the demo database's real connections (#425).
+      - name: Connections and pipelines as files
+        run: engine/check-files-command.sh
       - name: Stack logs
         if: failure()
         run: $COMPOSE logs --no-color > web/compose.log
