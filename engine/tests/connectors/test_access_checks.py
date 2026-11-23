@@ -187,3 +187,37 @@ def test_a_check_creates_nothing_and_leaves_no_transaction_open(pg_config, role)
 def test_an_access_check_is_what_it_says():
     check = AccessCheck(check="May use schema src", outcome="passed")
     assert (check.detail, check.fix) == (None, None)
+
+
+# --- connectors whose database can't be asked without changing it ---
+
+
+def test_snowflake_says_it_did_not_check_the_right_to_create_tables():
+    # Its connect already refuses a database or warehouse the role may not use. What the role may
+    # create is not asked: not verified against a real account yet, and never tried by writing.
+    from ferryman.connectors.destinations.snowflake import SnowflakeDestination
+
+    (check,) = SnowflakeDestination().access_checks()
+
+    assert (check.outcome, check.check) == ("not_checked", "May create tables in its schema")
+    assert check.detail == (
+        "Ferryman does not ask Snowflake what a role may create. Its first run says so if it may not."
+    )
+
+
+def test_a_delta_destination_says_the_right_to_write_cannot_be_asked():
+    from ferryman.connectors.destinations.azure_blob import AzureBlobDestination
+
+    (check,) = AzureBlobDestination().access_checks()
+
+    assert (check.outcome, check.check) == ("not_checked", "May write to the container")
+    assert check.detail == "Storage can't be asked whether a credential may write without writing."
+
+
+def test_blob_storage_and_cosmos_sources_are_checked_by_connecting():
+    # Their connect reads the container, or the database: there is nothing more to ask.
+    from ferryman.connectors.sources.azure_blob import AzureBlobSource
+    from ferryman.connectors.sources.azure_cosmos import AzureCosmosSource
+
+    assert AzureBlobSource().access_checks() == []
+    assert AzureCosmosSource().access_checks() == []

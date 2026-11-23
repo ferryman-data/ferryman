@@ -16,6 +16,7 @@ from ferryman.connectors.base import (
     CURATED,
     FIRST_SEEN_AT,
     RUN_ID,
+    AccessCheck,
     BaseDestination,
     CatalogColumn,
     SchemaChanges,
@@ -28,7 +29,14 @@ from ferryman.connectors.base import (
     refuse_lineage_type,
 )
 from ferryman.connectors.endpoints import check_endpoint
-from ferryman.connectors.sqlserver import _ALLOWED_DRIVERS, _DEFAULT_DRIVER, GuardedCursor, _qi, open_connection
+from ferryman.connectors.sqlserver import (
+    _ALLOWED_DRIVERS,
+    _DEFAULT_DRIVER,
+    GuardedCursor,
+    _qi,
+    open_connection,
+    schema_access,
+)
 from ferryman.enums import DataLossKind, DeleteStrategy, TypeChangePolicy, WriteMode
 from ferryman.errors import PipelineConfigError
 from ferryman.records import Record
@@ -416,7 +424,15 @@ class AzureSqlDestination(BaseDestination):
         # an IP address.
         check_endpoint(config["server"], config.get("port", 1433), destination=True)
         self._schema = config.get("schema") or "dbo"
+        self._named_schema = config.get("schema")
         self._conn = open_connection(config, self.cloud_token)
+
+    def access_checks(self) -> list[AccessCheck]:
+        cur = self._cursor()
+        try:
+            return schema_access(cur, self._named_schema, create=True)
+        finally:
+            cur.close()
 
     def _cursor(self):
         # Every statement runs on the newest cursor, the one cancel() interrupts.

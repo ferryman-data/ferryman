@@ -15,7 +15,9 @@ from ferryman.connectors.base import (
     CURATED,
     DELETED_AT,
     FIRST_SEEN_AT,
+    NOT_CHECKED,
     RUN_ID,
+    AccessCheck,
     BaseDestination,
     CatalogColumn,
     JsonText,
@@ -710,6 +712,18 @@ class SnowflakeDestination(BaseDestination):
                 f"or the role can't use it: grant it USAGE"
             )
         self._database = database
+
+    def access_checks(self) -> list[AccessCheck]:
+        # connect() already refuses a database or warehouse the role may not use. What the role may
+        # create in its schema is not asked here: the grants would have to be read role by role
+        # through its hierarchy, unproven against a real account, and it is never tried by writing.
+        return [
+            AccessCheck(
+                "May create tables in its schema",
+                NOT_CHECKED,
+                "Ferryman does not ask Snowflake what a role may create. Its first run says so if it may not.",
+            )
+        ]
 
     def connect_for_namespaces(self, config: dict) -> None:
         self.connect(config)

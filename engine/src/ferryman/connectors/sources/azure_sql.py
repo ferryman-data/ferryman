@@ -7,10 +7,17 @@ from functools import partial
 from typing import Any
 
 from ferryman import cloud
-from ferryman.connectors.base import BaseSource, ExactDatetime, ExactTime, SourceSchema
+from ferryman.connectors.base import AccessCheck, BaseSource, ExactDatetime, ExactTime, SourceSchema
 from ferryman.connectors.endpoints import check_endpoint
 from ferryman.connectors.json_values import _kind
-from ferryman.connectors.sqlserver import _ALLOWED_DRIVERS, _DEFAULT_DRIVER, GuardedCursor, _qi, open_connection
+from ferryman.connectors.sqlserver import (
+    _ALLOWED_DRIVERS,
+    _DEFAULT_DRIVER,
+    GuardedCursor,
+    _qi,
+    open_connection,
+    schema_access,
+)
 from ferryman.enums import Operation, ReadStrategy
 from ferryman.errors import PipelineConfigError
 from ferryman.records import Record
@@ -490,8 +497,17 @@ class AzureSqlSource(BaseSource):
         # again (a known limit; neither the control plane nor the metadata service speaks TDS).
         check_endpoint(config["server"], config.get("port", 1433))
         self._schema = config.get("schema") or "dbo"
+        # As the connection names it: none, when it leaves the schema to each pipeline.
+        self._named_schema = config.get("schema")
         self._page_size = config.get("page_size", _DEFAULT_PAGE_SIZE)
         self._conn = open_connection(config, self.cloud_token)
+
+    def access_checks(self) -> list[AccessCheck]:
+        cur = self._cursor()
+        try:
+            return schema_access(cur, self._named_schema, create=False)
+        finally:
+            cur.close()
 
     def _locate(self, stream: str) -> tuple[str, str]:
         # A stream is a bare table name in the connection's schema; a dot is part of the

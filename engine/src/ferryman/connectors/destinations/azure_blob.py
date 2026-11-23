@@ -16,7 +16,9 @@ from ferryman.connectors.base import (
     ALWAYS_CURATED,
     CURATED,
     FIRST_SEEN_AT,
+    NOT_CHECKED,
     RUN_ID,
+    AccessCheck,
     BaseDestination,
     CatalogColumn,
     SchemaChanges,
@@ -392,6 +394,17 @@ class AzureBlobDestination(BaseDestination):
                 if given is not None and given > 6:
                     out.append(data_loss(name, DataLossKind.FRACTION_CUT, src_type, _type_name(t), name in key))
         return out
+
+    def access_checks(self) -> list[AccessCheck]:
+        # connect() lists the container, which shows it may be read. Nothing says whether a
+        # credential may write short of writing, which a check never does.
+        return [
+            AccessCheck(
+                "May write to the container",
+                NOT_CHECKED,
+                "Storage can't be asked whether a credential may write without writing.",
+            )
+        ]
 
     def connect(self, config: dict) -> None:
         account, sas = parse_account(config), parse_sas(config)
