@@ -24,8 +24,10 @@ export function standing(p: Pick<FlowPipeline, 'status' | 'last_run' | 'held_by'
   tone: Tone
 } {
   // Its own state first, then its connection's (#484): held, nothing runs for it either way.
-  if (p.status === 'DISABLED' || p.held_by?.state === 'DISABLED') return { text: 'Disabled', tone: 'idle' }
-  if (p.status === 'PAUSED' || p.held_by?.state === 'PAUSED') return { text: 'Paused', tone: 'paused' }
+  // Asked of the connection only when the pipeline is itself active, as on the Pipelines page.
+  const state = p.status === 'ACTIVE' ? (p.held_by?.state ?? 'ACTIVE') : p.status
+  if (state === 'DISABLED') return { text: 'Disabled', tone: 'idle' }
+  if (state === 'PAUSED') return { text: 'Paused', tone: 'paused' }
   const run = p.last_run
   if (!run) return { text: 'No runs yet', tone: 'idle' }
   if (run.status === 'FAILED' || run.status === 'CONFIG_ERROR')

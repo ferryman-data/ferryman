@@ -220,6 +220,14 @@ describe('standing, for a pipeline its connection holds', () => {
     expect(standing({ status: 'ACTIVE', held_by: held('DISABLED'), last_run: null }).text).toBe('Disabled')
   })
 
+  it('says its own pause before its connection’s disabling, as the Pipelines page does', () => {
+    // One pipeline, one state, on every page: its own first (Copilot's review of #485).
+    expect(standing({ status: 'PAUSED', held_by: held('DISABLED'), last_run: null })).toEqual({
+      text: 'Paused',
+      tone: 'paused',
+    })
+  })
+
   it('says its own disabling before its connection’s pause', () => {
     expect(standing({ status: 'DISABLED', held_by: held('PAUSED'), last_run: null }).text).toBe('Disabled')
   })
