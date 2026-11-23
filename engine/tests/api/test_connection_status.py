@@ -202,7 +202,7 @@ def test_using_a_connection_or_operating_pipelines_does_not_allow_pausing_it(cli
         "/api-keys",
         json={
             "name": "ops",
-            "permissions": ["connections:view", "connections:use", "pipelines:view", "pipelines:operate"],
+            "permissions": ["connections:view", "connections:use", "runs:view", "pipelines:view", "pipelines:operate"],
         },
     )
     assert made.status_code == 201, made.text
