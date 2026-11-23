@@ -8,8 +8,12 @@
 #
 # COMPOSE names the compose command (the e2e job adds its second file); FILES_API the API as this
 # machine reaches it. It makes two connections and a pipeline of its own, named for this run, and
-# deletes them again. It never prunes anything else: the one --prune it runs is of a directory
-# that holds every other object of the deployment.
+# deletes them again.
+#
+# --prune is checked only with FILES_CHECK_PRUNE=1, on a stack nothing else is using (the e2e
+# job's): it is applied to an export of everything less this run's objects, and whatever another
+# client made between that export and the apply's own plan would be deleted with them. Without
+# it this run's objects are deleted one by one, by their ids.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -175,13 +179,22 @@ is "the pipeline was not replaced" "$before" "$(stored pipelines "$pipeline" id)
 expect "with --replace it is deleted and made again" 0 "replaced   Pipeline $pipeline" -- ferryman apply --yes --replace /work/files
 is "the pipeline reads the other table" demo_orders "$(stored pipelines "$pipeline" stream)"
 
-# Everything but this run's three objects, so that --prune deletes those three and no other.
-rm -rf "$all"
-expect "an export for the prune" 0 "connections/$src.yaml" -- ferryman export /work/all
-rm "$all/connections/$src.yaml" "$all/connections/$dst.yaml" "$all/pipelines/$pipeline.yaml"
-expect "without --prune what no file has is left" 0 "Nothing to apply." -- ferryman apply --yes /work/all
-is "the pipeline is still there" demo_orders "$(stored pipelines "$pipeline" stream)"
-expect "with --prune it is deleted, pipeline first" 0 "deleted    Connection $dst" -- ferryman apply --yes --prune /work/all
+if [ "${FILES_CHECK_PRUNE:-}" = 1 ]; then
+  # Everything but this run's three objects, so that --prune deletes those three. Safe only
+  # where nobody else is making objects meanwhile.
+  rm -rf "$all"
+  expect "an export for the prune" 0 "connections/$src.yaml" -- ferryman export /work/all
+  rm "$all/connections/$src.yaml" "$all/connections/$dst.yaml" "$all/pipelines/$pipeline.yaml"
+  expect "without --prune what no file has is left" 0 "Nothing to apply." -- ferryman apply --yes /work/all
+  is "the pipeline is still there" demo_orders "$(stored pipelines "$pipeline" stream)"
+  expect "with --prune it is deleted, pipeline first" 0 "deleted    Connection $dst" -- ferryman apply --yes --prune /work/all
+else
+  echo "skip --prune: set FILES_CHECK_PRUNE=1 on a stack nothing else is using"
+  for object in "pipelines $pipeline" "connections $src" "connections $dst"; do
+    read -r kind name <<<"$object"
+    curl -sS -o /dev/null -X DELETE -H "Authorization: Bearer $FERRYMAN_API_KEY" "$api/$kind/$(stored "$kind" "$name" id)"
+  done
+fi
 is "the pipeline is gone" "(none)" "$(stored pipelines "$pipeline" id)"
 is "its connections are gone" "(none)(none)" "$(stored connections "$src" id)$(stored connections "$dst" id)"
 

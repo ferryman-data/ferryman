@@ -306,6 +306,10 @@ jobs:
       # with a real key and the demo database's real connections (#425).
       - name: Connections and pipelines as files
         run: engine/check-files-command.sh
+        env:
+          # This stack is the job's own, and the browser's specs are done: nothing else makes
+          # an object while --prune is checked.
+          FILES_CHECK_PRUNE: 1
       - name: Stack logs
         if: failure()
         run: $COMPOSE logs --no-color > web/compose.log
