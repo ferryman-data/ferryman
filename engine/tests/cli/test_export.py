@@ -370,10 +370,24 @@ def test_two_objects_are_never_written_to_one_file(tmp_path, monkeypatch):
     assert not (tmp_path / "connections").exists()
 
 
-@pytest.mark.parametrize("name", ["con", "nul", "aux", "prn", "com1", "lpt9", "con.eu", "nul.orders"])
-def test_a_name_windows_keeps_for_a_device_is_never_a_file_s_name(name):
-    # con.yaml cannot be made, or checked out of a repository, on Windows.
-    assert re.fullmatch(rf"{re.escape(name)}-[0-9a-f]{{16}}", _stem(name))
+@pytest.mark.parametrize(
+    "name, start",
+    [
+        ("con", "con"),
+        ("nul", "nul"),
+        ("aux", "aux"),
+        ("prn", "prn"),
+        ("com1", "com1"),
+        ("lpt9", "lpt9"),
+        # What comes before the first dot is the device, whatever follows it.
+        ("con.eu", "con-eu"),
+        ("NUL.orders.v2", "NUL-orders.v2"),
+        ("Con.a b", "Con-a-b"),
+    ],
+)
+def test_a_name_windows_keeps_for_a_device_is_never_a_file_s_name(name, start):
+    # con.yaml and con.eu-….yaml cannot be made, or checked out of a repository, on Windows.
+    assert re.fullmatch(rf"{re.escape(start)}-[0-9a-f]{{16}}", _stem(name))
 
 
 @pytest.mark.parametrize("name", ["console", "com10", "contacts", "null"])

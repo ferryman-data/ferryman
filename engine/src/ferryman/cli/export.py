@@ -131,16 +131,13 @@ def _stem(name: str) -> str:
     # Plain only where the name is the file's name on any disk: a disk may hold Orders and
     # orders as one file, and é in two forms as one name.
     # And never where it reads as a marked name, which would then be two objects' file.
-    # Nor a name Windows keeps for a device, with or without an ending: con.yaml can't be made
-    # there, or checked out of a repository.
-    if (
-        stem == name
-        and name.isascii()
-        and name == name.lower()
-        and not _MARKED.search(name)
-        and not _DEVICE.fullmatch(name.split(".")[0])
-    ):
+    # Nor a name Windows keeps for a device: con.yaml can't be made there, or checked out of a
+    # repository, and nor can con.eu.yaml, since what is before the first dot is the device.
+    device = _DEVICE.fullmatch(stem.split(".")[0].lower()) is not None
+    if stem == name and name.isascii() and name == name.lower() and not _MARKED.search(name) and not device:
         return stem
+    if device:
+        stem = stem.replace(".", "-", 1)
     return f"{stem or 'unnamed'}-{_file_mark(name)}"
 
 
