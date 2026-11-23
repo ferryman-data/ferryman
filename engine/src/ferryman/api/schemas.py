@@ -206,6 +206,8 @@ class ConnectionOut(BaseModel):
     namespace: str | None = None
     access_roles: list[str] | None
     max_concurrent_runs: int | None = None
+    # ACTIVE, PAUSED or DISABLED: its own state, changed only by its four actions (#484).
+    status: str = "ACTIVE"
     cloud_credential: ConnectionCredentialOut | None
     usable: bool  # whether the caller may use it (connection_access.can_use)
     # The pipelines that read or write through it, by name. None when they were not looked up:

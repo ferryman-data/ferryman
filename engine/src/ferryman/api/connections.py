@@ -3,10 +3,11 @@ import hashlib
 import json
 import uuid
 from contextlib import contextmanager
+from datetime import datetime, timezone
 
 from fastapi import HTTPException
 from sqlalchemy import delete as sa_delete
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from ferryman import cloud, run_limits
@@ -24,6 +25,7 @@ from ferryman.api.places import (
 from ferryman.api.principal import Principal
 from ferryman.api.queued import cancel_queued
 from ferryman.checkpoints import since_move
+from ferryman.connection_state import pipeline_is_held
 from ferryman.connectors.base import BaseSource, close_quietly
 from ferryman.connectors.registry import get_registry
 from ferryman.connectors.validation import (
@@ -44,7 +46,15 @@ from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.secret import Secret
 from ferryman.db.session import database_now
-from ferryman.enums import ACTIVE_RUN_STATUSES, CHANGE_READS, DeleteStrategy, DiscoveryMode, ReadStrategy
+from ferryman.enums import (
+    ACTIVE_RUN_STATUSES,
+    CHANGE_READS,
+    ConnectionStatus,
+    DeleteStrategy,
+    DiscoveryMode,
+    PipelineStatus,
+    ReadStrategy,
+)
 from ferryman.errors import PipelineConfigError
 from ferryman.secrets import check_sign_in, resolve_stored, secret_fields
 from ferryman.slots import unused_slots
@@ -177,6 +187,7 @@ def _serialize(row, credential: CloudCredential | None = None) -> dict:
         "namespace": namespace,
         "access_roles": row.access_roles,
         "max_concurrent_runs": row.max_concurrent_runs,
+        "status": row.status.value,
         "cloud_credential": (
             {"id": str(credential.id), "name": credential.name, "provider": credential.provider}
             if credential is not None
@@ -273,6 +284,48 @@ def _find_row(session, tenant_id, conn_id, lock: bool = False) -> Connection:
     if row is None or row.tenant_id != tenant_id:
         raise HTTPException(status_code=404, detail="Connection not found")
     return row
+
+
+_ACTIVE, _PAUSED, _DISABLED = ConnectionStatus.ACTIVE, ConnectionStatus.PAUSED, ConnectionStatus.DISABLED
+# As a pipeline's (pipelines._TRANSITIONS): repeating an action is not an error, and a disabled
+# connection is enabled, never resumed.
+_STATUS_ACTIONS = {
+    "pause": ({_ACTIVE, _PAUSED}, _PAUSED),
+    "resume": ({_ACTIVE, _PAUSED}, _ACTIVE),
+    "disable": ({_ACTIVE, _PAUSED, _DISABLED}, _DISABLED),
+    "enable": ({_ACTIVE, _DISABLED}, _ACTIVE),
+}
+
+
+def set_status(session, actor: Principal, conn_id, action: str) -> dict:
+    # The connection's own state (#484). Nothing is written to its pipelines: the scheduler and
+    # the workers read the connection (connection_state), so a pipeline that was paused or
+    # disabled itself is as it was when the connection comes back.
+    row = _find_row(session, actor.tenant_id, conn_id, lock=True)
+    # Again, on the row as locked, as an edit checks it.
+    require_use(session, actor, conn_id)
+    allowed_from, status = _STATUS_ACTIONS[action]
+    if row.status not in allowed_from:
+        raise HTTPException(status_code=409, detail=f"Cannot {action} a {row.status.value.lower()} connection")
+    was_held = row.status != _ACTIVE
+    row.status = status
+    if was_held and status == _ACTIVE:
+        session.flush()
+        # Their SLA counts from here, as a resumed pipeline's does: time held isn't lateness.
+        # Only pipelines that are themselves active and that nothing else still holds.
+        session.execute(
+            update(Pipeline)
+            .where(
+                or_(Pipeline.source_config_id == row.id, Pipeline.destination_config_id == row.id),
+                Pipeline.status == PipelineStatus.ACTIVE,
+                ~pipeline_is_held(),
+            )
+            .values(sla_since=datetime.now(timezone.utc))
+            .execution_options(synchronize_session=False)
+        )
+    session.commit()
+    session.refresh(row)
+    return _with_credential(session, row)
 
 
 def get_connection(session, tenant_id, conn_id) -> dict:

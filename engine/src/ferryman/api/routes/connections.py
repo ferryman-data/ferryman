@@ -107,6 +107,23 @@ def delete_connection(conn_id: uuid.UUID, actor=Depends(require("connections:del
     return Response(status_code=204)
 
 
+def _set_status(action: str):
+    # Pause, resume, disable and enable: the connection's own state (#484). Whoever may edit it,
+    # under the access check of any other edit; using it, or operating its pipelines, is not enough.
+    def route(conn_id: uuid.UUID, actor=Depends(require("connections:update")), db=Depends(get_session)):
+        access.require_use(db, actor, conn_id)
+        out = svc.set_status(db, actor, conn_id, action)
+        audit.record(db, actor, f"connection.{action}", "connection", out["id"], out["name"])
+        return _out(actor, db, out)
+
+    route.__name__ = f"{action}_connection"
+    return route
+
+
+for _action in ("pause", "resume", "disable", "enable"):
+    router.post(f"/connections/{{conn_id}}/{_action}", response_model=ConnectionOut)(_set_status(_action))
+
+
 @router.post("/connections/{conn_id}/test", response_model=ConnectionTestOut)
 def test_connection(
     conn_id: uuid.UUID,
