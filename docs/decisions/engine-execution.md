@@ -302,3 +302,8 @@ There is no row hashing — dedup is by the business primary key in SQL (`ON CON
 - **What is answered:** a pipeline's `held_by` (connection and state) with no `next_run` while held, and its own `status` untouched; a run's `waiting_on` gains `reason` (`limit`, `paused`, `disabled`), with `limit` null unless that is the reason, which breaks a client that read it as always a number. A held connection is reported before a full one, and for a held run whether or not its time has come.
 - **The Pipelines list's filter stays on the pipeline's own status** (confirmed): a pipeline held by a paused connection shows the pill and is not listed by a filter for Paused.
 - **Not done:** a screenshot in the guide; the waiting reason on the pipeline summaries (as for a limit).
+- **From the branch's review** (2026-11-22, before the pull request):
+  - *A failed run on a held connection said "will be retried shortly"* for the whole hold: `api/runs._retry_state` mirrors the scheduler's retry rule and had not been given the held condition. It answers `held`, and the app says the retry comes once the connection is active again.
+  - *`cancel_queued`'s comment and the rule line still said a manual run is never canceled.* A held one is, by the edits that give way; both now say so.
+  - *A test that could not fail* (a claim never touches a running run) was removed.
+  - *Not done:* the resume dialog saying how many pipelines are due; it says they are queued at once and, with a limit, how many go at a time.

@@ -398,3 +398,9 @@ Notes:
 - **"Not checked" does not block** (confirmed): shown, and the save is the person's.
 - **Test answers the same checks** beside its `ok` and `error`, and now closes its connector with `close_quietly`, as the rule always said.
 - **Not done:** the check of the one table a pipeline will read (pre-flight has it); Snowflake's grants.
+- **From the branch's review** (2026-11-22):
+  - *SQL Server's source check passed on any table the user could see,* and any right on a table shows it. It now asks `HAS_PERMS_BY_NAME(…, 'OBJECT', 'SELECT')` of each, and fails when the user sees tables and may read none. Tested with a user holding only INSERT.
+  - *A panic inside a connector's library* (a `BaseException`, as delta-rs raises) was a 500 from the check; it is a failed check, as it is a failed run in the executor.
+  - *The token of a cloud credential is fetched while the secrets are resolved,* before the rollback: "nothing connects with the transaction open" is true of the connectors, and the rule line now says which.
+  - *Test now answers `ok: false`* for a connection that connects and lacks a right, where it answered true. Meant, and a change for a client that reads it.
+  - *The route's row in the permission table is the least it needs* (`connections:view`); what more is decided in the route, from the body, and tested in `test_connection_check.py`.
