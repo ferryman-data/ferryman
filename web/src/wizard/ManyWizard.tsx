@@ -45,7 +45,7 @@ import {
 } from './many'
 import ManyReview, { type ReviewRow } from './ManyReview'
 import { clearManyDraft, loadManyDraft, saveManyDraft } from './manyDraft'
-import { createBody, type TargetContext, type WrittenTarget } from './route'
+import { connectionChoice, createBody, type TargetContext, type WrittenTarget } from './route'
 import TablePicker from './TablePicker'
 import TargetFields from './TargetFields'
 
@@ -832,8 +832,9 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
   // user may not use.
   const sourceOption = (c: Connection) => {
     const connector = connectors.find((x) => x.role === 'source' && x.name === c.connector)
-    const note = !c.usable
-      ? 'No access: restricted to other roles'
+    const choice = connectionChoice(c)
+    const note = choice.disabled
+      ? choice.note
       : connector?.browsable_streams
         ? 'Folders are set up one at a time'
         : connector?.read_schema
@@ -842,13 +843,14 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
     return {
       value: c.id,
       label: `${c.name} (${connectorName(connectors, c.connector)})`,
-      ...(note ? { disabled: true, note } : {}),
+      // What rules it out, else what a paused one says of itself.
+      ...(note ? { disabled: true, note } : choice),
     }
   }
   const destOption = (c: Connection) => ({
     value: c.id,
     label: `${c.name} (${connectorName(connectors, c.connector)})`,
-    ...(c.usable ? {} : { disabled: true, note: 'No access: restricted to other roles' }),
+    ...connectionChoice(c),
   })
   const sourceConns = connections.filter((c) => c.roles.includes('source'))
   const destConns = connections.filter((c) => c.roles.includes('destination'))

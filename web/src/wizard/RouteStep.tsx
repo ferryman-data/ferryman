@@ -1,4 +1,5 @@
 import type { Connection, ConnectorCatalogEntry, ReadOptions, ReadSchema } from '../api/client'
+import { connectionChoice } from './route'
 import type { StreamFolders } from '../api/client'
 import FolderPicker from '../components/FolderPicker'
 import Select from '../components/Select'
@@ -55,7 +56,7 @@ interface Props {
 const connectionOption = (connectors: ConnectorCatalogEntry[]) => (c: Connection) => ({
   value: c.id,
   label: `${c.name} (${connectorName(connectors, c.connector)})`,
-  ...(c.usable ? {} : { disabled: true, note: 'No access: restricted to other roles' }),
+  ...connectionChoice(c),
 })
 
 export default function RouteStep(p: Props) {

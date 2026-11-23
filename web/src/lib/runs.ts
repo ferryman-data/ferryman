@@ -86,7 +86,24 @@ export const MAX_CONCURRENT_RUNS = 1000
 export function waitingLine(run: Run): string | null {
   const on = run.waiting_on
   if (!on) return null
-  return `Waiting: ${on.connection_name ?? 'its connection'} runs at most ${on.limit.toLocaleString('en-US')} at once`
+  const connection = on.connection_name ?? 'its connection'
+  // Held: the connection is paused or disabled, and nothing runs through it (#484).
+  if (on.reason === 'paused' || on.reason === 'disabled') return `Waiting: ${connection} is ${on.reason}`
+  if (on.limit == null) return null
+  return `Waiting: ${connection} runs at most ${on.limit.toLocaleString('en-US')} at once`
+}
+
+// A run's status as it is shown: a queued run a paused or disabled connection holds shows as that,
+// not as Queued, which would read as waiting for a worker. What is stored stays QUEUED.
+export function shownStatus(run: Pick<Run, 'status' | 'waiting_on'>): string {
+  const reason = run.waiting_on?.reason
+  if (run.status === 'QUEUED' && (reason === 'paused' || reason === 'disabled')) return reason.toUpperCase()
+  return run.status
+}
+
+export function shownStatusClass(run: Pick<Run, 'status' | 'waiting_on'>): string {
+  const shown = shownStatus(run)
+  return shown === run.status ? statusClass(run.status) : pipelineStatusClass(shown)
 }
 
 export function retryLine(run: Run): string | null {

@@ -1,4 +1,4 @@
-import type { DataLoss, PipelineCreate, ReadOptions, TargetSchema } from '../api/client'
+import type { Connection, DataLoss, PipelineCreate, ReadOptions, TargetSchema } from '../api/client'
 import type { NameLimit } from '../lib/bytes'
 import { placeText } from '../lib/target'
 import { nameMisfit } from '../lib/targetName'
@@ -181,4 +181,17 @@ export function createBody(spec: Record<string, unknown>, c: CreateParts): Pipel
     retry_delay_seconds: c.retryDelaySeconds,
     ...(c.dataLoss.length > 0 && { acknowledged_data_loss: c.dataLoss }),
   }
+}
+
+// Whether a connection can be chosen for a new pipeline, for both wizards' pickers. One that can't
+// stays listed, disabled with the reason: hiding it would leave people wondering where it went.
+// A disabled connection takes no new pipeline; a paused one does, and its pipelines wait (#484).
+export function connectionChoice(c: Pick<Connection, 'usable' | 'status'>): {
+  disabled?: true
+  note?: string
+} {
+  if (!c.usable) return { disabled: true, note: 'No access: restricted to other roles' }
+  if (c.status === 'DISABLED') return { disabled: true, note: 'Disabled: no pipeline can be created on it' }
+  if (c.status === 'PAUSED') return { note: 'Paused: its pipelines wait until it is resumed' }
+  return {}
 }

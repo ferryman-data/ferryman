@@ -9,6 +9,8 @@ import {
   relativeTime,
   retryLine,
   shortWhen,
+  shownStatus,
+  shownStatusClass,
   statusClass,
   statusLabel,
   waitingLine,
@@ -238,7 +240,7 @@ describe('waitingLine', () => {
       waitingLine(
         run({
           status: 'QUEUED',
-          waiting_on: { connection_id: 'c', connection_name: 'Orders DB', limit: 2 },
+          waiting_on: { connection_id: 'c', connection_name: 'Orders DB', limit: 2, reason: 'limit' },
         }),
       ),
     ).toBe('Waiting: Orders DB runs at most 2 at once')
@@ -247,7 +249,10 @@ describe('waitingLine', () => {
   it('says only the limit when the connection is not named', () => {
     expect(
       waitingLine(
-        run({ status: 'QUEUED', waiting_on: { connection_id: null, connection_name: null, limit: 1 } }),
+        run({
+          status: 'QUEUED',
+          waiting_on: { connection_id: null, connection_name: null, limit: 1, reason: 'limit' },
+        }),
       ),
     ).toBe('Waiting: its connection runs at most 1 at once')
   })
@@ -255,7 +260,10 @@ describe('waitingLine', () => {
   it('groups the digits of a large limit', () => {
     expect(
       waitingLine(
-        run({ status: 'QUEUED', waiting_on: { connection_id: 'c', connection_name: 'wh', limit: 1000 } }),
+        run({
+          status: 'QUEUED',
+          waiting_on: { connection_id: 'c', connection_name: 'wh', limit: 1000, reason: 'limit' },
+        }),
       ),
     ).toBe('Waiting: wh runs at most 1,000 at once')
   })
@@ -263,5 +271,50 @@ describe('waitingLine', () => {
   it('says nothing for a run that waits on nothing', () => {
     expect(waitingLine(run({ status: 'QUEUED', waiting_on: null }))).toBeNull()
     expect(waitingLine(run({ status: 'QUEUED' }))).toBeNull()
+  })
+})
+
+describe('a run held by a connection', () => {
+  const held = (reason: 'paused' | 'disabled') =>
+    run({
+      status: 'QUEUED',
+      waiting_on: { connection_id: 'c', connection_name: 'Orders DB', limit: null, reason },
+    })
+
+  it('shows as paused or disabled, not queued', () => {
+    expect(shownStatus(held('paused'))).toBe('PAUSED')
+    expect(shownStatus(held('disabled'))).toBe('DISABLED')
+    expect(shownStatusClass(held('paused'))).toBe('pill paused')
+    expect(shownStatusClass(held('disabled'))).toBe('pill disabled')
+  })
+
+  it('shows any other run as it is', () => {
+    expect(shownStatus(run({ status: 'QUEUED', waiting_on: null }))).toBe('QUEUED')
+    expect(
+      shownStatus(
+        run({
+          status: 'QUEUED',
+          waiting_on: { connection_id: 'c', connection_name: 'x', limit: 2, reason: 'limit' },
+        }),
+      ),
+    ).toBe('QUEUED')
+    expect(shownStatus(run({ status: 'RUNNING' }))).toBe('RUNNING')
+    expect(shownStatusClass(run({ status: 'SUCCEEDED' }))).toBe('pill ok')
+  })
+
+  it('says which connection holds it', () => {
+    expect(waitingLine(held('paused'))).toBe('Waiting: Orders DB is paused')
+    expect(waitingLine(held('disabled'))).toBe('Waiting: Orders DB is disabled')
+  })
+
+  it('says its connection, unnamed, for a viewer who may not see pipelines', () => {
+    expect(
+      waitingLine(
+        run({
+          status: 'QUEUED',
+          waiting_on: { connection_id: null, connection_name: null, limit: null, reason: 'paused' },
+        }),
+      ),
+    ).toBe('Waiting: its connection is paused')
   })
 })

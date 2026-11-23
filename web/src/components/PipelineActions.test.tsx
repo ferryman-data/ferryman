@@ -129,6 +129,29 @@ describe('PipelineActions — disable', () => {
     expect(screen.getByRole('button', { name: 'Enable Demo' })).toBeTruthy()
   })
 
+  it('blocks Run now while a connection holds the pipeline, and says which', () => {
+    const held = pipeline({ held_by: { connection_id: 'c1', connection_name: 'Orders DB', state: 'PAUSED' } })
+    render(withToasts(<PipelineActions pipeline={held} onChanged={() => {}} />))
+
+    const run = screen.getByRole('button', { name: /run demo now/i })
+    expect(run).toHaveAttribute('aria-disabled', 'true')
+    expect(run).toHaveAccessibleDescription('Orders DB is paused: nothing runs through it')
+    // The pipeline's own schedule can still be paused or resumed: that is its own state.
+    expect(screen.getByRole('button', { name: /pause schedule/i })).not.toHaveAttribute('aria-disabled')
+  })
+
+  it('does not ask for a run a held connection would refuse', () => {
+    const trigger = vi.spyOn(api, 'triggerRun').mockResolvedValue({} as never)
+    const held = pipeline({
+      held_by: { connection_id: 'c1', connection_name: 'Orders DB', state: 'DISABLED' },
+    })
+    render(withToasts(<PipelineActions pipeline={held} onChanged={() => {}} />))
+
+    fireEvent.click(screen.getByRole('button', { name: /run demo now/i }))
+
+    expect(trigger).not.toHaveBeenCalled()
+  })
+
   it('does nothing when a blocked action is activated', () => {
     const trigger = vi.spyOn(api, 'triggerRun').mockResolvedValue({} as never)
     render(withToasts(<PipelineActions pipeline={pipeline({ status: 'DISABLED' })} onChanged={() => {}} />))

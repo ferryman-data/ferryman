@@ -129,3 +129,14 @@ describe('ids', () => {
     expect(detailText(event({ detail: { pipeline_id: id } }))).toBe('pipeline b7cdff3c')
   })
 })
+
+describe('a connection’s state', () => {
+  it.each([
+    ['connection.pause', 'Paused connection'],
+    ['connection.resume', 'Resumed connection'],
+    ['connection.disable', 'Disabled connection'],
+    ['connection.enable', 'Enabled connection'],
+  ])('says %s in words', (action, words) => {
+    expect(actionLabel(action)).toBe(words)
+  })
+})

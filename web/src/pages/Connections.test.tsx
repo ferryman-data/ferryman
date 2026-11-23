@@ -426,3 +426,109 @@ describe('Connections page access', () => {
     expect(screen.queryByText(/^Restricted:/)).toBeNull()
   })
 })
+
+describe('Connections page, a connection’s state', () => {
+  const two = {
+    ...pg,
+    pipelines: [
+      { id: 'p1', name: 'orders' },
+      { id: 'p2', name: 'users' },
+    ],
+  }
+
+  it('says nothing of an active connection and tags a paused or disabled one', async () => {
+    vi.spyOn(api, 'listConnections').mockResolvedValue([
+      pg,
+      { ...pg, id: 'c7', name: 'held', status: 'PAUSED' },
+      { ...pg, id: 'c8', name: 'off', status: 'DISABLED' },
+    ])
+    renderPage()
+    expect((await screen.findByText('held')).closest('tr')).toHaveTextContent('Paused')
+    expect(screen.getByText('off').closest('tr')).toHaveTextContent('Disabled')
+    const active = screen.getByText('localhost').closest('tr')!
+    expect(active).not.toHaveTextContent('Paused')
+    expect(active).not.toHaveTextContent('Disabled')
+  })
+
+  it('pauses a connection only once it is confirmed, saying what that stops', async () => {
+    vi.spyOn(api, 'listConnections').mockResolvedValue([two])
+    const set = vi.spyOn(api, 'setConnectionStatus').mockResolvedValue({ ...two, status: 'PAUSED' })
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Pause localhost' }))
+
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog).toHaveTextContent('Nothing will run through localhost until it is resumed')
+    expect(dialog).toHaveTextContent('Runs in progress finish, and queued runs wait')
+    expect(dialog).toHaveTextContent('2 pipelines use it')
+    expect(set).not.toHaveBeenCalled()
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Pause connection' }))
+    await waitFor(() => expect(set).toHaveBeenCalledWith('c1', 'pause'))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  it('disables a connection, saying no pipeline can then be created on it', async () => {
+    vi.spyOn(api, 'listConnections').mockResolvedValue([two])
+    const set = vi.spyOn(api, 'setConnectionStatus').mockResolvedValue({ ...two, status: 'DISABLED' })
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Disable localhost' }))
+
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog).toHaveTextContent('no pipeline can be created on it')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Disable connection' }))
+    await waitFor(() => expect(set).toHaveBeenCalledWith('c1', 'disable'))
+  })
+
+  it('offers Resume for a paused connection, saying what will queue', async () => {
+    vi.spyOn(api, 'listConnections').mockResolvedValue([{ ...two, status: 'PAUSED', max_concurrent_runs: 2 }])
+    const set = vi.spyOn(api, 'setConnectionStatus').mockResolvedValue({ ...two, status: 'ACTIVE' })
+    renderPage()
+    expect(await screen.findByRole('button', { name: 'Resume localhost' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Pause localhost' })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Resume localhost' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog).toHaveTextContent('Pipelines that are due are queued at once')
+    expect(dialog).toHaveTextContent('at most 2 at a time')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Resume connection' }))
+    await waitFor(() => expect(set).toHaveBeenCalledWith('c1', 'resume'))
+  })
+
+  it('offers Enable, and no Pause, for a disabled connection', async () => {
+    vi.spyOn(api, 'listConnections').mockResolvedValue([{ ...two, status: 'DISABLED' }])
+    const set = vi.spyOn(api, 'setConnectionStatus').mockResolvedValue({ ...two, status: 'ACTIVE' })
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Enable localhost' }))
+    expect(screen.queryByRole('button', { name: /^(Pause|Resume) localhost/ })).toBeNull()
+
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Enable connection' }))
+    await waitFor(() => expect(set).toHaveBeenCalledWith('c1', 'enable'))
+  })
+
+  it('keeps the dialog open with the server’s words when the change is refused', async () => {
+    vi.spyOn(api, 'listConnections').mockResolvedValue([two])
+    vi.spyOn(api, 'setConnectionStatus').mockRejectedValue(new Error('Cannot pause a disabled connection'))
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Pause localhost' }))
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Pause connection' }))
+
+    expect(await within(dialog).findByText('Cannot pause a disabled connection')).toBeInTheDocument()
+  })
+
+  it('offers none of it to someone who may not edit connections', async () => {
+    signInAs(['connections:view', 'connections:use', 'pipelines:operate'])
+    vi.spyOn(api, 'listConnections').mockResolvedValue([pg])
+    renderPage()
+    await screen.findByText('localhost')
+    expect(screen.queryByRole('button', { name: /^(Pause|Disable) localhost/ })).toBeNull()
+  })
+
+  it('nor for a restricted connection the user may not use', async () => {
+    vi.spyOn(api, 'listConnections').mockResolvedValue([{ ...pg, access_roles: [], usable: false }])
+    renderPage()
+    await screen.findByText('localhost')
+    expect(screen.queryByRole('button', { name: /^(Pause|Disable) localhost/ })).toBeNull()
+  })
+})

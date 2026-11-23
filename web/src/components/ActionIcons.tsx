@@ -16,6 +16,19 @@ export const EnableIcon = () => (
   </svg>
 )
 
+// Two bars to pause what runs by itself; a triangle to let it run again.
+export const PauseIcon = () => (
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    <path d="M9.5 7.5v9M14.5 7.5v9" />
+  </svg>
+)
+
+export const ResumeIcon = () => (
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    <path d="M8.5 6.5 17.5 12l-9 5.5z" fill="currentColor" stroke="none" />
+  </svg>
+)
+
 // A pencil: change something in place.
 export const EditIcon = () => (
   <svg viewBox="0 0 24 24" aria-hidden="true">

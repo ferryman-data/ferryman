@@ -10,9 +10,10 @@ import {
   isActive,
   isRetryable,
   retryLine,
+  shownStatus,
+  shownStatusClass,
   waitingLine,
   shortWhen,
-  statusClass,
   statusLabel,
 } from '../lib/runs'
 import ConfirmDialog from './ConfirmDialog'
@@ -179,7 +180,8 @@ function RunRows({
               onToggle()
             }}
           >
-            <span className={statusClass(r.status)}>{statusLabel(r.status)}</span>
+            {/* As shown: a queued run a paused or disabled connection holds says that, not Queued. */}
+            <span className={shownStatusClass(r)}>{statusLabel(shownStatus(r))}</span>
           </button>
           <StageProgress status={r.status} />
           {isRetryable(r.status) && (
