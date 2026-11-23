@@ -2,7 +2,7 @@ import struct
 from datetime import datetime, timedelta, timezone
 from typing import cast
 
-from ferryman.connectors.base import FAILED, NOT_CHECKED, PASSED, AccessCheck
+from ferryman.connectors.base import FAILED, NOT_CHECKED, PASSED, WARNING, AccessCheck
 from ferryman.connectors.endpoints import CONNECT_TIMEOUT_SECONDS
 from ferryman.errors import PipelineConfigError
 
@@ -166,19 +166,46 @@ def schema_access(cursor, schema: str | None, *, create: bool) -> list[AccessChe
             # A table made in a schema belongs to the schema's owner, not to who made it: the
             # rights to fill and merge it are asked for themselves.
             data = f"May read and write tables in schema {schema}"
-            held = {"SELECT": may_read, "INSERT": may_insert, "UPDATE": may_update, "DELETE": may_delete}
-            missing = ", ".join(right for right, has in held.items() if not has)
-            if not missing:
-                return [AccessCheck(check, PASSED), AccessCheck(data, PASSED)]
-            return [
-                AccessCheck(check, PASSED),
-                AccessCheck(
-                    data,
-                    FAILED,
-                    f"{user} has no {missing} on schema {schema}.",
-                    f"GRANT {missing} ON SCHEMA::{name} TO {who};",
-                ),
-            ]
+
+            def lacking(rights: dict) -> str:
+                return ", ".join(right for right, has in rights.items() if not has)
+
+            # Every write reads and inserts. UPDATE is MERGE's and a soft delete's, DELETE a hard
+            # delete's (AzureSqlDestination.merge_to_final and apply_changes): a pipeline that
+            # appends and ignores deletes issues neither, and the connection can't know which
+            # its pipelines will be. Missing, they are a warning, never a refusal: 0.35.0 refused
+            # a user whose pipelines ran.
+            missing = lacking({"SELECT": may_read, "INSERT": may_insert})
+            if missing:
+                return [
+                    AccessCheck(check, PASSED),
+                    AccessCheck(
+                        data,
+                        FAILED,
+                        f"{user} has no {missing} on schema {schema}.",
+                        f"GRANT {missing} ON SCHEMA::{name} TO {who};",
+                    ),
+                ]
+            checks = [AccessCheck(check, PASSED), AccessCheck(data, PASSED)]
+            some = lacking({"UPDATE": may_update, "DELETE": may_delete})
+            if some:
+                needs = {
+                    "UPDATE, DELETE": "A pipeline that merges or soft-deletes needs UPDATE, and one that "
+                    "hard-deletes needs DELETE; one that only appends and ignores deletes needs neither.",
+                    "UPDATE": "A pipeline that merges or soft-deletes needs UPDATE; "
+                    "one that only appends and ignores deletes does not.",
+                    "DELETE": "A pipeline that hard-deletes needs DELETE; "
+                    "one that only appends and ignores deletes does not.",
+                }[some]
+                checks.append(
+                    AccessCheck(
+                        f"May update and delete rows in schema {schema}",
+                        WARNING,
+                        f"{user} has no {some} on schema {schema}. {needs}",
+                        f"GRANT {some} ON SCHEMA::{name} TO {who};",
+                    )
+                )
+            return checks
         table, alter = f"GRANT CREATE TABLE TO {who};", f"GRANT ALTER ON SCHEMA::{name} TO {who};"
         if not may_create and not may_alter:
             detail, fix = (

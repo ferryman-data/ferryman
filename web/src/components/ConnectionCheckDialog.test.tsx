@@ -90,6 +90,38 @@ describe('ConnectionCheckDialog', () => {
     expect(dialog).toBeInTheDocument()
   })
 
+  it('waits for the button on a warning, said in its own words, and saves when pressed', async () => {
+    // A right only some pipelines need (#489's review): not a failure, and not "not checked".
+    const props = open({
+      onSaved: vi.fn(),
+      check: vi.fn().mockResolvedValue({
+        ok: true,
+        checks: [
+          passed('destination', 'Connects'),
+          {
+            ...passed('destination', 'May update and delete rows in schema dst'),
+            outcome: 'warning',
+            detail: 'loader has no DELETE on schema dst.',
+            fix: 'GRANT DELETE ON SCHEMA::[dst] TO [loader];',
+          },
+        ],
+      }),
+    })
+    const button = await screen.findByRole('button', { name: 'Create connection' })
+    await waitFor(() => expect(button).toBeEnabled())
+    expect(props.onSave).not.toHaveBeenCalled()
+    expect(screen.getByRole('status')).toHaveTextContent('Nothing failed. Read the warning before you save.')
+    const row = screen.getAllByRole('listitem')[1]
+    expect(row).toHaveTextContent('Warning')
+    expect(row).toHaveTextContent('loader has no DELETE on schema dst.')
+    expect(row).toHaveTextContent('GRANT DELETE ON SCHEMA::[dst] TO [loader];')
+    expect(row).toHaveClass('warning')
+
+    fireEvent.click(button)
+    await screen.findByRole('dialog', { name: 'Connection saved' })
+    expect(screen.getByRole('status')).toHaveTextContent('The connection is saved, with a warning.')
+  })
+
   it('says saved after the button too, and what could not be checked', async () => {
     const props = open({
       onSaved: vi.fn(),
