@@ -107,6 +107,22 @@ describe('ConnectionCheckDialog', () => {
     await waitFor(() => expect(props.onSaved).toHaveBeenCalledTimes(1))
   })
 
+  it('keeps the focus inside the dialog when the button that saved is gone', async () => {
+    // The pressed button is removed by the saved state: left as it was, the focus fell to the
+    // page and Tab reached the form behind the dialog (Copilot's review of #487).
+    open({ onSaved: vi.fn(), warning: <p>Restarts orders.</p> })
+    const button = await screen.findByRole('button', { name: 'Create connection' })
+    await waitFor(() => expect(button).toBeEnabled())
+    button.focus()
+    fireEvent.click(button)
+
+    const dialog = await screen.findByRole('dialog', { name: 'Connection saved' })
+    await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true))
+    // And Tab stays in it: its one control takes it back.
+    fireEvent.keyDown(document.activeElement!, { key: 'Tab' })
+    expect(dialog.contains(document.activeElement)).toBe(true)
+  })
+
   it('shows no saved state for a save that was refused', async () => {
     open({ onSaved: vi.fn(), onSave: vi.fn().mockRejectedValue(new Error('Name taken')) })
     expect(await screen.findByRole('alert')).toHaveTextContent('Name taken')

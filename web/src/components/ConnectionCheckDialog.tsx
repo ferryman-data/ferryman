@@ -154,10 +154,11 @@ export default function ConnectionCheckDialog({
     </>
   )
 
-  // Saved: nothing left to decide, so one Close, which is the way on.
+  // Saved: nothing left to decide, so one Close, which is the way on. A dialog of its own (the
+  // key): the button that saved is gone, and a new dialog takes the focus and traps Tab afresh.
   if (saved)
     return (
-      <ConfirmDialog title="Connection saved" info onCancel={() => onSaved?.()}>
+      <ConfirmDialog key="saved" title="Connection saved" info onCancel={() => onSaved?.()}>
         {body}
       </ConfirmDialog>
     )
