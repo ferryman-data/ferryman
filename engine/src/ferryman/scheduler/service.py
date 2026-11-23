@@ -1,5 +1,6 @@
 import logging
 import time
+import uuid
 from datetime import datetime, timedelta, timezone
 
 import sqlalchemy as sa
@@ -277,8 +278,11 @@ class SchedulerService:
         if plan.kind != "retry" and plan.at > datetime.now(timezone.utc):
             return
 
-        if self._try_insert_run(pipeline, scheduled_for=plan.at, attempt=plan.attempt):
+        outcome = self._try_insert_run(pipeline, scheduled_for=plan.at, attempt=plan.attempt)
+        if outcome == "queued":
             RUNS_ENQUEUED.labels(plan.kind).inc()
+        if outcome != "taken":
+            # Queued, or held by its connection since the pass read it: neither is a slot lost.
             self._refused.pop(pipeline.id, None)
             return
         # Losing a slot to another scheduler happens once. The same slot refused tick after
@@ -337,20 +341,32 @@ class SchedulerService:
             .limit(1)
         )
 
-    def _try_insert_run(self, pipeline: Pipeline, scheduled_for: datetime, attempt: int) -> bool:
+    def _try_insert_run(self, pipeline: Pipeline, scheduled_for: datetime, attempt: int) -> str:
+        # "queued"; "taken" when another scheduler has the slot or a run is active; "held" when the
+        # pipeline's connection is paused or disabled as this statement sees it (or the pipeline is
+        # gone since the pass read it: nothing to queue either way). The insert itself
+        # carries that condition (#484): the pass's list was read before a pause that commits
+        # during it, and a run inserted then would be queued in the hold.
+        columns = {
+            "id": sa.literal(uuid.uuid4(), type_=sa.Uuid),
+            "tenant_id": sa.literal(pipeline.tenant_id, type_=sa.Uuid),
+            "pipeline_id": Pipeline.id,
+            "status": sa.literal(RunStatus.QUEUED, type_=PipelineRun.status.type),
+            "attempt": sa.literal(attempt, type_=sa.Integer),
+            "scheduled_for": sa.literal(scheduled_for, type_=sa.DateTime(timezone=True)),
+            "queued_at": sa.literal(database_now(self._session), type_=sa.DateTime(timezone=True)),
+        }
         try:
             with self._session.begin_nested():
-                run = PipelineRun(
-                    tenant_id=pipeline.tenant_id,
-                    pipeline_id=pipeline.id,
-                    status=RunStatus.QUEUED,
-                    attempt=attempt,
-                    scheduled_for=scheduled_for,
-                    queued_at=database_now(self._session),
+                inserted = self._session.execute(
+                    sa.insert(PipelineRun).from_select(
+                        list(columns),
+                        sa.select(*columns.values()).where(Pipeline.id == pipeline.id, ~pipeline_is_held()),
+                        include_defaults=False,
+                    )
                 )
-                self._session.add(run)
             self._session.commit()
-            return True
+            return "queued" if rows_changed(inserted) == 1 else "held"
         except IntegrityError as exc:
             # A unique violation is the expected "another scheduler took this slot" or "a run
             # is already active". Anything else (foreign key, NOT NULL) is a real failure that
@@ -358,4 +374,4 @@ class SchedulerService:
             # per-pipeline handler logs it.
             if not _is_unique_violation(exc):
                 raise
-            return False
+            return "taken"
