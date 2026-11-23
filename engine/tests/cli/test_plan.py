@@ -763,3 +763,32 @@ def test_a_read_setting_written_as_null_is_not_sent(api, deployment, monkeypatch
     change = _of(build(_edit(documents(api), "Pipeline", "orders", read_config=read), api, {}), "orders")
     assert (change.action, change.errors) == ("update", [])
     assert bodies[0]["read_config"] == {"cursor_column": "modified_at"}
+
+
+def test_a_value_of_another_type_is_not_the_same_value(api, deployment, no_connecting):  # noqa: F811
+    # To Python 900 is 900.0 and 1 is True. To the API they are not, and it refuses the wrong one:
+    # taken for the same, the file would plan as unchanged and never be asked.
+    found = _edit(documents(api), "Pipeline", "orders", schedule_config={"interval_seconds": 900.0})
+    found = _edit(found, "Connection", "warehouse", config={**_of_spec(api, "warehouse")["config"], "port": 5433.0})
+    plan = build(found, api, EVERY)
+    assert _differences(_of(plan, "orders")) == {"schedule_config.interval_seconds": (900, 900.0)}
+    assert _of(plan, "orders").errors and _of(plan, "orders").errors[0].startswith(
+        "pre-flight: Invalid schedule_config"
+    )
+    # Shown as the difference it is, for the API to take or refuse (a port of 5433.0 it takes).
+    assert _differences(_of(plan, "warehouse", "Connection")) == {"config.port": (5433, 5433.0)}
+
+
+def test_a_part_of_a_secret_is_struck_from_a_refusal_too(api, deployment, monkeypatch):  # noqa: F811
+    from ferryman.cli.client import ApiError
+
+    key = (
+        "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\nBKcwggSjAgEAAoIBAQC7\n-----END PRIVATE KEY-----"
+    )
+
+    def refusing(path, body, *, params=None):
+        raise ApiError("refused", 400, "could not read the key at 'MIIEvQIBADANBgkqhkiG9w0BAQEFAASC'")
+
+    monkeypatch.setattr(api, "patch", refusing)
+    change = _of(build(_moved(api), api, {"CRM__PASSWORD": key}), "crm")
+    assert change.errors == ["what it would restart: could not read the key at '***'"]

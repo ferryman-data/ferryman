@@ -490,3 +490,6 @@ Notes:
 - **From Copilot's fifth review of #495** (2026-11-23), two remarks in its summary with no issue filed, each a failing test first:
   - *A list that is a set was compared as written:* a role or a lineage column named twice differed from the one the API keeps, and the update would have been planned for ever. Roles, access roles and lineage columns are compared as sets.
   - *A read setting written as null was compared as left out and sent as null,* which pre-flight could refuse. The body leaves it out, as it does a target's.
+- **From Copilot's sixth review of #495** (2026-11-23), two remarks in its summary with no issue filed, each a failing test first:
+  - *Values were compared as Python compares them,* where 900 is 900.0 and 1 is True; the API refuses a schedule of 900.0 seconds, and the file planned as unchanged. Values are compared as their JSON (`plan._same`).
+  - *A secret was struck from a refusal only whole.* A refusal may quote the one line of a key it stopped at, so each line of a secret of eight characters or more is struck too.

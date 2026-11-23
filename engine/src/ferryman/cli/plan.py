@@ -15,6 +15,8 @@ from ferryman.connectors.validation import target_options
 # What applying the files does to an object, and the order a summary counts them in.
 CHANGING = ("create", "update", "replace", "rename", "status")
 A_SECRET = "(a secret)"
+# The least of a secret worth striking alone: shorter, and ordinary words would go too.
+_A_PART = 8
 
 # A pipeline's settings an edit cannot change: with any of them different, it is another pipeline.
 _FIXED = ("source", "destination", "stream", "target_config")
@@ -193,7 +195,9 @@ def _asked(change: Change, what: str, ask: Callable[[], Any], sent: tuple[str, .
         said = exc.detail or str(exc)
         # The API's words for a refusal may quote what it was sent, as it is or escaped.
         for secret in sent:
-            for written in (secret, repr(secret)[1:-1], json.dumps(secret)[1:-1]):
+            # Whole, and line by line: a refusal may quote the one line of a key it stopped at.
+            parts = [line for line in secret.splitlines() if len(line) >= _A_PART]
+            for written in (secret, repr(secret)[1:-1], json.dumps(secret)[1:-1], *parts):
                 said = said.replace(written, "***")
         if exc.status == 403:
             change.unchecked.append(f"{what}: the key may not ask ({said})")
@@ -245,7 +249,7 @@ def _connection(
         if setting in secrets or setting in kept:
             continue
         old, new = _set(was["config"].get(setting)), _set(spec["config"].get(setting))
-        if old != new:
+        if not _same(old, new):
             differences.append(Difference(f"config.{setting}", old, new))
             # A setting only a role it no longer has declared (Azure SQL's page_size) goes with
             # the role, and is none of the settings the API compares.
@@ -258,7 +262,7 @@ def _connection(
         old, new = was.get(setting), spec.get(setting)
         if setting == "access_roles":
             old, new = (sorted(set(value)) if value is not None else None for value in (old, new))
-        if old != new:
+        if not _same(old, new):
             differences.append(Difference(setting, old, new))
     _status(document, stored, change)
     change.action = _action(differences)
@@ -297,6 +301,15 @@ def _connection(
             said += "; rows the new source lacks are deleted from the destination"
         change.checks.append(said)
     change.checks += (answer or {}).get("warnings") or []
+
+
+def _same(old: Any, new: Any) -> bool:
+    # As the API would read them, not as Python compares them: 900 is not 900.0 nor 1 True there,
+    # and it refuses the wrong one. Taken for the same, a file would plan as unchanged.
+    try:
+        return json.dumps(old, sort_keys=True) == json.dumps(new, sort_keys=True)
+    except (TypeError, ValueError):
+        return bool(old == new)
 
 
 def _set(value: Any) -> Any:
@@ -358,13 +371,13 @@ def _pipeline_differences(
     replace = False
     for setting in (*_ENDS, *export.PIPELINE_SETTINGS):
         if setting not in ("read_config", "schedule_config"):
-            if old[setting] != new[setting]:
+            if not _same(old[setting], new[setting]):
                 differences.append(Difference(setting, old[setting], new[setting]))
                 replace = replace or setting in _FIXED
             continue
         for key in dict.fromkeys([*old[setting], *new[setting]]):
             before, after = old[setting].get(key), new[setting].get(key)
-            if before == after and (key in old[setting]) == (key in new[setting]):
+            if _same(before, after) and (key in old[setting]) == (key in new[setting]):
                 continue
             if setting != "read_config" or key not in ("namespace", "options"):
                 differences.append(Difference(f"{setting}.{key}", before, after))
@@ -386,7 +399,7 @@ def _pipeline_differences(
             before, after = before or {}, after or {}
             if not keeps:
                 for option in dict.fromkeys([*before, *after]):
-                    if before.get(option) != after.get(option):
+                    if not _same(before.get(option), after.get(option)):
                         differences.append(
                             Difference(f"read_config.options.{option}", before.get(option), after.get(option))
                         )
@@ -396,14 +409,14 @@ def _pipeline_differences(
             fixed_after = {o: v for o, v in after.items() if o not in editable}
             # Options an edit may change are merged over the stored ones, and with any of those
             # the fixed ones may be left out; with none, what is written must be what is stored.
-            if fixed_after != fixed_before and (fixed_after or not editable):
+            if not _same(fixed_after, fixed_before) and (fixed_after or not editable):
                 for option in dict.fromkeys([*fixed_before, *fixed_after]):
                     was, now = fixed_before.get(option), fixed_after.get(option)
-                    if was != now:
+                    if not _same(was, now):
                         differences.append(Difference(f"read_config.options.{option}", was, now))
                 replace = True
             for option, now in after.items():
-                if option in editable and before.get(option) != now:
+                if option in editable and not _same(before.get(option), now):
                     differences.append(Difference(f"read_config.options.{option}", before.get(option), now))
     return differences, replace
 
