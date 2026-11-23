@@ -2,6 +2,7 @@ import struct
 from datetime import datetime, timedelta, timezone
 from typing import cast
 
+from ferryman.connectors.base import FAILED, NOT_CHECKED, PASSED, AccessCheck
 from ferryman.connectors.endpoints import CONNECT_TIMEOUT_SECONDS
 from ferryman.errors import PipelineConfigError
 
@@ -116,3 +117,93 @@ def open_connection(config: dict, cloud_token: str | None):
     conn = pyodbc.connect(_build_connection_string(config, by_token=by_token), timeout=CONNECT_TIMEOUT_SECONDS, **token)
     conn.add_output_converter(_SQL_SS_TIMESTAMPOFFSET, _datetimeoffset)
     return conn
+
+
+def schema_access(cursor, schema: str | None, *, create: bool) -> list[AccessCheck]:
+    # What the connected user may do in the connection's schema (#288), from HAS_PERMS_BY_NAME and
+    # the catalog: reading its tables (a source) or creating tables in it (a destination, `create`).
+    # Asks only. SQL Server shows a user only the objects it holds some right on, so a schema it may
+    # read nothing in looks empty to it.
+    if not schema:
+        return [
+            AccessCheck(
+                "May use its schema",
+                NOT_CHECKED,
+                "No schema is set: what it may do in one is checked when a pipeline names it.",
+            )
+        ]
+    name = _qi(schema)
+    cursor.execute(
+        "SELECT USER_NAME(), SCHEMA_ID(?), HAS_PERMS_BY_NAME(?, 'SCHEMA', 'SELECT'), "
+        "HAS_PERMS_BY_NAME(?, 'SCHEMA', 'ALTER'), HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', 'CREATE TABLE'), "
+        "(SELECT COUNT(*) FROM sys.objects WHERE schema_id = SCHEMA_ID(?) AND type IN ('U', 'V')), "
+        # Seeing a table is not reading it: any right on it shows it. Asked of each one.
+        # Or of any of its columns: a pipeline copies the columns it is granted.
+        "(SELECT COUNT(*) FROM sys.objects o WHERE o.schema_id = SCHEMA_ID(?) AND o.type IN ('U', 'V') AND ("
+        "HAS_PERMS_BY_NAME(QUOTENAME(SCHEMA_NAME(o.schema_id)) + '.' + QUOTENAME(o.name), 'OBJECT', 'SELECT') = 1 "
+        "OR EXISTS (SELECT 1 FROM sys.columns c WHERE c.object_id = o.object_id AND HAS_PERMS_BY_NAME("
+        "QUOTENAME(SCHEMA_NAME(o.schema_id)) + '.' + QUOTENAME(o.name), 'OBJECT', 'SELECT', c.name, 'COLUMN') = 1))), "
+        "HAS_PERMS_BY_NAME(?, 'SCHEMA', 'INSERT'), HAS_PERMS_BY_NAME(?, 'SCHEMA', 'UPDATE'), "
+        "HAS_PERMS_BY_NAME(?, 'SCHEMA', 'DELETE')",
+        schema,
+        name,
+        name,
+        schema,
+        schema,
+        name,
+        name,
+        name,
+    )
+    (user, schema_id, may_read, may_alter, may_create, visible, readable, may_insert, may_update, may_delete) = (
+        cursor.fetchone()
+    )
+    who = _qi(user)
+    if create:
+        check = f"May create tables in schema {schema}"
+        if schema_id is None:
+            return [AccessCheck(check, FAILED, f"Schema {schema} does not exist in this database.")]
+        if may_create and may_alter:
+            # A table made in a schema belongs to the schema's owner, not to who made it: the
+            # rights to fill and merge it are asked for themselves.
+            data = f"May read and write tables in schema {schema}"
+            held = {"SELECT": may_read, "INSERT": may_insert, "UPDATE": may_update, "DELETE": may_delete}
+            missing = ", ".join(right for right, has in held.items() if not has)
+            if not missing:
+                return [AccessCheck(check, PASSED), AccessCheck(data, PASSED)]
+            return [
+                AccessCheck(check, PASSED),
+                AccessCheck(
+                    data,
+                    FAILED,
+                    f"{user} has no {missing} on schema {schema}.",
+                    f"GRANT {missing} ON SCHEMA::{name} TO {who};",
+                ),
+            ]
+        table, alter = f"GRANT CREATE TABLE TO {who};", f"GRANT ALTER ON SCHEMA::{name} TO {who};"
+        if not may_create and not may_alter:
+            detail, fix = (
+                f"{user} has neither CREATE TABLE in the database nor ALTER on schema {schema}.",
+                f"{table} {alter}",
+            )
+        elif not may_create:
+            detail, fix = f"{user} has no CREATE TABLE in the database.", table
+        else:
+            detail, fix = f"{user} has no ALTER on schema {schema}.", alter
+        return [AccessCheck(check, FAILED, detail, fix)]
+    check = f"May read the tables in schema {schema}"
+    grant = f"GRANT SELECT ON SCHEMA::{name} TO {who};"
+    # Each table it sees is asked: a DENY on a table outweighs a GRANT on its schema. The schema's
+    # own right decides only where there is no table to ask about.
+    if may_read and readable == visible:
+        return [AccessCheck(check, PASSED)]
+    if readable:
+        tables = "1 table" if readable == 1 else f"{readable:,} tables"
+        return [AccessCheck(check, PASSED, f"{user} may read {tables} in schema {schema}.")]
+    if visible:
+        tables = "the 1 table" if visible == 1 else f"any of the {visible:,} tables"
+        return [AccessCheck(check, FAILED, f"{user} may not read {tables} it sees in schema {schema}.", grant)]
+    if schema_id is None:
+        return [AccessCheck(check, FAILED, f"Schema {schema} does not exist in this database.")]
+    return [
+        AccessCheck(check, FAILED, f"{user} sees no table in schema {schema}: it holds no right to read there.", grant)
+    ]

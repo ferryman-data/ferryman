@@ -20,8 +20,15 @@ for (const role of ['Source', 'Destination', 'Both'] as const) {
 
     await expect(page.getByRole('heading', { level: 1, name: 'Connections' })).toBeVisible()
     const row = page.getByRole('row').filter({ hasText: name })
+    // Created only because its check passed (#288); Test shows the same checks.
     await row.getByRole('button', { name: `Test ${name}` }).click()
-    await expect(page.getByText(`${name}: connected`)).toBeVisible()
+    const dialog = page.getByRole('dialog', { name: `Test ${name}` })
+    await expect(dialog.getByRole('status')).toHaveText('Every check passed.')
+    await expect(dialog.getByRole('list', { name: 'Checks' })).toContainText('Connects')
+    await expect(dialog.getByRole('list', { name: 'Checks' })).toContainText(
+      role === 'Destination' ? 'May create tables in schema dst' : 'May read the tables in schema src',
+    )
+    await dialog.getByRole('button', { name: 'Close' }).click()
   })
 }
 
@@ -129,4 +136,65 @@ test('a restricted connection with a limit still shows its name beside both tags
   const shown = await row.getByRole('link', { name }).boundingBox()
   expect(shown!.width).toBeGreaterThan(100)
   await expect(page.getByText(/^At most N at once: /)).toBeVisible()
+})
+
+test('a connection that does not connect is not created, and is once it is corrected', async ({
+  page,
+  baseURL,
+}) => {
+  const api = await apiAs(baseURL!)
+  const name = uid('e2e-checked')
+  await signIn(page)
+  await page.goto('/connections/new')
+  await page.getByRole('button', { name: /PostgreSQL/ }).click()
+  await page.getByRole('textbox', { name: 'Name' }).fill(name)
+  await page.getByRole('textbox', { name: 'Host' }).fill(DEMO_DB.host)
+  await page.getByRole('spinbutton', { name: 'Port' }).fill(String(DEMO_DB.port))
+  await page.getByRole('textbox', { name: 'Database' }).fill(DEMO_DB.database)
+  await page.getByRole('textbox', { name: 'Schema' }).fill('src')
+  await page.getByRole('radio', { name: 'disable' }).check()
+  await page.getByRole('textbox', { name: 'User' }).fill(DEMO_DB.user)
+  await page.getByRole('textbox', { name: 'Password' }).fill('not-the-password')
+  await page.getByRole('button', { name: 'Create connection' }).click()
+
+  const dialog = page.getByRole('dialog', { name: 'Check connection' })
+  await expect(dialog.getByRole('status')).toHaveText('A check failed.')
+  await expect(dialog.getByRole('list', { name: 'Checks' })).toContainText('password authentication failed')
+  await expect(dialog.getByRole('button', { name: 'Create connection' })).toBeDisabled()
+  const listed = await (await api.get('connections')).json()
+  expect(listed.some((c: { name: string }) => c.name === name)).toBe(false)
+
+  // Back in the form, as it was typed: only the password is corrected.
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(page.getByRole('textbox', { name: 'Host' })).toHaveValue(DEMO_DB.host)
+  await page.getByRole('textbox', { name: 'Password' }).fill(DEMO_DB.password)
+  await page.getByRole('button', { name: 'Create connection' }).click()
+
+  await expect(page.getByRole('heading', { level: 1, name: 'Connections' })).toBeVisible()
+  await expect(page.getByRole('row').filter({ hasText: name })).toBeVisible()
+})
+
+test('a schema the user may not use is said in the check, with nothing saved', async ({ page, baseURL }) => {
+  const api = await apiAs(baseURL!)
+  const name = uid('e2e-no-schema')
+  await signIn(page)
+  await page.goto('/connections/new')
+  await page.getByRole('button', { name: /PostgreSQL/ }).click()
+  await page.getByRole('textbox', { name: 'Name' }).fill(name)
+  await page.getByRole('textbox', { name: 'Host' }).fill(DEMO_DB.host)
+  await page.getByRole('spinbutton', { name: 'Port' }).fill(String(DEMO_DB.port))
+  await page.getByRole('textbox', { name: 'Database' }).fill(DEMO_DB.database)
+  await page.getByRole('textbox', { name: 'Schema' }).fill('no_such_schema')
+  await page.getByRole('radio', { name: 'disable' }).check()
+  await page.getByRole('textbox', { name: 'User' }).fill(DEMO_DB.user)
+  await page.getByRole('textbox', { name: 'Password' }).fill(DEMO_DB.password)
+  await page.getByRole('button', { name: 'Create connection' }).click()
+
+  const dialog = page.getByRole('dialog', { name: 'Check connection' })
+  await expect(dialog.getByRole('list', { name: 'Checks' })).toContainText(
+    'Schema no_such_schema does not exist in this database.',
+  )
+  await expect(dialog.getByRole('button', { name: 'Create connection' })).toBeDisabled()
+  const listed = await (await api.get('connections')).json()
+  expect(listed.some((c: { name: string }) => c.name === name)).toBe(false)
 })

@@ -25,7 +25,7 @@ from ferryman.api.routes.restarts import router as restarts_router
 from ferryman.api.routes.roles import router as roles_router
 from ferryman.api.routes.runs import router as runs_router
 from ferryman.api.routes.users import router as users_router
-from ferryman.api.throttle import KeyRateLimit, LoginThrottle
+from ferryman.api.throttle import CONNECTION_CHECKS_PER_MINUTE, KeyRateLimit, LoginThrottle
 from ferryman.config import Settings
 from ferryman.db.session import build_engine, build_session_factory
 from ferryman.ops import database_reachable
@@ -89,6 +89,9 @@ def create_app(
     app.state.fernet = build_fernet(key)  # secret store; None until configured
     app.state.login_throttle = LoginThrottle()
     app.state.key_rate_limit = KeyRateLimit(settings.api_key_rate_limit)
+    # Checks of a connection before it is saved (#288), per caller: each connects to a host the
+    # caller typed.
+    app.state.check_rate_limit = KeyRateLimit(CONNECTION_CHECKS_PER_MINUTE)
     app.state.sso = sso.provider_from(settings)
     app.state.password_emails = (
         frozenset(settings.password_sign_in_emails) if settings.password_sign_in_emails is not None else None

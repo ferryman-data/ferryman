@@ -1,6 +1,6 @@
 import { StrictMode } from 'react'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import ConnectionForm from './ConnectionForm'
 import { api, type Connection, type ConnectorCatalogEntry } from '../api/client'
 
@@ -49,6 +49,17 @@ const catalog: ConnectorCatalogEntry[] = [
     supported_strategies: ['FULL_LOAD'],
   },
 ]
+
+// Saving goes through the check first (#288). Here it passes, so a save follows at once, unless a
+// test says otherwise.
+const checkPasses = () =>
+  vi.spyOn(api, 'checkConnection').mockResolvedValue({
+    ok: true,
+    checks: [{ role: 'source', check: 'Connects', outcome: 'passed', detail: null, fix: null }],
+  })
+beforeEach(() => {
+  checkPasses()
+})
 
 function pick(cat: ConnectorCatalogEntry[], connectorName: string) {
   const r = render(<ConnectionForm catalog={cat} onCreated={() => {}} onCancel={() => {}} />)
@@ -430,6 +441,9 @@ describe('ConnectionForm edit keeps a stored secret only while settings are unch
     expect(update).toHaveBeenCalledTimes(1)
     expect(update.mock.calls[0][2]).toEqual({ dryRun: true })
     expect(onCreated).not.toHaveBeenCalled()
+    // The check comes first (#288); a change that restarts pipelines then waits for the button.
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save and restart' })).toBeEnabled())
+    expect(onCreated).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Save and restart' }))
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith(saved))
     expect(update).toHaveBeenCalledTimes(2)
@@ -444,6 +458,7 @@ describe('ConnectionForm edit keeps a stored secret only while settings are unch
     fireEvent.click(screen.getByText('Save changes'))
     await screen.findByRole('dialog', { name: 'Restart pipelines' })
     fireEvent.change(screen.getByDisplayValue('prod-pg'), { target: { value: 'typed-after' } })
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save and restart' })).toBeEnabled())
     fireEvent.click(screen.getByRole('button', { name: 'Save and restart' }))
     await waitFor(() => expect(update).toHaveBeenCalledTimes(2))
     expect(update.mock.calls[1][1].name).toBe(update.mock.calls[0][1].name)
@@ -503,6 +518,7 @@ describe('ConnectionForm edit keeps a stored secret only while settings are unch
     render(<ConnectionForm catalog={catalog} existing={existing} onCreated={() => {}} onCancel={() => {}} />)
     fireEvent.click(screen.getByText('Save changes'))
     await screen.findByRole('dialog', { name: 'Restart pipelines' })
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save and restart' })).toBeEnabled())
     fireEvent.click(screen.getByRole('button', { name: 'Save and restart' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('run in progress: orders')
     expect(screen.getByRole('dialog', { name: 'Restart pipelines' })).toBeInTheDocument()
@@ -1044,5 +1060,124 @@ describe('ConnectionForm runs at once', () => {
     await waitFor(() => expect(update).toHaveBeenCalledTimes(2))
     expect(update.mock.calls[0][1].max_concurrent_runs).toBeNull()
     expect(update.mock.calls[1][1].max_concurrent_runs).toBeNull()
+  })
+})
+
+describe('ConnectionForm, the check before a save', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  const fill = () => {
+    fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'pg' } })
+    fireEvent.change(screen.getByLabelText(/^Host/), { target: { value: 'db.internal' } })
+    fireEvent.change(screen.getByLabelText(/^Database/), { target: { value: 'app' } })
+    fireEvent.change(screen.getByLabelText(/^User/), { target: { value: 'u' } })
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 's3cret' } })
+  }
+  const failing = () =>
+    vi.spyOn(api, 'checkConnection').mockResolvedValue({
+      ok: false,
+      checks: [
+        {
+          role: 'source',
+          check: 'Connects',
+          outcome: 'failed',
+          detail: 'password authentication failed for user "u"',
+          fix: null,
+        },
+      ],
+    })
+  const stored: Connection = {
+    id: 'c1',
+    name: 'prod-pg',
+    roles: ['source'],
+    connector: 'postgres',
+    database_key: 'c1',
+    access_roles: null,
+    cloud_credential: null,
+    usable: true,
+    config: { host: 'h', dbname: 'd', user: 'u', password: 'kv:abc123' },
+  }
+
+  it('checks a new connection with what it would be created with, then creates it', async () => {
+    vi.spyOn(api, 'accessRoles').mockResolvedValue([])
+    const check = checkPasses()
+    const create = vi.spyOn(api, 'createConnection').mockResolvedValue({} as Connection)
+    pick(catalog, 'postgres')
+    fill()
+
+    fireEvent.submit(screen.getByRole('button', { name: 'Create connection' }).closest('form')!)
+
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1))
+    expect(check).toHaveBeenCalledTimes(1)
+    expect(check.mock.calls[0][0]).toEqual({
+      connector: 'postgres',
+      roles: ['source'],
+      config: { host: 'db.internal', dbname: 'app', user: 'u', password: 's3cret' },
+    })
+    expect(create.mock.calls[0][0].config).toEqual(check.mock.calls[0][0].config)
+  })
+
+  it('creates nothing when the check fails, and keeps what was typed', async () => {
+    vi.spyOn(api, 'accessRoles').mockResolvedValue([])
+    failing()
+    const create = vi.spyOn(api, 'createConnection').mockResolvedValue({} as Connection)
+    const onCreated = vi.fn()
+    render(<ConnectionForm catalog={catalog} onCreated={onCreated} onCancel={() => {}} />)
+    fireEvent.click(screen.getByRole('button', { name: 'PostgreSQL' }))
+    fill()
+
+    fireEvent.submit(screen.getByRole('button', { name: 'Create connection' }).closest('form')!)
+
+    const dialog = await screen.findByRole('dialog', { name: 'Check connection' })
+    expect(await within(dialog).findByText('password authentication failed for user "u"')).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Create connection' })).toBeDisabled()
+    expect(create).not.toHaveBeenCalled()
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.getByLabelText(/^Host/)).toHaveValue('db.internal')
+    expect(screen.getByLabelText('Password')).toHaveValue('s3cret')
+    expect(create).not.toHaveBeenCalled()
+    expect(onCreated).not.toHaveBeenCalled()
+  })
+
+  it('checks an edit against the connection it edits, after its dry run and before it saves', async () => {
+    vi.spyOn(api, 'accessRoles').mockResolvedValue([])
+    const order: string[] = []
+    const check = vi.spyOn(api, 'checkConnection').mockImplementation(async () => {
+      order.push('check')
+      return { ok: true, checks: [] }
+    })
+    vi.spyOn(api, 'updateConnection').mockImplementation(async (_id, _body, opts) => {
+      order.push(opts?.dryRun ? 'dry run' : 'save')
+      return { ...stored, restarted: [], warnings: [] }
+    })
+    render(<ConnectionForm catalog={catalog} existing={stored} onCreated={() => {}} onCancel={() => {}} />)
+    fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'renamed' } })
+
+    fireEvent.click(screen.getByText('Save changes'))
+
+    await waitFor(() => expect(order).toEqual(['dry run', 'check', 'save']))
+    expect(check.mock.calls[0][0]).toEqual({
+      connection_id: 'c1',
+      roles: ['source'],
+      config: { host: 'h', dbname: 'd', user: 'u', password: 'kv:abc123' },
+    })
+  })
+
+  it('saves no edit whose check failed', async () => {
+    vi.spyOn(api, 'accessRoles').mockResolvedValue([])
+    failing()
+    const update = vi
+      .spyOn(api, 'updateConnection')
+      .mockResolvedValue({ ...stored, restarted: [], warnings: [] })
+    render(<ConnectionForm catalog={catalog} existing={stored} onCreated={() => {}} onCancel={() => {}} />)
+
+    fireEvent.click(screen.getByText('Save changes'))
+
+    await screen.findByText('password authentication failed for user "u"')
+    // The dry run only: nothing was saved.
+    expect(update).toHaveBeenCalledTimes(1)
+    expect(update.mock.calls[0][2]).toEqual({ dryRun: true })
   })
 })

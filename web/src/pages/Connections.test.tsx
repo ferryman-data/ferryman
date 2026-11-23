@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { signInAs } from '../test/signIn'
 import { MemoryRouter } from 'react-router-dom'
 import Connections from './Connections'
-import { api, ApiError, type Connection, type ConnectorCatalogEntry } from '../api/client'
+import { api, ApiError, type Connection, type ConnectorCatalogEntry, type TestResult } from '../api/client'
 import { expectCardLabels } from '../test/cards'
 import { ToastProvider } from '../toast/ToastContext'
 
@@ -184,43 +184,83 @@ describe('Connections page', () => {
     await waitFor(() => expect(screen.getByText('No connections yet')).toBeInTheDocument())
   })
 
-  it('reports a passing connection test as a toast', async () => {
+  it('shows a test of a connection as its checks, in a dialog named for it', async () => {
     vi.spyOn(api, 'listConnections').mockResolvedValue([pg])
-    vi.spyOn(api, 'testConnection').mockResolvedValue({ ok: true, error: null })
-    renderPage()
-    await waitFor(() => expect(screen.getByText('localhost')).toBeInTheDocument())
-
-    fireEvent.click(screen.getByLabelText('Test localhost'))
-    expect(await screen.findByText('localhost: connected')).toBeInTheDocument()
-  })
-
-  it('reports a failing test with the server reason', async () => {
-    vi.spyOn(api, 'listConnections').mockResolvedValue([pg])
-    vi.spyOn(api, 'testConnection').mockResolvedValue({ ok: false, error: 'auth failed' })
-    renderPage()
-    await waitFor(() => expect(screen.getByText('localhost')).toBeInTheDocument())
-
-    fireEvent.click(screen.getByLabelText('Test localhost'))
-    expect(await screen.findByText('localhost: auth failed')).toBeInTheDocument()
-  })
-
-  it('shows a spinner and disables the button while testing', async () => {
-    vi.spyOn(api, 'listConnections').mockResolvedValue([pg])
-    let release: (v: { ok: boolean; error: null }) => void = () => {}
-    vi.spyOn(api, 'testConnection').mockImplementation(() => new Promise((r) => (release = r as never)))
-    renderPage()
-    await waitFor(() => expect(screen.getByText('localhost')).toBeInTheDocument())
-
-    fireEvent.click(screen.getByLabelText('Test localhost'))
-    await waitFor(() => {
-      const btn = screen.getByLabelText('Test localhost')
-      expect(btn).toBeDisabled()
-      expect(btn.className).toContain('busy')
-      expect(btn.querySelector('.spinner')).toBeTruthy()
+    const test = vi.spyOn(api, 'testConnection').mockResolvedValue({
+      ok: true,
+      error: null,
+      checks: [
+        { role: 'source', check: 'Connects', outcome: 'passed', detail: null, fix: null },
+        { role: 'source', check: 'May use schema src', outcome: 'passed', detail: null, fix: null },
+      ],
     })
+    renderPage()
+    await waitFor(() => expect(screen.getByText('localhost')).toBeInTheDocument())
 
-    release({ ok: true, error: null })
-    await waitFor(() => expect(screen.getByLabelText('Test localhost')).toBeEnabled())
+    fireEvent.click(screen.getByLabelText('Test localhost'))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Test localhost' })
+    expect(await within(dialog).findByText('May use schema src')).toBeInTheDocument()
+    expect(within(dialog).getByRole('status')).toHaveTextContent('Every check passed.')
+    expect(test).toHaveBeenCalledWith('c1')
+    // Nothing to save: only a Close.
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  it('shows what failed in a test, with why and the fix', async () => {
+    vi.spyOn(api, 'listConnections').mockResolvedValue([pg])
+    vi.spyOn(api, 'testConnection').mockResolvedValue({
+      ok: false,
+      error: 'May use schema src: app has no USAGE on schema src.',
+      checks: [
+        { role: 'source', check: 'Connects', outcome: 'passed', detail: null, fix: null },
+        {
+          role: 'source',
+          check: 'May use schema src',
+          outcome: 'failed',
+          detail: 'app has no USAGE on schema src.',
+          fix: 'GRANT USAGE ON SCHEMA "src" TO "app";',
+        },
+      ],
+    })
+    renderPage()
+    await waitFor(() => expect(screen.getByText('localhost')).toBeInTheDocument())
+
+    fireEvent.click(screen.getByLabelText('Test localhost'))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Test localhost' })
+    expect(await within(dialog).findByText('app has no USAGE on schema src.')).toBeInTheDocument()
+    expect(within(dialog).getByText('GRANT USAGE ON SCHEMA "src" TO "app";')).toBeInTheDocument()
+  })
+
+  it('says so in the dialog when the test could not be asked for', async () => {
+    vi.spyOn(api, 'listConnections').mockResolvedValue([pg])
+    vi.spyOn(api, 'testConnection').mockRejectedValue(new Error('gateway timeout'))
+    renderPage()
+    await waitFor(() => expect(screen.getByText('localhost')).toBeInTheDocument())
+
+    fireEvent.click(screen.getByLabelText('Test localhost'))
+
+    expect(await within(await screen.findByRole('dialog')).findByRole('alert')).toHaveTextContent(
+      'gateway timeout',
+    )
+  })
+
+  it('says it is checking while a test is out', async () => {
+    // The dialog, open over the list, is what says a test is running: the button had a spinner.
+    vi.spyOn(api, 'listConnections').mockResolvedValue([pg])
+    let release: (v: TestResult) => void = () => {}
+    vi.spyOn(api, 'testConnection').mockImplementation(() => new Promise((r) => (release = r)))
+    renderPage()
+    await waitFor(() => expect(screen.getByText('localhost')).toBeInTheDocument())
+
+    fireEvent.click(screen.getByLabelText('Test localhost'))
+    const dialog = await screen.findByRole('dialog', { name: 'Test localhost' })
+    expect(within(dialog).getByRole('status')).toHaveTextContent('Checking the connection…')
+
+    release({ ok: true, error: null, checks: [] })
+    await waitFor(() => expect(within(dialog).getByRole('status')).toHaveTextContent('Every check passed.'))
   })
 
   it('confirms before deleting, and only deletes on confirm', async () => {
@@ -424,5 +464,111 @@ describe('Connections page access', () => {
     renderPage()
     await screen.findByText('localhost')
     expect(screen.queryByText(/^Restricted:/)).toBeNull()
+  })
+})
+
+describe('Connections page, a connection’s state', () => {
+  const two = {
+    ...pg,
+    pipelines: [
+      { id: 'p1', name: 'orders' },
+      { id: 'p2', name: 'users' },
+    ],
+  }
+
+  it('says nothing of an active connection and tags a paused or disabled one', async () => {
+    vi.spyOn(api, 'listConnections').mockResolvedValue([
+      pg,
+      { ...pg, id: 'c7', name: 'held', status: 'PAUSED' },
+      { ...pg, id: 'c8', name: 'off', status: 'DISABLED' },
+    ])
+    renderPage()
+    expect((await screen.findByText('held')).closest('tr')).toHaveTextContent('Paused')
+    expect(screen.getByText('off').closest('tr')).toHaveTextContent('Disabled')
+    const active = screen.getByText('localhost').closest('tr')!
+    expect(active).not.toHaveTextContent('Paused')
+    expect(active).not.toHaveTextContent('Disabled')
+  })
+
+  it('pauses a connection only once it is confirmed, saying what that stops', async () => {
+    vi.spyOn(api, 'listConnections').mockResolvedValue([two])
+    const set = vi.spyOn(api, 'setConnectionStatus').mockResolvedValue({ ...two, status: 'PAUSED' })
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Pause localhost' }))
+
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog).toHaveTextContent('Nothing will run through localhost until it is resumed')
+    expect(dialog).toHaveTextContent('Runs in progress finish, and queued runs wait')
+    expect(dialog).toHaveTextContent('2 pipelines use it')
+    expect(set).not.toHaveBeenCalled()
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Pause connection' }))
+    await waitFor(() => expect(set).toHaveBeenCalledWith('c1', 'pause'))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  it('disables a connection, saying no pipeline can then be created on it', async () => {
+    vi.spyOn(api, 'listConnections').mockResolvedValue([two])
+    const set = vi.spyOn(api, 'setConnectionStatus').mockResolvedValue({ ...two, status: 'DISABLED' })
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Disable localhost' }))
+
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog).toHaveTextContent('no pipeline can be created on it')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Disable connection' }))
+    await waitFor(() => expect(set).toHaveBeenCalledWith('c1', 'disable'))
+  })
+
+  it('offers Resume for a paused connection, saying what will queue', async () => {
+    vi.spyOn(api, 'listConnections').mockResolvedValue([{ ...two, status: 'PAUSED', max_concurrent_runs: 2 }])
+    const set = vi.spyOn(api, 'setConnectionStatus').mockResolvedValue({ ...two, status: 'ACTIVE' })
+    renderPage()
+    expect(await screen.findByRole('button', { name: 'Resume localhost' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Pause localhost' })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Resume localhost' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog).toHaveTextContent('Pipelines that are due are queued at once')
+    expect(dialog).toHaveTextContent('at most 2 at a time')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Resume connection' }))
+    await waitFor(() => expect(set).toHaveBeenCalledWith('c1', 'resume'))
+  })
+
+  it('offers Enable, and no Pause, for a disabled connection', async () => {
+    vi.spyOn(api, 'listConnections').mockResolvedValue([{ ...two, status: 'DISABLED' }])
+    const set = vi.spyOn(api, 'setConnectionStatus').mockResolvedValue({ ...two, status: 'ACTIVE' })
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Enable localhost' }))
+    expect(screen.queryByRole('button', { name: /^(Pause|Resume) localhost/ })).toBeNull()
+
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Enable connection' }))
+    await waitFor(() => expect(set).toHaveBeenCalledWith('c1', 'enable'))
+  })
+
+  it('keeps the dialog open with the server’s words when the change is refused', async () => {
+    vi.spyOn(api, 'listConnections').mockResolvedValue([two])
+    vi.spyOn(api, 'setConnectionStatus').mockRejectedValue(new Error('Cannot pause a disabled connection'))
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Pause localhost' }))
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Pause connection' }))
+
+    expect(await within(dialog).findByText('Cannot pause a disabled connection')).toBeInTheDocument()
+  })
+
+  it('offers none of it to someone who may not edit connections', async () => {
+    signInAs(['connections:view', 'connections:use', 'pipelines:operate'])
+    vi.spyOn(api, 'listConnections').mockResolvedValue([pg])
+    renderPage()
+    await screen.findByText('localhost')
+    expect(screen.queryByRole('button', { name: /^(Pause|Disable) localhost/ })).toBeNull()
+  })
+
+  it('nor for a restricted connection the user may not use', async () => {
+    vi.spyOn(api, 'listConnections').mockResolvedValue([{ ...pg, access_roles: [], usable: false }])
+    renderPage()
+    await screen.findByText('localhost')
+    expect(screen.queryByRole('button', { name: /^(Pause|Disable) localhost/ })).toBeNull()
   })
 })

@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { api, type Pipeline } from '../api/client'
 import { useToast } from '../toast/ToastContext'
-import { DisableIcon, EnableIcon } from './ActionIcons'
+import { DisableIcon, EnableIcon, PauseIcon, ResumeIcon } from './ActionIcons'
 import DeleteButton from './DeleteButton'
 import Tooltip from './Tooltip'
 import ConfirmDialog from './ConfirmDialog'
@@ -27,18 +27,6 @@ const RunIcon = () => (
   </svg>
 )
 
-const PauseIcon = () => (
-  <svg viewBox="0 0 24 24" aria-hidden="true">
-    <path d="M9.5 7.5v9M14.5 7.5v9" />
-  </svg>
-)
-
-const ResumeIcon = () => (
-  <svg viewBox="0 0 24 24" aria-hidden="true">
-    <path d="M8.5 6.5 17.5 12l-9 5.5z" fill="currentColor" stroke="none" />
-  </svg>
-)
-
 export default function PipelineActions({ pipeline, onChanged, onDeleted, labeled, children }: Props) {
   const [busy, setBusy] = useState(false)
   const [confirming, setConfirming] = useState(false)
@@ -54,6 +42,12 @@ export default function PipelineActions({ pipeline, onChanged, onDeleted, labele
   // Disabled is a hard stop, so state the rule in the UI rather than letting the
   // user click into the server's 409.
   const blocked = disabled ? 'Pipeline is disabled' : undefined
+  // A run, by hand too, needs both its connections active (#484). Its own schedule is still its
+  // own to pause or resume.
+  const held = pipeline.held_by
+  const runBlocked =
+    blocked ??
+    (held ? `${held.connection_name} is ${held.state.toLowerCase()}: nothing runs through it` : undefined)
 
   // The server is the single guard for "a run is already in progress" — that state is
   // live and would go stale if mirrored into a disabled button here.
@@ -108,7 +102,7 @@ export default function PipelineActions({ pipeline, onChanged, onDeleted, labele
         {canOperate && (
           <>
             {!labeled && (
-              <Tooltip text="Run now" reason={blocked}>
+              <Tooltip text="Run now" reason={runBlocked}>
                 <button
                   type="button"
                   className="btn-icon act-run"
@@ -170,8 +164,8 @@ export default function PipelineActions({ pipeline, onChanged, onDeleted, labele
         {labeled &&
           canOperate &&
           // Its name is on it, so it takes a tooltip only to say why it can't run.
-          (blocked ? (
-            <Tooltip text="Run now" reason={blocked}>
+          (runBlocked ? (
+            <Tooltip text="Run now" reason={runBlocked}>
               {runNow}
             </Tooltip>
           ) : (

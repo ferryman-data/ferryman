@@ -7,6 +7,9 @@ import FormSkeleton from '../components/FormSkeleton'
 import PageState from '../components/PageState'
 import { loadFailed } from '../lib/errors'
 import { useToast } from '../toast/ToastContext'
+import { useCan } from '../auth/permissions'
+import ConnectionStateActions from '../components/ConnectionStateActions'
+import { pipelineStatusClass, statusLabel } from '../lib/runs'
 
 // Keyed on the id: a reused instance kept the previous connection (and its error) on screen.
 export default function ConnectionEdit() {
@@ -17,6 +20,7 @@ export default function ConnectionEdit() {
 function ConnectionEditPage({ id }: { id: string | undefined }) {
   const navigate = useNavigate()
   const toast = useToast()
+  const can = useCan()
   const [catalog, setCatalog] = useState<ConnectorCatalogEntry[] | null>(null)
   const [existing, setExisting] = useState<Connection | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -55,7 +59,19 @@ function ConnectionEditPage({ id }: { id: string | undefined }) {
               { label: 'Edit' },
             ]}
           />
+          {/* Its own state, said where it is edited: the page someone repointing a paused
+              connection is on (#484). */}
+          {existing.status && existing.status !== 'ACTIVE' && (
+            <span className="subtitle">
+              <span className={pipelineStatusClass(existing.status)}>{statusLabel(existing.status)}</span>
+            </span>
+          )}
         </div>
+        {can('connections:update') && existing.usable && (
+          <div className="row-actions">
+            <ConnectionStateActions connection={existing} onChanged={setExisting} />
+          </div>
+        )}
       </div>
       <ConnectionForm
         catalog={catalog}

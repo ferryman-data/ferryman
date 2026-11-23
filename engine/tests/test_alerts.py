@@ -427,6 +427,83 @@ def test_pausing_closes_an_sla_alert_without_a_word(session, tenant):
     assert [d.event for d in _deliveries(session)] == [SLA_MISSED]
 
 
+def _hold_connection(session, p, end, status):
+    from ferryman.db.models.connection import Connection
+    from ferryman.enums import ConnectionStatus
+
+    connection_id = p.source_config_id if end == "source" else p.destination_config_id
+    session.get(Connection, connection_id).status = ConnectionStatus(status)
+    session.commit()
+
+
+@pytest.mark.parametrize("end", ["source", "destination"])
+@pytest.mark.parametrize("status", ["PAUSED", "DISABLED"])
+def test_no_sla_alert_is_raised_while_a_connection_holds_the_pipeline(end, status, session, tenant):
+    # Someone paused or disabled the connection, and knows: a maintenance window is not lateness (#484).
+    p = _sla_pipeline(session, tenant, sla=3600)
+    _channel(session, tenant)
+    _success(session, p, minutes_ago=200)
+    _hold_connection(session, p, end, status)
+
+    check_sla(session)
+
+    assert _deliveries(session) == []
+    session.expire_all()
+    assert session.get(Pipeline, p.id).alert_sla_at is None
+
+
+def test_holding_a_connection_closes_an_open_sla_alert_without_a_word(session, tenant):
+    p = _sla_pipeline(session, tenant, sla=3600)
+    _channel(session, tenant)
+    _success(session, p, minutes_ago=200)
+    check_sla(session)
+    _hold_connection(session, p, "destination", "PAUSED")
+
+    check_sla(session)
+
+    session.expire_all()
+    assert session.get(Pipeline, p.id).alert_sla_at is None
+    assert [d.event for d in _deliveries(session)] == [SLA_MISSED]
+
+
+def test_a_pipeline_back_from_a_held_connection_is_not_late_until_its_sla_has_passed_again(session, tenant):
+    # What resuming the connection does to it (api/connections.set_status): its SLA counts from then.
+    p = _sla_pipeline(session, tenant, sla=3600)
+    _channel(session, tenant)
+    _success(session, p, minutes_ago=600)
+    _hold_connection(session, p, "source", "PAUSED")
+    check_sla(session)
+    _hold_connection(session, p, "source", "ACTIVE")
+    session.execute(sa.update(Pipeline).where(Pipeline.id == p.id).values(sla_since=datetime.now(timezone.utc)))
+    session.commit()
+
+    check_sla(session)
+
+    assert _deliveries(session) == []
+
+
+def test_the_alert_is_not_raised_if_the_connection_is_held_as_the_check_writes_it(session, tenant, mocker):
+    # The check read the pipeline as late, and the connection was paused before it wrote.
+    from ferryman import alerts
+
+    p = _sla_pipeline(session, tenant, sla=3600)
+    _channel(session, tenant)
+    _success(session, p, minutes_ago=200)
+    real = alerts._check_one_sla
+
+    def paused_meanwhile(session_, row, now):
+        _hold_connection(session, p, "source", "PAUSED")
+        return real(session_, row, now)
+
+    mocker.patch.object(alerts, "_check_one_sla", paused_meanwhile)
+
+    check_sla(session)
+
+    assert _deliveries(session) == []
+    session.expire_all()
+    assert session.get(Pipeline, p.id).alert_sla_at is None
+
+
 def test_a_pipeline_back_from_a_long_pause_is_not_late_until_its_sla_has_passed_again(session, tenant):
     # #252: measured from its last success alone, a pipeline resumed after a day sent "missed its
     # SLA" within a minute, then "within its SLA again" when its first run finished.

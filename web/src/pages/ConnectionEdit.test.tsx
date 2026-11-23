@@ -1,9 +1,15 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { signInAs } from '../test/signIn'
 import { api, type Connection, type ConnectionUpdated } from '../api/client'
 import { ToastProvider } from '../toast/ToastContext'
 import ConnectionEdit from './ConnectionEdit'
+
+// The page reads who is signed in: its pause and disable actions are for whoever may edit.
+beforeEach(() => {
+  signInAs('ADMIN')
+})
 
 const navigate = vi.fn()
 vi.mock('react-router-dom', async (orig) => {

@@ -73,6 +73,14 @@ class PipelineStatus(str, enum.Enum):
     DISABLED = "DISABLED"
 
 
+class ConnectionStatus(str, enum.Enum):
+    # A connection's own state (#484). Not ACTIVE: nothing runs through it, whatever its pipelines'
+    # own statuses say. DISABLED: no pipeline can be created on it either.
+    ACTIVE = "ACTIVE"
+    PAUSED = "PAUSED"
+    DISABLED = "DISABLED"
+
+
 class RunStatus(str, enum.Enum):
     QUEUED = "QUEUED"
     CLAIMED = "CLAIMED"

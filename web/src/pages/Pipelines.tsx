@@ -321,8 +321,18 @@ export default function Pipelines() {
                           {p.name}
                         </Link>
                       </FullText>
-                      {p.status !== 'ACTIVE' && (
+                      {p.status !== 'ACTIVE' ? (
                         <span className={pipelineStatusClass(p.status)}>{statusLabel(p.status)}</span>
+                      ) : (
+                        // Active itself, and held: its connection is paused or disabled (#484).
+                        p.held_by && (
+                          <>
+                            <span className={pipelineStatusClass(p.held_by.state)}>
+                              {statusLabel(p.held_by.state)}
+                            </span>
+                            <span className="muted small">by {p.held_by.connection_name}</span>
+                          </>
+                        )
                       )}
                     </span>
                   </td>

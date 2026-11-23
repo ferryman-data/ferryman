@@ -7,6 +7,7 @@ from prometheus_client import Counter, Gauge
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from ferryman.connection_state import run_is_held
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.run_claim import RunClaim
 from ferryman.db.session import rows_changed
@@ -97,7 +98,9 @@ class BatchWorker:
             token = uuid.uuid4()
             result = self._session.execute(
                 sa.update(PipelineRun)
-                .where(PipelineRun.id == run_id, PipelineRun.status == RunStatus.QUEUED)
+                # Its connections active as this statement sees them: a pause that commits after
+                # it finds a run that started just before, and that run finishes.
+                .where(PipelineRun.id == run_id, PipelineRun.status == RunStatus.QUEUED, ~run_is_held())
                 .values(status=RunStatus.CLAIMED, worker_id=self._worker_id, claim_token=token)
             )
             if rows_changed(result) != 1:

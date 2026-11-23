@@ -6,6 +6,11 @@
   - A run that needs two limited connections can be passed over by newer runs that need only one of them ([operating notes](./operations.md)).
   - A pipeline's page, the Catalog and Data flow show a held-back run as queued; the run itself, in a runs list, says what it waits on.
   - A canceled run, or one past its time limit, keeps its place until its worker has let go of the database, and for no longer than `FERRYMAN_STALE_CLAIM_THRESHOLD_SECONDS` (10 minutes by default) when the worker never does. A call that outlasts that still overlaps the run that takes its place: with the defaults, a PostgreSQL CDC read that is not interrupted and ends by its own deadline of 15 minutes. Raise the threshold to cover it. The limit bounds load; a hard cap on sessions belongs on the server.
+- **The check before a connection is saved:**
+  - It is made by the app. The API's own create and update save a connection unchecked, as a script that sets connections up ahead of their databases needs.
+  - PostgreSQL and SQL Server are asked what the user may do in the connection's schema. Snowflake is not asked what a role may create, and a Delta destination can't be asked whether it may write: both are shown as not checked. A Blob Storage or Cosmos DB source is checked by connecting, which reads it.
+  - A connection with no schema set is checked only for connecting: each pipeline names its schema later.
+  - Reading is asked of the schema's tables as a whole, not of the one table a pipeline will read.
 - **Rows per run:**
   - Each part reads the rows past where the last one stopped in cursor, then key, order. Without an index on the cursor column then the key, each part scans and sorts the rest of the table: a 100-million-row backfill in parts of one million reads the table about 50 times in all. SQL Server logs a warning when it finds no such index.
   - Rows with a NULL cursor come last on PostgreSQL and first on SQL Server, where each one's index puts them. They are read on every run, as without a cap, so many of them make every run a backfill of their own.

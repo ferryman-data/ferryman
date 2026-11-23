@@ -164,6 +164,24 @@ class ConnectionCreate(BaseModel):
     max_concurrent_runs: MaxConcurrentRuns | None = None
 
 
+class ConnectionCheck(BaseModel):
+    # What a save would send, to be checked and not saved (#288): a new connection's body, or an
+    # edit's with the connection it edits.
+    connection_id: uuid.UUID | None = None
+    # Needed for a new connection; an edit keeps its connector.
+    connector: str | None = None
+    # Needed for a new connection; omitted on an edit keeps the stored roles.
+    roles: list[ConnectionRole] | None = Field(default=None, min_length=1)
+    config: dict
+    cloud_credential_id: uuid.UUID | None = None
+
+    @model_validator(mode="after")
+    def _a_new_one_names_itself(self) -> "ConnectionCheck":
+        if self.connection_id is None and (self.connector is None or self.roles is None):
+            raise ValueError("A new connection's check needs its connector and roles")
+        return self
+
+
 class ConnectionUpdate(BaseModel):
     name: Name
     config: dict  # the connector is immutable; secret fields may be kv: refs (kept) or plaintext
@@ -206,6 +224,8 @@ class ConnectionOut(BaseModel):
     namespace: str | None = None
     access_roles: list[str] | None
     max_concurrent_runs: int | None = None
+    # ACTIVE, PAUSED or DISABLED: its own state, changed only by its four actions (#484).
+    status: str = "ACTIVE"
     cloud_credential: ConnectionCredentialOut | None
     usable: bool  # whether the caller may use it (connection_access.can_use)
     # The pipelines that read or write through it, by name. None when they were not looked up:
@@ -359,6 +379,13 @@ class LastRunOut(BaseModel):
     completed_at: str | None
 
 
+class HeldByOut(BaseModel):
+    connection_id: str
+    connection_name: str
+    # PAUSED or DISABLED.
+    state: str
+
+
 class NextRunOut(BaseModel):
     at: str
     attempt: int
@@ -455,6 +482,9 @@ class PipelineOut(BaseModel):
     status: str
     last_run: LastRunOut | None = None
     next_run: NextRunOut | None = None
+    # The connection that holds it, when one of its two is paused or disabled (#484): nothing
+    # runs for it, though its own status says nothing of that. Null when neither is.
+    held_by: HeldByOut | None = None
     reads_from: PlaceOut | None = None
     writes_to: PlaceOut | None = None
     restart: RestartOut | None = None
@@ -466,10 +496,13 @@ class RunPage(BaseModel):
 
 
 class WaitingOnOut(BaseModel):
-    # The connection is null for a caller who may not see pipelines; the limit is always given.
+    # The connection is null for a caller who may not see pipelines; the reason is always given.
     connection_id: str | None
     connection_name: str | None
-    limit: int
+    # The connection's limit on runs at once, when that is the reason; else null.
+    limit: int | None
+    # limit | paused | disabled: the connection is full, or held (#484).
+    reason: str
 
 
 class RunOut(BaseModel):
@@ -482,7 +515,8 @@ class RunOut(BaseModel):
     attempt: int
     # None when the run's attempt is past the pipeline's current limit (its retries lowered since).
     max_attempts: int | None
-    # FAILED runs only: exhausted | retried | pending | superseded | inactive.
+    # FAILED runs only: exhausted | retried | pending | superseded | inactive | held (its retry waits
+    # for a paused or disabled connection).
     retry: str | None
     next_attempt_at: str | None
     # A QUEUED run that is due and held back by a connection's limit on runs at once; else None.
@@ -510,6 +544,7 @@ class FlowPipelineOut(BaseModel):
     id: str
     name: str
     status: str
+    held_by: HeldByOut | None = None
     last_run: LastRunOut | None = None
     source_connection_id: str
     source_connection_name: str | None = None
@@ -603,9 +638,28 @@ class CatalogConnectorOut(BaseModel):
     cloud_needs: dict[str, str] | None = None
 
 
-class ConnectionTestOut(BaseModel):
+class AccessCheckOut(BaseModel):
+    # One thing a connection was checked for, as one of its roles (#288).
+    role: str
+    # "Connects", or what its credentials were asked about, in words.
+    check: str
+    # passed | failed | not_checked (the database can't be asked without changing it).
+    outcome: str
+    detail: str | None = None
+    # A statement that grants what a failed check lacks, where there is one.
+    fix: str | None = None
+
+
+class ConnectionCheckOut(BaseModel):
+    # False when any check failed. One that was not checked does not fail it.
     ok: bool
+    checks: list[AccessCheckOut]
+
+
+class ConnectionTestOut(ConnectionCheckOut):
+    # The first thing that failed, in a line: what Test always answered.
     error: str | None
+    checks: list[AccessCheckOut] = []
 
 
 class TakenStreamOut(BaseModel):

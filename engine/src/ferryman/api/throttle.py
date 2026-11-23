@@ -7,6 +7,9 @@ from collections import deque
 # sender memory no more than this, and the few guesses it frees elsewhere cost it thousands of
 # requests each.
 _MAX_KEYS = 10_000
+# The most checks of an unsaved connection one caller may ask for in a minute (#288): a person
+# correcting a form needs a handful, and each one connects somewhere the caller chose.
+CONNECTION_CHECKS_PER_MINUTE = 20
 
 
 class LoginThrottle:

@@ -5,7 +5,8 @@ import { api, type Connection, type ConnectorCatalogEntry } from '../api/client'
 import { useToast } from '../toast/ToastContext'
 import { loadFailed } from '../lib/errors'
 import DeleteButton from '../components/DeleteButton'
-import { SpinnerIcon, TestIcon } from '../components/TestIcons'
+import { TestIcon } from '../components/TestIcons'
+import ConnectionCheckDialog from '../components/ConnectionCheckDialog'
 import Tooltip, { FullText } from '../components/Tooltip'
 import ConfirmDialog from '../components/ConfirmDialog'
 import ConnectorIcon from '../components/ConnectorIcon'
@@ -20,6 +21,8 @@ import { SkeletonRows } from '../components/Skeleton'
 import RefreshButton from '../components/RefreshButton'
 import ListFoot from '../components/ListFoot'
 import { PlusIcon } from '../components/ActionIcons'
+import ConnectionStateActions from '../components/ConnectionStateActions'
+import { pipelineStatusClass, statusLabel } from '../lib/runs'
 
 const ROLE_WORDS = { source: 'Source', destination: 'Destination' } as const
 
@@ -41,21 +44,13 @@ export default function Connections() {
   const navigate = useNavigate()
   const [connections, setConnections] = useState<Connection[] | null>(null)
   const [catalog, setCatalog] = useState<ConnectorCatalogEntry[]>([])
-  // Only in-flight ids — the pass/fail outcome is reported as a toast.
-  const [testing, setTesting] = useState<Set<string>>(new Set())
+  // The connection whose test is open: the same checks its save was made behind (#288).
+  const [testingConnection, setTestingConnection] = useState<Connection | null>(null)
   const [error, setErrorFor, errors] = useErrorSlots()
   const [pendingDelete, setPendingDelete] = useState<Connection | null>(null)
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [deleting, setDeleting] = useState(false)
   const toast = useToast()
-
-  const setTestingFor = (id: string, on: boolean) =>
-    setTesting((prev) => {
-      const next = new Set(prev)
-      if (on) next.add(id)
-      else next.delete(id)
-      return next
-    })
 
   const load = useCallback(() => {
     return api
@@ -83,19 +78,6 @@ export default function Connections() {
     ]
     return labels.length ? labels.join(' / ') : NAMESPACE_FALLBACK
   }, [connections, catalog])
-
-  const runTest = async (id: string, name: string) => {
-    setTestingFor(id, true)
-    try {
-      const result = await api.testConnection(id)
-      if (result.ok) toast.success(`${name}: connected`)
-      else toast.error(`${name}: ${result.error}`)
-    } catch (e) {
-      toast.error(`${name}: ${e instanceof Error ? e.message : String(e)}`)
-    } finally {
-      setTestingFor(id, false)
-    }
-  }
 
   const remove = async (c: Connection) => {
     setDeleting(true)
@@ -158,7 +140,6 @@ export default function Connections() {
             </thead>
             <tbody>
               {shown.map((c) => {
-                const isTesting = testing.has(c.id)
                 // A restricted connection the user may not use is listed, but not editable or testable.
                 const editable = canEdit && c.usable
                 return (
@@ -186,6 +167,9 @@ export default function Connections() {
                             <span className="name-text">{c.name}</span>
                           )}
                         </FullText>
+                        {c.status && c.status !== 'ACTIVE' && (
+                          <span className={pipelineStatusClass(c.status)}>{statusLabel(c.status)}</span>
+                        )}
                         {c.access_roles !== null && (
                           <span className="tag word restricted-tag">Restricted</span>
                         )}
@@ -240,18 +224,17 @@ export default function Connections() {
                     <td className="actions-cell" onClick={(e) => e.stopPropagation()}>
                       <div className="row-actions">
                         {can('connections:test') && c.usable && (
-                          <Tooltip text={isTesting ? 'Testing…' : 'Test connection'}>
+                          <Tooltip text="Test connection">
                             <button
-                              className={isTesting ? 'btn-icon act-test busy' : 'btn-icon act-test'}
-                              disabled={isTesting}
-                              aria-busy={isTesting}
+                              className="btn-icon act-test"
                               aria-label={`Test ${c.name}`}
-                              onClick={() => void runTest(c.id, c.name)}
+                              onClick={() => setTestingConnection(c)}
                             >
-                              {isTesting ? <SpinnerIcon /> : <TestIcon />}
+                              <TestIcon />
                             </button>
                           </Tooltip>
                         )}
+                        {canEdit && c.usable && <ConnectionStateActions connection={c} onChanged={load} />}
                         {can('connections:delete') && c.usable && (
                           <DeleteButton
                             label={`Delete ${c.name}`}
@@ -306,6 +289,14 @@ export default function Connections() {
         <p className="muted small">At most N at once: the most runs that use the connection at one time.</p>
       )}
 
+      {testingConnection && (
+        <ConnectionCheckDialog
+          title={`Test ${testingConnection.name}`}
+          readOnly
+          check={() => api.testConnection(testingConnection.id)}
+          onCancel={() => setTestingConnection(null)}
+        />
+      )}
       {pendingDelete && (
         <ConfirmDialog
           title="Delete connection"

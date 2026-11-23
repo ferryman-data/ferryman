@@ -193,6 +193,8 @@ export interface Connection {
   access_roles: string[] | null
   // The most runs that read or write through it at one time; null or absent when it has no limit.
   max_concurrent_runs?: number | null
+  // Its own state (#484): not ACTIVE, nothing runs through it; DISABLED, no pipeline is made on it.
+  status?: 'ACTIVE' | 'PAUSED' | 'DISABLED'
   // The cloud credential it signs in with instead of a password; null when it uses a password.
   cloud_credential: ConnectionCredential | null
   // Whether the signed-in user (or key) may use it: test it, list its tables, build on it.
@@ -243,8 +245,24 @@ export interface AccessRole {
   name: string
 }
 
-export interface TestResult {
+// One thing a connection was checked for, as one of its roles (#288): that it connects, or what
+// its credentials were asked about. `fix` is a statement that grants what a failed one lacks.
+export interface AccessCheck {
+  role: ConnectionRole
+  check: string
+  outcome: 'passed' | 'failed' | 'not_checked'
+  detail: string | null
+  fix: string | null
+}
+
+// False when any check failed. One that could not be checked does not fail it.
+export interface ConnectionCheckResult {
   ok: boolean
+  checks: AccessCheck[]
+}
+
+export interface TestResult extends ConnectionCheckResult {
+  // The first thing that failed, in a line.
   error: string | null
 }
 
@@ -373,6 +391,7 @@ export interface Pipeline {
   status: string
   last_run?: { id: string; status: string; queued_at: string | null; completed_at: string | null } | null
   next_run?: NextRun | null
+  held_by?: HeldBy | null
   // Where the pipeline writes, as the server works it out (the connection's namespace and the
   // stream's name unless the pipeline says otherwise).
   writes_to?: Place | null
@@ -447,11 +466,17 @@ export interface Run {
   // null when the run is past the pipeline's current limit: its retries were lowered since.
   max_attempts: number | null
   // FAILED runs only, worked out by the API beside the scheduler's retry rule.
-  retry: 'exhausted' | 'retried' | 'pending' | 'superseded' | 'inactive' | null
+  retry: 'exhausted' | 'retried' | 'pending' | 'superseded' | 'inactive' | 'held' | null
   next_attempt_at: string | null
-  // A queued run that is due and held back by a connection's limit on runs at once. The
-  // connection is null for a viewer who may not see pipelines; the limit is always given.
-  waiting_on?: { connection_id: string | null; connection_name: string | null; limit: number } | null
+  // Why a queued run has not started, when a connection is why: it is paused or disabled (#484),
+  // or at its limit on runs at once, whose number `limit` then is. The connection is null for a
+  // viewer who may not see pipelines; the reason is always given.
+  waiting_on?: {
+    connection_id: string | null
+    connection_name: string | null
+    limit: number | null
+    reason: 'limit' | 'paused' | 'disabled'
+  } | null
   scheduled_for: string | null
   worker_id: string | null
   queued_at: string | null
@@ -505,10 +530,19 @@ export type FlowWindow = '24h' | '7d' | '30d'
 
 // One pipeline on the Data flow page: where it reads and writes, how it stands, and the rows its
 // successful runs read in the window (as the record totals count them).
+// The connection holding a pipeline: paused or disabled, so nothing runs for the pipeline though
+// its own status says nothing of that (#484).
+export interface HeldBy {
+  connection_id: string
+  connection_name: string
+  state: 'PAUSED' | 'DISABLED'
+}
+
 export interface FlowPipeline {
   id: string
   name: string
   status: string
+  held_by?: HeldBy | null
   last_run: { id: string; status: string; queued_at: string | null; completed_at: string | null } | null
   source_connection_id: string
   source_connection_name: string | null
@@ -825,6 +859,17 @@ export const api = {
   connectionCloudCredentials: () => request<ConnectionCredential[]>('GET', '/connections/cloud-credentials'),
   deleteConnection: (id: string) => request<void>('DELETE', `/connections/${id}`),
   testConnection: (id: string) => request<TestResult>('POST', `/connections/${id}/test`),
+  // What a save would send, checked and not saved: a new connection's body, or an edit's with the
+  // connection it edits.
+  checkConnection: (body: {
+    connection_id?: string
+    connector?: string
+    roles?: ConnectionRole[]
+    config: Record<string, unknown>
+    cloud_credential_id?: string | null
+  }) => request<ConnectionCheckResult>('POST', '/connections/check', body),
+  setConnectionStatus: (id: string, action: 'pause' | 'resume' | 'disable' | 'enable') =>
+    request<Connection>('POST', `/connections/${id}/${action}`),
 
   catalogOptions: () => request<CatalogOptions>('GET', '/catalog/options'),
   // The namespaces a destination already has, and creating one (returns the list).

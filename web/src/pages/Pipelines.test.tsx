@@ -97,6 +97,39 @@ describe('Pipelines page', () => {
     expect(tag.closest('td')).toHaveTextContent('Demo')
   })
 
+  it('shows a pipeline its connection holds as paused, naming the connection', async () => {
+    // Its own status is ACTIVE: nothing runs for it all the same (#484).
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([
+      pipeline({ held_by: { connection_id: 'c1', connection_name: 'Orders DB', state: 'PAUSED' } }),
+    ])
+    renderPage()
+    const tag = await screen.findByText('Paused')
+    expect(tag).toHaveClass('pill', 'paused')
+    expect(tag.closest('td')).toHaveTextContent('Demo')
+    expect(tag.closest('td')).toHaveTextContent('by Orders DB')
+  })
+
+  it('shows one held by a disabled connection as disabled', async () => {
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([
+      pipeline({ held_by: { connection_id: 'c1', connection_name: 'Orders DB', state: 'DISABLED' } }),
+    ])
+    renderPage()
+    expect(await screen.findByText('Disabled')).toHaveClass('pill', 'disabled')
+  })
+
+  it('says a pipeline’s own status, not its connection’s, when both are set', async () => {
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([
+      pipeline({
+        status: 'DISABLED',
+        held_by: { connection_id: 'c1', connection_name: 'Orders DB', state: 'PAUSED' },
+      }),
+    ])
+    renderPage()
+    const tag = await screen.findByText('Disabled')
+    expect(tag.closest('td')).not.toHaveTextContent('by Orders DB')
+    expect(screen.queryByText('Paused')).toBeNull()
+  })
+
   // UX-11: the list had no last run and showed the schedule enum, so nobody could see from it
   // which pipelines were failing.
   it("shows each pipeline's last run and its schedule as a cadence", async () => {

@@ -80,7 +80,30 @@ test('a connection signs in with a cloud credential, which then cannot be delete
   await page.getByRole('option', { name: new RegExp(credential) }).click()
   await page.getByRole('button', { name: 'Create connection' }).click()
 
-  await expect(page.getByRole('heading', { level: 1, name: 'Connections' })).toBeVisible()
+  // The form checks a connection before it creates it (#288), and this credential is not a real
+  // one: the cloud refuses the sign-in, the check says so, and nothing is saved.
+  const check = page.getByRole('dialog', { name: 'Check connection' })
+  await expect(check.getByRole('status')).toHaveText('A check failed.')
+  await expect(check.getByRole('button', { name: 'Create connection' })).toBeDisabled()
+  await check.getByRole('button', { name: 'Cancel' }).click()
+  // The API still saves what it is sent, as a script that sets connections up ahead does.
+  const saved = await api.post('connections', {
+    data: {
+      name,
+      roles: ['source'],
+      connector: 'postgres',
+      config: {
+        host: 'prod.postgres.database.azure.com',
+        dbname: 'app',
+        sslmode: 'require',
+        user: 'ferryman-app',
+      },
+      cloud_credential_id: credentialId,
+    },
+  })
+  expect(saved.status(), await saved.text()).toBe(201)
+
+  await page.goto('/connections')
   await page.getByRole('link', { name, exact: true }).click()
   await expect(page.getByRole('radio', { name: /^Cloud credential/ })).toBeChecked()
   await expect(page.getByRole('combobox', { name: 'Cloud credential' })).toContainText(credential)

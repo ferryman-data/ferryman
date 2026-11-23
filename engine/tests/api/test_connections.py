@@ -807,12 +807,13 @@ def test_test_resolves_secrets_the_way_the_worker_does(client, user, api_engine,
     seen = {}
     monkeypatch.setattr(PostgresSource, "connect", lambda self, config: seen.update(config))
     monkeypatch.setattr(PostgresSource, "close", lambda self: None)
+    monkeypatch.setattr(PostgresSource, "access_checks", lambda self: [])
     monkeypatch.setenv("FERRYMAN_SECRET_LEGACY_PW", "from-env")
     login(client, user)
     created = client.post("/connections", json=_PG).json()
     _set_password(api_engine, created["id"], "kv:legacy_pw")
     r = client.post(f"/connections/{created['id']}/test")
-    assert r.json() == {"ok": True, "error": None}
+    assert (r.json()["ok"], r.json()["error"]) == (True, None)
     assert seen["password"] == "from-env"
 
 
@@ -1298,12 +1299,13 @@ def test_a_both_connection_is_tested_as_each_role(client, user, mocker):
         side_effect=lambda config: tried.append("source"),
     )
     mocker.patch("ferryman.connectors.sources.postgres.PostgresSource.close")
+    mocker.patch("ferryman.connectors.sources.postgres.PostgresSource.access_checks", return_value=[])
     mocker.patch(
         "ferryman.connectors.destinations.postgres.PostgresDestination.connect",
         side_effect=OSError("refused"),
     )
     r = client.post(f"/connections/{both['id']}/test")
-    assert r.json() == {"ok": False, "error": "As a destination: refused"}
+    assert (r.json()["ok"], r.json()["error"]) == (False, "As a destination: refused")
     assert tried == ["source"]
 
 

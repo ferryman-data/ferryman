@@ -90,6 +90,20 @@
 - A refusal (a wrong key, a role not yet granted, throttling past the client's retries) fails the run and it is retried; a database or container that isn't there is a configuration error.
 - No `CDC` (the change feed), and no **Rows per run** cap.
 
+### What a connection's check asks
+
+Before a connection is saved, and when it is tested, each connector is asked what its credentials may do. Nothing is created to find out.
+
+| Connector | As a source | As a destination |
+|---|---|---|
+| PostgreSQL | usage of the schema; that it may read its tables (`has_schema_privilege`, `has_table_privilege`) | usage of the schema and the right to create tables in it |
+| SQL Server, Azure SQL | the right to read the schema's tables, or some columns of one (`HAS_PERMS_BY_NAME`) | `CREATE TABLE` in the database and `ALTER` on the schema, and `SELECT`, `INSERT`, `UPDATE` and `DELETE` on the schema: a table made there belongs to the schema's owner |
+| Snowflake | | connecting checks the database and warehouse; what the role may create is not checked |
+| Blob Storage | connecting lists the container | writing can't be asked without writing: not checked |
+| Cosmos DB | connecting reads the database | |
+
+A failure names the user and what it lacks, with the `GRANT` that gives it. SQL Server shows a user only the tables it holds some right on, so a schema it may read nothing in looks empty to it, and is reported so.
+
 ## Destinations
 
 | Connector | Write modes | Delete handling | Notes |

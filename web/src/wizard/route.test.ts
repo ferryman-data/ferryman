@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { TargetSchema } from '../api/client'
 import {
+  connectionChoice,
   createBody,
   defaultTargetTable,
   pipelineSpec,
@@ -278,5 +279,39 @@ describe('pipelineSpec and createBody', () => {
     const body = createBody(pipelineSpec(parts), { ...rest, runTimeoutSeconds: 7200, dataLoss: [loss] })
     expect(body.run_timeout_seconds).toBe(7200)
     expect(body.acknowledged_data_loss).toEqual([loss])
+  })
+})
+
+describe('whether a connection can be chosen for a new pipeline', () => {
+  const conn = (over: object) => ({ usable: true, status: 'ACTIVE', ...over }) as never
+
+  it('can, when it is usable and active', () => {
+    expect(connectionChoice(conn({}))).toEqual({})
+  })
+
+  it('cannot when the user may not use it', () => {
+    expect(connectionChoice(conn({ usable: false }))).toEqual({
+      disabled: true,
+      note: 'No access: restricted to other roles',
+    })
+  })
+
+  it('cannot when it is disabled: no pipeline is created on one', () => {
+    expect(connectionChoice(conn({ status: 'DISABLED' }))).toEqual({
+      disabled: true,
+      note: 'Disabled: no pipeline can be created on it',
+    })
+  })
+
+  it('can when it is paused, saying its pipelines wait', () => {
+    expect(connectionChoice(conn({ status: 'PAUSED' }))).toEqual({
+      note: 'Paused: its pipelines wait until it is resumed',
+    })
+  })
+
+  it('says the lack of access first', () => {
+    expect(connectionChoice(conn({ usable: false, status: 'DISABLED' })).note).toBe(
+      'No access: restricted to other roles',
+    )
   })
 })

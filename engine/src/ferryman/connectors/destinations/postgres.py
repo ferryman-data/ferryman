@@ -20,6 +20,7 @@ from ferryman.connectors.base import (
     CURATED,
     FIRST_SEEN_AT,
     RUN_ID,
+    AccessCheck,
     BaseDestination,
     CatalogColumn,
     JsonText,
@@ -32,7 +33,7 @@ from ferryman.connectors.base import (
     refuse_lineage_type,
 )
 from ferryman.connectors.endpoints import CONNECT_TIMEOUT_SECONDS, check_endpoint
-from ferryman.connectors.pg_schemas import MAX_IDENTIFIER_BYTES, create_schema, list_schemas
+from ferryman.connectors.pg_schemas import MAX_IDENTIFIER_BYTES, create_schema, list_schemas, schema_access
 from ferryman.enums import DataLossKind, DeleteStrategy, TypeChangePolicy, WriteMode
 from ferryman.errors import PipelineConfigError
 from ferryman.records import Record
@@ -505,6 +506,8 @@ class PostgresDestination(BaseDestination):
     def _open(self, config: dict, namespaces_only: bool) -> None:
         endpoint = check_endpoint(config["host"], config.get("port", 5432), destination=True)
         self._schema = cast(str, None) if namespaces_only else config.get("schema") or "public"
+        # As the connection names it: none, when it leaves the schema to each pipeline.
+        self._named_schema = config.get("schema")
         self._conn = psycopg2.connect(
             host=config["host"],
             # libpq connects to hostaddr and still checks the TLS certificate against host.
@@ -520,6 +523,9 @@ class PostgresDestination(BaseDestination):
         self._control_plane = endpoint.control_plane
         if endpoint.control_plane and not namespaces_only:
             self._refuse_ferrymans_own_schema()
+
+    def access_checks(self) -> list[AccessCheck]:
+        return schema_access(self._conn, self._named_schema, create=True)
 
     def _refuse_ferrymans_own_schema(self) -> None:
         # Allowed onto the control-plane server, a destination must still not write where

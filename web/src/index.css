@@ -1994,6 +1994,52 @@ table.grid td.last-run {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+/* A connection's checks in its dialog: an icon, what was asked and how it came out, and under a
+   failure why and the statement that grants it. */
+.check-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: var(--space-3) 0;
+  padding: 0;
+  list-style: none;
+}
+.check-list > .check {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+.check-list > .check svg,
+.check-list > .check .check-none {
+  flex: none;
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  margin-top: var(--space-1);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.check-list > .check.passed svg {
+  color: var(--ok);
+}
+.check-list > .check.failed svg,
+.check-list > .check.failed .check-outcome {
+  color: var(--danger);
+}
+.check-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.check-body code {
+  overflow-wrap: anywhere;
+}
+.check-outcome {
+  font-weight: var(--fw-semibold);
+}
 /* The wizard's pre-flight answer: an icon and the words. Empty until it answers. */
 .preflight {
   display: flex;

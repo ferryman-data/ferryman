@@ -42,3 +42,16 @@ describe('breakpoints agree between the components and the stylesheet', () => {
     expect(html).toContain(`<meta name="theme-color" content="${night}" />`)
   })
 })
+
+describe("a connection's check list", () => {
+  // `.check` is also the Key and Copy cells of the column table: unscoped, the list's flex rule
+  // took them out of the table's layout (Copilot's third review of #485).
+  it('styles its rows only inside the list', () => {
+    const selectors = [...css.matchAll(/^([^\n{}@/][^{}]*)\{/gm)].flatMap((m) =>
+      m[1].split(',').map((s) => s.trim()),
+    )
+    const loose = selectors.filter((s) => /^\.check(?![-\w])/.test(s))
+    expect(loose).toEqual([])
+    expect(selectors).toContain('.check-list > .check')
+  })
+})

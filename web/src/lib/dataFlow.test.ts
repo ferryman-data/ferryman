@@ -204,3 +204,31 @@ describe('pipelinesOf', () => {
     expect(pipelinesOf(all, null).map((p) => p.id)).toEqual(['c', 'b', 'a'])
   })
 })
+
+describe('standing, for a pipeline its connection holds', () => {
+  const held = (state: 'PAUSED' | 'DISABLED') => ({
+    connection_id: 'c1',
+    connection_name: 'Orders DB',
+    state,
+  })
+
+  it('stands as its connection does, whatever its last run was', () => {
+    expect(standing({ status: 'ACTIVE', held_by: held('PAUSED'), last_run: run('SUCCEEDED') })).toEqual({
+      text: 'Paused',
+      tone: 'paused',
+    })
+    expect(standing({ status: 'ACTIVE', held_by: held('DISABLED'), last_run: null }).text).toBe('Disabled')
+  })
+
+  it('says its own pause before its connection’s disabling, as the Pipelines page does', () => {
+    // One pipeline, one state, on every page: its own first (Copilot's review of #485).
+    expect(standing({ status: 'PAUSED', held_by: held('DISABLED'), last_run: null })).toEqual({
+      text: 'Paused',
+      tone: 'paused',
+    })
+  })
+
+  it('says its own disabling before its connection’s pause', () => {
+    expect(standing({ status: 'DISABLED', held_by: held('PAUSED'), last_run: null }).text).toBe('Disabled')
+  })
+})

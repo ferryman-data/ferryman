@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from typing import cast
 
 from fastapi import HTTPException
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import DateTime, Integer, Uuid, delete, func, insert, literal, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased
 
@@ -12,12 +12,13 @@ from ferryman.api.paging import DEFAULT_LIMIT, page
 from ferryman.api.pipelines import _pipeline
 from ferryman.api.queued import cancel_queued
 from ferryman.config import Settings
+from ferryman.connection_state import held_reason, holders, pipeline_is_held
 from ferryman.connectors.registry import get_registry
 from ferryman.db.models.connection import Connection
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.run_claim import RunClaim
-from ferryman.db.session import database_now
+from ferryman.db.session import database_now, rows_changed
 from ferryman.enums import ACTIVE_RUN_STATUSES, PipelineStatus, RunStatus
 from ferryman.run_limits import held, hold, limited
 
@@ -74,10 +75,11 @@ def _serialize(r, pipeline, retry=None, next_attempt_at=None, connector=None, wa
     }
 
 
-def _retry_state(run, pipeline, following) -> tuple[str | None, datetime | None]:
+def _retry_state(run, pipeline, following, held: bool = False) -> tuple[str | None, datetime | None]:
     # Mirrors the retry branch of scheduler.evaluator.upcoming_run: only the latest run of an ACTIVE pipeline is
     # retried, while attempt <= max_retries, and the retry is the very next run, at attempt + 1. A retry that
-    # exists is told first: lowering max_retries leaves one already queued, or run, in place.
+    # exists is told first: lowering max_retries leaves one already queued, or run, in place. And the
+    # scheduler's pass, which queues none while a connection holds the pipeline (`held`, #484).
     if run.status != RunStatus.FAILED:
         return None, None
     if following is not None and following.attempt == run.attempt + 1:
@@ -89,6 +91,8 @@ def _retry_state(run, pipeline, following) -> tuple[str | None, datetime | None]
         return "superseded", None
     if pipeline.status != PipelineStatus.ACTIVE:
         return "inactive", None
+    if held:
+        return "held", None
     return "pending", None
 
 
@@ -114,31 +118,42 @@ def _following_runs(session, runs) -> dict:
 
 
 def _waiting(session, runs, names: bool) -> dict:
-    # What each queued run of the page waits on, by run id: the first of its pipeline's connections
-    # (the source's first) already holding its limit. Only a run a worker could otherwise take: a
-    # retry in its backoff waits on its time, by the rule the worker claims by. The connection is
-    # named only for someone who may see pipelines; the limit alone still says why it waits.
+    # What each queued run of the page waits on, by run id, and why (`reason`):
+    # - `paused` or `disabled`: a connection of its pipeline is held (#484), due or not;
+    # - `limit`: the first of its connections (the source's first) already holding its limit, only
+    #   for a run a worker could otherwise take: a retry in its backoff waits on its time.
+    # A held connection comes before a full one. The connection is named only for someone who may
+    # see pipelines; the reason, and a limit, still say why it waits.
+    queued = [r for r in runs if r.status == RunStatus.QUEUED]
+    if not queued:
+        return {}
+
+    def on(connection, reason, limit=None) -> dict:
+        return {
+            "connection_id": str(connection.id) if names else None,
+            "connection_name": connection.name if names else None,
+            "limit": limit,
+            "reason": reason,
+        }
+
+    holding_now = holders(session, {r.pipeline_id for r in queued})
+    waiting = {
+        r.id: on(holding_now[r.pipeline_id], holding_now[r.pipeline_id].status.value.lower())
+        for r in queued
+        if r.pipeline_id in holding_now
+    }
     now = datetime.now(timezone.utc)
-    due = [
-        r for r in runs if r.status == RunStatus.QUEUED and (r.scheduled_for is None or _utc(r.scheduled_for) <= now)
-    ]
-    if not due:
-        return {}
-    connections = limited(session, {r.pipeline_id for r in due})
+    due = [r for r in queued if r.id not in waiting and (r.scheduled_for is None or _utc(r.scheduled_for) <= now)]
+    connections = limited(session, {r.pipeline_id for r in due}) if due else {}
     if not connections:
-        return {}
+        return waiting
     counts = held(session, {c.id for found in connections.values() for c in found})
-    waiting = {}
     for r in due:
         full = next(
             (c for c in connections.get(r.pipeline_id, []) if counts[c.id] >= cast(int, c.max_concurrent_runs)), None
         )
         if full is not None:
-            waiting[r.id] = {
-                "connection_id": str(full.id) if names else None,
-                "connection_name": full.name if names else None,
-                "limit": full.max_concurrent_runs,
-            }
+            waiting[r.id] = on(full, "limit", full.max_concurrent_runs)
     return waiting
 
 
@@ -155,11 +170,14 @@ def _serialize_page(session, runs, names: bool) -> list[dict]:
         ).all()
     )
     waiting = _waiting(session, runs, names)
+    # The pipelines a connection holds, among those with a failed run on the page: their retry waits.
+    failed = {r.pipeline_id for r in runs if r.status == RunStatus.FAILED}
+    held_now = set(holders(session, failed)) if failed else set()
     return [
         _serialize(
             r,
             p,
-            *_retry_state(r, p, following.get(r.id)),
+            *_retry_state(r, p, following.get(r.id), held=r.pipeline_id in held_now),
             connector=connectors.get(p.source_config_id),
             waiting_on=waiting.get(r.id),
         )
@@ -297,6 +315,11 @@ def trigger_run(session, tenant_id, pipeline_id, names: bool = False) -> dict:
     # manual runs either. Paused deliberately still allows manual runs.
     if pipeline.status == PipelineStatus.DISABLED:
         raise HTTPException(status_code=409, detail="Pipeline is disabled")
+    # Nor through a connection that is paused or disabled (#484): stricter than a paused
+    # pipeline, which a person may still run. A run queued here would only wait.
+    holder = holders(session, [pipeline_id]).get(pipeline_id)
+    if holder is not None:
+        raise HTTPException(status_code=409, detail=held_reason(holder))
 
     # A retry waiting out its backoff is replaced by the run asked for now (#126).
     cancel_queued(session, [pipeline_id], "Canceled: replaced by Run now", waiting_only=True)
@@ -314,22 +337,37 @@ def trigger_run(session, tenant_id, pipeline_id, names: bool = False) -> dict:
 
     # scheduled_for stays NULL: the worker claims null-scheduled runs immediately, and
     # NULL is excluded from the scheduler's partial unique dedup index.
-    run = PipelineRun(
-        id=uuid.uuid4(),
-        tenant_id=tenant_id,
-        pipeline_id=pipeline_id,
-        status=RunStatus.QUEUED,
-        attempt=1,
-        scheduled_for=None,
-        queued_at=database_now(session),
-    )
-    session.add(run)
+    # The insert asks again whether a connection holds the pipeline, as the scheduler's does: the
+    # pipeline's lock does not hold back a connection's pause, and one committed since the check
+    # above would get this run queued in the hold.
+    run_id = uuid.uuid4()
+    columns = {
+        "id": literal(run_id, type_=Uuid),
+        "tenant_id": literal(tenant_id, type_=Uuid),
+        "pipeline_id": Pipeline.id,
+        "status": literal(RunStatus.QUEUED, type_=PipelineRun.status.type),
+        "attempt": literal(1, type_=Integer),
+        "queued_at": literal(database_now(session), type_=DateTime(timezone=True)),
+    }
     try:
+        inserted = session.execute(
+            insert(PipelineRun).from_select(
+                list(columns),
+                select(*columns.values()).where(Pipeline.id == pipeline_id, ~pipeline_is_held()),
+                include_defaults=False,
+            )
+        )
+        if rows_changed(inserted) != 1:
+            # Nothing of this request is kept, the retry it canceled above included.
+            session.rollback()
+            holder = holders(session, [pipeline_id]).get(pipeline_id)
+            detail = held_reason(holder) if holder is not None else "The pipeline's connection is paused or disabled"
+            raise HTTPException(status_code=409, detail=detail)
         session.commit()
     except IntegrityError:
         session.rollback()
         raise HTTPException(status_code=409, detail="A run is already in progress")
-    session.refresh(run)
+    run = session.get(PipelineRun, run_id)
     # As a list shows it: Run now on a connection at its limit says what the run waits on.
     return _serialize_page(session, [run], names)[0]
 

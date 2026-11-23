@@ -315,6 +315,15 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
           <Breadcrumb trail={[{ label: 'Pipelines', to: '/pipelines' }, { label: pipeline.name }]} />
           <span className="subtitle">
             <span className={pipelineStatusClass(pipeline.status)}>{statusLabel(pipeline.status)}</span>
+            {/* Active itself, and held: its connection is paused or disabled (#484). */}
+            {pipeline.status === 'ACTIVE' && pipeline.held_by && (
+              <>
+                <span className={pipelineStatusClass(pipeline.held_by.state)}>
+                  {statusLabel(pipeline.held_by.state)}
+                </span>
+                <span className="muted small">by {pipeline.held_by.connection_name}</span>
+              </>
+            )}
           </span>
         </div>
         {/* The two actions used most carry their names, at the end; the rest stay icons. */}

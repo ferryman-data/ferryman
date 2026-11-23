@@ -265,13 +265,50 @@ describe('RunsTable', () => {
         runs={[
           run({
             status: 'QUEUED',
-            waiting_on: { connection_id: 'c1', connection_name: 'Orders DB', limit: 2 },
+            waiting_on: { connection_id: 'c1', connection_name: 'Orders DB', limit: 2, reason: 'limit' },
           }),
         ]}
       />,
     )
     fireEvent.click(screen.getByText('Queued'))
     expect(screen.getByText('Waiting: Orders DB runs at most 2 at once')).toHaveClass('muted')
+  })
+
+  it('shows a queued run its connection holds as paused, and says which connection', () => {
+    render(
+      <RunsTable
+        runs={[
+          run({
+            status: 'QUEUED',
+            waiting_on: { connection_id: 'c1', connection_name: 'Orders DB', limit: null, reason: 'paused' },
+          }),
+        ]}
+      />,
+    )
+    expect(screen.queryByText('Queued')).toBeNull()
+    const pill = screen.getByText('Paused')
+    expect(pill).toHaveClass('pill', 'paused')
+    fireEvent.click(pill)
+    expect(screen.getByText('Waiting: Orders DB is paused')).toBeInTheDocument()
+  })
+
+  it('shows one held by a disabled connection as disabled', () => {
+    render(
+      <RunsTable
+        runs={[
+          run({
+            status: 'QUEUED',
+            waiting_on: {
+              connection_id: 'c1',
+              connection_name: 'Orders DB',
+              limit: null,
+              reason: 'disabled',
+            },
+          }),
+        ]}
+      />,
+    )
+    expect(screen.getByText('Disabled')).toHaveClass('pill', 'disabled')
   })
 
   it('says nothing more of a queued run that waits on no limit', () => {

@@ -7,6 +7,7 @@ from typing import cast
 import sqlalchemy as sa
 from sqlalchemy.orm import Session, aliased
 
+from ferryman.connection_state import run_is_held
 from ferryman.db.models.connection import Connection
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
@@ -55,7 +56,8 @@ def may_start(now: datetime | None = None) -> sa.ColumnElement[bool]:
         )
         .correlate(PipelineRun)
     )
-    return ~full.exists()
+    # And none is paused or disabled: a held run stays queued until its connection is back.
+    return sa.and_(~run_is_held(), ~full.exists())
 
 
 def held(session: Session, connection_ids: Collection[uuid.UUID], now: datetime | None = None) -> dict[uuid.UUID, int]:

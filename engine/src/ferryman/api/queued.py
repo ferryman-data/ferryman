@@ -1,29 +1,41 @@
 import uuid
 from datetime import datetime, timezone
 
+from sqlalchemy import and_ as sa_and
 from sqlalchemy import delete, select, update
+from sqlalchemy import or_ as sa_or
 
 from ferryman.alerts import record_run_finished
+from ferryman.connection_state import run_is_held
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.run_claim import RunClaim
 from ferryman.enums import RunStatus
 
 
-def cancel_queued(session, pipeline_ids, reason: str, *, waiting_only: bool) -> list[uuid.UUID]:
+def cancel_queued(
+    session, pipeline_ids, reason: str, *, waiting_only: bool, held_only: bool = False
+) -> list[uuid.UUID]:
     # Cancels, in the caller's transaction, the runs the scheduler queued for these pipelines that
     # no worker has claimed: a retry waiting out its backoff, the next part of a capped read, a
-    # scheduled run. A manual run (scheduled_for NULL) is never one. waiting_only keeps it to those
+    # scheduled run. A manual run (scheduled_for NULL) is one only when a connection holds it
+    # (below). waiting_only keeps it to those
     # not yet due, which no worker can claim: what a delete, an edit, a restart, a move or Run now
-    # replaces (#126); a pause takes every one (#127). Guarded on QUEUED, so a run claimed
+    # replaces (#126); a pipeline's pause takes every one the scheduler queued (#127). Guarded on QUEUED, so a run claimed
     # meanwhile is left to the caller's "run in progress" check.
     now = datetime.now(timezone.utc)
-    conditions = [
-        PipelineRun.pipeline_id.in_(list(pipeline_ids)),
-        PipelineRun.status == RunStatus.QUEUED,
-        PipelineRun.scheduled_for.is_not(None),
-    ]
-    if waiting_only:
-        conditions.append(PipelineRun.scheduled_for > now)
+    conditions = [PipelineRun.pipeline_id.in_(list(pipeline_ids)), PipelineRun.status == RunStatus.QUEUED]
+    scheduled = PipelineRun.scheduled_for.is_not(None)
+    if held_only:
+        # Only what a paused or disabled connection holds, for a delete's first step: its other
+        # queued runs go in its last, under the pipeline's lock.
+        conditions.append(run_is_held())
+    elif waiting_only:
+        # And a run a paused or disabled connection holds, due or not, asked for by hand or not
+        # (#484): no worker can claim it either, and counted as a run in progress it would stop a
+        # held connection being pointed somewhere else, which is what it was paused for.
+        conditions.append(sa_or(sa_and(scheduled, PipelineRun.scheduled_for > now), run_is_held()))
+    else:
+        conditions.append(scheduled)
     ids = list(session.scalars(select(PipelineRun.id).where(*conditions)))
     if not ids:
         return []

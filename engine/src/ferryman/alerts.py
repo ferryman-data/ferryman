@@ -14,6 +14,7 @@ import sqlalchemy as sa
 from prometheus_client import Counter
 from sqlalchemy.orm import Session, aliased
 
+from ferryman.connection_state import pipeline_is_held
 from ferryman.connectors.endpoints import (
     Endpoint,
     NoRedirects,
@@ -253,6 +254,9 @@ def check_sla(session: Session, now: datetime | None = None) -> None:
                 Pipeline.status != PipelineStatus.ACTIVE,
                 Pipeline.schedule_type != ScheduleType.SLA_DRIVEN,
                 sa.and_(Pipeline.sla_since.is_not(None), Pipeline.sla_since > Pipeline.alert_sla_at),
+                # Or one a paused or disabled connection holds (#484): the same, by someone's
+                # decision about the connection.
+                pipeline_is_held(),
             ),
         )
         .values(alert_sla_at=None)
@@ -268,7 +272,12 @@ def check_sla(session: Session, now: datetime | None = None) -> None:
             Pipeline.created_at,
             Pipeline.sla_since,
             Pipeline.alert_sla_at,
-        ).where(Pipeline.status == PipelineStatus.ACTIVE, Pipeline.schedule_type == ScheduleType.SLA_DRIVEN)
+        ).where(
+            Pipeline.status == PipelineStatus.ACTIVE,
+            Pipeline.schedule_type == ScheduleType.SLA_DRIVEN,
+            # Held pipelines aren't measured: time held is not lateness. One join, no read each.
+            ~pipeline_is_held(),
+        )
     ).all()
     for p in pipelines:
         try:
@@ -344,6 +353,8 @@ def _check_one_sla(session: Session, p, now: datetime) -> None:
         Pipeline.status == PipelineStatus.ACTIVE,
         Pipeline.schedule_type == ScheduleType.SLA_DRIVEN,
         Pipeline.sla_since.is_(None) if p.sla_since is None else Pipeline.sla_since == p.sla_since,
+        # Nor its connections paused or disabled since.
+        ~pipeline_is_held(),
     )
     sla = sla_seconds(p.schedule_config)
     missed = age > sla + sla_grace_seconds(sla)
