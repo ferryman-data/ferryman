@@ -279,6 +279,8 @@ def _pipeline(**over) -> str:
         ({"max_retries": 11}, "spec.max_retries: Input should be less than or equal to 10"),
         ({"primary_key_columns": "id"}, "spec.primary_key_columns: Input should be a valid list"),
         ({"lineage_columns": ["rid"]}, "spec.lineage_columns.0: Input should be 'run_id' or 'first_seen_at'"),
+        ({"read_config": {"options": "typo"}}, "spec.read_config.options: must be a mapping"),
+        ({"read_config": {"namespace": ["a"]}}, "spec.read_config.namespace: must be a string"),
     ],
 )
 def test_a_pipeline_the_api_would_refuse_is_refused_naming_the_setting(tmp_path, over, problem):

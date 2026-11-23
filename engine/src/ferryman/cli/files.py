@@ -302,7 +302,15 @@ def _pipeline_problems(name: str, spec: dict) -> list[str]:
         problems += _name_problems(f"spec.{end}", spec.get(end), required=True)
         body[f"{end}_connection_id"] = _AN_ID
         renamed[f"{end}_connection_id"] = end
-    return problems + _model_problems(PipelineCreate, {**body, "name": name}, renamed)
+    problems += _model_problems(PipelineCreate, {**body, "name": name}, renamed)
+    # What the model takes as any mapping, and everything that reads it takes for more.
+    read = spec.get("read_config")
+    if isinstance(read, dict):
+        if read.get("options") is not None and not isinstance(read["options"], dict):
+            problems.append("spec.read_config.options: must be a mapping")
+        if read.get("namespace") is not None and not isinstance(read["namespace"], str):
+            problems.append("spec.read_config.namespace: must be a string")
+    return problems
 
 
 def _across(documents: list[Document]) -> list[str]:
