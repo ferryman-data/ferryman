@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.15'",
@@ -720,6 +720,10 @@ azurecosmos = [
 azuresql = [
     { name = "pyodbc" },
 ]
+cli = [
+    { name = "httpx" },
+    { name = "pyyaml" },
+]
 snowflake = [
     { name = "snowflake-connector-python" },
 ]
@@ -742,6 +746,7 @@ dev = [
     { name = "pytest" },
     { name = "pytest-cov" },
     { name = "pytest-mock" },
+    { name = "pyyaml" },
     { name = "ruff" },
     { name = "snowflake-connector-python" },
     { name = "testcontainers" },
@@ -758,6 +763,7 @@ requires-dist = [
     { name = "deltalake", marker = "extra == 'azureblob'", specifier = ">=1.6" },
     { name = "fastapi", marker = "extra == 'api'", specifier = ">=0.136.3,<0.137" },
     { name = "fastavro", marker = "extra == 'azureblob'", specifier = ">=1.9" },
+    { name = "httpx", marker = "extra == 'cli'", specifier = ">=0.28.1" },
     { name = "itsdangerous", marker = "extra == 'api'", specifier = ">=2.2.0" },
     { name = "jsonschema", specifier = ">=4.26.0" },
     { name = "prometheus-client", specifier = ">=0.21" },
@@ -766,12 +772,13 @@ requires-dist = [
     { name = "pydantic-settings", specifier = ">=2.4" },
     { name = "pyjwt", marker = "extra == 'api'", specifier = ">=2.10" },
     { name = "pyodbc", marker = "extra == 'azuresql'", specifier = ">=5.0" },
+    { name = "pyyaml", marker = "extra == 'cli'", specifier = ">=6.0" },
     { name = "snowflake-connector-python", marker = "extra == 'snowflake'", specifier = ">=5.2" },
     { name = "sqlalchemy", specifier = ">=2.0,<2.1" },
     { name = "urllib3", marker = "extra == 'azureblob'", specifier = ">=2.2" },
     { name = "uvicorn", extras = ["standard"], marker = "extra == 'api'", specifier = ">=0.48.0" },
 ]
-provides-extras = ["azuresql", "api", "aws", "azureblob", "azurecosmos", "snowflake"]
+provides-extras = ["azuresql", "api", "aws", "azureblob", "azurecosmos", "snowflake", "cli"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -791,6 +798,7 @@ dev = [
     { name = "pytest", specifier = ">=8.0" },
     { name = "pytest-cov", specifier = ">=5.0" },
     { name = "pytest-mock", specifier = ">=3.12" },
+    { name = "pyyaml", specifier = ">=6.0" },
     { name = "ruff", specifier = ">=0.17.5" },
     { name = "snowflake-connector-python", specifier = ">=5.2" },
     { name = "testcontainers", specifier = ">=4.14.2" },

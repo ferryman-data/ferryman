@@ -13,6 +13,7 @@ uv run mypy                               # type check src/ferryman
 uv run pytest tests/ -q --cov=ferryman    # coverage, by hand: CI does not measure it
 uv run ferryman-worker                    # entry points (need a DB): also ferryman-scheduler, ferryman-api
 uv run ferryman-rotate-secrets [--check]  # re-encrypt the secrets table under the first FERRYMAN_SECRET_KEY
+uv run ferryman export <directory>        # connections and pipelines as files; needs FERRYMAN_URL and FERRYMAN_API_KEY
 uv run alembic upgrade head --sql         # migration SQL without a DB
 FERRYMAN_DB_URL=postgresql://... uv run alembic upgrade head
 docker build -f Dockerfile.worker -t ferryman-worker:dev .   # also Dockerfile.scheduler, Dockerfile.api
@@ -416,3 +417,11 @@ SNOWFLAKE_TEST_ACCOUNT=orgname-accountname SNOWFLAKE_TEST_PRIVATE_KEY_B64=... \
 - `/test`, `/streams`, `/schema` and pipeline delete resolve secrets through `secrets.resolve_stored` (the `db_then_env_resolver` policy), inside their `try`, and close their connector with `connectors/base.close_quietly`.
 - The API image carries the connector drivers, because it connects for `/test`, `/streams` and `/schema`.
 - `fastapi`, `uvicorn[standard]`, `argon2-cffi`, `itsdangerous` and `pyjwt` are both the `[api]` extra and dev dependencies.
+- **The `ferryman` command** (`ferryman/cli`, #425; why: `docs/decisions/api.md`):
+  - It is a client of the API with an API key: never a session, a model's table or `Settings` (`tests/cli/test_package.py`). `FERRYMAN_URL` and `FERRYMAN_API_KEY` come from the environment, never an argument, and the key rides on each request, never on the client; a transport error's text has the key struck from it before it is printed.
+  - A file is checked with the API's own models and the connectors' schemas (`cli/files.py`), never a second copy of a rule. A key the API's create body gains is a key a file may hold, with no change there.
+  - A secret is `{ env: NAME }`. Its value is never read into a file, a message or an error: a YAML error is reported by its line and its kind in our own words (`_yaml_problem`), a pydantic one by its place and message and a connector's refusal of a setting by its rule (`_config_problem`), never the text or the input. A secret's variable is named from its own connection and setting alone (`export._variable`, a function of that pair with no other in sight), never by which others exist or their order.
+  - Export writes what was chosen: a pipeline's setting at the API's default is left out, a connection's `config` and a pipeline's `target_config` are written whole, and nothing the deployment made (an id, a run, who and when).
+  - Exit `2` is kept for a plan with changes: a usage error exits `1` (`_Parser.error`).
+  - `httpx` and `pyyaml` are the `[cli]` extra, installed by `Dockerfile.api` alone, and dev dependencies.
+  - Its tests run against the app in this process (`tests/cli/conftest.py:api_as`), never a mock of a route; only what the network does (no answer, a page that isn't the API's) is a mock transport.
