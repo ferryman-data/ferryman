@@ -170,9 +170,10 @@ def schema_access(cursor, schema: str | None, *, create: bool) -> list[AccessChe
             def lacking(rights: dict) -> str:
                 return ", ".join(right for right, has in rights.items() if not has)
 
-            # Every write reads and inserts. UPDATE is MERGE's and a soft delete's, DELETE a hard
-            # delete's (AzureSqlDestination.merge_to_final and apply_changes): a pipeline that
-            # appends and ignores deletes issues neither, and the connection can't know which
+            # Every write reads and inserts. UPDATE is MERGE's, a soft delete's and, in any mode, a
+            # rebuilt column's refill; DELETE a hard delete's (AzureSqlDestination.merge_to_final,
+            # _refill and apply_changes): a pipeline that appends and ignores deletes issues neither
+            # until a column is rebuilt, and the connection can't know which
             # its pipelines will be. Missing, they are a warning, never a refusal: 0.35.0 refused
             # a user whose pipelines ran.
             missing = lacking({"SELECT": may_read, "INSERT": may_insert})
@@ -190,10 +191,12 @@ def schema_access(cursor, schema: str | None, *, create: bool) -> list[AccessChe
             some = lacking({"UPDATE": may_update, "DELETE": may_delete})
             if some:
                 needs = {
-                    "UPDATE, DELETE": "A pipeline that merges or soft-deletes needs UPDATE, and one that "
-                    "hard-deletes needs DELETE; one that only appends and ignores deletes needs neither.",
-                    "UPDATE": "A pipeline that merges or soft-deletes needs UPDATE; "
-                    "one that only appends and ignores deletes does not.",
+                    "UPDATE, DELETE": "A pipeline that merges or soft-deletes needs UPDATE, as does any "
+                    "pipeline when a column is rebuilt for a changed type; one that hard-deletes needs DELETE. "
+                    "One that only appends and ignores deletes needs neither until a column is rebuilt.",
+                    "UPDATE": "A pipeline that merges or soft-deletes needs UPDATE, as does any pipeline "
+                    "when a column is rebuilt for a changed type; one that only appends and ignores deletes "
+                    "does not until then.",
                     "DELETE": "A pipeline that hard-deletes needs DELETE; "
                     "one that only appends and ignores deletes does not.",
                 }[some]

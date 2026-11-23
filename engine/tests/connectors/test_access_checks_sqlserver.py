@@ -194,7 +194,8 @@ def test_a_destination_that_may_only_append_is_warned_not_refused(mssql_config, 
     assert (more.check, more.outcome) == (f"May update and delete rows in schema {dst}", "warning")
     assert more.detail == (
         f"{name} has no UPDATE, DELETE on schema {dst}. A pipeline that merges or soft-deletes needs UPDATE, "
-        "and one that hard-deletes needs DELETE; one that only appends and ignores deletes needs neither."
+        "as does any pipeline when a column is rebuilt for a changed type; one that hard-deletes needs DELETE. "
+        "One that only appends and ignores deletes needs neither until a column is rebuilt."
     )
     assert more.fix == f"GRANT UPDATE, DELETE ON SCHEMA::[{dst}] TO [{name}];"
 
