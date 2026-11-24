@@ -3615,8 +3615,12 @@ td.empty .empty-action {
 .chart-tooltip .swatch.square {
   border-radius: 0;
 }
+/* Clipped: while the sidebar folds a chart keeps its old width (RunCharts' RESIZE_THROTTLE_MS),
+   and one wider than its card spilled past the card's edge until it drew again. `clip`, not
+   `hidden`, so it is no scroll container. The tooltip stays inside the chart's own box. */
 .chart-plot {
   min-width: 0;
+  overflow: clip;
 }
 .chart-plot .recharts-text {
   font-family: var(--font-mono);
