@@ -1,64 +1,64 @@
 # Configuration
 
 
-Every engine setting is an environment variable with the `FERRYMAN_` prefix.
+You configure the engine with environment variables. Every setting has the `FERRYMAN_` prefix.
 
-Before the rename to Ferryman the prefix was `DATAROUTE_`. Those names are never read: every process, and the migrations, refuse to start while a `DATAROUTE_*` variable is set, and name it.
+Before the rename to Ferryman the prefix was `DATAROUTE_`. Ferryman no longer reads those names. While a `DATAROUTE_*` variable is set, every process and the migrations refuse to start, and they name the variable.
 
 **Required**
 
 | Variable | Default | Notes |
 |---|---|---|
-| `FERRYMAN_DB_URL` | `postgresql://localhost/ferryman` | The control-plane database. Every process. |
-| `FERRYMAN_SECRET_KEY` | none | Fernet key that encrypts connection passwords and alert webhook URLs, or a comma-separated list of keys during a [rotation](./operations.md): the first encrypts, any of them decrypts. Set the **same** value on the API, the workers and the scheduler (which sends alerts), and keep every key until nothing is stored under it. A process with a malformed key refuses to start. Generate one with `uv run python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`. |
-| `FERRYMAN_API_SESSION_SECRET` | none | API only, which refuses to start without it. A private random value: anyone who knows it can forge a session. |
+| `FERRYMAN_DB_URL` | `postgresql://localhost/ferryman` | The control-plane database. Set it on every process. |
+| `FERRYMAN_SECRET_KEY` | none | The Fernet key that encrypts connection passwords and alert webhook URLs. During a [rotation](./operations.md) it can be a comma-separated list of keys, where the first key encrypts and any of them decrypts. Set the **same** value on the API, the workers and the scheduler (the scheduler sends alerts). Keep every key until nothing is stored under it. A process with a malformed key refuses to start. Generate one with `uv run python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`. |
+| `FERRYMAN_API_SESSION_SECRET` | none | API only. The API refuses to start without it. Use a private random value, because anyone who knows it can forge a session. |
 
 **API**
 
 | Variable | Default | Notes |
 |---|---|---|
-| `FERRYMAN_API_SESSION_HTTPS_ONLY` | `true` | Marks the session cookie `Secure`. Serve the UI over HTTPS and leave it on; set `false` only for plain-http development. |
-| `FERRYMAN_API_SESSION_MAX_AGE_SECONDS` | `43200` | Session lifetime (12 hours). |
-| `FERRYMAN_TRUSTED_PROXIES` | `127.0.0.1` | Comma-separated addresses or ranges of the proxies in front of the API (the web image, a load balancer, an ingress), whose `X-Forwarded-For` it believes. List every hop: the client is the first address, from the right, that isn't one of them, and it is what the sign-in limit and API keys' allowed addresses judge. Left at the default behind a proxy, every client looks like the proxy. Never list a range clients can send from, or they can claim any address. |
-| `FERRYMAN_API_KEY_RATE_LIMIT` | `600` | Requests one API key may make a minute, counted by each API process, so N replicas allow up to N times this. `0` turns the limit off; at most `10000`. |
+| `FERRYMAN_API_SESSION_HTTPS_ONLY` | `true` | Marks the session cookie `Secure`. Serve the UI over HTTPS and leave it on. Set `false` only for plain-http development. |
+| `FERRYMAN_API_SESSION_MAX_AGE_SECONDS` | `43200` | How long a session lasts (12 hours). |
+| `FERRYMAN_TRUSTED_PROXIES` | `127.0.0.1` | Comma-separated addresses or ranges of the proxies in front of the API (the web image, a load balancer, an ingress). The API believes the `X-Forwarded-For` these proxies send. List every hop. The API reads the list from the right and takes the first address that is not a listed proxy as the client. The sign-in limit and API keys' allowed addresses are checked against that address. If you leave the default behind a proxy, every client looks like the proxy. Never list a range clients can send from, or they can claim any address. |
+| `FERRYMAN_API_KEY_RATE_LIMIT` | `600` | How many requests one API key may make per minute. Each API process keeps its own count, so N replicas allow up to N times this. `0` turns the limit off. The maximum is `10000`. |
 
 **Single sign-on (API)**
 
-All unset by default: people sign in with an email and a password. [Single sign-on](./deployment.md#single-sign-on) has the steps.
+These are all unset by default, so people sign in with an email and a password. See [Single sign-on](./deployment.md#single-sign-on) for the steps.
 
 | Variable | Default | Notes |
 |---|---|---|
-| `FERRYMAN_OIDC_ISSUER` | none | The OpenID Connect provider's issuer, starting with `https://` and written exactly as the provider's discovery document names it, a trailing slash included. Setting it turns single sign-on on; it needs the next two and `FERRYMAN_PUBLIC_URL`, or the API refuses to start. |
-| `FERRYMAN_OIDC_CLIENT_ID` | none | The client registered with the provider for Ferryman. |
+| `FERRYMAN_OIDC_ISSUER` | none | The OpenID Connect provider's issuer. It starts with `https://`. Write it exactly as the provider's discovery document names it. If the issuer there ends with a slash, include the slash. Setting it turns single sign-on on. It needs the next two settings and `FERRYMAN_PUBLIC_URL`, or the API refuses to start. |
+| `FERRYMAN_OIDC_CLIENT_ID` | none | The client you registered with the provider for Ferryman. |
 | `FERRYMAN_OIDC_CLIENT_SECRET` | none | That client's secret. Keep it in your secret manager. |
-| `FERRYMAN_OIDC_NAME` | `single sign-on` | What the sign-in button calls the provider: "Sign in with Okta". Up to 40 characters. |
-| `FERRYMAN_PASSWORD_SIGN_IN_EMAILS` | none | Comma-separated emails of the only accounts that may still sign in with a password: the ones kept for when the provider is down. Unset, everyone may. Refused without single sign-on set up, since it would leave everyone else no way in. |
+| `FERRYMAN_OIDC_NAME` | `single sign-on` | What the sign-in button calls the provider, as in "Sign in with Okta". It can be up to 40 characters long. |
+| `FERRYMAN_PASSWORD_SIGN_IN_EMAILS` | none | Comma-separated emails of the only accounts that can still sign in with a password. These are the accounts you keep for when the provider is down. When it is unset, everyone can. A process that has this set without `FERRYMAN_OIDC_ISSUER` refuses to start, because the setting would leave everyone else with no way in. |
 
 **Runs**
 
 | Variable | Default | Notes |
 |---|---|---|
-| `FERRYMAN_RUN_TIMEOUT_SECONDS` | `86400` | How long one run may take (24 hours) unless its pipeline sets a limit. A run past it is stopped, recorded FAILED and retried like any failure. The API reads it too, to name the default in the UI, so set it on the API and the workers alike. |
-| `FERRYMAN_ALLOW_CONTROL_PLANE_DESTINATION` | `false` | Lets *destination* connections use Ferryman's own database server. Sources are always refused, and so is the schema holding Ferryman's tables. Set it on the API and the workers alike. |
-| `FERRYMAN_WORKER_ID` | the hostname | Identifies a worker. Give each worker process its own. |
+| `FERRYMAN_RUN_TIMEOUT_SECONDS` | `86400` | How long one run may take (24 hours) unless its pipeline sets a limit. Ferryman stops a run that goes past it, records it as FAILED and retries it like any failure. The API also reads this setting, to name the default in the UI, so set it on both the API and the workers. |
+| `FERRYMAN_ALLOW_CONTROL_PLANE_DESTINATION` | `false` | Lets *destination* connections use Ferryman's own database server. Sources still can't use that server, and no destination can use the schema that holds Ferryman's tables. Set it on both the API and the workers. |
+| `FERRYMAN_WORKER_ID` | the hostname | Identifies a worker. Give each worker process its own value. |
 | `FERRYMAN_BATCH_SIZE` | `1000` | Records per staging batch. Must be positive. |
-| `FERRYMAN_BLOB_READ_CONCURRENCY` | `8` | How many of a Blob Storage folder's files a run fetches at once, from `1` (one after another) to `64`. Each file up to 8 MiB is fetched whole, ahead of the read, over a kept-open connection of its own; rows still arrive in the folder's order. Raise it for a folder of many small files far from the worker; lower it if Storage answers 503 (busy). Workers only. |
+| `FERRYMAN_BLOB_READ_CONCURRENCY` | `8` | How many of a Blob Storage folder's files a run fetches at once, from `1` (one after another) to `64`. A run fetches each file of up to 8 MiB whole, ahead of the read. Each fetch has its own kept-open connection. Rows still arrive in the folder's order. Raise it for a folder of many small files far from the worker. Lower it if Storage answers 503 (busy). Workers only. |
 | `FERRYMAN_WORKER_POLL_INTERVAL_SECONDS` | `5` | How often an idle worker looks for work. Must be positive. |
-| `FERRYMAN_WORKER_HEARTBEAT_SECONDS` | `30` | How often a running worker renews its claim. Must be positive and at most half the stale threshold, or the process refuses to start. The workers read this, the scheduler reads the threshold and the API reads the threshold too (for a canceled run's hold on its place under a limit), and each checks only its own environment against the rule: set both, alike, on the workers, the scheduler and the API. An API given a short threshold and left with the default heartbeat refuses to start. |
-| `FERRYMAN_STALE_CLAIM_THRESHOLD_SECONDS` | `600` | A run whose worker stops renewing its claim for this long is re-queued, which counts as an attempt. Must be at least twice the heartbeat; set on the workers too (see the heartbeat). Also how long a run canceled or stopped at its time limit keeps its place under a connection's limit on runs at once when its worker never lets go: the API stamps a cancel with it, so set it on the API as well, with the heartbeat beside it. |
-| `FERRYMAN_SCHEDULER_INTERVAL_SECONDS` | `10` | How often the scheduler ticks. Must be positive; keep it well under the heartbeat, so the scheduler notices when the database was unreachable. |
+| `FERRYMAN_WORKER_HEARTBEAT_SECONDS` | `30` | How often a running worker renews its claim. It must be positive and at most half the stale threshold, or the process refuses to start. The workers read this setting. The scheduler reads the threshold, and so does the API (for a canceled run's hold on its place under a limit). Each process checks only its own environment against the rule, so set both settings to the same values on the workers, the scheduler and the API. An API with a short threshold and the default heartbeat refuses to start. |
+| `FERRYMAN_STALE_CLAIM_THRESHOLD_SECONDS` | `600` | When a run's worker stops renewing its claim for this long, the scheduler puts the run back in the queue, and that counts as an attempt. A run with no retries left is recorded as FAILED instead. It must be at least twice the heartbeat. Set it on the workers too, for the reason given under the heartbeat setting. It is also how long a run that was canceled, or stopped at its time limit, still counts toward a connection's limit on concurrent runs if its worker never releases it. The API records this value on a run when it cancels it, so set it on the API too, together with the heartbeat. |
+| `FERRYMAN_SCHEDULER_INTERVAL_SECONDS` | `10` | How often the scheduler ticks. It must be positive. Keep it well under the heartbeat, so the scheduler notices when the database was unreachable. |
 
 **Scheduler: history and alerts**
 
 | Variable | Default | Notes |
 |---|---|---|
-| `FERRYMAN_RUN_RETENTION_DAYS` | `90` | Days of run history, and of sent alerts, to keep; `0` keeps everything. See [History retention](./operations.md). |
-| `FERRYMAN_AUDIT_RETENTION_DAYS` | `0` | Days of audit log to keep; `0`, the default, keeps it all. |
-| `FERRYMAN_PUBLIC_URL` | none | Where people open the web app (`https://ferryman.example.com`), so alerts can link to their pipeline. The API reads it too when single sign-on is set up, to send the browser back there: set it on both. |
+| `FERRYMAN_RUN_RETENTION_DAYS` | `90` | How many days of run history, and of sent alerts, to keep. `0` keeps everything. See [History retention](./operations.md). |
+| `FERRYMAN_AUDIT_RETENTION_DAYS` | `0` | How many days of audit log to keep. The default, `0`, keeps it all. |
+| `FERRYMAN_PUBLIC_URL` | none | The address where people open the web app (`https://ferryman.example.com`). Alerts use it to link to their pipeline. When single sign-on is set up, the API also reads it to send the browser back there, so set it on both the scheduler and the API. |
 
 **Every process**
 
 | Variable | Default | Notes |
 |---|---|---|
-| `FERRYMAN_LOG_FORMAT` | `text` | `json` writes one JSON object per line, for a log collector; the images set it. |
-| `FERRYMAN_OPS_PORT` | `9110` | Where each process serves `/metrics`, and the scheduler and worker `/livez` and `/readyz`. Keep it internal. |
+| `FERRYMAN_LOG_FORMAT` | `text` | `json` writes one JSON object per line, for a log collector. The images set it. |
+| `FERRYMAN_OPS_PORT` | `9110` | The port where each process serves `/metrics`. The scheduler and worker also serve `/livez` and `/readyz` there. Keep it internal. |
