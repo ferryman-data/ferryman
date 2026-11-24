@@ -193,9 +193,9 @@ def azurite():
 
 
 def _blob():
-    from ferryman.connectors.blob import _Blob
+    from ferryman.connectors.object_store import StoredFile
 
-    return _Blob
+    return StoredFile
 
 
 class _Storage:

@@ -29,7 +29,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 from deltalake import DeltaTable, write_deltalake
 
-from ferryman.connectors import blob, endpoints
+from ferryman.connectors import blob, endpoints, folder_source, object_store
 from ferryman.connectors.base import JsonText, StreamLevel
 from ferryman.connectors.destinations.postgres import PostgresDestination
 from ferryman.connectors.endpoints import Endpoint
@@ -576,7 +576,7 @@ def test_the_whole_container_is_a_stream_with_its_top_and_every_folder(storage):
 
 
 def test_the_folder_picker_looks_through_a_bounded_listing_but_a_read_takes_every_file(storage, mocker):
-    mocker.patch.object(azure_blob, "_LIST_LIMIT", 2)
+    mocker.patch.object(folder_source, "_LIST_LIMIT", 2)
     for i, folder in enumerate(["a", "b", "c"]):
         storage.put(f"{folder}/x.csv", b"id\n1\n", NOW - timedelta(hours=i + 1))
     assert _source().list_streams() == ["*", "a", "b"]
@@ -612,7 +612,7 @@ def test_a_level_is_narrowed_by_what_was_typed(storage):
 
 
 def test_a_long_level_is_cut_and_says_so(storage, mocker):
-    mocker.patch.object(azure_blob, "_LEVEL_LIMIT", 3)
+    mocker.patch.object(folder_source, "_LEVEL_LIMIT", 3)
     storage.page_size = 2
     for folder in "abcde":
         storage.put(f"{folder}/x.csv", b"id\n1\n", NOW)
@@ -857,7 +857,7 @@ def test_a_data_column_with_a_file_column_name_is_refused(storage):
 
 
 def test_columns_come_from_the_newest_files_and_an_older_ones_extra_column_is_refused(storage, mocker):
-    mocker.patch.object(azure_blob, "_SAMPLE_FILES", 1)
+    mocker.patch.object(folder_source, "_SAMPLE_FILES", 1)
     storage.put("sales/old.csv", b"id,gone\n1,x\n", NOW - timedelta(days=1))
     storage.put("sales/new.csv", b"id\n2\n", NOW - timedelta(hours=1))
     source = _source()
@@ -903,7 +903,7 @@ def test_json_lines_types_come_from_the_values(storage):
 def test_a_value_in_a_column_left_out_never_fails_the_read(storage, mocker):
     # Typed only from the newest file, "n" is a bigint the older file's "x" doesn't fit: copied, it
     # stops the run; left out (#210), the row is read without it.
-    mocker.patch.object(azure_blob, "_SAMPLE_FILES", 1)
+    mocker.patch.object(folder_source, "_SAMPLE_FILES", 1)
     storage.put("events/a.jsonl", b'{"id": 1, "n": "x"}\n', NOW - timedelta(hours=2))
     storage.put("events/b.jsonl", b'{"id": 2, "n": 5}\n', NOW - timedelta(hours=1))
     source = _source()
@@ -920,7 +920,7 @@ def test_a_value_in_a_column_left_out_never_fails_the_read(storage, mocker):
 def test_a_column_the_newest_files_lack_never_fails_a_read_with_a_column_list(storage, mocker):
     # Every column copied, an older file's extra column stops the run: its values would be lost. A
     # list (#210) never copies it, as it never copies a column the source adds later.
-    mocker.patch.object(azure_blob, "_SAMPLE_FILES", 1)
+    mocker.patch.object(folder_source, "_SAMPLE_FILES", 1)
     storage.put("sales/a.csv", b"id,extra\n1,x\n", NOW - timedelta(hours=2))
     storage.put("sales/b.csv", b"id\n2\n", NOW - timedelta(hours=1))
     source = _source()
@@ -1017,7 +1017,7 @@ def test_a_json_file_that_isnt_one_object_is_a_config_error_naming_it(storage, b
 
 
 def test_a_json_file_too_large_to_parse_whole_is_refused_before_it_is_read(storage, mocker):
-    mocker.patch.object(azure_blob, "_JSON_FILE_BYTES", 8)
+    mocker.patch.object(folder_source, "_JSON_FILE_BYTES", 8)
     storage.put("events/a.json", b'{"id": 12345}', NOW - timedelta(hours=1))
     with pytest.raises(PipelineConfigError, match="events/a.json is 0 MiB; a .json file is read as one object"):
         _source().discover("events")
@@ -1025,7 +1025,7 @@ def test_a_json_file_too_large_to_parse_whole_is_refused_before_it_is_read(stora
 
 
 def test_a_value_that_doesnt_fit_its_column_names_the_file_and_row(storage, mocker):
-    mocker.patch.object(azure_blob, "_SAMPLE_FILES", 1)
+    mocker.patch.object(folder_source, "_SAMPLE_FILES", 1)
     storage.put("events/old.jsonl", b'{"id": 1}\n{"id": "ada@example.com"}\n', NOW - timedelta(days=1))
     storage.put("events/new.jsonl", b'{"id": 2}\n', NOW - timedelta(hours=1))
     source = _source()
@@ -1043,7 +1043,7 @@ def test_parquet_types_and_values_read_in_ranges_or_fetched_whole(storage, mocke
     # Sampling reads the footer in ranges; a read fetches a small file whole, ahead, and reads a
     # large one in ranges as it goes.
     if not fetched_ahead:
-        mocker.patch.object(azure_blob, "_PREFETCH_FILE_BYTES", 0)
+        mocker.patch.object(folder_source, "_PREFETCH_FILE_BYTES", 0)
     table = pa.table(
         {
             "id": pa.array([1, 2], pa.int32()),
@@ -1188,7 +1188,7 @@ def test_a_file_fetched_ahead_past_the_cap_never_fails_the_run(storage, monkeypa
 
 def test_a_large_file_is_read_as_it_streams_among_files_fetched_ahead(storage, monkeypatch, mocker):
     monkeypatch.setenv("FERRYMAN_BLOB_READ_CONCURRENCY", "4")
-    mocker.patch.object(azure_blob, "_PREFETCH_FILE_BYTES", 10)
+    mocker.patch.object(folder_source, "_PREFETCH_FILE_BYTES", 10)
     t = NOW - timedelta(hours=1)
     storage.put("sales/a.csv", b"id\n1\n", t - timedelta(minutes=3))
     storage.put(
@@ -2300,16 +2300,16 @@ def test_delta_errors_say_storages_reason_and_only_the_tables_own_are_config_err
         "Kernel error -> Generic MicrosoftAzure error\n  \x1b[31m↳\x1b[0m Error performing GET "
         "https://acct.blob.core.windows.net/data/x?sig=secret in 10s\n  \x1b[31m↳\x1b[0m tcp connect error"
     )
-    assert blob._delta_reason(refused) == "AuthorizationFailure: Server failed to authenticate the request."
-    assert blob._delta_reason(unreachable) == (
+    assert object_store._delta_reason(refused) == "AuthorizationFailure: Server failed to authenticate the request."
+    assert object_store._delta_reason(unreachable) == (
         "Generic MicrosoftAzure error: Error performing GET https://acct.blob.core.windows.net/data/x in 10s: "
         "tcp connect error"
     )
     with pytest.raises(ConnectionError, match="Could not read the Delta table sales from Azure Storage: Auth"):
-        with azure_blob._delta_errors("sales"):
+        with folder_source._delta_errors("sales", "Azure Storage"):
             raise refused
     with pytest.raises(PipelineConfigError, match="sales isn't readable as a Delta table: no log"):
-        with azure_blob._delta_errors("sales"):
+        with folder_source._delta_errors("sales", "Azure Storage"):
             raise DeltaError("no log")
 
 
@@ -2742,7 +2742,7 @@ def _setting_up(mode, options=None, position=None):
 
 
 def test_setting_up_samples_the_first_page_of_names(storage, mocker):
-    mocker.patch.object(azure_blob, "_SETUP_NAMES", 4)
+    mocker.patch.object(folder_source, "_SETUP_NAMES", 4)
     storage.page_size = 4
     for i in range(10):
         storage.put(f"sales/{i}.csv", f"id,n{i}\n{i},x\n".encode(), NOW - timedelta(hours=1, minutes=10 - i))

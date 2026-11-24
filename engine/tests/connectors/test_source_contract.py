@@ -572,7 +572,7 @@ def _files(request) -> Source:
     def unreadable(value):
         # JSON Lines, typed from the newest _SAMPLE_FILES (CSV's columns are text, which any value
         # fits): a file older than them holds text where they hold a whole number.
-        from ferryman.connectors.sources.azure_blob import _SAMPLE_FILES
+        from ferryman.connectors.folder_source import _SAMPLE_FILES
 
         stream = f"u_{uuid.uuid4().hex[:10]}"
         blobs.put(f"{stream}/old.jsonl", json.dumps({"id": 0, "n": value}).encode(), NOW - timedelta(days=1))

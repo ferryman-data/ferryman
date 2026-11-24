@@ -339,7 +339,7 @@ def _delta(request) -> Target:
         import tempfile
         from pathlib import Path
 
-        from ferryman.connectors.destinations.azure_blob import _STAGING_ROOT
+        from ferryman.connectors.delta_destination import _STAGING_ROOT
 
         root = Path(tempfile.gettempdir()) / _STAGING_ROOT
         return {STAGING for p in root.glob(f"{STAGING}[-~]*")} if root.exists() else set()
@@ -349,7 +349,7 @@ def _delta(request) -> Target:
         import tempfile
         from pathlib import Path
 
-        from ferryman.connectors.destinations.azure_blob import _STAGING_ROOT
+        from ferryman.connectors.delta_destination import _STAGING_ROOT
 
         (Path(tempfile.gettempdir()) / _STAGING_ROOT / f"{STAGING}-crashed").mkdir(parents=True, exist_ok=True)
 
