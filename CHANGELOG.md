@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.39.3](https://github.com/ferryman-data/ferryman/compare/v0.39.2...v0.39.3) (2026-11-24)
+
+
+### Performance
+
+* make the chart axis's date formats once ([f1bb462](https://github.com/ferryman-data/ferryman/commit/f1bb462e4af31e432916372722d9a2e0749ae150))
+
 ## [0.39.2](https://github.com/ferryman-data/ferryman/compare/v0.39.1...v0.39.2) (2026-11-24)
 
 
