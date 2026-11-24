@@ -408,7 +408,16 @@ def test_every_connector_s_secrets_take_the_placeholder():
         assert secret_fields(schema), name
         for setting in secret_fields(schema):
             rule = schema["properties"][setting]
-            constraints = set(rule) - {"title", "description", "examples", "x-secret", "x-group", "x-pair"}
+            constraints = set(rule) - {
+                "title",
+                "description",
+                "examples",
+                "x-secret",
+                "x-group",
+                "x-pair",
+                "x-width",
+                "x-multiline",
+            }
             assert constraints == {"type"}, (name, roles, setting, constraints)
             assert rule["type"] == "string"
     assert isinstance(SECRET_PLACEHOLDER, str) and SECRET_PLACEHOLDER

@@ -38,7 +38,7 @@ const catalog: ConnectorCatalogEntry[] = [
       // Shaped like the server's: titles, examples and layout hints live in the schema.
       properties: {
         host: { type: 'string', title: 'Host', examples: ['db.internal'] },
-        port: { type: 'integer', title: 'Port', examples: [5432], 'x-pair': true },
+        port: { type: 'integer', title: 'Port', examples: [5432], 'x-pair': true, 'x-width': 'short' },
         dbname: { type: 'string', title: 'Database', examples: ['app'] },
         schema: { type: 'string', title: 'Schema', examples: ['public'], 'x-pair': true },
         user: { type: 'string', title: 'User', 'x-group': 'credentials' },
@@ -1189,5 +1189,79 @@ describe('ConnectionForm, the check before a save', () => {
     // The dry run only: nothing was saved.
     expect(update).toHaveBeenCalledTimes(1)
     expect(update.mock.calls[0][2]).toEqual({ dryRun: true })
+  })
+})
+
+// The layout a connector asks for (design, 2026-11-23): rows of two at a readable width, each
+// field sized for what it holds.
+describe('ConnectionForm layout hints', () => {
+  const withProps = (
+    properties: Record<string, object>,
+    required: string[] = [],
+  ): ConnectorCatalogEntry[] => [
+    {
+      name: 'thing',
+      display_name: 'Thing',
+      role: 'source',
+      config_schema: { type: 'object', properties, required },
+      supported_strategies: ['FULL_LOAD'],
+    } as ConnectorCatalogEntry,
+  ]
+
+  it('gives a short field only its width of a pair, and splits any other pair evenly', () => {
+    const { container } = pick(catalog, 'postgres')
+    const [hostPort, databaseSchema] = [...container.querySelectorAll('.field-pair')]
+    expect(hostPort).toHaveClass('short-end')
+    expect(databaseSchema).not.toHaveClass('short-end')
+  })
+
+  it('gives a field the schema marks full the whole row', () => {
+    pick(
+      withProps({ token: { type: 'string', title: 'Token', 'x-secret': true, 'x-width': 'full' } }),
+      'thing',
+    )
+    expect(screen.getByLabelText('Token').closest('.field')).toHaveClass('wide')
+    expect(screen.getByLabelText(/^Name/).closest('.field')).not.toHaveClass('wide')
+  })
+
+  it('takes a key of many lines in a text box of many lines, and sends it as typed', async () => {
+    const create = vi.spyOn(api, 'createConnection').mockResolvedValue({} as Connection)
+    const pem = '-----BEGIN PRIVATE KEY-----\nabc\ndef\n-----END PRIVATE KEY-----'
+    pick(
+      withProps({ key: { type: 'string', title: 'Private key', 'x-secret': true, 'x-multiline': true } }, [
+        'key',
+      ]),
+      'thing',
+    )
+    const box = screen.getByLabelText(/^Private key/)
+    expect(box.tagName).toBe('TEXTAREA')
+    expect(box).toBeRequired()
+    fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'wh' } })
+    fireEvent.change(box, { target: { value: pem } })
+    fireEvent.submit(document.querySelector('form') as HTMLFormElement)
+    await waitFor(() => expect(create).toHaveBeenCalled())
+    expect(create.mock.calls[0][0].config.key).toBe(pem)
+  })
+
+  it('lists more choices than a row of radios holds in a select, named and described as the field', () => {
+    const sslmode = {
+      type: 'string',
+      title: 'SSL mode',
+      description: 'How strictly.',
+      enum: ['disable', 'allow', 'prefer', 'require', 'verify-ca', 'verify-full'],
+    }
+    pick(withProps({ sslmode }), 'thing')
+    const select = screen.getByRole('combobox', { name: 'SSL mode' })
+    expect(select).toHaveTextContent('Default')
+    expect(select).toHaveAccessibleDescription('How strictly.')
+    expect(screen.queryByRole('radio', { name: 'require' })).not.toBeInTheDocument()
+    fireEvent.click(select)
+    fireEvent.click(screen.getByRole('option', { name: 'require' }))
+    expect(select).toHaveTextContent('require')
+  })
+
+  it('keeps up to five choices as radios', () => {
+    pick(withProps({ mode: { type: 'string', title: 'Mode', enum: ['a', 'b', 'c', 'd'] } }), 'thing')
+    expect(within(screen.getByRole('group', { name: 'Mode' })).getAllByRole('radio')).toHaveLength(5)
   })
 })

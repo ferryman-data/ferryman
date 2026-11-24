@@ -1017,3 +1017,37 @@ def test_pre_flight_compares_ferrymans_column_names_as_the_database_does():
     postgres = PostgresDestination()
     apply_curated_columns(postgres, SimpleNamespace(delete_strategy=DeleteStrategy.IGNORE, lineage_columns=["run_id"]))
     check_column_names(postgres, ["id", "_RUN_ID"])
+
+
+@pytest.mark.parametrize("connector", CONNECTORS)
+def test_config_schema_sizes_a_field_only_in_the_two_ways_the_form_knows(connector):
+    props = connector.config_schema["properties"]
+    assert {p["x-width"] for p in props.values() if "x-width" in p} <= {"short", "full"}
+    # A port is five digits: beside a host name it takes only that much of the row.
+    assert all(p.get("x-width") == "short" for k, p in props.items() if k == "port")
+    # A secret pasted whole (a SAS, an account key, a PEM key) gets the row to itself; a password doesn't.
+    long_secrets = {"sas_token", "key", "private_key"}
+    assert all(props[k].get("x-width") == "full" for k in long_secrets & props.keys())
+    assert all(p.get("x-width") != "full" for k, p in props.items() if k not in long_secrets)
+
+
+@pytest.mark.parametrize("connector", CONNECTORS)
+def test_config_schema_asks_for_lines_only_of_a_pem_key(connector):
+    props = connector.config_schema["properties"]
+    assert [k for k, p in props.items() if p.get("x-multiline")] == [k for k in props if k == "private_key"]
+    assert all(p.get("x-secret") and p["type"] == "string" for p in props.values() if p.get("x-multiline"))
+
+
+@pytest.mark.parametrize("connector", CONNECTORS)
+def test_config_schema_help_says_more_than_its_title(connector):
+    # Help under a field is for what its name doesn't say: "Name of the database to connect to"
+    # under "Database" only pushed the next row down.
+    props = connector.config_schema["properties"]
+    said = {
+        "Server port.",
+        "Name of the database",
+        "Username for authentication",
+        "ODBC driver name",
+        "Password for the",
+    }
+    assert not [k for k, p in props.items() if any(s in p.get("description", "") for s in said)]

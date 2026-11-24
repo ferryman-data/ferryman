@@ -1686,31 +1686,51 @@ table.grid td.last-run {
   align-self: flex-end;
   height: var(--h-md);
 }
-/* A settings form on its own page (connection, cloud credential) fills the page width and lays its
-   fields in columns of at least 320px, at most three: on a 2560px screen, more put a connection's
-   host and database six fields apart, and at 260px a 36-character directory or client id was cut
-   off. Narrower than two columns it is the one stacked column a phone shows. A section heading, a choice laid out across the form (an enum's radios, the
-   sign-in and access choices) and the actions each take a whole row, so a section starts on its own. */
+/* A settings form on its own page (connection, cloud credential) is rows of two at the wide form's
+   width, each field sized for what it holds. It used to fill the page in three equal columns, and
+   a pair (Host and Port) shared one: a host name had 227px and a schema 110px beside an empty
+   column, and on a form of three fields an account, a container and a token sat in one row. A
+   plain field takes half a row and the next sits beside it; a pair, a field marked wide (a token
+   pasted whole), a section heading, a choice and the actions each take a whole row. */
 .form-page {
   display: grid;
-  grid-template-columns: repeat(
-    auto-fill,
-    minmax(max(min(100%, 320px), calc((100% - 2 * var(--space-6)) / 3)), 1fr)
-  );
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   column-gap: var(--space-6);
   align-items: start;
-  max-width: none;
+  max-width: var(--w-form-wide);
 }
-.form-page > :is(p, .picker-summary, .form-section, fieldset.enum-field, .actions) {
+.form-page > :not(.field, label),
+.form-page > .field.wide {
   grid-column: 1 / -1;
 }
-/* In a column, a pair (Host and Port) shares it: without this its inputs' own minimum width ran
-   the second one into the next column. */
+/* A pair splits its row evenly (Database and Schema), unless its second field holds a few
+   characters (a port), which then takes only that. */
+.form-page .field-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-6);
+}
+.form-page .field-pair.short-end {
+  grid-template-columns: minmax(0, 1fr) 112px;
+}
 .form-page .field-pair > * {
   min-width: 0;
 }
 .form-page .field-pair input {
   width: 100%;
+}
+/* A key of many lines, in the font that keeps its lines the same width. */
+.form .field textarea.key-text {
+  width: 100%;
+  min-height: 120px;
+  font-family: var(--font-mono);
+  resize: vertical;
+}
+@media (width < 640px) {
+  .form-page,
+  .form-page .field-pair:not(.short-end) {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 /* A row of radios keeps the stacked form's width, so its options stay a group across a wide form
    (the wizard's card is 960px: a read setting's three choices sat 300px apart). */

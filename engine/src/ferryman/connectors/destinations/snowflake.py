@@ -502,7 +502,6 @@ class SnowflakeDestination(BaseDestination):
                 "type": "string",
                 "title": "Database",
                 "examples": ["ANALYTICS"],
-                "description": "Database to write to.",
             },
             "schema": {
                 "type": "string",
@@ -536,7 +535,9 @@ class SnowflakeDestination(BaseDestination):
                 "title": "Private key",
                 "x-secret": True,
                 "x-group": "credentials",
-                "description": "The user's PKCS#8 private key, in PEM. Stored encrypted; never returned.",
+                "description": "The user's PKCS#8 private key in PEM, pasted whole with its BEGIN and END lines. Stored encrypted; never returned.",
+                "x-width": "full",
+                "x-multiline": True,
             },
             "private_key_passphrase": {
                 "type": "string",

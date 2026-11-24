@@ -74,6 +74,10 @@ export interface JsonSchemaProp {
   // with the field before.
   'x-group'?: 'credentials'
   'x-pair'?: boolean
+  // How much of its row a field takes: a port beside a host only what it holds, a secret pasted
+  // whole the row to itself. And a secret of many lines (a PEM key).
+  'x-width'?: 'short' | 'full'
+  'x-multiline'?: boolean
   // Where a destination's target setting is prefilled from: the source's namespace or stream.
   'x-default-from'?: 'source.namespace' | 'source.stream'
   description?: string
