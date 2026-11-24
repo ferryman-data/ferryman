@@ -135,18 +135,24 @@
   --sidebar-bg: #10161e;
   --sidebar-edge: #3a4657;
   --sidebar-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
-  /* The water (components/Waves), on the sign-in page and behind the app's pages: navy, back to
-     front, each a step off the page. Text sits straight on it behind pages, so every text token
-     keeps 4.5:1 on each layer, its glint and the crest (--muted, the lowest, 4.50:1 on the crest). */
+  /* The water (components/Waves), back to front, each a step off the page: navy on the sign-in
+     page, which only the card covers, and the same navy at 65% of its saturation behind the
+     app's pages, where it sits beside cards, charts and status colors (.app-waves sets --wave-1…3
+     to these). Text sits straight on the app's, so every text token keeps 4.5:1 on each layer,
+     its glint and the crest (--muted, the lowest, 4.50:1 on the crest). */
   --wave-1: #07162d;
   --wave-2: #0d1c34;
   --wave-3: #13233b;
+  --wave-app-1: #0d1725;
+  --wave-app-2: #131d2c;
+  --wave-app-3: #192433;
   /* Light catching each crest but the nearest: --text at 6%, as much as --muted's 4.5:1 allows. */
   --wave-glint: rgba(243, 244, 246, 0.06);
   /* The nearest crest behind pages: the accent's green, as bright as --muted's 4.5:1 allows. */
   --wave-crest: #222e0b;
-  /* The sign-in page's, which only the card covers: the accent itself, a little sunk in the water. */
-  --wave-crest-bright: color-mix(in srgb, var(--accent) 60%, var(--wave-3));
+  /* The sign-in page's, which only the card covers: a sage, the accent half greyed and sunk in the
+     water, so it is not the lime of the focused field above it. */
+  --wave-crest-bright: #66835a;
   /* The Ferryman mark (components/BrandMark), recolored from the delivered logo (docs/brand): the
      figure in the text color, the arc in the accent, the water in the muted text. Set from the
      theme's own tokens, so the light theme needs none of its own. */
@@ -240,12 +246,15 @@
 
   --text: #0f1722;
   --text-2: #3a4553;
-  --muted: #586373; /* ≥4.5:1 on --wave-3, the darkest thing text sits on */
-  /* Each a step darker than the page, the nearest as dark as the text tokens allow: --warn has
-     4.51:1 on it, and every other token more. */
+  --muted: #586373; /* ≥4.5:1 on --wave-app-3, the darkest thing text sits on */
+  /* Each a step darker than the page. The app's, at 65% of the sign-in page's saturation, keep
+     every text token at 4.5:1: --warn has 4.52:1 on the nearest, and every other token more. */
   --wave-1: #ddebfe;
   --wave-2: #d4e1f5;
   --wave-3: #d2dff2;
+  --wave-app-1: #e2eaf7;
+  --wave-app-2: #d8e1ee;
+  --wave-app-3: #d6dfeb;
   /* Lighter than the water on this theme, so text keeps more contrast on it, not less. */
   --wave-glint: rgba(255, 255, 255, 0.6);
   /* The brand's lime, told from the blue by its color; lighter than the nearest wave. */
@@ -666,9 +675,14 @@ textarea:disabled {
   display: flex;
   min-height: 100vh;
 }
-/* The water behind the app's pages (Layout), the sign-in page's own, fixed to the foot of the
-   window while pages scroll over them. Behind everything, the page's own color showing above. */
+/* The water behind the app's pages (Layout), the sign-in page's drawing in its own quieter
+   colors, fixed to the foot of the window while pages scroll over them. Behind everything, the
+   page's own color showing above. */
 .app-waves {
+  --wave-1: var(--wave-app-1);
+  --wave-2: var(--wave-app-2);
+  --wave-3: var(--wave-app-3);
+
   position: fixed;
   left: 0;
   right: 0;

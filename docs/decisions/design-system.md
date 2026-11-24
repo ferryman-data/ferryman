@@ -452,3 +452,13 @@ Issue #143, from the 2026-10-28 full-stack review.
 - **A chart is clipped to its card** (`.chart-plot`, `overflow: clip`): until it redraws, a chart keeps its old width, and when the content narrows (the sidebar opening) a wider chart spilled past its card's edge. The tooltip stays inside the chart's own box, so it is not cut; checked at both edges.
 - **Also slower now:** resizing the window redraws the charts up to 300ms late.
 - **Not done:** that one redraw could be cheaper. The axis's time labels (`runCharts.ts:axisTime`) build a new date format for every label, the largest single cost in the profile. Left for its own change.
+
+## Quieter navy behind the app's pages, and a sage crest on the sign-in page (2026-11-24)
+
+- **Reported by the maintainer** after running "Water that reads as water" locally: up close, the navy behind the app's pages clashed with the pages a little. And on the dark sign-in page, the crest line was the same lime as the focused field's outline above it, which did not look right.
+- **Chosen from renders** (one image per option, at 2x):
+  - **Behind pages:** the navy at 65% of its saturation, over the navy as built, 45% (which is about where the old grey's own blue tint was) and the old grey. Dark `#0d1725`, `#131d2c`, `#192433`; light `#e2eaf7`, `#d8e1ee`, `#d6dfeb`. Each keeps its luminance, as the navy did.
+  - **Sign-in crest, dark theme:** a sage, `#66835a` (the accent half mixed with `--muted`, at 60% over the water), over the line as built, the same green dimmer, and a greyer sage. 3.73:1 against the nearest wave. The light theme's sign-in line is unchanged (`--wave-crest`, the brand lime).
+- **Two sets of colors again, chosen by the maintainer.** This reverses "one water" in the record above, on purpose: on the sign-in page only the card covers the water and the stronger navy reads well, while behind the app's pages it sits beside cards, charts and status colors. The drawing stays one (`components/Waves`); `.app-waves` sets `--wave-1…3` to `--wave-app-1…3`, so the layer rules are shared.
+- **Measured** as before, all twelve text tokens on the app's layers, glints and crest. Lowest on each: dark layers 5.85, 5.65, 5.49, 5.31 and 4.91:1 (`--muted`), glints at least 4.54, crest 4.50; light layers 5.20, 5.02, 4.82, 4.61 and 4.52:1 (`--warn`), glints at least 5.45, crest 4.66. A card against the app's layers: dark 1.01 to 1.11:1, light 1.17 to 1.34:1.
+- **Checked here:** lint, format, type check, unit tests, build; renders of both pages in both themes in the dev server against a mocked API.
