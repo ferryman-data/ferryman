@@ -15,15 +15,19 @@ docker compose up --build
 | Control-plane database | `localhost:55432` (`postgres` / `pg`, database `ferryman`) |
 | SQL Server | `localhost:11433` |
 
-Sign in with `admin@ferryman.dev` / `password123`, or `member@ferryman.dev` / `member123` to see what a member sees.
+Sign in with `admin@ferryman.dev` / `password123`. To see what a member sees, sign in with `member@ferryman.dev` / `member123`.
 
-**A Postgres to read and write.** A second database, `demo-db`, is seeded with three tables in `src` (`demo_customers`, `demo_orders` and `demo_products`) so you can build pipelines right away. Create a connection with host `demo-db`, port `5432`, database `demo`, user `postgres`, password `demo`, and use schema `src` for a source or `dst` for a destination.
+**A Postgres to read and write.** A second database, `demo-db`, is seeded with three tables in `src` (`demo_customers`, `demo_orders` and `demo_products`), so you can build pipelines right away. Create a connection with host `demo-db`, port `5432`, database `demo`, user `postgres` and password `demo`. Use schema `src` for a source or `dst` for a destination.
 
-**A SQL Server to read.** `mssql` runs the AdventureWorks2022 sample database, which has several schemas. Its first start downloads the backup from GitHub into a volume and restores it, so it needs network access and takes a while; the image is `linux/amd64` (emulated on Apple Silicon). Create a SQL Server / Azure SQL connection with server `mssql`, port `1433`, database `AdventureWorks2022`, user `ferryman_reader`, password `Reader_dev1!`, and trust the server certificate. That login is read-only.
+**A SQL Server to read.** `mssql` runs the AdventureWorks2022 sample database, which has several schemas. Its first start downloads the backup from GitHub into a volume and restores it, so it needs network access and takes a while. The image is `linux/amd64` (emulated on Apple Silicon). Create a SQL Server / Azure SQL connection with server `mssql`, port `1433`, database `AdventureWorks2022`, user `ferryman_reader` and password `Reader_dev1!`, and trust the server certificate. That login is read-only.
 
-The compose file is for development only: its secret key and passwords are public. Its ports are published on `127.0.0.1` only, so the stack is reachable from this machine and not from the network it is on; to reach it from another machine, change a port's `127.0.0.1:` prefix in `docker-compose.yml`, and its passwords first. It sets `FERRYMAN_ALLOW_CONTROL_PLANE_DESTINATION=true`, so a **destination** may write into Ferryman's own database `db` (never into the schema holding Ferryman's tables); delete that line to restore the default, where it is refused. Reading from `db` is always refused.
+The compose file is for development only, because its secret key and passwords are public.
 
-**A volume from before the rename to Ferryman.** The control-plane database was named `dataroute`. Postgres names it only when its volume is first created, so on an older `pgdata` volume `migrate` fails with `database "ferryman" does not exist`. Either start over with `docker compose down -v`, which deletes the local data, or rename the database before starting the rest:
+Its ports are published on `127.0.0.1` only, so you can reach the stack from this machine but not from the rest of your network. To reach it from another machine, change the passwords first, then change a port's `127.0.0.1:` prefix in `docker-compose.yml`.
+
+The file sets `FERRYMAN_ALLOW_CONTROL_PLANE_DESTINATION=true`, so a **destination** may write into Ferryman's own database `db` (but never into the schema that holds Ferryman's tables). Delete that line to go back to the default, where Ferryman refuses that destination. Ferryman always refuses to read from `db`.
+
+**A volume from before the rename to Ferryman.** The control-plane database used to be named `dataroute`. Postgres names the database only when its volume is first created, so on an older `pgdata` volume `migrate` fails with `database "ferryman" does not exist`. You can start over with `docker compose down -v`, which deletes the local data. Or you can rename the database before you start the rest:
 
 ```bash
 docker compose up -d db
@@ -43,7 +47,7 @@ Use this for day-to-day development. You need:
 - Node 22.
 - Docker, for the control-plane database and for most connector tests.
 
-Start the database and set the environment. The key is a Fernet key for the encrypted secrets; generate your own:
+Start the database and set the environment. The key is a Fernet key that encrypts the stored secrets. Generate your own:
 
 ```bash
 docker compose up -d db
@@ -57,7 +61,7 @@ export FERRYMAN_API_SESSION_SECRET=any-private-random-string
 export FERRYMAN_API_SESSION_HTTPS_ONLY=false   # plain http locally
 ```
 
-Create the schema and the first users. The seed script has no default credentials and exits unless all four variables are set:
+Create the schema and the first users. The seed script has no default credentials, and it exits unless you set all four variables:
 
 ```bash
 uv run alembic upgrade head
@@ -67,7 +71,7 @@ FERRYMAN_SEED_MEMBER_EMAIL=member@example.com FERRYMAN_SEED_MEMBER_PASSWORD=chan
   uv run python scripts/seed.py
 ```
 
-Run the three engine processes, each in its own terminal with the same environment. Each serves `/metrics` (and the scheduler and worker their health probes) on `FERRYMAN_OPS_PORT`, so on one machine each needs its own, or the second fails with "Address already in use":
+Run the three engine processes, each in its own terminal with the same environment. Each one serves `/metrics` on `FERRYMAN_OPS_PORT`, and the scheduler and worker serve their health probes there too. On one machine, give each process its own port, or the second one fails with "Address already in use":
 
 ```bash
 FERRYMAN_OPS_PORT=9112 uv run ferryman-api     # :8000, metrics on :9112
@@ -83,8 +87,13 @@ npm ci
 npm run dev                  # http://localhost:5173
 ```
 
-The dev server proxies `/api` to `http://localhost:8000` and strips the prefix, so the browser sees one origin and session cookies work without CORS. Set `VITE_API_TARGET` to point it elsewhere.
+The dev server proxies `/api` to `http://localhost:8000` and strips the prefix. The browser sees one origin, so session cookies work without CORS. Set `VITE_API_TARGET` to point the proxy elsewhere.
 
-To build a pipeline you also need databases to read from and write to. `demo-db` is not published to your machine, so point connections at your own Postgres instances, or use the full Docker stack above.
+To build a pipeline you also need databases to read from and write to. `demo-db` is not published to your machine, so point your connections at your own Postgres instances, or use the full Docker stack above.
 
-The SQL Server connector needs `pyodbc` and a system ODBC driver, which a plain `uv sync` does not install. Add `--extra azuresql` and the Microsoft driver to use it locally; the Docker images have both. AWS cloud credentials need botocore: add `--extra aws` (the API and worker images have it). Reading Parquet or Delta tables from Blob Storage needs pyarrow and deltalake: add `--extra azureblob` (the API and worker images have them, and the dev dependencies include them for the tests). Snowflake needs its driver: add `--extra snowflake` (the API and worker images have it, and so do the dev dependencies).
+Some features need extra packages:
+
+- **SQL Server** needs `pyodbc` and a system ODBC driver, which a plain `uv sync` does not install. To use it locally, add `--extra azuresql` and the Microsoft driver. The Docker images have both.
+- **AWS cloud credentials** need botocore. Add `--extra aws`. The API and worker images have it.
+- Reading **Parquet or Delta tables in Blob Storage** needs pyarrow and deltalake. Add `--extra azureblob`. The API and worker images have them, and the dev dependencies include them for the tests.
+- **Snowflake** needs its driver. Add `--extra snowflake`. The API and worker images have it, and so do the dev dependencies.
