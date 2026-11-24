@@ -97,7 +97,10 @@ describe('Login', () => {
     setup()
     const waves = document.querySelector('svg.login-waves')!
     expect(waves).toHaveAttribute('aria-hidden', 'true')
-    expect(waves.querySelectorAll('path').length).toBe(4)
+    // Five layers, each with the line along its top: four glints and the crest.
+    expect(waves.querySelectorAll('path[class^="wave-"]').length).toBe(5)
+    expect(waves.querySelectorAll('path.glint').length).toBe(4)
+    expect(waves.querySelectorAll('path.crest').length).toBe(1)
   })
 
   describe('with single sign-on', () => {

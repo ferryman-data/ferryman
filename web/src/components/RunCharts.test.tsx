@@ -2,7 +2,9 @@ import { render, screen, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import type { Run } from '../api/client'
 import { expectCardLabels } from '../test/cards'
+import css from '../index.css?raw'
 import { RowsChart, TimingChart } from './RunCharts'
+import source from './RunCharts.tsx?raw'
 
 function run(over: Partial<Run>): Run {
   return {
@@ -106,5 +108,18 @@ describe('TimingChart', () => {
     const cells = [...table.querySelectorAll('tbody td')].slice(1).map((td) => td.textContent)
     expect(cells).toEqual(['10s', '1m 0s', '30s'])
     expectCardLabels(table)
+  })
+})
+
+describe('RESIZE_THROTTLE_MS', () => {
+  // The charts must not redraw while the sidebar folds: the throttle outlasts both slides.
+  it('is longer than the sidebar fold in either direction (index.css)', () => {
+    const throttle = /const RESIZE_THROTTLE_MS = (\d+)/.exec(source)
+    expect(throttle, 'RESIZE_THROTTLE_MS is not a number constant any more').not.toBeNull()
+    for (const token of ['--dur-slide-in', '--dur-slide-out']) {
+      const found = new RegExp(`${token}: (\\d+)ms;`).exec(css)
+      expect(found, token).not.toBeNull()
+      expect(Number(throttle![1])).toBeGreaterThan(Number(found![1]))
+    }
   })
 })

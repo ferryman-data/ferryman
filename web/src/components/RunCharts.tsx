@@ -26,6 +26,11 @@ import {
 import { shortWhen } from '../lib/runs'
 
 const HEIGHT = 220
+// A chart draws again for a new width at most this often (Recharts' `debounce` is a throttle).
+// Longer than the sidebar's fold (--dur-slide-in, index.css), so a fold is one redraw after it
+// ends: redrawn on every frame of it, the two charts on a pipeline's page held the main thread for
+// most of the slide, and it stuttered. Until then a chart keeps its old width, cut or short.
+const RESIZE_THROTTLE_MS = 300
 const AXIS_TICK = { fill: 'var(--muted)', fontSize: 11 }
 // The right margin leaves room for the last tick's label, which centers on the last point.
 const MARGIN = { top: 8, right: 24, bottom: 0, left: 0 }
@@ -178,7 +183,7 @@ export function RowsChart({ runs }: { runs: Run[] }) {
           : undefined
       }
     >
-      <ResponsiveContainer width="100%" height={HEIGHT}>
+      <ResponsiveContainer width="100%" height={HEIGHT} debounce={RESIZE_THROTTLE_MS}>
         <LineChart data={points} margin={MARGIN}>
           <CartesianGrid vertical={false} stroke="var(--border)" />
           <XAxis
@@ -231,7 +236,7 @@ export function TimingChart({ runs }: { runs: Run[] }) {
       points={points}
       format={durationText}
     >
-      <ResponsiveContainer width="100%" height={HEIGHT}>
+      <ResponsiveContainer width="100%" height={HEIGHT} debounce={RESIZE_THROTTLE_MS}>
         <BarChart data={points} margin={MARGIN} barCategoryGap="20%">
           <CartesianGrid vertical={false} stroke="var(--border)" />
           <XAxis
