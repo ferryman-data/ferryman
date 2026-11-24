@@ -269,8 +269,8 @@ class FakeStorage:
 def storage(mocker):
     fake = FakeStorage()
     mocker.patch.object(azure_blob, "check_endpoint", return_value=Endpoint("192.0.2.10", False))
-    fake.pinned = mocker.patch.object(blob, "pinned_pool", return_value=fake)
-    mocker.patch.object(blob, "proxied", return_value=False)
+    fake.pinned = mocker.patch.object(object_store, "pinned_pool", return_value=fake)
+    mocker.patch.object(object_store, "proxied", return_value=False)
     return fake
 
 
@@ -423,7 +423,7 @@ def https_storage(storage, mocker, tmp_path):
     storage.port, storage.ca = server.server_address[1], str(cert_file)
     mocker.patch.object(azure_blob, "check_endpoint", return_value=Endpoint("127.0.0.1", False))
     mocker.patch.object(
-        blob,
+        object_store,
         "pinned_pool",
         functools.partial(
             endpoints.pinned_pool,
@@ -431,7 +431,7 @@ def https_storage(storage, mocker, tmp_path):
             ca_certs=str(cert_file),
         ),
     )
-    mocker.patch.object(blob, "_BACKOFF_SECONDS", 0)
+    mocker.patch.object(object_store, "_BACKOFF_SECONDS", 0)
     yield storage
     server.shutdown()
     server.server_close()
@@ -472,7 +472,7 @@ def test_retries_end_in_a_connection_error_that_names_no_sas(https_storage):
     https_storage.put("sales/a.csv", b"id\n1\n", NOW - timedelta(hours=1))
     source = _source()
     source.discover("sales")
-    https_storage.fail_next = ["drop"] * (blob._RETRIES + 1)
+    https_storage.fail_next = ["drop"] * (object_store._RETRIES + 1)
     with pytest.raises(ConnectionError, match="Could not reach Azure Storage") as exc:
         _rows(source)
     assert not isinstance(exc.value, PipelineConfigError)

@@ -1,9 +1,12 @@
 import re
+import urllib.request
 from collections.abc import Iterable
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Protocol
+
+from ferryman.connectors.endpoints import CONNECT_TIMEOUT_SECONDS, pinned_pool, proxied
 
 # What a folder of files and a Delta table need from an object store, shared by the file and Delta
 # source (folder_source.py) and the Delta destination (delta_destination.py), whatever the store:
@@ -46,6 +49,63 @@ class FileStore(Protocol):
 
     # The store's failures while a body is read, as the ConnectionError a run retries.
     def reaching(self) -> AbstractContextManager[None]: ...
+
+
+# A request that couldn't connect, broke before its answer, or met the store's busy or server
+# errors is tried again, after 0, 2, 4, 8 and 16 seconds or its Retry-After: one failure
+# among thousands of files would otherwise fail the run and start it over.
+_RETRIES = 5
+_BACKOFF_SECONDS = 1
+_RETRY_STATUSES = (408, 429, 500, 502, 503, 504)
+
+
+def connection_pool(host: str, address: str, connections: int = 1):
+    # Connections kept open from request to request, one for each request in flight at once: a
+    # new one for every file is a TLS handshake each, and thousands of connects in a row stalled
+    # one past its timeout (measured from a worker in Docker). urllib3 retries as _RETRIES says,
+    # and never follows a redirect, which would go somewhere check_endpoint never saw.
+    import urllib3
+
+    retry = urllib3.Retry(
+        total=_RETRIES,
+        connect=_RETRIES,
+        read=_RETRIES,
+        status=_RETRIES,
+        other=_RETRIES,
+        backoff_factor=_BACKOFF_SECONDS,
+        status_forcelist=_RETRY_STATUSES,
+        allowed_methods=frozenset({"GET", "HEAD", "DELETE"}),
+        respect_retry_after_header=True,
+        raise_on_status=False,
+        redirect=False,
+    )
+    pool_kw: dict[str, Any] = {
+        "retries": retry,
+        "timeout": urllib3.Timeout(connect=CONNECT_TIMEOUT_SECONDS, read=CONNECT_TIMEOUT_SECONDS),
+        "maxsize": connections,
+    }
+    if not proxied(host):
+        return pinned_pool(host, address, **pool_kw)
+    # Through an egress proxy, which resolves the name itself: a tunnel to it.
+    proxy = urllib3.util.parse_url(urllib.request.getproxies()["https"])
+    proxy_headers = urllib3.make_headers(proxy_basic_auth=proxy.auth) if proxy.auth else None
+    manager = urllib3.ProxyManager(proxy._replace(auth=None).url, proxy_headers=proxy_headers, **pool_kw)
+    return manager.connection_from_host(host, 443, scheme="https")
+
+
+@contextmanager
+def reaching(store: str):
+    # urllib3's failures as the ConnectionError a run retries. Only the cause is named: a
+    # MaxRetryError's own text carries the request's URL, and with it the SAS.
+    import urllib3
+
+    try:
+        yield
+    except (urllib3.exceptions.HTTPError, OSError) as exc:
+        cause = exc.reason if isinstance(exc, urllib3.exceptions.MaxRetryError) and exc.reason else exc
+        raise ConnectionError(f"Could not reach {store}: {cause}") from (
+            None if isinstance(cause, urllib3.exceptions.MaxRetryError) else cause
+        )
 
 
 # A Delta table is a folder holding this; the source and the destination both find tables by it.
