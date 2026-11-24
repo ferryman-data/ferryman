@@ -1,3 +1,4 @@
+import Notice from '../components/Notice'
 import { useEffect, useState, type FormEvent } from 'react'
 import { api, ssoStartUrl, type SignInMethods } from '../api/client'
 import { BrandLogo } from '../components/BrandMark'
@@ -74,11 +75,7 @@ export default function Login() {
           <span className="visually-hidden">Ferryman</span>
         </h1>
         <p className="login-tag">Ferry data between systems, on a schedule you trust.</p>
-        {signedOutReason && (
-          <p className="login-notice" role="status">
-            {signedOutReason}
-          </p>
-        )}
+        {signedOutReason && <Notice tone="warn" role="status" title={signedOutReason} />}
         {methods.sso !== null && limited && (
           <a className={showPassword ? 'btn-secondary' : 'btn'} href={ssoStartUrl(here)}>
             Sign in with {methods.sso}

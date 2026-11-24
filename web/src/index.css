@@ -622,21 +622,14 @@ textarea:disabled {
 .login-logo {
   margin: 0;
 }
+/* The card spaces its own rows. */
+.login-card .notice {
+  margin: 0;
+}
 .login-logo .brand-logo {
   display: block;
   width: 100%;
   height: auto;
-}
-.login-notice {
-  margin: 0;
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--border);
-  border-left: 2px solid var(--warn);
-  border-radius: var(--radius-md);
-  background: var(--surface-2);
-  font-size: var(--fs-sm);
-  line-height: var(--lh-sm);
-  color: var(--text-2);
 }
 .login-tag {
   margin: 0;

@@ -416,3 +416,10 @@ Issue #143, from the 2026-10-28 full-stack review.
 - **Only failing has a color.** Outlining every state in its own (succeeded, running, paused) was asked about and not done: the red outline works because it is the exception; a connection's or a table's box stands for several pipelines and has no one state, where "any failing" does roll up; each pipeline's box already says its state in words beside a colored dot; and a green outline beside the lime of a followed box would be hard to tell apart.
 - **Paused and disabled are dashed.** A pipeline that is not running on purpose looked like a healthy one but for its dot. Its box (`held`) now has a dashed outline in the same neutral color: a shape, not a color.
 - **Checked** by renders of both levels in both themes against a mocked API, with a failing, a running, a paused and succeeded pipelines.
+
+## The sign-in page's warning is a notice too (2026-11-23)
+
+- **Reported by the maintainer** from a screenshot: the line the sign-in card shows when a session ended or could not be checked was still a grey box with a 2px `--warn` left edge (`.login-notice`), the look "In-page notices take the toasts' look" (2026-11-19) removed everywhere else. That change covered the notices inside the app and missed the one outside it.
+- **Now** it is `components/Notice`, tone `warn`, with its `status` role kept. `.login-notice` is gone; the card spaces its rows itself, so the notice's own bottom margin is dropped inside it.
+- **Checked** by a render of the signed-out page on the rebuilt stack with the session check made to fail, dark theme only. The wash is the one measured for `--surface`, which is the card's fill.
+- No other box in the stylesheet carries a colored edge: the two 2px `--accent` edges left are the menu's and the Catalog tree's markers for where you are.
