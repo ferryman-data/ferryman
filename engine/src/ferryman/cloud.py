@@ -4,6 +4,7 @@ import re
 import urllib.error
 import urllib.parse
 import urllib.request
+from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from ferryman.connectors.endpoints import CONNECT_TIMEOUT_SECONDS, NoRedirects
@@ -36,7 +37,14 @@ POSTGRES = "postgres"
 AZURE_SQL = "azuresql"
 AZURE_BLOB = "azureblob"
 AZURE_COSMOS = "azurecosmos"
-DATABASES = {POSTGRES: (AZURE, AWS), AZURE_SQL: (AZURE,), AZURE_BLOB: (AZURE,), AZURE_COSMOS: (AZURE,)}
+S3 = "s3"
+DATABASES = {
+    POSTGRES: (AZURE, AWS),
+    AZURE_SQL: (AZURE,),
+    AZURE_BLOB: (AZURE,),
+    AZURE_COSMOS: (AZURE,),
+    S3: (AWS,),
+}
 # A token signs in on its own, so it never goes over a connection that might not be encrypted.
 SSL_MODES = ("require", "verify-ca", "verify-full")
 
@@ -65,6 +73,8 @@ _AZURE_SCOPES = {POSTGRES: AZURE_POSTGRES_SCOPE, AZURE_SQL: AZURE_SQL_SCOPE, AZU
 STORAGE_ACCOUNT = re.compile(r"^[a-z0-9]{3,24}$")
 # A Cosmos DB account's name, all of its host but the fixed suffix.
 COSMOS_ACCOUNT = re.compile(r"^(?=.{3,44}$)[a-z0-9][a-z0-9-]*[a-z0-9]$")
+# An AWS region, which is all of an S3 host but its fixed parts.
+AWS_REGION = _REGION
 _RDS_REGION = re.compile(r"\.([a-z]{2}(-[a-z]+)+-\d{1,2})\.rds\.amazonaws\.com$", re.IGNORECASE)
 _ROLE_ARN = re.compile(r"^arn:aws[a-z-]*:iam::\d{12}:role/[\w+=,.@/-]{1,512}$")
 
@@ -152,6 +162,11 @@ def sign_in_problem(database: str | None, provider: str, config: dict) -> str | 
         if not COSMOS_ACCOUNT.match(str(config.get("account", ""))):
             return "The account must be a Cosmos DB account's name: 3 to 44 lowercase letters, digits and hyphens"
         return None
+    # Always HTTPS to s3.<region>.amazonaws.com, built from a checked region.
+    if database == S3:
+        if not AWS_REGION.match(str(config.get("region", ""))):
+            return "The region must be an AWS region, such as eu-west-1"
+        return None
     if provider == AZURE:
         key, host, suffix, service = _AZURE_HOSTS[database]
         if not host.match(str(config.get(key, ""))):
@@ -171,6 +186,26 @@ def database_token(database: str, provider: str, settings: dict, secret: str, co
     if provider == AZURE:
         return azure_token(settings, secret, _AZURE_SCOPES[database])
     return rds_token(settings, secret, config["host"], config.get("port", 5432), config["user"])
+
+
+@dataclass(frozen=True)
+class AwsKeys:
+    # What signs a request to AWS: the credential's own key, which doesn't expire, or a role's
+    # short-lived one with its session token and when it runs out.
+    access_key_id: str
+    secret_access_key: str
+    session_token: str | None = None
+    expires: datetime | None = None
+
+
+def s3_keys(provider: str, settings: dict, secret: str, config: dict) -> AwsKeys:
+    # The keys a connection with this config signs its S3 requests with, made now: a role's last
+    # an hour. Where database_token gives a token to send, S3 has every request signed.
+    problem = sign_in_problem(S3, provider, config)
+    if problem:
+        raise ValueError(problem)
+    key_id, key_secret, token, expires = _aws_keys(settings, secret)
+    return AwsKeys(key_id, key_secret, token, expires)
 
 
 def rds_token(settings: dict, secret: str, host: str, port: int, user: str) -> str:
@@ -294,17 +329,28 @@ def _aws_call(what: str, call):
 
 
 def aws_session(settings: dict, secret: str) -> tuple[str, str, str | None]:
-    # The key itself, or, when a role is set, short-lived credentials for that role.
+    return _aws_keys(settings, secret)[:3]
+
+
+def _aws_keys(settings: dict, secret: str) -> tuple[str, str, str | None, datetime | None]:
+    # The key itself, or, when a role is set, short-lived credentials for that role and when
+    # they expire.
     key_id = settings["access_key_id"]
     if "role_arn" not in settings:
-        return key_id, secret, None
+        return key_id, secret, None, None
     sts = _aws_client("sts", settings, key_id, secret)
     answer = _aws_call(
         "assuming the role",
         lambda: sts.assume_role(RoleArn=settings["role_arn"], RoleSessionName="ferryman"),
     )
     creds = answer["Credentials"]
-    return creds["AccessKeyId"], creds["SecretAccessKey"], creds["SessionToken"]
+    expires = creds.get("Expiration")
+    return (
+        creds["AccessKeyId"],
+        creds["SecretAccessKey"],
+        creds["SessionToken"],
+        expires if isinstance(expires, datetime) else None,
+    )
 
 
 def aws_identity(settings: dict, secret: str) -> str:

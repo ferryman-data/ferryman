@@ -518,11 +518,24 @@ def _delta(request) -> Source:
 
 
 def _files(request) -> Source:
-    # A folder of CSV files: a row's cursor is its file's Last-Modified, so the rows of one `at`
-    # are one file, written that many minutes into the hour before NOW.
     from ferryman.connectors.sources.azure_blob import AzureBlobSource
 
-    blobs = request.getfixturevalue("storage")
+    config = {"account": "acct", "container": "data", "sas_token": SAS}
+    return _folder_of_files("files", AzureBlobSource, "azureblob", config, request.getfixturevalue("storage"))
+
+
+def _s3files(request) -> Source:
+    # The same folder in Amazon S3: the reading is one class (FolderSource), the store another.
+    from ferryman.connectors.sources.s3 import S3Source
+    from tests.connectors.s3_fake import KEY_ID, KEY_SECRET, REGION
+
+    config = {"region": REGION, "bucket": "data", "access_key_id": KEY_ID, "secret_access_key": KEY_SECRET}
+    return _folder_of_files("s3files", S3Source, "s3", config, request.getfixturevalue("s3"))
+
+
+def _folder_of_files(name, kind, connector, config, blobs) -> Source:
+    # A folder of CSV files: a row's cursor is its file's Last-Modified, so the rows of one `at`
+    # are one file, written that many minutes into the hour before NOW.
     written = iter(range(1_000_000))
 
     def put(stream, rows):
@@ -582,10 +595,10 @@ def _files(request) -> Source:
         return stream, {"file_format": "jsonl"}
 
     return Source(
-        name="files",
-        kind=AzureBlobSource,
-        connector="azureblob",
-        config={"account": "acct", "container": "data", "sas_token": SAS},
+        name=name,
+        kind=kind,
+        connector=connector,
+        config=config,
         options={"file_format": "csv"},
         key=["id"],
         cursor="_file_modified_at",
@@ -685,7 +698,19 @@ def _cosmos(request) -> Source:
     )
 
 
-ADAPTERS = {"postgres": _postgres, "azuresql": _azuresql, "delta": _delta, "files": _files, "cosmos": _cosmos}
+# Amazon S3's folders are read by the class Azure Blob Storage's are (FolderSource), so where a
+# folder of files differs on purpose, it differs the same way and for the same reason.
+for _outcomes in OUTCOMES.values():
+    _outcomes["s3files"] = _outcomes["files"]
+
+ADAPTERS = {
+    "postgres": _postgres,
+    "azuresql": _azuresql,
+    "delta": _delta,
+    "files": _files,
+    "s3files": _s3files,
+    "cosmos": _cosmos,
+}
 
 
 @pytest.fixture(params=list(ADAPTERS))
@@ -1040,6 +1065,7 @@ def test_every_source_is_in_this_suite():
         "azuresql": ["azuresql"],
         "azureblob": ["delta", "files"],
         "azurecosmos": ["cosmos"],
+        "s3": ["s3files"],
     }
     assert set(get_registry().list_sources()) == set(covered)
     assert sorted(a for names in covered.values() for a in names) == sorted(ADAPTERS)

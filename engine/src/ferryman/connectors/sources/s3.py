@@ -1,0 +1,109 @@
+from ferryman import cloud
+from ferryman.config import Settings
+from ferryman.connectors.endpoints import check_endpoint
+from ferryman.connectors.folder_source import FolderSource, folder_read_schema
+from ferryman.connectors.s3 import BUCKET, STORE, _Refused, _S3Service, delta_options, host_of, parse_keys, parse_region
+
+# Amazon S3's folders of files and Delta tables: the reading is FolderSource's; this is the
+# region's host and the sign-in.
+
+
+class S3Source(FolderSource):
+    name = "s3"
+    display_name = "Amazon S3"
+    database_settings = {"region": None}
+    namespace_key = "bucket"
+    namespace_label = "Bucket"
+    store_name = STORE
+    cloud_database = cloud.S3
+    # Both are secrets, so neither is required without a cloud credential: a bucket open to
+    # anonymous reads has no key at all.
+    cloud_replaces = ("secret_access_key", "access_key_id")
+    cloud_needs = {
+        cloud.AWS: (
+            "The key, or the role when the credential names one, needs s3:ListBucket on the bucket and "
+            "s3:GetObject on its objects; s3:ListAllMyBuckets too, to choose a bucket per pipeline."
+        ),
+    }
+    config_schema = {
+        "type": "object",
+        "properties": {
+            "region": {
+                "type": "string",
+                "title": "Region",
+                "pattern": cloud.AWS_REGION.pattern,
+                "examples": ["eu-west-1"],
+                "description": "The AWS region the bucket is in: files are read from s3.<region>.amazonaws.com.",
+            },
+            "bucket": {
+                "type": "string",
+                "title": "Bucket",
+                "minLength": 3,
+                "maxLength": 63,
+                "pattern": BUCKET,
+                "examples": ["landing"],
+                "description": "The bucket to read folders from. Leave blank to choose one per pipeline.",
+            },
+            "access_key_id": {
+                "type": "string",
+                "title": "Access key ID",
+                "x-secret": True,
+                "description": (
+                    "An IAM access key's id, such as AKIA…, with its secret below. Leave both blank for a "
+                    "bucket open to anonymous reads. Stored encrypted; never returned."
+                ),
+            },
+            "secret_access_key": {
+                "type": "string",
+                "title": "Secret access key",
+                "x-secret": True,
+                "description": (
+                    "The access key's secret. The key needs s3:ListBucket on the bucket and s3:GetObject "
+                    "on its objects. Stored encrypted; never returned."
+                ),
+            },
+        },
+        "required": ["region"],
+        "additionalProperties": False,
+    }
+    read_schema = folder_read_schema()
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._region: str = ""
+        self._keys: cloud.AwsKeys | None = None
+
+    def connect(self, config: dict) -> None:
+        region = parse_region(config)
+        keys = self.cloud_keys or parse_keys(config)
+        endpoint = check_endpoint(host_of(region), 443)
+        self._region, self._keys = region, keys
+        self._container = config.get("bucket") or None
+        self._concurrency = Settings().blob_read_concurrency
+        # A connection for each file fetched ahead, and one for the read's own requests.
+        self._service = _S3Service(
+            region,
+            endpoint.address,
+            keys=keys,
+            renew=self.renew_cloud_keys,
+            connections=self._concurrency + 1,
+        )
+        # Signs in now, so a wrong key, region or bucket fails the connection's Test.
+        self._service.probe(self._container)
+
+    def list_namespaces(self) -> list[str]:
+        try:
+            return sorted(self._service.containers())
+        except _Refused as exc:
+            # A key for one bucket can't list the account's buckets, and the wizard only picks
+            # from a list.
+            if exc.status == 403:
+                raise _Refused(
+                    f"{exc}. This sign-in can't list the account's buckets: set Bucket on the connection", 403
+                ) from exc
+            raise
+
+    def _delta_location(self, container: str, folder: str) -> tuple[str, dict]:
+        # The table's URI and how delta-rs signs in: with the keys this connect was given, which
+        # delta-rs keeps for as long as it has the table open.
+        return f"s3://{container}/{folder}", delta_options(self._region, self._keys)

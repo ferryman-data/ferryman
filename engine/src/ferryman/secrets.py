@@ -186,6 +186,15 @@ def resolve_connection(
     # Copied, so a renewal from another thread later in the run never reads through the session.
     database, provider, settings = connector.cloud_database, credential.provider, dict(credential.settings)
 
+    if database == cloud.S3:
+
+        def keys() -> cloud.AwsKeys:
+            return cloud.s3_keys(provider, settings, secret, out)
+
+        connector.cloud_keys = keys()
+        connector.renew_cloud_keys = keys
+        return out
+
     def sign_in() -> str:
         return cloud.database_token(database, provider, settings, secret, out)
 

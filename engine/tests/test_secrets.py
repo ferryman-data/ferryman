@@ -327,3 +327,29 @@ def test_a_password_and_a_credential_are_refused_together_on_connect(session, te
             connector=_pg(),
             tenant_id=tenant.id,
         )
+
+
+def test_an_s3_connection_gets_keys_to_sign_with_never_a_token(session, tenant, monkeypatch):
+    from ferryman.connectors.sources.s3 import S3Source
+
+    f = Fernet(Fernet.generate_key())
+    credential = _cloud_credential(session, tenant.id, f, provider="aws")
+    made = iter([cloud.AwsKeys("A1", "s1"), cloud.AwsKeys("A2", "s2")])
+    asked = []
+
+    def keys(provider, settings, secret, config):
+        asked.append((provider, settings, secret, config))
+        return next(made)
+
+    monkeypatch.setattr(cloud, "s3_keys", keys)
+    connector = S3Source()
+    config = {"region": "eu-west-1", "bucket": "data"}
+    out = resolve_connection(
+        config, credential.id, DbSecretResolver(session, f), session, connector=connector, tenant_id=tenant.id
+    )
+    session.close()
+    assert out == config
+    assert (connector.cloud_keys, connector.cloud_token) == (cloud.AwsKeys("A1", "s1"), None)
+    # The renewal has what it needs already, as a token's does.
+    assert connector.renew_cloud_keys() == cloud.AwsKeys("A2", "s2")
+    assert asked[0] == ("aws", credential.settings, "cloud-secret", config)

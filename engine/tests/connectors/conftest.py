@@ -325,3 +325,19 @@ def snowflake_config(mocker):
             admin._run(f'DROP SCHEMA IF EXISTS "{config["schema"]}"')
         finally:
             admin.close()
+
+
+@pytest.fixture
+def s3(mocker):
+    # Amazon S3 as the connector's REST client reaches it (s3_fake.FakeS3), in place of the
+    # pinned pool: the S3 source's tests and the source contract (test_source_contract.py).
+    from ferryman.connectors import object_store
+    from ferryman.connectors.endpoints import Endpoint
+    from ferryman.connectors.sources import s3 as s3_source
+    from tests.connectors.s3_fake import FakeS3
+
+    fake = FakeS3()
+    mocker.patch.object(s3_source, "check_endpoint", return_value=Endpoint("192.0.2.20", False))
+    fake.pinned = mocker.patch.object(object_store, "pinned_pool", return_value=fake)
+    mocker.patch.object(object_store, "proxied", return_value=False)
+    return fake

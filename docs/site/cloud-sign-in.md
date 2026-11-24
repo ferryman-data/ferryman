@@ -1,7 +1,7 @@
 # Signing in to a database with a cloud credential
 
-A Postgres, Azure SQL, Azure Blob Storage or Azure Cosmos DB connection can sign in with one of the
-organization's cloud credentials instead of a password (or SAS token). For each connection it
+A Postgres, Azure SQL, Azure Blob Storage, Azure Cosmos DB or Amazon S3 connection can sign in with one of the
+organization's cloud credentials instead of a password (or a SAS token or access key). For each connection it
 opens, Ferryman asks the cloud for a token and signs in with it. Set the credential up once under
 **Organization**, then pick **Sign in with: Cloud credential** on the connection.
 
@@ -9,7 +9,7 @@ Every cloud sign-in needs:
 
 - **An encrypted connection.** For Postgres, set SSL mode to `require`, `verify-ca` or
   `verify-full`. For Azure SQL, set Encrypt to `yes` and Trust server certificate to `no`. Blob
-  Storage and Cosmos DB are always HTTPS.
+  Storage, Cosmos DB and S3 are always HTTPS.
 - **A database user for the cloud identity** (below). For Postgres, you name it in **User**. Azure
   SQL takes it from the token, so the connection has no User field.
 - **Network access to the cloud's sign-in host** from the API and the workers. For Azure, that host
@@ -107,6 +107,23 @@ Without a credential, a connection signs in with a SAS token. The token needs Re
 account or one container. To write, it also needs Add, Create and Write, and Delete to drop a table
 with its pipeline. To read only, a connection needs neither a credential nor a token for a
 container whose public access level is Container.
+
+## Amazon S3
+
+1. **Cloud credential.** Under **Organization → Cloud credentials**, add an AWS credential: an IAM
+   access key's id and secret and a region, as for RDS above. A role ARN is optional. With one,
+   Ferryman assumes the role through STS for each connection it opens, and again before the
+   role's keys expire during a long read.
+2. **A policy for the key or the role.** Allow `s3:ListBucket` on the bucket and `s3:GetObject` on
+   its objects. Add `s3:ListAllMyBuckets` to let the wizard list the account's buckets. Without
+   it, set Bucket on the connection.
+3. **Connection.** Set Region to the bucket's own region, which can differ from the credential's.
+   Bucket is optional. Choose **Sign in with: Cloud credential** and the credential. The keys sign
+   requests only to `s3.<region>.amazonaws.com`.
+
+S3 takes no token: every request is signed with the credential's key, or the role's. Without a
+credential, a connection signs in with an access key of its own, or with nothing for a bucket that
+allows anonymous reads.
 
 ## Azure Cosmos DB
 

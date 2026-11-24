@@ -19,6 +19,8 @@ describe('ConnectorIcon', () => {
     expect(drawn('snowflake')).toHaveAttribute('data-kind', 'database')
     expect(azureblob).toHaveAttribute('data-kind', 'storage')
     expect(azureblob.innerHTML).not.toBe(postgres.innerHTML)
+    // Every file store is the same glyph.
+    expect(drawn('s3').innerHTML).toBe(azureblob.innerHTML)
     for (const svg of [postgres, azuresql, azureblob]) {
       expect(svg).toHaveAttribute('aria-hidden', 'true')
       expect(svg).toHaveClass('connector-icon')

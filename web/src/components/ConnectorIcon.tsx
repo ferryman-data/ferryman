@@ -8,6 +8,7 @@ const KINDS: Record<string, 'database' | 'storage' | 'documents'> = {
   azuresql: 'database',
   snowflake: 'database',
   azureblob: 'storage',
+  s3: 'storage',
   azurecosmos: 'documents',
 }
 
