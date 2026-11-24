@@ -361,6 +361,7 @@ class AzureBlobDestination(BaseDestination):
                     "drop a table with its pipeline, from sv= to sig=; for a SAS on one container, set Container "
                     "too. Stored encrypted; never returned."
                 ),
+                "x-width": "full",
             },
         },
         "required": ["account"],

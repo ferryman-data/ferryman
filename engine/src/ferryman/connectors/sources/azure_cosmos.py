@@ -160,6 +160,7 @@ class AzureCosmosSource(BaseSource):
                     "The account's read-only key (Keys, Read-only Keys, Primary key); a read-write key works "
                     "too. Stored encrypted; never returned."
                 ),
+                "x-width": "full",
             },
         },
         "required": ["account"],

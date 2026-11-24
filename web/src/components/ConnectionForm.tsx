@@ -63,6 +63,10 @@ interface Props {
 type Role = ConnectionRole | 'both'
 type SignIn = 'password' | 'cloud'
 
+// Past this many choices a row of radios wraps into a block (a connector's SSL mode has seven
+// with Default): they are listed in a select instead.
+const RADIO_MAX = 5
+
 function inputType(prop: JsonSchemaProp): string {
   if (prop['x-secret']) return 'password'
   if (prop.type === 'integer' || prop.type === 'number') return 'number'
@@ -400,6 +404,22 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
       // An optional field with no default of its own can go back to unset ('' is omitted on save),
       // so a radio group isn't a one-way door.
       const choices = [...(required.includes(key) || prop.default !== undefined ? [] : ['']), ...prop.enum]
+      if (choices.length > RADIO_MAX) {
+        return (
+          <div key={key} className="field">
+            {fieldLabel(key, prop)}
+            <Select
+              id={fieldId(key)}
+              describedBy={describedBy(key, prop)}
+              required={required.includes(key)}
+              value={config[key] ?? ''}
+              options={choices.map((opt) => ({ value: opt, label: opt || 'Default' }))}
+              onChange={(v) => setConfig((c) => ({ ...c, [key]: v }))}
+            />
+            {fieldHelp(key, prop)}
+          </div>
+        )
+      }
       return (
         <fieldset
           key={key}
@@ -441,20 +461,42 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
       )
     }
     const secretKept = Boolean(prop['x-secret']) && keptSecret(key)
+    const placeholder = secretKept
+      ? '•••••••• unchanged'
+      : prop.examples?.length
+        ? String(prop.examples[0])
+        : undefined
+    const mustFill = (required.includes(key) && !secretKept) || mustReenter(key)
     return (
-      <div key={key} className="field">
+      <div key={key} className={prop['x-width'] === 'full' ? 'field wide' : 'field'}>
         {fieldLabel(key, prop)}
-        <input
-          id={fieldId(key)}
-          aria-describedby={describedBy(key, prop)}
-          type={inputType(prop)}
-          value={config[key] ?? ''}
-          placeholder={
-            secretKept ? '•••••••• unchanged' : prop.examples?.length ? String(prop.examples[0]) : undefined
-          }
-          onChange={(e) => setConfig((c) => ({ ...c, [key]: e.target.value }))}
-          required={(required.includes(key) && !secretKept) || mustReenter(key)}
-        />
+        {prop['x-multiline'] ? (
+          // A PEM key is some 28 lines: a one-line box showed none of it, and dropped its line
+          // breaks. Not masked, as no text box of lines can be; it is never shown again.
+          <textarea
+            id={fieldId(key)}
+            className="key-text"
+            aria-describedby={describedBy(key, prop)}
+            rows={6}
+            spellCheck={false}
+            autoComplete="off"
+            autoCapitalize="off"
+            value={config[key] ?? ''}
+            placeholder={placeholder}
+            onChange={(e) => setConfig((c) => ({ ...c, [key]: e.target.value }))}
+            required={mustFill}
+          />
+        ) : (
+          <input
+            id={fieldId(key)}
+            aria-describedby={describedBy(key, prop)}
+            type={inputType(prop)}
+            value={config[key] ?? ''}
+            placeholder={placeholder}
+            onChange={(e) => setConfig((c) => ({ ...c, [key]: e.target.value }))}
+            required={mustFill}
+          />
+        )}
         {fieldHelp(key, prop)}
         {mustReenter(key) && (
           <span className="muted small">
@@ -607,7 +649,10 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
           {connectionEntries.length > 0 && <div className="form-section">Connection</div>}
           {rows.map((row) =>
             row.length === 2 ? (
-              <div className="field-pair" key={row[0][0]}>
+              <div
+                className={row[1][1]['x-width'] === 'short' ? 'field-pair short-end' : 'field-pair'}
+                key={row[0][0]}
+              >
                 {row.map(([k, p]) => renderField(k, p))}
               </div>
             ) : (

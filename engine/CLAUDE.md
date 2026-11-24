@@ -94,7 +94,8 @@ SNOWFLAKE_TEST_ACCOUNT=orgname-accountname SNOWFLAKE_TEST_PRIVATE_KEY_B64=... \
 - **`config_schema`:**
   - `additionalProperties: false`, the `sslmode` enum and a `port` range;
   - every property has a `title`, and free-text ones have `examples`;
-  - `x-secret` marks secrets, `x-group: credentials` and `x-pair` drive layout, and property order is form order;
+  - `x-secret` marks secrets, and `x-group: credentials`, `x-pair`, `x-width` (`short`: a port, beside its host; `full`: a secret pasted whole) and `x-multiline` (a PEM key) drive layout, with property order as form order;
+  - a `description` says what the title doesn't, or is left out;
   - `tests/connectors/test_validation.py` enforces all of this.
 - **`read_schema`:** how a source reads a stream, when that is the pipeline's choice (a folder's file format), is its `read_schema`, never its `config_schema`:
   - stored as `read_config.options`, checked and set on the instance (`read_options`) by `validation.apply_read_options` before `connect()`, by the executor, the schema endpoint, create and pre-flight;

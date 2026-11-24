@@ -292,6 +292,7 @@ class AzureBlobSource(BaseSource):
                     "must also read the $blobchangefeed container: an account SAS. Leave blank for a "
                     "container open to anonymous reads. Stored encrypted; never returned."
                 ),
+                "x-width": "full",
             },
         },
         "required": ["account"],

@@ -335,13 +335,13 @@ class AzureSqlDestination(BaseDestination):
                 "maximum": 65535,
                 "examples": [1433],
                 "x-pair": True,
-                "description": "Server port. Defaults to 1433.",
+                "description": "Defaults to 1433.",
+                "x-width": "short",
             },
             "database": {
                 "type": "string",
                 "title": "Database",
                 "examples": ["warehouse"],
-                "description": "Name of the database to write to.",
             },
             "schema": {
                 "type": "string",
@@ -369,7 +369,6 @@ class AzureSqlDestination(BaseDestination):
                 "title": "ODBC driver",
                 "enum": list(_ALLOWED_DRIVERS),
                 "default": _DEFAULT_DRIVER,
-                "description": "ODBC driver name.",
             },
             "user": {
                 "type": "string",
@@ -381,7 +380,7 @@ class AzureSqlDestination(BaseDestination):
                 "type": "string",
                 "title": "Password",
                 "x-secret": True,
-                "description": "Password for the login. Stored encrypted; never returned.",
+                "description": "Stored encrypted; never returned.",
             },
         },
         # user is required with a password (secrets.check_sign_in): a cloud credential replaces it.

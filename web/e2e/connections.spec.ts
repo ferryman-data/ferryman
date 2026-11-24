@@ -13,7 +13,8 @@ for (const role of ['Source', 'Destination', 'Both'] as const) {
     await page.getByRole('spinbutton', { name: 'Port' }).fill(String(DEMO_DB.port))
     await page.getByRole('textbox', { name: 'Database' }).fill(DEMO_DB.database)
     await page.getByRole('textbox', { name: 'Schema' }).fill(role === 'Destination' ? 'dst' : 'src')
-    await page.getByRole('radio', { name: 'disable' }).check()
+    await page.getByRole('combobox', { name: 'SSL mode' }).click()
+    await page.getByRole('option', { name: 'disable', exact: true }).click()
     await page.getByRole('textbox', { name: 'User' }).fill(DEMO_DB.user)
     await page.getByRole('textbox', { name: 'Password' }).fill(DEMO_DB.password)
     await page.getByRole('button', { name: 'Create connection' }).click()
@@ -33,9 +34,9 @@ for (const role of ['Source', 'Destination', 'Both'] as const) {
   })
 }
 
-// The settings form fills the page in up to three columns, and stacks into one on a phone; the
-// role boxes under "Admins and the roles ticked" flow into columns too, so many roles aren't one
-// tall list.
+// The settings form is rows of two: Host with a short Port beside it, then Database and Schema
+// sharing the next row. On a phone it is one column, where Host and Port stay together. The role
+// boxes under "Admins and the roles ticked" flow into columns too, so many roles aren't one tall list.
 for (const [width, sideBySide] of [
   [1280, true],
   [390, false],
@@ -57,12 +58,19 @@ for (const [width, sideBySide] of [
     await page.goto('/connections/new')
     await page.getByRole('button', { name: /PostgreSQL/ }).click()
     const host = (await page.getByRole('textbox', { name: 'Host' }).boundingBox())!
+    const port = (await page.getByRole('spinbutton', { name: 'Port' }).boundingBox())!
     const database = (await page.getByRole('textbox', { name: 'Database' }).boundingBox())!
+    const schema = (await page.getByRole('textbox', { name: 'Schema' }).boundingBox())!
+    expect(port.y).toBe(host.y)
+    expect(port.x).toBeGreaterThan(host.x + host.width)
+    expect(port.width).toBeLessThan(host.width)
+    expect(database.y).toBeGreaterThan(host.y + host.height)
     if (sideBySide) {
-      expect(database.y).toBe(host.y)
-      expect(database.x).toBeGreaterThan(host.x + host.width)
+      expect(schema.y).toBe(database.y)
+      expect(schema.x).toBeGreaterThan(database.x + database.width)
+      expect(schema.width).toBe(database.width)
     } else {
-      expect(database.y).toBeGreaterThan(host.y + host.height)
+      expect(schema.y).toBeGreaterThan(database.y + database.height)
     }
 
     await page.getByRole('radio', { name: /^Admins and the roles ticked/ }).check()
@@ -156,7 +164,8 @@ test('a connection that does not connect is not created, and is once it is corre
   await page.getByRole('spinbutton', { name: 'Port' }).fill(String(DEMO_DB.port))
   await page.getByRole('textbox', { name: 'Database' }).fill(DEMO_DB.database)
   await page.getByRole('textbox', { name: 'Schema' }).fill('src')
-  await page.getByRole('radio', { name: 'disable' }).check()
+  await page.getByRole('combobox', { name: 'SSL mode' }).click()
+  await page.getByRole('option', { name: 'disable', exact: true }).click()
   await page.getByRole('textbox', { name: 'User' }).fill(DEMO_DB.user)
   await page.getByRole('textbox', { name: 'Password' }).fill('not-the-password')
   await page.getByRole('button', { name: 'Create connection' }).click()
@@ -190,7 +199,8 @@ test('a schema the user may not use is said in the check, with nothing saved', a
   await page.getByRole('spinbutton', { name: 'Port' }).fill(String(DEMO_DB.port))
   await page.getByRole('textbox', { name: 'Database' }).fill(DEMO_DB.database)
   await page.getByRole('textbox', { name: 'Schema' }).fill('no_such_schema')
-  await page.getByRole('radio', { name: 'disable' }).check()
+  await page.getByRole('combobox', { name: 'SSL mode' }).click()
+  await page.getByRole('option', { name: 'disable', exact: true }).click()
   await page.getByRole('textbox', { name: 'User' }).fill(DEMO_DB.user)
   await page.getByRole('textbox', { name: 'Password' }).fill(DEMO_DB.password)
   await page.getByRole('button', { name: 'Create connection' }).click()

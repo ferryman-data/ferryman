@@ -24,6 +24,8 @@ interface Props {
   // opened until they arrive.
   loading?: string
   ariaLabel?: string
+  // The id of the help under it, as an input's `aria-describedby`.
+  describedBy?: string
   // A choice must be made: said to assistive tech, as an input's `required` is.
   required?: boolean
 }
@@ -39,6 +41,7 @@ export default function Select({
   disabled: disabledProp,
   loading,
   ariaLabel,
+  describedBy,
   required,
 }: Props) {
   const disabled = disabledProp || Boolean(loading)
@@ -163,6 +166,7 @@ export default function Select({
         type="button"
         role="combobox"
         aria-label={ariaLabel}
+        aria-describedby={describedBy}
         aria-required={required || undefined}
         aria-haspopup="listbox"
         aria-expanded={open}

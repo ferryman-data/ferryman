@@ -44,6 +44,8 @@ describe('Login', () => {
   it('explains why the user was signed out', () => {
     setup(undefined, 'Your session ended. Sign in again.')
     expect(screen.getByRole('status')).toHaveTextContent('Your session ended. Sign in again.')
+    // The app's one notice, a mark in a ring on an outlined panel: never a box with a colored edge.
+    expect(screen.getByRole('status')).toHaveClass('notice', 'warn')
   })
 
   it('passes the typed credentials to login', async () => {
