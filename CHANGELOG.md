@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.39.1](https://github.com/ferryman-data/ferryman/compare/v0.39.0...v0.39.1) (2026-11-24)
+
+
+### Design
+
+* connection forms are rows of two, each field sized for what it holds ([f46575b](https://github.com/ferryman-data/ferryman/commit/f46575bf2f0ce1c50052215bc59369601a97498d))
+* the sign-in page's warning is the app's notice, not a box with a colored edge ([543bade](https://github.com/ferryman-data/ferryman/commit/543bade8438b85c403feba51ca588667d2fa85e8))
+
 ## [0.39.0](https://github.com/ferryman-data/ferryman/compare/v0.38.0...v0.39.0) (2026-11-23)
 
 
