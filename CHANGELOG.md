@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.39.3](https://github.com/ferryman-data/ferryman/compare/v0.39.2...v0.39.3) (2026-11-24)
+
+
+### Performance
+
+* make the chart axis's date formats once ([f1bb462](https://github.com/ferryman-data/ferryman/commit/f1bb462e4af31e432916372722d9a2e0749ae150))
+
+
+### Design
+
+* quieter navy behind the app's pages, sage crest on sign-in ([ebc5a51](https://github.com/ferryman-data/ferryman/commit/ebc5a513e6f48b0f09026134ec3ed01913293af0))
+
 ## [0.39.2](https://github.com/ferryman-data/ferryman/compare/v0.39.1...v0.39.2) (2026-11-24)
 
 
