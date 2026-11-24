@@ -10,15 +10,9 @@ from deltalake import DeltaTable, write_deltalake
 
 from ferryman.alerts import headline
 from ferryman.connectors.base import JsonText, SourceSchema
+from ferryman.connectors.delta_destination import _delta_type, _is_widening, _kept_name, _value, _writing
 from ferryman.connectors.destinations import azure_blob
-from ferryman.connectors.destinations.azure_blob import (
-    AzureBlobDestination,
-    _delta_type,
-    _is_widening,
-    _kept_name,
-    _value,
-    _writing,
-)
+from ferryman.connectors.destinations.azure_blob import AzureBlobDestination
 from ferryman.enums import DeleteStrategy, Operation, TypeChangePolicy, WriteMode
 from ferryman.errors import PipelineConfigError
 from ferryman.records import Record
@@ -153,13 +147,13 @@ def test_delta_errors_become_a_run_outcome_without_the_sas():
     from deltalake.exceptions import CommitFailedError, DeltaError
 
     with pytest.raises(RuntimeError, match="committed first"):
-        with _writing("orders"):
+        with _writing("orders", "Azure Storage"):
             raise CommitFailedError("a concurrent transaction")
     with pytest.raises(PipelineConfigError, match="Couldn't write the Delta table orders"):
-        with _writing("orders"):
+        with _writing("orders", "Azure Storage"):
             raise DeltaError("bad schema")
     with pytest.raises(ConnectionError) as caught:
-        with _writing("orders"):
+        with _writing("orders", "Azure Storage"):
             raise OSError("failed https://acct.blob.core.windows.net/x?sv=1&sig=secret")
     assert "sig=secret" not in str(caught.value)
 
@@ -170,7 +164,7 @@ def test_a_delta_error_never_carries_the_rows_it_previews():
     from deltalake.exceptions import DeltaError
 
     with pytest.raises(PipelineConfigError) as caught:
-        with _writing("orders"):
+        with _writing("orders", "Azure Storage"):
             raise DeltaError(
                 "Generic DeltaTable error: External error: Invalid data found: 1 rows failed validation check.\n"
                 "Preview of invalid data:\n\n+----+--------+\n| id | name   |\n+----+--------+\n|    | SECRET |\n+----+--------+"
@@ -182,7 +176,7 @@ def test_a_delta_error_never_carries_the_rows_it_previews():
 
 
 def test_an_error_inside_batches_delta_rs_consumes_is_raised_as_itself(tmp_path):
-    from ferryman.connectors.destinations.azure_blob import _Feed
+    from ferryman.connectors.delta_destination import _Feed
 
     schema = pa.schema([pa.field("id", pa.int32())])
 

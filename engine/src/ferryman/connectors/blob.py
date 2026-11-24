@@ -1,5 +1,4 @@
 import os
-import re
 import threading
 import urllib.parse
 import urllib.request
@@ -14,10 +13,12 @@ from typing import Any, cast
 
 from ferryman import cloud
 from ferryman.connectors.endpoints import CONNECT_TIMEOUT_SECONDS, pinned_pool, proxied
+from ferryman.connectors.object_store import StoredFile
 from ferryman.errors import PipelineConfigError
 
 # Azure Blob Storage, shared by the source and the destination: the REST client every listing,
-# read and delete goes through, and how delta-rs, which makes its own connections, signs in.
+# read and delete goes through (an object_store.FileStore), and how delta-rs, which makes its own
+# connections, signs in.
 
 # The account-key settings delta-rs takes from the environment, which it signs with ahead of a
 # SAS: a worker carrying one would read every SAS connection's account with the deployment's key.
@@ -42,14 +43,6 @@ class _Refused(ConnectionError):
     def __init__(self, message: str, status: int):
         super().__init__(message)
         self.status = status
-
-
-@dataclass(frozen=True)
-class _Blob:
-    name: str
-    modified: datetime
-    size: int
-    etag: str
 
 
 def _error_reason(body: bytes, status: int) -> str:
@@ -190,6 +183,10 @@ class _BlobService:
             raise ConnectionError("A file changed while it was read; the next try reads it again")
         raise _Refused(f"Azure Storage refused the request: {reason}", response.status)
 
+    @staticmethod
+    def reaching():
+        return _reaching()
+
     def _send(self, method: str, url: str, headers: dict | None, token: str | None):
         all_headers = {"Host": self._host, "x-ms-version": _API_VERSION, **(headers or {})}
         if token:
@@ -251,7 +248,7 @@ class _BlobService:
         prefix: str,
         limit: int | None = None,
         ranges: int = 1,
-    ) -> tuple[list[_Blob], datetime | None]:
+    ) -> tuple[list[StoredFile], datetime | None]:
         # Every blob under the prefix by name, or the first `limit` of them, and the server's time
         # when the listing began. With ranges, up to that many parts of the names are listed at
         # once (_RangeListing): one after another, a folder of 465,000 files took 4.5 minutes.
@@ -294,7 +291,7 @@ class _BlobService:
             if not marker or len(folders) + seen >= limit:
                 return folders, bool(marker)
 
-    def page(self, container: str, query: dict) -> tuple[list[_Blob], str | None, str | None]:
+    def page(self, container: str, query: dict) -> tuple[list[StoredFile], str | None, str | None]:
         # One page of a listing: its blobs, the marker for the next (None at the end), the Date.
         body, headers = self._fetch(container, query)
         root = ET.fromstring(body)
@@ -306,14 +303,14 @@ class _BlobService:
         body, _ = self._fetch(container, query)
         return ET.fromstring(body).find(".//Blob") is not None
 
-    def get(self, container: str, blob: _Blob):
+    def get(self, container: str, blob: StoredFile):
         return self.request(f"{container}/{blob.name}", {}, self._unchanged(blob))
 
     def read(self, container: str, name: str) -> tuple[bytes, dict]:
         # A whole blob by name, and the answer's headers: the change feed's own files.
         return self._fetch(f"{container}/{name}", {})
 
-    def properties(self, container: str, name: str) -> _Blob | None:
+    def properties(self, container: str, name: str) -> StoredFile | None:
         # A blob as a listing gives it (Get Blob Properties): its Last-Modified, size and ETag
         # now. None once it is gone.
         try:
@@ -324,14 +321,14 @@ class _BlobService:
             raise
         headers = response.headers
         self._discard(response)
-        return _Blob(
+        return StoredFile(
             name=name,
             modified=parsedate_to_datetime(headers["Last-Modified"]),
             size=int(headers.get("Content-Length") or 0),
             etag=headers.get("ETag") or "",
         )
 
-    def get_range(self, container: str, blob: _Blob, start: int, end: int) -> bytes:
+    def get_range(self, container: str, blob: StoredFile, start: int, end: int) -> bytes:
         body, _ = self._fetch(
             f"{container}/{blob.name}", {}, {**self._unchanged(blob), "x-ms-range": f"bytes={start}-{end}"}
         )
@@ -350,7 +347,7 @@ class _BlobService:
         response.release_conn()
 
     @staticmethod
-    def _unchanged(blob: _Blob) -> dict:
+    def _unchanged(blob: StoredFile) -> dict:
         # If-Match: a file overwritten between the listing and the read fails, rather than
         # mixing two versions of it into one run.
         return {"If-Match": blob.etag if blob.etag.startswith('"') else f'"{blob.etag}"'} if blob.etag else {}
@@ -365,9 +362,9 @@ def _name(element: ET.Element) -> str:
     return urllib.parse.unquote(text) if name.get("Encoded") == "true" else text
 
 
-def _blob_of(element: ET.Element) -> _Blob:
+def _blob_of(element: ET.Element) -> StoredFile:
     props = cast(ET.Element, element.find("Properties"))
-    return _Blob(
+    return StoredFile(
         name=_name(element),
         modified=parsedate_to_datetime(cast(str, props.findtext("Last-Modified"))),
         size=int(props.findtext("Content-Length") or 0),
@@ -406,12 +403,12 @@ class _RangeListing:
         self._service, self._container, self._query, self._ranges = service, container, query, ranges
         self._prefix = query["prefix"]
         self._parts = [_Range(start=None)]
-        self._found: dict[str, _Blob] = {}
+        self._found: dict[str, StoredFile] = {}
         self._alphabet: set[str] = set()
         self._started: datetime | None = None
         self._made = self._empty = 0
 
-    def run(self) -> tuple[list[_Blob], datetime | None]:
+    def run(self) -> tuple[list[StoredFile], datetime | None]:
         pool = ThreadPoolExecutor(self._ranges, thread_name_prefix="blob-list")
         pending: dict = {}
         try:
@@ -445,7 +442,7 @@ class _RangeListing:
             raise ConnectionError("Azure Storage listed the same page twice")
         return page
 
-    def _take(self, part: _Range, blobs: list[_Blob], marker: str | None, date: str | None) -> None:
+    def _take(self, part: _Range, blobs: list[StoredFile], marker: str | None, date: str | None) -> None:
         if part is self._parts[0] and not part.started and date:
             self._started = parsedate_to_datetime(date)
         if not part.started:
@@ -588,43 +585,3 @@ def delta_options(account: str, sas: str | None, token: str | None, what: str = 
     else:
         options["skip_signature"] = "true"
     return options
-
-
-_ANSI = re.compile(r"\x1b\[[0-9;]*m")
-
-
-_PREVIEW = "Preview of invalid data"
-
-
-def _delta_reason(exc: Exception) -> str:
-    # delta-rs's message is a chain of causes, one per colored "↳" line, ending with Storage's
-    # XML when Storage refused; its Code and Message say it best, else the chain on one line. A
-    # URL's query string (a SAS) is dropped, though delta-rs already redacts a signed URL. A row
-    # failing the table's checks (NOT NULL, a constraint) comes with a preview of the rows, their
-    # values in a table: everything from it is dropped, since the reason is stored on the run,
-    # shown to anyone who can view runs, and its first line goes out in alerts (#172).
-    text = _ANSI.sub("", str(exc))
-    text, preview, _ = text.partition(_PREVIEW)
-    if preview:
-        text = text.rstrip() + " A row breaks a NOT NULL column or a constraint of the table; its values aren't shown."
-    code = re.search(r"<Code>([^<]*)</Code>", text)
-    message = re.search(r"<Message>([^<\n]*)", text)
-    if code:
-        return f"{code.group(1)}: {message.group(1)}" if message else code.group(1)
-    causes = [" ".join(part.split()) for part in text.removeprefix("Kernel error -> ").split("↳")]
-    chain = ": ".join(c for c in causes if c) or type(exc).__name__
-    return re.sub(r"(https?://[^\s?]+)\?\S*", r"\1", chain)
-
-
-# A Delta table is a folder holding this; the source and the destination both find tables by it.
-_DELTA_LOG = "_delta_log/"
-
-
-def _tables(names) -> set[str]:
-    # The Delta tables among these paths: each folder holding a _delta_log, "" for the top.
-    tables = set()
-    for name in names:
-        table, marker, _ = ("/" + name).partition("/" + _DELTA_LOG)
-        if marker:
-            tables.add(table.lstrip("/"))
-    return tables
