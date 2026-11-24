@@ -81,16 +81,24 @@ export function durationText(s: number | null): string {
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
+// Made once, as compactFormat is: `toLocaleTimeString` with options builds a new format on every
+// call (about 40 times slower), and Recharts formats every point's label on each draw.
+const axisTimeFormat = new Intl.DateTimeFormat('en-US', {
+  hour: 'numeric',
+  minute: '2-digit',
+  ...VIEWER_CLOCK,
+})
+const axisDateFormat = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' })
+
 // Runs that all fall within a day would all read "Oct 23"; their time of day tells them apart.
 export function axisTime(points: { at: string }[]): (iso: string) => string {
   const times = points.map((p) => new Date(p.at).getTime()).filter(Number.isFinite)
   const sameDay = times.length > 0 && Math.max(...times) - Math.min(...times) < DAY_MS
+  const format = sameDay ? axisTimeFormat : axisDateFormat
   return (iso: string) => {
-    if (!iso) return ''
+    // format() throws on an invalid date, where toLocaleTimeString said "Invalid Date".
     const d = new Date(iso)
-    return sameDay
-      ? d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', ...VIEWER_CLOCK })
-      : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+    return Number.isNaN(d.getTime()) ? '' : format.format(d)
   }
 }
 

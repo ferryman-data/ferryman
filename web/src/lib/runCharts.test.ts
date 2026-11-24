@@ -105,6 +105,12 @@ describe('axisTime', () => {
     )
   })
 
+  it('labels nothing for an empty or unreadable time, rather than throwing', () => {
+    const tick = axisTime([{ at: '2026-10-23T09:00:00Z' }])
+    expect(tick('')).toBe('')
+    expect(tick('not a time')).toBe('')
+  })
+
   it('labels runs spread over days by their date', () => {
     const tick = axisTime([{ at: '2026-10-01T09:00:00Z' }, { at: '2026-10-23T09:00:00Z' }])
     expect(tick('2026-10-23T09:00:00Z')).toBe(
