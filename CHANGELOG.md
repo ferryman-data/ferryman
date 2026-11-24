@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.39.2](https://github.com/ferryman-data/ferryman/compare/v0.39.1...v0.39.2) (2026-11-24)
+
+
+### Bug fixes
+
+* smooth sidebar fold on a pipeline's page ([216eb2d](https://github.com/ferryman-data/ferryman/commit/216eb2d4ef18638b01766a4fae62a9e3b66d1bc0))
+
+
+### Design
+
+* water that reads as water behind sign-in and the app ([1ed3c9c](https://github.com/ferryman-data/ferryman/commit/1ed3c9c83bbcab4a6e095afd07e5dc0d8e52b040))
+
 ## [0.39.1](https://github.com/ferryman-data/ferryman/compare/v0.39.0...v0.39.1) (2026-11-24)
 
 
