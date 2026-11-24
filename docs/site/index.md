@@ -1,18 +1,18 @@
 # Ferryman
 
-Ferryman copies tables between databases on a schedule. You describe a **pipeline** in a web UI: one table from a *source* connection to a *destination* connection, how to read it, how to write it, and when to run. Ferryman runs it, keeps the destination in step, and shows you every run, its counts and its errors.
+Ferryman copies tables between databases on a schedule. You describe a **pipeline** in a web UI. A pipeline copies one table from a *source* connection to a *destination* connection. It also sets how to read the table, how to write it, and when to run. Ferryman runs the pipeline, keeps the destination up to date, and shows you every run with its counts and its errors.
 
-- **Three ways to read a table:** a full copy, an incremental read past a cursor column, or its changes: change data capture (CDC) from the Postgres write-ahead log or a Delta table's change data feed, or SQL Server's change tracking.
+- **Three ways to read a table.** You can copy the whole table, read incrementally past a cursor column, or read only its changes. Changes come from change data capture (CDC) on the Postgres write-ahead log or a Delta table's change data feed, or from SQL Server's change tracking.
 - **Safe to retry.** Delivery is at-least-once, and every write is idempotent on the table's primary key, so a retry never produces duplicate rows.
-- **No broker.** The job queue lives in the control-plane Postgres database. There is no Celery, Redis or message broker to run.
-- **Watched.** Runs update live in the UI, failures and missed SLAs go to Slack or any webhook, and every process exports Prometheus metrics.
-- **One organization, with access control.** Permissions through built-in and custom roles, an audit log, and API keys for automation. Connection passwords and webhook URLs are stored encrypted (Fernet) and never returned by the API.
+- **No broker.** The job queue lives in the control-plane Postgres database, so you don't run Celery, Redis or a message broker.
+- **Monitored.** Runs update live in the UI. Failures and missed SLAs go to Slack or any webhook, and every process exports Prometheus metrics.
+- **One organization, with access control.** Built-in and custom roles control permissions. There is an audit log, and API keys for automation. Ferryman stores connection passwords and webhook URLs encrypted (Fernet), and the API never returns them.
 
 ![The Overview page: record totals, run outcomes and the most recent runs](./screenshots/overview.png)
 
 ## How it works
 
-Everything Ferryman knows lives in one Postgres database, the **control plane**: your pipelines and connections, every run, the encrypted secrets, and the queue of runs waiting to go. The API, the scheduler and the workers never call one another: each reads and writes that database.
+Everything Ferryman knows lives in one Postgres database, the **control plane**. It holds your pipelines and connections, every run, the encrypted secrets, and the queue of runs waiting to start. The API, the scheduler and the workers never call one another. Each one reads and writes that database.
 
 <figure class="diagram system">
 <svg viewBox="0 0 920 276" role="img" aria-labelledby="sys-title sys-desc">
@@ -71,11 +71,11 @@ Everything Ferryman knows lives in one Postgres database, the **control plane**:
 |---|---|---|
 | `web/` | The UI: connections, the pipeline wizard, pipeline and run monitoring, alerts, users, roles, API keys and the audit log. React 19, TypeScript, Vite. | `npm run dev` |
 | `engine/` API | Everything the UI does, over HTTP. FastAPI. | `ferryman-api` |
-| `engine/` scheduler | Turns schedules and retries into queued runs, checks SLAs, sends alerts, purges old history. | `ferryman-scheduler` |
-| `engine/` worker | Claims queued runs and executes them: extract, stage, then merge into the destination. | `ferryman-worker` |
+| `engine/` scheduler | Turns schedules and retries into queued runs, checks SLAs, sends alerts and purges old history. | `ferryman-scheduler` |
+| `engine/` worker | Claims queued runs and executes them. It extracts, stages, then merges into the destination. | `ferryman-worker` |
 | Control-plane Postgres | Ferryman's own state and its job queue. | |
 
-A run goes through these steps, each one a status you see on the run in the web app:
+A run goes through these steps. Each step is a status you see on the run in the web app:
 
 <figure class="diagram journey">
 <svg viewBox="0 0 904 300" role="img" aria-labelledby="run-title run-desc">
@@ -131,6 +131,8 @@ A run goes through these steps, each one a status you see on the run in the web 
 </svg>
 </figure>
 
-Rows are first written to a staging table; the destination table's data changes only in the final merge (its structure is reconciled at the start of the run). Every write is keyed on the table's primary key, so a retried run never duplicates a row. Each pipeline can set its own retries and their delays; a worker that stops mid-run is noticed by its missing heartbeat, and its run is reclaimed and retried.
+Ferryman first writes rows to a staging table. The destination table's data changes only in the final merge, although its structure is reconciled at the start of the run. Every write is keyed on the table's primary key, so a retried run never duplicates a row.
 
-Schedules are **Fixed interval** (every N; `FIXED_INTERVAL` in the API), **Freshness SLA** (keep the data no staler than a target; `SLA_DRIVEN`) or **Manual** (`MANUAL`). There are no cron expressions.
+Each pipeline can set its own retries and their delays. If a worker stops mid-run, Ferryman notices its missing heartbeat, then reclaims the run and retries it.
+
+A schedule is **Fixed interval** (every N, `FIXED_INTERVAL` in the API), **Freshness SLA** (keep the data no staler than a target, `SLA_DRIVEN`) or **Manual** (`MANUAL`). Ferryman has no cron expressions.
