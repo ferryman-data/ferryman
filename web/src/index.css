@@ -135,15 +135,18 @@
   --sidebar-bg: #10161e;
   --sidebar-edge: #3a4657;
   --sidebar-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
-  /* The sign-in page's water, back to front, each a step off the page. */
-  --wave-1: #101720;
-  --wave-2: #141d28;
-  --wave-3: #192431;
-  /* The fainter water behind the app's pages: text tokens keep 4.5:1 on both. */
-  --wave-soft-1: #0e141b;
-  --wave-soft-2: #111820;
-  /* Their crest line: the accent's green, as dark as the text tokens' 4.5:1 allows. */
-  --wave-soft-crest: #222e0b;
+  /* The water (components/Waves), on the sign-in page and behind the app's pages: navy, back to
+     front, each a step off the page. Text sits straight on it behind pages, so every text token
+     keeps 4.5:1 on each layer, its glint and the crest (--muted, the lowest, 4.50:1 on the crest). */
+  --wave-1: #07162d;
+  --wave-2: #0d1c34;
+  --wave-3: #13233b;
+  /* Light catching each crest but the nearest: --text at 6%, as much as --muted's 4.5:1 allows. */
+  --wave-glint: rgba(243, 244, 246, 0.06);
+  /* The nearest crest behind pages: the accent's green, as bright as --muted's 4.5:1 allows. */
+  --wave-crest: #222e0b;
+  /* The sign-in page's, which only the card covers: the accent itself, a little sunk in the water. */
+  --wave-crest-bright: color-mix(in srgb, var(--accent) 60%, var(--wave-3));
   /* The Ferryman mark (components/BrandMark), recolored from the delivered logo (docs/brand): the
      figure in the text color, the arc in the accent, the water in the muted text. Set from the
      theme's own tokens, so the light theme needs none of its own. */
@@ -237,15 +240,17 @@
 
   --text: #0f1722;
   --text-2: #3a4553;
-  --muted: #586373; /* ≥4.5:1 on --wave-soft-crest, the darkest thing text sits on */
-  --wave-1: #e5eaf0;
-  --wave-2: #dae1e9;
-  --wave-3: #ced7e1;
-  /* A step darker than the page, and the crest the darkest of the three: every text token above
-     and below keeps 4.5:1 on all of them, which is what sets how dark the six nearest it are. */
-  --wave-soft-1: #e8ecf1;
-  --wave-soft-2: #e3e8ee;
-  --wave-soft-crest: #c1ec7d;
+  --muted: #586373; /* ≥4.5:1 on --wave-3, the darkest thing text sits on */
+  /* Each a step darker than the page, the nearest as dark as the text tokens allow: --warn has
+     4.51:1 on it, and every other token more. */
+  --wave-1: #ddebfe;
+  --wave-2: #d4e1f5;
+  --wave-3: #d2dff2;
+  /* Lighter than the water on this theme, so text keeps more contrast on it, not less. */
+  --wave-glint: rgba(255, 255, 255, 0.6);
+  /* The brand's lime, told from the blue by its color; lighter than the nearest wave. */
+  --wave-crest: #b6f53d;
+  --wave-crest-bright: var(--wave-crest);
 
   /* Yellow, magenta and aqua are the reference palette's light steps darkened (same hue and
      chroma, lower OKLCH L) to reach 3:1 on white: #c68609 (was #eda100), #dc709a (was #e87ba4),
@@ -270,7 +275,7 @@
   --tag-violet: #5240c0;
   --tag-magenta: #a8306a;
 
-  /* Each ≥4.5:1 on the page's waves and their crest, where a status stands under a page's title. */
+  /* Each ≥4.5:1 on the page's waves, where a status stands under a page's title. */
   --ok: #127136;
   --warn: #9f4a08;
   --danger: #c01e1e;
@@ -577,8 +582,8 @@ textarea:disabled {
   overflow: hidden;
   background: var(--bg);
 }
-/* The water under the sign-in card: the three waves of the logo's, still, across the foot of the
-   page, the nearest one edged in the accent. */
+/* The water under the sign-in card (components/Waves; its colors are .waves's, below), still,
+   across the foot of the page. */
 .login-waves {
   position: absolute;
   left: 0;
@@ -588,20 +593,8 @@ textarea:disabled {
   height: 44vh;
   pointer-events: none;
 }
-.login-waves .wave-1 {
-  fill: var(--wave-1);
-}
-.login-waves .wave-2 {
-  fill: var(--wave-2);
-}
-.login-waves .wave-3 {
-  fill: var(--wave-3);
-}
-.login-waves .crest {
-  fill: none;
-  stroke: var(--accent-line);
-  stroke-width: 2;
-  vector-effect: non-scaling-stroke;
+.waves.login-waves .crest {
+  stroke: var(--wave-crest-bright);
 }
 .login-card {
   position: relative;
@@ -673,9 +666,8 @@ textarea:disabled {
   display: flex;
   min-height: 100vh;
 }
-/* The water behind the app's pages (Layout): two faint waves, still, fixed to the foot of the
-   window while pages scroll over them. Fainter than the sign-in page's, crest line included: text
-   sits straight on the page here. Behind everything, the page's own color showing above. */
+/* The water behind the app's pages (Layout), the sign-in page's own, fixed to the foot of the
+   window while pages scroll over them. Behind everything, the page's own color showing above. */
 .app-waves {
   position: fixed;
   left: 0;
@@ -683,20 +675,38 @@ textarea:disabled {
   bottom: 0;
   z-index: -1;
   width: 100%;
-  height: 34vh;
+  height: 44vh;
   pointer-events: none;
 }
-.app-waves .wave-1 {
-  fill: var(--wave-soft-1);
+/* Five layers back to front (components/Waves): the furthest halfway between the page and
+   --wave-1, the next between --wave-1 and --wave-2. */
+.waves .wave-1 {
+  fill: color-mix(in srgb, var(--wave-1) 50%, var(--bg));
 }
-.app-waves .wave-2 {
-  fill: var(--wave-soft-2);
+.waves .wave-2 {
+  fill: var(--wave-1);
 }
-.app-waves .crest {
+.waves .wave-3 {
+  fill: color-mix(in srgb, var(--wave-1) 50%, var(--wave-2));
+}
+.waves .wave-4 {
+  fill: var(--wave-2);
+}
+.waves .wave-5 {
+  fill: var(--wave-3);
+}
+.waves .glint,
+.waves .crest {
   fill: none;
-  stroke: var(--wave-soft-crest);
-  stroke-width: 2;
   vector-effect: non-scaling-stroke;
+}
+.waves .glint {
+  stroke: var(--wave-glint);
+  stroke-width: 1.25;
+}
+.waves .crest {
+  stroke: var(--wave-crest);
+  stroke-width: 3;
 }
 /* A panel of its own, rounded, a step in from the window's left, top and bottom. The drawer
    below 1024px is flush again: it slides over the page from the window's edge. */

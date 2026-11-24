@@ -5,6 +5,7 @@ import { BrandLogo } from '../components/BrandMark'
 import { useAuth } from './AuthContext'
 import ErrorText from '../components/ErrorText'
 import FieldHelp from '../components/FieldHelp'
+import Waves from '../components/Waves'
 import { SSO_ERROR_PARAM, ssoErrorText, withoutSsoError } from '../lib/sso'
 
 // Until the API says otherwise the page is what it was before single sign-on: a password form.
@@ -54,21 +55,7 @@ export default function Login() {
 
   return (
     <div className="login">
-      <svg className="login-waves" viewBox="0 0 1440 320" preserveAspectRatio="none" aria-hidden="true">
-        <path
-          className="wave-1"
-          d="M0,120 C240,60 480,180 720,120 C960,60 1200,180 1440,110 L1440,320 L0,320 Z"
-        />
-        <path
-          className="wave-2"
-          d="M0,180 C200,130 420,230 720,185 C1020,140 1240,235 1440,180 L1440,320 L0,320 Z"
-        />
-        <path
-          className="wave-3"
-          d="M0,245 C260,200 500,290 760,250 C1020,210 1220,290 1440,240 L1440,320 L0,320 Z"
-        />
-        <path className="crest" d="M0,245 C260,200 500,290 760,250 C1020,210 1220,290 1440,240" />
-      </svg>
+      <Waves className="login-waves" />
       <form className="login-card" onSubmit={submit}>
         <h1 className="login-logo">
           <BrandLogo />
