@@ -7,6 +7,7 @@
 | PostgreSQL | `FULL_LOAD`, `INCREMENTAL`, `CDC` | CDC uses logical replication through the `wal2json` plugin, with one replication slot per pipeline. See [CDC prerequisites](#postgres-cdc-prerequisites). It signs in with a password or an Azure or AWS [cloud credential](./cloud-sign-in.md). |
 | SQL Server / Azure SQL | `FULL_LOAD`, `INCREMENTAL`, `CHANGE_TRACKING` | `CHANGE_TRACKING` reads SQL Server's change tracking, which reports inserts, updates and deletes. It needs no CDC agent and no `sysadmin`. A `datetime2`, `datetimeoffset` or `time` keeps all seven of its fractional digits, as far as the destination can hold them (see [when the destination holds less than the source](#when-the-destination-holds-less-than-the-source)). See [SQL Server change tracking prerequisites](#sql-server-change-tracking-prerequisites). It signs in with SQL authentication over TLS, or with an Azure [cloud credential](./cloud-sign-in.md) (Microsoft Entra). It needs the Microsoft ODBC Driver 17 or 18 for SQL Server (the API and worker images include 18). A table with a primary key is read in pages (the connection's "Rows per query", 10,000 by default), so a long read holds no locks while rows are written. An `INCREMENTAL` run past its watermark is paged only when an index orders the table by the cursor and then the primary key. On a table clustered on its primary key, an index on the cursor alone is enough. Otherwise the run reads in one query. |
 | Azure Blob Storage | `FULL_LOAD`, `INCREMENTAL`, `CDC` (Delta tables) | Reads a folder of CSV, Parquet, JSON Lines or JSON files, or a Delta table, from a container. It signs in with a SAS token, an Azure [cloud credential](./cloud-sign-in.md) or anonymously. See [Reading Blob Storage](#reading-blob-storage). |
+| Amazon S3 | `FULL_LOAD`, `INCREMENTAL`, `CDC` (Delta tables) | Reads a folder of CSV, Parquet, JSON Lines or JSON files, or a Delta table, from a bucket. It signs in with an access key, an AWS [cloud credential](./cloud-sign-in.md) or anonymously. It is a source only. See [Reading Amazon S3](#reading-amazon-s3). |
 | Azure Cosmos DB | `FULL_LOAD`, `INCREMENTAL` | Reads a container's documents through the NoSQL API. It signs in with an account key or an Azure [cloud credential](./cloud-sign-in.md). It is a source only. See [Reading Azure Cosmos DB](#reading-azure-cosmos-db). |
 
 ![The Azure Blob Storage connection form](./screenshots/connection-blob.png)
@@ -68,6 +69,20 @@
 - A folder with a `_delta_log` is read as the table, never as its Parquet files. A run reads the table's current rows, deletion vectors and column mapping included. The columns and types come from the table's schema, and `_delta_version` (the table version read) takes the place of the file columns. The wizard doesn't list the table's partition folders as folders to read.
 - `INCREMENTAL` on a Delta table follows a column of the table, as on Postgres. You can use any integer, decimal, float, text, date or timestamp column (such as `updated_at`). Each run reads from the last run's highest value on (`>=`, or `>` under `APPEND`), plus the rows where the column is NULL. A run doesn't open files whose statistics rule out its range. It needs a column the table's writers keep up to date. Deletes reach the destination only under `FULL_LOAD` with `HARD_DELETE` or `SOFT_DELETE`.
 - `CDC` reads a Delta table's change data feed. The first run reads the whole table and records its version. Each later run reads the changes after that version, deletes included. An update that changes a row's key removes the old key at the destination. See [Delta CDC prerequisites](#delta-cdc-prerequisites).
+
+### Reading Amazon S3
+
+A bucket's folders are read as Blob Storage's are: the same file formats and settings, the same columns added to every row, the same incremental reads and the same Delta tables. Everything under [Reading Blob Storage](#reading-blob-storage) applies, with a bucket where it says container. These are the differences:
+
+- **Region.** The connection names the bucket's AWS region, and Ferryman reads from `s3.<region>.amazonaws.com`. A bucket in another region is refused with a message that says to change the region. One connection reads buckets of one region.
+- **Sign-in.** One of three:
+  - an IAM access key (its id and its secret) on the connection;
+  - an AWS [cloud credential](./cloud-sign-in.md#amazon-s3), with or without a role;
+  - nothing, for a bucket that allows anonymous reads. The connection must then name the bucket.
+- **Permissions.** The key or role needs `s3:ListBucket` on the bucket and `s3:GetObject` on its objects. To choose a bucket per pipeline, with Bucket left blank on the connection, it also needs `s3:ListAllMyBuckets`.
+- **Finding new files.** An `INCREMENTAL` run always lists the folder. S3 has no change feed, so the **Find new files by** setting isn't offered.
+- **Listing speed.** S3 lists 1,000 files per request, one request after another. A folder of several hundred thousand files takes minutes to list on every run.
+- **Not supported:** writing to S3, S3-compatible services at other addresses (MinIO, Cloudflare R2), the AWS China and GovCloud regions, and a key taken from the worker's own environment or instance role.
 
 ### Reading Azure Cosmos DB
 

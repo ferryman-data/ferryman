@@ -17,6 +17,12 @@
   - A Blob Storage folder stops at the end of the file that reaches the cap, so a run reads past the cap by up to one file. A Delta table can't be read in parts.
   - If the rows left to read are an exact multiple of the cap, the backfill's last run reads nothing.
   - A run that must fill a rebuilt column ([when the source's columns change](./connectors.md#when-source-columns-change)) reads the whole table, uncapped.
+- **Amazon S3:**
+  - It is a source only, and is not checked against a real AWS account. The tests run against a stand-in that checks each request's signature as S3 would, for Ferryman's own requests and for the ones delta-rs makes to read a Delta table.
+  - It lists a folder 1,000 files per request, one after another, and has no change feed to find new files by.
+  - A Delta table whose folder has a space or a `%` in its name can't be read: delta-rs can't address it. The pipeline is refused with a message that says so. A folder of files with such a name is read as any other.
+  - A worker or API with `AWS_SESSION_TOKEN` in its environment can't read a Delta table through a connection's own access key, because delta-rs would send that token with it. The run is refused with a message that says to remove it.
+  - It reads from `s3.<region>.amazonaws.com` only: no S3-compatible service at another address, and no China or GovCloud region.
 - **Blob Storage folders:**
   - Ferryman takes columns and types from a folder's 20 newest files. An older file with a column they don't have, or a value that doesn't fit its column's type, fails the run as a configuration error that names the file and row. Rewrite or move that file.
   - The wizard's folder picker lists one level at a time, up to 5,000 folders and files of that level together. Past that it says so, and you can type the start of a name to find the rest. It offers every folder, whether or not the folder holds files a pipeline can read.
@@ -66,9 +72,10 @@
 - **DNS rebinding:**
   - A SQL Server / Azure SQL connection is checked but not pinned to the checked address. This is because Azure SQL's gateway refuses a login made to an IP address. The connection's driver resolves the name again. A name that is rebound to Ferryman's database or the cloud metadata service gets nowhere, because neither speaks SQL Server's protocol.
   - delta-rs reads and writes a Delta table. It makes its own connections and resolves the name again too. That name is always `<account>.blob.core.windows.net`, in Microsoft's zone.
+  - The same goes for a Delta table on Amazon S3: delta-rs connects to `s3.<region>.amazonaws.com`, in Amazon's zone.
   - Snowflake's driver makes its own connections too. It connects to `<account>.snowflakecomputing.com`, which is checked first, and to the stage storage that Snowflake names in its answers.
   - An alert sent through an egress proxy (`HTTPS_PROXY`) isn't pinned either, because the proxy resolves the name.
-- **Two connections to one database** are recognized as one by their settings. That means the same host (or server, or storage account), port and database, ignoring case and with the default port filled in. Ferryman doesn't match an IP address and a host name for it, two names for one server, or a different user on the same database. So it doesn't refuse two pipelines writing one table through such connections, or a pipeline writing the table it reads. Give each database one connection, or keep these apart yourself.
+- **Two connections to one database** are recognized as one by their settings. That means the same host (or server, storage account, or S3 region), port and database, ignoring case and with the default port filled in. Ferryman doesn't match an IP address and a host name for it, two names for one server, or a different user on the same database. So it doesn't refuse two pipelines writing one table through such connections, or a pipeline writing the table it reads. Give each database one connection, or keep these apart yourself.
 - **Schema changes:**
   - A lineage column that you turn on for a pipeline that has already run is empty in the rows already there, because Ferryman can't recover when those rows first arrived. One that you turn off is kept and no longer written. It is never dropped.
   - A renamed source column is handled as one column dropped and one added. The old one stays, empty in new rows, and the new one starts empty in the rows already there.

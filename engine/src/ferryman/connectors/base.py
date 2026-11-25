@@ -3,10 +3,14 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import datetime, time
+from typing import TYPE_CHECKING
 
 from ferryman.enums import DataLossKind, DeleteStrategy, DiscoveryMode, TypeChangePolicy, WriteMode
 from ferryman.errors import PipelineConfigError
 from ferryman.records import Record
+
+if TYPE_CHECKING:
+    from ferryman import cloud
 
 
 class JsonText(str):
@@ -247,6 +251,10 @@ class BaseSource(ABC):
     # Makes a fresh token from the same credential, set alongside cloud_token, for a connector
     # whose every request signs in (Blob Storage) and whose read can outlast one token.
     renew_cloud_token: Callable[[], str] | None = None
+    # For a connector whose every request is signed rather than sent a token (S3): the keys, and
+    # what makes fresh ones, set in place of the two above.
+    cloud_keys: "cloud.AwsKeys | None" = None
+    renew_cloud_keys: "Callable[[], cloud.AwsKeys] | None" = None
     # JSON Schema of the settings a pipeline gives this source on how to read its stream (a
     # folder's file format), stored as read_config.options and fixed once the pipeline exists,
     # except a property marked x-editable, which doesn't decide the columns. Empty: none.

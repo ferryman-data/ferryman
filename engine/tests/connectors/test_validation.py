@@ -390,6 +390,7 @@ from ferryman.connectors.destinations.snowflake import SnowflakeDestination  # n
 from ferryman.connectors.sources.azure_blob import AzureBlobSource  # noqa: E402
 from ferryman.connectors.sources.azure_cosmos import AzureCosmosSource  # noqa: E402
 from ferryman.connectors.sources.azure_sql import AzureSqlSource  # noqa: E402
+from ferryman.connectors.sources.s3 import S3Source  # noqa: E402
 
 CONNECTORS = [
     PostgresSource,
@@ -398,6 +399,7 @@ CONNECTORS = [
     AzureSqlDestination,
     AzureBlobSource,
     AzureBlobDestination,
+    S3Source,
     AzureCosmosSource,
     SnowflakeDestination,
 ]

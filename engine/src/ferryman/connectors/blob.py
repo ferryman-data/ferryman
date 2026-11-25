@@ -5,15 +5,14 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from collections.abc import Callable, Iterator
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
-from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
-from typing import Any, cast
+from typing import cast
 
 from ferryman import cloud
-from ferryman.connectors.endpoints import CONNECT_TIMEOUT_SECONDS, pinned_pool, proxied
-from ferryman.connectors.object_store import StoredFile
+from ferryman.connectors.endpoints import CONNECT_TIMEOUT_SECONDS
+from ferryman.connectors.object_store import StoredFile, connection_pool, reaching
 from ferryman.errors import PipelineConfigError
 
 # Azure Blob Storage, shared by the source and the destination: the REST client every listing,
@@ -24,12 +23,6 @@ from ferryman.errors import PipelineConfigError
 # SAS: a worker carrying one would read every SAS connection's account with the deployment's key.
 _ACCOUNT_KEY_ENV = ("azure_storage_account_key", "azure_storage_access_key", "azure_storage_master_key")
 _API_VERSION = "2023-11-03"
-# A request that couldn't connect, broke before its answer, or met Storage's busy or server
-# errors is tried again, after 0, 2, 4, 8 and 16 seconds or Storage's Retry-After: one failure
-# among thousands of files would otherwise fail the run and start it over.
-_RETRIES = 5
-_BACKOFF_SECONDS = 1
-_RETRY_STATUSES = (408, 429, 500, 502, 503, 504)
 # A cloud credential's token is renewed this long before it expires, so no request goes out on
 # one about to run out; one whose expiry can't be read is renewed once it is this old.
 _RENEW_BEFORE = timedelta(minutes=5)
@@ -58,53 +51,8 @@ def _error_reason(body: bytes, status: int) -> str:
     return code or f"HTTP {status}"
 
 
-def _connection_pool(host: str, address: str, connections: int = 1):
-    # Connections kept open from request to request, one for each request in flight at once: a
-    # new one for every file is a TLS handshake each, and thousands of connects in a row stalled
-    # one past its timeout (measured from a worker in Docker). urllib3 retries as _RETRIES says,
-    # and never follows a redirect, which would go somewhere check_endpoint never saw.
-    import urllib3
-
-    retry = urllib3.Retry(
-        total=_RETRIES,
-        connect=_RETRIES,
-        read=_RETRIES,
-        status=_RETRIES,
-        other=_RETRIES,
-        backoff_factor=_BACKOFF_SECONDS,
-        status_forcelist=_RETRY_STATUSES,
-        allowed_methods=frozenset({"GET", "HEAD", "DELETE"}),
-        respect_retry_after_header=True,
-        raise_on_status=False,
-        redirect=False,
-    )
-    pool_kw: dict[str, Any] = {
-        "retries": retry,
-        "timeout": urllib3.Timeout(connect=CONNECT_TIMEOUT_SECONDS, read=CONNECT_TIMEOUT_SECONDS),
-        "maxsize": connections,
-    }
-    if not proxied(host):
-        return pinned_pool(host, address, **pool_kw)
-    # Through an egress proxy, which resolves the name itself: a tunnel to it.
-    proxy = urllib3.util.parse_url(urllib.request.getproxies()["https"])
-    proxy_headers = urllib3.make_headers(proxy_basic_auth=proxy.auth) if proxy.auth else None
-    manager = urllib3.ProxyManager(proxy._replace(auth=None).url, proxy_headers=proxy_headers, **pool_kw)
-    return manager.connection_from_host(host, 443, scheme="https")
-
-
-@contextmanager
 def _reaching():
-    # urllib3's failures as the ConnectionError a run retries. Only the cause is named: a
-    # MaxRetryError's own text carries the request's URL, and with it the SAS.
-    import urllib3
-
-    try:
-        yield
-    except (urllib3.exceptions.HTTPError, OSError) as exc:
-        cause = exc.reason if isinstance(exc, urllib3.exceptions.MaxRetryError) and exc.reason else exc
-        raise ConnectionError(f"Could not reach Azure Storage: {cause}") from (
-            None if isinstance(cause, urllib3.exceptions.MaxRetryError) else cause
-        )
+    return reaching("Azure Storage")
 
 
 class _BlobService:
@@ -133,7 +81,7 @@ class _BlobService:
         self._renew = renew if token else None
         self._renew_at = self._next_renewal()
         self._token_lock = threading.Lock()
-        self._pool = _connection_pool(self._host, address, connections)
+        self._pool = connection_pool(self._host, address, connections)
 
     def _next_renewal(self) -> datetime | None:
         if self._renew is None:

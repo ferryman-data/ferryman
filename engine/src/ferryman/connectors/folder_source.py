@@ -344,6 +344,12 @@ class FolderSource(BaseSource):
     namespace_separator = "/"
     browsable_streams = True
     store_name: str
+
+    @property
+    def _top(self) -> str:
+        # The store's word for what holds the folders, in messages: a container, a bucket.
+        return self.namespace_label.lower()
+
     read_schema = folder_read_schema()
 
     def __init__(self) -> None:
@@ -557,11 +563,11 @@ class FolderSource(BaseSource):
             # part's last file, else from _LOOKBACK before the watermark; writes dedup on the key.
             resume = state.get("resume") if limit else None
             if resume is not None:
-                after = (_watermark_time(resume["cursor"], found), resume["key"][0])
+                after = (_watermark_time(resume["cursor"], found, self._top), resume["key"][0])
                 return [f for f in fresh if (f.modified, f.name) > after], 0
             if state.get("cursor_value") is None:
                 return fresh, 0
-            since = _watermark_time(state["cursor_value"], found) - _LOOKBACK
+            since = _watermark_time(state["cursor_value"], found, self._top) - _LOOKBACK
             return [f for f in fresh if f.modified > since], 0
         newest = datetime.fromisoformat(position["newest"])
         read = _seen(position)
@@ -603,7 +609,7 @@ class FolderSource(BaseSource):
         held = found.cutoff if found.by_feed else None
         newest = max(
             [b.modified for b in read if held is None or b.modified < held]
-            + ([_watermark_time(before, found)] if before else []),
+            + ([_watermark_time(before, found, self._top)] if before else []),
             default=None,
         )
         seen: dict[tuple[str, str], datetime] = {}
@@ -700,7 +706,7 @@ class FolderSource(BaseSource):
 
     def _require_container(self) -> str:
         if not self._container:
-            raise PipelineConfigError("Choose a container: the connection doesn't name one")
+            raise PipelineConfigError(f"Choose a {self._top}: the connection doesn't name one")
         return self._container
 
     def _files(
@@ -754,10 +760,10 @@ class FolderSource(BaseSource):
         whole = stream == WHOLE_CONTAINER
         folder = "" if whole else stream.strip("/")
         if not folder and not whole:
-            raise PipelineConfigError(f"Choose a folder, or {WHOLE_CONTAINER} for the whole container")
+            raise PipelineConfigError(f"Choose a folder, or {WHOLE_CONTAINER} for the whole {self._top}")
         chosen = self.read_options.get("file_format")
         if whole and self._service.has_blobs(container, _DELTA_LOG):
-            raise PipelineConfigError("The container is itself a Delta table: a Delta table is read from a folder")
+            raise PipelineConfigError(f"The {self._top} is itself a Delta table: a Delta table is read from a folder")
         if not whole and self._is_delta(container, folder):
             if chosen not in (None, "delta"):
                 raise PipelineConfigError(
@@ -768,7 +774,7 @@ class FolderSource(BaseSource):
                 raise PipelineConfigError(f"{folder} is a Delta table, read whole: leave File names containing blank")
             return folder + "/", True
         if chosen == "delta":
-            where = "The container" if whole else folder
+            where = f"The {self._top}" if whole else folder
             raise PipelineConfigError(f"{where} isn't a Delta table: it has no {_DELTA_LOG.rstrip('/')} folder")
         return (folder + "/" if folder else ""), False
 
@@ -988,7 +994,7 @@ class FolderSource(BaseSource):
         for depth in range(len(parts)):
             above = "/".join(parts[:depth])
             if self._service.has_blobs(container, f"{above}/{_DELTA_LOG}" if above else _DELTA_LOG):
-                where = f"the Delta table {above}" if above else "the Delta table at the top of the container"
+                where = f"the Delta table {above}" if above else f"the Delta table at the top of the {self._top}"
                 raise PipelineConfigError(f"{folder} is inside {where}: choose the table's own folder")
         return self._service.has_blobs(container, f"{folder}/{_DELTA_LOG}")
 
@@ -1122,14 +1128,14 @@ class FolderSource(BaseSource):
         self._service = cast(FileStore, None)
 
 
-def _watermark_time(value, found: _Found) -> datetime:
+def _watermark_time(value, found: _Found, top: str = "container") -> datetime:
     # A watermark, or a capped run's position, as the executor stored a file's time. One that
     # isn't one is the user's to fix, never retried, and the message goes out in alerts: the
     # value's kind, never the value.
     try:
         return datetime.fromisoformat(value)
     except (TypeError, ValueError):
-        place = found.prefix.rstrip("/") or "the container"
+        place = found.prefix.rstrip("/") or f"the {top}"
         raise PipelineConfigError(
             f"The watermark, {_kind(value)}, isn't a value of {place}'s {MODIFIED_COLUMN}"
         ) from None

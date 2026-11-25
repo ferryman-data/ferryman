@@ -408,3 +408,40 @@ def test_a_tokens_expiry_is_read_from_its_exp_claim():
 @pytest.mark.parametrize("token", ["opaque", "a.b.c", _jwt({"iat": 1}), _jwt({"exp": "soon"}), _jwt([1])])
 def test_a_token_without_a_readable_expiry_has_none(token):
     assert cloud.token_expiry(token) is None
+
+
+def test_s3_takes_only_an_aws_credential_and_a_real_region():
+    assert cloud.sign_in_problem(cloud.S3, "aws", {"region": "eu-west-1"}) is None
+    assert "AWS region" in cloud.sign_in_problem(cloud.S3, "aws", {"region": "s3.evil.example"})
+    assert "can't sign in with an Azure credential" in cloud.sign_in_problem(cloud.S3, "azure", {"region": "eu-west-1"})
+
+
+def test_s3_keys_are_the_credential_s_own_key_which_never_expires():
+    keys = cloud.s3_keys("aws", AWS, "secret", {"region": "eu-west-1"})
+    assert keys == cloud.AwsKeys(AWS["access_key_id"], "secret", None, None)
+
+
+def test_s3_keys_with_a_role_are_the_role_s_and_say_when_they_expire(monkeypatch):
+    role = "arn:aws:iam::123456789012:role/ferryman"
+    assumed = {
+        "Credentials": {
+            "AccessKeyId": "ASIATEMPORARYKEY0001",
+            "SecretAccessKey": "tmp",
+            "SessionToken": "session",
+            # As botocore hands it over from a real answer: parsed.
+            "Expiration": datetime(2026, 10, 26, 12, 0, tzinfo=timezone.utc),
+        },
+    }
+    _stub_sts(monkeypatch, [[("assume_role", assumed, {"RoleArn": role, "RoleSessionName": "ferryman"})]])
+    keys = cloud.s3_keys("aws", {**AWS, "role_arn": role}, "secret", {"region": "us-east-1"})
+    assert (keys.access_key_id, keys.secret_access_key, keys.session_token) == (
+        "ASIATEMPORARYKEY0001",
+        "tmp",
+        "session",
+    )
+    assert keys.expires == datetime(2026, 10, 26, 12, 0, tzinfo=timezone.utc)
+
+
+def test_s3_keys_are_never_made_for_a_region_that_isnt_one():
+    with pytest.raises(ValueError, match="AWS region"):
+        cloud.s3_keys("aws", AWS, "secret", {"region": "nope"})
