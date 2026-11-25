@@ -553,7 +553,16 @@ function Pane({
               </Figure>
             )}
             <Figure name={`${namespaceLabel(catalog, conn.connector) ?? 'Namespace'}s written`}>
-              {written?.data ? nsCount : written?.error ? '—' : 'Loading…'}
+              {written?.data ? (
+                nsCount
+              ) : written?.error ? (
+                '—'
+              ) : (
+                <>
+                  <span className="visually-hidden">Loading…</span>
+                  <span className="skeleton" />
+                </>
+              )}
             </Figure>
           </div>
         )}
