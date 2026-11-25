@@ -335,7 +335,7 @@ def test_a_look_that_waits_on_the_lock_is_given_up_and_the_connect_retried(contr
     mocker.patch("ferryman.connectors.pg_server._LOOK_SECONDS", 0.5)
     conn = psycopg2.connect(**another_route)
     started = time.monotonic()
-    with pytest.raises(ConnectionError, match="did not say within 0.5 seconds"):
+    with pytest.raises(ConnectionError, match="did not answer within 0.5 seconds"):
         check_server(conn, _ELSEWHERE)
     assert time.monotonic() - started < 5
     assert conn.closed
@@ -360,6 +360,29 @@ def test_a_look_that_never_ends_closes_ferrymans_connection_when_it_does(control
     while not owns[0].closed and time.monotonic() < deadline:
         time.sleep(0.05)
     assert owns[0].closed
+
+
+def test_a_control_plane_connection_that_waits_to_open_is_given_up_before_any_lock(control_plane, mocker):
+    # Review of #521 (Copilot): the executor's own transaction can hold the pooler's last
+    # server connection while it connects, and opening Ferryman's connection then waits on it.
+    release, opened = threading.Event(), MagicMock()
+
+    def waits():
+        release.wait(30)
+        return opened
+
+    mocker.patch("ferryman.connectors.pg_server._engine").return_value.raw_connection.side_effect = waits
+    mocker.patch("ferryman.connectors.pg_server._LOOK_SECONDS", 0.2)
+    conn = MagicMock()
+    with pytest.raises(ConnectionError):
+        check_server(conn, _ELSEWHERE)
+    conn.cursor.assert_not_called()
+    conn.close.assert_called_once()
+    release.set()
+    deadline = time.monotonic() + 10
+    while not opened.close.called and time.monotonic() < deadline:
+        time.sleep(0.05)
+    opened.close.assert_called_once()
 
 
 def test_a_look_that_fails_fails_the_check(control_plane, another_server, mocker):
