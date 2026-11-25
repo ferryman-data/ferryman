@@ -3,6 +3,11 @@
 ## [0.40.0](https://github.com/ferryman-data/ferryman/compare/v0.39.3...v0.40.0) (2026-11-25)
 
 
+### Features
+
+* read folders of files and Delta tables from Amazon S3 ([445baa2](https://github.com/ferryman-data/ferryman/commit/445baa25c6b18e9ccfa5367f9e6a320840373f13))
+
+
 ### Bug fixes
 
 * open the S3 Delta table a folder names, and say what blocks a sign-in ([376385a](https://github.com/ferryman-data/ferryman/commit/376385adfc2e7e24f6e4d3d9ec6fa5a6fb6532c6))
