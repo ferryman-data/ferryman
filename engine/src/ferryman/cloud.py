@@ -51,6 +51,8 @@ SSL_MODES = ("require", "verify-ca", "verify-full")
 _GUID = re.compile(r"^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$")
 _DOMAIN = re.compile(r"^(?=.{1,253}$)([A-Za-z0-9-]{1,63}\.)+[A-Za-z]{2,63}$")
 _ACCESS_KEY_ID = re.compile(r"^[A-Z0-9]{16,128}$")
+# The same rule for a connection's own key (S3).
+ACCESS_KEY_ID = _ACCESS_KEY_ID
 _REGION = re.compile(r"^[a-z]{2}(-[a-z]+)+-\d{1,2}$")
 _TRACE = re.compile(r"\s+Trace ID:")
 # Per database: the config key naming the server, Azure's own host suffix for it, and its name.

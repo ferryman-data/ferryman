@@ -428,3 +428,24 @@ def test_a_key_that_cant_list_buckets_is_told_to_set_one_when_it_connects(s3):
     with pytest.raises(ConnectionError) as caught:
         _source()
     assert "set Bucket" not in str(caught.value)
+
+
+@pytest.mark.parametrize("key_id", ["AKIAIOSFODNN7\nEXAMPLE", "AKIAIOSFODNN7 EXAMPLE", "akiaiosfodnn7example", "ZZZZ"])
+def test_an_access_key_id_that_isnt_one_is_refused_without_being_named(s3, key_id):
+    # It is stored as a secret and goes into a header: http.client refuses a header holding a
+    # line break with the header's value in its message, which a connection's check returns.
+    with pytest.raises(PipelineConfigError) as caught:
+        _source({**CONFIG, "access_key_id": key_id})
+    assert "access key ID isn't one" in str(caught.value)
+    assert key_id not in str(caught.value) and "EXAMPLE\n" not in str(caught.value)
+    assert s3.requests == []
+
+
+def test_the_http_client_would_have_named_the_id():
+    # Why the form is checked first: the standard library's own refusal carries the value.
+    import http.client
+
+    connection = http.client.HTTPConnection("192.0.2.1")
+    connection.putrequest("GET", "/")
+    with pytest.raises(ValueError, match="SECRETID"):
+        connection.putheader("Authorization", "AWS4-HMAC-SHA256 Credential=AKIA\nSECRETID/20261125")

@@ -60,6 +60,13 @@ def parse_keys(config: dict) -> cloud.AwsKeys | None:
         raise PipelineConfigError(
             "An access key is its id and its secret: give both, or neither for a bucket open to anonymous reads"
         )
+    # The id goes into every request's Authorization header: one that isn't an id (a line break
+    # in a pasted value) made the HTTP client refuse the header with the id in its message, which
+    # a connection's check returns. Refused here, by its form, never by its value.
+    if not cloud.ACCESS_KEY_ID.fullmatch(key_id):
+        raise PipelineConfigError(
+            "The access key ID isn't one: 16 to 128 capital letters and digits, such as AKIAIOSFODNN7EXAMPLE"
+        )
     return cloud.AwsKeys(key_id, secret)
 
 
