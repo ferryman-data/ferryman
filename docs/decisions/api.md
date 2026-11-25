@@ -579,3 +579,11 @@ Notes:
 - **Measured** in Chromium against the app on SQLite: on both pages every request went to the API's own host, with no policy violation but the badge's; `/docs` listed the routes, and Try it out on `GET /auth/methods` answered; `/redoc` rendered and its search found "pipeline"; Inter and Geist Mono were the fonts loaded.
 - **Not measured here:** the pages through the web image's proxy at `/api/docs`. The URLs are relative as they were, which is what made that path work before.
 
+## A schedule's interval is at least a minute (2026-11-25)
+
+- **Found in** the 0.40.0 project review (#516), as an observation: `interval_seconds` and `min_interval_seconds` were checked as `gt=0`, so 1 was accepted, and with the scheduler looking every 10 seconds such a pipeline ran on every tick, back to back, for as long as it was active.
+- **Decided** by the maintainer: a floor of 60 seconds on both (`pipelines.MIN_INTERVAL_SECONDS`), over the scheduler's tick (a 10 second pipeline still runs back to back) and over leaving it. The SPA's custom duration already clamped to a minute (`web/src/lib/schedule.ts:toSeconds`), so only API and file clients could go lower; the two are now a pair in `CLAUDE.md`. For the user this is built for, a pipeline that never rests keeps a warehouse awake all day.
+- **`sla_seconds` keeps `gt=0`:** the issue named the two intervals, and an SLA under a minute still runs no more often than its minimum interval.
+- **Pipelines already below the floor keep running.** An edit checks the schedule only when it changes it (`update_pipeline`): a rename passes, the stored schedule sent back unchanged passes, and the next change to it must meet the floor. Before, every edit re-checked the stored schedule, which would have refused every edit of such a pipeline. No migration rewrites a stored interval.
+- **Create, pre-flight and the `ferryman` command's plan** refuse a shorter one through the same check.
+

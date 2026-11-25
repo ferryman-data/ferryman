@@ -850,6 +850,9 @@ def test_slot_cleanup_failure_is_only_a_warning(client, user, mocker):
         ("FIXED_INTERVAL", {"interval_seconds": True}),
         ("FIXED_INTERVAL", {"interval_seconds": 0}),
         ("FIXED_INTERVAL", {"interval_seconds": -60}),
+        ("FIXED_INTERVAL", {"interval_seconds": 1}),
+        ("FIXED_INTERVAL", {"interval_seconds": 59}),
+        ("SLA_DRIVEN", {"sla_seconds": 3600, "min_interval_seconds": 59}),
         ("FIXED_INTERVAL", {"interval_seconds": 10**15}),
         ("FIXED_INTERVAL", {"interval": 3600}),
         ("SLA_DRIVEN", {"sla_seconds": None}),
@@ -872,6 +875,7 @@ def test_create_rejects_a_bad_schedule_config(client, user, schedule_type, confi
     "schedule_type, config",
     [
         ("FIXED_INTERVAL", {"interval_seconds": 900}),
+        ("FIXED_INTERVAL", {"interval_seconds": 60}),
         ("FIXED_INTERVAL", None),
         ("SLA_DRIVEN", {"sla_seconds": 3600, "min_interval_seconds": 60}),
         ("SLA_DRIVEN", {}),
@@ -884,6 +888,37 @@ def test_create_accepts_a_valid_schedule_config(client, user, schedule_type, con
     r = client.post("/pipelines", json=_payload(s, d, schedule_type=schedule_type, schedule_config=config))
     assert r.status_code == 201, r.text
     assert r.json()["schedule_config"] == config
+
+
+def _save_schedule(api_engine, pipeline_id, config):
+    from sqlalchemy.orm import Session
+
+    from ferryman.db.models.pipeline import Pipeline
+
+    with Session(api_engine) as s:
+        s.get(Pipeline, uuid.UUID(pipeline_id)).schedule_config = config
+        s.commit()
+
+
+def test_a_pipeline_saved_under_the_interval_floor_is_refused_only_when_its_schedule_changes(client, user, api_engine):
+    # #516: 1 second was accepted, and ran on every tick of the scheduler. Pipelines saved so
+    # before the floor keep running, and keep their other edits.
+    login(client, user)
+    p = _make(client)
+    _save_schedule(api_engine, p["id"], {"interval_seconds": 1})
+
+    renamed = client.patch(f"/pipelines/{p['id']}", json={"name": "renamed"})
+    sent_back = client.patch(
+        f"/pipelines/{p['id']}", json={"description": "as it was", "schedule_config": {"interval_seconds": 1}}
+    )
+    changed = client.patch(f"/pipelines/{p['id']}", json={"schedule_config": {"interval_seconds": 30}})
+    raised = client.patch(f"/pipelines/{p['id']}", json={"schedule_config": {"interval_seconds": 60}})
+
+    assert (renamed.status_code, sent_back.status_code) == (200, 200)
+    assert sent_back.json()["schedule_config"] == {"interval_seconds": 1}
+    assert changed.status_code == 400
+    assert "greater than or equal to 60" in changed.json()["detail"]
+    assert raised.status_code == 200
 
 
 def test_update_rejects_a_bad_schedule_config(client, user):

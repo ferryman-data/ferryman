@@ -119,19 +119,22 @@ def _type_change(value) -> TypeChangePolicy:
 
 
 _MAX_SCHEDULE_SECONDS = 366 * 24 * 3600
+# Below the scheduler's tick an interval meant a run on every tick, back to back, for as long as
+# the pipeline was active (#516). A minute is also the SPA's floor (web/src/lib/schedule.ts:toSeconds).
+MIN_INTERVAL_SECONDS = 60
 
 
 # Keys may be omitted (scheduler/evaluator.py owns the defaults) but not sent as null:
 # defaults aren't validated, an explicit None is.
 class _FixedIntervalConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    interval_seconds: int = Field(default=cast(int, None), gt=0, le=_MAX_SCHEDULE_SECONDS)
+    interval_seconds: int = Field(default=cast(int, None), ge=MIN_INTERVAL_SECONDS, le=_MAX_SCHEDULE_SECONDS)
 
 
 class _SlaDrivenConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     sla_seconds: int = Field(default=cast(int, None), gt=0, le=_MAX_SCHEDULE_SECONDS)
-    min_interval_seconds: int = Field(default=cast(int, None), gt=0, le=_MAX_SCHEDULE_SECONDS)
+    min_interval_seconds: int = Field(default=cast(int, None), ge=MIN_INTERVAL_SECONDS, le=_MAX_SCHEDULE_SECONDS)
 
 
 _SCHEDULE_CONFIGS: dict[ScheduleType, type[BaseModel]] = {
@@ -786,7 +789,11 @@ def update_pipeline(session, actor, pipeline_id, payload) -> dict:
     except PipelineConfigError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
-    _check_schedule_config(schedule_type, patch.get("schedule_config", row.schedule_config))
+    # Only a schedule the edit changes is checked: a pipeline saved with an interval under the
+    # floor keeps running, and its other edits pass, until its schedule is next changed.
+    schedule_config = patch.get("schedule_config", row.schedule_config)
+    if schedule_type != row.schedule_type or schedule_config != row.schedule_config:
+        _check_schedule_config(schedule_type, schedule_config)
     _check_retries(patch.get("max_retries", row.max_retries), patch.get("retry_delay_seconds", row.retry_delay_seconds))
 
     _check_read_config(read_strategy, merged["read_config"], merged["primary_key_columns"])

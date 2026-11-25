@@ -135,4 +135,4 @@ Ferryman first writes rows to a staging table. The destination table's data chan
 
 Each pipeline can set its own retries and their delays. If a worker stops mid-run, Ferryman notices its missing heartbeat, then reclaims the run and retries it.
 
-A schedule is **Fixed interval** (every N, `FIXED_INTERVAL` in the API), **Freshness SLA** (keep the data no staler than a target, `SLA_DRIVEN`) or **Manual** (`MANUAL`). Ferryman has no cron expressions.
+A schedule is **Fixed interval** (every N, `FIXED_INTERVAL` in the API), **Freshness SLA** (keep the data no staler than a target, `SLA_DRIVEN`) or **Manual** (`MANUAL`). Ferryman has no cron expressions. The shortest interval, and the shortest minimum time between runs under a freshness SLA, is one minute (60 seconds in `schedule_config`): the API refuses a shorter one. A pipeline saved with a shorter one before that limit keeps its schedule until you next change it.

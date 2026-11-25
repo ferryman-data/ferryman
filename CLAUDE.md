@@ -118,6 +118,7 @@ It is built for data teams loading a warehouse: weigh features and connectors ag
   - the refusal codes in `api/sso.py` and their words in `web/src/lib/sso.ts`;
   - `BaseSource.cdc_prerequisites` and `cdc_prerequisite_problems()`;
   - `schemas.NewPassword` and `web/src/lib/password.ts:MIN_PASSWORD`;
+  - `api/pipelines.py:MIN_INTERVAL_SECONDS` and `web/src/lib/schedule.ts:toSeconds`' default floor;
   - `schemas.MaxRetries`/`RetryDelay`, `pipelines._check_retries` and the retry constants in `web/src/lib/schedule.ts`;
   - the brand marks in `docs/brand/` and their copies: `web/public/favicon.svg`, `engine/src/ferryman/api/docs_assets/favicon.svg`, `web/src/components/BrandMark.tsx` and `docs/site/public/*.svg`.
 - **Tables and lists to update:**
