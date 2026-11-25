@@ -146,6 +146,8 @@ def test_half_an_access_key_is_refused_never_taken_as_anonymous(s3):
 def test_a_region_that_isnt_one_never_becomes_a_host(s3):
     with pytest.raises(PipelineConfigError, match="region must be an AWS region"):
         _source({**CONFIG, "region": "evil.example.com/x"})
+    with pytest.raises(PipelineConfigError, match="region must be an AWS region"):
+        _source({**CONFIG, "region": CONFIG["region"] + "\n"})
     assert s3.requests == []
 
 

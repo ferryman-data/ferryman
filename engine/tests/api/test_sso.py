@@ -200,8 +200,9 @@ def test_an_email_no_user_has_is_refused_and_nobody_is_created(sso_client, idp, 
     assert sso_client.get("/me").status_code == 401
 
 
-def test_an_unverified_email_is_refused(sso_client, idp, user):
-    idp.claims["email_verified"] = False
+@pytest.mark.parametrize("claim", [False, "false", "False", " FALSE "])
+def test_an_unverified_email_is_refused(sso_client, idp, user, claim):
+    idp.claims["email_verified"] = claim
     assert _refused(_finish(sso_client, idp)) == "unverified"
     assert sso_client.get("/me").status_code == 401
 

@@ -11,7 +11,6 @@ from ferryman.permissions import (
     KEY_GRANTABLE,
     ROLE_PERMISSIONS,
     missing_implied,
-    permissions_for,
 )
 
 CATALOG = {
@@ -67,15 +66,15 @@ def test_the_catalog_is_exactly_the_agreed_permissions():
 
 
 def test_an_admin_holds_every_permission():
-    assert permissions_for(UserRole.ADMIN) == frozenset(CATALOG)
+    assert ROLE_PERMISSIONS[UserRole.ADMIN] == frozenset(CATALOG)
 
 
 def test_a_member_holds_exactly_the_agreed_set():
-    assert permissions_for(UserRole.MEMBER) == frozenset(MEMBER)
+    assert ROLE_PERMISSIONS[UserRole.MEMBER] == frozenset(MEMBER)
 
 
 def test_a_member_cannot_delete_manage_users_or_read_the_audit_log():
-    held = permissions_for(UserRole.MEMBER)
+    held = ROLE_PERMISSIONS[UserRole.MEMBER]
     assert not held & {
         "pipelines:delete",
         "connections:create",
@@ -110,15 +109,10 @@ def test_every_role_is_defined():
     assert set(ROLE_PERMISSIONS) == set(UserRole)
 
 
-def test_a_role_nobody_defined_holds_nothing():
-    assert permissions_for("SUPERUSER") == frozenset()
-    assert permissions_for(None) == frozenset()
-
-
 @pytest.mark.parametrize("role", list(UserRole))
 def test_a_role_never_grants_an_action_without_what_it_needs(role):
     # Holding delete without view is a role that can delete what it cannot see.
-    assert missing_implied(permissions_for(role)) == {}
+    assert missing_implied(ROLE_PERMISSIONS[role]) == {}
 
 
 def test_missing_implied_names_what_is_absent():
@@ -154,7 +148,7 @@ _CONTRACT = Path(__file__).resolve().parents[2] / "web/src/auth/permissions.cont
 def test_the_web_contract_matches_the_roles():
     live = {
         "all": sorted(ALL_PERMISSIONS),
-        "roles": {role.value: sorted(permissions_for(role)) for role in UserRole},
+        "roles": {role.value: sorted(ROLE_PERMISSIONS[role]) for role in UserRole},
     }
     if os.environ.get("FERRYMAN_UPDATE_CONTRACT"):
         _CONTRACT.write_text(json.dumps(live, indent=2) + "\n")

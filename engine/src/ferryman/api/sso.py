@@ -289,8 +289,9 @@ def finish(
         raise SsoRefused(UNVERIFIED, "the ID token has no email claim")
     # Users are matched by email, so an address the provider says it never verified could be
     # anyone's. A provider that doesn't send the claim at all (Microsoft Entra) is taken at its
-    # word: the issuer is one the operator chose.
-    if claims.get("email_verified") is False:
+    # word: the issuer is one the operator chose. Some send the claim as a string.
+    verified = claims.get("email_verified")
+    if verified is False or (isinstance(verified, str) and verified.strip().lower() == "false"):
         raise SsoRefused(UNVERIFIED, "the identity provider has not verified this email")
     # Stored emails are trimmed and lowercase (schemas.Email).
     user = db.scalar(select(User).where(User.email == email.strip().lower()))

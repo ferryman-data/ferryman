@@ -572,6 +572,12 @@ def test_a_streams_schema_takes_the_read_options_a_pipeline_would_give(client, u
     assert without.json()["read_options"] is None
 
 
+def test_read_options_longer_than_any_source_takes_are_refused(client, user):
+    login(client, user)
+    r = client.get(f"/connections/{uuid.uuid4()}/streams/plain/schema", params={"options": "x" * 4097})
+    assert r.status_code == 422
+
+
 def test_streams_report_which_ones_already_have_a_pipeline(client, user, live_pg):
     _live_exec(
         live_pg,

@@ -1,10 +1,11 @@
 from datetime import datetime
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
 
 from ferryman.api import audit as svc
 from ferryman.api.deps import get_session, require
-from ferryman.api.schemas import AuditPage
+from ferryman.api.schemas import AuditPage, FilterText
 
 router = APIRouter()
 
@@ -13,8 +14,8 @@ router = APIRouter()
 def list_audit(
     limit: int = 50,
     offset: int = 0,
-    action: str | None = Query(None, max_length=100),
-    who: str | None = Query(None, max_length=320),
+    action: Annotated[str | None, Query(max_length=100), FilterText] = None,
+    who: Annotated[str | None, Query(max_length=320), FilterText] = None,
     since: datetime | None = None,
     until: datetime | None = None,
     actor=Depends(require("audit:view")),

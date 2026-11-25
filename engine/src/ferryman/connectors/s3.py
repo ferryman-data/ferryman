@@ -45,7 +45,7 @@ def parse_region(config: dict) -> str:
     # Checked here as well as in config_schema: /test connects a stored config without
     # re-validating it, and the region becomes the host every request goes to.
     region = str(config.get("region", ""))
-    if not cloud.AWS_REGION.match(region):
+    if not cloud.AWS_REGION.fullmatch(region):
         raise PipelineConfigError("region must be an AWS region, such as eu-west-1")
     return region
 

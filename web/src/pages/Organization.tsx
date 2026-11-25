@@ -50,6 +50,7 @@ function OrganizationName() {
   const [error, setError] = useState<string | null>(null)
   const name = nameEdit ?? current
   const unchanged = name.trim() === current
+  const why = !name.trim() ? 'Enter a name.' : unchanged ? 'Change the name to save it.' : null
 
   const save = async () => {
     setBusy(true)
@@ -79,16 +80,25 @@ function OrganizationName() {
       >
         {error && <ErrorText>{error}</ErrorText>}
         <label>
-          Name
-          <input value={name} maxLength={255} onChange={(e) => setNameEdit(e.target.value)} />
+          Name<span aria-hidden="true"> *</span>
+          <input value={name} maxLength={255} required onChange={(e) => setNameEdit(e.target.value)} />
         </label>
         <div className="actions">
-          <button type="submit" disabled={busy || !name.trim() || unchanged}>
+          <button
+            type="submit"
+            disabled={busy || Boolean(why)}
+            aria-describedby={why ? 'organization-name-why' : undefined}
+          >
             <BusyLabel busy={busy} doing="Saving…">
               Save name
             </BusyLabel>
           </button>
         </div>
+        {why && (
+          <p id="organization-name-why" className="muted small wizard-why">
+            {why}
+          </p>
+        )}
       </form>
     </>
   )

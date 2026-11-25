@@ -37,6 +37,15 @@ def _no_nul(value: str) -> str:
     return value
 
 
+def _no_nul_or_none(value: str | None) -> str | None:
+    return value if value is None else _no_nul(value)
+
+
+# Text a caller types into a list's filter, a query parameter: Postgres refuses a NUL in a string
+# (a 500), and SQLite, under the tests, takes it.
+FilterText = AfterValidator(_no_nul_or_none)
+
+
 def _not_blank(value: str) -> str:
     if not value.strip():
         raise ValueError("must not be blank")

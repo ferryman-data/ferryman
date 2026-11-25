@@ -7,7 +7,7 @@ from tests.api.conftest import login
 from ferryman.api.app import create_app
 from ferryman.api.deps import current_principal, current_user
 from ferryman.enums import UserRole
-from ferryman.permissions import KEY_GRANTABLE, permissions_for
+from ferryman.permissions import KEY_GRANTABLE, ROLE_PERMISSIONS
 
 # The one table that says who may call what. Changing a route's permission means changing this,
 # on purpose.
@@ -190,7 +190,7 @@ def test_nobody_signed_out_gets_in(client, key):
 @pytest.mark.parametrize("who, role", [("user", UserRole.ADMIN), ("member", UserRole.MEMBER)])
 def test_a_role_is_refused_exactly_what_it_lacks(request, client, key, who, role):
     login(client, request.getfixturevalue(who))
-    allowed = EXPECTED[key] <= permissions_for(role)
+    allowed = EXPECTED[key] <= ROLE_PERMISSIONS[role]
 
     status = _call(client, *key).status_code
 
@@ -251,12 +251,12 @@ def test_the_catalog_and_me_need_only_a_login(client, member):
 
 def test_me_publishes_the_permissions_the_role_holds(client, member, user):
     login(client, member)
-    assert set(client.get("/me").json()["permissions"]) == set(permissions_for(UserRole.MEMBER))
+    assert set(client.get("/me").json()["permissions"]) == set(ROLE_PERMISSIONS[UserRole.MEMBER])
     client.post("/auth/logout")
     login(client, user)
-    assert set(client.get("/me").json()["permissions"]) == set(permissions_for(UserRole.ADMIN))
+    assert set(client.get("/me").json()["permissions"]) == set(ROLE_PERMISSIONS[UserRole.ADMIN])
 
 
 def test_login_returns_the_permissions_too(client, member):
     r = client.post("/auth/login", json={"email": member.email, "password": member.password})
-    assert set(r.json()["permissions"]) == set(permissions_for(UserRole.MEMBER))
+    assert set(r.json()["permissions"]) == set(ROLE_PERMISSIONS[UserRole.MEMBER])

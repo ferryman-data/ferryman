@@ -196,7 +196,7 @@ class AzureCosmosSource(BaseSource):
         # Checked here as well as in config_schema: /test connects a stored config without
         # re-validating it, and the name becomes the host every request goes to.
         account = config.get("account")
-        if not isinstance(account, str) or not cloud.COSMOS_ACCOUNT.match(account):
+        if not isinstance(account, str) or not cloud.COSMOS_ACCOUNT.fullmatch(account):
             raise PipelineConfigError(
                 "The account must be a Cosmos DB account's name: 3 to 44 lowercase letters, digits and hyphens"
             )

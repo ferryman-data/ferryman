@@ -198,11 +198,6 @@ ROLE_PERMISSIONS: dict[UserRole, frozenset[str]] = {
 }
 
 
-def permissions_for(role) -> frozenset[str]:
-    # A role nobody defined holds nothing: the default is deny.
-    return ROLE_PERMISSIONS.get(role, frozenset())
-
-
 def missing_implied(held) -> dict[str, set[str]]:
     held = set(held)
     gaps = {p: set(IMPLIES.get(p, ())) - held for p in held}

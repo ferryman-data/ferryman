@@ -119,16 +119,16 @@ def check_settings(provider: str, settings: dict) -> dict:
 
 def _problem(provider: str, s: dict) -> str | None:
     if provider == AZURE:
-        if not (_GUID.match(s["directory_id"]) or _DOMAIN.match(s["directory_id"])):
+        if not (_GUID.fullmatch(s["directory_id"]) or _DOMAIN.fullmatch(s["directory_id"])):
             return "directory_id must be the directory (tenant) id or its domain, such as contoso.onmicrosoft.com"
-        if not _GUID.match(s["client_id"]):
+        if not _GUID.fullmatch(s["client_id"]):
             return "client_id must be the application (client) id, a GUID"
         return None
-    if not _ACCESS_KEY_ID.match(s["access_key_id"]):
+    if not _ACCESS_KEY_ID.fullmatch(s["access_key_id"]):
         return "access_key_id must be an AWS access key id, such as AKIAIOSFODNN7EXAMPLE"
-    if not _REGION.match(s["region"]):
+    if not _REGION.fullmatch(s["region"]):
         return "region must be an AWS region, such as eu-west-1"
-    if "role_arn" in s and not _ROLE_ARN.match(s["role_arn"]):
+    if "role_arn" in s and not _ROLE_ARN.fullmatch(s["role_arn"]):
         return "role_arn must be an IAM role ARN, such as arn:aws:iam::123456789012:role/ferryman"
     return None
 
@@ -156,22 +156,22 @@ def sign_in_problem(database: str | None, provider: str, config: dict) -> str | 
         )
     # Always HTTPS to <account>.blob.core.windows.net, so the name is the only thing to check.
     if database == AZURE_BLOB:
-        if not STORAGE_ACCOUNT.match(str(config.get("account", ""))):
+        if not STORAGE_ACCOUNT.fullmatch(str(config.get("account", ""))):
             return "The account must be a storage account's name: 3 to 24 lowercase letters and digits"
         return None
     # Always HTTPS to <account>.documents.azure.com, as Blob Storage.
     if database == AZURE_COSMOS:
-        if not COSMOS_ACCOUNT.match(str(config.get("account", ""))):
+        if not COSMOS_ACCOUNT.fullmatch(str(config.get("account", ""))):
             return "The account must be a Cosmos DB account's name: 3 to 44 lowercase letters, digits and hyphens"
         return None
     # Always HTTPS to s3.<region>.amazonaws.com, built from a checked region.
     if database == S3:
-        if not AWS_REGION.match(str(config.get("region", ""))):
+        if not AWS_REGION.fullmatch(str(config.get("region", ""))):
             return "The region must be an AWS region, such as eu-west-1"
         return None
     if provider == AZURE:
         key, host, suffix, service = _AZURE_HOSTS[database]
-        if not host.match(str(config.get(key, ""))):
+        if not host.fullmatch(str(config.get(key, ""))):
             return f"An Azure credential signs in only to {service}: the {key} must end in {suffix}"
     return None
 

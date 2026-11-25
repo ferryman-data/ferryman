@@ -2384,6 +2384,13 @@ table.grid td.last-run {
   color: var(--muted);
   margin-top: var(--space-1);
 }
+/* A figure of the strip still on its way: a bar in the figure's line, so the strip keeps its
+   height when the answer arrives. */
+.figure-strip .v .skeleton {
+  display: inline-block;
+  vertical-align: middle;
+  width: 32px;
+}
 /* A figure still on its way (components/MetricCell): bars the size of the figure and the note, so
    the card keeps its height when the answer arrives, and the line a loading Select has along its
    bottom edge, after the same wait as a skeleton. It rests out of sight, so with reduced motion
