@@ -555,3 +555,13 @@ Notes:
 - **`--prune` is checked only on a stack of its own** (`FILES_CHECK_PRUNE=1`, which the `e2e` job sets): it exports everything, removes its own three files and applies that with `--prune`. From Copilot's review of #499: that is not safe on a shared stack, as first written here, since what another client makes between the export and the apply's own plan has no file and is deleted too. Without the variable the script deletes its own objects by their ids.
 - **A shell script and not a pytest or Playwright file:** what is under test is the image's entry point, the mounted directory, the user it runs as and the variables passed by name, which is how the guide tells an operator to run it.
 - **Not covered:** `--rotate-secrets` and `--allow-restarts` carried through to a restart (the in-process tests cover both); connectors other than PostgreSQL.
+
+## An edit that would move a pipeline's route is refused (2026-11-25)
+
+- **Found in** the 0.40.0 project review (#512): `PATCH /pipelines/{id}` with `{"stream": "another_table"}` answered 200 and changed nothing. `PipelineUpdate` left the route out on purpose, and pydantic drops a field a model doesn't declare; the same attempt through `read_config.namespace` was a 400. A client, or a files tool, believed the route had moved. Two tests asserted the silent answer (`test_update_ignores_locked_route_fields`, and the target's), so it was written down as intended; `engine/CLAUDE.md` already said 400.
+- **Now** `source_connection_id`, `destination_connection_id`, `stream` and `target_config` are declared on `PipelineUpdate` and refused by the service when they differ from the pipeline's (`pipelines._refuse_a_moved_route`): 400, "The … of an existing pipeline cannot be changed", the namespace's words. Nothing of the edit is saved.
+- **Sent back as stored, they pass,** as an unchanged `read_config.namespace` does: a client may send a pipeline back whole. The stored target has the destination's defaults filled in (Snowflake's `names`), so the target sent is compared key by key, and one that names fewer keys with the same values is no change.
+- **Not `extra="forbid"`:** every other unknown field is still ignored, on this model as across the API. Refusing them would be the first model to do so and a wider break for clients; it stays a decision of its own.
+- **`status` stays undeclared:** it changes through its own routes, and the issue didn't ask.
+- **The `ferryman` command** never sent these: a difference in one is a replacement (`plan._FIXED`).
+

@@ -269,14 +269,6 @@ def test_update_rejects_a_repeated_primary_key_column(client, user):
     assert "more than once" in res.json()["detail"]
 
 
-def test_update_ignores_locked_route_fields(client, user):
-    login(client, user)
-    p = _make(client)
-    res = client.patch(f"/pipelines/{p['id']}", json={"stream": "somewhere_else"})
-    assert res.status_code == 200
-    assert res.json()["stream"] == "orders"
-
-
 def test_update_duplicate_name_conflicts(client, user):
     login(client, user)
     s, d = _connections(client)
@@ -1681,8 +1673,47 @@ def test_a_target_cannot_be_changed_after_the_pipeline_exists(client, user):
 
     r = client.patch(f"/pipelines/{made['id']}", json={"name": "renamed", "target_config": {"namespace": "archive"}})
 
+    assert r.status_code == 400
+    assert r.json()["detail"] == "The target of an existing pipeline cannot be changed"
+    after = client.get(f"/pipelines/{made['id']}").json()
+    assert (after["name"], after["target_config"]) == (made["name"], {"namespace": "sales"})
+
+
+# #512: PipelineUpdate didn't declare the route, pydantic dropped it, and the edit answered 200
+# having changed nothing, where the same attempt through read_config.namespace was refused.
+@pytest.mark.parametrize(
+    ("field", "value", "what"),
+    [
+        ("stream", "another_table", "stream"),
+        ("stream", None, "stream"),
+        ("source_connection_id", str(uuid.uuid4()), "source connection"),
+        ("destination_connection_id", str(uuid.uuid4()), "destination connection"),
+        ("target_config", {"table": "elsewhere"}, "target"),
+    ],
+)
+def test_an_edit_that_would_move_the_route_is_refused(client, user, field, value, what):
+    login(client, user)
+    s, d = _connections(client)
+    made = client.post("/pipelines", json=_payload(s, d, target_config={"namespace": "sales"})).json()
+
+    r = client.patch(f"/pipelines/{made['id']}", json={"name": "renamed", field: value})
+
+    assert r.status_code == 400
+    assert r.json()["detail"] == f"The {what} of an existing pipeline cannot be changed"
+    assert client.get(f"/pipelines/{made['id']}").json()["name"] == made["name"]
+
+
+def test_an_edit_may_send_the_route_back_as_it_is(client, user):
+    login(client, user)
+    s, d = _connections(client)
+    made = client.post("/pipelines", json=_payload(s, d, target_config={"namespace": "sales"})).json()
+    route = {f: made[f] for f in ("source_connection_id", "destination_connection_id", "stream", "target_config")}
+
+    r = client.patch(f"/pipelines/{made['id']}", json={"name": "renamed", **route})
+
     assert r.status_code == 200
-    assert r.json()["target_config"] == {"namespace": "sales"}
+    assert r.json()["name"] == "renamed"
+    assert {f: r.json()[f] for f in route} == route
 
 
 def _delete_with_spy(client, mocker, pipeline_id):

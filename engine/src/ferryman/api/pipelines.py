@@ -239,6 +239,35 @@ def _kept_namespace(current: dict | None, new: dict | None, read_schema: dict | 
     return kept
 
 
+_FIXED_ROUTE = {
+    "source_connection_id": "source connection",
+    "destination_connection_id": "destination connection",
+    "stream": "stream",
+    "target_config": "target",
+}
+
+
+def _refuse_a_moved_route(row, patch: dict) -> None:
+    # Sent as it is stored, a route field is no change and passes, so a client may send a
+    # pipeline back whole. The stored target has the destination's defaults filled in, so the
+    # target sent is compared key by key.
+    stored = {
+        "source_connection_id": row.source_config_id,
+        "destination_connection_id": row.destination_config_id,
+        "stream": row.stream,
+    }
+    for field, what in _FIXED_ROUTE.items():
+        if field not in patch:
+            continue
+        if field == "target_config":
+            target = row.target_config or {}
+            same = all(key in target and target[key] == value for key, value in (patch[field] or {}).items())
+        else:
+            same = patch[field] == stored[field]
+        if not same:
+            raise HTTPException(status_code=400, detail=f"The {what} of an existing pipeline cannot be changed")
+
+
 def _check_schedule_config(schedule_type: ScheduleType, config: dict | None) -> None:
     # The scheduler does arithmetic on these values for every tenant's pipelines in one
     # loop; an unvalidated string or null there stopped scheduling for everyone. Strict:
@@ -678,6 +707,7 @@ def update_pipeline(session, actor, pipeline_id, payload) -> dict:
     row = _pipeline(session, tenant_id, pipeline_id, lock=True)
 
     patch = payload.model_dump(exclude_unset=True)
+    _refuse_a_moved_route(row, patch)
     merged = {f: patch.get(f, getattr(row, f)) for f in _BEHAVIOR_FIELDS}
     src, dst = _connectors(session, tenant_id, row.source_config_id, row.destination_config_id)
     merged["read_config"] = _kept_namespace(row.read_config, merged["read_config"], src.read_schema)
