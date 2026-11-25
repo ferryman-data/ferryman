@@ -685,7 +685,7 @@ wheels = [
 
 [[package]]
 name = "ferryman-engine"
-version = "0.40.0"
+version = "0.40.1"
 source = { editable = "." }
 dependencies = [
     { name = "alembic" },
