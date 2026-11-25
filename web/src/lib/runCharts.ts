@@ -80,6 +80,7 @@ export function durationText(s: number | null): string {
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000
+const CLOSE_MS = 10 * 60 * 1000
 
 // Made once, as compactFormat is: `toLocaleTimeString` with options builds a new format on every
 // call (about 40 times slower), and Recharts formats every point's label on each draw.
@@ -88,13 +89,20 @@ const axisTimeFormat = new Intl.DateTimeFormat('en-US', {
   minute: '2-digit',
   ...VIEWER_CLOCK,
 })
+// Runs minutes apart would all read "9:46": their seconds tell them apart.
+const axisSecondFormat = new Intl.DateTimeFormat('en-US', {
+  hour: 'numeric',
+  minute: '2-digit',
+  second: '2-digit',
+  ...VIEWER_CLOCK,
+})
 const axisDateFormat = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' })
 
 // Runs that all fall within a day would all read "Oct 23"; their time of day tells them apart.
 export function axisTime(points: { at: string }[]): (iso: string) => string {
   const times = points.map((p) => new Date(p.at).getTime()).filter(Number.isFinite)
-  const sameDay = times.length > 0 && Math.max(...times) - Math.min(...times) < DAY_MS
-  const format = sameDay ? axisTimeFormat : axisDateFormat
+  const span = times.length > 0 ? Math.max(...times) - Math.min(...times) : Infinity
+  const format = span < CLOSE_MS ? axisSecondFormat : span < DAY_MS ? axisTimeFormat : axisDateFormat
   return (iso: string) => {
     // format() throws on an invalid date, where toLocaleTimeString said "Invalid Date".
     const d = new Date(iso)
@@ -102,5 +110,12 @@ export function axisTime(points: { at: string }[]): (iso: string) => string {
   }
 }
 
-// The axis starts at a real zero; "<1s" is for a measured run that was quick.
-export const axisDuration = (s: number) => (s === 0 ? '0s' : durationText(s))
+// The axis starts at a real zero; "<1s" is for a measured run that was quick. Its ticks are evenly
+// spaced, so under ten seconds they fall between whole seconds: each says its own value, where
+// durationText would say "<1s" or one rounded second for several of them.
+export function axisDuration(s: number): string {
+  if (s === 0) return '0s'
+  if (s < 1) return `${Math.round(s * 1000)}ms`
+  if (s < 10 && !Number.isInteger(s)) return `${s.toFixed(1)}s`
+  return durationText(s)
+}

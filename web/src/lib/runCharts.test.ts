@@ -105,6 +105,19 @@ describe('axisTime', () => {
     )
   })
 
+  it('labels runs minutes apart to the second, so no two read the same', () => {
+    const tick = axisTime([{ at: '2026-10-23T09:00:05Z' }, { at: '2026-10-23T09:00:40Z' }])
+    expect(tick('2026-10-23T09:00:05Z')).not.toBe(tick('2026-10-23T09:00:40Z'))
+    expect(tick('2026-10-23T09:00:40Z')).toBe(
+      new Date('2026-10-23T09:00:40Z').toLocaleTimeString('en-US', {
+        hour: 'numeric',
+        minute: '2-digit',
+        second: '2-digit',
+        ...VIEWER_CLOCK,
+      }),
+    )
+  })
+
   it('labels nothing for an empty or unreadable time, rather than throwing', () => {
     const tick = axisTime([{ at: '2026-10-23T09:00:00Z' }])
     expect(tick('')).toBe('')
@@ -123,5 +136,12 @@ describe('axisDuration', () => {
   it('starts the axis at a real zero', () => {
     expect(axisDuration(0)).toBe('0s')
     expect(axisDuration(90)).toBe('1m 30s')
+  })
+
+  it('gives every tick of a short axis its own label', () => {
+    // Runs under a second put the ticks at quarters of one, which all read "<1s".
+    expect([0, 0.25, 0.5, 0.75, 1].map(axisDuration)).toEqual(['0s', '250ms', '500ms', '750ms', '1s'])
+    expect([0, 1.5, 3, 4.5, 6].map(axisDuration)).toEqual(['0s', '1.5s', '3s', '4.5s', '6s'])
+    expect(axisDuration(12.5)).toBe('13s')
   })
 })
