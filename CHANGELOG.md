@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.40.1](https://github.com/ferryman-data/ferryman/compare/v0.40.0...v0.40.1) (2026-11-25)
+
+
+### Bug fixes
+
+* answer a NUL in a pipeline or audit filter with a 422, not a 500 ([6bcc5b0](https://github.com/ferryman-data/ferryman/commit/6bcc5b090c0898e1505cf8a9f0fdd0be29ba749a)), closes [#511](https://github.com/ferryman-data/ferryman/issues/511)
+* bound the read options a stream's schema is asked with ([0c0cc8e](https://github.com/ferryman-data/ferryman/commit/0c0cc8e888d43b930194dc6bc73299b211f3b78d))
+* give every tick of the run timing chart its own label ([01d1e84](https://github.com/ferryman-data/ferryman/commit/01d1e84efe74dfd7a062b239d62e51168dc69193))
+* refuse a cloud account, region or identity setting that ends in a newline ([e96df79](https://github.com/ferryman-data/ferryman/commit/e96df798f908141fc710c5819f459766212246dd))
+* refuse a single sign-on email whose email_verified claim is the string "false" ([3b8ae4f](https://github.com/ferryman-data/ferryman/commit/3b8ae4f294a65b030c5e72e761ae92e1fab42770))
+* say why Save name is disabled, and mark the organization's name required ([07ba196](https://github.com/ferryman-data/ferryman/commit/07ba196754050b4346deada7d806c5a043618a09))
+
+
+### Design
+
+* show the Catalog's count of schemas written as a skeleton while it loads ([33903cb](https://github.com/ferryman-data/ferryman/commit/33903cb495d5b33eee5388573d124cde5f2b6e9e))
+
 ## [0.40.0](https://github.com/ferryman-data/ferryman/compare/v0.39.3...v0.40.0) (2026-11-25)
 
 
