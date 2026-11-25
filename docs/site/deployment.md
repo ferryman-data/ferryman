@@ -102,7 +102,7 @@ The image marks every page and file it serves with security headers:
 - a content security policy that names only the app itself (its scripts, styles, fonts and requests all come from its own origin) and stops any page from framing it;
 - `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`.
 
-The API sends the last three on everything it answers, through this proxy or on its own port. It sends no content security policy, because its `/docs` and `/redoc` pages load their scripts from a CDN. This means two things for a deployment:
+The API sends the last three on everything it answers, through this proxy or on its own port. Its `/docs` and `/redoc` pages also carry a content security policy that names only the API itself: Swagger UI, ReDoc, the fonts and the icon they show are files in the API image, served under `/docs-assets/`, so the pages work with no outbound connection. The API's other answers are JSON and carry no policy. This means two things for a deployment:
 
 - You can't show the web app inside a frame on another page. That includes a portal or a dashboard.
 - Your TLS proxy is the one that has to send `Strict-Transport-Security`. The image speaks plain http behind the proxy and can't know the site is reached over https.

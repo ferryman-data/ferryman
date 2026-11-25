@@ -32,11 +32,11 @@ def test_starts_with_a_configured_secret(engine, monkeypatch):
 # The web image serves the API under /api with the prefix stripped, so a docs page that asks for
 # /openapi.json (absolute) got the SPA's index.html there: /api/docs was a blank page. Relative
 # URLs resolve under whatever prefix the page was reached through.
-@pytest.mark.parametrize("page", ["/docs", "/redoc"])
-def test_the_docs_pages_load_the_spec_by_a_relative_url(client, page):
-    r = client.get(page)
+@pytest.mark.parametrize("script", ["swagger-init.js", "redoc-init.js"])
+def test_the_docs_pages_load_the_spec_by_a_relative_url(client, script):
+    r = client.get(f"/docs-assets/{script}")
     assert r.status_code == 200
-    assert "openapi.json" in r.text
+    assert "'openapi.json'" in r.text
     assert "/openapi.json" not in r.text
 
 

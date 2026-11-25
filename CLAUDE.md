@@ -119,7 +119,7 @@ It is built for data teams loading a warehouse: weigh features and connectors ag
   - `BaseSource.cdc_prerequisites` and `cdc_prerequisite_problems()`;
   - `schemas.NewPassword` and `web/src/lib/password.ts:MIN_PASSWORD`;
   - `schemas.MaxRetries`/`RetryDelay`, `pipelines._check_retries` and the retry constants in `web/src/lib/schedule.ts`;
-  - the brand marks in `docs/brand/` and their copies: `web/public/favicon.svg`, `web/src/components/BrandMark.tsx` and `docs/site/public/*.svg`.
+  - the brand marks in `docs/brand/` and their copies: `web/public/favicon.svg`, `engine/src/ferryman/api/docs_assets/favicon.svg`, `web/src/components/BrandMark.tsx` and `docs/site/public/*.svg`.
 - **Tables and lists to update:**
   - a new `Settings` field gets a row in `docs/site/configuration.md`;
   - a new connector, in `docs/site/connectors.md`;

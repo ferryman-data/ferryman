@@ -2,7 +2,6 @@ import time
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html
 from fastapi.responses import JSONResponse
 from prometheus_client import Counter, Histogram
 from sqlalchemy import Engine
@@ -11,6 +10,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from ferryman import VERSION
 from ferryman.api import sso
 from ferryman.api.api_keys import presented_key
+from ferryman.api.docs_pages import add_docs_pages
 from ferryman.api.routes.alerts import router as alerts_router
 from ferryman.api.routes.api_keys import router as api_keys_router
 from ferryman.api.routes.audit import router as audit_router
@@ -70,21 +70,10 @@ def create_app(
         engine = build_engine(settings.db_url)
     key = secret_key or settings.secret_key
 
-    # The docs pages and their "Try it out" requests use relative URLs: the web image serves the
-    # API under /api, so FastAPI's absolute /openapi.json (and OpenAPI's default server "/")
-    # reached the SPA there, and /api/docs was a blank page. Relative, the same pages work at
-    # /docs on the API's own port and at /api/docs behind the proxy.
+    # "Try it out" on the docs pages sends its requests beside the spec: the web image serves the
+    # API under /api, and OpenAPI's default server "/" reached the SPA there.
     app = FastAPI(title="Ferryman API", version=VERSION, docs_url=None, redoc_url=None, servers=[{"url": "."}])
-    app.add_route(
-        "/docs",
-        lambda request: get_swagger_ui_html(openapi_url="openapi.json", title="Ferryman API"),
-        include_in_schema=False,
-    )
-    app.add_route(
-        "/redoc",
-        lambda request: get_redoc_html(openapi_url="openapi.json", title="Ferryman API"),
-        include_in_schema=False,
-    )
+    add_docs_pages(app)
     app.state.session_factory = build_session_factory(engine)
     app.state.fernet = build_fernet(key)  # secret store; None until configured
     app.state.login_throttle = LoginThrottle()
@@ -131,8 +120,8 @@ def create_app(
         https_only=settings.api_session_https_only,
     )
 
-    # On every answer, a refusal included. No content security policy: the docs pages load
-    # their scripts from a CDN, and the SPA's policy is the web image's to send.
+    # On every answer, a refusal included. A content security policy is the docs pages' own
+    # (docs_pages), and the SPA's is the web image's to send.
     @app.middleware("http")
     async def security_headers(request: Request, call_next):
         response = await call_next(request)
