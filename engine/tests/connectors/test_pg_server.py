@@ -321,6 +321,55 @@ def test_a_check_that_fails_closes_the_connection_it_was_checking(control_plane,
     assert conn.closed
 
 
+def test_a_look_that_waits_on_the_lock_is_given_up_and_the_connect_retried(control_plane, another_route, mocker):
+    # Review of #521 (Copilot): through one exhausted transaction pooler, Ferryman's look waits
+    # for the server connection the lock's transaction holds. Stood in for here by a look that
+    # waits on the lock itself: it ends only once the lock is let go.
+    def waits(own, key):
+        with own.cursor() as cur:
+            cur.execute("SELECT pg_advisory_lock(%s)", (key,))
+        own.rollback()
+        return True
+
+    mocker.patch("ferryman.connectors.pg_server._sees", side_effect=waits)
+    mocker.patch("ferryman.connectors.pg_server._LOOK_SECONDS", 0.5)
+    conn = psycopg2.connect(**another_route)
+    started = time.monotonic()
+    with pytest.raises(ConnectionError, match="did not say within 0.5 seconds"):
+        check_server(conn, _ELSEWHERE)
+    assert time.monotonic() - started < 5
+    assert conn.closed
+
+
+def test_a_look_that_never_ends_closes_ferrymans_connection_when_it_does(control_plane, another_server, mocker):
+    release, owns = threading.Event(), []
+
+    def stuck(own, key):
+        owns.append(own.dbapi_connection)
+        release.wait(30)
+        return False
+
+    mocker.patch("ferryman.connectors.pg_server._sees", side_effect=stuck)
+    mocker.patch("ferryman.connectors.pg_server._LOOK_SECONDS", 0.2)
+    conn = psycopg2.connect(**another_server)
+    with pytest.raises(ConnectionError):
+        check_server(conn, _ELSEWHERE)
+    assert conn.closed
+    release.set()
+    deadline = time.monotonic() + 10
+    while not owns[0].closed and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert owns[0].closed
+
+
+def test_a_look_that_fails_fails_the_check(control_plane, another_server, mocker):
+    mocker.patch("ferryman.connectors.pg_server._sees", side_effect=psycopg2.OperationalError("gone"))
+    conn = psycopg2.connect(**another_server)
+    with pytest.raises(psycopg2.OperationalError):
+        check_server(conn, _ELSEWHERE)
+    assert conn.closed
+
+
 def test_a_database_that_is_not_postgres_has_no_server_to_ask():
     conn = MagicMock()
     assert check_server(conn, _ELSEWHERE) is _ELSEWHERE

@@ -1,5 +1,6 @@
 import functools
 import secrets
+import threading
 from typing import Any
 
 import psycopg2
@@ -18,6 +19,8 @@ _WONT_TELL = (
     psycopg2.errors.UndefinedFunction,
     psycopg2.errors.FeatureNotSupported,
 )
+# How long Ferryman's own connection may take to say whether it sees the lock.
+_LOOK_SECONDS = 10.0
 
 
 def check_server(conn: Any, endpoint: Endpoint, *, destination: bool = False, replication: bool = False) -> Endpoint:
@@ -51,19 +54,67 @@ def _same_server(conn: Any, db_url: str, replication: bool) -> bool:
     # and shares no locks with it: it is known by the system identifier it was copied with,
     # where both servers let a plain role read it. Where either doesn't, the lock alone decides.
     key = secrets.randbits(64) - (1 << 63)
-    own = _engine(db_url).raw_connection()
+    look = _Look(_engine(db_url).raw_connection(), key)
     try:
         held = _hold(conn, key, replication)
         try:
-            seen = held and _sees(own, key)
+            seen = held and look.seen(conn, replication)
         finally:
             _end(conn, replication)
         if seen:
             return True
-        ours = _identifier(own, replication=False)
+        ours = _identifier(look.own, replication=False)
         return ours is not None and ours == _identifier(conn, replication)
     finally:
-        own.close()
+        look.close()
+
+
+class _Look(threading.Thread):
+    # The look runs on a thread, so that it can be given up on: where both connections go
+    # through one transaction pooler with no server connection to spare, the lock's transaction
+    # holds the one the look waits for, and neither ends before the pooler's own timeout, if it
+    # has one. Past the deadline the lock is let go, which frees that connection, and the check
+    # fails, retried. A look still waiting after that closes Ferryman's connection itself when
+    # it ends: closing one mid-statement from another thread waits for the statement.
+    def __init__(self, own: Any, key: int) -> None:
+        super().__init__(daemon=True)
+        self.own = own
+        self._key = key
+        self._lock = threading.Lock()
+        self._answer: bool | BaseException | None = None
+        self._left = False
+
+    def run(self) -> None:
+        try:
+            answer: bool | BaseException = _sees(self.own, self._key)
+        except BaseException as error:
+            answer = error
+        with self._lock:
+            self._answer = answer
+            if self._left:
+                self.own.close()
+
+    def seen(self, conn: Any, replication: bool) -> bool:
+        self.start()
+        self.join(_LOOK_SECONDS)
+        if self.is_alive():
+            _end(conn, replication)
+            self.join(_LOOK_SECONDS)
+            raise ConnectionError(
+                f"Ferryman's own database did not say within {_LOOK_SECONDS:g} seconds whether this "
+                "connection's server is its own; if both are reached through one connection pooler, "
+                "its pool may have no connection to spare"
+            )
+        if isinstance(self._answer, BaseException):
+            raise self._answer
+        return bool(self._answer)
+
+    def close(self) -> None:
+        with self._lock:
+            if self._answer is None and self.is_alive():
+                self._left = True
+                return
+        self.own.close()
 
 
 @functools.lru_cache(maxsize=4)
