@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.40.0](https://github.com/ferryman-data/ferryman/compare/v0.39.3...v0.40.0) (2026-11-25)
+
+
+### Bug fixes
+
+* open the S3 Delta table a folder names, and say what blocks a sign-in ([376385a](https://github.com/ferryman-data/ferryman/commit/376385adfc2e7e24f6e4d3d9ec6fa5a6fb6532c6))
+* read a Delta table on S3 with the keys as renewed ([47d3929](https://github.com/ferryman-data/ferryman/commit/47d39294987e9c251dc23272829eea8431f3004e))
+* refuse an S3 access key ID that isn't one, without naming it ([9f4ab47](https://github.com/ferryman-data/ferryman/commit/9f4ab4713864b1213ab60da8cec524a872f3e82b))
+
+
+### Chores
+
+* release 0.40.0 ([e9f0b5e](https://github.com/ferryman-data/ferryman/commit/e9f0b5e9b9bef0466faa1ec1a871b3d5485a1007))
+
 ## [0.39.3](https://github.com/ferryman-data/ferryman/compare/v0.39.2...v0.39.3) (2026-11-24)
 
 
