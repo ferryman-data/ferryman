@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.42.0](https://github.com/ferryman-data/ferryman/compare/v0.41.0...v0.42.0) (2026-11-25)
+
+
+### ⚠ BREAKING CHANGES
+
+* a PostgreSQL connection that reaches Ferryman's own database server by another address or port, or a physical replica or restored copy of that server, is now refused (CONFIG_ERROR) as the server's own address always was; a destination there still needs FERRYMAN_ALLOW_CONTROL_PLANE_DESTINATION=true and another schema. Each PostgreSQL connection now takes pg_advisory_xact_lock for a moment (a role denied EXECUTE on it is refused) and opens a short connection to the control-plane database, so the API and workers fail a connect while that database is unreachable.
+
+### Bug fixes
+
+* keep connections off Ferryman's own server by any route, and off its replicas ([1d62279](https://github.com/ferryman-data/ferryman/commit/1d62279d5c90860069c07dbd9badd264655a819f)), closes [#336](https://github.com/ferryman-data/ferryman/issues/336)
+
 ## [0.41.0](https://github.com/ferryman-data/ferryman/compare/v0.40.1...v0.41.0) (2026-11-25)
 
 
