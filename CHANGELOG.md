@@ -10,7 +10,9 @@
 ### Bug fixes
 
 * refuse a schedule interval shorter than a minute ([716cbe5](https://github.com/ferryman-data/ferryman/commit/716cbe54ccb61222ec3be8f6d25792ac43f53369)), closes [#516](https://github.com/ferryman-data/ferryman/issues/516)
+* refuse an edit that would move a pipeline's route ([1006189](https://github.com/ferryman-data/ferryman/commit/1006189cc616603dd546356e9e2ddec5edcdc17b)), closes [#512](https://github.com/ferryman-data/ferryman/issues/512)
 * refuse the development stack's committed session secret and encryption key ([c925b53](https://github.com/ferryman-data/ferryman/commit/c925b53bb5106ef988d4c9546a47c5eb24eab0ec))
+* serve the API docs pages' scripts, fonts and icon from the API itself ([7aa7295](https://github.com/ferryman-data/ferryman/commit/7aa729581fd49b523f2435a1e4aee817ca4b59f7)), closes [#510](https://github.com/ferryman-data/ferryman/issues/510)
 
 
 ### Design
