@@ -1,3 +1,4 @@
+import os
 import threading
 import urllib.parse
 import xml.etree.ElementTree as ET
@@ -323,6 +324,19 @@ class _S3Service:
         return {"If-Match": blob.etag if blob.etag.startswith('"') else f'"{blob.etag}"'} if blob.etag else {}
 
 
+def delta_uri(bucket: str, folder: str) -> str:
+    # The table's place as delta-rs takes it: a URL, so a folder's # or ? is percent-encoded, or
+    # delta-rs reads it as a fragment or a query and opens the folder before it, another table. A
+    # space or a % it encodes again on its own requests, for a folder that isn't there (measured
+    # on deltalake 1.6.6): such a folder is refused, never looked for under another name.
+    if " " in folder or "%" in folder:
+        raise PipelineConfigError(
+            f"{folder} can't be read as a Delta table: the Delta reader can't address a folder on "
+            f"{STORE} with a space or a % in its name. Rename the folder"
+        )
+    return f"s3://{bucket}/{urllib.parse.quote(folder, safe='/')}"
+
+
 def delta_options(region: str, keys: cloud.AwsKeys | None) -> dict:
     # How delta-rs, which makes its own connections, signs in. The endpoint and region are set so
     # environment variables can't send it elsewhere; without keys it is skip_signature, or
@@ -337,6 +351,13 @@ def delta_options(region: str, keys: cloud.AwsKeys | None) -> dict:
     if keys is None:
         options["aws_skip_signature"] = "true"
         return options
+    if not keys.session_token and any(name.upper() == "AWS_SESSION_TOKEN" for name in os.environ):
+        # delta-rs takes the key from here and a session token from the environment: the two
+        # together are no sign-in S3 knows.
+        raise PipelineConfigError(
+            "This deployment sets AWS_SESSION_TOKEN in its environment, which the Delta reader would "
+            "send with the connection's own access key; remove it"
+        )
     options["aws_access_key_id"] = keys.access_key_id
     options["aws_secret_access_key"] = keys.secret_access_key
     if keys.session_token:

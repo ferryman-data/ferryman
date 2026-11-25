@@ -20,6 +20,8 @@
 - **Amazon S3:**
   - It is a source only, and is not checked against a real AWS account. The tests run against a stand-in that checks each request's signature as S3 would, for Ferryman's own requests and for the ones delta-rs makes to read a Delta table.
   - It lists a folder 1,000 files per request, one after another, and has no change feed to find new files by.
+  - A Delta table whose folder has a space or a `%` in its name can't be read: delta-rs can't address it. The pipeline is refused with a message that says so. A folder of files with such a name is read as any other.
+  - A worker or API with `AWS_SESSION_TOKEN` in its environment can't read a Delta table through a connection's own access key, because delta-rs would send that token with it. The run is refused with a message that says to remove it.
   - It reads from `s3.<region>.amazonaws.com` only: no S3-compatible service at another address, and no China or GovCloud region.
 - **Blob Storage folders:**
   - Ferryman takes columns and types from a folder's 20 newest files. An older file with a column they don't have, or a value that doesn't fit its column's type, fails the run as a configuration error that names the file and row. Rewrite or move that file.

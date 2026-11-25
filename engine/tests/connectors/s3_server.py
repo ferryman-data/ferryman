@@ -39,7 +39,8 @@ def main() -> None:
             headers = {k.lower(): v for k, v in self.headers.items()}
             response = fake.urlopen(self.command, self.path, headers=headers, redirect=False)
             with log.open("a") as out:
-                out.write(json.dumps({"method": self.command, "url": self.path, "headers": headers}) + "\n")
+                entry = {"method": self.command, "url": self.path, "status": response.status, "headers": headers}
+                out.write(json.dumps(entry) + "\n")
             body = response.read()
             self.send_response(response.status)
             for header, value in response.headers.items():

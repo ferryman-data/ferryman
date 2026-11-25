@@ -371,3 +371,60 @@ def test_delta_rs_is_given_the_keys_as_renewed_never_the_ones_connect_was_given(
     assert source._delta_location("data", "lake/orders")[1]["aws_session_token"] == "token-2"
     assert [r["id"] for r in _rows(source, "lake/orders")] == [1]
     assert {h["x-amz-security-token"] for h in served.requests()} == {"token-2"}
+
+
+def test_a_delta_folder_with_a_url_s_reserved_characters_is_the_table_read(s3, served, tmp_path):
+    # delta-rs takes a URL: unencoded, "orders#daily" and "orders?daily" both opened "orders",
+    # another table, and read its rows.
+    import pyarrow as pa
+    from deltalake import write_deltalake
+
+    served.start()
+    for i, folder in enumerate(["lake/orders", "lake/orders#daily", "lake/orders?daily", "lake/é+a&b"]):
+        write_deltalake(str(tmp_path / f"t{i}"), pa.table({"id": [i]}))
+        served.upload(tmp_path / f"t{i}", folder)
+    source = _source(options={"file_format": "delta"})
+    assert source._delta_location("data", "lake/orders#daily")[0] == "s3://data/lake/orders%23daily"
+    read = {folder: [r["id"] for r in _rows(source, folder)] for folder in ("lake/orders#daily", "lake/orders?daily")}
+    assert read == {"lake/orders#daily": [1], "lake/orders?daily": [2]}
+    assert [r["id"] for r in _rows(source, "lake/é+a&b")] == [3]
+
+
+@pytest.mark.parametrize("folder", ["lake/or ders", "lake/100%"])
+def test_a_delta_folder_delta_rs_cant_address_is_refused_not_looked_for_elsewhere(s3, served, tmp_path, folder):
+    import pyarrow as pa
+    from deltalake import write_deltalake
+
+    served.start()
+    write_deltalake(str(tmp_path / "t"), pa.table({"id": [1]}))
+    served.upload(tmp_path / "t", folder)
+    source = _source(options={"file_format": "delta"})
+    with pytest.raises(PipelineConfigError, match="can't address a folder on Amazon S3 with a space or a %"):
+        source.discover(folder)
+    assert served.requests() == []
+
+
+def test_a_session_token_in_the_environment_never_rides_with_the_connections_key(s3, monkeypatch):
+    # delta-rs would take it from there and send it with the connection's long-lived key.
+    s3.put("lake/orders/_delta_log/00000000000000000000.json", b"{}", NOW)
+    monkeypatch.setenv("AWS_SESSION_TOKEN", "someone-elses")
+    source = _source(options={"file_format": "delta"})
+    with pytest.raises(PipelineConfigError, match="sets AWS_SESSION_TOKEN in its environment.*remove it"):
+        source.discover("lake/orders")
+    # A role's keys carry their own token, and a public bucket's read is unsigned: neither minds.
+    role = cloud.AwsKeys("ASIAROLE", "role-secret", "its-own")
+    assert s3_client.delta_options(REGION, role)["aws_session_token"] == "its-own"
+    assert s3_client.delta_options(REGION, None)["aws_skip_signature"] == "true"
+
+
+def test_a_key_that_cant_list_buckets_is_told_to_set_one_when_it_connects(s3):
+    # With Bucket blank, connecting lists the account's buckets: the check and the wizard both
+    # connect first, so the hint has to come from there.
+    s3.refuse["buckets"] = (403, "AccessDenied")
+    with pytest.raises(ConnectionError, match="AccessDenied.*can't list the account's buckets: set Bucket"):
+        _source({k: v for k, v in CONFIG.items() if k != "bucket"})
+    # A refusal of a named bucket is the bucket's own, with no such hint.
+    s3.refuse = {"list": (403, "AccessDenied")}
+    with pytest.raises(ConnectionError) as caught:
+        _source()
+    assert "set Bucket" not in str(caught.value)

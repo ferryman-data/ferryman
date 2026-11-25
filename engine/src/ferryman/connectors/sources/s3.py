@@ -4,7 +4,17 @@ from ferryman import cloud
 from ferryman.config import Settings
 from ferryman.connectors.endpoints import check_endpoint
 from ferryman.connectors.folder_source import FolderSource, folder_read_schema
-from ferryman.connectors.s3 import BUCKET, STORE, _Refused, _S3Service, delta_options, host_of, parse_keys, parse_region
+from ferryman.connectors.s3 import (
+    BUCKET,
+    STORE,
+    _Refused,
+    _S3Service,
+    delta_options,
+    delta_uri,
+    host_of,
+    parse_keys,
+    parse_region,
+)
 
 # Amazon S3's folders of files and Delta tables: the reading is FolderSource's; this is the
 # region's host and the sign-in.
@@ -89,23 +99,29 @@ class S3Source(FolderSource):
             renew=self.renew_cloud_keys,
             connections=self._concurrency + 1,
         )
-        # Signs in now, so a wrong key, region or bucket fails the connection's Test.
-        self._service.probe(self._container)
+        # Signs in now, so a wrong key, region or bucket fails the connection's Test. With no
+        # bucket named that is a listing of the account's, which a key for one bucket can't make.
+        try:
+            self._service.probe(self._container)
+        except _Refused as exc:
+            raise (exc if self._container else self._cant_list(exc)) from exc
 
     def list_namespaces(self) -> list[str]:
         try:
             return sorted(self._service.containers())
         except _Refused as exc:
-            # A key for one bucket can't list the account's buckets, and the wizard only picks
-            # from a list.
-            if exc.status == 403:
-                raise _Refused(
-                    f"{exc}. This sign-in can't list the account's buckets: set Bucket on the connection", 403
-                ) from exc
-            raise
+            raise self._cant_list(exc) from exc
+
+    @staticmethod
+    def _cant_list(exc: _Refused) -> _Refused:
+        # A key for one bucket can't list the account's buckets, and the wizard only picks from
+        # a list: the refusal says what to set.
+        if exc.status != 403:
+            return exc
+        return _Refused(f"{exc}. This sign-in can't list the account's buckets: set Bucket on the connection", 403)
 
     def _delta_location(self, container: str, folder: str) -> tuple[str, dict]:
         # The table's URI and how delta-rs signs in: with the keys the REST client holds now, never
         # the ones connect() was given, which a role's renewal has since replaced. delta-rs keeps
         # them for as long as it has the table open.
-        return f"s3://{container}/{folder}", delta_options(self._region, cast(_S3Service, self._service).keys())
+        return delta_uri(container, folder), delta_options(self._region, cast(_S3Service, self._service).keys())
