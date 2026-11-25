@@ -586,4 +586,7 @@ Notes:
 - **`sla_seconds` keeps `gt=0`:** the issue named the two intervals, and an SLA under a minute still runs no more often than its minimum interval.
 - **Pipelines already below the floor keep running.** An edit checks the schedule only when it changes it (`update_pipeline`): a rename passes, the stored schedule sent back unchanged passes, and the next change to it must meet the floor. Before, every edit re-checked the stored schedule, which would have refused every edit of such a pipeline. No migration rewrites a stored interval.
 - **Create, pre-flight and the `ferryman` command's plan** refuse a shorter one through the same check.
+- **From Copilot's review of #519** (2026-11-25), each a failing test first:
+  - *The stored schedule was compared whole,* and the edit form sends it back with its defaults filled in, so a rename of an SLA pipeline stored as `{"min_interval_seconds": 30}` was refused. An interval under the floor is kept key by key: one equal to the stored value of the same key passes, whatever else the schedule holds (`_check_schedule_config`'s `kept`).
+  - *Pre-flight of an existing pipeline applied the floor unconditionally,* and `ferryman plan` pre-flights an edit with the whole document, so a retries-only edit of such a pipeline was refused. Pre-flight naming a pipeline (`pipeline_id`) keeps its stored intervals the same way. Known gap: a replacement is pre-flighted with the old pipeline's id too, so one that carries a stored interval under the floor into its new pipeline passes pre-flight and is refused by create.
 

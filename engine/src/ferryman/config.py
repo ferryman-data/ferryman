@@ -1,3 +1,4 @@
+import base64
 import ipaddress
 import logging
 import os
@@ -17,6 +18,13 @@ log = logging.getLogger(__name__)
 # tests/test_config.py fails when docker-compose.yml holds one that isn't here.
 PUBLISHED_SESSION_SECRETS = frozenset({"dev-insecure-change-me", "dev-session-secret-change-me"})
 PUBLISHED_SECRET_KEYS = frozenset({"YmPfRuBOdxtRKekq2EmPeEKp5A4P7l4ELIxcWAS2_Gk="})
+
+
+def _key_bytes(key: str) -> bytes | None:
+    try:
+        return base64.urlsafe_b64decode(key.strip())
+    except ValueError:
+        return None
 
 
 def refuse_old_names() -> None:
@@ -164,11 +172,14 @@ class Settings(BaseSettings):
                 "api_session_secret is a value published in Ferryman's repository: set a private random one, "
                 "since anyone who knows it can sign in as any user"
             )
-        keys = {part.strip() for part in (self.secret_key or "").split(",")}
-        if keys & PUBLISHED_SECRET_KEYS:
+        # Compared as the bytes Fernet would use: it reads `+/` for `-_` and skips characters
+        # outside the alphabet, so one key has many spellings. A malformed key is build_fernet's.
+        published = {_key_bytes(key) for key in PUBLISHED_SECRET_KEYS}
+        if any(_key_bytes(part) in published for part in (self.secret_key or "").split(",")):
             raise ValueError(
                 "secret_key holds a key published in Ferryman's repository: anyone can read what it encrypts. "
-                "Put a private key first and rotate the stored secrets onto it (ferryman-rotate-secrets)"
+                "To move off it, put a private key first in the list, set allow_published_secrets for the "
+                "rotation only, run ferryman-rotate-secrets, then take out the published key and that setting"
             )
         return self
 

@@ -356,6 +356,29 @@ def test_settings_refuse_a_published_secret_key_anywhere_in_the_list(monkeypatch
         assert key not in str(refused.value)
 
 
+@pytest.mark.parametrize("key", sorted(PUBLISHED_SECRET_KEYS))
+def test_settings_refuse_another_spelling_of_a_published_secret_key(monkeypatch, key):
+    # From Copilot's review of #519: Fernet reads `/` for `_` and skips what isn't in its
+    # alphabet, so the same key bytes have spellings a comparison of strings let through.
+    for spelling in (key.replace("_", "/").replace("-", "+"), f" {key[:10]}\n{key[10:]} "):
+        assert spelling != key
+        assert Fernet(spelling)._signing_key == Fernet(key)._signing_key
+        monkeypatch.setenv("FERRYMAN_SECRET_KEY", spelling)
+        with pytest.raises(ValidationError, match="secret_key holds a key published"):
+            Settings()
+
+
+def test_the_refusal_of_a_published_key_names_the_setting_its_rotation_needs(monkeypatch):
+    monkeypatch.setenv("FERRYMAN_SECRET_KEY", next(iter(PUBLISHED_SECRET_KEYS)))
+    with pytest.raises(ValidationError, match="allow_published_secrets for the rotation only"):
+        Settings()
+
+
+def test_a_malformed_secret_key_is_left_to_the_cipher_s_own_error(monkeypatch):
+    monkeypatch.setenv("FERRYMAN_SECRET_KEY", "not a key")
+    assert Settings().secret_key == "not a key"
+
+
 def test_the_development_flag_lets_published_secrets_through_and_says_so(monkeypatch, mocker):
     monkeypatch.setenv("FERRYMAN_API_SESSION_SECRET", "dev-session-secret-change-me")
     monkeypatch.setenv("FERRYMAN_SECRET_KEY", next(iter(PUBLISHED_SECRET_KEYS)))

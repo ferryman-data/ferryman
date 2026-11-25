@@ -917,8 +917,54 @@ def test_a_pipeline_saved_under_the_interval_floor_is_refused_only_when_its_sche
     assert (renamed.status_code, sent_back.status_code) == (200, 200)
     assert sent_back.json()["schedule_config"] == {"interval_seconds": 1}
     assert changed.status_code == 400
-    assert "greater than or equal to 60" in changed.json()["detail"]
+    assert changed.json()["detail"] == (
+        "Invalid schedule_config for FIXED_INTERVAL: interval_seconds: must be at least 60 seconds"
+    )
     assert raised.status_code == 200
+
+
+def test_an_interval_under_the_floor_is_kept_key_by_key_when_the_edit_form_sends_the_schedule_whole(
+    client, user, api_engine
+):
+    # From Copilot's review of #519: the edit form sends the schedule with its defaults filled in,
+    # so comparing whole dictionaries refused a rename of a pipeline stored without sla_seconds.
+    login(client, user)
+    s, d = _connections(client)
+    p = client.post("/pipelines", json=_payload(s, d, schedule_type="SLA_DRIVEN", schedule_config={})).json()
+    _save_schedule(api_engine, p["id"], {"min_interval_seconds": 30})
+    whole = {"sla_seconds": 3600, "min_interval_seconds": 30}
+
+    renamed = client.patch(f"/pipelines/{p['id']}", json={"name": "renamed", "schedule_config": whole})
+    lowered = client.patch(f"/pipelines/{p['id']}", json={"schedule_config": {**whole, "min_interval_seconds": 20}})
+    moved = client.patch(
+        f"/pipelines/{p['id']}",
+        json={"schedule_type": "FIXED_INTERVAL", "schedule_config": {"interval_seconds": 30}},
+    )
+
+    assert renamed.status_code == 200 and renamed.json()["schedule_config"] == whole
+    assert (lowered.status_code, moved.status_code) == (400, 400)
+
+
+def test_preflight_of_an_existing_pipeline_keeps_its_interval_under_the_floor(client, user, api_engine):
+    # From Copilot's review of #519: `ferryman plan` pre-flights an edit with the whole document,
+    # so a retries-only edit of such a pipeline was refused for a schedule it didn't change.
+    login(client, user)
+    p = _make(client)
+    s, d = p["source_connection_id"], p["destination_connection_id"]
+    _save_schedule(api_engine, p["id"], {"interval_seconds": 1})
+    body = {
+        k: v for k, v in _payload(s, d, schedule_config={"interval_seconds": 1}).items() if k not in ("name", "stream")
+    }
+
+    its_own = client.post("/pipelines/validate", json={**body, "pipeline_id": p["id"]}).json()
+    lowered = client.post(
+        "/pipelines/validate", json={**body, "pipeline_id": p["id"], "schedule_config": {"interval_seconds": 2}}
+    ).json()
+    new = client.post("/pipelines/validate", json=body).json()
+
+    assert its_own["valid"] is True, its_own
+    assert lowered["valid"] is False and new["valid"] is False
+    assert "must be at least 60 seconds" in new["errors"][0]
 
 
 def test_update_rejects_a_bad_schedule_config(client, user):
