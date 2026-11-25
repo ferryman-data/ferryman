@@ -72,10 +72,13 @@ describe('LineageDiagram', () => {
     draw(tableLineage(pipelines, 'wh'), ['Tables read', 'Pipelines', 'Tables written'])
     const column = within(screen.getByRole('list', { name: 'Pipelines' }))
     expect(column.getByText('Failed')).toBeInTheDocument()
-    expect(column.getByText('1,500 rows in 2 runs')).toBeInTheDocument()
+    const figure = column.getByText((_, el) => el?.textContent === '1,500 rows in 2 runs')
+    // #517: only the numbers are in the mono face; "rows in … runs" are words.
+    expect([...figure.querySelectorAll('.mono')].map((el) => el.textContent)).toEqual(['1,500', '2'])
+    expect(figure).not.toHaveClass('mono')
     expect(column.getByRole('link', { name: 'refunds' })).toHaveAttribute('href', '/pipelines/refunds')
     // The whole card opens it.
-    fireEvent.click(column.getByText('1,500 rows in 2 runs'))
+    fireEvent.click(figure)
     expect(screen.getByRole('heading', { name: 'Pipeline page' })).toBeInTheDocument()
   })
 

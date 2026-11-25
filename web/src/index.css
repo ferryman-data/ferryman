@@ -3827,7 +3827,6 @@ td.empty .empty-action {
 .lineage-figure {
   min-width: 0;
   overflow-wrap: anywhere;
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   font-size: var(--fs-sm);
   line-height: var(--lh-sm);

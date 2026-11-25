@@ -36,7 +36,7 @@ import { writesToText } from '../lib/target'
 import { useNow } from '../lib/useNow'
 import { usePolling } from '../lib/usePolling'
 import { behaviorTagClass } from '../lib/behaviorTags'
-import { lineageColumns } from '../lib/lineage'
+import { lineageNames } from '../lib/lineage'
 import ErrorText from '../components/ErrorText'
 import { describeTargetOptions } from '../lib/targetOptions'
 
@@ -401,11 +401,13 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
               <div>
                 <dt>Lineage columns</dt>
                 <dd>
-                  {pipeline.lineage_columns.length > 0 ? (
-                    <span className="mono">{lineageColumns(pipeline.lineage_columns)}</span>
-                  ) : (
-                    'None'
-                  )}
+                  {pipeline.lineage_columns.length > 0
+                    ? lineageNames(pipeline.lineage_columns).map((c) => (
+                        <span key={c} className="tag fit">
+                          {c}
+                        </span>
+                      ))
+                    : 'None'}
                 </dd>
               </div>
               {pipeline.read_strategy === 'INCREMENTAL' && pipeline.max_rows_per_run != null && (

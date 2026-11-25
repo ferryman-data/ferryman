@@ -28,8 +28,10 @@ export function lineageList(chosen: Iterable<string>): LineageColumn[] {
   return LINEAGE.map((l) => l.value).filter((v) => set.has(v))
 }
 
+export function lineageNames(values: readonly string[]): string[] {
+  return LINEAGE.filter((l) => values.includes(l.value)).map((l) => l.column)
+}
+
 export function lineageColumns(values: readonly string[]): string {
-  return LINEAGE.filter((l) => values.includes(l.value))
-    .map((l) => l.column)
-    .join(', ')
+  return lineageNames(values).join(', ')
 }
