@@ -1,5 +1,6 @@
 import uuid
 
+import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from tests.api.conftest import login
@@ -182,6 +183,13 @@ def test_the_action_filter_matches_a_prefix(client, user):
 
     assert set(_actions(client, action="connection.")) == {"connection.create"}
     assert set(_actions(client, action="pipeline.create")) == {"pipeline.create"}
+
+
+@pytest.mark.parametrize("filter", ["action", "who"])
+def test_a_filter_holding_a_nul_is_refused(client, user, filter):
+    # Postgres refuses a NUL in a string, which was a 500; SQLite takes one.
+    login(client, user)
+    assert client.get("/audit", params={filter: "a\x00b"}).status_code == 422
 
 
 def test_the_log_filters_by_who_acted_and_by_when(client, user, api_engine):

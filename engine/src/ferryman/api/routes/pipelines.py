@@ -1,4 +1,5 @@
 import uuid
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Response
 from fastapi.responses import JSONResponse
@@ -9,6 +10,7 @@ from ferryman.api import pipelines as svc
 from ferryman.api.deps import get_fernet, get_session, require
 from ferryman.api.schemas import (
     DataLossAcknowledgement,
+    FilterText,
     PipelineCreate,
     PipelineOut,
     PipelineUpdate,
@@ -55,7 +57,7 @@ def validate(
 @router.get("/pipelines", response_model=list[PipelineOut])
 def list_pipelines(
     status: PipelineStatus | None = None,
-    name: str | None = Query(None, max_length=255),
+    name: Annotated[str | None, Query(max_length=255), FilterText] = None,
     actor=Depends(require("pipelines:view")),
     db=Depends(get_session),
 ):

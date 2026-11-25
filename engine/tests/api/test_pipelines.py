@@ -78,6 +78,8 @@ def test_the_list_filters_by_status_and_by_part_of_a_name(client, user):
     assert names(name="%") == ["refunds 100%"]
     assert client.get("/pipelines", params={"status": "BROKEN"}).status_code == 422
     assert client.get("/pipelines", params={"name": "x" * 256}).status_code == 422
+    # Postgres refuses a NUL in a string, which was a 500; SQLite takes one.
+    assert client.get("/pipelines", params={"name": "a\x00b"}).status_code == 422
 
 
 def test_create_pipeline_rejects_invalid_matrix(client, user):
