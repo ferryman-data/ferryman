@@ -957,6 +957,8 @@ describe('PipelineDetail schema evolution', () => {
     renderPage()
     await waitFor(() => expect(screen.getByText('Lineage columns')).toBeInTheDocument())
     expect(screen.getByText('Lineage columns').nextElementSibling).toHaveTextContent('_run_id')
+    // #517: a tag, as the key's and the cursor's columns are.
+    expect(screen.getByText('_run_id')).toHaveClass('tag', 'fit')
     expect(screen.getByRole('note')).toHaveTextContent(
       "No longer written: _first_seen_at. Ferryman's own column is kept in the destination, empty in new rows.",
     )

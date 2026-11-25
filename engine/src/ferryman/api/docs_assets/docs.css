@@ -1,0 +1,93 @@
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400;
+  src: url('inter-latin-400-normal.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 500;
+  src: url('inter-latin-500-normal.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 600;
+  src: url('inter-latin-600-normal.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Geist Mono';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400;
+  src: url('geist-mono-latin-400-normal.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Geist Mono';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 500;
+  src: url('geist-mono-latin-500-normal.woff2') format('woff2');
+}
+
+body.redoc-page {
+  margin: 0;
+}
+
+/* Swagger UI names only the generic sans-serif and monospace: everything is Inter, and what it
+   sets in monospace (the list below, from its stylesheet) is Geist Mono. */
+.swagger-ui,
+.swagger-ui * {
+  font-family: 'Inter', system-ui, -apple-system, sans-serif !important;
+}
+
+.swagger-ui pre,
+.swagger-ui pre *,
+.swagger-ui code,
+.swagger-ui code *,
+.swagger-ui kbd,
+.swagger-ui kbd *,
+.swagger-ui samp,
+.swagger-ui samp *,
+.swagger-ui textarea,
+.swagger-ui textarea *,
+.swagger-ui .model,
+.swagger-ui .model *,
+.swagger-ui table.headers td,
+.swagger-ui table.headers td *,
+.swagger-ui .info .base-url,
+.swagger-ui .info .base-url *,
+.swagger-ui .opblock .opblock-summary-path,
+.swagger-ui .opblock .opblock-summary-path *,
+.swagger-ui .opblock .opblock-summary-path__deprecated,
+.swagger-ui .opblock .opblock-summary-path__deprecated *,
+.swagger-ui .opblock .opblock-summary-operation-id,
+.swagger-ui .opblock .opblock-summary-operation-id *,
+.swagger-ui .parameter__type,
+.swagger-ui .parameter__type *,
+.swagger-ui .parameter__in,
+.swagger-ui .parameter__in *,
+.swagger-ui .parameter__extension,
+.swagger-ui .parameter__extension *,
+.swagger-ui .parameter__deprecated,
+.swagger-ui .parameter__deprecated *,
+.swagger-ui .response__extension,
+.swagger-ui .response__extension *,
+.swagger-ui .json-schema-2020-12__constraint,
+.swagger-ui .json-schema-2020-12__constraint *,
+.swagger-ui .json-schema-2020-12__attribute,
+.swagger-ui .json-schema-2020-12__attribute *,
+.swagger-ui .json-schema-2020-12-property .json-schema-2020-12__title,
+.swagger-ui .json-schema-2020-12-property .json-schema-2020-12__title *,
+.swagger-ui [data-json-schema-title],
+.swagger-ui [data-json-schema-title] * {
+  font-family: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace !important;
+}

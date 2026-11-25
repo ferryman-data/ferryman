@@ -9,6 +9,9 @@
 x-engine-env: &engine-env
   FERRYMAN_DB_URL: postgresql://postgres:pg@db:5432/ferryman
   FERRYMAN_SECRET_KEY: YmPfRuBOdxtRKekq2EmPeEKp5A4P7l4ELIxcWAS2_Gk=
+  # The key above and the API's session secret below are public: they are in this file.
+  # Ferryman refuses to start with either unless this is on. Never set it on a deployment.
+  FERRYMAN_ALLOW_PUBLISHED_SECRETS: "true"
   # On, so destination connections can write into "db" (any schema but Ferryman's own);
   # sources are still refused. Read by both the API and the worker, so it lives here, not
   # on one service. Delete the line to restore the default (off).

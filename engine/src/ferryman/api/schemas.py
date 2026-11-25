@@ -340,9 +340,14 @@ class DataLossAcknowledgement(BaseModel):
 
 class PipelineUpdate(BaseModel):
     # Every field optional: the service uses exclude_unset so "not sent" differs from
-    # "explicitly null". The route (connections, stream) and status are deliberately
-    # absent — changing them would retarget the destination table.
+    # "explicitly null". Status is deliberately absent. The route (connections, stream, target)
+    # is declared only so the service can refuse a change to it (#512): undeclared, pydantic
+    # dropped it and the edit answered 200 having changed nothing.
     name: Name | None = None
+    source_connection_id: uuid.UUID | None = None
+    destination_connection_id: uuid.UUID | None = None
+    stream: Stream | None = None
+    target_config: dict | None = None
     description: Description | None = None
     read_strategy: str | None = None
     write_mode: str | None = None

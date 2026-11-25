@@ -37,6 +37,6 @@ def test_the_session_cookie_is_same_site_lax_and_http_only(client, user):
     assert "samesite=lax" in cookie and "httponly" in cookie and "secure" in cookie
 
 
-def test_the_docs_page_gets_no_content_security_policy(client):
-    # It loads its scripts from a CDN; the SPA's policy is the web image's to send.
-    assert "content-security-policy" not in client.get("/docs").headers
+def test_an_api_answer_gets_no_content_security_policy(client):
+    # The docs pages send their own (test_docs_pages); the SPA's is the web image's to send.
+    assert "content-security-policy" not in client.get("/livez").headers

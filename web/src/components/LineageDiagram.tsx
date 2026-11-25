@@ -7,6 +7,15 @@ type Path = { from: string; to: string; failing: boolean; d: string }
 
 const rowsText = (n: number) => count(n, 'row', 'rows')
 
+// A card's figure: the number alone in the mono face, its unit in the interface's.
+function Counted({ n, one, many }: { n: number; one: string; many: string }) {
+  return (
+    <>
+      <span className="mono">{n.toLocaleString('en-US')}</span> {n === 1 ? one : many}
+    </>
+  )
+}
+
 // A pipeline's glyph: something moved along to where it lands.
 const PIPELINE_ICON = 'M3.5 12h13M12.5 7.5 17 12l-4.5 4.5M20.5 5.5v13'
 
@@ -105,7 +114,9 @@ export default function LineageDiagram({
               {count(n.pipelines, 'pipeline', 'pipelines')}
               {n.failing > 0 && <span className="pill fail">{n.failing} failing</span>}
             </span>
-            <span className="lineage-figure">{rowsText(n.rows)}</span>
+            <span className="lineage-figure">
+              <Counted n={n.rows} one="row" many="rows" />
+            </span>
           </span>
         </button>
       )
@@ -132,7 +143,7 @@ export default function LineageDiagram({
               <span className={TONE_CLASS[n.standing.tone]}>{n.standing.text}</span>
             </span>
             <span className="lineage-figure">
-              {rowsText(n.rows)} in {count(n.runs, 'run', 'runs')}
+              <Counted n={n.rows} one="row" many="rows" /> in <Counted n={n.runs} one="run" many="runs" />
             </span>
           </span>
         </div>

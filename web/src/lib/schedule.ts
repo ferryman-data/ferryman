@@ -50,7 +50,8 @@ export function buildScheduleConfig(scheduleType: string, v: ScheduleValues): Re
   return null
 }
 
-// At least a minute by default: the schedules' and the time limit's floor. A retry's delay takes 1.
+// At least a minute by default: the schedules' floor (api/pipelines.py:MIN_INTERVAL_SECONDS) and the
+// time limit's. A retry's delay takes 1.
 export function toSeconds(value: number, unit: 'minutes' | 'hours', minSeconds = 60): number {
   return Math.max(minSeconds, Math.round(value * (unit === 'minutes' ? 60 : 3600)))
 }

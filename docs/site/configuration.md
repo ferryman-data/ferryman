@@ -38,6 +38,7 @@ These are all unset by default, so people sign in with an email and a password. 
 
 | Variable | Default | Notes |
 |---|---|---|
+| `FERRYMAN_ALLOW_PUBLISHED_SECRETS` | `false` | Development only. Lets a process start with the session secret or the encryption key that Ferryman's own repository publishes in its development compose file, which sets this. With it off, the API, the workers, the scheduler and `ferryman-rotate-secrets` refuse to start with either. Each process that starts with it on logs a warning. Never set it on a deployment: set private values instead. |
 | `FERRYMAN_RUN_TIMEOUT_SECONDS` | `86400` | How long one run may take (24 hours) unless its pipeline sets a limit. Ferryman stops a run that goes past it, records it as FAILED and retries it like any failure. The API also reads this setting, to name the default in the UI, so set it on both the API and the workers. |
 | `FERRYMAN_ALLOW_CONTROL_PLANE_DESTINATION` | `false` | Lets *destination* connections use Ferryman's own database server. Sources still can't use that server, and no destination can use the schema that holds Ferryman's tables. Set it on both the API and the workers. |
 | `FERRYMAN_WORKER_ID` | the hostname | Identifies a worker. Give each worker process its own value. |

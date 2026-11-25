@@ -15,6 +15,7 @@ log = logging.getLogger(__name__)
 def main() -> None:
     settings = Settings()
     configure_logging(settings.log_format)
+    settings.warn_of_published_secrets()
     # Built once, so a malformed FERRYMAN_SECRET_KEY stops the scheduler at startup.
     fernet = build_fernet(settings.secret_key)
     engine = build_engine(settings.db_url)

@@ -1147,3 +1147,11 @@ All five findings were real.
 - **The cloud credential form** takes the same grid, as the two were kept alike before: its directory and application ids are 443px each, enough for their 36 characters.
 - **The guide's screenshots** were all retaken (`npm run screenshots`), asked for by Copilot's review: three showed the old forms, and the rest had been out of date since the sidebar, the filters and the waves changed. Taken against a second compose project on other ports and another subnet, so the stack in use was not wiped.
 - **Not done:** the pipeline wizards' layouts, which the maintainer wants gone through next, are untouched.
+
+## Pipeline page and Data flow: a unit word in Inter, the lineage columns as tags (2026-11-25)
+
+- **Found in** the 0.40.0 project review (#517), from screenshots, as possibly intended. Neither was: `.lineage-figure` set its whole phrase ("1,500 rows in 2 runs") in Geist Mono, where the rule is that only the numbers are; and a pipeline's page showed its lineage columns as one bare `.mono` span, where its key and cursor columns are `.tag.fit`, the rule for a column's name there.
+- **Now** a Data flow card's figure puts each number in a `.mono` span and leaves the words to the card's face (`LineageDiagram`'s `Counted`), still `tabular-nums`; the button's accessible name is unchanged. The pipeline's page shows each lineage column as its own `.tag.fit`.
+- **Left alone:** the wizard's review step, which lists the key, the copied columns and the lineage columns alike as mono text in its summary; that list is consistent with itself, and the issue was about the pipeline's page.
+- **Not seen in a browser here**, where no stack could be started: checked by the components' tests. The guide's screenshots were not retaken; the difference in them is the face of two words.
+

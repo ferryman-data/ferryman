@@ -1,0 +1,30 @@
+{
+  "swagger-ui-dist": {
+    "version": "5.36.0",
+    "sha256": {
+      "swagger-ui-bundle.js": "b164c5a22535e40dae08c00271674a67e437ec195098c55fcedf8ffac7ac3c88",
+      "swagger-ui.css": "7eb9f5a125e4bc9b3f0b71869b66d1a3d7c501f972f53d44ef91c2ae6c5bda5e"
+    }
+  },
+  "redoc": {
+    "version": "2.5.4",
+    "sha256": {
+      "redoc.standalone.js": "dcaf76612bc4a3fbcc923a8966dee2f6146a5f32e5ce1b6f02dd60cbbf89500b"
+    }
+  },
+  "@fontsource/inter": {
+    "version": "5.3.0",
+    "sha256": {
+      "inter-latin-400-normal.woff2": "8909904ab6c872eb994093482a88a28eca2cd95912d7b6fecd72103b0dc07edc",
+      "inter-latin-500-normal.woff2": "f3779f1efccc4bdcdf9c0a02ab95bf6bd092ed09c48c08cedc725889edd1d19f",
+      "inter-latin-600-normal.woff2": "f9a06e79cd3a2a20951c0f0e28f66dd0e6d3fda73911d640a2125c8fcb78f21a"
+    }
+  },
+  "@fontsource/geist-mono": {
+    "version": "5.3.0",
+    "sha256": {
+      "geist-mono-latin-400-normal.woff2": "3f98383b122fe015a48536cd4a1cda855a201718923ffe74931a01597107b9b5",
+      "geist-mono-latin-500-normal.woff2": "72971bd4908d3984fa1b1426bb363730e4957e16a0f58bfbca76993095715488"
+    }
+  }
+}

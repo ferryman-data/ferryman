@@ -119,6 +119,9 @@ def _type_change(value) -> TypeChangePolicy:
 
 
 _MAX_SCHEDULE_SECONDS = 366 * 24 * 3600
+# Below the scheduler's tick an interval meant a run on every tick, back to back, for as long as
+# the pipeline was active (#516). A minute is also the SPA's floor (web/src/lib/schedule.ts:toSeconds).
+MIN_INTERVAL_SECONDS = 60
 
 
 # Keys may be omitted (scheduler/evaluator.py owns the defaults) but not sent as null:
@@ -133,6 +136,8 @@ class _SlaDrivenConfig(BaseModel):
     sla_seconds: int = Field(default=cast(int, None), gt=0, le=_MAX_SCHEDULE_SECONDS)
     min_interval_seconds: int = Field(default=cast(int, None), gt=0, le=_MAX_SCHEDULE_SECONDS)
 
+
+_FLOORED = ("interval_seconds", "min_interval_seconds")
 
 _SCHEDULE_CONFIGS: dict[ScheduleType, type[BaseModel]] = {
     ScheduleType.FIXED_INTERVAL: _FixedIntervalConfig,
@@ -239,7 +244,40 @@ def _kept_namespace(current: dict | None, new: dict | None, read_schema: dict | 
     return kept
 
 
-def _check_schedule_config(schedule_type: ScheduleType, config: dict | None) -> None:
+_FIXED_ROUTE = {
+    "source_connection_id": "source connection",
+    "destination_connection_id": "destination connection",
+    "stream": "stream",
+    "target_config": "target",
+}
+
+
+def _refuse_a_moved_route(row, patch: dict) -> None:
+    # Sent as it is stored, a route field is no change and passes, so a client may send a
+    # pipeline back whole. The stored target has the destination's defaults filled in, so the
+    # target sent is compared key by key.
+    stored = {
+        "source_connection_id": row.source_config_id,
+        "destination_connection_id": row.destination_config_id,
+        "stream": row.stream,
+    }
+    for field, what in _FIXED_ROUTE.items():
+        if field not in patch:
+            continue
+        if field == "target_config":
+            target = row.target_config or {}
+            same = all(key in target and target[key] == value for key, value in (patch[field] or {}).items())
+        else:
+            same = patch[field] == stored[field]
+        if not same:
+            raise HTTPException(status_code=400, detail=f"The {what} of an existing pipeline cannot be changed")
+
+
+def _kept_schedule(row) -> dict | None:
+    return row.schedule_config if row is not None else None
+
+
+def _check_schedule_config(schedule_type: ScheduleType, config: dict | None, kept: dict | None = None) -> None:
     # The scheduler does arithmetic on these values for every tenant's pipelines in one
     # loop; an unvalidated string or null there stopped scheduling for everyone. Strict:
     # "3600" and true are rejected rather than coerced. Unknown keys are rejected so a typo
@@ -259,6 +297,23 @@ def _check_schedule_config(schedule_type: ScheduleType, config: dict | None) -> 
         raise HTTPException(
             status_code=400,
             detail=f"Invalid schedule_config for {schedule_type.value}: {problems}",
+        )
+    # `kept`: the schedule an existing pipeline has. An interval it was saved with under the
+    # floor stays as it is, key by key, so the pipeline keeps running and its other edits pass
+    # (the edit form sends the whole schedule back, defaults filled in); a changed one meets it.
+    sent = config or {}
+    short = [
+        key
+        for key in _FLOORED
+        if key in sent and sent[key] < MIN_INTERVAL_SECONDS and sent[key] != (kept or {}).get(key)
+    ]
+    if short:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Invalid schedule_config for {schedule_type.value}: "
+                f"{', '.join(short)}: must be at least {MIN_INTERVAL_SECONDS} seconds"
+            ),
         )
 
 
@@ -428,8 +483,7 @@ def _serialize(
 
 
 def validate_pipeline(session, fernet, tenant_id, payload) -> dict:
-    if payload.pipeline_id is not None:
-        _pipeline(session, tenant_id, payload.pipeline_id)
+    existing = _pipeline(session, tenant_id, payload.pipeline_id) if payload.pipeline_id is not None else None
     src, dst = _connectors(session, tenant_id, payload.source_connection_id, payload.destination_connection_id)
     read_strategy, write_mode, delete_strategy, *schedule_type = _enums(
         payload.read_strategy, payload.write_mode, payload.delete_strategy, payload.schedule_type
@@ -461,7 +515,7 @@ def validate_pipeline(session, fernet, tenant_id, payload) -> dict:
         _check_namespace(src, src_row, payload.read_config)
         _check_read_options(src, payload.read_config)
         if schedule_type:
-            _check_schedule_config(schedule_type[0], payload.schedule_config)
+            _check_schedule_config(schedule_type[0], payload.schedule_config, _kept_schedule(existing))
         elif payload.schedule_config:
             raise HTTPException(status_code=400, detail="schedule_config needs its schedule_type")
         _check_retries(payload.max_retries, payload.retry_delay_seconds)
@@ -678,6 +732,7 @@ def update_pipeline(session, actor, pipeline_id, payload) -> dict:
     row = _pipeline(session, tenant_id, pipeline_id, lock=True)
 
     patch = payload.model_dump(exclude_unset=True)
+    _refuse_a_moved_route(row, patch)
     merged = {f: patch.get(f, getattr(row, f)) for f in _BEHAVIOR_FIELDS}
     src, dst = _connectors(session, tenant_id, row.source_config_id, row.destination_config_id)
     merged["read_config"] = _kept_namespace(row.read_config, merged["read_config"], src.read_schema)
@@ -756,7 +811,7 @@ def update_pipeline(session, actor, pipeline_id, payload) -> dict:
     except PipelineConfigError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
-    _check_schedule_config(schedule_type, patch.get("schedule_config", row.schedule_config))
+    _check_schedule_config(schedule_type, patch.get("schedule_config", row.schedule_config), row.schedule_config)
     _check_retries(patch.get("max_retries", row.max_retries), patch.get("retry_delay_seconds", row.retry_delay_seconds))
 
     _check_read_config(read_strategy, merged["read_config"], merged["primary_key_columns"])
