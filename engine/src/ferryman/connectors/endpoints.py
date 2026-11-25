@@ -153,9 +153,12 @@ def check_endpoint(host: str, port: int, *, destination: bool = False) -> Endpoi
     # caller gets control_plane=True and must keep the destination out of Ferryman's own schema.
     if destination and settings.allow_control_plane_destination:
         return Endpoint(address, control_plane=True)
-    raise PipelineConfigError(
-        f"{host}:{port} is Ferryman's own control-plane database server, which "
-        f"connections may not use"
+    raise control_plane_refusal(f"{host}:{port}", destination)
+
+
+def control_plane_refusal(where: str, destination: bool) -> PipelineConfigError:
+    return PipelineConfigError(
+        f"{where} is Ferryman's own control-plane database server, which connections may not use"
         + (
             " (a deployment can allow it for destinations with FERRYMAN_ALLOW_CONTROL_PLANE_DESTINATION=true)"
             if destination

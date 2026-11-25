@@ -5,7 +5,7 @@ import uuid
 from collections.abc import Iterator
 from datetime import datetime, timezone
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
 
 import psycopg2
 import psycopg2.errors
@@ -19,9 +19,10 @@ from psycopg2.extras import (
 
 from ferryman import cloud
 from ferryman.connectors.base import AccessCheck, BaseSource, JsonText, ServerText, SourceSchema
-from ferryman.connectors.endpoints import CONNECT_TIMEOUT_SECONDS, check_endpoint
+from ferryman.connectors.endpoints import CONNECT_TIMEOUT_SECONDS, Endpoint, check_endpoint
 from ferryman.connectors.json_values import _kind
 from ferryman.connectors.pg_schemas import list_schemas, schema_access
+from ferryman.connectors.pg_server import check_server
 from ferryman.enums import Operation, ReadStrategy
 from ferryman.errors import PipelineConfigError
 from ferryman.records import Record
@@ -220,6 +221,7 @@ class PostgresSource(BaseSource):
         self._schema = "public"
         self._config: Any = None
         self._address: str | None = None
+        self._endpoint = cast(Endpoint, None)
         self._last_lsn: Any = None
         self._full_snapshot = False
         self._cdc_key: list[str] | None = None
@@ -242,10 +244,12 @@ class PostgresSource(BaseSource):
         )
 
     def connect(self, config: dict) -> None:
-        self._address = check_endpoint(config["host"], config.get("port", 5432)).address
+        self._endpoint = check_endpoint(config["host"], config.get("port", 5432))
+        self._address = self._endpoint.address
         self._config = config
         self._schema = config.get("schema") or "public"
         self._conn = psycopg2.connect(**self._connect_kwargs())
+        check_server(self._conn, self._endpoint)
         # json/jsonb (and their arrays) come back as the server's JSON text, the same shape
         # the CDC path gets from wal2json, rather than decoded Python objects.
         register_default_json(self._conn, loads=JsonText)
@@ -524,6 +528,8 @@ class PostgresSource(BaseSource):
         confirmed = row[0] if row else None
 
         repl = psycopg2.connect(connection_factory=LogicalReplicationConnection, **self._connect_kwargs())
+        # A second connection to the checked address is not thereby to the checked server.
+        check_server(repl, self._endpoint, replication=True)
         try:
             rcur = repl.cursor()
             if not slot_exists:

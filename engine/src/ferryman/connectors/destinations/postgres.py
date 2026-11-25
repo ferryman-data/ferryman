@@ -34,6 +34,7 @@ from ferryman.connectors.base import (
 )
 from ferryman.connectors.endpoints import CONNECT_TIMEOUT_SECONDS, check_endpoint
 from ferryman.connectors.pg_schemas import MAX_IDENTIFIER_BYTES, create_schema, list_schemas, schema_access
+from ferryman.connectors.pg_server import check_server
 from ferryman.enums import DataLossKind, DeleteStrategy, TypeChangePolicy, WriteMode
 from ferryman.errors import PipelineConfigError
 from ferryman.records import Record
@@ -519,6 +520,7 @@ class PostgresDestination(BaseDestination):
             sslmode=config.get("sslmode"),
             connect_timeout=CONNECT_TIMEOUT_SECONDS,
         )
+        endpoint = check_server(self._conn, endpoint, destination=True)
         self._control_plane = endpoint.control_plane
         if endpoint.control_plane and not namespaces_only:
             self._refuse_ferrymans_own_schema()

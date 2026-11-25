@@ -101,3 +101,15 @@ def dest_config(session, tenant) -> Connection:
     session.commit()
     session.refresh(dc)
     return dc
+
+
+@pytest.fixture(autouse=True)
+def _no_control_plane_server():
+    # Unset, FERRYMAN_DB_URL names a PostgreSQL on localhost, and every PostgreSQL connector
+    # asks that server whether it is the one just connected to (pg_server.check_server). A
+    # SQLite control plane has no server to ask. A test of the guard names its own. A patch of
+    # its own, not the test's `monkeypatch`: a test that calls `monkeypatch.undo()` would
+    # undo this with it.
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("FERRYMAN_DB_URL", "sqlite://")
+        yield
