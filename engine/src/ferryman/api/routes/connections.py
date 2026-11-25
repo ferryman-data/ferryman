@@ -263,7 +263,7 @@ def stream_schema(
     conn_id: uuid.UUID,
     stream: str,
     namespace: str | None = Query(default=None, max_length=255),
-    options: str | None = None,
+    options: str | None = Query(default=None, max_length=4096),
     pipeline_id: uuid.UUID | None = None,
     actor=Depends(require("connections:use")),
     db=Depends(get_session),
