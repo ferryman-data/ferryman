@@ -1,4 +1,5 @@
 import ipaddress
+import logging
 import os
 import socket
 from typing import Annotated
@@ -7,6 +8,15 @@ from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode
 
 from ferryman.logs import LogFormat
+
+log = logging.getLogger(__name__)
+
+# Values this repository has published: the session secret that was once the default, and the
+# development compose file's session secret and Fernet key. Anyone can read them, so no process
+# starts with one unless allow_published_secrets says the deployment is a development stack.
+# tests/test_config.py fails when docker-compose.yml holds one that isn't here.
+PUBLISHED_SESSION_SECRETS = frozenset({"dev-insecure-change-me", "dev-session-secret-change-me"})
+PUBLISHED_SECRET_KEYS = frozenset({"YmPfRuBOdxtRKekq2EmPeEKp5A4P7l4ELIxcWAS2_Gk="})
 
 
 def refuse_old_names() -> None:
@@ -55,6 +65,10 @@ class Settings(BaseSettings):
     # never the schema holding Ferryman's tables). Deployment-wide and read from the
     # environment, so the API and the worker agree; off by default.
     allow_control_plane_destination: bool = False
+    # Lets a process start with a secret this repository has published (PUBLISHED_*): for the
+    # development compose file alone, which sets it. Every process that starts with it on says
+    # so in its log. Off by default.
+    allow_published_secrets: bool = False
     # Where the worker and the scheduler answer /livez and /readyz. Internal only: nothing
     # routes to it, unlike the API's port, which the web image proxies under /api.
     ops_port: int = Field(default=9110, ge=1, le=65535)
@@ -140,6 +154,30 @@ class Settings(BaseSettings):
         elif self.password_sign_in_emails is not None:
             raise ValueError("password_sign_in_emails needs single sign-on (oidc_issuer) set up")
         return self
+
+    @model_validator(mode="after")
+    def _no_published_secret(self) -> "Settings":
+        if self.allow_published_secrets:
+            return self
+        if self.api_session_secret in PUBLISHED_SESSION_SECRETS:
+            raise ValueError(
+                "api_session_secret is a value published in Ferryman's repository: set a private random one, "
+                "since anyone who knows it can sign in as any user"
+            )
+        keys = {part.strip() for part in (self.secret_key or "").split(",")}
+        if keys & PUBLISHED_SECRET_KEYS:
+            raise ValueError(
+                "secret_key holds a key published in Ferryman's repository: anyone can read what it encrypts. "
+                "Put a private key first and rotate the stored secrets onto it (ferryman-rotate-secrets)"
+            )
+        return self
+
+    def warn_of_published_secrets(self) -> None:
+        if self.allow_published_secrets:
+            log.warning(
+                "FERRYMAN_ALLOW_PUBLISHED_SECRETS is on: this process accepts the session secret and "
+                "encryption key published in Ferryman's repository. For development only."
+            )
 
     @model_validator(mode="after")
     def _heartbeat_inside_stale_threshold(self) -> "Settings":

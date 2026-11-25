@@ -17,6 +17,7 @@ log = logging.getLogger(__name__)
 def main() -> None:
     settings = Settings()
     configure_logging(settings.log_format)
+    settings.warn_of_published_secrets()
     with log_context(worker_id=settings.worker_id):
         _run(settings)
 

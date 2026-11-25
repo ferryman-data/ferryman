@@ -26,13 +26,10 @@ from ferryman.api.routes.roles import router as roles_router
 from ferryman.api.routes.runs import router as runs_router
 from ferryman.api.routes.users import router as users_router
 from ferryman.api.throttle import CONNECTION_CHECKS_PER_MINUTE, KeyRateLimit, LoginThrottle
-from ferryman.config import Settings
+from ferryman.config import PUBLISHED_SESSION_SECRETS, Settings
 from ferryman.db.session import build_engine, build_session_factory
 from ferryman.ops import database_reachable
 from ferryman.secrets import build_fernet
-
-# Shipped as the default before the API required a configured secret; it is public.
-_PUBLISHED_SECRETS = frozenset({"dev-insecure-change-me"})
 
 # Required on every state-changing request. A cross-site HTML form can't set a custom
 # header, and a cross-origin fetch that sets one needs a CORS preflight this API never
@@ -86,7 +83,9 @@ def create_app(
         frozenset(settings.password_sign_in_emails) if settings.password_sign_in_emails is not None else None
     )
     signing_key = session_secret or settings.api_session_secret
-    if not signing_key or signing_key in _PUBLISHED_SECRETS:
+    # Settings refuses a published secret from the environment; this is for one passed in.
+    published = signing_key in PUBLISHED_SESSION_SECRETS and not settings.allow_published_secrets
+    if not signing_key or published:
         raise RuntimeError(
             "Set FERRYMAN_API_SESSION_SECRET to a private random value: session cookies are "
             "signed with it, and anyone who knows it can sign in as any user."

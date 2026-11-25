@@ -3,6 +3,7 @@ from sqlalchemy import create_engine
 
 from ferryman import VERSION
 from ferryman.api.app import create_app
+from ferryman.config import PUBLISHED_SESSION_SECRETS
 
 
 @pytest.fixture
@@ -18,10 +19,21 @@ def test_refuses_to_start_without_a_session_secret(engine, monkeypatch):
         create_app(engine=engine)
 
 
-def test_refuses_the_old_published_default(engine, monkeypatch):
-    monkeypatch.setenv("FERRYMAN_API_SESSION_SECRET", "dev-insecure-change-me")
-    with pytest.raises(RuntimeError, match="FERRYMAN_API_SESSION_SECRET"):
+@pytest.mark.parametrize("secret", sorted(PUBLISHED_SESSION_SECRETS))
+def test_refuses_a_published_session_secret(engine, monkeypatch, secret):
+    # From the environment, Settings refuses it (tests/test_config.py); passed in, the app does.
+    monkeypatch.setenv("FERRYMAN_API_SESSION_SECRET", secret)
+    with pytest.raises(ValueError, match="api_session_secret"):
         create_app(engine=engine)
+    monkeypatch.setenv("FERRYMAN_API_SESSION_SECRET", "a-real-deployment-secret")
+    with pytest.raises(RuntimeError, match="FERRYMAN_API_SESSION_SECRET"):
+        create_app(engine=engine, session_secret=secret)
+
+
+def test_the_development_flag_starts_the_api_with_a_published_secret(engine, monkeypatch):
+    monkeypatch.setenv("FERRYMAN_API_SESSION_SECRET", "dev-session-secret-change-me")
+    monkeypatch.setenv("FERRYMAN_ALLOW_PUBLISHED_SECRETS", "true")
+    assert create_app(engine=engine) is not None
 
 
 def test_starts_with_a_configured_secret(engine, monkeypatch):

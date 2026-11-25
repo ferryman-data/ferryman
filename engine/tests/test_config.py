@@ -1,10 +1,13 @@
 import socket
 import traceback
+from pathlib import Path
 
 import pytest
+import yaml
+from cryptography.fernet import Fernet
 from pydantic import ValidationError
 
-from ferryman.config import Settings
+from ferryman.config import PUBLISHED_SECRET_KEYS, PUBLISHED_SESSION_SECRETS, Settings
 
 
 def test_settings_db_url_from_env(monkeypatch):
@@ -301,3 +304,75 @@ def test_single_sign_on_settings_passed_empty_are_unset(monkeypatch):
     monkeypatch.setenv("FERRYMAN_PASSWORD_SIGN_IN_EMAILS", "")
     s = Settings()
     assert not s.oidc_issuer and s.password_sign_in_emails is None
+
+
+# #514: the check held one value, and docker-compose.yml committed another session secret and a
+# Fernet key, so a deployment copied from it started with secrets anyone can read.
+_REPO = Path(__file__).parents[2]
+_SECRET_SETTINGS = {
+    "FERRYMAN_API_SESSION_SECRET": PUBLISHED_SESSION_SECRETS,
+    "FERRYMAN_SECRET_KEY": PUBLISHED_SECRET_KEYS,
+}
+
+
+def _committed(compose: str) -> list[tuple[str, str, dict]]:
+    services = yaml.safe_load((_REPO / compose).read_text())["services"]
+    return [
+        (name, str(value), service["environment"])
+        for service in services.values()
+        if isinstance(service.get("environment"), dict)
+        for name, value in service["environment"].items()
+        if name in _SECRET_SETTINGS
+    ]
+
+
+def test_every_secret_the_development_compose_file_commits_is_refused():
+    committed = _committed("docker-compose.yml")
+    assert {name for name, _, _ in committed} == set(_SECRET_SETTINGS)
+    for name, value, environment in committed:
+        assert value in _SECRET_SETTINGS[name], f"{name} in docker-compose.yml is not in config.PUBLISHED_*"
+        assert environment.get("FERRYMAN_ALLOW_PUBLISHED_SECRETS") == "true"
+
+
+def test_the_release_compose_file_commits_no_secret_and_never_allows_a_published_one():
+    for name, value, environment in _committed("docker-compose.release.yml"):
+        assert value.startswith("${"), name
+        assert "FERRYMAN_ALLOW_PUBLISHED_SECRETS" not in environment
+
+
+@pytest.mark.parametrize("secret", sorted(PUBLISHED_SESSION_SECRETS))
+def test_settings_refuse_a_published_session_secret(monkeypatch, secret):
+    monkeypatch.setenv("FERRYMAN_API_SESSION_SECRET", secret)
+    with pytest.raises(ValidationError, match="api_session_secret is a value published"):
+        Settings()
+
+
+@pytest.mark.parametrize("key", sorted(PUBLISHED_SECRET_KEYS))
+def test_settings_refuse_a_published_secret_key_anywhere_in_the_list(monkeypatch, key):
+    for value in (key, f"{Fernet.generate_key().decode()}, {key}"):
+        monkeypatch.setenv("FERRYMAN_SECRET_KEY", value)
+        with pytest.raises(ValidationError, match="secret_key holds a key published") as refused:
+            Settings()
+        assert key not in str(refused.value)
+
+
+def test_the_development_flag_lets_published_secrets_through_and_says_so(monkeypatch, mocker):
+    monkeypatch.setenv("FERRYMAN_API_SESSION_SECRET", "dev-session-secret-change-me")
+    monkeypatch.setenv("FERRYMAN_SECRET_KEY", next(iter(PUBLISHED_SECRET_KEYS)))
+    monkeypatch.setenv("FERRYMAN_ALLOW_PUBLISHED_SECRETS", "true")
+    log = mocker.patch("ferryman.config.log")
+
+    Settings().warn_of_published_secrets()
+
+    assert "FERRYMAN_ALLOW_PUBLISHED_SECRETS is on" in log.warning.call_args.args[0]
+
+
+def test_private_secrets_start_without_the_flag_and_without_a_warning(monkeypatch, mocker):
+    monkeypatch.setenv("FERRYMAN_API_SESSION_SECRET", "a-real-deployment-secret")
+    monkeypatch.setenv("FERRYMAN_SECRET_KEY", Fernet.generate_key().decode())
+    monkeypatch.delenv("FERRYMAN_ALLOW_PUBLISHED_SECRETS", raising=False)
+    log = mocker.patch("ferryman.config.log")
+
+    Settings().warn_of_published_secrets()
+
+    log.warning.assert_not_called()

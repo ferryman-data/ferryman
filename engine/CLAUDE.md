@@ -417,7 +417,7 @@ SNOWFLAKE_TEST_ACCOUNT=orgname-accountname SNOWFLAKE_TEST_PRIVATE_KEY_B64=... \
   - A cloud's refusal is FAILED and retried, not `CONFIG_ERROR`.
 - **Client address:** `request.client.host` is the client only through uvicorn's proxy headers with `forwarded_allow_ips=Settings.trusted_proxies` (`api/__main__.py`). Never read `X-Forwarded-For` yourself, and never trust `*`.
 - **Sessions:**
-  - The signed cookie has no default secret.
+  - The signed cookie has no default secret. A secret this repository has published (`config.PUBLISHED_SESSION_SECRETS`, `PUBLISHED_SECRET_KEYS`) stops every process in `Settings`, unless `FERRYMAN_ALLOW_PUBLISHED_SECRETS` is on, which only `docker-compose.yml` sets and every entry point warns of (`warn_of_published_secrets`). A secret committed to `docker-compose.yml` goes in those sets: `tests/test_config.py` fails otherwise.
   - Revocation is `users.session_version`.
   - An email is stored and looked up trimmed and lowercase, only through `schemas.Email` and `SignInEmail` (the seed script included).
   - CSRF: `X-Requested-With` on every non-GET request.
