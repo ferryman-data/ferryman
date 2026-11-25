@@ -494,7 +494,7 @@ def parse_account(config: dict) -> str:
     # Checked here as well as in config_schema: /test connects a stored config without
     # re-validating it, and the name becomes the host every request goes to.
     account = str(config.get("account", ""))
-    if not cloud.STORAGE_ACCOUNT.match(account):
+    if not cloud.STORAGE_ACCOUNT.fullmatch(account):
         raise PipelineConfigError("account must be a storage account's name: 3 to 24 lowercase letters and digits")
     return account
 

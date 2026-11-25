@@ -307,6 +307,7 @@ BLOB = {"account": "contosodata", "container": "landing"}
         (BLOB, None),
         ({**BLOB, "account": "evil.example.com/x"}, "storage account's name"),
         ({**BLOB, "account": "Contoso"}, "storage account's name"),
+        ({**BLOB, "account": "contosodata\n"}, "storage account's name"),
         ({"container": "landing"}, "storage account's name"),
     ],
 )
@@ -336,6 +337,7 @@ COSMOS = {"account": "contoso-orders", "database": "sales"}
         ({**COSMOS, "account": "evil.example.com/x"}, "Cosmos DB account's name"),
         ({**COSMOS, "account": "Contoso"}, "Cosmos DB account's name"),
         ({**COSMOS, "account": "-contoso"}, "Cosmos DB account's name"),
+        ({**COSMOS, "account": "contoso-orders\n"}, "Cosmos DB account's name"),
         ({"database": "sales"}, "Cosmos DB account's name"),
     ],
 )
@@ -413,6 +415,8 @@ def test_a_token_without_a_readable_expiry_has_none(token):
 def test_s3_takes_only_an_aws_credential_and_a_real_region():
     assert cloud.sign_in_problem(cloud.S3, "aws", {"region": "eu-west-1"}) is None
     assert "AWS region" in cloud.sign_in_problem(cloud.S3, "aws", {"region": "s3.evil.example"})
+    # A pattern's $ also matches before a trailing newline, which would go into the host's name.
+    assert "AWS region" in cloud.sign_in_problem(cloud.S3, "aws", {"region": "eu-west-1\n"})
     assert "can't sign in with an Azure credential" in cloud.sign_in_problem(cloud.S3, "azure", {"region": "eu-west-1"})
 
 
