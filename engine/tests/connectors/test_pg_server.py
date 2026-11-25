@@ -9,7 +9,7 @@ from psycopg2.extras import LogicalReplicationConnection
 
 from ferryman.connectors.destinations.postgres import PostgresDestination
 from ferryman.connectors.endpoints import Endpoint
-from ferryman.connectors.pg_server import check_server
+from ferryman.connectors.pg_server import _identifier, check_server
 from ferryman.connectors.sources.postgres import PostgresSource
 from ferryman.errors import PipelineConfigError
 from tests.conftest import unavailable
@@ -280,10 +280,45 @@ def test_the_check_leaves_no_transaction_open(control_plane, another_server):
 
 def test_a_control_plane_that_cannot_be_reached_fails_the_connect_and_is_retried(monkeypatch, another_server):
     # Never "not the control plane": an OperationalError is FAILED and retried, not CONFIG_ERROR.
+    # The connection just opened is closed: no caller has it yet to close it.
     monkeypatch.setenv("FERRYMAN_DB_URL", "postgresql://u:p@127.0.0.1:1/ferryman")
+    source = PostgresSource()
     with pytest.raises(Exception) as raised:
-        _source(another_server)
+        source.connect(another_server)
     assert not isinstance(raised.value, PipelineConfigError)
+    assert source._conn.closed
+
+
+def _answering(error):
+    conn = MagicMock()
+    conn.cursor.return_value.__enter__.return_value.execute.side_effect = error
+    return conn
+
+
+@pytest.mark.parametrize(
+    "refusal",
+    [psycopg2.errors.InsufficientPrivilege, psycopg2.errors.UndefinedFunction, psycopg2.errors.FeatureNotSupported],
+)
+def test_only_a_server_that_wont_give_its_identifier_is_left_to_the_lock(refusal):
+    conn = _answering(refusal())
+    assert _identifier(conn, replication=False) is None
+    conn.rollback.assert_called_once()
+
+
+@pytest.mark.parametrize("failure", [psycopg2.errors.QueryCanceled, psycopg2.OperationalError])
+def test_an_identifier_query_that_fails_any_other_way_fails_the_check(failure):
+    # Review of #521 (Copilot): taken for "won't tell", a statement timeout on a replica of the
+    # control plane, which no lock finds, let the connection through.
+    with pytest.raises(failure):
+        _identifier(_answering(failure()), replication=False)
+
+
+def test_a_check_that_fails_closes_the_connection_it_was_checking(control_plane, another_server, mocker):
+    conn = psycopg2.connect(**another_server)
+    mocker.patch("ferryman.connectors.pg_server._identifier", side_effect=psycopg2.errors.QueryCanceled())
+    with pytest.raises(psycopg2.errors.QueryCanceled):
+        check_server(conn, _ELSEWHERE)
+    assert conn.closed
 
 
 def test_a_database_that_is_not_postgres_has_no_server_to_ask():

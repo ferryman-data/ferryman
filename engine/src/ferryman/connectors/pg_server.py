@@ -13,6 +13,12 @@ from ferryman.connectors.endpoints import Endpoint, control_plane_refusal
 from ferryman.db.session import POSTGRES_CONNECT_ARGS
 from ferryman.errors import PipelineConfigError
 
+_WONT_TELL = (
+    psycopg2.errors.InsufficientPrivilege,
+    psycopg2.errors.UndefinedFunction,
+    psycopg2.errors.FeatureNotSupported,
+)
+
 
 def check_server(conn: Any, endpoint: Endpoint, *, destination: bool = False, replication: bool = False) -> Endpoint:
     # check_endpoint compares addresses, and Ferryman's own server reached by another route (a
@@ -22,7 +28,14 @@ def check_server(conn: Any, endpoint: Endpoint, *, destination: bool = False, re
     settings = Settings()
     if make_url(settings.db_url).get_backend_name() != "postgresql" or endpoint.control_plane:
         return endpoint
-    if not _same_server(conn, settings.db_url, replication):
+    try:
+        same = _same_server(conn, settings.db_url, replication)
+    except BaseException:
+        # No caller has the connection yet to close it: a connector that failed to connect is
+        # never handed on, and the replication connection's own cleanup starts after this.
+        conn.close()
+        raise
+    if not same:
         return endpoint
     if destination and settings.allow_control_plane_destination:
         return Endpoint(endpoint.address, control_plane=True)
@@ -73,8 +86,6 @@ def _hold(conn: Any, key: int, replication: bool) -> bool:
             # A server without advisory locks is not PostgreSQL itself, so not Ferryman's.
             return False
         except psycopg2.errors.InsufficientPrivilege:
-            _end(conn, replication)
-            conn.close()
             raise PipelineConfigError(
                 "this role may not call pg_advisory_xact_lock, which Ferryman uses to tell this server "
                 "from its own; grant it EXECUTE on pg_catalog.pg_advisory_xact_lock(bigint)"
@@ -103,8 +114,10 @@ def _sees(own: Any, key: int) -> bool:
 
 
 def _identifier(conn: Any, replication: bool) -> int | None:
-    # None when the server won't say (a managed service may keep pg_control_system() from a
-    # plain role): the lock has already answered for it. A connection that is gone still raises.
+    # None only when the server says it won't tell (a managed service may keep
+    # pg_control_system() from a plain role, or not have it): the lock has already answered for
+    # it. Any other failure (a timeout, a cancel, a lost connection) raises and fails the check:
+    # taken for "won't tell", it let a replica through for as long as the query kept failing.
     try:
         with conn.cursor() as cur:
             if replication:
@@ -112,11 +125,10 @@ def _identifier(conn: Any, replication: bool) -> int | None:
             else:
                 cur.execute("SELECT system_identifier FROM pg_catalog.pg_control_system()")
             (identifier, *_) = cur.fetchone()
-        return int(identifier)
-    except psycopg2.Error:
-        if conn.closed:
-            raise
-        return None
-    finally:
-        if not replication and not conn.closed:
+    except _WONT_TELL:
+        if not replication:
             conn.rollback()
+        return None
+    if not replication:
+        conn.rollback()
+    return int(identifier)
