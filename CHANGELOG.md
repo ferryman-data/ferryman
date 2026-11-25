@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.41.0](https://github.com/ferryman-data/ferryman/compare/v0.40.1...v0.41.0) (2026-11-25)
+
+
+### ⚠ BREAKING CHANGES
+
+* a deployment whose FERRYMAN_API_SESSION_SECRET or FERRYMAN_SECRET_KEY is the value in the repository's docker-compose.yml no longer starts. Set a private session secret. For the key, put a new one first in FERRYMAN_SECRET_KEY, start with FERRYMAN_ALLOW_PUBLISHED_SECRETS=true, run ferryman-rotate-secrets, then remove the old key and the setting.
+
+### Bug fixes
+
+* refuse a schedule interval shorter than a minute ([716cbe5](https://github.com/ferryman-data/ferryman/commit/716cbe54ccb61222ec3be8f6d25792ac43f53369)), closes [#516](https://github.com/ferryman-data/ferryman/issues/516)
+* refuse an edit that would move a pipeline's route ([1006189](https://github.com/ferryman-data/ferryman/commit/1006189cc616603dd546356e9e2ddec5edcdc17b)), closes [#512](https://github.com/ferryman-data/ferryman/issues/512)
+* refuse the development stack's committed session secret and encryption key ([c925b53](https://github.com/ferryman-data/ferryman/commit/c925b53bb5106ef988d4c9546a47c5eb24eab0ec))
+* serve the API docs pages' scripts, fonts and icon from the API itself ([7aa7295](https://github.com/ferryman-data/ferryman/commit/7aa729581fd49b523f2435a1e4aee817ca4b59f7)), closes [#510](https://github.com/ferryman-data/ferryman/issues/510)
+
+
+### Design
+
+* set only a Data flow figure's numbers in mono, and show a pipeline's lineage columns as tags ([94db9fc](https://github.com/ferryman-data/ferryman/commit/94db9fc0ae0de52733874beccbef5fe915e2a9b2)), closes [#517](https://github.com/ferryman-data/ferryman/issues/517)
+
 ## [0.40.1](https://github.com/ferryman-data/ferryman/compare/v0.40.0...v0.40.1) (2026-11-25)
 
 
