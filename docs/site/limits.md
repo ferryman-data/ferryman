@@ -18,7 +18,7 @@
   - If the rows left to read are an exact multiple of the cap, the backfill's last run reads nothing.
   - A run that must fill a rebuilt column ([when the source's columns change](./connectors.md#when-source-columns-change)) reads the whole table, uncapped.
 - **Amazon S3:**
-  - It is a source only, and is not checked against a real AWS account. The tests run against a stand-in that checks each request's signature as S3 would. Reading a Delta table from S3 is not tested at all: delta-rs makes those requests itself.
+  - It is a source only, and is not checked against a real AWS account. The tests run against a stand-in that checks each request's signature as S3 would, for Ferryman's own requests and for the ones delta-rs makes to read a Delta table.
   - It lists a folder 1,000 files per request, one after another, and has no change feed to find new files by.
   - It reads from `s3.<region>.amazonaws.com` only: no S3-compatible service at another address, and no China or GovCloud region.
 - **Blob Storage folders:**

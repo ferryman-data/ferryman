@@ -1,5 +1,11 @@
 import json
+import shutil
+import subprocess
+import sys
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from types import SimpleNamespace
+from typing import IO, cast
 
 import pytest
 
@@ -222,3 +228,146 @@ def test_bucket_names_are_s3s():
 
     assert all(re.match(s3_client.BUCKET, n) for n in ("abc", "my-bucket.logs", "a1b"))
     assert not any(re.match(s3_client.BUCKET, n) for n in ("ab", "Upper", "-lead", "trail-", "under_score"))
+
+
+# --- Delta tables, read by delta-rs itself over HTTP ----------------------------------------------
+
+
+@pytest.fixture
+def served(s3, mocker, tmp_path):
+    # S3 for delta-rs, which makes its own connections: FakeS3 behind an HTTP server in a process
+    # of its own (s3_server.py), checking delta-rs's signatures as the REST client's are checked.
+    # _delta_location is as the connector builds it but for the endpoint, pointed there.
+    root = tmp_path / "s3"
+    (root / "files" / "data").mkdir(parents=True)
+    started = []
+
+    def start(*options: str) -> None:
+        process = subprocess.Popen(
+            [sys.executable, "-m", "tests.connectors.s3_server", str(root), *options],
+            stdout=subprocess.PIPE,
+            text=True,
+            cwd=Path(__file__).resolve().parents[2],
+        )
+        started.append(process)
+        local = f"127.0.0.1:{int(cast(IO[str], process.stdout).readline())}"
+        location = S3Source._delta_location
+
+        def emulated(self, container, folder):
+            uri, options = location(self, container, folder)
+            assert options["aws_endpoint"] == f"https://{HOST}"
+            return uri, {**options, "aws_endpoint": f"http://{local}", "aws_allow_http": "true"}
+
+        mocker.patch.object(S3Source, "_delta_location", emulated)
+
+    def upload(path, folder):
+        # A table written on the local disk, as its files lie in the bucket: for delta-rs, and
+        # for the REST client's fake, which finds the table by its _delta_log.
+        shutil.copytree(path, root / "files" / "data" / folder, dirs_exist_ok=True)
+        for file in sorted(path.rglob("*")):
+            if file.is_file():
+                s3.put(f"{folder}/{file.relative_to(path).as_posix()}", file.read_bytes(), NOW)
+
+    def requests() -> list[dict]:
+        log = root / "requests"
+        return [json.loads(line)["headers"] for line in log.read_text().splitlines()] if log.exists() else []
+
+    yield SimpleNamespace(start=start, upload=upload, requests=requests)
+    for process in started:
+        process.kill()
+        process.wait()
+
+
+def test_a_delta_table_is_read_by_delta_rs_with_the_connections_key(s3, served, tmp_path):
+    import pyarrow as pa
+    from deltalake import write_deltalake
+
+    write_deltalake(str(tmp_path / "t"), pa.table({"id": [1, 2], "name": ["a", "b"], "seq": [10, 20]}))
+    served.start()
+    served.upload(tmp_path / "t", "lake/orders")
+    source = _source(options={"file_format": "delta"})
+    schema = source.discover("lake/orders")
+    assert schema.columns == {"id": "bigint", "name": "text", "seq": "bigint", "_delta_version": "bigint"}
+    assert schema.cursor_columns == ["id", "name", "seq"]
+    rows = sorted(_rows(source, "lake/orders"), key=lambda r: r["id"])
+    assert rows == [
+        {"id": 1, "name": "a", "seq": 10, "_delta_version": 0},
+        {"id": 2, "name": "b", "seq": 20, "_delta_version": 0},
+    ]
+    # delta-rs listed and read the table itself, every request signed with the key and accepted.
+    made = served.requests()
+    assert made and all(KEY_ID in h["authorization"] for h in made)
+
+
+def test_a_delta_table_is_read_incrementally_by_one_of_its_columns(s3, served, tmp_path):
+    import pyarrow as pa
+    from deltalake import write_deltalake
+
+    write_deltalake(str(tmp_path / "t"), pa.table({"id": [1, 2, 3], "seq": [10, 20, 30]}))
+    served.start()
+    served.upload(tmp_path / "t", "lake/orders")
+    source = _source(options={"file_format": "delta"})
+    state = {"cursor_column": "seq", "cursor_value": 20, "inclusive": False}
+    assert [r["id"] for r in _rows(source, "lake/orders", state)] == [3]
+
+
+def test_a_delta_tables_changes_are_read_from_its_checkpoint(s3, served, tmp_path):
+    import pyarrow as pa
+    from deltalake import DeltaTable, write_deltalake
+
+    path = str(tmp_path / "t")
+    write_deltalake(
+        path,
+        pa.table({"id": pa.array([1, 2], pa.int64()), "name": ["a", "b"]}),
+        configuration={"delta.enableChangeDataFeed": "true"},
+    )
+    served.start()
+    served.upload(tmp_path / "t", "lake/orders")
+    source = _source(options={"file_format": "delta"})
+    assert source.cdc_prerequisite_problems("lake/orders") == []
+    first = list(source.extract("lake/orders", {"checkpoint": None, "key_columns": ["id"]}))
+    assert sorted(r.data["id"] for r in first) == [1, 2] and source.extracted_full_snapshot()
+    assert source.checkpoint() == {"version": 0}
+
+    write_deltalake(path, pa.table({"id": pa.array([3], pa.int64()), "name": ["c"]}), mode="append")
+    DeltaTable(path).delete("id = 1")
+    served.upload(tmp_path / "t", "lake/orders")
+    source = _source(options={"file_format": "delta"})
+    changes = list(source.extract("lake/orders", {"checkpoint": {"version": 0}, "key_columns": ["id"]}))
+    assert sorted((r.operation.value, r.data["id"]) for r in changes) == [("DELETE", 1), ("INSERT", 3)]
+    assert not source.extracted_full_snapshot() and source.checkpoint() == {"version": 2}
+
+
+def test_a_public_buckets_delta_table_is_read_by_delta_rs_unsigned(s3, served, tmp_path):
+    import pyarrow as pa
+    from deltalake import write_deltalake
+
+    s3.public.add("data")
+    write_deltalake(str(tmp_path / "t"), pa.table({"id": [1]}))
+    served.start("--public", "data")
+    served.upload(tmp_path / "t", "lake/orders")
+    source = _source({"region": REGION, "bucket": "data"}, options={"file_format": "delta"})
+    assert [r["id"] for r in _rows(source, "lake/orders")] == [1]
+    made = served.requests()
+    assert made and all("authorization" not in h for h in made)
+
+
+def test_delta_rs_is_given_the_keys_as_renewed_never_the_ones_connect_was_given(s3, served, tmp_path):
+    # A role's keys renewed by the REST client (here, at connect: they were about to expire)
+    # are the ones a table opened afterwards is read with; the old token S3 no longer takes.
+    import pyarrow as pa
+    from deltalake import write_deltalake
+
+    s3.secrets["ASIAROLE"] = "role-secret"
+    s3.expired.add("token-1")
+    write_deltalake(str(tmp_path / "t"), pa.table({"id": [1]}))
+    served.start("--secret", "ASIAROLE=role-secret", "--expired", "token-1")
+    served.upload(tmp_path / "t", "lake/orders")
+    soon = cloud.AwsKeys("ASIAROLE", "role-secret", "token-1", datetime.now(timezone.utc) + timedelta(minutes=1))
+    later = cloud.AwsKeys("ASIAROLE", "role-secret", "token-2", datetime.now(timezone.utc) + timedelta(hours=1))
+    source = _source(
+        {"region": REGION, "bucket": "data"}, options={"file_format": "delta"}, keys=soon, renew=lambda: later
+    )
+    assert source._delta_location("data", "lake/orders")[1]["aws_session_token"] == "token-2"
+    assert [r["id"] for r in _rows(source, "lake/orders")] == [1]
+    assert {h["x-amz-security-token"] for h in served.requests()} == {"token-2"}

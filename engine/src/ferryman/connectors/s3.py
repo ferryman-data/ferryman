@@ -136,6 +136,11 @@ class _S3Service:
     def reaching():
         return reaching(STORE)
 
+    def keys(self) -> cloud.AwsKeys | None:
+        # The keys a request made now is signed with, renewed first when they are due: what
+        # delta-rs is given as it opens a table.
+        return self._current()
+
     def _current(self, refused: cloud.AwsKeys | None = None) -> cloud.AwsKeys | None:
         # The keys to sign with: new ones once a role's are near their end, or when S3 refused
         # `refused` as expired and no other request has renewed them since.

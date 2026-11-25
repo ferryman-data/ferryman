@@ -37,6 +37,8 @@ class FakeS3:
         self.buckets: dict[str, dict[str, tuple[bytes, datetime, str]]] = {"data": {}}
         self.requests: list[tuple[str, str, dict]] = []
         self.page_size = 1000
+        # The hosts it answers as: S3's own, and a local server's when one serves it (s3_served).
+        self.hosts = {HOST}
         self.now = NOW
         self.secrets = {KEY_ID: KEY_SECRET}
         # Buckets anyone may read unsigned.
@@ -72,7 +74,9 @@ class FakeS3:
         if region != REGION:
             return "AuthorizationHeaderMalformed"
         request = AWSRequest(
-            method=method, url=f"https://{HOST}{url}", headers={name: headers[name] for name in signed.split(";")}
+            method=method,
+            url=f"https://{headers['host']}{url}",
+            headers={name: headers[name] for name in signed.split(";")},
         )
         request.context["timestamp"] = headers["x-amz-date"]
         auth = S3SigV4Auth(Credentials(key_id, self.secrets[key_id], headers.get("x-amz-security-token")), "s3", region)
@@ -81,7 +85,7 @@ class FakeS3:
 
     def urlopen(self, method, url, headers=None, **kwargs):
         headers = {k.lower(): v for k, v in (headers or {}).items()}
-        assert method in ("GET", "HEAD", "DELETE") and headers["host"] == HOST
+        assert method in ("GET", "HEAD", "DELETE") and headers["host"] in self.hosts
         assert kwargs.get("redirect") is False
         self.requests.append((method, url, headers))
         split = urllib.parse.urlsplit(f"https://{HOST}{url}")
@@ -114,7 +118,7 @@ class FakeS3:
             return self._fail(404, "NoSuchBucket")
         files = self.buckets[bucket]
         if not key:
-            assert query["list-type"] == "2" and query["encoding-type"] == "url"
+            assert query["list-type"] == "2"
             return _Response(self._listing(files, query).encode(), date_header)
         if key not in files:
             return _Response(b"", status=404) if method == "HEAD" else self._fail(404, "NoSuchKey")
@@ -130,14 +134,18 @@ class FakeS3:
         if self.on_get:
             self.on_get(key)
         if "range" in headers:
-            start, end = (int(x) for x in headers["range"].removeprefix("bytes=").split("-"))
+            # bytes=a-b, bytes=a- and bytes=-n (the last n), as delta-rs asks for a Parquet footer.
+            first, _, last = headers["range"].removeprefix("bytes=").partition("-")
+            start = int(first) if first else max(0, len(body) - int(last))
+            end = min(int(last), len(body) - 1) if first and last else len(body) - 1
+            out["Content-Range"] = f"bytes {start}-{end}/{len(body)}"
             return _Response(body[start : end + 1], out, status=206)
         return _Response(body, out)
 
     def _listing(self, files: dict, query: dict) -> str:
         def enc(name: str) -> str:
-            # S3's url encoding of a key in a listing: a space is a plus.
-            return escape(urllib.parse.quote_plus(name, safe="/"))
+            # S3's url encoding of a key in a listing, when asked for: a space is a plus.
+            return escape(urllib.parse.quote_plus(name, safe="/") if query.get("encoding-type") == "url" else name)
 
         prefix, delimiter = query.get("prefix", ""), query.get("delimiter")
         after = query.get("continuation-token", query.get("start-after", ""))

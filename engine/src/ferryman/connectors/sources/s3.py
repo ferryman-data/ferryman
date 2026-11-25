@@ -1,3 +1,5 @@
+from typing import cast
+
 from ferryman import cloud
 from ferryman.config import Settings
 from ferryman.connectors.endpoints import check_endpoint
@@ -71,13 +73,12 @@ class S3Source(FolderSource):
     def __init__(self) -> None:
         super().__init__()
         self._region: str = ""
-        self._keys: cloud.AwsKeys | None = None
 
     def connect(self, config: dict) -> None:
         region = parse_region(config)
         keys = self.cloud_keys or parse_keys(config)
         endpoint = check_endpoint(host_of(region), 443)
-        self._region, self._keys = region, keys
+        self._region = region
         self._container = config.get("bucket") or None
         self._concurrency = Settings().blob_read_concurrency
         # A connection for each file fetched ahead, and one for the read's own requests.
@@ -104,6 +105,7 @@ class S3Source(FolderSource):
             raise
 
     def _delta_location(self, container: str, folder: str) -> tuple[str, dict]:
-        # The table's URI and how delta-rs signs in: with the keys this connect was given, which
-        # delta-rs keeps for as long as it has the table open.
-        return f"s3://{container}/{folder}", delta_options(self._region, self._keys)
+        # The table's URI and how delta-rs signs in: with the keys the REST client holds now, never
+        # the ones connect() was given, which a role's renewal has since replaced. delta-rs keeps
+        # them for as long as it has the table open.
+        return f"s3://{container}/{folder}", delta_options(self._region, cast(_S3Service, self._service).keys())
