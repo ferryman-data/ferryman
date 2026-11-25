@@ -1,0 +1,122 @@
+import functools
+import secrets
+from typing import Any
+
+import psycopg2
+import psycopg2.errors
+import sqlalchemy as sa
+from sqlalchemy.engine import make_url
+from sqlalchemy.pool import NullPool
+
+from ferryman.config import Settings
+from ferryman.connectors.endpoints import Endpoint, control_plane_refusal
+from ferryman.db.session import POSTGRES_CONNECT_ARGS
+from ferryman.errors import PipelineConfigError
+
+
+def check_server(conn: Any, endpoint: Endpoint, *, destination: bool = False, replication: bool = False) -> Endpoint:
+    # check_endpoint compares addresses, and Ferryman's own server reached by another route (a
+    # pooler, a published port, a second interface) has another address (#336). So every
+    # PostgreSQL connection is asked, once open and before anything else is sent on it, whether
+    # its server is the control plane's. The connection is closed when it is refused.
+    settings = Settings()
+    if make_url(settings.db_url).get_backend_name() != "postgresql" or endpoint.control_plane:
+        return endpoint
+    if not _same_server(conn, settings.db_url, replication):
+        return endpoint
+    if destination and settings.allow_control_plane_destination:
+        return Endpoint(endpoint.address, control_plane=True)
+    conn.close()
+    raise control_plane_refusal("this connection's server", destination)
+
+
+def _same_server(conn: Any, db_url: str, replication: bool) -> bool:
+    # Two tests. An advisory lock this connection takes is looked for through Ferryman's own:
+    # pg_locks shows every database's, to any role, so seeing it means one server, and the
+    # answer is read on Ferryman's side, where the connection's role decides nothing. A copy of
+    # the control plane (a physical replica, a restored backup) holds the same users and secrets
+    # and shares no locks with it: it is known by the system identifier it was copied with,
+    # where both servers let a plain role read it. Where either doesn't, the lock alone decides.
+    key = secrets.randbits(64) - (1 << 63)
+    own = _engine(db_url).raw_connection()
+    try:
+        held = _hold(conn, key, replication)
+        try:
+            seen = held and _sees(own, key)
+        finally:
+            _end(conn, replication)
+        if seen:
+            return True
+        ours = _identifier(own, replication=False)
+        return ours is not None and ours == _identifier(conn, replication)
+    finally:
+        own.close()
+
+
+@functools.lru_cache(maxsize=4)
+def _engine(db_url: str) -> sa.Engine:
+    # Unpooled: a connector connects from the API's request threads and the worker's run, and
+    # neither should hold a control-plane connection between checks.
+    return sa.create_engine(db_url, poolclass=NullPool, connect_args=POSTGRES_CONNECT_ARGS)
+
+
+def _hold(conn: Any, key: int, replication: bool) -> bool:
+    # Held by a transaction, never the session: behind a pooler in transaction mode a session
+    # lock is taken on whichever server connection ran the statement and kept after it. A
+    # replication connection has no transaction until it is told to begin one.
+    with conn.cursor() as cur:
+        if replication:
+            cur.execute("BEGIN")
+        try:
+            cur.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (key,))
+        except psycopg2.errors.UndefinedFunction:
+            # A server without advisory locks is not PostgreSQL itself, so not Ferryman's.
+            return False
+        except psycopg2.errors.InsufficientPrivilege:
+            _end(conn, replication)
+            conn.close()
+            raise PipelineConfigError(
+                "this role may not call pg_advisory_xact_lock, which Ferryman uses to tell this server "
+                "from its own; grant it EXECUTE on pg_catalog.pg_advisory_xact_lock(bigint)"
+            ) from None
+    return True
+
+
+def _end(conn: Any, replication: bool) -> None:
+    if replication:
+        with conn.cursor() as cur:
+            cur.execute("ROLLBACK")
+    else:
+        conn.rollback()
+
+
+def _sees(own: Any, key: int) -> bool:
+    with own.cursor() as cur:
+        cur.execute(
+            "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_locks WHERE locktype = 'advisory' "
+            "AND classid::bigint = %s AND objid::bigint = %s AND objsubid = 1)",
+            ((key >> 32) & 0xFFFFFFFF, key & 0xFFFFFFFF),
+        )
+        (seen,) = cur.fetchone()
+    own.rollback()
+    return bool(seen)
+
+
+def _identifier(conn: Any, replication: bool) -> int | None:
+    # None when the server won't say (a managed service may keep pg_control_system() from a
+    # plain role): the lock has already answered for it. A connection that is gone still raises.
+    try:
+        with conn.cursor() as cur:
+            if replication:
+                cur.execute("IDENTIFY_SYSTEM")
+            else:
+                cur.execute("SELECT system_identifier FROM pg_catalog.pg_control_system()")
+            (identifier, *_) = cur.fetchone()
+        return int(identifier)
+    except psycopg2.Error:
+        if conn.closed:
+            raise
+        return None
+    finally:
+        if not replication and not conn.closed:
+            conn.rollback()

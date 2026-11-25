@@ -16,7 +16,7 @@ Ferryman stores passwords encrypted and never shows them again. Once you change 
 
 Leave a connection's schema empty to choose one per pipeline in the wizard, or set it to fix every pipeline on that connection to that schema. For a connection that is both, the schema fixes where pipelines read and where they write, so leave it empty to read from one schema and write to another.
 
-Ferryman refuses to read from its own database. It also refuses to connect to link-local addresses and the other addresses cloud platforms keep for their own services (cloud metadata).
+Ferryman refuses to read from its own database server, by whatever address or pooler a connection reaches it, and from a replica of it. It also refuses to connect to link-local addresses and the other addresses cloud platforms keep for their own services (cloud metadata).
 
 When you change where a connection points (another server, database, schema or container), every pipeline the change moves restarts from the beginning, because what it read so far came from the old place. Pipelines that read everything every run (`FULL_LOAD`) carry on as before. The change needs the right to edit pipelines. You can't save it while a pipeline it moves has a run in progress, whatever that pipeline's read strategy. Wait for the run or cancel it, then save again. A retry waiting out its backoff is canceled instead. Ferryman also refuses the change when a pipeline would then write a table another pipeline writes, or the table it reads.
 

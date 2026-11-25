@@ -101,3 +101,11 @@ def dest_config(session, tenant) -> Connection:
     session.commit()
     session.refresh(dc)
     return dc
+
+
+@pytest.fixture(autouse=True)
+def _no_control_plane_server(monkeypatch):
+    # Unset, FERRYMAN_DB_URL names a PostgreSQL on localhost, and every PostgreSQL connector
+    # asks that server whether it is the one just connected to (pg_server.check_server). A
+    # SQLite control plane has no server to ask. A test of the guard names its own.
+    monkeypatch.setenv("FERRYMAN_DB_URL", "sqlite://")
