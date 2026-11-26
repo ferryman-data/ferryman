@@ -43,9 +43,6 @@
             "context": "azure-sql"
           },
           {
-            "context": "snowflake"
-          },
-          {
             "context": "images"
           },
           {
