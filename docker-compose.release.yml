@@ -18,9 +18,6 @@ x-engine-env: &engine-env
   # Read by the API, the workers and the scheduler alike, so it lives here.
   FERRYMAN_SECRET_KEY: ${FERRYMAN_SECRET_KEY:?set FERRYMAN_SECRET_KEY in .env}
 
-# The four images are published for linux/amd64 only (#306), so each names it: on an arm64
-# machine (Apple Silicon) Docker then runs them under emulation, where it otherwise finds no
-# image at all. Remove the lines when the images are published for arm64 too.
 services:
   db:
     image: postgres:16-alpine
@@ -40,7 +37,6 @@ services:
   # after FERRYMAN_VERSION changes, that is the upgrade's migration.
   migrate:
     image: ghcr.io/ferryman-data/ferryman-api:${FERRYMAN_VERSION:?set FERRYMAN_VERSION in .env, as X.Y.Z}
-    platform: linux/amd64
     command: alembic upgrade head
     environment:
       <<: *engine-env
@@ -54,7 +50,6 @@ services:
   # exists, so take the variables out of .env after the first start: they are passwords.
   seed:
     image: ghcr.io/ferryman-data/ferryman-api:${FERRYMAN_VERSION:?set FERRYMAN_VERSION in .env, as X.Y.Z}
-    platform: linux/amd64
     command:
       - sh
       - -c
@@ -76,7 +71,6 @@ services:
 
   api:
     image: ghcr.io/ferryman-data/ferryman-api:${FERRYMAN_VERSION:?set FERRYMAN_VERSION in .env, as X.Y.Z}
-    platform: linux/amd64
     restart: unless-stopped
     environment:
       <<: *engine-env
@@ -102,7 +96,6 @@ services:
 
   worker:
     image: ghcr.io/ferryman-data/ferryman-worker:${FERRYMAN_VERSION:?set FERRYMAN_VERSION in .env, as X.Y.Z}
-    platform: linux/amd64
     restart: unless-stopped
     # SIGTERM hands an extracting run back to the queue at the next batch; a merge already
     # under way can't be interrupted, so give it time to finish before SIGKILL.
@@ -115,7 +108,6 @@ services:
 
   scheduler:
     image: ghcr.io/ferryman-data/ferryman-scheduler:${FERRYMAN_VERSION:?set FERRYMAN_VERSION in .env, as X.Y.Z}
-    platform: linux/amd64
     restart: unless-stopped
     environment:
       <<: *engine-env
@@ -127,7 +119,6 @@ services:
 
   web:
     image: ghcr.io/ferryman-data/ferryman-web:${FERRYMAN_VERSION:?set FERRYMAN_VERSION in .env, as X.Y.Z}
-    platform: linux/amd64
     restart: unless-stopped
     environment:
       API_UPSTREAM: http://api:8000

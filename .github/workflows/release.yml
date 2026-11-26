@@ -183,11 +183,13 @@ jobs:
           exit 1
 
   images:
-    # The four images a deployment runs, each pushed as X.Y.Z from the release's tag.
+    # The four images a deployment runs, each pushed as X.Y.Z from the release's tag, for
+    # linux/amd64 and linux/arm64 under one name. The arm64 half is built under emulation (QEMU),
+    # which is why this job has longer than CI's builds.
     needs: [release, ci]
     if: ${{ !cancelled() && needs.ci.result == 'success' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     permissions:
       contents: read
       packages: write
@@ -203,6 +205,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.release.outputs.tag }}
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -221,19 +226,25 @@ jobs:
           context: ${{ matrix.context }}
           file: ${{ matrix.file }}
           target: ${{ matrix.target }}
+          platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          # The layers CI built for this commit on master, under the same names (the engine's
-          # three; CI builds the web image without this cache).
-          cache-from: type=gha,scope=${{ matrix.image }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.image }},ignore-error=true
+          # The amd64 layers CI built for this commit on master (the engine's three; CI builds
+          # the web image without this cache), and both platforms' from the last release. The
+          # release writes a scope of its own: CI's next run would replace a shared one with
+          # amd64 alone.
+          cache-from: |
+            type=gha,scope=${{ matrix.image }}
+            type=gha,scope=${{ matrix.image }}-release
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}-release,ignore-error=true
           # The web image's last stage is built anew every time: its `apk upgrade` brings what is
           # fixed that day, and a cached layer of it holds the packages of the day it was built.
           no-cache-filters: ${{ matrix.target }}
 
   scan:
-    # Each published image against the known vulnerabilities in what it holds (Grype). It fails
+    # Each published image, as linux/amd64, against the known vulnerabilities in what it holds
+    # (Grype). It fails
     # on one rated high or critical that has a fix, and nothing waits for it: the images are
     # already pushed, and a red job here says to release again on a newer base or dependency.
     needs: [release, images]

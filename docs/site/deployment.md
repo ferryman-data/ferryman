@@ -44,7 +44,7 @@ FERRYMAN_PUBLIC_URL=https://ferryman.example.com
 |---|---|
 | `FERRYMAN_VERSION` | The release to run, as `X.Y.Z`. The newest is on the [releases page](https://github.com/ferryman-data/ferryman/releases). All four images use it. |
 | `POSTGRES_PASSWORD` | The password of the Postgres the file starts. It goes into `FERRYMAN_DB_URL`, so use letters and digits only (`openssl rand -hex 24`). Postgres reads it only when the volume is first created. |
-| `FERRYMAN_SECRET_KEY` | A Fernet key: `docker run --rm --platform linux/amd64 ghcr.io/ferryman-data/ferryman-api:X.Y.Z python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`. Keep a copy somewhere else. Without it, the stored connection passwords can't be read. |
+| `FERRYMAN_SECRET_KEY` | A Fernet key: `docker run --rm ghcr.io/ferryman-data/ferryman-api:X.Y.Z python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`. Keep a copy somewhere else. Without it, the stored connection passwords can't be read. |
 | `FERRYMAN_API_SESSION_SECRET` | A private random value (`openssl rand -hex 32`). |
 | `FERRYMAN_PUBLIC_URL` | Optional. Where people open the web app, so alerts link to their pipeline. |
 | `FERRYMAN_HTTP_PORT` | Optional. The port on `127.0.0.1` where the web image is published. The default is `8080`. |
@@ -78,13 +78,12 @@ You still need to take care of the following yourself:
 - **Other settings.** The file passes only the variables above. Add any other [setting](./configuration.md) under `x-engine-env` in your copy, where every engine process reads it.
 - **More workers.** Run `docker compose -f docker-compose.release.yml up -d --scale worker=3`.
 - **Upgrading.** Read the release's **⚠ BREAKING CHANGES**, change `FERRYMAN_VERSION`, and run `up -d` again. The migration runs first, and the rest start only when it has finished.
-- **arm64 machines** (Apple Silicon). The images run under emulation, because they are published for `linux/amd64` only and the file asks for that platform. This is slower, but fine for a trial. In Docker Desktop, turn on Rosetta.
 
 ## Releases and versions
 
 Ferryman has one version for everything: the engine, the API, the web app and the images. It follows [semantic versioning](https://semver.org), tagged `vX.Y.Z`. Before 1.0, a minor release (the middle number, as in 0.**2**.0) may need you to act when you upgrade.
 
-- **Images.** They are built for `linux/amd64` only. Each release publishes `ghcr.io/ferryman-data/ferryman-api`, `-worker`, `-scheduler` and `-web`. Each is tagged `X.Y.Z`, `X.Y` (which follows the latest patch) and `latest` (the newest release). `X.Y` and `latest` move only once all four images of a release are published, so they always name one version. Pin `X.Y.Z` or `X.Y` in a deployment. Each release's page on GitHub lists its four images with their digests and the commands that pull them. Run the same version of all four. The API reports its version in `/api/openapi.json` (`info.version`).
+- **Images.** Each release publishes `ghcr.io/ferryman-data/ferryman-api`, `-worker`, `-scheduler` and `-web`. Each is tagged `X.Y.Z`, `X.Y` (which follows the latest patch) and `latest` (the newest release). `X.Y` and `latest` move only once all four images of a release are published, so they always name one version. Each image is built for `linux/amd64` and `linux/arm64` (AWS Graviton, Apple Silicon) under one name, and Docker pulls the one for its machine. Pin `X.Y.Z` or `X.Y` in a deployment. Each release's page on GitHub lists its four images with their digests and the commands that pull them. Run the same version of all four. The API reports its version in `/api/openapi.json` (`info.version`).
 - **Release notes.** You can read them in the [GitHub Releases](https://github.com/ferryman-data/ferryman/releases) and the [changelog](./changelog.md). They are written from the commits since the last release. Read **⚠ BREAKING CHANGES** before upgrading. It lists the migrations, the new or changed `FERRYMAN_*` settings and the pipeline behavior changes that need you to act.
 - **Upgrading.** Run `alembic upgrade head` from the new API image first (see [What to run](#what-to-run)). Then replace the API, scheduler, workers and web.
 - **Cutting a release** (maintainers). Every merge to `master` updates one open release pull request with the next version and its notes. Merge it when you want to release. That tags the release and publishes the images. Commits must follow [conventional commits](https://www.conventionalcommits.org), because `feat` and `fix` decide the next version. Pull request titles must not follow them. A merge commit carries the pull request's title, so a typed title would list the change twice.
