@@ -1771,7 +1771,6 @@ table.grid td.last-run {
   width: 72px;
 }
 
-/* Status: colored dot + plain text */
 /* Disclosure control for an expandable table row: keyboard-reachable, looks like its content. */
 .row-toggle {
   background: none;
@@ -1782,16 +1781,26 @@ table.grid td.last-run {
   cursor: pointer;
 }
 
-/* Aligned on the text's baseline, the dot centered on its own: aligned on center, the line's
+/* A status is a tinted pill: its color as the words and the dot, on a 12% wash of it. The wash is
+   mixed into --surface, not laid over what is behind, so a pill is one color on a card, a
+   hovered row, the page and the water, and its words keep what they measured: at least 5.09:1
+   in the light theme (--warn) and 5.30:1 in the dark (--danger). A dot beside grey words left
+   a list with no color in it.
+   Aligned on the text's baseline, the dot centered on its own: aligned on center, the line's
    baseline fell on the dot and the label sat 2px below the words beside it. */
 .pill {
+  --pill-tone: var(--text-2);
   display: inline-flex;
   align-items: baseline;
   gap: var(--space-2);
+  padding: calc(var(--space-1) / 2) var(--space-2);
+  border-radius: var(--radius-full);
   font-size: inherit;
   line-height: inherit;
   font-weight: var(--fw-regular);
-  color: var(--text-2);
+  color: var(--pill-tone);
+  background: color-mix(in srgb, var(--pill-tone) 12%, var(--surface));
+  white-space: nowrap;
 }
 .pill::before {
   content: '';
@@ -1799,29 +1808,31 @@ table.grid td.last-run {
   width: 6px;
   height: 6px;
   border-radius: var(--radius-full);
-  background: var(--muted);
+  background: var(--pill-tone);
   flex-shrink: 0;
 }
-.pill.ok::before {
-  background: var(--ok);
+.pill.ok {
+  --pill-tone: var(--ok);
 }
-.pill.fail::before {
-  background: var(--danger);
+.pill.fail {
+  --pill-tone: var(--danger);
 }
-.pill.config::before,
-.pill.warn::before {
-  background: var(--warn);
+.pill.config,
+.pill.warn {
+  --pill-tone: var(--warn);
+}
+.pill.running {
+  --pill-tone: var(--info);
 }
 .pill.running::before {
-  background: var(--info);
   animation: pulse var(--dur-pulse) ease-in-out infinite;
 }
 .pill.canceled {
-  color: var(--muted);
+  --pill-tone: var(--muted);
 }
 /* Waiting its turn (an alert delivery in backoff): the in-flight color without the pulse. */
-.pill.waiting::before {
-  background: var(--info);
+.pill.waiting {
+  --pill-tone: var(--info);
 }
 
 /* Where a run in flight is: one segment per stage, the current one pulsing. */
@@ -1846,12 +1857,12 @@ table.grid td.last-run {
 }
 /* Paused is a deliberate state, not an absent one — warn-colored like the other
    live statuses rather than muted gray. */
-.pill.paused::before {
-  background: var(--warn);
+.pill.paused {
+  --pill-tone: var(--warn);
 }
 /* Disabled is a hard stop — red, distinct from the amber "temporarily paused". */
-.pill.disabled::before {
-  background: var(--danger);
+.pill.disabled {
+  --pill-tone: var(--danger);
 }
 .err-detail {
   margin: 0;
