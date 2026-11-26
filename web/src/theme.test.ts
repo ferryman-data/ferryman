@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, renderHook } from '@testing-library/react'
-import { applyTheme, getTheme, printInLight, useTheme } from './theme'
+import { applyTheme, getTheme, printInLight, showTheme, useTheme } from './theme'
 
 beforeEach(() => {
   localStorage.clear()
@@ -8,9 +8,39 @@ beforeEach(() => {
 })
 afterEach(() => localStorage.clear())
 
+// The system's setting, as the browser answers `(prefers-color-scheme: light)`; jsdom has no
+// matchMedia at all.
+function systemAsks(theme: 'light' | 'dark') {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query === '(prefers-color-scheme: light)' && theme === 'light',
+  }))
+}
+
 describe('getTheme', () => {
-  it('defaults to dark when nothing is stored', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('is dark when nothing is stored and the system can not be asked', () => {
     expect(getTheme()).toBe('dark')
+  })
+
+  it("is the system's theme when nothing is stored", () => {
+    // The app opened dark for everyone, whatever their system asked for.
+    systemAsks('light')
+    expect(getTheme()).toBe('light')
+    systemAsks('dark')
+    expect(getTheme()).toBe('dark')
+  })
+
+  it("keeps the switch's choice over the system's", () => {
+    systemAsks('light')
+    localStorage.setItem('dr-theme', 'dark')
+    expect(getTheme()).toBe('dark')
+  })
+
+  it("is the system's for an unrecognized stored value", () => {
+    systemAsks('light')
+    localStorage.setItem('dr-theme', 'chartreuse')
+    expect(getTheme()).toBe('light')
   })
 
   it('returns light only for the exact stored value', () => {
@@ -21,6 +51,15 @@ describe('getTheme', () => {
   it('falls back to dark for an unrecognized stored value', () => {
     localStorage.setItem('dr-theme', 'chartreuse')
     expect(getTheme()).toBe('dark')
+  })
+})
+
+describe('showTheme', () => {
+  it('stamps the root element and stores nothing', () => {
+    // Stored at load, the system's theme would have stayed after the system's setting changed.
+    showTheme('light')
+    expect(document.documentElement.getAttribute('data-theme')).toBe('light')
+    expect(localStorage.getItem('dr-theme')).toBeNull()
   })
 })
 

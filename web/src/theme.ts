@@ -3,21 +3,44 @@ import { useState } from 'react'
 const KEY = 'dr-theme'
 export type Theme = 'dark' | 'light'
 
-// Storage can throw on every access: a private window, a browser set to block site data, a
-// sandboxed frame. main.tsx reads the theme before it renders anything, so an unguarded read
-// left the page blank. Without storage the theme is the one the page already shows, dark at
-// first, and a change lasts until reload: read as dark again when Layout remounts after a
-// sign-in, the switch offered the theme already on screen.
-export function getTheme(): Theme {
+// What the system asks for, for someone who has chosen nothing here: the app opened dark for
+// everyone, whatever their system said. Dark where it can't be asked (no matchMedia).
+function systemTheme(): Theme {
   try {
-    return localStorage.getItem(KEY) === 'light' ? 'light' : 'dark'
+    return window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'
   } catch {
-    return document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark'
+    return 'dark'
   }
 }
 
-export function applyTheme(theme: Theme): void {
+const isTheme = (value: string | null): value is Theme => value === 'light' || value === 'dark'
+
+// The theme chosen with the switch, and until one is, the system's.
+// Storage can throw on every access: a private window, a browser set to block site data, a
+// sandboxed frame. main.tsx reads the theme before it renders anything, so an unguarded read
+// left the page blank. Without storage the theme is the one the page already shows, the
+// system's at first, and a change lasts until reload: read as the first one again when Layout
+// remounts after a sign-in, the switch offered the theme already on screen.
+export function getTheme(): Theme {
+  try {
+    const stored = localStorage.getItem(KEY)
+    if (isTheme(stored)) return stored
+  } catch {
+    const shown = document.documentElement.getAttribute('data-theme')
+    if (isTheme(shown)) return shown
+  }
+  return systemTheme()
+}
+
+// Shows a theme without storing it: the page's first theme is the system's until the switch
+// is used, and storing it at load would have kept it after the system's setting changed.
+export function showTheme(theme: Theme): void {
   document.documentElement.setAttribute('data-theme', theme)
+}
+
+// The switch's choice: shown, and kept for the next visit.
+export function applyTheme(theme: Theme): void {
+  showTheme(theme)
   try {
     localStorage.setItem(KEY, theme)
   } catch {
