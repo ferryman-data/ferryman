@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.43.0](https://github.com/ferryman-data/ferryman/compare/v0.42.0...v0.43.0) (2026-11-26)
+
+
+### Features
+
+* open in the system's light or dark theme ([0ccd99f](https://github.com/ferryman-data/ferryman/commit/0ccd99f413b1b99a9263d0a8df3dac532a8a6e41))
+
+
+### Design
+
+* fill the light theme's chosen states with the brand's lime ([9ebe739](https://github.com/ferryman-data/ferryman/commit/9ebe73959966bf47f593af4c5baafd2371a5f6bc))
+* lighten the dark theme's secondary and muted text ([53237df](https://github.com/ferryman-data/ferryman/commit/53237df38f706bcc91eefc487a4986814ea5aa12))
+* show a status as a tinted pill ([40716a7](https://github.com/ferryman-data/ferryman/commit/40716a70cb6897141dba2aebb54c25510099ac58))
+* tell the light theme's success from its accent, and its failure from its warning ([5bdf448](https://github.com/ferryman-data/ferryman/commit/5bdf448e4c4ca38fbc576448018dcaa3d40211ca))
+
 ## [0.42.0](https://github.com/ferryman-data/ferryman/compare/v0.41.0...v0.42.0) (2026-11-25)
 
 
