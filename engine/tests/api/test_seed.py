@@ -82,6 +82,25 @@ def test_seed_adds_a_missing_member_to_an_existing_install(api_engine):
     assert _roles(api_engine)[MEMBER[0]] == UserRole.MEMBER
 
 
+def test_seed_without_a_member_creates_only_the_admin(api_engine):
+    with Session(api_engine) as s:
+        created = seed_users(s, ADMIN)
+    assert created == {ADMIN[0]: True}
+    assert _roles(api_engine) == {ADMIN[0]: UserRole.ADMIN}
+
+
+def test_the_member_is_read_only_when_its_variables_are_set(monkeypatch):
+    monkeypatch.delenv("FERRYMAN_SEED_MEMBER_EMAIL", raising=False)
+    monkeypatch.delenv("FERRYMAN_SEED_MEMBER_PASSWORD", raising=False)
+    assert seed._member() is None
+    monkeypatch.setenv("FERRYMAN_SEED_MEMBER_EMAIL", "")
+    monkeypatch.setenv("FERRYMAN_SEED_MEMBER_PASSWORD", "")
+    assert seed._member() is None
+    monkeypatch.setenv("FERRYMAN_SEED_MEMBER_EMAIL", MEMBER[0])
+    monkeypatch.setenv("FERRYMAN_SEED_MEMBER_PASSWORD", MEMBER[1])
+    assert seed._member() == MEMBER
+
+
 @pytest.mark.parametrize(
     "missing",
     [
@@ -94,6 +113,7 @@ def test_seed_adds_a_missing_member_to_an_existing_install(api_engine):
 def test_seed_refuses_to_invent_credentials(monkeypatch, missing):
     # L-33: with env unset it created admin@ferryman.dev / password123, and the script ships
     # in the API image, so one mistaken run in production made a known-password admin.
+    # Half a member is refused too: only both of its variables unset leave it out.
     for var in (
         "FERRYMAN_SEED_EMAIL",
         "FERRYMAN_SEED_PASSWORD",

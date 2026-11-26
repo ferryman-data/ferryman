@@ -3,8 +3,6 @@
 
 You configure the engine with environment variables. Every setting has the `FERRYMAN_` prefix.
 
-Before the rename to Ferryman the prefix was `DATAROUTE_`. Ferryman no longer reads those names. While a `DATAROUTE_*` variable is set, every process and the migrations refuse to start, and they name the variable.
-
 **Required**
 
 | Variable | Default | Notes |

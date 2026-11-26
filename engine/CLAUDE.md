@@ -360,7 +360,7 @@ SNOWFLAKE_TEST_ACCOUNT=orgname-accountname SNOWFLAKE_TEST_PRIVATE_KEY_B64=... \
   - Every send passes `check_url` and `check_endpoint`.
 - Record totals (`api/runs.py:_stats`) count successful runs only, summed by the server.
 - `GET /runs/{run_id}` returns a run as the lists do (`api/runs._serialize_page`): change one shape, change both.
-- `scripts/seed.py` has no default credentials and passes `role` explicitly.
+- `scripts/seed.py` has no default credentials and passes `role` explicitly. The member is optional: both of its variables or neither.
 
 ## API (why: `docs/decisions/api.md`)
 

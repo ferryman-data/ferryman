@@ -228,9 +228,7 @@ Some source columns can't be written whole, because the destination's type holds
 
 On the wizard's **Schedule & review** step, pre-flight lists each such column among those copied, with both types. You have to accept the loss with the switch under the list before you can use **Create pipeline**. The acceptance is saved with the pipeline, with your name and the time, and recorded in the audit log. When the column is in the primary key, the list says so. In that case, two source rows that differ only in what is lost become one row at the destination, and one of them is lost.
 
-A run can find a loss nobody accepted: the source column changed, the pipeline was made through the API without accepting it, or the pipeline is older than this check. The run writes as before, and the pipeline's page lists the columns with **Accept data loss**, for a role that may edit pipelines. An acceptance covers that column, that kind of loss, those two types and whether the column is in the key. A change to any of them is listed again.
-
-A SQL Server destination table made before this release has `datetime2(6)` where the source has seven digits. Its next run widens such a column to `datetime2(7)`. Rows already there keep six digits until a run reads them again, and then they are written with all seven. A key column can't be altered on SQL Server, so it stays at six, its values cut as before, and the run lists it as a loss to accept.
+A run can find a loss nobody accepted: the source column changed or the pipeline was made through the API without accepting it. The run writes as before, and the pipeline's page lists the columns with **Accept data loss**, for a role that may edit pipelines. An acceptance covers that column, that kind of loss, those two types and whether the column is in the key. A change to any of them is listed again.
 
 ## What the options mean
 
@@ -255,7 +253,7 @@ Some combinations assume a complete snapshot that a partial read can't give, so 
 
 Ferryman adds `_extracted_at` to every destination table. It records the read that last wrote the row, which is when the row was first copied or last found changed. A pipeline with `SOFT_DELETE` also has `_deleted_at`, which is `NULL` for live rows, so filter on `_deleted_at IS NULL` downstream.
 
-Under `IGNORE` and `HARD_DELETE`, `_deleted_at` isn't added. A table that already has it (made by an earlier version of Ferryman, or by a pipeline that soft-deleted before) keeps it and the rows it marked, and nothing writes to it again until the pipeline soft-deletes. A source column named `_extracted_at` or `_deleted_at`, or starting with `_dr_`, is refused, whatever the delete strategy.
+Under `IGNORE` and `HARD_DELETE`, `_deleted_at` isn't added. A table that already has it (from a pipeline that soft-deleted before) keeps it and the rows it marked, and nothing writes to it again until the pipeline soft-deletes. A source column named `_extracted_at` or `_deleted_at`, or starting with `_dr_`, is refused, whatever the delete strategy.
 
 Two more columns record lineage. Each is added only for a pipeline that turns it on (the wizard's Behavior step, or Edit):
 

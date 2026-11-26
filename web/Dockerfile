@@ -1,4 +1,6 @@
-FROM node:22-slim@sha256:e9f565d32859f0cbfb52125eafe8be39390f24dac302dc3cdf566e8ba3ab21ee AS build
+# The build stage runs on the machine that builds, whatever platform the image is for: dist/ is
+# static files, the same for each, so the release's arm64 image needs no emulated npm.
+FROM --platform=$BUILDPLATFORM node:22-slim@sha256:e9f565d32859f0cbfb52125eafe8be39390f24dac302dc3cdf566e8ba3ab21ee AS build
 
 WORKDIR /app
 

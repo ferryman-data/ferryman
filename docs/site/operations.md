@@ -40,4 +40,4 @@
 
   When you delete a pipeline, Ferryman drops its slot if it can. So does pointing its connection at another server, which drops the slot on the old one. When the slot stays (the source refused the drop, or couldn't be reached), the response to the delete or the save tells you, and gives the reason. If you remove the last CDC pipeline on a database, check for a leftover `dr_slot_*` slot and drop it with `pg_drop_replication_slot`.
 
-  Ferryman drops only the slots of pipelines it made, so two deployments can read one source database without dropping each other's slots. It doesn't recognize a slot left by a pipeline that was deleted before migration 0033 as its own, so drop that one by hand. A slot is named `dr_slot_` and the pipeline's id without dashes. If that pipeline no longer exists in any deployment that reads the database, the slot is safe to drop.
+  Ferryman drops only the slots of pipelines it made, so two deployments can read one source database without dropping each other's slots. A slot is named `dr_slot_` and the pipeline's id without dashes. If that pipeline no longer exists in any deployment that reads the database, the slot is safe to drop.

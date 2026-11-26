@@ -224,3 +224,12 @@ The reproduction was `DATAROUTE_WORKER_HEARTBEAT_SECONDS=9999 DATAROUTE_SECRET_K
 - **Upgrading:** a deployment running on either published value stops at start until it is given private ones. For the key, put a new one first in `FERRYMAN_SECRET_KEY`, start once with the flag on, run `ferryman-rotate-secrets`, then take the old key and the flag out.
 - **From Copilot's review of #519** (2026-11-25): *the keys were compared as strings,* and Fernet reads `+/` for `-_` and skips characters outside its alphabet, so another spelling of the published key passed. They are compared as the bytes they decode to. *The refusal told the operator to put a private key first and rotate,* which `Settings` refuses while the published key is in the list: it now names `allow_published_secrets`, for the rotation only.
 
+
+## The guide is written for a first installation, and the seed's member is optional (2026-11-26)
+
+- **Decision** (maintainer, #305): the maintainer is the only user so far, so nobody needs to be told how to move from an earlier version. The guide says what Ferryman does now. The changelog and these records keep the history.
+- **Taken out of the guide:** the `DATAROUTE_*` prefix note (Configuration), the `pgdata` volume from before the rename (Running locally), "older than this check" and the `datetime2(6)` tables "made before this release" (Connectors, data loss), "an earlier version of Ferryman" as a source of `_deleted_at` (Connectors), and the slot of a pipeline "deleted before migration 0033" (Operations). The code behind each is unchanged: a `DATAROUTE_*` variable still stops every process.
+- **Kept:** how to upgrade (Deployment), which a first installer needs next.
+- **The SQL Server `sa` password** in `docker-compose.yml` lost the old product name, with no note: an `mssqldata` volume made under the old one needs `docker compose down -v`.
+- **The seed's member is optional:** `FERRYMAN_SEED_MEMBER_EMAIL` and `FERRYMAN_SEED_MEMBER_PASSWORD` both, or neither. A production deployment no longer gets a second account it didn't ask for; development still seeds one. One without the other stops the script, as a missing admin variable does.
+- **The release compose file names no platform:** the images are published for arm64 too (`testing-ci-branching.md`, same date). On an arm64 machine, a `FERRYMAN_VERSION` from before that finds no image.

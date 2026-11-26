@@ -27,18 +27,6 @@ Its ports are published on `127.0.0.1` only, so you can reach the stack from thi
 
 The file sets `FERRYMAN_ALLOW_CONTROL_PLANE_DESTINATION=true`, so a **destination** may write into Ferryman's own database `db` (but never into the schema that holds Ferryman's tables). Delete that line to go back to the default, where Ferryman refuses that destination. Ferryman always refuses to read from `db`.
 
-**A volume from before the rename to Ferryman.** The control-plane database used to be named `dataroute`. Postgres names the database only when its volume is first created, so on an older `pgdata` volume `migrate` fails with `database "ferryman" does not exist`. You can start over with `docker compose down -v`, which deletes the local data. Or you can rename the database before you start the rest:
-
-```bash
-docker compose up -d db
-```
-
-```bash
-docker compose exec db psql -U postgres -c 'ALTER DATABASE dataroute RENAME TO ferryman'
-```
-
-That volume keeps its `@dataroute.dev` users, and the seed adds the `@ferryman.dev` ones beside them.
-
 ## Apps on your machine, database in Docker
 
 Use this for day-to-day development. You need:
@@ -61,7 +49,7 @@ export FERRYMAN_API_SESSION_SECRET=any-private-random-string
 export FERRYMAN_API_SESSION_HTTPS_ONLY=false   # plain http locally
 ```
 
-Create the schema and the first users. The seed script has no default credentials, and it exits unless you set all four variables:
+Create the schema and the first users. The seed script has no default credentials, and it exits unless you set the admin's email and password. The member's two variables are optional: leave both out to create the admin alone.
 
 ```bash
 uv run alembic upgrade head
