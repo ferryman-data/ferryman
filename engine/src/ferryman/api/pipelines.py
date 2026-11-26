@@ -59,6 +59,7 @@ from ferryman.enums import (
 from ferryman.errors import PipelineConfigError
 from ferryman.run_limits import holding
 from ferryman.scheduler.evaluator import upcoming_run
+from ferryman.scheduler.times import same_schedule
 from ferryman.secrets import resolve_stored
 from ferryman.slots import unused_slots
 from ferryman.worker.executor import staging_table_name
@@ -872,9 +873,12 @@ def update_pipeline(session, actor, pipeline_id, payload) -> dict:
         # Its SLA counts from here, not from its last run under another schedule (#252).
         row.sla_since = datetime.now(timezone.utc)
     if schedule_type == ScheduleType.TIME_OF_DAY and (
-        row.schedule_type != schedule_type or patch.get("schedule_config", row.schedule_config) != row.schedule_config
+        row.schedule_type != schedule_type
+        or not same_schedule(patch.get("schedule_config", row.schedule_config), row.schedule_config)
     ):
         # Only set times from here on are run: one added for earlier today is tomorrow's (#430).
+        # The same times sent back in another order, or with every day listed, are no change: the
+        # edit form sends them sorted, and moving the line would drop a run that is overdue.
         row.schedule_since = database_now(session)
     row.schedule_type = schedule_type
     row.primary_key_columns = merged["primary_key_columns"]

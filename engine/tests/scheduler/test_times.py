@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from ferryman.scheduler.times import next_time
+from ferryman.scheduler.times import next_time, same_schedule
 
 
 def _utc(*parts) -> datetime:
@@ -88,3 +88,28 @@ def test_a_time_skipped_at_midnight_is_found_from_the_day_after():
 def test_a_schedule_with_no_times_raises():
     with pytest.raises(ValueError):
         next_time(_config([]), _utc(2026, 1, 1))
+
+
+def test_a_skipped_time_landing_on_the_next_date_does_not_hide_that_dates_earlier_time():
+    # 2026-03-28 in Nuuk: 23:00 to midnight doesn't happen, so 23:30 lands on 00:30 the next
+    # day, after that day's own 00:15.
+    config = _config(["00:15", "23:30"], "America/Nuuk")
+
+    first = next_time(config, _utc(2026, 3, 29, 0, 5))
+
+    assert first == _utc(2026, 3, 29, 1, 15)
+    assert next_time(config, first) == _utc(2026, 3, 29, 1, 30)
+
+
+def test_the_same_times_in_another_order_or_with_every_day_listed_are_the_same_schedule():
+    stored = {
+        "times": ["14:00", "02:00"],
+        "time_zone": "UTC",
+        "days": ["sun", "mon", "tue", "wed", "thu", "fri", "sat"],
+    }
+
+    assert same_schedule(stored, {"times": ["02:00", "14:00"], "time_zone": "UTC"})
+    assert not same_schedule(stored, {"times": ["02:00"], "time_zone": "UTC"})
+    assert not same_schedule(stored, {"times": ["02:00", "14:00"], "time_zone": "Asia/Tokyo"})
+    assert not same_schedule(stored, {"times": ["02:00", "14:00"], "time_zone": "UTC", "days": ["mon"]})
+    assert not same_schedule(None, stored)

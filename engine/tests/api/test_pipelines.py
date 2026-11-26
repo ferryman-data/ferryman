@@ -1040,6 +1040,27 @@ def test_setting_a_timed_schedule_records_when_and_sending_it_back_unchanged_doe
     assert _schedule_since(api_engine, p["id"]) > first
 
 
+def test_a_timed_schedule_sent_back_in_the_forms_order_is_not_a_change(client, user, api_engine):
+    # The edit form sends the times sorted and leaves out `days` for every day. A schedule made
+    # through the API in another order must not count as edited by a rename, which would move
+    # the line and drop a run that is overdue.
+    login(client, user)
+    s, d = _connections(client)
+    p = client.post("/pipelines", json=_payload(s, d)).json()
+    every_day = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"]
+    as_made = {"times": ["14:00", "02:00"], "time_zone": "UTC", "days": every_day}
+    client.patch(f"/pipelines/{p['id']}", json={"schedule_type": "TIME_OF_DAY", "schedule_config": as_made})
+    first = _schedule_since(api_engine, p["id"])
+
+    renamed = client.patch(
+        f"/pipelines/{p['id']}",
+        json={"name": "renamed", "schedule_config": {"times": ["02:00", "14:00"], "time_zone": "UTC"}},
+    )
+
+    assert renamed.status_code == 200, renamed.text
+    assert first is not None and _schedule_since(api_engine, p["id"]) == first
+
+
 def test_a_timed_pipeline_reports_its_next_set_time(client, user):
     login(client, user)
     s, d = _connections(client)
