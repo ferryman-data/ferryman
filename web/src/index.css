@@ -81,9 +81,11 @@
   --hairline: rgba(255, 255, 255, 0.05);
 
   --text: #f3f4f6;
-  --text-2: #aab1bd;
-  /* ≥4.5:1 on --bg, --surface and --surface-2 (WCAG AA); the approved mockups' label color. */
-  --muted: #8791a0;
+  /* Both greys a step lighter than the approved mockups': --muted was 5.43:1 on --surface, which
+     passes WCAG and reads weakly at 11 and 12px (APCA Lc 41, under its Lc 60 for content text;
+     --text-2 was Lc 58). They are now Lc 58 and Lc 72 there, 8.02:1 and 10.29:1. */
+  --text-2: #c2c8d1;
+  --muted: #aab1bd;
 
   /* Chart series, from the data-viz reference palette, validated on --surface in each theme,
      every pair within a chart (lines cross, so any two can meet) and >= 3:1: 1-4 the row
@@ -104,6 +106,12 @@
   --accent-contrast: #0a0b0d;
   --accent-soft: rgba(182, 245, 61, 0.12);
   --accent-line: rgba(182, 245, 61, 0.28);
+  /* A switch that is on: its track and its knob. Here the accent's wash under a lime knob. On
+     the light theme the track is the brand's lime itself, which no text can be there (1.30:1 on
+     white), under a dark knob (15.11:1 on it) and inside the --accent outline, which is what
+     tells the track from the card (6.11:1 on white, 4.69:1 against the lime). */
+  --switch-on: var(--accent-soft);
+  --switch-on-knob: var(--accent);
   /* A text field's fill: the second surface on the dark theme; white on the light one, where a
      grey field on a white card read as disabled. */
   --field-bg: var(--surface-2);
@@ -116,11 +124,13 @@
   --night-border-strong: #2b3644;
   --night-border-control: #667284;
   --night-text: #f3f4f6;
-  --night-text-2: #b3bcc8;
-  --night-muted: #8791a0;
+  --night-text-2: #c2c8d1;
+  --night-muted: #aab1bd;
   --night-accent: #b6f53d;
   --night-accent-soft: rgba(182, 245, 61, 0.12);
   --night-accent-line: rgba(182, 245, 61, 0.28);
+  --night-switch-on: var(--night-accent-soft);
+  --night-switch-on-knob: var(--night-accent);
   /* The status and tag inks on the night: the dark theme's own, since the night is dark in
      both. On --night-bg each is at least 7:1; the light theme's are 2.9 to 3.6:1 there. */
   --night-ok: #5fd6a0;
@@ -139,16 +149,16 @@
      page, which only the card covers, and the same navy at 65% of its saturation behind the
      app's pages, where it sits beside cards, charts and status colors (.app-waves sets --wave-1…3
      to these). Text sits straight on the app's, so every text token keeps 4.5:1 on each layer,
-     its glint and the crest (--muted, the lowest, 4.50:1 on the crest). */
+     its glint and the crest (--danger, the lowest, 5.17:1 on the crest). */
   --wave-1: #07162d;
   --wave-2: #0d1c34;
   --wave-3: #13233b;
   --wave-app-1: #0d1725;
   --wave-app-2: #131d2c;
   --wave-app-3: #192433;
-  /* Light catching each crest but the nearest: --text at 6%, as much as --muted's 4.5:1 allows. */
+  /* Light catching each crest but the nearest: --text at 6% (--danger, the lowest on it, 5.22:1). */
   --wave-glint: rgba(243, 244, 246, 0.06);
-  /* The nearest crest behind pages: the accent's green, as bright as --muted's 4.5:1 allows. */
+  /* The nearest crest behind pages: the accent's green (--danger, the lowest on it, 5.17:1). */
   --wave-crest: #222e0b;
   /* The sign-in page's, which only the card covers: a sage, the accent half greyed and sunk in the
      water, so it is not the lime of the focused field above it. */
@@ -161,7 +171,8 @@
   --brand-water: var(--text-2);
   /* The highlighted row or option (a table row under the pointer, the Select's active option):
      opaque, so a sticky cell matches its row, and light enough that every text token keeps
-     4.5:1 on it (--muted 4.63:1). --accent-soft (12%) left --muted at 4.04:1. */
+     4.5:1 on it (--danger, the lowest, 5.33:1). --accent-soft (12%) leaves --danger at 4.24:1
+     over --surface-2. */
   --highlight: color-mix(in srgb, var(--accent) 7%, var(--surface));
   /* Primary actions are the highest-contrast neutral, not the accent: lime is reserved for
      signal — focus, the active nav item, selection, the brand mark. */
@@ -272,11 +283,17 @@
   --chart-6: #05a873;
   --chart-7: #6250d6;
 
-  --accent: #446d0e; /* ≥4.5:1 on --surface-2; on the --accent-soft tag fill only over --surface, so the tag's ink is --accent-2 */
+  --accent: #446d0e; /* ≥4.5:1 on --surface-2, and on the --accent-soft wash over every surface (4.88:1 on --surface-3) */
   --accent-2: #3f6212;
   --accent-contrast: #ffffff;
-  --accent-soft: rgba(68, 109, 14, 0.1);
+  /* The wash of a chosen card, a chosen preset, the accent tag and selected text: the brand's
+     lime, which the olive ink can't carry. Every text token keeps 4.5:1 on it over --bg,
+     --surface, --surface-2, --surface-3 and --highlight (the lowest --warn on --surface-3,
+     4.86:1; the accent tag's --accent-2 at least 5.66:1). The olive's own 10% wash read as grey. */
+  --accent-soft: rgba(182, 245, 61, 0.28);
   --accent-line: rgba(68, 109, 14, 0.3);
+  --switch-on: #b6f53d;
+  --switch-on-knob: #0a0b0d;
   /* Every text token keeps 4.5:1 on it; at --accent-soft's 10% --ok and --warn fell short. */
   --highlight: color-mix(in srgb, var(--accent) 8%, var(--surface));
 
@@ -284,10 +301,13 @@
   --tag-violet: #5240c0;
   --tag-magenta: #a8306a;
 
-  /* Each ≥4.5:1 on the page's waves, where a status stands under a page's title. */
-  --ok: #127136;
+  /* Each ≥4.5:1 on the page's waves, where a status stands under a page's title. --ok is a teal,
+     told from the olive --accent (the green before it was not), and --danger a deep red, told
+     from --warn by its lightness, which red-green color blindness leaves. A red between this
+     one and --warn's lightness matches --accent for deuteranopia. */
+  --ok: #0a6b58;
   --warn: #9f4a08;
-  --danger: #c01e1e;
+  --danger: #8c1420;
   --info: #03679e;
   --code-bg: #f1f4f8;
   /* Below the white cards on it, as the page is. */
@@ -805,6 +825,8 @@ textarea:disabled {
   --accent-contrast: var(--night-bg);
   --accent-soft: var(--night-accent-soft);
   --accent-line: var(--night-accent-line);
+  --switch-on: var(--night-switch-on);
+  --switch-on-knob: var(--night-switch-on-knob);
   --highlight: color-mix(in srgb, var(--night-accent) 7%, var(--night-bg));
   --brand-ink: var(--night-text);
   --brand-arc: var(--night-accent);
@@ -1768,7 +1790,6 @@ table.grid td.last-run {
   width: 72px;
 }
 
-/* Status: colored dot + plain text */
 /* Disclosure control for an expandable table row: keyboard-reachable, looks like its content. */
 .row-toggle {
   background: none;
@@ -1779,16 +1800,26 @@ table.grid td.last-run {
   cursor: pointer;
 }
 
-/* Aligned on the text's baseline, the dot centered on its own: aligned on center, the line's
+/* A status is a tinted pill: its color as the words and the dot, on a 12% wash of it. The wash is
+   mixed into --surface, not laid over what is behind, so a pill is one color on a card, a
+   hovered row, the page and the water, and its words keep what they measured: at least 5.09:1
+   in the light theme (--warn) and 5.30:1 in the dark (--danger). A dot beside grey words left
+   a list with no color in it.
+   Aligned on the text's baseline, the dot centered on its own: aligned on center, the line's
    baseline fell on the dot and the label sat 2px below the words beside it. */
 .pill {
+  --pill-tone: var(--text-2);
   display: inline-flex;
   align-items: baseline;
   gap: var(--space-2);
+  padding: calc(var(--space-1) / 2) var(--space-2);
+  border-radius: var(--radius-full);
   font-size: inherit;
   line-height: inherit;
   font-weight: var(--fw-regular);
-  color: var(--text-2);
+  color: var(--pill-tone);
+  background: color-mix(in srgb, var(--pill-tone) 12%, var(--surface));
+  white-space: nowrap;
 }
 .pill::before {
   content: '';
@@ -1796,29 +1827,31 @@ table.grid td.last-run {
   width: 6px;
   height: 6px;
   border-radius: var(--radius-full);
-  background: var(--muted);
+  background: var(--pill-tone);
   flex-shrink: 0;
 }
-.pill.ok::before {
-  background: var(--ok);
+.pill.ok {
+  --pill-tone: var(--ok);
 }
-.pill.fail::before {
-  background: var(--danger);
+.pill.fail {
+  --pill-tone: var(--danger);
 }
-.pill.config::before,
-.pill.warn::before {
-  background: var(--warn);
+.pill.config,
+.pill.warn {
+  --pill-tone: var(--warn);
+}
+.pill.running {
+  --pill-tone: var(--info);
 }
 .pill.running::before {
-  background: var(--info);
   animation: pulse var(--dur-pulse) ease-in-out infinite;
 }
 .pill.canceled {
-  color: var(--muted);
+  --pill-tone: var(--muted);
 }
 /* Waiting its turn (an alert delivery in backoff): the in-flight color without the pulse. */
-.pill.waiting::before {
-  background: var(--info);
+.pill.waiting {
+  --pill-tone: var(--info);
 }
 
 /* Where a run in flight is: one segment per stage, the current one pulsing. */
@@ -1843,12 +1876,12 @@ table.grid td.last-run {
 }
 /* Paused is a deliberate state, not an absent one — warn-colored like the other
    live statuses rather than muted gray. */
-.pill.paused::before {
-  background: var(--warn);
+.pill.paused {
+  --pill-tone: var(--warn);
 }
 /* Disabled is a hard stop — red, distinct from the amber "temporarily paused". */
-.pill.disabled::before {
-  background: var(--danger);
+.pill.disabled {
+  --pill-tone: var(--danger);
 }
 .err-detail {
   margin: 0;
@@ -2641,7 +2674,8 @@ input[type='radio'] {
   font-size: var(--fs-sm);
   line-height: var(--lh-sm);
 }
-/* On the chosen card's wash --muted is 3.69:1 in the dark theme (4.04:1 in the picker). */
+/* On the chosen card's wash the stronger grey: --muted was 3.69:1 there in the dark theme
+   before it was lightened (5.45:1 now, 5.96:1 in the picker). */
 .option-card.on .d {
   color: var(--text-2);
 }
@@ -3030,12 +3064,12 @@ table.grid td.reason {
     background var(--t);
 }
 .switch input:checked + .track {
-  background: var(--accent-soft);
+  background: var(--switch-on);
   border-color: var(--accent);
 }
 .switch input:checked + .track .knob {
   transform: translateX(var(--space-4));
-  background: var(--accent);
+  background: var(--switch-on-knob);
 }
 .switch input:focus-visible + .track {
   outline: var(--focus-ring) solid var(--accent);
@@ -3674,7 +3708,8 @@ td.empty .empty-action {
   font-size: var(--fs-sm);
   line-height: var(--lh-sm);
 }
-/* --text-2: --muted on --surface-3 is 4.36:1 in the dark theme. */
+/* --text-2, the stronger grey on a tooltip: --muted on --surface-3 was 4.36:1 in the dark theme
+   before it was lightened (6.45:1 now). */
 .chart-tooltip .when {
   color: var(--text-2);
   margin-bottom: var(--space-1);

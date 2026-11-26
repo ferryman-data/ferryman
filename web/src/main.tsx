@@ -12,9 +12,9 @@ import './index.css'
 import App from './App.tsx'
 import { AuthProvider } from './auth/AuthContext'
 import { ToastProvider } from './toast/ToastContext'
-import { applyTheme, getTheme, printInLight } from './theme'
+import { getTheme, printInLight, showTheme } from './theme'
 
-applyTheme(getTheme()) // set theme before first paint (no flash)
+showTheme(getTheme()) // set theme before first paint (no flash); stored only by the switch
 printInLight()
 
 createRoot(document.getElementById('root')!).render(
