@@ -621,3 +621,17 @@ Issue #106, from the 2026-10-27 audit.
   - rebase a branch begun before a release onto `master` before merging it;
   - if one is already merged, name the version with `Release-As`, which sets the number and nothing else, and write the left-out entries and breaking changes by hand, before merging the release PR, into both `CHANGELOG.md` on its branch and its description, which the GitHub release's notes are made from; last of all, since release-please rewrites both on the next merge to `master`. Not yet done here: 0.34.2's were corrected after it was merged.
 - **Since:** Actions ran again once the organization's billing was put right; `v0.34.2` was tagged and its four images published and scanned by 23:32 UTC (the tag at 23:15), and the release's notes were then replaced with the corrected section.
+
+## Snowflake's tests left CI for a workflow run by hand (2026-11-26)
+
+- **Why:** the `snowflake` job ran against the maintainer's free account, whose credits were about to run out, with no money for more. Asked whether the job had to stay.
+- **Measured:**
+  - CI ran 100 times from 2026-11-23 to 2026-11-26, 25 of them pushes to `master`; the job ran on each that touched `engine/` or the shared files.
+  - One run (45773794550) held the warehouse for 13 minutes 42 seconds of tests.
+  - The warehouse's size and the account's balance were not read: a credit figure would be a guess.
+- **What doing nothing meant:** the job set `FERRYMAN_REQUIRE_SNOWFLAKE`, so an account that doesn't answer fails it. With the credits gone, every pull request touching `engine/` and every push to `master` would fail, and the release workflow publishes nothing from a commit whose CI failed.
+- **Decided** (maintainer): the job leaves `ci.yml` and the ruleset's required checks. `.github/workflows/snowflake.yml` runs the same two suites by hand (`workflow_dispatch`), still failing on a missing secret or account.
+- **What still runs in CI:** the tests in `test_snowflake_destination.py` that need no account (28 of its 50 functions: the type mapping, staged values, key parsing, names, the endpoint check). The `engine` job has the driver from the dev dependencies and no account, so the other 22 and the contract's Snowflake cases skip there.
+- **What is lost:** nothing checks the SQL Snowflake runs (`PUT` and `COPY`, the merge, deletes, schema changes, conversions, cancel) unless someone starts the workflow. There is no emulator in the repository, and none was tried. The Snowflake part of #481 waits for an account as before.
+- **Rejected:** running the job only when Snowflake's files change. Fewer runs, but it still fails once the credits are gone.
+- **The rule** (`CLAUDE.md`): run the workflow before merging a change to the Snowflake destination or to what every destination shares, and say so in the pull request when no account can be had.

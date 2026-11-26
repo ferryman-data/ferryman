@@ -25,7 +25,6 @@ jobs:
     outputs:
       engine: ${{ steps.paths.outputs.engine }}
       azure_sql: ${{ steps.paths.outputs.azure_sql }}
-      snowflake: ${{ steps.paths.outputs.snowflake }}
       images: ${{ steps.paths.outputs.images }}
       web: ${{ steps.paths.outputs.web }}
       docs: ${{ steps.paths.outputs.docs }}
@@ -36,7 +35,7 @@ jobs:
           fetch-depth: 2
       - id: paths
         run: |
-          jobs="engine azure_sql snowflake images web docs e2e"
+          jobs="engine azure_sql images web docs e2e"
           if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
             for job in $jobs; do echo "$job=true" >> "$GITHUB_OUTPUT"; done
             exit 0
@@ -53,7 +52,6 @@ jobs:
             # and release-please's files.
             echo "engine=$(matches '^engine/|^web/src/.*\.contract\.json$|^web/package(-lock)?\.json$|^\.release-please-manifest\.json$|^release-please-config\.json$')"
             echo "azure_sql=$(matches '^engine/')"
-            echo "snowflake=$(matches '^engine/')"
             echo "images=$(matches '^engine/')"
             echo "web=$(matches '^web/')"
             echo "docs=$(matches '^docs/site/|^CHANGELOG\.md$|^engine/pyproject\.toml$')"
@@ -163,36 +161,6 @@ jobs:
           ferryman-worker:ci
           uv run --locked --extra azuresql pytest tests/connectors/test_destination_contract.py
           tests/connectors/test_source_contract.py -k azuresql -q -rs
-
-  # Snowflake has no container: its suites (the destination's file and the contract's cases) run
-  # against a real account, signed in by key pair from the repository's secrets, each test in a
-  # schema of its own. A pull request from a fork gets no secrets, so the job skips there; anywhere
-  # else a missing secret fails it (FERRYMAN_REQUIRE_SNOWFLAKE).
-  snowflake:
-    needs: changes
-    if: >-
-      ${{ !cancelled() && needs.changes.outputs.snowflake != 'false'
-      && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    defaults:
-      run:
-        working-directory: engine
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
-        with:
-          version: "0.11.29"
-          enable-cache: true
-          cache-dependency-glob: engine/uv.lock
-      - run: uv sync --locked --extra snowflake
-      - run: >-
-          uv run --locked --extra snowflake pytest tests/connectors/test_snowflake_destination.py
-          tests/connectors/test_destination_contract.py -k snowflake -q -rs
-        env:
-          FERRYMAN_REQUIRE_SNOWFLAKE: "1"
-          SNOWFLAKE_TEST_ACCOUNT: ${{ secrets.SNOWFLAKE_TEST_ACCOUNT }}
-          SNOWFLAKE_TEST_PRIVATE_KEY_B64: ${{ secrets.SNOWFLAKE_TEST_PRIVATE_KEY_B64 }}
 
   images:
     needs: changes

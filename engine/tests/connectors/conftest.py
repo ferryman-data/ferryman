@@ -283,7 +283,7 @@ def snowflake_config(mocker):
     # A real account, since Snowflake has no container: the private key (base64 of its PEM, or the
     # PEM's own base64 body, which the connector takes as it is) and
     # the account come from the environment, never the repository. Each test writes a schema of
-    # its own, dropped after. CI sets them in the snowflake job, with FERRYMAN_REQUIRE_SNOWFLAKE.
+    # its own, dropped after. The Snowflake workflow (run by hand) sets them, with FERRYMAN_REQUIRE_SNOWFLAKE.
     # The endpoint check is patched out, as the Cosmos DB tests do (a sandbox behind a proxy can't
     # resolve the account's host); test_snowflake_destination.py tests that connect() makes it.
     import os

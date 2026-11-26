@@ -1,0 +1,35 @@
+name: Snowflake
+
+# The Snowflake destination against a real account, by hand only (2026-11-26): Snowflake has no
+# container, and an account's credits are spent by every run. Its suites are the destination's
+# file and the contract's cases, each test in a schema of its own, signed in by key pair from the
+# repository's secrets; a missing secret or an account that doesn't answer fails the run
+# (FERRYMAN_REQUIRE_SNOWFLAKE). CI's engine job runs the tests that need no account and skips these.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  snowflake:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: engine
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: "0.11.29"
+          enable-cache: true
+          cache-dependency-glob: engine/uv.lock
+      - run: uv sync --locked --extra snowflake
+      - run: >-
+          uv run --locked --extra snowflake pytest tests/connectors/test_snowflake_destination.py
+          tests/connectors/test_destination_contract.py -k snowflake -q -rs
+        env:
+          FERRYMAN_REQUIRE_SNOWFLAKE: "1"
+          SNOWFLAKE_TEST_ACCOUNT: ${{ secrets.SNOWFLAKE_TEST_ACCOUNT }}
+          SNOWFLAKE_TEST_PRIVATE_KEY_B64: ${{ secrets.SNOWFLAKE_TEST_PRIVATE_KEY_B64 }}
