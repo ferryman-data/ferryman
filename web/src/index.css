@@ -284,10 +284,13 @@
   --tag-violet: #5240c0;
   --tag-magenta: #a8306a;
 
-  /* Each ≥4.5:1 on the page's waves, where a status stands under a page's title. */
-  --ok: #127136;
+  /* Each ≥4.5:1 on the page's waves, where a status stands under a page's title. --ok is a teal,
+     told from the olive --accent (the green before it was not), and --danger a deep red, told
+     from --warn by its lightness, which red-green color blindness leaves. A red between this
+     one and --warn's lightness matches --accent for deuteranopia. */
+  --ok: #0a6b58;
   --warn: #9f4a08;
-  --danger: #c01e1e;
+  --danger: #8c1420;
   --info: #03679e;
   --code-bg: #f1f4f8;
   /* Below the white cards on it, as the page is. */
