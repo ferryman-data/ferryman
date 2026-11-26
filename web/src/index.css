@@ -104,6 +104,12 @@
   --accent-contrast: #0a0b0d;
   --accent-soft: rgba(182, 245, 61, 0.12);
   --accent-line: rgba(182, 245, 61, 0.28);
+  /* A switch that is on: its track and its knob. Here the accent's wash under a lime knob. On
+     the light theme the track is the brand's lime itself, which no text can be there (1.30:1 on
+     white), under a dark knob (15.11:1 on it) and inside the --accent outline, which is what
+     tells the track from the card (6.11:1 on white, 4.69:1 against the lime). */
+  --switch-on: var(--accent-soft);
+  --switch-on-knob: var(--accent);
   /* A text field's fill: the second surface on the dark theme; white on the light one, where a
      grey field on a white card read as disabled. */
   --field-bg: var(--surface-2);
@@ -121,6 +127,8 @@
   --night-accent: #b6f53d;
   --night-accent-soft: rgba(182, 245, 61, 0.12);
   --night-accent-line: rgba(182, 245, 61, 0.28);
+  --night-switch-on: var(--night-accent-soft);
+  --night-switch-on-knob: var(--night-accent);
   /* The status and tag inks on the night: the dark theme's own, since the night is dark in
      both. On --night-bg each is at least 7:1; the light theme's are 2.9 to 3.6:1 there. */
   --night-ok: #5fd6a0;
@@ -272,11 +280,17 @@
   --chart-6: #05a873;
   --chart-7: #6250d6;
 
-  --accent: #446d0e; /* ≥4.5:1 on --surface-2; on the --accent-soft tag fill only over --surface, so the tag's ink is --accent-2 */
+  --accent: #446d0e; /* ≥4.5:1 on --surface-2, and on the --accent-soft wash over every surface (4.88:1 on --surface-3) */
   --accent-2: #3f6212;
   --accent-contrast: #ffffff;
-  --accent-soft: rgba(68, 109, 14, 0.1);
+  /* The wash of a chosen card, a chosen preset, the accent tag and selected text: the brand's
+     lime, which the olive ink can't carry. Every text token keeps 4.5:1 on it over --bg,
+     --surface, --surface-2, --surface-3 and --highlight (the lowest --warn on --surface-3,
+     4.86:1; the accent tag's --accent-2 at least 5.66:1). The olive's own 10% wash read as grey. */
+  --accent-soft: rgba(182, 245, 61, 0.28);
   --accent-line: rgba(68, 109, 14, 0.3);
+  --switch-on: #b6f53d;
+  --switch-on-knob: #0a0b0d;
   /* Every text token keeps 4.5:1 on it; at --accent-soft's 10% --ok and --warn fell short. */
   --highlight: color-mix(in srgb, var(--accent) 8%, var(--surface));
 
@@ -808,6 +822,8 @@ textarea:disabled {
   --accent-contrast: var(--night-bg);
   --accent-soft: var(--night-accent-soft);
   --accent-line: var(--night-accent-line);
+  --switch-on: var(--night-switch-on);
+  --switch-on-knob: var(--night-switch-on-knob);
   --highlight: color-mix(in srgb, var(--night-accent) 7%, var(--night-bg));
   --brand-ink: var(--night-text);
   --brand-arc: var(--night-accent);
@@ -3044,12 +3060,12 @@ table.grid td.reason {
     background var(--t);
 }
 .switch input:checked + .track {
-  background: var(--accent-soft);
+  background: var(--switch-on);
   border-color: var(--accent);
 }
 .switch input:checked + .track .knob {
   transform: translateX(var(--space-4));
-  background: var(--accent);
+  background: var(--switch-on-knob);
 }
 .switch input:focus-visible + .track {
   outline: var(--focus-ring) solid var(--accent);
