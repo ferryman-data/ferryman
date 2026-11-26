@@ -48,10 +48,10 @@ services:
       db:
         condition: service_healthy
 
-  # The first users: one organization, an admin and a member. Runs on every `up`, after the
-  # migration, once .env has the four FERRYMAN_SEED_* variables, and does nothing without
-  # them. It never changes an account that exists, so take the variables out of .env after
-  # the first start: they are passwords.
+  # The first users: one organization, its admin and, when .env names one, a member. Runs on
+  # every `up`, after the migration, once .env has FERRYMAN_SEED_EMAIL and
+  # FERRYMAN_SEED_PASSWORD, and does nothing without them. It never changes an account that
+  # exists, so take the variables out of .env after the first start: they are passwords.
   seed:
     image: ghcr.io/ferryman-data/ferryman-api:${FERRYMAN_VERSION:?set FERRYMAN_VERSION in .env, as X.Y.Z}
     platform: linux/amd64

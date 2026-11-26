@@ -22,7 +22,7 @@ The images run as an unprivileged user (uid 10001). Each one starts its process 
 1. Provision Postgres and set `FERRYMAN_DB_URL` for every process.
 2. Generate `FERRYMAN_SECRET_KEY` and `FERRYMAN_API_SESSION_SECRET` and keep them in your secret manager.
 3. Run `alembic upgrade head` from the API image.
-4. Create the first users with `python scripts/seed.py` from the API image. Pass it the four `FERRYMAN_SEED_*` variables shown in [Running locally](./running-locally.md#apps-on-your-machine-database-in-docker). It creates one organization, an admin and a member, and you can safely run it again. Do not set `FERRYMAN_DEMO_DB_URL` outside development.
+4. Create the first users with `python scripts/seed.py` from the API image. Pass it the `FERRYMAN_SEED_*` variables shown in [Running locally](./running-locally.md#apps-on-your-machine-database-in-docker). It creates one organization and its admin, and a member too when you name one, and you can safely run it again. Do not set `FERRYMAN_DEMO_DB_URL` outside development.
 5. Start the API, the scheduler and at least one worker.
 6. Run the web image, and put TLS in front of it.
 
@@ -49,11 +49,16 @@ FERRYMAN_PUBLIC_URL=https://ferryman.example.com
 | `FERRYMAN_PUBLIC_URL` | Optional. Where people open the web app, so alerts link to their pipeline. |
 | `FERRYMAN_HTTP_PORT` | Optional. The port on `127.0.0.1` where the web image is published. The default is `8080`. |
 
-For the first start, add the sign-ins of the first users to `.env` too. After the migration, the stack uses them to create one organization, an admin and a member:
+For the first start, add the sign-ins of the first users to `.env` too. After the migration, the stack uses them to create one organization and its admin:
 
 ```bash
 FERRYMAN_SEED_EMAIL=admin@example.com
 FERRYMAN_SEED_PASSWORD=
+```
+
+To create a member as well (an account without an admin's rights), add both of its lines. One without the other stops the seed.
+
+```bash
 FERRYMAN_SEED_MEMBER_EMAIL=member@example.com
 FERRYMAN_SEED_MEMBER_PASSWORD=
 ```
@@ -64,7 +69,7 @@ Then start the stack:
 docker compose -f docker-compose.release.yml up -d
 ```
 
-To see which accounts the seed created, or which variable is missing, run `docker compose -f docker-compose.release.yml logs seed`. Once you can sign in, take the four lines out of `.env`. They hold passwords, and the seed never changes an account that already exists, so you can't use it to reset a password. Without them, the seed does nothing.
+To see which accounts the seed created, or which variable is missing, run `docker compose -f docker-compose.release.yml logs seed`. Once you can sign in, take the `FERRYMAN_SEED_*` lines out of `.env`. They hold passwords, and the seed never changes an account that already exists, so you can't use it to reset a password. Without them, the seed does nothing.
 
 You still need to take care of the following yourself:
 

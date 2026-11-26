@@ -1,7 +1,7 @@
-# Idempotently seeds a tenant + dev users for local/dev use. Reads FERRYMAN_DB_URL,
-# FERRYMAN_SEED_EMAIL, FERRYMAN_SEED_PASSWORD, FERRYMAN_SEED_MEMBER_EMAIL,
-# FERRYMAN_SEED_MEMBER_PASSWORD, and optionally FERRYMAN_DEMO_DB_URL for the demo
-# source/destination schemas.
+# Idempotently seeds a tenant and its first users. Reads FERRYMAN_DB_URL, FERRYMAN_SEED_EMAIL and
+# FERRYMAN_SEED_PASSWORD (the admin), and optionally FERRYMAN_SEED_MEMBER_EMAIL with
+# FERRYMAN_SEED_MEMBER_PASSWORD (a member) and FERRYMAN_DEMO_DB_URL (the demo source/destination
+# schemas).
 import os
 import uuid
 
@@ -45,12 +45,11 @@ def ensure_user(session, tenant_id, email: str, password: str, role: UserRole) -
     return True
 
 
-def seed_users(session, admin: tuple[str, str], member: tuple[str, str]) -> dict[str, bool]:
+def seed_users(session, admin: tuple[str, str], member: tuple[str, str] | None = None) -> dict[str, bool]:
     tenant_id = _ensure_tenant(session)
-    created = {
-        admin[0]: ensure_user(session, tenant_id, admin[0], admin[1], UserRole.ADMIN),
-        member[0]: ensure_user(session, tenant_id, member[0], member[1], UserRole.MEMBER),
-    }
+    created = {admin[0]: ensure_user(session, tenant_id, admin[0], admin[1], UserRole.ADMIN)}
+    if member is not None:
+        created[member[0]] = ensure_user(session, tenant_id, member[0], member[1], UserRole.MEMBER)
     session.commit()
     return created
 
@@ -99,14 +98,18 @@ def _required(name: str) -> str:
     return value
 
 
+def _member() -> tuple[str, str] | None:
+    # Optional: development seeds one to see what a MEMBER sees, and a production deployment
+    # may want no second account. Half of it is a mistake, never a member left out in silence.
+    names = ("FERRYMAN_SEED_MEMBER_EMAIL", "FERRYMAN_SEED_MEMBER_PASSWORD")
+    if not any(os.environ.get(name) for name in names):
+        return None
+    return (_required(names[0]), _required(names[1]))
+
+
 def main() -> None:
     admin = (_required("FERRYMAN_SEED_EMAIL"), _required("FERRYMAN_SEED_PASSWORD"))
-    # A non-admin account exists so the role gate can actually be exercised by hand; without
-    # one there is no way to see what a MEMBER sees.
-    member = (
-        _required("FERRYMAN_SEED_MEMBER_EMAIL"),
-        _required("FERRYMAN_SEED_MEMBER_PASSWORD"),
-    )
+    member = _member()
     engine = create_engine(os.environ["FERRYMAN_DB_URL"])
     demo_url = os.environ.get("FERRYMAN_DEMO_DB_URL")
     if demo_url:
