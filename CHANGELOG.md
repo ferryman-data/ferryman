@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.44.0](https://github.com/ferryman-data/ferryman/compare/v0.43.0...v0.44.0) (2026-11-26)
+
+
+### Features
+
+* make the seed script's member account optional ([b93bfed](https://github.com/ferryman-data/ferryman/commit/b93bfedd2b0792899bf4937ea228e5a9a289e61d)), closes [#305](https://github.com/ferryman-data/ferryman/issues/305)
+* publish the images for arm64 as well as amd64 ([62ddfa1](https://github.com/ferryman-data/ferryman/commit/62ddfa12359c0c9d2f536d3151d2e2f0a1811c96)), closes [#306](https://github.com/ferryman-data/ferryman/issues/306)
+
 ## [0.43.0](https://github.com/ferryman-data/ferryman/compare/v0.42.0...v0.43.0) (2026-11-26)
 
 
