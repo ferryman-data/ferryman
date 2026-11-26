@@ -1,6 +1,10 @@
 import { useState } from 'react'
 
-const KEY = 'dr-theme'
+// `dr-theme` is the key the app wrote at every load, switch used or not, until the theme
+// followed the system: its `dark` says nothing about a choice. Its `light` was only ever the
+// switch's, so it is still read.
+const KEY = 'dr-theme-choice'
+const LEGACY_KEY = 'dr-theme'
 export type Theme = 'dark' | 'light'
 
 // What the system asks for, for someone who has chosen nothing here: the app opened dark for
@@ -15,21 +19,31 @@ function systemTheme(): Theme {
 
 const isTheme = (value: string | null): value is Theme => value === 'light' || value === 'dark'
 
-// The theme chosen with the switch, and until one is, the system's.
+// The switch's choice, if storage holds one.
 // Storage can throw on every access: a private window, a browser set to block site data, a
 // sandboxed frame. main.tsx reads the theme before it renders anything, so an unguarded read
-// left the page blank. Without storage the theme is the one the page already shows, the
-// system's at first, and a change lasts until reload: read as the first one again when Layout
-// remounts after a sign-in, the switch offered the theme already on screen.
-export function getTheme(): Theme {
+// left the page blank.
+function chosenTheme(): Theme | null {
   try {
-    const stored = localStorage.getItem(KEY)
-    if (isTheme(stored)) return stored
+    const chosen = localStorage.getItem(KEY)
+    if (isTheme(chosen)) return chosen
+    if (localStorage.getItem(LEGACY_KEY) === 'light') return 'light'
   } catch {
-    const shown = document.documentElement.getAttribute('data-theme')
-    if (isTheme(shown)) return shown
+    // No storage, no kept choice.
   }
-  return systemTheme()
+  return null
+}
+
+// The theme chosen with the switch; without one, the theme the page already shows; and at the
+// load, when it shows none yet, the system's. The page's own comes before the system's because
+// Layout remounts after a sign-in: with storage blocked it read the first theme again, and with
+// no choice it would read a system setting changed since the load, and either way the switch
+// offered the theme already on screen.
+export function getTheme(): Theme {
+  const chosen = chosenTheme()
+  if (chosen) return chosen
+  const shown = document.documentElement.getAttribute('data-theme')
+  return isTheme(shown) ? shown : systemTheme()
 }
 
 // Shows a theme without storing it: the page's first theme is the system's until the switch
