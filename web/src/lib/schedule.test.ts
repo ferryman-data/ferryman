@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import {
   INTERVAL_PRESETS,
+  MAX_TIMES,
   MIN_INTERVAL_PRESETS,
   SLA_PRESETS,
+  browserTimeZone,
   buildScheduleConfig,
+  defaultTimed,
   formatSeconds,
   nextRunText,
   retryProblem,
@@ -11,7 +14,11 @@ import {
   retryWaits,
   rowCapText,
   scheduleText,
+  scheduleTypeName,
   suggestName,
+  timeZoneNames,
+  timedFromConfig,
+  timedProblem,
   toSeconds,
 } from './schedule'
 
@@ -44,7 +51,9 @@ describe('suggestName', () => {
 })
 
 describe('buildScheduleConfig', () => {
-  const values = { intervalSeconds: 900, slaSeconds: 14400, minIntervalSeconds: 300 }
+  const everyDay = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']
+  const timed = { times: ['14:30', '02:00'], timeZone: 'America/Chicago', days: everyDay }
+  const values = { intervalSeconds: 900, slaSeconds: 14400, minIntervalSeconds: 300, timed }
 
   it('sends only the interval for FIXED_INTERVAL', () => {
     expect(buildScheduleConfig('FIXED_INTERVAL', values)).toEqual({ interval_seconds: 900 })
@@ -57,6 +66,18 @@ describe('buildScheduleConfig', () => {
       sla_seconds: 14400,
       min_interval_seconds: 300,
     })
+  })
+
+  it('sends the times in order and the zone for TIME_OF_DAY, and no days for every day', () => {
+    expect(buildScheduleConfig('TIME_OF_DAY', values)).toEqual({
+      times: ['02:00', '14:30'],
+      time_zone: 'America/Chicago',
+    })
+  })
+
+  it('sends the chosen days Monday first, whatever order they were ticked in', () => {
+    const some = { ...values, timed: { ...timed, days: ['fri', 'mon'] } }
+    expect(buildScheduleConfig('TIME_OF_DAY', some)).toMatchObject({ days: ['mon', 'fri'] })
   })
 
   it('sends nothing for MANUAL', () => {
@@ -156,5 +177,70 @@ describe('retries', () => {
     expect(retryProblem(10, 168)).toBeNull() // 23.9h last
     expect(retryProblem(10, 600)).toMatch(/^The last retry would wait 85h 20m; a wait can be at most 24h/)
     expect(retryProblem(0, 3600)).toBeNull()
+  })
+})
+
+describe('a TIME_OF_DAY schedule', () => {
+  const everyDay = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']
+
+  it('is said by its times, in order, and its days', () => {
+    expect(scheduleText('TIME_OF_DAY', { times: ['14:30', '02:00'], time_zone: 'UTC' })).toBe(
+      'at 02:00 and 14:30',
+    )
+    expect(
+      scheduleText('TIME_OF_DAY', {
+        times: ['07:00'],
+        time_zone: 'UTC',
+        days: ['mon', 'tue', 'wed', 'thu', 'fri'],
+      }),
+    ).toBe('at 07:00 on weekdays')
+    expect(scheduleText('TIME_OF_DAY', { times: ['07:00'], time_zone: 'UTC', days: ['sat', 'sun'] })).toBe(
+      'at 07:00 on Sat and Sun',
+    )
+  })
+
+  it('counts the times past the second in a list, and names them all with the zone when whole', () => {
+    const config = { times: ['00:00', '06:00', '12:00', '18:00'], time_zone: 'America/Chicago' }
+    expect(scheduleText('TIME_OF_DAY', config)).toBe('at 00:00, 06:00 and 2 more')
+    expect(scheduleText('TIME_OF_DAY', config, true)).toBe(
+      'at 00:00, 06:00, 12:00 and 18:00, America/Chicago time',
+    )
+  })
+
+  it('is named in words', () => {
+    expect(scheduleTypeName('TIME_OF_DAY')).toBe('At set times')
+  })
+
+  it('reads a stored schedule back for the form, every day when it names none', () => {
+    expect(timedFromConfig({ times: ['02:00'], time_zone: 'Asia/Tokyo' })).toEqual({
+      times: ['02:00'],
+      timeZone: 'Asia/Tokyo',
+      days: everyDay,
+    })
+    expect(timedFromConfig({ times: ['02:00'], time_zone: 'UTC', days: ['sun'] }).days).toEqual(['sun'])
+  })
+
+  it('starts at 02:00 every day in the zone of the browser', () => {
+    expect(defaultTimed()).toEqual({ times: ['02:00'], timeZone: browserTimeZone(), days: everyDay })
+  })
+
+  it('says why it cannot be saved', () => {
+    const ok = { times: ['02:00', '14:00'], timeZone: 'UTC', days: ['mon'] }
+    expect(timedProblem(ok)).toBeNull()
+    expect(timedProblem({ ...ok, times: ['02:00', ''] })).toMatch(/Enter each time/)
+    expect(timedProblem({ ...ok, times: ['02:00', '02:00'] })).toMatch(/listed twice/)
+    expect(timedProblem({ ...ok, days: [] })).toMatch(/at least one day/)
+  })
+
+  it('offers UTC first, then the zones the browser knows, and always the zone in use', () => {
+    const names = timeZoneNames('Mars/Olympus')
+    expect(names[0]).toBe('UTC')
+    expect(names).toContain('America/Chicago')
+    expect(names).toContain('Mars/Olympus')
+    expect(new Set(names).size).toBe(names.length)
+  })
+
+  it('allows as many times as the API does', () => {
+    expect(MAX_TIMES).toBe(24)
   })
 })

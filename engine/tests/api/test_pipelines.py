@@ -1,4 +1,5 @@
 import uuid
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from tests.api.conftest import login
@@ -859,6 +860,28 @@ def test_slot_cleanup_failure_is_only_a_warning(client, user, mocker):
         ("SLA_DRIVEN", {"sla_seconds": 3600, "min_interval_seconds": 0}),
         ("SLA_DRIVEN", {"interval_seconds": 3600}),
         ("MANUAL", {"interval_seconds": 3600}),
+        ("TIME_OF_DAY", None),
+        ("TIME_OF_DAY", {"times": ["02:00"]}),
+        ("TIME_OF_DAY", {"time_zone": "UTC"}),
+        ("TIME_OF_DAY", {"times": [], "time_zone": "UTC"}),
+        ("TIME_OF_DAY", {"times": ["2:00"], "time_zone": "UTC"}),
+        ("TIME_OF_DAY", {"times": ["24:00"], "time_zone": "UTC"}),
+        ("TIME_OF_DAY", {"times": ["02:00:30"], "time_zone": "UTC"}),
+        ("TIME_OF_DAY", {"times": ["02:00\n"], "time_zone": "UTC"}),
+        ("TIME_OF_DAY", {"times": ["02:3\u0660"], "time_zone": "UTC"}),
+        ("TIME_OF_DAY", {"times": ["02:30", "02:3\u0660"], "time_zone": "UTC"}),
+        ("TIME_OF_DAY", {"times": [120], "time_zone": "UTC"}),
+        ("TIME_OF_DAY", {"times": ["02:00", "02:00"], "time_zone": "UTC"}),
+        ("TIME_OF_DAY", {"times": [f"{h:02}:{m:02}" for h in range(5) for m in range(5)], "time_zone": "UTC"}),
+        ("TIME_OF_DAY", {"times": ["02:00"], "time_zone": "Mars/Olympus"}),
+        ("TIME_OF_DAY", {"times": ["02:00"], "time_zone": "../etc/passwd"}),
+        ("TIME_OF_DAY", {"times": ["02:00"], "time_zone": "CST"}),
+        ("TIME_OF_DAY", {"times": ["02:00"], "time_zone": "UTC", "days": []}),
+        ("TIME_OF_DAY", {"times": ["02:00"], "time_zone": "UTC", "days": ["monday"]}),
+        ("TIME_OF_DAY", {"times": ["02:00"], "time_zone": "UTC", "days": ["mon", "mon"]}),
+        ("TIME_OF_DAY", {"times": ["02:00"], "time_zone": "UTC", "days": None}),
+        ("TIME_OF_DAY", {"times": ["02:00"], "time_zone": "UTC", "cron": "0 2 * * *"}),
+        ("TIME_OF_DAY", {"times": ["02:00"], "time_zone": "UTC", "interval_seconds": 3600}),
     ],
 )
 def test_create_rejects_a_bad_schedule_config(client, user, schedule_type, config):
@@ -880,6 +903,8 @@ def test_create_rejects_a_bad_schedule_config(client, user, schedule_type, confi
         ("SLA_DRIVEN", {"sla_seconds": 3600, "min_interval_seconds": 60}),
         ("SLA_DRIVEN", {}),
         ("MANUAL", None),
+        ("TIME_OF_DAY", {"times": ["02:00"], "time_zone": "UTC"}),
+        ("TIME_OF_DAY", {"times": ["07:00", "23:59", "00:00"], "time_zone": "America/Chicago", "days": ["mon", "fri"]}),
     ],
 )
 def test_create_accepts_a_valid_schedule_config(client, user, schedule_type, config):
@@ -982,6 +1007,72 @@ def test_update_validates_the_config_against_a_new_schedule_type(client, user):
     created = client.post("/pipelines", json=_payload(s, d)).json()
     r = client.patch(f"/pipelines/{created['id']}", json={"schedule_type": "SLA_DRIVEN"})
     assert r.status_code == 400  # the stored {"interval_seconds": 900} isn't an SLA config
+
+
+def _schedule_since(api_engine, pipeline_id):
+    from sqlalchemy.orm import Session
+
+    from ferryman.db.models.pipeline import Pipeline
+
+    with Session(api_engine) as s:
+        return s.get(Pipeline, uuid.UUID(pipeline_id)).schedule_since
+
+
+def test_setting_a_timed_schedule_records_when_and_sending_it_back_unchanged_does_not(client, user, api_engine):
+    # Only set times after the schedule was last set are run (#430): the edit form sends the
+    # whole schedule back with every save, and a rename must not move that line.
+    login(client, user)
+    s, d = _connections(client)
+    p = client.post("/pipelines", json=_payload(s, d)).json()
+    at_two = {"times": ["02:00"], "time_zone": "UTC"}
+
+    assert _schedule_since(api_engine, p["id"]) is None
+    switched = client.patch(f"/pipelines/{p['id']}", json={"schedule_type": "TIME_OF_DAY", "schedule_config": at_two})
+    first = _schedule_since(api_engine, p["id"])
+    renamed = client.patch(
+        f"/pipelines/{p['id']}", json={"name": "renamed", "schedule_type": "TIME_OF_DAY", "schedule_config": at_two}
+    )
+    kept = _schedule_since(api_engine, p["id"])
+    changed = client.patch(
+        f"/pipelines/{p['id']}", json={"schedule_config": {"times": ["02:00", "14:00"], "time_zone": "UTC"}}
+    )
+
+    assert switched.status_code == renamed.status_code == changed.status_code == 200, switched.text
+    assert first is not None and kept == first
+    assert _schedule_since(api_engine, p["id"]) > first
+
+
+def test_a_timed_schedule_sent_back_in_the_forms_order_is_not_a_change(client, user, api_engine):
+    # The edit form sends the times sorted and leaves out `days` for every day. A schedule made
+    # through the API in another order must not count as edited by a rename, which would move
+    # the line and drop a run that is overdue.
+    login(client, user)
+    s, d = _connections(client)
+    p = client.post("/pipelines", json=_payload(s, d)).json()
+    every_day = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"]
+    as_made = {"times": ["14:00", "02:00"], "time_zone": "UTC", "days": every_day}
+    client.patch(f"/pipelines/{p['id']}", json={"schedule_type": "TIME_OF_DAY", "schedule_config": as_made})
+    first = _schedule_since(api_engine, p["id"])
+
+    renamed = client.patch(
+        f"/pipelines/{p['id']}",
+        json={"name": "renamed", "schedule_config": {"times": ["02:00", "14:00"], "time_zone": "UTC"}},
+    )
+
+    assert renamed.status_code == 200, renamed.text
+    assert first is not None and _schedule_since(api_engine, p["id"]) == first
+
+
+def test_a_timed_pipeline_reports_its_next_set_time(client, user):
+    login(client, user)
+    s, d = _connections(client)
+    config = {"times": ["02:00"], "time_zone": "UTC"}
+    p = client.post("/pipelines", json=_payload(s, d, schedule_type="TIME_OF_DAY", schedule_config=config)).json()
+
+    at = datetime.fromisoformat(client.get(f"/pipelines/{p['id']}").json()["next_run"]["at"])
+
+    assert (at.hour, at.minute) == (2, 0)
+    assert timedelta(0) < at - datetime.now(timezone.utc) <= timedelta(days=1)
 
 
 # --- read_config / stream validation on create (M-06) ---

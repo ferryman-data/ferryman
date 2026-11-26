@@ -11,6 +11,7 @@ dependencies = [
     "jsonschema>=4.26.0",
     "cryptography>=48.0.0",
     "prometheus-client>=0.21",
+    "tzdata>=2026.6",
 ]
 
 [project.optional-dependencies]

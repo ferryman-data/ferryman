@@ -14,7 +14,7 @@ import { describeReadOptions, editableReadSchema, shownReadOptions } from '../wi
 import RouteLabel from './RouteLabel'
 import { writesToText } from '../lib/target'
 import ScheduleFields, { RetryFields, RunTimeoutField } from './ScheduleFields'
-import { buildScheduleConfig, retryProblem } from '../lib/schedule'
+import { buildScheduleConfig, retryProblem, timedFromConfig, timedProblem } from '../lib/schedule'
 import { useToast } from '../toast/ToastContext'
 import { loadFailed } from '../lib/errors'
 import { useCan } from '../auth/permissions'
@@ -71,6 +71,9 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   const [intervalSeconds, setIntervalSeconds] = useState(cfg?.interval_seconds ?? 900)
   const [slaSeconds, setSlaSeconds] = useState(cfg?.sla_seconds ?? 3600)
   const [minIntervalSeconds, setMinIntervalSeconds] = useState(cfg?.min_interval_seconds ?? 60)
+  const [timed, setTimed] = useState(() =>
+    timedFromConfig(pipeline.schedule_type === 'TIME_OF_DAY' ? pipeline.schedule_config : null),
+  )
   const [runTimeoutSeconds, setRunTimeoutSeconds] = useState(pipeline.run_timeout_seconds ?? null)
   const [maxRowsPerRun, setMaxRowsPerRun] = useState(pipeline.max_rows_per_run ?? null)
   const [maxRetries, setMaxRetries] = useState(pipeline.max_retries)
@@ -270,6 +273,7 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
     const del = deleteReason(deleteStrategy)
     if (del) return `Pick another delete handling: ${del}.`
     if (primaryKey.length === 0) return 'Pick at least one primary-key column.'
+    if (scheduleType === 'TIME_OF_DAY' && timedProblem(timed)) return timedProblem(timed)
     return retryProblem(maxRetries, retryDelaySeconds)
   }
   const why = blocker()
@@ -304,6 +308,7 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
           intervalSeconds,
           slaSeconds,
           minIntervalSeconds,
+          timed,
         }),
         // null puts the pipeline back on the deployment's default.
         run_timeout_seconds: runTimeoutSeconds,
@@ -480,10 +485,12 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
             intervalSeconds={intervalSeconds}
             slaSeconds={slaSeconds}
             minIntervalSeconds={minIntervalSeconds}
+            timed={timed}
             onScheduleType={setScheduleType}
             onInterval={setIntervalSeconds}
             onSla={setSlaSeconds}
             onMinInterval={setMinIntervalSeconds}
+            onTimed={setTimed}
           />
           <RunTimeoutField options={options} seconds={runTimeoutSeconds} onChange={setRunTimeoutSeconds} />
           <RetryFields

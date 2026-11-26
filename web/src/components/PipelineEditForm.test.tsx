@@ -29,6 +29,7 @@ const options: CatalogOptions = {
   schedule_types: [
     { value: 'FIXED_INTERVAL', description: 'every N seconds' },
     { value: 'SLA_DRIVEN', description: 'keep data fresh' },
+    { value: 'TIME_OF_DAY', description: 'at set times' },
     { value: 'MANUAL', description: 'on demand' },
   ],
   run_statuses: [{ value: 'SUCCEEDED', description: 'ok' }],
@@ -499,6 +500,28 @@ describe('PipelineEditForm', () => {
         schedule_type: 'SLA_DRIVEN',
         schedule_config: { sla_seconds: 14400, min_interval_seconds: 300 },
       }),
+    )
+  })
+
+  it('saves a schedule of set times as it was stored, and refuses one with a time left empty', async () => {
+    stubCatalog()
+    const update = vi.spyOn(api, 'updatePipeline').mockResolvedValue(pipeline())
+    const onSaved = vi.fn()
+    const stored = { times: ['02:00', '14:30'], time_zone: 'America/Chicago', days: ['mon', 'fri'] }
+    renderForm(pipeline({ schedule_type: 'TIME_OF_DAY', schedule_config: stored }), onSaved)
+    await waitFor(() => expect(screen.getByLabelText('Time 2')).toHaveValue('14:30'))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add time' }))
+    const save = screen.getByRole('button', { name: /save changes/i })
+    expect(save).toBeDisabled()
+    expect(screen.getByText('Enter each time to run at, or remove the empty one.')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Remove time 3' }))
+    fireEvent.click(save)
+
+    await waitFor(() => expect(onSaved).toHaveBeenCalled())
+    expect(update).toHaveBeenCalledWith(
+      'p1',
+      expect.objectContaining({ schedule_type: 'TIME_OF_DAY', schedule_config: stored }),
     )
   })
 

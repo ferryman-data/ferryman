@@ -35,18 +35,100 @@ export const RUN_TIMEOUT_PRESETS = [
 // api/schemas.py:RunTimeout's bounds are 60 s (toSeconds' floor) to 30 days.
 export const MAX_RUN_TIMEOUT_SECONDS = 30 * 86400
 
+// TIME_OF_DAY's days as the API names them (scheduler/times.py:DAYS), Monday first.
+export const DAYS = [
+  { value: 'mon', label: 'Mon' },
+  { value: 'tue', label: 'Tue' },
+  { value: 'wed', label: 'Wed' },
+  { value: 'thu', label: 'Thu' },
+  { value: 'fri', label: 'Fri' },
+  { value: 'sat', label: 'Sat' },
+  { value: 'sun', label: 'Sun' },
+]
+const EVERY_DAY = DAYS.map((d) => d.value)
+const WEEKDAYS = EVERY_DAY.slice(0, 5)
+
+// api/pipelines.py:MAX_TIMES.
+export const MAX_TIMES = 24
+
+// A TIME_OF_DAY schedule as the form holds it: `times` as typed ("HH:MM", or "" for a box not
+// filled in yet), and `days` always listed, every one for every day.
+export interface TimedSchedule {
+  times: string[]
+  timeZone: string
+  days: string[]
+}
+
+export function browserTimeZone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+  } catch {
+    return 'UTC'
+  }
+}
+
+export const defaultTimed = (): TimedSchedule => ({
+  times: ['02:00'],
+  timeZone: browserTimeZone(),
+  days: EVERY_DAY,
+})
+
+// A stored schedule_config as the form holds it; anything missing takes the default.
+export function timedFromConfig(config: Record<string, unknown> | null): TimedSchedule {
+  const strings = (v: unknown): string[] | null =>
+    Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === 'string') ? (v as string[]) : null
+  const fallback = defaultTimed()
+  return {
+    times: strings(config?.times) ?? fallback.times,
+    timeZone: typeof config?.time_zone === 'string' ? config.time_zone : fallback.timeZone,
+    days: strings(config?.days) ?? EVERY_DAY,
+  }
+}
+
+// The zones the browser knows, UTC first (Chrome's list leaves it out), and the one in use even
+// if the browser doesn't list it: the server takes any IANA name.
+export function timeZoneNames(current: string): string[] {
+  let known: string[] = []
+  try {
+    known = Intl.supportedValuesOf('timeZone')
+  } catch {
+    // An older browser: UTC and the zone in use.
+  }
+  return [...new Set(['UTC', ...known, current])]
+}
+
+const TIME = /^([01]\d|2[0-3]):[0-5]\d$/
+
+// Why this schedule can't be saved, as the server would refuse it; null when it can.
+export function timedProblem(t: TimedSchedule): string | null {
+  if (t.times.some((at) => !TIME.test(at))) return 'Enter each time to run at, or remove the empty one.'
+  if (new Set(t.times).size !== t.times.length) return 'A time to run at is listed twice.'
+  if (t.days.length === 0) return 'Choose at least one day to run on.'
+  return null
+}
+
 export interface ScheduleValues {
   intervalSeconds: number
   slaSeconds: number
   minIntervalSeconds: number
+  timed: TimedSchedule
 }
 
 // Keys must match scheduler/evaluator.py: interval_seconds for FIXED_INTERVAL,
-// sla_seconds + min_interval_seconds for SLA_DRIVEN.
-export function buildScheduleConfig(scheduleType: string, v: ScheduleValues): Record<string, number> | null {
+// sla_seconds + min_interval_seconds for SLA_DRIVEN, and for TIME_OF_DAY times, time_zone and,
+// unless it is every day, days (scheduler/times.py).
+export function buildScheduleConfig(scheduleType: string, v: ScheduleValues): Record<string, unknown> | null {
   if (scheduleType === 'FIXED_INTERVAL') return { interval_seconds: v.intervalSeconds }
   if (scheduleType === 'SLA_DRIVEN')
     return { sla_seconds: v.slaSeconds, min_interval_seconds: v.minIntervalSeconds }
+  if (scheduleType === 'TIME_OF_DAY') {
+    const days = EVERY_DAY.filter((d) => v.timed.days.includes(d))
+    return {
+      times: [...v.timed.times].sort(),
+      time_zone: v.timed.timeZone,
+      ...(days.length === EVERY_DAY.length ? {} : { days }),
+    }
+  }
   return null
 }
 
@@ -77,15 +159,38 @@ export function runTimeoutText(seconds: number | null | undefined, defaultSecond
 const SCHEDULE_TYPE_NAMES: Record<string, string> = {
   SLA_DRIVEN: 'Freshness SLA',
   FIXED_INTERVAL: 'Fixed interval',
+  TIME_OF_DAY: 'At set times',
   MANUAL: 'Manual',
 }
 export const scheduleTypeName = (scheduleType: string): string =>
   SCHEDULE_TYPE_NAMES[scheduleType] ?? scheduleType
 
+function daysText(days: string[]): string {
+  const chosen = EVERY_DAY.filter((d) => days.includes(d))
+  if (chosen.length === EVERY_DAY.length) return ''
+  if (chosen.join() === WEEKDAYS.join()) return ' on weekdays'
+  return ` on ${listText(chosen.map((d) => DAYS.find((day) => day.value === d)?.label ?? d))}`
+}
+
+// A TIME_OF_DAY schedule in words, times as set (24-hour, in the schedule's own zone, never the
+// viewer's). `whole` names every time and the zone (a pipeline's page, the review); without it
+// the lists get the first two times and a count.
+export function timedText(config: Record<string, unknown> | null, whole = false): string {
+  const t = timedFromConfig(config)
+  const times = [...t.times].sort()
+  const shown = whole || times.length <= 3 ? times : [...times.slice(0, 2), `${times.length - 2} more`]
+  return `at ${listText(shown)}${daysText(t.days)}${whole ? `, ${t.timeZone} time` : ''}`
+}
+
 // Omitted keys fall back to scheduler/evaluator.py's defaults, as the scheduler does.
-export function scheduleText(scheduleType: string, config: Record<string, unknown> | null): string {
+export function scheduleText(
+  scheduleType: string,
+  config: Record<string, unknown> | null,
+  whole = false,
+): string {
   const n = (key: string, fallback: number) =>
     typeof config?.[key] === 'number' ? (config[key] as number) : fallback
+  if (scheduleType === 'TIME_OF_DAY') return timedText(config, whole)
   if (scheduleType === 'FIXED_INTERVAL') return `every ${formatSeconds(n('interval_seconds', 3600))}`
   if (scheduleType === 'SLA_DRIVEN') return `SLA ${formatSeconds(n('sla_seconds', 3600))}`
   if (scheduleType === 'MANUAL') return 'Manual'

@@ -1356,3 +1356,48 @@ def test_an_idle_scheduler_leaves_its_sleep_promptly_after_a_stop_request(sessio
     started = time.monotonic()
     SchedulerService(session=session).run(interval_seconds=5, shutdown=flag)
     assert time.monotonic() - started < 2.5
+
+
+def _timed_pipeline(session, tenant, name, created_at):
+    pipeline = _make_pipeline(session, tenant, ScheduleType.MANUAL, name=name)
+    pipeline.schedule_type = ScheduleType.TIME_OF_DAY
+    pipeline.schedule_config = {"times": ["02:00"], "time_zone": "UTC"}
+    pipeline.created_at = created_at
+    session.commit()
+    return pipeline
+
+
+def test_a_timed_pipeline_is_queued_once_for_a_set_time_that_has_come(session, tenant):
+    # Made two days ago: 02:00 has come twice since, and the pipeline runs once, for the first.
+    now = datetime.now(timezone.utc)
+    made = now - timedelta(days=2)
+    pipeline = _timed_pipeline(session, tenant, "timed-due", made)
+    svc = SchedulerService(session=session, stale_claim_threshold_seconds=600)
+
+    svc.tick()
+    svc.tick()
+
+    runs = session.scalars(sa.select(PipelineRun).where(PipelineRun.pipeline_id == pipeline.id)).all()
+    slot = runs[0].scheduled_for.replace(tzinfo=timezone.utc)
+    assert len(runs) == 1
+    assert (slot.hour, slot.minute, slot.second) == (2, 0, 0)
+    assert made < slot <= made + timedelta(days=1)
+
+    runs[0].status = RunStatus.SUCCEEDED
+    runs[0].completed_at = now
+    session.commit()
+    svc.tick()
+
+    assert session.scalar(sa.select(sa.func.count()).select_from(PipelineRun)) == 1
+
+
+def test_a_timed_pipeline_is_not_queued_before_its_first_set_time(session, tenant):
+    pipeline = _timed_pipeline(session, tenant, "timed-waiting", datetime.now(timezone.utc))
+    # A set time a minute from now would make this a race; one that has just passed can't.
+    just_passed = datetime.now(timezone.utc) - timedelta(minutes=2)
+    pipeline.schedule_config = {"times": [f"{just_passed:%H:%M}"], "time_zone": "UTC"}
+    session.commit()
+
+    SchedulerService(session=session, stale_claim_threshold_seconds=600).tick()
+
+    assert session.scalar(sa.select(sa.func.count()).select_from(PipelineRun)) == 0

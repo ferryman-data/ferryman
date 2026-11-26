@@ -27,8 +27,11 @@ import {
   DEFAULT_RETRY_DELAY_SECONDS,
   MAX_ROWS_PER_RUN,
   buildScheduleConfig,
+  defaultTimed,
+  timedProblem,
   retryProblem,
 } from '../lib/schedule'
+import type { TimedSchedule } from '../lib/schedule'
 import { placeText } from '../lib/target'
 import { shownTargetOptions, type TargetOptions } from '../lib/targetOptions'
 import BehaviorStep from './BehaviorStep'
@@ -114,6 +117,12 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
   const [intervalSeconds, setIntervalSeconds] = useState(draft.intervalSeconds ?? 900)
   const [slaSeconds, setSlaSeconds] = useState(draft.slaSeconds ?? 3600)
   const [minIntervalSeconds, setMinIntervalSeconds] = useState(draft.minIntervalSeconds ?? 60)
+  const [timed, setTimed] = useState<TimedSchedule>(() => ({
+    ...defaultTimed(),
+    ...(draft.times && { times: draft.times }),
+    ...(draft.timeZone && { timeZone: draft.timeZone }),
+    ...(draft.days && { days: draft.days }),
+  }))
   const [runTimeoutSeconds, setRunTimeoutSeconds] = useState<number | null>(draft.runTimeoutSeconds ?? null)
   const [maxRetries, setMaxRetries] = useState(draft.maxRetries ?? DEFAULT_MAX_RETRIES)
   const [retryDelaySeconds, setRetryDelaySeconds] = useState(
@@ -139,6 +148,9 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
         intervalSeconds,
         slaSeconds,
         minIntervalSeconds,
+        times: timed.times,
+        timeZone: timed.timeZone,
+        days: timed.days,
         runTimeoutSeconds,
         maxRowsPerRun,
         maxRetries,
@@ -163,6 +175,7 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
     intervalSeconds,
     slaSeconds,
     minIntervalSeconds,
+    timed,
     runTimeoutSeconds,
     maxRowsPerRun,
     maxRetries,
@@ -334,7 +347,9 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
     if (del) return `Pick another delete handling: ${del}.`
     return null
   }
-  const scheduleBlocker = (): string | null => retryProblem(maxRetries, retryDelaySeconds)
+  const scheduleBlocker = (): string | null =>
+    (scheduleType === 'TIME_OF_DAY' ? timedProblem(timed) : null) ??
+    retryProblem(maxRetries, retryDelaySeconds)
 
   // The step lives in the URL beside tables=many, capped at the first step that can't be passed.
   // What only waits (the tables' columns) never sends a reload back a step.
@@ -581,6 +596,7 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
           intervalSeconds,
           slaSeconds,
           minIntervalSeconds,
+          timed,
         }),
         runTimeoutSeconds,
         maxRetries,
@@ -1044,10 +1060,12 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
             intervalSeconds={intervalSeconds}
             slaSeconds={slaSeconds}
             minIntervalSeconds={minIntervalSeconds}
+            timed={timed}
             onScheduleType={setScheduleType}
             onInterval={setIntervalSeconds}
             onSla={setSlaSeconds}
             onMinInterval={setMinIntervalSeconds}
+            onTimed={setTimed}
           />
           <RunTimeoutField options={options} seconds={runTimeoutSeconds} onChange={setRunTimeoutSeconds} />
           <RetryFields

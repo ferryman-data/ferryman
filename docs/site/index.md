@@ -135,4 +135,12 @@ Ferryman first writes rows to a staging table. The destination table's data chan
 
 Each pipeline can set its own retries and their delays. If a worker stops mid-run, Ferryman notices its missing heartbeat, then reclaims the run and retries it.
 
-A schedule is **Fixed interval** (every N, `FIXED_INTERVAL` in the API), **Freshness SLA** (keep the data no staler than a target, `SLA_DRIVEN`) or **Manual** (`MANUAL`). Ferryman has no cron expressions. The shortest interval, and the shortest minimum time between runs under a freshness SLA, is one minute (60 seconds in `schedule_config`): the API refuses a shorter one. A pipeline saved with a shorter one before that limit keeps its schedule until you next change it.
+A schedule is **Fixed interval** (every N, `FIXED_INTERVAL` in the API), **Freshness SLA** (keep the data no staler than a target, `SLA_DRIVEN`), **At set times** (times of day in a time zone, `TIME_OF_DAY`) or **Manual** (`MANUAL`). Ferryman has no cron expressions. The shortest interval, and the shortest minimum time between runs under a freshness SLA, is one minute (60 seconds in `schedule_config`): the API refuses a shorter one. A pipeline saved with a shorter one before that limit keeps its schedule until you next change it.
+
+**At set times** runs a pipeline at up to 24 times of day, such as 02:00, after a nightly batch, or 07:00 on weekdays, before people open a report. You choose the times on a 24-hour clock, the days of the week (every day unless you choose), and the time zone they are read in. In `schedule_config` these are `times` (a list of `HH:MM`), `time_zone` (an IANA name such as `America/Chicago`, or `UTC`) and, for some days only, `days` (`mon` to `sun`).
+
+- A new pipeline waits for its first set time. **Run now** runs it sooner.
+- A time that passes while the scheduler is down, the pipeline or its connection is paused, or the previous run is still going runs once, as soon as it can. Several missed times are one run, recorded with the first time it missed.
+- When you change the times, only times after the change run: adding 14:00 at 15:00 runs it tomorrow.
+- The times follow the zone's clock through daylight saving. A time the clocks skip in spring runs once, later by what the clocks moved, which is 24 hours after the day before's run. A time that happens twice in autumn runs once, the first time.
+- A pipeline that doesn't run at its time raises no alert of its own. A run that fails for good does, as on any schedule.

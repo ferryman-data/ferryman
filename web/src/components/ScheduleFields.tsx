@@ -2,10 +2,14 @@ import { useEffect, useId, useRef, useState } from 'react'
 import type { CatalogOptions } from '../api/client'
 import Segmented from './Segmented'
 import FieldHelp from './FieldHelp'
-import { ChosenMark } from './ActionIcons'
+import { ChosenMark, CloseIcon, PlusIcon } from './ActionIcons'
+import Select from './Select'
+import Tooltip from './Tooltip'
 import {
+  DAYS,
   INTERVAL_PRESETS,
   MAX_RETRIES,
+  MAX_TIMES,
   MAX_RETRY_DELAY_SECONDS,
   MAX_RUN_TIMEOUT_SECONDS,
   MIN_INTERVAL_PRESETS,
@@ -16,8 +20,10 @@ import {
   retryProblem,
   retryText,
   scheduleTypeName,
+  timeZoneNames,
   toSeconds,
 } from '../lib/schedule'
+import type { TimedSchedule } from '../lib/schedule'
 
 interface Props {
   options: CatalogOptions
@@ -25,6 +31,8 @@ interface Props {
   intervalSeconds: number
   slaSeconds: number
   minIntervalSeconds: number
+  timed: TimedSchedule
+  onTimed: (t: TimedSchedule) => void
   onScheduleType: (v: string) => void
   onInterval: (s: number) => void
   onSla: (s: number) => void
@@ -180,6 +188,120 @@ function DurationField({
   )
 }
 
+// TIME_OF_DAY: times of day, the days they apply to and the zone they are read in, each a field
+// of its own. Never an expression to type.
+function TimedFields({ timed, onChange }: { timed: TimedSchedule; onChange: (t: TimedSchedule) => void }) {
+  const id = useId()
+  const added = useRef(false)
+  const last = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    if (added.current) last.current?.focus()
+    added.current = false
+  }, [timed.times.length])
+  const setTime = (i: number, value: string) =>
+    onChange({ ...timed, times: timed.times.map((at, j) => (j === i ? value : at)) })
+  return (
+    <>
+      <fieldset className="option-group">
+        <legend className="label">
+          Run at<span aria-hidden="true"> *</span>
+          <span className="visually-hidden"> (required)</span>
+        </legend>
+        <div className="time-list">
+          {timed.times.map((at, i) => (
+            // Keyed by place: a time has no identity but where it stands in the list.
+            <div className="time-row" key={i}>
+              <input
+                type="time"
+                className="time-input"
+                aria-label={`Time ${i + 1}`}
+                aria-describedby={`${id}-times`}
+                ref={i === timed.times.length - 1 ? last : undefined}
+                value={at}
+                required
+                onChange={(e) => setTime(i, e.target.value)}
+              />
+              {timed.times.length > 1 && (
+                <Tooltip text="Remove">
+                  <button
+                    type="button"
+                    className="btn-icon danger"
+                    aria-label={`Remove time ${i + 1}${at ? `, ${at}` : ''}`}
+                    onClick={() => onChange({ ...timed, times: timed.times.filter((_, j) => j !== i) })}
+                  >
+                    <CloseIcon />
+                  </button>
+                </Tooltip>
+              )}
+            </div>
+          ))}
+        </div>
+        {timed.times.length < MAX_TIMES && (
+          <button
+            type="button"
+            className="btn-ghost"
+            onClick={() => {
+              added.current = true
+              onChange({ ...timed, times: [...timed.times, ''] })
+            }}
+          >
+            <PlusIcon />
+            Add time
+          </button>
+        )}
+        <FieldHelp
+          id={`${id}-times`}
+          text="In the time zone below. A time missed while the pipeline was paused or still running runs once, as soon as it can."
+        />
+      </fieldset>
+      <fieldset className="option-group">
+        <legend className="label">
+          On<span aria-hidden="true"> *</span>
+          <span className="visually-hidden"> (required)</span>
+        </legend>
+        <div className="radio-row days">
+          {DAYS.map((day) => (
+            <label key={day.value} className="radio-inline">
+              <input
+                type="checkbox"
+                checked={timed.days.includes(day.value)}
+                onChange={(e) =>
+                  onChange({
+                    ...timed,
+                    days: e.target.checked
+                      ? [...timed.days, day.value]
+                      : timed.days.filter((d) => d !== day.value),
+                  })
+                }
+              />
+              {day.label}
+            </label>
+          ))}
+        </div>
+      </fieldset>
+      <div className="field">
+        <label htmlFor={`${id}-zone`}>
+          <span>
+            Time zone<span aria-hidden="true"> *</span>
+          </span>
+        </label>
+        <Select
+          id={`${id}-zone`}
+          value={timed.timeZone}
+          options={timeZoneNames(timed.timeZone).map((zone) => ({ value: zone, label: zone }))}
+          onChange={(zone) => onChange({ ...timed, timeZone: zone })}
+          describedBy={`${id}-zone-help`}
+          required
+        />
+        <FieldHelp
+          id={`${id}-zone-help`}
+          text="The times follow this zone's clock through daylight saving. A time the clocks skip runs later by what they moved; one that happens twice runs the first time."
+        />
+      </div>
+    </>
+  )
+}
+
 // Shared by the create wizard's Schedule step and the pipeline edit form so both
 // present schedules identically.
 export default function ScheduleFields(p: Props) {
@@ -208,6 +330,8 @@ export default function ScheduleFields(p: Props) {
           onChange={p.onInterval}
         />
       )}
+
+      {p.scheduleType === 'TIME_OF_DAY' && <TimedFields timed={p.timed} onChange={p.onTimed} />}
 
       {p.scheduleType === 'SLA_DRIVEN' && (
         <>

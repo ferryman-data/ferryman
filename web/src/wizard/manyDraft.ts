@@ -21,6 +21,10 @@ export type ManyDraft = {
   intervalSeconds: number
   slaSeconds: number
   minIntervalSeconds: number
+  // TIME_OF_DAY's times, zone and days, as lib/schedule.ts:TimedSchedule holds them.
+  times: string[]
+  timeZone: string
+  days: string[]
   // null: the deployment's default.
   runTimeoutSeconds: number | null
   // null: no cap.
@@ -48,6 +52,9 @@ const KINDS: Record<keyof ManyDraft, DraftKind> = {
   intervalSeconds: 'number',
   slaSeconds: 'number',
   minIntervalSeconds: 'number',
+  times: 'strings',
+  timeZone: 'string',
+  days: 'strings',
   runTimeoutSeconds: 'number?',
   maxRowsPerRun: 'number?',
   maxRetries: 'number',

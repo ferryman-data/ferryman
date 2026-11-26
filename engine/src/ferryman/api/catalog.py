@@ -39,6 +39,7 @@ _DESCRIPTIONS = {
     "schedule_type": {
         "FIXED_INTERVAL": "Run on a fixed cadence (every N minutes/hours).",
         "SLA_DRIVEN": "Run as needed to meet a freshness SLA.",
+        "TIME_OF_DAY": "Run at set times of day, in a time zone, on every day or chosen days of the week.",
         "MANUAL": "Run only when triggered manually.",
     },
     "run_status": {

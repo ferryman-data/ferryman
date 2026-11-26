@@ -18,6 +18,8 @@ function setup(over: Partial<Parameters<typeof ScheduleFields>[0]> = {}) {
     intervalSeconds: 900,
     slaSeconds: 3600,
     minIntervalSeconds: 60,
+    timed: { times: ['02:00'], timeZone: 'UTC', days: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] },
+    onTimed: vi.fn(),
     onScheduleType: vi.fn(),
     onInterval: vi.fn(),
     onSla: vi.fn(),
@@ -241,5 +243,52 @@ describe('RetryFields', () => {
   it('says why a last wait over a day is refused', () => {
     retries({ retries: 10, delaySeconds: 600 })
     expect(screen.getByRole('alert')).toHaveTextContent('The last retry would wait 85h 20m')
+  })
+})
+
+describe('a TIME_OF_DAY schedule', () => {
+  const timed = { times: ['02:00', '14:30'], timeZone: 'America/Chicago', days: ['mon', 'tue'] }
+  const shown = (over = {}) => setup({ scheduleType: 'TIME_OF_DAY', timed: { ...timed, ...over } })
+
+  it('shows its times, days and zone only once it is chosen', () => {
+    setup()
+    expect(screen.queryByRole('group', { name: /Run at/ })).toBeNull()
+  })
+
+  it('shows each time in a box of its own, and the days ticked', () => {
+    shown()
+    expect(screen.getByLabelText('Time 1')).toHaveValue('02:00')
+    expect(screen.getByLabelText('Time 2')).toHaveValue('14:30')
+    expect(screen.getByRole('checkbox', { name: 'Mon' })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Wed' })).not.toBeChecked()
+    expect(screen.getByRole('combobox', { name: /Time zone/ })).toHaveTextContent('America/Chicago')
+  })
+
+  it('reports a changed, an added and a removed time', () => {
+    const p = shown()
+    fireEvent.change(screen.getByLabelText('Time 2'), { target: { value: '15:00' } })
+    expect(p.onTimed).toHaveBeenLastCalledWith({ ...timed, times: ['02:00', '15:00'] })
+    fireEvent.click(screen.getByRole('button', { name: 'Add time' }))
+    expect(p.onTimed).toHaveBeenLastCalledWith({ ...timed, times: ['02:00', '14:30', ''] })
+    fireEvent.click(screen.getByRole('button', { name: 'Remove time 1, 02:00' }))
+    expect(p.onTimed).toHaveBeenLastCalledWith({ ...timed, times: ['14:30'] })
+  })
+
+  it('never offers to remove the only time', () => {
+    shown({ times: ['02:00'] })
+    expect(screen.queryByRole('button', { name: /Remove time/ })).toBeNull()
+  })
+
+  it('offers no more times once it has the most the API takes', () => {
+    shown({ times: Array.from({ length: 24 }, (_, hour) => `${String(hour).padStart(2, '0')}:00`) })
+    expect(screen.queryByRole('button', { name: 'Add time' })).toBeNull()
+  })
+
+  it('reports a day ticked and unticked', () => {
+    const p = shown()
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Wed' }))
+    expect(p.onTimed).toHaveBeenLastCalledWith({ ...timed, days: ['mon', 'tue', 'wed'] })
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Mon' }))
+    expect(p.onTimed).toHaveBeenLastCalledWith({ ...timed, days: ['tue'] })
   })
 })

@@ -342,9 +342,11 @@ def test_continue_is_queued_only_after_a_run_that_stopped_at_its_cap():
         created_at=T0,
         restart_id=None,
         moved_at=None,
+        schedule_since=None,
     )
     done = T0 + timedelta(hours=1)
     stopped = SimpleNamespace(
+        scheduled_for=None,
         status=RunStatus.SUCCEEDED,
         attempt=1,
         queued_at=T0,

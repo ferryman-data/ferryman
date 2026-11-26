@@ -71,6 +71,10 @@ class Pipeline(Base):
         nullable=False,
     )
     schedule_config: Mapped[dict | None] = mapped_column(sa.JSON, nullable=True)
+    # When a TIME_OF_DAY schedule was last set (an edit to the type or its config, by the
+    # database's clock, as a run's queued_at is): only set times after it are run, so a time
+    # added for earlier today waits for tomorrow (scheduler.evaluator). NULL: never edited.
+    schedule_since: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
     # How often a failed run is retried, and the wait before the first retry, which doubles
     # with each attempt (scheduler.evaluator.upcoming_run).
     max_retries: Mapped[int] = mapped_column(
