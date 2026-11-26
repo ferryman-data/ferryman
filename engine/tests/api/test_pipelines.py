@@ -868,6 +868,8 @@ def test_slot_cleanup_failure_is_only_a_warning(client, user, mocker):
         ("TIME_OF_DAY", {"times": ["24:00"], "time_zone": "UTC"}),
         ("TIME_OF_DAY", {"times": ["02:00:30"], "time_zone": "UTC"}),
         ("TIME_OF_DAY", {"times": ["02:00\n"], "time_zone": "UTC"}),
+        ("TIME_OF_DAY", {"times": ["02:3\u0660"], "time_zone": "UTC"}),
+        ("TIME_OF_DAY", {"times": ["02:30", "02:3\u0660"], "time_zone": "UTC"}),
         ("TIME_OF_DAY", {"times": [120], "time_zone": "UTC"}),
         ("TIME_OF_DAY", {"times": ["02:00", "02:00"], "time_zone": "UTC"}),
         ("TIME_OF_DAY", {"times": [f"{h:02}:{m:02}" for h in range(5) for m in range(5)], "time_zone": "UTC"}),

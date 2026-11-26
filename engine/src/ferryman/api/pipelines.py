@@ -147,7 +147,9 @@ def _time_zones() -> frozenset[str]:
     return frozenset(available_timezones())
 
 
-_TIME = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
+# [0-9], never \d: in a str pattern that is any Unicode digit, and "02:3٠" (an Arabic-Indic zero)
+# passed as a second 02:30 the SPA then refused to save.
+_TIME = re.compile(r"([01][0-9]|2[0-3]):[0-5][0-9]")
 # One an hour, were they spread evenly; web/src/lib/schedule.ts:MAX_TIMES is the SPA's.
 MAX_TIMES = 24
 
