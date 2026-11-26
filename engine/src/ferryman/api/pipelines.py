@@ -1,10 +1,13 @@
+import re
 import uuid
 from datetime import datetime, timezone
+from functools import cache
 from types import SimpleNamespace
-from typing import cast
+from typing import Literal, cast
+from zoneinfo import available_timezones
 
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from sqlalchemy import delete as sa_delete
 from sqlalchemy import select
 from sqlalchemy import update as sa_update
@@ -40,6 +43,7 @@ from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.pipeline_slot import PipelineSlot
 from ferryman.db.models.run_claim import RunClaim
+from ferryman.db.session import database_now
 from ferryman.enums import (
     ACTIVE_RUN_STATUSES,
     ConnectionStatus,
@@ -137,11 +141,56 @@ class _SlaDrivenConfig(BaseModel):
     min_interval_seconds: int = Field(default=cast(int, None), gt=0, le=_MAX_SCHEDULE_SECONDS)
 
 
+@cache
+def _time_zones() -> frozenset[str]:
+    return frozenset(available_timezones())
+
+
+_TIME = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
+# One an hour, were they spread evenly; web/src/lib/schedule.ts:MAX_TIMES is the SPA's.
+MAX_TIMES = 24
+
+
+# Times of day and days of the week as fields, never an expression (scheduler/times.py reads
+# them). Its times and time zone have no default: a schedule without them says nothing.
+class _TimeOfDayConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    times: list[str] = Field(min_length=1, max_length=MAX_TIMES)
+    time_zone: str = Field(max_length=64)
+    days: list[Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]] = Field(
+        default=cast(list, None), min_length=1, max_length=7
+    )
+
+    @field_validator("times")
+    @classmethod
+    def _times(cls, value: list[str]) -> list[str]:
+        if not all(_TIME.fullmatch(at) for at in value):
+            raise ValueError("each time must be HH:MM on a 24-hour clock, such as 02:00 or 14:30")
+        if len(set(value)) != len(value):
+            raise ValueError("a time is listed twice")
+        return value
+
+    @field_validator("time_zone")
+    @classmethod
+    def _time_zone(cls, value: str) -> str:
+        if value not in _time_zones():
+            raise ValueError("not a time zone name, such as America/Chicago or UTC")
+        return value
+
+    @field_validator("days")
+    @classmethod
+    def _days(cls, value: list[str]) -> list[str]:
+        if len(set(value)) != len(value):
+            raise ValueError("a day is listed twice")
+        return value
+
+
 _FLOORED = ("interval_seconds", "min_interval_seconds")
 
 _SCHEDULE_CONFIGS: dict[ScheduleType, type[BaseModel]] = {
     ScheduleType.FIXED_INTERVAL: _FixedIntervalConfig,
     ScheduleType.SLA_DRIVEN: _SlaDrivenConfig,
+    ScheduleType.TIME_OF_DAY: _TimeOfDayConfig,
 }
 
 
@@ -822,6 +871,11 @@ def update_pipeline(session, actor, pipeline_id, payload) -> dict:
     if schedule_type == ScheduleType.SLA_DRIVEN and row.schedule_type != ScheduleType.SLA_DRIVEN:
         # Its SLA counts from here, not from its last run under another schedule (#252).
         row.sla_since = datetime.now(timezone.utc)
+    if schedule_type == ScheduleType.TIME_OF_DAY and (
+        row.schedule_type != schedule_type or patch.get("schedule_config", row.schedule_config) != row.schedule_config
+    ):
+        # Only set times from here on are run: one added for earlier today is tomorrow's (#430).
+        row.schedule_since = database_now(session)
     row.schedule_type = schedule_type
     row.primary_key_columns = merged["primary_key_columns"]
     row.read_config = merged["read_config"]

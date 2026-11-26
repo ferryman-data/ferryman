@@ -71,6 +71,7 @@ def test_schedule_type_no_cron():
     assert "CRON" not in values
     assert "SLA_DRIVEN" in values
     assert "FIXED_INTERVAL" in values
+    assert "TIME_OF_DAY" in values
     assert "MANUAL" in values
 
 

@@ -18,6 +18,8 @@ function setup(over: Partial<Parameters<typeof ScheduleStep>[0]> = {}) {
     intervalSeconds: 900,
     slaSeconds: 3600,
     minIntervalSeconds: 60,
+    timed: { times: ['02:00'], timeZone: 'UTC', days: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] },
+    onTimed: vi.fn(),
     runTimeoutSeconds: null as number | null,
     maxRowsPerRun: null as number | null,
     maxRetries: 3,

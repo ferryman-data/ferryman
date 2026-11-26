@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 from typing import overload
 
 from ferryman.enums import ACTIVE_RUN_STATUSES, PipelineStatus, RunStatus, ScheduleType
+from ferryman.scheduler.times import next_time
 
 
 def sla_seconds(schedule_config: dict | None) -> int:
@@ -30,6 +31,8 @@ def next_run_time(
     last_run_duration_seconds: int | None,
     *,
     first_run_at: datetime,
+    last_run_scheduled_for: datetime | None = None,
+    schedule_since: datetime | None = None,
 ) -> datetime | None:
     # The slot must be computed from state every scheduler instance sees alike, never from
     # "now": it is the scheduled_for that the dedup index (pipeline_id, scheduled_for)
@@ -62,6 +65,17 @@ def next_run_time(
         min_next = last_run_queued_at + timedelta(seconds=min_interval)
 
         return max(ideal_next, min_next)
+
+    if schedule_type == ScheduleType.TIME_OF_DAY:
+        # The first set time after the latest of: when the pipeline was made, when its schedule
+        # was last set (a time added at 15:00 for 14:00 is tomorrow's, never a run at once), and
+        # the latest run. Of that run, the later of when it was queued and the slot it took: a
+        # scheduler whose clock runs ahead of the database's queues a slot just before it by
+        # queued_at, and the slot after queued_at alone would be that slot again, refused by the
+        # dedup index on every tick. A time missed (the scheduler down, the pipeline paused, a
+        # run still going) is therefore due at once, and several missed are one run.
+        anchors = [first_run_at, _as_utc(schedule_since), last_run_queued_at, _as_utc(last_run_scheduled_for)]
+        return next_time(schedule_config or {}, max(at for at in anchors if at is not None))
 
     return None
 
@@ -125,6 +139,8 @@ def upcoming_run(pipeline, last_run) -> UpcomingRun | None:
         last_run_completed_at=last_run.completed_at if last_run else None,
         last_run_duration_seconds=duration,
         first_run_at=pipeline.created_at,
+        last_run_scheduled_for=last_run.scheduled_for if last_run else None,
+        schedule_since=pipeline.schedule_since,
     )
     if at is None:
         return None

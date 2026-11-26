@@ -3006,6 +3006,32 @@ table.grid td.reason {
   accent-color: var(--accent);
 }
 
+/* TIME_OF_DAY's days: seven short words on one line, wrapping whole, never the even thirds a
+   long enum's radios take. */
+.radio-row.days {
+  gap: var(--space-2) var(--space-4);
+}
+.radio-row.days > .radio-inline {
+  flex: 0 0 auto;
+}
+/* Its times: one a row, each with its Remove button, and Add time under them. */
+.time-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.time-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.form input.time-input {
+  width: 112px;
+}
+.form fieldset.option-group > .btn-ghost {
+  align-self: flex-start;
+}
+
 .toggle-text {
   display: flex;
   flex-direction: column;

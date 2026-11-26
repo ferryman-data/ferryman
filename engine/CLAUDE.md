@@ -51,7 +51,7 @@ SNOWFLAKE_TEST_ACCOUNT=orgname-accountname SNOWFLAKE_TEST_PRIVATE_KEY_B64=... \
 - Every new model is imported in `db/models/__init__.py`, which alembic and the tests' `create_all` import; `tests/test_models_registry.py` fails on one that isn't.
 - Timestamps take both `default=lambda: datetime.now(timezone.utc)` and `server_default=sa.func.now()`.
 - Types are dialect-agnostic (`sa.JSON`, `sa.Uuid`), never `JSONB` or `UUID(as_uuid=True)`.
-- Migrations are hand-written and sequential (`0042` next). `tests/connectors/test_migrations.py` fails on any model the migrations don't match.
+- Migrations are hand-written and sequential (`0043` next). `tests/connectors/test_migrations.py` fails on any model the migrations don't match.
 - `sa.JSON` stores `None` as JSON `null`, which `IS NOT NULL`. Either never write `None` to a JSON column whose nullness is tested (`checkpoint_data`), or declare it `sa.JSON(none_as_null=True)` (`restart_from`).
 - SQLite returns naive datetimes from `DateTime(timezone=True)`: normalize before comparing.
 - `pipelines.active_run_id` has no FK (circular), and nothing sets, clears or reads it: the one-active-run index is the guard.
@@ -324,6 +324,7 @@ SNOWFLAKE_TEST_ACCOUNT=orgname-accountname SNOWFLAKE_TEST_PRIVATE_KEY_B64=... \
 - **Scheduler:**
   - Isolate each pipeline and each tick.
   - Derive a run's slot from state every scheduler sees, never from `now`.
+  - A `TIME_OF_DAY` slot is `scheduler/times.next_time` after the latest of the pipeline's `created_at`, its `schedule_since` (set by the database's clock when an edit changes a `TIME_OF_DAY` schedule) and the latest run's `queued_at` and `scheduled_for`: never after `queued_at` alone, which a scheduler whose clock is ahead queues before the slot. A missed time is due at once, and several are one run. Times are read with `fold=0` in the schedule's zone; `tzdata` is a dependency, so a zone never depends on the image.
   - A run's `queued_at` and a pipeline's `moved_at`, which is compared with it, are the database's clock (`db.session.database_now`), never the process's: the API and the scheduler both queue runs, and "the latest run" is read in that order.
   - Treat only a unique violation as a lost race.
   - Retries own a failed pipeline until `attempt > max_retries`.

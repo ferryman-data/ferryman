@@ -478,7 +478,7 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
             <dl className="kv">
               <div>
                 <dt>Runs</dt>
-                <dd>{scheduleText(pipeline.schedule_type, pipeline.schedule_config)}</dd>
+                <dd>{scheduleText(pipeline.schedule_type, pipeline.schedule_config, true)}</dd>
               </div>
               {nextRun && (
                 <div>

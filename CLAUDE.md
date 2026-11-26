@@ -91,7 +91,7 @@ It is built for data teams loading a warehouse: weigh features and connectors ag
 - FastAPI and uvicorn for the API.
 - React 19, Vite, TypeScript and Recharts for the SPA.
 - No Celery, Redis or message broker: the queue is the database.
-- No cron expressions: the schedule types are `SLA_DRIVEN`, `FIXED_INTERVAL` and `MANUAL`.
+- No cron expressions: the schedule types are `SLA_DRIVEN`, `FIXED_INTERVAL`, `TIME_OF_DAY` (times of day, days of the week and a time zone, each a field) and `MANUAL`.
 
 ### Invariants across the engine, API and SPA
 
@@ -119,6 +119,7 @@ It is built for data teams loading a warehouse: weigh features and connectors ag
   - `BaseSource.cdc_prerequisites` and `cdc_prerequisite_problems()`;
   - `schemas.NewPassword` and `web/src/lib/password.ts:MIN_PASSWORD`;
   - `api/pipelines.py:MIN_INTERVAL_SECONDS` and `web/src/lib/schedule.ts:toSeconds`' default floor;
+  - `api/pipelines.py:_TimeOfDayConfig` and `MAX_TIMES`, `scheduler/times.py:DAYS`, and `web/src/lib/schedule.ts`'s `DAYS`, `MAX_TIMES`, `timedProblem` and `buildScheduleConfig`;
   - `schemas.MaxRetries`/`RetryDelay`, `pipelines._check_retries` and the retry constants in `web/src/lib/schedule.ts`;
   - the brand marks in `docs/brand/` and their copies: `web/public/favicon.svg`, `engine/src/ferryman/api/docs_assets/favicon.svg`, `web/src/components/BrandMark.tsx` and `docs/site/public/*.svg`.
 - **Tables and lists to update:**

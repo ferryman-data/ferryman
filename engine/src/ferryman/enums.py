@@ -59,6 +59,7 @@ class DataLossKind(str, enum.Enum):
 class ScheduleType(str, enum.Enum):
     SLA_DRIVEN = "SLA_DRIVEN"
     FIXED_INTERVAL = "FIXED_INTERVAL"
+    TIME_OF_DAY = "TIME_OF_DAY"
     MANUAL = "MANUAL"
 
 

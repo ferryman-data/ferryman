@@ -5,6 +5,7 @@ import RouteLabel from '../components/RouteLabel'
 import ScheduleFields, { RetryFields, RunTimeoutField } from '../components/ScheduleFields'
 import type { RouteEnd } from '../lib/target'
 import { buildScheduleConfig, retryText, rowCapText, runTimeoutText, scheduleText } from '../lib/schedule'
+import type { TimedSchedule } from '../lib/schedule'
 import { behaviorTagClass } from '../lib/behaviorTags'
 import { lineageColumns } from '../lib/lineage'
 
@@ -14,6 +15,7 @@ interface Props {
   intervalSeconds: number
   slaSeconds: number
   minIntervalSeconds: number
+  timed: TimedSchedule
   runTimeoutSeconds: number | null
   maxRetries: number
   retryDelaySeconds: number
@@ -42,6 +44,7 @@ interface Props {
   onInterval: (s: number) => void
   onSla: (s: number) => void
   onMinInterval: (s: number) => void
+  onTimed: (t: TimedSchedule) => void
   onRunTimeout: (s: number | null) => void
   onMaxRetries: (n: number) => void
   onRetryDelay: (s: number) => void
@@ -64,6 +67,8 @@ export default function ScheduleStep(p: Props) {
         intervalSeconds={p.intervalSeconds}
         slaSeconds={p.slaSeconds}
         minIntervalSeconds={p.minIntervalSeconds}
+        timed={p.timed}
+        onTimed={p.onTimed}
         onScheduleType={p.onScheduleType}
         onInterval={p.onInterval}
         onSla={p.onSla}
@@ -141,7 +146,9 @@ export default function ScheduleStep(p: Props) {
                   intervalSeconds: p.intervalSeconds,
                   slaSeconds: p.slaSeconds,
                   minIntervalSeconds: p.minIntervalSeconds,
+                  timed: p.timed,
                 }),
+                true,
               )}
             </dd>
           </div>

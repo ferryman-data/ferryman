@@ -152,6 +152,7 @@ def _pipeline(
     status=PipelineStatus.ACTIVE,
     max_retries=2,
     retry_delay_seconds=60,
+    schedule_since=None,
 ):
     return SimpleNamespace(
         schedule_type=schedule_type,
@@ -162,11 +163,21 @@ def _pipeline(
         created_at=_FIRST,
         restart_id=None,
         moved_at=None,
+        schedule_since=schedule_since,
     )
 
 
-def _run(status, attempt=1, queued_at=None, started_at=None, completed_at=None, checkpoint_data=None):
+def _run(
+    status,
+    attempt=1,
+    queued_at=None,
+    started_at=None,
+    completed_at=None,
+    checkpoint_data=None,
+    scheduled_for=None,
+):
     return SimpleNamespace(
+        scheduled_for=scheduled_for,
         status=status,
         attempt=attempt,
         queued_at=queued_at or _FIRST,
@@ -255,3 +266,73 @@ def test_naive_datetimes_from_sqlite_are_read_as_utc():
     plan = upcoming_run(_pipeline(retry_delay_seconds=60), last)
 
     assert plan.at == datetime(2026, 1, 1, 12, 1, tzinfo=timezone.utc)
+
+
+_AT_TWO = {"times": ["02:00"], "time_zone": "UTC"}
+
+
+def _timed(config=_AT_TWO, **kwargs):
+    return _pipeline(schedule_type=ScheduleType.TIME_OF_DAY, config=config, **kwargs)
+
+
+def test_a_timed_pipeline_that_has_never_run_waits_for_its_first_set_time():
+    plan = upcoming_run(_timed(), None)
+
+    assert plan == UpcomingRun(at=datetime(2026, 1, 1, 2, tzinfo=timezone.utc), attempt=1, kind="scheduled")
+
+
+def test_a_timed_pipeline_runs_next_at_the_first_set_time_after_its_latest_run():
+    slot = datetime(2026, 1, 5, 2, tzinfo=timezone.utc)
+    last = _run(
+        RunStatus.SUCCEEDED,
+        queued_at=slot + timedelta(seconds=4),
+        scheduled_for=slot,
+        completed_at=slot + timedelta(minutes=3),
+    )
+
+    assert upcoming_run(_timed(), last).at == slot + timedelta(days=1)
+
+
+def test_a_run_queued_by_hand_before_a_set_time_does_not_take_its_place():
+    last = _run(RunStatus.SUCCEEDED, queued_at=datetime(2026, 1, 5, 1, 50, tzinfo=timezone.utc))
+
+    assert upcoming_run(_timed(), last).at == datetime(2026, 1, 5, 2, tzinfo=timezone.utc)
+
+
+def test_set_times_missed_since_the_latest_run_are_one_run_for_the_first_of_them():
+    config = {"times": ["02:00", "08:00", "14:00"], "time_zone": "UTC"}
+    last = _run(RunStatus.SUCCEEDED, queued_at=datetime(2026, 1, 5, 2, 0, 3, tzinfo=timezone.utc))
+
+    missed = upcoming_run(_timed(config), last)
+    caught_up = _run(
+        RunStatus.SUCCEEDED, queued_at=datetime(2026, 1, 7, 9, tzinfo=timezone.utc), scheduled_for=missed.at
+    )
+
+    assert missed.at == datetime(2026, 1, 5, 8, tzinfo=timezone.utc)
+    assert upcoming_run(_timed(config), caught_up).at == datetime(2026, 1, 7, 14, tzinfo=timezone.utc)
+
+
+def test_a_slot_queued_before_its_time_by_the_database_clock_is_not_planned_again():
+    slot = datetime(2026, 1, 5, 2, tzinfo=timezone.utc)
+    last = _run(RunStatus.SUCCEEDED, queued_at=slot - timedelta(seconds=2), scheduled_for=slot)
+
+    assert upcoming_run(_timed(), last).at == slot + timedelta(days=1)
+
+
+def test_a_timed_schedule_runs_only_times_after_it_was_last_set():
+    last = _run(RunStatus.SUCCEEDED, queued_at=datetime(2026, 1, 1, 2, 0, 1, tzinfo=timezone.utc))
+    edited = _timed({"times": ["02:00", "14:00"], "time_zone": "UTC"}, schedule_since=datetime(2026, 1, 9, 15))
+
+    assert upcoming_run(edited, last).at == datetime(2026, 1, 10, 2, tzinfo=timezone.utc)
+
+
+def test_a_timed_pipeline_waits_while_a_run_is_active_and_retries_a_failure_first():
+    active = _run(RunStatus.RUNNING, queued_at=datetime(2026, 1, 5, 2, tzinfo=timezone.utc))
+    failed = _run(
+        RunStatus.FAILED,
+        queued_at=datetime(2026, 1, 5, 2, tzinfo=timezone.utc),
+        completed_at=datetime(2026, 1, 5, 2, 1, tzinfo=timezone.utc),
+    )
+
+    assert upcoming_run(_timed(), active) is None
+    assert upcoming_run(_timed(), failed).kind == "retry"

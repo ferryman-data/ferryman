@@ -35,8 +35,11 @@ import {
   DEFAULT_RETRY_DELAY_SECONDS,
   MAX_ROWS_PER_RUN,
   buildScheduleConfig,
+  defaultTimed,
+  timedProblem,
   retryProblem,
 } from '../lib/schedule'
+import type { TimedSchedule } from '../lib/schedule'
 import { useLatestRequest } from '../lib/latest'
 import { errorMessage, loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
@@ -125,6 +128,12 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   const [intervalSeconds, setIntervalSeconds] = useState(draft.intervalSeconds ?? 900)
   const [slaSeconds, setSlaSeconds] = useState(draft.slaSeconds ?? 3600)
   const [minIntervalSeconds, setMinIntervalSeconds] = useState(draft.minIntervalSeconds ?? 60)
+  const [timed, setTimed] = useState<TimedSchedule>(() => ({
+    ...defaultTimed(),
+    ...(draft.times && { times: draft.times }),
+    ...(draft.timeZone && { timeZone: draft.timeZone }),
+    ...(draft.days && { days: draft.days }),
+  }))
   const [runTimeoutSeconds, setRunTimeoutSeconds] = useState<number | null>(draft.runTimeoutSeconds ?? null)
   const [maxRowsPerRun, setMaxRowsPerRun] = useState<number | null>(draft.maxRowsPerRun ?? null)
   const [maxRetries, setMaxRetries] = useState(draft.maxRetries ?? DEFAULT_MAX_RETRIES)
@@ -162,6 +171,9 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
         intervalSeconds,
         slaSeconds,
         minIntervalSeconds,
+        times: timed.times,
+        timeZone: timed.timeZone,
+        days: timed.days,
         runTimeoutSeconds,
         maxRowsPerRun,
         maxRetries,
@@ -192,6 +204,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     intervalSeconds,
     slaSeconds,
     minIntervalSeconds,
+    timed,
     runTimeoutSeconds,
     maxRowsPerRun,
     maxRetries,
@@ -797,6 +810,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
       return null
     }
     return (
+      (scheduleType === 'TIME_OF_DAY' ? timedProblem(timed) : null) ??
       retryProblem(maxRetries, retryDelaySeconds) ??
       (name.trim() ? null : 'Give the pipeline a name.') ??
       // Until pre-flight answers, what the destination would lose is unknown: a pipeline created
@@ -826,6 +840,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
             intervalSeconds,
             slaSeconds,
             minIntervalSeconds,
+            timed,
           }),
           runTimeoutSeconds,
           maxRetries,
@@ -1003,6 +1018,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           intervalSeconds={intervalSeconds}
           slaSeconds={slaSeconds}
           minIntervalSeconds={minIntervalSeconds}
+          timed={timed}
           runTimeoutSeconds={runTimeoutSeconds}
           maxRetries={maxRetries}
           retryDelaySeconds={retryDelaySeconds}
@@ -1026,6 +1042,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           onInterval={setIntervalSeconds}
           onSla={setSlaSeconds}
           onMinInterval={setMinIntervalSeconds}
+          onTimed={setTimed}
           onRunTimeout={setRunTimeoutSeconds}
           onMaxRetries={setMaxRetries}
           onRetryDelay={setRetryDelaySeconds}
