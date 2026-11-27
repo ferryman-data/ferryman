@@ -558,10 +558,57 @@ def test_0043_and_0044_make_memberships_then_teams_of_the_roles_access_named(pg_
         cur.execute("SELECT name, access_roles FROM connections")
         assert dict(cur.fetchall()) == {"open": None, "admins": [], "both": []}
 
-    command.downgrade(cfg, "0041")
+    command.downgrade(cfg, "0042")
     with conn.cursor() as cur:
         cur.execute("SELECT email, tenant_id, role FROM users")
         assert sorted(cur.fetchall()) == sorted(
             [("admin@x.com", tenant, "ADMIN"), ("m@x.com", tenant, "MEMBER"), ("a@x.com", tenant, analysts)]
         )
+    conn.close()
+
+
+def test_0044_keeps_two_roles_told_apart_by_a_capital_as_two_teams(pg_config, monkeypatch):
+    # The roles' constraint took "Finance" beside "finance"; a team's index doesn't. One team for
+    # both would hand each role's users what was restricted to the other.
+    cfg = _alembic(pg_config, monkeypatch)
+    command.upgrade(cfg, "0043")
+    conn = psycopg2.connect(**pg_config)
+    conn.autocommit = True
+    with conn.cursor() as cur:
+        cur.execute("SELECT id FROM tenants WHERE name = 'default'")
+        (tenant,) = cur.fetchone()
+        roles, users = {}, {}
+        for name in ("Finance", "finance"):
+            cur.execute(
+                "INSERT INTO roles (id, tenant_id, name, permissions) "
+                "VALUES (gen_random_uuid(), %s, %s, '[]') RETURNING id",
+                (tenant, name),
+            )
+            roles[name] = str(cur.fetchone()[0])
+            cur.execute(
+                "INSERT INTO users (id, email, password_hash) VALUES (gen_random_uuid(), %s, 'h') RETURNING id",
+                (f"{name}@x.com",),
+            )
+            users[name] = cur.fetchone()[0]
+            cur.execute(
+                "INSERT INTO memberships (user_id, tenant_id, role) VALUES (%s, %s, %s)",
+                (users[name], tenant, roles[name]),
+            )
+        connection = (
+            "INSERT INTO connections (id, tenant_id, name, connector, is_source, is_destination, config, "
+            "access_roles) VALUES (gen_random_uuid(), %s, %s, 'postgres', true, false, '{}', %s)"
+        )
+        cur.execute(connection, (tenant, "upper", f'["{roles["Finance"]}"]'))
+        cur.execute(connection, (tenant, "lower", f'["{roles["finance"]}"]'))
+
+    command.upgrade(cfg, "0044")
+
+    with conn.cursor() as cur:
+        cur.execute("SELECT name, id::text FROM teams WHERE tenant_id = %s", (tenant,))
+        teams = dict(cur.fetchall())
+        assert sorted(teams) == ["Finance", "finance (2)"]
+        cur.execute("SELECT t.name, m.user_id FROM team_members m JOIN teams t ON t.id = m.team_id")
+        assert sorted(cur.fetchall()) == sorted([("Finance", users["Finance"]), ("finance (2)", users["finance"])])
+        cur.execute("SELECT name, access_teams FROM connections")
+        assert dict(cur.fetchall()) == {"upper": [teams["Finance"]], "lower": [teams["finance (2)"]]}
     conn.close()

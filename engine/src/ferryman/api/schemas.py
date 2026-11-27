@@ -184,7 +184,18 @@ class OrganizationChoice(BaseModel):
 ConnectionRole = Literal["source", "destination"]
 
 
-class ConnectionCreate(BaseModel):
+class _Restrictable(BaseModel):
+    # access_roles is refused, never ignored: a body that restricted with it would otherwise save
+    # with no restriction at all.
+    @model_validator(mode="before")
+    @classmethod
+    def _no_access_roles(cls, data):
+        if isinstance(data, dict) and "access_roles" in data:
+            raise ValueError("access_roles is not a field: restrict with access_teams, a list of team ids")
+        return data
+
+
+class ConnectionCreate(_Restrictable):
     name: Name
     # What pipelines may do with it: read from it, write to it, or both, as its connector allows.
     roles: list[ConnectionRole] = Field(min_length=1)
@@ -216,7 +227,7 @@ class ConnectionCheck(BaseModel):
         return self
 
 
-class ConnectionUpdate(BaseModel):
+class ConnectionUpdate(_Restrictable):
     name: Name
     config: dict  # the connector is immutable; secret fields may be kv: refs (kept) or plaintext
     # Omitted keeps the stored roles; a role pipelines use can't be taken away.
@@ -864,7 +875,7 @@ class PermissionOut(BaseModel):
 CloudSecret = Annotated[str, Field(min_length=1, max_length=4096)]
 
 
-class CloudCredentialCreate(BaseModel):
+class CloudCredentialCreate(_Restrictable):
     name: ShortName
     provider: Literal["azure", "aws"]
     # Azure: directory_id, client_id. AWS: access_key_id, region, optionally role_arn.
@@ -876,7 +887,7 @@ class CloudCredentialCreate(BaseModel):
     access_teams: list[str] | None = Field(default_factory=list)
 
 
-class CloudCredentialUpdate(BaseModel):
+class CloudCredentialUpdate(_Restrictable):
     name: ShortName | None = None
     settings: dict | None = None
     # Omitted keeps the stored secret; a changed client or access key id needs it again.

@@ -101,14 +101,16 @@ def create_team(db, actor: Principal, payload) -> dict:
     return get_team(db, actor.tenant_id, row.id)
 
 
-def update_team(db, actor: Principal, team_id: uuid.UUID, payload) -> dict:
+def update_team(db, actor: Principal, team_id: uuid.UUID, payload) -> tuple[dict, dict]:
+    # The team as it was and as it is, both read under its lock, for the audit's added and removed.
     row = _row(db, actor.tenant_id, team_id, lock=True)
+    before = _serialize(row, _members(db, [row.id])[row.id])
     patch = payload.model_dump(exclude_unset=True)
     # Nothing is written before the commit, which answers a name taken meanwhile with a 409.
     with db.no_autoflush:
         _apply(db, actor, row, patch)
     _commit(db, row.name)
-    return get_team(db, actor.tenant_id, row.id)
+    return before, get_team(db, actor.tenant_id, row.id)
 
 
 def _apply(db, actor: Principal, row: Team, patch: dict) -> None:

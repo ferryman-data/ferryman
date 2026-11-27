@@ -92,6 +92,18 @@ ROUTES = [
 ]
 
 
+def test_access_roles_is_refused_not_ignored(admin):
+    # Ignored, a body that asked for admins only would save a connection everyone can use.
+    body = {"name": "old-client", "roles": ["source"], "connector": "postgres", "config": CFG, "access_roles": []}
+    assert admin.post("/connections", json=body).status_code == 422
+    conn = _connection(admin, access_teams=[])
+    edit = {"name": conn["name"], "config": conn["config"], "access_roles": None}
+    assert admin.patch(f"/connections/{conn['id']}", json=edit).status_code == 422
+    credential = {"name": "lake", "provider": "azure", "settings": {}, "secret": "s", "access_roles": None}
+    assert admin.post("/cloud-credentials", json=credential).status_code == 422
+    assert [c["name"] for c in admin.get("/connections").json()] == [conn["name"]]
+
+
 @pytest.mark.parametrize("method, path, body", ROUTES)
 def test_a_connection_for_admins_only_refuses_a_member_everywhere_its_credentials_go(
     admin, as_member, method, path, body

@@ -29,8 +29,7 @@ def get_team(team_id: uuid.UUID, actor=Depends(require("teams:view")), db=Depend
 
 @router.patch("/teams/{team_id}", response_model=TeamOut)
 def update_team(team_id: uuid.UUID, body: TeamUpdate, actor=Depends(require("teams:update")), db=Depends(get_session)):
-    before = svc.get_team(db, actor.tenant_id, team_id)
-    out = svc.update_team(db, actor, team_id, body)
+    before, out = svc.update_team(db, actor, team_id, body)
     detail = audit.changed_fields(body)
     was, now = set(_emails(before)), set(_emails(out))
     if was != now:

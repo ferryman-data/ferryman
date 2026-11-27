@@ -4,7 +4,9 @@ A connection or a cloud credential was restricted to roles (access_roles), which
 what someone may do and which things they may do it to, and a user holds one role (#525). teams
 and team_members group an organization's users, and access_teams lists the teams, besides Admin,
 that may use a connection or credential. Each role an access list named becomes a team of the same
-name holding the users who had that role, so nobody loses or gains access by the upgrade.
+name holding the users who had that role, so nobody loses or gains access by the upgrade. Two
+roles whose names differ only by a capital (the roles' constraint allowed them) stay two teams,
+the second with a number after its name: one team for both would give each the other's access.
 
 Revision ID: 0044
 Revises: 0043
@@ -25,7 +27,16 @@ depends_on = None
 _RESTRICTED = ("connections", "cloud_credentials")
 
 
-def _team_for(bind, teams: dict, tenant_id, role: str) -> str | None:
+def _free_name(taken: set, tenant_id, name: str) -> str:
+    free, n = name, 1
+    while (tenant_id, free.lower()) in taken:
+        n += 1
+        free = f"{name[: 60 - len(f' ({n})')]} ({n})"
+    taken.add((tenant_id, free.lower()))
+    return free
+
+
+def _team_for(bind, teams: dict, taken: set, tenant_id, role: str) -> str | None:
     if (tenant_id, role) in teams:
         return teams[tenant_id, role]
     if role == "MEMBER":
@@ -45,7 +56,7 @@ def _team_for(bind, teams: dict, tenant_id, role: str) -> str | None:
     team_id = uuid.uuid4()
     bind.execute(
         sa.text("INSERT INTO teams (id, tenant_id, name) VALUES (:id, :tenant, :name)"),
-        {"id": team_id, "tenant": tenant_id, "name": name},
+        {"id": team_id, "tenant": tenant_id, "name": _free_name(taken, tenant_id, name)},
     )
     bind.execute(
         sa.text(
@@ -77,13 +88,14 @@ def upgrade() -> None:
     op.create_index("ix_team_members_user_id", "team_members", ["user_id"])
     bind = op.get_bind()
     teams: dict = {}
+    taken: set = set()
     for table in _RESTRICTED:
         op.alter_column(table, "access_roles", new_column_name="access_teams")
         rows = bind.execute(sa.text(f"SELECT id, tenant_id, access_teams FROM {table} WHERE access_teams IS NOT NULL"))
         for row_id, tenant_id, access in rows.fetchall():
             if not isinstance(access, list):
                 continue
-            found = [_team_for(bind, teams, tenant_id, str(role)) for role in access]
+            found = [_team_for(bind, teams, taken, tenant_id, str(role)) for role in access]
             bind.execute(
                 sa.text(f"UPDATE {table} SET access_teams = CAST(:access AS JSON) WHERE id = :id"),
                 {"access": json.dumps(sorted(team for team in found if team is not None)), "id": row_id},
