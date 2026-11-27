@@ -1,0 +1,9 @@
+# The maintainer's own issues (reviews, tasks, decisions) fit neither form, so a blank one stays.
+blank_issues_enabled: true
+contact_links:
+  - name: Report a vulnerability
+    url: https://github.com/ferryman-data/ferryman/security/advisories/new
+    about: Privately, never in an issue. The security policy says what to include.
+  - name: The guide
+    url: https://docs.ferrymandata.dev/
+    about: Installing, deploying and using Ferryman.

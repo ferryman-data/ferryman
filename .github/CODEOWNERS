@@ -1,0 +1,4 @@
+# Who is asked to review a pull request, by path. The last matching line wins.
+# One maintainer today, so one line: it requests their review on every pull request someone else
+# opens. Add a path's line below it when a second reviewer has an area.
+* @shiny-data
