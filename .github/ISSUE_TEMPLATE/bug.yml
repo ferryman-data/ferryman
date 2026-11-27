@@ -1,0 +1,62 @@
+name: Bug
+description: Ferryman does something wrong, or the guide says something that isn't so.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A vulnerability is never reported here: use the [security policy](https://github.com/ferryman-data/ferryman/blob/master/SECURITY.md).
+        Take passwords, keys, host names and real data out of anything you paste.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The foot of the sidebar shows it. For a build from source, the commit.
+      placeholder: 0.47.0
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where
+      options:
+        - A pipeline run (worker, connectors)
+        - The scheduler
+        - The API or the ferryman command
+        - The web app
+        - Installing or deploying
+        - The guide
+    validations:
+      required: true
+  - type: input
+    id: connectors
+    attributes:
+      label: Source and destination
+      description: For a pipeline's bug. The connector types and the database versions, the read mode and the write mode.
+      placeholder: Postgres 16 (CDC) to Snowflake (MERGE)
+  - type: textarea
+    id: steps
+    attributes:
+      label: What you did
+      description: The steps that lead to it, from a state someone else can reach.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened
+      description: The run's error as the run panel shows it, the API's answer, or the log lines around it.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: deployment
+    attributes:
+      label: How it is deployed
+      description: docker-compose.release.yml, docker-compose.yml, Kubernetes or processes on a machine, and the control-plane Postgres version.

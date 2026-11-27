@@ -1,0 +1,37 @@
+name: Enhancement
+description: A feature, a connector, or a change to how something behaves.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Ferryman is built for data teams loading a warehouse, and a request is weighed against that reader.
+        Open the issue before writing the code: a pull request for something nobody agreed to may be declined.
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What you are trying to do and can't, or what it costs you today. A scenario, not a solution.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you propose
+      description: What Ferryman would do. For a connector, the system and its version, and what it should read or write and how (full, incremental, CDC; append, merge, replace).
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What you do today, and what else you considered
+  - type: dropdown
+    id: contribute
+    attributes:
+      label: Would you write it?
+      options:
+        - "No"
+        - "Yes, with guidance"
+        - "Yes"
+    validations:
+      required: true
