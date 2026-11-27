@@ -56,7 +56,7 @@ cli = [
 # The MySQL / MariaDB source's driver and its binary log reader, imported when a connection is made.
 mysql = [
     "mysql-replication>=1.0",
-    "pymysql>=1.1",
+    "pymysql>=1.2",
 ]
 
 [project.scripts]
@@ -89,7 +89,7 @@ dev = [
     "mysql-replication>=1.0",
     "pyarrow>=17",
     "pyjwt>=2.10",
-    "pymysql>=1.1",
+    "pymysql>=1.2",
     "pytest>=8.0",
     "pytest-cov>=5.0",
     "pytest-mock>=3.12",

@@ -116,6 +116,14 @@ def test_each_mysql_type_has_a_canonical_type(data_type, column_type, char_len, 
         ("DROP TABLE orders", None),
         ("TRUNCATE TABLE orders PARTITION (p0)", None),
         ("/* TRUNCATE TABLE orders */ SELECT 1", None),
+        ("TRUNCATE /* maintenance */ TABLE orders -- nightly", ("app", "orders")),
+        ("# first\nTRUNCATE/**/orders /* done */;", ("app", "orders")),
+        ("TRUNCATE /*!50000 TABLE */ orders", ("app", "orders")),
+        ("TRUNCATE TABLE `a/*b*/`.`c -- d`", ("a/*b*/", "c -- d")),
+        ("TRUNCATE TABLE orders -- TRUNCATE TABLE other", ("app", "orders")),
+        ("SELECT 1 /* x */ -- TRUNCATE TABLE orders", None),
+        ("TRUNCATE TABLE orders WAIT 5", ("app", "orders")),
+        ("TRUNCATE TABLE orders NOWAIT", ("app", "orders")),
     ],
 )
 def test_only_a_truncate_names_the_table_it_empties(query, expected):
@@ -432,6 +440,93 @@ def test_a_change_carries_each_value_as_a_snapshot_reads_it(mysql_config):
     assert snapshot.data["huge"] == Decimal("18446744073709551615")
 
 
+def test_a_change_carries_the_values_the_logs_reader_gets_wrong(mysql_config):
+    # What the reader decodes as another value than the one stored: an exact number in a JSON
+    # document, a YEAR of zero, a SET with no member, and a column it could take for an unnamed one.
+    _run(
+        mysql_config,
+        (
+            "CREATE TABLE t (id int PRIMARY KEY, name varchar(20), doc json, yr year, tags set('p', 'q') NOT NULL, "
+            "UNKNOWN_COL_STATUS int)",
+        ),
+        (
+            "INSERT INTO t VALUES (1, 'a', JSON_OBJECT('n', CAST('9007199254740993.01' AS DECIMAL(20,2)), "
+            "'big', 9007199254740993), 0, '', 7)",
+        ),
+    )
+    cdc = _Cdc(mysql_config, "t")
+    [snapshot] = cdc.run()
+    _run(mysql_config, ("UPDATE t SET name = 'b' WHERE id = 1",))
+    [change] = cdc.run()
+    assert change.data.pop("name") == "b" and snapshot.data.pop("name") == "a"
+    assert change.data == snapshot.data
+    assert "9007199254740993.01" in change.data["doc"] and change.data["yr"] == 0 and change.data["tags"] == ""
+    assert change.data["UNKNOWN_COL_STATUS"] == 7
+
+
+def test_a_change_with_a_date_the_reader_cant_give_is_a_configuration_error(mysql_config):
+    _run(
+        mysql_config,
+        ("SET SESSION sql_mode = ''",),
+        ("CREATE TABLE t (id int PRIMARY KEY, born date)",),
+    )
+    cdc = _Cdc(mysql_config, "t")
+    cdc.run()
+    _run(mysql_config, ("SET SESSION sql_mode = ''",), ("INSERT INTO t VALUES (1, '0000-00-00')",))
+    with pytest.raises(PipelineConfigError, match="in born the binary log's reader can't read"):
+        cdc.run()
+
+
+def test_a_compressed_transaction_is_a_configuration_error_not_a_skipped_one(mysql_config):
+    _run(mysql_config, ("CREATE TABLE t (id int PRIMARY KEY, name varchar(20))",))
+    cdc = _Cdc(mysql_config, "t")
+    cdc.run()
+    _run(
+        mysql_config,
+        ("SET SESSION binlog_transaction_compression = ON",),
+        ("INSERT INTO t VALUES (1, 'a')",),
+    )
+    _run(mysql_config, ("INSERT INTO t VALUES (2, 'b')",))
+    place = cdc.state["checkpoint"]
+    with pytest.raises(PipelineConfigError, match="compressed changes"):
+        cdc.run()
+    assert cdc.state["checkpoint"] == place
+    src = _source(mysql_config)
+    try:
+        try:
+            _run(mysql_config, ("SET GLOBAL binlog_transaction_compression = ON",))
+            [problem] = src.cdc_prerequisite_problems("t")
+        finally:
+            _run(mysql_config, ("SET GLOBAL binlog_transaction_compression = OFF",))
+    finally:
+        src.close()
+    assert "binlog_transaction_compression is on" in problem
+
+
+def test_a_server_that_never_greets_fails_the_connect_in_bounded_time(mocker):
+    import socket
+
+    import pymysql
+
+    listener = socket.create_server(("127.0.0.1", 0))
+    mocker.patch.object(mysql, "CONNECT_TIMEOUT_SECONDS", 0.5)
+    mocker.patch.object(mysql, "check_endpoint", return_value=Endpoint(address="127.0.0.1", control_plane=False))
+    try:
+        with pytest.raises(pymysql.err.OperationalError):
+            _source({"host": "db.invalid", "port": listener.getsockname()[1], "user": "u", "sslmode": "disabled"})
+    finally:
+        listener.close()
+
+
+def test_a_signed_in_connection_waits_for_a_slow_query(mysql_config, mocker):
+    mocker.patch.object(mysql, "CONNECT_TIMEOUT_SECONDS", 1)
+    src = _source(mysql_config)
+    try:
+        assert src._query("SELECT SLEEP(2)") == [(0,)]
+    finally:
+        src.close()
+
+
 def test_changes_arrive_in_order_with_deletes_key_changes_and_truncates(mysql_config):
     _run(mysql_config, ("CREATE TABLE t (id int PRIMARY KEY, name varchar(20))",), ("INSERT INTO t VALUES (1, 'a')",))
     cdc = _Cdc(mysql_config, "t")
@@ -617,3 +712,22 @@ def test_mariadb_is_read_by_query_and_by_its_log(mariadb_config):
     assert not cdc.full
     assert {**changes[0].data, "name": "a"} == snapshot.data
     assert cdc.run() == []
+
+
+def test_mariadbs_compressed_log_is_a_configuration_error(mariadb_config):
+    _run(mariadb_config, ("CREATE TABLE t (id int PRIMARY KEY, body text)",))
+    cdc = _Cdc(mariadb_config, "t")
+    cdc.run()
+    src = _source(mariadb_config)
+    try:
+        _run(mariadb_config, ("SET GLOBAL log_bin_compress = ON, log_bin_compress_min_len = 10",))
+        try:
+            [problem] = src.cdc_prerequisite_problems("t")
+            _run(mariadb_config, ("INSERT INTO t VALUES (1, REPEAT('a', 5000))",))
+        finally:
+            _run(mariadb_config, ("SET GLOBAL log_bin_compress = OFF, log_bin_compress_min_len = 256",))
+    finally:
+        src.close()
+    assert "log_bin_compress is on" in problem
+    with pytest.raises(PipelineConfigError, match="compressed changes"):
+        cdc.run()

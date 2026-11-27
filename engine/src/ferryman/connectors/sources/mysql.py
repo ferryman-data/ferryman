@@ -42,6 +42,9 @@ _VALUE_ERRORS = frozenset(range(3140, 3158))
 _ER_PARSE_ERROR = 1064
 _ER_BINLOG_GONE = 1236
 _ER_ACCESS = frozenset({1044, 1045, 1142, 1227})
+# Events the binary log's reader has no decoder for and passes over: MySQL's compressed transaction
+# (TRANSACTION_PAYLOAD_EVENT) and MariaDB's compressed statements and rows (log_bin_compress).
+_COMPRESSED_EVENTS = frozenset({40, *range(165, 172)})
 
 _INTEGERS = {"tinyint": "smallint", "smallint": "smallint", "mediumint": "integer", "int": "integer"}
 _UNSIGNED = {"tinyint": "smallint", "smallint": "integer", "mediumint": "integer", "int": "bigint"}
@@ -124,11 +127,18 @@ def _plain(value):
     return str(value)
 
 
-class _DecimalEncoder(json.JSONEncoder):
-    def default(self, o):
-        if isinstance(o, Decimal):
-            return float(o)
-        return super().default(o)
+def _log_json(value) -> str:
+    # A document from the binary log, spaced as the server writes one to a query. Written by hand:
+    # json.dumps has no way to keep a Decimal a number, and a float of it is another number.
+    if isinstance(value, dict):
+        return (
+            "{" + ", ".join(f"{json.dumps(str(k), ensure_ascii=False)}: {_log_json(v)}" for k, v in value.items()) + "}"
+        )
+    if isinstance(value, list):
+        return "[" + ", ".join(_log_json(v) for v in value) + "]"
+    if isinstance(value, Decimal):
+        return str(value) if value.is_finite() else json.dumps(str(value))
+    return json.dumps(value, ensure_ascii=False)
 
 
 class _Column:
@@ -171,6 +181,9 @@ class _Column:
         t = self.data_type
         if value is None:
             return None
+        if t == "year" and value == 1900:
+            # The reader adds 1900 to the stored byte, and a YEAR is 0 or 1901 to 2155: this is 0.
+            return 0
         if t == "bit" and isinstance(value, str):
             return int(value, 2).to_bytes((len(value) + 7) // 8, "big")
         if t == "set" and isinstance(value, (set, frozenset)):
@@ -179,7 +192,7 @@ class _Column:
             # The log drops a fixed-length value's trailing zero bytes; a query returns them.
             return value.ljust(self.char_len, b"\x00")
         if t == "json" and not isinstance(value, str):
-            return JsonText(json.dumps(_plain(value), ensure_ascii=False, cls=_DecimalEncoder))
+            return JsonText(_log_json(_plain(value)))
         if t == "uuid" and isinstance(value, bytes) and len(value) == 16:
             # MariaDB's uuid: the log carries its sixteen bytes, a query its text.
             return str(uuid.UUID(bytes=value))
@@ -227,12 +240,53 @@ def _position(file: str, pos: int) -> tuple[int, int]:
 
 
 _IDENT = r"(?:`((?:[^`]|``)+)`|([A-Za-z0-9_$\u0080-￿]+))"
-_TRUNCATE = re.compile(rf"\s*TRUNCATE\s+(?:TABLE\s+)?{_IDENT}(?:\s*\.\s*{_IDENT})?\s*;?\s*$", re.IGNORECASE)
+_TRUNCATE = re.compile(
+    rf"\s*TRUNCATE\s+(?:TABLE\s+)?{_IDENT}(?:\s*\.\s*{_IDENT})?(?:\s+(?:WAIT\s+\d+|NOWAIT))?\s*;?\s*$",
+    re.IGNORECASE,
+)
+_EXECUTED_COMMENT = re.compile(r"M?!\d*")
+
+
+def _without_comments(query: str) -> str:
+    # A logged statement with its comments taken out, each leaving a space; a quoted name or string
+    # is kept whole, whatever it holds. A comment the server runs (/*! ... */) leaves its words.
+    out = []
+    i, n = 0, len(query)
+    while i < n:
+        ch = query[i]
+        if ch in "`'\"":
+            j = i + 1
+            while j < n:
+                if query[j] == "\\" and ch != "`":
+                    j += 2
+                    continue
+                if query[j] == ch:
+                    if query[j + 1 : j + 2] != ch:
+                        break
+                    j += 1
+                j += 1
+            out.append(query[i : j + 1])
+            i = j + 1
+        elif query.startswith("/*", i):
+            end = query.find("*/", i + 2)
+            end = n if end < 0 else end
+            body = query[i + 2 : end]
+            run = _EXECUTED_COMMENT.match(body)
+            out.append(f" {body[run.end() :]} " if run else " ")
+            i = end + 2
+        elif ch == "#" or (query.startswith("--", i) and query[i + 2 : i + 3] in ("", " ", "\t", "\n", "\r")):
+            end = query.find("\n", i)
+            i = n if end < 0 else end
+            out.append(" ")
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
 
 
 def _truncated(query: str, default_schema: str) -> tuple[str, str] | None:
     # The (database, table) a logged statement truncates, or None for any other statement.
-    m = _TRUNCATE.match(query)
+    m = _TRUNCATE.match(_without_comments(query))
     if m is None:
         return None
     names = [(q.replace("``", "`") if q is not None else bare) for q, bare in ((m[1], m[2]), (m[3], m[4]))]
@@ -252,6 +306,7 @@ class MySqlSource(BaseSource):
         "The binary log on (log_bin), written by row: binlog_format = ROW.",
         "Whole rows and their column names in it: binlog_row_image = FULL and binlog_row_metadata = FULL "
         "(MySQL 8.0.14 or MariaDB 10.5 and later).",
+        "The binary log not compressed: binlog_transaction_compression (MySQL) and log_bin_compress (MariaDB) off.",
         "A source user with REPLICATION SLAVE and REPLICATION CLIENT: GRANT REPLICATION SLAVE, "
         "REPLICATION CLIENT ON *.* TO [user].",
         "The binary log kept longer than the pipeline's longest gap between runs "
@@ -352,6 +407,8 @@ class MySqlSource(BaseSource):
             "autocommit": True,
             "connect_timeout": CONNECT_TIMEOUT_SECONDS,
             **kwargs,
+            # Bounds the sign-in: the driver puts its read timeout on the socket before the greeting.
+            "read_timeout": CONNECT_TIMEOUT_SECONDS,
             "host": c["host"],
             "port": c.get("port", 3306),
             "defer_connect": True,
@@ -370,6 +427,9 @@ class MySqlSource(BaseSource):
         except BaseException:
             sock.close()
             raise
+        # Signed in: a query, or a wait on the binary log, takes as long as it takes. The driver
+        # puts this on the socket before its next read.
+        conn._read_timeout = None
         return conn
 
     def connect(self, config: dict) -> None:
@@ -755,7 +815,7 @@ class MySqlSource(BaseSource):
         # The table's row events from `start`, in order, until the log passes `end`; between them,
         # each place the read may resume from: the end of a whole transaction, as a (file, position).
         from pymysqlreplication import BinLogStreamReader
-        from pymysqlreplication.event import QueryEvent, RotateEvent, XidEvent
+        from pymysqlreplication.event import NotImplementedEvent, QueryEvent, RotateEvent, XidEvent
         from pymysqlreplication.row_event import DeleteRowsEvent, UpdateRowsEvent, WriteRowsEvent
 
         described = {c.name: c for c in self._describe(database, table)}
@@ -766,7 +826,12 @@ class MySqlSource(BaseSource):
             resume_stream=True,
             log_file=start[0],
             log_pos=start[1],
-            only_events=[WriteRowsEvent, UpdateRowsEvent, DeleteRowsEvent, QueryEvent, XidEvent, RotateEvent],
+            only_events=[
+                *(WriteRowsEvent, UpdateRowsEvent, DeleteRowsEvent),
+                *(QueryEvent, XidEvent, RotateEvent, NotImplementedEvent),
+            ],
+            # Kept, to see the events it can't decode: it drops them otherwise, silently.
+            filter_non_implemented_events=False,
             only_schemas=[database],
             only_tables=[table],
             pymysql_wrapper=lambda **kwargs: self._open(**kwargs),
@@ -781,6 +846,17 @@ class MySqlSource(BaseSource):
             for event in reader:
                 if self._canceled.is_set():
                     raise RuntimeError("The read was canceled")
+                if isinstance(event, NotImplementedEvent):
+                    if event.event_type in _COMPRESSED_EVENTS:
+                        # The reader skips these whole, rows and commit: read on, and the place
+                        # would move past changes never delivered.
+                        raise PipelineConfigError(
+                            "The binary log holds compressed changes, which CDC can't read. Turn "
+                            "binlog_transaction_compression (MySQL) or log_bin_compress (MariaDB) off on the "
+                            "source server, for every session that sets it, then restart the pipeline from the "
+                            "beginning"
+                        )
+                    continue
                 at = (reader.log_file, reader.log_pos)
                 if isinstance(event, (WriteRowsEvent, UpdateRowsEvent, DeleteRowsEvent)):
                     if event.schema == database and event.table == table:
@@ -807,25 +883,29 @@ class MySqlSource(BaseSource):
     def _row_records(self, stream, event, described: dict, key) -> list[Record]:
         now = datetime.now(timezone.utc)
 
-        def values(logged: dict) -> dict:
-            if any(name.startswith("UNKNOWN_COL") for name in logged):
+        table_map = getattr(event, "table_map", {}).get(getattr(event, "table_id", None))
+        named = getattr(table_map, "column_name_flag", True)
+
+        def values(logged: dict, absent: dict) -> dict:
+            if not named or any(n.startswith("UNKNOWN_COL") and n not in described for n in logged):
                 # Written while binlog_row_metadata was not FULL: the event names no columns.
                 raise PipelineConfigError(
                     f"The binary log holds changes to {stream} written without binlog_row_metadata = FULL, "
                     "which name no columns. Set it on the source server, then restart the pipeline from "
                     "the beginning"
                 )
-            return {n: described[n].logged(v) if n in described else v for n, v in logged.items()}
+            return {n: self._logged(stream, described.get(n), n, v, absent.get(n)) for n, v in logged.items()}
 
         records = []
         name = type(event).__name__
         for row in event.rows:
             if name == "DeleteRowsEvent":
-                records.append(Record(stream, values(row["values"]), now, Operation.DELETE))
+                records.append(Record(stream, values(row["values"], row["none_sources"]), now, Operation.DELETE))
             elif name == "WriteRowsEvent":
-                records.append(Record(stream, values(row["values"]), now, Operation.INSERT))
+                records.append(Record(stream, values(row["values"], row["none_sources"]), now, Operation.INSERT))
             else:
-                old, new = values(row["before_values"]), values(row["after_values"])
+                old = values(row["before_values"], row["before_none_sources"])
+                new = values(row["after_values"], row["after_none_sources"])
                 # The row left its old key: without a DELETE for it, that key's row stays in the
                 # final table. The key is the pipeline's, which every write dedups on.
                 moved = key if key and set(key) <= old.keys() else list(old)
@@ -833,6 +913,31 @@ class MySqlSource(BaseSource):
                     records.append(Record(stream, old, now, Operation.DELETE))
                 records.append(Record(stream, new, now, Operation.UPDATE))
         return records
+
+    @staticmethod
+    def _logged(stream: str, column: _Column | None, name: str, value, absent: str | None):
+        # The reader gives None for more than NULL, and says which (its NONE_SOURCE words).
+        if value is not None:
+            return column.logged(value) if column is not None else value
+        if absent in (None, "null"):
+            return None
+        if absent == "empty set":
+            return ""
+        if absent == "cols bitmap":
+            raise PipelineConfigError(
+                f"The binary log holds changes to {stream} written without binlog_row_image = FULL, which "
+                f"leave out {name}. Set it on the source server, then restart the pipeline from the beginning"
+            )
+        if absent == "same with before values":
+            raise PipelineConfigError(
+                f"The binary log holds a JSON update to {stream}'s {name} logged in part "
+                "(binlog_row_value_options). Empty that setting on the source server, then restart the "
+                "pipeline from the beginning"
+            )
+        raise PipelineConfigError(
+            f"A change to {stream} has a date in {name} the binary log's reader can't read (a zero date, or "
+            "one with a zero month or day). Read the table with FULL_LOAD or INCREMENTAL"
+        )
 
     def cdc_prerequisite_problems(self, stream: str) -> list[str]:
         import pymysql
@@ -842,7 +947,8 @@ class MySqlSource(BaseSource):
             name.lower(): value
             for name, value in self._query(
                 "SHOW GLOBAL VARIABLES WHERE Variable_name IN "
-                "('log_bin', 'binlog_format', 'binlog_row_image', 'binlog_row_metadata', 'binlog_row_value_options')"
+                "('log_bin', 'binlog_format', 'binlog_row_image', 'binlog_row_metadata', 'binlog_row_value_options', "
+                "'binlog_transaction_compression', 'log_bin_compress')"
             )
         }
         if (settings.get("log_bin") or "").upper() != "ON":
@@ -873,6 +979,11 @@ class MySqlSource(BaseSource):
                 "binlog_row_value_options is set on the source, which logs a JSON update in part; CDC needs it "
                 "empty (SET GLOBAL binlog_row_value_options = '')"
             )
+        for name in ("binlog_transaction_compression", "log_bin_compress"):
+            if (settings.get(name) or "").upper() == "ON":
+                problems.append(
+                    f"{name} is on on the source, and CDC can't read a compressed binary log (SET GLOBAL {name} = OFF)"
+                )
         if settings.get("log_bin", "").upper() == "ON":
             try:
                 self._log_end()

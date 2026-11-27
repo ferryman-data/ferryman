@@ -155,7 +155,7 @@ SNOWFLAKE_TEST_ACCOUNT=orgname-accountname SNOWFLAKE_TEST_PRIVATE_KEY_B64=... \
   - `azure-cosmos` is the optional `azurecosmos` extra, imported when a connection is made; the API and worker images install it.
 - **MySQL / MariaDB** (`MySqlSource`, a source only, #424; why: `docs/decisions/engine-data.md`):
   - A stream is a table or view of the connection's database, or the pipeline's (`namespace_key` `database`). One connector reads both servers; branch on `_maria` only for what one of them lacks.
-  - Every connection, the binary log reader's too, is made by `_open`: the driver with `defer_connect` and a socket of ours to `Endpoint.address`, the name kept for the certificate check. Never `pymysql.connect` to the name.
+  - Every connection, the binary log reader's too, is made by `_open`: the driver with `defer_connect` and a socket of ours to `Endpoint.address`, the name kept for the certificate check. Never `pymysql.connect` to the name. The sign-in reads under `CONNECT_TIMEOUT_SECONDS`, lifted once it is done. PyMySQL stays at 1.2 or later, where `preferred` encrypts and a required TLS never falls back.
   - The session is UTC (`SET time_zone`), so a `timestamp` reads as its instant; `datetime` has no zone.
   - Types go through `_mysql_to_pg_type`: `tinyint(1)` is `smallint`, never `boolean`; unsigned `bigint` is `numeric(20,0)`; `char(n)` is `character varying(n)`. A `TIME` outside one day and a zero date are `ServerText`.
   - A value from the binary log becomes the value a query returns (`_Column.logged`, then `read`): a new type gets both, and a case in `test_a_change_carries_each_value_as_a_snapshot_reads_it`.
@@ -272,7 +272,10 @@ SNOWFLAKE_TEST_ACCOUNT=orgname-accountname SNOWFLAKE_TEST_PRIVATE_KEY_B64=... \
   - Read the log's end before the snapshot, and again before the changes: a run stops at the first commit at or past that end, or after `_CDC_DRAIN_TIMEOUT`. It checkpoints the highest place received, and a place only at a commit or a new file, never inside a transaction.
   - Re-snapshot when the checkpoint has no place, names another server (`_server`) or a file `SHOW BINARY LOGS` no longer lists (`_replays_from`).
   - Its prerequisites (`cdc_prerequisite_problems`: `log_bin`, `binlog_format = ROW`, `binlog_row_image = FULL`, `binlog_row_metadata = FULL`, no `binlog_row_value_options`, `REPLICATION SLAVE` and `REPLICATION CLIENT`, a table) are refused at pre-flight and on every run. An event without column names is `CONFIG_ERROR`, never rows with guessed names.
-  - A `TRUNCATE` is parsed from the logged statement (`_truncated`); the replication client's id is the pipeline's (`_server_id`).
+  - A `TRUNCATE` is parsed from the logged statement, its comments taken out first (`_truncated`, `_without_comments`); the replication client's id is the pipeline's (`_server_id`).
+  - The reader is `mysql-replication`, which drops what it can't decode: keep `filter_non_implemented_events=False`, and a compressed event (`_COMPRESSED_EVENTS`) is `CONFIG_ERROR` that saves no place. `binlog_transaction_compression` and `log_bin_compress` off are prerequisites too.
+  - The reader's `None` is NULL only when its `none_sources` says so (`_logged`): an empty `SET` is `''`, and a date it can't build, a column a row image left out and a partial JSON update are each `CONFIG_ERROR`, never NULL.
+  - Never tell a missing column name by the name alone: read the table map's `column_name_flag`.
 - **SQL Server `CHANGE_TRACKING`** (`AzureSqlSource._extract_changes`), its checkpoint `{"version": …}`:
   - Version check, current version and `CHANGETABLE(CHANGES …)` in one snapshot transaction, begun by hand with autocommit on (with it off the driver has a transaction open already: error 3951); READ COMMITTED and autocommit off set back after. No version, or one below `CHANGE_TRACKING_MIN_VALID_VERSION`, means the paged full read, its version taken first.
   - Its prerequisites (`cdc_prerequisite_problems`) are refused at pre-flight and on every run, each message carrying the T-SQL that fixes it, names filled in. Never run DDL on a source.

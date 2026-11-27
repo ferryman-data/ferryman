@@ -42,6 +42,7 @@
   - A `CDC` run reads the log of every table from its place on and keeps only its own table's changes. Ten pipelines on one server read the log ten times.
   - A `CDC` snapshot isn't one consistent read: rows changed while it runs are corrected by the changes read after it, in the same run.
   - A JSON document that `CDC` reads is written again from the log's binary form, so its text can differ from what a query returns (key order, spacing, a number's digits) while holding the same document. On PostgreSQL the `jsonb` values compare equal.
+  - `CDC` can't read a compressed binary log (`binlog_transaction_compression` on MySQL, `log_bin_compress` on MariaDB), and stops as a configuration error at a change whose row holds a zero date. A zero `timestamp` wasn't tried under `CDC`.
   - A `tinyint(1)` is copied as a number (`smallint`), not a boolean. An unsigned `bigint` is copied as `numeric(20,0)`.
   - A `TIME` is a span from `-838:59:59` to `838:59:59`. Outside one day it isn't a time of day, and a zero date (`0000-00-00`) isn't a date. Ferryman passes either on as the server's text, and a PostgreSQL destination, whose `time` and `date` can't hold it, stops the run as a configuration error naming the column. The other destinations weren't tried with one.
   - `verify-ca` and `verify-identity` check the server's certificate against the certificate authorities the host already trusts. A connection can't carry a CA certificate of its own, so a private CA goes into the images' trust store.
