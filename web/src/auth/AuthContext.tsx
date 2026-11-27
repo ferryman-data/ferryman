@@ -60,19 +60,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // still waiting when its account has left (a sign-out, another sign-in) is never sent: it
   // would go with whoever's session the browser holds by then.
   const themeSaves = useRef<Promise<unknown>>(Promise.resolve())
-  const saveTheme = useCallback((theme: AccountTheme) => {
+  const saveTheme = useCallback((body: { theme: AccountTheme; if_unset?: boolean }) => {
     const by = who.current
-    const save = themeSaves.current.then(async () => {
-      if (who.current === by) await api.updateMe({ theme })
-    })
+    const save = themeSaves.current.then(() => (who.current === by ? api.updateMe(body) : null))
     themeSaves.current = save.catch(() => {})
     return save
   }, [])
   // Every account read from the server brings its theme (theme.ts:followAccount), unless a
   // choice was made or saved here since the read was asked (`asked`, the count then) or one
   // is still being saved: the page is then ahead of what was read. An account that has chosen
-  // none is given this browser's choice, if it holds one; a failure is tried again at the next
-  // read.
+  // none is offered this browser's choice, if it holds one; a failure is tried again at the
+  // next read.
   const setUser = useCallback(
     (next: Account | null, asked: number = choices.current) => {
       if ((next?.id ?? null) !== who.current) unsaved.current = new Set()
@@ -81,7 +79,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (next === null) return
       if (asked !== choices.current || unsaved.current.size > 0) return
       const mine = followAccount(next.theme)
-      if (mine !== null) saveTheme(mine).catch(() => {})
+      if (mine === null) return
+      // Offered, not set: another browser may have chosen for the account since this read, and
+      // then the answer carries that choice, which this page takes as it would from any read.
+      const by = next.id
+      const offered = choices.current
+      saveTheme({ theme: mine, if_unset: true })
+        .then((answer) => {
+          if (answer === null || who.current !== by) return
+          if (offered !== choices.current || unsaved.current.size > 0) return
+          followAccount(answer.theme)
+        })
+        .catch(() => {})
     },
     [saveTheme],
   )
@@ -170,11 +179,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const waiting = unsaved.current
     waiting.add(mine)
     try {
-      await saveTheme(toAccountTheme(choice))
+      await saveTheme({ theme: toAccountTheme(choice) })
     } finally {
       waiting.delete(mine)
-      // A read asked while the save was out may have been answered from before it.
-      choices.current += 1
+      // A read asked while the save was out may have been answered from before it. Only while
+      // the account is still the one that chose: counted after it left, the save's end made
+      // the next account's own sign-in look stale, and its theme was never shown.
+      if (unsaved.current === waiting) choices.current += 1
     }
   }
 

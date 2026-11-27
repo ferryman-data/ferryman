@@ -26,7 +26,9 @@ interface Props {
   rail: boolean
   // What the account can do about its organizations (New organization), under their list.
   organizationActions: AccountAction[]
-  // The theme the account chose, and choosing another: three choices, so radios, never a switch.
+  // The theme the page shows, and choosing one: three choices, so radios, never a switch. The
+  // marked row is a choice too: System is marked for an account that has chosen nothing, and
+  // choosing it is what keeps it; and a choice whose save failed is sent again by choosing it.
   theme: ThemeChoice
   onTheme: (choice: ThemeChoice) => void
   // The account's own actions, last.
@@ -232,7 +234,7 @@ export default function AccountMenu({
                   role="menuitemradio"
                   aria-checked={t.value === theme}
                   className="menu-item"
-                  onClick={() => chose(() => t.value !== theme && onTheme(t.value))}
+                  onClick={() => chose(() => onTheme(t.value))}
                 >
                   <svg viewBox="0 0 24 24" aria-hidden="true">
                     {t.value === theme && <path d={CHECK_ICON} />}

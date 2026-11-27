@@ -228,6 +228,20 @@ def test_a_chosen_theme_follows_the_account_to_another_browser(client, member, n
     assert client.get("/me").json()["theme"] == "SYSTEM"
 
 
+def test_a_browsers_own_choice_is_taken_only_by_an_account_with_none(client, member, new_client):
+    # Review of #538: two browsers read an account with no theme; one chose, and the other's
+    # offer of what it held replaced that choice.
+    _login_body(client, member)
+    r = client.patch("/me", json={"theme": "LIGHT", "if_unset": True})
+    assert (r.status_code, r.json()["theme"]) == (200, "LIGHT")
+
+    other = new_client()
+    _login_body(other, member)
+    r = other.patch("/me", json={"theme": "DARK", "if_unset": True})
+    assert (r.status_code, r.json()["theme"]) == (200, "LIGHT")
+    assert other.patch("/me", json={"theme": "DARK"}).json()["theme"] == "DARK"
+
+
 def test_a_theme_is_the_accounts_own(client, user, member, new_client):
     _login_body(client, member)
     client.patch("/me", json={"theme": "DARK"})

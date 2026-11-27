@@ -320,11 +320,14 @@ describe('Layout footer', () => {
     expect(auth.useAuth().chooseTheme).toHaveBeenCalledWith('light')
   })
 
-  it('asks nothing of the account for the theme already chosen', () => {
+  it('keeps the marked theme too when it is chosen', () => {
+    // Review of #538: System is marked for an account that has chosen nothing, and choosing it
+    // sent nothing, so a browser holding Light could still set the account to Light; nor could
+    // a choice whose save failed be sent again.
     renderShell()
     openAccount()
     fireEvent.click(screen.getByRole('menuitemradio', { name: 'System' }))
-    expect(auth.useAuth().chooseTheme).not.toHaveBeenCalled()
+    expect(auth.useAuth().chooseTheme).toHaveBeenCalledWith('system')
   })
 
   it('says so when a theme was shown but not kept with the account', async () => {

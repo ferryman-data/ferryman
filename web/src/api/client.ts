@@ -819,7 +819,8 @@ export const api = {
     request<Account>('POST', '/auth/organization', { organization_id }),
   createOrganization: (name: string) => request<Organization>('POST', '/organizations', { name }),
   // The account's own display preference; answers as /me does.
-  updateMe: (body: { theme: AccountTheme }) => request<Account>('PATCH', '/me', body),
+  // With `if_unset` the theme is taken only by an account that has none: read the answer.
+  updateMe: (body: { theme: AccountTheme; if_unset?: boolean }) => request<Account>('PATCH', '/me', body),
   changeOwnPassword: (current_password: string, new_password: string) =>
     request<void>('PUT', '/me/password', { current_password, new_password }),
   renameOrganization: (name: string) =>

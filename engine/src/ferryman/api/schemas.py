@@ -120,6 +120,9 @@ class PasswordReset(BaseModel):
 
 class MeUpdate(BaseModel):
     theme: Theme
+    # Only for an account that has chosen none: the SPA offering up a browser's own choice,
+    # which must never replace one the account made meanwhile.
+    if_unset: bool = False
 
 
 class OwnPasswordChange(BaseModel):

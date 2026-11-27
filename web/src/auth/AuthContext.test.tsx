@@ -323,7 +323,7 @@ describe('AuthProvider theme', () => {
     vi.spyOn(api, 'me').mockResolvedValue(admin)
     const save = vi.spyOn(api, 'updateMe').mockResolvedValue({ ...admin, theme: 'LIGHT' })
     renderAuth()
-    await waitFor(() => expect(save).toHaveBeenCalledWith({ theme: 'LIGHT' }))
+    await waitFor(() => expect(save).toHaveBeenCalledWith({ theme: 'LIGHT', if_unset: true }))
     expect(screen.getByTestId('user')).toHaveTextContent('a@b.com')
   })
 
@@ -452,5 +452,41 @@ describe('AuthProvider theme', () => {
     // The account that signed in is shown its own theme, not held back by the other's saves.
     expect(root.getAttribute('data-theme')).toBe('dark')
     expect(screen.getByTestId('user')).toHaveTextContent('b@b.com')
+  })
+
+  it("takes the account's theme when its own offer came too late", async () => {
+    // Review of #538: another browser chose for the account between this one's read and its
+    // offer. The offer is refused by the server, and the answer is the account's choice.
+    loadedWith('light')
+    vi.spyOn(api, 'me').mockResolvedValue(admin)
+    vi.spyOn(api, 'updateMe').mockResolvedValue({ ...admin, theme: 'DARK' })
+    renderAuth()
+    await waitFor(() => expect(root.getAttribute('data-theme')).toBe('dark'))
+    expect(localStorage.getItem('dr-theme-choice')).toBe('dark')
+  })
+
+  it("shows the next account its theme though the last one's save ended meanwhile", async () => {
+    // Review of #538: the save's end was counted after its account had signed out, which made
+    // the sign-in asked before it look stale, and the page kept the last account's theme.
+    vi.spyOn(api, 'me').mockResolvedValue({ ...admin, theme: 'DARK' })
+    vi.spyOn(api, 'logout').mockResolvedValue(undefined)
+    let saved: (a: Account) => void = () => {}
+    vi.spyOn(api, 'updateMe').mockReturnValue(new Promise((resolve) => (saved = resolve)))
+    let signedIn: (a: Account) => void = () => {}
+    vi.spyOn(api, 'login').mockReturnValue(new Promise((resolve) => (signedIn = resolve)))
+    renderAuth()
+    await waitFor(() => expect(root.getAttribute('data-theme')).toBe('dark'))
+
+    const chosen = ctx.chooseTheme('light')
+    await act(() => ctx.logout())
+    const signingIn = ctx.login('b@b.com', 'pw')
+    saved({ ...admin, theme: 'LIGHT' })
+    await chosen
+    await act(async () => {
+      signedIn({ ...admin, id: 'u2', email: 'b@b.com', theme: 'DARK' })
+      await signingIn
+    })
+    expect(root.getAttribute('data-theme')).toBe('dark')
+    expect(localStorage.getItem('dr-theme-choice')).toBe('dark')
   })
 })
