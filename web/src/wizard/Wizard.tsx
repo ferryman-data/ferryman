@@ -826,6 +826,15 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   // it, or set its refusal on a wizard already gone.
   const [creating, setCreating] = useState(false)
   const createStarted = useRef(false)
+  // Whether the wizard is still on the page, as ManyWizard's: a create answered after it was left
+  // (another page, another organization) clears no draft and navigates nowhere.
+  const alive = useRef(true)
+  useEffect(() => {
+    alive.current = true
+    return () => {
+      alive.current = false
+    }
+  }, [])
   const doCreate = async () => {
     if (createStarted.current) return
     createStarted.current = true
@@ -849,6 +858,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           dataLoss,
         }),
       )
+      if (!alive.current) return
       clearDraft(owner)
       onDone()
     } catch (e) {

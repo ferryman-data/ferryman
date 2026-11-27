@@ -74,14 +74,27 @@ describe('AuthProvider organizations', () => {
   })
 
   it('says a session ended when a 401 arrives before a choice was made', async () => {
-    vi.spyOn(api, 'me').mockResolvedValue(undecided)
+    // Through the real client: its 401 handler is what ends the session, picker included.
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce({ ok: true, status: 200, json: async () => undecided } as Response)
+        .mockResolvedValue({
+          ok: false,
+          status: 401,
+          statusText: 'Unauthorized',
+          headers: new Headers(),
+          json: async () => ({ detail: 'Not authenticated' }),
+        } as Response),
+    )
     renderAuth()
     await waitFor(() => expect(screen.getByTestId('choosing')).toHaveTextContent('Acme,Harbor'))
-    vi.spyOn(api, 'chooseOrganization').mockImplementation(async () => {
-      throw new ApiError(401, 'Not authenticated')
-    })
     await act(() => ctx.chooseOrganization('t2').catch(() => {}))
-    expect(screen.getByTestId('choosing')).toHaveTextContent('Acme,Harbor')
+    expect(screen.getByTestId('choosing')).toHaveTextContent('no')
+    expect(screen.getByTestId('user')).toHaveTextContent('anonymous')
+    expect(screen.getByTestId('reason').textContent).toMatch(/session ended/)
+    vi.unstubAllGlobals()
   })
 })
 
