@@ -42,3 +42,14 @@
 - **The engine carries the terms:** `engine/LICENSE` is a copy of the root file (a build sees only `engine/`), named by `license-files`, so the installed package in the three engine images holds it; `tests/test_license.py` fails when the two differ (Copilot's review of the pull request).
 - **Not done here:** the web image doesn't carry the license file; its label and the guide name it. No contributor agreement exists: a contribution from anyone else comes under Apache 2.0's section 5, which doesn't let the maintainer relicense it later. Worth settling before the first outside pull request.
 - **#304's other items** (security policy, templates, code owners) stay open.
+
+## Outside contributions come in under plain Apache 2.0 (2026-11-27)
+
+- **The gap,** named when the license was chosen (above): with no agreement, a contribution comes under Apache 2.0's section 5, on the terms of "this License", which here includes the Commons Clause. The contributor is then the licensor of their part: the maintainer could change the license of that part only with their consent, and the clause would arguably bind the maintainer too for it.
+- **Why that matters here:** the consulting permission in `LICENSE` is our own wording, unread by a lawyer, so the license is more likely than most to be edited. One contributor who can't be found would hold every later version to today's text.
+- **Chosen:** `CONTRIBUTING.md` says a contribution is licensed to the licensor, and to everyone who receives it from the project, under the Apache License 2.0 without the clause, and that the licensor may distribute it under the project's license as it is or as it becomes. The pull request template's last box confirms it and that the author has the right to submit. Inbound terms broader than the outbound ones are what lets the project's license move.
+- **Considered:**
+  - *A signed contributor license agreement with a bot:* the strongest record and the same freedom. It needs a third-party app installed on the repository and a signature from each contributor, which turns some away. Worth moving to if contributions become frequent or a company wants to contribute at scale.
+  - *The Developer Certificate of Origin alone* (`Signed-off-by`): it certifies the right to contribute, under the project's license as it stands. It does not let the license change.
+  - *Nothing:* the gap above, with no record.
+- **What it is not:** a statement in a file and a ticked box are weaker evidence than a signature, and no lawyer has read this wording either. It also does not reach back: every commit before this date is the maintainer's own or a bot's (the history's authors were listed on this date: the maintainer under two GitHub names, Claude, GitHub's merge commits, `github-actions[bot]` and `dependabot[bot]`), so nothing earlier needs it.

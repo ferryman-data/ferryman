@@ -39,33 +39,9 @@ To preview it: `cd docs/site && npm ci && npm run dev`.
 
 ## Contributing
 
-### Tests
+Issues and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) says how to set up, which rules a change is reviewed against, how to run the tests, and the terms a contribution comes in under. Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
 
-```bash
-cd engine && uv run pytest tests/ -q     # needs Docker for the connector and migration tests
-cd engine && uv run ruff check . && uv run ruff format --check . && uv run mypy
-cd web && npm test                       # vitest
-cd web && npm run lint && npm run format:check && npm run build
-cd web && E2E_BASE_URL=http://localhost:5180 npm run e2e   # Playwright, against a running stack
-```
-
-The end-to-end specs (`web/e2e/`) drive the SPA in Chromium against a running stack:
-- signing in and the role gate;
-- connections created through the form;
-- a pipeline built in the wizard and run;
-- pause, restart and delete;
-- an API key used and revoked;
-- phone width.
-
-CI runs them on the production web image with `docker compose -f docker-compose.yml -f docker-compose.e2e.yml up -d --build db demo-db migrate api worker scheduler web`. They create what they use under unique names and never clean up, so point them at a throwaway stack. Run `npx playwright install chromium` once.
-
-Without testcontainers installed, the connector tests skip. With Docker installed but not running they **fail** (a run that quietly skipped 30 tests and passed is worse than one that says so); set `FERRYMAN_ALLOW_SKIP_DOCKER=1` to skip them on purpose. CI sets `FERRYMAN_REQUIRE_DOCKER` and `FERRYMAN_REQUIRE_MSSQL`, so a skip there is a failure. The Snowflake tests run against a real account, read from `SNOWFLAKE_TEST_ACCOUNT` and `SNOWFLAKE_TEST_PRIVATE_KEY_B64` (the user's PEM private key in base64, or the PEM's body alone); without them they skip, in CI too. The `Snowflake` workflow (`.github/workflows/snowflake.yml`), started by hand, runs them with the repository's secrets and sets `FERRYMAN_REQUIRE_SNOWFLAKE`. The SQL Server integration tests also need the ODBC driver; CI runs them inside the worker image (the command is in `engine/CLAUDE.md`).
-
-Changes land through pull requests. Once per clone, enable the hook that blocks direct pushes to `master`:
-
-```bash
-git config core.hooksPath .githooks
-```
+Report a vulnerability privately, never in an issue: the [security policy](SECURITY.md) says how.
 
 ## Repository layout
 
