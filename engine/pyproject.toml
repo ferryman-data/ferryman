@@ -2,6 +2,10 @@
 name = "ferryman-engine"
 version = "0.47.0"
 description = "Ferryman pipeline engine"
+# Apache 2.0 with the Commons Clause (the repository's LICENSE): not plain Apache-2.0, so no SPDX id.
+license = "LicenseRef-Apache-2.0-with-Commons-Clause"
+# A copy of the repository's LICENSE, kept the same by tests/test_license.py: a build sees only engine/.
+license-files = ["LICENSE"]
 requires-python = ">=3.12"
 dependencies = [
     "sqlalchemy>=2.0,<2.1",

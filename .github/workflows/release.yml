@@ -221,6 +221,9 @@ jobs:
           # Only the version: `X.Y` and `latest` are the promote job's.
           flavor: latest=false
           tags: type=raw,value=${{ needs.release.outputs.version }}
+          # Apache 2.0 with the Commons Clause (LICENSE): GitHub names no SPDX id for it, so the
+          # label is set here, the same name engine/pyproject.toml gives.
+          labels: org.opencontainers.image.licenses=LicenseRef-Apache-2.0-with-Commons-Clause
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ${{ matrix.context }}

@@ -49,8 +49,8 @@ jobs:
           matches() { grep -qE "$shared|$1" <<<"$files" && echo true || echo false; }
           {
             # The engine's tests also read the SPA's contracts and package files (tests/test_version.py)
-            # and release-please's files.
-            echo "engine=$(matches '^engine/|^web/src/.*\.contract\.json$|^web/package(-lock)?\.json$|^\.release-please-manifest\.json$|^release-please-config\.json$')"
+            # and release-please's files, and the repository's LICENSE (tests/test_license.py).
+            echo "engine=$(matches '^engine/|^web/src/.*\.contract\.json$|^web/package(-lock)?\.json$|^\.release-please-manifest\.json$|^release-please-config\.json$|^LICENSE$')"
             echo "azure_sql=$(matches '^engine/')"
             echo "images=$(matches '^engine/')"
             echo "web=$(matches '^web/')"
