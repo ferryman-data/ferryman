@@ -550,6 +550,44 @@ def test_a_change_that_restarts_pipelines_needs_pipelines_update(admin, new_clie
     assert renamed.status_code == 200, renamed.text
 
 
+def test_moving_a_connection_needs_the_other_connection_of_each_pipeline_it_moves(
+    admin, as_member, member, new_client, api_engine, tenant
+):
+    # #525: someone who may use only the destination doesn't restart a pipeline on a source that
+    # is another team's by moving the destination.
+    role = admin.post(
+        "/roles",
+        json={
+            "name": "Movers",
+            "permissions": [
+                "connections:view",
+                "connections:use",
+                "connections:update",
+                "pipelines:update",
+                "pipelines:view",
+                "runs:view",
+            ],
+        },
+    ).json()
+    mover = new_client()
+    login(mover, _user_with_role(api_engine, tenant.id, role["id"], "mover@x.com"))
+    src = _connection(admin, access_teams=[_team(admin, "Analysts", [member.email])])
+    dst = _connection(admin, role="destination")
+    _pipeline(admin, src["id"], dst["id"])
+    move = {"name": dst["name"], "config": {**dst["config"], "password": "p", "host": "elsewhere"}}
+
+    refused = mover.patch(f"/connections/{dst['id']}?dry_run=true", json=move)
+    saved = mover.patch(f"/connections/{dst['id']}", json=move)
+
+    assert (refused.status_code, saved.status_code) == (403, 403)
+    assert saved.json()["detail"] == "This change moves pipelines on a connection you don't have access to: p1"
+    assert admin.get(f"/connections/{dst['id']}").json()["config"]["host"] == "h"
+    assert (
+        mover.patch(f"/connections/{dst['id']}", json={"name": "renamed", "config": dst["config"]}).status_code == 200
+    )
+    assert admin.patch(f"/connections/{dst['id']}", json={**move, "name": "renamed"}).status_code == 200
+
+
 _KEY_BODY = {"name": "made-by-key", "roles": ["source"], "connector": "postgres", "config": CFG}
 _MAKES = ("connections:view", "connections:create", "connections:update", "connections:use")
 

@@ -62,10 +62,16 @@ def _clean_name(db, tenant_id, name: str, ignore: uuid.UUID | None = None) -> st
 
 
 def _member_ids(db, tenant_id, member_ids) -> set[uuid.UUID]:
-    # Only the organization's own users: an id from another organization is unknown here.
+    # Only the organization's own users: an id from another organization is unknown here. Their
+    # memberships are locked until the commit, so removing one from the organization waits and
+    # then takes them out of this team too (users.delete_user), never leaving a member behind.
     wanted = set(member_ids)
     known = set(
-        db.scalars(select(Membership.user_id).where(Membership.tenant_id == tenant_id, Membership.user_id.in_(wanted)))
+        db.scalars(
+            select(Membership.user_id)
+            .where(Membership.tenant_id == tenant_id, Membership.user_id.in_(wanted))
+            .with_for_update()
+        )
     )
     if wanted - known:
         raise HTTPException(status_code=400, detail="Unknown users in the team's members")
@@ -125,7 +131,10 @@ def _apply(db, actor: Principal, row: Team, patch: dict) -> None:
         # A member can use every connection and cloud credential restricted to the team. Adding
         # one, yourself included, hands that out, so it takes someone who already has it.
         admin = actor.user is not None and actor.user.role == UserRole.ADMIN.value
-        if added and not admin and str(row.id) not in actor.team_ids:
+        # Asked of the members read under the team's lock, never the principal's own list, read
+        # before it: someone taken out while waiting doesn't put themselves back.
+        member = actor.user is not None and actor.user.id in current
+        if added and not admin and not member:
             raise HTTPException(status_code=403, detail="Only an Admin or a member of the team can add members to it")
         if current - wanted:
             db.execute(delete(TeamMember).where(TeamMember.team_id == row.id, TeamMember.user_id.in_(current - wanted)))

@@ -12,7 +12,7 @@ from sqlalchemy.exc import IntegrityError
 
 from ferryman import cloud, run_limits
 from ferryman.api.cloud_credentials import can_attach
-from ferryman.api.connection_access import check_access_teams, require_use
+from ferryman.api.connection_access import check_access_teams, require_use, usable_connections
 from ferryman.api.places import (
     assert_not_its_source,
     lock_database,
@@ -603,6 +603,21 @@ def _check_repoint(session, actor: Principal, moving, restarting) -> None:
         )
     if not moving:
         return
+    # A move changes each pipeline it moves, restarted or not, which takes the use of both its
+    # connections (#525): someone with only this one doesn't move a pipeline on another's.
+    usable = usable_connections(
+        session, actor, {c for p, _ in moving for c in (p.source_config_id, p.destination_config_id)}
+    )
+    closed = [
+        p.name
+        for p, _ in moving
+        if not (usable.get(str(p.source_config_id)) and usable.get(str(p.destination_config_id)))
+    ]
+    if closed:
+        raise HTTPException(
+            status_code=403,
+            detail=f"This change moves pipelines on a connection you don't have access to: {', '.join(sorted(closed))}",
+        )
     # A retry waiting out its backoff would read or write the old place: the move replaces it.
     cancel_queued(
         session, [p.id for p, _ in moving], "Canceled: the pipeline's connection was changed", waiting_only=True

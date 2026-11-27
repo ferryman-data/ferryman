@@ -136,8 +136,10 @@ def delete_user(session, tenant_id, user_id, actor: Member) -> None:
     if target.id == actor.id:
         raise HTTPException(status_code=409, detail="You cannot delete yourself")
     _not_more_powerful(session, actor, target)
-    teams.leave_all(session, tenant_id, target.id)
+    # The membership first: a team taking this user in holds its lock (teams._member_ids), so by
+    # the time it is gone that team's row is there for leave_all to remove.
     session.execute(delete(Membership).where(Membership.user_id == target.id, Membership.tenant_id == tenant_id))
+    teams.leave_all(session, tenant_id, target.id)
     left = session.scalar(select(func.count()).select_from(Membership).where(Membership.user_id == target.id))
     if not left:
         session.delete(target.user)
