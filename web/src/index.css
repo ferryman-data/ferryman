@@ -843,9 +843,11 @@ textarea:disabled {
 /* The night scope: inside the sidebar and the top bar every surface, text and accent token is
    the night's, whatever the theme, so their links, buttons, tooltips and the brand mark need no
    rules of their own. The brand tokens are set again because a token holding var() is worked
-   out where it is declared. */
+   out where it is declared. The account menu is portaled to <body>, outside the sidebar it opens
+   from, and is named here so it is the sidebar's color too. */
 .sidebar,
 .sidebar-handle,
+.account-menu,
 .topbar {
   color-scheme: dark;
   --bg: var(--night-bg);

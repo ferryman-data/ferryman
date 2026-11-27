@@ -40,7 +40,7 @@ interface Props {
 
 // Who is signed in, at the foot of the sidebar, and the menu it opens: everything the account can
 // do that is not a page. The menu is portaled to <body>, as a Select's list is, so the sidebar's
-// own box doesn't cut it; it therefore takes the page's theme, not the night's.
+// own box doesn't cut it; index.css names it in the night scope, so it is the sidebar's color.
 export default function AccountMenu({
   organization,
   email,
