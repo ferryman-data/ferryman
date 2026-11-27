@@ -83,6 +83,7 @@ git config core.hooksPath .githooks
 Ferryman is licensed under the [Apache License 2.0 with the Commons Clause](LICENSE). Its source is public and it is free to use, but the Commons Clause makes it source-available, not open source as the Open Source Initiative defines it.
 
 - **You may** use, copy, change and run Ferryman at no cost, for yourself or inside a business of any size, on production data included.
-- **You may not** sell it: charge for a product or service whose value comes entirely or substantially from Ferryman itself, whether the charge is for the software, for hosting it, or for consulting or support.
+- **You may** charge for consulting on Ferryman, such as installing, configuring or integrating it for someone: the license file adds that permission to the standard clause.
+- **You may not** sell it: charge for a product or service whose value comes entirely or substantially from Ferryman itself, whether the charge is for the software or for hosting it for others.
 
 This is a summary. The license file is what holds.
