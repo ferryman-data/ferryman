@@ -36,7 +36,7 @@ function LocationProbe() {
 }
 
 function seedDraft(draft: object) {
-  sessionStorage.setItem(MANY_DRAFT_KEY, JSON.stringify({ ...draft, owner: 'u1' }))
+  sessionStorage.setItem(MANY_DRAFT_KEY, JSON.stringify({ ...draft, owner: 'u1:t1' }))
 }
 
 function renderWizard(at = '/pipelines/new?tables=many', onDone = () => {}) {

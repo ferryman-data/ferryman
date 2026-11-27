@@ -37,6 +37,7 @@ const LABELS: Record<string, string> = {
   'api_key.update': 'Changed API key addresses',
   'api_key.revoke': 'Revoked API key',
   'organization.update': 'Renamed organization',
+  'organization.create': 'Created organization',
   'cloud_credential.create': 'Added cloud credential',
   'cloud_credential.update': 'Edited cloud credential',
   'cloud_credential.delete': 'Deleted cloud credential',
@@ -133,7 +134,12 @@ const FIELD_WORDS: Record<string, string> = {
 }
 const ROLE_WORDS: Record<string, string> = { ADMIN: 'Admin', MEMBER: 'Member' }
 const PROVIDER_WORDS: Record<string, string> = { azure: 'Microsoft Azure', aws: 'Amazon Web Services' }
-const METHOD_WORDS: Record<string, string> = { password: 'a password', sso: 'single sign-on' }
+const METHOD_WORDS: Record<string, string> = {
+  password: 'a password',
+  sso: 'single sign-on',
+  // Already signed in, in another of their organizations.
+  switch: 'a switch from another organization',
+}
 
 // What the audit records beside an action, in words: the API's own keys (`pipeline_id`,
 // `method`) are not the page's. A key this doesn't know still shows, as its name and value.

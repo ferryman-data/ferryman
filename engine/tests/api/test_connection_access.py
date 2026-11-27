@@ -4,11 +4,10 @@ from types import SimpleNamespace
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
-from tests.api.conftest import login
+from tests.api.conftest import login, new_user
 
 from ferryman.api.security import hash_password
 from ferryman.db.models.audit import AuditEvent
-from ferryman.db.models.user import User
 
 CFG = {"host": "h", "dbname": "d", "user": "u", "password": "p"}
 
@@ -50,7 +49,7 @@ def _pipeline(client, src, dst, name="p1"):
 
 def _user_with_role(api_engine, tenant_id, role: str, email: str):
     with Session(api_engine) as s:
-        s.add(User(id=uuid.uuid4(), tenant_id=tenant_id, email=email, password_hash=hash_password("pw"), role=role))
+        new_user(s, tenant_id=tenant_id, email=email, password_hash=hash_password("pw"), role=role)
         s.commit()
     return SimpleNamespace(email=email, password="pw")
 

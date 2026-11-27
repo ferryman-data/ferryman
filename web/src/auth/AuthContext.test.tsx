@@ -2,7 +2,7 @@ import { act, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AuthProvider, useAuth } from './AuthContext'
 import contract from './permissions.contract.json'
-import { api, ApiError, type User } from '../api/client'
+import { api, ApiError, type Account, type User } from '../api/client'
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -13,6 +13,7 @@ const admin: User = {
   role: 'ADMIN',
   role_name: 'ADMIN',
   tenant_name: 'Acme',
+  organizations: [],
   permissions: contract.roles.ADMIN,
   version: '0.0.0',
 }
@@ -32,6 +33,7 @@ function Probe() {
       <span data-testid="loading">{String(auth.loading)}</span>
       <span data-testid="user">{auth.user?.email ?? 'anonymous'}</span>
       <span data-testid="reason">{auth.signedOutReason ?? ''}</span>
+      <span data-testid="choosing">{auth.choosing?.map((o) => o.name).join(',') ?? 'no'}</span>
     </div>
   )
 }
@@ -42,6 +44,46 @@ const renderAuth = () =>
       <Probe />
     </AuthProvider>,
   )
+
+// Signed in, in two organizations, and in neither yet.
+const undecided: Account = {
+  ...admin,
+  tenant_id: null,
+  tenant_name: null,
+  role: null,
+  role_name: null,
+  permissions: [],
+  organizations: [
+    { id: 't1', name: 'Acme' },
+    { id: 't2', name: 'Harbor' },
+  ],
+}
+
+describe('AuthProvider organizations', () => {
+  it('holds someone in several organizations as no user until they choose one', async () => {
+    vi.spyOn(api, 'me').mockResolvedValue(undecided)
+    const choose = vi.spyOn(api, 'chooseOrganization').mockResolvedValue({ ...admin, tenant_name: 'Harbor' })
+    renderAuth()
+    await waitFor(() => expect(screen.getByTestId('choosing')).toHaveTextContent('Acme,Harbor'))
+    expect(screen.getByTestId('user')).toHaveTextContent('anonymous')
+
+    await act(() => ctx.chooseOrganization('t2'))
+    expect(choose).toHaveBeenCalledWith('t2')
+    expect(screen.getByTestId('user')).toHaveTextContent('a@b.com')
+    expect(screen.getByTestId('choosing')).toHaveTextContent('no')
+  })
+
+  it('says a session ended when a 401 arrives before a choice was made', async () => {
+    vi.spyOn(api, 'me').mockResolvedValue(undecided)
+    renderAuth()
+    await waitFor(() => expect(screen.getByTestId('choosing')).toHaveTextContent('Acme,Harbor'))
+    vi.spyOn(api, 'chooseOrganization').mockImplementation(async () => {
+      throw new ApiError(401, 'Not authenticated')
+    })
+    await act(() => ctx.chooseOrganization('t2').catch(() => {}))
+    expect(screen.getByTestId('choosing')).toHaveTextContent('Acme,Harbor')
+  })
+})
 
 describe('AuthProvider bootstrap', () => {
   it('adopts an existing session', async () => {

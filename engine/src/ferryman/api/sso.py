@@ -14,6 +14,7 @@ from urllib.parse import quote, urlencode, urlsplit
 import jwt
 from sqlalchemy import select
 
+from ferryman.api.membership import organizations_of
 from ferryman.config import Settings
 from ferryman.connectors.endpoints import NoRedirects, PinnedHTTPS, UnresolvedHost, check_endpoint, proxied
 from ferryman.db.models.user import User
@@ -295,8 +296,8 @@ def finish(
         raise SsoRefused(UNVERIFIED, "the identity provider has not verified this email")
     # Stored emails are trimmed and lowercase (schemas.Email).
     user = db.scalar(select(User).where(User.email == email.strip().lower()))
-    if user is None:
-        raise SsoRefused(NO_ACCOUNT, "no user has the email the identity provider gave")
+    if user is None or not organizations_of(db, user.id):
+        raise SsoRefused(NO_ACCOUNT, "no user in an organization has the email the identity provider gave")
     return user, local_path(pending.get("next"))
 
 

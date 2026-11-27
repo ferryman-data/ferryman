@@ -3,12 +3,11 @@ import uuid
 import pytest
 from cryptography.fernet import Fernet
 from sqlalchemy.orm import Session
-from tests.api.conftest import login
+from tests.api.conftest import login, new_user
 
 from ferryman.api import connections as connections_service
 from ferryman.api.security import hash_password
 from ferryman.db.models.tenant import Tenant
-from ferryman.db.models.user import User
 from ferryman.enums import UserRole
 from ferryman.errors import PipelineConfigError
 from ferryman.secrets import DbSecretResolver
@@ -205,14 +204,12 @@ def _other_tenant_client(api_engine, new_client):
         t = Tenant(id=uuid.uuid4(), name="other")
         s.add(t)
         s.flush()
-        s.add(
-            User(
-                id=uuid.uuid4(),
-                tenant_id=t.id,
-                email="other@x.com",
-                password_hash=hash_password("pw"),
-                role=UserRole.ADMIN,
-            )
+        new_user(
+            s,
+            tenant_id=t.id,
+            email="other@x.com",
+            password_hash=hash_password("pw"),
+            role=UserRole.ADMIN,
         )
         s.commit()
     c = new_client()

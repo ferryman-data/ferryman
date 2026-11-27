@@ -7,13 +7,14 @@ import pytest
 import sqlalchemy as sa
 from prometheus_client import REGISTRY
 from sqlalchemy.orm import Session
-from tests.api.conftest import login
+from tests.api.conftest import login, new_user
 from tests.api.test_runs import _seed_pipeline_only
 
 from ferryman.api import api_keys
 from ferryman.api.security import hash_password
 from ferryman.db.models.api_key import ApiKey
 from ferryman.db.models.audit import AuditEvent
+from ferryman.db.models.membership import Membership
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.role import Role
 from ferryman.db.models.user import User
@@ -208,14 +209,12 @@ def test_nobody_gives_a_key_more_than_they_hold(client, user, api_engine):
         )
         s.add(role)
         s.flush()
-        s.add(
-            User(
-                id=uuid.uuid4(),
-                tenant_id=user.tenant_id,
-                email="maker@b.com",
-                password_hash=hash_password("pw"),
-                role=str(role.id),
-            )
+        new_user(
+            s,
+            tenant_id=user.tenant_id,
+            email="maker@b.com",
+            password_hash=hash_password("pw"),
+            role=str(role.id),
         )
         s.commit()
     login(client, SimpleNamespace(email="maker@b.com", password="pw"))
@@ -289,14 +288,12 @@ def test_whoever_rotates_becomes_the_creator_and_must_hold_what_the_key_holds(cl
         )
         s.add(role)
         s.flush()
-        s.add(
-            User(
-                id=uuid.uuid4(),
-                tenant_id=user.tenant_id,
-                email="rot@b.com",
-                password_hash=hash_password("pw"),
-                role=str(role.id),
-            )
+        new_user(
+            s,
+            tenant_id=user.tenant_id,
+            email="rot@b.com",
+            password_hash=hash_password("pw"),
+            role=str(role.id),
         )
         s.commit()
     client.post("/auth/logout")
@@ -351,6 +348,7 @@ def test_another_tenant_s_key_is_invisible_and_a_404(client, user, api_engine):
 def test_a_key_outlives_the_user_who_made_it(client, bare_client, user, api_engine):
     created = _key(client, user)
     with Session(api_engine) as s:
+        s.execute(sa.delete(Membership).where(Membership.user_id == user.id))
         s.delete(s.get(User, user.id))
         s.commit()
     assert bare_client.get("/pipelines", headers=_bearer(created["token"])).status_code == 200

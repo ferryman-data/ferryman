@@ -28,7 +28,7 @@ function LocationProbe() {
 
 // A draft as the signed-in user (signInAs: u1) left it.
 function seedDraft(draft: object) {
-  sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ ...draft, owner: 'u1' }))
+  sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ ...draft, owner: 'u1:t1' }))
 }
 
 function renderWizard(at = '/pipelines/new', onCancel = () => {}) {

@@ -86,12 +86,14 @@ EXPECTED = {
     ("POST", "/api-keys/{key_id}/rotate"): {"api_keys:create"},
     ("PATCH", "/api-keys/{key_id}"): {"api_keys:create"},
     ("PATCH", "/organization"): {"organization:update"},
+    ("POST", "/organizations"): {"organization:create"},
     ("DELETE", "/api-keys/{key_id}"): {"api_keys:revoke"},
 }
 # Needs a login, nothing more: the shell and the catalog every signed-in user works with.
 AUTHENTICATED_ONLY = {
     ("GET", "/me"),
     ("PUT", "/me/password"),
+    ("POST", "/auth/organization"),
     ("GET", "/catalog/connectors"),
     ("GET", "/catalog/options"),
 }

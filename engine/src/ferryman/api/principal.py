@@ -2,8 +2,8 @@ import uuid
 from dataclasses import dataclass
 from typing import Final, Literal
 
+from ferryman.api.membership import Member
 from ferryman.api.roles import permissions_of
-from ferryman.db.models.user import User
 
 USER: Final = "user"
 API_KEY: Final = "api_key"
@@ -19,7 +19,8 @@ class Principal:
     tenant_id: uuid.UUID
     name: str  # the user's email, or the key's name
     permissions: frozenset[str]
-    user: User | None = None  # only for kind == "user"
+    # Only for kind == "user": the person, as a member of the organization the request is in.
+    user: Member | None = None
     # A key's restricted connections (connection_access.can_use); a user's come from their role.
     connection_ids: frozenset[str] = frozenset()
 
@@ -28,7 +29,7 @@ class Principal:
         return self.name if self.kind == USER else f"API key {self.name}"
 
 
-def of_user(db, user: User) -> Principal:
+def of_user(db, user: Member) -> Principal:
     return Principal(
         kind=USER,
         id=user.id,

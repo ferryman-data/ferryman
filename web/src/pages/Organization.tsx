@@ -20,9 +20,9 @@ import { PlusIcon } from '../components/ActionIcons'
 import RefreshButton from '../components/RefreshButton'
 import ListFoot from '../components/ListFoot'
 
-// A deployment is one organization: every user, connection, pipeline and key belongs to it. Its
-// settings are its name, shown in the sidebar, and its cloud credentials, which connections can
-// sign in with. Each part shows to whoever may use it.
+// The organization the session is in: every user, connection, pipeline and key here belongs to
+// it. Its settings are its name, shown in the sidebar, and its cloud credentials, which
+// connections can sign in with. Each part shows to whoever may use it.
 export default function Organization() {
   const can = useCan()
   return (
@@ -31,7 +31,8 @@ export default function Organization() {
         <div className="titles">
           <h1>Organization</h1>
           <span className="subtitle">
-            Everyone who signs in here works in this one organization. Its name shows in the sidebar.
+            The organization you are working in. Its name shows in the sidebar, and where its members choose
+            between their organizations.
           </span>
         </div>
       </div>

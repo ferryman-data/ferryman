@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { NavLink, Outlet, useLocation } from 'react-router-dom'
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
-import { meetsNeed, type PermissionNeed } from '../auth/permissions'
+import { canDo, meetsNeed, type PermissionNeed } from '../auth/permissions'
 import { useTheme } from '../theme'
 import { loadSidebar, useSidebarCollapsed } from '../lib/sidebar'
 import { useMarkSlide } from '../lib/useMarkSlide'
@@ -10,6 +10,7 @@ import { useToast } from '../toast/ToastContext'
 import AccountMenu from './AccountMenu'
 import BrandMark from './BrandMark'
 import ChangePasswordDialog from './ChangePasswordDialog'
+import NewOrganizationDialog from './NewOrganizationDialog'
 import Tooltip from './Tooltip'
 import Waves from './Waves'
 
@@ -172,10 +173,12 @@ const SIGN_OUT_ICON = 'M10 4.5H5.5v15H10M14 8l4 4-4 4M18 12H9'
 const PASSWORD_ICON = 'M8 11V8a4 4 0 1 1 8 0v3M5.5 11h13v9.5h-13zM12 15v2'
 const LIGHT_ICON =
   'M12 2.5V4M12 20v1.5M2.5 12H4M20 12h1.5M5.3 5.3l1.1 1.1M17.6 17.6l1.1 1.1M5.3 18.7l1.1-1.1M17.6 6.4l1.1-1.1M8 12a4 4 0 1 0 8 0 4 4 0 1 0-8 0'
+const NEW_ORGANIZATION_ICON = 'M12 5.5v13M5.5 12h13'
 const DARK_ICON = 'M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z'
 
 export default function Layout() {
-  const { user, logout } = useAuth()
+  const { user, logout, chooseOrganization } = useAuth()
+  const navigate = useNavigate()
   const { theme, toggle } = useTheme()
   const toast = useToast()
   const { pathname } = useLocation()
@@ -193,6 +196,7 @@ export default function Layout() {
   // Set by a menu link's click: where it leads, and from where. That page takes focus.
   const fromMenu = useRef<{ to: string; from: string } | null>(null)
   const [changingPassword, setChangingPassword] = useState(false)
+  const [creatingOrganization, setCreatingOrganization] = useState(false)
   const toggleRef = useRef<HTMLButtonElement>(null)
   const firstLink = useRef<HTMLAnchorElement>(null)
   const sidebarRef = useRef<HTMLElement>(null)
@@ -316,13 +320,28 @@ export default function Layout() {
 
   // From the drawer, close it first: its Tab trap would pull focus out of the dialog. The dialog
   // then hands focus back to the menu button, which stays on screen.
-  const changePassword = () => {
+  const fromDrawer = () => {
     if (open) {
       setOpen(false)
       toggleRef.current?.focus()
     }
+  }
+  const changePassword = () => {
+    fromDrawer()
     setChangingPassword(true)
   }
+  const newOrganization = () => {
+    fromDrawer()
+    setCreatingOrganization(true)
+  }
+
+  // Into another of the user's organizations, at its Overview: the path left may name something
+  // only the other one has. App keys this shell by the organization, so every page starts again.
+  const switchTo = (id: string) =>
+    chooseOrganization(id).then(
+      () => navigate('/'),
+      (e) => toast.error(`Could not switch organization: ${e instanceof Error ? e.message : e}`),
+    )
 
   // The session stays valid if the request failed, so say so rather than fail silently.
   const signOut = () =>
@@ -426,7 +445,13 @@ export default function Layout() {
               organization={user?.tenant_name ?? ''}
               email={user?.email ?? ''}
               rail={railShown}
+              organizations={user?.organizations ?? []}
+              currentId={user?.tenant_id ?? ''}
+              onSwitch={(id) => void switchTo(id)}
               actions={[
+                ...(canDo(user, 'organization:create')
+                  ? [{ label: 'New organization', d: NEW_ORGANIZATION_ICON, run: newOrganization }]
+                  : []),
                 { label: themeLabel, d: theme === 'dark' ? LIGHT_ICON : DARK_ICON, run: toggle },
                 { label: 'Change password', d: PASSWORD_ICON, run: changePassword },
                 { label: 'Sign out', d: SIGN_OUT_ICON, run: () => void signOut() },
@@ -462,6 +487,15 @@ export default function Layout() {
         </div>
       </main>
       {changingPassword && <ChangePasswordDialog onClose={() => setChangingPassword(false)} />}
+      {creatingOrganization && (
+        <NewOrganizationDialog
+          onClose={() => setCreatingOrganization(false)}
+          onCreated={(made) => {
+            toast.success(`${made.name} created. You are its Admin.`)
+            void switchTo(made.id)
+          }}
+        />
+      )}
     </div>
   )
 }

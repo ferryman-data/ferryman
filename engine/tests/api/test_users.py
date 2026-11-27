@@ -2,7 +2,7 @@ import uuid
 
 import pytest
 from sqlalchemy.orm import Session
-from tests.api.conftest import login
+from tests.api.conftest import login, new_user
 
 from ferryman.api.security import hash_password
 from ferryman.db.models.tenant import Tenant
@@ -35,14 +35,12 @@ def test_admin_lists_only_their_own_tenant(client, user, member, api_engine):
         other = Tenant(id=uuid.uuid4(), name="other")
         s.add(other)
         s.flush()
-        s.add(
-            User(
-                id=uuid.uuid4(),
-                tenant_id=other.id,
-                email="elsewhere@x.com",
-                password_hash=hash_password("pw"),
-                role=UserRole.ADMIN,
-            )
+        new_user(
+            s,
+            tenant_id=other.id,
+            email="elsewhere@x.com",
+            password_hash=hash_password("pw"),
+            role=UserRole.ADMIN,
         )
         s.commit()
 
@@ -150,8 +148,8 @@ def test_patch_and_delete_are_tenant_scoped(client, user, api_engine):
         other = Tenant(id=uuid.uuid4(), name="other2")
         s.add(other)
         s.flush()
-        outsider = User(
-            id=uuid.uuid4(),
+        outsider = new_user(
+            s,
             tenant_id=other.id,
             email="outsider@x.com",
             password_hash=hash_password("pw"),

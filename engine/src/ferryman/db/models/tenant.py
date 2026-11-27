@@ -11,7 +11,8 @@ class Tenant(Base):
     __tablename__ = "tenants"
 
     id: Mapped[uuid.UUID] = mapped_column(sa.Uuid, primary_key=True, default=uuid.uuid4)
-    name: Mapped[str] = mapped_column(sa.String(255), nullable=False)
+    # Unique across the deployment: someone in several organizations chooses one by its name.
+    name: Mapped[str] = mapped_column(sa.String(255), nullable=False, unique=True)
     created_at: Mapped[datetime] = mapped_column(
         sa.DateTime(timezone=True),
         nullable=False,

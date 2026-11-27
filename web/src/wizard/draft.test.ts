@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { clearDraft, DRAFT_KEY, loadDraft, saveDraft, type WizardDraft } from './draft'
+import { clearDraft, DRAFT_KEY, draftOwner, loadDraft, saveDraft, type WizardDraft } from './draft'
 
 const draft: WizardDraft = {
   sourceConnId: 's1',
@@ -114,5 +114,13 @@ describe('wizard draft', () => {
     saveDraft(draft, 'u1')
     clearDraft()
     expect(loadDraft('u1')).toEqual({})
+  })
+})
+
+describe('draftOwner', () => {
+  it('is one person in one organization, so a switch hands over no draft', () => {
+    expect(draftOwner({ id: 'u1', tenant_id: 't1' })).toBe('u1:t1')
+    expect(draftOwner({ id: 'u1', tenant_id: 't2' })).not.toBe(draftOwner({ id: 'u1', tenant_id: 't1' }))
+    expect(draftOwner(null)).toBe('')
   })
 })

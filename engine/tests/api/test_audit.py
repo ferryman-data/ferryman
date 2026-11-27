@@ -3,13 +3,12 @@ import uuid
 import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-from tests.api.conftest import login
+from tests.api.conftest import login, new_user
 from tests.api.test_pipelines import _connections, _payload
 
 from ferryman.api.security import hash_password
 from ferryman.db.models.audit import AuditEvent
 from ferryman.db.models.tenant import Tenant
-from ferryman.db.models.user import User
 from ferryman.enums import UserRole
 
 
@@ -293,14 +292,12 @@ def test_one_tenant_never_sees_anothers_events(client, user, api_engine, new_cli
         other = Tenant(id=uuid.uuid4(), name="other")
         s.add(other)
         s.flush()
-        s.add(
-            User(
-                id=uuid.uuid4(),
-                tenant_id=other.id,
-                email="elsewhere@x.com",
-                password_hash=hash_password("pw"),
-                role=UserRole.ADMIN,
-            )
+        new_user(
+            s,
+            tenant_id=other.id,
+            email="elsewhere@x.com",
+            password_hash=hash_password("pw"),
+            role=UserRole.ADMIN,
         )
         s.commit()
     outsider = new_client()

@@ -6,10 +6,11 @@ from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
+from ferryman.api.membership import Member
 from ferryman.db.models.cloud_credential import CloudCredential
 from ferryman.db.models.connection import Connection
+from ferryman.db.models.membership import Membership
 from ferryman.db.models.role import Role
-from ferryman.db.models.user import User
 from ferryman.enums import UserRole
 from ferryman.permissions import (
     DESCRIPTIONS,
@@ -61,18 +62,18 @@ def find_role(db, tenant_id, key: str) -> RoleInfo | None:
     return _info(row) if row is not None else None
 
 
-def permissions_of(db, user: User) -> frozenset[str]:
+def permissions_of(db, user: Member) -> frozenset[str]:
     # A role that no longer exists holds nothing: the default is deny.
     info = find_role(db, user.tenant_id, str(user.role))
     return info.permissions if info is not None else frozenset()
 
 
-def role_name(db, user: User) -> str:
+def role_name(db, user: Member) -> str:
     info = find_role(db, user.tenant_id, str(user.role))
     return info.name if info is not None else "No role"
 
 
-def role_for_grant(db, actor: User, key: str) -> RoleInfo:
+def role_for_grant(db, actor: Member, key: str) -> RoleInfo:
     # Nobody hands out more than they hold: otherwise a user who may create users makes an
     # administrator of themselves.
     info = find_role(db, actor.tenant_id, key)
@@ -83,7 +84,7 @@ def role_for_grant(db, actor: User, key: str) -> RoleInfo:
     return info
 
 
-def reaches_no_further(db, actor: User, role_key: str) -> None:
+def reaches_no_further(db, actor: Member, role_key: str) -> None:
     # A role is also a grant of every connection and cloud credential restricted to it
     # (access_roles), which no permission shows. Putting someone in such a role, or taking over
     # an account that has it, would use credentials the actor was refused: someone allowed to
@@ -103,7 +104,7 @@ def reaches_no_further(db, actor: User, role_key: str) -> None:
                 )
 
 
-def _only_what_you_hold(db, actor: User, permissions) -> None:
+def _only_what_you_hold(db, actor: Member, permissions) -> None:
     beyond = set(permissions) - permissions_of(db, actor)
     if beyond:
         raise HTTPException(
@@ -124,7 +125,9 @@ def _serialize(info: RoleInfo, user_count: int) -> dict:
 
 
 def _counts(db, tenant_id) -> dict[str, int]:
-    rows = db.execute(select(User.role, func.count()).where(User.tenant_id == tenant_id).group_by(User.role))
+    rows = db.execute(
+        select(Membership.role, func.count()).where(Membership.tenant_id == tenant_id).group_by(Membership.role)
+    )
     return {str(role): n for role, n in rows}
 
 
@@ -158,7 +161,7 @@ def _clean_permissions(permissions) -> list[str]:
     return sorted(set(permissions))
 
 
-def create_role(db, actor: User, payload) -> dict:
+def create_role(db, actor: Member, payload) -> dict:
     name = _clean_name(db, actor.tenant_id, payload.name)
     permissions = _clean_permissions(payload.permissions)
     _only_what_you_hold(db, actor, permissions)
@@ -178,7 +181,7 @@ def create_role(db, actor: User, payload) -> dict:
     return _serialize(_info(row), 0)
 
 
-def _editable(db, actor: User, key: str) -> Role:
+def _editable(db, actor: Member, key: str) -> Role:
     if key in _BUILTIN:
         raise HTTPException(status_code=409, detail="Built-in roles can't be changed")
     row = _row(db, actor.tenant_id, key)
@@ -189,7 +192,7 @@ def _editable(db, actor: User, key: str) -> Role:
     return row
 
 
-def update_role(db, actor: User, key: str, payload) -> dict:
+def update_role(db, actor: Member, key: str, payload) -> dict:
     row = _editable(db, actor, key)
     if str(row.id) == str(actor.role):
         raise HTTPException(status_code=409, detail="You can't change the role you hold")
@@ -231,7 +234,7 @@ def _restricted_to(db, tenant_id, key: str) -> list[str]:
     return out
 
 
-def delete_role(db, actor: User, key: str) -> None:
+def delete_role(db, actor: Member, key: str) -> None:
     row = _editable(db, actor, key)
     n = _counts(db, actor.tenant_id).get(str(row.id), 0)
     if n:

@@ -40,8 +40,10 @@ API_KEYS_VIEW = "api_keys:view"
 API_KEYS_CREATE = "api_keys:create"
 # Revoking only takes access away, so it needs no comparison with what the key holds.
 API_KEYS_REVOKE = "api_keys:revoke"
-# A deployment is one organization; this renames it.
+# Rename the organization the request is in.
 ORGANIZATION_UPDATE = "organization:update"
+# Make another organization in the deployment; whoever does becomes its first Admin.
+ORGANIZATION_CREATE = "organization:create"
 # The organization's cloud credentials (an Entra service principal, an AWS key), which
 # connections sign in with. Update includes testing one, which signs in to the cloud with it.
 CLOUD_CREDENTIALS_VIEW = "cloud_credentials:view"
@@ -81,6 +83,7 @@ ALL_PERMISSIONS = frozenset(
         API_KEYS_CREATE,
         API_KEYS_REVOKE,
         ORGANIZATION_UPDATE,
+        ORGANIZATION_CREATE,
         CLOUD_CREDENTIALS_VIEW,
         CLOUD_CREDENTIALS_CREATE,
         CLOUD_CREDENTIALS_UPDATE,
@@ -108,6 +111,7 @@ KEY_GRANTABLE = ALL_PERMISSIONS - frozenset(
         API_KEYS_CREATE,
         API_KEYS_REVOKE,
         ORGANIZATION_UPDATE,
+        ORGANIZATION_CREATE,
         CLOUD_CREDENTIALS_VIEW,
         CLOUD_CREDENTIALS_CREATE,
         CLOUD_CREDENTIALS_UPDATE,
@@ -176,6 +180,7 @@ DESCRIPTIONS: dict[str, str] = {
     API_KEYS_CREATE: "Create API keys, with permissions you hold",
     API_KEYS_REVOKE: "Revoke any API key",
     ORGANIZATION_UPDATE: "Rename the organization",
+    ORGANIZATION_CREATE: "Create another organization, and become its Admin",
     CLOUD_CREDENTIALS_VIEW: "See the organization's cloud credentials (never their secrets)",
     CLOUD_CREDENTIALS_CREATE: "Add cloud credentials",
     CLOUD_CREDENTIALS_UPDATE: "Edit and test cloud credentials, and choose who may use them",

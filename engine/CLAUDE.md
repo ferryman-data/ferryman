@@ -51,7 +51,7 @@ SNOWFLAKE_TEST_ACCOUNT=orgname-accountname SNOWFLAKE_TEST_PRIVATE_KEY_B64=... \
 - Every new model is imported in `db/models/__init__.py`, which alembic and the tests' `create_all` import; `tests/test_models_registry.py` fails on one that isn't.
 - Timestamps take both `default=lambda: datetime.now(timezone.utc)` and `server_default=sa.func.now()`.
 - Types are dialect-agnostic (`sa.JSON`, `sa.Uuid`), never `JSONB` or `UUID(as_uuid=True)`.
-- Migrations are hand-written and sequential (`0043` next). `tests/connectors/test_migrations.py` fails on any model the migrations don't match.
+- Migrations are hand-written and sequential (`0044` next). `tests/connectors/test_migrations.py` fails on any model the migrations don't match.
 - `sa.JSON` stores `None` as JSON `null`, which `IS NOT NULL`. Either never write `None` to a JSON column whose nullness is tested (`checkpoint_data`), or declare it `sa.JSON(none_as_null=True)` (`restart_from`).
 - SQLite returns naive datetimes from `DateTime(timezone=True)`: normalize before comparing.
 - `pipelines.active_run_id` has no FK (circular), and nothing sets, clears or reads it: the one-active-run index is the guard.
@@ -372,8 +372,11 @@ SNOWFLAKE_TEST_ACCOUNT=orgname-accountname SNOWFLAKE_TEST_PRIVATE_KEY_B64=... \
 - **Auth:**
   - Routes act on a `Principal` (parameter `actor`) from `deps.require("resource:action", ...)`. They never check a role.
   - The tenant comes from the principal.
-  - A deployment is one organization, the one tenant. Keep every query tenant-scoped, but never add a way to create, switch or delete tenants; `PATCH /organization` only renames it. The UI and user-facing docs say "organization"; "tenant" is the code's and the database's word.
-  - `current_user` serves only `/me`, `/me/password` and logout; an API key gets 403 there.
+  - A deployment holds several organizations (tenants), and a user is an account with a role in each it belongs to (`memberships`; `api/membership.Member` is the account in one of them). Services act on a `Member`, never a `User` alone. Keep every query tenant-scoped. The UI and user-facing docs say "organization"; "tenant" is the code's and the database's word.
+  - A session is in one organization: sign-in enters it for someone in only one, and `POST /auth/organization` is the choice or the switch for someone in several (`routes/auth._enter`, which records `auth.login` there). `deps.session_member` reads the membership on every request; without one the request is a 401. Never take a tenant id from anywhere else.
+  - `POST /organizations` (`organization:create`, never grantable to a key) makes an empty one with its maker as Admin; `PATCH /organization` renames the session's. A name is unique in the deployment whatever its case. Nothing deletes one.
+  - An account is the deployment's: `POST /users` with an email that has one adds a membership and leaves its password alone (`existing`), and `DELETE /users/{id}` removes the membership, the account only with its last. A password reset must hold the not-more-powerful rule in every organization the target is in (`users._not_more_powerful_anywhere`): it takes the account in all of them.
+  - `current_user` is the account, with or without an organization chosen, and serves only `/me`, `/me/password`, `/auth/organization` and logout; an API key gets 403 there.
   - Your own password changes only through `PUT /me/password`, which asks for the current one, shares the sign-in limit and ends every session, this one included (never rotate a session's cookie); the admin reset refuses your own account (409).
   - Every route is listed in `tests/api/test_route_permissions.py`.
 - **Single sign-on** (`api/sso.py`, OpenID Connect, off until `FERRYMAN_OIDC_ISSUER` is set):

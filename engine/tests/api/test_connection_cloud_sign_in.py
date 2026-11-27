@@ -2,7 +2,7 @@ import uuid
 
 import pytest
 from sqlalchemy.orm import Session
-from tests.api.conftest import login
+from tests.api.conftest import login, new_user
 
 from ferryman import cloud
 from ferryman.api.security import hash_password
@@ -10,7 +10,6 @@ from ferryman.connectors.sources.postgres import PostgresSource
 from ferryman.db.models.connection import Connection
 from ferryman.db.models.secret import Secret
 from ferryman.db.models.tenant import Tenant
-from ferryman.db.models.user import User
 from ferryman.errors import CloudError
 
 AZURE = {"directory_id": "11111111-2222-3333-4444-555555555555", "client_id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"}
@@ -43,14 +42,12 @@ def builders(admin):
 @pytest.fixture
 def as_builder(new_client, api_engine, tenant, builders):
     with Session(api_engine) as s:
-        s.add(
-            User(
-                id=uuid.uuid4(),
-                tenant_id=tenant.id,
-                email="builder@b.com",
-                password_hash=hash_password("pw"),
-                role=builders,
-            )
+        new_user(
+            s,
+            tenant_id=tenant.id,
+            email="builder@b.com",
+            password_hash=hash_password("pw"),
+            role=builders,
         )
         s.commit()
     c = new_client()

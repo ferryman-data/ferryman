@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
+import type { Organization } from '../api/client'
 import Tooltip, { FullText } from './Tooltip'
 import { useAnchoredList } from './useAnchoredList'
 
@@ -18,14 +19,25 @@ interface Props {
   // The sidebar is a rail of icons: the button is one too, named by a tooltip beside it.
   rail: boolean
   actions: AccountAction[]
-  // What stands above the actions (the organizations to switch to), each row a `menuitemradio`.
-  children?: ReactNode
+  // Every organization the account belongs to. With more than one the menu starts with them,
+  // the one the session is in checked, and choosing another switches to it.
+  organizations: Organization[]
+  currentId: string
+  onSwitch: (id: string) => void
 }
 
 // Who is signed in, at the foot of the sidebar, and the menu it opens: everything the account can
 // do that is not a page. The menu is portaled to <body>, as a Select's list is, so the sidebar's
 // own box doesn't cut it; it therefore takes the page's theme, not the night's.
-export default function AccountMenu({ organization, email, rail, actions, children }: Props) {
+export default function AccountMenu({
+  organization,
+  email,
+  rail,
+  actions,
+  organizations,
+  currentId,
+  onSwitch,
+}: Props) {
   const menuId = useId()
   const triggerRef = useRef<HTMLButtonElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
@@ -36,7 +48,8 @@ export default function AccountMenu({ organization, email, rail, actions, childr
     setOpen(false)
     triggerRef.current?.focus()
   }, [])
-  const rows = actions.length + 2
+  const several = organizations.length > 1
+  const rows = actions.length + 2 + (several ? organizations.length + 1 : 0)
   const style = useAnchoredList(open, triggerRef, menuRef, rows, dismiss)
 
   const items = () => [
@@ -149,7 +162,28 @@ export default function AccountMenu({ organization, email, rail, actions, childr
                 <span className="email">{email}</span>
               </div>
             )}
-            {children}
+            {several && (
+              <div role="group" aria-labelledby={`${menuId}-orgs`} className="menu-group">
+                <div id={`${menuId}-orgs`} className="menu-heading">
+                  Switch organization
+                </div>
+                {organizations.map((o) => (
+                  <button
+                    key={o.id}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={o.id === currentId}
+                    className="menu-item"
+                    onClick={() => o.id !== currentId && onSwitch(o.id)}
+                  >
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      {o.id === currentId && <path d="M5 12.5l4.5 4.5L19 7.5" />}
+                    </svg>
+                    <span className="menu-item-name">{o.name}</span>
+                  </button>
+                ))}
+              </div>
+            )}
             {actions.map((a) => (
               <button key={a.label} type="button" role="menuitem" className="menu-item" onClick={a.run}>
                 <svg viewBox="0 0 24 24" aria-hidden="true">

@@ -3,12 +3,11 @@ import uuid
 import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-from tests.api.conftest import login
+from tests.api.conftest import login, new_user
 
 from ferryman.api.security import hash_password
 from ferryman.db.models.audit import AuditEvent
 from ferryman.db.models.tenant import Tenant
-from ferryman.db.models.user import User
 
 
 def _role(client, name="Operators", permissions=("pipelines:view", "runs:view"), **extra):
@@ -17,8 +16,8 @@ def _role(client, name="Operators", permissions=("pipelines:view", "runs:view"),
 
 def _add_user(api_engine, tenant, email, role_key, password="pw-12345678"):
     with Session(api_engine) as s:
-        u = User(
-            id=uuid.uuid4(),
+        u = new_user(
+            s,
             tenant_id=tenant.id,
             email=email,
             password_hash=hash_password(password),
@@ -114,9 +113,7 @@ def test_the_same_name_can_exist_in_another_tenant(client, user, new_client, api
         other = Tenant(id=uuid.uuid4(), name="other")
         s.add(other)
         s.flush()
-        s.add(
-            User(id=uuid.uuid4(), tenant_id=other.id, email="o@x.com", password_hash=hash_password("pw"), role="ADMIN")
-        )
+        new_user(s, tenant_id=other.id, email="o@x.com", password_hash=hash_password("pw"), role="ADMIN")
         s.commit()
     outsider = new_client()
     outsider.post("/auth/login", json={"email": "o@x.com", "password": "pw"})
@@ -131,9 +128,7 @@ def test_one_tenant_cannot_read_or_touch_anothers_role(client, user, new_client,
         other = Tenant(id=uuid.uuid4(), name="other")
         s.add(other)
         s.flush()
-        s.add(
-            User(id=uuid.uuid4(), tenant_id=other.id, email="o@x.com", password_hash=hash_password("pw"), role="ADMIN")
-        )
+        new_user(s, tenant_id=other.id, email="o@x.com", password_hash=hash_password("pw"), role="ADMIN")
         s.commit()
     outsider = new_client()
     outsider.post("/auth/login", json={"email": "o@x.com", "password": "pw"})

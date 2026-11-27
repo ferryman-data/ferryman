@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, Response
 from ferryman.api import audit
 from ferryman.api import users as svc
 from ferryman.api.deps import get_session, require
-from ferryman.api.schemas import PasswordReset, RoleChange, UserCreate, UserOut
+from ferryman.api.schemas import PasswordReset, RoleChange, UserCreate, UserCreated, UserOut
 
 router = APIRouter()
 
@@ -15,7 +15,7 @@ def list_users(actor=Depends(require("users:view")), db=Depends(get_session)):
     return svc.list_users(db, actor.tenant_id)
 
 
-@router.post("/users", response_model=UserOut, status_code=201)
+@router.post("/users", response_model=UserCreated, status_code=201)
 def create_user(body: UserCreate, actor=Depends(require("users:create")), db=Depends(get_session)):
     out = svc.create_user(db, actor.user, body)
     audit.record(db, actor, "user.create", "user", out["id"], out["email"], {"role": out["role_name"]})

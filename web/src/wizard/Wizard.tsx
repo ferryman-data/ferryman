@@ -43,7 +43,7 @@ import type { TimedSchedule } from '../lib/schedule'
 import { useLatestRequest } from '../lib/latest'
 import { errorMessage, loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
-import { clearDraft, loadDraft, saveDraft } from './draft'
+import { clearDraft, draftOwner, loadDraft, saveDraft } from './draft'
 import { columnsChoice, copiedColumns, toggled } from '../lib/columns'
 import { CheckIcon } from '../components/ActionIcons'
 import ErrorText from '../components/ErrorText'
@@ -67,7 +67,8 @@ function fixedNamespace(conn: Connection | undefined): string {
 export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCancel: () => void }) {
   const can = useCan()
   // The route only renders for someone signed in.
-  const owner = useAuth().user?.id ?? ''
+  // A draft is for one person in one organization: its connections are that organization's.
+  const owner = draftOwner(useAuth().user)
   const [draft] = useState(() => loadDraft(owner))
   const [params, setParams] = useSearchParams()
   const heading = useRef<HTMLHeadingElement>(null)

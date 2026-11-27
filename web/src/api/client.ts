@@ -8,10 +8,39 @@ export interface UserRow {
   role_name: string
 }
 
-// The signed-in user, from /me and login (MeOut).
+// One of the organizations an account belongs to.
+export interface Organization {
+  id: string
+  name: string
+}
+
+// A user just added to the organization (UserCreated).
+export interface UserCreated extends UserRow {
+  // The email already had an account, which joined as it was: the password sent was not used.
+  existing: boolean
+}
+
+// Whoever is signed in, from /me, login and a choice of organization (MeOut). Someone who
+// belongs to several organizations and has yet to choose one is in none: the organization's
+// fields are null and `permissions` is empty.
+export interface Account {
+  id: string
+  email: string
+  tenant_id: string | null
+  tenant_name: string | null
+  role: string | null
+  role_name: string | null
+  permissions: string[]
+  organizations: Organization[]
+  version: string
+}
+
+// The signed-in user in the organization their session is in.
 export interface User extends UserRow {
   // The tenant the user works in.
   tenant_name: string
+  // Every organization the account belongs to, this one included.
+  organizations: Organization[]
   // What the user may do (engine/src/ferryman/permissions.py). Hides what they can't use; the
   // API refuses it regardless.
   permissions: string[]
@@ -744,10 +773,14 @@ const schemaQuery = (namespace?: string, options?: ReadOptions, pipelineId?: str
 }
 
 export const api = {
-  login: (email: string, password: string) => request<User>('POST', '/auth/login', { email, password }),
+  login: (email: string, password: string) => request<Account>('POST', '/auth/login', { email, password }),
   logout: () => request<void>('POST', '/auth/logout'),
   signInMethods: () => request<SignInMethods>('GET', '/auth/methods'),
-  me: () => request<User>('GET', '/me'),
+  me: () => request<Account>('GET', '/me'),
+  // The first choice after signing in, or a switch: the session is then in that organization.
+  chooseOrganization: (organization_id: string) =>
+    request<Account>('POST', '/auth/organization', { organization_id }),
+  createOrganization: (name: string) => request<Organization>('POST', '/organizations', { name }),
   changeOwnPassword: (current_password: string, new_password: string) =>
     request<void>('PUT', '/me/password', { current_password, new_password }),
   renameOrganization: (name: string) =>
@@ -824,7 +857,7 @@ export const api = {
     ),
   listUsers: () => request<UserRow[]>('GET', '/users'),
   createUser: (body: { email: string; password: string; role: string }) =>
-    request<UserRow>('POST', '/users', body),
+    request<UserCreated>('POST', '/users', body),
   updateUser: (id: string, body: { password: string }) => request<UserRow>('PATCH', `/users/${id}`, body),
   setUserRole: (id: string, role: string) => request<UserRow>('PUT', `/users/${id}/role`, { role }),
   deleteUser: (id: string) => request<void>('DELETE', `/users/${id}`),

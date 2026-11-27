@@ -11,6 +11,7 @@ from tests.conftest import unavailable
 from ferryman.api.app import CSRF_HEADER, create_app
 from ferryman.api.security import hash_password
 from ferryman.db.base import Base
+from ferryman.db.models.membership import Membership
 from ferryman.db.models.tenant import Tenant
 from ferryman.db.models.user import User
 from ferryman.enums import UserRole
@@ -34,17 +35,23 @@ def tenant(api_engine):
         return SimpleNamespace(id=t.id, name="acme")
 
 
+def new_user(s, *, tenant_id, email, password_hash, role, id=None) -> User:
+    # An account and its membership of one organization, parents flushed first (no relationship()).
+    u = User(id=id or uuid.uuid4(), email=email, password_hash=password_hash)
+    s.add(u)
+    s.flush()
+    s.add(Membership(user_id=u.id, tenant_id=tenant_id, role=getattr(role, "value", role)))
+    return u
+
+
+def join(s, user_id, tenant_id, role="ADMIN") -> None:
+    s.add(Membership(user_id=user_id, tenant_id=tenant_id, role=role))
+
+
 @pytest.fixture
 def user(api_engine, tenant):
     with Session(api_engine) as s:
-        u = User(
-            id=uuid.uuid4(),
-            tenant_id=tenant.id,
-            email="a@b.com",
-            password_hash=hash_password("pw"),
-            role=UserRole.ADMIN,
-        )
-        s.add(u)
+        u = new_user(s, tenant_id=tenant.id, email="a@b.com", password_hash=hash_password("pw"), role=UserRole.ADMIN)
         s.commit()
         return SimpleNamespace(id=u.id, email="a@b.com", tenant_id=tenant.id, password="pw", role="ADMIN")
 
@@ -52,14 +59,9 @@ def user(api_engine, tenant):
 @pytest.fixture
 def member(api_engine, tenant):
     with Session(api_engine) as s:
-        u = User(
-            id=uuid.uuid4(),
-            tenant_id=tenant.id,
-            email="member@b.com",
-            password_hash=hash_password("pw"),
-            role=UserRole.MEMBER,
+        u = new_user(
+            s, tenant_id=tenant.id, email="member@b.com", password_hash=hash_password("pw"), role=UserRole.MEMBER
         )
-        s.add(u)
         s.commit()
         return SimpleNamespace(id=u.id, email="member@b.com", tenant_id=tenant.id, password="pw", role="MEMBER")
 
