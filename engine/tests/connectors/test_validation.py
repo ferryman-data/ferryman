@@ -390,6 +390,7 @@ from ferryman.connectors.destinations.snowflake import SnowflakeDestination  # n
 from ferryman.connectors.sources.azure_blob import AzureBlobSource  # noqa: E402
 from ferryman.connectors.sources.azure_cosmos import AzureCosmosSource  # noqa: E402
 from ferryman.connectors.sources.azure_sql import AzureSqlSource  # noqa: E402
+from ferryman.connectors.sources.mysql import MySqlSource  # noqa: E402
 from ferryman.connectors.sources.s3 import S3Source  # noqa: E402
 
 CONNECTORS = [
@@ -402,6 +403,7 @@ CONNECTORS = [
     S3Source,
     AzureCosmosSource,
     SnowflakeDestination,
+    MySqlSource,
 ]
 DESTINATIONS = [PostgresDestination, AzureSqlDestination, AzureBlobDestination, SnowflakeDestination]
 
@@ -422,6 +424,7 @@ _PG_OK = {"host": "h", "dbname": "d", "user": "u"}
 _AZ_OK = {"server": "h", "database": "d", "user": "u"}
 _BLOB_OK = {"account": "contosodata"}
 _COSMOS_OK = {"account": "contoso-orders"}
+_MYSQL_OK = {"host": "h", "user": "u"}
 
 
 @pytest.mark.parametrize(
@@ -444,6 +447,9 @@ _COSMOS_OK = {"account": "contoso-orders"}
         (AzureCosmosSource(), {"account": "-contoso"}),
         (AzureCosmosSource(), {"account": "ab"}),
         (AzureCosmosSource(), {**_COSMOS_OK, "acount_key": "x"}),
+        (MySqlSource(), {**_MYSQL_OK, "ssl_mode": "required"}),
+        (MySqlSource(), {**_MYSQL_OK, "sslmode": "require"}),
+        (MySqlSource(), {**_MYSQL_OK, "port": 0}),
     ],
 )
 def test_config_schema_rejects_typos_and_bad_values(connector, config):
@@ -459,6 +465,7 @@ def test_config_schema_rejects_typos_and_bad_values(connector, config):
         (AzureSqlSource(), {**_AZ_OK, "port": 1433, "encrypt": "yes", "trust_server_certificate": "no"}),
         (AzureBlobSource(), {**_BLOB_OK, "container": "landing-zone", "sas_token": "sv=1&sig=x"}),
         (AzureCosmosSource(), {**_COSMOS_OK, "database": "sales", "key": "a2V5"}),
+        (MySqlSource(), {**_MYSQL_OK, "port": 3306, "database": "app", "sslmode": "verify-identity", "password": "p"}),
     ],
 )
 def test_config_schema_accepts_valid_configs(connector, config):

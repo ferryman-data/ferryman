@@ -8,12 +8,12 @@
   - A canceled run, or one past its time limit, keeps its place until its worker releases the database connection. If the worker never does, the run keeps its place for at most `FERRYMAN_STALE_CLAIM_THRESHOLD_SECONDS` (10 minutes by default). If a database call runs longer than the threshold, it overlaps the run that takes its place. With the defaults, that is a PostgreSQL CDC read that is not interrupted and ends by its own deadline of 15 minutes. Raise the threshold to cover it. The limit bounds load. A hard cap on sessions belongs on the server.
 - **The check before a connection is saved:**
   - The app makes this check. The API's own create and update save a connection unchecked, because a script that sets connections up ahead of their databases needs that.
-  - Ferryman asks PostgreSQL and SQL Server what the user may do in the connection's schema. It doesn't ask Snowflake what a role may create, and it can't ask a Delta destination whether it may write, so both are shown as not checked. It checks a Blob Storage or Cosmos DB source by connecting, which reads it.
+  - Ferryman asks PostgreSQL and SQL Server what the user may do in the connection's schema. It can ask MySQL only whether the database is there, not which tables the user may read. It doesn't ask Snowflake what a role may create, and it can't ask a Delta destination whether it may write, so both are shown as not checked. It checks a Blob Storage or Cosmos DB source by connecting, which reads it.
   - A connection with no schema set is checked only for connecting, because each pipeline names its schema later.
   - The read check covers the schema's tables as a whole, not the one table a pipeline will read.
 - **Rows per run:**
   - Each part reads the rows past where the last one stopped, in cursor order and then key order. Without an index on the cursor column and then the key, each part scans and sorts the rest of the table. For example, a 100-million-row backfill in parts of one million reads the table about 50 times in all. For a SQL Server source, Ferryman's worker logs a warning when it finds no such index.
-  - Rows with a NULL cursor come last on PostgreSQL and first on SQL Server, which is where each one's index puts them. Every run reads them, as it would without a cap, so when a table has many of them, every run is a backfill of those rows.
+  - Rows with a NULL cursor come last on PostgreSQL and first on SQL Server and MySQL, which is where each one's index puts them. Every run reads them, as it would without a cap, so when a table has many of them, every run is a backfill of those rows.
   - A Blob Storage folder stops at the end of the file that reaches the cap, so a run reads past the cap by up to one file. A Delta table can't be read in parts.
   - If the rows left to read are an exact multiple of the cap, the backfill's last run reads nothing.
   - A run that must fill a rebuilt column ([when the source's columns change](./connectors.md#when-source-columns-change)) reads the whole table, uncapped.
@@ -34,6 +34,19 @@
   - **Find new files by: The account's change feed** avoids the listing, at a cost. A file is found an hour or two after it lands. The feed is the whole account's, so a run reads the records of every container's changes for its window (about the hours since the last run, plus two). A pipeline whose feed can't reach its last place lists the folder again ([Reading Blob Storage](./connectors.md#reading-blob-storage)).
   - A run holds up to 64 MiB of files fetched ahead in memory.
   - A cloud credential's token is renewed while a folder's read goes on. A Delta table's read keeps the token it started with, so a read longer than the token's life (about an hour) fails and is retried.
+- **MySQL and MariaDB:**
+  - It is a source only.
+  - `CDC` follows the binary log by file and position, not by GTID. After a failover to another server, the next run reads the whole table again.
+  - `CDC` needs `binlog_row_metadata = FULL`, which neither MySQL nor MariaDB sets by default, and which MySQL before 8.0.14 and MariaDB before 10.5 don't have. Read those with `FULL_LOAD` or `INCREMENTAL`.
+  - Nothing holds the binary log for a pipeline. When the server purges a file a pipeline hasn't read yet (a pause longer than the log's retention), the next run reads the whole table again.
+  - A `CDC` run reads the log of every table from its place on and keeps only its own table's changes. Ten pipelines on one server read the log ten times.
+  - A `CDC` snapshot isn't one consistent read: rows changed while it runs are corrected by the changes read after it, in the same run.
+  - A JSON document that `CDC` reads is written again from the log's binary form, so its text can differ from what a query returns (key order, spacing, a number's digits) while holding the same document. On PostgreSQL the `jsonb` values compare equal.
+  - A `tinyint(1)` is copied as a number (`smallint`), not a boolean. An unsigned `bigint` is copied as `numeric(20,0)`.
+  - A `TIME` is a span from `-838:59:59` to `838:59:59`. Outside one day it isn't a time of day, and a zero date (`0000-00-00`) isn't a date. Ferryman passes either on as the server's text, and a PostgreSQL destination, whose `time` and `date` can't hold it, stops the run as a configuration error naming the column. The other destinations weren't tried with one.
+  - `verify-ca` and `verify-identity` check the server's certificate against the certificate authorities the host already trusts. A connection can't carry a CA certificate of its own, so a private CA goes into the images' trust store.
+  - There is no cloud credential sign-in (IAM or Microsoft Entra).
+  - Tested on MySQL 8.4 and MariaDB 11.4 only.
 - **Azure Cosmos DB:**
   - Ferryman takes columns and types from a container's 1,000 newest documents. An older document with a property they don't have, or a value that doesn't fit its column's type, fails the run as a configuration error that names it. In that case, read the container with **Columns: The whole document**.
   - A run reads at the last run's `_ts` again, so the documents changed in that second are read twice (written once).
