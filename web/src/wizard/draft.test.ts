@@ -112,8 +112,20 @@ describe('wizard draft', () => {
 
   it('clears', () => {
     saveDraft(draft, 'u1')
-    clearDraft()
+    clearDraft('u1')
     expect(loadDraft('u1')).toEqual({})
+  })
+
+  it("leaves another owner's draft: a create answered after a switch of organization", () => {
+    saveDraft(draft, 'u1:t2')
+    clearDraft('u1:t1')
+    expect(loadDraft('u1:t2')).toEqual(draft)
+  })
+
+  it('clears what cannot be read', () => {
+    sessionStorage.setItem(DRAFT_KEY, '{not json')
+    clearDraft('u1')
+    expect(sessionStorage.getItem(DRAFT_KEY)).toBeNull()
   })
 })
 

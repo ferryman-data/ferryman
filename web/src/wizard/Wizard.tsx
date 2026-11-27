@@ -849,7 +849,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           dataLoss,
         }),
       )
-      clearDraft()
+      clearDraft(owner)
       onDone()
     } catch (e) {
       setErrorFor('create', errorMessage(e, 'Failed to create pipeline'))
@@ -1079,7 +1079,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           type="button"
           className="link"
           onClick={() => {
-            clearDraft()
+            clearDraft(owner)
             onCancel()
           }}
         >

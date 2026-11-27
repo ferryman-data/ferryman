@@ -204,6 +204,34 @@ describe('AuthProvider session loss', () => {
     vi.unstubAllGlobals()
   })
 
+  it('signs the user out when the session ended by the time another organization was reported', async () => {
+    // The real client, not a mocked `api.me`: the 409 makes the page read /me again, and that
+    // read's 401 must end the session here, never leave the old organization's shell up.
+    const answer = (status: number, headers: Record<string, string>, detail: string) =>
+      ({
+        ok: false,
+        status,
+        statusText: '',
+        headers: new Headers(headers),
+        json: async () => ({ detail }),
+      }) as Response
+    const fetched = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => admin } as Response)
+      .mockResolvedValueOnce(answer(409, { 'X-Ferryman-Organization': 't2' }, 'In another organization.'))
+      .mockResolvedValue(answer(401, {}, 'Not authenticated'))
+    vi.stubGlobal('fetch', fetched)
+    renderAuth()
+    await waitFor(() => expect(screen.getByTestId('user').textContent).toBe('a@b.com'))
+    await act(async () => {
+      await api.listPipelines().catch(() => {})
+    })
+    await waitFor(() => expect(screen.getByTestId('user').textContent).toBe('anonymous'))
+    expect(fetched.mock.calls[2][0]).toMatch(/\/me$/)
+    expect(screen.getByTestId('reason').textContent).toMatch(/session ended/)
+    vi.unstubAllGlobals()
+  })
+
   it('gives no reason to a visitor who was never signed in, or who signed out', async () => {
     vi.spyOn(api, 'me').mockRejectedValue(new ApiError(401, 'Not authenticated'))
     renderAuth()

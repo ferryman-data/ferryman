@@ -576,7 +576,7 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
     // and run again, below), and is let go with the first one made, while the wizard is still on
     // the page: an answer that lands after it was left must not clear a draft begun since.
     const used = () => {
-      if (alive.current) clearManyDraft()
+      if (alive.current) clearManyDraft(owner)
     }
     const unsure = again && canList && wanted.some((row) => row.unsure)
     const existing = unsure ? await api.listPipelines().catch(() => []) : []
@@ -1164,7 +1164,7 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
             type="button"
             className="link"
             onClick={() => {
-              clearManyDraft()
+              clearManyDraft(owner)
               onCancel()
             }}
           >

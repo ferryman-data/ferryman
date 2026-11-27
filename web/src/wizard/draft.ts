@@ -124,9 +124,21 @@ export function saveDraft(draft: WizardDraft, owner: string): void {
   }
 }
 
-export function clearDraft(): void {
+// Whether the draft stored under `key` is `owner`'s. One that can't be read is nobody's to keep.
+export function ownsStored(key: string, owner: string): boolean {
   try {
-    sessionStorage.removeItem(DRAFT_KEY)
+    const raw: unknown = JSON.parse(sessionStorage.getItem(key) ?? 'null')
+    return !raw || typeof raw !== 'object' || (raw as Record<string, unknown>).owner === owner
+  } catch {
+    return true
+  }
+}
+
+// Clears only its owner's draft: a create answered after the tab moved to another organization
+// must not take the draft begun there.
+export function clearDraft(owner: string): void {
+  try {
+    if (ownsStored(DRAFT_KEY, owner)) sessionStorage.removeItem(DRAFT_KEY)
   } catch {
     // See saveDraft.
   }
