@@ -19,11 +19,10 @@ Never send real credentials or real data. A throwaway deployment from `docker-co
 
 ## What to expect
 
-Ferryman has one maintainer, so these are intentions, not a service level:
+Ferryman has one maintainer, who reads every report and answers as soon as they can. No reply time is promised.
 
-- an answer within seven days that says whether the report is accepted as a vulnerability;
-- a fix in a new release, with the reporter credited in the advisory unless they ask not to be;
-- a published GitHub security advisory once a fixed release exists.
+- A report accepted as a vulnerability is fixed in a new release, and the reporter is credited in the advisory unless they ask not to be.
+- A GitHub security advisory is published once a fixed release exists.
 
 Please give a fix a reasonable time to ship before you publish the details.
 
