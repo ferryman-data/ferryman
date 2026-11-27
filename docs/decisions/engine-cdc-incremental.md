@@ -226,4 +226,10 @@ Not built: emptying the destination first, rewinding CDC to an earlier LSN (the 
   - A `TRUNCATE` with a comment in it didn't match, so the table was emptied and the destination kept its rows. Comments are taken out first, outside quoted names (`_without_comments`). MariaDB's `WAIT n` and `NOWAIT` were found missing on the way.
   - PyMySQL put its read timeout, none, on the socket before the server's greeting, so a server that accepted and said nothing held a connection test forever. The sign-in is bounded by `CONNECT_TIMEOUT_SECONDS` and the timeout lifted after it.
   - `pymysql>=1.1` allowed a version where `preferred` doesn't encrypt and a required TLS can fall back to plaintext (as Copilot reports of 1.1; only 1.2.4's code was read here). The bound is 1.2.
+- **Second review of #544 (Copilot), all five fixed:**
+  - A place past its file's size (`SHOW BINARY LOGS`) is a re-snapshot: after a log reset the files start again under the same names, and a run from the old place read nothing and said it had.
+  - An XA transaction's rows are logged at its prepare, and its commit or rollback comes later, anywhere in the log. Rows for the pipeline's table between `XA START` and `XA END` are a `CONFIG_ERROR`; another table's XA transaction is passed over. Following a prepared transaction to its end was not built.
+  - A session can log by statement under a server set to `ROW`. A logged `INSERT`, `UPDATE`, `DELETE`, `REPLACE` or `LOAD` that names the table is a `CONFIG_ERROR`. The match is the table's name as a word in the statement, which errs toward stopping: parsing every DML statement for its tables is not something to get right here.
+  - A double-quoted name in a `TRUNCATE` (`ANSI_QUOTES`) is read as a name.
+  - A capped read sorted an `ENUM` by its members' numbers and resumed by its text, and skipped rows. Both are by text now (`CAST(… AS CHAR)`), for `SET` too.
 - **Not verified:** MySQL before 8.4, MariaDB before 11.4, and every managed service. The tests run on `mysql:8.4` and `mariadb:11.4` containers only.

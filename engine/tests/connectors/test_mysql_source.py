@@ -124,6 +124,8 @@ def test_each_mysql_type_has_a_canonical_type(data_type, column_type, char_len, 
         ("SELECT 1 /* x */ -- TRUNCATE TABLE orders", None),
         ("TRUNCATE TABLE orders WAIT 5", ("app", "orders")),
         ("TRUNCATE TABLE orders NOWAIT", ("app", "orders")),
+        ('TRUNCATE TABLE "orders"', ("app", "orders")),
+        ('TRUNCATE TABLE "o""d"."a -- b"', ('o"d', "a -- b")),
     ],
 )
 def test_only_a_truncate_names_the_table_it_empties(query, expected):
@@ -501,6 +503,76 @@ def test_a_compressed_transaction_is_a_configuration_error_not_a_skipped_one(mys
     finally:
         src.close()
     assert "binlog_transaction_compression is on" in problem
+
+
+def test_a_place_past_its_files_end_means_the_whole_table_again(mysql_config):
+    # After a log reset the files start again under the same names, shorter than the place saved.
+    _run(mysql_config, ("CREATE TABLE t (id int PRIMARY KEY)",), ("INSERT INTO t VALUES (1)",))
+    cdc = _Cdc(mysql_config, "t")
+    cdc.run()
+    cdc.state["checkpoint"] = {**cdc.state["checkpoint"], "pos": 10**12}
+    assert [r.data for r in cdc.run()] == [{"id": 1}] and cdc.full
+
+
+def test_a_change_in_an_xa_transaction_is_a_configuration_error(mysql_config):
+    _run(mysql_config, ("CREATE TABLE t (id int PRIMARY KEY)",), ("CREATE TABLE other (id int PRIMARY KEY)",))
+    cdc = _Cdc(mysql_config, "t")
+    cdc.run()
+    _run(
+        mysql_config,
+        ("XA START 'elsewhere'",),
+        ("INSERT INTO other VALUES (1)",),
+        ("XA END 'elsewhere'",),
+        ("XA PREPARE 'elsewhere'",),
+        ("XA ROLLBACK 'elsewhere'",),
+    )
+    _run(mysql_config, ("INSERT INTO t VALUES (1)",))
+    # Another table's XA transaction is none of this pipeline's.
+    assert [r.data for r in cdc.run()] == [{"id": 1}]
+    place = cdc.state["checkpoint"]
+    _run(
+        mysql_config,
+        ("XA START 'here'",),
+        ("INSERT INTO t VALUES (2)",),
+        ("XA END 'here'",),
+        ("XA PREPARE 'here'",),
+        ("XA ROLLBACK 'here'",),
+    )
+    with pytest.raises(PipelineConfigError, match="XA transaction"):
+        cdc.run()
+    assert cdc.state["checkpoint"] == place
+
+
+def test_a_change_logged_as_a_statement_is_a_configuration_error(mysql_config):
+    _run(mysql_config, ("CREATE TABLE t (id int PRIMARY KEY)",), ("CREATE TABLE other (id int PRIMARY KEY)",))
+    cdc = _Cdc(mysql_config, "t")
+    cdc.run()
+    _run(mysql_config, ("SET SESSION binlog_format = 'STATEMENT'",), ("INSERT INTO other VALUES (1)",))
+    assert cdc.run() == []
+    _run(mysql_config, ("SET SESSION binlog_format = 'STATEMENT'",), ("INSERT /* x */ INTO t VALUES (1)",))
+    with pytest.raises(PipelineConfigError, match="logged as a statement"):
+        cdc.run()
+
+
+def test_a_capped_read_orders_an_enum_as_it_compares_it(mysql_config):
+    # MySQL sorts an ENUM by its members' numbers: read in that order and resumed by text, 'a' was never read.
+    _run(
+        mysql_config,
+        ("CREATE TABLE t (kind enum('z', 'a') NOT NULL, at int NOT NULL, PRIMARY KEY (kind))",),
+        ("INSERT INTO t VALUES ('z', 1), ('a', 1)",),
+    )
+    state = {"cursor_column": "at", "key_columns": ["kind"], "row_limit": 1, "inclusive": True}
+    seen, resume = [], None
+    for _ in range(3):
+        src = _source(mysql_config)
+        try:
+            seen += [r.data["kind"] for r in src.extract("t", {**state, "resume": resume})]
+            resume = src.resume_position()
+        finally:
+            src.close()
+        if resume is None:
+            break
+    assert seen == ["a", "z"]
 
 
 def test_a_server_that_never_greets_fails_the_connect_in_bounded_time(mocker):

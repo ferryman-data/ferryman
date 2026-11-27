@@ -162,7 +162,7 @@ SNOWFLAKE_TEST_ACCOUNT=orgname-accountname SNOWFLAKE_TEST_PRIVATE_KEY_B64=... \
   - Rows are read with an unbuffered cursor (`SSCursor`), never the driver's default, which reads the whole table first.
   - A refused sign-in (`_ER_ACCESS`) is `CONFIG_ERROR` with the server's words, which name the user and host, never the password. A read that fails on a value the table holds is `_unreadable`, raised `from None`.
   - `cancel` is `KILL QUERY` from a connection of its own, and shuts the log reader's socket.
-  - A capped read orders by (cursor, key), NULL cursors first, and resumes with a row comparison.
+  - A capped read orders by (cursor, key), NULL cursors first, and resumes with a row comparison; an `ENUM` or `SET` among them is ordered and compared as text (`CAST … AS CHAR`), never one by number and the other by text.
   - `sslmode` is MySQL's five; the verifying two use the host's trust store. No CA on the connection, and no cloud credential.
   - PyMySQL and `mysql-replication` are the optional `mysql` extra, imported when a connection is made; the API and worker images install it. Its tests run on `mysql:8.4` and `mariadb:11.4` containers (`mysql_config`, `mariadb_config`).
 - The JSON typing shared by Blob Storage and Cosmos DB (`_json_type`, `_wider`, `_fit`, `_json_text`) lives in `connectors/json_values.py`.
@@ -270,12 +270,13 @@ SNOWFLAKE_TEST_ACCOUNT=orgname-accountname SNOWFLAKE_TEST_PRIVATE_KEY_B64=... \
 - **MySQL and MariaDB CDC** (`MySqlSource._extract_cdc`) reads the binary log by file and position, its checkpoint `{"file", "pos", "server"}`. No slot, and no GTID.
   - Never pass the reader `is_mariadb`: it then ignores the file and position and replays the whole log.
   - Read the log's end before the snapshot, and again before the changes: a run stops at the first commit at or past that end, or after `_CDC_DRAIN_TIMEOUT`. It checkpoints the highest place received, and a place only at a commit or a new file, never inside a transaction.
-  - Re-snapshot when the checkpoint has no place, names another server (`_server`) or a file `SHOW BINARY LOGS` no longer lists (`_replays_from`).
+  - Re-snapshot when the checkpoint has no place, names another server (`_server`), a file `SHOW BINARY LOGS` no longer lists or a position past that file's size (`_replays_from`).
   - Its prerequisites (`cdc_prerequisite_problems`: `log_bin`, `binlog_format = ROW`, `binlog_row_image = FULL`, `binlog_row_metadata = FULL`, no `binlog_row_value_options`, `REPLICATION SLAVE` and `REPLICATION CLIENT`, a table) are refused at pre-flight and on every run. An event without column names is `CONFIG_ERROR`, never rows with guessed names.
   - A `TRUNCATE` is parsed from the logged statement, its comments taken out first (`_truncated`, `_without_comments`); the replication client's id is the pipeline's (`_server_id`).
   - The reader is `mysql-replication`, which drops what it can't decode: keep `filter_non_implemented_events=False`, and a compressed event (`_COMPRESSED_EVENTS`) is `CONFIG_ERROR` that saves no place. `binlog_transaction_compression` and `log_bin_compress` off are prerequisites too.
   - The reader's `None` is NULL only when its `none_sources` says so (`_logged`): an empty `SET` is `''`, and a date it can't build, a column a row image left out and a partial JSON update are each `CONFIG_ERROR`, never NULL.
   - Never tell a missing column name by the name alone: read the table map's `column_name_flag`.
+  - Rows for the table inside an XA transaction, and a statement-logged change that names it (`_DML`), are each `CONFIG_ERROR` that saves no place: the first may yet roll back, the second has no rows.
 - **SQL Server `CHANGE_TRACKING`** (`AzureSqlSource._extract_changes`), its checkpoint `{"version": …}`:
   - Version check, current version and `CHANGETABLE(CHANGES …)` in one snapshot transaction, begun by hand with autocommit on (with it off the driver has a transaction open already: error 3951); READ COMMITTED and autocommit off set back after. No version, or one below `CHANGE_TRACKING_MIN_VALID_VERSION`, means the paged full read, its version taken first.
   - Its prerequisites (`cdc_prerequisite_problems`) are refused at pre-flight and on every run, each message carrying the T-SQL that fixes it, names filled in. Never run DDL on a source.

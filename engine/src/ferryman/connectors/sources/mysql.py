@@ -45,6 +45,7 @@ _ER_ACCESS = frozenset({1044, 1045, 1142, 1227})
 # Events the binary log's reader has no decoder for and passes over: MySQL's compressed transaction
 # (TRANSACTION_PAYLOAD_EVENT) and MariaDB's compressed statements and rows (log_bin_compress).
 _COMPRESSED_EVENTS = frozenset({40, *range(165, 172)})
+_DML = frozenset({"INSERT", "UPDATE", "DELETE", "REPLACE", "LOAD"})
 
 _INTEGERS = {"tinyint": "smallint", "smallint": "smallint", "mediumint": "integer", "int": "integer"}
 _UNSIGNED = {"tinyint": "smallint", "smallint": "integer", "mediumint": "integer", "int": "bigint"}
@@ -239,7 +240,8 @@ def _position(file: str, pos: int) -> tuple[int, int]:
     return int(file.rsplit(".", 1)[-1]), pos
 
 
-_IDENT = r"(?:`((?:[^`]|``)+)`|([A-Za-z0-9_$\u0080-￿]+))"
+# A name in backticks, in double quotes (under ANSI_QUOTES; a syntax error otherwise) or bare.
+_IDENT = r"(?:`((?:[^`]|``)+)`|\"((?:[^\"]|\"\")+)\"|([A-Za-z0-9_$\u0080-￿]+))"
 _TRUNCATE = re.compile(
     rf"\s*TRUNCATE\s+(?:TABLE\s+)?{_IDENT}(?:\s*\.\s*{_IDENT})?(?:\s+(?:WAIT\s+\d+|NOWAIT))?\s*;?\s*$",
     re.IGNORECASE,
@@ -289,7 +291,10 @@ def _truncated(query: str, default_schema: str) -> tuple[str, str] | None:
     m = _TRUNCATE.match(_without_comments(query))
     if m is None:
         return None
-    names = [(q.replace("``", "`") if q is not None else bare) for q, bare in ((m[1], m[2]), (m[3], m[4]))]
+    names = [
+        tick.replace("``", "`") if tick is not None else double.replace('""', '"') if double is not None else bare
+        for tick, double, bare in ((m[1], m[2], m[3]), (m[4], m[5], m[6]))
+    ]
     if names[1] is None:
         return default_schema, cast(str, names[0])
     return cast(str, names[0]), names[1]
@@ -681,8 +686,16 @@ class MySqlSource(BaseSource):
         columns = self._read_columns(database, table)
         cursor = state["cursor_column"]
         keys = [k for k in state["key_columns"] if k != cursor]
-        c = _qi(cursor)
-        key_list = ", ".join(_qi(k) for k in keys)
+        by_name = {d.name: d for d in described}
+
+        def ordered(name: str) -> str:
+            # An ENUM or SET sorts by its members' numbers and compares with a value by its text:
+            # as text in both, or the read resumes somewhere its own order never reached.
+            column = by_name.get(name)
+            return f"CAST({_qi(name)} AS CHAR)" if column and column.data_type in ("enum", "set") else _qi(name)
+
+        c = ordered(cursor)
+        key_list = ", ".join(ordered(k) for k in keys)
         resume = state.get("resume")
         watermark = state.get("cursor_value")
         operator = ">=" if state.get("inclusive") else ">"
@@ -717,7 +730,7 @@ class MySqlSource(BaseSource):
         query = self._select(database, table, columns)
         if where is not None:
             query += f" WHERE {where}"
-        query += f" ORDER BY {', '.join([c, *(_qi(k) for k in keys)])} LIMIT %s"
+        query += f" ORDER BY {', '.join([c, *(ordered(k) for k in keys)])} LIMIT %s"
         params.append(int(state["row_limit"]))
         count, last = 0, None
         for record in self._rows(stream, columns, query, params, None):
@@ -762,7 +775,10 @@ class MySqlSource(BaseSource):
         file, pos = checkpoint.get("file"), checkpoint.get("pos")
         if not isinstance(file, str) or not isinstance(pos, int) or checkpoint.get("server") != server:
             return None
-        if not any(row[0] == file for row in self._query("SHOW BINARY LOGS")):
+        sizes = {row[0]: int(row[1]) for row in self._query("SHOW BINARY LOGS")}
+        # A log reset starts the files again under the same names: a place past its file's end is
+        # in a file that is gone.
+        if file not in sizes or pos > sizes[file]:
             return None
         return file, pos
 
@@ -842,6 +858,7 @@ class MySqlSource(BaseSource):
         self._reader = reader
         deadline = time.monotonic() + _CDC_DRAIN_TIMEOUT
         target = _position(*end)
+        in_xa = False
         try:
             for event in reader:
                 if self._canceled.is_set():
@@ -860,6 +877,13 @@ class MySqlSource(BaseSource):
                 at = (reader.log_file, reader.log_pos)
                 if isinstance(event, (WriteRowsEvent, UpdateRowsEvent, DeleteRowsEvent)):
                     if event.schema == database and event.table == table:
+                        if in_xa:
+                            # Logged when the transaction was prepared: whether it commits or rolls
+                            # back comes later, and anywhere in the log.
+                            raise PipelineConfigError(
+                                f"{stream} was changed in an XA transaction, which CDC can't follow to its "
+                                "commit or rollback. Restart the pipeline from the beginning"
+                            )
                         yield from self._row_records(stream, event, described, key)
                     continue
                 if isinstance(event, QueryEvent):
@@ -869,6 +893,22 @@ class MySqlSource(BaseSource):
                     default = (
                         event.schema.decode("utf-8", "replace") if isinstance(event.schema, bytes) else event.schema
                     )
+                    statement = _without_comments(query).strip()
+                    words = statement.upper().split(None, 2)
+                    if words[:1] == ["XA"]:
+                        in_xa = words[1:2] == ["START"] or (in_xa and words[1:2] != ["END"])
+                    elif (
+                        words[:1]
+                        and words[0] in _DML
+                        and re.search(rf"(?<![\w$]){re.escape(table)}(?![\w$])", statement, re.IGNORECASE)
+                    ):
+                        # A session logging by statement, whatever the server's setting: the change
+                        # is in the log as its SQL, with no rows to read.
+                        raise PipelineConfigError(
+                            f"The binary log holds a change to {stream} logged as a statement, not as rows "
+                            "(a session with binlog_format = STATEMENT), which CDC can't read. Restart the "
+                            "pipeline from the beginning"
+                        )
                     if _truncated(query, default) == (database, table):
                         yield Record(stream, {}, datetime.now(timezone.utc), Operation.TRUNCATE)
                 # A commit (an Xid, or a statement that commits by itself) or a new file: every

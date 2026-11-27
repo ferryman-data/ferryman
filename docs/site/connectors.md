@@ -363,10 +363,11 @@ How a pipeline reads:
 - Its first run notes where the binary log ends, reads the whole table, then reads the changes logged since that place. Later runs read from where the last one stopped.
 - A run reads up to where the log ended when the run began, and stops there. On a busy server it stops after 15 minutes of reading and the next run carries on.
 - A run's place is a log file and a position in it, saved only at the end of a whole transaction. A transaction is read whole or not at all, and one rolled back isn't read.
-- A run reads the table whole again when its place is gone: the log file was purged, or the connection now reaches another server (a replica promoted in the old one's place). Under `HARD_DELETE` or `SOFT_DELETE`, the rows the table no longer has are removed or marked then.
+- A run reads the table whole again when its place is gone: the log file was purged or the log was reset, or the connection now reaches another server (a replica promoted in the old one's place). Under `HARD_DELETE` or `SOFT_DELETE`, the rows the table no longer has are removed or marked then.
 - An update that changes a row's key deletes the row under the old key and writes it under the new one. A `TRUNCATE` of the table is read as one.
 - A change logged while `binlog_row_metadata` wasn't `FULL` names no columns, and one logged while `binlog_row_image` wasn't `FULL` leaves columns out. A run that meets either fails as a configuration error. Set it, then restart the pipeline from the beginning.
 - A change to a row that holds a zero date (`0000-00-00`, or a date with a zero month or day) fails the run as a configuration error naming the column. Read such a table with `FULL_LOAD` or `INCREMENTAL`.
+- A change to the table made in an XA transaction, or by a session that logs statements (`binlog_format = STATEMENT`) whatever the server's setting, fails the run as a configuration error: the log holds no rows Ferryman can trust for either. Restart the pipeline from the beginning.
 - Reading the log holds nothing on the server: there is no replication slot, and a pipeline that stops running doesn't keep log files from being purged.
 
 ## Delta CDC prerequisites
