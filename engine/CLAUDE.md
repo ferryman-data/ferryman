@@ -334,7 +334,7 @@ SNOWFLAKE_TEST_ACCOUNT=orgname-accountname SNOWFLAKE_TEST_PRIVATE_KEY_B64=... \
 
 ## Operations (why: `docs/decisions/operations.md`)
 
-- **Images:** run as uid 10001 and exec the venv's entry points. Every `FROM` and the uv image (`ghcr.io/astral-sh/uv:0.11.29`) name a tag and its digest; uv is the same version in CI. Dependabot moves the digests.
+- **Images:** run as uid 10001 and exec the venv's entry points. Every `FROM` and the uv image (`ghcr.io/astral-sh/uv:0.11.29`) name a tag and its digest; uv is the same version in CI. Dependabot moves the digests. Each Dockerfile's last stage is named for its image (`api`, `worker`, `scheduler`) and holds the `apt-get upgrade`: the release builds that stage without cache (`release.yml`'s `target`), so the upgrade never moves to an earlier stage.
 - **Version:** `ferryman.VERSION`, read from the installed package; never a literal. `/me` returns it for the SPA's sidebar. Connectors carry none of their own (`tests/test_version.py`).
 - **Probes:**
   - Every process serves `/livez` and `/readyz`. The worker and scheduler serve them from `OpsServer` on `ops_port`.
