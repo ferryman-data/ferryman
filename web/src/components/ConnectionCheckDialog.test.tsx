@@ -152,10 +152,13 @@ describe('ConnectionCheckDialog', () => {
       }),
     })
     fireEvent.click(await screen.findByRole('button', { name: 'Create connection' }))
-    await screen.findByRole('dialog', { name: 'Connection saved' })
+    const dialog = await screen.findByRole('dialog', { name: 'Connection saved' })
     expect(screen.getByRole('status')).toHaveTextContent(
       'The connection is saved. Some of it could not be checked.',
     )
+    // The dialog listens for Escape from the effect that gives it the focus: a key sent before
+    // that effect ran is heard by nothing.
+    await waitFor(() => expect(dialog).toHaveFocus())
     fireEvent.keyDown(document, { key: 'Escape' })
     await waitFor(() => expect(props.onSaved).toHaveBeenCalledTimes(1))
   })
