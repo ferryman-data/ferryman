@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.48.0](https://github.com/ferryman-data/ferryman/compare/v0.47.0...v0.48.0) (2026-11-27)
+
+
+### Features
+
+* license Ferryman under Apache 2.0 with the Commons Clause ([a57f7e6](https://github.com/ferryman-data/ferryman/commit/a57f7e631a5d63fb31c3eb78ca76471788ad1ce8))
+
 ## [0.47.0](https://github.com/ferryman-data/ferryman/compare/v0.46.0...v0.47.0) (2026-11-27)
 
 
