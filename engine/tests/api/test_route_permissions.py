@@ -97,6 +97,7 @@ EXPECTED = {
 # Needs a login, nothing more: the shell and the catalog every signed-in user works with.
 AUTHENTICATED_ONLY = {
     ("GET", "/me"),
+    ("PATCH", "/me"),
     ("PUT", "/me/password"),
     ("POST", "/auth/organization"),
     ("GET", "/catalog/connectors"),

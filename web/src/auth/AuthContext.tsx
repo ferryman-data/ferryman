@@ -1,5 +1,6 @@
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -18,6 +19,7 @@ import {
   type User,
 } from '../api/client'
 import { errorMessage } from '../lib/errors'
+import { applyTheme, followAccount, toAccountTheme, type AccountTheme, type ThemeChoice } from '../theme'
 
 interface AuthState {
   // Whoever is signed in and in an organization: null while signed out, and while someone in
@@ -37,12 +39,79 @@ interface AuthState {
   reload: () => Promise<void>
   // After PUT /me/password, which ends every session, this one included.
   passwordChanged: () => void
+  // Shows a theme at once and keeps it with the account; rejects when it was shown but not kept.
+  chooseTheme: (choice: ThemeChoice) => Promise<void>
 }
 
 const AuthCtx = createContext<AuthState | null>(null)
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [account, setUser] = useState<Account | null>(null)
+  const [account, setAccount] = useState<Account | null>(null)
+  // Whose session this is, as of the last account read: a ref, so a queued save sees a sign-out
+  // or another sign-in before it is sent.
+  const who = useRef<string | null>(null)
+  // Moves on with each theme choice made here, and again when its save answers. A read of the
+  // account asked before either may carry an older theme than the page shows.
+  const choices = useRef(0)
+  // The choices made here whose save has not answered: until it does, the account read from the
+  // server is behind the page.
+  const unsaved = useRef(new Set<symbol>())
+  // Counts the account reads whose theme this page took.
+  const adopted = useRef(0)
+  // Saves of the theme go one after another, so the account ends on the last one chosen. One
+  // still waiting when its account has left (a sign-out, another sign-in) is never sent: it
+  // would go with whoever's session the browser holds by then.
+  const themeSaves = useRef<Promise<unknown>>(Promise.resolve())
+  const saveTheme = useCallback((body: { theme: AccountTheme; if_unset?: boolean }) => {
+    const by = who.current
+    // The account is named in the request too: another tab can sign the shared session in as
+    // someone else without this page hearing of it, and the server then refuses the save.
+    const save = themeSaves.current.then(() =>
+      who.current === by && by !== null ? api.updateMe({ ...body, account_id: by }) : null,
+    )
+    themeSaves.current = save.catch(() => {})
+    return save
+  }, [])
+  // Every account read from the server brings its theme (theme.ts:followAccount), unless a
+  // choice was made or saved here since the read was asked (`asked`, the count then) or one
+  // is still being saved: the page is then ahead of what was read. An account that has chosen
+  // none is offered this browser's choice, if it holds one; a failure is tried again at the
+  // next read.
+  const setUser = useCallback(
+    (next: Account | null, asked: number = choices.current) => {
+      if ((next?.id ?? null) !== who.current) unsaved.current = new Set()
+      who.current = next?.id ?? null
+      setAccount(next)
+      if (next === null) return
+      if (asked !== choices.current || unsaved.current.size > 0) return
+      adopted.current += 1
+      const mine = followAccount(next.theme)
+      if (mine === null) return
+      // Offered, not set: another browser may have chosen for the account since this read, and
+      // then the answer carries that choice, which this page takes as it would from any read.
+      const by = next.id
+      const offered = choices.current
+      const read = adopted.current
+      saveTheme({ theme: mine, if_unset: true })
+        .then((answer) => {
+          if (answer === null || who.current !== by) return
+          if (offered !== choices.current || unsaved.current.size > 0) return
+          // A read of the account taken since the offer is newer than the offer's answer.
+          if (read !== adopted.current) return
+          followAccount(answer.theme)
+        })
+        .catch(() => {})
+    },
+    [saveTheme],
+  )
+  // Reads the account and takes the answer, knowing how many choices had been made when it asked.
+  const read = useCallback(
+    async (request: () => Promise<Account>) => {
+      const asked = choices.current
+      setUser(await request(), asked)
+    },
+    [setUser],
+  )
   // An account is a user once its session is in an organization.
   const user = account !== null && account.tenant_id !== null ? (account as User) : null
   const choosing = account !== null && user === null ? account.organizations : null
@@ -62,12 +131,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(
     () =>
       onOrganizationChanged(() => {
-        api
-          .me()
-          .then(setUser)
-          .catch(() => {})
+        read(api.me).catch(() => {})
       }),
-    [],
+    [read],
   )
 
   useEffect(
@@ -78,13 +144,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           setSignedOutReason('Your session ended — signed out elsewhere, or it expired. Sign in again.')
         setUser(null)
       }),
-    [],
+    [setUser],
   )
 
   useEffect(() => {
-    api
-      .me()
-      .then(setUser)
+    read(api.me)
       .catch((e) => {
         setUser(null)
         // A 401 is just "not signed in"; anything else (server down, a 500) says nothing
@@ -95,10 +159,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           )
       })
       .finally(() => setLoading(false))
-  }, [])
+  }, [read, setUser])
 
   const login = async (email: string, password: string) => {
-    setUser(await api.login(email, password))
+    await read(() => api.login(email, password))
     setSignedOutReason(null)
   }
   const logout = async () => {
@@ -106,16 +170,33 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(null)
   }
   const chooseOrganization = async (id: string) => {
-    setUser(await api.chooseOrganization(id))
+    await read(() => api.chooseOrganization(id))
   }
   const reload = async () => {
-    setUser(await api.me())
+    await read(api.me)
   }
   const passwordChanged = () => {
     // Before the render: a poll answered 401 meanwhile must not replace this reason.
     signedIn.current = false
     setSignedOutReason('Your password was changed. Sign in with the new one.')
     setUser(null)
+  }
+
+  const chooseTheme = async (choice: ThemeChoice) => {
+    applyTheme(choice)
+    choices.current += 1
+    const mine = Symbol()
+    const waiting = unsaved.current
+    waiting.add(mine)
+    try {
+      await saveTheme({ theme: toAccountTheme(choice) })
+    } finally {
+      waiting.delete(mine)
+      // A read asked while the save was out may have been answered from before it. Only while
+      // the account is still the one that chose: counted after it left, the save's end made
+      // the next account's own sign-in look stale, and its theme was never shown.
+      if (unsaved.current === waiting) choices.current += 1
+    }
   }
 
   return (
@@ -130,6 +211,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         logout,
         reload,
         passwordChanged,
+        chooseTheme,
       }}
     >
       {children}

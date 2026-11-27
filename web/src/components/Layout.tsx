@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
 import { canDo, meetsNeed, type PermissionNeed } from '../auth/permissions'
-import { useTheme } from '../theme'
+import { useThemeChoice, type ThemeChoice } from '../theme'
 import { loadSidebar, useSidebarCollapsed } from '../lib/sidebar'
 import { useMarkSlide } from '../lib/useMarkSlide'
 import { useMatches } from '../lib/useMatches'
@@ -179,15 +179,12 @@ const REDUCED_MOTION = '(prefers-reduced-motion: reduce)'
 
 const SIGN_OUT_ICON = 'M10 4.5H5.5v15H10M14 8l4 4-4 4M18 12H9'
 const PASSWORD_ICON = 'M8 11V8a4 4 0 1 1 8 0v3M5.5 11h13v9.5h-13zM12 15v2'
-const LIGHT_ICON =
-  'M12 2.5V4M12 20v1.5M2.5 12H4M20 12h1.5M5.3 5.3l1.1 1.1M17.6 17.6l1.1 1.1M5.3 18.7l1.1-1.1M17.6 6.4l1.1-1.1M8 12a4 4 0 1 0 8 0 4 4 0 1 0-8 0'
 const NEW_ORGANIZATION_ICON = 'M12 5.5v13M5.5 12h13'
-const DARK_ICON = 'M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z'
 
 export default function Layout() {
-  const { user, logout, chooseOrganization } = useAuth()
+  const { user, logout, chooseOrganization, chooseTheme } = useAuth()
   const navigate = useNavigate()
-  const { theme, toggle } = useTheme()
+  const theme = useThemeChoice()
   const toast = useToast()
   const { pathname } = useLocation()
   // The sidebar is a drawer only below DRAWER_QUERY (CSS); the state means nothing elsewhere.
@@ -239,7 +236,6 @@ export default function Layout() {
   const navId = useId()
   // The marker moves to the new page's link (index.css, .nav-mark).
   const navRef = useMarkSlide<HTMLElement>(pathname)
-  const themeLabel = theme === 'dark' ? 'Light mode' : 'Dark mode'
 
   useEffect(() => {
     if (open) firstLink.current?.focus()
@@ -351,6 +347,14 @@ export default function Layout() {
       (e) => toast.error(`Could not switch organization: ${e instanceof Error ? e.message : e}`),
     )
 
+  // Shown at once and kept in this browser either way: only the account's copy can fail.
+  const setTheme = (choice: ThemeChoice) =>
+    chooseTheme(choice).catch((e) =>
+      toast.error(
+        `The theme changed in this browser only. It could not be saved to your account: ${e instanceof Error ? e.message : e}`,
+      ),
+    )
+
   // The session stays valid if the request failed, so say so rather than fail silently.
   const signOut = () =>
     logout().catch((e) => toast.error(`Sign out failed: ${e instanceof Error ? e.message : e}`))
@@ -456,11 +460,14 @@ export default function Layout() {
               organizations={user?.organizations ?? []}
               currentId={user?.tenant_id ?? ''}
               onSwitch={(id) => void switchTo(id)}
-              actions={[
-                ...(canDo(user, 'organization:create')
+              organizationActions={
+                canDo(user, 'organization:create')
                   ? [{ label: 'New organization', d: NEW_ORGANIZATION_ICON, run: newOrganization }]
-                  : []),
-                { label: themeLabel, d: theme === 'dark' ? LIGHT_ICON : DARK_ICON, run: toggle },
+                  : []
+              }
+              theme={theme}
+              onTheme={setTheme}
+              actions={[
                 { label: 'Change password', d: PASSWORD_ICON, run: changePassword },
                 { label: 'Sign out', d: SIGN_OUT_ICON, run: () => void signOut() },
               ]}

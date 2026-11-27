@@ -163,6 +163,7 @@ def test_a_key_has_no_profile(client, bare_client, user):
         "/me/password", headers=_bearer(token), json={"current_password": "pw", "new_password": "a-new-password"}
     )
     assert r.status_code == 403
+    assert bare_client.patch("/me", headers=_bearer(token), json={"theme": "LIGHT"}).status_code == 403
 
 
 @pytest.mark.parametrize("never", ["users:view", "roles:view", "api_keys:view"])

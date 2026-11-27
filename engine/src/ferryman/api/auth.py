@@ -7,6 +7,7 @@ from ferryman.api.membership import Member, organizations_of
 from ferryman.api.security import DUMMY_HASH, hash_password, verify_password
 from ferryman.db.models.tenant import Tenant
 from ferryman.db.models.user import User
+from ferryman.enums import Theme
 
 
 def authenticate(session, throttle, client_host: str, payload, password_emails: frozenset[str] | None = None) -> User:
@@ -71,6 +72,17 @@ def end_sessions(session, user: User) -> None:
     session.commit()
 
 
+def set_theme(session, user: User, theme: Theme, if_unset: bool) -> None:
+    # if_unset is decided by the database, not by the row as this request read it: two browsers
+    # that both read no theme must not let the later one replace what the first has set since.
+    wanted = [User.id == user.id]
+    if if_unset:
+        wanted.append(User.theme.is_(None))
+    session.execute(update(User).where(*wanted).values(theme=theme.value).execution_options(synchronize_session=False))
+    session.commit()
+    session.refresh(user)
+
+
 def me(session, user: User, member: Member | None) -> dict:
     # member is None for someone signed in who has yet to choose among their organizations:
     # they hold nothing until they do.
@@ -84,5 +96,6 @@ def me(session, user: User, member: Member | None) -> dict:
         "tenant_name": tenant.name if tenant is not None else None,
         "permissions": sorted(roles.permissions_of(session, member)) if member is not None else [],
         "organizations": organizations_of(session, user.id),
+        "theme": user.theme,
         "version": VERSION,
     }

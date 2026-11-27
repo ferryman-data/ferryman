@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 from pydantic import AfterValidator, BaseModel, Field, StringConstraints, TypeAdapter, model_validator
 
 from ferryman.db.models.pipeline import DEFAULT_MAX_RETRIES, DEFAULT_RETRY_DELAY_SECONDS
-from ferryman.enums import DataLossKind
+from ferryman.enums import DataLossKind, Theme
 
 # An email is stored and looked up trimmed and lowercase, so Bob@Example.com and
 # bob@example.com are one user (users.email is unique only exactly).
@@ -118,6 +118,16 @@ class PasswordReset(BaseModel):
     password: NewPassword
 
 
+class MeUpdate(BaseModel):
+    theme: Theme
+    # Only for an account that has chosen none: the SPA offering up a browser's own choice,
+    # which must never replace one the account made meanwhile.
+    if_unset: bool = False
+    # Whose page is asking, when it says: a session another tab has since signed in to as
+    # someone else is refused. It only refuses, never chooses: the account is the session's.
+    account_id: uuid.UUID | None = None
+
+
 class OwnPasswordChange(BaseModel):
     current_password: OfferedPassword
     new_password: NewPassword
@@ -164,6 +174,8 @@ class MeOut(BaseModel):
     permissions: list[str]
     # Every organization the account belongs to, to choose from and to switch between.
     organizations: list[OrganizationOut]
+    # The theme the account chose, or null when it has chosen none.
+    theme: Theme | None
     # The version this deployment runs (ferryman.VERSION), which the SPA shows in its sidebar:
     # here, so only someone signed in is told it, and the SPA carries no copy of its own.
     version: str

@@ -1,3 +1,6 @@
+import pytest
+
+
 def test_login_me_logout_flow(client, user):
     # not authenticated yet
     assert client.get("/me").status_code == 401
@@ -199,3 +202,70 @@ def test_a_password_change_that_an_admin_reset_overtook_writes_nothing(client, m
     mocker.stopall()
     assert client.get("/me").status_code == 401
     _login(new_client(), member.email, "set-by-admin")
+
+
+def _login_body(client, who) -> dict:
+    r = client.post("/auth/login", json={"email": who.email, "password": who.password})
+    assert r.status_code == 200
+    return r.json()
+
+
+def test_a_theme_is_none_until_the_account_chooses_one(client, member):
+    # Null, not SYSTEM: the SPA offers up its browser's own choice only to an account with none.
+    assert _login_body(client, member)["theme"] is None
+    assert client.get("/me").json()["theme"] is None
+
+
+def test_a_chosen_theme_follows_the_account_to_another_browser(client, member, new_client):
+    # #524: the choice lived in one browser's storage.
+    _login_body(client, member)
+    r = client.patch("/me", json={"theme": "LIGHT"})
+    assert (r.status_code, r.json()["theme"], r.json()["email"]) == (200, "LIGHT", member.email)
+
+    other = new_client()
+    assert _login_body(other, member)["theme"] == "LIGHT"
+    assert other.patch("/me", json={"theme": "SYSTEM"}).json()["theme"] == "SYSTEM"
+    assert client.get("/me").json()["theme"] == "SYSTEM"
+
+
+def test_a_browsers_own_choice_is_taken_only_by_an_account_with_none(client, member, new_client):
+    # Review of #538: two browsers read an account with no theme; one chose, and the other's
+    # offer of what it held replaced that choice.
+    _login_body(client, member)
+    r = client.patch("/me", json={"theme": "LIGHT", "if_unset": True})
+    assert (r.status_code, r.json()["theme"]) == (200, "LIGHT")
+
+    other = new_client()
+    _login_body(other, member)
+    r = other.patch("/me", json={"theme": "DARK", "if_unset": True})
+    assert (r.status_code, r.json()["theme"]) == (200, "LIGHT")
+    assert other.patch("/me", json={"theme": "DARK"}).json()["theme"] == "DARK"
+
+
+def test_a_theme_meant_for_another_account_is_refused(client, user, member):
+    # Review of #538: a page signed in as one account, its save sent after another tab signed
+    # the shared session in as someone else, set that account's theme.
+    _login_body(client, member)
+    r = client.patch("/me", json={"theme": "LIGHT", "account_id": str(user.id)})
+    assert r.status_code == 409
+    assert client.get("/me").json()["theme"] is None
+    r = client.patch("/me", json={"theme": "LIGHT", "account_id": str(member.id)})
+    assert (r.status_code, r.json()["theme"]) == (200, "LIGHT")
+
+
+def test_a_theme_is_the_accounts_own(client, user, member, new_client):
+    _login_body(client, member)
+    client.patch("/me", json={"theme": "DARK"})
+    other = new_client()
+    assert _login_body(other, user)["theme"] is None
+
+
+@pytest.mark.parametrize("body", [{"theme": "chartreuse"}, {"theme": "light"}, {"theme": None}, {}])
+def test_only_a_known_theme_is_taken(client, member, body):
+    _login_body(client, member)
+    assert client.patch("/me", json=body).status_code == 422
+    assert client.get("/me").json()["theme"] is None
+
+
+def test_a_theme_change_needs_a_session(client):
+    assert client.patch("/me", json={"theme": "LIGHT"}).status_code == 401

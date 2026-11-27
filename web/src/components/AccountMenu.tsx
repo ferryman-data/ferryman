@@ -1,9 +1,15 @@
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import type { Organization } from '../api/client'
+import { THEME_CHOICES, type ThemeChoice } from '../theme'
 import Tooltip, { FullText } from './Tooltip'
 import { useAnchoredList } from './useAnchoredList'
 
+// Taller than a Select's list may grow: with several organizations and the theme's choices the
+// menu passed that, and Sign out, its last row, was only reached by scrolling. Still never
+// taller than the room above its button.
+const MENU_MAX_HEIGHT = 560
+const CHECK_ICON = 'M5 12.5l4.5 4.5L19 7.5'
 const ACCOUNT_ICON = 'M9 8a3 3 0 1 0 6 0 3 3 0 1 0-6 0M5 19c0-3 3-5 7-5s7 2 7 5'
 
 export interface AccountAction {
@@ -18,6 +24,14 @@ interface Props {
   email: string
   // The sidebar is a rail of icons: the button is one too, named by a tooltip beside it.
   rail: boolean
+  // What the account can do about its organizations (New organization), under their list.
+  organizationActions: AccountAction[]
+  // The theme the page shows, and choosing one: three choices, so radios, never a switch. The
+  // marked row is a choice too: System is marked for an account that has chosen nothing, and
+  // choosing it is what keeps it; and a choice whose save failed is sent again by choosing it.
+  theme: ThemeChoice
+  onTheme: (choice: ThemeChoice) => void
+  // The account's own actions, last.
   actions: AccountAction[]
   // Every organization the account belongs to. With more than one the menu starts with them,
   // the one the session is in checked, and choosing another switches to it.
@@ -28,11 +42,14 @@ interface Props {
 
 // Who is signed in, at the foot of the sidebar, and the menu it opens: everything the account can
 // do that is not a page. The menu is portaled to <body>, as a Select's list is, so the sidebar's
-// own box doesn't cut it; it therefore takes the page's theme, not the night's.
+// own box doesn't cut it; index.css names it in the night scope, so it is the sidebar's color.
 export default function AccountMenu({
   organization,
   email,
   rail,
+  organizationActions,
+  theme,
+  onTheme,
   actions,
   organizations,
   currentId,
@@ -57,8 +74,14 @@ export default function AccountMenu({
     act()
   }
   const several = organizations.length > 1
-  const rows = actions.length + 2 + (several ? organizations.length + 1 : 0)
-  const style = useAnchoredList(open, triggerRef, menuRef, rows, dismiss)
+  const rows =
+    organizationActions.length +
+    THEME_CHOICES.length +
+    1 +
+    actions.length +
+    2 +
+    (several ? organizations.length + 1 : 0)
+  const style = useAnchoredList(open, triggerRef, menuRef, rows, dismiss, MENU_MAX_HEIGHT)
 
   const items = () => [
     ...(menuRef.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]:not([aria-disabled="true"])') ??
@@ -105,6 +128,15 @@ export default function AccountMenu({
         break
     }
   }
+
+  const action = (a: AccountAction) => (
+    <button key={a.label} type="button" role="menuitem" className="menu-item" onClick={() => chose(a.run)}>
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d={a.d} />
+      </svg>
+      {a.label}
+    </button>
+  )
 
   const trigger = (
     <button
@@ -164,42 +196,54 @@ export default function AccountMenu({
                 <span className="email">{email}</span>
               </div>
             )}
-            {several && (
-              <div role="group" aria-labelledby={`${menuId}-orgs`} className="menu-group">
-                <div id={`${menuId}-orgs`} className="menu-heading">
-                  Switch organization
-                </div>
-                {organizations.map((o) => (
-                  <button
-                    key={o.id}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={o.id === currentId}
-                    className="menu-item"
-                    onClick={() => chose(() => o.id !== currentId && onSwitch(o.id))}
-                  >
-                    <svg viewBox="0 0 24 24" aria-hidden="true">
-                      {o.id === currentId && <path d="M5 12.5l4.5 4.5L19 7.5" />}
-                    </svg>
-                    <span className="menu-item-name">{o.name}</span>
-                  </button>
-                ))}
+            {(several || organizationActions.length > 0) && (
+              <div className="menu-group">
+                {several && (
+                  <div role="group" aria-labelledby={`${menuId}-orgs`}>
+                    <div id={`${menuId}-orgs`} className="menu-heading">
+                      Switch organization
+                    </div>
+                    {organizations.map((o) => (
+                      <button
+                        key={o.id}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={o.id === currentId}
+                        className="menu-item"
+                        onClick={() => chose(() => o.id !== currentId && onSwitch(o.id))}
+                      >
+                        <svg viewBox="0 0 24 24" aria-hidden="true">
+                          {o.id === currentId && <path d={CHECK_ICON} />}
+                        </svg>
+                        <span className="menu-item-name">{o.name}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {organizationActions.map(action)}
               </div>
             )}
-            {actions.map((a) => (
-              <button
-                key={a.label}
-                type="button"
-                role="menuitem"
-                className="menu-item"
-                onClick={() => chose(a.run)}
-              >
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path d={a.d} />
-                </svg>
-                {a.label}
-              </button>
-            ))}
+            <div role="group" aria-labelledby={`${menuId}-theme`} className="menu-group">
+              <div id={`${menuId}-theme`} className="menu-heading">
+                Theme
+              </div>
+              {THEME_CHOICES.map((t) => (
+                <button
+                  key={t.value}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={t.value === theme}
+                  className="menu-item"
+                  onClick={() => chose(() => onTheme(t.value))}
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    {t.value === theme && <path d={CHECK_ICON} />}
+                  </svg>
+                  {t.label}
+                </button>
+              ))}
+            </div>
+            {actions.map(action)}
           </div>,
           document.body,
         )}
