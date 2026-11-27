@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.47.0](https://github.com/ferryman-data/ferryman/compare/v0.46.0...v0.47.0) (2026-11-27)
+
+
+### ⚠ BREAKING CHANGES
+
+* migration 0045 adds users.theme. Run `alembic upgrade head` when upgrading.
+
+### Features
+
+* keep a user's theme choice with their account ([c7dc220](https://github.com/ferryman-data/ferryman/commit/c7dc220f7f5c500ac3126852cfdd2463872d66cb))
+
+
+### Design
+
+* the account menu takes the sidebar's colors ([c0befbd](https://github.com/ferryman-data/ferryman/commit/c0befbd254037574b15fe042efe744a8d9c07b1b))
+
 ## [0.46.0](https://github.com/ferryman-data/ferryman/compare/v0.45.0...v0.46.0) (2026-11-27)
 
 
