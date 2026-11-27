@@ -7,9 +7,10 @@ import { loadSidebar, useSidebarCollapsed } from '../lib/sidebar'
 import { useMarkSlide } from '../lib/useMarkSlide'
 import { useMatches } from '../lib/useMatches'
 import { useToast } from '../toast/ToastContext'
+import AccountMenu from './AccountMenu'
 import BrandMark from './BrandMark'
 import ChangePasswordDialog from './ChangePasswordDialog'
-import Tooltip, { FullText } from './Tooltip'
+import Tooltip from './Tooltip'
 import Waves from './Waves'
 
 // The headings the menu groups its links under, in order. Overview stands above them, under none.
@@ -421,59 +422,16 @@ export default function Layout() {
             })}
           </nav>
           <div className="sidebar-footer">
-            <div className="who">
-              {user?.tenant_name && <span className="tenant">{user.tenant_name}</span>}
-              <FullText text={user?.email ?? ''}>
-                <span className="email">{user?.email}</span>
-              </FullText>
-            </div>
-            {railShown ? (
-              <>
-                <Tooltip text={themeLabel} side="right" names>
-                  <button type="button" className="btn-icon" aria-label={themeLabel} onClick={toggle}>
-                    <svg viewBox="0 0 24 24" aria-hidden="true">
-                      <path d={theme === 'dark' ? LIGHT_ICON : DARK_ICON} />
-                    </svg>
-                  </button>
-                </Tooltip>
-                <Tooltip text="Change password" side="right" names>
-                  <button
-                    type="button"
-                    className="btn-icon"
-                    aria-label="Change password"
-                    onClick={changePassword}
-                  >
-                    <svg viewBox="0 0 24 24" aria-hidden="true">
-                      <path d={PASSWORD_ICON} />
-                    </svg>
-                  </button>
-                </Tooltip>
-                <Tooltip text="Sign out" side="right" names>
-                  <button
-                    type="button"
-                    className="btn-icon"
-                    aria-label="Sign out"
-                    onClick={() => void signOut()}
-                  >
-                    <svg viewBox="0 0 24 24" aria-hidden="true">
-                      <path d={SIGN_OUT_ICON} />
-                    </svg>
-                  </button>
-                </Tooltip>
-              </>
-            ) : (
-              <>
-                <button className="link" onClick={toggle}>
-                  {themeLabel}
-                </button>
-                <button className="link" onClick={changePassword}>
-                  Change password
-                </button>
-                <button className="link" onClick={() => void signOut()}>
-                  Sign out
-                </button>
-              </>
-            )}
+            <AccountMenu
+              organization={user?.tenant_name ?? ''}
+              email={user?.email ?? ''}
+              rail={railShown}
+              actions={[
+                { label: themeLabel, d: theme === 'dark' ? LIGHT_ICON : DARK_ICON, run: toggle },
+                { label: 'Change password', d: PASSWORD_ICON, run: changePassword },
+                { label: 'Sign out', d: SIGN_OUT_ICON, run: () => void signOut() },
+              ]}
+            />
             {/* Which build this is, for a bug report or after an upgrade: the API's own answer
               (/me), so the SPA holds no copy of the version. */}
             {user?.version && <span className="version">Ferryman {user.version}</span>}

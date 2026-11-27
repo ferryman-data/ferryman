@@ -1,6 +1,6 @@
 # Using Ferryman
 
-The sidebar groups its pages under Data, Monitoring, Access and Settings, below Overview. It shows only the pages your role lets you see, and hides a group when you can see none of its pages. The foot of the sidebar shows the version the deployment runs. Quote it when you report a problem. On a screen 1280 pixels wide or more, the round button on the sidebar's right edge folds the sidebar into a narrow column of icons, and unfolds it again. Ferryman remembers your choice in that browser.
+The sidebar groups its pages under Data, Monitoring, Access and Settings, below Overview. It shows only the pages your role lets you see, and hides a group when you can see none of its pages. The foot of the sidebar shows the organization, your email and the version the deployment runs. Quote the version when you report a problem. Click your email to open the account menu, which switches between light and dark mode, changes your password and signs you out. On a screen 1280 pixels wide or more, the round button on the sidebar's right edge folds the sidebar into a narrow column of icons, and unfolds it again. Ferryman remembers your choice in that browser.
 
 The round arrow at the end of a list's filters reloads the list, with the same filters and page, without reloading the whole page.
 
@@ -237,7 +237,7 @@ Two roles are built in. **Admin** may do everything. **Member** may view, create
 
 With [single sign-on](./deployment.md#single-sign-on) set up, the sign-in page offers the organization's identity provider, and a user signs in there when their email matches. You still add a user here first, with a role and a password. If the deployment allows password sign-in for only a few accounts, everyone else's password is kept, but they can't sign in with it. The audit log's sign-in events say which way each was made (`method: sso` or `method: password`).
 
-Anyone signed in can change their own password with **Change password**, under their email at the foot of the sidebar. It asks for the current password. It then signs you out everywhere, this session included, and you sign in again with the new password. Wrong current passwords count toward the sign-in limit below. An admin can't reset their own password from the Users page, because that page doesn't ask for the current one.
+Anyone signed in can change their own password with **Change password**, in the account menu that opens from their email at the foot of the sidebar. It asks for the current password. It then signs you out everywhere, this session included, and you sign in again with the new password. Wrong current passwords count toward the sign-in limit below. An admin can't reset their own password from the Users page, because that page doesn't ask for the current one.
 
 Resetting a user's password signs them out everywhere. The API keys a user created keep working after you delete the user or reset their password. Both dialogs name those keys and link to them.
 

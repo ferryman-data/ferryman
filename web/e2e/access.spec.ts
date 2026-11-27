@@ -25,7 +25,8 @@ test('a connection restricted to admins is listed for a member, but they cannot 
   await expect(page.getByRole('row').filter({ hasText: name })).toContainText('Restricted')
 
   // A member sees it, marked, with nothing that would use its credentials.
-  await page.getByRole('button', { name: 'Sign out' }).click()
+  await page.getByRole('button', { name: /^Account/ }).click()
+  await page.getByRole('menuitem', { name: 'Sign out' }).click()
   await signIn(page, MEMBER)
   await page.goto('/connections')
   const row = page.getByRole('row').filter({ hasText: name })

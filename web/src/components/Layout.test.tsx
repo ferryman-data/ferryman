@@ -28,6 +28,9 @@ function renderShell(
   )
 }
 
+const openAccount = () => fireEvent.click(screen.getByRole('button', { name: /^Account/ }))
+const account = () => screen.getByRole('menu', { name: 'Account' })
+
 const labels = (permissions: string[]) => navItemsFor(permissions).map((n) => n.label)
 const ROLE = contract.roles
 
@@ -148,7 +151,8 @@ describe('Layout sign out', () => {
     // L-28: a rejected logout was an unhandled rejection; the user stayed signed in with
     // no feedback.
     renderShell('ADMIN', {}, vi.fn().mockRejectedValue(new Error('gateway timeout')))
-    fireEvent.click(screen.getByText('Sign out'))
+    openAccount()
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Sign out' }))
     expect(await screen.findByText(/Sign out failed: gateway timeout/)).toBeInTheDocument()
   })
 })
@@ -158,7 +162,50 @@ describe('Layout footer', () => {
     // UX-35: the IA spec puts the team in the sidebar footer; it showed only the email.
     renderShell('ADMIN', { tenant_name: 'acme' })
     const who = screen.getByText('acme').closest('.who')
-    expect(who?.textContent).toBe('acmea@b.com')
+    expect(who?.textContent).toBe('Account: acmea@b.com')
+  })
+
+  it('shows only who is signed in and the version, the actions in a menu', () => {
+    renderShell('ADMIN', { version: '0.23.0' })
+    const footer = document.querySelector('.sidebar-footer') as HTMLElement
+    expect(within(footer).getAllByRole('button')).toHaveLength(1)
+    expect(footer.textContent).toBe('Account: Acmea@b.comFerryman 0.23.0')
+    expect(screen.queryByRole('menu')).toBeNull()
+
+    openAccount()
+    expect(
+      within(account())
+        .getAllByRole('menuitem')
+        .map((i) => i.textContent),
+    ).toEqual(['Light mode', 'Change password', 'Sign out'])
+    expect(within(account()).getByRole('menuitem', { name: 'Light mode' })).toHaveFocus()
+  })
+
+  it('moves through the menu with the arrow keys, round the ends', () => {
+    renderShell()
+    openAccount()
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowUp' })
+    expect(screen.getByRole('menuitem', { name: 'Sign out' })).toHaveFocus()
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' })
+    expect(screen.getByRole('menuitem', { name: 'Light mode' })).toHaveFocus()
+  })
+
+  it('closes on Escape and on Tab, with focus back on its button', () => {
+    renderShell()
+    for (const key of ['Escape', 'Tab']) {
+      openAccount()
+      fireEvent.keyDown(document.activeElement!, { key })
+      expect(screen.queryByRole('menu')).toBeNull()
+      expect(screen.getByRole('button', { name: /^Account/ })).toHaveFocus()
+    }
+  })
+
+  it('closes when a choice is made', () => {
+    renderShell()
+    openAccount()
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Light mode' }))
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(screen.getByRole('button', { name: /^Account/ })).toHaveAttribute('aria-expanded', 'false')
   })
 })
 
@@ -296,10 +343,18 @@ describe('Layout mobile menu', () => {
     expect(document.activeElement).toBe(before)
   })
 
-  it('keeps the account actions in the menu', () => {
+  it('keeps the account button in the menu', () => {
     shell()
-    expect(sidebar().contains(screen.getByText('Sign out'))).toBe(true)
-    expect(sidebar().contains(screen.getByText('Light mode'))).toBe(true)
+    expect(sidebar().contains(screen.getByRole('button', { name: /^Account/ }))).toBe(true)
+  })
+
+  it('leaves the drawer open when Escape closes the account menu', () => {
+    shell()
+    fireEvent.click(screen.getByRole('button', { name: 'Open menu' }))
+    openAccount()
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Close menu' })).toHaveAttribute('aria-expanded', 'true')
   })
 })
 
@@ -407,10 +462,13 @@ describe('Layout rail', () => {
     }
   })
 
-  it('turns the account actions into named icon buttons', () => {
+  it('turns the account button into one named icon button, whose menu says whose it is', () => {
     railShell()
-    expect(screen.getByRole('button', { name: 'Light mode' }).querySelector('svg')).not.toBeNull()
-    expect(screen.getByRole('button', { name: 'Sign out' }).querySelector('svg')).not.toBeNull()
+    const button = screen.getByRole('button', { name: 'Account' })
+    expect(button.querySelector('svg')).not.toBeNull()
+    fireEvent.click(button)
+    expect(account().querySelector('.account-menu-who')?.textContent).toBe('Acmea@b.com')
+    expect(within(account()).getAllByRole('menuitem')).toHaveLength(3)
   })
 })
 
@@ -521,14 +579,18 @@ describe('Layout collapse handle', () => {
 describe('Layout change password', () => {
   it('opens the dialog from the sidebar footer', () => {
     renderShell('MEMBER')
-    fireEvent.click(screen.getByRole('button', { name: 'Change password' }))
+    openAccount()
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Change password' }))
     expect(screen.getByRole('dialog', { name: 'Change password' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.getByRole('button', { name: /^Account/ })).toHaveFocus()
   })
 
   it('closes the drawer first, and hands focus back to the menu button', () => {
     renderShell('MEMBER')
     fireEvent.click(screen.getByRole('button', { name: 'Open menu' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Change password' }))
+    openAccount()
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Change password' }))
     const toggle = screen.getByRole('button', { name: 'Open menu' })
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
     expect(screen.getByRole('dialog', { name: 'Change password' })).toBeInTheDocument()

@@ -8,7 +8,8 @@ test('an admin signs in, sees every section and signs out', async ({ page }) => 
   for (const section of ['Overview', 'Pipelines', 'Connections', 'Runs', ...ADMIN_ONLY])
     await expect(nav.getByRole('link', { name: section })).toBeVisible()
 
-  await page.getByRole('button', { name: 'Sign out' }).click()
+  await page.getByRole('button', { name: /^Account/ }).click()
+  await page.getByRole('menuitem', { name: 'Sign out' }).click()
   await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible()
   // The session is gone, not only the screen: a protected page sends us back to sign in.
   await page.goto('/pipelines')
