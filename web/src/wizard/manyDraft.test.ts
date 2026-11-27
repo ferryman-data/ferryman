@@ -68,7 +68,13 @@ describe('many-tables wizard draft', () => {
 
   it('is cleared', () => {
     saveManyDraft(draft, 'u1')
-    clearManyDraft()
+    clearManyDraft('u1')
     expect(loadManyDraft('u1')).toEqual({})
+  })
+
+  it("leaves another owner's draft: a create answered after a switch of organization", () => {
+    saveManyDraft(draft, 'u1:t2')
+    clearManyDraft('u1:t1')
+    expect(loadManyDraft('u1:t2')).toEqual(draft)
   })
 })

@@ -335,15 +335,15 @@ describe('API keys and restricted connections', () => {
       connector: 'postgres',
       database_key: 'x',
       config: {},
-      access_roles: null,
+      access_teams: null,
       cloud_credential: null,
       usable: true,
       ...over,
     })
     vi.spyOn(api, 'listConnections').mockResolvedValue([
       conn({ id: 'open', name: 'open-db' }),
-      conn({ id: 'fin', name: 'finance', access_roles: [] }),
-      conn({ id: 'hr', name: 'hr', access_roles: [], usable: false }),
+      conn({ id: 'fin', name: 'finance', access_teams: [] }),
+      conn({ id: 'hr', name: 'hr', access_teams: [], usable: false }),
     ])
     const create = vi.spyOn(api, 'createApiKey').mockResolvedValue({ ...key({ name: 'ci' }), token: 'drk_x' })
     renderPage()

@@ -8,10 +8,39 @@ export interface UserRow {
   role_name: string
 }
 
-// The signed-in user, from /me and login (MeOut).
+// One of the organizations an account belongs to.
+export interface Organization {
+  id: string
+  name: string
+}
+
+// A user just added to the organization (UserCreated).
+export interface UserCreated extends UserRow {
+  // The email already had an account, which joined as it was: the password sent was not used.
+  existing: boolean
+}
+
+// Whoever is signed in, from /me, login and a choice of organization (MeOut). Someone who
+// belongs to several organizations and has yet to choose one is in none: the organization's
+// fields are null and `permissions` is empty.
+export interface Account {
+  id: string
+  email: string
+  tenant_id: string | null
+  tenant_name: string | null
+  role: string | null
+  role_name: string | null
+  permissions: string[]
+  organizations: Organization[]
+  version: string
+}
+
+// The signed-in user in the organization their session is in.
 export interface User extends UserRow {
   // The tenant the user works in.
   tenant_name: string
+  // Every organization the account belongs to, this one included.
+  organizations: Organization[]
   // What the user may do (engine/src/ferryman/permissions.py). Hides what they can't use; the
   // API refuses it regardless.
   permissions: string[]
@@ -34,6 +63,13 @@ export interface Role {
   builtin: boolean
   permissions: string[]
   user_count: number
+}
+
+export interface Team {
+  id: string
+  name: string
+  description: string | null
+  members: { id: string; email: string }[]
 }
 
 export interface PermissionInfo {
@@ -194,7 +230,7 @@ export interface Connection {
   server?: string | null
   namespace?: string | null
   // The roles, besides Admin, that may use it; null is everyone who can use connections.
-  access_roles: string[] | null
+  access_teams: string[] | null
   // The most runs that read or write through it at one time; null or absent when it has no limit.
   max_concurrent_runs?: number | null
   // Its own state (#484): not ACTIVE, nothing runs through it; DISABLED, no pipeline is made on it.
@@ -215,7 +251,7 @@ export interface ConnectionChange {
   // Omitted keeps them; a role pipelines use can't be taken away (409).
   roles?: ConnectionRole[]
   config: Record<string, unknown>
-  access_roles: string[] | null
+  access_teams: string[] | null
   // Omitted keeps the stored limit; null lifts it.
   max_concurrent_runs?: number | null
   cloud_credential_id?: string | null
@@ -244,7 +280,7 @@ export interface ConnectionCredential {
   provider: CloudProvider
 }
 
-export interface AccessRole {
+export interface AccessTeam {
   key: string
   name: string
 }
@@ -356,6 +392,9 @@ export interface Pipeline {
   description: string | null
   source_connection_id: string
   destination_connection_id: string
+  // Whether the caller may change or run it: false when a connection of it is restricted to
+  // teams they are not in. They still see it.
+  usable?: boolean
   // The connections' connector keys ("postgres"), for the product icons.
   source_connector?: string | null
   destination_connector?: string | null
@@ -580,7 +619,7 @@ export interface CloudCredential {
   // Azure: directory_id, client_id. AWS: access_key_id, region, and role_arn when one is set.
   settings: Record<string, string>
   // The roles, besides Admin, that may give a connection this credential; null is every role.
-  access_roles: string[] | null
+  access_teams: string[] | null
   created_at: string
   updated_at: string
 }
@@ -690,6 +729,26 @@ function detailText(detail: unknown): string | undefined {
   return undefined
 }
 
+// The organization this page shows, sent with every request (deps.ORGANIZATION_HEADER). A browser
+// has one session: another tab that switched, or an answer from before a switch that put the old
+// cookie back, would leave this page showing one organization while its requests act in another.
+// The API refuses a request whose header differs from its session (409, naming the session's),
+// and the page then reads /me again to show where it really is.
+const ORGANIZATION_HEADER = 'X-Ferryman-Organization'
+let shownOrganization: string | null = null
+let organizationChanged: (() => void) | null = null
+
+export function showsOrganization(id: string | null): void {
+  shownOrganization = id
+}
+
+export function onOrganizationChanged(handler: () => void): () => void {
+  organizationChanged = handler
+  return () => {
+    if (organizationChanged === handler) organizationChanged = null
+  }
+}
+
 // Single sign-on starts with a navigation, not a request: the API answers with a redirect to
 // the provider, and comes back to `next`, a path of this app.
 export const ssoStartUrl = (next: string) => `${API_PREFIX}/auth/sso/start?next=${encodeURIComponent(next)}`
@@ -701,6 +760,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     // The API refuses state-changing requests without it (CSRF_HEADER in api/app.py).
     headers: {
       'X-Requested-With': 'XMLHttpRequest',
+      ...(shownOrganization !== null ? { [ORGANIZATION_HEADER]: shownOrganization } : {}),
       ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
     },
     body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -713,6 +773,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
       /* non-JSON error body */
     }
     if (res.status === 401 && path !== '/auth/login') unauthorized?.()
+    if (res.status === 409 && res.headers.get(ORGANIZATION_HEADER)) organizationChanged?.()
     throw new ApiError(res.status, detail ?? res.statusText)
   }
   if (res.status === 204) return undefined as T
@@ -744,10 +805,14 @@ const schemaQuery = (namespace?: string, options?: ReadOptions, pipelineId?: str
 }
 
 export const api = {
-  login: (email: string, password: string) => request<User>('POST', '/auth/login', { email, password }),
+  login: (email: string, password: string) => request<Account>('POST', '/auth/login', { email, password }),
   logout: () => request<void>('POST', '/auth/logout'),
   signInMethods: () => request<SignInMethods>('GET', '/auth/methods'),
-  me: () => request<User>('GET', '/me'),
+  me: () => request<Account>('GET', '/me'),
+  // The first choice after signing in, or a switch: the session is then in that organization.
+  chooseOrganization: (organization_id: string) =>
+    request<Account>('POST', '/auth/organization', { organization_id }),
+  createOrganization: (name: string) => request<Organization>('POST', '/organizations', { name }),
   changeOwnPassword: (current_password: string, new_password: string) =>
     request<void>('PUT', '/me/password', { current_password, new_password }),
   renameOrganization: (name: string) =>
@@ -774,13 +839,13 @@ export const api = {
   },
   listCloudCredentials: () => request<CloudCredential[]>('GET', '/cloud-credentials'),
   getCloudCredential: (id: string) => request<CloudCredential>('GET', `/cloud-credentials/${id}`),
-  cloudCredentialAccessRoles: () => request<AccessRole[]>('GET', '/cloud-credentials/access-roles'),
+  cloudCredentialAccessTeams: () => request<AccessTeam[]>('GET', '/cloud-credentials/access-teams'),
   createCloudCredential: (body: {
     name: string
     provider: CloudProvider
     settings: Record<string, string>
     secret: string
-    access_roles: string[] | null
+    access_teams: string[] | null
   }) => request<CloudCredential>('POST', '/cloud-credentials', body),
   updateCloudCredential: (
     id: string,
@@ -788,7 +853,7 @@ export const api = {
       name?: string
       settings?: Record<string, string>
       secret?: string
-      access_roles?: string[] | null
+      access_teams?: string[] | null
     },
   ) => request<CloudCredential>('PATCH', `/cloud-credentials/${id}`, body),
   deleteCloudCredential: (id: string) => request<void>('DELETE', `/cloud-credentials/${id}`),
@@ -824,7 +889,7 @@ export const api = {
     ),
   listUsers: () => request<UserRow[]>('GET', '/users'),
   createUser: (body: { email: string; password: string; role: string }) =>
-    request<UserRow>('POST', '/users', body),
+    request<UserCreated>('POST', '/users', body),
   updateUser: (id: string, body: { password: string }) => request<UserRow>('PATCH', `/users/${id}`, body),
   setUserRole: (id: string, role: string) => request<UserRow>('PUT', `/users/${id}/role`, { role }),
   deleteUser: (id: string) => request<void>('DELETE', `/users/${id}`),
@@ -836,6 +901,13 @@ export const api = {
   updateRole: (id: string, body: { name?: string; description?: string | null; permissions?: string[] }) =>
     request<Role>('PATCH', `/roles/${id}`, body),
   deleteRole: (id: string) => request<void>('DELETE', `/roles/${id}`),
+  listTeams: () => request<Team[]>('GET', '/teams'),
+  getTeam: (id: string) => request<Team>('GET', `/teams/${id}`),
+  createTeam: (body: { name: string; description: string | null; member_ids: string[] }) =>
+    request<Team>('POST', '/teams', body),
+  updateTeam: (id: string, body: { name?: string; description?: string | null; member_ids?: string[] }) =>
+    request<Team>('PATCH', `/teams/${id}`, body),
+  deleteTeam: (id: string) => request<void>('DELETE', `/teams/${id}`),
 
   catalogConnectors: () => request<ConnectorCatalogEntry[]>('GET', '/catalog/connectors'),
 
@@ -848,7 +920,7 @@ export const api = {
     roles: ConnectionRole[]
     connector: string
     config: Record<string, unknown>
-    access_roles: string[] | null
+    access_teams: string[] | null
     max_concurrent_runs?: number | null
     cloud_credential_id?: string | null
   }) => request<Connection>('POST', '/connections', body),
@@ -858,7 +930,7 @@ export const api = {
     // A dry run runs every check and says what the change would restart, saving nothing.
     opts: { dryRun?: boolean } = {},
   ) => request<ConnectionUpdated>('PATCH', `/connections/${id}${opts.dryRun ? '?dry_run=true' : ''}`, body),
-  accessRoles: () => request<AccessRole[]>('GET', '/connections/access-roles'),
+  accessTeams: () => request<AccessTeam[]>('GET', '/connections/access-teams'),
   // The cloud credentials the signed-in user may give a connection.
   connectionCloudCredentials: () => request<ConnectionCredential[]>('GET', '/connections/cloud-credentials'),
   deleteConnection: (id: string) => request<void>('DELETE', `/connections/${id}`),

@@ -30,6 +30,13 @@ ROLES_VIEW = "roles:view"
 ROLES_CREATE = "roles:create"
 ROLES_UPDATE = "roles:update"
 ROLES_DELETE = "roles:delete"
+# A team says which connections and cloud credentials its members may use (their access_teams).
+TEAMS_VIEW = "teams:view"
+TEAMS_CREATE = "teams:create"
+# Rename a team and change who is in it. Adding someone hands them every connection restricted
+# to it, so only an Admin or one of its members may (teams.update_team).
+TEAMS_UPDATE = "teams:update"
+TEAMS_DELETE = "teams:delete"
 AUDIT_VIEW = "audit:view"
 ALERTS_VIEW = "alerts:view"
 ALERTS_CREATE = "alerts:create"
@@ -40,8 +47,10 @@ API_KEYS_VIEW = "api_keys:view"
 API_KEYS_CREATE = "api_keys:create"
 # Revoking only takes access away, so it needs no comparison with what the key holds.
 API_KEYS_REVOKE = "api_keys:revoke"
-# A deployment is one organization; this renames it.
+# Rename the organization the request is in.
 ORGANIZATION_UPDATE = "organization:update"
+# Make another organization in the deployment; whoever does becomes its first Admin.
+ORGANIZATION_CREATE = "organization:create"
 # The organization's cloud credentials (an Entra service principal, an AWS key), which
 # connections sign in with. Update includes testing one, which signs in to the cloud with it.
 CLOUD_CREDENTIALS_VIEW = "cloud_credentials:view"
@@ -72,6 +81,10 @@ ALL_PERMISSIONS = frozenset(
         ROLES_CREATE,
         ROLES_UPDATE,
         ROLES_DELETE,
+        TEAMS_VIEW,
+        TEAMS_CREATE,
+        TEAMS_UPDATE,
+        TEAMS_DELETE,
         AUDIT_VIEW,
         ALERTS_VIEW,
         ALERTS_CREATE,
@@ -81,6 +94,7 @@ ALL_PERMISSIONS = frozenset(
         API_KEYS_CREATE,
         API_KEYS_REVOKE,
         ORGANIZATION_UPDATE,
+        ORGANIZATION_CREATE,
         CLOUD_CREDENTIALS_VIEW,
         CLOUD_CREDENTIALS_CREATE,
         CLOUD_CREDENTIALS_UPDATE,
@@ -88,8 +102,8 @@ ALL_PERMISSIONS = frozenset(
     }
 )
 
-# What an API key may be given. Never who may sign in, what a role allows, other keys or the
-# organization's name or cloud credentials: a leaked key that could create a user, a role or a
+# What an API key may be given. Never who may sign in, what a role allows, who is in a team,
+# other keys or the organization's name or cloud credentials: a leaked key that could create a user, a role or a
 # key would leave access behind after it is revoked, a key that could read or replace a cloud
 # credential would reach past Ferryman into the cloud, and renaming the organization is not
 # automation's job. It also spares the user and role rules from comparing a key with a person.
@@ -104,10 +118,15 @@ KEY_GRANTABLE = ALL_PERMISSIONS - frozenset(
         ROLES_CREATE,
         ROLES_UPDATE,
         ROLES_DELETE,
+        TEAMS_VIEW,
+        TEAMS_CREATE,
+        TEAMS_UPDATE,
+        TEAMS_DELETE,
         API_KEYS_VIEW,
         API_KEYS_CREATE,
         API_KEYS_REVOKE,
         ORGANIZATION_UPDATE,
+        ORGANIZATION_CREATE,
         CLOUD_CREDENTIALS_VIEW,
         CLOUD_CREDENTIALS_CREATE,
         CLOUD_CREDENTIALS_UPDATE,
@@ -135,6 +154,9 @@ IMPLIES: dict[str, frozenset[str]] = {
     ROLES_CREATE: frozenset({ROLES_VIEW}),
     ROLES_UPDATE: frozenset({ROLES_VIEW}),
     ROLES_DELETE: frozenset({ROLES_VIEW}),
+    TEAMS_CREATE: frozenset({TEAMS_VIEW, USERS_VIEW}),
+    TEAMS_UPDATE: frozenset({TEAMS_VIEW, USERS_VIEW}),
+    TEAMS_DELETE: frozenset({TEAMS_VIEW}),
     ALERTS_CREATE: frozenset({ALERTS_VIEW}),
     ALERTS_UPDATE: frozenset({ALERTS_VIEW}),
     ALERTS_DELETE: frozenset({ALERTS_VIEW}),
@@ -167,6 +189,10 @@ DESCRIPTIONS: dict[str, str] = {
     ROLES_CREATE: "Create roles",
     ROLES_UPDATE: "Change what a role allows",
     ROLES_DELETE: "Delete roles",
+    TEAMS_VIEW: "See teams and who is in them",
+    TEAMS_CREATE: "Create teams",
+    TEAMS_UPDATE: "Rename a team and change who is in it",
+    TEAMS_DELETE: "Delete teams",
     AUDIT_VIEW: "Read the audit log",
     ALERTS_VIEW: "See alert channels and the alerts sent",
     ALERTS_CREATE: "Add alert channels",
@@ -176,6 +202,7 @@ DESCRIPTIONS: dict[str, str] = {
     API_KEYS_CREATE: "Create API keys, with permissions you hold",
     API_KEYS_REVOKE: "Revoke any API key",
     ORGANIZATION_UPDATE: "Rename the organization",
+    ORGANIZATION_CREATE: "Create another organization, and become its Admin",
     CLOUD_CREDENTIALS_VIEW: "See the organization's cloud credentials (never their secrets)",
     CLOUD_CREDENTIALS_CREATE: "Add cloud credentials",
     CLOUD_CREDENTIALS_UPDATE: "Edit and test cloud credentials, and choose who may use them",

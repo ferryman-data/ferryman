@@ -51,7 +51,7 @@ SNOWFLAKE_TEST_ACCOUNT=orgname-accountname SNOWFLAKE_TEST_PRIVATE_KEY_B64=... \
 - Every new model is imported in `db/models/__init__.py`, which alembic and the tests' `create_all` import; `tests/test_models_registry.py` fails on one that isn't.
 - Timestamps take both `default=lambda: datetime.now(timezone.utc)` and `server_default=sa.func.now()`.
 - Types are dialect-agnostic (`sa.JSON`, `sa.Uuid`), never `JSONB` or `UUID(as_uuid=True)`.
-- Migrations are hand-written and sequential (`0043` next). `tests/connectors/test_migrations.py` fails on any model the migrations don't match.
+- Migrations are hand-written and sequential (`0045` next). `tests/connectors/test_migrations.py` fails on any model the migrations don't match.
 - `sa.JSON` stores `None` as JSON `null`, which `IS NOT NULL`. Either never write `None` to a JSON column whose nullness is tested (`checkpoint_data`), or declare it `sa.JSON(none_as_null=True)` (`restart_from`).
 - SQLite returns naive datetimes from `DateTime(timezone=True)`: normalize before comparing.
 - `pipelines.active_run_id` has no FK (circular), and nothing sets, clears or reads it: the one-active-run index is the guard.
@@ -372,8 +372,11 @@ SNOWFLAKE_TEST_ACCOUNT=orgname-accountname SNOWFLAKE_TEST_PRIVATE_KEY_B64=... \
 - **Auth:**
   - Routes act on a `Principal` (parameter `actor`) from `deps.require("resource:action", ...)`. They never check a role.
   - The tenant comes from the principal.
-  - A deployment is one organization, the one tenant. Keep every query tenant-scoped, but never add a way to create, switch or delete tenants; `PATCH /organization` only renames it. The UI and user-facing docs say "organization"; "tenant" is the code's and the database's word.
-  - `current_user` serves only `/me`, `/me/password` and logout; an API key gets 403 there.
+  - A deployment holds several organizations (tenants), and a user is an account with a role in each it belongs to (`memberships`; `api/membership.Member` is the account in one of them). Services act on a `Member`, never a `User` alone. Keep every query tenant-scoped. The UI and user-facing docs say "organization"; "tenant" is the code's and the database's word.
+  - A session is in one organization: sign-in enters it for someone in only one, and `POST /auth/organization` is the choice or the switch for someone in several (`routes/auth._enter`, which records `auth.login` there). `deps.session_member` reads the membership on every request; without one the request is a 401. Never take a tenant id from anywhere else.
+  - `POST /organizations` (`organization:create`, never grantable to a key) makes an empty one with its maker as Admin; `PATCH /organization` renames the session's. A name is unique in the deployment whatever its case. Nothing deletes one.
+  - An account is the deployment's: `POST /users` with an email that has one adds a membership and leaves its password alone (`existing`), and `DELETE /users/{id}` removes the membership, the account only with its last. A password reset must hold the not-more-powerful rule in every organization the target is in (`users._not_more_powerful_anywhere`): it takes the account in all of them.
+  - `current_user` is the account, with or without an organization chosen, and serves only `/me`, `/me/password`, `/auth/organization` and logout; an API key gets 403 there.
   - Your own password changes only through `PUT /me/password`, which asks for the current one, shares the sign-in limit and ends every session, this one included (never rotate a session's cookie); the admin reset refuses your own account (409).
   - Every route is listed in `tests/api/test_route_permissions.py`.
 - **Single sign-on** (`api/sso.py`, OpenID Connect, off until `FERRYMAN_OIDC_ISSUER` is set):
@@ -386,14 +389,20 @@ SNOWFLAKE_TEST_ACCOUNT=orgname-accountname SNOWFLAKE_TEST_PRIVATE_KEY_B64=... \
   - Compare a value from the request or a token with `sso._same` (bytes), never `secrets.compare_digest` on the strings, which raises on one that isn't ASCII.
   - The callback's query (code and state) stays out of the API's access log (`sso.CallbackQueryFilter`, added to `uvicorn.access` in `api/__main__.py`) and the web image's (`web/nginx.conf.template`).
   - `FERRYMAN_PASSWORD_SIGN_IN_EMAILS` keeps password sign-in for those accounts only: anyone else is answered exactly as an unknown email is (`auth.authenticate`), so the answer names no kept account.
+  - The SPA says which organization its page shows (`deps.ORGANIZATION_HEADER`); `current_principal` refuses a request whose header differs from the session's (409, naming the session's). The header only refuses, never chooses, and a request without it is not asked.
   - Every sign-in records `auth.login` with its `method` (`password`, `sso`), through `routes/auth._sign_in`.
 - **Permissions:**
   - They live in `permissions.py` (catalog, `DESCRIPTIONS`, `IMPLIES`, built-in roles) and are read from the database on every request.
   - Built-in roles are closed under `IMPLIES`.
-  - Nobody grants what they don't hold or acts on someone more powerful. A role is also a grant of every connection and cloud credential restricted to it: nobody puts a user in, or takes over an account of, a role whose `access_roles` reach one their own role doesn't (`roles.reaches_no_further`, Admin exempt).
-  - A custom role is deleted only when no user has it and no connection's or cloud credential's `access_roles` names it (409); `check_access_roles` drops a stored id that is no longer a role, and refuses any other unknown one.
+  - Nobody grants what they don't hold or acts on someone more powerful. Only an Admin grants the Admin role or resets, re-roles or deletes an Admin: Admin is in every team's list, which no permission shows.
+  - A custom role is deleted only when no user has it (409).
+  - **Teams** (`api/teams.py`, `teams` and `team_members`) say which connections and cloud credentials; a role says only what may be done. A role never grants a connection.
+  - A team is a grant of everything restricted to it: only an Admin or one of its members, as read under the team's lock and never from the principal, adds a member (`teams.update_team`; it locks the added users' memberships, and `users.delete_user` removes the membership before `teams.leave_all`; a new team takes anyone, and taking someone out is free), and nobody resets, re-roles or deletes a user who is in a team they are not in (`users._not_more_powerful`, Admin exempt).
+  - A team is deleted only when no connection's or cloud credential's `access_teams` names it (409); `check_access_teams` drops a stored id that is no longer a team, and refuses any other unknown one. Someone removed from an organization leaves its teams (`teams.leave_all`).
+  - `teams:*` is never key-grantable; `teams:create` and `teams:update` imply `users:view`.
   - `pipelines:operate` (run, pause, cancel) stays apart from `pipelines:update` (edits that can destroy data).
-  - A connection's `access_roles` (null: everyone with `connections:use`; a list: Admin plus those roles) gate every use of its credentials through `connection_access.require_use`: test, streams, namespaces, schema, the Catalog's table, connection update and delete, pipeline create and validate, behavior edits, and delete with `drop_destination_table`. Viewing and operating existing pipelines are not gated.
+  - A connection's `access_teams` (null: everyone with the permission; a list: Admin plus those teams' members; a key: the connections it lists) gate every use of its credentials through `connection_access.require_use`: test, streams, namespaces, schema, the Catalog's table, connection update and delete, pipeline create and validate.
+  - Changing or running a pipeline needs the use of both its connections (`connection_access.require_pipeline_use`): update, data-loss acknowledge, pause, resume, disable, enable, delete, trigger, cancel a run, set and cancel a restart; a connection edit that moves pipelines needs both connections of each (`connections._check_repoint`). A new route that changes or runs a pipeline calls it. Seeing pipelines and runs is not gated; `PipelineOut.usable` says which a caller may act on, worked out where one is read.
   - A connection's answer names the pipelines that use it (`pipelines`, `connections.pipelines_using`, one query for a list) only for someone holding `pipelines:view`; otherwise it is null, never an empty list.
   - The Catalog's route (`/connections/{id}/table`) needs `connections:use` and `pipelines:view`, and describes only a table a pipeline on that connection writes (`exists` false before its first run); its tree is `/connections/{id}/targets`, which needs the same.
   - `GET /flow` (`api/flow.py`, the Data flow page) needs `pipelines:view` and `runs:view`: each pipeline's places, status and the rows its successful runs read in the window, placed by `queued_at`, as `_stats` counts them. It reads the latest runs before the totals, so a run shown finished is counted; `history_from` is where retention stopped, the oldest run retention's `_protected_runs` doesn't keep (`_history_from`); older kept runs still count.
@@ -409,7 +418,7 @@ SNOWFLAKE_TEST_ACCOUNT=orgname-accountname SNOWFLAKE_TEST_PRIVATE_KEY_B64=... \
   - A key's `allowed_ips` is checked in `authenticate` after expiry and before the rate limit, against `request.client.host`. Only `PATCH /api-keys/{id}` changes it after creation, and it takes what rotating does.
 - **Cloud credentials:**
   - `cloud.py` is the only code that signs in to Azure or AWS. It imports botocore lazily, from the `aws` extra. Connectors use the token or the keys it makes; only the Blob Storage and S3 connectors talk to a cloud service themselves.
-  - `cloud_credentials:*` is never key-grantable, and a new credential is for admins only (`access_roles` `[]`).
+  - `cloud_credentials:*` is never key-grantable, and a new credential is for admins only (`access_teams` `[]`).
   - A connection signs in with a password or a cloud credential (`cloud_credential_id`, a foreign key), never both; with one, the connector's `cloud_replaces` are left out, and without, those that aren't secrets are required (`secrets.check_sign_in`).
   - Every connect resolves through `secrets.resolve_connection`, which makes a fresh token each time and sets it on the connector (`cloud_token`; for S3, keys as `cloud_keys`), never in a config. Never cache one beyond the connector.
   - Blob Storage's REST client renews its token through `renew_cloud_token` five minutes before the token's `exp` (`cloud.token_expiry`), or every 45 minutes when it can't be read, and once on a 401 (`_BlobService._bearer`). The renewal reads nothing through the session. delta-rs keeps the token it opened a table with.

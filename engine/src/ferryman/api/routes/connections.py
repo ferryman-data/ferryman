@@ -9,7 +9,7 @@ from ferryman.api import connections as svc
 from ferryman.api.deps import get_fernet, get_session, require
 from ferryman.api.principal import API_KEY
 from ferryman.api.schemas import (
-    AccessRoleOut,
+    AccessTeamOut,
     ConnectionCheck,
     ConnectionCheckOut,
     ConnectionCreate,
@@ -32,7 +32,7 @@ router = APIRouter()
 
 
 def _out(actor, db, connection: dict, using: dict | None = None) -> dict:
-    usable = access.can_use(actor, connection["id"], connection["access_roles"])
+    usable = access.can_use(actor, connection["id"], connection["access_teams"])
     if "pipelines:view" not in actor.permissions:
         return {**connection, "usable": usable, "pipelines": None}
     if using is None:
@@ -43,7 +43,7 @@ def _out(actor, db, connection: dict, using: dict | None = None) -> dict:
 def _with_its_own(actor, connection: dict):
     # The key as the save left it (connections._keep_for_its_key): the principal was read before,
     # and the answer says whether the caller may use what it just made or restricted.
-    if actor.kind != API_KEY or connection["access_roles"] is None:
+    if actor.kind != API_KEY or connection["access_teams"] is None:
         return actor
     return replace(actor, connection_ids=actor.connection_ids | {connection["id"]})
 
@@ -66,10 +66,10 @@ def list_connections(actor=Depends(require("connections:view")), db=Depends(get_
     return [_out(actor, db, c, using) for c in svc.list_connections(db, actor.tenant_id)]
 
 
-# Before /connections/{conn_id}, which would read "access-roles" as an id.
-@router.get("/connections/access-roles", response_model=list[AccessRoleOut])
-def access_roles(actor=Depends(require("connections:view")), db=Depends(get_session)):
-    return access.role_options(db, actor.tenant_id)
+# Before /connections/{conn_id}, which would read "access-teams" as an id.
+@router.get("/connections/access-teams", response_model=list[AccessTeamOut])
+def access_teams(actor=Depends(require("connections:view")), db=Depends(get_session)):
+    return access.team_options(db, actor.tenant_id)
 
 
 # The cloud credentials the caller may give a connection, for its sign-in choice. Before

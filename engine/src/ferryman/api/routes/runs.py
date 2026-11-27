@@ -4,9 +4,11 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, Query
 
 from ferryman.api import audit
+from ferryman.api import connection_access as access
 from ferryman.api import runs as svc
 from ferryman.api.deps import get_session, require
 from ferryman.api.schemas import RunOut, RunPage, RunStatsOut
+from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.enums import RunStatus
 
 router = APIRouter()
@@ -70,6 +72,7 @@ def pipeline_stats(pipeline_id: uuid.UUID, actor=Depends(require("runs:view")), 
 
 @router.post("/pipelines/{pipeline_id}/runs", response_model=RunOut, status_code=201)
 def trigger_run(pipeline_id: uuid.UUID, actor=Depends(require("pipelines:operate")), db=Depends(get_session)):
+    access.require_pipeline_use(db, actor, pipeline_id)
     out = svc.trigger_run(db, actor.tenant_id, pipeline_id, names=_names(actor))
     audit.record(db, actor, "run.trigger", "run", out["id"], None, {"pipeline_id": str(pipeline_id)})
     return out
@@ -77,6 +80,10 @@ def trigger_run(pipeline_id: uuid.UUID, actor=Depends(require("pipelines:operate
 
 @router.post("/runs/{run_id}/cancel", response_model=RunOut)
 def cancel_run(run_id: uuid.UUID, actor=Depends(require("pipelines:operate")), db=Depends(get_session)):
+    # An unknown run is the service's 404.
+    run = db.get(PipelineRun, run_id)
+    if run is not None and run.tenant_id == actor.tenant_id:
+        access.require_pipeline_use(db, actor, run.pipeline_id)
     out = svc.cancel_run(db, actor.tenant_id, run_id, actor)
     audit.record(db, actor, "run.cancel", "run", run_id, None, {"pipeline_id": str(out["pipeline_id"])})
     return out

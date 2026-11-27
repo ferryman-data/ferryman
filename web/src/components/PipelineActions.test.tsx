@@ -34,6 +34,12 @@ function pipeline(over: Partial<Pipeline> = {}): Pipeline {
 }
 
 describe('PipelineActions', () => {
+  it('offers nothing on a pipeline whose connections are for teams the user is not in', () => {
+    // #525: they still see it; the API refuses every one of these (require_pipeline_use).
+    render(withToasts(<PipelineActions pipeline={pipeline({ usable: false })} onChanged={() => {}} />))
+    expect(screen.queryAllByRole('button')).toEqual([])
+  })
+
   // UX-14: every row's buttons were "Run now", "Pause schedule", ... so a screen reader tabbing
   // the Pipelines table heard the same five names over and over.
   it('names each action after its pipeline', () => {

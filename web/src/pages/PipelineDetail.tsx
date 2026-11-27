@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useState } from 'react'
-import { useCan } from '../auth/permissions'
+import { useCan, useCanOn } from '../auth/permissions'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import {
   api,
@@ -59,6 +59,7 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
   const can = useCan()
   const navigate = useNavigate()
   const [pipeline, setPipeline] = useState<Pipeline | null>(null)
+  const canOn = useCanOn(pipeline ?? {})
   const [runs, setRuns] = useState<Run[] | null>(null)
   const [total, setTotal] = useState(0)
   // As on the Runs page: which page and filter the rows on screen answer.
@@ -315,6 +316,14 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
           <Breadcrumb trail={[{ label: 'Pipelines', to: '/pipelines' }, { label: pipeline.name }]} />
           <span className="subtitle">
             <span className={pipelineStatusClass(pipeline.status)}>{statusLabel(pipeline.status)}</span>
+            {pipeline.usable === false && (
+              <>
+                <span className="tag word restricted-tag">Restricted</span>
+                <span className="muted small">
+                  to teams you are not in: you can see it, not change or run it
+                </span>
+              </>
+            )}
             {/* Active itself, and held: its connection is paused or disabled (#484). */}
             {pipeline.status === 'ACTIVE' && pipeline.held_by && (
               <>
@@ -328,7 +337,7 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
         </div>
         {/* The two actions used most carry their names, at the end; the rest stay icons. */}
         <div className="row-actions">
-          {can('pipelines:update') && canRestart(pipeline.read_strategy) && (
+          {canOn('pipelines:update') && canRestart(pipeline.read_strategy) && (
             <RestartButton pipeline={pipeline} onChanged={refresh} />
           )}
           <PipelineActions
@@ -337,7 +346,7 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
             onDeleted={() => navigate('/pipelines')}
             labeled
           >
-            {can('pipelines:update') && (
+            {canOn('pipelines:update') && (
               <Link to={`/pipelines/${pipeline.id}/edit`} className="btn-secondary">
                 <EditIcon />
                 Edit
@@ -617,7 +626,7 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
           runs={runs}
           refreshing={runs !== null && answered !== asking}
           error={errors.runs ?? null}
-          onCanceled={can('pipelines:operate') ? refresh : undefined}
+          onCanceled={canOn('pipelines:operate') ? refresh : undefined}
           onClearFilters={status ? () => url.set({ status: null, page: null }) : undefined}
         />
         <Pagination

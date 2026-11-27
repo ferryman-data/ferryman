@@ -56,6 +56,20 @@ describe('App routing', () => {
     expect(screen.getByText('Loading…')).toBeInTheDocument()
   })
 
+  it('shows only the choice of organization to someone signed in who has yet to choose', () => {
+    vi.spyOn(auth, 'useAuth').mockReturnValue({
+      user: null,
+      choosing: [
+        { id: 't1', name: 'Acme' },
+        { id: 't2', name: 'Harbor' },
+      ],
+      loading: false,
+    } as never)
+    at('/pipelines')
+    expect(screen.getByRole('heading', { name: 'Choose an organization' })).toBeInTheDocument()
+    expect(screen.queryByRole('navigation')).toBeNull()
+  })
+
   it('sends an anonymous visitor to login whatever the path', () => {
     mockAuth(null)
     at('/pipelines')

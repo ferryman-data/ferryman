@@ -1155,3 +1155,13 @@ All five findings were real.
 - **Left alone:** the wizard's review step, which lists the key, the copied columns and the lineage columns alike as mono text in its summary; that list is consistent with itself, and the issue was about the pipeline's page.
 - **Not seen in a browser here**, where no stack could be started: checked by the components' tests. The guide's screenshots were not retaken; the difference in them is the face of two words.
 
+## The sidebar's foot is who and which version; the rest is a menu (2026-11-26)
+
+- **Asked for by the maintainer:** the foot of the sidebar was getting jumbled: the organization, the email, three links (the theme, Change password, Sign out) and the version, with an organization switcher about to join them (#526). It should show only the organization, the email and the version, with the rest in a popup, which is also where the switcher goes.
+- **Now** the organization and the email are one button (`components/AccountMenu`) that opens a menu of the three actions; the version stays under it as text. In the rail the three icon buttons became one, Account, whose menu starts with the organization and the email, since the rail shows neither.
+- **A menu, not a dialog or a Select:** `role="menu"` with `menuitem` rows, focus moved into it, the arrow keys going round its ends. It is placed and dismissed by `useAnchoredList` like every list opened from a control, and portaled to `<body>` because the sidebar's box cuts what overflows it (the rail is 56px wide). It therefore takes the page's theme, not the night's, as a rail link's tooltip and a dialog do.
+- **Escape and Tab close only the menu**, with focus back on its button. Escape reaching the document would close the drawer behind it; Tab from a portaled menu would leave from the end of `<body>`, outside the drawer's trap.
+- **A choice closes the menu before it acts** (the click's capture phase), so Change password's dialog hands focus back to the account button, or in the drawer to the menu button, as before.
+- **Seen in Chromium** against the built app with the API's answers stood in: the open sidebar at 1440px in both themes, the rail at 1100px and the drawer at 600px, the menu open in each.
+- **Not done here:** the guide's screenshots, which show the old foot, need a running stack (`npm run screenshots`); the three e2e specs that signed out or changed a password through the footer now go through the menu, and first ran in CI.
+

@@ -35,8 +35,8 @@ for (const role of ['Source', 'Destination', 'Both'] as const) {
 }
 
 // The settings form is rows of two: Host with a short Port beside it, then Database and Schema
-// sharing the next row. On a phone it is one column, where Host and Port stay together. The role
-// boxes under "Admins and the roles ticked" flow into columns too, so many roles aren't one tall list.
+// sharing the next row. On a phone it is one column, where Host and Port stay together. The team
+// boxes under "Admins and the teams ticked" flow into columns too, so many teams aren't one tall list.
 for (const [width, sideBySide] of [
   [1280, true],
   [390, false],
@@ -45,12 +45,10 @@ for (const [width, sideBySide] of [
     page,
     baseURL,
   }) => {
-    // Two roles of its own, so there is more than Member to lay out.
+    // Two teams of its own to lay out.
     const api = await apiAs(baseURL!)
-    for (const name of [uid('e2e-role'), uid('e2e-role')]) {
-      const created = await api.post('roles', {
-        data: { name, permissions: ['pipelines:view', 'runs:view'] },
-      })
+    for (const name of [uid('e2e-team'), uid('e2e-team')]) {
+      const created = await api.post('teams', { data: { name } })
       expect(created.ok()).toBe(true)
     }
     await page.setViewportSize({ width, height: 900 })
@@ -73,8 +71,8 @@ for (const [width, sideBySide] of [
       expect(schema.y).toBeGreaterThan(database.y + database.height)
     }
 
-    await page.getByRole('radio', { name: /^Admins and the roles ticked/ }).check()
-    const boxes = page.getByRole('group', { name: 'Roles that can use it' }).getByRole('checkbox')
+    await page.getByRole('radio', { name: /^Admins and the teams ticked/ }).check()
+    const boxes = page.getByRole('group', { name: 'Teams that can use it' }).getByRole('checkbox')
     await expect(boxes.nth(1)).toBeVisible()
     const first = (await boxes.nth(0).boundingBox())!
     const second = (await boxes.nth(1).boundingBox())!
@@ -136,7 +134,7 @@ test('a restricted connection with a limit still shows its name beside both tags
   const { id, name } = await createConnection(api, 'source', 'src')
   const stored = await (await api.get(`connections/${id}`)).json()
   const saved = await api.patch(`connections/${id}`, {
-    data: { name, config: stored.config, access_roles: [], max_concurrent_runs: 1000 },
+    data: { name, config: stored.config, access_teams: [], max_concurrent_runs: 1000 },
   })
   expect(saved.ok()).toBe(true)
   await signIn(page)

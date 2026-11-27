@@ -28,15 +28,18 @@ function LocationProbe() {
 
 // A draft as the signed-in user (signInAs: u1) left it.
 function seedDraft(draft: object) {
-  sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ ...draft, owner: 'u1' }))
+  sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ ...draft, owner: 'u1:t1' }))
 }
+
+// What the wizard was given as onDone, for the tests that ask whether it was called.
+const done = vi.fn()
 
 function renderWizard(at = '/pipelines/new', onCancel = () => {}) {
   return render(
     <ToastProvider>
       <MemoryRouter initialEntries={[at]}>
         <Routes>
-          <Route path="/pipelines/new" element={<Wizard onDone={() => {}} onCancel={onCancel} />} />
+          <Route path="/pipelines/new" element={<Wizard onDone={done} onCancel={onCancel} />} />
         </Routes>
         <LocationProbe />
       </MemoryRouter>
@@ -87,7 +90,7 @@ const connections: Connection[] = [
     connector: 'postgres',
     database_key: 's1',
     config: {},
-    access_roles: null,
+    access_teams: null,
     cloud_credential: null,
     usable: true,
   },
@@ -98,7 +101,7 @@ const connections: Connection[] = [
     connector: 'azuresql',
     database_key: 's2',
     config: {},
-    access_roles: null,
+    access_teams: null,
     cloud_credential: null,
     usable: true,
   },
@@ -109,7 +112,7 @@ const connections: Connection[] = [
     connector: 'postgres',
     database_key: 'd1',
     config: {},
-    access_roles: null,
+    access_teams: null,
     cloud_credential: null,
     usable: true,
   },
@@ -489,6 +492,25 @@ describe('Wizard going Back to change the route', () => {
     })
   })
 
+  it('does nothing with a create answered after the wizard was left', async () => {
+    // A switch of organization remounts the shell: the old wizard's answer must not dismiss the
+    // wizard opened since, nor clear a draft.
+    let answer: (v: never) => void = () => {}
+    const create = vi
+      .spyOn(api, 'createPipeline')
+      .mockReturnValue(new Promise((resolve) => (answer = resolve)))
+    done.mockClear()
+    await switchToAzureAndGoOn()
+    await waitFor(() => expect(nextButton().disabled).toBe(false))
+    fireEvent.click(nextButton())
+    fireEvent.click(await screen.findByText('Create pipeline'))
+    await waitFor(() => expect(create).toHaveBeenCalled())
+    cleanup()
+    await act(async () => answer({} as never))
+    expect(done).not.toHaveBeenCalled()
+    expect(sessionStorage.getItem(DRAFT_KEY)).not.toBeNull()
+  })
+
   it('refuses a blank name and trims the one it sends', async () => {
     // L-26: the wizard checked !name, so "   " was accepted; the edit form trimmed.
     const create = vi.spyOn(api, 'createPipeline').mockResolvedValue({} as never)
@@ -753,7 +775,7 @@ describe('Wizard file settings', () => {
     database_key: 's3',
     config: { container: 'data' },
     namespace: 'data',
-    access_roles: null,
+    access_teams: null,
     cloud_credential: null,
     usable: true,
   }
@@ -2000,7 +2022,7 @@ describe('Wizard destination target', () => {
         connector: 'postgres',
         database_key: 'd2',
         config: {},
-        access_roles: null,
+        access_teams: null,
         cloud_credential: null,
         usable: true,
       },

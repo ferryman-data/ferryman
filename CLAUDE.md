@@ -98,7 +98,7 @@ It is built for data teams loading a warehouse: weigh features and connectors ag
 - Every write dedups on the pipeline's primary key, so a retry never duplicates a row. Delivery is at-least-once.
 - A run's writes are fenced on its `claim_token`. Its terminal status, the alert it raises (`record_run_finished`) and the restart it clears commit in one transaction.
 - `PipelineConfigError` means `CONFIG_ERROR`: terminal, never retried. Any other failure is FAILED and retried.
-- The tenant comes from the user or API key, never the client.
+- The tenant comes from the API key, or from the organization the user's session is in, which counts only while they are a member of it (read on every request). Never from a request's body, path, query or header.
 - Routes ask for permissions, never roles. Default deny is tested.
 - Only `x-secret` connector fields resolve `kv:` refs. Resolved secrets are never stored or returned.
 - The database enforces one active run per pipeline and one run per scheduled slot. The API and scheduler checks only give the friendly answer.

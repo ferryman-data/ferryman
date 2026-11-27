@@ -3,6 +3,7 @@ import uuid
 from fastapi import APIRouter, Depends
 
 from ferryman.api import audit
+from ferryman.api import connection_access as access
 from ferryman.api import restarts as svc
 from ferryman.api.deps import get_session, require
 from ferryman.api.schemas import PipelineOut, RestartPointOut, RestartRequest
@@ -22,6 +23,7 @@ def set_restart(
     actor=Depends(require("pipelines:update")),
     db=Depends(get_session),
 ):
+    access.require_pipeline_use(db, actor, pipeline_id)
     out = svc.set_restart(db, actor.tenant_id, pipeline_id, body)
     # Which run, never its watermark: a cursor value is the source's data.
     detail = {"from": body.from_, **({"run_id": str(body.run_id)} if body.from_ == "run" else {})}
@@ -31,6 +33,7 @@ def set_restart(
 
 @router.delete("/pipelines/{pipeline_id}/restart", response_model=PipelineOut)
 def cancel_restart(pipeline_id: uuid.UUID, actor=Depends(require("pipelines:update")), db=Depends(get_session)):
+    access.require_pipeline_use(db, actor, pipeline_id)
     out = svc.cancel_restart(db, actor.tenant_id, pipeline_id)
     audit.record(db, actor, "pipeline.restart_cancel", "pipeline", out["id"], out["name"])
     return out

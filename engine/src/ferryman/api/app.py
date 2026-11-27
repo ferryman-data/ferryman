@@ -24,6 +24,7 @@ from ferryman.api.routes.pipelines import router as pipelines_router
 from ferryman.api.routes.restarts import router as restarts_router
 from ferryman.api.routes.roles import router as roles_router
 from ferryman.api.routes.runs import router as runs_router
+from ferryman.api.routes.teams import router as teams_router
 from ferryman.api.routes.users import router as users_router
 from ferryman.api.throttle import CONNECTION_CHECKS_PER_MINUTE, KeyRateLimit, LoginThrottle
 from ferryman.config import PUBLISHED_SESSION_SECRETS, Settings
@@ -152,6 +153,7 @@ def create_app(
     app.include_router(users_router)
     app.include_router(audit_router)
     app.include_router(roles_router)
+    app.include_router(teams_router)
     app.include_router(alerts_router)
     app.include_router(api_keys_router)
     app.include_router(restarts_router)

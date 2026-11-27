@@ -14,7 +14,7 @@ from ferryman.permissions import KEY_GRANTABLE, ROLE_PERMISSIONS
 EXPECTED = {
     ("POST", "/connections"): {"connections:create"},
     ("GET", "/connections"): {"connections:view"},
-    ("GET", "/connections/access-roles"): {"connections:view"},
+    ("GET", "/connections/access-teams"): {"connections:view"},
     ("GET", "/connections/cloud-credentials"): {"connections:view"},
     ("GET", "/connections/{conn_id}"): {"connections:view"},
     ("PATCH", "/connections/{conn_id}"): {"connections:update"},
@@ -63,6 +63,11 @@ EXPECTED = {
     ("POST", "/roles"): {"roles:create"},
     ("PATCH", "/roles/{role_id}"): {"roles:update"},
     ("DELETE", "/roles/{role_id}"): {"roles:delete"},
+    ("GET", "/teams"): {"teams:view"},
+    ("POST", "/teams"): {"teams:create"},
+    ("GET", "/teams/{team_id}"): {"teams:view"},
+    ("PATCH", "/teams/{team_id}"): {"teams:update"},
+    ("DELETE", "/teams/{team_id}"): {"teams:delete"},
     ("GET", "/audit"): {"audit:view"},
     ("GET", "/alerts/channels"): {"alerts:view"},
     ("POST", "/alerts/channels"): {"alerts:create"},
@@ -76,7 +81,7 @@ EXPECTED = {
     ("GET", "/api-keys"): {"api_keys:view"},
     ("GET", "/api-keys/permissions"): {"api_keys:view"},
     ("GET", "/cloud-credentials"): {"cloud_credentials:view"},
-    ("GET", "/cloud-credentials/access-roles"): {"cloud_credentials:view"},
+    ("GET", "/cloud-credentials/access-teams"): {"cloud_credentials:view"},
     ("GET", "/cloud-credentials/{credential_id}"): {"cloud_credentials:view"},
     ("POST", "/cloud-credentials"): {"cloud_credentials:create"},
     ("PATCH", "/cloud-credentials/{credential_id}"): {"cloud_credentials:update"},
@@ -86,12 +91,14 @@ EXPECTED = {
     ("POST", "/api-keys/{key_id}/rotate"): {"api_keys:create"},
     ("PATCH", "/api-keys/{key_id}"): {"api_keys:create"},
     ("PATCH", "/organization"): {"organization:update"},
+    ("POST", "/organizations"): {"organization:create"},
     ("DELETE", "/api-keys/{key_id}"): {"api_keys:revoke"},
 }
 # Needs a login, nothing more: the shell and the catalog every signed-in user works with.
 AUTHENTICATED_ONLY = {
     ("GET", "/me"),
     ("PUT", "/me/password"),
+    ("POST", "/auth/organization"),
     ("GET", "/catalog/connectors"),
     ("GET", "/catalog/options"),
 }

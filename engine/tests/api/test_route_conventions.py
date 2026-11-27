@@ -18,6 +18,7 @@ _NO_BODY = {
     ("DELETE", "/pipelines/{pipeline_id}"),
     ("DELETE", "/users/{user_id}"),
     ("DELETE", "/roles/{role_id}"),
+    ("DELETE", "/teams/{team_id}"),
     ("DELETE", "/alerts/channels/{channel_id}"),
     ("DELETE", "/api-keys/{key_id}"),
     ("DELETE", "/cloud-credentials/{credential_id}"),

@@ -110,7 +110,7 @@ def build(documents: list[Document], api: Api, environ: Mapping[str, str], *, ro
         (found.kind, found.name): (found, row) for found, row in export.snapshot(api)
     }
     lookups = Lookups(
-        roles={role["name"]: role["key"] for role in api.get_list("connections/access-roles")},
+        teams={team["name"]: team["key"] for team in api.get_list("connections/access-teams")},
         credentials={row["name"]: row["id"] for row in api.get_list("connections/cloud-credentials")},
     )
     changes: list[Change] = []
@@ -308,9 +308,9 @@ def _connection(
         if (setting in kept) != (setting in secrets):
             old, new = (A_SECRET if setting in side else None for side in (kept, secrets))
             differences.append(Difference(f"config.{setting}", old, new))
-    for setting in ("access_roles", "cloud_credential", "max_concurrent_runs"):
+    for setting in ("access_teams", "cloud_credential", "max_concurrent_runs"):
         old, new = was.get(setting), spec.get(setting)
-        if setting == "access_roles":
+        if setting == "access_teams":
             old, new = (sorted(set(value)) if value is not None else None for value in (old, new))
         if not _same(old, new):
             differences.append(Difference(setting, old, new))

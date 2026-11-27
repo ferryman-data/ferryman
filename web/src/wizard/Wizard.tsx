@@ -43,7 +43,7 @@ import type { TimedSchedule } from '../lib/schedule'
 import { useLatestRequest } from '../lib/latest'
 import { errorMessage, loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
-import { clearDraft, loadDraft, saveDraft } from './draft'
+import { clearDraft, draftOwner, loadDraft, saveDraft } from './draft'
 import { columnsChoice, copiedColumns, toggled } from '../lib/columns'
 import { CheckIcon } from '../components/ActionIcons'
 import ErrorText from '../components/ErrorText'
@@ -67,7 +67,8 @@ function fixedNamespace(conn: Connection | undefined): string {
 export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCancel: () => void }) {
   const can = useCan()
   // The route only renders for someone signed in.
-  const owner = useAuth().user?.id ?? ''
+  // A draft is for one person in one organization: its connections are that organization's.
+  const owner = draftOwner(useAuth().user)
   const [draft] = useState(() => loadDraft(owner))
   const [params, setParams] = useSearchParams()
   const heading = useRef<HTMLHeadingElement>(null)
@@ -825,6 +826,15 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   // it, or set its refusal on a wizard already gone.
   const [creating, setCreating] = useState(false)
   const createStarted = useRef(false)
+  // Whether the wizard is still on the page, as ManyWizard's: a create answered after it was left
+  // (another page, another organization) clears no draft and navigates nowhere.
+  const alive = useRef(true)
+  useEffect(() => {
+    alive.current = true
+    return () => {
+      alive.current = false
+    }
+  }, [])
   const doCreate = async () => {
     if (createStarted.current) return
     createStarted.current = true
@@ -848,7 +858,8 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           dataLoss,
         }),
       )
-      clearDraft()
+      if (!alive.current) return
+      clearDraft(owner)
       onDone()
     } catch (e) {
       setErrorFor('create', errorMessage(e, 'Failed to create pipeline'))
@@ -1078,7 +1089,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           type="button"
           className="link"
           onClick={() => {
-            clearDraft()
+            clearDraft(owner)
             onCancel()
           }}
         >

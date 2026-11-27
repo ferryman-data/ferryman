@@ -90,7 +90,12 @@ export function fits(kind: DraftKind, v: unknown): boolean {
   return typeof v === kind
 }
 
-// A draft is its maker's: kept with their user id and given back only to them. The tab's
+// Who a draft belongs to: one person in one organization, since what it names (connections,
+// tables) is that organization's. Someone who switches gets no draft from the other one.
+export const draftOwner = (user: { id: string; tenant_id: string } | null): string =>
+  user ? `${user.id}:${user.tenant_id}` : ''
+
+// A draft is its maker's: kept with its owner (`draftOwner`) and given back only to them. The tab's
 // storage outlives a session, so the next person to sign in there was handed the last one's
 // pipeline name, schedule and table. A session that expires and is signed into again by the
 // same person keeps its draft.
@@ -119,9 +124,21 @@ export function saveDraft(draft: WizardDraft, owner: string): void {
   }
 }
 
-export function clearDraft(): void {
+// Whether the draft stored under `key` is `owner`'s. One that can't be read is nobody's to keep.
+export function ownsStored(key: string, owner: string): boolean {
   try {
-    sessionStorage.removeItem(DRAFT_KEY)
+    const raw: unknown = JSON.parse(sessionStorage.getItem(key) ?? 'null')
+    return !raw || typeof raw !== 'object' || (raw as Record<string, unknown>).owner === owner
+  } catch {
+    return true
+  }
+}
+
+// Clears only its owner's draft: a create answered after the tab moved to another organization
+// must not take the draft begun there.
+export function clearDraft(owner: string): void {
+  try {
+    if (ownsStored(DRAFT_KEY, owner)) sessionStorage.removeItem(DRAFT_KEY)
   } catch {
     // See saveDraft.
   }

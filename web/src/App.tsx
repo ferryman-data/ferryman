@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { Route, Routes } from 'react-router-dom'
 import { useAuth } from './auth/AuthContext'
+import ChooseOrganization from './auth/ChooseOrganization'
 import Login from './auth/Login'
 import Layout from './components/Layout'
 import Overview from './pages/Overview'
@@ -18,6 +19,9 @@ import AdminUsers from './pages/AdminUsers'
 import AdminRoles from './pages/AdminRoles'
 import RoleNew from './pages/RoleNew'
 import RoleEdit from './pages/RoleEdit'
+import AdminTeams from './pages/AdminTeams'
+import TeamNew from './pages/TeamNew'
+import TeamEdit from './pages/TeamEdit'
 import RequirePermission from './components/RequirePermission'
 import type { PermissionNeed } from './auth/permissions'
 import AuditLog from './pages/AuditLog'
@@ -35,9 +39,11 @@ const guard = (permission: PermissionNeed, page: ReactNode) => (
 )
 
 export default function App() {
-  const { user, loading } = useAuth()
+  const { user, choosing, loading } = useAuth()
 
   if (loading) return <div className="loading">Loading…</div>
+  // Signed in, and in several organizations: nothing of any of them shows until one is chosen.
+  if (choosing) return <ChooseOrganization organizations={choosing} />
   if (!user)
     return (
       <Routes>
@@ -47,7 +53,9 @@ export default function App() {
 
   return (
     <Routes>
-      <Route element={<Layout />}>
+      {/* Keyed by the organization: a switch starts the shell and its page again, with nothing
+          of the one left behind. */}
+      <Route element={<Layout key={user.tenant_id} />}>
         <Route path="/" element={<Overview />} />
         <Route path="/pipelines" element={guard('pipelines:view', <Pipelines />)} />
         <Route path="/pipelines/new" element={guard('pipelines:create', <PipelineNew />)} />
@@ -63,6 +71,9 @@ export default function App() {
         <Route path="/admin/roles" element={guard('roles:view', <AdminRoles />)} />
         <Route path="/admin/roles/new" element={guard('roles:create', <RoleNew />)} />
         <Route path="/admin/roles/:id" element={guard('roles:view', <RoleEdit />)} />
+        <Route path="/admin/teams" element={guard('teams:view', <AdminTeams />)} />
+        <Route path="/admin/teams/new" element={guard('teams:create', <TeamNew />)} />
+        <Route path="/admin/teams/:id" element={guard('teams:view', <TeamEdit />)} />
         <Route path="/admin/audit" element={guard('audit:view', <AuditLog />)} />
         <Route path="/admin/alerts" element={guard('alerts:view', <Alerts />)} />
         <Route path="/admin/api-keys" element={guard('api_keys:view', <ApiKeys />)} />

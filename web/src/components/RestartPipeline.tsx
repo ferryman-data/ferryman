@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api, type Pipeline, type RestartPoint } from '../api/client'
-import { useCan } from '../auth/permissions'
+import { useCanOn } from '../auth/permissions'
 import { fromBeginningText, restartText, watermarkLabel } from '../lib/restart'
 import { useToast } from '../toast/ToastContext'
 import { RestartIcon } from './ActionIcons'
@@ -18,7 +18,7 @@ interface Props {
 // "Restart from…": where the next run reads from instead of the last checkpoint. The server
 // refuses it while a run is in progress, which is live state this page would only mirror stale.
 export function RestartButton({ pipeline, onChanged }: Props) {
-  const can = useCan()
+  const can = useCanOn(pipeline)
   const toast = useToast()
   const incremental = pipeline.read_strategy === 'INCREMENTAL'
   const mayRun = can('pipelines:operate') && pipeline.status !== 'DISABLED'
@@ -209,7 +209,7 @@ export function RestartButton({ pipeline, onChanged }: Props) {
 
 // While a restart is pending: what the next run will read, and a way to call it off.
 export function RestartNotice({ pipeline, onChanged }: Props) {
-  const can = useCan()
+  const can = useCanOn(pipeline)
   const toast = useToast()
   const [busy, setBusy] = useState(false)
   if (!pipeline.restart) return null

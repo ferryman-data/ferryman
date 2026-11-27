@@ -46,7 +46,7 @@ const pg: Connection = {
   roles: ['source'],
   connector: 'postgres',
   database_key: 'c1',
-  access_roles: null,
+  access_teams: null,
   cloud_credential: null,
   usable: true,
   config: { host: 'db', schema: 'src' },
@@ -60,7 +60,7 @@ const azure: Connection = {
   roles: ['source'],
   connector: 'azuresql',
   database_key: 'c2',
-  access_roles: null,
+  access_teams: null,
   cloud_credential: null,
   usable: true,
   config: { server: 'sql.example.net', schema: 'dbo' },
@@ -73,7 +73,7 @@ const blob: Connection = {
   roles: ['source'],
   connector: 'azureblob',
   database_key: 'c4',
-  access_roles: null,
+  access_teams: null,
   cloud_credential: null,
   usable: true,
   config: { account: 'lakeacct', container: 'raw' },
@@ -172,7 +172,7 @@ describe('Connections page', () => {
 
   it('falls back to a dash when the connection sets neither', async () => {
     vi.spyOn(api, 'listConnections').mockResolvedValue([
-      { ...pg, config: {}, server: null, namespace: null, access_roles: null, usable: true },
+      { ...pg, config: {}, server: null, namespace: null, access_teams: null, usable: true },
     ])
     renderPage()
     await waitFor(() => expect(screen.getAllByText('—').length).toBe(2))
@@ -418,8 +418,8 @@ describe('Connections empty state', () => {
 
 describe('Connections page access', () => {
   it('marks a restricted connection, and offers nothing that would use one the user may not', async () => {
-    const mine = { ...pg, id: 'c3', name: 'shared', access_roles: ['MEMBER'], usable: true }
-    const theirs = { ...pg, id: 'c4', name: 'finance', access_roles: [], usable: false }
+    const mine = { ...pg, id: 'c3', name: 'shared', access_teams: ['team-1'], usable: true }
+    const theirs = { ...pg, id: 'c4', name: 'finance', access_teams: [], usable: false }
     vi.spyOn(api, 'listConnections').mockResolvedValue([pg, mine, theirs])
     renderPage()
     const financeRow = (await screen.findByText('finance')).closest('tr')!
@@ -434,7 +434,7 @@ describe('Connections page access', () => {
     // Unrestricted: no tag.
     expect(screen.getByText('localhost').closest('tr')).not.toHaveTextContent('Restricted')
     // What the tag means is said once, visibly, not in a title only a mouse could reach.
-    expect(screen.getByText(/^Restricted: only admins and the roles chosen for it/)).toBeVisible()
+    expect(screen.getByText(/^Restricted: only admins and the teams chosen for it/)).toBeVisible()
     expect(financeRow.querySelectorAll('[title]')).toHaveLength(0)
   })
 
@@ -566,7 +566,7 @@ describe('Connections page, a connection’s state', () => {
   })
 
   it('nor for a restricted connection the user may not use', async () => {
-    vi.spyOn(api, 'listConnections').mockResolvedValue([{ ...pg, access_roles: [], usable: false }])
+    vi.spyOn(api, 'listConnections').mockResolvedValue([{ ...pg, access_teams: [], usable: false }])
     renderPage()
     await screen.findByText('localhost')
     expect(screen.queryByRole('button', { name: /^(Pause|Disable) localhost/ })).toBeNull()

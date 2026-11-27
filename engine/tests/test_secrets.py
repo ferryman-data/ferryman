@@ -229,7 +229,7 @@ def _cloud_credential(session, tenant_id, fernet, provider="azure"):
         provider=provider,
         settings=settings,
         secret_id=secret.id,
-        access_roles=[],
+        access_teams=[],
     )
     session.add(row)
     session.commit()

@@ -14,8 +14,8 @@ export function credentialIdentity(c: Pick<CloudCredential, 'provider' | 'settin
     : (c.settings.access_key_id ?? '')
 }
 
-export function accessText(roles: string[] | null, names: Record<string, string>): string {
-  if (roles === null) return 'Everyone who can create connections'
-  if (roles.length === 0) return 'Admins only'
-  return `Admins, ${roles.map((r) => names[r] ?? r).join(', ')}`
+export function accessText(teams: string[] | null, names: Record<string, string>): string {
+  if (teams === null) return 'Everyone who can create connections'
+  if (teams.length === 0) return 'Admins only'
+  return `Admins, ${teams.map((t) => names[t] ?? t).join(', ')}`
 }

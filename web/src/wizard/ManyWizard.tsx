@@ -47,6 +47,7 @@ import {
   type Setup,
 } from './many'
 import ManyReview, { type ReviewRow } from './ManyReview'
+import { draftOwner } from './draft'
 import { clearManyDraft, loadManyDraft, saveManyDraft } from './manyDraft'
 import { connectionChoice, createBody, type TargetContext, type WrittenTarget } from './route'
 import TablePicker from './TablePicker'
@@ -74,7 +75,8 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
   // API is the one to refuse a name or a table already taken.
   const canList = can('pipelines:view')
   // The route only renders for someone signed in.
-  const owner = useAuth().user?.id ?? ''
+  // A draft is for one person in one organization: its connections are that organization's.
+  const owner = draftOwner(useAuth().user)
   const [draft] = useState(() => loadManyDraft(owner))
   const [params, setParams] = useSearchParams()
   const heading = useRef<HTMLHeadingElement>(null)
@@ -574,7 +576,7 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
     // and run again, below), and is let go with the first one made, while the wizard is still on
     // the page: an answer that lands after it was left must not clear a draft begun since.
     const used = () => {
-      if (alive.current) clearManyDraft()
+      if (alive.current) clearManyDraft(owner)
     }
     const unsure = again && canList && wanted.some((row) => row.unsure)
     const existing = unsure ? await api.listPipelines().catch(() => []) : []
@@ -1162,7 +1164,7 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
             type="button"
             className="link"
             onClick={() => {
-              clearManyDraft()
+              clearManyDraft(owner)
               onCancel()
             }}
           >

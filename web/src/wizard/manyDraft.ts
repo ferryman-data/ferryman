@@ -1,4 +1,4 @@
-import { fits, type DraftKind } from './draft'
+import { fits, ownsStored, type DraftKind } from './draft'
 
 // The draft of the wizard of several tables, under the rules of the wizard of one (draft.ts):
 // its own entry, since the two flows share no state. It keeps choices, never what was read from
@@ -86,9 +86,9 @@ export function saveManyDraft(draft: ManyDraft, owner: string): void {
   }
 }
 
-export function clearManyDraft(): void {
+export function clearManyDraft(owner: string): void {
   try {
-    sessionStorage.removeItem(MANY_DRAFT_KEY)
+    if (ownsStored(MANY_DRAFT_KEY, owner)) sessionStorage.removeItem(MANY_DRAFT_KEY)
   } catch {
     // See saveManyDraft.
   }

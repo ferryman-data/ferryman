@@ -653,6 +653,45 @@ textarea:disabled {
   width: 100%;
   height: auto;
 }
+/* Choosing among one's organizations (auth/ChooseOrganization): the sign-in card, with a button
+   per organization, as wide as the card, and a quiet way back out. */
+.login-choose {
+  margin: 0;
+  font-size: var(--fs-lg);
+  line-height: var(--lh-lg);
+  font-weight: var(--fw-semibold);
+}
+.login-organizations {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.login-organizations .login-switch {
+  width: 100%;
+  justify-content: flex-start;
+}
+.login-organization {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.login-card .login-out,
+.login-card .login-out:hover {
+  align-self: center;
+  height: var(--h-sm);
+  padding: 0 var(--space-2);
+  background: none;
+  border-color: transparent;
+  color: var(--text-2);
+  font-weight: var(--fw-regular);
+  text-decoration: underline;
+}
+.login-card .login-out:hover {
+  color: var(--text);
+}
 .login-tag {
   margin: 0;
   color: var(--muted);
@@ -970,33 +1009,132 @@ textarea:disabled {
   align-items: flex-start;
   gap: var(--space-2);
 }
-.sidebar-footer .who {
+/* Who is signed in, and the button that opens the account menu (components/AccountMenu): the
+   footer shows only this and the version. */
+.account-trigger {
   display: flex;
-  flex-direction: column;
-  gap: 0;
+  align-items: center;
+  gap: var(--space-2);
   /* As wide as the footer and no wider: sized to its content (the footer aligns to the start),
      a long email ran past the sidebar's edge with no ellipsis. */
   align-self: stretch;
   min-width: 0;
-  margin-bottom: var(--space-1);
+  margin: 0 calc(-1 * var(--space-2));
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
 }
-.sidebar-footer .tenant {
+.account-trigger:hover,
+.account-trigger[aria-expanded='true'] {
+  background: var(--surface-2);
+}
+.account-trigger .who {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+.account-chevron {
+  flex-shrink: 0;
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.sidebar-footer .tenant,
+.account-menu-who .tenant {
   color: var(--text);
   font-weight: var(--fw-medium);
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.sidebar-footer .email {
+.sidebar-footer .email,
+.account-menu-who .email {
   color: var(--muted);
   font-family: var(--font-mono);
   font-size: var(--fs-sm);
   line-height: var(--lh-sm);
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.sidebar-footer .link {
+/* The account menu: a Select's list with rows that are buttons. Opened from the rail, where the
+   button is only an icon, it says whose account it is first. */
+.account-menu {
+  min-width: 200px;
+  font-size: var(--fs-base);
+  line-height: var(--lh-base);
+}
+.account-menu-who {
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-1) var(--space-2) var(--space-2);
+  margin-bottom: var(--space-1);
+  border-bottom: 1px solid var(--border);
+}
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  height: var(--h-md);
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
   color: var(--text-2);
-  font-weight: var(--fw-regular);
+  font: inherit;
+  text-align: start;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.menu-item-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.menu-item[aria-checked='true'] {
+  color: var(--text);
+  font-weight: var(--fw-medium);
+}
+.menu-item[aria-checked='true'] svg {
+  stroke: var(--accent);
+}
+/* The organizations to switch between, above the account's own actions. */
+.menu-group {
+  padding-bottom: var(--space-1);
+  margin-bottom: var(--space-1);
+  border-bottom: 1px solid var(--border);
+}
+.menu-heading {
+  padding: var(--space-1) var(--space-2);
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
+}
+.menu-item:hover,
+.menu-item:focus-visible {
+  background: var(--highlight);
+  color: var(--text);
+}
+.menu-item svg {
+  flex-shrink: 0;
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 /* The build's version, last and quiet. */
 .sidebar-footer .version {
@@ -4048,7 +4186,6 @@ td.empty .empty-action {
   padding: var(--space-4) 0 0;
   align-items: center;
 }
-.sidebar.rail .sidebar-footer .who,
 .sidebar.rail .sidebar-footer .version {
   display: none;
 }
@@ -4375,16 +4512,16 @@ td.empty .empty-action {
    to. The boxes flow into as many columns of at least 220px as fit, so a long list of roles is a
    few rows rather than one per role; on a phone it is one column. A note or error under them takes
    a whole row. */
-.form .access-roles {
+.form .access-teams {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
   column-gap: var(--space-6);
   padding-left: var(--space-6);
 }
-.form .access-roles > :not(label) {
+.form .access-teams > :not(label) {
   grid-column: 1 / -1;
 }
-.form .access-roles label.perm {
+.form .access-teams label.perm {
   overflow-wrap: anywhere;
 }
 /* A radio with a line under its label saying what it does. */

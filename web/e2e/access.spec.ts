@@ -17,7 +17,7 @@ test('a connection restricted to admins is listed for a member, but they cannot 
   await page.getByRole('option', { name: 'disable', exact: true }).click()
   await page.getByRole('textbox', { name: 'User' }).fill(DEMO_DB.user)
   await page.getByRole('textbox', { name: 'Password' }).fill(DEMO_DB.password)
-  await page.getByRole('radio', { name: /^Admins and the roles ticked/ }).check()
+  await page.getByRole('radio', { name: /^Admins and the teams ticked/ }).check()
   await expect(page.getByText('With none ticked, only admins can use it.')).toBeVisible()
   await page.getByRole('button', { name: 'Create connection' }).click()
   await closeSaved(page)
@@ -25,7 +25,8 @@ test('a connection restricted to admins is listed for a member, but they cannot 
   await expect(page.getByRole('row').filter({ hasText: name })).toContainText('Restricted')
 
   // A member sees it, marked, with nothing that would use its credentials.
-  await page.getByRole('button', { name: 'Sign out' }).click()
+  await page.getByRole('button', { name: /^Account/ }).click()
+  await page.getByRole('menuitem', { name: 'Sign out' }).click()
   await signIn(page, MEMBER)
   await page.goto('/connections')
   const row = page.getByRole('row').filter({ hasText: name })

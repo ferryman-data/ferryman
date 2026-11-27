@@ -136,8 +136,12 @@ export default function AdminUsers() {
     setBusy(true)
     setCreateError(null)
     try {
-      await api.createUser({ email, password, role })
-      toast.success(`${email} created`)
+      const made = await api.createUser({ email, password, role })
+      toast.success(
+        made.existing
+          ? `${made.email} already had an account and was added to this organization. Their password is unchanged.`
+          : `${made.email} created`,
+      )
       setCreating(false)
       load()
     } catch (e) {
@@ -446,7 +450,8 @@ export default function AdminUsers() {
           title="Delete user"
           body={
             <>
-              <strong>{pendingDelete.email}</strong> will lose access immediately.
+              <strong>{pendingDelete.email}</strong> will lose access to this organization immediately. An
+              account that belongs to no other organization is deleted.
             </>
           }
           busy={busy}

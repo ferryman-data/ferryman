@@ -7,7 +7,7 @@ from ferryman.cli.files import Document, env_name
 @dataclass
 class Lookups:
     # What a file names, to what the API takes for it.
-    roles: dict[str, str] = field(default_factory=dict)
+    teams: dict[str, str] = field(default_factory=dict)
     credentials: dict[str, str] = field(default_factory=dict)
     connections: dict[str, str] = field(default_factory=dict)
 
@@ -58,12 +58,12 @@ def connection_body(
             config[setting] = read
     for setting in drop or ():
         config[setting] = ""
-    roles = None
-    if spec.get("access_roles") is not None:
-        unknown = [name for name in spec["access_roles"] if name not in lookups.roles]
+    teams = None
+    if spec.get("access_teams") is not None:
+        unknown = [name for name in spec["access_teams"] if name not in lookups.teams]
         if unknown:
-            raise BodyError(f"there is no role named {', '.join(unknown)}")
-        roles = [lookups.roles[name] for name in spec["access_roles"]]
+            raise BodyError(f"there is no team named {', '.join(unknown)}")
+        teams = [lookups.teams[name] for name in spec["access_teams"]]
     credential = spec.get("cloud_credential")
     if credential is not None and credential not in lookups.credentials:
         raise BodyError(f"there is no cloud credential named {credential} that this key may give a connection")
@@ -74,7 +74,7 @@ def connection_body(
         "roles": spec["roles"],
         "connector": spec["connector"],
         "config": config,
-        "access_roles": roles,
+        "access_teams": teams,
         "cloud_credential_id": lookups.credentials[credential] if credential is not None else None,
         "max_concurrent_runs": spec.get("max_concurrent_runs"),
     }

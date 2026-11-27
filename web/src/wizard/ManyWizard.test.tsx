@@ -36,7 +36,7 @@ function LocationProbe() {
 }
 
 function seedDraft(draft: object) {
-  sessionStorage.setItem(MANY_DRAFT_KEY, JSON.stringify({ ...draft, owner: 'u1' }))
+  sessionStorage.setItem(MANY_DRAFT_KEY, JSON.stringify({ ...draft, owner: 'u1:t1' }))
 }
 
 function renderWizard(at = '/pipelines/new?tables=many', onDone = () => {}) {
@@ -97,7 +97,7 @@ const conn = (id: string, name: string, role: 'source' | 'destination', connecto
   connector,
   database_key: id,
   config: {},
-  access_roles: null,
+  access_teams: null,
   cloud_credential: null,
   usable: true,
 })

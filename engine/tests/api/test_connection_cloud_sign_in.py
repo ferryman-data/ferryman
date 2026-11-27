@@ -2,7 +2,7 @@ import uuid
 
 import pytest
 from sqlalchemy.orm import Session
-from tests.api.conftest import login
+from tests.api.conftest import login, new_user
 
 from ferryman import cloud
 from ferryman.api.security import hash_password
@@ -10,7 +10,6 @@ from ferryman.connectors.sources.postgres import PostgresSource
 from ferryman.db.models.connection import Connection
 from ferryman.db.models.secret import Secret
 from ferryman.db.models.tenant import Tenant
-from ferryman.db.models.user import User
 from ferryman.errors import CloudError
 
 AZURE = {"directory_id": "11111111-2222-3333-4444-555555555555", "client_id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"}
@@ -43,14 +42,12 @@ def builders(admin):
 @pytest.fixture
 def as_builder(new_client, api_engine, tenant, builders):
     with Session(api_engine) as s:
-        s.add(
-            User(
-                id=uuid.uuid4(),
-                tenant_id=tenant.id,
-                email="builder@b.com",
-                password_hash=hash_password("pw"),
-                role=builders,
-            )
+        new_user(
+            s,
+            tenant_id=tenant.id,
+            email="builder@b.com",
+            password_hash=hash_password("pw"),
+            role=builders,
         )
         s.commit()
     c = new_client()
@@ -58,15 +55,23 @@ def as_builder(new_client, api_engine, tenant, builders):
     return c
 
 
-def _credential(admin, provider="azure", access_roles=None, name=None):
+@pytest.fixture
+def builders_team(admin, as_builder):
+    (builder,) = (u["id"] for u in admin.get("/users").json() if u["email"] == "builder@b.com")
+    r = admin.post("/teams", json={"name": "Builders", "member_ids": [builder]})
+    assert r.status_code == 201, r.text
+    return r.json()["id"]
+
+
+def _credential(admin, provider="azure", access_teams=None, name=None):
     body = {
         "name": name or f"{provider}-{uuid.uuid4().hex[:6]}",
         "provider": provider,
         "settings": AZURE if provider == "azure" else AWS,
         "secret": "cloud-secret",
     }
-    if access_roles is not None:
-        body["access_roles"] = access_roles
+    if access_teams is not None:
+        body["access_teams"] = access_teams
     r = admin.post("/cloud-credentials", json=body)
     assert r.status_code == 201, r.text
     return r.json()
@@ -178,7 +183,7 @@ def test_an_unknown_or_another_organizations_credential_is_refused(admin, api_en
             provider="azure",
             settings=AZURE,
             secret_id=secret.id,
-            access_roles=None,
+            access_teams=None,
         )
         s.add(theirs)
         s.commit()
@@ -191,9 +196,9 @@ def test_an_unknown_or_another_organizations_credential_is_refused(admin, api_en
 # --- who may give one ---
 
 
-def test_a_role_may_give_only_a_credential_open_to_it(admin, as_builder, builders):
+def test_someone_may_give_only_a_credential_open_to_a_team_of_theirs(admin, as_builder, builders_team):
     admins_only = _credential(admin)
-    for_builders = _credential(admin, access_roles=[builders])
+    for_builders = _credential(admin, access_teams=[builders_team])
     r = _create(as_builder, admins_only["id"])
     assert r.status_code == 403
     assert admins_only["name"] in r.json()["detail"]
@@ -225,10 +230,10 @@ def test_repointing_a_connection_with_a_credential_needs_the_credential(admin, a
     assert r.status_code == 200, r.text
 
 
-def test_a_key_may_give_only_a_credential_open_to_every_role(admin, new_client):
-    closed = _credential(admin, access_roles=["MEMBER"])
+def test_a_key_may_give_only_a_credential_open_to_everyone(admin, new_client, builders_team):
+    closed = _credential(admin, access_teams=[builders_team])
     opened = _credential(admin)
-    assert admin.patch(f"/cloud-credentials/{opened['id']}", json={"access_roles": None}).status_code == 200
+    assert admin.patch(f"/cloud-credentials/{opened['id']}", json={"access_teams": None}).status_code == 200
     key = admin.post("/api-keys", json={"name": "k", "permissions": ["connections:view", "connections:create"]}).json()
     c = new_client()
     auth = {"Authorization": f"Bearer {key['token']}"}

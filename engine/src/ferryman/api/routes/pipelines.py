@@ -63,12 +63,26 @@ def list_pipelines(
 ):
     # Filters for a caller that wants part of the list (#273). The answer stays a bare array,
     # whole: a deployment's pipelines are a bounded list.
-    return svc.list_pipelines(db, actor.tenant_id, status, name)
+    return _with_usable(db, actor, svc.list_pipelines(db, actor.tenant_id, status, name))
+
+
+def _with_usable(db, actor, pipelines: list[dict]) -> list[dict]:
+    # Whether the caller may change or run each one (connection_access.require_pipeline_use), so
+    # a page offers only what the API will do.
+    ids = {uuid.UUID(p[side]) for p in pipelines for side in ("source_connection_id", "destination_connection_id")}
+    usable = access.usable_connections(db, actor, ids)
+    return [
+        {
+            **p,
+            "usable": usable.get(p["source_connection_id"], True) and usable.get(p["destination_connection_id"], True),
+        }
+        for p in pipelines
+    ]
 
 
 @router.get("/pipelines/{pipeline_id}", response_model=PipelineOut)
 def get_pipeline(pipeline_id: uuid.UUID, actor=Depends(require("pipelines:view")), db=Depends(get_session)):
-    return svc.get_pipeline(db, actor.tenant_id, pipeline_id)
+    return _with_usable(db, actor, [svc.get_pipeline(db, actor.tenant_id, pipeline_id)])[0]
 
 
 @router.patch("/pipelines/{pipeline_id}", response_model=PipelineOut)
@@ -78,6 +92,7 @@ def update_pipeline(
     actor=Depends(require("pipelines:update")),
     db=Depends(get_session),
 ):
+    access.require_pipeline_use(db, actor, pipeline_id)
     out = svc.update_pipeline(db, actor, pipeline_id, body)
     audit.record(db, actor, "pipeline.update", "pipeline", out["id"], out["name"], audit.changed_fields(body))
     return out
@@ -91,6 +106,7 @@ def acknowledge_data_loss(
     db=Depends(get_session),
 ):
     losses = [loss.model_dump(by_alias=True, mode="json") for loss in body.losses]
+    access.require_pipeline_use(db, actor, pipeline_id)
     out = svc.acknowledge_data_loss(db, actor, pipeline_id, losses)
     audit.record(
         db,
@@ -106,6 +122,7 @@ def acknowledge_data_loss(
 
 @router.post("/pipelines/{pipeline_id}/pause", response_model=PipelineOut)
 def pause_pipeline(pipeline_id: uuid.UUID, actor=Depends(require("pipelines:operate")), db=Depends(get_session)):
+    access.require_pipeline_use(db, actor, pipeline_id)
     out = svc.set_status(db, actor.tenant_id, pipeline_id, "pause")
     audit.record(db, actor, "pipeline.pause", "pipeline", out["id"], out["name"])
     return out
@@ -113,6 +130,7 @@ def pause_pipeline(pipeline_id: uuid.UUID, actor=Depends(require("pipelines:oper
 
 @router.post("/pipelines/{pipeline_id}/resume", response_model=PipelineOut)
 def resume_pipeline(pipeline_id: uuid.UUID, actor=Depends(require("pipelines:operate")), db=Depends(get_session)):
+    access.require_pipeline_use(db, actor, pipeline_id)
     out = svc.set_status(db, actor.tenant_id, pipeline_id, "resume")
     audit.record(db, actor, "pipeline.resume", "pipeline", out["id"], out["name"])
     return out
@@ -120,6 +138,7 @@ def resume_pipeline(pipeline_id: uuid.UUID, actor=Depends(require("pipelines:ope
 
 @router.post("/pipelines/{pipeline_id}/disable", response_model=PipelineOut)
 def disable_pipeline(pipeline_id: uuid.UUID, actor=Depends(require("pipelines:operate")), db=Depends(get_session)):
+    access.require_pipeline_use(db, actor, pipeline_id)
     out = svc.set_status(db, actor.tenant_id, pipeline_id, "disable")
     audit.record(db, actor, "pipeline.disable", "pipeline", out["id"], out["name"])
     return out
@@ -127,6 +146,7 @@ def disable_pipeline(pipeline_id: uuid.UUID, actor=Depends(require("pipelines:op
 
 @router.post("/pipelines/{pipeline_id}/enable", response_model=PipelineOut)
 def enable_pipeline(pipeline_id: uuid.UUID, actor=Depends(require("pipelines:operate")), db=Depends(get_session)):
+    access.require_pipeline_use(db, actor, pipeline_id)
     out = svc.set_status(db, actor.tenant_id, pipeline_id, "enable")
     audit.record(db, actor, "pipeline.enable", "pipeline", out["id"], out["name"])
     return out
@@ -141,9 +161,7 @@ def delete_pipeline(
     fernet=Depends(get_fernet),
 ):
     before = svc.get_pipeline(db, actor.tenant_id, pipeline_id)
-    if drop_destination_table:
-        # Dropping the table is done with the destination's credentials.
-        access.require_use(db, actor, uuid.UUID(before["destination_connection_id"]))
+    access.require_pipeline_use(db, actor, pipeline_id)
     warnings = svc.delete_pipeline(db, fernet, actor.tenant_id, pipeline_id, drop_destination_table)
     audit.record(
         db,

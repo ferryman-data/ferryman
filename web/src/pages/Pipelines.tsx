@@ -321,6 +321,7 @@ export default function Pipelines() {
                           {p.name}
                         </Link>
                       </FullText>
+                      {p.usable === false && <span className="tag word restricted-tag">Restricted</span>}
                       {p.status !== 'ACTIVE' ? (
                         <span className={pipelineStatusClass(p.status)}>{statusLabel(p.status)}</span>
                       ) : (
@@ -415,6 +416,13 @@ export default function Pipelines() {
           order={sort ? SORT_CHOICES.find((c) => c.value === `${sort.key}:${sort.dir}`)?.label : null}
         />
       </div>
+      {/* Said once under the table, as on Connections: a tag can't take focus. */}
+      {(pipelines ?? []).some((p) => p.usable === false) && (
+        <p className="muted small">
+          Restricted: a connection of it is for teams you are not in, so you can see the pipeline but not
+          change or run it.
+        </p>
+      )}
     </div>
   )
 }

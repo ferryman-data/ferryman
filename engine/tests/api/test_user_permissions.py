@@ -1,17 +1,12 @@
-import uuid
-
 from sqlalchemy.orm import Session
-from tests.api.conftest import login
+from tests.api.conftest import login, new_user
 
 from ferryman.api.security import hash_password
-from ferryman.db.models.user import User
 
 
 def _add_user(api_engine, tenant, email, role_key, password="pw-12345678"):
     with Session(api_engine) as s:
-        u = User(
-            id=uuid.uuid4(), tenant_id=tenant.id, email=email, password_hash=hash_password(password), role=role_key
-        )
+        u = new_user(s, tenant_id=tenant.id, email=email, password_hash=hash_password(password), role=role_key)
         s.add(u)
         s.commit()
         return type("W", (), {"id": u.id, "email": email, "password": password})()

@@ -301,7 +301,7 @@ def test_an_edits_check_needs_the_right_to_edit_and_the_connections_own_access(
     client, new_client, user, member, connected
 ):
     login(client, user)
-    restricted = _saved(client, access_roles=[])
+    restricted = _saved(client, access_teams=[])
     as_member = new_client()
     login(as_member, member)
 

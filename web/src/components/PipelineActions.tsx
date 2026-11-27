@@ -5,7 +5,7 @@ import { DisableIcon, EnableIcon, PauseIcon, ResumeIcon } from './ActionIcons'
 import DeleteButton from './DeleteButton'
 import Tooltip from './Tooltip'
 import ConfirmDialog from './ConfirmDialog'
-import { useCan } from '../auth/permissions'
+import { useCanOn } from '../auth/permissions'
 import { writesToText } from '../lib/target'
 
 interface Props {
@@ -33,7 +33,7 @@ export default function PipelineActions({ pipeline, onChanged, onDeleted, labele
   const [dropTable, setDropTable] = useState(false)
   const [modalError, setModalError] = useState<string | null>(null)
   const toast = useToast()
-  const can = useCan()
+  const can = useCanOn(pipeline)
   const canOperate = can('pipelines:operate')
   const canDelete = can('pipelines:delete')
   const paused = pipeline.status === 'PAUSED'

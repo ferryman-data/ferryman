@@ -31,7 +31,8 @@ test('changing your own password ends every session, this one too, and the new o
   expect((await elsewhere.get('me')).status()).toBe(200)
 
   await signIn(page, who)
-  await page.getByRole('button', { name: 'Change password' }).click()
+  await page.getByRole('button', { name: /^Account/ }).click()
+  await page.getByRole('menuitem', { name: 'Change password' }).click()
   const dialog = page.getByRole('dialog', { name: 'Change password' })
   await dialog.getByLabel('Current password').fill(who.password)
   await dialog.getByLabel(/^New password/).fill(changed.password)

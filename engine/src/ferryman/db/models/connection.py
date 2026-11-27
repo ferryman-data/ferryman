@@ -25,10 +25,11 @@ class Connection(Base):
     is_source: Mapped[bool] = mapped_column(sa.Boolean, nullable=False, default=False)
     is_destination: Mapped[bool] = mapped_column(sa.Boolean, nullable=False, default=False)
     config: Mapped[dict] = mapped_column(sa.JSON, nullable=False)
-    # The roles, besides the built-in Admin, that may use this connection's credentials (test,
-    # tables, new pipelines); NULL is everyone holding connections:use, [] is admins only.
+    # The teams whose members, besides an Admin, may use this connection's credentials (test,
+    # tables, pipelines created, changed or run); NULL is everyone with the permission, [] is
+    # admins only.
     # none_as_null: a plain sa.JSON stores None as JSON null, which IS NOT NULL.
-    access_roles: Mapped[list | None] = mapped_column(sa.JSON(none_as_null=True), nullable=True)
+    access_teams: Mapped[list | None] = mapped_column(sa.JSON(none_as_null=True), nullable=True)
     # The organization's cloud credential this connection signs in with, in place of a password:
     # the token the cloud gives for it is sent as the password (secrets.resolve_connection).
     cloud_credential_id: Mapped[uuid.UUID | None] = mapped_column(

@@ -2,10 +2,10 @@ import uuid
 
 import pytest
 from sqlalchemy.orm import Session
+from tests.api.conftest import new_user
 
 from ferryman.api.security import hash_password
 from ferryman.db.models.tenant import Tenant
-from ferryman.db.models.user import User
 from ferryman.enums import UserRole
 
 # L-20: no test sent one tenant's ids to another tenant's session. Every route that takes
@@ -60,14 +60,12 @@ def intruder(api_engine, new_client):
         other = Tenant(id=uuid.uuid4(), name="intruder")
         s.add(other)
         s.flush()
-        s.add(
-            User(
-                id=uuid.uuid4(),
-                tenant_id=other.id,
-                email="intruder@x.com",
-                password_hash=hash_password("pw"),
-                role=UserRole.ADMIN,
-            )
+        new_user(
+            s,
+            tenant_id=other.id,
+            email="intruder@x.com",
+            password_hash=hash_password("pw"),
+            role=UserRole.ADMIN,
         )
         s.commit()
     c = new_client()

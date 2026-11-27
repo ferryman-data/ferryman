@@ -52,6 +52,12 @@ describe('detailText', () => {
 
   it("says what it knows in words, never the API's key", () => {
     expect(detailText(event({ detail: { role: 'ADMIN' } }))).toBe('role Admin')
+    expect(detailText(event({ detail: { members: ['a@b.com', 'c@d.com'] } }))).toBe('2 members')
+    // A team's edit says who gained and who lost what is restricted to it.
+    expect(
+      detailText(event({ detail: { fields: ['member_ids'], added: ['a@b.com'], removed: ['c@d.com'] } })),
+    ).toBe('Changed its members; added a@b.com; removed c@d.com')
+    expect(detailText(event({ detail: { fields: ['name'], added: [], removed: [] } }))).toBe('Changed name')
     expect(detailText(event({ detail: { drop_destination_table: true } }))).toBe('destination table dropped')
     expect(detailText(event({ detail: { method: 'password' } }))).toBe('with a password')
     expect(detailText(event({ detail: { provider: 'azure' } }))).toBe('Microsoft Azure')
@@ -84,6 +90,7 @@ describe('AUDIT_AREAS', () => {
       'run.',
       'user.',
       'role.',
+      'team.',
       'alert_channel.',
       'api_key.',
       'cloud_credential.',

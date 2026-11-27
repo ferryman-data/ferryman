@@ -4,12 +4,13 @@ from typing import Any
 
 from sqlalchemy import func, select
 
-from ferryman.api.connection_access import can_use
+from ferryman.api.connection_access import usable_connections
 from ferryman.api.paging import DEFAULT_LIMIT, page
 from ferryman.db.models.audit import AuditEvent
 from ferryman.db.models.connection import Connection
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.role import Role
+from ferryman.db.models.team import Team
 
 log = logging.getLogger(__name__)
 
@@ -60,7 +61,7 @@ _FIELDS = (
     "created_at",
 )
 # The targets that have a page of their own, and where to ask whether one is still there.
-_PAGED_TARGETS: dict[str, Any] = {"pipeline": Pipeline, "connection": Connection, "role": Role}
+_PAGED_TARGETS: dict[str, Any] = {"pipeline": Pipeline, "connection": Connection, "role": Role, "team": Team}
 
 
 def _existing(db, tenant_id, events) -> set[tuple[str, str]]:
@@ -83,7 +84,7 @@ def _existing(db, tenant_id, events) -> set[tuple[str, str]]:
 
 def _usable(db, viewer, events) -> dict[str, bool]:
     # Whether the caller may use each connection a page of events names: one restricted to
-    # other roles opens no edit page for them, so its name must not be a link.
+    # other teams opens no edit page for them, so its name must not be a link.
     ids = set()
     for e in events:
         if e.target_type == "connection" and e.target_id:
@@ -91,14 +92,7 @@ def _usable(db, viewer, events) -> dict[str, bool]:
                 ids.add(uuid.UUID(e.target_id))
             except ValueError:
                 pass
-    if not ids:
-        return {}
-    rows = db.execute(
-        select(Connection.id, Connection.access_roles).where(
-            Connection.tenant_id == viewer.tenant_id, Connection.id.in_(ids)
-        )
-    )
-    return {str(cid): can_use(viewer, cid, access_roles) for cid, access_roles in rows}
+    return usable_connections(db, viewer, ids)
 
 
 def list_events(

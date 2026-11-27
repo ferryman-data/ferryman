@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
-import { api, type AccessRole, type CloudCredential, type CloudProvider } from '../api/client'
+import { api, type AccessTeam, type CloudCredential, type CloudProvider } from '../api/client'
 import { useCan } from '../auth/permissions'
 import { PROVIDER_NAMES } from '../lib/cloud'
 import { loadFailed } from '../lib/errors'
 import FieldHelp from './FieldHelp'
 import { useToast } from '../toast/ToastContext'
+import { NO_TEAMS } from '../lib/teams'
 import ErrorText from './ErrorText'
 import BusyLabel from './BusyLabel'
 
@@ -72,19 +73,19 @@ export default function CloudCredentialForm({ existing, onDone }: Props) {
   const [name, setName] = useState(existing?.name ?? '')
   const [settings, setSettings] = useState<Record<string, string>>(existing?.settings ?? {})
   const [secret, setSecret] = useState('')
-  // A new credential is for admins only until roles are ticked.
-  const [restricted, setRestricted] = useState(existing ? existing.access_roles != null : true)
-  const [accessRoles, setAccessRoles] = useState<string[]>(existing?.access_roles ?? [])
-  const [roleOptions, setRoleOptions] = useState<AccessRole[] | null>(null)
-  const [roleOptionsError, setRoleOptionsError] = useState<string | null>(null)
+  // A new credential is for admins only until teams are ticked.
+  const [restricted, setRestricted] = useState(existing ? existing.access_teams != null : true)
+  const [accessTeams, setAccessTeams] = useState<string[]>(existing?.access_teams ?? [])
+  const [teamOptions, setTeamOptions] = useState<AccessTeam[] | null>(null)
+  const [teamOptionsError, setTeamOptionsError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     api
-      .cloudCredentialAccessRoles()
-      .then(setRoleOptions)
-      .catch((e) => setRoleOptionsError(loadFailed('the roles', e)))
+      .cloudCredentialAccessTeams()
+      .then(setTeamOptions)
+      .catch((e) => setTeamOptionsError(loadFailed('the roles', e)))
   }, [])
 
   const spec = FIELDS[provider]
@@ -109,18 +110,18 @@ export default function CloudCredentialForm({ existing, onDone }: Props) {
     setBusy(true)
     setError(null)
     const own = Object.fromEntries(spec.fields.map((f) => [f.key, value(f.key).trim()]))
-    const access_roles = restricted ? accessRoles : null
+    const access_teams = restricted ? accessTeams : null
     try {
       if (editing) {
         await api.updateCloudCredential(existing.id, {
           name: name.trim(),
           settings: own,
-          access_roles,
+          access_teams,
           ...(secret ? { secret } : {}),
         })
         toast.success(`${name.trim()} saved`)
       } else {
-        await api.createCloudCredential({ name: name.trim(), provider, settings: own, secret, access_roles })
+        await api.createCloudCredential({ name: name.trim(), provider, settings: own, secret, access_teams })
         toast.success(`${name.trim()} added`)
       }
       onDone()
@@ -248,24 +249,24 @@ export default function CloudCredentialForm({ existing, onDone }: Props) {
             onChange={() => setRestricted(true)}
           />
           <span>
-            <span className="t">Admins and the roles ticked</span>
+            <span className="t">Admins and the teams ticked</span>
             <span className="d">Everyone else can still use connections that already have it.</span>
           </span>
         </label>
         {/* Under the choice they belong to, and so the cards are stacked, not side by side as on the
-            connection form: after both, the roles read as part of "Everyone who can create
+            connection form: after both, the teams read as part of "Everyone who can create
             connections". */}
         {restricted && (
-          <div className="access-roles" role="group" aria-label="Roles that can use it">
-            {roleOptionsError && <ErrorText>{roleOptionsError}</ErrorText>}
-            {roleOptions?.map((option) => (
+          <div className="access-teams" role="group" aria-label="Teams that can use it">
+            {teamOptionsError && <ErrorText>{teamOptionsError}</ErrorText>}
+            {teamOptions?.map((option) => (
               <label key={option.key} className="perm">
                 <input
                   type="checkbox"
-                  checked={accessRoles.includes(option.key)}
+                  checked={accessTeams.includes(option.key)}
                   disabled={!editable}
                   onChange={(e) =>
-                    setAccessRoles((current) =>
+                    setAccessTeams((current) =>
                       e.target.checked ? [...current, option.key] : current.filter((k) => k !== option.key),
                     )
                   }
@@ -273,8 +274,10 @@ export default function CloudCredentialForm({ existing, onDone }: Props) {
                 {option.name}
               </label>
             ))}
-            {roleOptions && accessRoles.length === 0 && (
-              <span className="muted small">With none ticked, only admins can use it.</span>
+            {teamOptions && accessTeams.length === 0 && (
+              <span className="muted small">
+                With none ticked, only admins can use it.{teamOptions.length === 0 && ` ${NO_TEAMS}`}
+              </span>
             )}
           </div>
         )}

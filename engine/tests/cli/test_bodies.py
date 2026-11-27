@@ -4,7 +4,7 @@ from ferryman.cli.bodies import BodyError, Lookups, MissingVariable, connection_
 from ferryman.cli.files import Document
 
 LOOKUPS = Lookups(
-    roles={"Member": "MEMBER", "Analysts": "role-1"},
+    teams={"Operations": "team-2", "Analysts": "team-1"},
     credentials={"entra": "cred-1"},
     connections={"crm": "conn-1", "warehouse": "conn-2"},
 )
@@ -15,7 +15,7 @@ WAREHOUSE = Document(
         "roles": ["destination"],
         "connector": "postgres",
         "config": {"host": "db", "dbname": "dw", "user": "loader", "password": {"env": "WH_PASSWORD"}},
-        "access_roles": ["Analysts", "Member"],
+        "access_teams": ["Analysts", "Operations"],
         "max_concurrent_runs": 4,
     },
 )
@@ -46,16 +46,16 @@ def test_a_new_connection_s_body_is_the_create_body_with_ids_and_the_secret_read
         "roles": ["destination"],
         "connector": "postgres",
         "config": {"host": "db", "dbname": "dw", "user": "loader", "password": "hunter2"},
-        "access_roles": ["role-1", "MEMBER"],
+        "access_teams": ["team-1", "team-2"],
         "cloud_credential_id": None,
         "max_concurrent_runs": 4,
     }
 
 
 def test_what_a_document_leaves_out_is_sent_as_none_so_an_edit_clears_it():
-    spec = {k: v for k, v in WAREHOUSE.spec.items() if k not in ("access_roles", "max_concurrent_runs")}
+    spec = {k: v for k, v in WAREHOUSE.spec.items() if k not in ("access_teams", "max_concurrent_runs")}
     body = connection_body(Document("Connection", "warehouse", spec), LOOKUPS, {"WH_PASSWORD": "x"})
-    assert (body["access_roles"], body["max_concurrent_runs"], body["cloud_credential_id"]) == (None, None, None)
+    assert (body["access_teams"], body["max_concurrent_runs"], body["cloud_credential_id"]) == (None, None, None)
 
 
 def test_a_cloud_credential_is_sent_by_its_id():
@@ -84,7 +84,7 @@ def test_a_variable_that_is_not_set_is_named(environ):
 @pytest.mark.parametrize(
     "over, said",
     [
-        ({"access_roles": ["Nobody"]}, "there is no role named Nobody"),
+        ({"access_teams": ["Nobody"]}, "there is no team named Nobody"),
         ({"cloud_credential": "aws"}, "there is no cloud credential named aws that this key may give a connection"),
     ],
 )

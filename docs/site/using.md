@@ -1,6 +1,6 @@
 # Using Ferryman
 
-The sidebar groups its pages under Data, Monitoring, Access and Settings, below Overview. It shows only the pages your role lets you see, and hides a group when you can see none of its pages. The foot of the sidebar shows the version the deployment runs. Quote it when you report a problem. On a screen 1280 pixels wide or more, the round button on the sidebar's right edge folds the sidebar into a narrow column of icons, and unfolds it again. Ferryman remembers your choice in that browser.
+The sidebar groups its pages under Data, Monitoring, Access and Settings, below Overview. It shows only the pages your role lets you see, and hides a group when you can see none of its pages. The foot of the sidebar shows the organization, your email and the version the deployment runs. Quote the version when you report a problem. Click your email to open the account menu, which switches between light and dark mode, changes your password and signs you out. On a screen 1280 pixels wide or more, the round button on the sidebar's right edge folds the sidebar into a narrow column of icons, and unfolds it again. Ferryman remembers your choice in that browser.
 
 The round arrow at the end of a list's filters reloads the list, with the same filters and page, without reloading the whole page.
 
@@ -22,16 +22,15 @@ When you change where a connection points (another server, database, schema or c
 
 **Save changes** first asks which pipelines the change would restart. When there are any, it names them in a confirmation, with what moves for each. Ferryman saves nothing until you confirm. You can't cancel the restart this sets, because what the pipeline read so far came from the old place. Afterwards, **Restart from…** offers no run from before the move. A `FULL_LOAD` pipeline that you later switch to `INCREMENTAL`, `CDC` or `CHANGE_TRACKING` starts from the beginning too. Ferryman drops a CDC pipeline's replication slot on the old server. When it can't reach the old server, saving tells you which slot to drop there by hand.
 
-**Access** limits who can use a connection's credentials. By default, everyone who may use connections can. Once you restrict it, only admins and the roles you tick can:
+**Access** limits who can use a connection's credentials. By default, everyone who may use connections can. Once you restrict it, only admins and the members of the [teams](#teams) you tick can:
 
 - test it;
 - browse its schemas and tables;
 - edit or delete it;
 - build a pipeline on it;
-- change a pipeline's behavior on it;
-- drop its destination table when deleting a pipeline.
+- change, run, pause, resume, disable, enable, restart or delete a pipeline on it, or cancel one of its runs.
 
-Everyone still sees the connection in the list, marked **Restricted**. In the wizard it is shown but can't be picked. Anyone who may operate pipelines can still view, run, pause and restart the existing pipelines on it, because running a pipeline does only what was configured.
+A pipeline has two connections, and acting on it takes the use of both. Everyone still sees the connection in the list, marked **Restricted**, and sees its pipelines and their runs. Someone outside its teams finds those pipelines marked **Restricted** too, with no actions on them. In the wizard the connection is shown but can't be picked. The schedule goes on running a restricted pipeline as before: the restriction is on people and API keys, not on the scheduler.
 
 **Runs at once** limits how many runs use a connection at one time. Use it for a server that shouldn't carry every worker's load at once. It counts the runs a worker has started that read or write through the connection. A pipeline that does both through one connection counts once. Leave it empty for no limit, which is what every connection has until you set one. The limit belongs to the connection, so two connections to one server each have their own. A run that the limit holds back stays queued and says what it is waiting on, and the workers take other pipelines' runs in the meantime. Lowering the limit doesn't stop a run that is already going. It applies from the next run to start.
 
@@ -213,7 +212,13 @@ The scheduler sends alerts in order for each pipeline (a recovery waits behind i
 
 ## Organization
 
-A deployment is one organization. Everyone who signs in works in it, and every connection, pipeline, role, alert channel and API key belongs to it. Its name shows in the sidebar, and an admin renames it under **Organization**. There is nothing to create or switch between. Separate companies or teams that must not see each other's work run separate deployments.
+An organization holds its own users, roles, connections, pipelines, runs, alert channels, API keys, cloud credentials and audit log. Nothing in one organization is visible from another. A deployment starts with one and can hold several, for example one per environment or business unit.
+
+- **Belonging to several.** A user has one account, with one email and one password, and a role in each organization they belong to. Someone in one organization goes straight to it when they sign in. Someone in several chooses one first, and switches later from the account menu at the foot of the sidebar. A switch opens the other organization's Overview.
+- **Creating one.** **New organization**, in the account menu, creates an empty organization and makes you its Admin. It needs the permission to create organizations, which Admin holds and a custom role can be given. An API key can never hold it. An organization's name is unique in the deployment, whatever its case. Nothing deletes an organization.
+- **Adding people.** You add a user to the organization you are in, under **Users**. An email that already has an account in the deployment joins with the role you choose and keeps its own password. Deleting a user removes them from this organization only, and deletes the account when it belongs to no other.
+- **Renaming.** The name shows in the sidebar and in the list people choose from. Whoever holds the permission renames it under **Organization**.
+- **What organizations share.** One scheduler and one pool of workers run every organization's pipelines, single sign-on is one provider for the deployment, and the `FERRYMAN_*` settings apply to all. Companies that must not learn of each other should still run separate deployments: an admin adding a user learns whether an email already has an account, and creating an organization tells whether a name is taken.
 
 **Cloud credentials** are the organization's sign-ins to Azure and AWS. You set them up once under **Organization**, and connections can then sign in with one instead of a database password. A Postgres, Azure SQL, Azure Blob Storage or Azure Cosmos DB connection can sign in with one (**Sign in with: Cloud credential**). Azure Database for PostgreSQL, Azure SQL, Blob Storage and Cosmos DB sign in through Microsoft Entra, and RDS or Aurora PostgreSQL through IAM database authentication. [Cloud sign-in](./cloud-sign-in.md) covers setting up each cloud and checking it end to end.
 
@@ -233,15 +238,23 @@ A deployment is one organization. Everyone who signs in works in it, and every c
 
 ## Users, roles and the audit log
 
-Two roles are built in. **Admin** may do everything. **Member** may view, create, edit and operate pipelines, view and use connections, and view runs. Admins can define **custom roles** from individual permissions (the role editor shows each in plain words) and give them to users. You can delete a custom role once no user has it and no connection or cloud credential is restricted to it. You can't grant a permission you don't hold. You also can't reset the password of, change the role of or delete a user whose role allows more than yours.
+Two roles are built in. **Admin** may do everything. **Member** may view, create, edit and operate pipelines, view and use connections, and view runs. Admins can define **custom roles** from individual permissions (the role editor shows each in plain words) and give them to users. You can delete a custom role once no user has it. You can't grant a permission you don't hold, and only an Admin can make someone an Admin or reset the password of, change the role of or delete one. You also can't reset the password of, change the role of or delete a user whose role allows more than yours. A password belongs to the account in every organization it is in, so you can reset the password of someone who belongs to other organizations only when you are in each of them too, with a role there that allows at least as much as theirs.
 
-With [single sign-on](./deployment.md#single-sign-on) set up, the sign-in page offers the organization's identity provider, and a user signs in there when their email matches. You still add a user here first, with a role and a password. If the deployment allows password sign-in for only a few accounts, everyone else's password is kept, but they can't sign in with it. The audit log's sign-in events say which way each was made (`method: sso` or `method: password`).
+### Teams
 
-Anyone signed in can change their own password with **Change password**, under their email at the foot of the sidebar. It asks for the current password. It then signs you out everywhere, this session included, and you sign in again with the new password. Wrong current passwords count toward the sign-in limit below. An admin can't reset their own password from the Users page, because that page doesn't ask for the current one.
+A role says what someone may do. A **team** says to which connections. **Teams**, under Access, lists the organization's teams. A team has a name, a description and members, and a user can be in several. A team does nothing by itself: it starts to matter when you restrict a [connection](#connections) or a [cloud credential](#organization) to it. From then on only admins and the team's members can use that connection, and change or run the pipelines on it. What a member may do there is still their role's: a team never adds a permission.
+
+Because joining a team hands over everything restricted to it, only an admin or someone already in the team can add a member, themselves included. Anyone who may edit teams can take a member out. For the same reason you can't reset the password of, change the role of or delete a user who is in a team you are not in, unless you are an admin. A team can be deleted once no connection or cloud credential is restricted to it. Someone removed from the organization leaves its teams.
+
+Seeing and managing teams are permissions of their own (`teams:view`, `teams:create`, `teams:update`, `teams:delete`), which Admin has and which a custom role can be given. An API key is never in a team: it uses a restricted connection only when the key lists it.
+
+With [single sign-on](./deployment.md#single-sign-on) set up, the sign-in page offers the organization's identity provider, and a user signs in there when their email matches. You still add a user here first, with a role and a password. If the deployment allows password sign-in for only a few accounts, everyone else's password is kept, but they can't sign in with it. The audit log's sign-in events say which way each was made (a password, single sign-on, or a switch from another organization), and are recorded in the organization that was entered.
+
+Anyone signed in can change their own password with **Change password**, in the account menu that opens from their email at the foot of the sidebar. It asks for the current password. It then signs you out everywhere, this session included, and you sign in again with the new password. Wrong current passwords count toward the sign-in limit below. An admin can't reset their own password from the Users page, because that page doesn't ask for the current one.
 
 Resetting a user's password signs them out everywhere. The API keys a user created keep working after you delete the user or reset their password. Both dialogs name those keys and link to them.
 
-The **audit log** records who did what to which object: sign-ins, and every change to connections, pipelines, runs, users, roles, alert channels, API keys, cloud credentials and the organization's name. Updates record which fields changed, never their values. Reads and failed sign-ins are not recorded. You can filter it by area, by who acted and by a range of days. A pipeline, connection or role that still exists is linked to its page. **Download CSV** saves every event the filters match (the newest 10,000 at most; narrow the dates for more).
+The **audit log** records who did what to which object: sign-ins, and every change to connections, pipelines, runs, users, roles, teams, alert channels, API keys, cloud credentials and the organization's name. Updates record which fields changed, never their values; a team's also records who joined and who left. Reads and failed sign-ins are not recorded. You can filter it by area, by who acted and by a range of days. A pipeline, connection, role or team that still exists is linked to its page. **Download CSV** saves every event the filters match (the newest 10,000 at most; narrow the dates for more).
 
 You sign in with an email and password. An email's case and surrounding spaces don't matter: `Ann@Example.com` and `ann@example.com` are one user. After 5 failed attempts for one email from one address, further attempts are refused for 15 minutes.
 

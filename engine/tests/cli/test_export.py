@@ -59,17 +59,18 @@ def _by_name(found: list[Document], kind: str) -> dict[str, Document]:
 def deployment(client, user):
     # What the app would have made, as the admin.
     login(client, user)
-    role = _made(client.post("/roles", json={"name": "Analysts", "permissions": ["pipelines:view", "runs:view"]}))
+    analysts = _made(client.post("/teams", json={"name": "Analysts"}))
+    member = _made(client.post("/teams", json={"name": "Member"}))
     credential = _made(
         client.post(
             "/cloud-credentials",
             json={"name": "entra", "provider": "azure", "settings": AZURE, "secret": "cloud-secret"},
         )
     )
-    crm = _connection(client, "crm", max_concurrent_runs=4, access_roles=["MEMBER", role["id"]])
+    crm = _connection(client, "crm", max_concurrent_runs=4, access_teams=[member["id"], analysts["id"]])
     warehouse = _connection(client, "warehouse", roles=("destination",), config={**PG, "dbname": "dw", "port": 5433})
     both = _connection(
-        client, "both ways", roles=("source", "destination"), config={**PG, "dbname": "ops"}, access_roles=[]
+        client, "both ways", roles=("source", "destination"), config={**PG, "dbname": "ops"}, access_teams=[]
     )
     _connection(
         client,
@@ -96,7 +97,7 @@ def deployment(client, user):
         acknowledged_data_loss=[LOSS],
     )
     _made(client.post(f"/pipelines/{refunds['id']}/disable"))
-    return {"crm": crm, "warehouse": warehouse, "both": both, "refunds": refunds, "role": role}
+    return {"crm": crm, "warehouse": warehouse, "both": both, "refunds": refunds, "member": member}
 
 
 def test_what_is_exported_is_read_back_as_the_same_documents(api, deployment, tmp_path):
@@ -134,13 +135,13 @@ def test_a_connection_is_written_as_its_create_body_with_names(api, deployment):
             "roles": ["source"],
             "connector": "postgres",
             "config": {"host": "db.internal", "dbname": "app", "user": "reader", "password": {"env": "CRM__PASSWORD"}},
-            "access_roles": ["Analysts", "Member"],
+            "access_teams": ["Analysts", "Member"],
             "max_concurrent_runs": 4,
         },
     )
-    assert connections["both ways"].spec["access_roles"] == []
+    assert connections["both ways"].spec["access_teams"] == []
     assert re.fullmatch(r"BOTH_WAYS_PASSWORD_[0-9A-F]{16}", connections["both ways"].spec["config"]["password"]["env"])
-    assert "access_roles" not in connections["warehouse"].spec
+    assert "access_teams" not in connections["warehouse"].spec
     assert "max_concurrent_runs" not in connections["warehouse"].spec
 
 
@@ -206,16 +207,16 @@ def test_a_pipeline_s_own_settings_are_written(api, deployment):
     assert refunds["acknowledged_data_loss"] == [LOSS]
 
 
-def test_a_role_that_no_longer_exists_is_left_out(api, deployment, api_engine):
+def test_a_team_that_no_longer_exists_is_left_out(api, deployment, api_engine):
     gone = str(uuid.uuid4())
     with Session(api_engine) as session:
         session.execute(
             sa.update(Connection)
             .where(Connection.id == uuid.UUID(deployment["crm"]["id"]))
-            .values(access_roles=["MEMBER", gone])
+            .values(access_teams=[deployment["member"]["id"], gone])
         )
         session.commit()
-    assert _by_name(documents(api), "Connection")["crm"].spec["access_roles"] == ["Member"]
+    assert _by_name(documents(api), "Connection")["crm"].spec["access_teams"] == ["Member"]
 
 
 def test_a_variable_is_named_for_its_connection_and_setting(api, client):
@@ -284,9 +285,9 @@ def test_a_variable_is_never_one_the_command_or_the_server_reads(connection):
 
 def test_a_connection_the_key_may_not_use_is_still_exported(api_as, client, tmp_path):
     api = api_as(["connections:view", "pipelines:view", "runs:view"])
-    _connection(client, "admins only", access_roles=[])
+    _connection(client, "admins only", access_teams=[])
     (only,) = documents(api)
-    assert (only.name, only.spec["access_roles"]) == ("admins only", [])
+    assert (only.name, only.spec["access_teams"]) == ("admins only", [])
 
 
 def test_a_key_that_may_not_see_connections_is_refused_in_the_api_s_words(api_as):

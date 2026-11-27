@@ -21,7 +21,7 @@ class ApiKey(Base):
     # sha256 of the whole key: it is 256 random bits, so a slow hash would add only request time.
     secret_hash: Mapped[str] = mapped_column(sa.String(64), nullable=False, unique=True)
     permissions: Mapped[list] = mapped_column(sa.JSON, nullable=False)
-    # The restricted connections (access_roles set) this key may use; it has no role to match.
+    # The restricted connections (access_teams set) this key may use; it is in no team.
     connection_ids: Mapped[list | None] = mapped_column(sa.JSON(none_as_null=True), nullable=True)
     # The client addresses and ranges the key may be used from; empty or NULL means any.
     allowed_ips: Mapped[list | None] = mapped_column(sa.JSON(none_as_null=True), nullable=True)

@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react'
 import {
   api,
-  type AccessRole,
+  type AccessTeam,
   type Connection,
   type ConnectionCredential,
   type ConnectionRole,
@@ -18,6 +18,7 @@ import ConnectorIcon from './ConnectorIcon'
 import FieldHelp from './FieldHelp'
 import Segmented, { SEGMENTED_MAX } from './Segmented'
 import Select from './Select'
+import { NO_TEAMS } from '../lib/teams'
 import ErrorText from './ErrorText'
 import BusyLabel from './BusyLabel'
 
@@ -106,9 +107,9 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
   const [busy, setBusy] = useState(false)
   const [initDone, setInitDone] = useState(false)
   // Who may use the connection's credentials: everyone with connections:use (null), or admins
-  // and the roles ticked.
-  const [restricted, setRestricted] = useState(existing?.access_roles != null)
-  const [accessRoles, setAccessRoles] = useState<string[]>(existing?.access_roles ?? [])
+  // and the teams ticked.
+  const [restricted, setRestricted] = useState(existing?.access_teams != null)
+  const [accessTeams, setAccessTeams] = useState<string[]>(existing?.access_teams ?? [])
   // The limit on runs at once, as typed: empty is no limit.
   const [runLimit, setRunLimit] = useState(
     existing?.max_concurrent_runs != null ? String(existing.max_concurrent_runs) : '',
@@ -118,8 +119,8 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
   const [runLimitUnread, setRunLimitUnread] = useState(false)
   const runLimitHintId = useId()
   const runLimitErrorId = useId()
-  const [roleOptions, setRoleOptions] = useState<AccessRole[] | null>(null)
-  const [roleOptionsError, setRoleOptionsError] = useState<string | null>(null)
+  const [teamOptions, setTeamOptions] = useState<AccessTeam[] | null>(null)
+  const [teamOptionsError, setTeamOptionsError] = useState<string | null>(null)
   // A password, or one of the organization's cloud credentials, for a connector that can take
   // one. Only a choice the user made is state; otherwise it is what the connection has.
   const [signInEdit, setSignInEdit] = useState<SignIn | null>(null)
@@ -130,9 +131,9 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
   useEffect(() => {
     let live = true
     api
-      .accessRoles()
-      .then((options) => live && setRoleOptions(options))
-      .catch((e) => live && setRoleOptionsError(e instanceof Error ? e.message : 'Could not load roles'))
+      .accessTeams()
+      .then((options) => live && setTeamOptions(options))
+      .catch((e) => live && setTeamOptionsError(e instanceof Error ? e.message : 'Could not load teams'))
     return () => {
       live = false
     }
@@ -208,8 +209,8 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
     setName(existing.name)
     setConfig(cfg)
     setInitialConfig(cfg)
-    setRestricted(existing.access_roles != null)
-    setAccessRoles(existing.access_roles ?? [])
+    setRestricted(existing.access_teams != null)
+    setAccessTeams(existing.access_teams ?? [])
     setRunLimit(existing.max_concurrent_runs != null ? String(existing.max_concurrent_runs) : '')
     setInitDone(true)
     /* eslint-enable react-hooks/set-state-in-effect */
@@ -296,13 +297,13 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
       if (raw === undefined || raw === '') continue
       built[key] = prop.type === 'integer' || prop.type === 'number' ? Number(raw) : raw
     }
-    const access_roles = restricted ? accessRoles : null
+    const access_teams = restricted ? accessTeams : null
     const max_concurrent_runs = runLimit === '' ? null : Number(runLimit)
     const signInWith = offersCloud ? { cloud_credential_id: byCloud ? credentialId : null } : {}
     try {
       const roles = ROLES_OF[role]
       if (editing && existing) {
-        const body = { name, roles, config: built, access_roles, max_concurrent_runs, ...signInWith }
+        const body = { name, roles, config: built, access_teams, max_concurrent_runs, ...signInWith }
         // A change that moves pipelines restarts them from the beginning: the server says which,
         // and the save waits for a confirmation that names them. The save sends the pipelines
         // confirmed (none, here), so one that would restart others is refused, not done.
@@ -311,7 +312,7 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
         setChecking({ body, restarted: preview.restarted })
       } else {
         setChecking({
-          body: { name, roles, config: built, access_roles, max_concurrent_runs, ...signInWith },
+          body: { name, roles, config: built, access_teams, max_concurrent_runs, ...signInWith },
           restarted: [],
         })
       }
@@ -753,24 +754,24 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
                   onChange={() => setRestricted(true)}
                 />
                 <span>
-                  <span className="t">Admins and the roles ticked</span>
+                  <span className="t">Admins and the teams ticked</span>
                   <span className="d">
-                    Everyone else still sees it and can run the pipelines already on it, but can't use its
-                    credentials.
+                    Everyone else still sees it and the pipelines on it, but can't use it, or change or run
+                    those pipelines.
                   </span>
                 </span>
               </label>
             </div>
             {restricted && (
-              <div className="access-roles" role="group" aria-label="Roles that can use it">
-                {roleOptionsError && <ErrorText>{roleOptionsError}</ErrorText>}
-                {roleOptions?.map((option) => (
+              <div className="access-teams" role="group" aria-label="Teams that can use it">
+                {teamOptionsError && <ErrorText>{teamOptionsError}</ErrorText>}
+                {teamOptions?.map((option) => (
                   <label key={option.key} className="perm">
                     <input
                       type="checkbox"
-                      checked={accessRoles.includes(option.key)}
+                      checked={accessTeams.includes(option.key)}
                       onChange={(e) =>
-                        setAccessRoles((current) =>
+                        setAccessTeams((current) =>
                           e.target.checked
                             ? [...current, option.key]
                             : current.filter((k) => k !== option.key),
@@ -780,8 +781,10 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
                     {option.name}
                   </label>
                 ))}
-                {roleOptions && accessRoles.length === 0 && (
-                  <span className="muted small">With none ticked, only admins can use it.</span>
+                {teamOptions && accessTeams.length === 0 && (
+                  <span className="muted small">
+                    With none ticked, only admins can use it.{teamOptions.length === 0 && ` ${NO_TEAMS}`}
+                  </span>
                 )}
               </div>
             )}

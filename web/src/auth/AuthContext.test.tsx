@@ -2,7 +2,7 @@ import { act, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AuthProvider, useAuth } from './AuthContext'
 import contract from './permissions.contract.json'
-import { api, ApiError, type User } from '../api/client'
+import { api, ApiError, type Account, type User } from '../api/client'
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -13,6 +13,7 @@ const admin: User = {
   role: 'ADMIN',
   role_name: 'ADMIN',
   tenant_name: 'Acme',
+  organizations: [],
   permissions: contract.roles.ADMIN,
   version: '0.0.0',
 }
@@ -32,6 +33,7 @@ function Probe() {
       <span data-testid="loading">{String(auth.loading)}</span>
       <span data-testid="user">{auth.user?.email ?? 'anonymous'}</span>
       <span data-testid="reason">{auth.signedOutReason ?? ''}</span>
+      <span data-testid="choosing">{auth.choosing?.map((o) => o.name).join(',') ?? 'no'}</span>
     </div>
   )
 }
@@ -42,6 +44,59 @@ const renderAuth = () =>
       <Probe />
     </AuthProvider>,
   )
+
+// Signed in, in two organizations, and in neither yet.
+const undecided: Account = {
+  ...admin,
+  tenant_id: null,
+  tenant_name: null,
+  role: null,
+  role_name: null,
+  permissions: [],
+  organizations: [
+    { id: 't1', name: 'Acme' },
+    { id: 't2', name: 'Harbor' },
+  ],
+}
+
+describe('AuthProvider organizations', () => {
+  it('holds someone in several organizations as no user until they choose one', async () => {
+    vi.spyOn(api, 'me').mockResolvedValue(undecided)
+    const choose = vi.spyOn(api, 'chooseOrganization').mockResolvedValue({ ...admin, tenant_name: 'Harbor' })
+    renderAuth()
+    await waitFor(() => expect(screen.getByTestId('choosing')).toHaveTextContent('Acme,Harbor'))
+    expect(screen.getByTestId('user')).toHaveTextContent('anonymous')
+
+    await act(() => ctx.chooseOrganization('t2'))
+    expect(choose).toHaveBeenCalledWith('t2')
+    expect(screen.getByTestId('user')).toHaveTextContent('a@b.com')
+    expect(screen.getByTestId('choosing')).toHaveTextContent('no')
+  })
+
+  it('says a session ended when a 401 arrives before a choice was made', async () => {
+    // Through the real client: its 401 handler is what ends the session, picker included.
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce({ ok: true, status: 200, json: async () => undecided } as Response)
+        .mockResolvedValue({
+          ok: false,
+          status: 401,
+          statusText: 'Unauthorized',
+          headers: new Headers(),
+          json: async () => ({ detail: 'Not authenticated' }),
+        } as Response),
+    )
+    renderAuth()
+    await waitFor(() => expect(screen.getByTestId('choosing')).toHaveTextContent('Acme,Harbor'))
+    await act(() => ctx.chooseOrganization('t2').catch(() => {}))
+    expect(screen.getByTestId('choosing')).toHaveTextContent('no')
+    expect(screen.getByTestId('user')).toHaveTextContent('anonymous')
+    expect(screen.getByTestId('reason').textContent).toMatch(/session ended/)
+    vi.unstubAllGlobals()
+  })
+})
 
 describe('AuthProvider bootstrap', () => {
   it('adopts an existing session', async () => {
@@ -158,6 +213,34 @@ describe('AuthProvider session loss', () => {
     })
     expect(screen.getByTestId('user').textContent).toBe('anonymous')
     // UX-31: it dropped to a bare login screen with no word on why.
+    expect(screen.getByTestId('reason').textContent).toMatch(/session ended/)
+    vi.unstubAllGlobals()
+  })
+
+  it('signs the user out when the session ended by the time another organization was reported', async () => {
+    // The real client, not a mocked `api.me`: the 409 makes the page read /me again, and that
+    // read's 401 must end the session here, never leave the old organization's shell up.
+    const answer = (status: number, headers: Record<string, string>, detail: string) =>
+      ({
+        ok: false,
+        status,
+        statusText: '',
+        headers: new Headers(headers),
+        json: async () => ({ detail }),
+      }) as Response
+    const fetched = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => admin } as Response)
+      .mockResolvedValueOnce(answer(409, { 'X-Ferryman-Organization': 't2' }, 'In another organization.'))
+      .mockResolvedValue(answer(401, {}, 'Not authenticated'))
+    vi.stubGlobal('fetch', fetched)
+    renderAuth()
+    await waitFor(() => expect(screen.getByTestId('user').textContent).toBe('a@b.com'))
+    await act(async () => {
+      await api.listPipelines().catch(() => {})
+    })
+    await waitFor(() => expect(screen.getByTestId('user').textContent).toBe('anonymous'))
+    expect(fetched.mock.calls[2][0]).toMatch(/\/me$/)
     expect(screen.getByTestId('reason').textContent).toMatch(/session ended/)
     vi.unstubAllGlobals()
   })

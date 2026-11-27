@@ -3,12 +3,11 @@ import uuid
 import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-from tests.api.conftest import login
+from tests.api.conftest import login, new_user
 
 from ferryman.api.security import hash_password
 from ferryman.db.models.audit import AuditEvent
 from ferryman.db.models.tenant import Tenant
-from ferryman.db.models.user import User
 
 
 def _role(client, name="Operators", permissions=("pipelines:view", "runs:view"), **extra):
@@ -17,8 +16,8 @@ def _role(client, name="Operators", permissions=("pipelines:view", "runs:view"),
 
 def _add_user(api_engine, tenant, email, role_key, password="pw-12345678"):
     with Session(api_engine) as s:
-        u = User(
-            id=uuid.uuid4(),
+        u = new_user(
+            s,
             tenant_id=tenant.id,
             email=email,
             password_hash=hash_password(password),
@@ -114,9 +113,7 @@ def test_the_same_name_can_exist_in_another_tenant(client, user, new_client, api
         other = Tenant(id=uuid.uuid4(), name="other")
         s.add(other)
         s.flush()
-        s.add(
-            User(id=uuid.uuid4(), tenant_id=other.id, email="o@x.com", password_hash=hash_password("pw"), role="ADMIN")
-        )
+        new_user(s, tenant_id=other.id, email="o@x.com", password_hash=hash_password("pw"), role="ADMIN")
         s.commit()
     outsider = new_client()
     outsider.post("/auth/login", json={"email": "o@x.com", "password": "pw"})
@@ -131,9 +128,7 @@ def test_one_tenant_cannot_read_or_touch_anothers_role(client, user, new_client,
         other = Tenant(id=uuid.uuid4(), name="other")
         s.add(other)
         s.flush()
-        s.add(
-            User(id=uuid.uuid4(), tenant_id=other.id, email="o@x.com", password_hash=hash_password("pw"), role="ADMIN")
-        )
+        new_user(s, tenant_id=other.id, email="o@x.com", password_hash=hash_password("pw"), role="ADMIN")
         s.commit()
     outsider = new_client()
     outsider.post("/auth/login", json={"email": "o@x.com", "password": "pw"})
@@ -213,47 +208,6 @@ def test_a_role_in_use_cannot_be_deleted(client, user, api_engine, tenant):
     r = client.delete(f"/roles/{role['id']}")
     assert r.status_code == 409 and "2 users" in r.json()["detail"]
     assert client.get("/roles").json()[-1]["user_count"] == 2
-
-
-def test_a_role_a_connection_or_cloud_credential_is_restricted_to_cannot_be_deleted(client, user):
-    # #266: deleted, its id stayed in their access_roles, where no form could untick it.
-    login(client, user)
-    role = _role(client).json()
-    config = {"host": "h", "dbname": "d", "user": "u", "password": "p"}
-    conn = client.post(
-        "/connections",
-        json={
-            "name": "dw",
-            "roles": ["source"],
-            "connector": "postgres",
-            "config": config,
-            "access_roles": [role["id"], "MEMBER"],
-        },
-    ).json()
-    credential = client.post(
-        "/cloud-credentials",
-        json={
-            "name": "lake",
-            "provider": "azure",
-            "secret": "s3cret-value",
-            "access_roles": [role["id"]],
-            "settings": {
-                "directory_id": "11111111-2222-3333-4444-555555555555",
-                "client_id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
-            },
-        },
-    ).json()
-
-    r = client.delete(f"/roles/{role['id']}")
-
-    assert (r.status_code, r.json()["detail"]) == (
-        409,
-        "Restricted to this role: connection dw, cloud credential lake. Take the role off them first.",
-    )
-    client.patch(f"/connections/{conn['id']}", json={"name": "dw", "config": config, "access_roles": ["MEMBER"]})
-    assert "cloud credential lake" in client.delete(f"/roles/{role['id']}").json()["detail"]
-    client.patch(f"/cloud-credentials/{credential['id']}", json={"access_roles": []})
-    assert client.delete(f"/roles/{role['id']}").status_code == 204
 
 
 def test_an_unused_role_can_be_deleted(client, user):

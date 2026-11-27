@@ -57,7 +57,7 @@ def _restricted(name: str) -> SimpleNamespace:
         roles=["source"],
         connector="postgres",
         config={"host": "h", "dbname": name, "user": "u"},
-        access_roles=[],
+        access_teams=[],
         cloud_credential_id=None,
         max_concurrent_runs=None,
     )

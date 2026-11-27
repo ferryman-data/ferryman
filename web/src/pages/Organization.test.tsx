@@ -14,7 +14,7 @@ const credential = (over: Partial<CloudCredential> = {}): CloudCredential => ({
   name: 'prod-azure',
   provider: 'azure',
   settings: { directory_id: 'contoso.onmicrosoft.com', client_id: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee' },
-  access_roles: [],
+  access_teams: [],
   created_at: '2026-10-26T10:00:00Z',
   updated_at: '2026-10-26T10:00:00Z',
   ...over,
@@ -22,8 +22,8 @@ const credential = (over: Partial<CloudCredential> = {}): CloudCredential => ({
 
 const stubCredentials = (list: CloudCredential[] = []) => {
   vi.spyOn(api, 'listCloudCredentials').mockResolvedValue(list)
-  vi.spyOn(api, 'cloudCredentialAccessRoles').mockResolvedValue([
-    { key: 'MEMBER', name: 'Member' },
+  vi.spyOn(api, 'cloudCredentialAccessTeams').mockResolvedValue([
+    { key: 'team-1', name: 'Analysts' },
     { key: 'r1', name: 'Operators' },
   ])
 }
@@ -101,9 +101,9 @@ describe('Organization cloud credentials', () => {
         name: 'prod-aws',
         provider: 'aws',
         settings: { access_key_id: 'AKIAIOSFODNN7EXAMPLE', region: 'eu-west-1' },
-        access_roles: ['r1'],
+        access_teams: ['r1'],
       }),
-      credential({ id: 'c3', name: 'open', access_roles: null }),
+      credential({ id: 'c3', name: 'open', access_teams: null }),
     ])
     renderPage()
     const azure = (await screen.findByRole('link', { name: 'prod-azure' })).closest('tr')!
@@ -124,12 +124,12 @@ describe('Organization cloud credentials', () => {
     )
   })
 
-  it('says when the role names could not be read, rather than showing ids silently', async () => {
+  it('says when the team names could not be read, rather than showing ids silently', async () => {
     // #143: the fetch was .catch(() => {}).
     signInAs('ADMIN')
-    vi.spyOn(api, 'cloudCredentialAccessRoles').mockRejectedValue(new ApiError(500, 'boom'))
+    vi.spyOn(api, 'cloudCredentialAccessTeams').mockRejectedValue(new ApiError(500, 'boom'))
     renderPage()
-    expect(await screen.findByText(/the role names/)).toHaveClass('error')
+    expect(await screen.findByText(/the team names/)).toHaveClass('error')
   })
 
   it('puts New cloud credential by the credentials, not above the name form', async () => {

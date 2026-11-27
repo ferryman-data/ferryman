@@ -7,8 +7,8 @@ import { ToastProvider } from '../toast/ToastContext'
 
 afterEach(() => vi.restoreAllMocks())
 beforeEach(() => {
-  vi.spyOn(api, 'cloudCredentialAccessRoles').mockResolvedValue([
-    { key: 'MEMBER', name: 'Member' },
+  vi.spyOn(api, 'cloudCredentialAccessTeams').mockResolvedValue([
+    { key: 'team-1', name: 'Analysts' },
     { key: 'r1', name: 'Operators' },
   ])
 })
@@ -19,7 +19,7 @@ const existing = (over: Partial<CloudCredential> = {}): CloudCredential => ({
   name: 'prod-azure',
   provider: 'azure',
   settings: AZURE,
-  access_roles: [],
+  access_teams: [],
   created_at: '2026-10-26T10:00:00Z',
   updated_at: '2026-10-26T10:00:00Z',
   ...over,
@@ -49,7 +49,7 @@ describe('CloudCredentialForm', () => {
     type('Directory (tenant) ID', AZURE.directory_id)
     type('Application (client) ID', AZURE.client_id)
     type('Client secret', 's3cret')
-    expect(screen.getByRole('radio', { name: /Admins and the roles ticked/ })).toBeChecked()
+    expect(screen.getByRole('radio', { name: /Admins and the teams ticked/ })).toBeChecked()
     expect(await screen.findByText('With none ticked, only admins can use it.')).toBeInTheDocument()
     fireEvent.click(save)
     await waitFor(() =>
@@ -58,7 +58,7 @@ describe('CloudCredentialForm', () => {
         provider: 'azure',
         settings: AZURE,
         secret: 's3cret',
-        access_roles: [],
+        access_teams: [],
       }),
     )
     await waitFor(() => expect(onDone).toHaveBeenCalled())
@@ -82,18 +82,18 @@ describe('CloudCredentialForm', () => {
         provider: 'aws',
         settings: { access_key_id: 'AKIAIOSFODNN7EXAMPLE', region: 'eu-west-1', role_arn: '' },
         secret: 'aws-secret',
-        access_roles: ['r1'],
+        access_teams: ['r1'],
       }),
     )
   })
 
   // After both radios, the boxes read as part of "Everyone who can create connections".
-  it('lists the roles under the choice they belong to', async () => {
+  it('lists the teams under the choice they belong to', async () => {
     signInAs('ADMIN')
     renderForm()
-    const restricted = screen.getByRole('radio', { name: /Admins and the roles ticked/ })
+    const restricted = screen.getByRole('radio', { name: /Admins and the teams ticked/ })
     const everyone = screen.getByRole('radio', { name: /Everyone who can create connections/ })
-    const roles = await screen.findByRole('group', { name: 'Roles that can use it' })
+    const roles = await screen.findByRole('group', { name: 'Teams that can use it' })
     expect(restricted.compareDocumentPosition(roles) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(roles.compareDocumentPosition(everyone) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
@@ -108,7 +108,7 @@ describe('CloudCredentialForm', () => {
     type('Client secret', 's3cret')
     fireEvent.click(screen.getByRole('radio', { name: /Everyone who can create connections/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Add credential' }))
-    await waitFor(() => expect(create).toHaveBeenCalledWith(expect.objectContaining({ access_roles: null })))
+    await waitFor(() => expect(create).toHaveBeenCalledWith(expect.objectContaining({ access_teams: null })))
   })
 
   it('keeps the stored secret on edit', async () => {
@@ -121,7 +121,7 @@ describe('CloudCredentialForm', () => {
     type('Name', 'renamed')
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
     await waitFor(() =>
-      expect(update).toHaveBeenCalledWith('c1', { name: 'renamed', settings: AZURE, access_roles: [] }),
+      expect(update).toHaveBeenCalledWith('c1', { name: 'renamed', settings: AZURE, access_teams: [] }),
     )
   })
 

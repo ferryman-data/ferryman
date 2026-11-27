@@ -45,10 +45,10 @@ def documents(api: Api) -> list[Document]:
 
 def snapshot(api: Api) -> list[tuple[Document, dict]]:
     # Each object as its document, beside the API's own answer for it (its id, its stored config).
-    roles = {role["key"]: role["name"] for role in api.get_list("connections/access-roles")}
+    teams = {team["key"]: team["name"] for team in api.get_list("connections/access-teams")}
     connections = _by_name(api.get_list("connections"))
     secrets = {row["name"]: _secrets(row) for row in connections}
-    found = [(_connection(row, roles, secrets[row["name"]]), row) for row in connections]
+    found = [(_connection(row, teams, secrets[row["name"]]), row) for row in connections]
     names = {row["id"]: row["name"] for row in connections}
     return found + [(_pipeline(row, names), row) for row in _by_name(api.get_list("pipelines"))]
 
@@ -88,15 +88,15 @@ def _variable(connection: str, setting: str) -> str:
     return f"{name}_{_mark(connection, setting)}"
 
 
-def _connection(row: dict, roles: dict[str, str], secrets: list[str]) -> Document:
+def _connection(row: dict, teams: dict[str, str], secrets: list[str]) -> Document:
     spec: dict = {"roles": row["roles"], "connector": row["connector"]}
     spec["config"] = {
         key: {"env": _variable(row["name"], key)} if key in secrets else value for key, value in row["config"].items()
     }
-    if row["access_roles"] is not None:
-        # A role deleted since is left out, as a save leaves it out (check_access_roles). By name,
+    if row["access_teams"] is not None:
+        # A team deleted since is left out, as a save leaves it out (check_access_teams). By name,
         # since the API keeps them in the order of ids, which another deployment's are not.
-        spec["access_roles"] = sorted(roles[key] for key in row["access_roles"] if key in roles)
+        spec["access_teams"] = sorted(teams[key] for key in row["access_teams"] if key in teams)
     if row["cloud_credential"] is not None:
         spec["cloud_credential"] = row["cloud_credential"]["name"]
     if row["max_concurrent_runs"] is not None:
