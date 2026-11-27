@@ -4,11 +4,13 @@ from fastapi import HTTPException
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 
-from ferryman.api import roles
+from ferryman.api import roles, teams
 from ferryman.api.membership import Member, member_of, members
+from ferryman.api.principal import team_ids_of
 from ferryman.api.security import hash_password
 from ferryman.db.models.membership import Membership
 from ferryman.db.models.user import User
+from ferryman.enums import UserRole
 
 
 def _serialize(db, m: Member) -> dict:
@@ -34,7 +36,13 @@ def _not_more_powerful(session, actor: Member, target: Member) -> None:
     # someone whose role allows no more than their own.
     if not roles.permissions_of(session, target) <= roles.permissions_of(session, actor):
         raise HTTPException(status_code=403, detail="You can't change a user whose role allows more than yours")
-    roles.reaches_no_further(session, actor, target.role)
+    # A team is a grant of every connection and cloud credential restricted to it, which no
+    # permission shows: taking over an account in one would use credentials the actor was
+    # refused. Admin is in every team's list.
+    if actor.role != UserRole.ADMIN.value and not team_ids_of(session, target.id, target.tenant_id) <= team_ids_of(
+        session, actor.id, actor.tenant_id
+    ):
+        raise HTTPException(status_code=403, detail="You can't change a user who is in a team you are not in")
 
 
 def _not_more_powerful_anywhere(session, actor: Member, target: Member) -> None:
@@ -126,6 +134,7 @@ def delete_user(session, tenant_id, user_id, actor: Member) -> None:
     if target.id == actor.id:
         raise HTTPException(status_code=409, detail="You cannot delete yourself")
     _not_more_powerful(session, actor, target)
+    teams.leave_all(session, tenant_id, target.id)
     session.execute(delete(Membership).where(Membership.user_id == target.id, Membership.tenant_id == tenant_id))
     left = session.scalar(select(func.count()).select_from(Membership).where(Membership.user_id == target.id))
     if not left:

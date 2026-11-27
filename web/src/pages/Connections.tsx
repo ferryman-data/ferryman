@@ -170,7 +170,7 @@ export default function Connections() {
                         {c.status && c.status !== 'ACTIVE' && (
                           <span className={pipelineStatusClass(c.status)}>{statusLabel(c.status)}</span>
                         )}
-                        {c.access_roles !== null && (
+                        {c.access_teams !== null && (
                           <span className="tag word restricted-tag">Restricted</span>
                         )}
                         {c.max_concurrent_runs != null && (
@@ -280,9 +280,10 @@ export default function Connections() {
         />
       </div>
       {/* Said once under the table: a tag can't take focus, so a tip on it reached only the mouse. */}
-      {(connections ?? []).some((c) => c.access_roles !== null) && (
+      {(connections ?? []).some((c) => c.access_teams !== null) && (
         <p className="muted small">
-          Restricted: only admins and the roles chosen for it can use the connection.
+          Restricted: only admins and the teams chosen for it can use the connection, or change or run its
+          pipelines.
         </p>
       )}
       {(connections ?? []).some((c) => c.max_concurrent_runs != null) && (

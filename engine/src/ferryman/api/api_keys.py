@@ -185,7 +185,7 @@ def _clean_connections(db, actor: Principal, connection_ids) -> list[str]:
 
 def _usable(db, actor: Principal, conn_id) -> bool:
     row = db.get(Connection, uuid.UUID(str(conn_id)))
-    return row is not None and row.tenant_id == actor.tenant_id and can_use(actor, row.id, row.access_roles)
+    return row is not None and row.tenant_id == actor.tenant_id and can_use(actor, row.id, row.access_teams)
 
 
 def _clean_ips(entries) -> list[str]:

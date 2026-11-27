@@ -6,7 +6,7 @@ Ferryman copies tables between databases on a schedule. You describe a **pipelin
 - **Safe to retry.** Delivery is at-least-once, and every write is idempotent on the table's primary key, so a retry never produces duplicate rows.
 - **No broker.** The job queue lives in the control-plane Postgres database, so you don't run Celery, Redis or a message broker.
 - **Monitored.** Runs update live in the UI. Failures and missed SLAs go to Slack or any webhook, and every process exports Prometheus metrics.
-- **Organizations, with access control.** A deployment holds one organization or several, each with its own users, connections and pipelines. Built-in and custom roles control permissions. There is an audit log, and API keys for automation. Ferryman stores connection passwords and webhook URLs encrypted (Fernet), and the API never returns them.
+- **Organizations, with access control.** A deployment holds one organization or several, each with its own users, connections and pipelines. Built-in and custom roles control permissions, and teams control who can use which connections. There is an audit log, and API keys for automation. Ferryman stores connection passwords and webhook URLs encrypted (Fernet), and the API never returns them.
 
 ![The Overview page: record totals, run outcomes and the most recent runs](./screenshots/overview.png)
 

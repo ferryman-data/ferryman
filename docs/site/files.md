@@ -152,7 +152,7 @@ No flag accepts a loss of data. You accept it with the `acknowledged_data_loss` 
 
 A key that lacks what a check needs still gets every difference, with a line saying what was not checked. If a key may not ask about a change, it may not make that change either.
 
-**Restricted connections.** A key may use a connection restricted to some roles in two cases. Either the key lists that connection, which you choose when you create the key, or the key itself created or restricted the connection. So a key can go on using a connection that `apply` creates with `access_roles`. A key can use only a [cloud credential](./cloud-sign-in.md) that is open to every role that can create connections.
+**Restricted connections.** A key may use a connection restricted to some teams in two cases. Either the key lists that connection, which you choose when you create the key, or the key itself created or restricted the connection. So a key can go on using a connection that `apply` creates with `access_teams`. A key can use only a [cloud credential](./cloud-sign-in.md) that is open to everyone who can create connections. The same holds for changing or running a pipeline: a key needs the use of both its connections.
 
 ## From staging to production
 
@@ -250,7 +250,7 @@ spec:
 
 - **A pipeline's `source` and `destination`** are connections' names.
 - **A connection's `cloud_credential`** is a [cloud credential](./cloud-sign-in.md)'s name.
-- **A connection's `access_roles`** are roles' names. If you leave it out, everyone who may use connections may use this one. An empty list means admins only.
+- **A connection's `access_teams`** are teams' names. The teams themselves are not in files: make them in the app first. If you leave it out, everyone who may use connections may use this one. An empty list means admins only.
 - **A secret** is never in a file. Where a connection has one (a password, a key, a token), the file names an environment variable instead: `password: { env: WAREHOUSE__PASSWORD }`. Export names the variable for the connection and the setting, with two underscores between them: `WAREHOUSE__PASSWORD` for the password of `warehouse`. If a connection's name is not lowercase words joined by single underscores (`Warehouse EU`), the variable gets a mark of its own on the end instead (`WAREHOUSE_EU_PASSWORD_3F9A01C2D47B55E0`). This is because two such names can give the same variable, and a variable must never pass from one connection to another, no matter which of them exist. You can rename a variable as you like.
 
 What a file leaves out:

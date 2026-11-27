@@ -1521,7 +1521,7 @@ def _with_cloud_credential(session, tenant, sc, fernet):
         name="prod",
         provider="azure",
         secret_id=secret.id,
-        access_roles=[],
+        access_teams=[],
         settings={"directory_id": "contoso.onmicrosoft.com", "client_id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"},
     )
     session.add(credential)

@@ -22,16 +22,15 @@ When you change where a connection points (another server, database, schema or c
 
 **Save changes** first asks which pipelines the change would restart. When there are any, it names them in a confirmation, with what moves for each. Ferryman saves nothing until you confirm. You can't cancel the restart this sets, because what the pipeline read so far came from the old place. Afterwards, **Restart from…** offers no run from before the move. A `FULL_LOAD` pipeline that you later switch to `INCREMENTAL`, `CDC` or `CHANGE_TRACKING` starts from the beginning too. Ferryman drops a CDC pipeline's replication slot on the old server. When it can't reach the old server, saving tells you which slot to drop there by hand.
 
-**Access** limits who can use a connection's credentials. By default, everyone who may use connections can. Once you restrict it, only admins and the roles you tick can:
+**Access** limits who can use a connection's credentials. By default, everyone who may use connections can. Once you restrict it, only admins and the members of the [teams](#teams) you tick can:
 
 - test it;
 - browse its schemas and tables;
 - edit or delete it;
 - build a pipeline on it;
-- change a pipeline's behavior on it;
-- drop its destination table when deleting a pipeline.
+- change, run, pause, resume, disable, enable, restart or delete a pipeline on it, or cancel one of its runs.
 
-Everyone still sees the connection in the list, marked **Restricted**. In the wizard it is shown but can't be picked. Anyone who may operate pipelines can still view, run, pause and restart the existing pipelines on it, because running a pipeline does only what was configured.
+A pipeline has two connections, and acting on it takes the use of both. Everyone still sees the connection in the list, marked **Restricted**, and sees its pipelines and their runs. Someone outside its teams finds those pipelines marked **Restricted** too, with no actions on them. In the wizard the connection is shown but can't be picked. The schedule goes on running a restricted pipeline as before: the restriction is on people and API keys, not on the scheduler.
 
 **Runs at once** limits how many runs use a connection at one time. Use it for a server that shouldn't carry every worker's load at once. It counts the runs a worker has started that read or write through the connection. A pipeline that does both through one connection counts once. Leave it empty for no limit, which is what every connection has until you set one. The limit belongs to the connection, so two connections to one server each have their own. A run that the limit holds back stays queued and says what it is waiting on, and the workers take other pipelines' runs in the meantime. Lowering the limit doesn't stop a run that is already going. It applies from the next run to start.
 
@@ -239,7 +238,15 @@ An organization holds its own users, roles, connections, pipelines, runs, alert 
 
 ## Users, roles and the audit log
 
-Two roles are built in. **Admin** may do everything. **Member** may view, create, edit and operate pipelines, view and use connections, and view runs. Admins can define **custom roles** from individual permissions (the role editor shows each in plain words) and give them to users. You can delete a custom role once no user has it and no connection or cloud credential is restricted to it. You can't grant a permission you don't hold. You also can't reset the password of, change the role of or delete a user whose role allows more than yours. A password belongs to the account in every organization it is in, so you can reset the password of someone who belongs to other organizations only when you are in each of them too, with a role there that allows at least as much as theirs.
+Two roles are built in. **Admin** may do everything. **Member** may view, create, edit and operate pipelines, view and use connections, and view runs. Admins can define **custom roles** from individual permissions (the role editor shows each in plain words) and give them to users. You can delete a custom role once no user has it. You can't grant a permission you don't hold. You also can't reset the password of, change the role of or delete a user whose role allows more than yours. A password belongs to the account in every organization it is in, so you can reset the password of someone who belongs to other organizations only when you are in each of them too, with a role there that allows at least as much as theirs.
+
+### Teams
+
+A role says what someone may do. A **team** says to which connections. **Teams**, under Access, lists the organization's teams. A team has a name, a description and members, and a user can be in several. A team does nothing by itself: it starts to matter when you restrict a [connection](#connections) or a [cloud credential](#organization) to it. From then on only admins and the team's members can use that connection, and change or run the pipelines on it. What a member may do there is still their role's: a team never adds a permission.
+
+Because joining a team hands over everything restricted to it, only an admin or someone already in the team can add a member, themselves included. Anyone who may edit teams can take a member out. For the same reason you can't reset the password of, change the role of or delete a user who is in a team you are not in, unless you are an admin. A team can be deleted once no connection or cloud credential is restricted to it. Someone removed from the organization leaves its teams.
+
+Seeing and managing teams are permissions of their own (`teams:view`, `teams:create`, `teams:update`, `teams:delete`), which Admin has and which a custom role can be given. An API key is never in a team: it uses a restricted connection only when the key lists it.
 
 With [single sign-on](./deployment.md#single-sign-on) set up, the sign-in page offers the organization's identity provider, and a user signs in there when their email matches. You still add a user here first, with a role and a password. If the deployment allows password sign-in for only a few accounts, everyone else's password is kept, but they can't sign in with it. The audit log's sign-in events say which way each was made (a password, single sign-on, or a switch from another organization), and are recorded in the organization that was entered.
 
@@ -247,7 +254,7 @@ Anyone signed in can change their own password with **Change password**, in the 
 
 Resetting a user's password signs them out everywhere. The API keys a user created keep working after you delete the user or reset their password. Both dialogs name those keys and link to them.
 
-The **audit log** records who did what to which object: sign-ins, and every change to connections, pipelines, runs, users, roles, alert channels, API keys, cloud credentials and the organization's name. Updates record which fields changed, never their values. Reads and failed sign-ins are not recorded. You can filter it by area, by who acted and by a range of days. A pipeline, connection or role that still exists is linked to its page. **Download CSV** saves every event the filters match (the newest 10,000 at most; narrow the dates for more).
+The **audit log** records who did what to which object: sign-ins, and every change to connections, pipelines, runs, users, roles, teams, alert channels, API keys, cloud credentials and the organization's name. Updates record which fields changed, never their values; a team's also records who joined and who left. Reads and failed sign-ins are not recorded. You can filter it by area, by who acted and by a range of days. A pipeline, connection, role or team that still exists is linked to its page. **Download CSV** saves every event the filters match (the newest 10,000 at most; narrow the dates for more).
 
 You sign in with an email and password. An email's case and surrounding spaces don't matter: `Ann@Example.com` and `ann@example.com` are one user. After 5 failed attempts for one email from one address, further attempts are refused for 15 minutes.
 

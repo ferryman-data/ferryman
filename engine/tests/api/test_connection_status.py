@@ -218,7 +218,7 @@ def test_using_a_connection_or_operating_pipelines_does_not_allow_pausing_it(cli
 def test_a_restricted_connection_is_paused_only_by_someone_who_may_use_it(client, new_client, user, member):
     # As any other edit of it: the permission, and the connection's own access.
     login(client, user)
-    conn = client.post("/connections", json={**_PG, "access_roles": []}).json()
+    conn = client.post("/connections", json={**_PG, "access_teams": []}).json()
     as_member = new_client()
     login(as_member, member)
 

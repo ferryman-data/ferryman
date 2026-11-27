@@ -29,6 +29,9 @@ const LABELS: Record<string, string> = {
   'role.create': 'Created role',
   'role.update': 'Edited role',
   'role.delete': 'Deleted role',
+  'team.create': 'Created team',
+  'team.update': 'Edited team',
+  'team.delete': 'Deleted team',
   'alert_channel.create': 'Added alert channel',
   'alert_channel.update': 'Edited alert channel',
   'alert_channel.delete': 'Deleted alert channel',
@@ -55,6 +58,7 @@ export const AUDIT_AREAS = [
   { value: 'run.', label: 'Runs' },
   { value: 'user.', label: 'Users' },
   { value: 'role.', label: 'Roles' },
+  { value: 'team.', label: 'Teams' },
   { value: 'alert_channel.', label: 'Alerts' },
   { value: 'api_key.', label: 'API keys' },
   { value: 'cloud_credential.', label: 'Cloud credentials' },
@@ -82,13 +86,14 @@ export function targetPage(event: AuditEvent): { to: string; needs: string } | n
   if (!event.target_id || event.target_exists !== true) return null
   if (event.target_type === 'pipeline')
     return { to: `/pipelines/${event.target_id}`, needs: 'pipelines:view' }
-  // A connection restricted to other roles has no edit page for this viewer, whatever their
+  // A connection restricted to other teams has no edit page for this viewer, whatever their
   // permissions: the server says so per connection (`target_usable`).
   if (event.target_type === 'connection')
     return event.target_usable === false
       ? null
       : { to: `/connections/${event.target_id}/edit`, needs: 'connections:update' }
   if (event.target_type === 'role') return { to: `/admin/roles/${event.target_id}`, needs: 'roles:view' }
+  if (event.target_type === 'team') return { to: `/admin/teams/${event.target_id}`, needs: 'teams:view' }
   return null
 }
 
@@ -130,7 +135,8 @@ const FIELD_WORDS: Record<string, string> = {
   retry_delay_seconds: 'retry delay',
   run_timeout_seconds: 'time limit',
   max_rows_per_run: 'rows per run',
-  access_roles: 'who can use it',
+  access_teams: 'who can use it',
+  member_ids: 'its members',
 }
 const ROLE_WORDS: Record<string, string> = { ADMIN: 'Admin', MEMBER: 'Member' }
 const PROVIDER_WORDS: Record<string, string> = { azure: 'Microsoft Azure', aws: 'Amazon Web Services' }
@@ -153,6 +159,10 @@ const DETAIL_WORDS: Record<string, (value: unknown) => string> = {
     const n = Array.isArray(v) ? v.length : String(v).split(',').filter(Boolean).length
     return n === 1 ? '1 permission' : `${n.toLocaleString('en-US')} permissions`
   },
+  members: (v) => {
+    const n = Array.isArray(v) ? v.length : 0
+    return n === 1 ? '1 member' : `${n.toLocaleString('en-US')} members`
+  },
   drop_destination_table: (v) => (v ? 'destination table dropped' : 'destination table kept'),
   from: (v) =>
     v === 'start' ? 'from the beginning' : v === 'run' ? 'from a past watermark' : `from ${String(v)}`,
@@ -165,7 +175,12 @@ export function detailText(event: AuditEvent): string {
   if (!detail) return ''
   if (Array.isArray(detail.fields)) {
     const words = detail.fields.map((f) => FIELD_WORDS[String(f)] ?? String(f).replaceAll('_', ' '))
-    return `Changed ${[...new Set(words)].join(', ')}`
+    // A team's edit also says who joined and who left: that is who gained and lost its connections.
+    const moved = (['added', 'removed'] as const).flatMap((k) => {
+      const who = detail[k]
+      return Array.isArray(who) && who.length > 0 ? [`${k} ${who.join(', ')}`] : []
+    })
+    return [`Changed ${[...new Set(words)].join(', ')}`, ...moved].join('; ')
   }
   // The columns whose data loss was accepted (#264): a create's, or an acknowledgement's.
   if (Array.isArray(detail.data_loss))

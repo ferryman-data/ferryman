@@ -91,6 +91,7 @@ describe('navItemsFor', () => {
       'Audit log',
       'Users',
       'Roles',
+      'Teams',
       'API keys',
       'Organization',
     ])
@@ -106,7 +107,7 @@ describe('navSectionsFor', () => {
       [null, ['Overview']],
       ['Data', ['Pipelines', 'Connections', 'Runs', 'Catalog']],
       ['Monitoring', ['Data flow', 'Alerts', 'Audit log']],
-      ['Access', ['Users', 'Roles', 'API keys']],
+      ['Access', ['Users', 'Roles', 'Teams', 'API keys']],
       ['Settings', ['Organization']],
     ])
   })

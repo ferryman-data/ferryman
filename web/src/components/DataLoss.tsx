@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { api, type DataLoss, type Pipeline } from '../api/client'
-import { useCan } from '../auth/permissions'
+import { useCanOn } from '../auth/permissions'
 import { KEY_LOSS_TEXT, columnsText, dataLossKey, dataLossShort } from '../lib/dataLoss'
 import { useToast } from '../toast/ToastContext'
 import BusyLabel from './BusyLabel'
@@ -77,7 +77,7 @@ export function DataLossByTable({
 // On a pipeline's page: what the latest run found that nobody accepted, and a way to accept it,
 // for whoever may edit the pipeline. The run wrote as it always has; accepting records who and when.
 export function DataLossNotice({ pipeline, onChanged }: { pipeline: Pipeline; onChanged: () => void }) {
-  const can = useCan()
+  const can = useCanOn(pipeline)
   const toast = useToast()
   const [busy, setBusy] = useState(false)
   const losses = pipeline.data_loss_unacknowledged

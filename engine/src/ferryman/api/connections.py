@@ -12,7 +12,7 @@ from sqlalchemy.exc import IntegrityError
 
 from ferryman import cloud, run_limits
 from ferryman.api.cloud_credentials import can_attach
-from ferryman.api.connection_access import check_access_roles, require_use
+from ferryman.api.connection_access import check_access_teams, require_use
 from ferryman.api.places import (
     assert_not_its_source,
     lock_database,
@@ -186,7 +186,7 @@ def _serialize(row, credential: CloudCredential | None = None) -> dict:
         "database_key": _database_key(row),
         "server": server,
         "namespace": namespace,
-        "access_roles": row.access_roles,
+        "access_teams": row.access_teams,
         "max_concurrent_runs": row.max_concurrent_runs,
         "status": row.status.value,
         "cloud_credential": (
@@ -220,7 +220,7 @@ def _cloud_sign_in(session, actor: Principal, connector, config: dict, credentia
     problem = cloud.sign_in_problem(connector.cloud_database, credential.provider, config)
     if problem:
         raise HTTPException(status_code=400, detail=problem)
-    if changed and not can_attach(actor, credential.access_roles):
+    if changed and not can_attach(actor, credential.access_teams):
         raise HTTPException(
             status_code=403, detail=f"You don't have access to the cloud credential '{credential.name}'"
         )
@@ -246,7 +246,7 @@ def create_connection(session, fernet, actor: Principal, payload) -> dict:
         config=stored,
         is_source="source" in connectors,
         is_destination="destination" in connectors,
-        access_roles=check_access_roles(session, tenant_id, payload.access_roles),
+        access_teams=check_access_teams(session, tenant_id, payload.access_teams),
         cloud_credential_id=credential.id if credential else None,
         max_concurrent_runs=payload.max_concurrent_runs,
     )
@@ -260,12 +260,12 @@ def create_connection(session, fernet, actor: Principal, payload) -> dict:
 
 
 def _keep_for_its_key(session, actor: Principal, row) -> None:
-    # A key that makes a connection restricted to roles, or restricts one it could use, may go
+    # A key that makes a connection restricted to teams, or restricts one it could use, may go
     # on using it (#425): a key's restricted connections are otherwise a list fixed when the key
     # was made, so files applied with it would lock it out of what it just made. It gave the
     # credentials itself, or could use them already: it gains nothing it did not have. In the
     # transaction that restricts it, so a dry run, rolled back, gives nothing.
-    if actor.kind != API_KEY or row.access_roles is None:
+    if actor.kind != API_KEY or row.access_teams is None:
         return
     # Read afresh under its lock, as _find_row reads a connection: two saves by one key each add
     # to the list the other left.
@@ -536,8 +536,8 @@ def update_connection(session, fernet, actor: Principal, conn_id, payload, dry_r
         row.is_destination = "destination" in connectors
         row.config = stored
         row.cloud_credential_id = credential.id if credential else None
-        if "access_roles" in payload.model_fields_set:
-            row.access_roles = check_access_roles(session, tenant_id, payload.access_roles, row.access_roles)
+        if "access_teams" in payload.model_fields_set:
+            row.access_teams = check_access_teams(session, tenant_id, payload.access_teams, row.access_teams)
             _keep_for_its_key(session, actor, row)
         # Not a setting of where it points: it moves no pipeline and needs no secret again. It
         # applies to the next claim, and stops no run already going.

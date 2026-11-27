@@ -74,7 +74,7 @@ def test_a_default_written_out_by_hand_is_no_change(api, deployment):  # noqa: F
         description=None,
         target_config=None,
     )
-    found = _edit(found, "Connection", "warehouse", access_roles=None, max_concurrent_runs=None)
+    found = _edit(found, "Connection", "warehouse", access_teams=None, max_concurrent_runs=None)
     assert _actions(build(found, api, {})) == {}
 
 
@@ -112,7 +112,7 @@ def test_a_new_connection_is_created_and_its_secrets_are_named(api, deployment):
             "roles": ["source"],
             "connector": "postgres",
             "config": {"host": "lake", "dbname": "l", "user": "u", "password": {"env": "LAKE__PASSWORD"}},
-            "access_roles": ["Analysts"],
+            "access_teams": ["Analysts"],
         },
     )
     change = _of(build([*documents(api), lake], api, {"LAKE__PASSWORD": SECRET}), "lake")
@@ -123,14 +123,14 @@ def test_a_new_connection_is_created_and_its_secrets_are_named(api, deployment):
     assert unset.errors == []
 
 
-def test_a_new_connection_naming_a_role_nobody_has_is_an_error(api, deployment):  # noqa: F811
+def test_a_new_connection_naming_a_team_that_is_not_there_is_an_error(api, deployment):  # noqa: F811
     lake = Document(
         "Connection",
         "lake",
-        {"roles": ["source"], "connector": "postgres", "config": {**PG, "password": ""}, "access_roles": ["Gone"]},
+        {"roles": ["source"], "connector": "postgres", "config": {**PG, "password": ""}, "access_teams": ["Gone"]},
     )
     plan = build([*documents(api), lake], api, {})
-    assert _of(plan, "lake").errors == ["there is no role named Gone"]
+    assert _of(plan, "lake").errors == ["there is no team named Gone"]
     assert plan.exit_code(strict=False) == 1
 
 
@@ -278,12 +278,12 @@ def test_a_secret_added_or_taken_away_is_said_without_a_value(api, deployment): 
     assert _differences(change) == {"config.password": ("(a secret)", None)}
 
 
-def test_roles_are_compared_as_sets(api, deployment):  # noqa: F811
-    found = _edit(documents(api), "Connection", "crm", access_roles=["Member", "Analysts"])
+def test_roles_and_teams_are_compared_as_sets(api, deployment):  # noqa: F811
+    found = _edit(documents(api), "Connection", "crm", access_teams=["Member", "Analysts"])
     found = _edit(found, "Connection", "both ways", roles=["destination", "source"])
     assert _actions(build(found, api, {})) == {}
-    change = _of(build(_edit(documents(api), "Connection", "crm", access_roles=["Member"]), api, {}), "crm")
-    assert _differences(change) == {"access_roles": (["Analysts", "Member"], ["Member"])}
+    change = _of(build(_edit(documents(api), "Connection", "crm", access_teams=["Member"]), api, {}), "crm")
+    assert _differences(change) == {"access_teams": (["Analysts", "Member"], ["Member"])}
 
 
 def test_no_secret_is_in_a_plan(api, deployment):  # noqa: F811
@@ -751,7 +751,7 @@ def test_a_loss_accepted_before_is_not_said_to_be_unaccepted_on_an_edit(api, dep
 
 def test_a_name_written_twice_in_a_list_that_is_a_set_is_no_change(api, deployment):  # noqa: F811
     # The API keeps one of each: compared as written, the update would be planned for ever.
-    found = _edit(documents(api), "Connection", "crm", access_roles=["Member", "Analysts", "Member"])
+    found = _edit(documents(api), "Connection", "crm", access_teams=["Member", "Analysts", "Member"])
     found = _edit(found, "Connection", "both ways", roles=["source", "destination", "source"])
     found = _edit(found, "Pipeline", "refunds", lineage_columns=["run_id", "run_id"])
     assert _actions(build(found, api, {})) == {}

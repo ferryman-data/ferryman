@@ -375,7 +375,7 @@ describe('ConnectionForm single page', () => {
       roles: ['source'],
       connector: 'postgres',
       database_key: 'c1',
-      access_roles: null,
+      access_teams: null,
       cloud_credential: null,
       usable: true,
       config: { host: 'h', dbname: 'd', user: 'u', password: 'kv:abc123' },
@@ -401,7 +401,7 @@ describe('ConnectionForm edit keeps a stored secret only while settings are unch
     roles: ['source'],
     connector: 'postgres',
     database_key: 'c1',
-    access_roles: null,
+    access_teams: null,
     cloud_credential: null,
     usable: true,
     config: { host: 'h', port: 5432, dbname: 'd', user: 'u', password: 'kv:abc123' },
@@ -598,42 +598,42 @@ describe('ConnectionForm access', () => {
   }
 
   it('opens a new connection to everyone who can use connections', async () => {
-    vi.spyOn(api, 'accessRoles').mockResolvedValue([{ key: 'MEMBER', name: 'Member' }])
+    vi.spyOn(api, 'accessTeams').mockResolvedValue([{ key: 'team-1', name: 'Analysts' }])
     const create = vi.spyOn(api, 'createConnection').mockResolvedValue({} as Connection)
     pick(catalog, 'postgres')
     fill()
     expect(screen.getByRole('radio', { name: /^Everyone who can use connections/ })).toBeChecked()
     fireEvent.submit(screen.getByRole('button', { name: 'Create connection' }).closest('form')!)
     await waitFor(() => expect(create).toHaveBeenCalledTimes(1))
-    expect(create.mock.calls[0][0].access_roles).toBeNull()
+    expect(create.mock.calls[0][0].access_teams).toBeNull()
   })
 
-  it('restricts a connection to admins and the roles ticked', async () => {
-    vi.spyOn(api, 'accessRoles').mockResolvedValue([
-      { key: 'MEMBER', name: 'Member' },
+  it('restricts a connection to admins and the teams ticked', async () => {
+    vi.spyOn(api, 'accessTeams').mockResolvedValue([
+      { key: 'team-1', name: 'Analysts' },
       { key: 'r1', name: 'analysts' },
     ])
     const create = vi.spyOn(api, 'createConnection').mockResolvedValue({} as Connection)
     pick(catalog, 'postgres')
     fill()
-    fireEvent.click(screen.getByRole('radio', { name: /^Admins and the roles ticked/ }))
-    const roles = await screen.findByRole('group', { name: 'Roles that can use it' })
+    fireEvent.click(screen.getByRole('radio', { name: /^Admins and the teams ticked/ }))
+    const roles = await screen.findByRole('group', { name: 'Teams that can use it' })
     expect(within(roles).getByText('With none ticked, only admins can use it.')).toBeInTheDocument()
     fireEvent.click(within(roles).getByRole('checkbox', { name: 'analysts' }))
     fireEvent.submit(screen.getByRole('button', { name: 'Create connection' }).closest('form')!)
     await waitFor(() => expect(create).toHaveBeenCalledTimes(1))
-    expect(create.mock.calls[0][0].access_roles).toEqual(['r1'])
+    expect(create.mock.calls[0][0].access_teams).toEqual(['r1'])
   })
 
   it('shows and keeps a stored restriction when editing', async () => {
-    vi.spyOn(api, 'accessRoles').mockResolvedValue([{ key: 'MEMBER', name: 'Member' }])
+    vi.spyOn(api, 'accessTeams').mockResolvedValue([{ key: 'team-1', name: 'Analysts' }])
     const existing: Connection = {
       id: 'c1',
       name: 'finance',
       roles: ['source'],
       connector: 'postgres',
       database_key: 'c1',
-      access_roles: ['MEMBER'],
+      access_teams: ['team-1'],
       cloud_credential: null,
       usable: true,
       config: { host: 'h', dbname: 'd', user: 'u', password: 'kv:abc123' },
@@ -642,11 +642,11 @@ describe('ConnectionForm access', () => {
       .spyOn(api, 'updateConnection')
       .mockResolvedValue({ ...existing, restarted: [], warnings: [] })
     render(<ConnectionForm catalog={catalog} existing={existing} onCreated={() => {}} onCancel={() => {}} />)
-    expect(screen.getByRole('radio', { name: /^Admins and the roles ticked/ })).toBeChecked()
-    expect(await screen.findByRole('checkbox', { name: 'Member' })).toBeChecked()
+    expect(screen.getByRole('radio', { name: /^Admins and the teams ticked/ })).toBeChecked()
+    expect(await screen.findByRole('checkbox', { name: 'Analysts' })).toBeChecked()
     fireEvent.click(screen.getByText('Save changes'))
     await waitFor(() => expect(update).toHaveBeenCalled())
-    expect(update.mock.calls[0][1].access_roles).toEqual(['MEMBER'])
+    expect(update.mock.calls[0][1].access_teams).toEqual(['team-1'])
   })
 })
 
@@ -705,7 +705,7 @@ describe('ConnectionForm sign-in', () => {
       roles: ['source'],
       connector: 'postgres',
       database_key: 'x',
-      access_roles: null,
+      access_teams: null,
       cloud_credential: { id: 'c9', name: 'finance-azure', provider: 'azure' },
       usable: true,
       config: {
@@ -887,7 +887,7 @@ describe('ConnectionForm roles', () => {
     roles: ['source'],
     connector: 'postgres',
     database_key: 'c1',
-    access_roles: null,
+    access_teams: null,
     cloud_credential: null,
     usable: true,
     config: { host: 'h', dbname: 'd', user: 'u', password: 'kv:abc123' },
@@ -959,7 +959,7 @@ describe('ConnectionForm runs at once', () => {
     roles: ['source'],
     connector: 'postgres',
     database_key: 'c1',
-    access_roles: null,
+    access_teams: null,
     max_concurrent_runs: 3,
     cloud_credential: null,
     usable: true,
@@ -967,7 +967,7 @@ describe('ConnectionForm runs at once', () => {
   }
 
   it('sends no limit for a field left empty, and says what the field does', async () => {
-    vi.spyOn(api, 'accessRoles').mockResolvedValue([])
+    vi.spyOn(api, 'accessTeams').mockResolvedValue([])
     const create = vi.spyOn(api, 'createConnection').mockResolvedValue({} as Connection)
     pick(catalog, 'postgres')
     fill()
@@ -981,7 +981,7 @@ describe('ConnectionForm runs at once', () => {
   })
 
   it('sends the limit typed', async () => {
-    vi.spyOn(api, 'accessRoles').mockResolvedValue([])
+    vi.spyOn(api, 'accessTeams').mockResolvedValue([])
     const create = vi.spyOn(api, 'createConnection').mockResolvedValue({} as Connection)
     pick(catalog, 'postgres')
     fill()
@@ -992,7 +992,7 @@ describe('ConnectionForm runs at once', () => {
   })
 
   it.each(['0', '1001', '2.5', '-1'])('refuses %s before anything is sent', async (value) => {
-    vi.spyOn(api, 'accessRoles').mockResolvedValue([])
+    vi.spyOn(api, 'accessTeams').mockResolvedValue([])
     const create = vi.spyOn(api, 'createConnection').mockResolvedValue({} as Connection)
     pick(catalog, 'postgres')
     fill()
@@ -1011,7 +1011,7 @@ describe('ConnectionForm runs at once', () => {
   it('refuses text the browser could not read as a number, which it hands over as empty', async () => {
     // A number field holding "e" or "--" has the value "": without this it would save as no limit
     // while the field still shows what was typed.
-    vi.spyOn(api, 'accessRoles').mockResolvedValue([])
+    vi.spyOn(api, 'accessTeams').mockResolvedValue([])
     const create = vi.spyOn(api, 'createConnection').mockResolvedValue({} as Connection)
     pick(catalog, 'postgres')
     fill()
@@ -1027,7 +1027,7 @@ describe('ConnectionForm runs at once', () => {
 
   it('forgets unreadable text once the connector is chosen again, when the field comes back empty', async () => {
     // The field is unmounted while the picker is open: what the browser couldn't read went with it.
-    vi.spyOn(api, 'accessRoles').mockResolvedValue([])
+    vi.spyOn(api, 'accessTeams').mockResolvedValue([])
     const create = vi.spyOn(api, 'createConnection').mockResolvedValue({} as Connection)
     pick(catalog, 'postgres')
     Object.defineProperty(limit(), 'validity', { value: { badInput: true }, configurable: true })
@@ -1047,7 +1047,7 @@ describe('ConnectionForm runs at once', () => {
   })
 
   it('shows the stored limit, and sends it back unchanged with another edit', async () => {
-    vi.spyOn(api, 'accessRoles').mockResolvedValue([])
+    vi.spyOn(api, 'accessTeams').mockResolvedValue([])
     const update = vi
       .spyOn(api, 'updateConnection')
       .mockResolvedValue({ ...stored, restarted: [], warnings: [] })
@@ -1060,7 +1060,7 @@ describe('ConnectionForm runs at once', () => {
   })
 
   it('lifts the stored limit when the field is emptied', async () => {
-    vi.spyOn(api, 'accessRoles').mockResolvedValue([])
+    vi.spyOn(api, 'accessTeams').mockResolvedValue([])
     const update = vi
       .spyOn(api, 'updateConnection')
       .mockResolvedValue({ ...stored, restarted: [], warnings: [] })
@@ -1102,14 +1102,14 @@ describe('ConnectionForm, the check before a save', () => {
     roles: ['source'],
     connector: 'postgres',
     database_key: 'c1',
-    access_roles: null,
+    access_teams: null,
     cloud_credential: null,
     usable: true,
     config: { host: 'h', dbname: 'd', user: 'u', password: 'kv:abc123' },
   }
 
   it('checks a new connection with what it would be created with, then creates it', async () => {
-    vi.spyOn(api, 'accessRoles').mockResolvedValue([])
+    vi.spyOn(api, 'accessTeams').mockResolvedValue([])
     const check = checkPasses()
     const create = vi.spyOn(api, 'createConnection').mockResolvedValue({} as Connection)
     pick(catalog, 'postgres')
@@ -1128,7 +1128,7 @@ describe('ConnectionForm, the check before a save', () => {
   })
 
   it('creates nothing when the check fails, and keeps what was typed', async () => {
-    vi.spyOn(api, 'accessRoles').mockResolvedValue([])
+    vi.spyOn(api, 'accessTeams').mockResolvedValue([])
     failing()
     const create = vi.spyOn(api, 'createConnection').mockResolvedValue({} as Connection)
     const onCreated = vi.fn()
@@ -1152,7 +1152,7 @@ describe('ConnectionForm, the check before a save', () => {
   })
 
   it('checks an edit against the connection it edits, after its dry run and before it saves', async () => {
-    vi.spyOn(api, 'accessRoles').mockResolvedValue([])
+    vi.spyOn(api, 'accessTeams').mockResolvedValue([])
     const order: string[] = []
     const check = vi.spyOn(api, 'checkConnection').mockImplementation(async () => {
       order.push('check')
@@ -1176,7 +1176,7 @@ describe('ConnectionForm, the check before a save', () => {
   })
 
   it('saves no edit whose check failed', async () => {
-    vi.spyOn(api, 'accessRoles').mockResolvedValue([])
+    vi.spyOn(api, 'accessTeams').mockResolvedValue([])
     failing()
     const update = vi
       .spyOn(api, 'updateConnection')

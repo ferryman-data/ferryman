@@ -75,6 +75,7 @@ Namespace = Annotated[str, Field(min_length=1, max_length=255), AfterValidator(_
 TypeName = Annotated[str, Field(min_length=1, max_length=200), AfterValidator(_no_control)]
 # For a column named inside read_config, which is a dict: strict, so 5 is not a name.
 COLUMN_NAME = TypeAdapter(ColumnName)
+TeamName = RoleName
 RoleDescription = Annotated[str, Field(max_length=255), AfterValidator(_no_nul)]
 # Every pipeline list returns it.
 Description = Annotated[str, Field(max_length=2000), AfterValidator(_no_nul)]
@@ -189,8 +190,8 @@ class ConnectionCreate(BaseModel):
     roles: list[ConnectionRole] = Field(min_length=1)
     connector: str
     config: dict
-    # Roles, besides Admin, that may use it; None is everyone with connections:use.
-    access_roles: list[str] | None = None
+    # Teams whose members, besides an Admin, may use it; None is everyone with connections:use.
+    access_teams: list[str] | None = None
     # A cloud credential to sign in with instead of a password.
     cloud_credential_id: uuid.UUID | None = None
     # The most runs that read or write through it at one time; None is no limit.
@@ -221,7 +222,7 @@ class ConnectionUpdate(BaseModel):
     # Omitted keeps the stored roles; a role pipelines use can't be taken away.
     roles: list[ConnectionRole] | None = Field(default=None, min_length=1)
     # Omitted keeps the stored list; an explicit null opens the connection to everyone again.
-    access_roles: list[str] | None = None
+    access_teams: list[str] | None = None
     # Omitted keeps the stored credential; an explicit null signs in with a password again.
     cloud_credential_id: uuid.UUID | None = None
     # Omitted keeps the stored limit; an explicit null lifts it.
@@ -255,7 +256,7 @@ class ConnectionOut(BaseModel):
     # server, account) and the namespace it sets. None when unset or the connector says nothing.
     server: str | None = None
     namespace: str | None = None
-    access_roles: list[str] | None
+    access_teams: list[str] | None
     max_concurrent_runs: int | None = None
     # ACTIVE, PAUSED or DISABLED: its own state, changed only by its four actions (#484).
     status: str = "ACTIVE"
@@ -282,7 +283,7 @@ class ConnectionUpdatedOut(ConnectionOut):
     warnings: list[str]
 
 
-class AccessRoleOut(BaseModel):
+class AccessTeamOut(BaseModel):
     key: str
     name: str
 
@@ -493,6 +494,9 @@ class PipelineOut(BaseModel):
     # doesn't imply (#138).
     source_connection_name: str | None = None
     destination_connection_name: str | None = None
+    # Whether the caller may change or run it: the use of both its connections. Worked out where
+    # a pipeline is read; an action's own answer leaves it true, having just been allowed.
+    usable: bool = True
     stream: str
     read_strategy: str
     write_mode: str
@@ -792,10 +796,10 @@ class AuditEventOut(BaseModel):
     detail: dict | None
     created_at: datetime
     # Whether what the event was about is still there, for the kinds of target that have a page
-    # (a pipeline, a connection, a role); None for the rest.
+    # (a pipeline, a connection, a role, a team); None for the rest.
     target_exists: bool | None = None
     # For a connection that still exists: whether the caller may use it (connection_access).
-    # One restricted to other roles is named, never linked. None for every other target.
+    # One restricted to other teams is named, never linked. None for every other target.
     target_usable: bool | None = None
 
     model_config = {"from_attributes": True}
@@ -827,6 +831,30 @@ class RoleOut(BaseModel):
     user_count: int
 
 
+class TeamCreate(BaseModel):
+    name: TeamName
+    description: RoleDescription | None = None
+    member_ids: list[uuid.UUID] = Field(default_factory=list, max_length=1000)
+
+
+class TeamUpdate(BaseModel):
+    name: TeamName | None = None
+    description: RoleDescription | None = None
+    member_ids: list[uuid.UUID] | None = Field(default=None, max_length=1000)
+
+
+class TeamMemberOut(BaseModel):
+    id: str
+    email: str
+
+
+class TeamOut(BaseModel):
+    id: str
+    name: str
+    description: str | None
+    members: list[TeamMemberOut]
+
+
 class PermissionOut(BaseModel):
     permission: str
     description: str
@@ -843,9 +871,9 @@ class CloudCredentialCreate(BaseModel):
     settings: dict
     # The client secret or secret access key; stored encrypted and never sent back.
     secret: CloudSecret
-    # Roles, besides Admin, that may give a connection this credential: a new one is admins
-    # only until roles are listed; null is every role that may create connections.
-    access_roles: list[str] | None = Field(default_factory=list)
+    # Teams whose members, besides an Admin, may give a connection this credential: a new one is
+    # admins only until teams are listed; null is everyone who may create connections.
+    access_teams: list[str] | None = Field(default_factory=list)
 
 
 class CloudCredentialUpdate(BaseModel):
@@ -853,8 +881,8 @@ class CloudCredentialUpdate(BaseModel):
     settings: dict | None = None
     # Omitted keeps the stored secret; a changed client or access key id needs it again.
     secret: CloudSecret | None = None
-    # Omitted keeps the stored list; an explicit null opens it to every role.
-    access_roles: list[str] | None = None
+    # Omitted keeps the stored list; an explicit null opens it to everyone.
+    access_teams: list[str] | None = None
 
 
 class CloudCredentialOut(BaseModel):
@@ -862,7 +890,7 @@ class CloudCredentialOut(BaseModel):
     name: str
     provider: str
     settings: dict
-    access_roles: list[str] | None
+    access_teams: list[str] | None
     created_at: datetime
     updated_at: datetime
 

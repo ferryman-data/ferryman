@@ -210,47 +210,6 @@ def test_a_role_in_use_cannot_be_deleted(client, user, api_engine, tenant):
     assert client.get("/roles").json()[-1]["user_count"] == 2
 
 
-def test_a_role_a_connection_or_cloud_credential_is_restricted_to_cannot_be_deleted(client, user):
-    # #266: deleted, its id stayed in their access_roles, where no form could untick it.
-    login(client, user)
-    role = _role(client).json()
-    config = {"host": "h", "dbname": "d", "user": "u", "password": "p"}
-    conn = client.post(
-        "/connections",
-        json={
-            "name": "dw",
-            "roles": ["source"],
-            "connector": "postgres",
-            "config": config,
-            "access_roles": [role["id"], "MEMBER"],
-        },
-    ).json()
-    credential = client.post(
-        "/cloud-credentials",
-        json={
-            "name": "lake",
-            "provider": "azure",
-            "secret": "s3cret-value",
-            "access_roles": [role["id"]],
-            "settings": {
-                "directory_id": "11111111-2222-3333-4444-555555555555",
-                "client_id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
-            },
-        },
-    ).json()
-
-    r = client.delete(f"/roles/{role['id']}")
-
-    assert (r.status_code, r.json()["detail"]) == (
-        409,
-        "Restricted to this role: connection dw, cloud credential lake. Take the role off them first.",
-    )
-    client.patch(f"/connections/{conn['id']}", json={"name": "dw", "config": config, "access_roles": ["MEMBER"]})
-    assert "cloud credential lake" in client.delete(f"/roles/{role['id']}").json()["detail"]
-    client.patch(f"/cloud-credentials/{credential['id']}", json={"access_roles": []})
-    assert client.delete(f"/roles/{role['id']}").status_code == 204
-
-
 def test_an_unused_role_can_be_deleted(client, user):
     login(client, user)
     role = _role(client).json()

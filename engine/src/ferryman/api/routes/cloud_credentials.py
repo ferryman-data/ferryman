@@ -6,7 +6,7 @@ from ferryman.api import audit
 from ferryman.api import cloud_credentials as svc
 from ferryman.api.deps import get_fernet, get_session, require
 from ferryman.api.schemas import (
-    AccessRoleOut,
+    AccessTeamOut,
     CloudCredentialCreate,
     CloudCredentialOut,
     CloudCredentialTestOut,
@@ -21,10 +21,10 @@ def list_credentials(actor=Depends(require("cloud_credentials:view")), db=Depend
     return svc.list_credentials(db, actor.tenant_id)
 
 
-# Before /cloud-credentials/{credential_id}, which would read "access-roles" as an id.
-@router.get("/cloud-credentials/access-roles", response_model=list[AccessRoleOut])
-def access_roles(actor=Depends(require("cloud_credentials:view")), db=Depends(get_session)):
-    return svc.access_role_options(db, actor.tenant_id)
+# Before /cloud-credentials/{credential_id}, which would read "access-teams" as an id.
+@router.get("/cloud-credentials/access-teams", response_model=list[AccessTeamOut])
+def access_teams(actor=Depends(require("cloud_credentials:view")), db=Depends(get_session)):
+    return svc.access_team_options(db, actor.tenant_id)
 
 
 @router.get("/cloud-credentials/{credential_id}", response_model=CloudCredentialOut)

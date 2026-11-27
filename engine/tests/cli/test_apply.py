@@ -56,7 +56,7 @@ LAKE = Document(
         "roles": ["source"],
         "connector": "postgres",
         "config": {"host": "lake", "dbname": "l", "user": "u", "password": {"env": "LAKE__PASSWORD"}},
-        "access_roles": ["Analysts"],
+        "access_teams": ["Analysts"],
     },
 )
 
@@ -156,8 +156,8 @@ def test_an_edit_is_saved_and_nothing_is_left(api, deployment):  # noqa: F811
     found = _edit(documents(api), "Pipeline", "orders", max_retries=5, type_change="REBUILD", description="Orders")
     found = _edit(found, "Pipeline", "orders", read_config={"cursor_column": "modified_at"})
     found = _edit(found, "Pipeline", "refunds", drop=("description", "run_timeout_seconds", "max_rows_per_run"))
-    found = _edit(found, "Connection", "crm", max_concurrent_runs=9, access_roles=["Member"])
-    found = _edit(found, "Connection", "warehouse", access_roles=[])
+    found = _edit(found, "Connection", "crm", max_concurrent_runs=9, access_teams=["Member"])
+    found = _edit(found, "Connection", "warehouse", access_teams=[])
     outcomes = _apply(api, found)
     assert _said(outcomes) == [
         ("done", "updated", "Connection crm"),

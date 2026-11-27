@@ -19,6 +19,9 @@ import AdminUsers from './pages/AdminUsers'
 import AdminRoles from './pages/AdminRoles'
 import RoleNew from './pages/RoleNew'
 import RoleEdit from './pages/RoleEdit'
+import AdminTeams from './pages/AdminTeams'
+import TeamNew from './pages/TeamNew'
+import TeamEdit from './pages/TeamEdit'
 import RequirePermission from './components/RequirePermission'
 import type { PermissionNeed } from './auth/permissions'
 import AuditLog from './pages/AuditLog'
@@ -68,6 +71,9 @@ export default function App() {
         <Route path="/admin/roles" element={guard('roles:view', <AdminRoles />)} />
         <Route path="/admin/roles/new" element={guard('roles:create', <RoleNew />)} />
         <Route path="/admin/roles/:id" element={guard('roles:view', <RoleEdit />)} />
+        <Route path="/admin/teams" element={guard('teams:view', <AdminTeams />)} />
+        <Route path="/admin/teams/new" element={guard('teams:create', <TeamNew />)} />
+        <Route path="/admin/teams/:id" element={guard('teams:view', <TeamEdit />)} />
         <Route path="/admin/audit" element={guard('audit:view', <AuditLog />)} />
         <Route path="/admin/alerts" element={guard('alerts:view', <Alerts />)} />
         <Route path="/admin/api-keys" element={guard('api_keys:view', <ApiKeys />)} />

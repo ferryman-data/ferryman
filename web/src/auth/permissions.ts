@@ -11,6 +11,16 @@ export function useCan() {
   return (permission: string) => canDo(user, permission)
 }
 
+// What the user may do to one pipeline. Changing or running it also takes the use of both its
+// connections (`usable`, the API's require_pipeline_use): someone outside their teams sees it only.
+const ON_A_PIPELINE = ['pipelines:update', 'pipelines:operate', 'pipelines:delete']
+
+export function useCanOn(pipeline: { usable?: boolean }) {
+  const can = useCan()
+  return (permission: string) =>
+    can(permission) && (pipeline.usable !== false || !ON_A_PIPELINE.includes(permission))
+}
+
 // What a page needs: one permission, any one of a list (a page whose sections need different
 // ones), or all of a list (`{ all }`: a page whose every request needs each of them).
 export type PermissionNeed = string | string[] | { all: string[] }

@@ -23,7 +23,7 @@ const conn: Connection = {
   roles: ['destination'],
   connector: 'postgres',
   database_key: 'c1',
-  access_roles: null,
+  access_teams: null,
   cloud_credential: null,
   usable: true,
   config: { host: 'db' },

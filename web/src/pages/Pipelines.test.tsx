@@ -89,6 +89,22 @@ describe('Pipelines page', () => {
     expect(db).toHaveAttribute('data-kind', 'database')
   })
 
+  it('marks a pipeline the user can see but not change or run, and offers no action on it', async () => {
+    // #525: a connection of it is restricted to teams the user is not in.
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([
+      pipeline({ usable: false }),
+      pipeline({ id: 'p2', name: 'Theirs', usable: true }),
+    ])
+    renderPage()
+    const row = (await screen.findByRole('link', { name: 'Demo' })).closest('tr')!
+    expect(within(row).getByText('Restricted')).toBeVisible()
+    expect(within(row).queryAllByRole('button')).toEqual([])
+    const open = screen.getByRole('link', { name: 'Theirs' }).closest('tr')!
+    expect(within(open).queryByText('Restricted')).toBeNull()
+    expect(within(open).getAllByRole('button').length).toBeGreaterThan(0)
+    expect(screen.getByText(/^Restricted: a connection of it is for teams you are not in/)).toBeVisible()
+  })
+
   it('shows a paused pipeline as paused beside its name', async () => {
     vi.spyOn(api, 'listPipelines').mockResolvedValue([pipeline({ status: 'PAUSED' })])
     renderPage()

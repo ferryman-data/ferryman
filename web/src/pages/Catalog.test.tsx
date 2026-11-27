@@ -31,7 +31,7 @@ const conn = (over: Partial<Connection>): Connection => ({
   config: {},
   database_key: 'k',
   server: 'db.internal',
-  access_roles: null,
+  access_teams: null,
   cloud_credential: null,
   usable: true,
   ...over,
@@ -302,7 +302,7 @@ describe('Catalog', () => {
   })
 
   it('lists a connection the user may not use, and reads nothing through it', async () => {
-    const { listTargets, describe } = setup([conn({ usable: false, access_roles: [] })])
+    const { listTargets, describe } = setup([conn({ usable: false, access_teams: [] })])
     const node = await within(tree()).findByRole('button', { name: /^warehouse/ })
     expect(node).toHaveTextContent('Restricted')
     expect(within(tree()).queryByRole('button', { name: 'Open warehouse' })).toBeNull()
@@ -318,7 +318,7 @@ describe('Catalog', () => {
   })
 
   it('says on the name whether a node is open, since choosing it opens it', async () => {
-    setup([conn({}), conn({ id: 'r', name: 'restricted', usable: false, access_roles: [] })])
+    setup([conn({}), conn({ id: 'r', name: 'restricted', usable: false, access_teams: [] })])
     const name = await within(tree()).findByRole('button', { name: 'warehouse' })
     expect(name).toHaveAttribute('aria-expanded', 'false')
     fireEvent.click(name)

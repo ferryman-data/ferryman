@@ -1333,7 +1333,7 @@ def test_two_connections_cannot_share_a_name(client, user):
     r = client.patch(f"/connections/{other['id']}", json={"name": "prod-pg", "config": other["config"]})
     assert (r.status_code, r.json()["detail"]) == (409, "A connection named prod-pg already exists")
     # A new password and access roles both flush the session before the commit (Copilot, #155).
-    for extra in ({"config": {**other["config"], "password": "new"}}, {"access_roles": []}):
+    for extra in ({"config": {**other["config"], "password": "new"}}, {"access_teams": []}):
         r = client.patch(f"/connections/{other['id']}", json={"name": "prod-pg", "config": other["config"], **extra})
         assert (r.status_code, r.json()["detail"]) == (409, "A connection named prod-pg already exists"), extra
 

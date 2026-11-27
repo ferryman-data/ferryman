@@ -65,6 +65,13 @@ export interface Role {
   user_count: number
 }
 
+export interface Team {
+  id: string
+  name: string
+  description: string | null
+  members: { id: string; email: string }[]
+}
+
 export interface PermissionInfo {
   permission: string
   description: string
@@ -223,7 +230,7 @@ export interface Connection {
   server?: string | null
   namespace?: string | null
   // The roles, besides Admin, that may use it; null is everyone who can use connections.
-  access_roles: string[] | null
+  access_teams: string[] | null
   // The most runs that read or write through it at one time; null or absent when it has no limit.
   max_concurrent_runs?: number | null
   // Its own state (#484): not ACTIVE, nothing runs through it; DISABLED, no pipeline is made on it.
@@ -244,7 +251,7 @@ export interface ConnectionChange {
   // Omitted keeps them; a role pipelines use can't be taken away (409).
   roles?: ConnectionRole[]
   config: Record<string, unknown>
-  access_roles: string[] | null
+  access_teams: string[] | null
   // Omitted keeps the stored limit; null lifts it.
   max_concurrent_runs?: number | null
   cloud_credential_id?: string | null
@@ -273,7 +280,7 @@ export interface ConnectionCredential {
   provider: CloudProvider
 }
 
-export interface AccessRole {
+export interface AccessTeam {
   key: string
   name: string
 }
@@ -385,6 +392,9 @@ export interface Pipeline {
   description: string | null
   source_connection_id: string
   destination_connection_id: string
+  // Whether the caller may change or run it: false when a connection of it is restricted to
+  // teams they are not in. They still see it.
+  usable?: boolean
   // The connections' connector keys ("postgres"), for the product icons.
   source_connector?: string | null
   destination_connector?: string | null
@@ -609,7 +619,7 @@ export interface CloudCredential {
   // Azure: directory_id, client_id. AWS: access_key_id, region, and role_arn when one is set.
   settings: Record<string, string>
   // The roles, besides Admin, that may give a connection this credential; null is every role.
-  access_roles: string[] | null
+  access_teams: string[] | null
   created_at: string
   updated_at: string
 }
@@ -807,13 +817,13 @@ export const api = {
   },
   listCloudCredentials: () => request<CloudCredential[]>('GET', '/cloud-credentials'),
   getCloudCredential: (id: string) => request<CloudCredential>('GET', `/cloud-credentials/${id}`),
-  cloudCredentialAccessRoles: () => request<AccessRole[]>('GET', '/cloud-credentials/access-roles'),
+  cloudCredentialAccessTeams: () => request<AccessTeam[]>('GET', '/cloud-credentials/access-teams'),
   createCloudCredential: (body: {
     name: string
     provider: CloudProvider
     settings: Record<string, string>
     secret: string
-    access_roles: string[] | null
+    access_teams: string[] | null
   }) => request<CloudCredential>('POST', '/cloud-credentials', body),
   updateCloudCredential: (
     id: string,
@@ -821,7 +831,7 @@ export const api = {
       name?: string
       settings?: Record<string, string>
       secret?: string
-      access_roles?: string[] | null
+      access_teams?: string[] | null
     },
   ) => request<CloudCredential>('PATCH', `/cloud-credentials/${id}`, body),
   deleteCloudCredential: (id: string) => request<void>('DELETE', `/cloud-credentials/${id}`),
@@ -869,6 +879,13 @@ export const api = {
   updateRole: (id: string, body: { name?: string; description?: string | null; permissions?: string[] }) =>
     request<Role>('PATCH', `/roles/${id}`, body),
   deleteRole: (id: string) => request<void>('DELETE', `/roles/${id}`),
+  listTeams: () => request<Team[]>('GET', '/teams'),
+  getTeam: (id: string) => request<Team>('GET', `/teams/${id}`),
+  createTeam: (body: { name: string; description: string | null; member_ids: string[] }) =>
+    request<Team>('POST', '/teams', body),
+  updateTeam: (id: string, body: { name?: string; description?: string | null; member_ids?: string[] }) =>
+    request<Team>('PATCH', `/teams/${id}`, body),
+  deleteTeam: (id: string) => request<void>('DELETE', `/teams/${id}`),
 
   catalogConnectors: () => request<ConnectorCatalogEntry[]>('GET', '/catalog/connectors'),
 
@@ -881,7 +898,7 @@ export const api = {
     roles: ConnectionRole[]
     connector: string
     config: Record<string, unknown>
-    access_roles: string[] | null
+    access_teams: string[] | null
     max_concurrent_runs?: number | null
     cloud_credential_id?: string | null
   }) => request<Connection>('POST', '/connections', body),
@@ -891,7 +908,7 @@ export const api = {
     // A dry run runs every check and says what the change would restart, saving nothing.
     opts: { dryRun?: boolean } = {},
   ) => request<ConnectionUpdated>('PATCH', `/connections/${id}${opts.dryRun ? '?dry_run=true' : ''}`, body),
-  accessRoles: () => request<AccessRole[]>('GET', '/connections/access-roles'),
+  accessTeams: () => request<AccessTeam[]>('GET', '/connections/access-teams'),
   // The cloud credentials the signed-in user may give a connection.
   connectionCloudCredentials: () => request<ConnectionCredential[]>('GET', '/connections/cloud-credentials'),
   deleteConnection: (id: string) => request<void>('DELETE', `/connections/${id}`),

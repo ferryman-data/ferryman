@@ -48,7 +48,7 @@ export default function ApiKeyNew() {
     if (!mayListConnections) return
     api
       .listConnections()
-      .then((all) => setRestricted(all.filter((c) => c.access_roles !== null && c.usable)))
+      .then((all) => setRestricted(all.filter((c) => c.access_teams !== null && c.usable)))
       .catch((e) => setErrorFor('connections', loadFailed('connections', e)))
   }, [mayListConnections, setErrorFor])
 
@@ -159,13 +159,13 @@ export default function ApiKeyNew() {
           )}
           <PermissionGrid catalog={catalog} perms={perms} onChange={setPerms} mine={mine} noteId={noteId} />
           <span className="muted small">
-            A key can never manage users, roles or other keys. Its permissions can't be changed later.
+            A key can never manage users, roles, teams or other keys. Its permissions can't be changed later.
           </span>
           {restricted.length > 0 && (
             <fieldset className="perm-group">
               <legend>Restricted connections</legend>
               <span className="muted small">
-                A key has no role, so it uses a restricted connection only if it is ticked here. Other
+                A key is in no team, so it uses a restricted connection only if it is ticked here. Other
                 connections need no ticking.
               </span>
               {restricted.map((c) => (

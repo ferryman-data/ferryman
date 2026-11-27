@@ -13,6 +13,7 @@ from ferryman.db.models.pipeline_slot import PipelineSlot
 from ferryman.db.models.role import Role
 from ferryman.db.models.run_claim import RunClaim
 from ferryman.db.models.secret import Secret
+from ferryman.db.models.team import Team, TeamMember
 from ferryman.db.models.tenant import Tenant
 from ferryman.db.models.user import User
 
@@ -31,5 +32,7 @@ __all__ = [
     "PipelineSlot",
     "RunClaim",
     "Secret",
+    "Team",
+    "TeamMember",
     "User",
 ]

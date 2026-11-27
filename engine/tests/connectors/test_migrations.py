@@ -479,3 +479,89 @@ def test_0033_records_every_existing_pipeline_for_slot_cleanup(pg_config, monkey
     command.downgrade(cfg, "0032")
     assert "pipeline_slots" not in _tables(pg_config)
     conn.close()
+
+
+def test_0043_and_0044_make_memberships_then_teams_of_the_roles_access_named(pg_config, monkeypatch):
+    # A user's organization and role become a membership (#526). A connection or cloud credential
+    # restricted to roles is restricted to teams of the same names, holding who had each role, so
+    # nobody gains or loses the use of one by upgrading (#525).
+    cfg = _alembic(pg_config, monkeypatch)
+    command.upgrade(cfg, "0042")
+    conn = psycopg2.connect(**pg_config)
+    conn.autocommit = True
+    gone = str(uuid.uuid4())
+    with conn.cursor() as cur:
+        cur.execute("SELECT id FROM tenants WHERE name = 'default'")
+        (tenant,) = cur.fetchone()
+        cur.execute(
+            "INSERT INTO roles (id, tenant_id, name, permissions) "
+            "VALUES (gen_random_uuid(), %s, 'Analysts', '[]') RETURNING id",
+            (tenant,),
+        )
+        analysts = str(cur.fetchone()[0])
+        users = {}
+        for email, role in [("admin@x.com", "ADMIN"), ("m@x.com", "MEMBER"), ("a@x.com", analysts)]:
+            cur.execute(
+                "INSERT INTO users (id, tenant_id, email, password_hash, role) "
+                "VALUES (gen_random_uuid(), %s, %s, 'h', %s) RETURNING id",
+                (tenant, email, role),
+            )
+            users[email] = cur.fetchone()[0]
+        connection = (
+            "INSERT INTO connections (id, tenant_id, name, connector, is_source, is_destination, config, "
+            "access_roles) VALUES (gen_random_uuid(), %s, %s, 'postgres', true, false, '{}', %s)"
+        )
+        cur.execute(connection, (tenant, "open", None))
+        cur.execute(connection, (tenant, "admins", "[]"))
+        cur.execute(connection, (tenant, "both", f'["MEMBER", "{analysts}", "{gone}"]'))
+        cur.execute(
+            "INSERT INTO secrets (id, tenant_id, name, ciphertext) "
+            "VALUES (gen_random_uuid(), %s, 'cloud:lake', 'x') RETURNING id",
+            (tenant,),
+        )
+        cur.execute(
+            "INSERT INTO cloud_credentials (id, tenant_id, name, provider, settings, secret_id, access_roles) "
+            "VALUES (gen_random_uuid(), %s, 'lake', 'azure', '{}', %s, %s)",
+            (tenant, cur.fetchone()[0], f'["{analysts}"]'),
+        )
+
+    command.upgrade(cfg, "0044")
+
+    assert not {"tenant_id", "role"} & _cols(pg_config, "users")
+    with conn.cursor() as cur:
+        cur.execute("SELECT user_id, tenant_id, role FROM memberships")
+        assert sorted(cur.fetchall()) == sorted(
+            [
+                (users["admin@x.com"], tenant, "ADMIN"),
+                (users["m@x.com"], tenant, "MEMBER"),
+                (users["a@x.com"], tenant, analysts),
+            ]
+        )
+        cur.execute("SELECT name, id::text FROM teams WHERE tenant_id = %s", (tenant,))
+        teams = dict(cur.fetchall())
+        assert sorted(teams) == ["Analysts", "Member"]
+        cur.execute("SELECT t.name, m.user_id FROM team_members m JOIN teams t ON t.id = m.team_id")
+        assert sorted(cur.fetchall()) == sorted([("Analysts", users["a@x.com"]), ("Member", users["m@x.com"])])
+        cur.execute("SELECT name, access_teams FROM connections")
+        assert dict(cur.fetchall()) == {
+            "open": None,
+            "admins": [],
+            "both": sorted([teams["Analysts"], teams["Member"]]),
+        }
+        cur.execute("SELECT access_teams FROM cloud_credentials")
+        assert cur.fetchall() == [([teams["Analysts"]],)]
+
+    command.downgrade(cfg, "0043")
+    assert "teams" not in _tables(pg_config)
+    with conn.cursor() as cur:
+        # Back, a restricted one is for admins only: the teams' members are not made roles again.
+        cur.execute("SELECT name, access_roles FROM connections")
+        assert dict(cur.fetchall()) == {"open": None, "admins": [], "both": []}
+
+    command.downgrade(cfg, "0041")
+    with conn.cursor() as cur:
+        cur.execute("SELECT email, tenant_id, role FROM users")
+        assert sorted(cur.fetchall()) == sorted(
+            [("admin@x.com", tenant, "ADMIN"), ("m@x.com", tenant, "MEMBER"), ("a@x.com", tenant, analysts)]
+        )
+    conn.close()

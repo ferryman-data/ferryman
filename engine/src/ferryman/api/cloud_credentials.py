@@ -1,18 +1,14 @@
-from typing import cast
-
 from cryptography.fernet import InvalidToken
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from ferryman import cloud
-from ferryman.api.connection_access import check_access_roles, role_options
-from ferryman.api.membership import Member
+from ferryman.api.connection_access import check_access_teams, in_a_team, team_options
 from ferryman.api.principal import API_KEY, Principal
 from ferryman.db.models.cloud_credential import CloudCredential
 from ferryman.db.models.connection import Connection
 from ferryman.db.models.secret import Secret
-from ferryman.enums import UserRole
 from ferryman.errors import CloudError
 
 
@@ -45,20 +41,19 @@ def _commit_unique(db) -> None:
         raise HTTPException(status_code=409, detail="A cloud credential with that name already exists")
 
 
-def can_attach(actor: Principal, access_roles: list | None) -> bool:
+def can_attach(actor: Principal, access_teams: list | None) -> bool:
     # Whether the actor may give a connection this credential, or repoint one that has it. As a
-    # connection's access_roles, except that a key may only use one open to every role: cloud
+    # connection's access_teams, except that a key may only use one open to everyone: cloud
     # credentials are never a key's to manage.
-    if access_roles is None:
+    if access_teams is None:
         return True
     if actor.kind == API_KEY:
         return False
-    role = cast(Member, actor.user).role
-    return role == UserRole.ADMIN.value or role in access_roles
+    return in_a_team(actor, access_teams)
 
 
 def usable_credentials(db, actor: Principal) -> list[CloudCredential]:
-    return [c for c in list_credentials(db, actor.tenant_id) if can_attach(actor, c.access_roles)]
+    return [c for c in list_credentials(db, actor.tenant_id) if can_attach(actor, c.access_teams)]
 
 
 def _connections_using(db, credential_id) -> list[str]:
@@ -75,14 +70,14 @@ def get_credential(db, tenant_id, credential_id) -> CloudCredential:
     return _credential(db, tenant_id, credential_id)
 
 
-def access_role_options(db, tenant_id) -> list[dict]:
-    return role_options(db, tenant_id)
+def access_team_options(db, tenant_id) -> list[dict]:
+    return team_options(db, tenant_id)
 
 
 def create_credential(db, fernet, tenant_id, body) -> CloudCredential:
     name = body.name
     settings = _checked_settings(body.provider, body.settings)
-    access_roles = check_access_roles(db, tenant_id, body.access_roles)
+    access_teams = check_access_teams(db, tenant_id, body.access_teams)
     secret = _store_secret(db, fernet, tenant_id, name, body.secret)
     row = CloudCredential(
         tenant_id=tenant_id,
@@ -90,7 +85,7 @@ def create_credential(db, fernet, tenant_id, body) -> CloudCredential:
         provider=body.provider,
         settings=settings,
         secret_id=secret.id,
-        access_roles=access_roles,
+        access_teams=access_teams,
     )
     db.add(row)
     _commit_unique(db)
@@ -117,8 +112,8 @@ def update_credential(db, fernet, tenant_id, credential_id, body) -> CloudCreden
         row.secret_id = _store_secret(db, fernet, tenant_id, row.name, patch["secret"]).id
         db.flush()
         db.delete(db.get(Secret, old))
-    if "access_roles" in patch:
-        row.access_roles = check_access_roles(db, tenant_id, patch["access_roles"], row.access_roles)
+    if "access_teams" in patch:
+        row.access_teams = check_access_teams(db, tenant_id, patch["access_teams"], row.access_teams)
     _commit_unique(db)
     return row
 

@@ -48,19 +48,27 @@ def test_create_stores_the_secret_encrypted_and_never_returns_it(client, user, a
     assert Fernet(fernet_key.encode()).decrypt(ciphertext).decode() == "s3cret-value"
 
 
-def test_a_new_credential_is_for_admins_only_until_roles_are_listed(client, user):
-    login(client, user)
-    assert _create(client).json()["access_roles"] == []
-    opened = _create(client, name="shared", access_roles=["MEMBER"]).json()
-    assert opened["access_roles"] == ["MEMBER"]
+def _team(client, name="Analysts") -> str:
+    r = client.post("/teams", json={"name": name})
+    assert r.status_code == 201, r.text
+    return r.json()["id"]
 
 
-def test_access_roles_must_be_known_roles(client, user):
+def test_a_new_credential_is_for_admins_only_until_teams_are_listed(client, user):
     login(client, user)
-    assert _create(client, access_roles=["nope"]).status_code == 400
-    assert "Admin always has access" in _create(client, access_roles=["ADMIN"]).json()["detail"]
-    keys = [o["key"] for o in client.get("/cloud-credentials/access-roles").json()]
-    assert "MEMBER" in keys and "ADMIN" not in keys
+    assert _create(client).json()["access_teams"] == []
+    team = _team(client)
+    opened = _create(client, name="shared", access_teams=[team]).json()
+    assert opened["access_teams"] == [team]
+
+
+def test_access_teams_must_be_known_teams(client, user):
+    login(client, user)
+    team = _team(client)
+    for unknown in ("nope", "MEMBER"):
+        r = _create(client, access_teams=[unknown])
+        assert (r.status_code, r.json()["detail"]) == (400, f"Unknown teams: {unknown}")
+    assert client.get("/cloud-credentials/access-teams").json() == [{"key": team, "name": "Analysts"}]
 
 
 def test_an_aws_credential_keeps_its_region_and_optional_role(client, user):
@@ -135,12 +143,13 @@ def test_a_new_secret_replaces_the_old_one(client, user, api_engine, fernet_key)
         assert Fernet(fernet_key.encode()).decrypt(s.get(Secret, row.secret_id).ciphertext) == b"rotated"
 
 
-def test_access_roles_change_and_omitted_ones_are_kept(client, user):
+def test_access_teams_change_and_omitted_ones_are_kept(client, user):
     login(client, user)
-    cid = _create(client, access_roles=["MEMBER"]).json()["id"]
-    assert client.patch(f"/cloud-credentials/{cid}", json={"name": "renamed"}).json()["access_roles"] == ["MEMBER"]
-    assert client.patch(f"/cloud-credentials/{cid}", json={"access_roles": None}).json()["access_roles"] is None
-    assert client.patch(f"/cloud-credentials/{cid}", json={"access_roles": []}).json()["access_roles"] == []
+    team = _team(client)
+    cid = _create(client, access_teams=[team]).json()["id"]
+    assert client.patch(f"/cloud-credentials/{cid}", json={"name": "renamed"}).json()["access_teams"] == [team]
+    assert client.patch(f"/cloud-credentials/{cid}", json={"access_teams": None}).json()["access_teams"] is None
+    assert client.patch(f"/cloud-credentials/{cid}", json={"access_teams": []}).json()["access_teams"] == []
 
 
 def test_delete_removes_the_credential_and_its_secret(client, user, api_engine):
@@ -154,19 +163,20 @@ def test_delete_removes_the_credential_and_its_secret(client, user, api_engine):
         assert s.get(Secret, secret_id) is None
 
 
-def test_a_stored_role_that_no_longer_exists_is_dropped_when_sent_back(client, user, api_engine):
+def test_a_stored_team_that_no_longer_exists_is_dropped_when_sent_back(client, user, api_engine):
     # #266, as for a connection: the form sends the stored list back and can't untick the id.
     login(client, user)
     gone = str(uuid.uuid4())
-    cid = _create(client, access_roles=["MEMBER"]).json()["id"]
+    team = _team(client)
+    cid = _create(client, access_teams=[team]).json()["id"]
     with Session(api_engine) as s:
-        s.get(CloudCredential, uuid.UUID(cid)).access_roles = [gone, "MEMBER"]
+        s.get(CloudCredential, uuid.UUID(cid)).access_teams = [gone, team]
         s.commit()
 
-    saved = client.patch(f"/cloud-credentials/{cid}", json={"access_roles": [gone, "MEMBER"]})
+    saved = client.patch(f"/cloud-credentials/{cid}", json={"access_teams": [gone, team]})
 
-    assert (saved.status_code, saved.json()["access_roles"]) == (200, ["MEMBER"])
-    assert client.patch(f"/cloud-credentials/{cid}", json={"access_roles": [gone]}).status_code == 400
+    assert (saved.status_code, saved.json()["access_teams"]) == (200, [team])
+    assert client.patch(f"/cloud-credentials/{cid}", json={"access_teams": [gone]}).status_code == 400
 
 
 def test_another_tenant_s_credential_is_not_found(client, user, api_engine, tenant):
@@ -180,7 +190,7 @@ def test_another_tenant_s_credential_is_not_found(client, user, api_engine, tena
         s.add(secret)
         s.flush()
         row = CloudCredential(
-            tenant_id=other.id, name="theirs", provider="azure", settings=AZURE, secret_id=secret.id, access_roles=[]
+            tenant_id=other.id, name="theirs", provider="azure", settings=AZURE, secret_id=secret.id, access_teams=[]
         )
         s.add(row)
         s.commit()

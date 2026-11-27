@@ -248,7 +248,7 @@ def test_an_event_says_whether_the_caller_may_use_its_connection(client, user, n
     cfg = {"host": "h", "dbname": "d", "user": "u", "password": "p"}
     body = {"roles": ["source"], "connector": "postgres", "config": cfg}
     assert client.post("/connections", json={**body, "name": "open"}).status_code == 201
-    assert client.post("/connections", json={**body, "name": "locked", "access_roles": []}).status_code == 201
+    assert client.post("/connections", json={**body, "name": "locked", "access_teams": []}).status_code == 201
     auditor = new_client()
     login(auditor, _user_with_role(api_engine, user.tenant_id, role.json()["id"], "auditor@b.com"))
 

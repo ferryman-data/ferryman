@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { api, type AccessRole, type CloudCredential } from '../api/client'
+import { api, type AccessTeam, type CloudCredential } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { useCan } from '../auth/permissions'
 import ConfirmDialog from '../components/ConfirmDialog'
@@ -110,7 +110,7 @@ function CloudCredentials() {
   const can = useCan()
   const toast = useToast()
   const [credentials, setCredentials] = useState<CloudCredential[] | null>(null)
-  const [roles, setRoles] = useState<AccessRole[]>([])
+  const [teams, setTeams] = useState<AccessTeam[]>([])
   const [, setErrorFor, errors] = useErrorSlots()
   // Only in-flight ids: the outcome is reported as a toast, as a connection test's is.
   const [testing, setTesting] = useState<Set<string>>(new Set())
@@ -131,13 +131,13 @@ function CloudCredentials() {
     void load()
   }, [load])
   useEffect(() => {
-    // Names for the access column; without them it shows role ids, which still says who.
+    // Names for the access column; without them it shows team ids, which still says who.
     api
-      .cloudCredentialAccessRoles()
-      .then(setRoles)
-      .catch((e) => setErrorFor('roles', loadFailed('the role names', e)))
+      .cloudCredentialAccessTeams()
+      .then(setTeams)
+      .catch((e) => setErrorFor('teams', loadFailed('the team names', e)))
   }, [setErrorFor])
-  const roleNames = Object.fromEntries(roles.map((r) => [r.key, r.name]))
+  const teamNames = Object.fromEntries(teams.map((t) => [t.key, t.name]))
 
   const runTest = async (c: CloudCredential) => {
     setTesting((t) => new Set(t).add(c.id))
@@ -181,7 +181,7 @@ function CloudCredentials() {
         stored encrypted and never shown again.
       </p>
       {errors.credentials && <ErrorText>{errors.credentials}</ErrorText>}
-      {errors.roles && <ErrorText>{errors.roles}</ErrorText>}
+      {errors.teams && <ErrorText>{errors.teams}</ErrorText>}
       <div className="list-card">
         <div className="table-filters">
           <div className="list-actions">
@@ -231,7 +231,7 @@ function CloudCredentials() {
                         <span className="cap">{credentialIdentity(c)}</span>
                       </FullText>
                     </td>
-                    <td data-label="Who can use it">{accessText(c.access_roles, roleNames)}</td>
+                    <td data-label="Who can use it">{accessText(c.access_teams, teamNames)}</td>
                     <td className="actions-cell" onClick={(e) => e.stopPropagation()}>
                       <div className="row-actions">
                         {can('cloud_credentials:update') && (

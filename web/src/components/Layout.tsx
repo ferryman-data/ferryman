@@ -115,6 +115,14 @@ const NAV: NavItem[] = [
     d: 'M12 3.5 20 7v5.5c0 4.2-3.2 7.4-8 8.5-4.8-1.1-8-4.3-8-8.5V7z',
   },
   {
+    to: '/admin/teams',
+    label: 'Teams',
+    end: false,
+    needs: 'teams:view',
+    section: 'Access',
+    d: 'M6 9a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0M13.5 9a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0M3 19c0-2.5 2.4-4 5.5-4s5.5 1.5 5.5 4M15.5 15c3 .1 5.5 1.6 5.5 4',
+  },
+  {
     to: '/admin/api-keys',
     label: 'API keys',
     end: false,

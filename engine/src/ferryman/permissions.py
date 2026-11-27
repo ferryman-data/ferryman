@@ -30,6 +30,13 @@ ROLES_VIEW = "roles:view"
 ROLES_CREATE = "roles:create"
 ROLES_UPDATE = "roles:update"
 ROLES_DELETE = "roles:delete"
+# A team says which connections and cloud credentials its members may use (their access_teams).
+TEAMS_VIEW = "teams:view"
+TEAMS_CREATE = "teams:create"
+# Rename a team and change who is in it. Adding someone hands them every connection restricted
+# to it, so only an Admin or one of its members may (teams.update_team).
+TEAMS_UPDATE = "teams:update"
+TEAMS_DELETE = "teams:delete"
 AUDIT_VIEW = "audit:view"
 ALERTS_VIEW = "alerts:view"
 ALERTS_CREATE = "alerts:create"
@@ -74,6 +81,10 @@ ALL_PERMISSIONS = frozenset(
         ROLES_CREATE,
         ROLES_UPDATE,
         ROLES_DELETE,
+        TEAMS_VIEW,
+        TEAMS_CREATE,
+        TEAMS_UPDATE,
+        TEAMS_DELETE,
         AUDIT_VIEW,
         ALERTS_VIEW,
         ALERTS_CREATE,
@@ -91,8 +102,8 @@ ALL_PERMISSIONS = frozenset(
     }
 )
 
-# What an API key may be given. Never who may sign in, what a role allows, other keys or the
-# organization's name or cloud credentials: a leaked key that could create a user, a role or a
+# What an API key may be given. Never who may sign in, what a role allows, who is in a team,
+# other keys or the organization's name or cloud credentials: a leaked key that could create a user, a role or a
 # key would leave access behind after it is revoked, a key that could read or replace a cloud
 # credential would reach past Ferryman into the cloud, and renaming the organization is not
 # automation's job. It also spares the user and role rules from comparing a key with a person.
@@ -107,6 +118,10 @@ KEY_GRANTABLE = ALL_PERMISSIONS - frozenset(
         ROLES_CREATE,
         ROLES_UPDATE,
         ROLES_DELETE,
+        TEAMS_VIEW,
+        TEAMS_CREATE,
+        TEAMS_UPDATE,
+        TEAMS_DELETE,
         API_KEYS_VIEW,
         API_KEYS_CREATE,
         API_KEYS_REVOKE,
@@ -139,6 +154,9 @@ IMPLIES: dict[str, frozenset[str]] = {
     ROLES_CREATE: frozenset({ROLES_VIEW}),
     ROLES_UPDATE: frozenset({ROLES_VIEW}),
     ROLES_DELETE: frozenset({ROLES_VIEW}),
+    TEAMS_CREATE: frozenset({TEAMS_VIEW, USERS_VIEW}),
+    TEAMS_UPDATE: frozenset({TEAMS_VIEW, USERS_VIEW}),
+    TEAMS_DELETE: frozenset({TEAMS_VIEW}),
     ALERTS_CREATE: frozenset({ALERTS_VIEW}),
     ALERTS_UPDATE: frozenset({ALERTS_VIEW}),
     ALERTS_DELETE: frozenset({ALERTS_VIEW}),
@@ -171,6 +189,10 @@ DESCRIPTIONS: dict[str, str] = {
     ROLES_CREATE: "Create roles",
     ROLES_UPDATE: "Change what a role allows",
     ROLES_DELETE: "Delete roles",
+    TEAMS_VIEW: "See teams and who is in them",
+    TEAMS_CREATE: "Create teams",
+    TEAMS_UPDATE: "Rename a team and change who is in it",
+    TEAMS_DELETE: "Delete teams",
     AUDIT_VIEW: "Read the audit log",
     ALERTS_VIEW: "See alert channels and the alerts sent",
     ALERTS_CREATE: "Add alert channels",

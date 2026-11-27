@@ -24,9 +24,9 @@ class CloudCredential(Base):
     # The client secret or secret access key, encrypted in `secrets` like a connection's
     # password and never returned.
     secret_id: Mapped[uuid.UUID] = mapped_column(sa.Uuid, sa.ForeignKey("secrets.id"), nullable=False)
-    # The roles, besides the built-in Admin, that may give a connection this credential; [] is
-    # admins only (a new credential's default), NULL every role that may create connections.
-    access_roles: Mapped[list | None] = mapped_column(sa.JSON(none_as_null=True), nullable=True)
+    # The teams whose members, besides an Admin, may give a connection this credential; [] is
+    # admins only (a new credential's default), NULL everyone who may create connections.
+    access_teams: Mapped[list | None] = mapped_column(sa.JSON(none_as_null=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         sa.DateTime(timezone=True),
         nullable=False,

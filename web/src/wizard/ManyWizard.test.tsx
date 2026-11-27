@@ -97,7 +97,7 @@ const conn = (id: string, name: string, role: 'source' | 'destination', connecto
   connector,
   database_key: id,
   config: {},
-  access_roles: null,
+  access_teams: null,
   cloud_credential: null,
   usable: true,
 })

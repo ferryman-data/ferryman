@@ -14,7 +14,6 @@ from sqlalchemy import update as sa_update
 from sqlalchemy.exc import IntegrityError
 
 from ferryman import data_loss
-from ferryman.api.connection_access import require_use
 from ferryman.api.places import assert_not_its_source, lock_database, others_writing, target_label
 from ferryman.api.queued import cancel_queued
 from ferryman.api.schemas import COLUMN_NAME
@@ -813,10 +812,6 @@ def update_pipeline(session, actor, pipeline_id, payload) -> dict:
         or lineage != row.lineage_columns
     )
     if changed_behavior:
-        # A behavior edit re-reads the source through its connection (the wizard's checks), so
-        # it needs access to both; a rename or a schedule change doesn't.
-        require_use(session, actor, row.source_config_id)
-        require_use(session, actor, row.destination_config_id)
         # A retry waiting out its backoff would run under the old behavior: the edit replaces it.
         cancel_queued(session, [pipeline_id], "Canceled: the pipeline's behavior was changed", waiting_only=True)
         active = session.scalar(
