@@ -29,3 +29,15 @@
   - Plain FTP sends its password and the data unencrypted. The review recommended SFTP, and FTPS if asked for, and no plain FTP.
   - S3, SFTP and Blob Storage are all folders of files; whether they share the Blob Storage connector's file reading or each repeats it is #424's question, widened.
 - **Not decided:** how Snowflake's rows are staged (its bulk load from files, or inserts), how it signs in, its type mapping, and how it is tested. These are #423's open questions.
+
+## The license is Apache 2.0 with the Commons Clause (2026-11-27)
+
+- **Decided by the maintainer** (#304, which found no license: nobody outside had the right to use the published images): the Apache License 2.0 with the "Commons Clause" License Condition v1.0, in `LICENSE` at the root. The licensor it names is the maintainer.
+- **The aim:** anyone, a business included, uses Ferryman at no cost; nobody sells it, or a service built mainly on it.
+- **What that costs, known when it was chosen:**
+  - It is not open source as the Open Source Initiative defines it, so the README and the guide say "source-available" and never "open source".
+  - The clause's "Sell" covers fees for hosting and for consulting or support, so nobody but the licensor may charge for those either.
+  - "Substantially" is not defined by the clause, and no court has read it. A product that only includes Ferryman among much else is a judgment call.
+- **Where the name is written:** the combination has no SPDX id, so `engine/pyproject.toml` and the images' `org.opencontainers.image.licenses` label (set in `release.yml`, since GitHub detects no id for the file) say `LicenseRef-Apache-2.0-with-Commons-Clause`, never `Apache-2.0`. The two `package.json` files are private and point at the file (`SEE LICENSE IN`), npm's form for a license without an id.
+- **Not done here:** the images don't carry the license file (their build contexts are `engine/` and `web/`, and the file is at the root); the label and the guide name it. No contributor agreement exists: a contribution from anyone else comes under Apache 2.0's section 5, which doesn't let the maintainer relicense it later. Worth settling before the first outside pull request.
+- **#304's other items** (security policy, templates, code owners) stay open.

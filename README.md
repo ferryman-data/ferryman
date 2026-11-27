@@ -77,3 +77,12 @@ git config core.hooksPath .githooks
 | `docs/superpowers/specs/` | Design documents for individual features. |
 | `CLAUDE.md`, `engine/CLAUDE.md`, `web/CLAUDE.md` | The rules for working on the code: what holds everywhere, then the engine and API, then the SPA and its design system. |
 | `docs/decisions/` | Why the rules are what they are: measurements, incidents and review findings. Read the relevant file before changing a rule. |
+
+## License
+
+Ferryman is licensed under the [Apache License 2.0 with the Commons Clause](LICENSE). Its source is public and it is free to use, but the Commons Clause makes it source-available, not open source as the Open Source Initiative defines it.
+
+- **You may** use, copy, change and run Ferryman at no cost, for yourself or inside a business of any size, on production data included.
+- **You may not** sell it: charge for a product or service whose value comes entirely or substantially from Ferryman. That covers hosting it for others for a fee, and paid consulting or support for it.
+
+This is a summary. The license file is what holds.
