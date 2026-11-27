@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AuthProvider, useAuth } from './AuthContext'
 import contract from './permissions.contract.json'
 import { api, ApiError, type Account, type User } from '../api/client'
+import { loadTheme } from '../theme'
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -287,14 +288,19 @@ describe('AuthProvider theme', () => {
   const clean = () => {
     localStorage.clear()
     root.removeAttribute('data-theme')
-    root.removeAttribute('data-theme-choice')
+    loadTheme()
+  }
+  // A page loading in a browser that holds a choice.
+  const loadedWith = (choice: string) => {
+    localStorage.setItem('dr-theme-choice', choice)
+    loadTheme()
   }
   beforeEach(clean)
   afterEach(clean)
 
   it("shows the account's theme when a session is adopted, over this browser's", async () => {
     // #524: the choice was this browser's alone.
-    localStorage.setItem('dr-theme-choice', 'dark')
+    loadedWith('dark')
     vi.spyOn(api, 'me').mockResolvedValue({ ...admin, theme: 'LIGHT' })
     const save = vi.spyOn(api, 'updateMe')
     renderAuth()
@@ -313,7 +319,7 @@ describe('AuthProvider theme', () => {
   })
 
   it('gives an account with no theme the one this browser holds', async () => {
-    localStorage.setItem('dr-theme-choice', 'light')
+    loadedWith('light')
     vi.spyOn(api, 'me').mockResolvedValue(admin)
     const save = vi.spyOn(api, 'updateMe').mockResolvedValue({ ...admin, theme: 'LIGHT' })
     renderAuth()
@@ -331,7 +337,7 @@ describe('AuthProvider theme', () => {
   })
 
   it('stays signed in when the account could not be given the theme', async () => {
-    localStorage.setItem('dr-theme-choice', 'light')
+    loadedWith('light')
     vi.spyOn(api, 'me').mockResolvedValue(admin)
     const save = vi.spyOn(api, 'updateMe').mockRejectedValue(new Error('network down'))
     renderAuth()
@@ -383,5 +389,68 @@ describe('AuthProvider theme', () => {
     await waitFor(() => expect(root.getAttribute('data-theme')).toBe('dark'))
     await expect(ctx.chooseTheme('light')).rejects.toThrow('gateway timeout')
     expect(root.getAttribute('data-theme')).toBe('light')
+  })
+
+  it('keeps a choice made while a read of the account was out', async () => {
+    // Review of #538: Light chosen, then a switch of organization answered with the account
+    // as it was, and the page went back to dark with the account holding Light.
+    vi.spyOn(api, 'me').mockResolvedValue({ ...admin, theme: 'DARK' })
+    let saved: (a: Account) => void = () => {}
+    vi.spyOn(api, 'updateMe').mockReturnValue(new Promise((resolve) => (saved = resolve)))
+    let switched: (a: Account) => void = () => {}
+    vi.spyOn(api, 'chooseOrganization').mockReturnValue(new Promise((resolve) => (switched = resolve)))
+    renderAuth()
+    await waitFor(() => expect(root.getAttribute('data-theme')).toBe('dark'))
+
+    // Asked before the choice, answered while its save is out.
+    const switching = ctx.chooseOrganization('t2')
+    const chosen = ctx.chooseTheme('light')
+    await act(async () => {
+      switched({ ...admin, tenant_id: 't2', theme: 'DARK' })
+      await switching
+    })
+    expect(root.getAttribute('data-theme')).toBe('light')
+
+    // Asked while the save is out, answered after it.
+    let read: (a: Account) => void = () => {}
+    vi.mocked(api.me).mockReturnValue(new Promise((resolve) => (read = resolve)))
+    const reloading = ctx.reload()
+    saved({ ...admin, theme: 'LIGHT' })
+    await chosen
+    await act(async () => {
+      read({ ...admin, theme: 'DARK' })
+      await reloading
+    })
+    expect(root.getAttribute('data-theme')).toBe('light')
+
+    // And a read asked once the save has answered is the account's word again.
+    vi.mocked(api.me).mockResolvedValue({ ...admin, theme: 'DARK' })
+    await act(() => ctx.reload())
+    expect(root.getAttribute('data-theme')).toBe('dark')
+  })
+
+  it('never sends a waiting choice once its account has signed out', async () => {
+    // Review of #538: a save still queued when another account signed in went with that
+    // account's session, and set its theme.
+    vi.spyOn(api, 'me').mockResolvedValue({ ...admin, theme: 'DARK' })
+    vi.spyOn(api, 'logout').mockResolvedValue(undefined)
+    vi.spyOn(api, 'login').mockResolvedValue({ ...admin, id: 'u2', email: 'b@b.com', theme: 'DARK' })
+    let fail: (e: Error) => void = () => {}
+    const save = vi.spyOn(api, 'updateMe').mockReturnValue(new Promise((_, reject) => (fail = reject)))
+    renderAuth()
+    await waitFor(() => expect(root.getAttribute('data-theme')).toBe('dark'))
+
+    const first = ctx.chooseTheme('light').catch(() => {})
+    const second = ctx.chooseTheme('system')
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1))
+    await act(() => ctx.logout())
+    await act(() => ctx.login('b@b.com', 'pw'))
+    fail(new Error('network down'))
+    await first
+    await second
+    expect(save).toHaveBeenCalledTimes(1)
+    // The account that signed in is shown its own theme, not held back by the other's saves.
+    expect(root.getAttribute('data-theme')).toBe('dark')
+    expect(screen.getByTestId('user')).toHaveTextContent('b@b.com')
   })
 })

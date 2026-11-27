@@ -28,15 +28,14 @@ function systemTheme(): Theme {
 }
 
 const isTheme = (value: string | null): value is Theme => value === 'light' || value === 'dark'
-const isChoice = (value: string | null | undefined): value is ThemeChoice =>
-  value === 'system' || isTheme(value ?? null)
+const isChoice = (value: string | null): value is ThemeChoice => value === 'system' || isTheme(value)
 
 // The choice this browser holds, if any: the account's, as it was when someone last signed in
 // here or chose here. It is a copy, so the first paint and the sign-in page need no request.
 // Storage can throw on every access: a private window, a browser set to block site data, a
 // sandboxed frame. main.tsx reads the theme before it renders anything, so an unguarded read
-// left the page blank. The page's own root then holds the choice until a reload.
-export function themeChoice(): ThemeChoice | null {
+// left the page blank.
+function stored(): ThemeChoice | null {
   try {
     const chosen = localStorage.getItem(KEY)
     if (isChoice(chosen)) return chosen
@@ -44,20 +43,24 @@ export function themeChoice(): ThemeChoice | null {
   } catch {
     // No storage, no kept choice.
   }
-  const held = document.documentElement.dataset.themeChoice
-  return isChoice(held) ? held : null
+  return null
 }
 
-// The theme a choice shows: its own, or the system's.
-// With no choice at all it is the theme the page already shows, and at the load, when it shows
-// none yet, the system's: the page's own comes first so that a system setting changed since the
-// load doesn't change the page under someone who chose nothing.
-export function getTheme(): Theme {
-  const chosen = themeChoice()
-  if (isTheme(chosen)) return chosen
-  if (chosen === 'system') return systemTheme()
-  const shown = document.documentElement.getAttribute('data-theme')
-  return isTheme(shown) ? shown : systemTheme()
+// The choice this page shows, null for none. The page's own, read from storage once, at the
+// load: storage is every tab's, so read again later it could name a theme another tab chose
+// and this page never showed, or, where it can be read but not written, an old one.
+let current: ThemeChoice | null = null
+
+// At the load (main.tsx): takes this browser's copy of the choice as the page's, and answers
+// with the theme to show for it, the system's for System or for no choice at all.
+export function loadTheme(): Theme {
+  current = stored()
+  return isTheme(current) ? current : systemTheme()
+}
+
+// The choice this page shows, if one was made.
+export function themeChoice(): ThemeChoice | null {
+  return current
 }
 
 // Shows a theme without storing it: the page's first theme is the system's until a choice is
@@ -71,7 +74,7 @@ const listeners = new Set<() => void>()
 // A choice, made here or read from the account: shown, and kept in this browser for the next
 // visit.
 export function applyTheme(choice: ThemeChoice): void {
-  document.documentElement.dataset.themeChoice = choice
+  current = choice
   try {
     localStorage.setItem(KEY, choice)
   } catch {
@@ -92,8 +95,11 @@ export function followAccount(theme: AccountTheme | null): AccountTheme | null {
     const mine = themeChoice()
     return mine === null ? null : toAccountTheme(mine)
   }
+  // Compared with what this page shows, never with storage, which another tab may have brought
+  // level with the account already. Agreeing, the page is left alone: a system setting changed
+  // since System was shown must not repaint it mid-visit.
   const choice = theme.toLowerCase()
-  if (isChoice(choice) && choice !== themeChoice()) applyTheme(choice)
+  if (isChoice(choice) && choice !== current) applyTheme(choice)
   return null
 }
 

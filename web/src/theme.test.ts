@@ -3,19 +3,23 @@ import { act, renderHook } from '@testing-library/react'
 import {
   applyTheme,
   followAccount,
-  getTheme,
+  loadTheme,
   printInLight,
   showTheme,
   themeChoice,
   useThemeChoice,
 } from './theme'
 
+// A page as it loads: nothing stored unless the test stores it and loads again.
 beforeEach(() => {
   localStorage.clear()
   document.documentElement.removeAttribute('data-theme')
-  document.documentElement.removeAttribute('data-theme-choice')
+  loadTheme()
 })
-afterEach(() => localStorage.clear())
+afterEach(() => {
+  localStorage.clear()
+  vi.unstubAllGlobals()
+})
 
 // The system's setting, as the browser answers `(prefers-color-scheme: light)`; jsdom has no
 // matchMedia at all.
@@ -25,36 +29,42 @@ function systemAsks(theme: 'light' | 'dark') {
   }))
 }
 
-describe('getTheme', () => {
-  afterEach(() => vi.unstubAllGlobals())
-
+describe('loadTheme', () => {
   it('is dark when nothing is stored and the system can not be asked', () => {
-    expect(getTheme()).toBe('dark')
+    expect(loadTheme()).toBe('dark')
+    expect(themeChoice()).toBeNull()
   })
 
   it("is the system's theme when nothing is stored", () => {
     // The app opened dark for everyone, whatever their system asked for.
     systemAsks('light')
-    expect(getTheme()).toBe('light')
+    expect(loadTheme()).toBe('light')
     systemAsks('dark')
-    expect(getTheme()).toBe('dark')
+    expect(loadTheme()).toBe('dark')
   })
 
-  it("keeps the switch's choice over the system's", () => {
+  it("keeps the stored choice over the system's", () => {
     systemAsks('light')
     localStorage.setItem('dr-theme-choice', 'dark')
-    expect(getTheme()).toBe('dark')
+    expect(loadTheme()).toBe('dark')
+    expect(themeChoice()).toBe('dark')
   })
 
   it("is the system's for an unrecognized stored value", () => {
     systemAsks('light')
     localStorage.setItem('dr-theme-choice', 'chartreuse')
-    expect(getTheme()).toBe('light')
+    expect(loadTheme()).toBe('light')
+    expect(themeChoice()).toBeNull()
+  })
+
+  it('falls back to dark for an unrecognized stored value', () => {
+    localStorage.setItem('dr-theme-choice', 'chartreuse')
+    expect(loadTheme()).toBe('dark')
   })
 
   it('returns light only for the exact stored value', () => {
     localStorage.setItem('dr-theme-choice', 'light')
-    expect(getTheme()).toBe('light')
+    expect(loadTheme()).toBe('light')
   })
 
   it("does not take the old key's dark for a choice", () => {
@@ -62,48 +72,50 @@ describe('getTheme', () => {
     // `dark` there and would never have followed their system.
     systemAsks('light')
     localStorage.setItem('dr-theme', 'dark')
-    expect(getTheme()).toBe('light')
+    expect(loadTheme()).toBe('light')
+    expect(themeChoice()).toBeNull()
   })
 
   it("keeps the old key's light, which only the switch wrote", () => {
     systemAsks('dark')
     localStorage.setItem('dr-theme', 'light')
-    expect(getTheme()).toBe('light')
+    expect(loadTheme()).toBe('light')
+    expect(themeChoice()).toBe('light')
   })
 
   it("lets a new choice win over the old key's light", () => {
     localStorage.setItem('dr-theme', 'light')
     applyTheme('dark')
-    expect(getTheme()).toBe('dark')
+    expect(loadTheme()).toBe('dark')
   })
 
-  it("is the theme on screen, not the system's, when nothing is chosen", () => {
-    // Review of #523: the system's setting changed while the sign-in page was open, Layout
-    // mounted and read the new one, and the switch offered the theme already on screen.
-    systemAsks('dark')
-    showTheme(getTheme())
-    systemAsks('light')
-    expect(getTheme()).toBe('dark')
-  })
-
-  it("is the system's, as it is now, for someone who chose System", () => {
+  it("is the system's, as it is at the load, for someone who chose System", () => {
     systemAsks('dark')
     applyTheme('system')
-    expect(getTheme()).toBe('dark')
     systemAsks('light')
-    expect(getTheme()).toBe('light')
+    expect(loadTheme()).toBe('light')
+    expect(themeChoice()).toBe('system')
   })
 
   it("lets a choice of System win over the old key's light", () => {
     systemAsks('dark')
     localStorage.setItem('dr-theme', 'light')
     applyTheme('system')
-    expect(getTheme()).toBe('dark')
+    expect(loadTheme()).toBe('dark')
   })
 
-  it('falls back to dark for an unrecognized stored value', () => {
-    localStorage.setItem('dr-theme-choice', 'chartreuse')
-    expect(getTheme()).toBe('dark')
+  it('is dark, with no choice, when storage throws', () => {
+    // #278: with site data blocked every storage access throws, and main.tsx reads the theme
+    // before it renders: the page stayed blank.
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new DOMException('The operation is insecure.', 'SecurityError')
+    })
+    try {
+      expect(loadTheme()).toBe('dark')
+      expect(themeChoice()).toBeNull()
+    } finally {
+      vi.restoreAllMocks()
+    }
   })
 })
 
@@ -114,6 +126,7 @@ describe('showTheme', () => {
     expect(document.documentElement.getAttribute('data-theme')).toBe('light')
     expect(localStorage.getItem('dr-theme-choice')).toBeNull()
     expect(localStorage.getItem('dr-theme')).toBeNull()
+    expect(themeChoice()).toBeNull()
   })
 })
 
@@ -123,16 +136,46 @@ describe('applyTheme', () => {
     expect(document.documentElement.getAttribute('data-theme')).toBe('light')
     expect(localStorage.getItem('dr-theme-choice')).toBe('light')
   })
-})
 
-describe('applyTheme with System', () => {
-  afterEach(() => vi.unstubAllGlobals())
-
-  it("shows the system's theme and keeps the choice, not the theme", () => {
+  it("shows the system's theme for System and keeps the choice, not the theme", () => {
     systemAsks('light')
     applyTheme('system')
     expect(document.documentElement.getAttribute('data-theme')).toBe('light')
     expect(localStorage.getItem('dr-theme-choice')).toBe('system')
+  })
+
+  it('still shows and holds a choice when storage throws', () => {
+    const blocked = () => {
+      throw new DOMException('The operation is insecure.', 'SecurityError')
+    }
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(blocked)
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(blocked)
+    try {
+      expect(() => applyTheme('light')).not.toThrow()
+      expect(document.documentElement.getAttribute('data-theme')).toBe('light')
+      // Review of #360: Layout remounts after a sign-in, and read the first theme again while
+      // the page showed the chosen one, so the menu marked a choice that was not on screen.
+      expect(renderHook(() => useThemeChoice()).result.current).toBe('light')
+    } finally {
+      vi.restoreAllMocks()
+    }
+  })
+
+  it('holds a choice that storage took no write of, though it can be read', () => {
+    // Review of #538: storage that reads but refuses writes answered with the old choice, so
+    // the menu marked a theme that was no longer on screen.
+    localStorage.setItem('dr-theme-choice', 'dark')
+    loadTheme()
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('Quota exceeded', 'QuotaExceededError')
+    })
+    try {
+      applyTheme('light')
+      expect(themeChoice()).toBe('light')
+      expect(renderHook(() => useThemeChoice()).result.current).toBe('light')
+    } finally {
+      vi.restoreAllMocks()
+    }
   })
 })
 
@@ -150,36 +193,22 @@ describe('useThemeChoice', () => {
     expect(localStorage.getItem('dr-theme-choice')).toBe('dark')
   })
 
-  it('starts from the persisted choice', () => {
+  it('starts from the choice the page loaded with', () => {
     localStorage.setItem('dr-theme-choice', 'light')
+    loadTheme()
     expect(renderHook(() => useThemeChoice()).result.current).toBe('light')
   })
 
-  it('falls back to dark, and still applies and holds a choice, when storage throws', () => {
-    // #278: with site data blocked every storage access throws, and main.tsx reads the theme
-    // before it renders: the page stayed blank.
-    const blocked = () => {
-      throw new DOMException('The operation is insecure.', 'SecurityError')
-    }
-    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(blocked)
-    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(blocked)
-    try {
-      expect(getTheme()).toBe('dark')
-      expect(() => applyTheme('light')).not.toThrow()
-      expect(document.documentElement.getAttribute('data-theme')).toBe('light')
-      // Review of #360: Layout remounts after a sign-in, and read the first theme again while
-      // the page showed the chosen one, so the menu marked a choice that was not on screen.
-      expect(renderHook(() => useThemeChoice()).result.current).toBe('light')
-      expect(getTheme()).toBe('light')
-    } finally {
-      vi.restoreAllMocks()
-    }
+  it("is this page's choice, not one another tab stored since", () => {
+    // Review of #538: storage is every tab's. Read again, it marked the other tab's choice in
+    // this page's menu while this page still showed its own.
+    applyTheme('dark')
+    localStorage.setItem('dr-theme-choice', 'light')
+    expect(renderHook(() => useThemeChoice()).result.current).toBe('dark')
   })
 })
 
 describe('followAccount', () => {
-  afterEach(() => vi.unstubAllGlobals())
-
   it("takes the account's choice over this browser's", () => {
     // #524: light chosen on one browser opened dark on every other.
     applyTheme('dark')
@@ -205,6 +234,7 @@ describe('followAccount', () => {
 
   it("offers the old key's light too", () => {
     localStorage.setItem('dr-theme', 'light')
+    loadTheme()
     expect(followAccount(null)).toBe('LIGHT')
   })
 
@@ -213,7 +243,7 @@ describe('followAccount', () => {
     expect(localStorage.getItem('dr-theme-choice')).toBeNull()
   })
 
-  it('leaves the page alone when the account agrees with this browser', () => {
+  it('leaves the page alone when the account agrees with it', () => {
     // The system's setting changed since the choice was shown: an agreeing answer from /me
     // must not repaint the page.
     systemAsks('dark')
@@ -221,6 +251,16 @@ describe('followAccount', () => {
     systemAsks('light')
     expect(followAccount('SYSTEM')).toBeNull()
     expect(document.documentElement.getAttribute('data-theme')).toBe('dark')
+  })
+
+  it("shows the account's choice though another tab already stored it", () => {
+    // Review of #538: compared with storage, which the tab that made the choice had already
+    // written, this page was never repainted and its menu marked a theme it did not show.
+    applyTheme('dark')
+    localStorage.setItem('dr-theme-choice', 'light')
+    expect(followAccount('LIGHT')).toBeNull()
+    expect(document.documentElement.getAttribute('data-theme')).toBe('light')
+    expect(themeChoice()).toBe('light')
   })
 })
 
@@ -236,6 +276,6 @@ describe('printInLight', () => {
 
     window.dispatchEvent(new Event('afterprint'))
     expect(document.documentElement.getAttribute('data-theme')).toBe('dark')
-    expect(getTheme()).toBe('dark')
+    expect(themeChoice()).toBe('dark')
   })
 })
