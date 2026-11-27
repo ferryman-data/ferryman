@@ -150,6 +150,6 @@ A schedule is **Fixed interval** (every N, `FIXED_INTERVAL` in the API), **Fresh
 Ferryman is licensed under the [Apache License 2.0 with the Commons Clause](https://github.com/ferryman-data/ferryman/blob/master/LICENSE). Its source is public and it is free to use, but the Commons Clause makes it source-available, not open source as the Open Source Initiative defines it.
 
 - **You may** use, copy, change and run Ferryman at no cost, for yourself or inside a business of any size, on production data included.
-- **You may not** sell it: charge for a product or service whose value comes entirely or substantially from Ferryman. That covers hosting it for others for a fee, and paid consulting or support for it.
+- **You may not** sell it: charge for a product or service whose value comes entirely or substantially from Ferryman itself, whether the charge is for the software, for hosting it, or for consulting or support.
 
 This is a summary. The license file is what holds.

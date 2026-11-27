@@ -36,7 +36,7 @@
 - **The aim:** anyone, a business included, uses Ferryman at no cost; nobody sells it, or a service built mainly on it.
 - **What that costs, known when it was chosen:**
   - It is not open source as the Open Source Initiative defines it, so the README and the guide say "source-available" and never "open source".
-  - The clause's "Sell" covers fees for hosting and for consulting or support, so nobody but the licensor may charge for those either.
+  - The clause's "Sell" names fees for hosting and for consulting or support, where the value of what is sold comes entirely or substantially from Ferryman. Its authors' FAQ (commonsclause.com) says consulting is allowed and only a product that is "in substance" the software is barred; the FAQ is not part of the license, so how far consulting is covered is unsettled. The README and the guide say only what the clause says.
   - "Substantially" is not defined by the clause, and no court has read it. A product that only includes Ferryman among much else is a judgment call.
 - **Where the name is written:** the combination has no SPDX id, so `engine/pyproject.toml` and the images' `org.opencontainers.image.licenses` label (set in `release.yml`, since GitHub detects no id for the file) say `LicenseRef-Apache-2.0-with-Commons-Clause`, never `Apache-2.0`. The two `package.json` files are private and point at the file (`SEE LICENSE IN`), npm's form for a license without an id.
 - **The engine carries the terms:** `engine/LICENSE` is a copy of the root file (a build sees only `engine/`), named by `license-files`, so the installed package in the three engine images holds it; `tests/test_license.py` fails when the two differ (Copilot's review of the pull request).
