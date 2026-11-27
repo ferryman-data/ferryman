@@ -48,6 +48,14 @@ export default function AccountMenu({
     setOpen(false)
     triggerRef.current?.focus()
   }, [])
+  // Any choice closes the menu and hands focus back before it acts, in the item's own handler:
+  // what it opens (a dialog) gives focus back to where it was. Never from a capture handler on
+  // the menu: moving focus there rendered the menu away before the item's click reached it, so
+  // in a browser no item did anything.
+  const chose = (act: () => void) => {
+    close()
+    act()
+  }
   const several = organizations.length > 1
   const rows = actions.length + 2 + (several ? organizations.length + 1 : 0)
   const style = useAnchoredList(open, triggerRef, menuRef, rows, dismiss)
@@ -149,12 +157,6 @@ export default function AccountMenu({
             className="select-list account-menu"
             style={style}
             onKeyDown={onKeyDown}
-            onClickCapture={(e) => {
-              // Any choice closes the menu and hands focus back before it acts (the capture phase
-              // comes before the item's own click): what it opens (a dialog) gives focus back to
-              // where it was.
-              if ((e.target as HTMLElement).closest('[role^="menuitem"]:not([aria-disabled="true"])')) close()
-            }}
           >
             {rail && (
               <div className="account-menu-who">
@@ -174,7 +176,7 @@ export default function AccountMenu({
                     role="menuitemradio"
                     aria-checked={o.id === currentId}
                     className="menu-item"
-                    onClick={() => o.id !== currentId && onSwitch(o.id)}
+                    onClick={() => chose(() => o.id !== currentId && onSwitch(o.id))}
                   >
                     <svg viewBox="0 0 24 24" aria-hidden="true">
                       {o.id === currentId && <path d="M5 12.5l4.5 4.5L19 7.5" />}
@@ -185,7 +187,13 @@ export default function AccountMenu({
               </div>
             )}
             {actions.map((a) => (
-              <button key={a.label} type="button" role="menuitem" className="menu-item" onClick={a.run}>
+              <button
+                key={a.label}
+                type="button"
+                role="menuitem"
+                className="menu-item"
+                onClick={() => chose(a.run)}
+              >
                 <svg viewBox="0 0 24 24" aria-hidden="true">
                   <path d={a.d} />
                 </svg>

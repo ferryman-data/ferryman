@@ -276,7 +276,7 @@ export default function CloudCredentialForm({ existing, onDone }: Props) {
             ))}
             {teamOptions && accessTeams.length === 0 && (
               <span className="muted small">
-                {teamOptions.length === 0 ? NO_TEAMS : 'With none ticked, only admins can use it.'}
+                With none ticked, only admins can use it.{teamOptions.length === 0 && ` ${NO_TEAMS}`}
               </span>
             )}
           </div>
