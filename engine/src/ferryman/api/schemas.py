@@ -123,6 +123,9 @@ class MeUpdate(BaseModel):
     # Only for an account that has chosen none: the SPA offering up a browser's own choice,
     # which must never replace one the account made meanwhile.
     if_unset: bool = False
+    # Whose page is asking, when it says: a session another tab has since signed in to as
+    # someone else is refused. It only refuses, never chooses: the account is the session's.
+    account_id: uuid.UUID | None = None
 
 
 class OwnPasswordChange(BaseModel):

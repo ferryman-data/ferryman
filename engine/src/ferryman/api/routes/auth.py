@@ -118,6 +118,8 @@ def me(request: Request, user=Depends(current_user), db: Session = Depends(get_s
 @router.patch("/me", response_model=MeOut)
 def update_me(body: MeUpdate, request: Request, user=Depends(current_user), db: Session = Depends(get_session)):
     # A display preference of the account's own: not audited, and the same in every organization.
+    if body.account_id is not None and body.account_id != user.id:
+        raise HTTPException(status_code=409, detail="This session is now another account's. Reload the page.")
     svc.set_theme(db, user, body.theme, body.if_unset)
     return svc.me(db, user, session_member(request, db, user))
 

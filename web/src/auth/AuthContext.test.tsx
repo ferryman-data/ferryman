@@ -323,7 +323,9 @@ describe('AuthProvider theme', () => {
     vi.spyOn(api, 'me').mockResolvedValue(admin)
     const save = vi.spyOn(api, 'updateMe').mockResolvedValue({ ...admin, theme: 'LIGHT' })
     renderAuth()
-    await waitFor(() => expect(save).toHaveBeenCalledWith({ theme: 'LIGHT', if_unset: true }))
+    await waitFor(() =>
+      expect(save).toHaveBeenCalledWith({ theme: 'LIGHT', if_unset: true, account_id: 'u1' }),
+    )
     expect(screen.getByTestId('user')).toHaveTextContent('a@b.com')
   })
 
@@ -357,7 +359,7 @@ describe('AuthProvider theme', () => {
       chosen = ctx.chooseTheme('light')
     })
     expect(root.getAttribute('data-theme')).toBe('light')
-    await waitFor(() => expect(save).toHaveBeenCalledWith({ theme: 'LIGHT' }))
+    await waitFor(() => expect(save).toHaveBeenCalledWith({ theme: 'LIGHT', account_id: 'u1' }))
     saved({ ...admin, theme: 'LIGHT' })
     await expect(chosen).resolves.toBeUndefined()
   })
@@ -374,10 +376,10 @@ describe('AuthProvider theme', () => {
     void ctx.chooseTheme('light')
     const last = ctx.chooseTheme('system')
     await waitFor(() => expect(save).toHaveBeenCalledTimes(1))
-    expect(save).toHaveBeenLastCalledWith({ theme: 'LIGHT' })
+    expect(save).toHaveBeenLastCalledWith({ theme: 'LIGHT', account_id: 'u1' })
     answers[0]({ ...admin, theme: 'LIGHT' })
     await waitFor(() => expect(save).toHaveBeenCalledTimes(2))
-    expect(save).toHaveBeenLastCalledWith({ theme: 'SYSTEM' })
+    expect(save).toHaveBeenLastCalledWith({ theme: 'SYSTEM', account_id: 'u1' })
     answers[1]({ ...admin, theme: 'SYSTEM' })
     await last
   })
@@ -485,6 +487,27 @@ describe('AuthProvider theme', () => {
     await act(async () => {
       signedIn({ ...admin, id: 'u2', email: 'b@b.com', theme: 'DARK' })
       await signingIn
+    })
+    expect(root.getAttribute('data-theme')).toBe('dark')
+    expect(localStorage.getItem('dr-theme-choice')).toBe('dark')
+  })
+
+  it("keeps a newer read of the account over its own offer's late answer", async () => {
+    // Review of #538: the offer was taken, another browser then chose Dark, a read here brought
+    // Dark, and the offer's answer, arriving last, put Light back.
+    loadedWith('light')
+    vi.spyOn(api, 'me').mockResolvedValue(admin)
+    let offered: (a: Account) => void = () => {}
+    const save = vi.spyOn(api, 'updateMe').mockReturnValue(new Promise((resolve) => (offered = resolve)))
+    renderAuth()
+    await waitFor(() => expect(save).toHaveBeenCalled())
+
+    vi.mocked(api.me).mockResolvedValue({ ...admin, theme: 'DARK' })
+    await act(() => ctx.reload())
+    expect(root.getAttribute('data-theme')).toBe('dark')
+    await act(async () => {
+      offered({ ...admin, theme: 'LIGHT' })
+      await Promise.resolve()
     })
     expect(root.getAttribute('data-theme')).toBe('dark')
     expect(localStorage.getItem('dr-theme-choice')).toBe('dark')

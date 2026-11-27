@@ -242,6 +242,17 @@ def test_a_browsers_own_choice_is_taken_only_by_an_account_with_none(client, mem
     assert other.patch("/me", json={"theme": "DARK"}).json()["theme"] == "DARK"
 
 
+def test_a_theme_meant_for_another_account_is_refused(client, user, member):
+    # Review of #538: a page signed in as one account, its save sent after another tab signed
+    # the shared session in as someone else, set that account's theme.
+    _login_body(client, member)
+    r = client.patch("/me", json={"theme": "LIGHT", "account_id": str(user.id)})
+    assert r.status_code == 409
+    assert client.get("/me").json()["theme"] is None
+    r = client.patch("/me", json={"theme": "LIGHT", "account_id": str(member.id)})
+    assert (r.status_code, r.json()["theme"]) == (200, "LIGHT")
+
+
 def test_a_theme_is_the_accounts_own(client, user, member, new_client):
     _login_body(client, member)
     client.patch("/me", json={"theme": "DARK"})

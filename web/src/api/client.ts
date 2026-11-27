@@ -820,7 +820,9 @@ export const api = {
   createOrganization: (name: string) => request<Organization>('POST', '/organizations', { name }),
   // The account's own display preference; answers as /me does.
   // With `if_unset` the theme is taken only by an account that has none: read the answer.
-  updateMe: (body: { theme: AccountTheme; if_unset?: boolean }) => request<Account>('PATCH', '/me', body),
+  // With `account_id` it is refused (409) when the session has become another account's.
+  updateMe: (body: { theme: AccountTheme; if_unset?: boolean; account_id?: string }) =>
+    request<Account>('PATCH', '/me', body),
   changeOwnPassword: (current_password: string, new_password: string) =>
     request<void>('PUT', '/me/password', { current_password, new_password }),
   renameOrganization: (name: string) =>
