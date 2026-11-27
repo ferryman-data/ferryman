@@ -729,6 +729,26 @@ function detailText(detail: unknown): string | undefined {
   return undefined
 }
 
+// The organization this page shows, sent with every request (deps.ORGANIZATION_HEADER). A browser
+// has one session: another tab that switched, or an answer from before a switch that put the old
+// cookie back, would leave this page showing one organization while its requests act in another.
+// The API refuses a request whose header differs from its session (409, naming the session's),
+// and the page then reads /me again to show where it really is.
+const ORGANIZATION_HEADER = 'X-Ferryman-Organization'
+let shownOrganization: string | null = null
+let organizationChanged: (() => void) | null = null
+
+export function showsOrganization(id: string | null): void {
+  shownOrganization = id
+}
+
+export function onOrganizationChanged(handler: () => void): () => void {
+  organizationChanged = handler
+  return () => {
+    if (organizationChanged === handler) organizationChanged = null
+  }
+}
+
 // Single sign-on starts with a navigation, not a request: the API answers with a redirect to
 // the provider, and comes back to `next`, a path of this app.
 export const ssoStartUrl = (next: string) => `${API_PREFIX}/auth/sso/start?next=${encodeURIComponent(next)}`
@@ -740,6 +760,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     // The API refuses state-changing requests without it (CSRF_HEADER in api/app.py).
     headers: {
       'X-Requested-With': 'XMLHttpRequest',
+      ...(shownOrganization !== null ? { [ORGANIZATION_HEADER]: shownOrganization } : {}),
       ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
     },
     body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -752,6 +773,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
       /* non-JSON error body */
     }
     if (res.status === 401 && path !== '/auth/login') unauthorized?.()
+    if (res.status === 409 && res.headers.get(ORGANIZATION_HEADER)) organizationChanged?.()
     throw new ApiError(res.status, detail ?? res.statusText)
   }
   if (res.status === 204) return undefined as T

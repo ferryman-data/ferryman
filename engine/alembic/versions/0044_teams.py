@@ -66,8 +66,8 @@ def upgrade() -> None:
         sa.Column("name", sa.String(60), nullable=False),
         sa.Column("description", sa.String(255), nullable=True),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
-        sa.UniqueConstraint("tenant_id", "name", name="uq_teams_tenant_name"),
     )
+    op.create_index("uq_teams_tenant_name", "teams", ["tenant_id", sa.text("lower(name)")], unique=True)
     op.create_table(
         "team_members",
         sa.Column("team_id", sa.Uuid(), sa.ForeignKey("teams.id"), primary_key=True),

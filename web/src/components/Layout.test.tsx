@@ -268,6 +268,20 @@ describe('Layout footer', () => {
     expect(screen.getByText('Harbor created. You are its Admin.')).toBeInTheDocument()
   })
 
+  it('closes the dialog once the organization is made, even when the switch to it fails', async () => {
+    // It stayed open and busy, with nothing to press (Copilot's review of #535).
+    const choose = vi.fn().mockRejectedValue(new Error('offline'))
+    renderShell('ADMIN', {}, undefined, choose)
+    vi.spyOn(api, 'createOrganization').mockResolvedValue({ id: 't9', name: 'Harbor' })
+    openAccount()
+    fireEvent.click(screen.getByRole('menuitem', { name: 'New organization' }))
+    const dialog = screen.getByRole('dialog', { name: 'New organization' })
+    fireEvent.change(within(dialog).getByLabelText('Name *'), { target: { value: 'Harbor' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create organization' }))
+    expect(await screen.findByText('Could not switch organization: offline')).toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: 'New organization' })).toBeNull()
+  })
+
   it('keeps a refused name in the dialog, with the reason', async () => {
     renderShell('ADMIN')
     vi.spyOn(api, 'createOrganization').mockRejectedValue(

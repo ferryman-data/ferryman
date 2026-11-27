@@ -38,10 +38,12 @@ def _not_more_powerful(session, actor: Member, target: Member) -> None:
         raise HTTPException(status_code=403, detail="You can't change a user whose role allows more than yours")
     # A team is a grant of every connection and cloud credential restricted to it, which no
     # permission shows: taking over an account in one would use credentials the actor was
-    # refused. Admin is in every team's list.
-    if actor.role != UserRole.ADMIN.value and not team_ids_of(session, target.id, target.tenant_id) <= team_ids_of(
-        session, actor.id, actor.tenant_id
-    ):
+    # refused. Admin is in every team's list, so an Admin's account is beyond anyone else's.
+    if actor.role == UserRole.ADMIN.value:
+        return
+    if target.role == UserRole.ADMIN.value:
+        raise HTTPException(status_code=403, detail="Only an Admin can change an Admin")
+    if not team_ids_of(session, target.id, target.tenant_id) <= team_ids_of(session, actor.id, actor.tenant_id):
         raise HTTPException(status_code=403, detail="You can't change a user who is in a team you are not in")
 
 

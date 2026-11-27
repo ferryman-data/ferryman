@@ -389,14 +389,15 @@ SNOWFLAKE_TEST_ACCOUNT=orgname-accountname SNOWFLAKE_TEST_PRIVATE_KEY_B64=... \
   - Compare a value from the request or a token with `sso._same` (bytes), never `secrets.compare_digest` on the strings, which raises on one that isn't ASCII.
   - The callback's query (code and state) stays out of the API's access log (`sso.CallbackQueryFilter`, added to `uvicorn.access` in `api/__main__.py`) and the web image's (`web/nginx.conf.template`).
   - `FERRYMAN_PASSWORD_SIGN_IN_EMAILS` keeps password sign-in for those accounts only: anyone else is answered exactly as an unknown email is (`auth.authenticate`), so the answer names no kept account.
+  - The SPA says which organization its page shows (`deps.ORGANIZATION_HEADER`); `current_principal` refuses a request whose header differs from the session's (409, naming the session's). The header only refuses, never chooses, and a request without it is not asked.
   - Every sign-in records `auth.login` with its `method` (`password`, `sso`), through `routes/auth._sign_in`.
 - **Permissions:**
   - They live in `permissions.py` (catalog, `DESCRIPTIONS`, `IMPLIES`, built-in roles) and are read from the database on every request.
   - Built-in roles are closed under `IMPLIES`.
-  - Nobody grants what they don't hold or acts on someone more powerful.
+  - Nobody grants what they don't hold or acts on someone more powerful. Only an Admin grants the Admin role or resets, re-roles or deletes an Admin: Admin is in every team's list, which no permission shows.
   - A custom role is deleted only when no user has it (409).
   - **Teams** (`api/teams.py`, `teams` and `team_members`) say which connections and cloud credentials; a role says only what may be done. A role never grants a connection.
-  - A team is a grant of everything restricted to it: only an Admin or one of its members adds a member (`teams.update_team`; a new team takes anyone, and taking someone out is free), and nobody resets, re-roles or deletes a user who is in a team they are not in (`users._not_more_powerful`, Admin exempt).
+  - A team is a grant of everything restricted to it: only an Admin or one of its members adds a member (`teams.update_team`, under a lock on the team's row; a new team takes anyone, and taking someone out is free), and nobody resets, re-roles or deletes a user who is in a team they are not in (`users._not_more_powerful`, Admin exempt).
   - A team is deleted only when no connection's or cloud credential's `access_teams` names it (409); `check_access_teams` drops a stored id that is no longer a team, and refuses any other unknown one. Someone removed from an organization leaves its teams (`teams.leave_all`).
   - `teams:*` is never key-grantable; `teams:create` and `teams:update` imply `users:view`.
   - `pipelines:operate` (run, pause, cancel) stays apart from `pipelines:update` (edits that can destroy data).

@@ -11,7 +11,6 @@ class Team(Base):
     # A group of an organization's users. A role says what someone may do; a team says to which
     # connections and cloud credentials (their access_teams).
     __tablename__ = "teams"
-    __table_args__ = (sa.UniqueConstraint("tenant_id", "name", name="uq_teams_tenant_name"),)
 
     id: Mapped[uuid.UUID] = mapped_column(sa.Uuid, primary_key=True, default=uuid.uuid4)
     tenant_id: Mapped[uuid.UUID] = mapped_column(sa.Uuid, sa.ForeignKey("tenants.id"), nullable=False)
@@ -23,6 +22,10 @@ class Team(Base):
         default=lambda: datetime.now(timezone.utc),
         server_default=sa.func.now(),
     )
+
+
+# One name in an organization whatever its capitals: two requests can both pass the service's check.
+sa.Index("uq_teams_tenant_name", Team.tenant_id, sa.func.lower(Team.name), unique=True)
 
 
 class TeamMember(Base):

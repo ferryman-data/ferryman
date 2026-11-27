@@ -238,7 +238,7 @@ An organization holds its own users, roles, connections, pipelines, runs, alert 
 
 ## Users, roles and the audit log
 
-Two roles are built in. **Admin** may do everything. **Member** may view, create, edit and operate pipelines, view and use connections, and view runs. Admins can define **custom roles** from individual permissions (the role editor shows each in plain words) and give them to users. You can delete a custom role once no user has it. You can't grant a permission you don't hold. You also can't reset the password of, change the role of or delete a user whose role allows more than yours. A password belongs to the account in every organization it is in, so you can reset the password of someone who belongs to other organizations only when you are in each of them too, with a role there that allows at least as much as theirs.
+Two roles are built in. **Admin** may do everything. **Member** may view, create, edit and operate pipelines, view and use connections, and view runs. Admins can define **custom roles** from individual permissions (the role editor shows each in plain words) and give them to users. You can delete a custom role once no user has it. You can't grant a permission you don't hold, and only an Admin can make someone an Admin or reset the password of, change the role of or delete one. You also can't reset the password of, change the role of or delete a user whose role allows more than yours. A password belongs to the account in every organization it is in, so you can reset the password of someone who belongs to other organizations only when you are in each of them too, with a role there that allows at least as much as theirs.
 
 ### Teams
 

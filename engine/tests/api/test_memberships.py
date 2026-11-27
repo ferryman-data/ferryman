@@ -124,6 +124,26 @@ def test_no_request_names_its_own_organization(client, in_both, other):
     assert [u["tenant_id"] for u in r.json()] == [str(in_both.tenant_id)]
 
 
+def test_a_page_showing_another_organization_is_refused_not_obeyed(client, in_both, other):
+    # A browser has one session. A tab left on the organization switched away from, or an answer
+    # from before a switch that put the old cookie back, would act in the session's organization
+    # while showing another (Copilot's review of #535). The web app says which one its page
+    # shows; a difference refuses the request and names the session's, and never chooses it.
+    login(client, in_both)
+    _choose(client, other)
+    stale = {"X-Ferryman-Organization": str(in_both.tenant_id)}
+
+    read = client.get("/pipelines", headers=stale)
+    write = client.post("/pipelines/00000000-0000-0000-0000-000000000000/pause", headers=stale)
+
+    assert (read.status_code, read.headers["X-Ferryman-Organization"]) == (409, str(other))
+    assert (write.status_code, write.headers["X-Ferryman-Organization"]) == (409, str(other))
+    assert client.get("/pipelines", headers={"X-Ferryman-Organization": str(other)}).status_code == 200
+    # The session's own routes still answer, so the page can catch up; and a key is never asked.
+    assert client.get("/me", headers=stale).json()["tenant_id"] == str(other)
+    assert client.get("/pipelines").status_code == 200
+
+
 def test_leaving_an_organization_ends_the_session_that_was_in_it(client, in_both, other, api_engine):
     login(client, in_both)
     _choose(client, other)

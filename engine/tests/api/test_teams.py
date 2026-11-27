@@ -238,3 +238,44 @@ def test_a_member_cannot_see_or_change_teams(new_client, member, admin):
     assert c.post("/teams", json={"name": "x"}).status_code == 403
     assert c.patch(f"/teams/{team['id']}", json={"name": "x"}).status_code == 403
     assert c.delete(f"/teams/{team['id']}").status_code == 403
+
+
+@pytest.fixture
+def almighty(admin, new_client, api_engine, tenant):
+    # A custom role holding every permission a role can: by permissions alone, an Admin's equal.
+    from ferryman.permissions import ALL_PERMISSIONS
+
+    role = admin.post("/roles", json={"name": "almighty", "permissions": sorted(ALL_PERMISSIONS)})
+    assert role.status_code == 201, role.text
+    who = _someone(api_engine, tenant.id, "almighty@b.com", role.json()["id"])
+    client = new_client()
+    login(client, who)
+    return client
+
+
+def test_only_an_admin_makes_or_takes_over_an_admin(admin, almighty, member):
+    # Admin is in every team's list, which no permission shows: found by Copilot's review of #535.
+    ids = _ids(admin)
+    made = almighty.post("/users", json={"email": "new@b.com", "password": "password123", "role": "ADMIN"})
+    promoted = almighty.put(f"/users/{ids[member.email]}/role", json={"role": "ADMIN"})
+    reset = almighty.patch(f"/users/{ids['a@b.com']}", json={"password": "password456"})
+    removed = almighty.delete(f"/users/{ids['a@b.com']}")
+
+    assert (made.status_code, made.json()["detail"]) == (403, "Only an Admin can make someone an Admin")
+    assert (promoted.status_code, promoted.json()["detail"]) == (403, "Only an Admin can make someone an Admin")
+    assert (reset.status_code, reset.json()["detail"]) == (403, "Only an Admin can change an Admin")
+    assert removed.status_code == 403
+    assert admin.put(f"/users/{ids[member.email]}/role", json={"role": "ADMIN"}).status_code == 200
+
+
+def test_the_database_keeps_a_team_s_name_one_whatever_its_capitals(admin, api_engine, tenant):
+    # The service's check reads before it writes: two requests at once both pass it.
+    from sqlalchemy.exc import IntegrityError
+
+    from ferryman.db.models.team import Team
+
+    _team(admin, "Finance")
+    with Session(api_engine) as s:
+        s.add(Team(id=uuid.uuid4(), tenant_id=tenant.id, name="finance"))
+        with pytest.raises(IntegrityError):
+            s.commit()

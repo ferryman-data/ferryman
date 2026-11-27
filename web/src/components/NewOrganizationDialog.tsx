@@ -18,12 +18,17 @@ export default function NewOrganizationDialog({ onCreated, onClose }: Props) {
   const create = async () => {
     setBusy(true)
     setError(null)
+    let made: Organization
     try {
-      onCreated(await api.createOrganization(name.trim()))
+      made = await api.createOrganization(name.trim())
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not create the organization')
       setBusy(false)
+      return
     }
+    // Made: the dialog is done whatever becomes of the switch, which reports its own failure.
+    onClose()
+    onCreated(made)
   }
 
   return (

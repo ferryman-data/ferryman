@@ -7,7 +7,16 @@ import {
   useState,
   type ReactNode,
 } from 'react'
-import { api, ApiError, onUnauthorized, type Account, type Organization, type User } from '../api/client'
+import {
+  api,
+  ApiError,
+  onOrganizationChanged,
+  onUnauthorized,
+  showsOrganization,
+  type Account,
+  type Organization,
+  type User,
+} from '../api/client'
 import { errorMessage } from '../lib/errors'
 
 interface AuthState {
@@ -44,7 +53,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // 401 arriving right after can't see a stale "not signed in" and drop the reason.
   useLayoutEffect(() => {
     signedIn.current = account !== null
+    // In the same commit that renders the organization, so no request of its pages goes without.
+    showsOrganization(account?.tenant_id ?? null)
   }, [account])
+
+  // The session is in another organization than this page shows (another tab switched): follow
+  // the session. App keys the shell by the organization, so every page starts again in it.
+  useEffect(
+    () =>
+      onOrganizationChanged(() => {
+        api
+          .me()
+          .then(setUser)
+          .catch(() => {})
+      }),
+    [],
+  )
 
   useEffect(
     () =>

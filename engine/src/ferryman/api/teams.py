@@ -38,8 +38,10 @@ def list_teams(db, tenant_id) -> list[dict]:
     return [_serialize(r, members[r.id]) for r in rows]
 
 
-def _row(db, tenant_id, team_id: uuid.UUID) -> Team:
-    row = db.get(Team, team_id)
+def _row(db, tenant_id, team_id: uuid.UUID, *, lock: bool = False) -> Team:
+    # lock: for a change to its members, so two at once can't each add to what the other read
+    # and leave a list neither asked for.
+    row = db.get(Team, team_id, with_for_update=lock, populate_existing=lock)
     if row is None or row.tenant_id != tenant_id:
         raise HTTPException(status_code=404, detail="Team not found")
     return row
@@ -89,15 +91,27 @@ def create_team(db, actor: Principal, payload) -> dict:
         description=(payload.description or "").strip() or None,
     )
     db.add(row)
-    db.flush()
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=f"A team named {name} already exists")
     db.add_all(TeamMember(team_id=row.id, user_id=user_id) for user_id in members)
     _commit(db, name)
     return get_team(db, actor.tenant_id, row.id)
 
 
 def update_team(db, actor: Principal, team_id: uuid.UUID, payload) -> dict:
-    row = _row(db, actor.tenant_id, team_id)
+    row = _row(db, actor.tenant_id, team_id, lock=True)
     patch = payload.model_dump(exclude_unset=True)
+    # Nothing is written before the commit, which answers a name taken meanwhile with a 409.
+    with db.no_autoflush:
+        _apply(db, actor, row, patch)
+    _commit(db, row.name)
+    return get_team(db, actor.tenant_id, row.id)
+
+
+def _apply(db, actor: Principal, row: Team, patch: dict) -> None:
     if patch.get("name") is not None:
         row.name = _clean_name(db, actor.tenant_id, patch["name"], ignore=row.id)
     if "description" in patch:
@@ -114,8 +128,6 @@ def update_team(db, actor: Principal, team_id: uuid.UUID, payload) -> dict:
         if current - wanted:
             db.execute(delete(TeamMember).where(TeamMember.team_id == row.id, TeamMember.user_id.in_(current - wanted)))
         db.add_all(TeamMember(team_id=row.id, user_id=user_id) for user_id in added)
-    _commit(db, row.name)
-    return get_team(db, actor.tenant_id, row.id)
 
 
 def _restricted_to(db, tenant_id, key: str) -> list[str]:
@@ -132,7 +144,7 @@ def _restricted_to(db, tenant_id, key: str) -> list[str]:
 
 
 def delete_team(db, actor: Principal, team_id: uuid.UUID) -> None:
-    row = _row(db, actor.tenant_id, team_id)
+    row = _row(db, actor.tenant_id, team_id, lock=True)
     # Deleted while named there, its id would stay in the list, where no form could untick it
     # (#266), and a list left with only that id would lock out everyone but an Admin.
     restricted = _restricted_to(db, actor.tenant_id, str(row.id))

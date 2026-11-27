@@ -32,11 +32,12 @@ def upgrade() -> None:
     op.execute("INSERT INTO memberships (user_id, tenant_id, role) SELECT id, tenant_id, role FROM users")
     op.drop_column("users", "tenant_id")
     op.drop_column("users", "role")
-    op.create_unique_constraint("uq_tenants_name", "tenants", ["name"])
+    # Whatever its case: the service's own check reads before it writes, and two requests can pass it.
+    op.create_index("uq_tenants_name", "tenants", [sa.text("lower(name)")], unique=True)
 
 
 def downgrade() -> None:
-    op.drop_constraint("uq_tenants_name", "tenants", type_="unique")
+    op.drop_index("uq_tenants_name", table_name="tenants")
     op.add_column("users", sa.Column("role", sa.String(length=50), nullable=False, server_default="MEMBER"))
     op.add_column("users", sa.Column("tenant_id", sa.Uuid(), sa.ForeignKey("tenants.id"), nullable=True))
     # A user in several organizations goes back to the one joined first.

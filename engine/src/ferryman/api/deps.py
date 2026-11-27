@@ -28,6 +28,7 @@ def get_session(request: Request) -> Iterator[Session]:
 
 
 TENANT_KEY = "tenant_id"
+ORGANIZATION_HEADER = "X-Ferryman-Organization"
 
 
 def _session_account(request: Request, db: Session) -> User:
@@ -75,7 +76,19 @@ def current_principal(request: Request, db: Session = Depends(get_session)) -> P
             request.app.state.key_rate_limit,
             client_host=request.client.host if request.client else None,
         )
-    return principal.of_user(db, _session_member(request, db))
+    member = _session_member(request, db)
+    # The web app says which organization its page shows. A browser has one session: another tab
+    # that switched, or an answer from before a switch that put the old cookie back, leaves a
+    # page showing one organization while its requests act in another. The header never chooses
+    # the organization; one that differs from the session's only refuses the request.
+    expected = request.headers.get(ORGANIZATION_HEADER)
+    if expected is not None and expected != str(member.tenant_id):
+        raise HTTPException(
+            status_code=409,
+            detail="This browser is now in another organization. The page is catching up; try again.",
+            headers={ORGANIZATION_HEADER: str(member.tenant_id)},
+        )
+    return principal.of_user(db, member)
 
 
 def current_user(request: Request, db: Session = Depends(get_session)) -> User:

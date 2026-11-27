@@ -78,6 +78,11 @@ def role_for_grant(db, actor: Member, key: str) -> RoleInfo:
     if info is None:
         raise HTTPException(status_code=400, detail=f"Unknown role: {key}")
     _only_what_you_hold(db, actor, info.permissions)
+    # Admin is in every team's list, which no permission shows: a custom role holding every
+    # permission would otherwise make an Admin with a password it knows and use what its own
+    # teams don't reach.
+    if info.key == UserRole.ADMIN.value and str(actor.role) != UserRole.ADMIN.value:
+        raise HTTPException(status_code=403, detail="Only an Admin can make someone an Admin")
     return info
 
 
