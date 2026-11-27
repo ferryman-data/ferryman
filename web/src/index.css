@@ -1109,7 +1109,8 @@ textarea:disabled {
 .menu-item[aria-checked='true'] svg {
   stroke: var(--accent);
 }
-/* The organizations to switch between, above the account's own actions. */
+/* A group of the menu, ruled off from what follows: the organizations to switch between and
+   New organization, then the theme's three choices, above the account's own actions. */
 .menu-group {
   padding-bottom: var(--space-1);
   margin-bottom: var(--space-1);

@@ -8,7 +8,7 @@ from ferryman.api import audit, principal, sso
 from ferryman.api import auth as svc
 from ferryman.api.deps import TENANT_KEY, current_user, get_session, session_member
 from ferryman.api.membership import member_of, organizations_of
-from ferryman.api.schemas import LoginRequest, MeOut, OrganizationChoice, OwnPasswordChange, SignInMethods
+from ferryman.api.schemas import LoginRequest, MeOut, MeUpdate, OrganizationChoice, OwnPasswordChange, SignInMethods
 from ferryman.errors import SsoRefused
 
 router = APIRouter()
@@ -112,6 +112,13 @@ def logout(request: Request, db: Session = Depends(get_session)) -> Response:
 
 @router.get("/me", response_model=MeOut)
 def me(request: Request, user=Depends(current_user), db: Session = Depends(get_session)):
+    return svc.me(db, user, session_member(request, db, user))
+
+
+@router.patch("/me", response_model=MeOut)
+def update_me(body: MeUpdate, request: Request, user=Depends(current_user), db: Session = Depends(get_session)):
+    # A display preference of the account's own: not audited, and the same in every organization.
+    svc.set_theme(db, user, body.theme)
     return svc.me(db, user, session_member(request, db, user))
 
 

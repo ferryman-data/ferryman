@@ -68,6 +68,14 @@ class UserRole(str, enum.Enum):
     MEMBER = "MEMBER"
 
 
+class Theme(str, enum.Enum):
+    # SYSTEM is a choice (follow the device), not the absence of one: an account that has
+    # chosen nothing stores NULL.
+    SYSTEM = "SYSTEM"
+    LIGHT = "LIGHT"
+    DARK = "DARK"
+
+
 class PipelineStatus(str, enum.Enum):
     ACTIVE = "ACTIVE"
     PAUSED = "PAUSED"

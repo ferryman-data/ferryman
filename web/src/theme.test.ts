@@ -1,10 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, renderHook } from '@testing-library/react'
-import { applyTheme, getTheme, printInLight, showTheme, useTheme } from './theme'
+import {
+  applyTheme,
+  followAccount,
+  getTheme,
+  printInLight,
+  showTheme,
+  themeChoice,
+  useThemeChoice,
+} from './theme'
 
 beforeEach(() => {
   localStorage.clear()
   document.documentElement.removeAttribute('data-theme')
+  document.documentElement.removeAttribute('data-theme-choice')
 })
 afterEach(() => localStorage.clear())
 
@@ -75,7 +84,21 @@ describe('getTheme', () => {
     showTheme(getTheme())
     systemAsks('light')
     expect(getTheme()).toBe('dark')
-    expect(renderHook(() => useTheme()).result.current.theme).toBe('dark')
+  })
+
+  it("is the system's, as it is now, for someone who chose System", () => {
+    systemAsks('dark')
+    applyTheme('system')
+    expect(getTheme()).toBe('dark')
+    systemAsks('light')
+    expect(getTheme()).toBe('light')
+  })
+
+  it("lets a choice of System win over the old key's light", () => {
+    systemAsks('dark')
+    localStorage.setItem('dr-theme', 'light')
+    applyTheme('system')
+    expect(getTheme()).toBe('dark')
   })
 
   it('falls back to dark for an unrecognized stored value', () => {
@@ -102,27 +125,37 @@ describe('applyTheme', () => {
   })
 })
 
-describe('useTheme', () => {
-  it('toggles dark to light and back, persisting each time', () => {
-    const { result } = renderHook(() => useTheme())
-    expect(result.current.theme).toBe('dark')
+describe('applyTheme with System', () => {
+  afterEach(() => vi.unstubAllGlobals())
 
-    act(() => result.current.toggle())
-    expect(result.current.theme).toBe('light')
+  it("shows the system's theme and keeps the choice, not the theme", () => {
+    systemAsks('light')
+    applyTheme('system')
+    expect(document.documentElement.getAttribute('data-theme')).toBe('light')
+    expect(localStorage.getItem('dr-theme-choice')).toBe('system')
+  })
+})
+
+describe('useThemeChoice', () => {
+  it('is System for someone who has chosen nothing, and follows each choice', () => {
+    const { result } = renderHook(() => useThemeChoice())
+    expect(result.current).toBe('system')
+
+    act(() => applyTheme('light'))
+    expect(result.current).toBe('light')
     expect(document.documentElement.getAttribute('data-theme')).toBe('light')
 
-    act(() => result.current.toggle())
-    expect(result.current.theme).toBe('dark')
+    act(() => applyTheme('dark'))
+    expect(result.current).toBe('dark')
     expect(localStorage.getItem('dr-theme-choice')).toBe('dark')
   })
 
-  it('starts from the persisted theme', () => {
+  it('starts from the persisted choice', () => {
     localStorage.setItem('dr-theme-choice', 'light')
-    const { result } = renderHook(() => useTheme())
-    expect(result.current.theme).toBe('light')
+    expect(renderHook(() => useThemeChoice()).result.current).toBe('light')
   })
 
-  it('falls back to dark, and still applies a theme, when storage throws', () => {
+  it('falls back to dark, and still applies and holds a choice, when storage throws', () => {
     // #278: with site data blocked every storage access throws, and main.tsx reads the theme
     // before it renders: the page stayed blank.
     const blocked = () => {
@@ -134,12 +167,60 @@ describe('useTheme', () => {
       expect(getTheme()).toBe('dark')
       expect(() => applyTheme('light')).not.toThrow()
       expect(document.documentElement.getAttribute('data-theme')).toBe('light')
-      // Review of #360: Layout remounts after a sign-in, and read dark again while the page
-      // was light, so the switch offered light and its first click changed nothing.
-      expect(renderHook(() => useTheme()).result.current.theme).toBe('light')
+      // Review of #360: Layout remounts after a sign-in, and read the first theme again while
+      // the page showed the chosen one, so the menu marked a choice that was not on screen.
+      expect(renderHook(() => useThemeChoice()).result.current).toBe('light')
+      expect(getTheme()).toBe('light')
     } finally {
       vi.restoreAllMocks()
     }
+  })
+})
+
+describe('followAccount', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it("takes the account's choice over this browser's", () => {
+    // #524: light chosen on one browser opened dark on every other.
+    applyTheme('dark')
+    expect(followAccount('LIGHT')).toBeNull()
+    expect(document.documentElement.getAttribute('data-theme')).toBe('light')
+    expect(localStorage.getItem('dr-theme-choice')).toBe('light')
+  })
+
+  it('follows the system for an account that chose System, whatever this browser held', () => {
+    systemAsks('light')
+    localStorage.setItem('dr-theme', 'light')
+    applyTheme('dark')
+    expect(followAccount('SYSTEM')).toBeNull()
+    expect(themeChoice()).toBe('system')
+    expect(document.documentElement.getAttribute('data-theme')).toBe('light')
+  })
+
+  it("offers this browser's choice to an account that has none, and changes nothing here", () => {
+    applyTheme('light')
+    expect(followAccount(null)).toBe('LIGHT')
+    expect(themeChoice()).toBe('light')
+  })
+
+  it("offers the old key's light too", () => {
+    localStorage.setItem('dr-theme', 'light')
+    expect(followAccount(null)).toBe('LIGHT')
+  })
+
+  it('offers nothing when neither holds a choice, and stores nothing', () => {
+    expect(followAccount(null)).toBeNull()
+    expect(localStorage.getItem('dr-theme-choice')).toBeNull()
+  })
+
+  it('leaves the page alone when the account agrees with this browser', () => {
+    // The system's setting changed since the choice was shown: an agreeing answer from /me
+    // must not repaint the page.
+    systemAsks('dark')
+    applyTheme('system')
+    systemAsks('light')
+    expect(followAccount('SYSTEM')).toBeNull()
+    expect(document.documentElement.getAttribute('data-theme')).toBe('dark')
   })
 })
 

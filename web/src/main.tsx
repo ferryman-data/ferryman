@@ -14,7 +14,7 @@ import { AuthProvider } from './auth/AuthContext'
 import { ToastProvider } from './toast/ToastContext'
 import { getTheme, printInLight, showTheme } from './theme'
 
-showTheme(getTheme()) // set theme before first paint (no flash); stored only by the switch
+showTheme(getTheme()) // set theme before first paint (no flash), from this browser's copy of the choice
 printInLight()
 
 createRoot(document.getElementById('root')!).render(

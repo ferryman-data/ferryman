@@ -1,5 +1,6 @@
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -18,6 +19,7 @@ import {
   type User,
 } from '../api/client'
 import { errorMessage } from '../lib/errors'
+import { applyTheme, followAccount, toAccountTheme, type AccountTheme, type ThemeChoice } from '../theme'
 
 interface AuthState {
   // Whoever is signed in and in an organization: null while signed out, and while someone in
@@ -37,12 +39,33 @@ interface AuthState {
   reload: () => Promise<void>
   // After PUT /me/password, which ends every session, this one included.
   passwordChanged: () => void
+  // Shows a theme at once and keeps it with the account; rejects when it was shown but not kept.
+  chooseTheme: (choice: ThemeChoice) => Promise<void>
 }
 
 const AuthCtx = createContext<AuthState | null>(null)
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [account, setUser] = useState<Account | null>(null)
+  const [account, setAccount] = useState<Account | null>(null)
+  // Saves of the theme go one after another, so the account ends on the last one chosen.
+  const themeSaves = useRef<Promise<unknown>>(Promise.resolve())
+  const saveTheme = useCallback((theme: AccountTheme) => {
+    const save = themeSaves.current.then(() => api.updateMe({ theme }))
+    themeSaves.current = save.catch(() => {})
+    return save
+  }, [])
+  // Every account read from the server brings its theme (theme.ts:followAccount). One that has
+  // chosen none is given this browser's choice, if it holds one; a failure is tried again at
+  // the next read.
+  const setUser = useCallback(
+    (next: Account | null) => {
+      setAccount(next)
+      if (next === null) return
+      const mine = followAccount(next.theme)
+      if (mine !== null) saveTheme(mine).catch(() => {})
+    },
+    [saveTheme],
+  )
   // An account is a user once its session is in an organization.
   const user = account !== null && account.tenant_id !== null ? (account as User) : null
   const choosing = account !== null && user === null ? account.organizations : null
@@ -67,7 +90,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           .then(setUser)
           .catch(() => {})
       }),
-    [],
+    [setUser],
   )
 
   useEffect(
@@ -78,7 +101,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           setSignedOutReason('Your session ended — signed out elsewhere, or it expired. Sign in again.')
         setUser(null)
       }),
-    [],
+    [setUser],
   )
 
   useEffect(() => {
@@ -95,7 +118,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           )
       })
       .finally(() => setLoading(false))
-  }, [])
+  }, [setUser])
 
   const login = async (email: string, password: string) => {
     setUser(await api.login(email, password))
@@ -118,6 +141,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(null)
   }
 
+  const chooseTheme = async (choice: ThemeChoice) => {
+    applyTheme(choice)
+    await saveTheme(toAccountTheme(choice))
+  }
+
   return (
     <AuthCtx.Provider
       value={{
@@ -130,6 +158,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         logout,
         reload,
         passwordChanged,
+        chooseTheme,
       }}
     >
       {children}

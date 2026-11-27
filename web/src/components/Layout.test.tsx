@@ -180,7 +180,16 @@ describe('Layout footer', () => {
       within(account())
         .getAllByRole('menuitem')
         .map((i) => i.textContent),
-    ).toEqual(['New organization', 'Light mode', 'Change password', 'Sign out'])
+    ).toEqual(['New organization', 'Change password', 'Sign out'])
+    expect(
+      within(within(account()).getByRole('group', { name: 'Theme' }))
+        .getAllByRole('menuitemradio')
+        .map((i) => [i.textContent, i.getAttribute('aria-checked')]),
+    ).toEqual([
+      ['System', 'true'],
+      ['Light', 'false'],
+      ['Dark', 'false'],
+    ])
     expect(within(account()).getByRole('menuitem', { name: 'New organization' })).toHaveFocus()
   })
 
@@ -211,7 +220,7 @@ describe('Layout footer', () => {
   it('offers no switcher to someone in one organization', () => {
     renderShell()
     openAccount()
-    expect(within(account()).queryByRole('menuitemradio')).toBeNull()
+    expect(within(account()).queryByRole('group', { name: 'Switch organization' })).toBeNull()
   })
 
   it('starts the menu with the organizations of someone in several, the current one checked', () => {
@@ -299,9 +308,41 @@ describe('Layout footer', () => {
   it('closes when a choice is made', () => {
     renderShell()
     openAccount()
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Light mode' }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Light' }))
     expect(screen.queryByRole('menu')).toBeNull()
     expect(screen.getByRole('button', { name: /^Account/ })).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('keeps a chosen theme with the account', () => {
+    renderShell()
+    openAccount()
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Light' }))
+    expect(auth.useAuth().chooseTheme).toHaveBeenCalledWith('light')
+  })
+
+  it('asks nothing of the account for the theme already chosen', () => {
+    renderShell()
+    openAccount()
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'System' }))
+    expect(auth.useAuth().chooseTheme).not.toHaveBeenCalled()
+  })
+
+  it('says so when a theme was shown but not kept with the account', async () => {
+    signInAs('ADMIN')
+    vi.mocked(auth.useAuth).mockReturnValue({
+      ...auth.useAuth(),
+      chooseTheme: vi.fn().mockRejectedValue(new Error('gateway timeout')),
+    })
+    render(
+      <MemoryRouter>
+        <ToastProvider>
+          <Layout />
+        </ToastProvider>
+      </MemoryRouter>,
+    )
+    openAccount()
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Dark' }))
+    expect(await screen.findByText(/could not be saved to your account: gateway timeout/)).toBeInTheDocument()
   })
 })
 
@@ -564,7 +605,8 @@ describe('Layout rail', () => {
     expect(button.querySelector('svg')).not.toBeNull()
     fireEvent.click(button)
     expect(account().querySelector('.account-menu-who')?.textContent).toBe('Acmea@b.com')
-    expect(within(account()).getAllByRole('menuitem')).toHaveLength(4)
+    expect(within(account()).getAllByRole('menuitem')).toHaveLength(3)
+    expect(within(account()).getAllByRole('menuitemradio')).toHaveLength(3)
   })
 })
 

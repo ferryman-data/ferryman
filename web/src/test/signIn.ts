@@ -18,6 +18,7 @@ export function signInAs(who: Role | string[], over: Partial<User> = {}): User {
     role_name: isRole ? who : 'Custom',
     tenant_name: 'Acme',
     organizations: [{ id: 't1', name: 'Acme' }],
+    theme: null,
     version: '0.0.0',
     permissions: isRole ? [...contract.roles[who]] : who,
     ...over,
@@ -32,6 +33,7 @@ export function signInAs(who: Role | string[], over: Partial<User> = {}): User {
     logout: vi.fn(),
     reload: vi.fn(),
     passwordChanged: vi.fn(),
+    chooseTheme: vi.fn().mockResolvedValue(undefined),
   })
   return user
 }

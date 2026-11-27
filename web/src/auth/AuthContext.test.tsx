@@ -1,5 +1,5 @@
 import { act, render, screen, waitFor } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AuthProvider, useAuth } from './AuthContext'
 import contract from './permissions.contract.json'
 import { api, ApiError, type Account, type User } from '../api/client'
@@ -15,6 +15,7 @@ const admin: User = {
   tenant_name: 'Acme',
   organizations: [],
   permissions: contract.roles.ADMIN,
+  theme: null,
   version: '0.0.0',
 }
 
@@ -278,5 +279,109 @@ describe('AuthProvider session loss', () => {
       'Your password was changed. Sign in with the new one.',
     )
     vi.unstubAllGlobals()
+  })
+})
+
+describe('AuthProvider theme', () => {
+  const root = document.documentElement
+  const clean = () => {
+    localStorage.clear()
+    root.removeAttribute('data-theme')
+    root.removeAttribute('data-theme-choice')
+  }
+  beforeEach(clean)
+  afterEach(clean)
+
+  it("shows the account's theme when a session is adopted, over this browser's", async () => {
+    // #524: the choice was this browser's alone.
+    localStorage.setItem('dr-theme-choice', 'dark')
+    vi.spyOn(api, 'me').mockResolvedValue({ ...admin, theme: 'LIGHT' })
+    const save = vi.spyOn(api, 'updateMe')
+    renderAuth()
+    await waitFor(() => expect(root.getAttribute('data-theme')).toBe('light'))
+    expect(localStorage.getItem('dr-theme-choice')).toBe('light')
+    expect(save).not.toHaveBeenCalled()
+  })
+
+  it("shows the account's theme at a sign-in", async () => {
+    vi.spyOn(api, 'me').mockRejectedValue(new ApiError(401, 'Not authenticated'))
+    vi.spyOn(api, 'login').mockResolvedValue({ ...admin, theme: 'LIGHT' })
+    renderAuth()
+    await waitFor(() => expect(screen.getByTestId('loading')).toHaveTextContent('false'))
+    await act(() => ctx.login('a@b.com', 'pw'))
+    expect(root.getAttribute('data-theme')).toBe('light')
+  })
+
+  it('gives an account with no theme the one this browser holds', async () => {
+    localStorage.setItem('dr-theme-choice', 'light')
+    vi.spyOn(api, 'me').mockResolvedValue(admin)
+    const save = vi.spyOn(api, 'updateMe').mockResolvedValue({ ...admin, theme: 'LIGHT' })
+    renderAuth()
+    await waitFor(() => expect(save).toHaveBeenCalledWith({ theme: 'LIGHT' }))
+    expect(screen.getByTestId('user')).toHaveTextContent('a@b.com')
+  })
+
+  it('asks nothing when neither the account nor this browser holds a theme', async () => {
+    vi.spyOn(api, 'me').mockResolvedValue(admin)
+    const save = vi.spyOn(api, 'updateMe')
+    renderAuth()
+    await waitFor(() => expect(screen.getByTestId('loading')).toHaveTextContent('false'))
+    expect(save).not.toHaveBeenCalled()
+    expect(localStorage.getItem('dr-theme-choice')).toBeNull()
+  })
+
+  it('stays signed in when the account could not be given the theme', async () => {
+    localStorage.setItem('dr-theme-choice', 'light')
+    vi.spyOn(api, 'me').mockResolvedValue(admin)
+    const save = vi.spyOn(api, 'updateMe').mockRejectedValue(new Error('network down'))
+    renderAuth()
+    await waitFor(() => expect(save).toHaveBeenCalled())
+    expect(screen.getByTestId('user')).toHaveTextContent('a@b.com')
+  })
+
+  it('shows a chosen theme at once and keeps it with the account', async () => {
+    vi.spyOn(api, 'me').mockResolvedValue({ ...admin, theme: 'DARK' })
+    let saved: (a: Account) => void = () => {}
+    const save = vi.spyOn(api, 'updateMe').mockReturnValue(new Promise((resolve) => (saved = resolve)))
+    renderAuth()
+    await waitFor(() => expect(root.getAttribute('data-theme')).toBe('dark'))
+
+    let chosen: Promise<void> = Promise.resolve()
+    act(() => {
+      chosen = ctx.chooseTheme('light')
+    })
+    expect(root.getAttribute('data-theme')).toBe('light')
+    await waitFor(() => expect(save).toHaveBeenCalledWith({ theme: 'LIGHT' }))
+    saved({ ...admin, theme: 'LIGHT' })
+    await expect(chosen).resolves.toBeUndefined()
+  })
+
+  it('sends one choice after another, so the account ends on the last', async () => {
+    vi.spyOn(api, 'me').mockResolvedValue({ ...admin, theme: 'DARK' })
+    const answers: ((a: Account) => void)[] = []
+    const save = vi
+      .spyOn(api, 'updateMe')
+      .mockImplementation(() => new Promise((resolve) => answers.push(resolve)))
+    renderAuth()
+    await waitFor(() => expect(root.getAttribute('data-theme')).toBe('dark'))
+
+    void ctx.chooseTheme('light')
+    const last = ctx.chooseTheme('system')
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1))
+    expect(save).toHaveBeenLastCalledWith({ theme: 'LIGHT' })
+    answers[0]({ ...admin, theme: 'LIGHT' })
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(2))
+    expect(save).toHaveBeenLastCalledWith({ theme: 'SYSTEM' })
+    answers[1]({ ...admin, theme: 'SYSTEM' })
+    await last
+  })
+
+  it('rejects, with the theme still shown, when the account could not keep it', async () => {
+    vi.spyOn(api, 'me').mockResolvedValue({ ...admin, theme: 'DARK' })
+    vi.spyOn(api, 'updateMe').mockRejectedValue(new Error('gateway timeout'))
+    renderAuth()
+    await waitFor(() => expect(root.getAttribute('data-theme')).toBe('dark'))
+    await expect(ctx.chooseTheme('light')).rejects.toThrow('gateway timeout')
+    expect(root.getAttribute('data-theme')).toBe('light')
   })
 })

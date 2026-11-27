@@ -632,3 +632,12 @@ At the maintainer's request (#525): the hierarchy is organization, then teams. B
 - **Not built:** teams from the identity provider's groups; hiding what a team's members cannot use; alert channels or API keys per team; a team owning pipelines directly (a pipeline belongs to whoever can use both its connections).
 - **The SPA:** a Teams page under Access built as Roles is; pipeline actions ask `useCanOn(pipeline)`; a pipeline one cannot act on is tagged Restricted on the list and its page. The Runs page's cancel is not hidden for such a pipeline's run (a run's answer carries no `usable`); the API's 403 is what the user sees.
 - **Checked:** `tests/api/test_teams.py` and `test_connection_access.py` on SQLite, the migration up and down on Postgres (`test_migrations.py`), and the SPA's unit tests. The e2e spec that lays out the access boxes was changed to make teams and has not been run outside CI.
+
+## The account's theme, and `PATCH /me` (2026-11-27)
+
+- **Asked for by the maintainer** (#524); the SPA's side is in `design-system.md`, "The theme is kept with the account".
+- **One column, one field.** `users.theme` (migration 0045) holds `SYSTEM`, `LIGHT` or `DARK` (`enums.Theme`), null for an account that has chosen none; `/me` and every answer shaped as it (sign-in, the choice of organization) return it. A general per-user preferences store was considered and not built: this is the only preference the server holds, and the sidebar's fold stays in the browser.
+- **Null is not `SYSTEM`.** The SPA sends a browser's own choice up only to an account with none, so "never chosen" has to be told from "chose to follow the system".
+- **`PATCH /me`** takes `{theme}` and answers as `/me` does. It needs a session and nothing more, as `/me` does (`current_user`), so someone yet to choose an organization can use it and an API key cannot (403). It is the account's, not a membership's: the same in every organization.
+- **Not audited.** The audit log is an organization's record of what was done to its things; a theme is none of them, and an account in no organization yet has no log to write to.
+- **Checked:** `tests/api/test_auth.py` on SQLite, the route's row in `test_route_permissions.py`, and the migration up and down on Postgres (`test_migrations.py`).

@@ -1,3 +1,5 @@
+import type { AccountTheme } from '../theme'
+
 // A user as the Users page lists them (UserOut).
 export interface UserRow {
   id: string
@@ -32,6 +34,8 @@ export interface Account {
   role_name: string | null
   permissions: string[]
   organizations: Organization[]
+  // The theme the account chose (theme.ts follows it), or null when it has chosen none.
+  theme: AccountTheme | null
   version: string
 }
 
@@ -44,6 +48,7 @@ export interface User extends UserRow {
   // What the user may do (engine/src/ferryman/permissions.py). Hides what they can't use; the
   // API refuses it regardless.
   permissions: string[]
+  theme: AccountTheme | null
   // The version the deployment runs, shown in the sidebar.
   version: string
 }
@@ -813,6 +818,8 @@ export const api = {
   chooseOrganization: (organization_id: string) =>
     request<Account>('POST', '/auth/organization', { organization_id }),
   createOrganization: (name: string) => request<Organization>('POST', '/organizations', { name }),
+  // The account's own display preference; answers as /me does.
+  updateMe: (body: { theme: AccountTheme }) => request<Account>('PATCH', '/me', body),
   changeOwnPassword: (current_password: string, new_password: string) =>
     request<void>('PUT', '/me/password', { current_password, new_password }),
   renameOrganization: (name: string) =>

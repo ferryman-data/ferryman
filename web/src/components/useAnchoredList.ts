@@ -22,6 +22,9 @@ export function useAnchoredList(
   listRef: RefObject<HTMLElement | null>,
   rows: number,
   dismiss: () => void,
+  // The most it grows to before it scrolls: a list of options to scroll through by default; a
+  // menu, whose every row should be in sight, asks for more.
+  maxListHeight: number = MAX_LIST_HEIGHT,
 ): CSSProperties {
   const [rect, setRect] = useState<Rect | null>(null)
   // Where the anchor was when the list opened, to tell a scroll that moved it from a late one.
@@ -37,7 +40,7 @@ export function useAnchoredList(
     const r = el.getBoundingClientRect()
     openedAt.current = { top: r.top, left: r.left }
     const below = window.innerHeight - r.bottom
-    const flipped = below < Math.min(MAX_LIST_HEIGHT, rows * 34 + 8) && r.top > below
+    const flipped = below < Math.min(maxListHeight, rows * 34 + 8) && r.top > below
     // The list is at least as wide as the anchor but grows to fit its content (a
     // native popup sizes to content; matching the anchor truncates long labels).
     // Keep it on screen when that growth would overflow the right edge.
@@ -52,10 +55,10 @@ export function useAnchoredList(
       top: flipped ? r.top : r.bottom + 4,
       width: r.width,
       maxWidth,
-      maxHeight: Math.max(34, Math.min(MAX_LIST_HEIGHT, room)),
+      maxHeight: Math.max(34, Math.min(maxListHeight, room)),
       flipped,
     })
-  }, [open, rows, anchorRef, settled])
+  }, [open, rows, anchorRef, settled, maxListHeight])
 
   // Close rather than follow: a list that drifts from its anchor is worse than one
   // that dismisses.
