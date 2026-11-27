@@ -197,9 +197,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { image: api, context: engine, file: engine/Dockerfile.api }
-          - { image: worker, context: engine, file: engine/Dockerfile.worker }
-          - { image: scheduler, context: engine, file: engine/Dockerfile.scheduler }
+          - { image: api, context: engine, file: engine/Dockerfile.api, target: api }
+          - { image: worker, context: engine, file: engine/Dockerfile.worker, target: worker }
+          - { image: scheduler, context: engine, file: engine/Dockerfile.scheduler, target: scheduler }
           - { image: web, context: web, file: web/Dockerfile, target: web }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -241,8 +241,10 @@ jobs:
             type=gha,scope=${{ matrix.image }}
             type=gha,scope=${{ matrix.image }}-release
           cache-to: type=gha,mode=max,scope=${{ matrix.image }}-release,ignore-error=true
-          # The web image's last stage is built anew every time: its `apk upgrade` brings what is
-          # fixed that day, and a cached layer of it holds the packages of the day it was built.
+          # Each image's own stage, the one that upgrades the base's packages, is built anew every
+          # time: the upgrade brings what is fixed that day, and a cached layer of it holds the
+          # packages of the day it was built. The stages before it (the engine's driver and
+          # dependencies, the web's bundle) still come from the cache.
           no-cache-filters: ${{ matrix.target }}
 
   scan:
