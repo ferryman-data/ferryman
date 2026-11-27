@@ -43,7 +43,7 @@ In scope: the code in this repository and the four published images (`ghcr.io/fe
 
 Out of scope:
 
-- the development stack (`docker-compose.yml`): its credentials are public on purpose, and Ferryman refuses them anywhere else;
+- the development stack (`docker-compose.yml`): its credentials are public on purpose. Ferryman refuses to start on its encryption key or session secret anywhere else, but nothing refuses its database and user passwords, so never reuse them;
 - a deployment's own configuration, such as a weak secret, a published database port or a missing TLS proxy. The guide's [Deployment](docs/site/deployment.md) page says how to set those;
 - what an Admin can do to their own organization, or what a database user Ferryman was given can do in that database;
 - a vulnerability in a dependency or a base image that Ferryman's use of it doesn't reach. Report those upstream. An ordinary issue is welcome when a release should move to a fixed version.

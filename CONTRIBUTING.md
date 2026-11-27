@@ -58,12 +58,13 @@ They are named for the coding agent the maintainer works with, which loads them,
 Run these before you push. CI runs the same ones.
 
 ```bash
-cd engine && uv run pytest tests/ -q     # needs Docker for the connector and migration tests
-cd engine && uv run ruff check . && uv run ruff format --check . && uv run mypy
-cd web && npm test                       # vitest
-cd web && npm run lint && npm run format:check && npm run build
-cd web && E2E_BASE_URL=http://localhost:5180 npm run e2e   # Playwright, against a running stack
-cd docs/site && npm ci && npm run build  # for a change to the guide: a dead link fails it
+# Each line runs from the repository's root, in a subshell, so its cd doesn't carry to the next.
+(cd engine && uv run pytest tests/ -q)     # needs Docker for the connector and migration tests
+(cd engine && uv run ruff check . && uv run ruff format --check . && uv run mypy)
+(cd web && npm test)                       # vitest
+(cd web && npm run lint && npm run format:check && npm run build)
+(cd web && E2E_BASE_URL=http://localhost:5180 npm run e2e)   # Playwright, against a running stack
+(cd docs/site && npm ci && npm run build)  # for a change to the guide: a dead link fails it
 ```
 
 The end-to-end specs (`web/e2e/`) drive the SPA in Chromium against a running stack:
