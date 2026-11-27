@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.45.0](https://github.com/ferryman-data/ferryman/compare/v0.44.0...v0.45.0) (2026-11-26)
+
+
+### ⚠ BREAKING CHANGES
+
+* migration 0042 adds pipelines.schedule_since; run alembic upgrade head.
+
+### Features
+
+* run a pipeline at set times of day ([3312179](https://github.com/ferryman-data/ferryman/commit/3312179da9078387a408b4fb39b718da40064fa3)), closes [#430](https://github.com/ferryman-data/ferryman/issues/430)
+
 ## [0.44.0](https://github.com/ferryman-data/ferryman/compare/v0.43.0...v0.44.0) (2026-11-26)
 
 
