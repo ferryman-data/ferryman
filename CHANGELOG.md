@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.46.0](https://github.com/ferryman-data/ferryman/compare/v0.45.0...v0.46.0) (2026-11-27)
+
+
+### ⚠ BREAKING CHANGES
+
+* migration 0044 adds teams and renames access_roles to access_teams on connections and cloud credentials, in the API (/connections/access-teams, /cloud-credentials/access-teams) and in files for `ferryman apply`. Each role a list named becomes a team of that name with the users who held the role. Pausing, resuming, disabling, enabling, running, restarting, editing or deleting a pipeline, and canceling its run, now needs the use of both its connections: an API key that operates pipelines on a restricted connection must list that connection.
+* migration 0043 moves each user's organization and role into the new memberships table and makes organization names unique in the deployment. Run the migration before starting this version. /me and POST /auth/login now return organizations, and null organization fields for a user in several organizations until POST /auth/organization chooses one. POST /users with an email that already has an account adds it to the organization instead of answering 409.
+
+### Features
+
+* add teams, which say who can use a connection and its pipelines ([0ed0d77](https://github.com/ferryman-data/ferryman/commit/0ed0d771d271dc4254081a52a1f5678761c9ee05))
+* let a deployment hold several organizations ([0159372](https://github.com/ferryman-data/ferryman/commit/0159372896fdfcfd3d22e3e434380c1751f10e57))
+
+
+### Design
+
+* show only the organization, email and version at the sidebar's foot ([40b0a20](https://github.com/ferryman-data/ferryman/commit/40b0a202a3236134dffa7e1193c73fde02fbeeb4))
+
 ## [0.45.0](https://github.com/ferryman-data/ferryman/compare/v0.44.0...v0.45.0) (2026-11-26)
 
 
