@@ -18,6 +18,7 @@
 **What it reads**
 
 - The connector reads a folder of CSV, Parquet, JSON Lines or JSON files, or a Delta table, from a container. The files are `.csv`, `.parquet`, `.jsonl`/`.ndjson` with an object per line, and `.json` with one object per file (a `.json` file can be up to 64 MiB). Subfolders are included, and names starting `_` or `.` are skipped.
+- A blob in the archive tier can't be read. The run ends with an error that names it: rehydrate the blob to the hot or cool tier, or move it out of the folder.
 - Each folder is a stream. `*` is the whole container: its top and every folder (for a dated layout such as `2026/05/04/`).
 - When you read a folder that has a Delta table under it, the run reads the files around the table and leaves the table's files alone.
 - In the wizard, **Folder** takes a path you type (`sales/2026`), or opens a list you can walk down. The list shows the top's folders first, then the folders of the one you choose. Ferryman asks Storage for each level only when you open it, so a container of any size lists quickly. Typing while the list is open narrows it to the names that start with what you typed. **Read …** takes the folder you are in, with every folder under it.
@@ -82,6 +83,7 @@ A bucket's folders are read as Blob Storage's are: the same file formats and set
   - nothing, for a bucket that allows anonymous reads. The connection must then name the bucket.
 - **Permissions.** The key or role needs `s3:ListBucket` on the bucket and `s3:GetObject` on its objects. To choose a bucket per pipeline, with Bucket left blank on the connection, it also needs `s3:ListAllMyBuckets`.
 - **Finding new files.** An `INCREMENTAL` run always lists the folder. S3 has no change feed, so the **Find new files by** setting isn't offered.
+- **Archived objects.** An object in S3 Glacier Flexible Retrieval or Deep Archive, or one S3 Intelligent-Tiering has archived, can't be read. The run ends with an error that names it: restore the object, or move it out of the folder. Glacier Instant Retrieval reads as any other class.
 - **Listing speed.** S3 lists 1,000 files per request, one request after another. A folder of several hundred thousand files takes minutes to list on every run.
 - **Not supported:** writing to S3, S3-compatible services at other addresses (MinIO, Cloudflare R2), the AWS China and GovCloud regions, and a key taken from the worker's own environment or instance role.
 

@@ -176,6 +176,13 @@ def test_a_wrong_secret_is_a_refusal_that_is_retried_and_names_no_key(s3):
     assert "SignatureDoesNotMatch" in str(caught.value) and "wrong" not in str(caught.value)
 
 
+def test_an_archived_file_is_a_config_error_naming_it(s3):
+    s3.put("sales/a.csv", b"id\n1\n", NOW)
+    s3.refuse["get"] = (403, "InvalidObjectState")
+    with pytest.raises(PipelineConfigError, match="^sales/a.csv is archived"):
+        _rows(_source(options={"file_format": "csv"}))
+
+
 def test_a_file_overwritten_between_the_listing_and_the_read_fails_the_try(s3):
     s3.put("sales/a.csv", b"id\n1\n", NOW)
     source = _source(options={"file_format": "csv"})

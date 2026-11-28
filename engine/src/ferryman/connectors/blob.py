@@ -129,6 +129,12 @@ class _BlobService:
             raise PipelineConfigError(f"Azure Storage has no container {path.split('/')[0]!r}")
         if response.status == 412:
             raise ConnectionError("A file changed while it was read; the next try reads it again")
+        if response.status == 409 and reason.startswith("BlobArchived"):
+            # No retry reads it: only rehydrating does, which takes hours and is the owner's to ask.
+            raise PipelineConfigError(
+                f"{path.partition('/')[2]} is in the archive tier, which can't be read: rehydrate it "
+                f"to the hot or cool tier, or move it out of the folder"
+            )
         raise _Refused(f"Azure Storage refused the request: {reason}", response.status)
 
     @staticmethod

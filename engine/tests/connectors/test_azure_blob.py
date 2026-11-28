@@ -344,6 +344,13 @@ def test_a_refusal_is_retried_not_a_config_error(storage):
     assert not isinstance(exc.value, PipelineConfigError)
 
 
+def test_an_archived_file_is_a_config_error_naming_it(storage):
+    storage.put("sales/a.csv", b"id\n1\n", NOW - timedelta(hours=1))
+    storage.refuse["get"] = (409, "BlobArchived")
+    with pytest.raises(PipelineConfigError, match="^sales/a.csv is in the archive tier"):
+        _rows(_source())
+
+
 def test_containers_are_listed_and_a_one_container_sas_says_to_name_it(storage):
     storage.containers["raw"] = {}
     assert _source().list_namespaces() == ["data", "raw"]
