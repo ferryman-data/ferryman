@@ -77,6 +77,7 @@ def update_job(job_id: uuid.UUID, body: JobUpdate, actor=Depends(require("jobs:u
 
 @router.post("/jobs/{job_id}/pause", response_model=JobOut)
 def pause_job(job_id: uuid.UUID, actor=Depends(require("jobs:operate")), db=Depends(get_session)):
+    svc.lock_job(db, actor.tenant_id, job_id)
     _require_use(db, actor, svc.connections_of(db, actor.tenant_id, job_id))
     out = svc.set_status(db, actor, job_id, "pause")
     audit.record(db, actor, "job.pause", "job", out["id"], out["name"])
@@ -85,6 +86,7 @@ def pause_job(job_id: uuid.UUID, actor=Depends(require("jobs:operate")), db=Depe
 
 @router.post("/jobs/{job_id}/resume", response_model=JobOut)
 def resume_job(job_id: uuid.UUID, actor=Depends(require("jobs:operate")), db=Depends(get_session)):
+    svc.lock_job(db, actor.tenant_id, job_id)
     _require_use(db, actor, svc.connections_of(db, actor.tenant_id, job_id))
     out = svc.set_status(db, actor, job_id, "resume")
     audit.record(db, actor, "job.resume", "job", out["id"], out["name"])
@@ -93,6 +95,7 @@ def resume_job(job_id: uuid.UUID, actor=Depends(require("jobs:operate")), db=Dep
 
 @router.delete("/jobs/{job_id}", status_code=204)
 def delete_job(job_id: uuid.UUID, actor=Depends(require("jobs:delete")), db=Depends(get_session)):
+    svc.lock_job(db, actor.tenant_id, job_id)
     before = svc.get_job(db, actor, job_id)
     _require_use(db, actor, svc.connections_of(db, actor.tenant_id, job_id))
     svc.delete_job(db, actor.tenant_id, job_id)
@@ -113,6 +116,7 @@ def list_job_runs(
 
 @router.post("/jobs/{job_id}/runs", response_model=JobRunOut, status_code=201)
 def trigger_job_run(job_id: uuid.UUID, actor=Depends(require("jobs:operate")), db=Depends(get_session)):
+    svc.lock_job(db, actor.tenant_id, job_id)
     _require_use(db, actor, svc.connections_of(db, actor.tenant_id, job_id))
     out = svc.trigger_run(db, actor.tenant_id, job_id)
     audit.record(db, actor, "job_run.trigger", "job_run", out["id"], None, {"job_id": str(job_id)})

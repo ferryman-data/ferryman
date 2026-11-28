@@ -1625,8 +1625,7 @@ class AzureSqlDestination(BaseDestination):
             cur.execute(sql)
             rows = cur.rowcount
             while cur.nextset():
-                if cur.rowcount >= 0:
-                    rows = cur.rowcount
+                rows = cur.rowcount
             self._conn.commit()
         except (pyodbc.ProgrammingError, pyodbc.DataError, pyodbc.IntegrityError, pyodbc.NotSupportedError) as exc:
             self._conn.rollback()

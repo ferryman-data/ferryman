@@ -1,3 +1,4 @@
+import io
 import json
 import logging
 import math
@@ -748,13 +749,20 @@ class SnowflakeDestination(BaseDestination):
 
     def run_sql(self, sql: str) -> int | None:
         # The driver splits the text into statements and sends them one after another, inside one
-        # BEGIN … COMMIT. DDL commits by itself in Snowflake, whatever transaction it is in.
+        # BEGIN … COMMIT. DDL commits by itself in Snowflake, whatever transaction it is in, so a
+        # step canceled between two statements sends no more of them, as _ddl sends none.
         import snowflake.connector
 
         rows: int | None = None
         self._run("BEGIN")
         try:
-            for cur in self._conn.execute_string(sql):
+            statements = self._conn.execute_stream(io.StringIO(sql))
+            while True:
+                if self._canceled:
+                    raise RuntimeError("The Snowflake SQL was canceled")
+                cur = next(statements, None)
+                if cur is None:
+                    break
                 rows = cur.rowcount
                 cur.close()
             self._commit()

@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 from decimal import Decimal
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -811,6 +812,28 @@ def test_a_staging_directory_is_never_in_place_without_its_lock(tmp_path, monkey
         assert path.exists() and not earlier.exists() and legacy.exists()
     finally:
         local_staging.release(path, lock)
+
+
+def test_sql_canceled_between_two_statements_sends_no_more_and_rolls_back():
+    dest = SnowflakeDestination()
+    dest._conn = MagicMock()
+    dest._conn.session_id = None
+    sent = []
+
+    def statements(_stream):
+        for statement in ("INSERT", "CREATE"):
+            sent.append(statement)
+            dest.cancel()
+            yield MagicMock(rowcount=1)
+
+    dest._conn.execute_stream.side_effect = statements
+
+    with pytest.raises(RuntimeError, match="canceled"):
+        dest.run_sql("INSERT INTO t VALUES (1); CREATE TABLE u (id NUMBER)")
+
+    assert sent == ["INSERT"]
+    ran = [call.args[0] for call in dest._conn.cursor.return_value.execute.call_args_list]
+    assert ran == ["BEGIN", "ROLLBACK"]
 
 
 def test_a_canceled_run_makes_no_schema_change():
