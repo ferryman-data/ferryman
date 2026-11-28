@@ -14,6 +14,7 @@ from ferryman.db.models.tenant import Tenant
 from ferryman.enums import (
     ConnectionStatus,
     DeleteStrategy,
+    JobRunStatus,
     PipelineStatus,
     ReadStrategy,
     RunStatus,
@@ -540,3 +541,23 @@ def test_canceling_a_run_needs_the_connections_of_the_steps_it_was_queued_with(
 
     assert client.post(f"/job-runs/{run['id']}/cancel").status_code == 403
     assert admin.post(f"/job-runs/{run['id']}/cancel").status_code == 200
+
+
+def test_a_failed_step_of_a_job_run_that_ended_promises_no_retry(client, user, seeded, api_engine):
+    login(client, user)
+    job = _create(client, seeded)
+    run = client.post(f"/jobs/{job['id']}/runs").json()
+    with Session(api_engine) as s:
+        step = s.scalars(sa.select(PipelineRun).where(PipelineRun.job_run_id == uuid.UUID(run["id"]))).one()
+        step.status = RunStatus.FAILED
+        step.error_message = "RuntimeError: boom"
+        s.commit()
+        step_id = str(step.id)
+
+    assert client.get(f"/runs/{step_id}").json()["retry"] == "pending"
+    assert client.get(f"/pipelines/{seeded['orders']}").json()["next_run"] is None
+
+    with Session(api_engine) as s:
+        s.get(JobRun, uuid.UUID(run["id"])).status = JobRunStatus.FAILED
+        s.commit()
+    assert client.get(f"/runs/{step_id}").json()["retry"] is None

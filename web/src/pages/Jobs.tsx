@@ -12,6 +12,7 @@ import { SkeletonRows } from '../components/Skeleton'
 import { FullText } from '../components/Tooltip'
 import { loadFailed } from '../lib/errors'
 import { jobRunActive, stepsText } from '../lib/jobs'
+import { useLatestRequest } from '../lib/latest'
 import { listStatus } from '../lib/listState'
 import { pipelineStatusClass, relativeTime, statusClass, statusLabel } from '../lib/runs'
 import { scheduleText } from '../lib/schedule'
@@ -23,17 +24,22 @@ export default function Jobs() {
   const [jobs, setJobs] = useState<Job[] | null>(null)
   const [error, setError] = useState<string | null>(null)
 
-  const load = useCallback(
-    () =>
-      api
-        .listJobs()
-        .then((j) => {
-          setJobs(j)
-          setError(null)
-        })
-        .catch((e) => setError(loadFailed('jobs', e))),
-    [],
-  )
+  const beginRequest = useLatestRequest()
+
+  // Latest wins: polling overlaps with the reload an action triggers.
+  const load = useCallback(() => {
+    const isCurrent = beginRequest()
+    return api
+      .listJobs()
+      .then((j) => {
+        if (!isCurrent()) return
+        setJobs(j)
+        setError(null)
+      })
+      .catch((e) => {
+        if (isCurrent()) setError(loadFailed('jobs', e))
+      })
+  }, [beginRequest])
   useEffect(() => {
     void load()
   }, [load])

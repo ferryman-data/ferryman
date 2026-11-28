@@ -420,6 +420,10 @@ def _next_run(p, last_run) -> dict | None:
     plan = upcoming_run(p, last_run)
     if plan is None:
         return None
+    # A job's step is retried by its job run, or not at all once that has ended: the job's page
+    # says which, and this one promises nothing.
+    if plan.kind == "retry" and last_run is not None and last_run.job_run_id is not None:
+        return None
     return {"at": plan.at.isoformat(), "attempt": plan.attempt, "kind": plan.kind}
 
 

@@ -150,6 +150,10 @@ def test_creating_a_pipeline_needs_to_use_a_connection_and_see_pipelines():
     assert IMPLIES["pipelines:create"] >= {"pipelines:view", "connections:use"}
 
 
+def test_creating_a_job_needs_to_use_a_connection_and_see_jobs():
+    assert IMPLIES["jobs:create"] >= {"jobs:view", "connections:use"}
+
+
 def test_using_a_connection_needs_to_see_it():
     assert "connections:view" in IMPLIES["connections:use"]
 

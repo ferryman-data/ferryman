@@ -20,7 +20,7 @@ from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.run_claim import RunClaim
 from ferryman.db.session import database_now, rows_changed
-from ferryman.enums import ACTIVE_RUN_STATUSES, PipelineStatus, RunStatus
+from ferryman.enums import ACTIVE_RUN_STATUSES, JobRunStatus, PipelineStatus, RunStatus
 from ferryman.run_limits import held, hold, limited
 
 
@@ -178,21 +178,28 @@ def _serialize_page(session, runs, names: bool) -> list[dict]:
     failed = {r.pipeline_id for r in runs if r.status == RunStatus.FAILED}
     held_now = set(holders(session, failed)) if failed else set()
     job_runs = {r.job_run_id for r in runs if r.job_run_id}
-    jobs = (
-        {
-            job_run_id: {"id": str(job_id), "name": name}
-            for job_run_id, job_id, name in session.execute(
-                select(JobRun.id, Job.id, Job.name).join(Job, Job.id == JobRun.job_id).where(JobRun.id.in_(job_runs))
-            )
-        }
-        if job_runs
-        else {}
-    )
+    jobs: dict = {}
+    # A job's step is retried by its job run alone (jobs._pipeline_step): once that has ended,
+    # no retry is coming, whatever the pipeline's own rule would say.
+    ended_job_runs = set()
+    if job_runs:
+        for job_run_id, status, job_id, name in session.execute(
+            select(JobRun.id, JobRun.status, Job.id, Job.name)
+            .join(Job, Job.id == JobRun.job_id)
+            .where(JobRun.id.in_(job_runs))
+        ):
+            jobs[job_run_id] = {"id": str(job_id), "name": name}
+            if status != JobRunStatus.RUNNING:
+                ended_job_runs.add(job_run_id)
     return [
         _serialize(
             r,
             p,
-            *_retry_state(r, p, following.get(r.id), held=r.pipeline_id in held_now),
+            *(
+                (None, None)
+                if r.job_run_id in ended_job_runs
+                else _retry_state(r, p, following.get(r.id), held=r.pipeline_id in held_now)
+            ),
             connector=connectors.get(p.source_config_id),
             waiting_on=waiting.get(r.id),
             job=jobs.get(r.job_run_id),

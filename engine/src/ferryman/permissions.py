@@ -161,7 +161,7 @@ IMPLIES: dict[str, frozenset[str]] = {
     PIPELINES_DELETE: frozenset({PIPELINES_VIEW}),
     PIPELINES_VIEW: frozenset({RUNS_VIEW}),
     JOBS_VIEW: frozenset({PIPELINES_VIEW, RUNS_VIEW}),
-    JOBS_CREATE: frozenset({JOBS_VIEW}),
+    JOBS_CREATE: frozenset({JOBS_VIEW, CONNECTIONS_USE}),
     JOBS_UPDATE: frozenset({JOBS_VIEW}),
     JOBS_OPERATE: frozenset({JOBS_VIEW}),
     JOBS_DELETE: frozenset({JOBS_VIEW}),
