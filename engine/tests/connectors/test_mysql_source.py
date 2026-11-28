@@ -554,6 +554,99 @@ def test_a_change_logged_as_a_statement_is_a_configuration_error(mysql_config):
         cdc.run()
 
 
+def test_a_with_statement_logged_for_the_table_is_a_configuration_error(mysql_config):
+    _run(mysql_config, ("CREATE TABLE t (id int PRIMARY KEY)",), ("INSERT INTO t VALUES (1)",))
+    cdc = _Cdc(mysql_config, "t")
+    cdc.run()
+    place = cdc.state["checkpoint"]
+    _run(
+        mysql_config,
+        ("SET SESSION binlog_format = 'STATEMENT'",),
+        ("WITH gone AS (SELECT 1 AS n) DELETE FROM t WHERE id IN (SELECT n FROM gone)",),
+    )
+    with pytest.raises(PipelineConfigError, match="logged as a statement"):
+        cdc.run()
+    assert cdc.state["checkpoint"] == place
+
+
+def test_a_load_logged_as_a_statement_is_a_configuration_error(mysql_config, tmp_path):
+    import pymysql
+
+    _run(mysql_config, ("CREATE TABLE t (id int PRIMARY KEY)",), ("CREATE TABLE other (id int PRIMARY KEY)",))
+    cdc = _Cdc(mysql_config, "t")
+    cdc.run()
+    rows = tmp_path / "rows.csv"
+    rows.write_text("1\n2\n")
+
+    def load(table):
+        _run(mysql_config, ("SET GLOBAL local_infile = 1",))
+        conn = pymysql.connect(**mysql_config, autocommit=True, local_infile=True)
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SET SESSION binlog_format = 'STATEMENT'")
+                cur.execute(f"LOAD DATA LOCAL INFILE '{rows}' INTO TABLE {table}")
+        finally:
+            conn.close()
+
+    load("other")
+    assert cdc.run() == []
+    place = cdc.state["checkpoint"]
+    load("t")
+    with pytest.raises(PipelineConfigError, match="logged as a statement"):
+        cdc.run()
+    assert cdc.state["checkpoint"] == place
+
+
+def test_an_update_with_json_logged_in_part_is_a_configuration_error(mysql_config):
+    # The session's own setting, after the server's has been checked: the reader hands such an
+    # update over as another event than an update's.
+    _run(
+        mysql_config,
+        ("CREATE TABLE t (id int PRIMARY KEY, name varchar(20), doc json)",),
+        ('INSERT INTO t VALUES (1, \'a\', \'{"a": 1, "b": "long enough to be worth a partial update"}\')',),
+    )
+    cdc = _Cdc(mysql_config, "t")
+    cdc.run()
+    place = cdc.state["checkpoint"]
+    _run(
+        mysql_config,
+        ("SET SESSION binlog_row_value_options = 'PARTIAL_JSON'",),
+        ("UPDATE t SET name = 'b', doc = JSON_SET(doc, '$.a', 2) WHERE id = 1",),
+    )
+    with pytest.raises(PipelineConfigError, match="logged in part"):
+        cdc.run()
+    assert cdc.state["checkpoint"] == place
+
+
+def test_a_run_never_stops_inside_a_transaction(mysql_config, mocker):
+    # Out of time at once: each run still ends only between transactions, so one is read whole and
+    # an XA transaction's rows are never met by a run that didn't see it open.
+    _run(mysql_config, ("CREATE TABLE t (id int PRIMARY KEY)",))
+    cdc = _Cdc(mysql_config, "t")
+    cdc.run()
+    mocker.patch.object(mysql, "_CDC_DRAIN_TIMEOUT", 0)
+    _run(
+        mysql_config,
+        ("BEGIN",),
+        ("INSERT INTO t VALUES (1)",),
+        ("SAVEPOINT half",),
+        ("INSERT INTO t VALUES (2)",),
+        ("COMMIT",),
+    )
+    assert [r.data["id"] for r in cdc.run()] == [1, 2]
+    _run(
+        mysql_config,
+        ("XA START 'held'",),
+        ("INSERT INTO t VALUES (3)",),
+        ("XA END 'held'",),
+        ("XA PREPARE 'held'",),
+        ("XA ROLLBACK 'held'",),
+    )
+    with pytest.raises(PipelineConfigError, match="XA transaction"):
+        for _ in range(4):
+            assert cdc.run() == []
+
+
 def test_a_capped_read_orders_an_enum_as_it_compares_it(mysql_config):
     # MySQL sorts an ENUM by its members' numbers: read in that order and resumed by text, 'a' was never read.
     _run(

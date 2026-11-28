@@ -45,7 +45,7 @@ _ER_ACCESS = frozenset({1044, 1045, 1142, 1227})
 # Events the binary log's reader has no decoder for and passes over: MySQL's compressed transaction
 # (TRANSACTION_PAYLOAD_EVENT) and MariaDB's compressed statements and rows (log_bin_compress).
 _COMPRESSED_EVENTS = frozenset({40, *range(165, 172)})
-_DML = frozenset({"INSERT", "UPDATE", "DELETE", "REPLACE", "LOAD"})
+_DML = frozenset({"INSERT", "UPDATE", "DELETE", "REPLACE", "LOAD", "WITH"})
 
 _INTEGERS = {"tinyint": "smallint", "smallint": "smallint", "mediumint": "integer", "int": "integer"}
 _UNSIGNED = {"tinyint": "smallint", "smallint": "integer", "mediumint": "integer", "int": "bigint"}
@@ -249,7 +249,7 @@ _TRUNCATE = re.compile(
 _EXECUTED_COMMENT = re.compile(r"M?!\d*")
 
 
-def _without_comments(query: str) -> str:
+def _without_comments(query: str, strings: bool = True) -> str:
     # A logged statement with its comments taken out, each leaving a space; a quoted name or string
     # is kept whole, whatever it holds. A comment the server runs (/*! ... */) leaves its words.
     out = []
@@ -267,7 +267,8 @@ def _without_comments(query: str) -> str:
                         break
                     j += 1
                 j += 1
-            out.append(query[i : j + 1])
+            # Without its strings, for a search of the names in it: a value is no table.
+            out.append(query[i : j + 1] if strings or ch != "'" else "''")
             i = j + 1
         elif query.startswith("/*", i):
             end = query.find("*/", i + 2)
@@ -298,6 +299,19 @@ def _truncated(query: str, default_schema: str) -> tuple[str, str] | None:
     if names[1] is None:
         return default_schema, cast(str, names[0])
     return cast(str, names[0]), names[1]
+
+
+def _loads_into(event, names_table: re.Pattern) -> bool:
+    # Whether a logged LOAD DATA names the table. The reader decodes the event's header and leaves
+    # its statement in the packet, after the status variables and the default database; a statement
+    # that can't be had counts as naming it.
+    try:
+        event.packet.read(event.status_vars_length)
+        event.packet.read(event.schema_length + 1)
+        statement = event.packet.read(event.event_size - 26 - event.status_vars_length - event.schema_length - 1)
+    except Exception:
+        return True
+    return names_table.search(_without_comments(statement.decode("utf-8", "replace"), strings=False)) is not None
 
 
 class MySqlSource(BaseSource):
@@ -831,8 +845,20 @@ class MySqlSource(BaseSource):
         # The table's row events from `start`, in order, until the log passes `end`; between them,
         # each place the read may resume from: the end of a whole transaction, as a (file, position).
         from pymysqlreplication import BinLogStreamReader
-        from pymysqlreplication.event import NotImplementedEvent, QueryEvent, RotateEvent, XidEvent
-        from pymysqlreplication.row_event import DeleteRowsEvent, UpdateRowsEvent, WriteRowsEvent
+        from pymysqlreplication.event import (
+            ExecuteLoadQueryEvent,
+            NotImplementedEvent,
+            QueryEvent,
+            RotateEvent,
+            XAPrepareEvent,
+            XidEvent,
+        )
+        from pymysqlreplication.row_event import (
+            DeleteRowsEvent,
+            PartialUpdateRowsEvent,
+            UpdateRowsEvent,
+            WriteRowsEvent,
+        )
 
         described = {c.name: c for c in self._describe(database, table)}
         reader = BinLogStreamReader(
@@ -842,11 +868,9 @@ class MySqlSource(BaseSource):
             resume_stream=True,
             log_file=start[0],
             log_pos=start[1],
-            only_events=[
-                *(WriteRowsEvent, UpdateRowsEvent, DeleteRowsEvent),
-                *(QueryEvent, XidEvent, RotateEvent, NotImplementedEvent),
-            ],
-            # Kept, to see the events it can't decode: it drops them otherwise, silently.
+            # Every event, the ones it can't decode too, and never its only_events: it matches a class
+            # exactly and drops the rest without a word, a partial update and a logged LOAD DATA among
+            # them. What this loop doesn't know, it passes over itself, and saves no place at.
             filter_non_implemented_events=False,
             only_schemas=[database],
             only_tables=[table],
@@ -858,11 +882,25 @@ class MySqlSource(BaseSource):
         self._reader = reader
         deadline = time.monotonic() + _CDC_DRAIN_TIMEOUT
         target = _position(*end)
-        in_xa = False
+        # Inside a transaction, from its BEGIN or XA START to its end: no place is saved there, so a
+        # run never stops, and the next never starts, with part of one read.
+        open_transaction = in_xa = False
+        names_table = re.compile(rf"(?<![\w$]){re.escape(table)}(?![\w$])", re.IGNORECASE)
+
+        def as_statement() -> PipelineConfigError:
+            # A session logging by statement, whatever the server's setting: the change is in the
+            # log as its SQL, with no rows to read.
+            return PipelineConfigError(
+                f"The binary log holds a change to {stream} logged as a statement, not as rows "
+                "(a session with binlog_format = STATEMENT), which CDC can't read. Restart the "
+                "pipeline from the beginning"
+            )
+
         try:
             for event in reader:
                 if self._canceled.is_set():
                     raise RuntimeError("The read was canceled")
+                at = (reader.log_file, reader.log_pos)
                 if isinstance(event, NotImplementedEvent):
                     if event.event_type in _COMPRESSED_EVENTS:
                         # The reader skips these whole, rows and commit: read on, and the place
@@ -874,7 +912,6 @@ class MySqlSource(BaseSource):
                             "beginning"
                         )
                     continue
-                at = (reader.log_file, reader.log_pos)
                 if isinstance(event, (WriteRowsEvent, UpdateRowsEvent, DeleteRowsEvent)):
                     if event.schema == database and event.table == table:
                         if in_xa:
@@ -884,37 +921,54 @@ class MySqlSource(BaseSource):
                                 f"{stream} was changed in an XA transaction, which CDC can't follow to its "
                                 "commit or rollback. Restart the pipeline from the beginning"
                             )
+                        if isinstance(event, PartialUpdateRowsEvent):
+                            raise PipelineConfigError(
+                                f"The binary log holds an update to {stream} with a JSON value logged in part "
+                                "(binlog_row_value_options). Empty that setting on the source server, for every "
+                                "session that sets it, then restart the pipeline from the beginning"
+                            )
                         yield from self._row_records(stream, event, described, key)
+                    continue
+                if isinstance(event, ExecuteLoadQueryEvent):
+                    if _loads_into(event, names_table):
+                        raise as_statement()
                     continue
                 if isinstance(event, QueryEvent):
                     query = event.query if isinstance(event.query, str) else event.query.decode("utf-8", "replace")
-                    if query.strip().upper() == "BEGIN":
-                        continue
                     default = (
                         event.schema.decode("utf-8", "replace") if isinstance(event.schema, bytes) else event.schema
                     )
                     statement = _without_comments(query).strip()
-                    words = statement.upper().split(None, 2)
+                    words = statement.upper().rstrip(";").split(None, 2)
+                    if words == ["BEGIN"]:
+                        open_transaction = True
+                        continue
                     if words[:1] == ["XA"]:
-                        in_xa = words[1:2] == ["START"] or (in_xa and words[1:2] != ["END"])
-                    elif (
-                        words[:1]
-                        and words[0] in _DML
-                        and re.search(rf"(?<![\w$]){re.escape(table)}(?![\w$])", statement, re.IGNORECASE)
-                    ):
-                        # A session logging by statement, whatever the server's setting: the change
-                        # is in the log as its SQL, with no rows to read.
-                        raise PipelineConfigError(
-                            f"The binary log holds a change to {stream} logged as a statement, not as rows "
-                            "(a session with binlog_format = STATEMENT), which CDC can't read. Restart the "
-                            "pipeline from the beginning"
-                        )
+                        # XA START opens one, XA END closes its rows; its PREPARE, COMMIT and ROLLBACK
+                        # come later, each by itself.
+                        if words[1:2] == ["START"]:
+                            open_transaction = in_xa = True
+                            continue
+                        open_transaction = in_xa = False
+                    elif words[:1] and words[0] in _DML:
+                        if names_table.search(_without_comments(query, strings=False)):
+                            raise as_statement()
+                    elif words[:1] and words[0] in ("COMMIT", "ROLLBACK") and len(words) == 1:
+                        open_transaction = False
                     if _truncated(query, default) == (database, table):
                         yield Record(stream, {}, datetime.now(timezone.utc), Operation.TRUNCATE)
+                elif isinstance(event, (XidEvent, XAPrepareEvent, RotateEvent)):
+                    # A transaction never runs from one file into the next.
+                    open_transaction = in_xa = False
+                else:
+                    continue
+                if open_transaction:
+                    continue
                 # A commit (an Xid, or a statement that commits by itself) or a new file: every
                 # transaction before here has been delivered whole.
                 yield at
-                if _position(*at) >= target or time.monotonic() >= deadline:
+                # Out of time only once past where it began: the stream opens with its own file's name.
+                if _position(*at) >= target or (time.monotonic() >= deadline and _position(*at) > _position(*start)):
                     break
         finally:
             self._reader = None

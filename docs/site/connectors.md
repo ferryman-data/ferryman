@@ -347,7 +347,7 @@ On the source server (MySQL 8.0.14 or later, or MariaDB 10.5 or later), you need
   SET GLOBAL binlog_row_metadata = 'FULL'
   ```
   `SET GLOBAL` lasts until the server restarts. Put the setting in the server's configuration too (on MySQL, `SET PERSIST` does that).
-- `binlog_row_value_options` left empty (MySQL). With `PARTIAL_JSON`, the log holds only part of a changed JSON document.
+- `binlog_row_value_options` left empty (MySQL). With `PARTIAL_JSON`, the log holds only part of a changed JSON document. A session can set it for itself, so a run that meets such an update fails as a configuration error.
 - The binary log not compressed: `binlog_transaction_compression` (MySQL) and `log_bin_compress` (MariaDB) off. Ferryman can't read compressed changes. A session can turn MySQL's on for itself, which the check can't see, so a run that meets a compressed change fails as a configuration error and doesn't move past it.
 - A source user that may read the log:
   ```sql
