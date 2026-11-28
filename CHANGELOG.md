@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.49.0](https://github.com/ferryman-data/ferryman/compare/v0.48.0...v0.49.0) (2026-11-28)
+
+
+### Features
+
+* MySQL / MariaDB source ([18bb69c](https://github.com/ferryman-data/ferryman/commit/18bb69c1f0955c629897c301b7ac184b379d61ca))
+
 ## [0.48.0](https://github.com/ferryman-data/ferryman/compare/v0.47.0...v0.48.0) (2026-11-27)
 
 
