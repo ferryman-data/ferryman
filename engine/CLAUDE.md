@@ -51,7 +51,7 @@ SNOWFLAKE_TEST_ACCOUNT=orgname-accountname SNOWFLAKE_TEST_PRIVATE_KEY_B64=... \
 - Every new model is imported in `db/models/__init__.py`, which alembic and the tests' `create_all` import; `tests/test_models_registry.py` fails on one that isn't.
 - Timestamps take both `default=lambda: datetime.now(timezone.utc)` and `server_default=sa.func.now()`.
 - Types are dialect-agnostic (`sa.JSON`, `sa.Uuid`), never `JSONB` or `UUID(as_uuid=True)`.
-- Migrations are hand-written and sequential (`0046` next). `tests/connectors/test_migrations.py` fails on any model the migrations don't match.
+- Migrations are hand-written and sequential (`0047` next). `tests/connectors/test_migrations.py` fails on any model the migrations don't match.
 - `sa.JSON` stores `None` as JSON `null`, which `IS NOT NULL`. Either never write `None` to a JSON column whose nullness is tested (`checkpoint_data`), or declare it `sa.JSON(none_as_null=True)` (`restart_from`).
 - SQLite returns naive datetimes from `DateTime(timezone=True)`: normalize before comparing.
 - `pipelines.active_run_id` has no FK (circular), and nothing sets, clears or reads it: the one-active-run index is the guard.
@@ -327,7 +327,7 @@ SNOWFLAKE_TEST_ACCOUNT=orgname-accountname SNOWFLAKE_TEST_PRIVATE_KEY_B64=... \
 - **Terminal status:**
   - Delete the claim only after a terminal status is committed (`_finish` retries the write).
   - Every writer of a terminal status calls `alerts.record_run_finished` in the same transaction, inside a savepoint.
-  - Writers today: `_set_run`, `ClaimHeartbeat.expire`, `reclaim_run`, `api/queued.cancel_queued`, `api/runs.cancel_run`.
+  - Writers today: `_set_run`, `ClaimHeartbeat.expire`, `reclaim_run`, `api/queued.cancel_queued`, `api/runs.cancel_run`, `jobs._cancel_pipeline_step`.
 - **Failure classification:**
   - `PipelineConfigError` means `CONFIG_ERROR`, terminal.
   - Config checks run before `connect()`. The exceptions are the live-source checks in `validation.validate_source_stream` and the destination's `prepare_staging_table`.
@@ -358,6 +358,22 @@ SNOWFLAKE_TEST_ACCOUNT=orgname-accountname SNOWFLAKE_TEST_PRIVATE_KEY_B64=... \
 - **Database guards:** the database enforces one active run per pipeline (`uix_pipeline_runs_one_active`) and one run per slot. The API and scheduler checks only give the friendly answer.
 - **Per-tick cost:** keep it to one indexed latest-run query per pipeline. Never a scan of run history: the SLA check's latest success has its own partial index (`ix_pipeline_runs_succeeded`). The API's lists follow the same rule (`api/pipelines._latest_runs`): never rank or scan the run history to find each pipeline's latest run.
 
+## Jobs and SQL steps (#213, #431; why: `docs/decisions/engine-execution.md`)
+
+- A job is ordered steps (`jobs`, `job_steps`), each a pipeline or SQL on a destination connection. A job run (`job_runs`) works through the copy of the steps it was queued with (`steps`, `position`): an edit changes the next run, never one under way.
+- Nothing in `jobs.py` runs a step. `advance` reads what became of the current step's latest attempt and queues what comes next, under the job run's row lock (`_locked`); the scheduler's tick calls it for every running job run (`advance_running`), and `trigger_run` once for the first step. Never queue a step's attempt anywhere else.
+- **A pipeline step** is a `pipeline_runs` row carrying `job_run_id`, with no slot. The job run queues its retries by the scheduler's one rule (`upcoming_run`); the scheduler's own pass never retries or continues a run that has a `job_run_id`. A pipeline is a step of one job at most (`uix_job_step_pipeline`) and only while `MANUAL`: the pipeline's edit and delete refuse otherwise (`pipelines._refuse_a_job_step`).
+- **A SQL step** is a `sql_step_runs` row a worker claims (`worker/sql_steps.py`): a status-guarded `UPDATE` with a fresh `claim_token`, every write fenced on it (`_owned`). Its liveness is `heartbeat_at` on its own row, never `run_claims`; `jobs.fail_stale_sql_runs` ends a silent one FAILED, fenced on the heartbeat it read.
+- A SQL step is retried only when its step has `max_retries`: no key dedups what free SQL writes. A `PipelineConfigError` from `run_sql` is `CONFIG_ERROR`, never retried.
+- **`run_sql` contract** (`BaseDestination.runs_sql`, `run_sql`): the text is sent as it is, with no parameters, in one transaction where the database has one, committed at its end. An error the same SQL would meet again is a `PipelineConfigError` with the database's words; any other is raised as it is, after a rollback. Postgres refuses the control-plane server (`_control_plane`).
+- A SQL step's error stays in Ferryman: the job's alert says which step failed, never the database's message, which can quote a row (`_Ended.reason`). A pipeline step's reason is `alerts.headline`.
+- One alert per incident, through guarded updates of `jobs.alert_failure_at` (`jobs._alert`), in the transaction that ends the job run, inside a savepoint. A run that is a job's step raises no pipeline alert (`alerts.record_run_finished`).
+- The database enforces one running run per job (`uix_job_runs_one_running`) and one per scheduled slot; `queue_run` treats only a unique violation as a lost race. A job's slot is `jobs.next_run_at`, the pipeline's rule over the job's runs; never `SLA_DRIVEN`.
+- A SQL step whose connection is not ACTIVE stays queued (`sql_steps._held`), in the candidates and in the claim's `UPDATE`. It does not count against `max_concurrent_runs`.
+- Canceling a job run (`jobs.cancel_run`) ends it and its current step's attempt in one transaction; a canceled pipeline step holds its place as `cancel_run` does (`run_limits.hold`).
+- **API:** adding a SQL step, or changing one's `connection_id` or `statement`, needs `jobs:sql` (never key-grantable) and `connection_access.require_use` of that connection (`api/jobs.writes_sql`, checked in the route). Changing or running a job needs the use of every connection its steps act through (`_acts_through`), and `JobOut.usable` says so. The audit detail of `job.create` and `job.update` carries each SQL step's text: it is configuration, never a row's value.
+- A connection with SQL steps can't be deleted or lose its destination role (409, `connections._refuse_sql_steps`).
+
 ## Operations (why: `docs/decisions/operations.md`)
 
 - **Images:** run as uid 10001 and exec the venv's entry points. Every `FROM` and the uv image (`ghcr.io/astral-sh/uv:0.11.29`) name a tag and its digest; uv is the same version in CI. Dependabot moves the digests. Each Dockerfile's last stage is named for its image (`api`, `worker`, `scheduler`) and holds the `apt-get upgrade`: the release builds that stage without cache (`release.yml`'s `target`), so the upgrade never moves to an earlier stage.
@@ -375,7 +391,7 @@ SNOWFLAKE_TEST_ACCOUNT=orgname-accountname SNOWFLAKE_TEST_PRIVATE_KEY_B64=... \
   - Bind ids with `log_context` / `bind_log_context`.
   - The executor logs each run's start and end, and a FAILED run's traceback.
 - **Control-plane connections** are bounded by `POSTGRES_CONNECT_ARGS` (connect timeout, `tcp_user_timeout`, keepalives).
-- **Retention** (`retention.py`): `purge_runs` never deletes an active run, a pipeline's latest run, or its latest checkpoint run, the same rule as `executor._load_checkpoint`. Change one, change the other.
+- **Retention** (`retention.py`): `purge_job_runs` runs after `purge_runs` and never deletes a job run still going, a job's latest, or one a pipeline run still names (`job_run_id`). `purge_runs` never deletes an active run, a pipeline's latest run, or its latest checkpoint run, the same rule as `executor._load_checkpoint`. Change one, change the other.
 - **A move's boundary:** every read of a past run's checkpoint (`executor._load_checkpoint`, retention's kept run, `restarts.restart_points` and `set_restart`, the edit form's saved discovery, the scheduler's `continue`) takes only runs queued since the pipeline's `moved_at` (`checkpoints.since_move`). Never read one without it.
 - **Alerts** (`alerts.py`):
   - One alert per incident, through guarded updates of `alert_failure_at` / `alert_sla_at`.

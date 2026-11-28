@@ -46,6 +46,9 @@ SLA_MISSED = "sla_missed"
 SLA_MET = "sla_met"
 TEST = "test"
 API_KEY_EXPIRING = "api_key_expiring"
+# A job run that failed, and the first to succeed after it (ferryman/jobs.py).
+JOB_FAILED = "job_failed"
+JOB_RECOVERED = "job_recovered"
 
 # The SPA's lib/apiKeys.ts:EXPIRY_WARNING_DAYS, which marks the key on its page; change one,
 # change the other.
@@ -162,13 +165,14 @@ def on_run_finished(session: Session, run_id: uuid.UUID) -> None:
             Pipeline.status,
             Pipeline.max_retries,
             Pipeline.alert_failure_at,
+            PipelineRun.job_run_id,
         )
         .join(Pipeline, Pipeline.id == PipelineRun.pipeline_id)
         .where(PipelineRun.id == run_id)
     ).one_or_none()
     if row is None:
         return
-    status, attempt, error, pipeline_id, tenant_id, name, pipeline_status, max_retries, open_at = row
+    status, attempt, error, pipeline_id, tenant_id, name, pipeline_status, max_retries, open_at, job_run_id = row
     now = datetime.now(timezone.utc)
 
     if status == RunStatus.SUCCEEDED:
@@ -197,7 +201,8 @@ def on_run_finished(session: Session, run_id: uuid.UUID) -> None:
     for_good = status == RunStatus.CONFIG_ERROR or (
         status == RunStatus.FAILED and (pipeline_status != PipelineStatus.ACTIVE or attempt > max_retries)
     )
-    if not for_good or open_at is not None:
+    # A job's step: its job run reports the failure, once, when it ends (jobs._alert).
+    if not for_good or open_at is not None or job_run_id is not None:
         return
     raised = session.execute(
         sa.update(Pipeline)
@@ -482,6 +487,8 @@ def render(fmt: str, payload: dict, public_url: str | None) -> dict:
     pipeline = payload.get("pipeline")
     if public_url and pipeline:
         link = f"{public_url.rstrip('/')}/pipelines/{pipeline['id']}"
+    elif public_url and payload.get("job"):
+        link = f"{public_url.rstrip('/')}/jobs/{payload['job']['id']}"
     elif public_url and payload.get("api_key"):
         link = f"{public_url.rstrip('/')}/admin/api-keys"
     text = f"{payload['text']} {link}" if link else payload["text"]

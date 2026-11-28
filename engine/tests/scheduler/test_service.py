@@ -1019,8 +1019,9 @@ def test_a_tick_reads_each_pipelines_latest_run_once(session, tenant):
 
     n = _statements_during(session, SchedulerService(session=session).tick)
 
-    # The stale-claim sweep's one query, the pipeline list, then one latest run each.
-    assert n <= 2 + len(pipelines)
+    # The stale-claim sweep's two statements (claims, SQL steps), the pipeline list, one latest
+    # run each, then the jobs with a schedule and the job runs under way.
+    assert n <= 5 + len(pipelines)
 
 
 def test_an_active_latest_run_stops_a_due_pipeline_from_queueing_another(session, tenant, mocker):

@@ -74,6 +74,11 @@ _TEMPORAL = ("date", "time", "datetime2", "datetimeoffset", "datetime", "smallda
 _FRACTIONAL = ("time", "datetime2", "datetimeoffset")
 
 
+def _sql_error(exc: Exception) -> str:
+    # pyodbc's error is (SQLSTATE, the driver's message): the message, for a SQL step's error.
+    return str(exc.args[1]) if len(exc.args) > 1 else str(exc)
+
+
 def _base(sqltype: str) -> str:
     return sqltype.split("(", 1)[0].strip().lower()
 
@@ -1607,6 +1612,31 @@ class AzureSqlDestination(BaseDestination):
         except BaseException:
             self._conn.rollback()
             raise
+
+    runs_sql = True
+
+    def run_sql(self, sql: str) -> int | None:
+        # One batch, as the driver sends it (`GO` is a client's word, not T-SQL), in the
+        # connection's transaction. Every result is read to its end: SQL Server reports an error
+        # in a later statement only when its result is reached.
+        pyodbc = self._pyodbc()
+        cur = self._cursor()
+        try:
+            cur.execute(sql)
+            rows = cur.rowcount
+            while cur.nextset():
+                if cur.rowcount >= 0:
+                    rows = cur.rowcount
+            self._conn.commit()
+        except (pyodbc.ProgrammingError, pyodbc.DataError, pyodbc.IntegrityError, pyodbc.NotSupportedError) as exc:
+            self._conn.rollback()
+            raise PipelineConfigError(_sql_error(exc)) from None
+        except BaseException:
+            self._conn.rollback()
+            raise
+        finally:
+            cur.close()
+        return rows if rows >= 0 else None
 
     def cancel(self) -> None:
         # As AzureSqlSource.cancel: SQLCancel on the statement the run's thread is in. Its

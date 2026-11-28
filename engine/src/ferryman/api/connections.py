@@ -10,7 +10,7 @@ from sqlalchemy import delete as sa_delete
 from sqlalchemy import or_, select, update
 from sqlalchemy.exc import IntegrityError
 
-from ferryman import cloud, run_limits
+from ferryman import cloud, jobs, run_limits
 from ferryman.api.cloud_credentials import can_attach
 from ferryman.api.connection_access import check_access_teams, require_use, usable_connections
 from ferryman.api.places import (
@@ -483,6 +483,8 @@ def update_connection(session, fernet, actor: Principal, conn_id, payload, dry_r
         # a save that canceled a run first and asked for it second would deadlock with one.
         run_limits.lock(session, [row.id])
     roles = payload.roles if payload.roles is not None else row.roles
+    if "destination" in set(row.roles) - set(roles):
+        _refuse_sql_steps(session, row, "or keep it a destination")
     for role in set(row.roles) - set(roles):
         in_use = _pipelines_using(session, role, row.id)
         if in_use:
@@ -765,6 +767,16 @@ def _pipelines_using(session, role: str, conn_id) -> list[str]:
     return list(session.scalars(select(Pipeline.name).where(column == conn_id)))
 
 
+def _refuse_sql_steps(session, row, otherwise: str) -> None:
+    # A job's SQL step (#431) runs on the connection it names, as a destination.
+    in_jobs = jobs.sql_steps_on(session, row.id)
+    if in_jobs:
+        raise HTTPException(
+            status_code=409,
+            detail=f"SQL steps of these jobs run on it: {', '.join(in_jobs)}. Change or delete them first, {otherwise}.",
+        )
+
+
 def delete_connection(session, tenant_id, conn_id) -> None:
     # Pipelines reference connections by foreign key, so a delete would otherwise surface
     # as a raw 500 from the database.
@@ -776,6 +788,7 @@ def delete_connection(session, tenant_id, conn_id) -> None:
             status_code=409,
             detail=f"Used by pipelines: {', '.join(sorted(in_use))}. Delete them first.",
         )
+    _refuse_sql_steps(session, row, "then delete it")
     refs = _secret_refs(row.config)
     try:
         # No key goes on listing it: a list grows by what its key makes (_keep_for_its_key).

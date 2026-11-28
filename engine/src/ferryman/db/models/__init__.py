@@ -6,6 +6,7 @@ from ferryman.db.models.api_key import ApiKey
 from ferryman.db.models.audit import AuditEvent
 from ferryman.db.models.cloud_credential import CloudCredential
 from ferryman.db.models.connection import Connection
+from ferryman.db.models.job import Job, JobRun, JobStep, SqlStepRun
 from ferryman.db.models.membership import Membership
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
@@ -26,12 +27,16 @@ __all__ = [
     "AuditEvent",
     "Tenant",
     "Connection",
+    "Job",
+    "JobRun",
+    "JobStep",
     "Membership",
     "Pipeline",
     "PipelineRun",
     "PipelineSlot",
     "RunClaim",
     "Secret",
+    "SqlStepRun",
     "Team",
     "TeamMember",
     "User",

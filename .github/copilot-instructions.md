@@ -17,6 +17,7 @@ The rules are in `CLAUDE.md` (everywhere), `engine/CLAUDE.md` and `web/CLAUDE.md
 - **A secret stored, logged or returned**, or a `kv:` ref resolved outside an `x-secret` field. A traceback leaving Ferryman (alerts send `alerts.headline` only).
 - **`ferryman apply` doing something destructive without its flag** (a restart, a replacement, a delete), dropping a table, or pruning an object a document was `previously` named.
 - **The `ferryman` command (`ferryman/cli`) reaching past the API** (a session, a model, `Settings`), or a secret's value in a file, a message or an error it prints: a file names a secret as `{ env: NAME }` and nothing reads it back.
+- **A job's SQL step widened**: a step's SQL or connection added or changed without `jobs:sql` and the use of that connection, `jobs:sql` made grantable to a key, a SQL step retried when its author gave it no retries, run on the control-plane server, or its database's error sent in an alert.
 - **A rollback that discards more than the failed step**: cleanups run in a savepoint.
 - **Single sign-on that widens who gets in**: a user created or a role set from a claim, an email the provider calls unverified matched to a user, an ID token accepted under `HS*` or `none`, or a landing address taken from the request instead of `sso.local_path`.
 

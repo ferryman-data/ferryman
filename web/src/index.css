@@ -4096,6 +4096,112 @@ td.empty .empty-action {
   }
 }
 
+/* ---------- Jobs ---------- */
+/* A job's page: what it is, its steps in order, its schedule. */
+.job-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin-bottom: var(--space-6);
+}
+.job-card > p {
+  margin: 0;
+}
+/* A job's steps, numbered in the order they run: on its page, in a run's opened row and in its
+   form, where each also has its controls at the end. */
+.job-steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.job-steps > li {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+.job-step-n {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--h-sm);
+  height: var(--h-sm);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-full);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
+  color: var(--text-2);
+}
+.job-step-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.job-step-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--h-sm);
+  overflow-wrap: anywhere;
+}
+.job-step-body .err-detail,
+.job-attempt p {
+  margin: 0;
+}
+.job-attempt {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+/* In the form a step is a panel: its fields, then Move up, Move down and Remove. */
+.job-steps.editing > li {
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+.job-steps.editing .job-step-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3) var(--space-4);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.job-steps.editing .job-step-fields > .wide {
+  grid-column: 1 / -1;
+}
+.job-step-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap-actions);
+}
+.job-step-add > .select-trigger {
+  flex: 1 1 0;
+  max-width: var(--w-form);
+}
+/* Narrow: a step's number and controls on one line, its fields below at the panel's width. */
+@media (width < 640px) {
+  .job-steps.editing > li {
+    flex-wrap: wrap;
+    justify-content: space-between;
+  }
+  .job-steps.editing .job-step-body {
+    order: 1;
+    flex-basis: 100%;
+  }
+  .job-steps.editing .job-step-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 /* ---------- Responsive ---------- */
 /* Below 1600px the least-needed table columns (.wide-col) go; from 1024 to 1279px the sidebar is
    a rail of icons; up to 1023px it is a drawer behind a menu button and the next tier (.opt-col)

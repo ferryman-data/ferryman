@@ -556,6 +556,13 @@ class PipelineOut(BaseModel):
     reads_from: PlaceOut | None = None
     writes_to: PlaceOut | None = None
     restart: RestartOut | None = None
+    # The job it is a step of (#213), which then runs it in its order; null when it is in none.
+    job: "JobRefOut | None" = None
+
+
+class JobRefOut(BaseModel):
+    id: str
+    name: str
 
 
 class RunPage(BaseModel):
@@ -606,6 +613,9 @@ class RunOut(BaseModel):
     checkpoint_data: dict | None
     # What the run changed in the destination table: {column, change, from?, to?, kept_as?}.
     schema_changes: list[dict] | None = None
+    # The job run it was a step of (#213), and that job; null for a run of the pipeline's own.
+    job_run_id: str | None = None
+    job: JobRefOut | None = None
 
 
 class FlowPipelineOut(BaseModel):
@@ -687,6 +697,8 @@ class CatalogConnectorOut(BaseModel):
     # Whether its database takes names differing only in case for one table (SQL Server): the
     # wizard compares places that way.
     names_ignore_case: bool = False
+    # A destination with an engine to run SQL: a job's SQL step can name a connection of it (#431).
+    runs_sql: bool = False
     # Its streams are folders the wizard asks for a level at a time (/stream-folders), never whole.
     browsable_streams: bool = False
     cdc_prerequisites: list[str] | None = None
@@ -1026,3 +1038,145 @@ class ApiKeyOut(BaseModel):
 class ApiKeyCreated(ApiKeyOut):
     # The only time the key itself is returned; only its hash is stored.
     token: str
+
+
+# The SQL of a job's step (#431): sent to the destination as it is, never trimmed.
+SqlText = Annotated[str, Field(min_length=1, max_length=100_000), AfterValidator(_not_blank), AfterValidator(_no_nul)]
+
+MAX_JOB_STEPS = 50
+
+
+class JobStepIn(BaseModel):
+    kind: Literal["PIPELINE", "SQL"]
+    pipeline_id: uuid.UUID | None = None
+    name: Name | None = None
+    connection_id: uuid.UUID | None = None
+    statement: SqlText | None = None
+    # A SQL step's alone: 0, the default, never retries it. A pipeline step's retries are its pipeline's.
+    max_retries: MaxRetries = 0
+    retry_delay_seconds: RetryDelay = DEFAULT_RETRY_DELAY_SECONDS
+
+    @model_validator(mode="after")
+    def _one_kind(self):
+        sql = {"name": self.name, "connection_id": self.connection_id, "statement": self.statement}
+        if self.kind == "PIPELINE":
+            given = sorted(key for key, value in sql.items() if value is not None)
+            if self.pipeline_id is None:
+                raise ValueError("a PIPELINE step needs pipeline_id")
+            if given or self.max_retries:
+                raise ValueError("a PIPELINE step takes only pipeline_id: its retries are its pipeline's")
+        else:
+            missing = sorted(key for key, value in sql.items() if value is None)
+            if missing:
+                raise ValueError(f"a SQL step needs {', '.join(missing)}")
+            if self.pipeline_id is not None:
+                raise ValueError("a SQL step takes no pipeline_id")
+        return self
+
+
+JobSteps = Annotated[list[JobStepIn], Field(min_length=1, max_length=MAX_JOB_STEPS)]
+
+
+class JobCreate(BaseModel):
+    name: Name
+    description: Description | None = None
+    schedule_type: str = "MANUAL"
+    schedule_config: dict | None = None
+    steps: JobSteps
+
+
+class JobUpdate(BaseModel):
+    # Every field optional, as PipelineUpdate. `steps`, when sent, is the whole new list.
+    name: Name | None = None
+    description: Description | None = None
+    schedule_type: str | None = None
+    schedule_config: dict | None = None
+    steps: JobSteps | None = None
+
+    @model_validator(mode="after")
+    def _no_null_for_required_fields(self):
+        nulled = sorted(
+            f for f in self.model_fields_set & {"name", "schedule_type", "steps"} if getattr(self, f) is None
+        )
+        if nulled:
+            raise ValueError(f"cannot be null: {', '.join(nulled)}")
+        return self
+
+
+class JobStepOut(BaseModel):
+    kind: str
+    # A PIPELINE step. Its pipeline's status, so a page can say a paused one will fail the job.
+    pipeline_id: str | None = None
+    pipeline_name: str | None = None
+    pipeline_status: str | None = None
+    # A SQL step.
+    name: str | None = None
+    connection_id: str | None = None
+    connection_name: str | None = None
+    statement: str | None = None
+    max_retries: int | None = None
+    retry_delay_seconds: int | None = None
+
+
+class JobLastRunOut(BaseModel):
+    id: str
+    status: str
+    queued_at: str | None
+    completed_at: str | None
+    error_message: str | None = None
+
+
+class JobOut(BaseModel):
+    id: str
+    name: str
+    description: str | None
+    schedule_type: str
+    schedule_config: dict | None
+    status: str
+    steps: list[JobStepOut]
+    last_run: JobLastRunOut | None = None
+    # When its schedule next queues a run; null for a manual or paused job, and while one is going.
+    next_run_at: str | None = None
+    # Whether the caller may change or run it: the use of every connection its steps act through.
+    usable: bool = True
+    created_at: str | None = None
+    updated_at: str | None = None
+
+
+class JobStepAttemptOut(BaseModel):
+    # One attempt at a step: a run of its pipeline (`run_id`, on the Runs page) or of its SQL.
+    run_id: str | None = None
+    attempt: int
+    status: str
+    scheduled_for: str | None = None
+    queued_at: str | None = None
+    started_at: str | None = None
+    completed_at: str | None = None
+    error_message: str | None = None
+    rows_affected: int | None = None
+
+
+class JobRunStepOut(JobStepOut):
+    # PENDING until the job run reaches it, then its latest attempt's status; NOT_RUN when the
+    # job run ended before it.
+    status: str
+    attempts: list[JobStepAttemptOut] = []
+
+
+class JobRunOut(BaseModel):
+    id: str
+    job_id: str
+    job_name: str
+    status: str
+    # The number of the step it is on, from 1; null once it has ended.
+    current_step: int | None
+    scheduled_for: str | None
+    queued_at: str | None
+    completed_at: str | None
+    error_message: str | None
+    steps: list[JobRunStepOut]
+
+
+class JobRunPage(BaseModel):
+    items: list[JobRunOut]
+    total: int

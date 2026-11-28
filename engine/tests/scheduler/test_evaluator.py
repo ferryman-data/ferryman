@@ -1,3 +1,4 @@
+import uuid
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -175,8 +176,10 @@ def _run(
     completed_at=None,
     checkpoint_data=None,
     scheduled_for=None,
+    job_run_id=None,
 ):
     return SimpleNamespace(
+        job_run_id=job_run_id,
         scheduled_for=scheduled_for,
         status=status,
         attempt=attempt,
@@ -336,3 +339,11 @@ def test_a_timed_pipeline_waits_while_a_run_is_active_and_retries_a_failure_firs
 
     assert upcoming_run(_timed(), active) is None
     assert upcoming_run(_timed(), failed).kind == "retry"
+
+
+def test_a_capped_run_that_was_a_jobs_step_is_not_carried_on_by_the_schedule():
+    # The step is that one run (#213); the job's next run reads on from its checkpoint.
+    pipeline = _pipeline(ScheduleType.MANUAL)
+    capped = dict(completed_at=_FIRST, checkpoint_data={"resume": {"cursor": 1}})
+    assert upcoming_run(pipeline, _run(RunStatus.SUCCEEDED, **capped)).kind == "continue"
+    assert upcoming_run(pipeline, _run(RunStatus.SUCCEEDED, job_run_id=uuid.uuid4(), **capped)) is None

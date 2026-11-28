@@ -34,6 +34,8 @@ const EVENTS: Record<string, string> = {
   recovered: 'Recovered',
   sla_missed: 'SLA missed',
   sla_met: 'SLA met',
+  job_failed: 'Job failed',
+  job_recovered: 'Job recovered',
   api_key_expiring: 'API key expiring',
   test: 'Test',
 }
@@ -219,8 +221,8 @@ export default function Alerts() {
         <div className="titles">
           <h1>Alerts</h1>
           <span className="subtitle">
-            Every channel hears when a pipeline fails for good, recovers, or misses its SLA, and when an API
-            key is two weeks from expiring.
+            Every channel hears when a pipeline or a job fails for good, recovers, or a pipeline misses its
+            SLA, and when an API key is two weeks from expiring.
           </span>
         </div>
       </div>

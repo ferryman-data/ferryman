@@ -1,0 +1,537 @@
+import logging
+import uuid
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+
+import sqlalchemy as sa
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from ferryman import alerts
+from ferryman.connection_state import pipeline_is_held
+from ferryman.db.models.connection import Connection
+from ferryman.db.models.job import Job, JobRun, JobStep, SqlStepRun
+from ferryman.db.models.pipeline import Pipeline
+from ferryman.db.models.pipeline_run import PipelineRun
+from ferryman.db.models.run_claim import RunClaim
+from ferryman.db.session import database_now, rows_changed
+from ferryman.enums import (
+    ACTIVE_RUN_STATUSES,
+    SQL_STEP_ACTIVE_STATUSES,
+    JobRunStatus,
+    JobStatus,
+    JobStepKind,
+    PipelineStatus,
+    RunStatus,
+    ScheduleType,
+)
+from ferryman.run_limits import hold
+from ferryman.scheduler.evaluator import next_run_time, upcoming_run
+
+# A job (#213) is an ordered list of steps. A job run works through the copy of them it was queued
+# with, one at a time: a PIPELINE step is a run of that pipeline carrying the job run's id, a SQL
+# step (#431) a sql_step_runs row a worker claims. Nothing here runs a step: `advance` reads what
+# became of the current step's latest attempt and queues what comes next, under the job run's row
+# lock, so two schedulers, or a scheduler and a cancel, never act on one job run at once.
+
+log = logging.getLogger(__name__)
+
+
+def is_unique_violation(exc: IntegrityError) -> bool:
+    return getattr(exc.orig, "pgcode", None) == "23505" or "UNIQUE constraint failed" in str(exc.orig)
+
+
+def step_label(step: dict) -> str:
+    return step.get("pipeline_name") or step.get("name") or ""
+
+
+def snapshot(session: Session, job_id: uuid.UUID) -> list[dict]:
+    # The job's steps as a job run keeps them, names included, so the history reads the same
+    # after a rename or a delete.
+    rows = session.execute(
+        sa.select(JobStep, Pipeline.name, Connection.name)
+        .outerjoin(Pipeline, Pipeline.id == JobStep.pipeline_id)
+        .outerjoin(Connection, Connection.id == JobStep.connection_id)
+        .where(JobStep.job_id == job_id)
+        .order_by(JobStep.position)
+    ).all()
+    steps: list[dict] = []
+    for step, pipeline_name, connection_name in rows:
+        if step.kind == JobStepKind.PIPELINE:
+            steps.append(
+                {"kind": step.kind.value, "pipeline_id": str(step.pipeline_id), "pipeline_name": pipeline_name}
+            )
+        else:
+            steps.append(
+                {
+                    "kind": step.kind.value,
+                    "name": step.name,
+                    "connection_id": str(step.connection_id),
+                    "connection_name": connection_name,
+                    "statement": step.statement,
+                    "max_retries": step.max_retries,
+                    "retry_delay_seconds": step.retry_delay_seconds,
+                }
+            )
+    return steps
+
+
+def job_of_pipeline(session, pipeline_ids) -> dict:
+    # The job each of these pipelines is a step of, for a pipeline's answer and its guards.
+    if not pipeline_ids:
+        return {}
+    rows = session.execute(
+        sa.select(JobStep.pipeline_id, Job.id, Job.name)
+        .join(Job, Job.id == JobStep.job_id)
+        .where(JobStep.pipeline_id.in_(list(pipeline_ids)))
+    )
+    return {pipeline_id: {"id": str(job_id), "name": name} for pipeline_id, job_id, name in rows}
+
+
+def sql_steps_on(session, connection_id) -> list[str]:
+    # The jobs whose SQL steps run on a connection, by name: it can't be deleted, or stop being a
+    # destination, while one does.
+    return sorted(
+        set(
+            session.scalars(
+                sa.select(Job.name)
+                .join(JobStep, JobStep.job_id == Job.id)
+                .where(JobStep.connection_id == connection_id)
+            )
+        )
+    )
+
+
+def queue_run(session: Session, job: Job, scheduled_for: datetime | None = None) -> uuid.UUID | None:
+    # In the caller's transaction, inside a savepoint: None when the job already has a run going,
+    # or another scheduler took the slot (the two unique indexes on job_runs decide, never a read).
+    run_id = uuid.uuid4()
+    try:
+        with session.begin_nested():
+            session.add(
+                JobRun(
+                    id=run_id,
+                    tenant_id=job.tenant_id,
+                    job_id=job.id,
+                    status=JobRunStatus.RUNNING,
+                    steps=snapshot(session, job.id),
+                    position=0,
+                    scheduled_for=scheduled_for,
+                    queued_at=database_now(session),
+                )
+            )
+            session.flush()
+    except IntegrityError as exc:
+        if not is_unique_violation(exc):
+            raise
+        return None
+    return run_id
+
+
+def latest_run(session: Session, job_id: uuid.UUID) -> JobRun | None:
+    return session.scalar(
+        sa.select(JobRun)
+        .where(JobRun.job_id == job_id)
+        .order_by(JobRun.queued_at.desc(), JobRun.id.desc())
+        .limit(1)
+        .execution_options(populate_existing=True)
+    )
+
+
+def next_run_at(job: Job, last: JobRun | None) -> datetime | None:
+    # The one rule for when a job's schedule next queues a run, for the scheduler and the API's
+    # "next run": a pipeline's own rule (scheduler.evaluator.next_run_time) over the job's runs.
+    if job.status != JobStatus.ACTIVE or job.schedule_type == ScheduleType.MANUAL:
+        return None
+    if last is not None and last.status == JobRunStatus.RUNNING:
+        return None
+    return next_run_time(
+        schedule_type=job.schedule_type,
+        schedule_config=job.schedule_config,
+        last_run_queued_at=last.queued_at if last else None,
+        last_run_completed_at=last.completed_at if last else None,
+        last_run_duration_seconds=None,
+        first_run_at=job.created_at,
+        last_run_scheduled_for=last.scheduled_for if last else None,
+        schedule_since=job.schedule_since,
+    )
+
+
+def enqueue_due(session: Session) -> int:
+    # The scheduler's pass over jobs with a schedule: one latest-run query per job, each job on
+    # its own, committed as it goes.
+    job_ids = session.scalars(
+        sa.select(Job.id).where(Job.status == JobStatus.ACTIVE, Job.schedule_type != ScheduleType.MANUAL)
+    ).all()
+    queued = 0
+    for job_id in job_ids:
+        try:
+            job = session.get(Job, job_id, populate_existing=True)
+            if job is None:
+                continue
+            at = next_run_at(job, latest_run(session, job_id))
+            if at is not None and at <= datetime.now(timezone.utc) and queue_run(session, job, at) is not None:
+                queued += 1
+            session.commit()
+        except Exception:
+            log.exception("Could not schedule job %s", job_id)
+            session.rollback()
+    return queued
+
+
+def advance_running(session: Session) -> None:
+    # Ids, not rows: a rollback after one job run's failure expires everything loaded.
+    run_ids = session.scalars(sa.select(JobRun.id).where(JobRun.status == JobRunStatus.RUNNING)).all()
+    for run_id in run_ids:
+        try:
+            advance(session, run_id)
+            session.commit()
+        except Exception:
+            log.exception("Could not advance job run %s", run_id)
+            session.rollback()
+
+
+def _locked(session: Session, run_id: uuid.UUID, *, wait: bool) -> JobRun | None:
+    # The row lock every change to a running job run is made under. (No-op on SQLite, which the
+    # control-plane tests use; real on Postgres.)
+    return session.scalar(
+        sa.select(JobRun)
+        .where(JobRun.id == run_id, JobRun.status == JobRunStatus.RUNNING)
+        .with_for_update(skip_locked=not wait)
+        .execution_options(populate_existing=True)
+    )
+
+
+@dataclass(frozen=True)
+class _Ended:
+    # How a step ended its job run. `reason` is what leaves Ferryman in the alert: a SQL step
+    # gives none, since the database's own message can quote a row's values.
+    status: JobRunStatus
+    message: str
+    reason: str = ""
+
+
+_WAIT = "wait"
+_DONE = "done"
+
+
+def advance(session: Session, run_id: uuid.UUID) -> None:
+    # In the caller's transaction, which it commits. A job run another scheduler holds is left
+    # to it.
+    run = _locked(session, run_id, wait=False)
+    if run is None:
+        return
+    position = run.position
+    steps = list(run.steps)
+    while position < len(steps):
+        step = steps[position]
+        if step["kind"] == JobStepKind.PIPELINE.value:
+            outcome = _pipeline_step(session, run, position, step)
+        else:
+            outcome = _sql_step(session, run, position, step)
+        if outcome == _WAIT:
+            break
+        if isinstance(outcome, _Ended):
+            _finish(session, run, outcome, position)
+            return
+        position += 1
+    if position >= len(steps):
+        _finish(session, run, _Ended(JobRunStatus.SUCCEEDED, ""), position)
+        return
+    if position != run.position:
+        session.execute(
+            sa.update(JobRun)
+            .where(JobRun.id == run.id, JobRun.status == JobRunStatus.RUNNING)
+            .values(position=position)
+            .execution_options(synchronize_session=False)
+        )
+
+
+def _numbered(position: int, step: dict) -> str:
+    return f"Step {position + 1} ({step_label(step)})"
+
+
+def _latest_pipeline_run(session: Session, run_id: uuid.UUID, pipeline_id: uuid.UUID) -> PipelineRun | None:
+    return session.scalar(
+        sa.select(PipelineRun)
+        .where(PipelineRun.job_run_id == run_id, PipelineRun.pipeline_id == pipeline_id)
+        .order_by(PipelineRun.queued_at.desc(), PipelineRun.id.desc())
+        .limit(1)
+        .execution_options(populate_existing=True)
+    )
+
+
+def _pipeline_step(session: Session, run: JobRun, position: int, step: dict):
+    name = _numbered(position, step)
+    pipeline = session.get(Pipeline, uuid.UUID(step["pipeline_id"]), populate_existing=True)
+    if pipeline is None:
+        message = f"{name}: the pipeline no longer exists."
+        return _Ended(JobRunStatus.FAILED, message, message)
+    last = _latest_pipeline_run(session, run.id, pipeline.id)
+    if last is None:
+        if pipeline.status != PipelineStatus.ACTIVE:
+            message = f"{name}: the pipeline is {pipeline.status.value.lower()}."
+            return _Ended(JobRunStatus.FAILED, message, message)
+        # Its first attempt has no slot (scheduled_for NULL), as a run asked for by hand: a
+        # worker takes it at once, and a pause of the pipeline leaves it. While the pipeline
+        # has a run of its own going, or a connection holds it, the step waits.
+        _insert_pipeline_run(session, pipeline, run.id, attempt=1, scheduled_for=None)
+        return _WAIT
+    if last.status in ACTIVE_RUN_STATUSES:
+        return _WAIT
+    if last.status == RunStatus.SUCCEEDED:
+        return _DONE
+    if last.status == RunStatus.CANCELED:
+        return _Ended(JobRunStatus.CANCELED, f"{name}: its run was canceled.")
+    reason = alerts.headline(last.error_message)
+    if last.status == RunStatus.FAILED:
+        # The pipeline's own retries, by the scheduler's one rule; this job run queues them, so
+        # that none is queued for a job run that has ended.
+        plan = upcoming_run(pipeline, last)
+        if plan is not None and plan.kind == "retry":
+            _insert_pipeline_run(session, pipeline, run.id, attempt=plan.attempt, scheduled_for=plan.at)
+            return _WAIT
+        attempts = f"{last.attempt} {'attempt' if last.attempt == 1 else 'attempts'}"
+        message = f"{name} failed after {attempts}: {reason}"
+        return _Ended(JobRunStatus.FAILED, message, message)
+    message = f"{name} stopped on a configuration error: {reason}"
+    return _Ended(JobRunStatus.FAILED, message, message)
+
+
+def _insert_pipeline_run(
+    session: Session,
+    pipeline: Pipeline,
+    job_run_id: uuid.UUID,
+    *,
+    attempt: int,
+    scheduled_for: datetime | None,
+    status: RunStatus = RunStatus.QUEUED,
+    values: dict | None = None,
+) -> bool:
+    # As the scheduler's insert: the statement itself asks whether a connection holds the
+    # pipeline (#484), and the one-active-run index refuses it while another run is going.
+    columns = {
+        "id": sa.literal(uuid.uuid4(), type_=sa.Uuid),
+        "tenant_id": sa.literal(pipeline.tenant_id, type_=sa.Uuid),
+        "pipeline_id": Pipeline.id,
+        "status": sa.literal(status, type_=PipelineRun.status.type),
+        "attempt": sa.literal(attempt, type_=sa.Integer),
+        "scheduled_for": sa.literal(scheduled_for, type_=sa.DateTime(timezone=True)),
+        "queued_at": sa.literal(database_now(session), type_=sa.DateTime(timezone=True)),
+        "job_run_id": sa.literal(job_run_id, type_=sa.Uuid),
+        **{key: sa.literal(value, type_=getattr(PipelineRun, key).type) for key, value in (values or {}).items()},
+    }
+    conditions = [Pipeline.id == pipeline.id]
+    if status == RunStatus.QUEUED:
+        conditions.append(~pipeline_is_held())
+    try:
+        with session.begin_nested():
+            inserted = session.execute(
+                sa.insert(PipelineRun).from_select(
+                    list(columns), sa.select(*columns.values()).where(*conditions), include_defaults=False
+                )
+            )
+        return rows_changed(inserted) == 1
+    except IntegrityError as exc:
+        if not is_unique_violation(exc):
+            raise
+        return False
+
+
+def _latest_sql_run(session: Session, run_id: uuid.UUID, position: int) -> SqlStepRun | None:
+    return session.scalar(
+        sa.select(SqlStepRun)
+        .where(SqlStepRun.job_run_id == run_id, SqlStepRun.position == position)
+        .order_by(SqlStepRun.attempt.desc())
+        .limit(1)
+        .execution_options(populate_existing=True)
+    )
+
+
+def _sql_step(session: Session, run: JobRun, position: int, step: dict):
+    name = _numbered(position, step)
+    last = _latest_sql_run(session, run.id, position)
+    if last is None:
+        _insert_sql_run(session, run, position, step, attempt=1, scheduled_for=None)
+        return _WAIT
+    if last.status in SQL_STEP_ACTIVE_STATUSES:
+        return _WAIT
+    if last.status == RunStatus.SUCCEEDED:
+        return _DONE
+    if last.status == RunStatus.CANCELED:
+        return _Ended(JobRunStatus.CANCELED, f"{name}: its run was canceled.")
+    said = f"{name} failed. Its error is on the job run's page."
+    reason = alerts.headline(last.error_message)
+    if last.status == RunStatus.FAILED:
+        if last.attempt <= step.get("max_retries", 0):
+            failed_at = _as_utc(last.completed_at or last.queued_at)
+            delay = step.get("retry_delay_seconds", 0) * (2 ** (last.attempt - 1))
+            _insert_sql_run(
+                session,
+                run,
+                position,
+                step,
+                attempt=last.attempt + 1,
+                scheduled_for=failed_at + timedelta(seconds=delay),
+            )
+            return _WAIT
+        attempts = f"{last.attempt} {'attempt' if last.attempt == 1 else 'attempts'}"
+        return _Ended(JobRunStatus.FAILED, f"{name} failed after {attempts}: {reason}", said)
+    return _Ended(JobRunStatus.FAILED, f"{name} stopped on an error that a retry would repeat: {reason}", said)
+
+
+def _as_utc(value: datetime) -> datetime:
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
+
+
+def _insert_sql_run(
+    session: Session, run: JobRun, position: int, step: dict, *, attempt: int, scheduled_for: datetime | None
+) -> None:
+    session.add(
+        SqlStepRun(
+            tenant_id=run.tenant_id,
+            job_run_id=run.id,
+            position=position,
+            attempt=attempt,
+            connection_id=uuid.UUID(step["connection_id"]),
+            status=RunStatus.QUEUED,
+            scheduled_for=scheduled_for,
+            queued_at=database_now(session),
+        )
+    )
+    session.flush()
+
+
+def _finish(session: Session, run: JobRun, ended: _Ended, position: int) -> bool:
+    now = datetime.now(timezone.utc)
+    finished = session.execute(
+        sa.update(JobRun)
+        .where(JobRun.id == run.id, JobRun.status == JobRunStatus.RUNNING)
+        .values(status=ended.status, position=position, completed_at=now, error_message=ended.message or None)
+        .execution_options(synchronize_session=False)
+    )
+    if rows_changed(finished) != 1:
+        return False
+    # Inside a savepoint, as a pipeline run's alert is: a fault in alerting loses the alert,
+    # never the job run's status.
+    try:
+        with session.begin_nested():
+            _alert(session, run, ended, position, now)
+    except Exception:
+        log.exception("Job run %s: could not record its alert", run.id)
+    return True
+
+
+def _alert(session: Session, run: JobRun, ended: _Ended, position: int, now: datetime) -> None:
+    # One alert per incident, as a pipeline's: a job that keeps failing is quiet until a run
+    # succeeds, which sends one recovery. A canceled run says nothing either way.
+    job = session.get(Job, run.job_id, populate_existing=True)
+    if job is None or ended.status == JobRunStatus.CANCELED:
+        return
+    detail = {
+        "job": {"id": str(job.id), "name": job.name},
+        "job_run": {"id": str(run.id), "status": ended.status.value},
+    }
+    if ended.status == JobRunStatus.SUCCEEDED:
+        cleared = session.execute(
+            sa.update(Job)
+            .where(Job.id == job.id, Job.alert_failure_at.is_not(None))
+            .values(alert_failure_at=None)
+            .execution_options(synchronize_session=False)
+        )
+        if rows_changed(cleared) == 1:
+            text = f"Ferryman: job {job.name} recovered; its latest run succeeded."
+            alerts.enqueue(session, job.tenant_id, alerts.JOB_RECOVERED, text, detail=detail)
+        return
+    raised = session.execute(
+        sa.update(Job)
+        .where(Job.id == job.id, Job.alert_failure_at.is_(None))
+        .values(alert_failure_at=now)
+        .execution_options(synchronize_session=False)
+    )
+    if rows_changed(raised) != 1:
+        return
+    detail["job_run"]["step"] = position + 1
+    text = f"Ferryman: job {job.name} failed. {ended.reason}"
+    alerts.enqueue(session, job.tenant_id, alerts.JOB_FAILED, text, detail=detail)
+
+
+def cancel_run(session: Session, run_id: uuid.UUID, reason: str, hold_seconds: float | None) -> bool:
+    # In the caller's transaction. Ends the job run and the attempt of its step that is queued or
+    # running, as canceling that run would; a step's retry that was still to be queued is recorded
+    # canceled, so the pipeline's own retry rule finds a canceled run after the failed one and
+    # queues nothing. False: the job run had already ended.
+    run = _locked(session, run_id, wait=True)
+    if run is None:
+        return False
+    now = datetime.now(timezone.utc)
+    step = run.steps[run.position] if run.position < len(run.steps) else None
+    if step is not None and step["kind"] == JobStepKind.PIPELINE.value:
+        _cancel_pipeline_step(session, run, uuid.UUID(step["pipeline_id"]), reason, now, hold_seconds)
+    session.execute(
+        sa.update(SqlStepRun)
+        .where(SqlStepRun.job_run_id == run.id, SqlStepRun.status.in_(list(SQL_STEP_ACTIVE_STATUSES)))
+        .values(status=RunStatus.CANCELED, completed_at=now, error_message=reason, claim_token=None, worker_id=None)
+        .execution_options(synchronize_session=False)
+    )
+    return _finish(session, run, _Ended(JobRunStatus.CANCELED, reason), run.position)
+
+
+def _cancel_pipeline_step(
+    session: Session, run: JobRun, pipeline_id: uuid.UUID, reason: str, now: datetime, hold_seconds: float | None
+) -> None:
+    canceled = list(
+        session.scalars(
+            sa.update(PipelineRun)
+            .where(PipelineRun.job_run_id == run.id, PipelineRun.status.in_(list(ACTIVE_RUN_STATUSES)))
+            .values(
+                status=RunStatus.CANCELED,
+                completed_at=now,
+                **hold(now, hold_seconds),
+                error_message=reason,
+                claim_token=None,
+                worker_id=None,
+            )
+            .returning(PipelineRun.id)
+            .execution_options(synchronize_session=False)
+        )
+    )
+    if canceled:
+        session.execute(sa.delete(RunClaim).where(RunClaim.run_id.in_(canceled)))
+        for run_id in canceled:
+            alerts.record_run_finished(session, run_id)
+        return
+    pipeline = session.get(Pipeline, pipeline_id, populate_existing=True)
+    last = _latest_pipeline_run(session, run.id, pipeline_id)
+    if pipeline is None or last is None:
+        return
+    plan = upcoming_run(pipeline, last)
+    if plan is not None and plan.kind == "retry":
+        _insert_pipeline_run(
+            session,
+            pipeline,
+            run.id,
+            attempt=plan.attempt,
+            scheduled_for=plan.at,
+            status=RunStatus.CANCELED,
+            values={"completed_at": now, "error_message": reason},
+        )
+
+
+def fail_stale_sql_runs(session: Session, cutoff: datetime) -> int:
+    # A SQL step whose worker went silent (a crash, an OOM kill) ends FAILED: what its statement
+    # did is unknown, so it is never queued again by itself. Its job run retries it only if the
+    # step was given retries. Fenced on the heartbeat it read, so a beat that lands first wins.
+    failed = session.execute(
+        sa.update(SqlStepRun)
+        .where(SqlStepRun.status == RunStatus.RUNNING, SqlStepRun.heartbeat_at < cutoff)
+        .values(
+            status=RunStatus.FAILED,
+            completed_at=datetime.now(timezone.utc),
+            error_message="The worker stopped responding while this step ran. Whether its SQL finished is not known.",
+            claim_token=None,
+            worker_id=None,
+        )
+        .execution_options(synchronize_session=False)
+    )
+    return rows_changed(failed)

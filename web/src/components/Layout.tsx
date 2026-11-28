@@ -47,6 +47,15 @@ const NAV: NavItem[] = [
     section: 'Data',
     d: 'M3 7h18M3 12h18M3 17h18',
   },
+  // Pipelines and SQL run in a set order (#213); after Pipelines, whose runs it starts.
+  {
+    to: '/jobs',
+    label: 'Jobs',
+    end: false,
+    needs: 'jobs:view',
+    section: 'Data',
+    d: 'M3.5 5h7v4.5h-7zM13.5 14.5h7V19h-7zM7 9.5v4.5a2.5 2.5 0 0 0 2.5 2.5h4M11.5 14.5l2 2-2 2',
+  },
   {
     to: '/connections',
     label: 'Connections',

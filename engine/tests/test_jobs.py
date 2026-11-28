@@ -1,0 +1,483 @@
+import uuid
+from datetime import datetime, timedelta, timezone
+
+import pytest
+import sqlalchemy as sa
+
+from ferryman import jobs
+from ferryman.db.models.alert import AlertChannel, AlertDelivery
+from ferryman.db.models.job import Job, JobRun, JobStep, SqlStepRun
+from ferryman.db.models.pipeline import Pipeline
+from ferryman.db.models.pipeline_run import PipelineRun
+from ferryman.db.models.run_claim import RunClaim
+from ferryman.db.models.secret import Secret
+from ferryman.enums import (
+    ConnectionStatus,
+    DeleteStrategy,
+    JobRunStatus,
+    JobStatus,
+    JobStepKind,
+    PipelineStatus,
+    ReadStrategy,
+    RunStatus,
+    ScheduleType,
+    WriteMode,
+)
+from ferryman.scheduler.service import SchedulerService
+
+
+def make_pipeline(session, tenant, source_config, dest_config, name, max_retries=0) -> Pipeline:
+    p = Pipeline(
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name=name,
+        source_config_id=source_config.id,
+        destination_config_id=dest_config.id,
+        stream=name,
+        read_strategy=ReadStrategy.FULL_LOAD,
+        primary_key_columns=["id"],
+        write_mode=WriteMode.MERGE,
+        delete_strategy=DeleteStrategy.IGNORE,
+        schedule_type=ScheduleType.MANUAL,
+        status=PipelineStatus.ACTIVE,
+        max_retries=max_retries,
+        retry_delay_seconds=60,
+    )
+    session.add(p)
+    session.commit()
+    return p
+
+
+def make_job(session, tenant, steps, name="nightly", schedule_type=ScheduleType.MANUAL, schedule_config=None) -> Job:
+    job = Job(
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name=name,
+        schedule_type=schedule_type,
+        schedule_config=schedule_config,
+        status=JobStatus.ACTIVE,
+    )
+    session.add(job)
+    session.flush()
+    for position, step in enumerate(steps):
+        if isinstance(step, Pipeline):
+            session.add(JobStep(job_id=job.id, position=position, kind=JobStepKind.PIPELINE, pipeline_id=step.id))
+        else:
+            session.add(JobStep(job_id=job.id, position=position, kind=JobStepKind.SQL, **step))
+    session.commit()
+    return job
+
+
+def sql_step(dest_config, name="build report", statement="REFRESH MATERIALIZED VIEW report", **more) -> dict:
+    return {"name": name, "connection_id": dest_config.id, "statement": statement, **more}
+
+
+def start(session, job) -> JobRun:
+    run_id = jobs.queue_run(session, job)
+    session.commit()
+    return session.get(JobRun, run_id)
+
+
+def advance(session, run) -> JobRun:
+    jobs.advance(session, run.id)
+    session.commit()
+    session.refresh(run)
+    return run
+
+
+def runs_of(session, pipeline) -> list[PipelineRun]:
+    return list(
+        session.scalars(
+            sa.select(PipelineRun).where(PipelineRun.pipeline_id == pipeline.id).order_by(PipelineRun.attempt)
+        )
+    )
+
+
+def end(session, run, status, error=None, at=None) -> None:
+    run.status = status
+    run.completed_at = at or datetime.now(timezone.utc)
+    run.error_message = error
+    session.commit()
+
+
+@pytest.fixture
+def two(session, tenant, source_config, dest_config):
+    return [make_pipeline(session, tenant, source_config, dest_config, name) for name in ("orders", "customers")]
+
+
+@pytest.fixture
+def channel(session, tenant):
+    secret = Secret(tenant_id=tenant.id, name="alert:ops", ciphertext=b"x")
+    session.add(secret)
+    session.flush()
+    session.add(
+        AlertChannel(
+            tenant_id=tenant.id, name="ops", url_secret_id=secret.id, url_host="hooks.example.com", format="json"
+        )
+    )
+    session.commit()
+
+
+def events(session) -> list[str]:
+    return list(session.scalars(sa.select(AlertDelivery.event).order_by(AlertDelivery.created_at)))
+
+
+def test_steps_run_one_after_another_in_order(session, tenant, two):
+    orders, customers = two
+    run = advance(session, start(session, make_job(session, tenant, two)))
+
+    first = runs_of(session, orders)
+    assert [(r.status, r.job_run_id, r.scheduled_for) for r in first] == [(RunStatus.QUEUED, run.id, None)]
+    assert runs_of(session, customers) == []
+
+    # Still going: nothing new is queued, however often the job run is looked at.
+    advance(session, run)
+    assert len(runs_of(session, orders)) == 1 and runs_of(session, customers) == []
+
+    end(session, first[0], RunStatus.SUCCEEDED)
+    advance(session, run)
+    assert (run.status, run.position) == (JobRunStatus.RUNNING, 1)
+    second = runs_of(session, customers)
+    assert [r.status for r in second] == [RunStatus.QUEUED]
+
+    end(session, second[0], RunStatus.SUCCEEDED)
+    advance(session, run)
+    assert (run.status, run.position) == (JobRunStatus.SUCCEEDED, 2)
+    assert run.completed_at is not None and run.error_message is None
+
+
+def test_a_run_keeps_the_steps_it_was_queued_with(session, tenant, two):
+    orders, customers = two
+    job = make_job(session, tenant, [orders])
+    run = start(session, job)
+    session.add(JobStep(job_id=job.id, position=1, kind=JobStepKind.PIPELINE, pipeline_id=customers.id))
+    session.commit()
+
+    advance(session, run)
+    end(session, runs_of(session, orders)[0], RunStatus.SUCCEEDED)
+    advance(session, run)
+
+    assert run.status == JobRunStatus.SUCCEEDED
+    assert run.steps == [{"kind": "PIPELINE", "pipeline_id": str(orders.id), "pipeline_name": "orders"}]
+    assert runs_of(session, customers) == []
+
+
+def test_a_job_has_one_run_at_a_time(session, tenant, two):
+    job = make_job(session, tenant, two)
+    start(session, job)
+    assert jobs.queue_run(session, job) is None
+
+
+def test_a_failed_step_is_retried_by_its_job_run_with_the_pipelines_backoff(
+    session, tenant, source_config, dest_config
+):
+    orders = make_pipeline(session, tenant, source_config, dest_config, "orders", max_retries=1)
+    run = advance(session, start(session, make_job(session, tenant, [orders])))
+    failed_at = datetime.now(timezone.utc)
+    end(session, runs_of(session, orders)[0], RunStatus.FAILED, "boom", failed_at)
+
+    # The scheduler's own retry pass leaves a job's step alone.
+    SchedulerService(session=session)._enqueue_due_runs()
+    assert len(runs_of(session, orders)) == 1
+
+    advance(session, run)
+    retry = runs_of(session, orders)[1]
+    assert (retry.status, retry.attempt, retry.job_run_id) == (RunStatus.QUEUED, 2, run.id)
+    assert retry.scheduled_for.replace(tzinfo=timezone.utc) == failed_at + timedelta(seconds=60)
+    assert run.status == JobRunStatus.RUNNING
+
+    end(session, retry, RunStatus.SUCCEEDED)
+    assert advance(session, run).status == JobRunStatus.SUCCEEDED
+
+
+def test_a_step_out_of_retries_fails_the_job_and_later_steps_never_run(session, tenant, two, channel):
+    orders, customers = two
+    run = advance(session, start(session, make_job(session, tenant, two)))
+    only = runs_of(session, orders)[0]
+    only.status = RunStatus.FAILED
+    only.completed_at = datetime.now(timezone.utc)
+    only.error_message = "Traceback (most recent call last):\n  File x\nValueError: boom"
+    session.commit()
+    # The pipeline's own failure alert is the job's to send.
+    from ferryman.alerts import record_run_finished
+
+    record_run_finished(session, only.id)
+    session.commit()
+    assert events(session) == []
+
+    advance(session, run)
+
+    assert run.status == JobRunStatus.FAILED
+    assert run.error_message == "Step 1 (orders) failed after 1 attempt: ValueError: boom"
+    assert runs_of(session, customers) == []
+    assert events(session) == ["job_failed"]
+    payload = session.scalar(sa.select(AlertDelivery.payload))
+    assert payload["job"]["name"] == "nightly" and payload["job_run"]["step"] == 1
+    assert payload["text"] == "Ferryman: job nightly failed. Step 1 (orders) failed after 1 attempt: ValueError: boom"
+
+
+def test_a_job_alerts_once_per_incident_and_once_when_it_recovers(session, tenant, two, channel):
+    orders, _ = two
+    job = make_job(session, tenant, [orders])
+    for _ in range(2):
+        run = advance(session, start(session, job))
+        end(session, runs_of(session, orders)[-1], RunStatus.CONFIG_ERROR, "bad key")
+        assert advance(session, run).status == JobRunStatus.FAILED
+    assert events(session) == ["job_failed"]
+
+    for _ in range(2):
+        run = advance(session, start(session, job))
+        end(session, [r for r in runs_of(session, orders) if r.status == RunStatus.QUEUED][0], RunStatus.SUCCEEDED)
+        assert advance(session, run).status == JobRunStatus.SUCCEEDED
+    assert events(session) == ["job_failed", "job_recovered"]
+
+
+@pytest.mark.parametrize("status", [PipelineStatus.PAUSED, PipelineStatus.DISABLED])
+def test_a_step_whose_pipeline_is_not_active_fails_the_job(session, tenant, two, status):
+    orders, _ = two
+    orders.status = status
+    session.commit()
+    run = advance(session, start(session, make_job(session, tenant, two)))
+    assert run.status == JobRunStatus.FAILED
+    assert run.error_message == f"Step 1 (orders): the pipeline is {status.value.lower()}."
+    assert runs_of(session, orders) == []
+
+
+def test_a_step_waits_for_a_run_of_its_pipeline_that_is_already_going(session, tenant, two):
+    orders, _ = two
+    own = PipelineRun(tenant_id=tenant.id, pipeline_id=orders.id, status=RunStatus.RUNNING)
+    session.add(own)
+    session.commit()
+    run = advance(session, start(session, make_job(session, tenant, two)))
+    assert run.status == JobRunStatus.RUNNING and len(runs_of(session, orders)) == 1
+
+    end(session, own, RunStatus.SUCCEEDED)
+    advance(session, run)
+    # That run was not the job's: the step still runs the pipeline itself.
+    assert [r.job_run_id for r in runs_of(session, orders)] == [None, run.id]
+    assert run.position == 0
+
+
+def test_a_step_waits_while_a_connection_holds_its_pipeline(session, tenant, two, dest_config):
+    orders, _ = two
+    dest_config.status = ConnectionStatus.PAUSED
+    session.commit()
+    run = advance(session, start(session, make_job(session, tenant, two)))
+    assert run.status == JobRunStatus.RUNNING and runs_of(session, orders) == []
+
+    dest_config.status = ConnectionStatus.ACTIVE
+    session.commit()
+    advance(session, run)
+    assert len(runs_of(session, orders)) == 1
+
+
+def test_canceling_a_steps_run_cancels_the_job_run(session, tenant, two):
+    orders, customers = two
+    run = advance(session, start(session, make_job(session, tenant, two)))
+    end(session, runs_of(session, orders)[0], RunStatus.CANCELED)
+    advance(session, run)
+    assert (run.status, run.error_message) == (JobRunStatus.CANCELED, "Step 1 (orders): its run was canceled.")
+    assert runs_of(session, customers) == []
+
+
+def sql_runs(session, run) -> list[SqlStepRun]:
+    return list(
+        session.scalars(
+            sa.select(SqlStepRun)
+            .where(SqlStepRun.job_run_id == run.id)
+            .order_by(SqlStepRun.position, SqlStepRun.attempt)
+        )
+    )
+
+
+def test_a_sql_step_is_queued_for_a_worker_after_the_steps_before_it(session, tenant, two, dest_config):
+    orders, _ = two
+    run = advance(session, start(session, make_job(session, tenant, [orders, sql_step(dest_config)])))
+    assert sql_runs(session, run) == []
+    assert run.steps[1] == {
+        "kind": "SQL",
+        "name": "build report",
+        "connection_id": str(dest_config.id),
+        "connection_name": "Test Dest",
+        "statement": "REFRESH MATERIALIZED VIEW report",
+        "max_retries": 0,
+        "retry_delay_seconds": 60,
+    }
+
+    end(session, runs_of(session, orders)[0], RunStatus.SUCCEEDED)
+    advance(session, run)
+    [queued] = sql_runs(session, run)
+    assert (queued.status, queued.position, queued.attempt, queued.connection_id) == (
+        RunStatus.QUEUED,
+        1,
+        1,
+        dest_config.id,
+    )
+
+    end(session, queued, RunStatus.SUCCEEDED)
+    assert advance(session, run).status == JobRunStatus.SUCCEEDED
+
+
+def test_a_failed_sql_step_is_not_retried_unless_it_was_given_retries(session, tenant, dest_config, channel):
+    run = advance(session, start(session, make_job(session, tenant, [sql_step(dest_config)])))
+    end(session, sql_runs(session, run)[0], RunStatus.FAILED, 'duplicate key value (id)=(42) violates "report_pkey"')
+    advance(session, run)
+
+    assert run.status == JobRunStatus.FAILED and len(sql_runs(session, run)) == 1
+    assert "(id)=(42)" in run.error_message
+    # The database's words can quote a row: they stay in Ferryman.
+    text = session.scalar(sa.select(AlertDelivery.payload))["text"]
+    assert text == "Ferryman: job nightly failed. Step 1 (build report) failed. Its error is on the job run's page."
+
+
+def test_a_sql_step_given_retries_is_retried_with_backoff_and_then_fails(session, tenant, dest_config):
+    step = sql_step(dest_config, max_retries=1, retry_delay_seconds=30)
+    run = advance(session, start(session, make_job(session, tenant, [step])))
+    failed_at = datetime.now(timezone.utc)
+    end(session, sql_runs(session, run)[0], RunStatus.FAILED, "deadlock", failed_at)
+
+    advance(session, run)
+    retry = sql_runs(session, run)[1]
+    assert (retry.status, retry.attempt) == (RunStatus.QUEUED, 2)
+    assert retry.scheduled_for.replace(tzinfo=timezone.utc) == failed_at + timedelta(seconds=30)
+
+    end(session, retry, RunStatus.FAILED, "deadlock")
+    advance(session, run)
+    assert run.status == JobRunStatus.FAILED
+    assert run.error_message == "Step 1 (build report) failed after 2 attempts: deadlock"
+
+
+def test_a_sql_step_stopped_on_an_error_a_retry_would_repeat_is_never_retried(session, tenant, dest_config):
+    step = sql_step(dest_config, max_retries=3)
+    run = advance(session, start(session, make_job(session, tenant, [step])))
+    end(session, sql_runs(session, run)[0], RunStatus.CONFIG_ERROR, 'relation "report" does not exist')
+    advance(session, run)
+    assert run.status == JobRunStatus.FAILED and len(sql_runs(session, run)) == 1
+
+
+def test_canceling_a_job_run_cancels_the_step_that_is_running(session, tenant, two, channel):
+    orders, customers = two
+    run = advance(session, start(session, make_job(session, tenant, two)))
+    going = runs_of(session, orders)[0]
+    going.status = RunStatus.RUNNING
+    going.claim_token = uuid.uuid4()
+    session.add(RunClaim(run_id=going.id, worker_id="w"))
+    session.commit()
+
+    assert jobs.cancel_run(session, run.id, "Canceled by Ada", hold_seconds=600) is True
+    session.commit()
+    session.refresh(run)
+    session.refresh(going)
+
+    assert (run.status, run.error_message) == (JobRunStatus.CANCELED, "Canceled by Ada")
+    assert (going.status, going.claim_token, going.error_message) == (RunStatus.CANCELED, None, "Canceled by Ada")
+    # Its worker has yet to let go: the run keeps its place under its connections' limits.
+    assert going.releasing_until is not None
+    assert session.scalar(sa.select(sa.func.count()).select_from(RunClaim)) == 0
+    assert events(session) == []
+
+    advance(session, run)
+    assert runs_of(session, customers) == []
+    assert jobs.cancel_run(session, run.id, "again", hold_seconds=600) is False
+
+
+def test_canceling_a_job_run_cancels_its_queued_sql_step(session, tenant, dest_config):
+    run = advance(session, start(session, make_job(session, tenant, [sql_step(dest_config)])))
+    jobs.cancel_run(session, run.id, "Canceled by Ada", hold_seconds=None)
+    session.commit()
+    [step_run] = sql_runs(session, run)
+    session.refresh(step_run)
+    assert (step_run.status, step_run.claim_token) == (RunStatus.CANCELED, None)
+
+
+def test_canceling_while_a_retry_was_still_to_be_queued_leaves_nothing_to_retry(
+    session, tenant, source_config, dest_config
+):
+    orders = make_pipeline(session, tenant, source_config, dest_config, "orders", max_retries=2)
+    run = advance(session, start(session, make_job(session, tenant, [orders])))
+    end(session, runs_of(session, orders)[0], RunStatus.FAILED, "boom")
+
+    jobs.cancel_run(session, run.id, "Canceled by Ada", hold_seconds=600)
+    session.commit()
+
+    failed, marker = runs_of(session, orders)
+    assert (marker.status, marker.attempt, marker.job_run_id) == (RunStatus.CANCELED, 2, run.id)
+    assert marker.completed_at is not None and marker.error_message == "Canceled by Ada"
+    # Neither the scheduler nor a later look at the job run queues that retry.
+    SchedulerService(session=session).tick()
+    assert len(runs_of(session, orders)) == 2
+
+
+def test_a_scheduled_job_is_queued_when_due_and_once_per_slot(session, tenant, two):
+    job = make_job(
+        session, tenant, two, schedule_type=ScheduleType.FIXED_INTERVAL, schedule_config={"interval_seconds": 3600}
+    )
+    manual = make_job(session, tenant, [], name="by hand")
+    paused = make_job(session, tenant, [], name="paused", schedule_type=ScheduleType.FIXED_INTERVAL)
+    paused.status = JobStatus.PAUSED
+    session.commit()
+
+    assert jobs.enqueue_due(session) == 1
+    assert jobs.enqueue_due(session) == 0
+    [run] = session.scalars(sa.select(JobRun)).all()
+    assert (run.job_id, run.status) == (job.id, JobRunStatus.RUNNING)
+    assert run.scheduled_for.replace(tzinfo=timezone.utc) == job.created_at.replace(tzinfo=timezone.utc)
+    assert jobs.latest_run(session, manual.id) is None and jobs.latest_run(session, paused.id) is None
+
+    # Finished: the next slot is an interval after it ended, not yet due.
+    run.status = JobRunStatus.SUCCEEDED
+    run.completed_at = datetime.now(timezone.utc)
+    session.commit()
+    assert jobs.enqueue_due(session) == 0
+    assert jobs.next_run_at(job, run) == run.completed_at.replace(tzinfo=timezone.utc) + timedelta(hours=1)
+
+
+def test_the_schedulers_tick_starts_a_due_job_and_its_first_step(session, tenant, two):
+    orders, _ = two
+    make_job(
+        session, tenant, two, schedule_type=ScheduleType.FIXED_INTERVAL, schedule_config={"interval_seconds": 3600}
+    )
+    SchedulerService(session=session).tick()
+    assert [r.status for r in runs_of(session, orders)] == [RunStatus.QUEUED]
+
+
+def test_one_job_run_that_cannot_be_advanced_does_not_stop_the_others(session, tenant, two):
+    orders, customers = two
+    broken = start(session, make_job(session, tenant, [orders], name="broken"))
+    broken.steps = [{"kind": "PIPELINE", "pipeline_id": "not-a-uuid", "pipeline_name": "x"}]
+    session.commit()
+    fine = start(session, make_job(session, tenant, [customers], name="fine"))
+
+    from unittest.mock import patch
+
+    with patch("ferryman.jobs.log"):
+        jobs.advance_running(session)
+
+    assert len(runs_of(session, customers)) == 1
+    session.refresh(fine)
+    assert fine.status == JobRunStatus.RUNNING
+
+
+def test_a_sql_step_whose_worker_went_silent_fails(session, tenant, dest_config):
+    run = advance(session, start(session, make_job(session, tenant, [sql_step(dest_config)])))
+    [step_run] = sql_runs(session, run)
+    now = datetime.now(timezone.utc)
+    step_run.status = RunStatus.RUNNING
+    step_run.claim_token = uuid.uuid4()
+    step_run.heartbeat_at = now - timedelta(seconds=700)
+    session.commit()
+
+    assert jobs.fail_stale_sql_runs(session, now - timedelta(seconds=900)) == 0
+    assert jobs.fail_stale_sql_runs(session, now - timedelta(seconds=600)) == 1
+    session.commit()
+    session.refresh(step_run)
+    assert (step_run.status, step_run.claim_token) == (RunStatus.FAILED, None)
+    assert "Whether its SQL finished is not known" in step_run.error_message
+    assert advance(session, run).status == JobRunStatus.FAILED
+
+
+def test_a_step_whose_pipeline_is_gone_fails_the_job(session, tenant, two):
+    run = start(session, make_job(session, tenant, two))
+    run.steps = [{"kind": "PIPELINE", "pipeline_id": str(uuid.uuid4()), "pipeline_name": "gone"}]
+    session.commit()
+    assert advance(session, run).error_message == "Step 1 (gone): the pipeline no longer exists."

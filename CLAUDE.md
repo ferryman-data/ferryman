@@ -102,6 +102,7 @@ It is built for data teams loading a warehouse: weigh features and connectors ag
 - Routes ask for permissions, never roles. Default deny is tested.
 - Only `x-secret` connector fields resolve `kv:` refs. Resolved secrets are never stored or returned.
 - The database enforces one active run per pipeline and one run per scheduled slot. The API and scheduler checks only give the friendly answer.
+- A job's SQL step (`jobs:sql`) runs free SQL with a connection's sign-in: its text never changes without that permission, never runs on the control-plane server, and is retried only when its author gave it retries.
 - No metric carries a pipeline or tenant label. The database, not Prometheus, is the record of runs.
 - US English everywhere: on screen, in API messages, the guide, code and stored names (organization, behavior, color, canceled). The decision records and the changelog keep the spelling they were written in.
 
@@ -121,6 +122,7 @@ It is built for data teams loading a warehouse: weigh features and connectors ag
   - `api/pipelines.py:MIN_INTERVAL_SECONDS` and `web/src/lib/schedule.ts:toSeconds`' default floor;
   - `api/pipelines.py:_TimeOfDayConfig` and `MAX_TIMES`, `scheduler/times.py:DAYS`, and `web/src/lib/schedule.ts`'s `DAYS`, `MAX_TIMES`, `timedProblem` and `buildScheduleConfig`;
   - `schemas.MaxRetries`/`RetryDelay`, `pipelines._check_retries` and the retry constants in `web/src/lib/schedule.ts`;
+  - `schemas.MAX_JOB_STEPS` and `SqlText`'s length, and `web/src/lib/jobs.ts`' `MAX_JOB_STEPS` and `MAX_SQL_LENGTH`;
   - `LICENSE` and its copy `engine/LICENSE`, which the engine's package and images carry;
   - the brand marks in `docs/brand/` and their copies: `web/public/favicon.svg`, `engine/src/ferryman/api/docs_assets/favicon.svg`, `web/src/components/BrandMark.tsx` and `docs/site/public/*.svg`.
 - **Tables and lists to update:**

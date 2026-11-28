@@ -9,6 +9,10 @@ import Pipelines from './pages/Pipelines'
 import PipelineNew from './pages/PipelineNew'
 import PipelineDetail from './pages/PipelineDetail'
 import PipelineEdit from './pages/PipelineEdit'
+import Jobs from './pages/Jobs'
+import JobNew from './pages/JobNew'
+import JobDetail from './pages/JobDetail'
+import JobEdit from './pages/JobEdit'
 import Connections from './pages/Connections'
 import ConnectionNew from './pages/ConnectionNew'
 import ConnectionEdit from './pages/ConnectionEdit'
@@ -61,6 +65,10 @@ export default function App() {
         <Route path="/pipelines/new" element={guard('pipelines:create', <PipelineNew />)} />
         <Route path="/pipelines/:id" element={guard('pipelines:view', <PipelineDetail />)} />
         <Route path="/pipelines/:id/edit" element={guard('pipelines:update', <PipelineEdit />)} />
+        <Route path="/jobs" element={guard('jobs:view', <Jobs />)} />
+        <Route path="/jobs/new" element={guard('jobs:create', <JobNew />)} />
+        <Route path="/jobs/:id" element={guard('jobs:view', <JobDetail />)} />
+        <Route path="/jobs/:id/edit" element={guard('jobs:update', <JobEdit />)} />
         <Route path="/connections" element={guard('connections:view', <Connections />)} />
         <Route path="/connections/new" element={guard('connections:create', <ConnectionNew />)} />
         <Route path="/connections/:id/edit" element={guard('connections:update', <ConnectionEdit />)} />

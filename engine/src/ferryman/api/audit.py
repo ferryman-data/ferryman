@@ -8,6 +8,7 @@ from ferryman.api.connection_access import usable_connections
 from ferryman.api.paging import DEFAULT_LIMIT, page
 from ferryman.db.models.audit import AuditEvent
 from ferryman.db.models.connection import Connection
+from ferryman.db.models.job import Job
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.role import Role
 from ferryman.db.models.team import Team
@@ -61,7 +62,13 @@ _FIELDS = (
     "created_at",
 )
 # The targets that have a page of their own, and where to ask whether one is still there.
-_PAGED_TARGETS: dict[str, Any] = {"pipeline": Pipeline, "connection": Connection, "role": Role, "team": Team}
+_PAGED_TARGETS: dict[str, Any] = {
+    "pipeline": Pipeline,
+    "connection": Connection,
+    "role": Role,
+    "team": Team,
+    "job": Job,
+}
 
 
 def _existing(db, tenant_id, events) -> set[tuple[str, str]]:

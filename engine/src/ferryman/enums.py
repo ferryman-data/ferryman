@@ -123,3 +123,30 @@ ACTIVE_RUN_STATUSES = frozenset(
 
 # The active runs a worker has claimed: what a connection's limit counts. A queued run holds nothing.
 HELD_RUN_STATUSES = ACTIVE_RUN_STATUSES - {RunStatus.QUEUED}
+
+
+class JobStatus(str, enum.Enum):
+    # PAUSED stops a job's schedule; it can still be run by hand.
+    ACTIVE = "ACTIVE"
+    PAUSED = "PAUSED"
+
+
+class JobStepKind(str, enum.Enum):
+    # What a job's step does: run one of the organization's pipelines, or run SQL on a
+    # destination connection once the steps before it have succeeded.
+    PIPELINE = "PIPELINE"
+    SQL = "SQL"
+
+
+class JobRunStatus(str, enum.Enum):
+    # A job run is RUNNING from the moment it is queued: its steps are what wait and run.
+    RUNNING = "RUNNING"
+    SUCCEEDED = "SUCCEEDED"
+    FAILED = "FAILED"
+    CANCELED = "CANCELED"
+
+
+TERMINAL_JOB_RUN_STATUSES = frozenset({JobRunStatus.SUCCEEDED, JobRunStatus.FAILED, JobRunStatus.CANCELED})
+
+# A SQL step's run takes these of RunStatus only: it has no stages between claimed and done.
+SQL_STEP_ACTIVE_STATUSES = frozenset({RunStatus.QUEUED, RunStatus.RUNNING})

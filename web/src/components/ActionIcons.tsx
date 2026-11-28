@@ -29,6 +29,15 @@ export const ResumeIcon = () => (
   </svg>
 )
 
+// Run now is a circled triangle, so it stays distinct from the bare triangle that resumes a
+// schedule: a paused pipeline or job shows both.
+export const RunIcon = () => (
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    <circle cx="12" cy="12" r="9" />
+    <path d="M10 8.5 16 12l-6 3.5z" fill="currentColor" stroke="none" />
+  </svg>
+)
+
 // A pencil: change something in place.
 export const EditIcon = () => (
   <svg viewBox="0 0 24 24" aria-hidden="true">

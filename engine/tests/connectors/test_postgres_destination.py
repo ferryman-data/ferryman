@@ -3020,3 +3020,73 @@ def test_a_copy_failure_names_its_column_only_when_one_fits_the_header():
     assert _copy_failed_column(two, "st", ["n", 'n: "1x']) is None
     assert _copy_failed_column(_copy_error("something else"), "st", columns) is None
     assert _copy_failed_column(_copy_error('COPY other, line 1, column n: "x"'), "st", columns) is None
+
+
+def _sql_dest(pg_config) -> PostgresDestination:
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    return dest
+
+
+def test_run_sql_runs_every_statement_and_commits(pg_config):
+    _exec(pg_config, "CREATE TABLE orders (id int PRIMARY KEY, total int)", "INSERT INTO orders VALUES (1, 5), (2, 7)")
+    dest = _sql_dest(pg_config)
+    try:
+        rows = dest.run_sql(
+            "CREATE TABLE report AS SELECT sum(total) AS total FROM orders; "
+            "INSERT INTO orders VALUES (3, 100 % 7); "
+            "UPDATE orders SET total = total + 1"
+        )
+    finally:
+        dest.close()
+    # The last statement's count. And a % in the text is itself, never a placeholder.
+    assert rows == 3
+    assert _rows(pg_config, "SELECT total FROM report") == [(12,)]
+    assert _rows(pg_config, "SELECT total FROM orders WHERE id = 3") == [(3,)]
+
+
+def test_run_sql_that_fails_part_way_leaves_nothing_and_says_why_in_the_servers_words(pg_config):
+    _exec(pg_config, "CREATE TABLE orders (id int PRIMARY KEY)")
+    dest = _sql_dest(pg_config)
+    try:
+        with pytest.raises(PipelineConfigError) as refused:
+            dest.run_sql("INSERT INTO orders VALUES (1); INSERT INTO orders VALUES (1)")
+        assert str(refused.value).splitlines() == [
+            'duplicate key value violates unique constraint "orders_pkey" (SQLSTATE 23505)',
+            "Detail: Key (id)=(1) already exists.",
+        ]
+        with pytest.raises(PipelineConfigError, match=r'relation "nowhere" does not exist \(SQLSTATE 42P01\)'):
+            dest.run_sql("SELECT * FROM nowhere")
+        # The connection is usable after each refusal.
+        assert dest.run_sql("INSERT INTO orders VALUES (2)") == 1
+    finally:
+        dest.close()
+    assert _rows(pg_config, "SELECT id FROM orders") == [(2,)]
+
+
+def test_run_sql_stopped_by_a_cancel_is_a_failure_not_a_configuration_error(pg_config):
+    import threading
+
+    dest = _sql_dest(pg_config)
+    threading.Timer(0.5, dest.cancel).start()
+    try:
+        with pytest.raises(psycopg2.OperationalError):
+            dest.run_sql("CREATE TABLE half AS SELECT 1 AS x; SELECT pg_sleep(30)")
+    finally:
+        dest.close()
+    assert _rows(pg_config, "SELECT to_regclass('half')") == [(None,)]
+
+
+def test_run_sql_is_refused_on_the_control_planes_own_server(pg_config, monkeypatch):
+    from ferryman.connectors.endpoints import Endpoint
+
+    monkeypatch.setattr(
+        "ferryman.connectors.destinations.postgres.check_server",
+        lambda conn, endpoint, destination: Endpoint(endpoint.address, control_plane=True),
+    )
+    dest = _sql_dest({**pg_config, "schema": "elsewhere"})
+    try:
+        with pytest.raises(PipelineConfigError, match="can't run on the server that holds Ferryman's own tables"):
+            dest.run_sql("SELECT 1")
+    finally:
+        dest.close()

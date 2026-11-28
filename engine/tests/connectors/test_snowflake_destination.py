@@ -818,3 +818,19 @@ def test_a_canceled_run_makes_no_schema_change():
     dest.cancel()
     with pytest.raises(RuntimeError, match="canceled"):
         dest._ddl("ALTER TABLE t ADD COLUMN c NUMBER")
+
+
+def test_run_sql_runs_each_statement_and_commits(snowflake_config):
+    dest = _connect(snowflake_config)
+    try:
+        dest.run_sql('CREATE TABLE "sql_step" ("id" NUMBER, "note" VARCHAR)')
+        rows = dest.run_sql(
+            'INSERT INTO "sql_step" VALUES (1, \'a;b\'), (2, \'c\'); UPDATE "sql_step" SET "note" = \'x\' WHERE "id" = 2'
+        )
+        assert rows == 1
+        with pytest.raises(PipelineConfigError, match="does not exist"):
+            dest.run_sql('INSERT INTO "sql_step" VALUES (3, \'d\'); SELECT * FROM "nowhere"')
+    finally:
+        dest.close()
+    # The refused text's first statement was rolled back with it.
+    assert sorted(_query(snowflake_config, 'SELECT "id", "note" FROM "sql_step"')) == [(1, "a;b"), (2, "x")]

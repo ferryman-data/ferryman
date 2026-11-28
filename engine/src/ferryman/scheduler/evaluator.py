@@ -107,10 +107,12 @@ def upcoming_run(pipeline, last_run) -> UpcomingRun | None:
     # Anchored on that run's end, so every scheduler computes the same slot. Not with a restart
     # pending: that run reads from elsewhere, and was asked for at once or on the schedule. Nor
     # from a run before the pipeline last moved: the next run won't read its checkpoint
-    # (checkpoints.since_move).
+    # (checkpoints.since_move). Nor after a job's step (#213): the step is that one run, and the
+    # job's next run carries on.
     moved_at = _as_utc(pipeline.moved_at)
     if (
         last_run is not None
+        and last_run.job_run_id is None
         and pipeline.restart_id is None
         and last_run.status == RunStatus.SUCCEEDED
         and (last_run.checkpoint_data or {}).get("resume") is not None

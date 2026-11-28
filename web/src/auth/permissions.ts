@@ -11,14 +11,22 @@ export function useCan() {
   return (permission: string) => canDo(user, permission)
 }
 
-// What the user may do to one pipeline. Changing or running it also takes the use of both its
-// connections (`usable`, the API's require_pipeline_use): someone outside their teams sees it only.
-const ON_A_PIPELINE = ['pipelines:update', 'pipelines:operate', 'pipelines:delete']
+// What the user may do to one pipeline, or one job. Changing or running it also takes the use of
+// the connections it acts through (`usable`: the API's require_pipeline_use, and a job's every
+// step's): someone outside their teams sees it only.
+const THROUGH_ITS_CONNECTIONS = [
+  'pipelines:update',
+  'pipelines:operate',
+  'pipelines:delete',
+  'jobs:update',
+  'jobs:operate',
+  'jobs:delete',
+]
 
-export function useCanOn(pipeline: { usable?: boolean }) {
+export function useCanOn(thing: { usable?: boolean }) {
   const can = useCan()
   return (permission: string) =>
-    can(permission) && (pipeline.usable !== false || !ON_A_PIPELINE.includes(permission))
+    can(permission) && (thing.usable !== false || !THROUGH_ITS_CONNECTIONS.includes(permission))
 }
 
 // What a page needs: one permission, any one of a list (a page whose sections need different

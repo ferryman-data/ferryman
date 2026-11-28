@@ -20,6 +20,13 @@ const LABELS: Record<string, string> = {
   'pipeline.restart': 'Set pipeline restart',
   'pipeline.restart_cancel': 'Canceled pipeline restart',
   'pipeline.acknowledge_data_loss': 'Accepted data loss',
+  'job.create': 'Created job',
+  'job.update': 'Edited job',
+  'job.pause': 'Paused job',
+  'job.resume': 'Resumed job',
+  'job.delete': 'Deleted job',
+  'job_run.trigger': 'Started job run',
+  'job_run.cancel': 'Canceled job run',
   'run.trigger': 'Started run',
   'run.cancel': 'Canceled run',
   'user.create': 'Created user',
@@ -56,6 +63,8 @@ export const AUDIT_AREAS = [
   { value: 'connection.', label: 'Connections' },
   { value: 'pipeline.', label: 'Pipelines' },
   { value: 'run.', label: 'Runs' },
+  // Both `job.` and `job_run.`.
+  { value: 'job', label: 'Jobs' },
   { value: 'user.', label: 'Users' },
   { value: 'role.', label: 'Roles' },
   { value: 'team.', label: 'Teams' },
@@ -92,6 +101,7 @@ export function targetPage(event: AuditEvent): { to: string; needs: string } | n
     return event.target_usable === false
       ? null
       : { to: `/connections/${event.target_id}/edit`, needs: 'connections:update' }
+  if (event.target_type === 'job') return { to: `/jobs/${event.target_id}`, needs: 'jobs:view' }
   if (event.target_type === 'role') return { to: `/admin/roles/${event.target_id}`, needs: 'roles:view' }
   if (event.target_type === 'team') return { to: `/admin/teams/${event.target_id}`, needs: 'teams:view' }
   return null
@@ -137,7 +147,26 @@ const FIELD_WORDS: Record<string, string> = {
   max_rows_per_run: 'rows per run',
   access_teams: 'who can use it',
   member_ids: 'its members',
+  steps: 'steps',
 }
+// A job's steps as saved, in order. A SQL step's text is given whole: what ran with a connection's
+// sign-in is what this log is for.
+function stepsText(steps: unknown[]): string {
+  const said = steps.map((step, i) => {
+    const s = step as {
+      kind?: unknown
+      pipeline?: unknown
+      name?: unknown
+      connection?: unknown
+      statement?: unknown
+    }
+    return s.kind === 'SQL'
+      ? `${i + 1}. SQL ${String(s.name)} on ${String(s.connection)}: ${String(s.statement)}`
+      : `${i + 1}. pipeline ${String(s.pipeline)}`
+  })
+  return `Steps: ${said.join('; ')}`
+}
+
 const ROLE_WORDS: Record<string, string> = { ADMIN: 'Admin', MEMBER: 'Member' }
 const PROVIDER_WORDS: Record<string, string> = { azure: 'Microsoft Azure', aws: 'Amazon Web Services' }
 const METHOD_WORDS: Record<string, string> = {
@@ -151,6 +180,8 @@ const METHOD_WORDS: Record<string, string> = {
 // `method`) are not the page's. A key this doesn't know still shows, as its name and value.
 const DETAIL_WORDS: Record<string, (value: unknown) => string> = {
   pipeline_id: (v) => `pipeline ${shortId(String(v))}`,
+  job_id: (v) => `job ${shortId(String(v))}`,
+  steps: (v) => (Array.isArray(v) ? stepsText(v) : String(v)),
   connection_id: (v) => `connection ${shortId(String(v))}`,
   method: (v) => `with ${METHOD_WORDS[String(v)] ?? String(v)}`,
   provider: (v) => PROVIDER_WORDS[String(v)] ?? String(v),
@@ -180,7 +211,9 @@ export function detailText(event: AuditEvent): string {
       const who = detail[k]
       return Array.isArray(who) && who.length > 0 ? [`${k} ${who.join(', ')}`] : []
     })
-    return [`Changed ${[...new Set(words)].join(', ')}`, ...moved].join('; ')
+    // A job's edit that changed its steps says what they are now.
+    const steps = Array.isArray(detail.steps) ? [stepsText(detail.steps)] : []
+    return [`Changed ${[...new Set(words)].join(', ')}`, ...moved, ...steps].join('; ')
   }
   // The columns whose data loss was accepted (#264): a create's, or an acknowledgement's.
   if (Array.isArray(detail.data_loss))

@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { api, type Pipeline } from '../api/client'
 import { useToast } from '../toast/ToastContext'
-import { DisableIcon, EnableIcon, PauseIcon, ResumeIcon } from './ActionIcons'
+import { DisableIcon, EnableIcon, PauseIcon, ResumeIcon, RunIcon } from './ActionIcons'
 import DeleteButton from './DeleteButton'
 import Tooltip from './Tooltip'
 import ConfirmDialog from './ConfirmDialog'
@@ -17,15 +17,6 @@ interface Props {
   labeled?: boolean
   children?: ReactNode
 }
-
-// Run is a circled triangle so it stays distinct from the bare triangle used to
-// resume a schedule — otherwise a paused pipeline shows two identical glyphs.
-const RunIcon = () => (
-  <svg viewBox="0 0 24 24" aria-hidden="true">
-    <circle cx="12" cy="12" r="9" />
-    <path d="M10 8.5 16 12l-6 3.5z" fill="currentColor" stroke="none" />
-  </svg>
-)
 
 export default function PipelineActions({ pipeline, onChanged, onDeleted, labeled, children }: Props) {
   const [busy, setBusy] = useState(false)

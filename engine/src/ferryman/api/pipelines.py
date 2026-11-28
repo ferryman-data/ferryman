@@ -13,7 +13,7 @@ from sqlalchemy import select
 from sqlalchemy import update as sa_update
 from sqlalchemy.exc import IntegrityError
 
-from ferryman import data_loss
+from ferryman import data_loss, jobs
 from ferryman.api.places import assert_not_its_source, lock_database, others_writing, target_label
 from ferryman.api.queued import cancel_queued
 from ferryman.api.schemas import COLUMN_NAME
@@ -477,6 +477,7 @@ def _one(session, p) -> dict:
         _latest_runs(session, [p.id]).get(p.id),
         *_places(session, [p])[p.id],
         held_by=holding_connections(session, [p.id]).get(p.id),
+        job=jobs.job_of_pipeline(session, [p.id]).get(p.id),
     )
 
 
@@ -491,6 +492,7 @@ def _serialize(
     destination_connection_name=None,
     *,
     held_by=None,
+    job=None,
 ) -> dict:
     return {
         "id": str(p.id),
@@ -530,6 +532,7 @@ def _serialize(
         "reads_from": reads_from,
         "writes_to": writes_to,
         "restart": p.restart_from,
+        "job": job,
     }
 
 
@@ -750,7 +753,8 @@ def list_pipelines(session, tenant_id, status=None, name=None) -> list[dict]:
     latest = _latest_runs(session, [p.id for p in rows])
     places = _places(session, rows)
     held = holding_connections(session, [p.id for p in rows])
-    return [_serialize(p, latest.get(p.id), *places[p.id], held_by=held.get(p.id)) for p in rows]
+    in_job = jobs.job_of_pipeline(session, [p.id for p in rows])
+    return [_serialize(p, latest.get(p.id), *places[p.id], held_by=held.get(p.id), job=in_job.get(p.id)) for p in rows]
 
 
 def _pipeline(session, tenant_id, pipeline_id, lock=False) -> Pipeline:
@@ -776,6 +780,17 @@ _BEHAVIOR_FIELDS = (
 )
 
 
+def _refuse_a_job_step(session, row) -> None:
+    # A job's step runs when its job reaches it, and only then (#213): a schedule of its own would
+    # start it between the job's steps, and a job can't lose a step from under it.
+    job = jobs.job_of_pipeline(session, [row.id]).get(row.id)
+    if job is not None:
+        raise HTTPException(
+            status_code=409,
+            detail=f"This pipeline is a step of the job '{job['name']}'. Take it out of the job first.",
+        )
+
+
 def update_pipeline(session, actor, pipeline_id, payload) -> dict:
     tenant_id = actor.tenant_id
     # Locked, like a restart request: a connection edit moving this pipeline locks it to decide
@@ -798,6 +813,8 @@ def update_pipeline(session, actor, pipeline_id, payload) -> dict:
     )
     type_change = _type_change(merged["type_change"])
     lineage = _lineage(merged["lineage_columns"])
+    if schedule_type != ScheduleType.MANUAL:
+        _refuse_a_job_step(session, row)
 
     # The executor has already read config for an in-flight run, so a behavior change
     # would only surface on the next one. Compare merged-vs-current so a no-op patch
@@ -1090,6 +1107,7 @@ def _lock_and_recheck(session, pipeline_id) -> None:
 
 def delete_pipeline(session, fernet, tenant_id, pipeline_id, drop_destination_table=False):
     row = _pipeline(session, tenant_id, pipeline_id)
+    _refuse_a_job_step(session, row)
 
     # Disable first, committed: the scheduler, retries and Run now all refuse a non-ACTIVE
     # pipeline, so no run can be queued while the destination is cleaned up. A run that

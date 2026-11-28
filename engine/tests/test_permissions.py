@@ -19,6 +19,12 @@ CATALOG = {
     "pipelines:update",
     "pipelines:operate",
     "pipelines:delete",
+    "jobs:view",
+    "jobs:create",
+    "jobs:update",
+    "jobs:operate",
+    "jobs:delete",
+    "jobs:sql",
     "connections:view",
     "connections:create",
     "connections:update",
@@ -60,6 +66,10 @@ MEMBER = {
     "pipelines:create",
     "pipelines:update",
     "pipelines:operate",
+    "jobs:view",
+    "jobs:create",
+    "jobs:update",
+    "jobs:operate",
     "connections:view",
     "connections:use",
     "runs:view",
@@ -198,6 +208,7 @@ def test_a_custom_role_is_checked_for_what_it_needs():
 
 def test_a_key_can_never_be_given_who_signs_in_what_a_role_allows_other_keys_or_the_organization():
     assert ALL_PERMISSIONS - KEY_GRANTABLE == {
+        "jobs:sql",
         "users:view",
         "users:create",
         "users:update",

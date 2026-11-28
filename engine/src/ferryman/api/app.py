@@ -19,6 +19,7 @@ from ferryman.api.routes.catalog import router as catalog_router
 from ferryman.api.routes.cloud_credentials import router as cloud_credentials_router
 from ferryman.api.routes.connections import router as connections_router
 from ferryman.api.routes.flow import router as flow_router
+from ferryman.api.routes.jobs import router as jobs_router
 from ferryman.api.routes.organization import router as organization_router
 from ferryman.api.routes.pipelines import router as pipelines_router
 from ferryman.api.routes.restarts import router as restarts_router
@@ -149,6 +150,7 @@ def create_app(
     app.include_router(connections_router)
     app.include_router(pipelines_router)
     app.include_router(runs_router)
+    app.include_router(jobs_router)
     app.include_router(flow_router)
     app.include_router(users_router)
     app.include_router(audit_router)

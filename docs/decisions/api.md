@@ -652,3 +652,13 @@ At the maintainer's request (#525): the hierarchy is organization, then teams. B
 - **Fault found, the log didn't say why the provider refused:** a wrong client secret logged "answered HTTP 401" and nothing else, the same as any other refusal of the token endpoint. The body was left out on purpose, since a description can repeat the code sent. The log now adds the `error` code when it is one the standards name (`_ERROR_CODES`: RFC 6749 4.1.2.1 and 5.2, OpenID Connect Core 3.1.2.6), from the token endpoint's answer and from the callback's `error` parameter, which is whatever the address says. Keycloak answers a wrong secret with `unauthorized_client`.
 - **Still not checked:** a sign-in through Microsoft Entra ID, Okta or Google themselves. Each needs an account of its own.
 - **Cost:** the `engine` job pulls one more image (691 MB unpacked) and waits about 20 seconds for Keycloak to start.
+
+## Jobs: who may write SQL, and what the audit log keeps (2026-11-28)
+
+- **`jobs:sql` is apart from `jobs:update`,** as `pipelines:operate` is from `pipelines:update`: a SQL step runs anything its connection's sign-in may, so writing one is a larger grant than reordering steps. It is asked only when a SQL step's `(connection_id, statement)` is new or changed, so someone without it can still reorder, remove and run the steps that exist. Member holds view, create, update and operate, never `sql`; a key can't be granted it.
+- **The check is in the route** (403 "Missing permission: jobs:sql"), since which permission a request needs depends on its body compared with the stored steps (`api/jobs.writes_sql`).
+- **Running a job needs `jobs:operate` and the use of its connections, not `jobs:sql`:** the text was approved by whoever wrote it.
+- **Anyone with `jobs:view` reads a step's SQL.** Hiding it would hide what a job does from the people who watch it fail.
+- **The audit detail carries the SQL text,** against the rule that an update records field names only. The rule exists to keep values (rows, watermarks, secrets) out of the log; a statement is configuration, and "who changed what this job runs on the warehouse" is the question the log is for. A secret typed into a statement would be kept: the form says the text is kept.
+- **Lists:** `GET /jobs` is a bare array (small and bounded, as pipelines); `GET /jobs/{id}/runs` is `{items, total}`.
+- **A step's status in a run** is its latest attempt's, `PENDING` before the run reaches it, `NOT_RUN` when the run ended first, and `SUCCEEDED` for a step the run passed whose attempts retention has since removed.

@@ -10,6 +10,16 @@ PIPELINES_UPDATE = "pipelines:update"
 # delete strategy or the key and destroy destination data; keeping a pipeline running cannot.
 PIPELINES_OPERATE = "pipelines:operate"
 PIPELINES_DELETE = "pipelines:delete"
+# Jobs (#213): pipelines and SQL steps run in a set order. Kept apart as the pipeline ones are.
+JOBS_VIEW = "jobs:view"
+JOBS_CREATE = "jobs:create"
+JOBS_UPDATE = "jobs:update"
+# Run, pause and resume a job, and cancel a job run.
+JOBS_OPERATE = "jobs:operate"
+JOBS_DELETE = "jobs:delete"
+# Write or change the SQL a job's step runs on a destination connection (#431). Apart from
+# create and update: free SQL does whatever that connection's login may, to any table it reaches.
+JOBS_SQL = "jobs:sql"
 CONNECTIONS_VIEW = "connections:view"
 CONNECTIONS_CREATE = "connections:create"
 CONNECTIONS_UPDATE = "connections:update"
@@ -65,6 +75,12 @@ ALL_PERMISSIONS = frozenset(
         PIPELINES_UPDATE,
         PIPELINES_OPERATE,
         PIPELINES_DELETE,
+        JOBS_VIEW,
+        JOBS_CREATE,
+        JOBS_UPDATE,
+        JOBS_OPERATE,
+        JOBS_DELETE,
+        JOBS_SQL,
         CONNECTIONS_VIEW,
         CONNECTIONS_CREATE,
         CONNECTIONS_UPDATE,
@@ -107,8 +123,10 @@ ALL_PERMISSIONS = frozenset(
 # key would leave access behind after it is revoked, a key that could read or replace a cloud
 # credential would reach past Ferryman into the cloud, and renaming the organization is not
 # automation's job. It also spares the user and role rules from comparing a key with a person.
+# Nor writing a job's SQL: a leaked key that could would run any statement on a destination.
 KEY_GRANTABLE = ALL_PERMISSIONS - frozenset(
     {
+        JOBS_SQL,
         USERS_VIEW,
         USERS_CREATE,
         USERS_UPDATE,
@@ -142,6 +160,12 @@ IMPLIES: dict[str, frozenset[str]] = {
     PIPELINES_OPERATE: frozenset({PIPELINES_VIEW}),
     PIPELINES_DELETE: frozenset({PIPELINES_VIEW}),
     PIPELINES_VIEW: frozenset({RUNS_VIEW}),
+    JOBS_VIEW: frozenset({PIPELINES_VIEW, RUNS_VIEW}),
+    JOBS_CREATE: frozenset({JOBS_VIEW}),
+    JOBS_UPDATE: frozenset({JOBS_VIEW}),
+    JOBS_OPERATE: frozenset({JOBS_VIEW}),
+    JOBS_DELETE: frozenset({JOBS_VIEW}),
+    JOBS_SQL: frozenset({JOBS_VIEW, CONNECTIONS_VIEW}),
     CONNECTIONS_CREATE: frozenset({CONNECTIONS_VIEW}),
     CONNECTIONS_UPDATE: frozenset({CONNECTIONS_VIEW}),
     CONNECTIONS_DELETE: frozenset({CONNECTIONS_VIEW}),
@@ -173,6 +197,12 @@ DESCRIPTIONS: dict[str, str] = {
     PIPELINES_UPDATE: "Edit a pipeline's name, behavior and schedule",
     PIPELINES_OPERATE: "Run, pause, resume, disable and enable pipelines, and cancel runs",
     PIPELINES_DELETE: "Delete pipelines, optionally with their destination table",
+    JOBS_VIEW: "See jobs, their steps and their runs",
+    JOBS_CREATE: "Create jobs",
+    JOBS_UPDATE: "Edit a job's name, steps and schedule",
+    JOBS_OPERATE: "Run, pause and resume jobs, and cancel job runs",
+    JOBS_DELETE: "Delete jobs",
+    JOBS_SQL: "Write the SQL a job's step runs on a destination connection",
     CONNECTIONS_VIEW: "See connections",
     CONNECTIONS_CREATE: "Create connections",
     CONNECTIONS_UPDATE: "Edit connections and their credentials",
@@ -217,6 +247,10 @@ ROLE_PERMISSIONS: dict[UserRole, frozenset[str]] = {
             PIPELINES_CREATE,
             PIPELINES_UPDATE,
             PIPELINES_OPERATE,
+            JOBS_VIEW,
+            JOBS_CREATE,
+            JOBS_UPDATE,
+            JOBS_OPERATE,
             CONNECTIONS_VIEW,
             CONNECTIONS_USE,
             RUNS_VIEW,

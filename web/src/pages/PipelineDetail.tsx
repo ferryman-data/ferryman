@@ -487,7 +487,23 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
             <dl className="kv">
               <div>
                 <dt>Runs</dt>
-                <dd>{scheduleText(pipeline.schedule_type, pipeline.schedule_config, true)}</dd>
+                <dd>
+                  {pipeline.job ? (
+                    // A job's step has no schedule of its own: the job starts it, in its order.
+                    <>
+                      As a step of the job{' '}
+                      {can('jobs:view') ? (
+                        <Link to={`/jobs/${pipeline.job.id}`} className="link">
+                          {pipeline.job.name}
+                        </Link>
+                      ) : (
+                        pipeline.job.name
+                      )}
+                    </>
+                  ) : (
+                    scheduleText(pipeline.schedule_type, pipeline.schedule_config, true)
+                  )}
+                </dd>
               </div>
               {nextRun && (
                 <div>

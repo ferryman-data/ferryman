@@ -251,7 +251,7 @@ function TimedFields({ timed, onChange }: { timed: TimedSchedule; onChange: (t: 
         )}
         <FieldHelp
           id={`${id}-times`}
-          text="In the time zone below. A time missed while the pipeline was paused or still running runs once, as soon as it can."
+          text="In the time zone below. A time missed while it was paused or still running runs once, as soon as it can."
         />
       </fieldset>
       <fieldset className="option-group">

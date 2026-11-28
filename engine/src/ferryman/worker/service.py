@@ -16,11 +16,12 @@ from ferryman.ops import Progress
 from ferryman.run_limits import has_room, may_start
 from ferryman.worker.executor import RunExecutor
 from ferryman.worker.signals import ShutdownFlag, sleep_unless_stopping
+from ferryman.worker.sql_steps import SqlStepExecutor, claim_next
 
 log = logging.getLogger(__name__)
 
 
-BUSY = Gauge("ferryman_worker_busy", "1 while this worker is executing a run, else 0.")
+BUSY = Gauge("ferryman_worker_busy", "1 while this worker is executing a run or a job's SQL step, else 0.")
 LOOP_ERRORS = Counter(
     "ferryman_worker_loop_errors",
     "Worker loop iterations that raised: claiming or bookkeeping, not a run's own failure, which the run records.",
@@ -36,9 +37,13 @@ class BatchWorker:
         poll_interval_seconds: int,
         shutdown_flag: ShutdownFlag,
         progress: Progress | None = None,
+        sql_executor: SqlStepExecutor | None = None,
     ) -> None:
         self._session = session
         self._executor = executor
+        # Jobs' SQL steps (#431), taken from their own queue. None: this worker runs none.
+        self._sql_executor = sql_executor
+        self._sql_first = False
         self._worker_id = worker_id
         self._poll_interval = poll_interval_seconds
         self._shutdown = shutdown_flag
@@ -59,10 +64,28 @@ class BatchWorker:
             sleep_unless_stopping(self._shutdown, self._poll_interval)
 
     def run_once(self) -> None:
+        # One piece of work an iteration, from either queue: the one asked first alternates, so a
+        # queue that is never empty can't starve the other.
+        self._sql_first = not self._sql_first
+        if self._sql_first and self._run_sql_step():
+            return
         run_id = self._try_claim_next_run()
         if run_id is not None:
             with BUSY.track_inprogress():
                 self._executor.execute(run_id, self._claimed_token)
+            return
+        if not self._sql_first:
+            self._run_sql_step()
+
+    def _run_sql_step(self) -> bool:
+        if self._sql_executor is None:
+            return False
+        claimed = claim_next(self._session, self._worker_id)
+        if claimed is None:
+            return False
+        with BUSY.track_inprogress():
+            self._sql_executor.execute(*claimed)
+        return True
 
     def _try_claim_next_run(self) -> uuid.UUID | None:
         now = datetime.now(timezone.utc)

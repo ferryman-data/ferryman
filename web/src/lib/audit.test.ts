@@ -88,6 +88,7 @@ describe('AUDIT_AREAS', () => {
       'connection.',
       'pipeline.',
       'run.',
+      'job',
       'user.',
       'role.',
       'team.',

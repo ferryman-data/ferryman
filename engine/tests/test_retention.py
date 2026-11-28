@@ -6,17 +6,19 @@ import sqlalchemy as sa
 
 from ferryman.db.models.audit import AuditEvent
 from ferryman.db.models.connection import Connection
+from ferryman.db.models.job import Job, JobRun, SqlStepRun
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.enums import (
     DeleteStrategy,
+    JobRunStatus,
     PipelineStatus,
     ReadStrategy,
     RunStatus,
     ScheduleType,
     WriteMode,
 )
-from ferryman.retention import purge_audit, purge_runs
+from ferryman.retention import purge_audit, purge_job_runs, purge_runs
 from ferryman.worker.executor import RunExecutor
 
 NOW = datetime.now(timezone.utc)
@@ -244,3 +246,87 @@ def test_never_purges_a_run_still_holding_its_place_under_a_limit(session, tenan
     left = _left(session, p)
     assert stopping in left
     assert run_out not in left
+
+
+def _job(session, tenant, name="j"):
+    job = Job(id=uuid.uuid4(), tenant_id=tenant.id, name=name, schedule_type=ScheduleType.MANUAL)
+    session.add(job)
+    session.flush()
+    return job
+
+
+def _job_run(session, job, days_ago, status=JobRunStatus.SUCCEEDED):
+    run = JobRun(
+        id=uuid.uuid4(),
+        tenant_id=job.tenant_id,
+        job_id=job.id,
+        status=status,
+        steps=[],
+        queued_at=NOW - timedelta(days=days_ago),
+    )
+    session.add(run)
+    session.flush()
+    return run.id
+
+
+def _job_runs_left(session, job):
+    return set(session.scalars(sa.select(JobRun.id).where(JobRun.job_id == job.id)))
+
+
+def test_purges_a_job_s_old_runs_with_their_sql_attempts(session, tenant):
+    job = _job(session, tenant)
+    old = _job_run(session, job, 120)
+    recent = _job_run(session, job, 10)
+    session.add(
+        SqlStepRun(
+            id=uuid.uuid4(),
+            tenant_id=tenant.id,
+            job_run_id=old,
+            position=0,
+            connection_id=uuid.uuid4(),
+            status=RunStatus.SUCCEEDED,
+        )
+    )
+    session.commit()
+
+    assert purge_job_runs(session, CUTOFF) == 1
+    assert _job_runs_left(session, job) == {recent}
+    assert session.scalars(sa.select(SqlStepRun.id)).all() == []
+
+
+def test_keeps_a_job_s_latest_run_however_old(session, tenant):
+    job = _job(session, tenant)
+    older = _job_run(session, job, 200)
+    latest = _job_run(session, job, 120)
+    session.commit()
+
+    assert purge_job_runs(session, CUTOFF) == 1
+    assert older not in _job_runs_left(session, job)
+    assert _job_runs_left(session, job) == {latest}
+
+
+def test_never_purges_a_job_run_still_going(session, tenant):
+    job = _job(session, tenant)
+    going = _job_run(session, job, 200, status=JobRunStatus.RUNNING)
+    latest = _job_run(session, job, 1)
+    session.commit()
+
+    assert purge_job_runs(session, CUTOFF) == 0
+    assert _job_runs_left(session, job) == {going, latest}
+
+
+def test_a_job_run_waits_for_the_pipeline_runs_that_were_its_steps(session, tenant):
+    job = _job(session, tenant)
+    old = _job_run(session, job, 120)
+    latest = _job_run(session, job, 1)
+    pipeline = _pipeline(session, tenant)
+    step = _run(session, pipeline, 120)
+    session.execute(sa.update(PipelineRun).where(PipelineRun.id == step).values(job_run_id=old))
+    session.commit()
+
+    assert purge_job_runs(session, CUTOFF) == 0
+
+    session.execute(sa.delete(PipelineRun).where(PipelineRun.id == step))
+    session.commit()
+    assert purge_job_runs(session, CUTOFF) == 1
+    assert _job_runs_left(session, job) == {latest}

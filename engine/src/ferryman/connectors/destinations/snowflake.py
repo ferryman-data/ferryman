@@ -744,6 +744,28 @@ class SnowflakeDestination(BaseDestination):
         finally:
             cur.close()
 
+    runs_sql = True
+
+    def run_sql(self, sql: str) -> int | None:
+        # The driver splits the text into statements and sends them one after another, inside one
+        # BEGIN … COMMIT. DDL commits by itself in Snowflake, whatever transaction it is in.
+        import snowflake.connector
+
+        rows: int | None = None
+        self._run("BEGIN")
+        try:
+            for cur in self._conn.execute_string(sql):
+                rows = cur.rowcount
+                cur.close()
+            self._commit()
+        except snowflake.connector.errors.ProgrammingError as exc:
+            self._run("ROLLBACK")
+            raise PipelineConfigError(exc.msg or str(exc)) from None
+        except BaseException:
+            self._run("ROLLBACK")
+            raise
+        return rows if rows is not None and rows >= 0 else None
+
     def cancel(self) -> None:
         # Safe from another thread (the connector's connections may be shared between threads):
         # every query of this session stops, and the call the run's thread is in raises.
