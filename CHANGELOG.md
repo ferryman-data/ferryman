@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.49.1](https://github.com/ferryman-data/ferryman/compare/v0.49.0...v0.49.1) (2026-11-28)
+
+
+### Bug fixes
+
+* a Data Lake Storage directory is never read as a file ([8c8a198](https://github.com/ferryman-data/ferryman/commit/8c8a1986d5d8df786584559c87ce36a34592f647))
+* a refused single sign-on logs the provider's error code ([9581a0b](https://github.com/ferryman-data/ferryman/commit/9581a0b3b225aeeffcbf5e96c93776746ff8d489))
+* an archived file in S3 or Blob Storage ends the run with an error naming it ([623996d](https://github.com/ferryman-data/ferryman/commit/623996d0d722d388839c9f3f4c9b7c894163e660))
+* single sign-on takes any RSA signature from a key that names no algorithm ([d72a79a](https://github.com/ferryman-data/ferryman/commit/d72a79af2b94a727df9243b4b3fc00fb093283ed))
+
 ## [0.49.0](https://github.com/ferryman-data/ferryman/compare/v0.48.0...v0.49.0) (2026-11-28)
 
 
