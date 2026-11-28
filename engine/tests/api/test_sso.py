@@ -1,5 +1,6 @@
 import base64
 import hashlib
+import http.client
 import io
 import json
 import logging
@@ -507,3 +508,12 @@ def test_the_log_names_the_provider_s_error_code_and_nothing_else_it_sent(sso_cl
 def test_a_refused_request_s_error_code_is_read_only_when_it_is_one_of_the_standard_s(body, named):
     error = urllib.error.HTTPError("https://id.example.com/token", 400, "Bad Request", Message(), io.BytesIO(body))
     assert sso._error_code(error) == named
+
+
+def test_a_refusal_whose_body_is_cut_short_is_still_a_refusal_by_its_status():
+    class CutShort(io.BytesIO):
+        def read(self, *args):
+            raise http.client.IncompleteRead(b'{"error": "inv')
+
+    error = urllib.error.HTTPError("https://id.example.com/token", 400, "Bad Request", Message(), CutShort())
+    assert sso._error_code(error) is None

@@ -1,5 +1,6 @@
 import base64
 import hashlib
+import http.client
 import json
 import logging
 import secrets
@@ -114,9 +115,10 @@ def fetch_json(url: str, *, form: dict[str, str] | None = None, headers: dict[st
 
 
 def _error_code(exc: urllib.error.HTTPError) -> str | None:
+    # HTTPException: a body cut short (IncompleteRead) is neither a ValueError nor an OSError.
     try:
         answer = json.loads(exc.read(_MAX_ANSWER_BYTES))
-    except (ValueError, OSError):
+    except (ValueError, OSError, http.client.HTTPException):
         return None
     code = answer.get("error") if isinstance(answer, dict) else None
     return code if isinstance(code, str) and code in _ERROR_CODES else None
