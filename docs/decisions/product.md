@@ -53,3 +53,9 @@
   - *The Developer Certificate of Origin alone* (`Signed-off-by`): it certifies the right to contribute, under the project's license as it stands. It does not let the license change.
   - *Nothing:* the gap above, with no record.
 - **What it is not:** a statement in a file and a ticked box are weaker evidence than a signature, and no lawyer has read this wording either. It also does not reach back: every commit before this date is the maintainer's own or a bot's (the history's authors were listed on this date: the maintainer under two GitHub names, Claude, GitHub's merge commits, `github-actions[bot]` and `dependabot[bot]`), so nothing earlier needs it.
+
+## Chains are jobs, transforms are SQL steps (2026-11-28)
+
+- **Decided by the maintainer** (#213, #431): a job of ordered steps, and SQL on a destination connection as a step. The reasons and what was considered are in `engine-execution.md` under the same date.
+- **Why SQL and not dbt:** the user this is built for loads a warehouse and then rebuilds a few tables from what landed. That is a statement or five, and the connection that wrote the tables can run them. dbt is the right tool past that size, and a team that has it already has something to run it.
+- **Left out:** parallel steps, a step that runs on failure, dbt, a webhook step, parameters in SQL (the run's date, an earlier step's counts), resuming a failed job run from the step that failed, and jobs in the `ferryman` command's files.

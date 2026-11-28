@@ -203,6 +203,8 @@ export interface ConnectorCatalogEntry {
   // the database and the connection need for it.
   cloud_replaces?: string[]
   cloud_needs?: Partial<Record<CloudProvider, string>>
+  // Destinations: whether a job's SQL step can run on a connection of it.
+  runs_sql?: boolean
 }
 
 export type ConnectionRole = 'source' | 'destination'
@@ -449,6 +451,110 @@ export interface Pipeline {
   // Set from "Restart from…": where the next run starts instead of the last checkpoint, until a
   // run succeeds.
   restart?: Restart | null
+  // The job it is a step of, which then starts it in its order; null when it is in none.
+  job?: JobRef | null
+}
+
+export interface JobRef {
+  id: string
+  name: string
+}
+
+// A step of a job: a pipeline, or SQL run on a destination connection.
+export interface JobStep {
+  kind: 'PIPELINE' | 'SQL'
+  pipeline_id?: string | null
+  pipeline_name?: string | null
+  pipeline_status?: string | null
+  name?: string | null
+  connection_id?: string | null
+  connection_name?: string | null
+  statement?: string | null
+  // A SQL step's alone: 0 never runs it twice.
+  max_retries?: number | null
+  retry_delay_seconds?: number | null
+}
+
+export interface Job {
+  id: string
+  name: string
+  description: string | null
+  schedule_type: string
+  schedule_config: Record<string, unknown> | null
+  status: string
+  steps: JobStep[]
+  last_run?: {
+    id: string
+    status: string
+    queued_at: string | null
+    completed_at: string | null
+    error_message?: string | null
+  } | null
+  // When its schedule next queues a run; null for a manual or paused job, and while one is going.
+  next_run_at?: string | null
+  // Whether the caller may change or run it: the use of every connection its steps act through.
+  usable?: boolean
+}
+
+// What a step is sent as: a pipeline's id, or a SQL step's name, connection, text and retries.
+export interface JobStepBody {
+  kind: 'PIPELINE' | 'SQL'
+  pipeline_id?: string
+  name?: string
+  connection_id?: string
+  statement?: string
+  max_retries?: number
+  retry_delay_seconds?: number
+}
+
+export interface JobBody {
+  name: string
+  description: string | null
+  schedule_type: string
+  schedule_config: Record<string, unknown> | null
+  steps: JobStepBody[]
+}
+
+// One attempt at a step: a run of its pipeline (`run_id`) or of its SQL.
+export interface JobStepAttempt {
+  run_id: string | null
+  attempt: number
+  status: string
+  scheduled_for: string | null
+  queued_at: string | null
+  started_at: string | null
+  completed_at: string | null
+  error_message: string | null
+  rows_affected: number | null
+}
+
+export interface JobRunStep extends JobStep {
+  // PENDING until the job run reaches it, then its latest attempt's status; NOT_RUN when the
+  // job run ended before it.
+  status: string
+  attempts: JobStepAttempt[]
+}
+
+export interface JobRun {
+  id: string
+  job_id: string
+  job_name: string
+  status: string
+  // The number of the step it is on, from 1; null once it has ended.
+  current_step: number | null
+  scheduled_for: string | null
+  queued_at: string | null
+  completed_at: string | null
+  error_message: string | null
+  // Whether the caller may use every connection the run acts through, by the steps it was
+  // queued with.
+  usable?: boolean
+  steps: JobRunStep[]
+}
+
+export interface JobRunPage {
+  items: JobRun[]
+  total: number
 }
 
 export interface Restart {
@@ -539,6 +645,9 @@ export interface Run {
   records_updated: number | null
   records_deleted: number | null
   error_message: string | null
+  // The job run it is a step of, and that job while it exists.
+  job_run_id?: string | null
+  job?: JobRef | null
   checkpoint_data: Record<string, unknown> | null
   // What the run changed in the destination table; null or absent when nothing.
   schema_changes?: SchemaChange[] | null
@@ -1031,6 +1140,23 @@ export const api = {
       'DELETE',
       `/pipelines/${id}?drop_destination_table=${dropTable}`,
     ),
+
+  listJobs: () => request<Job[]>('GET', '/jobs'),
+  getJob: (id: string) => request<Job>('GET', `/jobs/${id}`),
+  createJob: (body: JobBody) => request<Job>('POST', '/jobs', body),
+  updateJob: (id: string, body: Partial<JobBody>) => request<Job>('PATCH', `/jobs/${id}`, body),
+  deleteJob: (id: string) => request<void>('DELETE', `/jobs/${id}`),
+  pauseJob: (id: string) => request<Job>('POST', `/jobs/${id}/pause`),
+  resumeJob: (id: string) => request<Job>('POST', `/jobs/${id}/resume`),
+  triggerJobRun: (id: string) => request<JobRun>('POST', `/jobs/${id}/runs`),
+  listJobRuns: (id: string, params?: { limit?: number; offset?: number }) => {
+    const q = new URLSearchParams()
+    if (params?.limit) q.set('limit', String(params.limit))
+    if (params?.offset) q.set('offset', String(params.offset))
+    const qs = q.toString()
+    return request<JobRunPage>('GET', `/jobs/${id}/runs${qs ? `?${qs}` : ''}`)
+  },
+  cancelJobRun: (id: string) => request<JobRun>('POST', `/job-runs/${id}/cancel`),
 
   listRuns: (params?: { pipeline_id?: string; status?: string; limit?: number; offset?: number }) => {
     const q = new URLSearchParams()

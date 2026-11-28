@@ -143,6 +143,7 @@ def build_connectors(registry) -> list[dict]:
                     else None
                 ),
                 "names_ignore_case": dst.names_ignore_case,
+                "runs_sql": dst.runs_sql,
                 "target_schema": dst.target_schema or None,
                 "max_name_bytes": dst.max_name_bytes,
                 "max_name_chars": dst.max_name_chars,

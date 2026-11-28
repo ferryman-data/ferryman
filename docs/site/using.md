@@ -142,6 +142,41 @@ An `INCREMENTAL` pipeline reads everything past its watermark in one run, so its
 
 A capped read goes in cursor order, then primary key order. Add an index on the cursor column then the key (`(updated_at, id)`). Without it, each part sorts the rest of the table. See [known limits](./limits.md).
 
+## Jobs
+
+A **job** runs several steps in a set order, on one schedule: load these tables, then those, then rebuild what is made from them. Each step starts when the one before it has succeeded. If a step fails or is canceled, the job stops there and the steps after it don't run.
+
+A step is one of two things:
+
+- **A pipeline.** The job starts a run of it and waits for the run to end. The pipeline keeps its own retries, so the step fails only when the pipeline has none left, or stops on a configuration error.
+- **SQL**, run on a destination connection: PostgreSQL, SQL Server or Snowflake. Use it for what comes after a load, such as rebuilding a summary table from the tables the earlier steps wrote.
+
+Under **Jobs**, **New job** takes a name, the steps and a schedule. A job holds up to 50 steps.
+
+- A pipeline can be a step when its schedule is **Manual** and it is in no other job, because the job is what starts it. While it is a step, it can't be given a schedule of its own or be deleted; take it out of the job first. **Run now** on the pipeline still works.
+- A job's schedule is a fixed interval, set times of day, or manual. It can't be SLA-driven.
+- A job runs one run at a time. A time that comes while a run is still going runs once, as soon as that run ends.
+- An edit changes the job's next run. A run under way keeps the steps it started with, and the history shows what each run ran.
+
+A job's page lists its runs. Open one to see each step, its attempts, how long each took, and a failed attempt's error. A pipeline step links to its run. You can cancel a job run, which cancels the step it is on. Pausing a job stops its schedule: a run under way carries on, and **Run now** still works.
+
+A pipeline that is paused or disabled when its step comes fails the job run. A step whose connection is paused or disabled waits until the connection is back.
+
+### SQL steps
+
+A SQL step sends its text to the database as written, with the connection's own sign-in, so it may do whatever that sign-in may. Treat the permission to write one as the permission to run anything on those databases.
+
+- **Who may write one.** Adding a SQL step, or changing its SQL or its connection, needs the permission `jobs:sql` and the use of the connection. Only Admin has it among the built-in roles, and an API key can't be given it. Without it you can still reorder, remove and run SQL steps that exist.
+- **Who can read it.** Anyone who may view jobs can read a step's SQL. The audit log keeps the text each time a job is created or changed.
+- **One transaction, where the database has one.** PostgreSQL and SQL Server run the whole text in one transaction, committed at the end, so a failure part way leaves nothing behind. Snowflake commits each DDL statement (`CREATE`, `ALTER`, `DROP`) by itself, whatever transaction it is in.
+- **Retries are off unless you turn them on.** Nothing dedups what free SQL writes, so Ferryman runs a failed SQL step again only if you give the step retries. Give it retries when running the SQL twice is safe. An error the same SQL would meet again (its syntax, a missing table, a refused permission, a broken constraint) is never retried.
+- **Time limit.** A SQL step is stopped at `FERRYMAN_RUN_TIMEOUT_SECONDS`, as a run is, and its statement is canceled.
+- **Not on Ferryman's own database server.** A SQL step is refused on the server that holds Ferryman's tables.
+
+A connection with SQL steps can't be deleted, or stop being a destination, until the steps are gone.
+
+See [known limits](./limits.md) for what a SQL step can't do.
+
 ## Catalog
 
 **Catalog** shows the tables your pipelines write, and what each holds now. It shows metadata only, never a row:
@@ -197,6 +232,7 @@ Under **Alerts**, an admin adds webhook channels. Every enabled channel gets an 
 
 - a pipeline whose run **failed for good**: a configuration error, a failure with no retry left, or any failure on a paused or disabled pipeline;
 - that pipeline **recovering**, at its next successful run;
+- a **job** whose run failed, and its recovering at its next successful run. A pipeline that fails as a job's step sends no alert of its own: the job's alert names the step;
 - an `SLA_DRIVEN` pipeline whose data is older than its SLA (plus a grace of 5%, at least a minute), and its data being fresh again. The age counts from its last successful run, or from when it was last resumed, enabled or switched to `SLA_DRIVEN` if that is later. So a pipeline that comes back from a long pause gets a full SLA period before it counts as late;
 - an **API key** two weeks from expiring.
 
@@ -238,7 +274,7 @@ An organization holds its own users, roles, connections, pipelines, runs, alert 
 
 ## Users, roles and the audit log
 
-Two roles are built in. **Admin** may do everything. **Member** may view, create, edit and operate pipelines, view and use connections, and view runs. Admins can define **custom roles** from individual permissions (the role editor shows each in plain words) and give them to users. You can delete a custom role once no user has it. You can't grant a permission you don't hold, and only an Admin can make someone an Admin or reset the password of, change the role of or delete one. You also can't reset the password of, change the role of or delete a user whose role allows more than yours. A password belongs to the account in every organization it is in, so you can reset the password of someone who belongs to other organizations only when you are in each of them too, with a role there that allows at least as much as theirs.
+Two roles are built in. **Admin** may do everything. **Member** may view, create, edit and operate pipelines and jobs, view and use connections, and view runs, but not write a job's SQL steps. Admins can define **custom roles** from individual permissions (the role editor shows each in plain words) and give them to users. You can delete a custom role once no user has it. You can't grant a permission you don't hold, and only an Admin can make someone an Admin or reset the password of, change the role of or delete one. You also can't reset the password of, change the role of or delete a user whose role allows more than yours. A password belongs to the account in every organization it is in, so you can reset the password of someone who belongs to other organizations only when you are in each of them too, with a role there that allows at least as much as theirs.
 
 ### Teams
 

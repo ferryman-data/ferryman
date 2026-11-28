@@ -1,0 +1,138 @@
+import uuid
+
+from fastapi import APIRouter, Depends, HTTPException, Response
+
+from ferryman.api import audit
+from ferryman.api import connection_access as access
+from ferryman.api import jobs as svc
+from ferryman.api.deps import get_session, require
+from ferryman.api.schemas import JobCreate, JobOut, JobRunOut, JobRunPage, JobUpdate
+
+router = APIRouter()
+
+
+def _require_sql(actor) -> None:
+    # Apart from jobs:create and jobs:update: SQL sent with a connection's own sign-in does
+    # whatever that sign-in may, and only jobs:sql lets someone write it.
+    if "jobs:sql" not in actor.permissions:
+        raise HTTPException(status_code=403, detail="Missing permission: jobs:sql")
+
+
+def _require_use(db, actor, connection_ids, *, referenced: bool = False) -> None:
+    for connection_id in sorted(connection_ids):
+        access.require_use(db, actor, connection_id, referenced=referenced)
+
+
+def _steps_named(job: dict) -> list[dict]:
+    # A job's steps for the audit log, a SQL step's text included: what ran with a connection's
+    # sign-in is exactly what the log is for.
+    return [
+        {"kind": step["kind"], "pipeline": step["pipeline_name"]}
+        if step["kind"] == "PIPELINE"
+        else {
+            "kind": step["kind"],
+            "name": step["name"],
+            "connection": step["connection_name"],
+            "statement": step["statement"],
+        }
+        for step in job["steps"]
+    ]
+
+
+@router.get("/jobs", response_model=list[JobOut])
+def list_jobs(actor=Depends(require("jobs:view")), db=Depends(get_session)):
+    return svc.list_jobs(db, actor)
+
+
+@router.post("/jobs", response_model=JobOut, status_code=201)
+def create_job(body: JobCreate, actor=Depends(require("connections:use", "jobs:create")), db=Depends(get_session)):
+    if svc.writes_sql(db, actor.tenant_id, None, body.steps):
+        _require_sql(actor)
+    _require_use(db, actor, svc.connections_named(db, actor.tenant_id, body.steps), referenced=True)
+    out = svc.create_job(db, actor, body)
+    audit.record(db, actor, "job.create", "job", out["id"], out["name"], {"steps": _steps_named(out)})
+    return out
+
+
+@router.get("/jobs/{job_id}", response_model=JobOut)
+def get_job(job_id: uuid.UUID, actor=Depends(require("jobs:view")), db=Depends(get_session)):
+    return svc.get_job(db, actor, job_id)
+
+
+@router.patch("/jobs/{job_id}", response_model=JobOut)
+def update_job(job_id: uuid.UUID, body: JobUpdate, actor=Depends(require("jobs:update")), db=Depends(get_session)):
+    svc.lock_job(db, actor.tenant_id, job_id)
+    _require_use(db, actor, svc.connections_of(db, actor.tenant_id, job_id))
+    if body.steps is not None:
+        if svc.writes_sql(db, actor.tenant_id, job_id, body.steps):
+            _require_sql(actor)
+        _require_use(db, actor, svc.connections_named(db, actor.tenant_id, body.steps), referenced=True)
+    out = svc.update_job(db, actor, job_id, body)
+    detail = audit.changed_fields(body)
+    if body.steps is not None:
+        detail = {**detail, "steps": _steps_named(out)}
+    audit.record(db, actor, "job.update", "job", out["id"], out["name"], detail)
+    return out
+
+
+@router.post("/jobs/{job_id}/pause", response_model=JobOut)
+def pause_job(job_id: uuid.UUID, actor=Depends(require("jobs:operate")), db=Depends(get_session)):
+    svc.lock_job(db, actor.tenant_id, job_id)
+    _require_use(db, actor, svc.connections_of(db, actor.tenant_id, job_id))
+    out = svc.set_status(db, actor, job_id, "pause")
+    audit.record(db, actor, "job.pause", "job", out["id"], out["name"])
+    return out
+
+
+@router.post("/jobs/{job_id}/resume", response_model=JobOut)
+def resume_job(job_id: uuid.UUID, actor=Depends(require("jobs:operate")), db=Depends(get_session)):
+    svc.lock_job(db, actor.tenant_id, job_id)
+    _require_use(db, actor, svc.connections_of(db, actor.tenant_id, job_id))
+    out = svc.set_status(db, actor, job_id, "resume")
+    audit.record(db, actor, "job.resume", "job", out["id"], out["name"])
+    return out
+
+
+@router.delete("/jobs/{job_id}", status_code=204)
+def delete_job(job_id: uuid.UUID, actor=Depends(require("jobs:delete")), db=Depends(get_session)):
+    svc.lock_job(db, actor.tenant_id, job_id)
+    before = svc.get_job(db, actor, job_id)
+    _require_use(db, actor, svc.connections_of(db, actor.tenant_id, job_id))
+    svc.delete_job(db, actor.tenant_id, job_id)
+    audit.record(db, actor, "job.delete", "job", job_id, before["name"])
+    return Response(status_code=204)
+
+
+@router.get("/jobs/{job_id}/runs", response_model=JobRunPage)
+def list_job_runs(
+    job_id: uuid.UUID,
+    limit: int = 50,
+    offset: int = 0,
+    actor=Depends(require("jobs:view")),
+    db=Depends(get_session),
+):
+    return svc.list_runs(db, actor, job_id, limit, offset)
+
+
+@router.post("/jobs/{job_id}/runs", response_model=JobRunOut, status_code=201)
+def trigger_job_run(job_id: uuid.UUID, actor=Depends(require("jobs:operate")), db=Depends(get_session)):
+    svc.lock_job(db, actor.tenant_id, job_id)
+    _require_use(db, actor, svc.connections_of(db, actor.tenant_id, job_id))
+    out = svc.trigger_run(db, actor, job_id)
+    audit.record(db, actor, "job_run.trigger", "job_run", out["id"], None, {"job_id": str(job_id)})
+    return out
+
+
+@router.get("/job-runs/{run_id}", response_model=JobRunOut)
+def get_job_run(run_id: uuid.UUID, actor=Depends(require("jobs:view")), db=Depends(get_session)):
+    return svc.get_run(db, actor, run_id)
+
+
+@router.post("/job-runs/{run_id}/cancel", response_model=JobRunOut)
+def cancel_job_run(run_id: uuid.UUID, actor=Depends(require("jobs:operate")), db=Depends(get_session)):
+    # By the steps the run was queued with, whatever its job's are now. An unknown run is the
+    # service's 404.
+    _require_use(db, actor, svc.connections_of_run(db, actor.tenant_id, run_id))
+    out = svc.cancel_run(db, actor, run_id)
+    audit.record(db, actor, "job_run.cancel", "job_run", run_id, None, {"job_id": out["job_id"]})
+    return out

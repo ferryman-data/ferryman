@@ -61,6 +61,12 @@ services:
     environment:
       POSTGRES_PASSWORD: demo
       POSTGRES_DB: demo
+    # Started after db, never beside it: Postgres makes a cluster's system identifier from the
+    # moment it is initialized and its process id, so two started together from one image can
+    # get the same one, and a connector then takes demo-db for Ferryman's own server.
+    depends_on:
+      db:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "pg_isready", "-U", "postgres"]
       interval: 3s

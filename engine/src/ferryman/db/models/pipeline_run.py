@@ -56,6 +56,9 @@ class PipelineRun(Base):
     # What preparing the destination changed in its table, as {column, change, from, to} items
     # (connectors.base.SchemaChanges); NULL when it changed nothing.
     schema_changes: Mapped[list | None] = mapped_column(sa.JSON(none_as_null=True), nullable=True)
+    # The job run this run is a step of (#213): queued, retried and canceled by that job run
+    # (ferryman/jobs.py), never by the pipeline's own schedule. NULL on every other run.
+    job_run_id: Mapped[uuid.UUID | None] = mapped_column(sa.Uuid, sa.ForeignKey("job_runs.id"), nullable=True)
 
     __table_args__ = (
         # Partial unique index: prevents duplicate scheduled runs per pipeline.
@@ -117,6 +120,15 @@ class PipelineRun(Base):
             "pipeline_id",
             postgresql_where=_HELD,
             sqlite_where=_HELD,
+        ),
+        # A job run's step: its runs of one pipeline, latest first (jobs.advance).
+        sa.Index(
+            "ix_pipeline_runs_job_run",
+            "job_run_id",
+            "pipeline_id",
+            "queued_at",
+            postgresql_where=sa.text("job_run_id IS NOT NULL"),
+            sqlite_where=sa.text("job_run_id IS NOT NULL"),
         ),
         # The runs still letting go of their place, fewer still: counted with the held ones.
         sa.Index(

@@ -385,6 +385,19 @@ def _short_type(name: str) -> str:
     return name
 
 
+def _sql_error(exc: psycopg2.Error) -> str:
+    # The server's own words for a SQL step's error, on one line first (what a list shows), then
+    # its detail and hint.
+    diag = exc.diag
+    first = diag.message_primary or str(exc).strip() or type(exc).__name__
+    if exc.pgcode:
+        first = f"{first} (SQLSTATE {exc.pgcode})"
+    more = [
+        f"{label}: {text}" for label, text in (("Detail", diag.message_detail), ("Hint", diag.message_hint)) if text
+    ]
+    return "\n".join([first, *more])
+
+
 class PostgresDestination(BaseDestination):
     name = "postgres"
     display_name = "PostgreSQL"
@@ -1892,6 +1905,31 @@ class PostgresDestination(BaseDestination):
         except Exception:
             self._conn.rollback()
             raise
+
+    runs_sql = True
+
+    def run_sql(self, sql: str) -> int | None:
+        # Never on the control plane's own server, whatever schema the connection names: free SQL
+        # reaches every schema its login can, Ferryman's users and secrets among them.
+        if self._control_plane:
+            raise PipelineConfigError(
+                "A SQL step can't run on the server that holds Ferryman's own tables. Use a connection to another server."
+            )
+        try:
+            with self._conn.cursor() as cur:
+                # No parameters, so a % in the text is itself, and several statements go as one
+                # simple query: one transaction, committed below.
+                cur.execute(sql)
+                rows = cur.rowcount
+            self._conn.commit()
+        except psycopg2.OperationalError:
+            # A dropped connection, a deadlock, a serialization failure, a cancel: not the SQL's fault.
+            self._conn.rollback()
+            raise
+        except psycopg2.Error as exc:
+            self._conn.rollback()
+            raise PipelineConfigError(_sql_error(exc)) from None
+        return rows if rows >= 0 else None
 
     def cancel(self) -> None:
         # As PostgresSource.cancel. The canceled statement's transaction rolls back, so a

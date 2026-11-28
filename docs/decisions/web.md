@@ -1165,3 +1165,11 @@ All five findings were real.
 - **Seen in Chromium** against the built app with the API's answers stood in: the open sidebar at 1440px in both themes, the rail at 1100px and the drawer at 600px, the menu open in each.
 - **Not done here:** the guide's screenshots, which show the old foot, need a running stack (`npm run screenshots`); the three e2e specs that signed out or changed a password through the footer now go through the menu, and first ran in CI.
 
+## Jobs: a list, a page with its runs, one form (2026-11-28)
+
+- **Patterns reused, none added:** the list is the Pipelines list's shape, the page a detail card over a paged runs table whose rows open, the form `.form` with `.form-foot`. The schedule is `ScheduleFields` with `SLA_DRIVEN` taken out of its options.
+- **Steps are a numbered list** in all three places (the page, an opened run, the form), one set of classes (`.job-steps`), so a step reads the same wherever it is. In the form each is a panel with Move up, Move down and Remove; no drag and drop, which needs a keyboard equivalent anyway and these buttons are it.
+- **A SQL step's fields are a `fieldset`** named for its step, disabled as a whole without `jobs:sql`.
+- **Below 640px** a step's number and controls share a line and its fields take the panel's width under them: beside the controls, a SQL box was about 100px wide.
+- **Seen in Chromium** against the built app with the API's answers stood in: the list, a job's page and the edit form at 1280px in both themes, the page and the form at 390px.
+- **Not done here:** no guide screenshot of Jobs, and no e2e spec; both need a running stack.

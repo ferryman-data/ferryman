@@ -1,0 +1,115 @@
+import { describe, expect, it } from 'vitest'
+import type { JobRun, JobStep } from '../api/client'
+import {
+  jobProblem,
+  progressText,
+  stepBody,
+  stepStatusClass,
+  stepStatusLabel,
+  stepsText,
+  stoppedSteps,
+} from './jobs'
+
+const pipeline = (name: string, status = 'ACTIVE'): JobStep => ({
+  kind: 'PIPELINE',
+  pipeline_id: `p-${name}`,
+  pipeline_name: name,
+  pipeline_status: status,
+})
+const sql: JobStep = {
+  kind: 'SQL',
+  name: 'refresh',
+  connection_id: 'c1',
+  connection_name: 'warehouse',
+  statement: 'SELECT 1',
+  max_retries: 2,
+  retry_delay_seconds: 30,
+}
+
+describe('stepsText', () => {
+  it('names up to three steps', () => {
+    expect(stepsText([pipeline('orders'), sql])).toBe('orders, refresh')
+  })
+
+  it('names the first two of more and counts the rest', () => {
+    expect(stepsText([pipeline('a'), pipeline('b'), pipeline('c'), sql])).toBe('a, b, 2 more')
+  })
+})
+
+describe("a step's status", () => {
+  it('is grey and in words before the job run reaches it and when it never did', () => {
+    expect(stepStatusClass('PENDING')).toBe('pill canceled')
+    expect(stepStatusLabel('PENDING')).toBe('Waiting')
+    expect(stepStatusClass('NOT_RUN')).toBe('pill canceled')
+    expect(stepStatusLabel('NOT_RUN')).toBe('Not run')
+  })
+
+  it("is its run's otherwise", () => {
+    expect(stepStatusClass('FAILED')).toBe('pill fail')
+    expect(stepStatusLabel('SUCCEEDED')).toBe('Succeeded')
+    expect(stepStatusLabel('CONFIG_ERROR')).toBe('Error')
+  })
+})
+
+describe('progressText', () => {
+  const run = (current_step: number | null) =>
+    ({ current_step, steps: [{ ...pipeline('orders') }, { ...sql }] }) as JobRun
+
+  it('says which step a running job run is on', () => {
+    expect(progressText(run(2))).toBe('Step 2 of 2: refresh')
+  })
+
+  it('says nothing once it has ended', () => {
+    expect(progressText(run(null))).toBeNull()
+  })
+})
+
+describe('stepBody', () => {
+  it("sends a pipeline step as its pipeline's id alone", () => {
+    expect(stepBody(pipeline('orders'))).toEqual({ kind: 'PIPELINE', pipeline_id: 'p-orders' })
+  })
+
+  it('sends a SQL step back whole', () => {
+    expect(stepBody(sql)).toEqual({
+      kind: 'SQL',
+      name: 'refresh',
+      connection_id: 'c1',
+      statement: 'SELECT 1',
+      max_retries: 2,
+      retry_delay_seconds: 30,
+    })
+  })
+})
+
+describe('jobProblem', () => {
+  const step = stepBody(sql)
+
+  it('asks for a name, then a step, then each SQL step in turn', () => {
+    expect(jobProblem(' ', [step])).toBe('Give the job a name.')
+    expect(jobProblem('nightly', [])).toBe('Add at least one step.')
+    expect(jobProblem('nightly', [{ ...step, name: '' }])).toBe('Give step 1 a name.')
+    expect(jobProblem('nightly', [stepBody(pipeline('a')), { ...step, connection_id: '' }])).toBe(
+      'Choose the connection step 2 runs on.',
+    )
+    expect(jobProblem('nightly', [{ ...step, statement: '  ' }])).toBe('Write the SQL of step 1.')
+  })
+
+  it('refuses retries that are not a whole number in range', () => {
+    const said = 'Give step 1 a whole number of retries from 0 to 10.'
+    expect(jobProblem('nightly', [{ ...step, max_retries: Number.NaN }])).toBe(said)
+    expect(jobProblem('nightly', [{ ...step, max_retries: 11 }])).toBe(said)
+    expect(jobProblem('nightly', [{ ...step, max_retries: 1.5 }])).toBe(said)
+  })
+
+  it('finds none in a job that can be saved', () => {
+    expect(jobProblem('nightly', [stepBody(pipeline('a')), step])).toBeNull()
+  })
+})
+
+describe('stoppedSteps', () => {
+  it('names the pipelines a run would fail on', () => {
+    expect(
+      stoppedSteps({ steps: [pipeline('a'), pipeline('b', 'PAUSED'), pipeline('c', 'DISABLED'), sql] }),
+    ).toEqual(['b', 'c'])
+  })
+})

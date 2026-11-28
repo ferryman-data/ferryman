@@ -1546,3 +1546,42 @@ def test_a_key_column_with_fewer_than_six_digits_is_cut_to_them_not_rounded(cfg)
     assert [loss["to"] for loss in changes.data_loss] == ["datetime2(3)"]
     assert (result.records_inserted, result.records_updated) == (0, 1)
     assert _sql(cfg, "SELECT CONVERT(varchar(40), at, 121), name FROM {s}.users") == [("2024-01-02 03:04:05.999", "b")]
+
+
+def _sql_dest(cfg) -> AzureSqlDestination:
+    dest = AzureSqlDestination()
+    dest.connect(cfg)
+    return dest
+
+
+def test_run_sql_runs_a_batch_and_commits(cfg):
+    _sql(cfg, "CREATE TABLE {s}.orders (id int PRIMARY KEY, total int)")
+    _sql(cfg, "INSERT INTO {s}.orders VALUES (1, 5), (2, 7)")
+    dest = _sql_dest(cfg)
+    try:
+        rows = dest.run_sql(
+            "SELECT sum(total) AS total INTO {s}.report FROM {s}.orders; "
+            "UPDATE {s}.orders SET total = total + 1".replace("{s}", cfg["schema"])
+        )
+    finally:
+        dest.close()
+    assert rows == 2
+    assert _sql(cfg, "SELECT total FROM {s}.report") == [(12,)]
+    assert _sql(cfg, "SELECT total FROM {s}.orders ORDER BY id") == [(6,), (8,)]
+
+
+def test_run_sql_whose_later_statement_fails_leaves_nothing(cfg):
+    # SQL Server carries on past a failed statement in a batch: the error is met only when its
+    # result is read, and the whole transaction is rolled back then.
+    _sql(cfg, "CREATE TABLE {s}.orders (id int PRIMARY KEY)")
+    dest = _sql_dest(cfg)
+    batch = "INSERT INTO {s}.orders VALUES (1); INSERT INTO {s}.orders VALUES (1); INSERT INTO {s}.orders VALUES (2)"
+    try:
+        with pytest.raises(PipelineConfigError, match="PRIMARY KEY"):
+            dest.run_sql(batch.replace("{s}", cfg["schema"]))
+        with pytest.raises(PipelineConfigError, match="Invalid object name"):
+            dest.run_sql("SELECT * FROM {s}.nowhere".replace("{s}", cfg["schema"]))
+        assert dest.run_sql("INSERT INTO {s}.orders VALUES (3)".replace("{s}", cfg["schema"])) == 1
+    finally:
+        dest.close()
+    assert _sql(cfg, "SELECT id FROM {s}.orders") == [(3,)]

@@ -252,6 +252,18 @@ function RunRows({
                 </div>
                 <div className="meta">
                   run {r.id} · worker {r.worker_id ?? '—'} · attempt {r.attempt}
+                  {r.job_run_id && (
+                    <>
+                      {' · a step of '}
+                      {r.job && can('jobs:view') ? (
+                        <Link to={`/jobs/${r.job.id}`} className="link">
+                          the job {r.job.name}
+                        </Link>
+                      ) : (
+                        `the job ${r.job?.name ?? 'since deleted'}`
+                      )}
+                    </>
+                  )}
                 </div>
                 <RunCopies run={r} />
                 {onCancel && (

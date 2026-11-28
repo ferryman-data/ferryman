@@ -17,6 +17,24 @@
   - A Blob Storage folder stops at the end of the file that reaches the cap, so a run reads past the cap by up to one file. A Delta table can't be read in parts.
   - If the rows left to read are an exact multiple of the cap, the backfill's last run reads nothing.
   - A run that must fill a rebuilt column ([when the source's columns change](./connectors.md#when-source-columns-change)) reads the whole table, uncapped.
+- **Jobs:**
+  - Steps run one at a time, in order. A job has no steps that run side by side, and no step that runs only when another fails.
+  - A job moves to its next step on the scheduler's tick, so a few seconds pass between one step ending and the next starting.
+  - A pipeline is a step of one job at most, and only while its schedule is Manual.
+  - A failed job run doesn't resume: the next run starts from the first step again.
+  - Deleting a job keeps its pipelines and their runs. A failed run that was a step of it and still has retries left is then retried by the pipeline's own rule.
+  - Jobs are not part of the [`ferryman` command's files](./files.md).
+- **SQL steps:**
+  - PostgreSQL, SQL Server and Snowflake only. A Delta destination has no engine to run SQL.
+  - A SQL step doesn't count toward a connection's **Runs at once**.
+  - The text is sent as written, with no parameters and no templating: a step can't name the run's date or what an earlier step read.
+  - On PostgreSQL, a statement that can't run inside a transaction (`VACUUM`, `CREATE INDEX CONCURRENTLY`, `CREATE DATABASE`) fails.
+  - On SQL Server, the text is one batch. `GO` is a client tool's word, not T-SQL, and fails.
+  - On Snowflake, DDL commits by itself, so a failure after a `CREATE` or `ALTER` leaves that change in place.
+  - A step reports the rows its last statement changed, when the database says. It returns no result set: a `SELECT`'s rows go nowhere.
+  - If a worker dies while a step runs, the step fails once the scheduler notices (`FERRYMAN_STALE_CLAIM_THRESHOLD_SECONDS`). Whether its SQL finished is unknown, so it is run again only if the step has retries.
+  - A SQL step's error stays in Ferryman, on the job run's page. The alert says only which step failed, because a database's message can quote a row's values.
+  - On Snowflake, a SQL step has not been run against a real account. Its tests need one, and run only when the Snowflake workflow is started by hand.
 - **Amazon S3:**
   - It is a source only, and is not checked against a real AWS account. The tests run against a stand-in that checks each request's signature as S3 would, for Ferryman's own requests and for the ones delta-rs makes to read a Delta table.
   - It lists a folder 1,000 files per request, one after another, and has no change feed to find new files by.

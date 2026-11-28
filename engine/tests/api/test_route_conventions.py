@@ -16,6 +16,7 @@ _NO_BODY = {
     ("GET", "/auth/sso/callback"),
     ("DELETE", "/connections/{conn_id}"),
     ("DELETE", "/pipelines/{pipeline_id}"),
+    ("DELETE", "/jobs/{job_id}"),
     ("DELETE", "/users/{user_id}"),
     ("DELETE", "/roles/{role_id}"),
     ("DELETE", "/teams/{team_id}"),

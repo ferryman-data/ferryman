@@ -10,6 +10,7 @@ from ferryman.worker.cleanup import startup_cleanup
 from ferryman.worker.executor import RunExecutor
 from ferryman.worker.service import BatchWorker
 from ferryman.worker.signals import ShutdownFlag, install_signal_handler
+from ferryman.worker.sql_steps import SqlStepExecutor
 
 log = logging.getLogger(__name__)
 
@@ -58,6 +59,16 @@ def _run(settings: Settings) -> None:
             run_timeout_seconds=settings.run_timeout_seconds,
             stale_claim_threshold_seconds=settings.stale_claim_threshold_seconds,
         )
+        resolver = build_secret_resolver(session, settings.secret_key)
+        sql_executor = SqlStepExecutor(
+            session=session,
+            registry=registry,
+            secret_resolver=resolver,
+            heartbeat_interval_seconds=settings.worker_heartbeat_seconds,
+            shutdown=shutdown,
+            progress=progress,
+            run_timeout_seconds=settings.run_timeout_seconds,
+        )
         worker = BatchWorker(
             session=session,
             executor=executor,
@@ -65,6 +76,7 @@ def _run(settings: Settings) -> None:
             poll_interval_seconds=settings.worker_poll_interval_seconds,
             shutdown_flag=shutdown,
             progress=progress,
+            sql_executor=sql_executor,
         )
         log.info("Worker started. worker_id=%s", settings.worker_id)
         worker.run()

@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 from decimal import Decimal
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -813,8 +814,46 @@ def test_a_staging_directory_is_never_in_place_without_its_lock(tmp_path, monkey
         local_staging.release(path, lock)
 
 
+def test_sql_canceled_between_two_statements_sends_no_more_and_rolls_back():
+    dest = SnowflakeDestination()
+    dest._conn = MagicMock()
+    dest._conn.session_id = None
+    sent = []
+
+    def statements(_stream):
+        for statement in ("INSERT", "CREATE"):
+            sent.append(statement)
+            dest.cancel()
+            yield MagicMock(rowcount=1)
+
+    dest._conn.execute_stream.side_effect = statements
+
+    with pytest.raises(RuntimeError, match="canceled"):
+        dest.run_sql("INSERT INTO t VALUES (1); CREATE TABLE u (id NUMBER)")
+
+    assert sent == ["INSERT"]
+    ran = [call.args[0] for call in dest._conn.cursor.return_value.execute.call_args_list]
+    assert ran == ["BEGIN", "ROLLBACK"]
+
+
 def test_a_canceled_run_makes_no_schema_change():
     dest = SnowflakeDestination()
     dest.cancel()
     with pytest.raises(RuntimeError, match="canceled"):
         dest._ddl("ALTER TABLE t ADD COLUMN c NUMBER")
+
+
+def test_run_sql_runs_each_statement_and_commits(snowflake_config):
+    dest = _connect(snowflake_config)
+    try:
+        dest.run_sql('CREATE TABLE "sql_step" ("id" NUMBER, "note" VARCHAR)')
+        rows = dest.run_sql(
+            'INSERT INTO "sql_step" VALUES (1, \'a;b\'), (2, \'c\'); UPDATE "sql_step" SET "note" = \'x\' WHERE "id" = 2'
+        )
+        assert rows == 1
+        with pytest.raises(PipelineConfigError, match="does not exist"):
+            dest.run_sql('INSERT INTO "sql_step" VALUES (3, \'d\'); SELECT * FROM "nowhere"')
+    finally:
+        dest.close()
+    # The refused text's first statement was rolled back with it.
+    assert sorted(_query(snowflake_config, 'SELECT "id", "note" FROM "sql_step"')) == [(1, "a;b"), (2, "x")]

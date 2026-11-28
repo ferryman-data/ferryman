@@ -15,11 +15,12 @@ from ferryman.config import Settings
 from ferryman.connection_state import held_reason, holders, pipeline_is_held
 from ferryman.connectors.registry import get_registry
 from ferryman.db.models.connection import Connection
+from ferryman.db.models.job import Job, JobRun
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.run_claim import RunClaim
 from ferryman.db.session import database_now, rows_changed
-from ferryman.enums import ACTIVE_RUN_STATUSES, PipelineStatus, RunStatus
+from ferryman.enums import ACTIVE_RUN_STATUSES, JobRunStatus, PipelineStatus, RunStatus
 from ferryman.run_limits import held, hold, limited
 
 
@@ -44,11 +45,14 @@ def _checkpoint_view(checkpoint: dict | None, connector: str | None) -> dict | N
     return {**rest, "discovery": summary}
 
 
-def _serialize(r, pipeline, retry=None, next_attempt_at=None, connector=None, waiting_on=None) -> dict:
+def _serialize(r, pipeline, retry=None, next_attempt_at=None, connector=None, waiting_on=None, job=None) -> dict:
     return {
         "id": str(r.id),
         "pipeline_id": str(r.pipeline_id),
         "pipeline_name": pipeline.name,
+        # The job run it is a step of (#213), and that job while it exists.
+        "job_run_id": str(r.job_run_id) if r.job_run_id else None,
+        "job": job,
         "status": r.status.value,
         "attempt": r.attempt,
         # None for a run past the pipeline's current limit: its retries were lowered since, and
@@ -173,13 +177,32 @@ def _serialize_page(session, runs, names: bool) -> list[dict]:
     # The pipelines a connection holds, among those with a failed run on the page: their retry waits.
     failed = {r.pipeline_id for r in runs if r.status == RunStatus.FAILED}
     held_now = set(holders(session, failed)) if failed else set()
+    job_runs = {r.job_run_id for r in runs if r.job_run_id}
+    jobs: dict = {}
+    # A job's step is retried by its job run alone (jobs._pipeline_step): once that has ended,
+    # no retry is coming, whatever the pipeline's own rule would say.
+    ended_job_runs = set()
+    if job_runs:
+        for job_run_id, status, job_id, name in session.execute(
+            select(JobRun.id, JobRun.status, Job.id, Job.name)
+            .join(Job, Job.id == JobRun.job_id)
+            .where(JobRun.id.in_(job_runs))
+        ):
+            jobs[job_run_id] = {"id": str(job_id), "name": name}
+            if status != JobRunStatus.RUNNING:
+                ended_job_runs.add(job_run_id)
     return [
         _serialize(
             r,
             p,
-            *_retry_state(r, p, following.get(r.id), held=r.pipeline_id in held_now),
+            *(
+                (None, None)
+                if r.job_run_id in ended_job_runs
+                else _retry_state(r, p, following.get(r.id), held=r.pipeline_id in held_now)
+            ),
             connector=connectors.get(p.source_config_id),
             waiting_on=waiting.get(r.id),
+            job=jobs.get(r.job_run_id),
         )
         for r in runs
         for p in (pipelines[r.pipeline_id],)

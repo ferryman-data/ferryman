@@ -8,6 +8,7 @@ from prometheus_client import Counter, Gauge, Histogram
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from ferryman import jobs
 from ferryman.alerts import check_key_expiry, check_sla
 from ferryman.connection_state import pipeline_is_held
 from ferryman.db.models.alert import AlertDelivery
@@ -17,7 +18,7 @@ from ferryman.db.models.run_claim import RunClaim
 from ferryman.db.session import database_now, rows_changed
 from ferryman.enums import ACTIVE_RUN_STATUSES, PipelineStatus, RunStatus
 from ferryman.ops import Progress
-from ferryman.retention import PURGE_BATCH, purge_audit, purge_deliveries, purge_runs
+from ferryman.retention import PURGE_BATCH, purge_audit, purge_deliveries, purge_job_runs, purge_runs
 from ferryman.run_limits import may_start
 from ferryman.scheduler.evaluator import upcoming_run
 from ferryman.worker.cleanup import reclaim_run
@@ -103,6 +104,8 @@ class SchedulerService:
         # Alert deliveries are kept as long as the runs they report.
         self._retention = {
             "pipeline_runs": run_retention_days,
+            # After the pipeline runs that were their steps, which each names its job run.
+            "job_runs": run_retention_days,
             "audit_events": audit_retention_days,
             "alert_deliveries": run_retention_days,
         }
@@ -161,6 +164,10 @@ class SchedulerService:
             if not waits or (self._reaching_since is not None and now - self._reaching_since >= self._sweep_grace):
                 self._sweep_stale_claims()
             self._enqueue_due_runs()
+            # Jobs last, so a step's run that the sweep or the pass above just changed is read
+            # as they left it. Each job and each job run is isolated inside.
+            jobs.enqueue_due(self._session)
+            jobs.advance_running(self._session)
         except Exception:
             self._reaching_since = self._last_good_start = None
             raise
@@ -232,6 +239,7 @@ class SchedulerService:
         now = time.monotonic() if now is None else now
         purges = {
             "pipeline_runs": purge_runs,
+            "job_runs": purge_job_runs,
             "audit_events": purge_audit,
             "alert_deliveries": purge_deliveries,
         }
@@ -270,8 +278,13 @@ class SchedulerService:
                 self._session.rollback()
 
     def _enqueue_if_due(self, pipeline: Pipeline) -> None:
-        plan = upcoming_run(pipeline, self._latest_run(pipeline.id))
+        last_run = self._latest_run(pipeline.id)
+        plan = upcoming_run(pipeline, last_run)
         if plan is None:
+            return
+        # A failed step of a job run (#213) is retried by that job run (jobs.advance), which
+        # knows whether it is still going.
+        if plan.kind == "retry" and last_run is not None and last_run.job_run_id is not None:
             return
         # A retry is queued at once, waiting out its backoff in scheduled_for, so the API sees it
         # (#126); a scheduled run or a next part only once it is due.
@@ -315,6 +328,14 @@ class SchedulerService:
             except Exception:
                 log.exception("Could not reclaim the stale claim of run %s", run_id)
                 self._session.rollback()
+        try:
+            failed = jobs.fail_stale_sql_runs(self._session, cutoff)
+            self._session.commit()
+            if failed:
+                STALE_CLAIMS_RECLAIMED.inc(failed)
+        except Exception:
+            log.exception("Could not end the SQL steps whose workers went silent")
+            self._session.rollback()
 
     def _reclaim_stale_claim(self, run_id, cutoff: datetime) -> bool:
         # Re-checks staleness in the delete itself: a heartbeat can refresh the claim after

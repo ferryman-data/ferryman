@@ -167,10 +167,11 @@ The database is the record of every run and its row counts. The counters below a
 | Metric | Type | From | What it says |
 |---|---|---|---|
 | `ferryman_runs_finished_total{outcome}` | counter | worker | Runs a worker stopped executing: `succeeded`, `failed`, `config_error`, `canceled`, `timed_out` (stopped at its time limit), `handed_back` (a graceful stop returned it to the queue) or `claim_lost` (the run was canceled, or the scheduler re-queued it, while the worker was still executing it). |
+| `ferryman_sql_steps_finished_total{outcome}` | counter | worker | SQL steps of job runs a worker stopped executing: `succeeded`, `failed`, `config_error` (an error a retry would repeat), `timed_out`, `handed_back` (a graceful stop returned it to the queue) or `claim_lost` (canceled, or ended while the worker was still executing it). |
 | `ferryman_run_duration_seconds{outcome}` | histogram | worker | Time a worker spent on a run, claim to finish. |
 | `ferryman_rows_total{kind}` | counter | worker | Rows moved by successful runs: `extracted`, `inserted`, `updated`, `deleted` (the last three only where the destination can tell). |
 | `ferryman_connector_import_failures` | gauge | API, worker | Connector modules the process could not import, counted when it first loads its connectors (a worker at startup, the API on first use). If it is above 0, those connectors are missing from that process. The catalog doesn't list them, and runs of their pipelines fail with a message that names the module and its error. This is a fault in the image, not a setting. |
-| `ferryman_worker_busy` | gauge | worker | 1 while executing a run. Averaged over workers, it is utilization. |
+| `ferryman_worker_busy` | gauge | worker | 1 while executing a run or a job's SQL step. Averaged over workers, it is utilization. |
 | `ferryman_worker_loop_errors_total` | counter | worker | Claiming or bookkeeping that raised, apart from runs' own failures. |
 | `ferryman_heartbeat_failures_total` | counter | worker | Claim heartbeats that could not reach the database. After enough of them in a row, the sweep re-queues a live run. |
 | `ferryman_runs_active{status}` | gauge | scheduler | Runs in each active status (`QUEUED` … `MERGING`), across the deployment, as of the last tick. |
@@ -180,7 +181,7 @@ The database is the record of every run and its row counts. The counters below a
 | `ferryman_scheduler_tick_duration_seconds` | histogram | scheduler | Time per tick. |
 | `ferryman_scheduler_tick_errors_total` | counter | scheduler | Ticks that raised. |
 | `ferryman_scheduler_last_tick_timestamp_seconds` | gauge | scheduler | When the last tick finished without raising. |
-| `ferryman_history_purged_total{table}` | counter | scheduler | Rows deleted under the retention settings: `pipeline_runs`, `audit_events` or `alert_deliveries`. |
+| `ferryman_history_purged_total{table}` | counter | scheduler | Rows deleted under the retention settings: `pipeline_runs`, `job_runs`, `audit_events` or `alert_deliveries`. |
 | `ferryman_alerts_sent_total{outcome}` | counter | scheduler | Alert deliveries attempted: `sent`, `retry` (tried again later) or `failed` (given up). |
 | `ferryman_alerts_pending` | gauge | scheduler | Alert deliveries waiting to be sent or retried, across the deployment, as of the last tick. |
 | `ferryman_oldest_pending_alert_age_seconds` | gauge | scheduler | How long the oldest pending alert delivery has waited. |

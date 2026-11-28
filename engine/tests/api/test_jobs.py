@@ -1,0 +1,633 @@
+import uuid
+from types import SimpleNamespace
+
+import pytest
+import sqlalchemy as sa
+from fastapi import HTTPException
+from sqlalchemy.orm import Session
+from tests.api.conftest import login
+
+from ferryman.api import jobs as svc
+from ferryman.db.base import Base
+from ferryman.db.models.audit import AuditEvent
+from ferryman.db.models.connection import Connection
+from ferryman.db.models.job import Job, JobRun, SqlStepRun
+from ferryman.db.models.pipeline import Pipeline
+from ferryman.db.models.pipeline_run import PipelineRun
+from ferryman.db.models.tenant import Tenant
+from ferryman.enums import (
+    ConnectionStatus,
+    DeleteStrategy,
+    JobRunStatus,
+    JobStatus,
+    PipelineStatus,
+    ReadStrategy,
+    RunStatus,
+    ScheduleType,
+    WriteMode,
+)
+
+_ROUTES = [
+    ("GET", "/jobs"),
+    ("POST", "/jobs"),
+    ("GET", "/jobs/{id}"),
+    ("PATCH", "/jobs/{id}"),
+    ("POST", "/jobs/{id}/pause"),
+    ("POST", "/jobs/{id}/resume"),
+    ("DELETE", "/jobs/{id}"),
+    ("GET", "/jobs/{id}/runs"),
+    ("POST", "/jobs/{id}/runs"),
+    ("GET", "/job-runs/{id}"),
+    ("POST", "/job-runs/{id}/cancel"),
+]
+
+
+def _connection(s, tenant_id, name, *, source=False, destination=False, connector="postgres", **more):
+    row = Connection(
+        id=uuid.uuid4(),
+        tenant_id=tenant_id,
+        name=name,
+        connector=connector,
+        config={},
+        is_source=source,
+        is_destination=destination,
+        **more,
+    )
+    s.add(row)
+    s.flush()
+    return row
+
+
+def _pipeline(s, tenant_id, name, source, destination, schedule=ScheduleType.MANUAL):
+    row = Pipeline(
+        id=uuid.uuid4(),
+        tenant_id=tenant_id,
+        name=name,
+        source_config_id=source.id,
+        destination_config_id=destination.id,
+        stream=name,
+        read_strategy=ReadStrategy.FULL_LOAD,
+        primary_key_columns=["id"],
+        write_mode=WriteMode.MERGE,
+        delete_strategy=DeleteStrategy.IGNORE,
+        schedule_type=schedule,
+        schedule_config={"interval_seconds": 3600} if schedule == ScheduleType.FIXED_INTERVAL else None,
+        status=PipelineStatus.ACTIVE,
+    )
+    s.add(row)
+    s.flush()
+    return row
+
+
+@pytest.fixture
+def seeded(api_engine, tenant):
+    with Session(api_engine) as s:
+        source = _connection(s, tenant.id, "app", source=True)
+        warehouse = _connection(s, tenant.id, "warehouse", destination=True)
+        orders = _pipeline(s, tenant.id, "orders", source, warehouse)
+        customers = _pipeline(s, tenant.id, "customers", source, warehouse)
+        hourly = _pipeline(s, tenant.id, "hourly", source, warehouse, ScheduleType.FIXED_INTERVAL)
+        s.commit()
+        return {
+            "source": str(source.id),
+            "warehouse": str(warehouse.id),
+            "orders": str(orders.id),
+            "customers": str(customers.id),
+            "hourly": str(hourly.id),
+        }
+
+
+def _sql(seeded, statement="REFRESH MATERIALIZED VIEW daily", **more):
+    return {"kind": "SQL", "name": "refresh", "connection_id": seeded["warehouse"], "statement": statement, **more}
+
+
+def _body(seeded, **more):
+    return {
+        "name": "nightly",
+        "steps": [
+            {"kind": "PIPELINE", "pipeline_id": seeded["orders"]},
+            {"kind": "PIPELINE", "pipeline_id": seeded["customers"]},
+            _sql(seeded),
+        ],
+        **more,
+    }
+
+
+def _create(client, seeded, **more) -> dict:
+    r = client.post("/jobs", json=_body(seeded, **more))
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+@pytest.mark.parametrize("method,path", _ROUTES)
+def test_every_job_route_needs_a_login(client, method, path):
+    assert client.request(method, path.format(id=uuid.uuid4())).status_code == 401
+
+
+def test_a_job_is_created_with_its_steps_in_order(client, user, seeded):
+    login(client, user)
+    job = _create(client, seeded, description="orders, then customers, then the view")
+
+    assert job["status"] == "ACTIVE"
+    assert job["schedule_type"] == "MANUAL"
+    assert [s["kind"] for s in job["steps"]] == ["PIPELINE", "PIPELINE", "SQL"]
+    assert [s["pipeline_name"] for s in job["steps"][:2]] == ["orders", "customers"]
+    assert job["steps"][0]["pipeline_status"] == "ACTIVE"
+    assert job["steps"][2]["connection_name"] == "warehouse"
+    assert job["steps"][2]["statement"] == "REFRESH MATERIALIZED VIEW daily"
+    assert job["steps"][2]["max_retries"] == 0
+    assert job["last_run"] is None and job["next_run_at"] is None
+    assert job["usable"] is True
+    assert client.get("/jobs").json() == [job]
+    assert client.get(f"/jobs/{job['id']}").json() == job
+
+
+def test_a_pipeline_says_which_job_it_is_a_step_of(client, user, seeded):
+    login(client, user)
+    job = _create(client, seeded)
+
+    assert client.get(f"/pipelines/{seeded['orders']}").json()["job"] == {"id": job["id"], "name": "nightly"}
+    listed = {p["name"]: p["job"] for p in client.get("/pipelines").json()}
+    assert listed["orders"] == {"id": job["id"], "name": "nightly"}
+    assert listed["hourly"] is None
+
+
+def test_a_name_is_taken_once(client, user, seeded):
+    login(client, user)
+    _create(client, seeded)
+    r = client.post("/jobs", json={"name": "nightly", "steps": [_sql(seeded)]})
+    assert r.status_code == 409
+    assert "name" in r.json()["detail"]
+
+
+def test_a_pipeline_with_a_schedule_of_its_own_is_refused(client, user, seeded):
+    login(client, user)
+    r = client.post("/jobs", json={"name": "j", "steps": [{"kind": "PIPELINE", "pipeline_id": seeded["hourly"]}]})
+    assert r.status_code == 400
+    assert "Manual" in r.json()["detail"]
+
+
+def test_a_pipeline_is_a_step_once_and_of_one_job(client, user, seeded):
+    login(client, user)
+    step = {"kind": "PIPELINE", "pipeline_id": seeded["orders"]}
+    twice = client.post("/jobs", json={"name": "j", "steps": [step, step]})
+    assert twice.status_code == 400
+    _create(client, seeded)
+    again = client.post("/jobs", json={"name": "other", "steps": [step]})
+    assert again.status_code == 409
+    assert "nightly" in again.json()["detail"]
+
+
+def test_an_unknown_pipeline_or_connection_is_refused(client, user, seeded):
+    login(client, user)
+    r = client.post("/jobs", json={"name": "j", "steps": [{"kind": "PIPELINE", "pipeline_id": str(uuid.uuid4())}]})
+    assert r.status_code == 400
+    r = client.post("/jobs", json={"name": "j", "steps": [{**_sql(seeded), "connection_id": str(uuid.uuid4())}]})
+    assert r.status_code == 400
+
+
+def test_a_sql_step_runs_only_on_a_destination_that_runs_sql(client, user, seeded, api_engine):
+    with Session(api_engine) as s:
+        lake = _connection(s, user.tenant_id, "lake", destination=True, connector="azureblob")
+        s.commit()
+        lake_id = str(lake.id)
+    login(client, user)
+    on_source = client.post("/jobs", json={"name": "j", "steps": [{**_sql(seeded), "connection_id": seeded["source"]}]})
+    assert on_source.status_code == 400
+    assert "not a destination" in on_source.json()["detail"]
+    on_lake = client.post("/jobs", json={"name": "j", "steps": [{**_sql(seeded), "connection_id": lake_id}]})
+    assert on_lake.status_code == 400
+    assert "doesn't run SQL" in on_lake.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    "step",
+    [
+        {"kind": "PIPELINE"},
+        {"kind": "PIPELINE", "pipeline_id": str(uuid.uuid4()), "statement": "SELECT 1"},
+        {"kind": "PIPELINE", "pipeline_id": str(uuid.uuid4()), "max_retries": 2},
+        {"kind": "SQL", "name": "x", "statement": "SELECT 1"},
+        {"kind": "SQL", "name": "x", "connection_id": str(uuid.uuid4()), "statement": "   "},
+        {"kind": "SQL", "name": "x", "connection_id": str(uuid.uuid4()), "statement": "SELECT 1", "max_retries": 11},
+        {"kind": "WEBHOOK"},
+    ],
+)
+def test_a_malformed_step_is_a_422(client, user, step):
+    login(client, user)
+    assert client.post("/jobs", json={"name": "j", "steps": [step]}).status_code == 422
+
+
+def test_a_job_needs_a_step(client, user):
+    login(client, user)
+    assert client.post("/jobs", json={"name": "j", "steps": []}).status_code == 422
+
+
+def test_a_job_never_runs_to_an_sla(client, user, seeded):
+    login(client, user)
+    r = client.post("/jobs", json=_body(seeded, schedule_type="SLA_DRIVEN", schedule_config={"sla_seconds": 3600}))
+    assert r.status_code == 400
+    assert "SLA" in r.json()["detail"]
+
+
+def test_a_schedule_is_checked_as_a_pipelines_is(client, user, seeded):
+    login(client, user)
+    short = client.post(
+        "/jobs", json=_body(seeded, schedule_type="FIXED_INTERVAL", schedule_config={"interval_seconds": 5})
+    )
+    assert short.status_code == 400
+    job = _create(client, seeded, schedule_type="FIXED_INTERVAL", schedule_config={"interval_seconds": 3600})
+    assert job["next_run_at"] is not None
+    timed = client.patch(
+        f"/jobs/{job['id']}",
+        json={"schedule_type": "TIME_OF_DAY", "schedule_config": {"times": ["02:00"], "time_zone": "UTC"}},
+    )
+    assert timed.status_code == 200, timed.text
+    assert timed.json()["schedule_type"] == "TIME_OF_DAY"
+
+
+def test_a_member_builds_a_job_of_pipelines_but_writes_no_sql(client, member, seeded):
+    login(client, member)
+    pipelines_only = {"name": "copies", "steps": [{"kind": "PIPELINE", "pipeline_id": seeded["orders"]}]}
+    made = client.post("/jobs", json=pipelines_only)
+    assert made.status_code == 201, made.text
+
+    refused = client.post("/jobs", json={"name": "sql", "steps": [_sql(seeded)]})
+    assert refused.status_code == 403
+    assert "jobs:sql" in refused.json()["detail"]
+    added = client.patch(f"/jobs/{made.json()['id']}", json={"steps": [*pipelines_only["steps"], _sql(seeded)]})
+    assert added.status_code == 403
+
+
+def test_a_member_reorders_and_runs_a_job_whose_sql_someone_else_wrote(new_client, user, member, seeded):
+    admin = new_client()
+    login(admin, user)
+    job = _create(admin, seeded)
+    client = new_client()
+    login(client, member)
+
+    steps = [_sql(seeded, max_retries=1), *_body(seeded)["steps"][:2]]
+    moved = client.patch(f"/jobs/{job['id']}", json={"steps": steps})
+    assert moved.status_code == 200, moved.text
+    assert [s["kind"] for s in moved.json()["steps"]] == ["SQL", "PIPELINE", "PIPELINE"]
+
+    changed = client.patch(f"/jobs/{job['id']}", json={"steps": [_sql(seeded, "DROP TABLE orders")]})
+    assert changed.status_code == 403
+    assert client.post(f"/jobs/{job['id']}/runs").status_code == 201
+    assert client.delete(f"/jobs/{job['id']}").status_code == 403
+
+
+def test_a_job_through_a_connection_the_caller_may_not_use_is_seen_but_not_changed(
+    new_client, user, member, seeded, api_engine
+):
+    admin = new_client()
+    login(admin, user)
+    job = _create(admin, seeded)
+    with Session(api_engine) as s:
+        s.get(Connection, uuid.UUID(seeded["warehouse"])).access_teams = []
+        s.commit()
+    client = new_client()
+    login(client, member)
+
+    assert client.get(f"/jobs/{job['id']}").json()["usable"] is False
+    assert client.post(f"/jobs/{job['id']}/runs").status_code == 403
+    assert client.post(f"/jobs/{job['id']}/pause").status_code == 403
+    assert client.patch(f"/jobs/{job['id']}", json={"name": "mine"}).status_code == 403
+    other = {"name": "other", "steps": [{"kind": "PIPELINE", "pipeline_id": seeded["hourly"]}]}
+    assert client.post("/jobs", json=other).status_code == 403
+
+
+def test_run_now_queues_the_first_step_at_once(client, user, seeded, api_engine):
+    login(client, user)
+    job = _create(client, seeded)
+
+    r = client.post(f"/jobs/{job['id']}/runs")
+    assert r.status_code == 201, r.text
+    run = r.json()
+    assert run["status"] == "RUNNING"
+    assert run["current_step"] == 1
+    assert run["job_name"] == "nightly"
+    assert [s["status"] for s in run["steps"]] == ["QUEUED", "PENDING", "PENDING"]
+    attempt = run["steps"][0]["attempts"][0]
+    assert attempt["attempt"] == 1 and attempt["status"] == "QUEUED"
+    with Session(api_engine) as s:
+        queued = s.scalars(sa.select(PipelineRun)).one()
+        assert str(queued.id) == attempt["run_id"]
+        assert str(queued.pipeline_id) == seeded["orders"]
+        assert queued.scheduled_for is None
+
+    # The pipeline's run names its job, on the Runs page and by id.
+    shown = client.get(f"/runs/{attempt['run_id']}").json()
+    assert shown["job_run_id"] == run["id"]
+    assert shown["job"] == {"id": job["id"], "name": "nightly"}
+    assert client.get(f"/jobs/{job['id']}").json()["last_run"]["status"] == "RUNNING"
+
+    again = client.post(f"/jobs/{job['id']}/runs")
+    assert again.status_code == 409
+    page = client.get(f"/jobs/{job['id']}/runs").json()
+    assert page["total"] == 1
+    assert page["items"][0] == client.get(f"/job-runs/{run['id']}").json()
+
+
+def test_a_run_keeps_the_steps_it_was_queued_with(client, user, seeded):
+    login(client, user)
+    job = _create(client, seeded)
+    run = client.post(f"/jobs/{job['id']}/runs").json()
+
+    edited = client.patch(f"/jobs/{job['id']}", json={"steps": [_sql(seeded, "SELECT 2")]})
+    assert edited.status_code == 200, edited.text
+    assert len(client.get(f"/job-runs/{run['id']}").json()["steps"]) == 3
+
+
+def test_canceling_a_job_run_cancels_the_step_it_is_on(client, user, seeded, api_engine):
+    login(client, user)
+    job = _create(client, seeded)
+    run = client.post(f"/jobs/{job['id']}/runs").json()
+
+    r = client.post(f"/job-runs/{run['id']}/cancel")
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert out["status"] == "CANCELED"
+    assert out["current_step"] is None
+    assert out["error_message"] == "Canceled by a@b.com"
+    assert [s["status"] for s in out["steps"]] == ["CANCELED", "NOT_RUN", "NOT_RUN"]
+    with Session(api_engine) as s:
+        assert s.scalars(sa.select(PipelineRun.status)).one() == RunStatus.CANCELED
+    assert client.post(f"/job-runs/{run['id']}/cancel").status_code == 409
+    assert client.post(f"/jobs/{job['id']}/runs").status_code == 201
+
+
+def test_canceling_a_job_run_cancels_its_sql_step(client, user, seeded, api_engine):
+    login(client, user)
+    r = client.post("/jobs", json={"name": "sql", "steps": [_sql(seeded)]})
+    job = r.json()
+    run = client.post(f"/jobs/{job['id']}/runs").json()
+    assert run["steps"][0]["status"] == "QUEUED"
+    assert run["steps"][0]["attempts"][0]["run_id"] is None
+
+    out = client.post(f"/job-runs/{run['id']}/cancel").json()
+    assert out["steps"][0]["status"] == "CANCELED"
+    with Session(api_engine) as s:
+        assert s.scalars(sa.select(SqlStepRun.status)).one() == RunStatus.CANCELED
+
+
+def test_pause_and_resume(client, user, seeded):
+    login(client, user)
+    job = _create(client, seeded, schedule_type="FIXED_INTERVAL", schedule_config={"interval_seconds": 3600})
+
+    paused = client.post(f"/jobs/{job['id']}/pause").json()
+    assert paused["status"] == "PAUSED"
+    assert paused["next_run_at"] is None
+    assert client.post(f"/jobs/{job['id']}/pause").status_code == 200
+    # As a paused pipeline: it still runs when asked.
+    assert client.post(f"/jobs/{job['id']}/runs").status_code == 201
+    resumed = client.post(f"/jobs/{job['id']}/resume").json()
+    assert resumed["status"] == "ACTIVE"
+
+
+def test_a_job_with_a_run_in_progress_is_not_deleted(client, user, seeded, api_engine):
+    login(client, user)
+    job = _create(client, seeded)
+    run = client.post(f"/jobs/{job['id']}/runs").json()
+
+    assert client.delete(f"/jobs/{job['id']}").status_code == 409
+    client.post(f"/job-runs/{run['id']}/cancel")
+    assert client.delete(f"/jobs/{job['id']}").status_code == 204
+
+    assert client.get(f"/jobs/{job['id']}").status_code == 404
+    with Session(api_engine) as s:
+        # Its pipelines and their runs stay, no longer a job's.
+        kept = s.scalars(sa.select(PipelineRun)).one()
+        assert kept.job_run_id is None
+        assert s.scalar(sa.select(sa.func.count()).select_from(JobRun)) == 0
+    assert client.get(f"/pipelines/{seeded['orders']}").json()["job"] is None
+
+
+def test_a_jobs_step_keeps_a_manual_schedule_and_is_not_deleted(client, user, seeded):
+    login(client, user)
+    _create(client, seeded)
+
+    scheduled = client.patch(
+        f"/pipelines/{seeded['orders']}",
+        json={"schedule_type": "FIXED_INTERVAL", "schedule_config": {"interval_seconds": 3600}},
+    )
+    assert scheduled.status_code == 409
+    assert "nightly" in scheduled.json()["detail"]
+    assert client.patch(f"/pipelines/{seeded['orders']}", json={"description": "still fine"}).status_code == 200
+    deleted = client.delete(f"/pipelines/{seeded['orders']}")
+    assert deleted.status_code == 409
+    assert client.get(f"/pipelines/{seeded['orders']}").json()["status"] == "ACTIVE"
+
+
+def test_a_connection_a_sql_step_runs_on_is_not_deleted_or_made_a_source_only(client, user, seeded, api_engine):
+    with Session(api_engine) as s:
+        marts = _connection(s, user.tenant_id, "marts", source=True, destination=True)
+        s.commit()
+        marts_id = str(marts.id)
+    login(client, user)
+    made = client.post("/jobs", json={"name": "sql", "steps": [{**_sql(seeded), "connection_id": marts_id}]})
+    assert made.status_code == 201, made.text
+
+    deleted = client.delete(f"/connections/{marts_id}")
+    assert deleted.status_code == 409
+    assert "sql" in deleted.json()["detail"]
+    narrowed = client.patch(f"/connections/{marts_id}", json={"name": "marts", "config": {}, "roles": ["source"]})
+    assert narrowed.status_code == 409
+
+
+def test_a_sql_step_is_not_added_on_a_disabled_connection(client, user, seeded, api_engine):
+    with Session(api_engine) as s:
+        s.get(Connection, uuid.UUID(seeded["warehouse"])).status = ConnectionStatus.DISABLED
+        s.commit()
+    login(client, user)
+    assert client.post("/jobs", json={"name": "sql", "steps": [_sql(seeded)]}).status_code == 409
+
+
+def test_the_audit_log_keeps_the_sql_and_who_ran_what(client, user, seeded, api_engine):
+    login(client, user)
+    job = _create(client, seeded)
+    client.patch(f"/jobs/{job['id']}", json={"steps": [_sql(seeded, "SELECT 2")]})
+    client.patch(f"/jobs/{job['id']}", json={"name": "renamed"})
+    run = client.post(f"/jobs/{job['id']}/runs").json()
+    client.post(f"/job-runs/{run['id']}/cancel")
+    client.post(f"/jobs/{job['id']}/pause")
+    client.post(f"/jobs/{job['id']}/resume")
+    client.delete(f"/jobs/{job['id']}")
+
+    with Session(api_engine) as s:
+        events = list(
+            s.scalars(sa.select(AuditEvent).where(AuditEvent.action.like("job%")).order_by(AuditEvent.created_at))
+        )
+    by_action = {e.action: e for e in events}
+    assert set(by_action) == {
+        "job.create",
+        "job.update",
+        "job_run.trigger",
+        "job_run.cancel",
+        "job.pause",
+        "job.resume",
+        "job.delete",
+    }
+    assert by_action["job.create"].detail["steps"][2]["statement"] == "REFRESH MATERIALIZED VIEW daily"
+    updates = [e.detail for e in events if e.action == "job.update"]
+    assert updates[0]["steps"] == [
+        {"kind": "SQL", "name": "refresh", "connection": "warehouse", "statement": "SELECT 2"}
+    ]
+    assert updates[1] == {"fields": ["name"]}
+    assert by_action["job_run.trigger"].detail == {"job_id": job["id"]}
+
+    shown = client.get("/audit?action=job.create").json()["items"][0]
+    assert shown["target_exists"] is False
+
+
+def test_another_organizations_jobs_are_not_found(new_client, user, seeded, api_engine):
+    from tests.api.conftest import new_user
+
+    from ferryman.api.security import hash_password
+    from ferryman.enums import UserRole
+
+    with Session(api_engine) as s:
+        other = Tenant(id=uuid.uuid4(), name="other")
+        s.add(other)
+        s.flush()
+        new_user(s, tenant_id=other.id, email="x@other.com", password_hash=hash_password("pw"), role=UserRole.ADMIN)
+        s.commit()
+    owner = new_client()
+    login(owner, user)
+    job = _create(owner, seeded)
+    run = owner.post(f"/jobs/{job['id']}/runs").json()
+
+    from types import SimpleNamespace
+
+    intruder = new_client()
+    login(intruder, SimpleNamespace(email="x@other.com", password="pw"))
+    assert intruder.get("/jobs").json() == []
+    for method, path in _ROUTES[2:9]:
+        assert intruder.request(method, path.format(id=job["id"]), json={}).status_code == 404, path
+    assert intruder.get(f"/job-runs/{run['id']}").status_code == 404
+    assert intruder.post(f"/job-runs/{run['id']}/cancel").status_code == 404
+    # Nor made from the owner's pipelines and connections.
+    assert intruder.post("/jobs", json=_body(seeded)).status_code == 400
+    assert owner.get(f"/job-runs/{run['id']}").json()["status"] == "RUNNING"
+
+
+def test_a_member_cannot_run_someone_elses_sql_once_more_by_repeating_its_step(new_client, user, member, seeded):
+    admin = new_client()
+    login(admin, user)
+    job = _create(admin, seeded)
+    client = new_client()
+    login(client, member)
+
+    twice = client.patch(f"/jobs/{job['id']}", json={"steps": [_sql(seeded), _sql(seeded)]})
+    assert twice.status_code == 403
+    assert "jobs:sql" in twice.json()["detail"]
+    assert admin.patch(f"/jobs/{job['id']}", json={"steps": [_sql(seeded), _sql(seeded)]}).status_code == 200
+    assert client.patch(f"/jobs/{job['id']}", json={"steps": [_sql(seeded)]}).status_code == 200
+
+
+def test_canceling_a_run_needs_the_connections_of_the_steps_it_was_queued_with(
+    new_client, user, member, seeded, api_engine, tenant
+):
+    with Session(api_engine) as s:
+        mart = _connection(s, tenant.id, "mart", destination=True)
+        s.commit()
+        mart_id = str(mart.id)
+    admin = new_client()
+    login(admin, user)
+    step = {"kind": "SQL", "name": "rebuild", "connection_id": mart_id, "statement": "CALL rebuild()"}
+    job = admin.post("/jobs", json={"name": "mart", "steps": [step]}).json()
+    run = admin.post(f"/jobs/{job['id']}/runs").json()
+    pipelines_only = [{"kind": "PIPELINE", "pipeline_id": seeded["orders"]}]
+    assert admin.patch(f"/jobs/{job['id']}", json={"steps": pipelines_only}).status_code == 200
+    with Session(api_engine) as s:
+        s.get(Connection, uuid.UUID(mart_id)).access_teams = []
+        s.commit()
+    client = new_client()
+    login(client, member)
+
+    # The job's own steps are ones the member may use; the run's are not, and each says so.
+    assert client.get(f"/jobs/{job['id']}").json()["usable"] is True
+    assert client.get(f"/job-runs/{run['id']}").json()["usable"] is False
+    assert client.get(f"/jobs/{job['id']}/runs").json()["items"][0]["usable"] is False
+    assert admin.get(f"/job-runs/{run['id']}").json()["usable"] is True
+    assert client.post(f"/job-runs/{run['id']}/cancel").status_code == 403
+    assert admin.post(f"/job-runs/{run['id']}/cancel").status_code == 200
+
+
+def test_a_failed_step_of_a_job_run_that_ended_promises_no_retry(client, user, seeded, api_engine):
+    login(client, user)
+    job = _create(client, seeded)
+    run = client.post(f"/jobs/{job['id']}/runs").json()
+    with Session(api_engine) as s:
+        step = s.scalars(sa.select(PipelineRun).where(PipelineRun.job_run_id == uuid.UUID(run["id"]))).one()
+        step.status = RunStatus.FAILED
+        step.error_message = "RuntimeError: boom"
+        s.commit()
+        step_id = str(step.id)
+
+    assert client.get(f"/runs/{step_id}").json()["retry"] == "pending"
+    assert client.get(f"/pipelines/{seeded['orders']}").json()["next_run"] is None
+
+    with Session(api_engine) as s:
+        s.get(JobRun, uuid.UUID(run["id"])).status = JobRunStatus.FAILED
+        s.commit()
+    assert client.get(f"/runs/{step_id}").json()["retry"] is None
+
+
+@pytest.mark.parametrize("ended", [JobRunStatus.FAILED, JobRunStatus.CANCELED])
+def test_the_step_a_run_ended_on_keeps_its_status_once_its_attempts_are_purged(client, user, seeded, api_engine, ended):
+    login(client, user)
+    job = _create(client, seeded)
+    run = client.post(f"/jobs/{job['id']}/runs").json()
+    with Session(api_engine) as s:
+        s.get(JobRun, uuid.UUID(run["id"])).status = ended
+        s.execute(sa.delete(PipelineRun).where(PipelineRun.job_run_id == uuid.UUID(run["id"])))
+        s.commit()
+
+    steps = client.get(f"/job-runs/{run['id']}").json()["steps"]
+    assert [step["status"] for step in steps] == [ended.value, "NOT_RUN", "NOT_RUN"]
+    assert steps[0]["attempts"] == []
+
+
+def test_a_trigger_beside_a_run_the_scheduler_is_ending_answers_without_waiting(live_pg):
+    # On Postgres, where the locks are real: the scheduler has ended the run and not committed.
+    # An insert of another run would wait on that row with the job's locked, which the scheduler
+    # needs for its alert.
+    url = sa.URL.create(
+        "postgresql+psycopg2",
+        username=live_pg["user"],
+        password=live_pg["password"],
+        host=live_pg["host"],
+        port=live_pg["port"],
+        database=live_pg["dbname"],
+    )
+    engine = sa.create_engine(url)
+    try:
+        Base.metadata.create_all(engine)
+        tenant_id, job_id, run_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+        with Session(engine) as s:
+            s.add(Tenant(id=tenant_id, name="acme"))
+            s.flush()
+            s.add(
+                Job(
+                    id=job_id,
+                    tenant_id=tenant_id,
+                    name="nightly",
+                    schedule_type=ScheduleType.MANUAL,
+                    schedule_config={},
+                    status=JobStatus.ACTIVE,
+                )
+            )
+            s.flush()
+            s.add(
+                JobRun(id=run_id, tenant_id=tenant_id, job_id=job_id, status=JobRunStatus.RUNNING, steps=[], position=0)
+            )
+            s.commit()
+        with Session(engine) as scheduler, Session(engine) as api:
+            scheduler.execute(sa.update(JobRun).where(JobRun.id == run_id).values(status=JobRunStatus.FAILED))
+            api.execute(sa.text("SET lock_timeout = '2s'"))
+            with pytest.raises(HTTPException) as refused:
+                svc.trigger_run(api, SimpleNamespace(tenant_id=tenant_id), job_id)
+            assert refused.value.status_code == 409
+            scheduler.rollback()
+    finally:
+        engine.dispose()

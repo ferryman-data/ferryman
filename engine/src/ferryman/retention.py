@@ -6,9 +6,10 @@ from sqlalchemy.orm import Session
 from ferryman.checkpoints import since_move
 from ferryman.db.models.alert import AlertDelivery
 from ferryman.db.models.audit import AuditEvent
+from ferryman.db.models.job import Job, JobRun, SqlStepRun
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
-from ferryman.enums import TERMINAL_RUN_STATUSES
+from ferryman.enums import TERMINAL_JOB_RUN_STATUSES, TERMINAL_RUN_STATUSES
 from ferryman.run_limits import holding
 
 PURGE_BATCH = 1000
@@ -59,6 +60,38 @@ def purge_runs(session: Session, cutoff: datetime, limit: int = PURGE_BATCH) -> 
         session.execute(
             sa.delete(PipelineRun).where(PipelineRun.id.in_(ids)).execution_options(synchronize_session=False)
         )
+    session.commit()
+    return len(ids)
+
+
+def purge_job_runs(session: Session, cutoff: datetime, limit: int = PURGE_BATCH) -> int:
+    # A job's old runs, with the attempts at their SQL steps. Kept whatever their age: each job's
+    # latest run, which its schedule and "Last run" read, and one a pipeline's run still names as
+    # the job run it was a step of, which goes once purge_runs has taken that run.
+    newest = (
+        sa.select(JobRun.id)
+        .where(JobRun.job_id == Job.id)
+        .order_by(JobRun.queued_at.desc(), JobRun.id.desc())
+        .limit(1)
+        .correlate(Job)
+        .scalar_subquery()
+    )
+    latest = sa.select(newest.label("id")).select_from(Job).subquery()
+    ids = session.scalars(
+        sa.select(JobRun.id)
+        .where(
+            JobRun.queued_at < cutoff,
+            JobRun.status.in_(list(TERMINAL_JOB_RUN_STATUSES)),
+            ~sa.exists().where(latest.c.id == JobRun.id),
+            ~sa.exists().where(PipelineRun.job_run_id == JobRun.id),
+        )
+        .limit(limit)
+    ).all()
+    if ids:
+        session.execute(
+            sa.delete(SqlStepRun).where(SqlStepRun.job_run_id.in_(ids)).execution_options(synchronize_session=False)
+        )
+        session.execute(sa.delete(JobRun).where(JobRun.id.in_(ids)).execution_options(synchronize_session=False))
     session.commit()
     return len(ids)
 
