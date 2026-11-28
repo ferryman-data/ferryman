@@ -19,6 +19,7 @@
 
 - The connector reads a folder of CSV, Parquet, JSON Lines or JSON files, or a Delta table, from a container. The files are `.csv`, `.parquet`, `.jsonl`/`.ndjson` with an object per line, and `.json` with one object per file (a `.json` file can be up to 64 MiB). Subfolders are included, and names starting `_` or `.` are skipped.
 - A blob in the archive tier can't be read. The run ends with an error that names it: rehydrate the blob to the hot or cool tier, or move it out of the folder.
+- On an account with a hierarchical namespace (Data Lake Storage), a directory is never read as a file, even when it is named like one. Spark's output `2026-11.csv/part-0000.csv` is read as the file `part-0000.csv`.
 - Each folder is a stream. `*` is the whole container: its top and every folder (for a dated layout such as `2026/05/04/`).
 - When you read a folder that has a Delta table under it, the run reads the files around the table and leaves the table's files alone.
 - In the wizard, **Folder** takes a path you type (`sales/2026`), or opens a list you can walk down. The list shows the top's folders first, then the folders of the one you choose. Ferryman asks Storage for each level only when you open it, so a container of any size lists quickly. Typing while the list is open narrows it to the names that start with what you typed. **Read …** takes the folder you are in, with every folder under it.

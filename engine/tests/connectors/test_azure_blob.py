@@ -114,6 +114,8 @@ class FakeStorage:
         self.on_get = None
         # Bearer tokens Storage no longer takes, as when one has expired.
         self.expired: set[str] = set()
+        # Names that are directories of a hierarchical namespace: listed as blobs with no length.
+        self.directories: set[str] = set()
 
     def put(self, name: str, body: bytes, modified: datetime, container: str = "data") -> None:
         self.containers.setdefault(container, {})[name] = (body, modified, f"0x{uuid.uuid4().hex[:12].upper()}")
@@ -167,6 +169,7 @@ class FakeStorage:
             items = "".join(
                 f"<Blob><Name>{n}</Name><Properties><Last-Modified>{format_datetime(blobs[n][1], usegmt=True)}"
                 f"</Last-Modified><Etag>{blobs[n][2]}</Etag><Content-Length>{len(blobs[n][0])}</Content-Length>"
+                f"{'<ResourceType>directory</ResourceType>' if n in self.directories else ''}"
                 f"</Properties></Blob>"
                 if n in blobs
                 else f"<BlobPrefix><Name>{n}</Name></BlobPrefix>"
@@ -349,6 +352,17 @@ def test_an_archived_file_is_a_config_error_naming_it(storage):
     storage.refuse["get"] = (409, "BlobArchived")
     with pytest.raises(PipelineConfigError, match="^sales/a.csv is in the archive tier"):
         _rows(_source())
+
+
+def test_a_data_lake_directory_named_as_a_file_is_not_read_as_one(storage):
+    # Spark's output on an account with a hierarchical namespace: a directory named for the
+    # file, listed as a blob of no length, and the part files in it.
+    storage.put("sales/2026-11.csv", b"", NOW - timedelta(hours=2))
+    storage.directories.add("sales/2026-11.csv")
+    storage.put("sales/2026-11.csv/part-0000.csv", b"id\n1\n", NOW - timedelta(hours=1))
+    assert [(r["id"], r["_file"]) for r in _rows(_source())] == [("1", "sales/2026-11.csv/part-0000.csv")]
+    listed, _ = _source()._service.blobs("data", "sales/", ranges=4)
+    assert [b.name for b in listed] == ["sales/2026-11.csv/part-0000.csv"]
 
 
 def test_containers_are_listed_and_a_one_container_sas_says_to_name_it(storage):
