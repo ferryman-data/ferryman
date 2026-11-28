@@ -1,5 +1,6 @@
 import base64
 import hashlib
+import http.client
 import json
 import logging
 import secrets
@@ -32,7 +33,34 @@ _CACHE_SECONDS = 3600
 # Signed with the provider's private key only. Never HS*, whose key would be the client secret,
 # and never "none".
 _ALGORITHMS = ("RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA")
+_RSA_ALGORITHMS = tuple(a for a in _ALGORITHMS if a[:2] in ("RS", "PS"))
 _CLOCK_LEEWAY_SECONDS = 60
+# The provider's own word for a refusal (RFC 6749 4.1.2.1 and 5.2, OpenID Connect Core 3.1.2.6),
+# which the log may repeat. Anything else it sends is left out: a description can quote the
+# request, and the callback's `error` is whatever the address says.
+_ERROR_CODES = frozenset(
+    {
+        "invalid_request",
+        "invalid_client",
+        "invalid_grant",
+        "unauthorized_client",
+        "unsupported_grant_type",
+        "unsupported_response_type",
+        "invalid_scope",
+        "access_denied",
+        "server_error",
+        "temporarily_unavailable",
+        "interaction_required",
+        "login_required",
+        "account_selection_required",
+        "consent_required",
+        "invalid_request_uri",
+        "invalid_request_object",
+        "request_not_supported",
+        "request_uri_not_supported",
+        "registration_not_supported",
+    }
+)
 
 # What the sign-in page is told when a single sign-on doesn't end in a session. A code, never
 # the provider's words: the page is public.
@@ -67,8 +95,12 @@ def fetch_json(url: str, *, form: dict[str, str] | None = None, headers: dict[st
         with opener.open(request, timeout=_TIMEOUT_SECONDS) as response:
             body = response.read(_MAX_ANSWER_BYTES + 1)
     except urllib.error.HTTPError as exc:
-        # The status and the host only: a token endpoint's error body can repeat the code sent.
-        raise SsoRefused(FAILED, f"{parts.hostname} answered HTTP {exc.code}") from exc
+        # The status, the host and the provider's error code, when it is one of the standard's:
+        # a token endpoint's error body can repeat the code sent, so nothing else of it.
+        named = _error_code(exc)
+        raise SsoRefused(
+            FAILED, f"{parts.hostname} answered HTTP {exc.code}" + (f" ({named})" if named else "")
+        ) from exc
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         raise SsoRefused(FAILED, f"{parts.hostname} could not be reached: {getattr(exc, 'reason', exc)}") from exc
     if len(body) > _MAX_ANSWER_BYTES:
@@ -80,6 +112,16 @@ def fetch_json(url: str, *, form: dict[str, str] | None = None, headers: dict[st
     if not isinstance(answer, dict):
         raise SsoRefused(FAILED, f"{parts.hostname} did not answer with a JSON object")
     return answer
+
+
+def _error_code(exc: urllib.error.HTTPError) -> str | None:
+    # HTTPException: a body cut short (IncompleteRead) is neither a ValueError nor an OSError.
+    try:
+        answer = json.loads(exc.read(_MAX_ANSWER_BYTES))
+    except (ValueError, OSError, http.client.HTTPException):
+        return None
+    code = answer.get("error") if isinstance(answer, dict) else None
+    return code if isinstance(code, str) and code in _ERROR_CODES else None
 
 
 @dataclass
@@ -228,13 +270,24 @@ def _signing_key(provider: Provider, token: str) -> jwt.PyJWK:
     raise SsoRefused(FAILED, "the ID token is signed with a key the identity provider doesn't list")
 
 
+def _verifying(key: jwt.PyJWK) -> tuple[Any, list[str]]:
+    # A key need not name its algorithm (RFC 7517 4.4), and Microsoft Entra's don't. PyJWT takes
+    # an RSA key that names none for RS256 alone and refuses a token signed any other way with
+    # it, so such a key is handed over bare, for whichever RSA algorithm the token names. Any
+    # other key's algorithm follows from the key (a curve has one), and one that names its own
+    # is held to it.
+    if key.key_type == "RSA" and not key._jwk_data.get("alg"):
+        return key.key, list(_RSA_ALGORITHMS)
+    return key, list(_ALGORITHMS)
+
+
 def _claims(provider: Provider, token: str, nonce: str) -> dict:
-    key = _signing_key(provider, token)
+    key, algorithms = _verifying(_signing_key(provider, token))
     try:
         claims = jwt.decode(
             token,
             key=key,
-            algorithms=list(_ALGORITHMS),
+            algorithms=algorithms,
             audience=provider.client_id,
             issuer=provider.issuer,
             leeway=_CLOCK_LEEWAY_SECONDS,
@@ -281,7 +334,10 @@ def finish(
     if not isinstance(pending, dict) or not state or not _same(str(pending.get("state", "")), state):
         raise SsoRefused(FAILED, "the answer matches no sign-in this browser started")
     if error is not None:
-        raise SsoRefused(DENIED if error == "access_denied" else FAILED, "the identity provider answered with an error")
+        named = f" ({error})" if error in _ERROR_CODES else ""
+        raise SsoRefused(
+            DENIED if error == "access_denied" else FAILED, f"the identity provider answered with an error{named}"
+        )
     if not code:
         raise SsoRefused(FAILED, "the identity provider's answer has no code")
     claims = _claims(provider, _exchange(provider, code, pending["verifier"]), pending["nonce"])

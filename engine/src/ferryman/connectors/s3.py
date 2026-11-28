@@ -200,6 +200,12 @@ class _S3Service:
             )
         if response.status == 412:
             raise ConnectionError("A file changed while it was read; the next try reads it again")
+        if code == "InvalidObjectState":
+            # An object in S3 Glacier, or archived by Intelligent-Tiering. No retry reads it: only
+            # restoring does, which takes hours and is the owner's to ask.
+            raise PipelineConfigError(
+                f"{path.partition('/')[2]} is archived, which can't be read: restore it, or move it out of the folder"
+            )
         raise _Refused(f"{STORE} refused the request: {reason}", response.status, code)
 
     def _send(self, method: str, url: str, headers: dict, keys: cloud.AwsKeys | None):

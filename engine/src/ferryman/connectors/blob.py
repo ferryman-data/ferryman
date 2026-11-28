@@ -129,6 +129,12 @@ class _BlobService:
             raise PipelineConfigError(f"Azure Storage has no container {path.split('/')[0]!r}")
         if response.status == 412:
             raise ConnectionError("A file changed while it was read; the next try reads it again")
+        if response.status == 409 and reason.startswith("BlobArchived"):
+            # No retry reads it: only rehydrating does, which takes hours and is the owner's to ask.
+            raise PipelineConfigError(
+                f"{path.partition('/')[2]} is in the archive tier, which can't be read: rehydrate it "
+                f"to the hot or cool tier, or move it out of the folder"
+            )
         raise _Refused(f"Azure Storage refused the request: {reason}", response.status)
 
     @staticmethod
@@ -207,6 +213,8 @@ class _BlobService:
         for element, date_header in self._pages(container, query, "Blob"):
             if started is None and date_header:
                 started = parsedate_to_datetime(date_header)
+            if _is_directory(element):
+                continue
             out.append(_blob_of(element))
             if limit is not None and len(out) >= limit:
                 break
@@ -243,7 +251,8 @@ class _BlobService:
         # One page of a listing: its blobs, the marker for the next (None at the end), the Date.
         body, headers = self._fetch(container, query)
         root = ET.fromstring(body)
-        return [_blob_of(e) for e in root.iter("Blob")], root.findtext("NextMarker") or None, headers.get("Date")
+        blobs = [_blob_of(e) for e in root.iter("Blob") if not _is_directory(e)]
+        return blobs, root.findtext("NextMarker") or None, headers.get("Date")
 
     def has_blobs(self, container: str, prefix: str) -> bool:
         # One page of one blob: whether anything is under the prefix, without listing it.
@@ -269,6 +278,8 @@ class _BlobService:
             raise
         headers = response.headers
         self._discard(response)
+        if headers.get("x-ms-resource-type") == "directory":
+            return None
         return StoredFile(
             name=name,
             modified=parsedate_to_datetime(headers["Last-Modified"]),
@@ -308,6 +319,14 @@ def _name(element: ET.Element) -> str:
     name = cast(ET.Element, element.find("Name"))
     text = name.text or ""
     return urllib.parse.unquote(text) if name.get("Encoded") == "true" else text
+
+
+def _is_directory(element: ET.Element) -> bool:
+    # On an account with a hierarchical namespace (Data Lake Storage) a directory is an object of
+    # its own, listed among the blobs with no length (List Blobs reference, version 2020-10-02:
+    # ResourceType). Taken for a file, a directory named as one, as Spark names its output
+    # (2026-11.csv/part-0000.csv), was read as an empty file beside the files in it.
+    return element.findtext("Properties/ResourceType") == "directory"
 
 
 def _blob_of(element: ET.Element) -> StoredFile:
