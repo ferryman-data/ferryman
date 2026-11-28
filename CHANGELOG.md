@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.50.0](https://github.com/ferryman-data/ferryman/compare/v0.49.1...v0.50.0) (2026-11-28)
+
+
+### ⚠ BREAKING CHANGES
+
+* migration 0046 adds the jobs, job_steps, job_runs and sql_step_runs tables and pipeline_runs.job_run_id. Run `alembic upgrade head` before starting the new images. Workers now also run jobs' SQL steps, and the scheduler advances job runs.
+
+### Features
+
+* jobs run pipelines and SQL steps in a set order ([27ac261](https://github.com/ferryman-data/ferryman/commit/27ac261b3462601cd89d925503fa2f816e2be8d8)), closes [#213](https://github.com/ferryman-data/ferryman/issues/213)
+
 ## [0.49.1](https://github.com/ferryman-data/ferryman/compare/v0.49.0...v0.49.1) (2026-11-28)
 
 
