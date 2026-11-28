@@ -465,10 +465,10 @@ function SqlStepFields({
             aria-invalid={invalid || undefined}
             onChange={(e) => {
               setRetries(e.target.value)
-              if (fits(e.target.value)) {
-                setInvalid(false)
-                onChange({ max_retries: Number(e.target.value) })
-              }
+              // One that doesn't fit is kept as not a number, which jobProblem refuses: the
+              // step never keeps the value the box no longer shows.
+              if (fits(e.target.value)) setInvalid(false)
+              onChange({ max_retries: fits(e.target.value) ? Number(e.target.value) : Number.NaN })
             }}
             onBlur={() => setInvalid(!fits(retries))}
           />

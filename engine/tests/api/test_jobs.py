@@ -502,3 +502,41 @@ def test_another_organizations_jobs_are_not_found(new_client, user, seeded, api_
     # Nor made from the owner's pipelines and connections.
     assert intruder.post("/jobs", json=_body(seeded)).status_code == 400
     assert owner.get(f"/job-runs/{run['id']}").json()["status"] == "RUNNING"
+
+
+def test_a_member_cannot_run_someone_elses_sql_once_more_by_repeating_its_step(new_client, user, member, seeded):
+    admin = new_client()
+    login(admin, user)
+    job = _create(admin, seeded)
+    client = new_client()
+    login(client, member)
+
+    twice = client.patch(f"/jobs/{job['id']}", json={"steps": [_sql(seeded), _sql(seeded)]})
+    assert twice.status_code == 403
+    assert "jobs:sql" in twice.json()["detail"]
+    assert admin.patch(f"/jobs/{job['id']}", json={"steps": [_sql(seeded), _sql(seeded)]}).status_code == 200
+    assert client.patch(f"/jobs/{job['id']}", json={"steps": [_sql(seeded)]}).status_code == 200
+
+
+def test_canceling_a_run_needs_the_connections_of_the_steps_it_was_queued_with(
+    new_client, user, member, seeded, api_engine, tenant
+):
+    with Session(api_engine) as s:
+        mart = _connection(s, tenant.id, "mart", destination=True)
+        s.commit()
+        mart_id = str(mart.id)
+    admin = new_client()
+    login(admin, user)
+    step = {"kind": "SQL", "name": "rebuild", "connection_id": mart_id, "statement": "CALL rebuild()"}
+    job = admin.post("/jobs", json={"name": "mart", "steps": [step]}).json()
+    run = admin.post(f"/jobs/{job['id']}/runs").json()
+    pipelines_only = [{"kind": "PIPELINE", "pipeline_id": seeded["orders"]}]
+    assert admin.patch(f"/jobs/{job['id']}", json={"steps": pipelines_only}).status_code == 200
+    with Session(api_engine) as s:
+        s.get(Connection, uuid.UUID(mart_id)).access_teams = []
+        s.commit()
+    client = new_client()
+    login(client, member)
+
+    assert client.post(f"/job-runs/{run['id']}/cancel").status_code == 403
+    assert admin.post(f"/job-runs/{run['id']}/cancel").status_code == 200

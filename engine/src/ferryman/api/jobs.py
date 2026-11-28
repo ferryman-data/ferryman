@@ -1,5 +1,6 @@
 import logging
 import uuid
+from collections import Counter
 
 import sqlalchemy as sa
 from fastapi import HTTPException
@@ -175,6 +176,33 @@ def connections_of(session, tenant_id, job_id) -> set[uuid.UUID]:
     return _acts_through(_step_rows(session, [job_id])[job_id])
 
 
+def lock_job(session, tenant_id, job_id) -> None:
+    # Taken by a route before it reads the job's steps to decide what the caller may do, and
+    # held until the service commits: the steps it judged are the ones the save replaces.
+    _job(session, tenant_id, job_id, lock=True)
+
+
+def connections_of_run(session, tenant_id, run_id) -> set[uuid.UUID]:
+    # The connections a job run acts through, by the steps it was queued with, which an edit of
+    # its job since doesn't change. One deleted since is left out. An unknown run has none, and
+    # is left to the service's 404.
+    run = session.get(JobRun, run_id)
+    if run is None or run.tenant_id != tenant_id:
+        return set()
+    used = {uuid.UUID(step["connection_id"]) for step in run.steps if step["kind"] == _SQL}
+    pipeline_ids = [uuid.UUID(step["pipeline_id"]) for step in run.steps if step["kind"] == _PIPELINE]
+    if pipeline_ids:
+        for source, destination in session.execute(
+            sa.select(Pipeline.source_config_id, Pipeline.destination_config_id).where(
+                Pipeline.tenant_id == tenant_id, Pipeline.id.in_(pipeline_ids)
+            )
+        ):
+            used.update((source, destination))
+    if not used:
+        return used
+    return set(session.scalars(sa.select(Connection.id).where(Connection.id.in_(used))))
+
+
 def connections_named(session, tenant_id, steps) -> set[uuid.UUID]:
     # The same for the steps a request sends. An unknown pipeline names none: the service
     # refuses it.
@@ -192,29 +220,38 @@ def connections_named(session, tenant_id, steps) -> set[uuid.UUID]:
 
 def writes_sql(session, tenant_id, job_id, steps) -> bool:
     # Whether saving these steps puts SQL on a connection that the job doesn't already run there
-    # (jobs:sql): a statement that is new or changed, or moved to another connection. Reordering
-    # steps, renaming one and changing its retries are not.
-    stored = set()
+    # (jobs:sql): a statement that is new or changed, moved to another connection, or there once
+    # more than before, which runs it once more. Reordering steps, renaming one and changing its
+    # retries are not. Read under the job's lock (lock_job), so the steps compared are the ones
+    # the save replaces.
+    stored: Counter = Counter()
     if job_id is not None:
-        stored = {
+        stored = Counter(
             (connection_id, statement)
             for connection_id, statement in session.execute(
                 sa.select(JobStep.connection_id, JobStep.statement)
                 .join(Job, Job.id == JobStep.job_id)
                 .where(JobStep.job_id == job_id, Job.tenant_id == tenant_id, JobStep.kind == JobStepKind.SQL)
             )
-        }
-    return any(step.kind == _SQL and (step.connection_id, step.statement) not in stored for step in steps)
+        )
+    sent = Counter((step.connection_id, step.statement) for step in steps if step.kind == _SQL)
+    return any(count > stored[pair] for pair, count in sent.items())
 
 
 def _check_steps(session, tenant_id, steps, job_id=None) -> None:
     pipeline_ids = [step.pipeline_id for step in steps if step.kind == _PIPELINE]
     if len(set(pipeline_ids)) != len(pipeline_ids):
         raise HTTPException(status_code=400, detail="A pipeline can be a step of a job only once")
+    # Locked, in id order, and read again: a pipeline's edit holds the same lock while it checks
+    # that it is no job's step, so a schedule of its own and a place in a job never both commit.
     pipelines = {
         p.id: p
         for p in session.scalars(
-            sa.select(Pipeline).where(Pipeline.tenant_id == tenant_id, Pipeline.id.in_(pipeline_ids))
+            sa.select(Pipeline)
+            .where(Pipeline.tenant_id == tenant_id, Pipeline.id.in_(pipeline_ids))
+            .order_by(Pipeline.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
     }
     for pipeline_id in pipeline_ids:
@@ -483,11 +520,6 @@ def _run(session, tenant_id, run_id) -> JobRun:
 
 def get_run(session, tenant_id, run_id) -> dict:
     return _serialize_runs(session, [_run(session, tenant_id, run_id)])[0]
-
-
-def job_of_run(session, tenant_id, run_id) -> uuid.UUID | None:
-    run = session.get(JobRun, run_id)
-    return run.job_id if run is not None and run.tenant_id == tenant_id else None
 
 
 def trigger_run(session, tenant_id, job_id) -> dict:

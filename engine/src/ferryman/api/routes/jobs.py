@@ -61,6 +61,7 @@ def get_job(job_id: uuid.UUID, actor=Depends(require("jobs:view")), db=Depends(g
 
 @router.patch("/jobs/{job_id}", response_model=JobOut)
 def update_job(job_id: uuid.UUID, body: JobUpdate, actor=Depends(require("jobs:update")), db=Depends(get_session)):
+    svc.lock_job(db, actor.tenant_id, job_id)
     _require_use(db, actor, svc.connections_of(db, actor.tenant_id, job_id))
     if body.steps is not None:
         if svc.writes_sql(db, actor.tenant_id, job_id, body.steps):
@@ -125,10 +126,9 @@ def get_job_run(run_id: uuid.UUID, actor=Depends(require("jobs:view")), db=Depen
 
 @router.post("/job-runs/{run_id}/cancel", response_model=JobRunOut)
 def cancel_job_run(run_id: uuid.UUID, actor=Depends(require("jobs:operate")), db=Depends(get_session)):
-    # An unknown run is the service's 404.
-    job_id = svc.job_of_run(db, actor.tenant_id, run_id)
-    if job_id is not None:
-        _require_use(db, actor, svc.connections_of(db, actor.tenant_id, job_id))
+    # By the steps the run was queued with, whatever its job's are now. An unknown run is the
+    # service's 404.
+    _require_use(db, actor, svc.connections_of_run(db, actor.tenant_id, run_id))
     out = svc.cancel_run(db, actor.tenant_id, run_id, actor)
     audit.record(db, actor, "job_run.cancel", "job_run", run_id, None, {"job_id": out["job_id"]})
     return out

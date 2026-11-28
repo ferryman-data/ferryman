@@ -1,5 +1,6 @@
 import type { Job, JobRun, JobRunStep, JobStep, JobStepBody } from '../api/client'
 import { statusClass } from './runs'
+import { MAX_RETRIES } from './schedule'
 
 // What a step is called wherever one is listed: its pipeline's name, or the name its SQL was given.
 export function stepName(step: JobStep): string {
@@ -63,6 +64,9 @@ export function jobProblem(name: string, steps: JobStepBody[]): string | null {
     if (!step.name?.trim()) return `Give step ${i + 1} a name.`
     if (!step.connection_id) return `Choose the connection step ${i + 1} runs on.`
     if (!step.statement?.trim()) return `Write the SQL of step ${i + 1}.`
+    const retries = step.max_retries ?? 0
+    if (!Number.isInteger(retries) || retries < 0 || retries > MAX_RETRIES)
+      return `Give step ${i + 1} a whole number of retries from 0 to ${MAX_RETRIES}.`
   }
   return null
 }

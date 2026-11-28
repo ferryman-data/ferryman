@@ -205,6 +205,10 @@ class SqlStepExecutor:
             # Nothing of the control plane stays open while the statement runs, however long.
             self._session.rollback()
             destination.connect(resolved)
+            # Ended while it was connecting (a cancel, its time limit): the cancel found no
+            # statement to stop, so none is sent.
+            if heartbeat is not None and (heartbeat.lost or heartbeat.timed_out):
+                raise _ClaimLost(run_id)
             rows = destination.run_sql(statement)
             self._record(run_id, token, status=RunStatus.SUCCEEDED, rows_affected=rows)
             outcome = "succeeded"

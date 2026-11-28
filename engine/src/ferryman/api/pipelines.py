@@ -1095,6 +1095,8 @@ def _lock_and_recheck(session, pipeline_id) -> None:
         raise HTTPException(status_code=404, detail="Pipeline not found")
     if locked.status != PipelineStatus.DISABLED:
         raise HTTPException(status_code=409, detail="The pipeline was changed while it was being deleted.")
+    # A job that took it as a step since the first check did so under this lock.
+    _refuse_a_job_step(session, locked)
     # A run claimed just before the disable can still be starting; deleting its rows under a
     # live worker would let it recreate what was just dropped. Every run the scheduler queued and
     # no worker took goes with it, not only one still waiting: a retry the early check passed can

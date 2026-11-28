@@ -291,3 +291,28 @@ def test_the_worker_takes_sql_steps_between_pipeline_runs(session, tenant, dest_
     pipeline_runs.execute.assert_not_called()
     worker.run_once()
     assert sql.execute.call_count == 1
+
+
+def test_a_step_ended_while_it_was_connecting_sends_no_sql(file_engine):
+    session, tenant, dest = _seeded(file_engine)
+    with session:
+        run = _queued(session, tenant, dest)
+        destination = _destination()
+        canceled = threading.Event()
+        destination.cancel.side_effect = canceled.set
+
+        def connecting(_config):
+            with Session(file_engine) as other:
+                other.execute(sa.update(SqlStepRun).values(status=RunStatus.CANCELED, claim_token=None))
+                other.commit()
+            assert canceled.wait(10), "the heartbeat never noticed the cancel"
+
+        destination.connect.side_effect = connecting
+        before = _finished("claim_lost")
+
+        _run_claimed(session, destination, heartbeat_interval_seconds=0.05)
+
+        destination.run_sql.assert_not_called()
+        session.refresh(run)
+        assert run.status == RunStatus.CANCELED
+        assert _finished("claim_lost") - before == 1

@@ -94,6 +94,13 @@ describe('jobProblem', () => {
     expect(jobProblem('nightly', [{ ...step, statement: '  ' }])).toBe('Write the SQL of step 1.')
   })
 
+  it('refuses retries that are not a whole number in range', () => {
+    const said = 'Give step 1 a whole number of retries from 0 to 10.'
+    expect(jobProblem('nightly', [{ ...step, max_retries: Number.NaN }])).toBe(said)
+    expect(jobProblem('nightly', [{ ...step, max_retries: 11 }])).toBe(said)
+    expect(jobProblem('nightly', [{ ...step, max_retries: 1.5 }])).toBe(said)
+  })
+
   it('finds none in a job that can be saved', () => {
     expect(jobProblem('nightly', [stepBody(pipeline('a')), step])).toBeNull()
   })
