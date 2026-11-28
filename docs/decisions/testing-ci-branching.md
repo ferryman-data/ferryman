@@ -661,3 +661,10 @@ Issue #106, from the 2026-10-27 audit.
 - **What going public shows that the files don't:** every issue, pull request, review and comment, every workflow run's log, and the commit messages' links to private Claude sessions (which open for nobody else).
 - **For the owner, in the repository's settings,** none of which a file here can set: private vulnerability reporting; secret scanning and push protection; Dependabot alerts and security updates; code scanning's default setup (free once public, the "Not done" of 2026-11-14); approval before workflows run for outside contributors; the workflow token's default left read-only and Actions not allowed to approve pull requests; the ruleset in `.github/rulesets/`; the four packages on ghcr.io made public, which the repository's visibility does not do.
 - **Not checked:** the forms and the template render only on GitHub, on the default branch, so they are first seen after the merge.
+
+## The demo database starts after Ferryman's own (2026-11-28)
+
+- **Seen once,** on the release pull request 547: 13 e2e specs failed, each refused by `pg_server.check_server`, which took `demo-db` for the control plane's server. A rerun passed.
+- **The likely cause, not proven:** Postgres makes a cluster's `system_identifier` at `initdb` from the time and the process id. `db` and `demo-db` start together from one image on a fresh runner, so both can be initialized in the same instant with the same pid and get one identifier. It was not reproduced.
+- **Changed:** `demo-db` waits for `db` to be healthy (`docker-compose.yml`), so the two are never initialized together. The release compose file has no `demo-db`.
+- **Not changed:** `check_server` still treats an equal identifier as the same server. That rule is what catches a replica or a restored copy of the control plane (#336).
