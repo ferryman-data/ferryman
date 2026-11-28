@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.50.0](https://github.com/ferryman-data/ferryman/compare/v0.49.1...v0.50.0) (2026-11-28)
+
+
+### Chores
+
+* release 0.50.0 ([6a9d2a1](https://github.com/ferryman-data/ferryman/commit/6a9d2a1ca8101cbd4e3afc160b125dbc01fea3dc))
+
 ## [0.49.1](https://github.com/ferryman-data/ferryman/compare/v0.49.0...v0.49.1) (2026-11-28)
 
 
