@@ -6,6 +6,7 @@
 |---|---|---|
 | PostgreSQL | `FULL_LOAD`, `INCREMENTAL`, `CDC` | CDC uses logical replication through the `wal2json` plugin, with one replication slot per pipeline. See [CDC prerequisites](#postgres-cdc-prerequisites). It signs in with a password or an Azure or AWS [cloud credential](./cloud-sign-in.md). |
 | SQL Server / Azure SQL | `FULL_LOAD`, `INCREMENTAL`, `CHANGE_TRACKING` | `CHANGE_TRACKING` reads SQL Server's change tracking, which reports inserts, updates and deletes. It needs no CDC agent and no `sysadmin`. A `datetime2`, `datetimeoffset` or `time` keeps all seven of its fractional digits, as far as the destination can hold them (see [when the destination holds less than the source](#when-the-destination-holds-less-than-the-source)). See [SQL Server change tracking prerequisites](#sql-server-change-tracking-prerequisites). It signs in with SQL authentication over TLS, or with an Azure [cloud credential](./cloud-sign-in.md) (Microsoft Entra). It needs the Microsoft ODBC Driver 17 or 18 for SQL Server (the API and worker images include 18). A table with a primary key is read in pages (the connection's "Rows per query", 10,000 by default), so a long read holds no locks while rows are written. An `INCREMENTAL` run past its watermark is paged only when an index orders the table by the cursor and then the primary key. On a table clustered on its primary key, an index on the cursor alone is enough. Otherwise the run reads in one query. |
+| MySQL / MariaDB | `FULL_LOAD`, `INCREMENTAL`, `CDC` | CDC reads the server's binary log, by file and position. See [MySQL CDC prerequisites](#mysql-cdc-prerequisites). It signs in with a user and password. It is a source only. See [Reading MySQL and MariaDB](#reading-mysql-and-mariadb). |
 | Azure Blob Storage | `FULL_LOAD`, `INCREMENTAL`, `CDC` (Delta tables) | Reads a folder of CSV, Parquet, JSON Lines or JSON files, or a Delta table, from a container. It signs in with a SAS token, an Azure [cloud credential](./cloud-sign-in.md) or anonymously. See [Reading Blob Storage](#reading-blob-storage). |
 | Amazon S3 | `FULL_LOAD`, `INCREMENTAL`, `CDC` (Delta tables) | Reads a folder of CSV, Parquet, JSON Lines or JSON files, or a Delta table, from a bucket. It signs in with an access key, an AWS [cloud credential](./cloud-sign-in.md) or anonymously. It is a source only. See [Reading Amazon S3](#reading-amazon-s3). |
 | Azure Cosmos DB | `FULL_LOAD`, `INCREMENTAL` | Reads a container's documents through the NoSQL API. It signs in with an account key or an Azure [cloud credential](./cloud-sign-in.md). It is a source only. See [Reading Azure Cosmos DB](#reading-azure-cosmos-db). |
@@ -115,6 +116,47 @@ A bucket's folders are read as Blob Storage's are: the same file formats and set
 - A refusal (a wrong key, a role not yet granted, throttling past the client's retries) fails the run, and the run is retried. A database or container that isn't there is a configuration error.
 - There is no `CDC` (the change feed), and no **Rows per run** cap.
 
+### Reading MySQL and MariaDB
+
+**What it reads**
+
+- The connector reads the tables and views of one database of a MySQL or MariaDB server. Each table is a stream. The connection names the database, or leaves it empty for each pipeline to choose one. The server's own databases (`mysql`, `sys`, `information_schema`, `performance_schema`) aren't offered.
+- It is tested against MySQL 8.4 and MariaDB 11.4. Services that speak MySQL's protocol (Amazon RDS and Aurora, Azure Database for MySQL, Cloud SQL) connect the same way, but none of them is in the tests.
+- The wizard preselects the table's primary key.
+
+**Types**
+
+| MySQL or MariaDB | Copied as |
+|---|---|
+| `tinyint`, `smallint`, `year` | `smallint` (a `tinyint(1)` too: it is a number, not a boolean) |
+| `mediumint`, `int` | `integer` |
+| `bigint` | `bigint` |
+| unsigned `tinyint` | `smallint` |
+| unsigned `smallint`, `mediumint` | `integer` |
+| unsigned `int` | `bigint` |
+| unsigned `bigint` | `numeric(20,0)` |
+| `decimal(p,s)` | `numeric(p,s)` |
+| `float`, `double` | `real`, `double precision` |
+| `char(n)`, `varchar(n)` | `character varying(n)` |
+| `text` of any size, `enum`, `set`, MariaDB's `inet4` and `inet6` | `text` (a `set` as its members joined by commas, in the order the column declares them) |
+| `json` | `jsonb` |
+| `date`, `datetime`, `time` | `date`, `timestamp`, `time` |
+| `timestamp` | `timestamp with time zone`, read in UTC whatever the server's time zone |
+| `binary`, `varbinary`, `blob` of any size, `bit`, the spatial types | `bytea` (a spatial value in the server's own binary form) |
+| MariaDB's `uuid` | `uuid` |
+
+Any other type is copied as text.
+
+**Sign-in:** use a user and password. **SSL mode** is `preferred` by default, which encrypts when the server offers it. `required` always encrypts. `verify-ca` also checks the server's certificate, and `verify-identity` its name too, against the certificate authorities the worker's and the API's hosts trust. `disabled` never encrypts. There is no cloud credential sign-in.
+
+**How a run reads**
+
+- `FULL_LOAD` reads the whole table in one query, streamed, so the worker never holds the table in memory.
+- `INCREMENTAL` follows a cursor column, as on Postgres: each run reads from the last run's highest value on (`>=`, or `>` under `APPEND`), and the rows whose cursor is NULL.
+- With **Rows per run**, each part reads in cursor order and then key order, with NULL cursors first. Give the table an index on the cursor column and then the key ([Limits](./limits.md)).
+- `CDC` reads the binary log (below).
+- A wrong password or a user the server doesn't know is a configuration error. A server that can't be reached fails the run, and the run is retried.
+
 ### What a connection's check asks
 
 Before you save a connection, and when you test it, Ferryman asks each connector what its credentials may do. It creates nothing to find out.
@@ -123,6 +165,7 @@ Before you save a connection, and when you test it, Ferryman asks each connector
 |---|---|---|
 | PostgreSQL | usage of the schema, and that it may read its tables (`has_schema_privilege`, `has_table_privilege`) | usage of the schema and the right to create tables in it |
 | SQL Server, Azure SQL | the right to read the schema's tables, or some columns of one (`HAS_PERMS_BY_NAME`) | `CREATE TABLE` in the database and `ALTER` on the schema, and `SELECT` and `INSERT` on the schema. A table made there belongs to the schema's owner. Without `UPDATE` or `DELETE` the check warns, and you decide whether to save. `UPDATE` is needed by a pipeline that merges or soft-deletes, and by any pipeline when a column is rebuilt for a changed type. `DELETE` is needed by a pipeline that hard-deletes. A pipeline that only appends and ignores deletes needs neither until a column is rebuilt |
+| MySQL, MariaDB | that the database is there for the user. Which of its tables the user may read is not checked, because MySQL can only be asked by reading them | |
 | Snowflake | | connecting checks the database and warehouse. What the role may create is not checked |
 | Blob Storage | connecting lists the container | not checked, because Ferryman can't ask about writing without writing |
 | Cosmos DB | connecting reads the database | |
@@ -234,7 +277,7 @@ A run can find a loss nobody accepted: the source column changed or the pipeline
 
 | Option | Values |
 |---|---|
-| Read strategy | `FULL_LOAD` reads the whole table. `INCREMENTAL` reads rows past a cursor column. `CDC` reads the change stream (Postgres) or change data feed (a Delta table), and on its first run takes a snapshot of the rows already there. `CHANGE_TRACKING` (SQL Server) reads the rows changed since the last run from change tracking, and on its first run takes a snapshot too. |
+| Read strategy | `FULL_LOAD` reads the whole table. `INCREMENTAL` reads rows past a cursor column. `CDC` reads the change stream (Postgres), the binary log (MySQL and MariaDB) or the change data feed (a Delta table), and on its first run takes a snapshot of the rows already there. `CHANGE_TRACKING` (SQL Server) reads the rows changed since the last run from change tracking, and on its first run takes a snapshot too. |
 | Write mode | `APPEND` inserts rows that are not there yet. `MERGE` inserts or updates. `REPLACE` truncates and reloads. |
 | Delete handling | `IGNORE` leaves deletes alone. `HARD_DELETE` removes rows. `SOFT_DELETE` stamps `_deleted_at` instead. |
 
@@ -277,7 +320,7 @@ A run with nothing to insert, update or delete writes nothing (on Blob Storage, 
 
 Text is compared exactly, case and trailing spaces included. Numbers are compared by value, so `1.0` and `1.00` are the same, and so are `0.0` and `-0.0`. On Postgres, so are two `jsonb` values whose numbers differ only in their scale (`{"a": 1.0}` and `{"a": 1.00}`). A row changed only in one of those ways keeps the value the destination already has.
 
-Under `SOFT_DELETE`, `_deleted_at` is set when the row was first found deleted, and cleared when the row comes back. `FULL_LOAD` marks the rows a run no longer finds. `CDC` and `CHANGE_TRACKING` mark the rows the source deletes. A source `TRUNCATE` (Postgres `CDC`) marks every row not inserted again after it. A re-snapshot (a first run, a restart, a lost position) marks the rows the source no longer has. A delete for a row the destination never had is skipped. Ferryman doesn't write it as a row holding only its key.
+Under `SOFT_DELETE`, `_deleted_at` is set when the row was first found deleted, and cleared when the row comes back. `FULL_LOAD` marks the rows a run no longer finds. `CDC` and `CHANGE_TRACKING` mark the rows the source deletes. A source `TRUNCATE` (Postgres or MySQL `CDC`) marks every row not inserted again after it. A re-snapshot (a first run, a restart, a lost position) marks the rows the source no longer has. A delete for a row the destination never had is skipped. Ferryman doesn't write it as a row holding only its key.
 
 When a read of the whole table finds no rows under `REPLACE`, `HARD_DELETE` or `SOFT_DELETE`, a source problem (a revoked grant, a row-level security policy, a view that came back empty) is far likelier than an emptied table. So the run fails, and is retried, while the destination still has rows it would remove or mark. Under `SOFT_DELETE` those are the rows not already marked. An empty destination, or one whose rows are all marked already, accepts the empty read, and the run succeeds. This covers a `FULL_LOAD` run and a `CDC` or `CHANGE_TRACKING` run that reads the table whole again.
 
@@ -293,6 +336,39 @@ On the source server, you need:
 - A source user with the `REPLICATION` attribute.
 
 The wizard shows this list when you pick CDC, and its pre-flight check verifies it against the live source.
+
+## MySQL CDC prerequisites
+
+On the source server (MySQL 8.0.14 or later, or MariaDB 10.5 or later), you need:
+
+- The binary log on (`log_bin`), written by row: `binlog_format = ROW`.
+- Whole rows in it, with their column names: `binlog_row_image = FULL` and `binlog_row_metadata = FULL`. MySQL's default for `binlog_row_metadata` is `MINIMAL`, and MariaDB's is `NO_LOG`, so set it:
+  ```sql
+  SET GLOBAL binlog_row_metadata = 'FULL'
+  ```
+  `SET GLOBAL` lasts until the server restarts. Put the setting in the server's configuration too (on MySQL, `SET PERSIST` does that).
+- `binlog_row_value_options` left empty (MySQL). With `PARTIAL_JSON`, the log holds only part of a changed JSON document. A session can set it for itself, so a run that meets such an update fails as a configuration error.
+- The binary log not compressed: `binlog_transaction_compression` (MySQL) and `log_bin_compress` (MariaDB) off. Ferryman can't read compressed changes. A session can turn MySQL's on for itself, which the check can't see, so a run that meets a compressed change fails as a configuration error and doesn't move past it.
+- A source user that may read the log:
+  ```sql
+  GRANT REPLICATION SLAVE, REPLICATION CLIENT ON *.* TO 'ferryman'@'%'
+  ```
+- A table, not a view.
+- The binary log kept for longer than the pipeline's longest gap between runs (`binlog_expire_logs_seconds` on MySQL, and on MariaDB that or `expire_logs_days`).
+
+The wizard shows this list when you pick CDC. Its pre-flight check verifies the settings and the grants against the live source, and every run checks them again. Ferryman changes nothing on the source.
+
+How a pipeline reads:
+
+- Its first run notes where the binary log ends, reads the whole table, then reads the changes logged since that place. Later runs read from where the last one stopped.
+- A run reads up to where the log ended when the run began, and stops there. On a busy server it stops after 15 minutes of reading and the next run carries on.
+- A run's place is a log file and a position in it, saved only at the end of a whole transaction. A transaction is read whole or not at all, and one rolled back isn't read.
+- A run reads the table whole again when its place is gone: the log file was purged or the log was reset, or the connection now reaches another server (a replica promoted in the old one's place). Under `HARD_DELETE` or `SOFT_DELETE`, the rows the table no longer has are removed or marked then.
+- An update that changes a row's key deletes the row under the old key and writes it under the new one. A `TRUNCATE` of the table is read as one.
+- A change logged while `binlog_row_metadata` wasn't `FULL` names no columns, and one logged while `binlog_row_image` wasn't `FULL` leaves columns out. A run that meets either fails as a configuration error. Set it, then restart the pipeline from the beginning.
+- A change to a row that holds a zero date (`0000-00-00`, or a date with a zero month or day) fails the run as a configuration error naming the column. Read such a table with `FULL_LOAD` or `INCREMENTAL`.
+- A change to the table made in an XA transaction, or by a session that logs statements (`binlog_format = STATEMENT`) whatever the server's setting, fails the run as a configuration error: the log holds no rows Ferryman can trust for either. Restart the pipeline from the beginning.
+- Reading the log holds nothing on the server: there is no replication slot, and a pipeline that stops running doesn't keep log files from being purged.
 
 ## Delta CDC prerequisites
 

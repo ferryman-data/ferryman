@@ -172,6 +172,94 @@ def mssql_config(_mssql_container):
     }
 
 
+_MYSQL_PASSWORD = "ferryman-test"
+
+
+def _mysql_server(image: str, *options: str):
+    # A MySQL or MariaDB server with its binary log as CDC needs it (the MySQL source's
+    # cdc_prerequisites). Both images take the same root password variable under their own names.
+    try:
+        import pymysql
+        from testcontainers.core.container import DockerContainer
+    except ImportError:
+        unavailable("DOCKER", "testcontainers or pymysql not installed")
+    try:
+        container = (
+            DockerContainer(image)
+            .with_env("MYSQL_ROOT_PASSWORD", _MYSQL_PASSWORD)
+            .with_env("MARIADB_ROOT_PASSWORD", _MYSQL_PASSWORD)
+            .with_exposed_ports(3306)
+            .with_command(" ".join(["--server-id=1", "--binlog-format=ROW", "--binlog-row-metadata=FULL", *options]))
+        )
+        container.start()
+        deadline = time.monotonic() + 120
+        while True:
+            try:
+                pymysql.connect(
+                    host=container.get_container_host_ip(),
+                    port=int(container.get_exposed_port(3306)),
+                    user="root",
+                    password=_MYSQL_PASSWORD,
+                ).close()
+                break
+            except pymysql.err.MySQLError:
+                if time.monotonic() > deadline:
+                    container.stop()
+                    raise
+                time.sleep(0.5)
+    except Exception as exc:
+        unavailable("DOCKER", f"{image} container unavailable (is Docker running?): {exc}", broken=True)
+    return container
+
+
+def _mysql_database(container) -> dict:
+    # A database of its own for each test: nothing to reset, and no test sees another's tables.
+    import pymysql
+
+    config = {
+        "host": container.get_container_host_ip(),
+        "port": int(container.get_exposed_port(3306)),
+        "user": "root",
+        "password": _MYSQL_PASSWORD,
+        "database": f"t_{uuid.uuid4().hex[:12]}",
+    }
+    conn = pymysql.connect(**{k: v for k, v in config.items() if k != "database"}, autocommit=True)
+    try:
+        with conn.cursor() as cur:
+            cur.execute(f"CREATE DATABASE `{config['database']}`")
+    finally:
+        conn.close()
+    return config
+
+
+@pytest.fixture(scope="session")
+def _mysql_container():
+    container = _mysql_server("mysql:8.4")
+    try:
+        yield container
+    finally:
+        container.stop()
+
+
+@pytest.fixture
+def mysql_config(_mysql_container):
+    return _mysql_database(_mysql_container)
+
+
+@pytest.fixture(scope="session")
+def _mariadb_container():
+    container = _mysql_server("mariadb:11.4", "--log-bin")
+    try:
+        yield container
+    finally:
+        container.stop()
+
+
+@pytest.fixture
+def mariadb_config(_mariadb_container):
+    return _mysql_database(_mariadb_container)
+
+
 @pytest.fixture(scope="session")
 def azurite():
     # The Blob service's emulator, for the Delta reader and writer: delta-rs makes its own

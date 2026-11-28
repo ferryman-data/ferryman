@@ -8,7 +8,7 @@ The round arrow at the end of a list's filters reloads the list, with the same f
 
 ## Connections
 
-A connection is one database. It can be a **source** (Ferryman reads from it), a **destination** (Ferryman writes to it) or **both**, with one set of settings and one password for both roles. Each connection needs a name of its own, because the wizard and the pipeline pages tell connections apart by name. **Both** is offered for a connector that can read and write. Azure Cosmos DB is a source only, and Snowflake is a destination only.
+A connection is one database. It can be a **source** (Ferryman reads from it), a **destination** (Ferryman writes to it) or **both**, with one set of settings and one password for both roles. Each connection needs a name of its own, because the wizard and the pipeline pages tell connections apart by name. **Both** is offered for a connector that can read and write. MySQL / MariaDB and Azure Cosmos DB are sources only, and Snowflake is a destination only.
 
 Pick the role and the connector, fill in the settings, and use **Test** to check that it can connect. A connection that is both is tested in each role. You can change a connection's role later, but you can't take away a role that pipelines use.
 

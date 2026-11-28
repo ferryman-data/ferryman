@@ -17,6 +17,7 @@ describe('ConnectorIcon', () => {
     expect(azuresql.innerHTML).toBe(postgres.innerHTML)
     // A warehouse is a relational database too.
     expect(drawn('snowflake')).toHaveAttribute('data-kind', 'database')
+    expect(drawn('mysql').innerHTML).toBe(postgres.innerHTML)
     expect(azureblob).toHaveAttribute('data-kind', 'storage')
     expect(azureblob.innerHTML).not.toBe(postgres.innerHTML)
     // Every file store is the same glyph.

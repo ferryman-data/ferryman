@@ -87,6 +87,7 @@ OUTCOMES: dict[str, dict[str, tuple[Any, str]]] = {
     "at_watermark": {
         "postgres": ({"MERGE": True, "APPEND": False}, "the engine's rule: >= under MERGE, > under APPEND"),
         "azuresql": ({"MERGE": True, "APPEND": False}, "the engine's rule"),
+        "mysql": ({"MERGE": True, "APPEND": False}, "the engine's rule"),
         "delta": ({"MERGE": True, "APPEND": False}, "the engine's rule, as delta-rs's predicate"),
         "files": (
             {"MERGE": False, "APPEND": False},
@@ -101,6 +102,7 @@ OUTCOMES: dict[str, dict[str, tuple[Any, str]]] = {
     "null_cursor": {
         "postgres": (True, "the engine's rule: c >= w OR c IS NULL"),
         "azuresql": (True, "the engine's rule"),
+        "mysql": (True, "the engine's rule"),
         "delta": (True, "the engine's rule"),
         "files": (None, "the cursor is a file's Last-Modified, which every file has"),
         "cosmos": (None, "the cursor is _ts, which every document has"),
@@ -110,6 +112,7 @@ OUTCOMES: dict[str, dict[str, tuple[Any, str]]] = {
     "cancel": {
         "postgres": ("call", "libpq sends the cancel on a connection of its own: the waiting query fails"),
         "azuresql": ("call", "SQLCancel on the statement the read waits in"),
+        "mysql": ("call", "KILL QUERY from a connection of its own: the waiting statement fails"),
         "delta": ("batch", "delta-rs can't be interrupted: the read stops before the next batch it hands over"),
         "files": ("call", "a file's fetch stops at its next chunk; a file already fetched is read to its end"),
         "cosmos": ("call", "the read stops at its next document; a page already requested finishes first"),
@@ -118,6 +121,7 @@ OUTCOMES: dict[str, dict[str, tuple[Any, str]]] = {
     "row_cap": {
         "postgres": ("rows", "reads in (cursor, key) order"),
         "azuresql": ("rows", "reads in (cursor, key) order"),
+        "mysql": ("rows", "reads in (cursor, key) order"),
         "delta": ("refused", "a Delta table is scanned unordered: ordering it would sort the table each run"),
         "files": ("files", "a file is read whole, in (Last-Modified, name) order"),
         "cosmos": ("refused", "a query in _ts order across partitions can't resume at a key"),
@@ -393,6 +397,127 @@ def _azuresql(request) -> Source:
         name="azuresql",
         kind=AzureSqlSource,
         connector="azuresql",
+        config=config,
+        options=None,
+        key=["id"],
+        cursor="seq",
+        row_id=lambda data: data["id"],
+        table=table,
+        put=put,
+        typed=typed,
+        changes=changes,
+        unreadable=unreadable,
+        odd=odd,
+        stall=stall,
+    )
+
+
+def _mysql(request) -> Source:
+    import pymysql
+
+    from ferryman.connectors.sources.mysql import MySqlSource
+
+    config = request.getfixturevalue("mysql_config")
+
+    def connect():
+        return pymysql.connect(**config, autocommit=True)
+
+    def run(*statements):
+        conn = connect()
+        try:
+            with conn.cursor() as cur:
+                for sql, *params in statements:
+                    cur.execute(sql, params or None)
+                return cur.fetchall()
+        finally:
+            conn.close()
+
+    def put(stream, rows):
+        for row in rows:
+            run((f"REPLACE INTO `{stream}` VALUES (%s, %s, %s)", *row))
+
+    def table(rows):
+        stream = f"t_{uuid.uuid4().hex[:10]}"
+        run((f"CREATE TABLE `{stream}` (id int PRIMARY KEY, name varchar(20), seq int)",))
+        put(stream, rows)
+        return stream
+
+    def typed():
+        run(
+            (
+                "CREATE TABLE typed (id int PRIMARY KEY, name varchar(50), amount decimal(12,2), ratio double, "
+                "flag tinyint(1), born date, at timestamp(6) NULL, doc json, bin varbinary(16), tm time(6), "
+                "local datetime(3), small smallint, big bigint, huge bigint unsigned, real_ float, bits bit(10), "
+                "kind enum('x', 'y'), tags set('p', 'q'), yr year, body text, pic blob, code char(5), fixed binary(4))",
+            ),
+            (
+                "INSERT INTO typed VALUES (1, 'a', 12.50, 0.25, 1, '2026-01-02', '2026-01-02 03:04:05.123456', "
+                "'{\"a\": 1.0}', x'00ff', '03:04:05.123456', '2026-01-02 03:04:05.123', 7, 9000000000, "
+                "18446744073709551615, 0.5, b'101', 'y', 'p,q', 2026, 'hello', x'0102', 'ab', x'01')",
+            ),
+        )
+        return "typed"
+
+    def changes():
+        run(
+            ("CREATE TABLE c (id int PRIMARY KEY, name varchar(20))",),
+            ("INSERT INTO c VALUES (1, 'a'), (2, 'b'), (3, 'c')",),
+        )
+        return Changes(
+            strategy=ReadStrategy.CDC,
+            config=config,
+            stream="c",
+            apply=lambda: run(
+                ("INSERT INTO c VALUES (4, 'd')",),
+                ("UPDATE c SET name = 'bb' WHERE id = 2",),
+                ("DELETE FROM c WHERE id = 1",),
+                ("UPDATE c SET id = 5 WHERE id = 3",),
+            ),
+            current=lambda: dict(run(("SELECT id, name FROM c",))),
+        )
+
+    def odd():
+        q = "`" + ODD_TABLE + "`"
+        names = ", ".join(f"`{c}` varchar(20)" for c in ODD_COLUMNS)
+        run((f"CREATE TABLE {q} (id int PRIMARY KEY, {names}, `{ODD_CURSOR}` int)",))
+
+        def put_odd(stream, rows):
+            for id_, name, at in rows:
+                run((f"INSERT INTO {q} VALUES (%s, %s, %s, %s, %s)", id_, name, name, name, at))
+
+        return ODD_TABLE, put_odd, ODD_CURSOR
+
+    def stall(stream):
+        # Another session holds the table: the read waits for its metadata lock.
+        conn = connect()
+        conn.cursor().execute(f"LOCK TABLES `{stream}` WRITE")
+
+        def release():
+            conn.cursor().execute("UNLOCK TABLES")
+            conn.close()
+
+        def waiting():
+            [(n,)] = run(
+                ("SELECT COUNT(*) FROM information_schema.processlist WHERE state = 'Waiting for table metadata lock'",)
+            )
+            return n > 0
+
+        return release, lambda timeout: _until(waiting, timeout)
+
+    def unreadable(value):
+        # A view whose conversion fails on one row: the read, not Ferryman, meets the value.
+        stream = f"v_{uuid.uuid4().hex[:10]}"
+        run(
+            (f"CREATE TABLE `{stream}_raw` (id int PRIMARY KEY, n varchar(50))",),
+            (f"INSERT INTO `{stream}_raw` VALUES (1, '1'), (2, %s)", value),
+            (f"CREATE VIEW `{stream}` AS SELECT id, CAST(n AS JSON) AS n FROM `{stream}_raw`",),
+        )
+        return stream, None
+
+    return Source(
+        name="mysql",
+        kind=MySqlSource,
+        connector="mysql",
         config=config,
         options=None,
         key=["id"],
@@ -706,6 +831,7 @@ for _outcomes in OUTCOMES.values():
 ADAPTERS = {
     "postgres": _postgres,
     "azuresql": _azuresql,
+    "mysql": _mysql,
     "delta": _delta,
     "files": _files,
     "s3files": _s3files,
@@ -1063,6 +1189,7 @@ def test_every_source_is_in_this_suite():
     covered = {
         "postgres": ["postgres"],
         "azuresql": ["azuresql"],
+        "mysql": ["mysql"],
         "azureblob": ["delta", "files"],
         "azurecosmos": ["cosmos"],
         "s3": ["s3files"],
