@@ -280,6 +280,64 @@ def azurite():
         container.stop()
 
 
+MINIO_KEY_ID, MINIO_KEY_SECRET, MINIO_REGION = (
+    "AKIAIOSFODNN7EXAMPLE",
+    "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+    "eu-west-1",
+)
+
+
+@pytest.fixture(scope="session")
+def minio():
+    # An S3 server that isn't ours, for the S3 connector's own requests (test_s3_minio.py): MinIO
+    # works out each request's Signature Version 4 itself, where s3_fake.FakeS3 checks one with
+    # the signer that made it. MinIO's own images left Docker Hub in 2025; this is the last
+    # release as Bitnami built it, kept under bitnamilegacy.
+    try:
+        from testcontainers.core.container import DockerContainer
+    except ImportError:
+        unavailable("DOCKER", "testcontainers not installed")
+    try:
+        container = (
+            DockerContainer("bitnamilegacy/minio:2025.4.22")
+            .with_env("MINIO_ROOT_USER", MINIO_KEY_ID)
+            .with_env("MINIO_ROOT_PASSWORD", MINIO_KEY_SECRET)
+            .with_env("MINIO_REGION", MINIO_REGION)
+            .with_exposed_ports(9000)
+        )
+        container.start()
+    except Exception as exc:
+        unavailable("DOCKER", f"MinIO container unavailable (is Docker running?): {exc}", broken=True)
+    try:
+        import botocore.session
+        from botocore.config import Config
+
+        host, port = container.get_container_host_ip(), int(container.get_exposed_port(9000))
+
+        def client(service="s3", key_id=MINIO_KEY_ID, secret=MINIO_KEY_SECRET):
+            return botocore.session.Session().create_client(
+                service,
+                region_name=MINIO_REGION,
+                endpoint_url=f"http://{host}:{port}",
+                aws_access_key_id=key_id,
+                aws_secret_access_key=secret,
+                config=Config(s3={"addressing_style": "path"}, retries={"max_attempts": 1}),
+            )
+
+        deadline = time.monotonic() + 60
+        while True:
+            try:
+                client().list_buckets()
+                break
+            except Exception as exc:
+                if time.monotonic() > deadline:
+                    unavailable("DOCKER", f"MinIO did not start within a minute: {exc}", broken=True)
+                time.sleep(0.5)
+        yield SimpleNamespace(host=host, port=port, client=client)
+    finally:
+        container.stop()
+
+
 def _blob():
     from ferryman.connectors.object_store import StoredFile
 
