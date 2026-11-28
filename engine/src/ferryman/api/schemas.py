@@ -1174,6 +1174,9 @@ class JobRunOut(BaseModel):
     queued_at: str | None
     completed_at: str | None
     error_message: str | None
+    # Whether the caller may use every connection the run acts through, by the steps it was
+    # queued with: canceling it needs that.
+    usable: bool = True
     steps: list[JobRunStepOut]
 
 

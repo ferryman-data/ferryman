@@ -189,18 +189,31 @@ def connections_of_run(session, tenant_id, run_id) -> set[uuid.UUID]:
     run = session.get(JobRun, run_id)
     if run is None or run.tenant_id != tenant_id:
         return set()
-    used = {uuid.UUID(step["connection_id"]) for step in run.steps if step["kind"] == _SQL}
-    pipeline_ids = [uuid.UUID(step["pipeline_id"]) for step in run.steps if step["kind"] == _PIPELINE]
-    if pipeline_ids:
-        for source, destination in session.execute(
-            sa.select(Pipeline.source_config_id, Pipeline.destination_config_id).where(
-                Pipeline.tenant_id == tenant_id, Pipeline.id.in_(pipeline_ids)
-            )
-        ):
-            used.update((source, destination))
+    used = _runs_act_through(session, tenant_id, [run])[run.id]
     if not used:
         return used
     return set(session.scalars(sa.select(Connection.id).where(Connection.id.in_(used))))
+
+
+def _runs_act_through(session, tenant_id, runs) -> dict:
+    pipeline_ids = {uuid.UUID(step["pipeline_id"]) for run in runs for step in run.steps if step["kind"] == _PIPELINE}
+    ends: dict = {}
+    if pipeline_ids:
+        for pipeline_id, source, destination in session.execute(
+            sa.select(Pipeline.id, Pipeline.source_config_id, Pipeline.destination_config_id).where(
+                Pipeline.tenant_id == tenant_id, Pipeline.id.in_(pipeline_ids)
+            )
+        ):
+            ends[str(pipeline_id)] = (source, destination)
+    out: dict = {}
+    for run in runs:
+        used = out.setdefault(run.id, set())
+        for step in run.steps:
+            if step["kind"] == _SQL:
+                used.add(uuid.UUID(step["connection_id"]))
+            else:
+                used.update(ends.get(step["pipeline_id"], ()))
+    return out
 
 
 def connections_named(session, tenant_id, steps) -> set[uuid.UUID]:
@@ -462,13 +475,20 @@ def _attempts(session, runs) -> tuple[dict, dict]:
 def _step_status(run, index: int, attempts: list[dict]) -> str:
     if attempts:
         return attempts[-1]["status"]
+    # Its attempts were purged with the pipeline's old runs (retention.purge_runs), so the job
+    # run's own row says how it went: past it, or ended on it.
     if index < run.position:
-        # Its attempts were purged with the pipeline's old runs; the job run went past it.
         return "SUCCEEDED"
+    if index == run.position and run.status in (JobRunStatus.FAILED, JobRunStatus.CANCELED):
+        return run.status.value
     return "NOT_RUN" if run.status in TERMINAL_JOB_RUN_STATUSES else "PENDING"
 
 
-def _serialize_runs(session, runs) -> list[dict]:
+def _serialize_runs(session, actor, runs) -> list[dict]:
+    # usable: whether the caller may use every connection the run acts through, by the steps it
+    # was queued with, which is what canceling it asks (connections_of_run).
+    through = _runs_act_through(session, actor.tenant_id, runs)
+    usable = usable_connections(session, actor, set().union(*through.values()))
     names = dict(session.execute(sa.select(Job.id, Job.name).where(Job.id.in_({run.job_id for run in runs}))).all())
     by_pipeline, by_position = _attempts(session, runs)
     out = []
@@ -491,14 +511,15 @@ def _serialize_runs(session, runs) -> list[dict]:
                 "queued_at": _iso(run.queued_at),
                 "completed_at": _iso(run.completed_at),
                 "error_message": run.error_message,
+                "usable": all(usable.get(str(c), True) for c in through[run.id]),
                 "steps": steps,
             }
         )
     return out
 
 
-def list_runs(session, tenant_id, job_id, limit=DEFAULT_LIMIT, offset=0) -> dict:
-    _job(session, tenant_id, job_id)
+def list_runs(session, actor, job_id, limit=DEFAULT_LIMIT, offset=0) -> dict:
+    _job(session, actor.tenant_id, job_id)
     limit, offset = page(limit, offset)
     total = session.scalar(sa.select(sa.func.count()).select_from(JobRun).where(JobRun.job_id == job_id))
     runs = session.scalars(
@@ -508,7 +529,7 @@ def list_runs(session, tenant_id, job_id, limit=DEFAULT_LIMIT, offset=0) -> dict
         .limit(limit)
         .offset(offset)
     ).all()
-    return {"items": _serialize_runs(session, runs), "total": total or 0}
+    return {"items": _serialize_runs(session, actor, runs), "total": total or 0}
 
 
 def _run(session, tenant_id, run_id) -> JobRun:
@@ -518,15 +539,19 @@ def _run(session, tenant_id, run_id) -> JobRun:
     return run
 
 
-def get_run(session, tenant_id, run_id) -> dict:
-    return _serialize_runs(session, [_run(session, tenant_id, run_id)])[0]
+def get_run(session, actor, run_id) -> dict:
+    return _serialize_runs(session, actor, [_run(session, actor.tenant_id, run_id)])[0]
 
 
-def trigger_run(session, tenant_id, job_id) -> dict:
+def trigger_run(session, actor, job_id) -> dict:
     # Locked so two requests serialize; the one-running-run index is what holds against the
     # scheduler. A paused job still runs when asked, as a paused pipeline does.
-    row = _job(session, tenant_id, job_id, lock=True)
-    run_id = jobs.queue_run(session, row)
+    # The read first is more than the friendly answer: an insert beside a run the scheduler is
+    # ending would wait on that run's row while holding the job's, and the scheduler, holding the
+    # run's, waits on the job's to record its alert (jobs._alert). A read waits on nothing.
+    row = _job(session, actor.tenant_id, job_id, lock=True)
+    going = session.scalar(sa.select(JobRun.id).where(JobRun.job_id == row.id, JobRun.status == JobRunStatus.RUNNING))
+    run_id = None if going is not None else jobs.queue_run(session, row)
     if run_id is None:
         session.rollback()
         raise HTTPException(status_code=409, detail="A run of this job is already in progress")
@@ -539,13 +564,13 @@ def trigger_run(session, tenant_id, job_id) -> dict:
     except Exception:
         log.exception("Job run %s: could not start its first step", run_id)
         session.rollback()
-    return get_run(session, tenant_id, run_id)
+    return get_run(session, actor, run_id)
 
 
-def cancel_run(session, tenant_id, run_id, actor) -> dict:
-    _run(session, tenant_id, run_id)
+def cancel_run(session, actor, run_id) -> dict:
+    _run(session, actor.tenant_id, run_id)
     if not jobs.cancel_run(session, run_id, f"Canceled by {actor.label}", Settings().stale_claim_threshold_seconds):
         session.rollback()
         raise HTTPException(status_code=409, detail="The job run has already finished")
     session.commit()
-    return get_run(session, tenant_id, run_id)
+    return get_run(session, actor, run_id)

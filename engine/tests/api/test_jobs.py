@@ -1,13 +1,17 @@
 import uuid
+from types import SimpleNamespace
 
 import pytest
 import sqlalchemy as sa
+from fastapi import HTTPException
 from sqlalchemy.orm import Session
 from tests.api.conftest import login
 
+from ferryman.api import jobs as svc
+from ferryman.db.base import Base
 from ferryman.db.models.audit import AuditEvent
 from ferryman.db.models.connection import Connection
-from ferryman.db.models.job import JobRun, SqlStepRun
+from ferryman.db.models.job import Job, JobRun, SqlStepRun
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.tenant import Tenant
@@ -15,6 +19,7 @@ from ferryman.enums import (
     ConnectionStatus,
     DeleteStrategy,
     JobRunStatus,
+    JobStatus,
     PipelineStatus,
     ReadStrategy,
     RunStatus,
@@ -539,6 +544,11 @@ def test_canceling_a_run_needs_the_connections_of_the_steps_it_was_queued_with(
     client = new_client()
     login(client, member)
 
+    # The job's own steps are ones the member may use; the run's are not, and each says so.
+    assert client.get(f"/jobs/{job['id']}").json()["usable"] is True
+    assert client.get(f"/job-runs/{run['id']}").json()["usable"] is False
+    assert client.get(f"/jobs/{job['id']}/runs").json()["items"][0]["usable"] is False
+    assert admin.get(f"/job-runs/{run['id']}").json()["usable"] is True
     assert client.post(f"/job-runs/{run['id']}/cancel").status_code == 403
     assert admin.post(f"/job-runs/{run['id']}/cancel").status_code == 200
 
@@ -561,3 +571,63 @@ def test_a_failed_step_of_a_job_run_that_ended_promises_no_retry(client, user, s
         s.get(JobRun, uuid.UUID(run["id"])).status = JobRunStatus.FAILED
         s.commit()
     assert client.get(f"/runs/{step_id}").json()["retry"] is None
+
+
+@pytest.mark.parametrize("ended", [JobRunStatus.FAILED, JobRunStatus.CANCELED])
+def test_the_step_a_run_ended_on_keeps_its_status_once_its_attempts_are_purged(client, user, seeded, api_engine, ended):
+    login(client, user)
+    job = _create(client, seeded)
+    run = client.post(f"/jobs/{job['id']}/runs").json()
+    with Session(api_engine) as s:
+        s.get(JobRun, uuid.UUID(run["id"])).status = ended
+        s.execute(sa.delete(PipelineRun).where(PipelineRun.job_run_id == uuid.UUID(run["id"])))
+        s.commit()
+
+    steps = client.get(f"/job-runs/{run['id']}").json()["steps"]
+    assert [step["status"] for step in steps] == [ended.value, "NOT_RUN", "NOT_RUN"]
+    assert steps[0]["attempts"] == []
+
+
+def test_a_trigger_beside_a_run_the_scheduler_is_ending_answers_without_waiting(live_pg):
+    # On Postgres, where the locks are real: the scheduler has ended the run and not committed.
+    # An insert of another run would wait on that row with the job's locked, which the scheduler
+    # needs for its alert.
+    url = sa.URL.create(
+        "postgresql+psycopg2",
+        username=live_pg["user"],
+        password=live_pg["password"],
+        host=live_pg["host"],
+        port=live_pg["port"],
+        database=live_pg["dbname"],
+    )
+    engine = sa.create_engine(url)
+    try:
+        Base.metadata.create_all(engine)
+        tenant_id, job_id, run_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+        with Session(engine) as s:
+            s.add(Tenant(id=tenant_id, name="acme"))
+            s.flush()
+            s.add(
+                Job(
+                    id=job_id,
+                    tenant_id=tenant_id,
+                    name="nightly",
+                    schedule_type=ScheduleType.MANUAL,
+                    schedule_config={},
+                    status=JobStatus.ACTIVE,
+                )
+            )
+            s.flush()
+            s.add(
+                JobRun(id=run_id, tenant_id=tenant_id, job_id=job_id, status=JobRunStatus.RUNNING, steps=[], position=0)
+            )
+            s.commit()
+        with Session(engine) as scheduler, Session(engine) as api:
+            scheduler.execute(sa.update(JobRun).where(JobRun.id == run_id).values(status=JobRunStatus.FAILED))
+            api.execute(sa.text("SET lock_timeout = '2s'"))
+            with pytest.raises(HTTPException) as refused:
+                svc.trigger_run(api, SimpleNamespace(tenant_id=tenant_id), job_id)
+            assert refused.value.status_code == 409
+            scheduler.rollback()
+    finally:
+        engine.dispose()

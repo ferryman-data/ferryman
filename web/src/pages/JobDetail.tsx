@@ -219,7 +219,7 @@ function JobPage({ id }: { id: string | undefined }) {
           runs={runs}
           error={errors.runs ?? null}
           refreshing={runs !== null && answered !== asking}
-          onCanceled={canOn('jobs:operate') ? () => void refresh() : undefined}
+          onCanceled={() => void refresh()}
         />
         <Pagination
           page={page}
@@ -243,7 +243,7 @@ function JobRunsTable({
   runs: JobRun[] | null
   error: string | null
   refreshing: boolean
-  onCanceled?: () => void
+  onCanceled: () => void
 }) {
   const [open, setOpen] = useState<string | null>(null)
   const [canceling, setCanceling] = useState<JobRun | null>(null)
@@ -256,7 +256,7 @@ function JobRunsTable({
     try {
       await api.cancelJobRun(run.id)
       setCanceling(null)
-      onCanceled?.()
+      onCanceled()
     } catch (e) {
       setCancelError(e instanceof Error ? e.message : 'Cancel failed')
     } finally {
@@ -283,7 +283,7 @@ function JobRunsTable({
                 run={r}
                 isOpen={open === r.id}
                 onToggle={() => setOpen(open === r.id ? null : r.id)}
-                onCancel={onCanceled && jobRunActive(r) ? () => setCanceling(r) : undefined}
+                onCancel={jobRunActive(r) ? () => setCanceling(r) : undefined}
               />
             ))}
             {listStatus(runs, error) === 'loading' && <SkeletonRows />}
@@ -324,6 +324,9 @@ function JobRunRows({
   onToggle: () => void
   onCancel?: () => void
 }) {
+  // By the run's own `usable` (the steps it was queued with), which is what the API asks to
+  // cancel it; its job's may differ once the job is edited.
+  const canOn = useCanOn(r)
   return (
     <>
       <tr className="clickable" onClick={onToggle}>
@@ -368,7 +371,7 @@ function JobRunRows({
                   job run {r.id} · queued {exactWhen(r.queued_at)}
                   {r.completed_at && ` · ended ${exactWhen(r.completed_at)}`}
                 </div>
-                {onCancel && (
+                {onCancel && canOn('jobs:operate') && (
                   <div>
                     <button type="button" className="danger" onClick={onCancel}>
                       Cancel run

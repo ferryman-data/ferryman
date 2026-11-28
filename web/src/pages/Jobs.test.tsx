@@ -307,6 +307,20 @@ describe("A job's page", () => {
     await waitFor(() => expect(cancel).toHaveBeenCalledWith('r1'))
   })
 
+  it("offers Cancel by the run's own connections, whatever the job's are now", async () => {
+    const running = (usable: boolean) =>
+      jobRun({ status: 'RUNNING', current_step: 1, completed_at: null, error_message: null, usable })
+    stub({ usable: false }, [running(true)])
+    const { unmount } = wrap(<JobDetail />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Running', expanded: false }))
+    expect(screen.getByRole('button', { name: 'Cancel run' })).toBeInTheDocument()
+    unmount()
+    stub({ usable: true }, [running(false)])
+    wrap(<JobDetail />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Running', expanded: false }))
+    expect(screen.queryByRole('button', { name: 'Cancel run' })).toBeNull()
+  })
+
   it('shows a job that could not be read as an error, under its section', async () => {
     vi.spyOn(api, 'getJob').mockRejectedValue(new Error('Job not found'))
     vi.spyOn(api, 'listJobRuns').mockRejectedValue(new Error('Job not found'))

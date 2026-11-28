@@ -546,6 +546,9 @@ export interface JobRun {
   queued_at: string | null
   completed_at: string | null
   error_message: string | null
+  // Whether the caller may use every connection the run acts through, by the steps it was
+  // queued with.
+  usable?: boolean
   steps: JobRunStep[]
 }
 
