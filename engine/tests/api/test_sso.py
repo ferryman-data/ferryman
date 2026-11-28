@@ -8,7 +8,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import jwt
 import pytest
-from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from tests.api.conftest import login
@@ -436,3 +436,41 @@ def test_the_access_log_keeps_every_other_query():
     line = _access_line("/runs?status=FAILED")
     assert line == '10.0.0.1:5 - "GET /runs?status=FAILED HTTP/1.1" 303'
     assert _access_line("/auth/sso/start?next=%2Fruns").endswith('/auth/sso/start?next=%2Fruns HTTP/1.1" 303')
+
+
+def _without_alg(idp) -> None:
+    # As Microsoft Entra publishes its keys: no `alg` on any of them.
+    idp.jwks = {"keys": [{k: v for k, v in key.items() if k != "alg"} for key in idp.jwks["keys"]]}
+
+
+@pytest.mark.parametrize("algorithm", ["RS256", "RS384", "RS512", "PS256", "PS384", "PS512"])
+def test_an_rsa_key_that_names_no_algorithm_verifies_whichever_the_token_names(sso_client, idp, user, algorithm):
+    _without_alg(idp)
+    idp.algorithm = algorithm
+    assert _finish(sso_client, idp).headers["location"] == f"{PUBLIC_URL}/"
+    assert sso_client.get("/me").status_code == 200
+
+
+def test_a_key_that_names_its_algorithm_is_held_to_it(sso_client, idp, user):
+    idp.algorithm = "PS256"
+    assert _refused(_finish(sso_client, idp)) == "failed"
+
+
+@pytest.mark.parametrize(
+    "tamper",
+    [
+        lambda idp: setattr(idp, "signing_key", _other_key()),
+        lambda idp: (setattr(idp, "algorithm", "HS256"), setattr(idp, "signing_key", CLIENT_SECRET.encode() * 3)),
+        lambda idp: (
+            setattr(idp, "algorithm", "ES256"),
+            setattr(idp, "signing_key", ec.generate_private_key(ec.SECP256R1())),
+        ),
+    ],
+    ids=["another key", "hs256", "another kind of key"],
+)
+def test_an_rsa_key_that_names_no_algorithm_still_refuses_what_it_did_not_sign(sso_client, idp, user, tamper):
+    _without_alg(idp)
+    query = _start(sso_client, idp)
+    tamper(idp)
+    assert _refused(_callback(sso_client, code="the-code", state=query["state"])) == "failed"
+    assert sso_client.get("/me").status_code == 401
