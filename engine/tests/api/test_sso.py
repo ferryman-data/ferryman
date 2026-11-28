@@ -1,8 +1,11 @@
 import base64
 import hashlib
+import io
 import json
 import logging
 import time
+import urllib.error
+from email.message import Message
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
@@ -474,3 +477,33 @@ def test_an_rsa_key_that_names_no_algorithm_still_refuses_what_it_did_not_sign(s
     tamper(idp)
     assert _refused(_callback(sso_client, code="the-code", state=query["state"])) == "failed"
     assert sso_client.get("/me").status_code == 401
+
+
+def _reason(log) -> str:
+    return str(log.warning.call_args.args[2])
+
+
+def test_the_log_names_the_provider_s_error_code_and_nothing_else_it_sent(sso_client, idp, user):
+    query = _start(sso_client, idp)
+    with patch.object(sso, "log") as log:
+        _callback(sso_client, error="unauthorized_client", error_description="secret words", state=query["state"])
+    assert "(unauthorized_client)" in _reason(log) and "secret words" not in _reason(log)
+    query = _start(sso_client, idp)
+    with patch.object(sso, "log") as log:
+        _callback(sso_client, error="made up\nby the address", state=query["state"])
+    assert "made up" not in _reason(log)
+
+
+@pytest.mark.parametrize(
+    ("body", "named"),
+    [
+        (b'{"error": "invalid_grant", "error_description": "Code the-code not valid"}', "invalid_grant"),
+        (b'{"error": "the-code"}', None),
+        (b'{"error": ["invalid_grant"]}', None),
+        (b"<html>Bad Gateway</html>", None),
+        (b"[]", None),
+    ],
+)
+def test_a_refused_request_s_error_code_is_read_only_when_it_is_one_of_the_standard_s(body, named):
+    error = urllib.error.HTTPError("https://id.example.com/token", 400, "Bad Request", Message(), io.BytesIO(body))
+    assert sso._error_code(error) == named

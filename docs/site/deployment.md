@@ -137,7 +137,7 @@ Use the issuer of your own tenant or organization, never one shared by every cus
 
 **Logs.** The provider sends the browser back to `/api/auth/sso/callback` with a sign-in code and a state in the address. Each works only once, and neither can sign anyone in without the browser's own session cookie and the client secret. They are still sign-in values. The API and the web image both leave them out of their access logs, and record that request by its path alone. A proxy of your own in front of the web image records the whole address unless you tell it otherwise. If that log is widely read, leave the query of that path out of it.
 
-**What the API needs to reach.** The API reads the provider's discovery document and signing keys, and exchanges the sign-in code. It does all of this over HTTPS, from the API to the provider. When a sign-in fails, the browser returns to the sign-in page with a short explanation. The reason is in the API's log, as a warning that starts "single sign-on ended in no session".
+**What the API needs to reach.** The API reads the provider's discovery document and signing keys, and exchanges the sign-in code. It does all of this over HTTPS, from the API to the provider. When a sign-in fails, the browser returns to the sign-in page with a short explanation. The reason is in the API's log, as a warning that starts "single sign-on ended in no session". When the provider refused, the warning has the provider's error code, such as `unauthorized_client` or `invalid_grant`: a wrong client secret and a redirect URI the provider doesn't have registered both show up there.
 
 ## Health probes
 
