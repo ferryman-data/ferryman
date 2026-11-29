@@ -658,6 +658,8 @@ describe("A job run's page", () => {
     const steps = within(screen.getByRole('list', { name: 'Steps' })).getAllByRole('listitem')
     expect(steps[0]).toHaveTextContent('Left out')
     expect(screen.getByText('1 of 2 succeeded')).toBeInTheDocument()
+    // The heading counts what succeeded too, never the step left out.
+    expect(screen.getByText('1 step succeeded')).toBeInTheDocument()
   })
 
   it('says what a held step waits on, and since when the run has waited', async () => {

@@ -32,6 +32,7 @@ export default function Overview() {
   const [error, setErrorFor, errors] = useErrorSlots()
   const beginRunsRequest = useLatestRequest()
   const beginStatsRequest = useLatestRequest()
+  const beginJobsRequest = useLatestRequest()
 
   const loadRuns = useCallback(() => {
     if (!canRuns) return Promise.resolve()
@@ -63,8 +64,25 @@ export default function Overview() {
     return Promise.all([runsAnswered, statsAnswered])
   }, [canRuns, beginRunsRequest, beginStatsRequest, setErrorFor])
 
+  // The jobs that need attention change as their runs do, so they are read again with the runs.
+  const loadJobs = useCallback(() => {
+    if (!canJobs) return Promise.resolve()
+    const isCurrent = beginJobsRequest()
+    return api
+      .listJobs()
+      .then((j) => {
+        if (!isCurrent()) return
+        setJobs(j)
+        setErrorFor('jobs', null)
+      })
+      .catch((e) => {
+        if (isCurrent()) setErrorFor('jobs', loadFailed('jobs', e))
+      })
+  }, [canJobs, beginJobsRequest, setErrorFor])
+  const reload = useCallback(() => Promise.all([loadRuns(), loadJobs()]), [loadRuns, loadJobs])
+
   useEffect(() => {
-    loadRuns()
+    reload()
     if (canPipelines)
       api
         .listPipelines()
@@ -75,17 +93,14 @@ export default function Overview() {
         .listConnections()
         .then(setConnections)
         .catch((e) => setErrorFor('connections', loadFailed('connections', e)))
-    if (canJobs)
-      api
-        .listJobs()
-        .then(setJobs)
-        .catch((e) => setErrorFor('jobs', loadFailed('jobs', e)))
-  }, [loadRuns, canPipelines, canConnections, canJobs, setErrorFor])
+  }, [reload, canPipelines, canConnections, setErrorFor])
 
-  // Follow a queued or running run without a reload; stops once none is in flight.
+  // Follow a queued or running run, a job's too (one of SQL alone has no pipeline run), without
+  // a reload; stops once none is in flight.
   usePolling(
-    loadRuns,
-    (fetchedRuns ?? []).some((r) => isActive(r.status)),
+    reload,
+    (fetchedRuns ?? []).some((r) => isActive(r.status)) ||
+      (jobs ?? []).some((j) => j.last_run?.status === 'RUNNING'),
   )
 
   const attention = jobsNeedingAttention(jobs ?? [])
@@ -109,6 +124,7 @@ export default function Overview() {
   // as the user may see and take it.
   const fresh =
     fetchedRuns?.length === 0 &&
+    attention.length === 0 &&
     (!canPipelines || fetchedPipelines?.length === 0) &&
     (!canConnections || connections !== null)
   const noConnections = connections?.length === 0
@@ -216,7 +232,7 @@ export default function Overview() {
           <div className="list-card">
             <div className="table-filters">
               <div className="list-actions">
-                <RefreshButton what="recent runs" onRefresh={loadRuns} />
+                <RefreshButton what="recent runs" onRefresh={reload} />
               </div>
             </div>
             <RunsTable

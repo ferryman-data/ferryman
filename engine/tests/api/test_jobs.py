@@ -970,6 +970,39 @@ def test_a_run_is_not_retried_once_the_jobs_steps_are_other_steps(client, user, 
     assert "steps have changed" in refused.json()["detail"]
 
 
+def test_a_run_is_not_retried_once_two_sql_steps_have_changed_places(client, user, seeded):
+    # Both are SQL with no pipeline: only their names tell them apart, and a retry at the old
+    # position would run the one that had succeeded.
+    login(client, user)
+    steps = [_sql(seeded, "SELECT 1", name="first"), _sql(seeded, "SELECT 2", name="second")]
+    job = client.post("/jobs", json={"name": "sql", "steps": steps}).json()
+    run = client.post(f"/jobs/{job['id']}/runs").json()
+    client.post(f"/job-runs/{run['id']}/cancel")
+    assert client.patch(f"/jobs/{job['id']}", json={"steps": steps[::-1]}).status_code == 200
+
+    assert client.get(f"/job-runs/{run['id']}").json()["can_retry"] is False
+    assert client.post(f"/job-runs/{run['id']}/retry").status_code == 409
+
+
+def test_a_step_left_out_of_a_retry_waits_on_nothing(client, user, seeded, api_engine):
+    login(client, user)
+    job = _create(client, seeded, steps=_beside(seeded))
+    run = client.post(f"/jobs/{job['id']}/runs").json()
+    with Session(api_engine) as s:
+        s.execute(sa.update(SqlStepRun).values(status=RunStatus.SUCCEEDED))
+        s.commit()
+    _fail_at(api_engine, run, seeded["customers"])
+    again = client.post(f"/job-runs/{run['id']}/retry").json()
+    with Session(api_engine) as s:
+        s.execute(
+            sa.update(Pipeline).where(Pipeline.id == uuid.UUID(seeded["orders"])).values(status=PipelineStatus.PAUSED)
+        )
+        s.commit()
+
+    steps = client.get(f"/job-runs/{again['id']}").json()["steps"]
+    assert [(s["status"], s["waiting_on"]) for s in steps if s["status"] == "SKIPPED"] == [("SKIPPED", None)] * 2
+
+
 def test_only_a_jobs_latest_run_is_retried(client, user, seeded):
     login(client, user)
     job = _create(client, seeded)

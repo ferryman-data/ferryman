@@ -600,23 +600,25 @@ _RETRIED = (JobRunStatus.FAILED, JobRunStatus.CANCELED)
 
 def _same_shape(then: list[dict], now: list[dict]) -> bool:
     # Whether a run's copy of the steps and the job's steps now are the same steps in the same
-    # order and groups: a step's position then is its position now. A SQL step's text and
-    # connection may differ, which is the fix a retry is for.
+    # order and groups: a step's position then is its position now. A SQL step is told by its
+    # name, the one thing of it a fix leaves alone: its text and connection may differ, which is
+    # the fix a retry is for, and two SQL steps that changed places are not the same steps.
     return len(then) == len(now) and all(
         a["kind"] == b["kind"]
         and bool(a.get("with_previous")) == bool(b.get("with_previous"))
         and a.get("pipeline_id") == b.get("pipeline_id")
+        and a.get("name") == b.get("name")
         for a, b in zip(then, now, strict=True)
     )
 
 
-def _retry_problem(session, run) -> str | None:
+def _retry_problem(session, run, latest: dict | None = None) -> str | None:
     # Why a run can't be retried from the step it stopped at; None when it can. Only a job's
     # latest run: after a newer one, the steps before the failed one are no longer the load the
-    # rest would follow.
+    # rest would follow. `latest`: its job's latest run, when the caller has read it already.
     if run.status not in _RETRIED:
         return "Only a job run that failed or was canceled can be retried"
-    newest = _latest_runs(session, [run.job_id]).get(run.job_id)
+    newest = (latest if latest is not None else _latest_runs(session, [run.job_id])).get(run.job_id)
     if newest is None or newest.id != run.id:
         return "The job has run since. Run it from a step instead."
     if not _same_shape(run.steps, jobs.snapshot(session, run.job_id)):
@@ -635,7 +637,12 @@ def _run_places(session, tenant_id, runs) -> dict:
 
 
 def _retryable(session, runs) -> set[uuid.UUID]:
-    return {run.id for run in runs if run.status in _RETRIED and _retry_problem(session, run) is None}
+    # One read of each job's latest run for the page: only that run can be retried.
+    ended = [run for run in runs if run.status in _RETRIED]
+    if not ended:
+        return set()
+    latest = _latest_runs(session, list({run.job_id for run in ended}))
+    return {run.id for run in ended if _retry_problem(session, run, latest) is None}
 
 
 def _serialize_runs(session, actor, runs) -> list[dict]:
@@ -663,7 +670,12 @@ def _serialize_runs(session, actor, runs) -> list[dict]:
                         {**a, "error_message": None, "error_hidden": a["error_message"] is not None} for a in attempts
                     ]
             status = _step_status(run, index, attempts)
-            current = run.status == JobRunStatus.RUNNING and index in jobs.group_at(run.steps, run.position)
+            # A step left out is not one the run is on: it waits on nothing.
+            current = (
+                run.status == JobRunStatus.RUNNING
+                and status != "SKIPPED"
+                and index in jobs.group_at(run.steps, run.position)
+            )
             if current and status == RunStatus.SUCCEEDED.value and step["kind"] == _PIPELINE:
                 # A capped run that stopped at its cap: the step is still going until a run has
                 # read to the end (jobs.owed).

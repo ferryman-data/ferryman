@@ -109,6 +109,8 @@ function JobRunPage({ jobId, runId }: { jobId: string | undefined; runId: string
   const active = jobRunActive(run)
   const stoppedAt = run.steps.findIndex((s) => s.status === 'FAILED' || s.status === 'CONFIG_ERROR')
   const began = run.start_step ?? 1
+  // A run from a step leaves steps out, so what succeeded is counted, never the run's length.
+  const done = run.steps.filter((s) => s.status === 'SUCCEEDED').length
   return (
     <div>
       <div className="page-head">
@@ -123,9 +125,7 @@ function JobRunPage({ jobId, runId }: { jobId: string | undefined; runId: string
           <span className="subtitle">
             <span className={shown.className}>{shown.label}</span>
             <span className="muted small">
-              {progressText(run) ??
-                run.error_message ??
-                `${run.steps.length} ${run.steps.length === 1 ? 'step' : 'steps'} succeeded`}
+              {progressText(run) ?? run.error_message ?? `${done} ${done === 1 ? 'step' : 'steps'} succeeded`}
             </span>
           </span>
         </div>
@@ -179,7 +179,7 @@ function JobRunPage({ jobId, runId }: { jobId: string | undefined; runId: string
             {formatBetween(run.queued_at, run.completed_at ?? new Date().toISOString())}
           </Figure>
           <Figure name="Steps">
-            {run.steps.filter((s) => s.status === 'SUCCEEDED').length} of {run.steps.length} succeeded
+            {done} of {run.steps.length} succeeded
           </Figure>
           {(began > 1 || run.retry_of) && (
             <Figure name="Began at" note={run.retry_of ? undefined : 'started from a step'}>

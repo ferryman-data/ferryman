@@ -128,6 +128,19 @@ describe('Overview metrics', () => {
     expect(screen.queryByRole('link', { name: 'fine' })).toBeNull()
   })
 
+  it('names a failing job of SQL alone, though nothing else has been set up or run', async () => {
+    vi.spyOn(api, 'listRuns').mockResolvedValue({ items: [], total: 0 })
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([])
+    vi.spyOn(api, 'listConnections').mockResolvedValue([])
+    const last = { id: 'r1', status: 'FAILED', queued_at: null, completed_at: null }
+    vi.spyOn(api, 'listJobs').mockResolvedValue([
+      { id: 'j1', name: 'nightly', failing_since: '2026-08-08T10:00:00Z', last_run: last },
+    ] as Job[])
+    render(<Overview />, { wrapper: MemoryRouter })
+    expect(await screen.findByText('A job needs attention')).toBeInTheDocument()
+    expect(screen.queryByText('Nothing to monitor yet')).toBeNull()
+  })
+
   it('asks for no jobs of a role that may not view them', async () => {
     signInAs(['runs:view'])
     vi.spyOn(api, 'listRuns').mockResolvedValue({ items: [run()], total: 1 })
@@ -266,5 +279,26 @@ describe('Overview follows a run in flight', () => {
 
     await tick(15000)
     expect(list).toHaveBeenCalledTimes(2)
+  })
+
+  it('reads the jobs again while a job run is going, one of SQL alone too', async () => {
+    vi.spyOn(api, 'listRuns').mockResolvedValue({ items: [run()], total: 1 })
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([])
+    const last = { id: 'r1', status: 'RUNNING', queued_at: null, completed_at: null }
+    const job = { id: 'j1', name: 'nightly', last_run: last }
+    const jobs = vi
+      .spyOn(api, 'listJobs')
+      .mockResolvedValueOnce([job] as Job[])
+      .mockResolvedValue([
+        { ...job, failing_since: '2026-08-08T10:00:00Z', last_run: { ...last, status: 'FAILED' } },
+      ] as Job[])
+    render(<Overview />, { wrapper: MemoryRouter })
+    await waitFor(() => expect(jobs).toHaveBeenCalledTimes(1))
+    expect(screen.queryByText('A job needs attention')).toBeNull()
+
+    await tick(3000)
+    expect(await screen.findByText('A job needs attention')).toBeInTheDocument()
+    await tick(15000)
+    expect(jobs).toHaveBeenCalledTimes(2)
   })
 })

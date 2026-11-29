@@ -101,17 +101,20 @@ def retry_after(pipeline, last_run) -> UpcomingRun | None:
     return UpcomingRun(at=failed_at + timedelta(seconds=delay), attempt=last_run.attempt + 1, kind="retry")
 
 
+def left_more(last_run) -> bool:
+    # Whether a successful run stopped at its cap: it keeps where it stopped in its checkpoint.
+    return last_run.status == RunStatus.SUCCEEDED and (last_run.checkpoint_data or {}).get("resume") is not None
+
+
 def stopped_at_cap(pipeline, last_run) -> bool:
-    # Whether a successful run left more to read: a capped run that stopped at its cap keeps where
-    # it stopped in its checkpoint, and the next run carries on from there. Not with a restart
-    # pending: that run reads from elsewhere, and was asked for at once or on the schedule. Nor
-    # from a run before the pipeline last moved: the next run won't read its checkpoint
-    # (checkpoints.since_move).
+    # Whether a capped run that stopped at its cap is followed at once by one that carries on
+    # from there. Not with a restart pending: that run reads from elsewhere, and was asked for at
+    # once or on the schedule. Nor from a run before the pipeline last moved: the next run won't
+    # read its checkpoint (checkpoints.since_move).
     moved_at = _as_utc(pipeline.moved_at)
     return (
         pipeline.restart_id is None
-        and last_run.status == RunStatus.SUCCEEDED
-        and (last_run.checkpoint_data or {}).get("resume") is not None
+        and left_more(last_run)
         and (moved_at is None or _as_utc(last_run.queued_at) >= moved_at)
     )
 

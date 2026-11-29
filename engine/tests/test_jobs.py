@@ -797,6 +797,56 @@ def test_a_capped_pipeline_step_is_run_until_it_has_read_to_the_end(session, ten
     assert len(session.scalars(sa.select(SqlStepRun)).all()) == 1
 
 
+def test_a_capped_step_is_not_over_on_a_part_though_a_restart_is_pending(session, tenant, two, dest_config):
+    # The scheduler's own pass leaves such a run to the restart, but a job's step is not done on
+    # a part: the SQL after it would run on half a load.
+    orders, _ = two
+    run = advance(session, start(session, make_job(session, tenant, [orders, sql_step(dest_config)])))
+    first = runs_of(session, orders)[0]
+    first.checkpoint_data = {"cursor_value": "5", "resume": {"cursor": "5", "key": [5]}}
+    end(session, first, RunStatus.SUCCEEDED)
+    orders.restart_id = uuid.uuid4()
+    session.commit()
+
+    run = advance(session, run)
+    assert run.position == 0
+    assert session.scalars(sa.select(SqlStepRun)).all() == []
+    assert sorted(r.status.value for r in runs_of(session, orders)) == ["QUEUED", "SUCCEEDED"]
+
+
+def test_a_held_step_beside_one_still_running_is_no_wait_on_a_person(session, tenant, two):
+    orders, customers = two
+    customers.status = PipelineStatus.PAUSED
+    session.commit()
+    run = advance(session, start(session, make_job(session, tenant, two, beside={1})))
+    assert run.waiting_since is None
+
+    end(session, runs_of(session, orders)[0], RunStatus.SUCCEEDED)
+    assert advance(session, run).waiting_since is not None
+
+
+def test_a_waiting_alert_that_could_not_be_recorded_is_tried_again(session, tenant, two, channel, monkeypatch):
+    two[0].status = PipelineStatus.PAUSED
+    session.commit()
+    run = advance(session, start(session, make_job(session, tenant, two)))
+    run.waiting_since = datetime.now(timezone.utc) - timedelta(hours=2)
+    session.commit()
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("no room")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(jobs.alerts, "enqueue", broken)
+        jobs.advance(session, run.id, 3600)
+        session.commit()
+    session.refresh(run)
+    assert run.waiting_alert_at is None and events(session) == []
+
+    jobs.advance(session, run.id, 3600)
+    session.commit()
+    assert events(session) == ["job_waiting"]
+
+
 def test_a_job_run_that_waits_on_a_paused_pipeline_alerts_once_after_the_set_time(session, tenant, two, channel):
     orders, _ = two
     orders.status = PipelineStatus.PAUSED

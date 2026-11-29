@@ -67,7 +67,8 @@ function RunStep({
           <span className="muted small">Not part of this run: it began at a later step.</span>
         )}
         {step.attempts.map((a) => (
-          <div key={a.attempt} className="job-attempt">
+          // A capped step's parts are each attempt 1, so its run is what tells them apart.
+          <div key={a.run_id ?? a.attempt} className="job-attempt">
             <span className="muted small">
               {step.attempts.length > 1 &&
                 `Attempt ${a.attempt}: ${stepStatusLabel(a.status).toLowerCase()} · `}

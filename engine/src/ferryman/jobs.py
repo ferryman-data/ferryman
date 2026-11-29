@@ -30,7 +30,7 @@ from ferryman.enums import (
     ScheduleType,
 )
 from ferryman.run_limits import hold
-from ferryman.scheduler.evaluator import next_run_time, retry_after, stopped_at_cap, upcoming_run
+from ferryman.scheduler.evaluator import left_more, next_run_time, retry_after, upcoming_run
 
 # A job (#213) is an ordered list of steps. A job run works through the copy of them it was queued
 # with, a group at a time: a step alone, or the steps marked to run beside it (group_at). A
@@ -273,8 +273,11 @@ def advance(session: Session, run_id: uuid.UUID, waiting_alert_seconds: int = 0)
             else:
                 outcomes.append((index, _sql_step(session, run, index, step)))
         if any(outcome == _WAIT or isinstance(outcome, _Held) for _, outcome in outcomes):
+            # Waiting on a person only when nothing of the group is still going: a step that
+            # runs, or waits out a retry, will move the job run on by itself.
+            going = any(outcome == _WAIT for _, outcome in outcomes)
             held = [(index, outcome) for index, outcome in outcomes if isinstance(outcome, _Held)]
-            _note_waiting(session, run, held, waiting_alert_seconds)
+            _note_waiting(session, run, [] if going else held, waiting_alert_seconds)
             break
         ended = [(index, outcome) for index, outcome in outcomes if isinstance(outcome, _Ended)]
         if ended:
@@ -321,18 +324,21 @@ def _note_waiting(session: Session, run: JobRun, held: list, alert_seconds: int)
         return
     if (now - _as_utc(run.waiting_since)).total_seconds() < alert_seconds:
         return
-    raised = session.execute(
-        sa.update(JobRun)
-        .where(*mine, JobRun.waiting_alert_at.is_(None))
-        .values(waiting_alert_at=now)
-        .execution_options(synchronize_session=False)
-    )
     job = session.get(Job, run.job_id)
-    if rows_changed(raised) != 1 or job is None:
+    if job is None:
         return
-    # Inside a savepoint, as _finish's alert is: a fault in alerting never stops the job run.
+    # Inside a savepoint, as _finish's alert is: a fault in alerting never stops the job run. The
+    # guard is in it too, so an alert that could not be recorded is tried again on the next tick.
     try:
         with session.begin_nested():
+            raised = session.execute(
+                sa.update(JobRun)
+                .where(*mine, JobRun.waiting_alert_at.is_(None))
+                .values(waiting_alert_at=now)
+                .execution_options(synchronize_session=False)
+            )
+            if rows_changed(raised) != 1:
+                return
             index, first = held[0]
             detail = {
                 "job": {"id": str(job.id), "name": job.name},
@@ -418,7 +424,9 @@ def _held_by_connection(session: Session, name: str, pipeline: Pipeline):
 
 
 def owed(pipeline: Pipeline, last: PipelineRun | None) -> tuple[int, datetime | None] | None:
-    # The attempt a step is still owed, and when: its first; the next part of a capped read; the
+    # The attempt a step is still owed, and when: its first; the next part of a capped read, a
+    # restart or a move pending or not (the run that follows reads from wherever that puts it,
+    # and the step is not over on a part); the
     # attempt a pause, an edit, a restart or a move canceled while it was queued (CancelCause),
     # again and at once; its pipeline's own retry, by the scheduler's one rule, after its backoff.
     # This job run queues each, so that none is queued for a job run that has ended. None: the
@@ -426,7 +434,7 @@ def owed(pipeline: Pipeline, last: PipelineRun | None) -> tuple[int, datetime | 
     if last is None:
         return 1, None
     if last.status == RunStatus.SUCCEEDED:
-        return (1, None) if stopped_at_cap(pipeline, last) else None
+        return (1, None) if left_more(last) else None
     if last.status == RunStatus.CANCELED:
         return (last.attempt, None) if last.cancel_cause in _OWED else None
     retry = retry_after(pipeline, last)
