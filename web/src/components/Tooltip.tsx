@@ -244,17 +244,20 @@ export function FullText({
 }) {
   const anchor = useRef<HTMLElement>(null)
   const { show, hideSoon, close, node } = useBubble(anchor, text)
+  const focused = useRef(false)
   return (
     <>
       {cloneElement(children, {
         ref: anchor,
+        // A bubble opened by focus stays the focus's, as Tooltip's does: the pointer crossing it
+        // doesn't take it over and close it on the way out.
         onMouseEnter: () => {
           children.props.onMouseEnter?.()
-          if (anchor.current && isCut(anchor.current)) show()
+          if (anchor.current && isCut(anchor.current)) show(focused.current ? 'focus' : 'pointer')
         },
         onMouseLeave: () => {
           children.props.onMouseLeave?.()
-          hideSoon()
+          if (!focused.current) hideSoon()
         },
         // A child that takes the keyboard's focus itself (a link, a button) shows it then too: a
         // cut name is otherwise the pointer's alone. One that takes none never gets these.
@@ -266,10 +269,13 @@ export function FullText({
           } catch {
             // No :focus-visible to ask: show it.
           }
-          if (seen && anchor.current && isCut(anchor.current)) show('focus')
+          if (!(seen && anchor.current && isCut(anchor.current))) return
+          focused.current = true
+          show('focus')
         },
         onBlur: (e: ReactFocusEvent<HTMLElement>) => {
           children.props.onBlur?.(e)
+          focused.current = false
           close()
         },
       })}

@@ -66,6 +66,8 @@ export default function FlowDiagram<T extends { key: string }>({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- size is two numbers, compared as such
     [columns, lines, size.card, size.gap, cardHeight, keepOrder],
   )
+  // Each card by its key, found once per set of columns rather than searched for on every render.
+  const cards = useMemo(() => new Map(columns.flatMap((column) => column.map((n) => [n.key, n]))), [columns])
   const lit = useMemo(
     () => (active ? reach(lines, active, follow === 'path') : null),
     [lines, active, follow],
@@ -77,14 +79,14 @@ export default function FlowDiagram<T extends { key: string }>({
         className={`flow-canvas${lit ? ' following' : ''}`}
         style={{ width: layout.width, height: layout.height + HEAD }}
       >
-        {columns.map((column, i) => (
+        {columns.map((_, i) => (
           <div key={heads[i]}>
             <h3 className="flow-head" id={`${markers}-head-${i}`} style={{ left: layout.columns[i] }}>
               {heads[i]}
             </h3>
             <ul aria-labelledby={`${markers}-head-${i}`}>
               {layout.order[i].map((key) => {
-                const n = column.find((c) => c.key === key)!
+                const n = cards.get(key)!
                 const at = layout.boxes.get(n.key)
                 const on = lit?.has(n.key) ?? false
                 return (
