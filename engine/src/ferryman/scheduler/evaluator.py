@@ -91,6 +91,21 @@ def retries_left(pipeline, last_run) -> bool:
     return last_run is not None and last_run.status == RunStatus.FAILED and last_run.attempt <= pipeline.max_retries
 
 
+def stopped_at_cap(pipeline, last_run) -> bool:
+    # Whether a successful run left more to read: a capped run that stopped at its cap keeps where
+    # it stopped in its checkpoint, and the next run carries on from there. Not with a restart
+    # pending: that run reads from elsewhere, and was asked for at once or on the schedule. Nor
+    # from a run before the pipeline last moved: the next run won't read its checkpoint
+    # (checkpoints.since_move).
+    moved_at = _as_utc(pipeline.moved_at)
+    return (
+        pipeline.restart_id is None
+        and last_run.status == RunStatus.SUCCEEDED
+        and (last_run.checkpoint_data or {}).get("resume") is not None
+        and (moved_at is None or _as_utc(last_run.queued_at) >= moved_at)
+    )
+
+
 def upcoming_run(pipeline, last_run) -> UpcomingRun | None:
     # The one rule for what the scheduler queues next, read by both of its passes and by the
     # API's "next run": a second copy would drift, and a wrong prediction is worse than none.
@@ -106,22 +121,11 @@ def upcoming_run(pipeline, last_run) -> UpcomingRun | None:
         delay = pipeline.retry_delay_seconds * (2 ** (last_run.attempt - 1))
         return UpcomingRun(at=failed_at + timedelta(seconds=delay), attempt=last_run.attempt + 1, kind="retry")
 
-    # A capped run that stopped at its cap left where it stopped in its checkpoint: the next one
-    # carries on at once, whatever the schedule, MANUAL included, until a run reads to the end.
-    # Anchored on that run's end, so every scheduler computes the same slot. Not with a restart
-    # pending: that run reads from elsewhere, and was asked for at once or on the schedule. Nor
-    # from a run before the pipeline last moved: the next run won't read its checkpoint
-    # (checkpoints.since_move). Nor after a job's step (#213): the step is that one run, and the
-    # job's next run carries on.
-    moved_at = _as_utc(pipeline.moved_at)
-    if (
-        last_run is not None
-        and last_run.job_run_id is None
-        and pipeline.restart_id is None
-        and last_run.status == RunStatus.SUCCEEDED
-        and (last_run.checkpoint_data or {}).get("resume") is not None
-        and (moved_at is None or _as_utc(last_run.queued_at) >= moved_at)
-    ):
+    # A capped run that stopped at its cap is followed at once, whatever the schedule, MANUAL
+    # included, until a run reads to the end. Anchored on that run's end, so every scheduler
+    # computes the same slot. Not after a job's step (#213): its job run queues what follows
+    # (jobs._pipeline_step), so that none is queued for a job run that has ended.
+    if last_run is not None and last_run.job_run_id is None and stopped_at_cap(pipeline, last_run):
         return UpcomingRun(at=_as_utc(last_run.completed_at or last_run.queued_at), attempt=1, kind="continue")
 
     if pipeline.schedule_type == ScheduleType.MANUAL:

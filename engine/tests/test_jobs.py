@@ -703,3 +703,29 @@ def test_a_disabled_pipeline_beside_other_steps_still_fails_the_job_once_they_fi
     end(session, runs_of(session, orders)[0], RunStatus.SUCCEEDED)
     advance(session, run)
     assert (run.status, run.error_message) == (JobRunStatus.FAILED, "Step 2 (customers): the pipeline is disabled.")
+
+
+def test_a_capped_pipeline_step_is_run_until_it_has_read_to_the_end(session, tenant, two, dest_config):
+    orders, _ = two
+    job = make_job(session, tenant, [orders, sql_step(dest_config)])
+    run = advance(session, start(session, job))
+    first = runs_of(session, orders)[0]
+    first.checkpoint_data = {"cursor_value": "5", "resume": {"cursor": "5", "key": [5]}}
+    end(session, first, RunStatus.SUCCEEDED)
+
+    run = advance(session, run)
+    parts = list(
+        session.scalars(
+            sa.select(PipelineRun).where(PipelineRun.pipeline_id == orders.id).order_by(PipelineRun.queued_at)
+        )
+    )
+    assert [p.status for p in parts] == [RunStatus.SUCCEEDED, RunStatus.QUEUED]
+    assert (parts[1].job_run_id, parts[1].attempt, parts[1].scheduled_for) == (run.id, 1, None)
+    assert run.position == 0
+    assert session.scalars(sa.select(SqlStepRun)).all() == []
+
+    parts[1].checkpoint_data = {"cursor_value": "9"}
+    end(session, parts[1], RunStatus.SUCCEEDED)
+    run = advance(session, run)
+    assert run.position == 1
+    assert len(session.scalars(sa.select(SqlStepRun)).all()) == 1

@@ -26,7 +26,7 @@ from ferryman.enums import (
     ScheduleType,
 )
 from ferryman.run_limits import hold
-from ferryman.scheduler.evaluator import next_run_time, retries_left, upcoming_run
+from ferryman.scheduler.evaluator import next_run_time, retries_left, stopped_at_cap, upcoming_run
 
 # A job (#213) is an ordered list of steps. A job run works through the copy of them it was queued
 # with, a group at a time: a step alone, or the steps marked to run beside it (group_at). A
@@ -320,6 +320,12 @@ def _pipeline_step(session: Session, run: JobRun, position: int, step: dict, bes
     if last.status in ACTIVE_RUN_STATUSES:
         return _WAIT
     if last.status == RunStatus.SUCCEEDED:
+        if stopped_at_cap(pipeline, last):
+            # A capped run that stopped at its cap: the step is done when a run has read to the
+            # end, so the step after it never works on part of the table. Queued here, as its
+            # retries are, with no slot: the scheduler leaves a job's step alone.
+            _insert_pipeline_run(session, pipeline, run.id, attempt=1, scheduled_for=None)
+            return _WAIT
         return _DONE
     if last.status == RunStatus.CANCELED:
         # A pause, an edit, a restart or Run now cancels a run that was waiting, a retry among
