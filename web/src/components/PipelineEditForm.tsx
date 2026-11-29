@@ -6,11 +6,16 @@ import {
   type Pipeline,
   type ReadOptions,
 } from '../api/client'
-import { deleteStrategyInvalidReason, writeModeInvalidReason } from '../wizard/matrix'
+import { deleteStrategyInvalidReason, noDeletesReason, writeModeInvalidReason } from '../wizard/matrix'
 import BehaviorStep from '../wizard/BehaviorStep'
 import KeyStep from '../wizard/KeyStep'
 import ReadOptionFields from '../wizard/ReadOptionFields'
-import { describeReadOptions, editableReadSchema, shownReadOptions } from '../wizard/readOptions'
+import {
+  describeReadOptions,
+  editableReadSchema,
+  readOptionProblem,
+  shownReadOptions,
+} from '../wizard/readOptions'
 import RouteLabel from './RouteLabel'
 import { writesToText } from '../lib/target'
 import ScheduleFields, { RetryFields, RunTimeoutField } from './ScheduleFields'
@@ -161,7 +166,8 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   )
   // Stable without a memo: the catalog entry's own array, or the one empty array.
   const supportedRead = sourceConnector?.supported_strategies ?? NO_STRATEGIES
-  const readSchema = savedReadOptions ? sourceConnector?.read_schema : undefined
+  // A pipeline saved with no read settings (through the API) still has the ones it may change.
+  const readSchema = sourceConnector?.read_schema ?? undefined
   const editableRead = readSchema ? editableReadSchema(readSchema) : null
   const readValues = readSchema
     ? shownReadOptions(readSchema, { ...savedReadOptions, ...readOptionsEdit })
@@ -188,6 +194,8 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   const deleteReason = (d: string) => {
     if (destConnector && !destConnector.supported_delete_strategies?.includes(d))
       return `destination doesn't support ${d}`
+    const noDeletes = noDeletesReason(d, readStrategy, sourceConnector)
+    if (noDeletes) return noDeletes
     return options ? deleteStrategyInvalidReason(d, readStrategy, writeMode, options.constraints) : null
   }
 
@@ -209,9 +217,9 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
       if (ok) setDeleteStrategy(ok.value)
     }
     // destConnector is a dependency because it only exists once the connector catalog has
-    // loaded, which can be after the options.
+    // loaded, which can be after the options; sourceConnector too.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [readStrategy, writeMode, options, destConnector])
+  }, [readStrategy, writeMode, options, destConnector, sourceConnector])
 
   const togglePk = (col: string) =>
     setPrimaryKey((pk) => (pk.includes(col) ? pk.filter((c) => c !== col) : [...pk, col]))
@@ -273,6 +281,8 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
     const del = deleteReason(deleteStrategy)
     if (del) return `Pick another delete handling: ${del}.`
     if (primaryKey.length === 0) return 'Pick at least one primary-key column.'
+    const readSetting = editableRead ? readOptionProblem(editableRead, readValues) : null
+    if (readSetting) return readSetting
     if (scheduleType === 'TIME_OF_DAY' && timedProblem(timed)) return timedProblem(timed)
     return retryProblem(maxRetries, retryDelaySeconds)
   }
@@ -282,7 +292,9 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   const readConfig = () => {
     const config: Record<string, unknown> = {}
     if (readStrategy === 'INCREMENTAL') config.cursor_column = cursor
-    if (Object.keys(readOptionsEdit).length > 0) config.options = readOptionsEdit
+    // A number's box left blank is not an edit: the pipeline keeps the value it has.
+    const edited = Object.fromEntries(Object.entries(readOptionsEdit).filter(([, value]) => value !== ''))
+    if (Object.keys(edited).length > 0) config.options = edited
     if (columnsSent) config.columns = columnsSent
     return Object.keys(config).length > 0 ? config : null
   }

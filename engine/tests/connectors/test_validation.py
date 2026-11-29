@@ -30,8 +30,10 @@ def _pipeline(read_strategy, write_mode, delete_strategy, primary_key_columns=("
     )
 
 
-def _source(strategies):
-    return SimpleNamespace(supported_strategies=strategies)
+def _source(strategies, deletes=True):
+    return SimpleNamespace(
+        supported_strategies=strategies, change_read_deletes=deletes, display_name="Azure Cosmos DB", name="x"
+    )
 
 
 def _dest(write_modes, delete_strategies):
@@ -184,6 +186,17 @@ def test_hard_delete_allowed_for_cdc():
         _source([ReadStrategy.CDC]),
         _dest([WriteMode.MERGE], [DeleteStrategy.HARD_DELETE]),
     )
+
+
+@pytest.mark.parametrize("delete", [DeleteStrategy.HARD_DELETE, DeleteStrategy.SOFT_DELETE])
+def test_a_change_read_that_carries_no_deletes_takes_only_ignore(delete):
+    source = _source([ReadStrategy.CDC, ReadStrategy.FULL_LOAD], deletes=False)
+    destination = _dest([WriteMode.MERGE], list(DeleteStrategy))
+    with pytest.raises(PipelineConfigError, match="its changes never include a delete"):
+        validate_capabilities(_pipeline(ReadStrategy.CDC, WriteMode.MERGE, delete), source, destination)
+    validate_capabilities(_pipeline(ReadStrategy.CDC, WriteMode.MERGE, DeleteStrategy.IGNORE), source, destination)
+    # Its full load still does: a whole snapshot shows what is gone.
+    validate_capabilities(_pipeline(ReadStrategy.FULL_LOAD, WriteMode.MERGE, delete), source, destination)
 
 
 def test_postgres_destination_declares_delete_strategies():

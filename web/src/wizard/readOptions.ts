@@ -24,12 +24,31 @@ export function readOptionFields(schema: ReadSchema, shown: ReadOptions): [strin
   return Object.entries(schema.properties ?? {}).filter(([, prop]) => shownFor(prop, shown))
 }
 
+// Whether what was typed into a whole number's field is one, within the field's bounds.
+export function integerFits(prop: JsonSchemaProp, typed: string): boolean {
+  const number = Number(typed)
+  return (
+    typed.trim() !== '' &&
+    Number.isInteger(number) &&
+    (prop.minimum === undefined || number >= prop.minimum) &&
+    (prop.maximum === undefined || number <= prop.maximum)
+  )
+}
+
 // What a shown setting still needs, as the wizard's blocker says it; null when they are complete.
 export function readOptionProblem(schema: ReadSchema, shown: ReadOptions): string | null {
   for (const [key, prop] of readOptionFields(schema, shown)) {
     const name = (prop.title ?? key).toLowerCase()
     if (prop.enum && shown[key] === undefined) return `Pick a ${name}.`
     if (prop.minLength && !shown[key]) return `Enter a ${name}.`
+    // Left blank it is the source's default, or what the pipeline already has.
+    if (prop.type === 'integer' && shown[key] !== undefined && !Number.isInteger(shown[key])) {
+      const range =
+        prop.minimum !== undefined && prop.maximum !== undefined
+          ? ` from ${prop.minimum.toLocaleString('en-US')} to ${prop.maximum.toLocaleString('en-US')}`
+          : ''
+      return `Give ${name} a whole number${range}.`
+    }
   }
   return null
 }
@@ -52,7 +71,13 @@ export function describeReadOptions(schema: ReadSchema, options: ReadOptions, wi
     .map(([key, prop]) => {
       const value = options[key]
       const text =
-        typeof value === 'boolean' ? (value ? 'yes' : 'no') : (prop['x-enum-titles']?.[value] ?? value)
+        typeof value === 'boolean'
+          ? value
+            ? 'yes'
+            : 'no'
+          : typeof value === 'number'
+            ? value.toLocaleString('en-US')
+            : (prop['x-enum-titles']?.[value] ?? value)
       return `${prop.title ?? key}: ${text}`
     })
     .join(' · ')

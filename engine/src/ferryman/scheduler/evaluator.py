@@ -87,6 +87,10 @@ class UpcomingRun:
     kind: str
 
 
+def retries_left(pipeline, last_run) -> bool:
+    return last_run is not None and last_run.status == RunStatus.FAILED and last_run.attempt <= pipeline.max_retries
+
+
 def upcoming_run(pipeline, last_run) -> UpcomingRun | None:
     # The one rule for what the scheduler queues next, read by both of its passes and by the
     # API's "next run": a second copy would drift, and a wrong prediction is worse than none.
@@ -97,7 +101,7 @@ def upcoming_run(pipeline, last_run) -> UpcomingRun | None:
     # failure (not on now) so every scheduler computes the same slot, and also for MANUAL
     # pipelines. The scheduled pass must leave it alone: with the SLA already breached it used
     # to queue attempt 1 at once, so backoff and max_retries never applied.
-    if last_run is not None and last_run.status == RunStatus.FAILED and last_run.attempt <= pipeline.max_retries:
+    if retries_left(pipeline, last_run):
         failed_at = _as_utc(last_run.completed_at or last_run.queued_at)
         delay = pipeline.retry_delay_seconds * (2 ** (last_run.attempt - 1))
         return UpcomingRun(at=failed_at + timedelta(seconds=delay), attempt=last_run.attempt + 1, kind="retry")

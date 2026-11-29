@@ -420,6 +420,52 @@ describe('PipelineEditForm', () => {
     expect(api.streamSchema).toHaveBeenCalledTimes(1)
   })
 
+  // Cosmos DB's documents per request: a number an existing pipeline may change.
+  it('offers a number setting to a pipeline saved with none, and never sends it blank', async () => {
+    stubCatalog()
+    vi.spyOn(api, 'catalogConnectors').mockResolvedValue([
+      {
+        name: 'postgres',
+        display_name: 'PostgreSQL',
+        role: 'source',
+        config_schema: {},
+        read_schema: {
+          properties: {
+            page_size: {
+              type: 'integer',
+              title: 'Documents per request',
+              minimum: 1,
+              maximum: 1000,
+              default: 1000,
+              'x-editable': true,
+            },
+          },
+        },
+      },
+    ])
+    const update = vi.spyOn(api, 'updatePipeline').mockResolvedValue(pipeline())
+    renderForm(pipeline({ read_strategy: 'FULL_LOAD', read_config: null }))
+    const field = await screen.findByRole('spinbutton', { name: 'Documents per request' })
+    expect(field).toHaveValue(1000)
+    const save = screen.getByText('Save changes') as HTMLButtonElement
+
+    fireEvent.change(field, { target: { value: '5000' } })
+    await waitFor(() => expect(save.disabled).toBe(true))
+    expect(screen.getByText('Give documents per request a whole number from 1 to 1,000.')).toBeInTheDocument()
+
+    // Blank keeps what the pipeline has: nothing is sent for it.
+    fireEvent.change(field, { target: { value: '' } })
+    await waitFor(() => expect(save.disabled).toBe(false))
+    fireEvent.click(save)
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1))
+    expect(update.mock.calls[0][1].read_config).toBeNull()
+
+    fireEvent.change(field, { target: { value: '250' } })
+    fireEvent.click(save)
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(2))
+    expect(update.mock.calls[1][1].read_config).toEqual({ options: { page_size: 250 } })
+  })
+
   it('still lets unrelated edits save when the source schema cannot be read', async () => {
     // Blocking on an unloaded schema would stop renaming a pipeline whose source is down.
     stubCatalog()

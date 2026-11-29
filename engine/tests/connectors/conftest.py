@@ -280,6 +280,48 @@ def azurite():
         container.stop()
 
 
+# The emulator's fixed account key, which Microsoft publishes: it opens nothing but an emulator.
+COSMOS_EMULATOR_KEY = "C2y6yDjf5/R+ob0N8A7Cgv30VRDJIWEHLM+4QDU5DE2nQ9nDuVTqobD4b8mGGyPMbIZnqyMsEcaGQy67XIw/Jw=="
+# The Linux emulator's tag moves, so the image is named by its digest too.
+_COSMOS_EMULATOR = (
+    "mcr.microsoft.com/cosmosdb/linux/azure-cosmos-emulator:vnext-preview"
+    "@sha256:c274ac17c19a5f74dbadbc99f259bc49a8640a03f6789f54d7f76cbfc33ff6b6"
+)
+
+
+@pytest.fixture(scope="session")
+def cosmos_emulator():
+    # Cosmos DB's emulator, for the Cosmos DB source's own requests (test_azure_cosmos_emulator.py):
+    # the change feed and a container's usage as Microsoft's code answers them, where
+    # test_azure_cosmos.py's FakeClient answers as the connector expects. Yields its URL.
+    try:
+        from testcontainers.core.container import DockerContainer
+    except ImportError:
+        unavailable("DOCKER", "testcontainers not installed")
+    try:
+        container = DockerContainer(_COSMOS_EMULATOR).with_command("--protocol http").with_exposed_ports(8081)
+        container.start()
+    except Exception as exc:
+        unavailable("DOCKER", f"Cosmos DB emulator unavailable (is Docker running?): {exc}", broken=True)
+    try:
+        from azure.cosmos import CosmosClient
+
+        url = f"http://{container.get_container_host_ip()}:{container.get_exposed_port(8081)}/"
+        deadline = time.monotonic() + 120
+        while True:
+            try:
+                with CosmosClient(url, COSMOS_EMULATOR_KEY, enable_endpoint_discovery=False) as client:
+                    list(client.list_databases())
+                break
+            except Exception as exc:
+                if time.monotonic() > deadline:
+                    unavailable("DOCKER", f"Cosmos DB emulator didn't answer: {exc}", broken=True)
+                time.sleep(1)
+        yield url
+    finally:
+        container.stop()
+
+
 MINIO_KEY_ID, MINIO_KEY_SECRET, MINIO_REGION = (
     "AKIAIOSFODNN7EXAMPLE",
     "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",

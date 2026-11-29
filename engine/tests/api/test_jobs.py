@@ -631,3 +631,56 @@ def test_a_trigger_beside_a_run_the_scheduler_is_ending_answers_without_waiting(
             scheduler.rollback()
     finally:
         engine.dispose()
+
+
+def _beside(seeded):
+    steps = _body(seeded)["steps"]
+    return [steps[0], {**steps[1], "with_previous": True}, {**steps[2], "with_previous": True}]
+
+
+def test_steps_are_kept_beside_the_one_before_them_and_start_together(client, user, seeded):
+    login(client, user)
+    job = _create(client, seeded, steps=_beside(seeded))
+    assert [s["with_previous"] for s in job["steps"]] == [False, True, True]
+
+    run = client.post(f"/jobs/{job['id']}/runs").json()
+    assert run["current_step"] == 1
+    assert [(s["with_previous"], s["status"]) for s in run["steps"]] == [
+        (False, "QUEUED"),
+        (True, "QUEUED"),
+        (True, "QUEUED"),
+    ]
+
+    apart = client.patch(f"/jobs/{job['id']}", json={"steps": _body(seeded)["steps"]})
+    assert [s["with_previous"] for s in apart.json()["steps"]] == [False, False, False]
+
+
+def test_the_first_step_has_none_to_run_beside(client, user, seeded):
+    login(client, user)
+    steps = _body(seeded)["steps"]
+    r = client.post("/jobs", json={"name": "j", "steps": [{**steps[0], "with_previous": True}, steps[1]]})
+    assert (r.status_code, r.json()["detail"]) == (400, "The first step has no step before it to run beside")
+
+
+def test_a_member_joins_and_parts_steps_whose_sql_someone_else_wrote(new_client, user, member, seeded):
+    admin = new_client()
+    login(admin, user)
+    job = _create(admin, seeded)
+
+    client = new_client()
+    login(client, member)
+    joined = client.patch(f"/jobs/{job['id']}", json={"steps": _beside(seeded)})
+    assert joined.status_code == 200, joined.text
+
+
+def test_steps_side_by_side_share_how_the_run_ended_once_their_attempts_are_purged(client, user, seeded, api_engine):
+    login(client, user)
+    job = _create(client, seeded, steps=[*_beside(seeded)[:2], _sql(seeded)])
+    run = client.post(f"/jobs/{job['id']}/runs").json()
+    with Session(api_engine) as s:
+        s.get(JobRun, uuid.UUID(run["id"])).status = JobRunStatus.FAILED
+        s.execute(sa.delete(PipelineRun).where(PipelineRun.job_run_id == uuid.UUID(run["id"])))
+        s.commit()
+
+    steps = client.get(f"/job-runs/{run['id']}").json()["steps"]
+    assert [step["status"] for step in steps] == ["FAILED", "FAILED", "NOT_RUN"]

@@ -18,7 +18,10 @@
   - If the rows left to read are an exact multiple of the cap, the backfill's last run reads nothing.
   - A run that must fill a rebuilt column ([when the source's columns change](./connectors.md#when-source-columns-change)) reads the whole table, uncapped.
 - **Jobs:**
-  - Steps run one at a time, in order. A job has no steps that run side by side, and no step that runs only when another fails.
+  - Steps run in order, and only neighboring steps can run side by side. A job has no step that waits for two separate branches, and no step that runs only when another fails.
+  - Steps that run side by side are not limited in number by the job. A connection's limit on runs at once still holds for the pipelines among them, which then wait their turn; a SQL step doesn't count against it.
+  - When one of the steps running side by side fails, the others are not stopped. One that fails with retries left is still retried.
+  - A job run that waits at a paused pipeline among steps running side by side waits until the pipeline is resumed or the run is canceled, and sends no alert while it does. A scheduled job starts no new run in that time. A disabled pipeline there fails the job run, but only once the steps beside it have finished.
   - A job moves to its next step on the scheduler's tick, so a few seconds pass between one step ending and the next starting.
   - A pipeline is a step of one job at most, and only while its schedule is Manual.
   - A failed job run doesn't resume: the next run starts from the first step again.
@@ -72,8 +75,10 @@
   - Ferryman takes columns and types from a container's 1,000 newest documents. An older document with a property they don't have, or a value that doesn't fit its column's type, fails the run as a configuration error that names it. In that case, read the container with **Columns: The whole document**.
   - A run reads at the last run's `_ts` again, so the documents changed in that second are read twice (written once).
   - A run takes only documents changed a minute or more before it began, by Cosmos DB's clock. The newest minute's changes reach the destination a run later. That minute is also the only allowance for partitions whose clocks disagree. If one partition stamps `_ts` more than a minute behind another, a change could still be missed. How far apart they can be wasn't measured.
-  - Deletes reach the destination only under `FULL_LOAD`, which reads the whole container and pays the request units for it.
-  - There is no change feed (`CDC`) and no **Rows per run** cap.
+  - The two points above are `INCREMENTAL`'s. `CDC` reads the change feed from a saved place and has neither.
+  - Deletes reach the destination only under `FULL_LOAD`, which reads the whole container and pays the request units for it. `CDC` reads the change feed's latest version mode, which never reports a delete, so it takes only the delete handling `IGNORE`. The feed's other mode (all versions and deletes) isn't read.
+  - `CDC` was tested against Microsoft's Cosmos DB emulator, which has one partition range per container, and not against an Azure account. A container large enough to be split across several ranges was tested only against a stand-in.
+  - There is no **Rows per run** cap.
 - **Delta tables:** a worker or API whose environment sets `AZURE_STORAGE_ACCOUNT_KEY` (or `_ACCESS_KEY`, `_MASTER_KEY`) refuses Delta reads and writes signed with a SAS. This is because delta-rs would sign with that key instead.
 - **Data loss:** the wizard asks you to accept a column the destination holds less of before it creates the pipeline. An edit doesn't ask. If you change the key or the columns copied so that a column becomes lossy, or so that a lossy one is in the key, the pipeline's page lists it after the next run, which has already written it. Creating a pipeline through the API accepts what the request names without reading the source.
 - **Values a destination can't hold:** PostgreSQL text can't hold the character U+0000, so Ferryman drops it from text written there (`a\0b` arrives as `ab`). SQL Server, Blob Storage and Snowflake keep it. SQL Server's `float` can't hold NaN or infinity, so a row with one stops the run as a configuration error that names the column.

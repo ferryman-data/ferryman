@@ -26,13 +26,14 @@ from ferryman.enums import (
     ScheduleType,
 )
 from ferryman.run_limits import hold
-from ferryman.scheduler.evaluator import next_run_time, upcoming_run
+from ferryman.scheduler.evaluator import next_run_time, retries_left, upcoming_run
 
 # A job (#213) is an ordered list of steps. A job run works through the copy of them it was queued
-# with, one at a time: a PIPELINE step is a run of that pipeline carrying the job run's id, a SQL
-# step (#431) a sql_step_runs row a worker claims. Nothing here runs a step: `advance` reads what
-# became of the current step's latest attempt and queues what comes next, under the job run's row
-# lock, so two schedulers, or a scheduler and a cancel, never act on one job run at once.
+# with, a group at a time: a step alone, or the steps marked to run beside it (group_at). A
+# PIPELINE step is a run of that pipeline carrying the job run's id, a SQL step (#431) a
+# sql_step_runs row a worker claims. Nothing here runs a step: `advance` reads what became of each
+# current step's latest attempt and queues what comes next, under the job run's row lock, so two
+# schedulers, or a scheduler and a cancel, never act on one job run at once.
 
 log = logging.getLogger(__name__)
 
@@ -43,6 +44,15 @@ def is_unique_violation(exc: IntegrityError) -> bool:
 
 def step_label(step: dict) -> str:
     return step.get("pipeline_name") or step.get("name") or ""
+
+
+def group_at(steps: list, position: int) -> range:
+    # The steps that run side by side from `position`, a group's first step: it and every step
+    # after it marked with_previous. A step alone is a group of one.
+    end = position + 1
+    while end < len(steps) and steps[end].get("with_previous"):
+        end += 1
+    return range(position, min(end, len(steps)))
 
 
 def snapshot(session: Session, job_id: uuid.UUID) -> list[dict]:
@@ -58,21 +68,20 @@ def snapshot(session: Session, job_id: uuid.UUID) -> list[dict]:
     steps: list[dict] = []
     for step, pipeline_name, connection_name in rows:
         if step.kind == JobStepKind.PIPELINE:
-            steps.append(
-                {"kind": step.kind.value, "pipeline_id": str(step.pipeline_id), "pipeline_name": pipeline_name}
-            )
+            copied = {"kind": step.kind.value, "pipeline_id": str(step.pipeline_id), "pipeline_name": pipeline_name}
         else:
-            steps.append(
-                {
-                    "kind": step.kind.value,
-                    "name": step.name,
-                    "connection_id": str(step.connection_id),
-                    "connection_name": connection_name,
-                    "statement": step.statement,
-                    "max_retries": step.max_retries,
-                    "retry_delay_seconds": step.retry_delay_seconds,
-                }
-            )
+            copied = {
+                "kind": step.kind.value,
+                "name": step.name,
+                "connection_id": str(step.connection_id),
+                "connection_name": connection_name,
+                "statement": step.statement,
+                "max_retries": step.max_retries,
+                "retry_delay_seconds": step.retry_delay_seconds,
+            }
+        # Never on the first: a row written around the API can't make a group with no start.
+        copied["with_previous"] = bool(step.with_previous) and bool(steps)
+        steps.append(copied)
     return steps
 
 
@@ -224,17 +233,27 @@ def advance(session: Session, run_id: uuid.UUID) -> None:
     position = run.position
     steps = list(run.steps)
     while position < len(steps):
-        step = steps[position]
-        if step["kind"] == JobStepKind.PIPELINE.value:
-            outcome = _pipeline_step(session, run, position, step)
-        else:
-            outcome = _sql_step(session, run, position, step)
-        if outcome == _WAIT:
+        # Every step of the group is asked, each tick: that is what starts them together, and
+        # what queues each one's retries. The group is done when none is still going: all
+        # succeeded, or the job run ends with what the others came to, never while one runs.
+        group = group_at(steps, position)
+        outcomes = []
+        for index in group:
+            step = steps[index]
+            if step["kind"] == JobStepKind.PIPELINE.value:
+                outcomes.append((index, _pipeline_step(session, run, index, step, beside=len(group) > 1)))
+            else:
+                outcomes.append((index, _sql_step(session, run, index, step)))
+        if any(outcome == _WAIT for _, outcome in outcomes):
             break
-        if isinstance(outcome, _Ended):
-            _finish(session, run, outcome, position)
+        ended = [(index, outcome) for index, outcome in outcomes if isinstance(outcome, _Ended)]
+        if ended:
+            # The alert's step: the first that failed, which is what its text starts with.
+            failed = [index for index, outcome in ended if outcome.status == JobRunStatus.FAILED]
+            together = _together([outcome for _, outcome in ended])
+            _finish(session, run, together, position, step=(failed or [ended[0][0]])[0])
             return
-        position += 1
+        position = group.stop
     if position >= len(steps):
         _finish(session, run, _Ended(JobRunStatus.SUCCEEDED, ""), position)
         return
@@ -245,6 +264,20 @@ def advance(session: Session, run_id: uuid.UUID) -> None:
             .values(position=position)
             .execution_options(synchronize_session=False)
         )
+
+
+def _together(ended: list[_Ended]) -> _Ended:
+    # What a group's steps that didn't succeed make of the job run: failed if any of them did,
+    # canceled only when a cancel is all that happened, and each one's words.
+    if len(ended) == 1:
+        return ended[0]
+    failed = [e for e in ended if e.status == JobRunStatus.FAILED]
+    said = failed or ended
+    return _Ended(
+        JobRunStatus.FAILED if failed else JobRunStatus.CANCELED,
+        " ".join(e.message for e in ended),
+        " ".join(e.reason for e in said if e.reason),
+    )
 
 
 def _numbered(position: int, step: dict) -> str:
@@ -261,7 +294,7 @@ def _latest_pipeline_run(session: Session, run_id: uuid.UUID, pipeline_id: uuid.
     )
 
 
-def _pipeline_step(session: Session, run: JobRun, position: int, step: dict):
+def _pipeline_step(session: Session, run: JobRun, position: int, step: dict, beside: bool = False):
     name = _numbered(position, step)
     pipeline = session.get(Pipeline, uuid.UUID(step["pipeline_id"]), populate_existing=True)
     if pipeline is None:
@@ -269,6 +302,10 @@ def _pipeline_step(session: Session, run: JobRun, position: int, step: dict):
         return _Ended(JobRunStatus.FAILED, message, message)
     last = _latest_pipeline_run(session, run.id, pipeline.id)
     if last is None:
+        if beside and pipeline.status == PipelineStatus.PAUSED:
+            # Among steps that run side by side a paused pipeline holds its step, and with it the
+            # step after the group, until it is resumed: the others run, and nothing has failed.
+            return _WAIT
         if pipeline.status != PipelineStatus.ACTIVE:
             message = f"{name}: the pipeline is {pipeline.status.value.lower()}."
             return _Ended(JobRunStatus.FAILED, message, message)
@@ -290,6 +327,10 @@ def _pipeline_step(session: Session, run: JobRun, position: int, step: dict):
         plan = upcoming_run(pipeline, last)
         if plan is not None and plan.kind == "retry":
             _insert_pipeline_run(session, pipeline, run.id, attempt=plan.attempt, scheduled_for=plan.at)
+            return _WAIT
+        if beside and pipeline.status == PipelineStatus.PAUSED and retries_left(pipeline, last):
+            # Paused between attempts: held as a paused step that never started is, and retried
+            # once it is resumed.
             return _WAIT
         attempts = f"{last.attempt} {'attempt' if last.attempt == 1 else 'attempts'}"
         message = f"{name} failed after {attempts}: {reason}"
@@ -402,7 +443,9 @@ def _insert_sql_run(
     session.flush()
 
 
-def _finish(session: Session, run: JobRun, ended: _Ended, position: int) -> bool:
+def _finish(session: Session, run: JobRun, ended: _Ended, position: int, step: int | None = None) -> bool:
+    # `position` is where the job run stops, its group's first step; `step` the step that ended
+    # it, for the alert, when that is another of the group.
     now = datetime.now(timezone.utc)
     finished = session.execute(
         sa.update(JobRun)
@@ -416,7 +459,7 @@ def _finish(session: Session, run: JobRun, ended: _Ended, position: int) -> bool
     # never the job run's status.
     try:
         with session.begin_nested():
-            _alert(session, run, ended, position, now)
+            _alert(session, run, ended, position if step is None else step, now)
     except Exception:
         log.exception("Job run %s: could not record its alert", run.id)
     return True
@@ -457,17 +500,18 @@ def _alert(session: Session, run: JobRun, ended: _Ended, position: int, now: dat
 
 
 def cancel_run(session: Session, run_id: uuid.UUID, reason: str, hold_seconds: float | None) -> bool:
-    # In the caller's transaction. Ends the job run and the attempt of its step that is queued or
-    # running, as canceling that run would; a step's retry that was still to be queued is recorded
-    # canceled, so the pipeline's own retry rule finds a canceled run after the failed one and
-    # queues nothing. False: the job run had already ended.
+    # In the caller's transaction. Ends the job run and the attempt of each of its current steps
+    # that is queued or running, as canceling that run would; a step's retry that was still to be
+    # queued is recorded canceled, so the pipeline's own retry rule finds a canceled run after the
+    # failed one and queues nothing. False: the job run had already ended.
     run = _locked(session, run_id, wait=True)
     if run is None:
         return False
     now = datetime.now(timezone.utc)
-    step = run.steps[run.position] if run.position < len(run.steps) else None
-    if step is not None and step["kind"] == JobStepKind.PIPELINE.value:
-        _cancel_pipeline_step(session, run, uuid.UUID(step["pipeline_id"]), reason, now, hold_seconds)
+    for index in group_at(run.steps, run.position) if run.position < len(run.steps) else ():
+        step = run.steps[index]
+        if step["kind"] == JobStepKind.PIPELINE.value:
+            _cancel_pipeline_step(session, run, uuid.UUID(step["pipeline_id"]), reason, now, hold_seconds)
     session.execute(
         sa.update(SqlStepRun)
         .where(SqlStepRun.job_run_id == run.id, SqlStepRun.status.in_(list(SQL_STEP_ACTIVE_STATUSES)))
@@ -483,7 +527,11 @@ def _cancel_pipeline_step(
     canceled = list(
         session.scalars(
             sa.update(PipelineRun)
-            .where(PipelineRun.job_run_id == run.id, PipelineRun.status.in_(list(ACTIVE_RUN_STATUSES)))
+            .where(
+                PipelineRun.job_run_id == run.id,
+                PipelineRun.pipeline_id == pipeline_id,
+                PipelineRun.status.in_(list(ACTIVE_RUN_STATUSES)),
+            )
             .values(
                 status=RunStatus.CANCELED,
                 completed_at=now,

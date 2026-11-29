@@ -45,6 +45,19 @@ export function deleteStrategyInvalidReason(
   return null
 }
 
+// connectors/validation.py's rule for a source whose change read never carries a delete (the
+// catalog's change_read_deletes false: Cosmos DB's change feed): reading its changes, a pipeline
+// takes only IGNORE.
+export function noDeletesReason(
+  strategy: string,
+  readStrategy: string,
+  source: { display_name: string; change_read_deletes?: boolean } | undefined,
+): string | null {
+  if (source?.change_read_deletes !== false) return null
+  if (!CHANGE_READS.includes(readStrategy) || strategy === 'IGNORE') return null
+  return `${source.display_name}'s changes never include a delete`
+}
+
 // Why a hidden option is hidden, naming it once. The reasons name the option themselves
 // ("REPLACE requires read strategy FULL_LOAD", "source doesn't support CDC"), since other places
 // show them alone; beside the option's name that said it twice.

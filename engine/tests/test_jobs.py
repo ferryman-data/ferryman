@@ -48,7 +48,10 @@ def make_pipeline(session, tenant, source_config, dest_config, name, max_retries
     return p
 
 
-def make_job(session, tenant, steps, name="nightly", schedule_type=ScheduleType.MANUAL, schedule_config=None) -> Job:
+def make_job(
+    session, tenant, steps, name="nightly", schedule_type=ScheduleType.MANUAL, schedule_config=None, beside=()
+) -> Job:
+    # `beside`: the positions of the steps that run beside the step before them.
     job = Job(
         id=uuid.uuid4(),
         tenant_id=tenant.id,
@@ -60,10 +63,11 @@ def make_job(session, tenant, steps, name="nightly", schedule_type=ScheduleType.
     session.add(job)
     session.flush()
     for position, step in enumerate(steps):
+        more = {"job_id": job.id, "position": position, "with_previous": position in beside}
         if isinstance(step, Pipeline):
-            session.add(JobStep(job_id=job.id, position=position, kind=JobStepKind.PIPELINE, pipeline_id=step.id))
+            session.add(JobStep(kind=JobStepKind.PIPELINE, pipeline_id=step.id, **more))
         else:
-            session.add(JobStep(job_id=job.id, position=position, kind=JobStepKind.SQL, **step))
+            session.add(JobStep(kind=JobStepKind.SQL, **step, **more))
     session.commit()
     return job
 
@@ -158,7 +162,9 @@ def test_a_run_keeps_the_steps_it_was_queued_with(session, tenant, two):
     advance(session, run)
 
     assert run.status == JobRunStatus.SUCCEEDED
-    assert run.steps == [{"kind": "PIPELINE", "pipeline_id": str(orders.id), "pipeline_name": "orders"}]
+    assert run.steps == [
+        {"kind": "PIPELINE", "pipeline_id": str(orders.id), "pipeline_name": "orders", "with_previous": False}
+    ]
     assert runs_of(session, customers) == []
 
 
@@ -302,6 +308,7 @@ def test_a_sql_step_is_queued_for_a_worker_after_the_steps_before_it(session, te
         "statement": "REFRESH MATERIALIZED VIEW report",
         "max_retries": 0,
         "retry_delay_seconds": 60,
+        "with_previous": False,
     }
 
     end(session, runs_of(session, orders)[0], RunStatus.SUCCEEDED)
@@ -481,3 +488,197 @@ def test_a_step_whose_pipeline_is_gone_fails_the_job(session, tenant, two):
     run.steps = [{"kind": "PIPELINE", "pipeline_id": str(uuid.uuid4()), "pipeline_name": "gone"}]
     session.commit()
     assert advance(session, run).error_message == "Step 1 (gone): the pipeline no longer exists."
+
+
+@pytest.fixture
+def three(session, tenant, source_config, dest_config, two):
+    return [*two, make_pipeline(session, tenant, source_config, dest_config, "invoices")]
+
+
+def test_steps_marked_to_run_beside_the_one_before_start_together(session, tenant, three, dest_config):
+    orders, customers, invoices = three
+    job = make_job(session, tenant, [orders, customers, sql_step(dest_config), invoices], beside={1, 2})
+    run = advance(session, start(session, job))
+
+    assert [step["with_previous"] for step in run.steps] == [False, True, True, False]
+    assert [r.status for r in runs_of(session, orders) + runs_of(session, customers)] == [RunStatus.QUEUED] * 2
+    assert [(r.position, r.status) for r in sql_runs(session, run)] == [(2, RunStatus.QUEUED)]
+    assert runs_of(session, invoices) == []
+
+    # The group is done when every one of its steps is: until then the next step waits.
+    end(session, runs_of(session, orders)[0], RunStatus.SUCCEEDED)
+    end(session, sql_runs(session, run)[0], RunStatus.SUCCEEDED)
+    advance(session, run)
+    assert (run.status, run.position) == (JobRunStatus.RUNNING, 0)
+    assert runs_of(session, invoices) == []
+
+    end(session, runs_of(session, customers)[0], RunStatus.SUCCEEDED)
+    advance(session, run)
+    assert run.position == 3 and len(runs_of(session, invoices)) == 1
+
+    end(session, runs_of(session, invoices)[0], RunStatus.SUCCEEDED)
+    assert advance(session, run).status == JobRunStatus.SUCCEEDED
+
+
+def test_a_step_marked_first_in_the_table_still_runs_alone(session, tenant, two):
+    orders, customers = two
+    run = advance(session, start(session, make_job(session, tenant, two, beside={0})))
+    assert [step["with_previous"] for step in run.steps] == [False, False]
+    assert len(runs_of(session, orders)) == 1 and runs_of(session, customers) == []
+
+
+def test_a_failed_step_waits_for_the_steps_beside_it_before_the_job_fails(session, tenant, three, channel):
+    orders, customers, invoices = three
+    run = advance(session, start(session, make_job(session, tenant, three, beside={1})))
+    end(session, runs_of(session, customers)[0], RunStatus.FAILED, "boom")
+
+    advance(session, run)
+    assert run.status == JobRunStatus.RUNNING and events(session) == []
+
+    end(session, runs_of(session, orders)[0], RunStatus.SUCCEEDED)
+    advance(session, run)
+    assert (run.status, run.position) == (JobRunStatus.FAILED, 0)
+    assert run.error_message == "Step 2 (customers) failed after 1 attempt: boom"
+    assert runs_of(session, invoices) == []
+    assert session.scalar(sa.select(AlertDelivery.payload))["job_run"]["step"] == 2
+
+
+def test_a_job_run_says_each_step_of_a_group_that_failed(session, tenant, two, dest_config, channel):
+    orders, customers = two
+    job = make_job(session, tenant, [orders, customers, sql_step(dest_config)], beside={1, 2})
+    run = advance(session, start(session, job))
+    end(session, runs_of(session, orders)[0], RunStatus.CANCELED)
+    end(session, runs_of(session, customers)[0], RunStatus.FAILED, "boom")
+    end(session, sql_runs(session, run)[0], RunStatus.FAILED, "(id)=(42) is a duplicate")
+    advance(session, run)
+
+    assert run.status == JobRunStatus.FAILED
+    assert run.error_message == (
+        "Step 1 (orders): its run was canceled. Step 2 (customers) failed after 1 attempt: boom "
+        "Step 3 (build report) failed after 1 attempt: (id)=(42) is a duplicate"
+    )
+    text = session.scalar(sa.select(AlertDelivery.payload))["text"]
+    assert text == (
+        "Ferryman: job nightly failed. Step 2 (customers) failed after 1 attempt: boom "
+        "Step 3 (build report) failed. Its error is on the job run's page."
+    )
+    assert session.scalar(sa.select(AlertDelivery.payload))["job_run"]["step"] == 2
+
+
+def test_a_group_whose_only_trouble_is_a_cancel_ends_canceled(session, tenant, two, channel):
+    orders, customers = two
+    run = advance(session, start(session, make_job(session, tenant, two, beside={1})))
+    end(session, runs_of(session, orders)[0], RunStatus.CANCELED)
+    end(session, runs_of(session, customers)[0], RunStatus.SUCCEEDED)
+    advance(session, run)
+    assert (run.status, run.error_message) == (JobRunStatus.CANCELED, "Step 1 (orders): its run was canceled.")
+    assert events(session) == []
+
+
+def test_a_step_of_a_group_is_retried_while_the_others_run(session, tenant, source_config, dest_config):
+    orders = make_pipeline(session, tenant, source_config, dest_config, "orders", max_retries=1)
+    customers = make_pipeline(session, tenant, source_config, dest_config, "customers")
+    run = advance(session, start(session, make_job(session, tenant, [orders, customers], beside={1})))
+    end(session, runs_of(session, orders)[0], RunStatus.FAILED, "boom")
+
+    advance(session, run)
+    assert [(r.status, r.attempt) for r in runs_of(session, orders)] == [(RunStatus.FAILED, 1), (RunStatus.QUEUED, 2)]
+    assert len(runs_of(session, customers)) == 1
+
+    end(session, runs_of(session, orders)[1], RunStatus.SUCCEEDED)
+    end(session, runs_of(session, customers)[0], RunStatus.SUCCEEDED)
+    assert advance(session, run).status == JobRunStatus.SUCCEEDED
+
+
+def test_canceling_a_job_run_cancels_every_step_of_the_group_it_is_on(session, tenant, three, dest_config):
+    orders, customers, invoices = three
+    job = make_job(session, tenant, [orders, customers, sql_step(dest_config), invoices], beside={1, 2})
+    run = advance(session, start(session, job))
+    end(session, runs_of(session, orders)[0], RunStatus.SUCCEEDED)
+
+    assert jobs.cancel_run(session, run.id, "Canceled by Ada", hold_seconds=None) is True
+    session.commit()
+    session.refresh(run)
+
+    assert run.status == JobRunStatus.CANCELED
+    assert runs_of(session, orders)[0].status == RunStatus.SUCCEEDED
+    assert runs_of(session, customers)[0].status == RunStatus.CANCELED
+    assert sql_runs(session, run)[0].status == RunStatus.CANCELED
+    advance(session, run)
+    assert runs_of(session, invoices) == []
+
+
+def test_a_paused_pipeline_beside_other_steps_holds_the_group_until_it_is_resumed(session, tenant, three, channel):
+    orders, customers, invoices = three
+    customers.status = PipelineStatus.PAUSED
+    session.commit()
+    run = advance(session, start(session, make_job(session, tenant, three, beside={1})))
+
+    assert len(runs_of(session, orders)) == 1 and runs_of(session, customers) == []
+    end(session, runs_of(session, orders)[0], RunStatus.SUCCEEDED)
+    advance(session, run)
+    # Nothing failed and nothing moved on: the step after them waits for both.
+    assert (run.status, run.position) == (JobRunStatus.RUNNING, 0)
+    assert runs_of(session, invoices) == [] and events(session) == []
+
+    customers.status = PipelineStatus.ACTIVE
+    session.commit()
+    advance(session, run)
+    assert len(runs_of(session, customers)) == 1 and runs_of(session, invoices) == []
+    end(session, runs_of(session, customers)[0], RunStatus.SUCCEEDED)
+    advance(session, run)
+    assert run.position == 2 and len(runs_of(session, invoices)) == 1
+
+
+def test_a_pipeline_paused_between_attempts_beside_other_steps_holds_the_group(
+    session, tenant, source_config, dest_config, channel
+):
+    orders = make_pipeline(session, tenant, source_config, dest_config, "orders", max_retries=1)
+    customers = make_pipeline(session, tenant, source_config, dest_config, "customers")
+    run = advance(session, start(session, make_job(session, tenant, [orders, customers], beside={1})))
+    end(session, runs_of(session, orders)[0], RunStatus.FAILED, "boom")
+    end(session, runs_of(session, customers)[0], RunStatus.SUCCEEDED)
+    orders.status = PipelineStatus.PAUSED
+    session.commit()
+
+    advance(session, run)
+    assert run.status == JobRunStatus.RUNNING and len(runs_of(session, orders)) == 1
+    assert events(session) == []
+
+    orders.status = PipelineStatus.ACTIVE
+    session.commit()
+    advance(session, run)
+    assert [(r.status, r.attempt) for r in runs_of(session, orders)] == [(RunStatus.FAILED, 1), (RunStatus.QUEUED, 2)]
+
+
+def test_a_paused_pipeline_out_of_retries_beside_other_steps_fails_the_job(session, tenant, two):
+    orders, customers = two
+    run = advance(session, start(session, make_job(session, tenant, two, beside={1})))
+    end(session, runs_of(session, orders)[0], RunStatus.FAILED, "boom")
+    end(session, runs_of(session, customers)[0], RunStatus.SUCCEEDED)
+    orders.status = PipelineStatus.PAUSED
+    session.commit()
+    assert advance(session, run).status == JobRunStatus.FAILED
+
+
+def test_a_held_group_is_still_canceled_with_its_job_run(session, tenant, two):
+    orders, customers = two
+    customers.status = PipelineStatus.PAUSED
+    session.commit()
+    run = advance(session, start(session, make_job(session, tenant, two, beside={1})))
+    assert jobs.cancel_run(session, run.id, "Canceled by Ada", hold_seconds=None) is True
+    session.commit()
+    session.refresh(run)
+    assert run.status == JobRunStatus.CANCELED
+    assert runs_of(session, orders)[0].status == RunStatus.CANCELED and runs_of(session, customers) == []
+
+
+def test_a_disabled_pipeline_beside_other_steps_still_fails_the_job_once_they_finish(session, tenant, two):
+    orders, customers = two
+    customers.status = PipelineStatus.DISABLED
+    session.commit()
+    run = advance(session, start(session, make_job(session, tenant, two, beside={1})))
+    assert run.status == JobRunStatus.RUNNING
+    end(session, runs_of(session, orders)[0], RunStatus.SUCCEEDED)
+    advance(session, run)
+    assert (run.status, run.error_message) == (JobRunStatus.FAILED, "Step 2 (customers): the pipeline is disabled.")

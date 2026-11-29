@@ -1,6 +1,7 @@
 import base64
 import copy
 import json
+import zlib
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from types import SimpleNamespace
@@ -14,7 +15,7 @@ from ferryman.connectors.endpoints import Endpoint
 from ferryman.connectors.sources import azure_cosmos
 from ferryman.connectors.sources.azure_cosmos import AzureCosmosSource
 from ferryman.connectors.validation import apply_read_options, validate_row_cap, validate_source_stream
-from ferryman.enums import ReadStrategy, WriteMode
+from ferryman.enums import DiscoveryMode, Operation, ReadStrategy, WriteMode
 from ferryman.errors import PipelineConfigError
 
 KEY = base64.b64encode(b"account key").decode()
@@ -46,16 +47,100 @@ class FakeContainer:
         self.now_ms = [4_000_000_000_000]
         # Called after each document a read yields, as a later page is fetched: writes between pages.
         self.between_pages = None
+        # The change feed: how many partition key ranges the container has, the order its
+        # documents last changed in (their place in `documents`: a changed one is appended anew),
+        # and where the SDK leaves the continuation token after each page.
+        self.rid = f"rid-{name}"
+        # What the container's read answers of its size: the usage header, and each partition
+        # key range's statistics (None: none given, as the emulator).
+        self.reads: list[dict] = []
+        self.usage = "documentsCount=0;documentsSize=0;collectionSize=0"
+        # What the container's read and the clock query say they were charged (None: nothing).
+        self.read_charge: str | None = None
+        self.clock_charge: str | None = None
+        self.statistics: list | None = None
+        self.ranges = 1
+        self.feed_calls: list[dict] = []
+        # The max_item_count each read asked for, and how many feed requests were charged.
+        self.page_sizes: list = []
+        self.feed_requests = 0
+        self.between_feed_pages = None
+        self.client_connection = SimpleNamespace(last_response_headers={})
+        self._lsns: dict[int, int] = {}
+        self._lsn = 0
 
-    def read(self):
+    def read(self, populate_partition_key_range_statistics=None, populate_quota_info=None, response_hook=None):
+        self.reads.append({"statistics": populate_partition_key_range_statistics, "quota": populate_quota_info})
         if self.refuse is not None:
             raise self.refuse
-        return {"id": self.name, "partitionKey": {"paths": self.paths, "kind": "Hash"}}
+        properties = {"id": self.name, "_rid": self.rid, "partitionKey": {"paths": self.paths, "kind": "Hash"}}
+        # As the service: the usage header only when asked for, and the ranges' statistics too.
+        if populate_quota_info and response_hook is not None:
+            charge = {"x-ms-request-charge": self.read_charge} if self.read_charge is not None else {}
+            response_hook({"x-ms-resource-usage": self.usage, **charge}, properties)
+        if populate_partition_key_range_statistics and self.statistics is not None:
+            properties["statistics"] = copy.deepcopy(self.statistics)
+        return properties
 
-    def query_items(self, query, parameters=None, enable_cross_partition_query=None, max_item_count=None):
+    def read_feed_ranges(self):
+        return iter([{"Range": {"min": str(n), "max": str(n + 1)}} for n in range(self.ranges)])
+
+    def _feed(self):
+        # Each document with the sequence number of its last change, in its range.
+        held = {id(d) for d in self.documents}
+        self._lsns = {key: lsn for key, lsn in self._lsns.items() if key in held}
+        for document in self.documents:
+            if id(document) not in self._lsns:
+                self._lsn += 1
+                self._lsns[id(document)] = self._lsn
+        return sorted(
+            (self._lsns[id(d)], zlib.crc32(str(d.get("region")).encode()) % self.ranges, d) for d in self.documents
+        )
+
+    def query_items_change_feed(self, start_time=None, continuation=None, max_item_count=None, response_hook=None):
+        self.feed_calls.append({"start_time": start_time, "continuation": continuation})
+        self.page_sizes.append(max_item_count)
+        pages = lambda: self._feed_pages(start_time, continuation, max_item_count or 100, response_hook)  # noqa: E731
+        return SimpleNamespace(by_page=pages)
+
+    def _feed_pages(self, start_time, continuation, size, charged=None):
+        # As the SDK's: the token is read when the first page is asked for, a page comes from each
+        # range in turn, and the feed ends once every range in a row had nothing.
+        if continuation is None:
+            assert start_time == "Beginning", start_time
+            at = {}
+        else:
+            at = {int(k): v for k, v in json.loads(base64.b64decode(continuation, validate=True))["at"].items()}
+        turn, quiet = 0, 0
+        while quiet < self.ranges:
+            current = turn % self.ranges
+            turn += 1
+            page = [(lsn, d) for lsn, r, d in self._feed() if r == current and lsn > at.get(current, 0)][:size]
+            if page:
+                at[current] = page[-1][0]
+            token = base64.b64encode(json.dumps({"rid": self.rid, "at": at}).encode()).decode()
+            self.client_connection.last_response_headers = {"etag": token}
+            if charged is not None:
+                # A request is charged whether or not it held a document.
+                self.feed_requests += 1
+                charged({"x-ms-request-charge": "1.5"}, None)
+            if not page:
+                quiet += 1
+                continue
+            quiet = 0
+            yield iter([{**copy.deepcopy(d), "_lsn": lsn} for lsn, d in page])
+            if self.between_feed_pages is not None:
+                self.between_feed_pages()
+
+    def query_items(
+        self, query, parameters=None, enable_cross_partition_query=None, max_item_count=None, response_hook=None
+    ):
         if query == "SELECT VALUE GetCurrentTimestamp()":
+            if response_hook is not None and self.clock_charge is not None:
+                response_hook({"x-ms-request-charge": self.clock_charge}, None)
             return iter(list(self.now_ms))
         self.queries.append({"query": query, "parameters": parameters, "cross": enable_cross_partition_query})
+        self.page_sizes.append(max_item_count)
         if query.startswith("SELECT TOP "):
             documents = sorted(copy.deepcopy(self.documents), key=lambda d: d["_ts"], reverse=True)
             return iter(documents[: int(query.split()[2])])
@@ -543,5 +628,246 @@ def test_a_read_cant_be_capped_at_a_number_of_documents():
         )
 
 
-def test_cdc_isnt_offered():
-    assert AzureCosmosSource.supported_strategies == [ReadStrategy.FULL_LOAD, ReadStrategy.INCREMENTAL]
+# The change feed (CDC) ---------------------------------------------------------------------------
+
+
+def _feed_state(checkpoint=None):
+    return {"slot": "dr_slot_x", "lsn": None, "table": "orders", "checkpoint": checkpoint, "key_columns": ["id"]}
+
+
+def _changes(checkpoint=None, options=None, stream="orders"):
+    source = _source(options=options)
+    records = list(source.extract(stream, _feed_state(checkpoint)))
+    return records, source.checkpoint(), source.extracted_full_snapshot()
+
+
+def test_cdc_is_offered_and_its_changes_carry_no_deletes():
+    assert ReadStrategy.CDC in AzureCosmosSource.supported_strategies
+    assert AzureCosmosSource.change_read_deletes is False
+    assert AzureCosmosSource.cdc_prerequisites == []
+
+
+def test_a_first_change_read_takes_every_document_then_only_what_changed(cosmos):
+    orders = cosmos.containers["orders"]
+    orders.ranges = 3
+    orders.documents.extend(_document(str(n), 1_790_000_000 + n, pk=f"r{n}", total=n) for n in range(7))
+
+    records, place, full = _changes()
+
+    assert sorted(r.data["id"] for r in records) == [str(n) for n in range(7)]
+    assert {r.operation for r in records} == {Operation.INSERT}
+    assert full is True
+    assert place["container"] == "rid-orders"
+    assert orders.feed_calls == [{"start_time": "Beginning", "continuation": None}]
+
+    orders.documents[:] = [d for d in orders.documents if d["id"] != "3"]
+    orders.documents.append(_document("3", 1_790_000_100, pk="r3", total=30))
+    orders.documents.append(_document("9", 1_790_000_101, pk="r9", total=9))
+
+    records, later, full = _changes(place)
+
+    assert sorted((r.data["id"], r.data["total"]) for r in records) == [("3", 30), ("9", 9)]
+    assert full is False
+    assert orders.feed_calls[-1] == {"start_time": None, "continuation": place["continuation"]}
+    assert _changes(later)[0] == []
+
+
+def test_a_change_reads_rows_are_a_full_reads(cosmos):
+    # The feed's own _lsn is no column, so a container typed by its properties reads the same.
+    orders = cosmos.containers["orders"]
+    orders.documents.extend(_document(str(n), 1_790_000_000 + n, total=n) for n in range(3))
+
+    changed = [r.data for r in _changes()[0]]
+
+    assert changed == _rows(_source())
+    assert "_lsn" not in changed[0]
+    payload = _changes(options={"json_columns": "payload"})[0][0].data["payload"]
+    assert "_lsn" not in json.loads(payload)
+
+
+def test_a_container_written_faster_than_it_is_read_stops_once_every_range_is_past_the_start(cosmos, mocker):
+    orders = cosmos.containers["orders"]
+    orders.ranges = 2
+    started = 1_790_000_500
+    mocker.patch.object(azure_cosmos, "_clock", return_value=started)
+    orders.documents.extend(_document(f"old{n}", started - 10, pk=f"r{n}") for n in range(6))
+    written = iter(range(1000))
+
+    def write():
+        n = next(written)
+        orders.documents.append(_document(f"new{n}", started + 1 + n, pk=f"r{n}"))
+
+    orders.between_feed_pages = write
+
+    records, place, _ = _changes(options={"page_size": 2})
+
+    ids = [r.data["id"] for r in records]
+    assert {f"old{n}" for n in range(6)} <= set(ids)
+    assert len(ids) < 40
+    # What it left is the next run's, from exactly where it stopped.
+    orders.between_feed_pages = None
+    rest = [r.data["id"] for r in _changes(place, options={"page_size": 2})[0]]
+    assert not set(rest) & set(ids)
+    assert set(ids) | set(rest) == {d["id"] for d in orders.documents}
+
+
+def test_a_container_made_again_under_the_name_is_read_from_its_beginning(cosmos):
+    orders = cosmos.containers["orders"]
+    orders.documents.append(_document("1", 1_790_000_000))
+    _, place, _ = _changes()
+    orders.rid = "rid-another"
+
+    records, later, full = _changes(place)
+
+    assert [r.data["id"] for r in records] == ["1"]
+    assert full is True
+    assert later["container"] == "rid-another"
+    assert orders.feed_calls[-1] == {"start_time": "Beginning", "continuation": None}
+
+
+def test_a_saved_place_the_sdk_cant_read_is_a_configuration_error(cosmos):
+    cosmos.containers["orders"].documents.append(_document("1", 1_790_000_000))
+
+    with pytest.raises(PipelineConfigError, match="restart the pipeline from the beginning"):
+        _changes({"container": "rid-orders", "continuation": "not a token"})
+
+
+def test_a_canceled_change_read_saves_no_place(cosmos):
+    orders = cosmos.containers["orders"]
+    orders.documents.extend(_document(str(n), 1_790_000_000 + n) for n in range(3))
+    source = _source()
+    reading = source.extract("orders", _feed_state())
+    next(reading)
+    source.cancel()
+
+    with pytest.raises(RuntimeError, match="canceled"):
+        next(reading)
+    assert source.checkpoint() is None
+
+
+def test_a_refused_change_read_is_retried_and_names_no_key(cosmos, mocker):
+    orders = cosmos.containers["orders"]
+    refusal = CosmosHttpResponseError(status_code=429, message="Request rate is large")
+    mocker.patch.object(orders, "query_items_change_feed", side_effect=refusal)
+
+    with pytest.raises(ConnectionError, match="HTTP 429") as raised:
+        _changes()
+    assert KEY not in str(raised.value)
+
+
+# What the container says of its size ---------------------------------------------------------------
+
+
+def test_a_run_keeps_the_containers_size_from_the_read_it_already_makes(cosmos):
+    orders = cosmos.containers["orders"]
+    orders.documents.append(_document("1", 1_790_000_000))
+    orders.usage = "documentsCount=150530;documentsSize=3803113;collectionSize=4100200;functions=0"
+    orders.statistics = [
+        {"id": "0", "sizeInKB": 1410184, "documentCount": 42807, "partitionKeys": []},
+        {
+            "id": "1",
+            "sizeInKB": 3803113,
+            "documentCount": 107723,
+            "partitionKeys": [
+                {"partitionKey": ["4009696"], "sizeInKB": 2731654},
+                {"partitionKey": ["4004207"], "sizeInKB": 1293163},
+            ],
+        },
+    ]
+    source = _source()
+
+    _rows(source)
+
+    assert source.source_stats() == {
+        "documents": 150530,
+        "documents_kb": 3803113,
+        "size_kb": 4100200,
+        "partitions": [
+            {"id": "0", "documents": 42807, "size_kb": 1410184},
+            {"id": "1", "documents": 107723, "size_kb": 3803113, "largest_key_kb": 2731654},
+        ],
+    }
+    # One read of the container, the one that gives its partition key, and it carries both asks.
+    assert orders.reads == [{"statistics": True, "quota": True}]
+    # A partition key's values are a row's: none is kept.
+    assert "4009696" not in json.dumps(source.source_stats())
+
+
+def test_a_container_that_gives_no_ranges_keeps_its_usage_alone(cosmos):
+    cosmos.containers["orders"].usage = "documentsCount=5;documentsSize=0;collectionSize=80;documents=0"
+    source = _source()
+
+    _rows(source)
+
+    assert source.source_stats() == {"documents": 5, "documents_kb": 0, "size_kb": 80}
+
+
+@pytest.mark.parametrize("usage", ["", "nonsense", "documentsCount=-1", "documentsCount=many;collectionSize="])
+def test_a_usage_header_that_cant_be_read_is_no_statistics_and_no_failure(cosmos, usage):
+    cosmos.containers["orders"].usage = usage
+    source = _source()
+
+    assert _rows(source) == []
+    assert source.source_stats() is None
+
+
+@pytest.mark.parametrize("mode", [DiscoveryMode.SAMPLE, DiscoveryMode.SAVED])
+def test_setting_a_pipeline_up_asks_for_no_statistics(cosmos, mode):
+    source = _source()
+    source.discovery_mode = mode
+
+    source.discover("orders")
+
+    assert cosmos.containers["orders"].reads == [{"statistics": None, "quota": None}]
+    assert source.source_stats() is None
+
+
+def test_the_page_size_is_a_pipelines_setting_it_can_change_later():
+    prop = AzureCosmosSource.read_schema["properties"]["page_size"]
+    assert (prop["type"], prop["minimum"], prop["maximum"], prop["default"]) == ("integer", 1, 1000, 1000)
+    assert prop["x-editable"] is True
+    assert "page_size" not in AzureCosmosSource.config_schema["properties"]
+    for wrong in (0, 1001, "25", 2.5):
+        with pytest.raises(PipelineConfigError, match="read options invalid"):
+            _source(options={"page_size": wrong})
+
+
+@pytest.mark.parametrize(("options", "asked"), [(None, 1000), ({}, 1000), ({"page_size": 25}, 25)])
+def test_every_read_asks_for_the_pipelines_documents_per_request(cosmos, options, asked):
+    orders = cosmos.containers["orders"]
+    orders.documents.append(_document("1", 1_790_000_000))
+
+    source = _source(options=options)
+    source.discover("orders")
+    _rows(source)
+    list(source.extract("orders", _feed_state(None)))
+
+    assert orders.page_sizes == [asked, asked, asked]
+
+
+def test_a_run_keeps_the_request_units_its_reads_were_charged(cosmos):
+    orders = cosmos.containers["orders"]
+    orders.ranges = 2
+    orders.documents.extend(_document(str(n), 1_790_000_000 + n, pk=f"r{n}") for n in range(5))
+
+    source = _source(options={"page_size": 2})
+    source.discovery_mode = DiscoveryMode.RUN
+    records = list(source.extract("orders", _feed_state(None)))
+
+    assert len(records) == 5
+    stats = source.source_stats()
+    # Every request's charge, the ones that held nothing included.
+    assert orders.feed_requests > 3
+    assert stats["request_units"] == 1.5 * orders.feed_requests
+
+
+def test_the_charge_counts_the_containers_read_and_the_clock_query(cosmos):
+    orders = cosmos.containers["orders"]
+    orders.read_charge, orders.clock_charge = "1", "2.79"
+    orders.documents.append(_document("1", 1_790_000_000))
+
+    source = _source()
+    source.discovery_mode = DiscoveryMode.RUN
+    _rows(source, state={"cursor_column": "_ts", "cursor_value": None})
+
+    assert source.source_stats()["request_units"] == 3.79

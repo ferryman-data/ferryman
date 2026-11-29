@@ -123,7 +123,10 @@ export interface JsonSchemaProp {
   'x-default-from'?: 'source.namespace' | 'source.stream'
   description?: string
   enum?: string[]
-  default?: string | boolean
+  default?: string | boolean | number
+  // A whole number's bounds (type 'integer').
+  minimum?: number
+  maximum?: number
   examples?: (string | number)[]
   minLength?: number
   maxLength?: number
@@ -154,7 +157,8 @@ export interface ReadSchema {
   properties?: Record<string, JsonSchemaProp>
 }
 
-export type ReadOptions = Record<string, string | boolean>
+// A number's field holds what was typed (a string) until that is a whole number in its bounds.
+export type ReadOptions = Record<string, string | boolean | number>
 
 // What a destination says a pipeline may set about where it writes.
 export interface TargetSchema {
@@ -178,6 +182,8 @@ export interface ConnectorCatalogEntry {
   config_schema: JsonSchema
   // Sources offering CDC: what the source database must provide.
   cdc_prerequisites?: string[]
+  // False for a source whose change read never carries a delete (Cosmos DB's change feed).
+  change_read_deletes?: boolean
   supported_strategies?: string[]
   // Sources with a level above their streams (a schema, a database) that a connection may
   // leave unset: the config key it lives under, the connector's word for it, its default.
@@ -463,6 +469,8 @@ export interface JobRef {
 // A step of a job: a pipeline, or SQL run on a destination connection.
 export interface JobStep {
   kind: 'PIPELINE' | 'SQL'
+  // Starts together with the step before it, not after it: steps so joined run side by side.
+  with_previous?: boolean
   pipeline_id?: string | null
   pipeline_name?: string | null
   pipeline_status?: string | null
@@ -499,6 +507,7 @@ export interface Job {
 // What a step is sent as: a pipeline's id, or a SQL step's name, connection, text and retries.
 export interface JobStepBody {
   kind: 'PIPELINE' | 'SQL'
+  with_previous?: boolean
   pipeline_id?: string
   name?: string
   connection_id?: string
@@ -540,7 +549,8 @@ export interface JobRun {
   job_id: string
   job_name: string
   status: string
-  // The number of the step it is on, from 1; null once it has ended.
+  // The number of the step it is on, from 1, the first of them when it is on several that run
+  // side by side; null once it has ended.
   current_step: number | null
   scheduled_for: string | null
   queued_at: string | null
@@ -651,6 +661,26 @@ export interface Run {
   checkpoint_data: Record<string, unknown> | null
   // What the run changed in the destination table; null or absent when nothing.
   schema_changes?: SchemaChange[] | null
+  // What the source said of the stream's size as the run read it; null or absent when nothing.
+  source_stats?: SourceStats | null
+}
+
+// A Cosmos DB container's documents, size and partition key ranges, sizes in kilobytes: the
+// source's own estimates, any of which can be missing.
+export interface SourceStats {
+  documents?: number
+  documents_kb?: number
+  size_kb?: number
+  partitions?: PartitionStats[]
+  // What the run's own reads were charged, which is the run's and not the container's.
+  request_units?: number
+}
+
+export interface PartitionStats {
+  id: string
+  documents?: number
+  size_kb?: number
+  largest_key_kb?: number
 }
 
 export interface SchemaChange {

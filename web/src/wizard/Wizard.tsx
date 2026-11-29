@@ -380,13 +380,15 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   const limits = { noCdc, noIncremental }
   const readReason = (rs: string) => readReasonOf(supportedRead, limits, rs)
   const writeReason = (m: string) => writeReasonOf(destConnector, options, readStrategy, m)
-  const deleteReason = (d: string) => deleteReasonOf(destConnector, options, readStrategy, writeMode, d)
+  const deleteReason = (d: string) =>
+    deleteReasonOf(destConnector, options, readStrategy, writeMode, d, sourceConnector)
 
   useBehaviorCorrection({
     options,
     supportedRead,
     limits,
     dest: destConnector,
+    source: sourceConnector,
     destConnId,
     readStrategy,
     writeMode,
@@ -613,7 +615,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   }
   // The settings decide the columns, so the key and cursor picked under the old ones go, as
   // they do when the table changes; an x-editable one (how new files are found) decides none.
-  const changeReadOption = async (key: string, value: string | boolean) => {
+  const changeReadOption = async (key: string, value: string | boolean | number) => {
     if (!readSchema) return
     const edits = { ...readOptionsEdit, [key]: value }
     setReadOptionsEdit(edits)

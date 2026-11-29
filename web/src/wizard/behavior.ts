@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import type { CatalogOptions, ConnectorCatalogEntry } from '../api/client'
-import { deleteStrategyInvalidReason, writeModeInvalidReason } from './matrix'
+import { deleteStrategyInvalidReason, noDeletesReason, writeModeInvalidReason } from './matrix'
 
 // Which read strategies, write modes and delete handlings a pipeline is offered, and why not,
 // for the wizard of one table and the wizard of several.
@@ -35,9 +35,12 @@ export function deleteReasonOf(
   readStrategy: string,
   writeMode: string,
   strategy: string,
+  source: ConnectorCatalogEntry | undefined,
 ): string | null {
   if (dest && !dest.supported_delete_strategies?.includes(strategy))
     return `destination doesn't support ${strategy}`
+  const noDeletes = noDeletesReason(strategy, readStrategy, source)
+  if (noDeletes) return noDeletes
   return options ? deleteStrategyInvalidReason(strategy, readStrategy, writeMode, options.constraints) : null
 }
 
@@ -48,6 +51,7 @@ export function useBehaviorCorrection(a: {
   supportedRead: string[]
   limits: TableLimits
   dest: ConnectorCatalogEntry | undefined
+  source: ConnectorCatalogEntry | undefined
   destConnId: string
   readStrategy: string
   writeMode: string
@@ -56,7 +60,7 @@ export function useBehaviorCorrection(a: {
   onWrite: (v: string) => void
   onDelete: (v: string) => void
 }): void {
-  const { options, supportedRead, dest, destConnId, readStrategy, writeMode, deleteStrategy } = a
+  const { options, supportedRead, dest, source, destConnId, readStrategy, writeMode, deleteStrategy } = a
   const { noCdc, noIncremental } = a.limits
   const { onRead, onWrite, onDelete } = a
 
@@ -70,17 +74,17 @@ export function useBehaviorCorrection(a: {
       // can't live only in the change handlers (see "Wizard and forms" in web/CLAUDE.md).
       if (ok) onWrite(ok.value)
     }
-    if (deleteReasonOf(dest, options, readStrategy, writeMode, deleteStrategy)) {
+    if (deleteReasonOf(dest, options, readStrategy, writeMode, deleteStrategy, source)) {
       const ok = options.delete_strategies.find(
-        (d) => !deleteReasonOf(dest, options, readStrategy, writeMode, d.value),
+        (d) => !deleteReasonOf(dest, options, readStrategy, writeMode, d.value, source),
       )
       if (ok) onDelete(ok.value)
     }
     // dest, not just destConnId: the connector only exists once the catalog has loaded, which
-    // can be after the options, and the correction must run again then. The setters are the
+    // can be after the options, and the correction must run again then; the source's too. The setters are the
     // caller's and change nothing about when a correction is due.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [readStrategy, destConnId, dest, writeMode, options])
+  }, [readStrategy, destConnId, dest, source, writeMode, options])
 
   // A source chosen while the catalog is loaded moves the read strategy in its handler; a draft
   // restored before it arrives has no such moment, and would stay on a strategy the source

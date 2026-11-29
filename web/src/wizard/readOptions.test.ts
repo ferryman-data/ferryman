@@ -3,6 +3,7 @@ import { BLOB_READ_SCHEMA } from '../test/readSchema'
 import {
   describeReadOptions,
   editableReadSchema,
+  integerFits,
   readOptionFields,
   readOptionProblem,
   shownReadOptions,
@@ -91,5 +92,42 @@ describe('read options', () => {
     expect(
       describeReadOptions(BLOB_READ_SCHEMA, { file_format: 'parquet', file_discovery: 'change_feed' }),
     ).toBe('File format: Parquet')
+  })
+
+  // Cosmos DB's documents per request (AzureCosmosSource.read_schema).
+  const PAGED = {
+    properties: {
+      page_size: {
+        type: 'integer',
+        title: 'Documents per request',
+        minimum: 1,
+        maximum: 1000,
+        default: 1000,
+        'x-editable': true,
+      },
+    },
+  }
+
+  it('takes a whole number within its bounds, its default when untouched', () => {
+    const prop = PAGED.properties.page_size
+    expect(['1', '250', '1000'].every((typed) => integerFits(prop, typed))).toBe(true)
+    expect(['', ' ', '0', '1001', '2.5', 'ten'].some((typed) => integerFits(prop, typed))).toBe(false)
+    expect(shownReadOptions(PAGED, {})).toEqual({ page_size: 1000 })
+    expect(readOptionProblem(PAGED, { page_size: 250 })).toBeNull()
+    // Blank is unset: the default, or what the pipeline already has.
+    expect(shownReadOptions(PAGED, { page_size: '' })).toEqual({})
+    expect(readOptionProblem(PAGED, {})).toBeNull()
+  })
+
+  it('refuses a number as typed while it does not fit, and says the bounds', () => {
+    const said = 'Give documents per request a whole number from 1 to 1,000.'
+    expect(readOptionProblem(PAGED, { page_size: '5000' })).toBe(said)
+    // What the browser couldn't read at all ("1e").
+    expect(readOptionProblem(PAGED, { page_size: Number.NaN })).toBe(said)
+  })
+
+  it('says a number among a saved pipeline’s settings', () => {
+    expect(describeReadOptions(PAGED, { page_size: 250 }, true)).toBe('Documents per request: 250')
+    expect(editableReadSchema(PAGED)).toEqual(PAGED)
   })
 })

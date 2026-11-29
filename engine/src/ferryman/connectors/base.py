@@ -221,6 +221,10 @@ class BaseSource(ABC):
     # CHANGE_TRACKING; a source has one) can work, shown when it is picked.
     # cdc_prerequisite_problems() checks them against the live source at pre-flight.
     cdc_prerequisites: list[str] = []
+    # Whether its change read carries deletes. False (Cosmos DB's change feed, latest version
+    # mode): a document deleted at the source is never heard of, so a pipeline reading its changes
+    # takes only the delete strategy IGNORE (validation.validate_capabilities).
+    change_read_deletes: bool = True
     # The level above a stream that a connection may leave unset (a schema, a database): the
     # config key it lives under, the wizard's word for it, and what leaving it unset means.
     # None means the source has no such level and the wizard lists its streams directly.
@@ -288,6 +292,13 @@ class BaseSource(ABC):
         # True when the last extract() yielded every row of the stream (a CDC bootstrap or
         # re-bootstrap), so the destination may treat keys absent from it as deleted.
         return False
+
+    def source_stats(self) -> dict | None:
+        # What the source said of the stream's size as this run read it, kept on the run
+        # (pipeline_runs.source_stats) and shown with it: only what came with a request the
+        # read makes anyway, never a count or a query of its own. Estimates, the source's
+        # own, and never a row's value. None: the source says nothing.
+        return None
 
     def row_cap_problem(self, read_options: dict) -> str | None:
         # Why an INCREMENTAL read of this source can't be capped (a pipeline's

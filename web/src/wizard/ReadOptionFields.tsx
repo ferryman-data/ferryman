@@ -1,13 +1,13 @@
 import type { ReadOptions, ReadSchema } from '../api/client'
 import FieldHelp from '../components/FieldHelp'
 import Segmented, { SEGMENTED_MAX } from '../components/Segmented'
-import { readOptionFields } from './readOptions'
+import { integerFits, readOptionFields } from './readOptions'
 
 interface Props {
   schema: ReadSchema
   // The settings shown and their values (readOptions.shownReadOptions).
   values: ReadOptions
-  onChange: (key: string, value: string | boolean) => void
+  onChange: (key: string, value: string | boolean | number) => void
 }
 
 const fieldId = (key: string) => `ro-${key}`
@@ -15,8 +15,8 @@ const helpId = (key: string) => `ro-${key}-help`
 
 // How the source reads the chosen stream (a folder's file format and CSV settings), rendered
 // from the source's read_schema as the connection form renders its config_schema: a choice as a
-// row of radios (two or three, a segmented control), a yes or no as a switch row, text as an input,
-// each with its help under it.
+// row of radios (two or three, a segmented control), a yes or no as a switch row, a whole number
+// and text as an input, each with its help under it.
 export default function ReadOptionFields({ schema, values, onChange }: Props) {
   return (
     <>
@@ -83,6 +83,43 @@ export default function ReadOptionFields({ schema, values, onChange }: Props) {
               )}
               {help}
             </fieldset>
+          )
+        }
+        if (prop.type === 'integer') {
+          // Not a number: the browser couldn't read what was typed, and shows it itself.
+          const unread = typeof values[key] === 'number' && Number.isNaN(values[key])
+          const typed = values[key] === undefined || unread ? '' : String(values[key])
+          return (
+            <div key={key} className="field">
+              <span className="field-name">
+                <label htmlFor={fieldId(key)} className="field-label">
+                  {title}
+                </label>
+              </span>
+              <input
+                id={fieldId(key)}
+                aria-describedby={describedBy}
+                aria-invalid={unread || (typed !== '' && !integerFits(prop, typed)) || undefined}
+                className="short"
+                type="number"
+                inputMode="numeric"
+                min={prop.minimum}
+                max={prop.maximum}
+                step={1}
+                value={typed}
+                // What doesn't fit is kept as typed, and what the browser can't read ("1e", which
+                // it gives as empty) as not a number: readOptionProblem refuses both, so the
+                // setting never keeps a number the box no longer shows.
+                onChange={(e) => {
+                  const { value, validity } = e.target
+                  onChange(
+                    key,
+                    validity.badInput ? Number.NaN : integerFits(prop, value) ? Number(value) : value,
+                  )
+                }}
+              />
+              {help}
+            </div>
           )
         }
         return (

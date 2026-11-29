@@ -411,6 +411,21 @@ describe('RunsTable keyboard access', () => {
   })
 })
 
+describe('RunsTable source statistics', () => {
+  it("shows what the source said of its size in a run's expanded row", () => {
+    render(<RunsTable runs={[run({ source_stats: { documents: 1204, size_kb: 2048 } })]} />)
+    fireEvent.click(screen.getByText('Succeeded'))
+    expect(screen.getByText('Source when this run read it')).toBeInTheDocument()
+    expect(screen.getByText('1,204 documents · 2.0 MB')).toBeInTheDocument()
+  })
+
+  it('shows no section for a run whose source said nothing', () => {
+    render(<RunsTable runs={[run({ source_stats: null })]} />)
+    fireEvent.click(screen.getByText('Succeeded'))
+    expect(screen.queryByText('Source when this run read it')).toBeNull()
+  })
+})
+
 describe('RunsTable destination table changes', () => {
   it('lists what a run changed in the destination in its expanded row, and nothing when it changed nothing', () => {
     render(

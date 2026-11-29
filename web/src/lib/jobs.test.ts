@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { JobRun, JobStep } from '../api/client'
 import {
+  besideText,
+  groupOf,
+  heldSteps,
   jobProblem,
   progressText,
   stepBody,
@@ -62,16 +65,52 @@ describe('progressText', () => {
   it('says nothing once it has ended', () => {
     expect(progressText(run(null))).toBeNull()
   })
+
+  it('names every step of those it is on side by side', () => {
+    const beside = (name: string) => ({ ...pipeline(name), with_previous: true })
+    const two = { current_step: 1, steps: [pipeline('orders'), beside('customers'), sql] } as JobRun
+    expect(progressText(two)).toBe('Steps 1 and 2 of 3: orders, customers')
+    const three = { current_step: 2, steps: [sql, pipeline('a'), beside('b'), beside('c')] } as JobRun
+    expect(progressText(three)).toBe('Steps 2 to 4 of 4: a, b, c')
+  })
+})
+
+describe('steps that run side by side', () => {
+  const steps = [{}, { with_previous: true }, { with_previous: true }, {}, {}]
+
+  it('are a group from the first of them to the last', () => {
+    expect([0, 1, 2].map((i) => groupOf(steps, i))).toEqual([
+      [0, 3],
+      [0, 3],
+      [0, 3],
+    ])
+    expect(groupOf(steps, 3)).toEqual([3, 4])
+  })
+
+  it('each say which step they start with, and a step that waits says nothing', () => {
+    expect(steps.map((_, i) => besideText(steps, i))).toEqual([
+      null,
+      'starts with step 1',
+      'starts with step 1',
+      null,
+      null,
+    ])
+  })
 })
 
 describe('stepBody', () => {
   it("sends a pipeline step as its pipeline's id alone", () => {
-    expect(stepBody(pipeline('orders'))).toEqual({ kind: 'PIPELINE', pipeline_id: 'p-orders' })
+    expect(stepBody(pipeline('orders'))).toEqual({
+      kind: 'PIPELINE',
+      with_previous: false,
+      pipeline_id: 'p-orders',
+    })
   })
 
   it('sends a SQL step back whole', () => {
-    expect(stepBody(sql)).toEqual({
+    expect(stepBody({ ...sql, with_previous: true })).toEqual({
       kind: 'SQL',
+      with_previous: true,
       name: 'refresh',
       connection_id: 'c1',
       statement: 'SELECT 1',
@@ -111,5 +150,19 @@ describe('stoppedSteps', () => {
     expect(
       stoppedSteps({ steps: [pipeline('a'), pipeline('b', 'PAUSED'), pipeline('c', 'DISABLED'), sql] }),
     ).toEqual(['b', 'c'])
+  })
+})
+
+describe('heldSteps', () => {
+  it('names the paused pipelines among steps that run side by side, which a run waits at', () => {
+    const steps = [
+      pipeline('a', 'PAUSED'),
+      pipeline('b'),
+      { ...pipeline('c', 'PAUSED'), with_previous: true },
+      { ...pipeline('d', 'DISABLED'), with_previous: true },
+    ]
+    expect(heldSteps({ steps })).toEqual(['c'])
+    // Alone, or disabled, a step still fails the run.
+    expect(stoppedSteps({ steps })).toEqual(['a', 'd'])
   })
 })

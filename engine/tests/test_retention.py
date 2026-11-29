@@ -330,3 +330,21 @@ def test_a_job_run_waits_for_the_pipeline_runs_that_were_its_steps(session, tena
     session.commit()
     assert purge_job_runs(session, CUTOFF) == 1
     assert _job_runs_left(session, job) == {latest}
+
+
+def test_a_running_job_runs_steps_are_kept_however_old(session, tenant):
+    # A step's attempt is what its job run reads each tick: a group can wait on a paused
+    # pipeline past the cutoff, and the step whose attempt went would be queued again.
+    job = _job(session, tenant)
+    going = _job_run(session, job, 120, JobRunStatus.RUNNING)
+    pipeline = _pipeline(session, tenant)
+    step = _run(session, pipeline, 120)
+    _run(session, pipeline, 1)
+    session.execute(sa.update(PipelineRun).where(PipelineRun.id == step).values(job_run_id=going))
+    session.commit()
+
+    assert purge_runs(session, CUTOFF) == 0
+
+    session.get(JobRun, going).status = JobRunStatus.SUCCEEDED
+    session.commit()
+    assert purge_runs(session, CUTOFF) == 1

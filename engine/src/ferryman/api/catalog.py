@@ -115,6 +115,7 @@ def build_connectors(registry) -> list[dict]:
                 "names_ignore_case": src.names_ignore_case,
                 "browsable_streams": src.browsable_streams,
                 "cdc_prerequisites": list(src.cdc_prerequisites) if offers_cdc and src.cdc_prerequisites else None,
+                "change_read_deletes": src.change_read_deletes,
                 "read_schema": src.read_schema or None,
                 "cloud_sign_in": _cloud_sign_in(src),
                 "cloud_replaces": list(src.cloud_replaces) if src.cloud_database else None,

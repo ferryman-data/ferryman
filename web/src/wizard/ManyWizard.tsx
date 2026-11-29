@@ -304,12 +304,14 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
 
   const readReason = (rs: string) => readReasonOf(supportedRead, ANY_TABLE, rs)
   const writeReason = (m: string) => writeReasonOf(destConnector, options, readStrategy, m)
-  const deleteReason = (d: string) => deleteReasonOf(destConnector, options, readStrategy, writeMode, d)
+  const deleteReason = (d: string) =>
+    deleteReasonOf(destConnector, options, readStrategy, writeMode, d, sourceConnector)
   useBehaviorCorrection({
     options,
     supportedRead,
     limits: ANY_TABLE,
     dest: destConnector,
+    source: sourceConnector,
     destConnId,
     readStrategy,
     writeMode,

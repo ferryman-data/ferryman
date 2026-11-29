@@ -126,6 +126,20 @@ OUTCOMES: dict[str, dict[str, tuple[Any, str]]] = {
         "files": ("files", "a file is read whole, in (Last-Modified, name) order"),
         "cosmos": ("refused", "a query in _ts order across partitions can't resume at a key"),
     },
+    # Whether a change read hears of a delete, a changed key's old row included; None for a source
+    # with no change read.
+    "change_deletes": {
+        "postgres": (True, "the write-ahead log carries each delete"),
+        "azuresql": (True, "change tracking lists each deleted key"),
+        "mysql": (True, "the binary log carries each delete"),
+        "delta": (True, "the change data feed carries each delete"),
+        "files": (None, "a folder of files has no change read"),
+        "cosmos": (
+            False,
+            "the change feed's latest version mode gives each document as it now is, and never a delete: "
+            "the pipeline takes only the delete strategy IGNORE",
+        ),
+    },
 }
 
 
@@ -804,6 +818,22 @@ def _cosmos(request) -> Source:
         documents.extend(_document(str(i + 1), since + i, n=i) for i in range(_SAMPLE_DOCUMENTS))
         return stream, None
 
+    def changes():
+        stream = table([(1, "a", 1), (2, "b", 2), (3, "c", 3)])
+        documents = account.containers[stream].documents
+
+        def apply():
+            put(stream, [(4, "d", 4), (2, "bb", 5), (5, "c", 6)])
+            documents[:] = [d for d in documents if d["id"] not in ("1", "3")]
+
+        return Changes(
+            strategy=ReadStrategy.CDC,
+            config={"account": "contoso-orders", "database": "sales", "key": KEY},
+            stream=stream,
+            apply=apply,
+            current=lambda: {int(d["id"]): d["name"] for d in documents},
+        )
+
     return Source(
         name="cosmos",
         kind=AzureCosmosSource,
@@ -816,7 +846,7 @@ def _cosmos(request) -> Source:
         table=table,
         put=put,
         typed=typed,
-        changes=lambda: None,
+        changes=changes,
         unreadable=unreadable,
         odd=odd,
         stall=stall,
@@ -869,6 +899,7 @@ class _Pipeline:
         config=None,
         options=None,
         cursor=None,
+        delete_strategy=None,
     ):
         self.session, self.source = session, source
         src = Connection(
@@ -904,9 +935,12 @@ class _Pipeline:
             read_strategy=strategy,
             primary_key_columns=source.key,
             write_mode=write_mode,
-            delete_strategy=DeleteStrategy.HARD_DELETE
-            if strategy in (ReadStrategy.CDC, ReadStrategy.CHANGE_TRACKING)
-            else DeleteStrategy.IGNORE,
+            delete_strategy=delete_strategy
+            or (
+                DeleteStrategy.HARD_DELETE
+                if strategy in (ReadStrategy.CDC, ReadStrategy.CHANGE_TRACKING) and source.kind.change_read_deletes
+                else DeleteStrategy.IGNORE
+            ),
             read_config=read_config,
             schedule_type=ScheduleType.MANUAL,
             status=PipelineStatus.ACTIVE,
@@ -1097,7 +1131,18 @@ def test_a_change_read_delivers_inserts_updates_deletes_and_key_changes(source, 
     assert held == {1: "a", 2: "b", 3: "c"}
     changes.apply()
     apply(pipeline.ok())
-    assert held == changes.current() == {2: "bb", 4: "d", 5: "c"}
+    if _outcome("change_deletes", source):
+        assert held == changes.current() == {2: "bb", 4: "d", 5: "c"}
+        return
+    # No delete is heard of: the deleted row and the changed key's old row stay, and a pipeline
+    # that asks for them to go is refused, never run.
+    assert changes.current() == {2: "bb", 4: "d", 5: "c"}
+    assert held == {1: "a", 2: "bb", 3: "c", 4: "d", 5: "c"}
+    refused = _Pipeline(
+        session, tenant, source, changes.stream, changes.strategy, delete_strategy=DeleteStrategy.HARD_DELETE
+    ).run()
+    assert refused.run.status == RunStatus.CONFIG_ERROR, refused.run.error_message
+    assert refused.records == []
 
 
 @pytest.mark.parametrize("cap", [None, 2], ids=["whole", "capped"])
