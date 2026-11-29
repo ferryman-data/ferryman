@@ -49,6 +49,8 @@ API_KEY_EXPIRING = "api_key_expiring"
 # A job run that failed, and the first to succeed after it (ferryman/jobs.py).
 JOB_FAILED = "job_failed"
 JOB_RECOVERED = "job_recovered"
+# A job run that has waited too long on something only a person can end (jobs._note_waiting).
+JOB_WAITING = "job_waiting"
 
 # The SPA's lib/apiKeys.ts:EXPIRY_WARNING_DAYS, which marks the key on its page; change one,
 # change the other.
@@ -95,7 +97,7 @@ def headline(message: str | None) -> str:
     return text if len(text) <= _HEADLINE_MAX else text[: _HEADLINE_MAX - 1] + "…"
 
 
-def _duration(seconds: float) -> str:
+def duration(seconds: float) -> str:
     seconds = int(seconds)
     if seconds >= 86_400 and seconds % 3600 == 0:
         return f"{seconds // 3600}h"
@@ -372,16 +374,16 @@ def _check_one_sla(session: Session, p, now: datetime) -> None:
         )
         if rows_changed(changed) == 1:
             if resumed:
-                why = f"it has had no successful run since it was resumed or put on its SLA {_duration(age)} ago"
+                why = f"it has had no successful run since it was resumed or put on its SLA {duration(age)} ago"
             elif as_of:
-                why = f"its last successful run read the source {_duration(age)} ago"
+                why = f"its last successful run read the source {duration(age)} ago"
             else:
                 why = "it has had no successful run yet"
             enqueue(
                 session,
                 p.tenant_id,
                 SLA_MISSED,
-                f"Ferryman: {p.name} missed its SLA of {_duration(sla)}: {why}.",
+                f"Ferryman: {p.name} missed its SLA of {duration(sla)}: {why}.",
                 p.id,
                 p.name,
                 {"sla_seconds": sla, "data_age_seconds": int(age)},
@@ -398,7 +400,7 @@ def _check_one_sla(session: Session, p, now: datetime) -> None:
                 session,
                 p.tenant_id,
                 SLA_MET,
-                f"Ferryman: {p.name} is within its SLA of {_duration(sla)} again.",
+                f"Ferryman: {p.name} is within its SLA of {duration(sla)} again.",
                 p.id,
                 p.name,
                 {"sla_seconds": sla, "data_age_seconds": int(age)},

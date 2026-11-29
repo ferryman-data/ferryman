@@ -91,6 +91,10 @@ class Settings(BaseSettings):
     # pipeline's latest run and the run holding its checkpoint are kept whatever their age.
     # The audit log is kept unless a deployment chooses otherwise.
     run_retention_days: int = Field(default=90, ge=0)
+    # How long a job run may wait on something only a person can end (a paused pipeline, a
+    # paused or disabled connection) before its job's alert channels hear of it. 0: never. Read
+    # by the scheduler.
+    job_waiting_alert_seconds: int = Field(default=3600, ge=0)
     audit_retention_days: int = Field(default=0, ge=0)
     # Where people open the web app (https://ferryman.example.com), so an alert can link to
     # its pipeline. Unset, alerts carry no link. Read by the scheduler, which sends them, and

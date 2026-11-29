@@ -795,3 +795,60 @@ def test_a_capped_pipeline_step_is_run_until_it_has_read_to_the_end(session, ten
     run = advance(session, run)
     assert run.position == 1
     assert len(session.scalars(sa.select(SqlStepRun)).all()) == 1
+
+
+def test_a_job_run_that_waits_on_a_paused_pipeline_alerts_once_after_the_set_time(session, tenant, two, channel):
+    orders, _ = two
+    orders.status = PipelineStatus.PAUSED
+    session.commit()
+    run = advance(session, start(session, make_job(session, tenant, two)))
+    assert run.waiting_since is not None
+
+    jobs.advance(session, run.id, 3600)
+    session.commit()
+    assert events(session) == []
+
+    run.waiting_since = datetime.now(timezone.utc) - timedelta(hours=2)
+    session.commit()
+    for _ in range(2):
+        jobs.advance(session, run.id, 3600)
+        session.commit()
+    assert events(session) == ["job_waiting"]
+    sent = session.scalars(sa.select(AlertDelivery)).one()
+    assert sent.payload["text"] == (
+        "Ferryman: job nightly has waited more than 1h and will not go on by itself. "
+        "Step 1 (orders): its pipeline is paused."
+    )
+    assert sent.payload["job_run"] == {"id": str(run.id), "status": "RUNNING", "step": 1}
+
+    orders.status = PipelineStatus.ACTIVE
+    session.commit()
+    run = advance(session, run)
+    assert (run.waiting_since, run.waiting_alert_at) == (None, None)
+
+
+def test_a_job_run_never_alerts_of_a_wait_when_the_time_is_zero(session, tenant, two, channel):
+    two[0].status = PipelineStatus.PAUSED
+    session.commit()
+    run = advance(session, start(session, make_job(session, tenant, two)))
+    run.waiting_since = datetime.now(timezone.utc) - timedelta(days=2)
+    session.commit()
+    advance(session, run)
+    assert events(session) == []
+
+
+def test_a_step_a_paused_connection_holds_counts_as_waiting_on_a_person(session, tenant, two, dest_config):
+    dest_config.status = ConnectionStatus.PAUSED
+    session.commit()
+    run = advance(session, start(session, make_job(session, tenant, [sql_step(dest_config)])))
+    assert run.waiting_since is not None
+
+    dest_config.status = ConnectionStatus.ACTIVE
+    session.commit()
+    assert advance(session, run).waiting_since is None
+
+    held = advance(session, start(session, make_job(session, tenant, two, name="loads")))
+    assert held.waiting_since is None
+    dest_config.status = ConnectionStatus.PAUSED
+    session.commit()
+    assert advance(session, held).waiting_since is not None

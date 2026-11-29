@@ -1110,6 +1110,8 @@ class JobLastRunOut(BaseModel):
     queued_at: str | None
     completed_at: str | None
     error_message: str | None = None
+    # Since when it has waited on something only a person can end; null when it waits on nothing.
+    waiting_since: str | None = None
 
 
 class JobOut(BaseModel):
@@ -1170,6 +1172,9 @@ class JobRunOut(BaseModel):
     # Whether the caller may use every connection the run acts through, by the steps it was
     # queued with: canceling it needs that.
     usable: bool = True
+    # Since when it has waited on something only a person can end (a step's waiting_on says
+    # what); null when it waits on nothing.
+    waiting_since: str | None = None
     steps: list[JobRunStepOut]
 
 

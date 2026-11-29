@@ -826,3 +826,16 @@ def test_pausing_a_pipeline_holds_the_retry_its_job_run_was_waiting_for(client, 
 
     after = client.get(f"/job-runs/{run['id']}").json()
     assert (after["status"], after["steps"][0]["waiting_on"]) == ("RUNNING", "Its pipeline is paused")
+
+
+def test_a_job_run_waiting_on_a_paused_pipeline_says_since_when(client, user, seeded, api_engine):
+    login(client, user)
+    job = _create(client, seeded)
+    with Session(api_engine) as s:
+        s.get(Pipeline, uuid.UUID(seeded["orders"])).status = PipelineStatus.PAUSED
+        s.commit()
+    run = client.post(f"/jobs/{job['id']}/runs").json()
+    assert run["status"] == "RUNNING"
+    assert run["waiting_since"] is not None
+    assert run["steps"][0]["waiting_on"] == "Its pipeline is paused"
+    assert client.get(f"/jobs/{job['id']}").json()["last_run"]["waiting_since"] == run["waiting_since"]

@@ -142,6 +142,12 @@ class JobRun(Base):
     )
     completed_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
     error_message: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
+    # Since when it has waited, without a break, on something only a person can end: a step's
+    # pipeline paused, or a connection a step acts through paused or disabled. NULL while it
+    # waits on nothing of the kind. Set and cleared by jobs.advance alone.
+    waiting_since: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
+    # When that wait's alert was raised: once per wait, cleared with waiting_since.
+    waiting_alert_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
 
 
 _SQL_QUEUED = sa.text(f"status = '{RunStatus.QUEUED.value}'")

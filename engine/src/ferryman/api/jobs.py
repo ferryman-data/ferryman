@@ -149,6 +149,7 @@ def _serialize(session, actor, rows) -> list[dict]:
                         "queued_at": _iso(last.queued_at),
                         "completed_at": _iso(last.completed_at),
                         "error_message": last.error_message,
+                        "waiting_since": _iso(last.waiting_since) if last.status == JobRunStatus.RUNNING else None,
                     }
                     if last is not None
                     else None
@@ -603,6 +604,7 @@ def _serialize_runs(session, actor, runs) -> list[dict]:
                 "completed_at": _iso(run.completed_at),
                 "error_message": run.error_message,
                 "usable": all(usable.get(str(c), True) for c in through[run.id]),
+                "waiting_since": _iso(run.waiting_since) if run.status == JobRunStatus.RUNNING else None,
                 "steps": steps,
             }
         )

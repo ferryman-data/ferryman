@@ -466,6 +466,8 @@ export interface Job {
     queued_at: string | null
     completed_at: string | null
     error_message?: string | null
+    // Since when it has waited on something only a person can end; null when it waits on nothing.
+    waiting_since?: string | null
   } | null
   // When its schedule next queues a run; null for a manual or paused job, and while one is going.
   next_run_at?: string | null
@@ -532,6 +534,8 @@ export interface JobRun {
   // Whether the caller may use every connection the run acts through, by the steps it was
   // queued with.
   usable?: boolean
+  // Since when it has waited on something only a person can end; a step's waiting_on says what.
+  waiting_since?: string | null
   steps: JobRunStep[]
 }
 

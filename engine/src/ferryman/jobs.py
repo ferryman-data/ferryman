@@ -9,7 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ferryman import alerts
-from ferryman.connection_state import pipeline_is_held
+from ferryman.connection_state import holders, pipeline_is_held
 from ferryman.db.models.connection import Connection
 from ferryman.db.models.job import Job, JobRun, JobStep, SqlStepRun
 from ferryman.db.models.pipeline import Pipeline
@@ -20,6 +20,7 @@ from ferryman.enums import (
     ACTIVE_RUN_STATUSES,
     SQL_STEP_ACTIVE_STATUSES,
     CancelCause,
+    ConnectionStatus,
     JobRunStatus,
     JobStatus,
     JobStepKind,
@@ -190,12 +191,12 @@ def enqueue_due(session: Session) -> int:
     return queued
 
 
-def advance_running(session: Session) -> None:
+def advance_running(session: Session, waiting_alert_seconds: int = 0) -> None:
     # Ids, not rows: a rollback after one job run's failure expires everything loaded.
     run_ids = session.scalars(sa.select(JobRun.id).where(JobRun.status == JobRunStatus.RUNNING)).all()
     for run_id in run_ids:
         try:
-            advance(session, run_id)
+            advance(session, run_id, waiting_alert_seconds)
             session.commit()
         except Exception:
             log.exception("Could not advance job run %s", run_id)
@@ -233,9 +234,10 @@ class _Held:
     on: str
 
 
-def advance(session: Session, run_id: uuid.UUID) -> None:
+def advance(session: Session, run_id: uuid.UUID, waiting_alert_seconds: int = 0) -> None:
     # In the caller's transaction, which it commits. A job run another scheduler holds is left
-    # to it.
+    # to it. `waiting_alert_seconds`: how long it may wait on a person before its job's alert
+    # channels hear of it; 0, never (the API's first advance, which has waited on nothing yet).
     run = _locked(session, run_id, wait=False)
     if run is None:
         return
@@ -254,6 +256,8 @@ def advance(session: Session, run_id: uuid.UUID) -> None:
             else:
                 outcomes.append((index, _sql_step(session, run, index, step)))
         if any(outcome == _WAIT or isinstance(outcome, _Held) for _, outcome in outcomes):
+            held = [(index, outcome) for index, outcome in outcomes if isinstance(outcome, _Held)]
+            _note_waiting(session, run, held, waiting_alert_seconds)
             break
         ended = [(index, outcome) for index, outcome in outcomes if isinstance(outcome, _Ended)]
         if ended:
@@ -273,6 +277,57 @@ def advance(session: Session, run_id: uuid.UUID) -> None:
             .values(position=position)
             .execution_options(synchronize_session=False)
         )
+
+
+def _note_waiting(session: Session, run: JobRun, held: list, alert_seconds: int) -> None:
+    # Keeps since when the job run has waited on a person, and raises one alert for a wait that
+    # has lasted `alert_seconds`: such a run stays RUNNING, its job's schedule queues nothing
+    # meanwhile, and nothing has failed, so no other alert would ever say so. A wait that ends
+    # clears both, and the next one is another incident.
+    now = datetime.now(timezone.utc)
+    mine = (JobRun.id == run.id, JobRun.status == JobRunStatus.RUNNING)
+    if not held:
+        if run.waiting_since is not None:
+            session.execute(
+                sa.update(JobRun)
+                .where(*mine)
+                .values(waiting_since=None, waiting_alert_at=None)
+                .execution_options(synchronize_session=False)
+            )
+        return
+    if run.waiting_since is None:
+        session.execute(
+            sa.update(JobRun).where(*mine).values(waiting_since=now).execution_options(synchronize_session=False)
+        )
+        return
+    if not alert_seconds or run.waiting_alert_at is not None:
+        return
+    if (now - _as_utc(run.waiting_since)).total_seconds() < alert_seconds:
+        return
+    raised = session.execute(
+        sa.update(JobRun)
+        .where(*mine, JobRun.waiting_alert_at.is_(None))
+        .values(waiting_alert_at=now)
+        .execution_options(synchronize_session=False)
+    )
+    job = session.get(Job, run.job_id)
+    if rows_changed(raised) != 1 or job is None:
+        return
+    # Inside a savepoint, as _finish's alert is: a fault in alerting never stops the job run.
+    try:
+        with session.begin_nested():
+            index, first = held[0]
+            detail = {
+                "job": {"id": str(job.id), "name": job.name},
+                "job_run": {"id": str(run.id), "status": run.status.value, "step": index + 1},
+            }
+            text = (
+                f"Ferryman: job {job.name} has waited more than {alerts.duration(alert_seconds)} "
+                f"and will not go on by itself. {first.on}."
+            )
+            alerts.enqueue(session, job.tenant_id, alerts.JOB_WAITING, text, detail=detail)
+    except Exception:
+        log.exception("Job run %s: could not record its waiting alert", run.id)
 
 
 def _together(ended: list[_Ended]) -> _Ended:
@@ -318,7 +373,8 @@ def _pipeline_step(session: Session, run: JobRun, position: int, step: dict):
         return _Ended(JobRunStatus.FAILED, message, message)
     last = _latest_pipeline_run(session, run.id, pipeline.id)
     if last is not None and last.status in ACTIVE_RUN_STATUSES:
-        return _WAIT
+        # Queued and no worker may take it while a connection holds its pipeline (#484).
+        return _held_by_connection(session, name, pipeline) if last.status == RunStatus.QUEUED else _WAIT
     next_attempt = owed(pipeline, last)
     if next_attempt is None:
         return _ended(name, pipeline, cast(PipelineRun, last))
@@ -334,7 +390,14 @@ def _pipeline_step(session: Session, run: JobRun, position: int, step: dict):
     # the pipeline has a run of its own going, or a connection holds it, the step waits.
     attempt, at = next_attempt
     _insert_pipeline_run(session, pipeline, run.id, attempt=attempt, scheduled_for=at)
-    return _WAIT
+    return _held_by_connection(session, name, pipeline)
+
+
+def _held_by_connection(session: Session, name: str, pipeline: Pipeline):
+    holder = holders(session, [pipeline.id]).get(pipeline.id)
+    if holder is None:
+        return _WAIT
+    return _Held(f"{name}: connection {holder.name} is {holder.status.value.lower()}")
 
 
 def owed(pipeline: Pipeline, last: PipelineRun | None) -> tuple[int, datetime | None] | None:
@@ -429,9 +492,9 @@ def _sql_step(session: Session, run: JobRun, position: int, step: dict):
     last = _latest_sql_run(session, run.id, position)
     if last is None:
         _insert_sql_run(session, run, position, step, attempt=1, scheduled_for=None)
-        return _WAIT
+        return _sql_held(session, name, step)
     if last.status in SQL_STEP_ACTIVE_STATUSES:
-        return _WAIT
+        return _sql_held(session, name, step) if last.status == RunStatus.QUEUED else _WAIT
     if last.status == RunStatus.SUCCEEDED:
         return _DONE
     if last.status == RunStatus.CANCELED:
@@ -449,12 +512,21 @@ def _sql_step(session: Session, run: JobRun, position: int, step: dict):
                 attempt=last.attempt + 1,
                 scheduled_for=failed_at + timedelta(seconds=delay),
             )
-            return _WAIT
+            return _sql_held(session, name, step)
         attempts = f"{last.attempt} {'attempt' if last.attempt == 1 else 'attempts'}"
         return _Ended(JobRunStatus.FAILED, f"{name} failed after {attempts}. Its error is on the step.", said)
     return _Ended(
         JobRunStatus.FAILED, f"{name} stopped on an error that a retry would repeat. Its error is on the step.", said
     )
+
+
+def _sql_held(session: Session, name: str, step: dict):
+    # A queued SQL step no worker takes while its connection is paused or disabled
+    # (worker/sql_steps._held).
+    connection = session.get(Connection, uuid.UUID(step["connection_id"]), populate_existing=True)
+    if connection is None or connection.status == ConnectionStatus.ACTIVE:
+        return _WAIT
+    return _Held(f"{name}: connection {connection.name} is {connection.status.value.lower()}")
 
 
 def _as_utc(value: datetime) -> datetime:
