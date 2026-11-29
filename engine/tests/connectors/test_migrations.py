@@ -715,7 +715,11 @@ def test_0050_takes_the_databases_words_out_of_job_runs_a_sql_step_ended(pg_conf
         "repeat": f"Step 2 (build (daily)) stopped on an error that a retry would repeat: {quoted}",
         "pipeline": "Step 1 (orders) failed after 1 attempt: could not connect",
         "other": "Step 2 (build (daily)): its connection no longer exists.",
+        # Steps side by side end a run together, each with a sentence, in either order.
+        "after": f"Step 1 (orders) failed after 1 attempt: boom Step 2 (build (daily)) failed after 1 attempt: {quoted}",
+        "before": f"Step 1 (build (daily)) failed after 1 attempt: {quoted} Step 2 (orders): its run was canceled.",
     }
+    flipped = '[{"kind": "SQL", "name": "build (daily)"}, {"kind": "PIPELINE", "pipeline_name": "orders"}]'
     with conn.cursor() as cur:
         cur.execute("SELECT id FROM tenants WHERE name = 'default'")
         (tenant,) = cur.fetchone()
@@ -730,7 +734,7 @@ def test_0050_takes_the_databases_words_out_of_job_runs_a_sql_step_ended(pg_conf
             cur.execute(
                 "INSERT INTO job_runs (id, tenant_id, job_id, status, steps, error_message) "
                 "VALUES (gen_random_uuid(), %s, %s, 'FAILED', %s, %s) RETURNING id",
-                (tenant, job, steps, message),
+                (tenant, job, flipped if key == "before" else steps, message),
             )
             ids[cur.fetchone()[0]] = key
 
@@ -744,5 +748,9 @@ def test_0050_takes_the_databases_words_out_of_job_runs_a_sql_step_ended(pg_conf
         "repeat": "Step 2 (build (daily)) stopped on an error that a retry would repeat. Its error is on the step.",
         "pipeline": messages["pipeline"],
         "other": messages["other"],
+        "after": "Step 1 (orders) failed after 1 attempt: boom "
+        "Step 2 (build (daily)) failed after 1 attempt. Its error is on the step.",
+        "before": "Step 1 (build (daily)) failed after 1 attempt. Its error is on the step. "
+        "Step 2 (orders): its run was canceled.",
     }
     conn.close()
