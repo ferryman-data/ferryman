@@ -14,7 +14,6 @@ from ferryman.api import api_keys
 from ferryman.api.security import hash_password
 from ferryman.db.models.api_key import ApiKey
 from ferryman.db.models.audit import AuditEvent
-from ferryman.db.models.membership import Membership
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.role import Role
 from ferryman.db.models.user import User
@@ -349,7 +348,6 @@ def test_another_tenant_s_key_is_invisible_and_a_404(client, user, api_engine):
 def test_a_key_outlives_the_user_who_made_it(client, bare_client, user, api_engine):
     created = _key(client, user)
     with Session(api_engine) as s:
-        s.execute(sa.delete(Membership).where(Membership.user_id == user.id))
         s.delete(s.get(User, user.id))
         s.commit()
     assert bare_client.get("/pipelines", headers=_bearer(created["token"])).status_code == 200

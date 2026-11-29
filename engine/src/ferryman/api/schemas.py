@@ -148,32 +148,11 @@ class UserOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
-class UserCreated(UserOut):
-    # True when the email already had an account in the deployment, which joined this
-    # organization as it was: the password sent with the request was not used.
-    existing: bool
-
-
-class OrganizationOut(BaseModel):
-    id: uuid.UUID
-    name: str
-
-
-class MeOut(BaseModel):
-    # The signed-in user's own view, in the organization their session is in. Someone who
-    # belongs to several and has yet to choose one is in none: the organization's fields are
-    # null and they hold no permission.
-    id: uuid.UUID
-    email: str
-    tenant_id: uuid.UUID | None
-    # The SPA shows the organization (the tenant) by name.
-    tenant_name: str | None
-    role: str | None
-    role_name: str | None
+class MeOut(UserOut):
+    # The signed-in user's own view: the SPA shows the organization (the tenant) by name.
+    tenant_name: str
     # What this user may do; the SPA hides what it can't, the API refuses it regardless.
     permissions: list[str]
-    # Every organization the account belongs to, to choose from and to switch between.
-    organizations: list[OrganizationOut]
     # The theme the account chose, or null when it has chosen none.
     theme: Theme | None
     # The version this deployment runs (ferryman.VERSION), which the SPA shows in its sidebar:
@@ -185,12 +164,9 @@ class OrganizationUpdate(BaseModel):
     name: Name
 
 
-class OrganizationCreate(BaseModel):
-    name: Name
-
-
-class OrganizationChoice(BaseModel):
-    organization_id: uuid.UUID
+class OrganizationOut(BaseModel):
+    id: uuid.UUID
+    name: str
 
 
 ConnectionRole = Literal["source", "destination"]

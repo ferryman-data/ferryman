@@ -11,7 +11,6 @@ from tests.conftest import unavailable
 from ferryman.api.app import CSRF_HEADER, create_app
 from ferryman.api.security import hash_password
 from ferryman.db.base import Base
-from ferryman.db.models.membership import Membership
 from ferryman.db.models.tenant import Tenant
 from ferryman.db.models.user import User
 from ferryman.enums import UserRole
@@ -36,16 +35,16 @@ def tenant(api_engine):
 
 
 def new_user(s, *, tenant_id, email, password_hash, role, id=None) -> User:
-    # An account and its membership of one organization, parents flushed first (no relationship()).
-    u = User(id=id or uuid.uuid4(), email=email, password_hash=password_hash)
+    u = User(
+        id=id or uuid.uuid4(),
+        tenant_id=tenant_id,
+        email=email,
+        password_hash=password_hash,
+        role=getattr(role, "value", role),
+    )
     s.add(u)
     s.flush()
-    s.add(Membership(user_id=u.id, tenant_id=tenant_id, role=getattr(role, "value", role)))
     return u
-
-
-def join(s, user_id, tenant_id, role="ADMIN") -> None:
-    s.add(Membership(user_id=user_id, tenant_id=tenant_id, role=role))
 
 
 @pytest.fixture

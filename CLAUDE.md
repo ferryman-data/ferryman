@@ -98,11 +98,11 @@ It is built for data teams loading a warehouse: weigh features and connectors ag
 - Every write dedups on the pipeline's primary key, so a retry never duplicates a row. Delivery is at-least-once.
 - A run's writes are fenced on its `claim_token`. Its terminal status, the alert it raises (`record_run_finished`) and the restart it clears commit in one transaction.
 - `PipelineConfigError` means `CONFIG_ERROR`: terminal, never retried. Any other failure is FAILED and retried.
-- The tenant comes from the API key, or from the organization the user's session is in, which counts only while they are a member of it (read on every request). Never from a request's body, path, query or header.
+- A deployment is one organization. The tenant comes from the API key or the signed-in user, read on every request. Never from a request's body, path, query or header.
 - Routes ask for permissions, never roles. Default deny is tested.
 - Only `x-secret` connector fields resolve `kv:` refs. Resolved secrets are never stored or returned.
 - The database enforces one active run per pipeline and one run per scheduled slot. The API and scheduler checks only give the friendly answer.
-- A job's SQL step (`jobs:sql`) runs free SQL with a connection's sign-in: its text never changes without that permission, never runs on the control-plane server, and is retried only when its author gave it retries.
+- A job's SQL step (`jobs:sql`) runs free SQL with a connection's sign-in: its text never changes and its retries never rise without that permission, it never runs on the control-plane server, and is retried only when its author gave it retries.
 - No metric carries a pipeline or tenant label. The database, not Prometheus, is the record of runs.
 - US English everywhere: on screen, in API messages, the guide, code and stored names (organization, behavior, color, canceled). The decision records and the changelog keep the spelling they were written in.
 

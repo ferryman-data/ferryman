@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { api, onOrganizationChanged, onUnauthorized, showsOrganization } from './client'
+import { api, onUnauthorized } from './client'
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -73,37 +73,5 @@ describe('api client', () => {
     await expect(api.login('a@b.com', 'wrong')).rejects.toMatchObject({ status: 401 })
     expect(handler).toHaveBeenCalledTimes(1) // a wrong password is not a lost session
     unsubscribe()
-  })
-
-  it('says which organization the page shows, and reports that the session is in another', async () => {
-    // One session a browser: another tab switched, and this page would act where it isn't looking.
-    const handler = vi.fn()
-    const unsubscribe = onOrganizationChanged(handler)
-    const ok = mockFetch(200, [])
-    vi.stubGlobal('fetch', ok)
-    await api.listPipelines()
-    expect(ok.mock.calls[0][1].headers).not.toHaveProperty('X-Ferryman-Organization')
-
-    showsOrganization('t1')
-    await api.listPipelines()
-    expect(ok.mock.calls[1][1].headers).toMatchObject({ 'X-Ferryman-Organization': 't1' })
-
-    const refused = (header: string | null) =>
-      vi.fn().mockResolvedValue({
-        ok: false,
-        status: 409,
-        statusText: 'Conflict',
-        headers: new Headers(header ? { 'X-Ferryman-Organization': header } : {}),
-        json: async () => ({ detail: 'This browser is now in another organization.' }),
-      } as Response)
-    vi.stubGlobal('fetch', refused('t2'))
-    await expect(api.listPipelines()).rejects.toMatchObject({ status: 409 })
-    expect(handler).toHaveBeenCalledTimes(1)
-    // Any other 409 is the page's own to show.
-    vi.stubGlobal('fetch', refused(null))
-    await expect(api.listPipelines()).rejects.toMatchObject({ status: 409 })
-    expect(handler).toHaveBeenCalledTimes(1)
-    unsubscribe()
-    showsOrganization(null)
   })
 })

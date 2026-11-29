@@ -2,7 +2,7 @@ import { act, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AuthProvider, useAuth } from './AuthContext'
 import contract from './permissions.contract.json'
-import { api, ApiError, type Account, type User } from '../api/client'
+import { api, ApiError, type User } from '../api/client'
 import { loadTheme } from '../theme'
 
 afterEach(() => vi.restoreAllMocks())
@@ -14,7 +14,6 @@ const admin: User = {
   role: 'ADMIN',
   role_name: 'ADMIN',
   tenant_name: 'Acme',
-  organizations: [],
   permissions: contract.roles.ADMIN,
   theme: null,
   version: '0.0.0',
@@ -35,7 +34,6 @@ function Probe() {
       <span data-testid="loading">{String(auth.loading)}</span>
       <span data-testid="user">{auth.user?.email ?? 'anonymous'}</span>
       <span data-testid="reason">{auth.signedOutReason ?? ''}</span>
-      <span data-testid="choosing">{auth.choosing?.map((o) => o.name).join(',') ?? 'no'}</span>
     </div>
   )
 }
@@ -46,59 +44,6 @@ const renderAuth = () =>
       <Probe />
     </AuthProvider>,
   )
-
-// Signed in, in two organizations, and in neither yet.
-const undecided: Account = {
-  ...admin,
-  tenant_id: null,
-  tenant_name: null,
-  role: null,
-  role_name: null,
-  permissions: [],
-  organizations: [
-    { id: 't1', name: 'Acme' },
-    { id: 't2', name: 'Harbor' },
-  ],
-}
-
-describe('AuthProvider organizations', () => {
-  it('holds someone in several organizations as no user until they choose one', async () => {
-    vi.spyOn(api, 'me').mockResolvedValue(undecided)
-    const choose = vi.spyOn(api, 'chooseOrganization').mockResolvedValue({ ...admin, tenant_name: 'Harbor' })
-    renderAuth()
-    await waitFor(() => expect(screen.getByTestId('choosing')).toHaveTextContent('Acme,Harbor'))
-    expect(screen.getByTestId('user')).toHaveTextContent('anonymous')
-
-    await act(() => ctx.chooseOrganization('t2'))
-    expect(choose).toHaveBeenCalledWith('t2')
-    expect(screen.getByTestId('user')).toHaveTextContent('a@b.com')
-    expect(screen.getByTestId('choosing')).toHaveTextContent('no')
-  })
-
-  it('says a session ended when a 401 arrives before a choice was made', async () => {
-    // Through the real client: its 401 handler is what ends the session, picker included.
-    vi.stubGlobal(
-      'fetch',
-      vi
-        .fn()
-        .mockResolvedValueOnce({ ok: true, status: 200, json: async () => undecided } as Response)
-        .mockResolvedValue({
-          ok: false,
-          status: 401,
-          statusText: 'Unauthorized',
-          headers: new Headers(),
-          json: async () => ({ detail: 'Not authenticated' }),
-        } as Response),
-    )
-    renderAuth()
-    await waitFor(() => expect(screen.getByTestId('choosing')).toHaveTextContent('Acme,Harbor'))
-    await act(() => ctx.chooseOrganization('t2').catch(() => {}))
-    expect(screen.getByTestId('choosing')).toHaveTextContent('no')
-    expect(screen.getByTestId('user')).toHaveTextContent('anonymous')
-    expect(screen.getByTestId('reason').textContent).toMatch(/session ended/)
-    vi.unstubAllGlobals()
-  })
-})
 
 describe('AuthProvider bootstrap', () => {
   it('adopts an existing session', async () => {
@@ -219,34 +164,6 @@ describe('AuthProvider session loss', () => {
     vi.unstubAllGlobals()
   })
 
-  it('signs the user out when the session ended by the time another organization was reported', async () => {
-    // The real client, not a mocked `api.me`: the 409 makes the page read /me again, and that
-    // read's 401 must end the session here, never leave the old organization's shell up.
-    const answer = (status: number, headers: Record<string, string>, detail: string) =>
-      ({
-        ok: false,
-        status,
-        statusText: '',
-        headers: new Headers(headers),
-        json: async () => ({ detail }),
-      }) as Response
-    const fetched = vi
-      .fn()
-      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => admin } as Response)
-      .mockResolvedValueOnce(answer(409, { 'X-Ferryman-Organization': 't2' }, 'In another organization.'))
-      .mockResolvedValue(answer(401, {}, 'Not authenticated'))
-    vi.stubGlobal('fetch', fetched)
-    renderAuth()
-    await waitFor(() => expect(screen.getByTestId('user').textContent).toBe('a@b.com'))
-    await act(async () => {
-      await api.listPipelines().catch(() => {})
-    })
-    await waitFor(() => expect(screen.getByTestId('user').textContent).toBe('anonymous'))
-    expect(fetched.mock.calls[2][0]).toMatch(/\/me$/)
-    expect(screen.getByTestId('reason').textContent).toMatch(/session ended/)
-    vi.unstubAllGlobals()
-  })
-
   it('gives no reason to a visitor who was never signed in, or who signed out', async () => {
     vi.spyOn(api, 'me').mockRejectedValue(new ApiError(401, 'Not authenticated'))
     renderAuth()
@@ -349,7 +266,7 @@ describe('AuthProvider theme', () => {
 
   it('shows a chosen theme at once and keeps it with the account', async () => {
     vi.spyOn(api, 'me').mockResolvedValue({ ...admin, theme: 'DARK' })
-    let saved: (a: Account) => void = () => {}
+    let saved: (a: User) => void = () => {}
     const save = vi.spyOn(api, 'updateMe').mockReturnValue(new Promise((resolve) => (saved = resolve)))
     renderAuth()
     await waitFor(() => expect(root.getAttribute('data-theme')).toBe('dark'))
@@ -366,7 +283,7 @@ describe('AuthProvider theme', () => {
 
   it('sends one choice after another, so the account ends on the last', async () => {
     vi.spyOn(api, 'me').mockResolvedValue({ ...admin, theme: 'DARK' })
-    const answers: ((a: Account) => void)[] = []
+    const answers: ((a: User) => void)[] = []
     const save = vi
       .spyOn(api, 'updateMe')
       .mockImplementation(() => new Promise((resolve) => answers.push(resolve)))
@@ -394,27 +311,27 @@ describe('AuthProvider theme', () => {
   })
 
   it('keeps a choice made while a read of the account was out', async () => {
-    // Review of #538: Light chosen, then a switch of organization answered with the account
-    // as it was, and the page went back to dark with the account holding Light.
+    // Review of #538: Light chosen while a read of the account was out, which answered with the
+    // account as it was, and the page went back to dark with the account holding Light.
     vi.spyOn(api, 'me').mockResolvedValue({ ...admin, theme: 'DARK' })
-    let saved: (a: Account) => void = () => {}
+    let saved: (a: User) => void = () => {}
     vi.spyOn(api, 'updateMe').mockReturnValue(new Promise((resolve) => (saved = resolve)))
-    let switched: (a: Account) => void = () => {}
-    vi.spyOn(api, 'chooseOrganization').mockReturnValue(new Promise((resolve) => (switched = resolve)))
     renderAuth()
     await waitFor(() => expect(root.getAttribute('data-theme')).toBe('dark'))
 
     // Asked before the choice, answered while its save is out.
-    const switching = ctx.chooseOrganization('t2')
+    let early: (a: User) => void = () => {}
+    vi.mocked(api.me).mockReturnValue(new Promise((resolve) => (early = resolve)))
+    const first = ctx.reload()
     const chosen = ctx.chooseTheme('light')
     await act(async () => {
-      switched({ ...admin, tenant_id: 't2', theme: 'DARK' })
-      await switching
+      early({ ...admin, theme: 'DARK' })
+      await first
     })
     expect(root.getAttribute('data-theme')).toBe('light')
 
     // Asked while the save is out, answered after it.
-    let read: (a: Account) => void = () => {}
+    let read: (a: User) => void = () => {}
     vi.mocked(api.me).mockReturnValue(new Promise((resolve) => (read = resolve)))
     const reloading = ctx.reload()
     saved({ ...admin, theme: 'LIGHT' })
@@ -472,9 +389,9 @@ describe('AuthProvider theme', () => {
     // the sign-in asked before it look stale, and the page kept the last account's theme.
     vi.spyOn(api, 'me').mockResolvedValue({ ...admin, theme: 'DARK' })
     vi.spyOn(api, 'logout').mockResolvedValue(undefined)
-    let saved: (a: Account) => void = () => {}
+    let saved: (a: User) => void = () => {}
     vi.spyOn(api, 'updateMe').mockReturnValue(new Promise((resolve) => (saved = resolve)))
-    let signedIn: (a: Account) => void = () => {}
+    let signedIn: (a: User) => void = () => {}
     vi.spyOn(api, 'login').mockReturnValue(new Promise((resolve) => (signedIn = resolve)))
     renderAuth()
     await waitFor(() => expect(root.getAttribute('data-theme')).toBe('dark'))
@@ -497,7 +414,7 @@ describe('AuthProvider theme', () => {
     // Dark, and the offer's answer, arriving last, put Light back.
     loadedWith('light')
     vi.spyOn(api, 'me').mockResolvedValue(admin)
-    let offered: (a: Account) => void = () => {}
+    let offered: (a: User) => void = () => {}
     const save = vi.spyOn(api, 'updateMe').mockReturnValue(new Promise((resolve) => (offered = resolve)))
     renderAuth()
     await waitFor(() => expect(save).toHaveBeenCalled())

@@ -612,3 +612,90 @@ def test_0044_keeps_two_roles_told_apart_by_a_capital_as_two_teams(pg_config, mo
         cur.execute("SELECT name, access_teams FROM connections")
         assert dict(cur.fetchall()) == {"upper": [teams["Finance"]], "lower": [teams["finance (2)"]]}
     conn.close()
+
+
+def test_0049_keeps_each_account_in_the_organization_it_joined_first(pg_config, monkeypatch):
+    cfg = _alembic(pg_config, monkeypatch)
+    command.upgrade(cfg, "0048")
+    conn = psycopg2.connect(**pg_config)
+    conn.autocommit = True
+    with conn.cursor() as cur:
+        cur.execute("SELECT id FROM tenants WHERE name = 'default'")
+        (first,) = cur.fetchone()
+        cur.execute("INSERT INTO tenants (id, name) VALUES (gen_random_uuid(), 'Second') RETURNING id")
+        (second,) = cur.fetchone()
+        cur.execute("INSERT INTO tenants (id, name) VALUES (gen_random_uuid(), 'Emptied') RETURNING id")
+        (emptied,) = cur.fetchone()
+        users = {}
+        for email in ["both@x.com", "second@x.com", "nowhere@x.com"]:
+            cur.execute(
+                "INSERT INTO users (id, email, password_hash) VALUES (gen_random_uuid(), %s, 'h') RETURNING id",
+                (email,),
+            )
+            users[email] = cur.fetchone()[0]
+        member = "INSERT INTO memberships (user_id, tenant_id, role, created_at) VALUES (%s, %s, %s, %s)"
+        cur.execute(member, (users["both@x.com"], second, "MEMBER", "2026-11-27T10:00:00Z"))
+        cur.execute(member, (users["both@x.com"], first, "ADMIN", "2026-11-26T10:00:00Z"))
+        cur.execute(member, (users["both@x.com"], emptied, "ADMIN", "2026-11-28T10:00:00Z"))
+        cur.execute(member, (users["second@x.com"], second, "MEMBER", "2026-11-27T10:00:00Z"))
+        teams = {}
+        for tenant, name in [(first, "Here"), (second, "There")]:
+            cur.execute(
+                "INSERT INTO teams (id, tenant_id, name) VALUES (gen_random_uuid(), %s, %s) RETURNING id",
+                (tenant, name),
+            )
+            teams[name] = cur.fetchone()[0]
+        for team, email in [("Here", "both@x.com"), ("There", "both@x.com"), ("There", "second@x.com")]:
+            cur.execute("INSERT INTO team_members (team_id, user_id) VALUES (%s, %s)", (teams[team], users[email]))
+        cur.execute(
+            "INSERT INTO roles (id, tenant_id, name, permissions) "
+            "VALUES (gen_random_uuid(), %s, 'Makers', '[\"organization:create\", \"jobs:view\"]')",
+            (second,),
+        )
+        for tenant in (second, emptied):
+            cur.execute(
+                "INSERT INTO connections (id, tenant_id, name, connector, is_source, is_destination, config) "
+                "VALUES (gen_random_uuid(), %s, 'pg', 'postgres', true, true, '{}') RETURNING id",
+                (tenant,),
+            )
+            (c,) = cur.fetchone()
+            cur.execute(
+                "INSERT INTO pipelines (id, tenant_id, name, source_config_id, destination_config_id, "
+                "stream, read_strategy, primary_key_columns, write_mode, delete_strategy, "
+                "schedule_type, status) VALUES (gen_random_uuid(), %s, 'p', %s, %s, 't', "
+                "'FULL_LOAD', '[\"id\"]', 'MERGE', 'IGNORE', 'MANUAL', 'ACTIVE')",
+                (tenant, c, c),
+            )
+            cur.execute(
+                "INSERT INTO jobs (id, tenant_id, name, schedule_type, status) "
+                "VALUES (gen_random_uuid(), %s, 'j', 'MANUAL', 'ACTIVE')",
+                (tenant,),
+            )
+
+    command.upgrade(cfg, "0049")
+
+    assert "memberships" not in _tables(pg_config)
+    with conn.cursor() as cur:
+        cur.execute("SELECT email, tenant_id, role FROM users")
+        assert sorted(cur.fetchall()) == sorted([("both@x.com", first, "ADMIN"), ("second@x.com", second, "MEMBER")])
+        cur.execute(
+            "SELECT t.name, u.email FROM team_members m JOIN teams t ON t.id = m.team_id JOIN users u ON u.id = m.user_id"
+        )
+        assert sorted(cur.fetchall()) == [("Here", "both@x.com"), ("There", "second@x.com")]
+        cur.execute("SELECT permissions FROM roles WHERE name = 'Makers'")
+        assert cur.fetchall() == [(["jobs:view"],)]
+        for table in ("pipelines", "jobs"):
+            cur.execute(f"SELECT tenant_id, status FROM {table}")  # noqa: S608
+            assert sorted(cur.fetchall()) == sorted([(second, "ACTIVE"), (emptied, "PAUSED")])
+        cur.execute("INSERT INTO tenants (id, name) VALUES (gen_random_uuid(), 'second')")
+
+    with pytest.raises(Exception, match="uq_tenants_name"):
+        command.downgrade(cfg, "0048")
+    with conn.cursor() as cur:
+        cur.execute("DELETE FROM tenants WHERE name = 'second'")
+    command.downgrade(cfg, "0048")
+    assert not {"tenant_id", "role"} & _cols(pg_config, "users")
+    with conn.cursor() as cur:
+        cur.execute("SELECT u.email, m.tenant_id, m.role FROM memberships m JOIN users u ON u.id = m.user_id")
+        assert sorted(cur.fetchall()) == sorted([("both@x.com", first, "ADMIN"), ("second@x.com", second, "MEMBER")])
+    conn.close()

@@ -10,41 +10,10 @@ export interface UserRow {
   role_name: string
 }
 
-// One of the organizations an account belongs to.
-export interface Organization {
-  id: string
-  name: string
-}
-
-// A user just added to the organization (UserCreated).
-export interface UserCreated extends UserRow {
-  // The email already had an account, which joined as it was: the password sent was not used.
-  existing: boolean
-}
-
-// Whoever is signed in, from /me, login and a choice of organization (MeOut). Someone who
-// belongs to several organizations and has yet to choose one is in none: the organization's
-// fields are null and `permissions` is empty.
-export interface Account {
-  id: string
-  email: string
-  tenant_id: string | null
-  tenant_name: string | null
-  role: string | null
-  role_name: string | null
-  permissions: string[]
-  organizations: Organization[]
-  // The theme the account chose (theme.ts follows it), or null when it has chosen none.
-  theme: AccountTheme | null
-  version: string
-}
-
-// The signed-in user in the organization their session is in.
+// The signed-in user, from /me and login (MeOut).
 export interface User extends UserRow {
   // The tenant the user works in.
   tenant_name: string
-  // Every organization the account belongs to, this one included.
-  organizations: Organization[]
   // What the user may do (engine/src/ferryman/permissions.py). Hides what they can't use; the
   // API refuses it regardless.
   permissions: string[]
@@ -873,26 +842,6 @@ function detailText(detail: unknown): string | undefined {
   return undefined
 }
 
-// The organization this page shows, sent with every request (deps.ORGANIZATION_HEADER). A browser
-// has one session: another tab that switched, or an answer from before a switch that put the old
-// cookie back, would leave this page showing one organization while its requests act in another.
-// The API refuses a request whose header differs from its session (409, naming the session's),
-// and the page then reads /me again to show where it really is.
-const ORGANIZATION_HEADER = 'X-Ferryman-Organization'
-let shownOrganization: string | null = null
-let organizationChanged: (() => void) | null = null
-
-export function showsOrganization(id: string | null): void {
-  shownOrganization = id
-}
-
-export function onOrganizationChanged(handler: () => void): () => void {
-  organizationChanged = handler
-  return () => {
-    if (organizationChanged === handler) organizationChanged = null
-  }
-}
-
 // Single sign-on starts with a navigation, not a request: the API answers with a redirect to
 // the provider, and comes back to `next`, a path of this app.
 export const ssoStartUrl = (next: string) => `${API_PREFIX}/auth/sso/start?next=${encodeURIComponent(next)}`
@@ -904,7 +853,6 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     // The API refuses state-changing requests without it (CSRF_HEADER in api/app.py).
     headers: {
       'X-Requested-With': 'XMLHttpRequest',
-      ...(shownOrganization !== null ? { [ORGANIZATION_HEADER]: shownOrganization } : {}),
       ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
     },
     body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -917,7 +865,6 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
       /* non-JSON error body */
     }
     if (res.status === 401 && path !== '/auth/login') unauthorized?.()
-    if (res.status === 409 && res.headers.get(ORGANIZATION_HEADER)) organizationChanged?.()
     throw new ApiError(res.status, detail ?? res.statusText)
   }
   if (res.status === 204) return undefined as T
@@ -949,19 +896,15 @@ const schemaQuery = (namespace?: string, options?: ReadOptions, pipelineId?: str
 }
 
 export const api = {
-  login: (email: string, password: string) => request<Account>('POST', '/auth/login', { email, password }),
+  login: (email: string, password: string) => request<User>('POST', '/auth/login', { email, password }),
   logout: () => request<void>('POST', '/auth/logout'),
   signInMethods: () => request<SignInMethods>('GET', '/auth/methods'),
-  me: () => request<Account>('GET', '/me'),
-  // The first choice after signing in, or a switch: the session is then in that organization.
-  chooseOrganization: (organization_id: string) =>
-    request<Account>('POST', '/auth/organization', { organization_id }),
-  createOrganization: (name: string) => request<Organization>('POST', '/organizations', { name }),
+  me: () => request<User>('GET', '/me'),
   // The account's own display preference; answers as /me does.
   // With `if_unset` the theme is taken only by an account that has none: read the answer.
   // With `account_id` it is refused (409) when the session has become another account's.
   updateMe: (body: { theme: AccountTheme; if_unset?: boolean; account_id?: string }) =>
-    request<Account>('PATCH', '/me', body),
+    request<User>('PATCH', '/me', body),
   changeOwnPassword: (current_password: string, new_password: string) =>
     request<void>('PUT', '/me/password', { current_password, new_password }),
   renameOrganization: (name: string) =>
@@ -1038,7 +981,7 @@ export const api = {
     ),
   listUsers: () => request<UserRow[]>('GET', '/users'),
   createUser: (body: { email: string; password: string; role: string }) =>
-    request<UserCreated>('POST', '/users', body),
+    request<UserRow>('POST', '/users', body),
   updateUser: (id: string, body: { password: string }) => request<UserRow>('PATCH', `/users/${id}`, body),
   setUserRole: (id: string, role: string) => request<UserRow>('PUT', `/users/${id}/role`, { role }),
   deleteUser: (id: string) => request<void>('DELETE', `/users/${id}`),

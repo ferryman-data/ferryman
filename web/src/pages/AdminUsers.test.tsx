@@ -18,7 +18,6 @@ const me: User = {
   role_name: 'Admin',
   permissions: contract.roles.ADMIN,
   tenant_name: 'Acme',
-  organizations: [],
   theme: null,
   version: '0.0.0',
 }
@@ -30,7 +29,6 @@ const other: User = {
   role_name: 'Member',
   permissions: contract.roles.MEMBER,
   tenant_name: 'Acme',
-  organizations: [],
   theme: null,
   version: '0.0.0',
 }
@@ -114,7 +112,7 @@ describe('AdminUsers self-protection', () => {
 describe('AdminUsers actions', () => {
   it('creates a user with the chosen role', async () => {
     renderPage([me])
-    const create = vi.spyOn(api, 'createUser').mockResolvedValue({ ...other, existing: false })
+    const create = vi.spyOn(api, 'createUser').mockResolvedValue(other)
     await waitFor(() => expect(screen.getByText('New user')).toBeInTheDocument())
 
     fireEvent.click(screen.getByText('New user'))

@@ -17,7 +17,6 @@ export function signInAs(who: Role | string[], over: Partial<User> = {}): User {
     role: isRole ? who : 'CUSTOM',
     role_name: isRole ? who : 'Custom',
     tenant_name: 'Acme',
-    organizations: [{ id: 't1', name: 'Acme' }],
     theme: null,
     version: '0.0.0',
     permissions: isRole ? [...contract.roles[who]] : who,
@@ -25,8 +24,6 @@ export function signInAs(who: Role | string[], over: Partial<User> = {}): User {
   }
   vi.spyOn(auth, 'useAuth').mockReturnValue({
     user,
-    choosing: null,
-    chooseOrganization: vi.fn(),
     loading: false,
     signedOutReason: null,
     login: vi.fn(),

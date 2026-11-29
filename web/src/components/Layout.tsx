@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
+import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
-import { canDo, meetsNeed, type PermissionNeed } from '../auth/permissions'
+import { meetsNeed, type PermissionNeed } from '../auth/permissions'
 import { useThemeChoice, type ThemeChoice } from '../theme'
 import { loadSidebar, useSidebarCollapsed } from '../lib/sidebar'
 import { useMarkSlide } from '../lib/useMarkSlide'
@@ -10,7 +10,6 @@ import { useToast } from '../toast/ToastContext'
 import AccountMenu from './AccountMenu'
 import BrandMark from './BrandMark'
 import ChangePasswordDialog from './ChangePasswordDialog'
-import NewOrganizationDialog from './NewOrganizationDialog'
 import Tooltip from './Tooltip'
 import Waves from './Waves'
 
@@ -188,11 +187,9 @@ const REDUCED_MOTION = '(prefers-reduced-motion: reduce)'
 
 const SIGN_OUT_ICON = 'M10 4.5H5.5v15H10M14 8l4 4-4 4M18 12H9'
 const PASSWORD_ICON = 'M8 11V8a4 4 0 1 1 8 0v3M5.5 11h13v9.5h-13zM12 15v2'
-const NEW_ORGANIZATION_ICON = 'M12 5.5v13M5.5 12h13'
 
 export default function Layout() {
-  const { user, logout, chooseOrganization, chooseTheme } = useAuth()
-  const navigate = useNavigate()
+  const { user, logout, chooseTheme } = useAuth()
   const theme = useThemeChoice()
   const toast = useToast()
   const { pathname } = useLocation()
@@ -210,7 +207,6 @@ export default function Layout() {
   // Set by a menu link's click: where it leads, and from where. That page takes focus.
   const fromMenu = useRef<{ to: string; from: string } | null>(null)
   const [changingPassword, setChangingPassword] = useState(false)
-  const [creatingOrganization, setCreatingOrganization] = useState(false)
   const toggleRef = useRef<HTMLButtonElement>(null)
   const firstLink = useRef<HTMLAnchorElement>(null)
   const sidebarRef = useRef<HTMLElement>(null)
@@ -343,18 +339,6 @@ export default function Layout() {
     fromDrawer()
     setChangingPassword(true)
   }
-  const newOrganization = () => {
-    fromDrawer()
-    setCreatingOrganization(true)
-  }
-
-  // Into another of the user's organizations, at its Overview: the path left may name something
-  // only the other one has. App keys this shell by the organization, so every page starts again.
-  const switchTo = (id: string) =>
-    chooseOrganization(id).then(
-      () => navigate('/'),
-      (e) => toast.error(`Could not switch organization: ${e instanceof Error ? e.message : e}`),
-    )
 
   // Shown at once and kept in this browser either way: only the account's copy can fail.
   const setTheme = (choice: ThemeChoice) =>
@@ -466,14 +450,6 @@ export default function Layout() {
               organization={user?.tenant_name ?? ''}
               email={user?.email ?? ''}
               rail={railShown}
-              organizations={user?.organizations ?? []}
-              currentId={user?.tenant_id ?? ''}
-              onSwitch={(id) => void switchTo(id)}
-              organizationActions={
-                canDo(user, 'organization:create')
-                  ? [{ label: 'New organization', d: NEW_ORGANIZATION_ICON, run: newOrganization }]
-                  : []
-              }
               theme={theme}
               onTheme={setTheme}
               actions={[
@@ -511,15 +487,6 @@ export default function Layout() {
         </div>
       </main>
       {changingPassword && <ChangePasswordDialog onClose={() => setChangingPassword(false)} />}
-      {creatingOrganization && (
-        <NewOrganizationDialog
-          onClose={() => setCreatingOrganization(false)}
-          onCreated={(made) => {
-            toast.success(`${made.name} created. You are its Admin.`)
-            void switchTo(made.id)
-          }}
-        />
-      )}
     </div>
   )
 }

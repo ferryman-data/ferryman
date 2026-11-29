@@ -7,7 +7,6 @@ from sqlalchemy.exc import IntegrityError
 from ferryman.api.principal import Principal
 from ferryman.db.models.cloud_credential import CloudCredential
 from ferryman.db.models.connection import Connection
-from ferryman.db.models.membership import Membership
 from ferryman.db.models.team import Team, TeamMember
 from ferryman.db.models.user import User
 from ferryman.enums import UserRole
@@ -62,17 +61,11 @@ def _clean_name(db, tenant_id, name: str, ignore: uuid.UUID | None = None) -> st
 
 
 def _member_ids(db, tenant_id, member_ids) -> set[uuid.UUID]:
-    # Only the organization's own users: an id from another organization is unknown here. Their
-    # memberships are locked until the commit, so removing one from the organization waits and
-    # then takes them out of this team too (users.delete_user), never leaving a member behind.
+    # Only the organization's own users: any other id is unknown here. Their rows are locked
+    # until the commit, so deleting one waits and then takes them out of this team too
+    # (users.delete_user), never leaving a member behind.
     wanted = set(member_ids)
-    known = set(
-        db.scalars(
-            select(Membership.user_id)
-            .where(Membership.tenant_id == tenant_id, Membership.user_id.in_(wanted))
-            .with_for_update()
-        )
-    )
+    known = set(db.scalars(select(User.id).where(User.tenant_id == tenant_id, User.id.in_(wanted)).with_for_update()))
     if wanted - known:
         raise HTTPException(status_code=400, detail="Unknown users in the team's members")
     return wanted
@@ -170,6 +163,6 @@ def delete_team(db, actor: Principal, team_id: uuid.UUID) -> None:
 
 
 def leave_all(db, tenant_id, user_id) -> None:
-    # Someone removed from the organization is out of its teams. Not committed here.
+    # A deleted user is out of every team. Not committed here.
     teams = select(Team.id).where(Team.tenant_id == tenant_id)
     db.execute(delete(TeamMember).where(TeamMember.user_id == user_id, TeamMember.team_id.in_(teams)))

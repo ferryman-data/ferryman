@@ -137,11 +137,7 @@ export default function AdminUsers() {
     setCreateError(null)
     try {
       const made = await api.createUser({ email, password, role })
-      toast.success(
-        made.existing
-          ? `${made.email} already had an account and was added to this organization. Their password is unchanged.`
-          : `${made.email} created`,
-      )
+      toast.success(`${made.email} created`)
       setCreating(false)
       load()
     } catch (e) {

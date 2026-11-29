@@ -34,7 +34,7 @@ Only the newest release gets security fixes. Ferryman is pre-1.0 and releases of
 
 In scope: the code in this repository and the four published images (`ghcr.io/ferryman-data/ferryman-api`, `-worker`, `-scheduler` and `-web`). For example:
 
-- reading or changing another organization's data, or a connection your teams may not use;
+- using a connection your teams may not use;
 - doing what your role or API key has no permission for;
 - a stored secret returned, logged or sent in an alert;
 - signing in as someone else, through a password or single sign-on;

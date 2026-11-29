@@ -4,11 +4,10 @@ from types import SimpleNamespace
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
-from tests.api.conftest import join, login, new_user
+from tests.api.conftest import login, new_user
 
 from ferryman.api.security import hash_password
 from ferryman.db.models.audit import AuditEvent
-from ferryman.db.models.team import TeamMember
 from ferryman.db.models.tenant import Tenant
 
 CFG = {"host": "h", "dbname": "d", "user": "u", "password": "p"}
@@ -180,35 +179,11 @@ def test_a_team_a_connection_or_cloud_credential_is_restricted_to_cannot_be_dele
     assert admin.delete(f"/teams/{team['id']}").status_code == 204
 
 
-def test_someone_removed_from_the_organization_leaves_its_teams_only(admin, member, api_engine, tenant):
-    # The account is in another organization too, and in a team there.
+def test_a_deleted_user_leaves_their_teams(admin, member):
     ids = _ids(admin)
     team = _team(admin, emails=[member.email])
-    with Session(api_engine) as s:
-        other = Tenant(id=uuid.uuid4(), name="other")
-        s.add(other)
-        s.flush()
-        join(s, uuid.UUID(ids[member.email]), other.id, "MEMBER")
-        from ferryman.db.models.team import Team
-
-        theirs = Team(id=uuid.uuid4(), tenant_id=other.id, name="Theirs")
-        s.add(theirs)
-        s.flush()
-        s.add(TeamMember(team_id=theirs.id, user_id=uuid.UUID(ids[member.email])))
-        s.commit()
-        theirs_id = theirs.id
-
     assert admin.delete(f"/users/{ids[member.email]}").status_code == 204
-
     assert admin.get(f"/teams/{team['id']}").json()["members"] == []
-    with Session(api_engine) as s:
-        assert s.scalars(sa.select(TeamMember.team_id)).all() == [theirs_id]
-
-
-def test_deleting_an_account_with_its_last_organization_takes_its_team_rows(admin, member):
-    ids = _ids(admin)
-    _team(admin, emails=[member.email])
-    assert admin.delete(f"/users/{ids[member.email]}").status_code == 204
     assert member.email not in _ids(admin)
 
 
