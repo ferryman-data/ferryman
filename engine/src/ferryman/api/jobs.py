@@ -516,6 +516,12 @@ def _serialize_runs(session, actor, runs) -> list[dict]:
                 attempts = by_pipeline.get((run.id, step["pipeline_id"]), [])
             else:
                 attempts = by_position.get((run.id, index), [])
+                if not usable.get(step["connection_id"], True):
+                    # The database's own words can quote a row, so they are for whoever may use
+                    # the connection the SQL ran on.
+                    attempts = [
+                        {**a, "error_message": None, "error_hidden": a["error_message"] is not None} for a in attempts
+                    ]
             steps.append(
                 {
                     **step,

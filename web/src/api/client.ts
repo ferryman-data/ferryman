@@ -503,6 +503,8 @@ export interface JobStepAttempt {
   started_at: string | null
   completed_at: string | null
   error_message: string | null
+  // A SQL step has an error the caller may not see: it is for whoever may use its connection.
+  error_hidden?: boolean
   rows_affected: number | null
 }
 

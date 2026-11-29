@@ -298,6 +298,34 @@ def test_a_member_gives_someone_elses_sql_no_more_retries_than_its_author_did(ne
     assert save(2).status_code == 403
 
 
+def test_a_sql_steps_error_is_shown_only_to_someone_who_may_use_its_connection(
+    new_client, user, member, seeded, api_engine
+):
+    # The database's words can quote a row: a team's restriction of the connection covers them.
+    admin = new_client()
+    login(admin, user)
+    job = admin.post("/jobs", json={"name": "report", "steps": [_sql(seeded)]}).json()
+    run = admin.post(f"/jobs/{job['id']}/runs").json()
+    with Session(api_engine) as s:
+        attempt = s.scalar(sa.select(SqlStepRun).where(SqlStepRun.job_run_id == uuid.UUID(run["id"])))
+        attempt.status = RunStatus.FAILED
+        attempt.error_message = "Key (email)=(alice@corp.test) already exists."
+        s.get(Connection, uuid.UUID(seeded["warehouse"])).access_teams = []
+        s.commit()
+    client = new_client()
+    login(client, member)
+
+    def attempts(who):
+        return who.get(f"/job-runs/{run['id']}").json()["steps"][0]["attempts"]
+
+    assert attempts(admin)[0]["error_message"] == "Key (email)=(alice@corp.test) already exists."
+    assert attempts(admin)[0]["error_hidden"] is False
+    assert attempts(client)[0]["error_message"] is None
+    assert attempts(client)[0]["error_hidden"] is True
+    assert "alice" not in client.get(f"/jobs/{job['id']}/runs").text
+    assert "alice" not in client.get("/jobs").text
+
+
 def test_a_job_through_a_connection_the_caller_may_not_use_is_seen_but_not_changed(
     new_client, user, member, seeded, api_engine
 ):

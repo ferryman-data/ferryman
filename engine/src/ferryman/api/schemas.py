@@ -1139,6 +1139,9 @@ class JobStepAttemptOut(BaseModel):
     started_at: str | None = None
     completed_at: str | None = None
     error_message: str | None = None
+    # A SQL step's error is the database's own words, shown only to someone who may use the
+    # step's connection: true when there is one and the caller may not see it.
+    error_hidden: bool = False
     rows_affected: int | None = None
 
 

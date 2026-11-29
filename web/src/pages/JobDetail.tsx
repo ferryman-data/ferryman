@@ -435,6 +435,11 @@ function RunStep({ n, step, beside }: { n: number; step: JobRunStep; beside: str
               {a.rows_affected !== null && ` · ${a.rows_affected.toLocaleString('en-US')} rows affected`}
             </span>
             {a.error_message && <p className="err-headline">{a.error_message}</p>}
+            {a.error_hidden && (
+              <p className="muted small">
+                Its error is shown only to someone who may use {step.connection_name ?? 'its connection'}.
+              </p>
+            )}
           </div>
         ))}
         {step.kind === 'SQL' && (
