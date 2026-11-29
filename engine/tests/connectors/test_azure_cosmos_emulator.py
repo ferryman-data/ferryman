@@ -41,15 +41,15 @@ def _orders(account, name="orders"):
     return account.create_container(name, partition_key=PartitionKey(path="/region"))
 
 
-def _source(account) -> AzureCosmosSource:
+def _source(account, **config) -> AzureCosmosSource:
     source = AzureCosmosSource()
     apply_read_options(source, {"options": {"json_columns": "payload"}})
-    source.connect({"account": "contoso-orders", "database": account.id, "key": COSMOS_EMULATOR_KEY})
+    source.connect({"account": "contoso-orders", "database": account.id, "key": COSMOS_EMULATOR_KEY, **config})
     return source
 
 
-def _changes(account, checkpoint=None, stream="orders"):
-    source = _source(account)
+def _changes(account, checkpoint=None, stream="orders", **config):
+    source = _source(account, **config)
     try:
         state = {"slot": "dr_slot_x", "lsn": None, "table": stream, "checkpoint": checkpoint, "key_columns": ["id"]}
         records = list(source.extract(stream, state))
@@ -113,13 +113,12 @@ def test_a_run_that_stops_between_pages_saves_exactly_what_it_read(account, mock
     orders = _orders(account)
     for number in range(5):
         orders.upsert_item({"id": str(number), "region": "eu"})
-    mocker.patch.object(azure_cosmos, "_PAGE_SIZE", 2)
     # Every document counts as changed since the run began, so each run stops after one page.
     mocker.patch.object(azure_cosmos, "_clock", return_value=0)
 
     seen, place = [], None
     for _ in range(3):
-        records, place, _ = _changes(account, place)
+        records, place, _ = _changes(account, place, page_size=2)
         assert 1 <= len(records) <= 2
         seen += [r.data["id"] for r in records]
 
@@ -166,3 +165,26 @@ def test_a_run_reads_the_containers_usage_with_its_properties(account):
     assert stats is not None
     assert stats["documents"] == 4
     assert stats["size_kb"] >= 0 and stats["documents_kb"] >= 0
+
+
+def test_the_sdk_reports_each_requests_charge_and_keeps_to_the_page_size(account):
+    orders = _orders(account)
+    for number in range(5):
+        orders.upsert_item({"id": str(number), "region": "eu"})
+
+    charges = {}
+    for size in (1000, 2):
+        feed, query = _source(account, page_size=size), _source(account, page_size=size)
+        try:
+            state = {"slot": "dr_slot_x", "lsn": None, "table": "orders", "checkpoint": None, "key_columns": ["id"]}
+            assert len(list(feed.extract("orders", state))) == 5
+            assert len(list(query.extract("orders", None))) == 5
+            charges[size] = (feed.source_stats()["request_units"], query.source_stats()["request_units"])
+        finally:
+            feed.close()
+            query.close()
+
+    # More requests for the same documents: each is charged, so the total is no smaller.
+    assert all(charge > 0 for pair in charges.values() for charge in pair)
+    assert charges[2][0] >= charges[1000][0] and charges[2][1] >= charges[1000][1]
+    print("request units (feed, query) by page size:", charges)

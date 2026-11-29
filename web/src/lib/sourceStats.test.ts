@@ -26,8 +26,25 @@ describe('sourceStatsLines', () => {
     ).toHaveLength(1)
   })
 
+  it('gives one partition its line when that says more than the container', () => {
+    expect(
+      sourceStatsLines({ documents: 5, partitions: [{ id: '0', documents: 5, largest_key_kb: 1024 }] }),
+    ).toEqual(['5 documents · 1 partition', 'Partition 0: 5 documents · largest partition key 1.0 MB'])
+    expect(sourceStatsLines({ partitions: [{ id: '0', size_kb: 1024 }] })).toEqual([
+      '1 partition',
+      'Partition 0: 1.0 MB',
+    ])
+  })
+
   it('says only what it was given', () => {
     expect(sourceStatsLines({ documents: 1 })).toEqual(['1 document'])
     expect(sourceStatsLines({})).toEqual([])
+  })
+
+  it("says last what the run's own reads were charged", () => {
+    expect(sourceStatsLines({ documents: 1, request_units: 12345.678 })).toEqual([
+      '1 document',
+      "This run's reads were charged 12,345.68 request units",
+    ])
   })
 })

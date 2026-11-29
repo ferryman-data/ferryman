@@ -16,8 +16,19 @@ export function sourceStatsLines(stats: SourceStats): string[] {
   const partitions = stats.partitions ?? []
   if (partitions.length > 0) whole.push(count(partitions.length, 'partition', 'partitions'))
   const lines = whole.length > 0 ? [whole.join(' · ')] : []
-  // One partition is the container: its line would say the same again.
-  if (partitions.length > 1) lines.push(...partitions.map(partitionLine))
+  // One partition is the container: its line is given only for what the container's doesn't say.
+  const [only] = partitions
+  const adds =
+    partitions.length > 1 ||
+    (only != null &&
+      (only.largest_key_kb != null ||
+        (only.documents != null && stats.documents == null) ||
+        (only.size_kb != null && stats.size_kb == null)))
+  if (adds) lines.push(...partitions.map(partitionLine))
+  if (stats.request_units != null) {
+    const units = stats.request_units.toLocaleString('en-US', { maximumFractionDigits: 2 })
+    lines.push(`This run's reads were charged ${units} request units`)
+  }
   return lines
 }
 

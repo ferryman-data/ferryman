@@ -58,6 +58,9 @@ class FakeContainer:
         self.statistics: list | None = None
         self.ranges = 1
         self.feed_calls: list[dict] = []
+        # The max_item_count each read asked for, and how many feed requests were charged.
+        self.page_sizes: list = []
+        self.feed_requests = 0
         self.between_feed_pages = None
         self.client_connection = SimpleNamespace(last_response_headers={})
         self._lsns: dict[int, int] = {}
@@ -90,11 +93,13 @@ class FakeContainer:
             (self._lsns[id(d)], zlib.crc32(str(d.get("region")).encode()) % self.ranges, d) for d in self.documents
         )
 
-    def query_items_change_feed(self, start_time=None, continuation=None, max_item_count=None):
+    def query_items_change_feed(self, start_time=None, continuation=None, max_item_count=None, response_hook=None):
         self.feed_calls.append({"start_time": start_time, "continuation": continuation})
-        return SimpleNamespace(by_page=lambda: self._feed_pages(start_time, continuation, max_item_count or 100))
+        self.page_sizes.append(max_item_count)
+        pages = lambda: self._feed_pages(start_time, continuation, max_item_count or 100, response_hook)  # noqa: E731
+        return SimpleNamespace(by_page=pages)
 
-    def _feed_pages(self, start_time, continuation, size):
+    def _feed_pages(self, start_time, continuation, size, charged=None):
         # As the SDK's: the token is read when the first page is asked for, a page comes from each
         # range in turn, and the feed ends once every range in a row had nothing.
         if continuation is None:
@@ -111,6 +116,10 @@ class FakeContainer:
                 at[current] = page[-1][0]
             token = base64.b64encode(json.dumps({"rid": self.rid, "at": at}).encode()).decode()
             self.client_connection.last_response_headers = {"etag": token}
+            if charged is not None:
+                # A request is charged whether or not it held a document.
+                self.feed_requests += 1
+                charged({"x-ms-request-charge": "1.5"}, None)
             if not page:
                 quiet += 1
                 continue
@@ -119,10 +128,13 @@ class FakeContainer:
             if self.between_feed_pages is not None:
                 self.between_feed_pages()
 
-    def query_items(self, query, parameters=None, enable_cross_partition_query=None, max_item_count=None):
+    def query_items(
+        self, query, parameters=None, enable_cross_partition_query=None, max_item_count=None, response_hook=None
+    ):
         if query == "SELECT VALUE GetCurrentTimestamp()":
             return iter(list(self.now_ms))
         self.queries.append({"query": query, "parameters": parameters, "cross": enable_cross_partition_query})
+        self.page_sizes.append(max_item_count)
         if query.startswith("SELECT TOP "):
             documents = sorted(copy.deepcopy(self.documents), key=lambda d: d["_ts"], reverse=True)
             return iter(documents[: int(query.split()[2])])
@@ -617,8 +629,8 @@ def _feed_state(checkpoint=None):
     return {"slot": "dr_slot_x", "lsn": None, "table": "orders", "checkpoint": checkpoint, "key_columns": ["id"]}
 
 
-def _changes(checkpoint=None, options=None, stream="orders"):
-    source = _source(options=options)
+def _changes(checkpoint=None, options=None, stream="orders", config=None):
+    source = _source(config, options=options)
     records = list(source.extract(stream, _feed_state(checkpoint)))
     return records, source.checkpoint(), source.extracted_full_snapshot()
 
@@ -672,7 +684,6 @@ def test_a_container_written_faster_than_it_is_read_stops_once_every_range_is_pa
     orders.ranges = 2
     started = 1_790_000_500
     mocker.patch.object(azure_cosmos, "_clock", return_value=started)
-    mocker.patch.object(azure_cosmos, "_PAGE_SIZE", 2)
     orders.documents.extend(_document(f"old{n}", started - 10, pk=f"r{n}") for n in range(6))
     written = iter(range(1000))
 
@@ -682,14 +693,14 @@ def test_a_container_written_faster_than_it_is_read_stops_once_every_range_is_pa
 
     orders.between_feed_pages = write
 
-    records, place, _ = _changes()
+    records, place, _ = _changes(config={"page_size": 2})
 
     ids = [r.data["id"] for r in records]
     assert {f"old{n}" for n in range(6)} <= set(ids)
     assert len(ids) < 40
     # What it left is the next run's, from exactly where it stopped.
     orders.between_feed_pages = None
-    rest = [r.data["id"] for r in _changes(place)[0]]
+    rest = [r.data["id"] for r in _changes(place, config={"page_size": 2})[0]]
     assert not set(rest) & set(ids)
     assert set(ids) | set(rest) == {d["id"] for d in orders.documents}
 
@@ -803,3 +814,37 @@ def test_setting_a_pipeline_up_asks_for_no_statistics(cosmos, mode):
 
     assert cosmos.containers["orders"].reads == [{"statistics": None, "quota": None}]
     assert source.source_stats() is None
+
+
+def test_the_page_size_is_bounded_in_the_config_schema():
+    prop = AzureCosmosSource.config_schema["properties"]["page_size"]
+    assert (prop["type"], prop["minimum"], prop["maximum"]) == ("integer", 1, 1000)
+
+
+@pytest.mark.parametrize(("config", "asked"), [({}, 1000), ({"page_size": 25}, 25)])
+def test_every_read_asks_for_the_connections_documents_per_request(cosmos, config, asked):
+    orders = cosmos.containers["orders"]
+    orders.documents.append(_document("1", 1_790_000_000))
+
+    source = _source(config)
+    source.discover("orders")
+    _rows(source)
+    list(source.extract("orders", _feed_state(None)))
+
+    assert orders.page_sizes == [asked, asked, asked]
+
+
+def test_a_run_keeps_the_request_units_its_reads_were_charged(cosmos):
+    orders = cosmos.containers["orders"]
+    orders.ranges = 2
+    orders.documents.extend(_document(str(n), 1_790_000_000 + n, pk=f"r{n}") for n in range(5))
+
+    source = _source({"page_size": 2})
+    source.discovery_mode = DiscoveryMode.RUN
+    records = list(source.extract("orders", _feed_state(None)))
+
+    assert len(records) == 5
+    stats = source.source_stats()
+    # Every request's charge, the ones that held nothing included.
+    assert orders.feed_requests > 3
+    assert stats["request_units"] == 1.5 * orders.feed_requests

@@ -668,6 +668,8 @@ export interface SourceStats {
   documents_kb?: number
   size_kb?: number
   partitions?: PartitionStats[]
+  // What the run's own reads were charged, which is the run's and not the container's.
+  request_units?: number
 }
 
 export interface PartitionStats {
