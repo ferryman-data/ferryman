@@ -31,7 +31,8 @@ function JobRunPage({ jobId, runId }: { jobId: string | undefined; runId: string
   const toast = useToast()
   const [run, setRun] = useState<JobRunData | null>(null)
   // The job as it is now: a retry is a run of it, so whether it may be retried is the job's
-  // `usable`, while canceling this run is the run's own.
+  // `usable`, while canceling this run is the run's own. Until the job has answered nobody is
+  // offered a retry: an unknown `usable` is not a yes.
   const [job, setJob] = useState<Job | null>(null)
   const canOnRun = useCanOn(run ?? {})
   const canOnJob = useCanOn(job ?? {})
@@ -81,7 +82,10 @@ function JobRunPage({ jobId, runId }: { jobId: string | undefined; runId: string
     setBusy(true)
     setCancelError(null)
     try {
-      setRun(await api.cancelJobRun(run.id))
+      const canceled = await api.cancelJobRun(run.id)
+      // A poll asked before the cancel can answer after it, still saying Running: let go of it.
+      beginRunRequest()
+      setRun(canceled)
       setCanceling(false)
     } catch (e) {
       setCancelError(e instanceof Error ? e.message : 'Cancel failed')
@@ -140,11 +144,11 @@ function JobRunPage({ jobId, runId }: { jobId: string | undefined; runId: string
               Cancel run
             </button>
           )}
-          {run.can_retry && canOnJob('jobs:operate') && (
+          {run.can_retry && job && canOnJob('jobs:operate') && (
             <button type="button" className="btn" disabled={busy} onClick={() => void retry()}>
               <BusyLabel busy={busy} doing="Starting…">
                 <RestartIcon />
-                {stoppedAt >= 0 ? 'Retry from failed step' : `Retry from step ${retryStep(run)}`}
+                {stoppedAt >= 0 ? 'Retry from failed step' : `Retry from step ${run.retry_step ?? 1}`}
               </BusyLabel>
             </button>
           )}
@@ -163,7 +167,7 @@ function JobRunPage({ jobId, runId }: { jobId: string | undefined; runId: string
       {run.can_retry && (
         <Notice tone="info" title="This run can be retried from where it stopped">
           A retry is a new run of the job as it is now: fix the step first if it needs fixing. It begins at
-          step {retryStep(run)} and leaves out the steps before it, and any beside it that had finished.
+          step {run.retry_step ?? 1} and leaves out the steps before it, and any beside it that had finished.
         </Notice>
       )}
 
@@ -226,12 +230,4 @@ function JobRunPage({ jobId, runId }: { jobId: string | undefined; runId: string
       )}
     </div>
   )
-}
-
-// The step a retry begins at, from 1: the first of the group this run stopped at.
-function retryStep(run: JobRunData): number {
-  const at = run.steps.findIndex((s) => !['SUCCEEDED', 'SKIPPED'].includes(s.status))
-  let first = at < 0 ? 0 : at
-  while (first > 0 && run.steps[first].with_previous) first--
-  return first + 1
 }

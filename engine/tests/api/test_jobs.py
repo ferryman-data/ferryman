@@ -894,6 +894,7 @@ def test_a_failed_run_is_retried_from_the_step_it_stopped_at(client, user, seede
     job = _create(client, seeded)
     run = client.post(f"/jobs/{job['id']}/runs").json()
     assert run["can_retry"] is False
+    assert run["retry_step"] is None
     assert client.post(f"/job-runs/{run['id']}/retry").status_code == 409
     with Session(api_engine) as s:
         s.add(
@@ -907,9 +908,12 @@ def test_a_failed_run_is_retried_from_the_step_it_stopped_at(client, user, seede
         )
         s.commit()
     _fail_at(api_engine, run, seeded["customers"])
-    assert client.get(f"/job-runs/{run['id']}").json()["can_retry"] is True
+    failed = client.get(f"/job-runs/{run['id']}").json()
+    assert failed["can_retry"] is True
 
     r = client.post(f"/job-runs/{run['id']}/retry")
+    # The step the page was told a retry begins at is the one it began at.
+    assert failed["retry_step"] == r.json()["start_step"]
     assert r.status_code == 201, r.text
     again = r.json()
     assert again["id"] != run["id"]

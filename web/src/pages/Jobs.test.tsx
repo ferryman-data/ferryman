@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter } from 'react-router-dom'
 import {
@@ -632,13 +632,62 @@ describe("A job run's page", () => {
   })
 
   it('retries from the failed step when the server offers it, and goes to the new run', async () => {
-    stub(jobRun({ can_retry: true }))
+    stub(jobRun({ can_retry: true, retry_step: 2 }))
     const retry = vi.spyOn(api, 'retryJobRun').mockResolvedValue(jobRun({ id: 'r2', retry_of: 'r1' }))
     wrap(<JobRunPage />)
     expect(await screen.findByText(/It begins at\s+step 2/)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Retry from failed step' }))
     await waitFor(() => expect(retry).toHaveBeenCalledWith('r1'))
     await waitFor(() => expect(navigate).toHaveBeenCalledWith('/jobs/j1/runs/r2'))
+  })
+
+  it("names the step the server would retry from, whatever the steps' statuses suggest", async () => {
+    // Canceled between a capped step's parts: its last part succeeded, and it still owes one.
+    const canceled = jobRun({ status: 'CANCELED', can_retry: true, retry_step: 1 })
+    canceled.steps[0] = { ...canceled.steps[0], status: 'SUCCEEDED' }
+    canceled.steps[1] = { ...canceled.steps[1], status: 'NOT_RUN', attempts: [] }
+    stub(canceled)
+    wrap(<JobRunPage />)
+    expect(await screen.findByRole('button', { name: 'Retry from step 1' })).toBeInTheDocument()
+    expect(screen.getByText(/It begins at\s+step 1/)).toBeInTheDocument()
+  })
+
+  it('offers no retry until the job has answered, nor when it could not be read', async () => {
+    vi.spyOn(api, 'getJobRun').mockResolvedValue(jobRun({ can_retry: true, retry_step: 2 }))
+    let answer: (j: Job) => void = () => {}
+    vi.spyOn(api, 'getJob').mockReturnValue(new Promise<Job>((resolve) => (answer = resolve)))
+    const { unmount } = wrap(<JobRunPage />)
+    await screen.findByRole('list', { name: 'Steps' })
+    expect(screen.queryByRole('button', { name: /^Retry/ })).toBeNull()
+    answer(job())
+    expect(await screen.findByRole('button', { name: 'Retry from failed step' })).toBeInTheDocument()
+    unmount()
+    vi.spyOn(api, 'getJob').mockRejectedValue(new Error('Job not found'))
+    wrap(<JobRunPage />)
+    await screen.findByRole('list', { name: 'Steps' })
+    await screen.findByRole('alert')
+    expect(screen.queryByRole('button', { name: /^Retry/ })).toBeNull()
+  })
+
+  it('keeps a canceled run canceled when a poll asked before the cancel answers after it', async () => {
+    const running = jobRun({ status: 'RUNNING', current_step: 1, completed_at: null, error_message: null })
+    running.steps[0] = { ...running.steps[0], status: 'RUNNING' }
+    running.steps[1] = { ...running.steps[1], status: 'PENDING', attempts: [] }
+    let late: (r: JobRun) => void = () => {}
+    const get = stub(running)
+    vi.spyOn(api, 'cancelJobRun').mockResolvedValue(jobRun({ status: 'CANCELED' }))
+    wrap(<JobRunPage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel run' }))
+    // A read still out when the cancel is confirmed.
+    get.mockReturnValue(new Promise<JobRun>((resolve) => (late = resolve)))
+    const calls = get.mock.calls.length
+    act(() => void document.dispatchEvent(new Event('visibilitychange')))
+    expect(get.mock.calls.length).toBe(calls + 1)
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel this run' }))
+    expect(await screen.findByText('Canceled')).toBeInTheDocument()
+    await act(async () => late(running))
+    expect(screen.getByText('Canceled')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Cancel run' })).toBeNull()
   })
 
   it("offers a retry by the job's connections, since a retry runs the job as it is now", async () => {

@@ -708,6 +708,9 @@ def _serialize_runs(session, actor, runs) -> list[dict]:
                 "start_step": run.start_position + 1,
                 "retry_of": str(run.retry_of) if run.retry_of else None,
                 "can_retry": run.id in retryable,
+                # Where retry_run would begin, which the page says: never worked out from the
+                # steps' statuses, which don't show a capped step that still owes a part.
+                "retry_step": run.position + 1 if run.id in retryable else None,
                 "scheduled_for": _iso(run.scheduled_for),
                 "queued_at": _iso(run.queued_at),
                 "completed_at": _iso(run.completed_at),

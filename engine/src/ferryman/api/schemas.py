@@ -1196,6 +1196,8 @@ class JobRunOut(BaseModel):
     # failed or was canceled, is its job's latest run, and the job's steps are still the same
     # steps in the same order.
     can_retry: bool = False
+    # The number of the step a retry would begin at, from 1; null when it can't be retried.
+    retry_step: int | None = None
     scheduled_for: str | None
     queued_at: str | None
     completed_at: str | None

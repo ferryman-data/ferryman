@@ -552,6 +552,8 @@ export interface JobRun {
   retry_of?: string | null
   // Whether the server would retry it from the step it stopped at.
   can_retry?: boolean
+  // The step a retry would begin at, from 1; null when it can't be retried.
+  retry_step?: number | null
   scheduled_for: string | null
   queued_at: string | null
   completed_at: string | null
