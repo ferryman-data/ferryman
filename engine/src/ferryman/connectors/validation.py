@@ -317,6 +317,15 @@ def validate_capabilities(pipeline, source: BaseSource, destination: BaseDestina
         raise PipelineConfigError(
             f"{pipeline.read_strategy.value} pipelines require write_mode MERGE, got {pipeline.write_mode.value}"
         )
+    if (
+        pipeline.read_strategy in CHANGE_READS
+        and not source.change_read_deletes
+        and pipeline.delete_strategy != DeleteStrategy.IGNORE
+    ):
+        raise PipelineConfigError(
+            f"delete_strategy {pipeline.delete_strategy.value} can't be used with {pipeline.read_strategy.value} on "
+            f"{source.display_name or source.name}: its changes never include a delete. Use IGNORE, or FULL_LOAD"
+        )
     # A primary key is always required: every write mode dedups on it (MERGE upserts;
     # APPEND/REPLACE skip existing keys) so reprocessing never produces duplicate rows.
     if not pipeline.primary_key_columns:

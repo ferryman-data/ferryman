@@ -380,13 +380,15 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   const limits = { noCdc, noIncremental }
   const readReason = (rs: string) => readReasonOf(supportedRead, limits, rs)
   const writeReason = (m: string) => writeReasonOf(destConnector, options, readStrategy, m)
-  const deleteReason = (d: string) => deleteReasonOf(destConnector, options, readStrategy, writeMode, d)
+  const deleteReason = (d: string) =>
+    deleteReasonOf(destConnector, options, readStrategy, writeMode, d, sourceConnector)
 
   useBehaviorCorrection({
     options,
     supportedRead,
     limits,
     dest: destConnector,
+    source: sourceConnector,
     destConnId,
     readStrategy,
     writeMode,

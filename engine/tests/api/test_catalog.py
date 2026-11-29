@@ -183,7 +183,7 @@ def _validation_allows(read, write, delete):
         primary_key_columns=["id"],
     )
     # Connectors that support everything, so only the matrix rules can reject.
-    source = SimpleNamespace(supported_strategies=list(ReadStrategy))
+    source = SimpleNamespace(supported_strategies=list(ReadStrategy), change_read_deletes=True)
     destination = SimpleNamespace(
         supported_write_modes=list(WriteMode), supported_delete_strategies=list(DeleteStrategy)
     )
@@ -237,7 +237,7 @@ def test_primary_key_requirement_is_published_and_enforced(client, user):
     with pytest.raises(PipelineConfigError, match="primary_key_columns"):
         validate_capabilities(
             pipeline,
-            SimpleNamespace(supported_strategies=list(ReadStrategy)),
+            SimpleNamespace(supported_strategies=list(ReadStrategy), change_read_deletes=True),
             SimpleNamespace(
                 supported_write_modes=list(WriteMode),
                 supported_delete_strategies=list(DeleteStrategy),

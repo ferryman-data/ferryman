@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { MatrixConstraints } from '../api/client'
-import { deleteStrategyInvalidReason, writeModeInvalidReason } from './matrix'
+import { deleteStrategyInvalidReason, noDeletesReason, writeModeInvalidReason } from './matrix'
 import contract from './matrix.contract.json'
 
 // What the server publishes (/catalog/options) and enforces (validate_capabilities);
@@ -69,5 +69,26 @@ describe('soft delete constraints', () => {
 
   it('disables SOFT_DELETE when the write mode is not MERGE', () => {
     expect(deleteStrategyInvalidReason('SOFT_DELETE', 'FULL_LOAD', 'APPEND', C)).toMatch(/MERGE/)
+  })
+})
+
+describe('a source whose changes never include a delete', () => {
+  const cosmos = { display_name: 'Azure Cosmos DB', change_read_deletes: false }
+
+  it('takes only IGNORE with its change read', () => {
+    expect(noDeletesReason('HARD_DELETE', 'CDC', cosmos)).toBe(
+      "Azure Cosmos DB's changes never include a delete",
+    )
+    expect(noDeletesReason('SOFT_DELETE', 'CDC', cosmos)).not.toBeNull()
+    expect(noDeletesReason('IGNORE', 'CDC', cosmos)).toBeNull()
+  })
+
+  it('keeps every delete strategy for its full load', () => {
+    expect(noDeletesReason('HARD_DELETE', 'FULL_LOAD', cosmos)).toBeNull()
+  })
+
+  it('is no rule for a source that carries them, or one not yet known', () => {
+    expect(noDeletesReason('HARD_DELETE', 'CDC', { display_name: 'PostgreSQL' })).toBeNull()
+    expect(noDeletesReason('HARD_DELETE', 'CDC', undefined)).toBeNull()
   })
 })

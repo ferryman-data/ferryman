@@ -221,6 +221,10 @@ class BaseSource(ABC):
     # CHANGE_TRACKING; a source has one) can work, shown when it is picked.
     # cdc_prerequisite_problems() checks them against the live source at pre-flight.
     cdc_prerequisites: list[str] = []
+    # Whether its change read carries deletes. False (Cosmos DB's change feed, latest version
+    # mode): a document deleted at the source is never heard of, so a pipeline reading its changes
+    # takes only the delete strategy IGNORE (validation.validate_capabilities).
+    change_read_deletes: bool = True
     # The level above a stream that a connection may leave unset (a schema, a database): the
     # config key it lives under, the wizard's word for it, and what leaving it unset means.
     # None means the source has no such level and the wizard lists its streams directly.

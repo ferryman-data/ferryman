@@ -1,4 +1,5 @@
 import json
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -9,7 +10,7 @@ from ferryman import cloud
 from ferryman.connectors.base import BaseSource, JsonText, SourceSchema
 from ferryman.connectors.endpoints import CONNECT_TIMEOUT_SECONDS, check_endpoint
 from ferryman.connectors.json_values import _fit, _json_text, _json_type, _kind, _wider
-from ferryman.enums import ReadStrategy
+from ferryman.enums import Operation, ReadStrategy
 from ferryman.errors import PipelineConfigError
 from ferryman.records import Record
 
@@ -31,6 +32,12 @@ _ABSENT: dict = {}
 # (see extract): a guess at how far apart the clocks stamping _ts may be, never measured. A larger
 # one only leaves the newest changes to the next run.
 _SETTLE_SECONDS = 60
+# A CDC run reads the container's change feed in latest version mode: each document as it now is,
+# in the order it last changed within its partition, and never a delete. Its place is the SDK's
+# continuation token, taken at the end of a page.
+_FEED_START = "Beginning"
+# What the feed adds to each document it gives, which a query's doesn't have.
+_FEED_ONLY = "_lsn"
 _RENEW_BEFORE = timedelta(minutes=5)
 _UNREADABLE_EXPIRY = timedelta(minutes=45)
 
@@ -122,7 +129,8 @@ def _partition_key(document: dict, paths: list[list[str]]) -> str:
 class AzureCosmosSource(BaseSource):
     name = "azurecosmos"
     display_name = "Azure Cosmos DB"
-    supported_strategies = [ReadStrategy.FULL_LOAD, ReadStrategy.INCREMENTAL]
+    supported_strategies = [ReadStrategy.FULL_LOAD, ReadStrategy.INCREMENTAL, ReadStrategy.CDC]
+    change_read_deletes = False
     database_settings = {"account": None}
     namespace_key = "database"
     namespace_label = "Database"
@@ -189,6 +197,9 @@ class AzureCosmosSource(BaseSource):
         self._client: Any = None
         self._database: str | None = None
         self._paths: dict[str, list[list[str]]] = {}
+        self._rids: dict[str, str | None] = {}
+        self._place: dict | None = None
+        self._full_snapshot = False
         self._schemas: dict[str, SourceSchema] = {}
         self._canceled = False
 
@@ -244,6 +255,7 @@ class AzureCosmosSource(BaseSource):
             with _requests(f"the container {self._database}/{stream}"):
                 properties = container.read()
             self._paths[stream] = [_segments(p) for p in (properties.get("partitionKey") or {}).get("paths") or []]
+            self._rids[stream] = properties.get("_rid")
         return container
 
     def _payload(self) -> bool:
@@ -301,7 +313,9 @@ class AzureCosmosSource(BaseSource):
     def extract(self, stream: str, state: dict | None) -> Iterator[Record]:
         container = self._container(stream)
         schema = self._schemas.get(stream) or self.discover(stream)
-        paths = self._paths[stream]
+        if state is not None and "slot" in state:
+            yield from self._extract_changes(container, stream, schema, state)
+            return
         query, parameters = "SELECT * FROM c", None
         if state is not None:
             if state.get("cursor_column") != MODIFIED_COLUMN:
@@ -322,13 +336,7 @@ class AzureCosmosSource(BaseSource):
                 conditions.insert(0, "c._ts >= @since")
                 parameters.insert(0, {"name": "@since", "value": _since(state["cursor_value"], stream)})
             query += " WHERE " + " AND ".join(conditions)
-        payload = self._payload()
-        data_columns = {c: t for c, t in schema.columns.items() if c not in _KEYED}
-        typed = (
-            data_columns
-            if self.copied_columns is None
-            else {c: t for c, t in data_columns.items() if c in set(self.copied_columns)}
-        )
+        row = self._reader(stream, schema)
         with _requests(f"reading {self._database}/{stream}"):
             documents = container.query_items(
                 query=query, parameters=parameters, enable_cross_partition_query=True, max_item_count=_PAGE_SIZE
@@ -336,11 +344,88 @@ class AzureCosmosSource(BaseSource):
             for document in documents:
                 if self._canceled:
                     raise RuntimeError("The read was canceled")
-                yield Record(
-                    stream=stream,
-                    data=self._row(stream, document, paths, data_columns, typed, payload),
-                    extracted_at=datetime.now(timezone.utc),
-                )
+                yield Record(stream=stream, data=row(document), extracted_at=datetime.now(timezone.utc))
+
+    def _reader(self, stream: str, schema: SourceSchema):
+        paths = self._paths[stream]
+        payload = self._payload()
+        data_columns = {c: t for c, t in schema.columns.items() if c not in _KEYED}
+        typed = (
+            data_columns
+            if self.copied_columns is None
+            else {c: t for c, t in data_columns.items() if c in set(self.copied_columns)}
+        )
+        return lambda document: self._row(stream, document, paths, data_columns, typed, payload)
+
+    def _extract_changes(self, container, stream: str, schema: SourceSchema, state: dict) -> Iterator[Record]:
+        # The feed from the place the last run saved, or from the container's beginning: every
+        # document it holds, each once, as it now is. A place is only ever a whole page's, so a
+        # run that stops between pages has read exactly what its place says. A container made
+        # again under the name has another _rid, and is read from its beginning.
+        self._place = None
+        rid = self._rids[stream]
+        prior = state.get("checkpoint") or {}
+        token = prior.get("continuation") if prior.get("container") == rid else None
+        self._full_snapshot = token is None
+        row = self._reader(stream, schema)
+        started = _clock()
+        ranges = None
+        caught_up = 0
+        with _requests(f"reading the changes of {self._database}/{stream}"):
+            if token is None:
+                pages = container.query_items_change_feed(start_time=_FEED_START, max_item_count=_PAGE_SIZE).by_page()
+            else:
+                pages = container.query_items_change_feed(continuation=token, max_item_count=_PAGE_SIZE).by_page()
+            seen = False
+            while True:
+                try:
+                    page = next(pages, None)
+                except ValueError:
+                    # The SDK reads the token as it asks for the first page.
+                    raise PipelineConfigError(
+                        f"The saved place in the changes of {self._database}/{stream} can't be read: "
+                        f"restart the pipeline from the beginning"
+                    ) from None
+                if page is None:
+                    break
+                seen = True
+                newest = None
+                for document in page:
+                    if self._canceled:
+                        raise RuntimeError("The read was canceled")
+                    stamp = document.get(MODIFIED_COLUMN)
+                    if isinstance(stamp, int) and (newest is None or stamp > newest):
+                        newest = stamp
+                    document.pop(_FEED_ONLY, None)
+                    # Tagged INSERT so apply_changes upserts the documents already there.
+                    yield Record(
+                        stream=stream,
+                        data=row(document),
+                        extracted_at=datetime.now(timezone.utc),
+                        operation=Operation.INSERT,
+                    )
+                token = container.client_connection.last_response_headers.get("etag") or token
+                # A container written faster than it is read never runs out of changes. The SDK
+                # takes a page from each of the container's ranges in turn, so once as many pages
+                # in a row as it has ranges held only documents changed since this run began,
+                # every range is past that moment, and the rest is the next run's. Only when to
+                # stop is judged by this clock, never what was read.
+                caught_up = caught_up + 1 if newest is not None and newest > started else 0
+                if caught_up:
+                    if ranges is None:
+                        ranges = max(1, len(list(container.read_feed_ranges())))
+                    if caught_up >= ranges:
+                        break
+            if not seen:
+                token = container.client_connection.last_response_headers.get("etag") or token
+        if token is not None:
+            self._place = {"continuation": token, "container": rid}
+
+    def checkpoint(self) -> dict | None:
+        return self._place
+
+    def extracted_full_snapshot(self) -> bool:
+        return self._full_snapshot
 
     def _server_second(self, container, stream: str) -> int:
         # The service's own clock, in whole seconds: the earliest any partition answering gives.
@@ -395,6 +480,10 @@ class AzureCosmosSource(BaseSource):
         if self._client is not None:
             self._client.close()
             self._client = None
+
+
+def _clock() -> int:
+    return int(time.time())
 
 
 def _since(value, stream: str) -> int:

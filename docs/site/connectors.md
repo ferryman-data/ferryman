@@ -9,7 +9,7 @@
 | MySQL / MariaDB | `FULL_LOAD`, `INCREMENTAL`, `CDC` | CDC reads the server's binary log, by file and position. See [MySQL CDC prerequisites](#mysql-cdc-prerequisites). It signs in with a user and password. It is a source only. See [Reading MySQL and MariaDB](#reading-mysql-and-mariadb). |
 | Azure Blob Storage | `FULL_LOAD`, `INCREMENTAL`, `CDC` (Delta tables) | Reads a folder of CSV, Parquet, JSON Lines or JSON files, or a Delta table, from a container. It signs in with a SAS token, an Azure [cloud credential](./cloud-sign-in.md) or anonymously. See [Reading Blob Storage](#reading-blob-storage). |
 | Amazon S3 | `FULL_LOAD`, `INCREMENTAL`, `CDC` (Delta tables) | Reads a folder of CSV, Parquet, JSON Lines or JSON files, or a Delta table, from a bucket. It signs in with an access key, an AWS [cloud credential](./cloud-sign-in.md) or anonymously. It is a source only. See [Reading Amazon S3](#reading-amazon-s3). |
-| Azure Cosmos DB | `FULL_LOAD`, `INCREMENTAL` | Reads a container's documents through the NoSQL API. It signs in with an account key or an Azure [cloud credential](./cloud-sign-in.md). It is a source only. See [Reading Azure Cosmos DB](#reading-azure-cosmos-db). |
+| Azure Cosmos DB | `FULL_LOAD`, `INCREMENTAL`, `CDC` | Reads a container's documents through the NoSQL API. It signs in with an account key or an Azure [cloud credential](./cloud-sign-in.md). It is a source only. See [Reading Azure Cosmos DB](#reading-azure-cosmos-db). |
 
 ![The Azure Blob Storage connection form](./screenshots/connection-blob.png)
 
@@ -117,7 +117,11 @@ A bucket's folders are read as Blob Storage's are: the same file formats and set
 - An `INCREMENTAL` run takes only documents changed at least a minute before the run began, by Cosmos DB's own clock. A query reads the container page by page with no snapshot. Without the wait, a document changed while a run pages through would be stamped behind what the run reads, and be missed. With the wait, that document is left for the next run. The newest minute's changes always wait for the next run.
 - One query reads the container across its partitions, 1,000 documents a page. Cosmos DB charges request units for it. A `FULL_LOAD` of a large container costs about what reading every document does, so give the container the throughput it needs or schedule the read for a quiet time. The client waits out throttling (429) and retries it.
 - A refusal (a wrong key, a role not yet granted, throttling past the client's retries) fails the run, and the run is retried. A database or container that isn't there is a configuration error.
-- There is no `CDC` (the change feed), and no **Rows per run** cap.
+- `CDC` reads the container's change feed, in its latest version mode, which every account has on: there is nothing to turn on. The first run reads every document from the container's beginning. Each later run reads only the documents created or changed since the last one, from the place in the feed that run saved, so there is no minute's wait and no second read twice. A document changed several times between runs arrives once, as it now is.
+- The change feed never reports a delete. A document deleted in Cosmos DB stays in the destination, so a `CDC` pipeline takes only the delete handling `IGNORE`. To carry deletes, use `FULL_LOAD`, or have the application mark a document deleted instead of removing it.
+- A `CDC` run stops when the feed has nothing more. In a container written faster than it can be read, it stops once every part of the container has been read up to the moment the run began, and the next run carries on from there.
+- If the container is deleted and made again under the same name, the next `CDC` run reads the new one from its beginning. Rows the old container put in the destination stay.
+- There is no **Rows per run** cap.
 
 ### Reading MySQL and MariaDB
 

@@ -6,7 +6,7 @@ import {
   type Pipeline,
   type ReadOptions,
 } from '../api/client'
-import { deleteStrategyInvalidReason, writeModeInvalidReason } from '../wizard/matrix'
+import { deleteStrategyInvalidReason, noDeletesReason, writeModeInvalidReason } from '../wizard/matrix'
 import BehaviorStep from '../wizard/BehaviorStep'
 import KeyStep from '../wizard/KeyStep'
 import ReadOptionFields from '../wizard/ReadOptionFields'
@@ -188,6 +188,8 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   const deleteReason = (d: string) => {
     if (destConnector && !destConnector.supported_delete_strategies?.includes(d))
       return `destination doesn't support ${d}`
+    const noDeletes = noDeletesReason(d, readStrategy, sourceConnector)
+    if (noDeletes) return noDeletes
     return options ? deleteStrategyInvalidReason(d, readStrategy, writeMode, options.constraints) : null
   }
 
@@ -209,9 +211,9 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
       if (ok) setDeleteStrategy(ok.value)
     }
     // destConnector is a dependency because it only exists once the connector catalog has
-    // loaded, which can be after the options.
+    // loaded, which can be after the options; sourceConnector too.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [readStrategy, writeMode, options, destConnector])
+  }, [readStrategy, writeMode, options, destConnector, sourceConnector])
 
   const togglePk = (col: string) =>
     setPrimaryKey((pk) => (pk.includes(col) ? pk.filter((c) => c !== col) : [...pk, col]))

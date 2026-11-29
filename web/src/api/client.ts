@@ -178,6 +178,8 @@ export interface ConnectorCatalogEntry {
   config_schema: JsonSchema
   // Sources offering CDC: what the source database must provide.
   cdc_prerequisites?: string[]
+  // False for a source whose change read never carries a delete (Cosmos DB's change feed).
+  change_read_deletes?: boolean
   supported_strategies?: string[]
   // Sources with a level above their streams (a schema, a database) that a connection may
   // leave unset: the config key it lives under, the connector's word for it, its default.

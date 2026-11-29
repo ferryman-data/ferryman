@@ -93,7 +93,7 @@ describe('writeReasonOf', () => {
 describe('deleteReasonOf', () => {
   it("says the destination doesn't support a strategy", () => {
     const keepOnly = { ...dest, supported_delete_strategies: ['IGNORE'] }
-    expect(deleteReasonOf(keepOnly, options, 'FULL_LOAD', 'MERGE', 'HARD_DELETE')).toBe(
+    expect(deleteReasonOf(keepOnly, options, 'FULL_LOAD', 'MERGE', 'HARD_DELETE', undefined)).toBe(
       "destination doesn't support HARD_DELETE",
     )
   })
@@ -101,8 +101,21 @@ describe('deleteReasonOf', () => {
   it("gives the matrix's reason", () => {
     const reason = deleteStrategyInvalidReason('SOFT_DELETE', 'FULL_LOAD', 'APPEND', options.constraints)
     expect(reason).not.toBeNull()
-    expect(deleteReasonOf(dest, options, 'FULL_LOAD', 'APPEND', 'SOFT_DELETE')).toBe(reason)
-    expect(deleteReasonOf(dest, options, 'FULL_LOAD', 'MERGE', 'SOFT_DELETE')).toBeNull()
+    expect(deleteReasonOf(dest, options, 'FULL_LOAD', 'APPEND', 'SOFT_DELETE', undefined)).toBe(reason)
+    expect(deleteReasonOf(dest, options, 'FULL_LOAD', 'MERGE', 'SOFT_DELETE', undefined)).toBeNull()
+  })
+
+  it('refuses a delete strategy with a change read that never carries a delete', () => {
+    const cosmos = {
+      ...dest,
+      role: 'source' as const,
+      display_name: 'Azure Cosmos DB',
+      change_read_deletes: false,
+    }
+    expect(deleteReasonOf(dest, options, 'CDC', 'MERGE', 'HARD_DELETE', cosmos)).toBe(
+      "Azure Cosmos DB's changes never include a delete",
+    )
+    expect(deleteReasonOf(dest, options, 'CDC', 'MERGE', 'IGNORE', cosmos)).toBeNull()
   })
 })
 
@@ -112,12 +125,33 @@ describe('useBehaviorCorrection', () => {
     supportedRead: ['FULL_LOAD', 'INCREMENTAL', 'CDC'],
     limits: anyTable,
     dest,
+    source: undefined,
     destConnId: 'd1',
     readStrategy: 'FULL_LOAD',
     writeMode: 'MERGE',
     deleteStrategy: 'IGNORE',
   }
   const spies = () => ({ onRead: vi.fn(), onWrite: vi.fn(), onDelete: vi.fn() })
+
+  it('moves a delete strategy off one the source never reports', () => {
+    const s = spies()
+    const cosmos = {
+      ...dest,
+      role: 'source' as const,
+      display_name: 'Azure Cosmos DB',
+      change_read_deletes: false,
+    }
+    renderHook(() =>
+      useBehaviorCorrection({
+        ...base,
+        source: cosmos,
+        readStrategy: 'CDC',
+        deleteStrategy: 'HARD_DELETE',
+        ...s,
+      }),
+    )
+    expect(s.onDelete).toHaveBeenCalledWith('IGNORE')
+  })
 
   it('leaves choices that are all still offered', () => {
     const s = spies()

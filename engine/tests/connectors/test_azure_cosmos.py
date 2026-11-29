@@ -1,6 +1,7 @@
 import base64
 import copy
 import json
+import zlib
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from types import SimpleNamespace
@@ -14,7 +15,7 @@ from ferryman.connectors.endpoints import Endpoint
 from ferryman.connectors.sources import azure_cosmos
 from ferryman.connectors.sources.azure_cosmos import AzureCosmosSource
 from ferryman.connectors.validation import apply_read_options, validate_row_cap, validate_source_stream
-from ferryman.enums import ReadStrategy, WriteMode
+from ferryman.enums import Operation, ReadStrategy, WriteMode
 from ferryman.errors import PipelineConfigError
 
 KEY = base64.b64encode(b"account key").decode()
@@ -46,11 +47,65 @@ class FakeContainer:
         self.now_ms = [4_000_000_000_000]
         # Called after each document a read yields, as a later page is fetched: writes between pages.
         self.between_pages = None
+        # The change feed: how many partition key ranges the container has, the order its
+        # documents last changed in (their place in `documents`: a changed one is appended anew),
+        # and where the SDK leaves the continuation token after each page.
+        self.rid = f"rid-{name}"
+        self.ranges = 1
+        self.feed_calls: list[dict] = []
+        self.between_feed_pages = None
+        self.client_connection = SimpleNamespace(last_response_headers={})
+        self._lsns: dict[int, int] = {}
+        self._lsn = 0
 
     def read(self):
         if self.refuse is not None:
             raise self.refuse
-        return {"id": self.name, "partitionKey": {"paths": self.paths, "kind": "Hash"}}
+        return {"id": self.name, "_rid": self.rid, "partitionKey": {"paths": self.paths, "kind": "Hash"}}
+
+    def read_feed_ranges(self):
+        return iter([{"Range": {"min": str(n), "max": str(n + 1)}} for n in range(self.ranges)])
+
+    def _feed(self):
+        # Each document with the sequence number of its last change, in its range.
+        held = {id(d) for d in self.documents}
+        self._lsns = {key: lsn for key, lsn in self._lsns.items() if key in held}
+        for document in self.documents:
+            if id(document) not in self._lsns:
+                self._lsn += 1
+                self._lsns[id(document)] = self._lsn
+        return sorted(
+            (self._lsns[id(d)], zlib.crc32(str(d.get("region")).encode()) % self.ranges, d) for d in self.documents
+        )
+
+    def query_items_change_feed(self, start_time=None, continuation=None, max_item_count=None):
+        self.feed_calls.append({"start_time": start_time, "continuation": continuation})
+        return SimpleNamespace(by_page=lambda: self._feed_pages(start_time, continuation, max_item_count or 100))
+
+    def _feed_pages(self, start_time, continuation, size):
+        # As the SDK's: the token is read when the first page is asked for, a page comes from each
+        # range in turn, and the feed ends once every range in a row had nothing.
+        if continuation is None:
+            assert start_time == "Beginning", start_time
+            at = {}
+        else:
+            at = {int(k): v for k, v in json.loads(base64.b64decode(continuation, validate=True))["at"].items()}
+        turn, quiet = 0, 0
+        while quiet < self.ranges:
+            current = turn % self.ranges
+            turn += 1
+            page = [(lsn, d) for lsn, r, d in self._feed() if r == current and lsn > at.get(current, 0)][:size]
+            if page:
+                at[current] = page[-1][0]
+            token = base64.b64encode(json.dumps({"rid": self.rid, "at": at}).encode()).decode()
+            self.client_connection.last_response_headers = {"etag": token}
+            if not page:
+                quiet += 1
+                continue
+            quiet = 0
+            yield iter([{**copy.deepcopy(d), "_lsn": lsn} for lsn, d in page])
+            if self.between_feed_pages is not None:
+                self.between_feed_pages()
 
     def query_items(self, query, parameters=None, enable_cross_partition_query=None, max_item_count=None):
         if query == "SELECT VALUE GetCurrentTimestamp()":
@@ -543,5 +598,129 @@ def test_a_read_cant_be_capped_at_a_number_of_documents():
         )
 
 
-def test_cdc_isnt_offered():
-    assert AzureCosmosSource.supported_strategies == [ReadStrategy.FULL_LOAD, ReadStrategy.INCREMENTAL]
+# The change feed (CDC) ---------------------------------------------------------------------------
+
+
+def _feed_state(checkpoint=None):
+    return {"slot": "dr_slot_x", "lsn": None, "table": "orders", "checkpoint": checkpoint, "key_columns": ["id"]}
+
+
+def _changes(checkpoint=None, options=None, stream="orders"):
+    source = _source(options=options)
+    records = list(source.extract(stream, _feed_state(checkpoint)))
+    return records, source.checkpoint(), source.extracted_full_snapshot()
+
+
+def test_cdc_is_offered_and_its_changes_carry_no_deletes():
+    assert ReadStrategy.CDC in AzureCosmosSource.supported_strategies
+    assert AzureCosmosSource.change_read_deletes is False
+    assert AzureCosmosSource.cdc_prerequisites == []
+
+
+def test_a_first_change_read_takes_every_document_then_only_what_changed(cosmos):
+    orders = cosmos.containers["orders"]
+    orders.ranges = 3
+    orders.documents.extend(_document(str(n), 1_790_000_000 + n, pk=f"r{n}", total=n) for n in range(7))
+
+    records, place, full = _changes()
+
+    assert sorted(r.data["id"] for r in records) == [str(n) for n in range(7)]
+    assert {r.operation for r in records} == {Operation.INSERT}
+    assert full is True
+    assert place["container"] == "rid-orders"
+    assert orders.feed_calls == [{"start_time": "Beginning", "continuation": None}]
+
+    orders.documents[:] = [d for d in orders.documents if d["id"] != "3"]
+    orders.documents.append(_document("3", 1_790_000_100, pk="r3", total=30))
+    orders.documents.append(_document("9", 1_790_000_101, pk="r9", total=9))
+
+    records, later, full = _changes(place)
+
+    assert sorted((r.data["id"], r.data["total"]) for r in records) == [("3", 30), ("9", 9)]
+    assert full is False
+    assert orders.feed_calls[-1] == {"start_time": None, "continuation": place["continuation"]}
+    assert _changes(later)[0] == []
+
+
+def test_a_change_reads_rows_are_a_full_reads(cosmos):
+    # The feed's own _lsn is no column, so a container typed by its properties reads the same.
+    orders = cosmos.containers["orders"]
+    orders.documents.extend(_document(str(n), 1_790_000_000 + n, total=n) for n in range(3))
+
+    changed = [r.data for r in _changes()[0]]
+
+    assert changed == _rows(_source())
+    assert "_lsn" not in changed[0]
+    payload = _changes(options={"json_columns": "payload"})[0][0].data["payload"]
+    assert "_lsn" not in json.loads(payload)
+
+
+def test_a_container_written_faster_than_it_is_read_stops_once_every_range_is_past_the_start(cosmos, mocker):
+    orders = cosmos.containers["orders"]
+    orders.ranges = 2
+    started = 1_790_000_500
+    mocker.patch.object(azure_cosmos, "_clock", return_value=started)
+    mocker.patch.object(azure_cosmos, "_PAGE_SIZE", 2)
+    orders.documents.extend(_document(f"old{n}", started - 10, pk=f"r{n}") for n in range(6))
+    written = iter(range(1000))
+
+    def write():
+        n = next(written)
+        orders.documents.append(_document(f"new{n}", started + 1 + n, pk=f"r{n}"))
+
+    orders.between_feed_pages = write
+
+    records, place, _ = _changes()
+
+    ids = [r.data["id"] for r in records]
+    assert {f"old{n}" for n in range(6)} <= set(ids)
+    assert len(ids) < 40
+    # What it left is the next run's, from exactly where it stopped.
+    orders.between_feed_pages = None
+    rest = [r.data["id"] for r in _changes(place)[0]]
+    assert not set(rest) & set(ids)
+    assert set(ids) | set(rest) == {d["id"] for d in orders.documents}
+
+
+def test_a_container_made_again_under_the_name_is_read_from_its_beginning(cosmos):
+    orders = cosmos.containers["orders"]
+    orders.documents.append(_document("1", 1_790_000_000))
+    _, place, _ = _changes()
+    orders.rid = "rid-another"
+
+    records, later, full = _changes(place)
+
+    assert [r.data["id"] for r in records] == ["1"]
+    assert full is True
+    assert later["container"] == "rid-another"
+    assert orders.feed_calls[-1] == {"start_time": "Beginning", "continuation": None}
+
+
+def test_a_saved_place_the_sdk_cant_read_is_a_configuration_error(cosmos):
+    cosmos.containers["orders"].documents.append(_document("1", 1_790_000_000))
+
+    with pytest.raises(PipelineConfigError, match="restart the pipeline from the beginning"):
+        _changes({"container": "rid-orders", "continuation": "not a token"})
+
+
+def test_a_canceled_change_read_saves_no_place(cosmos):
+    orders = cosmos.containers["orders"]
+    orders.documents.extend(_document(str(n), 1_790_000_000 + n) for n in range(3))
+    source = _source()
+    reading = source.extract("orders", _feed_state())
+    next(reading)
+    source.cancel()
+
+    with pytest.raises(RuntimeError, match="canceled"):
+        next(reading)
+    assert source.checkpoint() is None
+
+
+def test_a_refused_change_read_is_retried_and_names_no_key(cosmos, mocker):
+    orders = cosmos.containers["orders"]
+    refusal = CosmosHttpResponseError(status_code=429, message="Request rate is large")
+    mocker.patch.object(orders, "query_items_change_feed", side_effect=refusal)
+
+    with pytest.raises(ConnectionError, match="HTTP 429") as raised:
+        _changes()
+    assert KEY not in str(raised.value)
