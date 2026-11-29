@@ -280,6 +280,9 @@ def _together(ended: list[_Ended]) -> _Ended:
     )
 
 
+_REPLACED = "Canceled: "
+
+
 def _numbered(position: int, step: dict) -> str:
     return f"Step {position + 1} ({step_label(step)})"
 
@@ -319,6 +322,14 @@ def _pipeline_step(session: Session, run: JobRun, position: int, step: dict, bes
     if last.status == RunStatus.SUCCEEDED:
         return _DONE
     if last.status == RunStatus.CANCELED:
+        # A pause, an edit, a restart or Run now cancels a run that was waiting, a retry among
+        # them, and says which in Ferryman's own words (api/queued.cancel_queued's reasons, all
+        # "Canceled: ..."). The job run ends either way; it says why, so it doesn't read as a
+        # person canceling it.
+        what = "retry" if last.attempt > 1 else "run"
+        why = (last.error_message or "").removeprefix(_REPLACED)
+        if why and why != last.error_message:
+            return _Ended(JobRunStatus.CANCELED, f"{name}: its {what} was canceled: {why}.")
         return _Ended(JobRunStatus.CANCELED, f"{name}: its run was canceled.")
     reason = alerts.headline(last.error_message)
     if last.status == RunStatus.FAILED:
