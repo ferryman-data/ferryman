@@ -339,6 +339,25 @@ describe("A job's page", () => {
     expect(screen.queryByRole('button', { name: 'Cancel run' })).toBeNull()
   })
 
+  it('says what a held step waits on', async () => {
+    const base = jobRun()
+    const held = jobRun({
+      status: 'RUNNING',
+      current_step: 0,
+      completed_at: null,
+      error_message: null,
+      steps: [
+        { ...base.steps[0], status: 'PENDING', waiting_on: 'Connection app is paused', attempts: [] },
+        base.steps[1],
+      ],
+    })
+    stub({}, [held])
+    const { container } = wrap(<JobDetail />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Running', expanded: false }))
+    const steps = within(container.querySelector('#job-run-r1') as HTMLElement).getAllByRole('listitem')
+    expect(steps[0]).toHaveTextContent('Waiting: Connection app is paused')
+  })
+
   it('says an error is kept from someone who may not use its connection', async () => {
     const base = jobRun()
     const kept = jobRun({

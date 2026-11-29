@@ -512,6 +512,8 @@ export interface JobRunStep extends JobStep {
   // PENDING until the job run reaches it, then its latest attempt's status; NOT_RUN when the
   // job run ended before it.
   status: string
+  // Why a step of a run still going has not started, when only a person ends the wait.
+  waiting_on?: string | null
   attempts: JobStepAttempt[]
 }
 

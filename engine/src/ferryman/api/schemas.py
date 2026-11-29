@@ -1149,6 +1149,9 @@ class JobRunStepOut(JobStepOut):
     # PENDING until the job run reaches it, then its latest attempt's status; NOT_RUN when the
     # job run ended before it.
     status: str
+    # Why a step of a run still going has not started, when only a person ends the wait: its
+    # pipeline is paused, or a connection it acts through is paused or disabled.
+    waiting_on: str | None = None
     attempts: list[JobStepAttemptOut] = []
 
 

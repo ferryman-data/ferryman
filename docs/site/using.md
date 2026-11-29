@@ -161,7 +161,7 @@ Under **Jobs**, **New job** takes a name, the steps and a schedule. A job holds 
 
 A job's page lists its runs. Open one to see each step, its attempts, how long each took, and a failed attempt's error. A SQL step's error is the database's own words, which can quote a row, so it is shown only to someone who may use the step's connection. A pipeline step links to its run. You can cancel a job run, which cancels the step it is on and every step running beside it. Pausing a job stops its schedule: a run under way carries on, and **Run now** still works.
 
-A pipeline that is paused or disabled when its step comes fails the job run, with one exception: a paused pipeline among steps that run side by side holds its step instead. The steps beside it run, and the step after them waits until the pipeline is resumed and its run has finished too. A step whose connection is paused or disabled waits until the connection is back.
+A pipeline that is paused or disabled when its step comes fails the job run, with one exception: a paused pipeline among steps that run side by side holds its step instead. The steps beside it run, and the step after them waits until the pipeline is resumed and its run has finished too. A step whose connection is paused or disabled waits until the connection is back. A step that is waiting this way says what it waits on.
 
 ### SQL steps
 

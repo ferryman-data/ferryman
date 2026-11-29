@@ -326,6 +326,19 @@ def test_a_sql_steps_error_is_shown_only_to_someone_who_may_use_its_connection(
     assert "alice" not in client.get("/jobs").text
 
 
+def test_a_step_held_by_a_paused_connection_says_what_it_waits_on(client, user, seeded, api_engine):
+    login(client, user)
+    job = client.post("/jobs", json={"name": "report", "steps": [_sql(seeded)]}).json()
+    run = client.post(f"/jobs/{job['id']}/runs").json()
+    assert run["steps"][0]["waiting_on"] is None
+    with Session(api_engine) as s:
+        s.get(Connection, uuid.UUID(seeded["warehouse"])).status = ConnectionStatus.PAUSED
+        s.commit()
+
+    step = client.get(f"/job-runs/{run['id']}").json()["steps"][0]
+    assert step["waiting_on"] == "Connection warehouse is paused"
+
+
 def test_a_job_through_a_connection_the_caller_may_not_use_is_seen_but_not_changed(
     new_client, user, member, seeded, api_engine
 ):

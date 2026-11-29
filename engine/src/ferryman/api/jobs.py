@@ -1,5 +1,6 @@
 import logging
 import uuid
+from collections.abc import Callable
 
 import sqlalchemy as sa
 from fastapi import HTTPException
@@ -23,6 +24,8 @@ from ferryman.enums import (
     JobRunStatus,
     JobStatus,
     JobStepKind,
+    PipelineStatus,
+    RunStatus,
     ScheduleType,
 )
 from ferryman.scheduler.times import same_schedule
@@ -488,6 +491,43 @@ def _attempts(session, runs) -> tuple[dict, dict]:
     return by_pipeline, by_position
 
 
+_WAITING = ("PENDING", RunStatus.QUEUED.value)
+
+
+def _waits(session, tenant_id, runs) -> Callable[[dict], str | None]:
+    # Why a step of a job run still going has not started, when that is something only a person
+    # ends: its pipeline paused beside other steps, or a connection it acts through paused or
+    # disabled. Two queries for a page of runs, none when no run is going.
+    going = [run for run in runs if run.status == JobRunStatus.RUNNING]
+    pipelines: dict = {}
+    connections: dict = {}
+    if going:
+        ids = {uuid.UUID(s["pipeline_id"]) for run in going for s in run.steps if s["kind"] == _PIPELINE}
+        if ids:
+            for p in session.scalars(sa.select(Pipeline).where(Pipeline.tenant_id == tenant_id, Pipeline.id.in_(ids))):
+                pipelines[str(p.id)] = p
+        used = {uuid.UUID(s["connection_id"]) for run in going for s in run.steps if s["kind"] == _SQL}
+        for p in pipelines.values():
+            used.update((p.source_config_id, p.destination_config_id))
+        if used:
+            for c in session.scalars(
+                sa.select(Connection).where(Connection.id.in_(used), Connection.status != ConnectionStatus.ACTIVE)
+            ):
+                connections[c.id] = f"Connection {c.name} is {c.status.value.lower()}"
+
+    def waits(step) -> str | None:
+        if step["kind"] == _SQL:
+            return connections.get(uuid.UUID(step["connection_id"]))
+        pipeline = pipelines.get(step["pipeline_id"])
+        if pipeline is None:
+            return None
+        if pipeline.status == PipelineStatus.PAUSED:
+            return "Its pipeline is paused"
+        return connections.get(pipeline.source_config_id) or connections.get(pipeline.destination_config_id)
+
+    return waits
+
+
 def _step_status(run, index: int, attempts: list[dict]) -> str:
     if attempts:
         return attempts[-1]["status"]
@@ -506,6 +546,7 @@ def _serialize_runs(session, actor, runs) -> list[dict]:
     # was queued with, which is what canceling it asks (connections_of_run).
     through = _runs_act_through(session, actor.tenant_id, runs)
     usable = usable_connections(session, actor, set().union(*through.values()))
+    waits = _waits(session, actor.tenant_id, runs)
     names = dict(session.execute(sa.select(Job.id, Job.name).where(Job.id.in_({run.job_id for run in runs}))).all())
     by_pipeline, by_position = _attempts(session, runs)
     out = []
@@ -522,11 +563,14 @@ def _serialize_runs(session, actor, runs) -> list[dict]:
                     attempts = [
                         {**a, "error_message": None, "error_hidden": a["error_message"] is not None} for a in attempts
                     ]
+            status = _step_status(run, index, attempts)
+            waiting = status in _WAITING and index in jobs.group_at(run.steps, run.position)
             steps.append(
                 {
                     **step,
                     "with_previous": bool(step.get("with_previous")),
-                    "status": _step_status(run, index, attempts),
+                    "status": status,
+                    "waiting_on": waits(step) if waiting and run.status == JobRunStatus.RUNNING else None,
                     "attempts": attempts,
                 }
             )
