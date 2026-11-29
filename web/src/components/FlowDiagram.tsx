@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
-import { fit, layoutFlow, type FlowLine } from '../lib/flowLayout'
+import { fit, layoutFlow, reach, type FlowLine } from '../lib/flowLayout'
 
 // The canvas's padding each side, and the room a column's heading takes over its cards.
 const PAD = 24
@@ -7,26 +7,10 @@ const HEAD = 28
 // The room assumed until the canvas is measured, and where it can't be (a test's DOM).
 const ROOM = 1100
 
-const LINE_KINDS = ['', 'fail', 'active', 'pending', 'on', 'fail-on'] as const
-
-// Every card joined to this one: all the way up and down its lines, or only its neighbors.
-function reach(lines: FlowLine[], key: string, far: boolean): Set<string> {
-  const seen = new Set([key])
-  for (const [here, there] of [
-    ['from', 'to'],
-    ['to', 'from'],
-  ] as const) {
-    const queue = [key]
-    for (let i = 0; i < queue.length; i++)
-      for (const l of lines)
-        if (l[here] === queue[i] && !seen.has(l[there])) {
-          seen.add(l[there])
-          if (far) queue.push(l[there])
-        }
-    if (!far) queue.length = 1
-  }
-  return seen
-}
+// A line's tones, and each again for a line on the path being followed: every pair has its own
+// arrowhead, colored as the line is.
+const TONES = ['', 'fail', 'active', 'pending'] as const
+const LINE_KINDS = TONES.flatMap((tone) => [tone, tone ? `${tone}-on` : 'on'])
 
 // A diagram of cards in columns joined by lines, left to right: Data flow's and a job's. The
 // cards are HTML, each column a list under its heading, so a card can hold a link or be a button
@@ -146,12 +130,14 @@ export default function FlowDiagram<T extends { key: string }>({
                 lit.has(p.to) &&
                 (p.from === active || p.to === active || follow === 'path')
               )
-              const kind = on ? (p.tone === 'fail' ? 'fail-on' : 'on') : (p.tone ?? '')
+              // Followed, a line keeps its tone: one still moves, another is still dotted.
+              const tone = p.tone ?? ''
+              const kind = on ? (tone ? `${tone}-on` : 'on') : tone
               return (
                 <path
                   key={`${p.from}>${p.to}`}
                   d={p.d}
-                  className={`flow-line ${kind}${lit && !on ? ' quiet' : ''}`}
+                  className={`flow-line ${tone}${on ? ' on' : ''}${lit && !on ? ' quiet' : ''}`}
                   markerEnd={`url(#${markers}-end${kind})`}
                 />
               )

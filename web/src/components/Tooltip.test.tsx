@@ -219,6 +219,25 @@ describe('FullText', () => {
     expect(bubble()).toBeNull()
   })
 
+  it("shows the whole value on the keyboard's focus of a child that takes it, when it is cut", () => {
+    render(
+      <FullText text="a-very-long-pipeline-name">
+        <a href="/x" className="cap">
+          a-very-long-pipeline-name
+        </a>
+      </FullText>,
+    )
+    const link = screen.getByRole('link')
+    act(() => link.focus())
+    expect(bubble()).toBeNull()
+    act(() => link.blur())
+    cut(link, 300, 120)
+    act(() => link.focus())
+    expect(bubble()).toHaveTextContent('a-very-long-pipeline-name')
+    act(() => link.blur())
+    expect(bubble()).toBeNull()
+  })
+
   it('shows nothing when the value fits', () => {
     render(
       <FullText text="db1">

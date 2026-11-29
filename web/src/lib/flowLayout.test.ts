@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { CARD_MAX, CARD_MIN, fit, GAP_MAX, GAP_MIN, layoutFlow } from './flowLayout'
+import { CARD_MAX, CARD_MIN, fit, GAP_MAX, GAP_MIN, layoutFlow, reach } from './flowLayout'
 
 const size = { card: 240, gap: 100, height: 64 }
 
@@ -73,5 +73,24 @@ describe('layoutFlow', () => {
     )
     expect(layout.paths).toHaveLength(1)
     expect(layout.paths[0].tone).toBe('fail')
+  })
+})
+
+describe('reach', () => {
+  const lines = [
+    { from: 't1', to: 'a' },
+    { from: 't1', to: 'b' },
+    { from: 'a', to: 'out-a' },
+    { from: 'b', to: 'out-b' },
+  ]
+
+  it('follows a card upstream and down, never across to its siblings', () => {
+    expect([...reach(lines, 'a', true)].sort()).toEqual(['a', 'out-a', 't1'])
+    expect(reach(lines, 't1', true).size).toBe(5)
+  })
+
+  it('stops at the cards beside it when not told to go far', () => {
+    expect([...reach(lines, 't1', false)].sort()).toEqual(['a', 'b', 't1'])
+    expect([...reach(lines, 'out-a', false)].sort()).toEqual(['a', 'out-a'])
   })
 })

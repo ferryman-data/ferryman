@@ -3891,11 +3891,13 @@ td.empty .empty-action {
 }
 .flow-node {
   position: absolute;
-  transition: opacity var(--t);
 }
-/* While one card is followed, the cards and lines off its path step back. */
-.flow-canvas.following .flow-node:not(.on) {
-  opacity: 0.45;
+/* While one card is followed, the cards off its path lie flat on the canvas, their words at full
+   contrast, and the lines off it step back. */
+.flow-canvas.following .flow-node:not(.on) .flow-card {
+  background: color-mix(in srgb, var(--surface) 55%, var(--bg));
+  border-color: var(--border);
+  box-shadow: none;
 }
 .flow-lines {
   position: absolute;
@@ -4044,10 +4046,11 @@ td.empty .empty-action {
   stroke: var(--text);
   stroke-width: 2;
 }
-.flow-line.fail-on {
+.flow-line.fail.on {
   stroke: var(--danger);
-  stroke-dasharray: 6 4;
-  stroke-width: 2;
+}
+.flow-line.active.on {
+  stroke: var(--info);
 }
 .flow-line.quiet {
   opacity: 0.3;
@@ -4059,15 +4062,17 @@ td.empty .empty-action {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+.flow-marker.on,
+.flow-marker.pending-on {
+  stroke: var(--text);
+}
 .flow-marker.fail,
 .flow-marker.fail-on {
   stroke: var(--danger);
 }
-.flow-marker.active {
+.flow-marker.active,
+.flow-marker.active-on {
   stroke: var(--info);
-}
-.flow-marker.on {
-  stroke: var(--text);
 }
 .flow-port {
   fill: var(--surface);

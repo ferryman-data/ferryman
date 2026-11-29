@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { describe, expect, it } from 'vitest'
 import type { JobRunStep, JobStep } from '../api/client'
@@ -55,6 +55,23 @@ describe('JobFlow', () => {
     expect(card('x')).toHaveClass('running')
     expect(card('y')).toHaveClass('ahead')
     expect(card('a')).not.toHaveClass('ahead')
+  })
+
+  it('shows a queued step as neither running nor moving: it has not started', () => {
+    draw([ran(pipeline('a'), 'SUCCEEDED'), ran(sql('x'), 'QUEUED')])
+    expect(lines('.active')).toHaveLength(0)
+    expect(card('x')).not.toHaveClass('running')
+  })
+
+  it('keeps a line’s tone while its card is followed', () => {
+    draw([ran(pipeline('a'), 'SUCCEEDED'), ran(sql('x'), 'RUNNING'), ran(sql('y'), 'PENDING')])
+    fireEvent.mouseEnter(card('x').closest('li')!)
+    expect(lines('.active.on')).toHaveLength(1)
+    expect(lines('.pending.on')).toHaveLength(1)
+    const end = lines('.pending.on')[0]
+      .getAttribute('marker-end')!
+      .match(/#(.+)\)$/)![1]
+    expect(document.getElementById(end)).toHaveClass('pending-on')
   })
 
   it('outlines a failed step, and holds one that waits on a person', () => {

@@ -15,6 +15,9 @@ type Card = { key: string; step: FlowStep }
 const CARD_HEIGHT = 64
 const FAILED = new Set(['FAILED', 'CONFIG_ERROR'])
 const AHEAD = new Set(['PENDING', 'NOT_RUN', 'SKIPPED'])
+// Under way: past the queue, where a step waits for a worker or for a retry's delay, and not held.
+const moving = (step: FlowStep) =>
+  step.status !== undefined && step.status !== 'QUEUED' && isActive(step.status) && !step.waiting_on
 
 // A job's steps as they run, on the shared diagram (FlowDiagram): a column per group, left to
 // right, the steps of a group one under another, every step joined to each of the next group's.
@@ -41,7 +44,7 @@ export default function JobFlow({ steps, label }: { steps: FlowStep[]; label: st
               ? undefined
               : AHEAD.has(to.step.status)
                 ? ('pending' as const)
-                : isActive(to.step.status) && !to.step.waiting_on
+                : moving(to.step)
                   ? ('active' as const)
                   : undefined,
         })),
@@ -82,7 +85,7 @@ function FlowCard({ step }: { step: FlowStep }) {
     step.pipeline_status !== 'ACTIVE'
   const held = off || Boolean(step.waiting_on)
   const failed = step.status !== undefined && FAILED.has(step.status)
-  const running = step.status !== undefined && isActive(step.status) && !step.waiting_on
+  const running = moving(step)
   const ahead = step.status !== undefined && AHEAD.has(step.status)
   const name = stepName(step)
   const meta =

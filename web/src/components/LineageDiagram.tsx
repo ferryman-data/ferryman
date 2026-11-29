@@ -56,28 +56,29 @@ export default function LineageDiagram({
   const card = (n: LineageNode) => {
     if (n.kind === 'connection')
       return (
-        <button
-          type="button"
-          className={`flow-card action${n.failing ? ' fail' : ''}`}
-          aria-label={connectionLabel(n)}
-          onClick={() => onOpenConnection(n.connectionId)}
-        >
-          <span className="flow-top">
-            <span className="flow-icon">
-              <ConnectorIcon connector={n.connector} />
-            </span>
-            <FullText text={n.name}>
+        // The whole button shows a cut name, on hover and on the keyboard's focus alike.
+        <FullText text={n.name}>
+          <button
+            type="button"
+            className={`flow-card action${n.failing ? ' fail' : ''}`}
+            aria-label={connectionLabel(n)}
+            onClick={() => onOpenConnection(n.connectionId)}
+          >
+            <span className="flow-top">
+              <span className="flow-icon">
+                <ConnectorIcon connector={n.connector} />
+              </span>
               <span className="flow-name">{n.name}</span>
-            </FullText>
-            {n.failing > 0 && <span className="pill fail">{n.failing} failing</span>}
-          </span>
-          <span className="flow-sub">
-            <span className="flow-meta">{count(n.pipelines, 'pipeline', 'pipelines')}</span>
-            <span className="flow-figure">
-              <Counted n={n.rows} one="row" many="rows" />
+              {n.failing > 0 && <span className="pill fail">{n.failing} failing</span>}
             </span>
-          </span>
-        </button>
+            <span className="flow-sub">
+              <span className="flow-meta">{count(n.pipelines, 'pipeline', 'pipelines')}</span>
+              <span className="flow-figure">
+                <Counted n={n.rows} one="row" many="rows" />
+              </span>
+            </span>
+          </button>
+        </FullText>
       )
     if (n.kind === 'pipeline') {
       const job = n.job ? `in job ${n.job.name}` : ''

@@ -98,3 +98,31 @@ export function layoutFlow(
     paths,
   }
 }
+
+// Every card joined to this one: all the way up and down its lines, or only its neighbors. Each
+// card's neighbors either way are found in one pass over the lines, so the walk visits each card
+// and line once.
+export function reach(lines: FlowLine[], key: string, far: boolean): Set<string> {
+  const next = new Map<string, string[]>()
+  const previous = new Map<string, string[]>()
+  const add = (map: Map<string, string[]>, card: string, neighbor: string) => {
+    const list = map.get(card)
+    if (list) list.push(neighbor)
+    else map.set(card, [neighbor])
+  }
+  for (const l of lines) {
+    add(next, l.from, l.to)
+    add(previous, l.to, l.from)
+  }
+  const seen = new Set([key])
+  for (const neighbors of [next, previous]) {
+    const queue = [key]
+    for (let i = 0; i < queue.length; i++)
+      for (const card of neighbors.get(queue[i]) ?? [])
+        if (!seen.has(card)) {
+          seen.add(card)
+          if (far) queue.push(card)
+        }
+  }
+  return seen
+}

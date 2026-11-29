@@ -5,6 +5,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type FocusEvent as ReactFocusEvent,
   type MouseEvent as ReactMouseEvent,
   type ReactElement,
   type Ref,
@@ -223,7 +224,8 @@ function isCut(el: HTMLElement) {
   return [el, ...el.querySelectorAll<HTMLElement>('*')].some((n) => n.scrollWidth > n.clientWidth)
 }
 
-// The whole of a table value cut short by an ellipsis, on hover, and only when it is cut. It adds
+// The whole of a value cut short by an ellipsis, on hover or the keyboard's focus of a child that
+// takes it, and only when it is cut. It adds
 // no tab stop and no description: the cut is visual, so a screen reader already reads all of it.
 // The child is the element that holds the value (a td, a .cap span, a link, a Select option); it
 // gets no wrapper, which a table cell can't take, and keeps its own mouse handlers.
@@ -232,10 +234,16 @@ export function FullText({
   children,
 }: {
   text: string
-  children: ReactElement<{ ref?: Ref<HTMLElement>; onMouseEnter?: () => void; onMouseLeave?: () => void }>
+  children: ReactElement<{
+    ref?: Ref<HTMLElement>
+    onMouseEnter?: () => void
+    onMouseLeave?: () => void
+    onFocus?: (e: ReactFocusEvent<HTMLElement>) => void
+    onBlur?: (e: ReactFocusEvent<HTMLElement>) => void
+  }>
 }) {
   const anchor = useRef<HTMLElement>(null)
-  const { show, hideSoon, node } = useBubble(anchor, text)
+  const { show, hideSoon, close, node } = useBubble(anchor, text)
   return (
     <>
       {cloneElement(children, {
@@ -247,6 +255,22 @@ export function FullText({
         onMouseLeave: () => {
           children.props.onMouseLeave?.()
           hideSoon()
+        },
+        // A child that takes the keyboard's focus itself (a link, a button) shows it then too: a
+        // cut name is otherwise the pointer's alone. One that takes none never gets these.
+        onFocus: (e: ReactFocusEvent<HTMLElement>) => {
+          children.props.onFocus?.(e)
+          let seen = true
+          try {
+            seen = e.target.matches(':focus-visible')
+          } catch {
+            // No :focus-visible to ask: show it.
+          }
+          if (seen && anchor.current && isCut(anchor.current)) show('focus')
+        },
+        onBlur: (e: ReactFocusEvent<HTMLElement>) => {
+          children.props.onBlur?.(e)
+          close()
         },
       })}
       {node}

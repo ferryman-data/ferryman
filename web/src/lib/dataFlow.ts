@@ -259,34 +259,6 @@ export function tableLineage(pipelines: FlowPipeline[], connectionId: string): L
   return { columns: ordered([sources, middle, destinations], links), links }
 }
 
-// Every card joined to this one, upstream and down: what lights up with it on hover or focus.
-export function pathOf(lineage: Lineage, key: string): Set<string> {
-  // Each card's neighbors either way, found in one pass over the links, so the walk visits each
-  // card and link once rather than scanning every link from every card.
-  const next = new Map<string, string[]>()
-  const previous = new Map<string, string[]>()
-  const add = (map: Map<string, string[]>, card: string, neighbor: string) => {
-    const list = map.get(card)
-    if (list) list.push(neighbor)
-    else map.set(card, [neighbor])
-  }
-  for (const l of lineage.links) {
-    add(next, l.from, l.to)
-    add(previous, l.to, l.from)
-  }
-  const seen = new Set([key])
-  for (const neighbors of [next, previous]) {
-    const queue = [key]
-    for (let i = 0; i < queue.length; i++)
-      for (const card of neighbors.get(queue[i]) ?? [])
-        if (!seen.has(card)) {
-          seen.add(card)
-          queue.push(card)
-        }
-  }
-  return seen
-}
-
 // A connection's pipelines, for the table under the diagram: every pipeline when none is chosen.
 export function pipelinesOf(pipelines: FlowPipeline[], connectionId: string | null): FlowPipeline[] {
   const mine = connectionId

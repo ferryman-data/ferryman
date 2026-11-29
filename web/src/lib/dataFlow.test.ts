@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { FlowPipeline } from '../api/client'
-import { connectionLineage, pathOf, pipelinesOf, standing, tableLineage } from './dataFlow'
+import { connectionLineage, pipelinesOf, standing, tableLineage } from './dataFlow'
 
 const pipe = (over: Partial<FlowPipeline> & { id: string }): FlowPipeline => ({
   name: over.id,
@@ -189,19 +189,6 @@ describe('tableLineage', () => {
         .map((l) => l.to)
         .sort(),
     ).toEqual(['pipeline|a', 'pipeline|b'])
-  })
-})
-
-describe('pathOf', () => {
-  it('follows a card upstream and down, never across to its siblings', () => {
-    const lineage = tableLineage(
-      [pipe({ id: 'a' }), pipe({ id: 'b', reads_from: { namespace: 'sales', table: 'a' } })],
-      'src',
-    )
-    expect([...pathOf(lineage, 'pipeline|a')].sort()).toEqual(
-      [table('destination', 'wh', 'dst', 'a'), 'pipeline|a', table('source', 'src', 'sales', 'a')].sort(),
-    )
-    expect(pathOf(lineage, table('source', 'src', 'sales', 'a')).size).toBe(5)
   })
 })
 
