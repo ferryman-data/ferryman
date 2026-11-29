@@ -10,7 +10,12 @@ import { deleteStrategyInvalidReason, noDeletesReason, writeModeInvalidReason } 
 import BehaviorStep from '../wizard/BehaviorStep'
 import KeyStep from '../wizard/KeyStep'
 import ReadOptionFields from '../wizard/ReadOptionFields'
-import { describeReadOptions, editableReadSchema, shownReadOptions } from '../wizard/readOptions'
+import {
+  describeReadOptions,
+  editableReadSchema,
+  readOptionProblem,
+  shownReadOptions,
+} from '../wizard/readOptions'
 import RouteLabel from './RouteLabel'
 import { writesToText } from '../lib/target'
 import ScheduleFields, { RetryFields, RunTimeoutField } from './ScheduleFields'
@@ -275,6 +280,8 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
     const del = deleteReason(deleteStrategy)
     if (del) return `Pick another delete handling: ${del}.`
     if (primaryKey.length === 0) return 'Pick at least one primary-key column.'
+    const readSetting = editableRead ? readOptionProblem(editableRead, readValues) : null
+    if (readSetting) return readSetting
     if (scheduleType === 'TIME_OF_DAY' && timedProblem(timed)) return timedProblem(timed)
     return retryProblem(maxRetries, retryDelaySeconds)
   }

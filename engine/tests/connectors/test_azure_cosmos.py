@@ -629,8 +629,8 @@ def _feed_state(checkpoint=None):
     return {"slot": "dr_slot_x", "lsn": None, "table": "orders", "checkpoint": checkpoint, "key_columns": ["id"]}
 
 
-def _changes(checkpoint=None, options=None, stream="orders", config=None):
-    source = _source(config, options=options)
+def _changes(checkpoint=None, options=None, stream="orders"):
+    source = _source(options=options)
     records = list(source.extract(stream, _feed_state(checkpoint)))
     return records, source.checkpoint(), source.extracted_full_snapshot()
 
@@ -693,14 +693,14 @@ def test_a_container_written_faster_than_it_is_read_stops_once_every_range_is_pa
 
     orders.between_feed_pages = write
 
-    records, place, _ = _changes(config={"page_size": 2})
+    records, place, _ = _changes(options={"page_size": 2})
 
     ids = [r.data["id"] for r in records]
     assert {f"old{n}" for n in range(6)} <= set(ids)
     assert len(ids) < 40
     # What it left is the next run's, from exactly where it stopped.
     orders.between_feed_pages = None
-    rest = [r.data["id"] for r in _changes(place, config={"page_size": 2})[0]]
+    rest = [r.data["id"] for r in _changes(place, options={"page_size": 2})[0]]
     assert not set(rest) & set(ids)
     assert set(ids) | set(rest) == {d["id"] for d in orders.documents}
 
@@ -816,17 +816,22 @@ def test_setting_a_pipeline_up_asks_for_no_statistics(cosmos, mode):
     assert source.source_stats() is None
 
 
-def test_the_page_size_is_bounded_in_the_config_schema():
-    prop = AzureCosmosSource.config_schema["properties"]["page_size"]
-    assert (prop["type"], prop["minimum"], prop["maximum"]) == ("integer", 1, 1000)
+def test_the_page_size_is_a_pipelines_setting_it_can_change_later():
+    prop = AzureCosmosSource.read_schema["properties"]["page_size"]
+    assert (prop["type"], prop["minimum"], prop["maximum"], prop["default"]) == ("integer", 1, 1000, 1000)
+    assert prop["x-editable"] is True
+    assert "page_size" not in AzureCosmosSource.config_schema["properties"]
+    for wrong in (0, 1001, "25", 2.5):
+        with pytest.raises(PipelineConfigError, match="read options invalid"):
+            _source(options={"page_size": wrong})
 
 
-@pytest.mark.parametrize(("config", "asked"), [({}, 1000), ({"page_size": 25}, 25)])
-def test_every_read_asks_for_the_connections_documents_per_request(cosmos, config, asked):
+@pytest.mark.parametrize(("options", "asked"), [(None, 1000), ({}, 1000), ({"page_size": 25}, 25)])
+def test_every_read_asks_for_the_pipelines_documents_per_request(cosmos, options, asked):
     orders = cosmos.containers["orders"]
     orders.documents.append(_document("1", 1_790_000_000))
 
-    source = _source(config)
+    source = _source(options=options)
     source.discover("orders")
     _rows(source)
     list(source.extract("orders", _feed_state(None)))
@@ -839,7 +844,7 @@ def test_a_run_keeps_the_request_units_its_reads_were_charged(cosmos):
     orders.ranges = 2
     orders.documents.extend(_document(str(n), 1_790_000_000 + n, pk=f"r{n}") for n in range(5))
 
-    source = _source({"page_size": 2})
+    source = _source(options={"page_size": 2})
     source.discovery_mode = DiscoveryMode.RUN
     records = list(source.extract("orders", _feed_state(None)))
 

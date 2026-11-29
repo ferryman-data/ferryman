@@ -123,7 +123,10 @@ export interface JsonSchemaProp {
   'x-default-from'?: 'source.namespace' | 'source.stream'
   description?: string
   enum?: string[]
-  default?: string | boolean
+  default?: string | boolean | number
+  // A whole number's bounds (type 'integer').
+  minimum?: number
+  maximum?: number
   examples?: (string | number)[]
   minLength?: number
   maxLength?: number
@@ -154,7 +157,8 @@ export interface ReadSchema {
   properties?: Record<string, JsonSchemaProp>
 }
 
-export type ReadOptions = Record<string, string | boolean>
+// A number's field holds what was typed (a string) until that is a whole number in its bounds.
+export type ReadOptions = Record<string, string | boolean | number>
 
 // What a destination says a pipeline may set about where it writes.
 export interface TargetSchema {

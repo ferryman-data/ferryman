@@ -41,15 +41,15 @@ def _orders(account, name="orders"):
     return account.create_container(name, partition_key=PartitionKey(path="/region"))
 
 
-def _source(account, **config) -> AzureCosmosSource:
+def _source(account, **options) -> AzureCosmosSource:
     source = AzureCosmosSource()
-    apply_read_options(source, {"options": {"json_columns": "payload"}})
-    source.connect({"account": "contoso-orders", "database": account.id, "key": COSMOS_EMULATOR_KEY, **config})
+    apply_read_options(source, {"options": {"json_columns": "payload", **options}})
+    source.connect({"account": "contoso-orders", "database": account.id, "key": COSMOS_EMULATOR_KEY})
     return source
 
 
-def _changes(account, checkpoint=None, stream="orders", **config):
-    source = _source(account, **config)
+def _changes(account, checkpoint=None, stream="orders", **options):
+    source = _source(account, **options)
     try:
         state = {"slot": "dr_slot_x", "lsn": None, "table": stream, "checkpoint": checkpoint, "key_columns": ["id"]}
         records = list(source.extract(stream, state))

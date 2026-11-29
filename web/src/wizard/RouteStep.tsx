@@ -44,7 +44,7 @@ interface Props {
   // such settings: the settings shown and their values; null otherwise.
   readSchema?: ReadSchema | null
   readOptions?: ReadOptions | null
-  onReadOption?: (key: string, value: string | boolean) => void
+  onReadOption?: (key: string, value: string | boolean | number) => void
   onSelectDest: (id: string) => void
   // Where the pipeline writes, from what the destination declares; null for a destination that
   // declares nothing, which writes the source table's name in its own namespace.

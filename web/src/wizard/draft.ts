@@ -10,7 +10,7 @@ export type WizardDraft = {
   // The destination's other choices the user changed (Snowflake's names); the rest are its defaults.
   targetOptions: Record<string, string>
   // The read settings the user changed (a folder's file format); the rest come from the server.
-  readOptions: Record<string, string | boolean>
+  readOptions: Record<string, string | boolean | number>
   readStrategy: string
   cursorColumn: string
   writeMode: string

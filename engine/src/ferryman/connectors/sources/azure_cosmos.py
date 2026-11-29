@@ -25,8 +25,8 @@ _KEYED = {PARTITION_KEY_COLUMN: "text", ID_COLUMN: "text", MODIFIED_COLUMN: "big
 # Cosmos DB's own bookkeeping on every document, never copied.
 _SYSTEM = frozenset({"_rid", "_self", "_etag", "_attachments"})
 _SAMPLE_DOCUMENTS = 1000
-# Documents asked for in one request, unless the connection says fewer: a request's charge, and
-# what the worker holds of it, grow with the page.
+# Documents asked for in one request, unless the pipeline says fewer (read_schema's page_size): a
+# request's charge, and what the worker holds of it, grow with the page.
 _DEFAULT_PAGE_SIZE = 1000
 _MAX_PAGE_SIZE = 1000
 _CHARGE_HEADER = "x-ms-request-charge"
@@ -175,19 +175,6 @@ class AzureCosmosSource(BaseSource):
                 ),
                 "x-width": "full",
             },
-            "page_size": {
-                "type": "integer",
-                "title": "Documents per request",
-                "minimum": 1,
-                "maximum": _MAX_PAGE_SIZE,
-                "examples": [_DEFAULT_PAGE_SIZE],
-                "description": (
-                    "The most documents one request reads. A request is charged for the documents it "
-                    "returns, so fewer makes each request cheaper and the read slower: lower it for a "
-                    "container of large documents, or one with little throughput to spare. "
-                    f"Defaults to {_DEFAULT_PAGE_SIZE:,}."
-                ),
-            },
         },
         "required": ["account"],
         "additionalProperties": False,
@@ -207,6 +194,19 @@ class AzureCosmosSource(BaseSource):
                     f"{PAYLOAD_COLUMN}, whatever properties it has."
                 ),
             },
+            "page_size": {
+                "type": "integer",
+                "title": "Documents per request",
+                "minimum": 1,
+                "maximum": _MAX_PAGE_SIZE,
+                "default": _DEFAULT_PAGE_SIZE,
+                "description": (
+                    "The most documents one request reads. A request is charged for the documents it "
+                    "returns, so fewer makes each request cheaper and the read slower: lower it for a "
+                    "container of large documents, or one with little throughput to spare."
+                ),
+                "x-editable": True,
+            },
         },
         "additionalProperties": False,
     }
@@ -217,7 +217,6 @@ class AzureCosmosSource(BaseSource):
         self._paths: dict[str, list[list[str]]] = {}
         self._rids: dict[str, str | None] = {}
         self._stats: dict | None = None
-        self._page_size = _DEFAULT_PAGE_SIZE
         self._charge = 0.0
         self._place: dict | None = None
         self._full_snapshot = False
@@ -241,7 +240,6 @@ class AzureCosmosSource(BaseSource):
         else:
             raise PipelineConfigError("Give the account key, or sign in with a cloud credential")
         self._database = config.get("database") or None
-        self._page_size = config.get("page_size", _DEFAULT_PAGE_SIZE)
         # The client reads the account as it is made, so a wrong key or role fails here.
         with _requests("signing in to the account"):
             try:
@@ -310,7 +308,7 @@ class AzureCosmosSource(BaseSource):
                 for document in container.query_items(
                     query=f"SELECT TOP {_SAMPLE_DOCUMENTS} * FROM c ORDER BY c._ts DESC",
                     enable_cross_partition_query=True,
-                    max_item_count=self._page_size,
+                    max_item_count=self._page_size(),
                     response_hook=self._charged,
                 ):
                     count += 1
@@ -379,7 +377,7 @@ class AzureCosmosSource(BaseSource):
                 query=query,
                 parameters=parameters,
                 enable_cross_partition_query=True,
-                max_item_count=self._page_size,
+                max_item_count=self._page_size(),
                 response_hook=self._charged,
             )
             for document in documents:
@@ -413,7 +411,7 @@ class AzureCosmosSource(BaseSource):
         ranges = None
         caught_up = 0
         with _requests(f"reading the changes of {self._database}/{stream}"):
-            asked = {"max_item_count": self._page_size, "response_hook": self._charged}
+            asked = {"max_item_count": self._page_size(), "response_hook": self._charged}
             if token is None:
                 pages = container.query_items_change_feed(start_time=_FEED_START, **asked).by_page()
             else:
@@ -465,6 +463,9 @@ class AzureCosmosSource(BaseSource):
 
     def checkpoint(self) -> dict | None:
         return self._place
+
+    def _page_size(self) -> int:
+        return self.read_options.get("page_size", _DEFAULT_PAGE_SIZE)
 
     def _charged(self, headers, _result=None) -> None:
         # Each request's charge, as the service states it in the response: read, never asked for.
