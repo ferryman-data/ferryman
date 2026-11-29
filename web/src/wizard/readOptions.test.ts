@@ -120,9 +120,10 @@ describe('read options', () => {
   })
 
   it('refuses a number as typed while it does not fit, and says the bounds', () => {
-    expect(readOptionProblem(PAGED, { page_size: '5000' })).toBe(
-      'Give documents per request a whole number from 1 to 1,000.',
-    )
+    const said = 'Give documents per request a whole number from 1 to 1,000.'
+    expect(readOptionProblem(PAGED, { page_size: '5000' })).toBe(said)
+    // What the browser couldn't read at all ("1e").
+    expect(readOptionProblem(PAGED, { page_size: Number.NaN })).toBe(said)
   })
 
   it('says a number among a saved pipeline’s settings', () => {

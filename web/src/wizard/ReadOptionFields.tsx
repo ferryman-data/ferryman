@@ -86,7 +86,9 @@ export default function ReadOptionFields({ schema, values, onChange }: Props) {
           )
         }
         if (prop.type === 'integer') {
-          const typed = values[key] === undefined ? '' : String(values[key])
+          // Not a number: the browser couldn't read what was typed, and shows it itself.
+          const unread = typeof values[key] === 'number' && Number.isNaN(values[key])
+          const typed = values[key] === undefined || unread ? '' : String(values[key])
           return (
             <div key={key} className="field">
               <span className="field-name">
@@ -97,7 +99,7 @@ export default function ReadOptionFields({ schema, values, onChange }: Props) {
               <input
                 id={fieldId(key)}
                 aria-describedby={describedBy}
-                aria-invalid={(typed !== '' && !integerFits(prop, typed)) || undefined}
+                aria-invalid={unread || (typed !== '' && !integerFits(prop, typed)) || undefined}
                 className="short"
                 type="number"
                 inputMode="numeric"
@@ -105,11 +107,16 @@ export default function ReadOptionFields({ schema, values, onChange }: Props) {
                 max={prop.maximum}
                 step={1}
                 value={typed}
-                // What doesn't fit is kept as typed, which readOptionProblem refuses: the setting
-                // never keeps a number the box no longer shows.
-                onChange={(e) =>
-                  onChange(key, integerFits(prop, e.target.value) ? Number(e.target.value) : e.target.value)
-                }
+                // What doesn't fit is kept as typed, and what the browser can't read ("1e", which
+                // it gives as empty) as not a number: readOptionProblem refuses both, so the
+                // setting never keeps a number the box no longer shows.
+                onChange={(e) => {
+                  const { value, validity } = e.target
+                  onChange(
+                    key,
+                    validity.badInput ? Number.NaN : integerFits(prop, value) ? Number(value) : value,
+                  )
+                }}
               />
               {help}
             </div>

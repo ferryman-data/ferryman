@@ -9,7 +9,7 @@ from ferryman.db.models.audit import AuditEvent
 from ferryman.db.models.job import Job, JobRun, SqlStepRun
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
-from ferryman.enums import TERMINAL_JOB_RUN_STATUSES, TERMINAL_RUN_STATUSES
+from ferryman.enums import TERMINAL_JOB_RUN_STATUSES, TERMINAL_RUN_STATUSES, JobRunStatus
 from ferryman.run_limits import holding
 
 PURGE_BATCH = 1000
@@ -50,6 +50,9 @@ def purge_runs(session: Session, cutoff: datetime, limit: int = PURGE_BATCH) -> 
             PipelineRun.queued_at < cutoff,
             PipelineRun.status.in_(list(TERMINAL_RUN_STATUSES)),
             ~sa.exists().where(protected.c.id == PipelineRun.id),
+            # A step's attempt is what its job run reads each tick (jobs.advance): gone while the
+            # job run is still going, the step would be queued again from its first attempt.
+            ~sa.exists().where(JobRun.id == PipelineRun.job_run_id, JobRun.status == JobRunStatus.RUNNING),
             # Ended, and its worker not yet let go: the row is what keeps another run off its
             # connections.
             sa.or_(PipelineRun.releasing_until.is_(None), ~holding()),

@@ -42,7 +42,7 @@ export function readOptionProblem(schema: ReadSchema, shown: ReadOptions): strin
     if (prop.enum && shown[key] === undefined) return `Pick a ${name}.`
     if (prop.minLength && !shown[key]) return `Enter a ${name}.`
     // Left blank it is the source's default, or what the pipeline already has.
-    if (prop.type === 'integer' && shown[key] !== undefined && typeof shown[key] !== 'number') {
+    if (prop.type === 'integer' && shown[key] !== undefined && !Number.isInteger(shown[key])) {
       const range =
         prop.minimum !== undefined && prop.maximum !== undefined
           ? ` from ${prop.minimum.toLocaleString('en-US')} to ${prop.maximum.toLocaleString('en-US')}`

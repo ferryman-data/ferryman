@@ -135,4 +135,10 @@ describe('draftOwner', () => {
     expect(draftOwner({ id: 'u1', tenant_id: 't2' })).not.toBe(draftOwner({ id: 'u1', tenant_id: 't1' }))
     expect(draftOwner(null)).toBe('')
   })
+
+  it('keeps a number among the read settings, and the choices beside it', () => {
+    const readOptions = { json_columns: 'payload', page_size: 250 }
+    saveDraft({ ...draft, readOptions }, 'u1')
+    expect(loadDraft('u1')?.readOptions).toEqual(readOptions)
+  })
 })

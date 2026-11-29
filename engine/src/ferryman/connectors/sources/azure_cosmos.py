@@ -287,6 +287,7 @@ class AzureCosmosSource(BaseSource):
             with _requests(f"the container {self._database}/{stream}"):
                 properties = container.read(**asked)
             if asked:
+                self._charged(headers)
                 self._stats = _container_stats(headers, properties)
             self._paths[stream] = [_segments(p) for p in (properties.get("partitionKey") or {}).get("paths") or []]
             self._rids[stream] = properties.get("_rid")
@@ -475,8 +476,8 @@ class AzureCosmosSource(BaseSource):
             pass
 
     def source_stats(self) -> dict | None:
-        # With the request units the run's reads were charged, the sample that types the columns
-        # included: what the page size is tuned against.
+        # With the request units the run's requests were charged, from the container's read and
+        # the sample that types the columns on: what the page size is tuned against.
         stats = dict(self._stats or {})
         if self._charge > 0:
             stats["request_units"] = round(self._charge, 2)
@@ -491,7 +492,9 @@ class AzureCosmosSource(BaseSource):
             times = [
                 t
                 for t in container.query_items(
-                    query="SELECT VALUE GetCurrentTimestamp()", enable_cross_partition_query=True
+                    query="SELECT VALUE GetCurrentTimestamp()",
+                    enable_cross_partition_query=True,
+                    response_hook=self._charged,
                 )
                 if isinstance(t, (int, float)) and not isinstance(t, bool)
             ]

@@ -83,7 +83,10 @@ export function fits(kind: DraftKind, v: unknown): boolean {
       typeof v === 'object' &&
       v !== null &&
       !Array.isArray(v) &&
-      Object.values(v).every((x) => typeof x === 'string' || typeof x === 'boolean')
+      Object.values(v).every(
+        (x) =>
+          typeof x === 'string' || typeof x === 'boolean' || (typeof x === 'number' && Number.isFinite(x)),
+      )
     )
   if (kind === 'number?') return v === null || typeof v === 'number'
   if (kind === 'string?') return v === null || typeof v === 'string'

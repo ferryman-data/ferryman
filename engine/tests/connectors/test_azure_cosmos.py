@@ -55,6 +55,9 @@ class FakeContainer:
         # key range's statistics (None: none given, as the emulator).
         self.reads: list[dict] = []
         self.usage = "documentsCount=0;documentsSize=0;collectionSize=0"
+        # What the container's read and the clock query say they were charged (None: nothing).
+        self.read_charge: str | None = None
+        self.clock_charge: str | None = None
         self.statistics: list | None = None
         self.ranges = 1
         self.feed_calls: list[dict] = []
@@ -73,7 +76,8 @@ class FakeContainer:
         properties = {"id": self.name, "_rid": self.rid, "partitionKey": {"paths": self.paths, "kind": "Hash"}}
         # As the service: the usage header only when asked for, and the ranges' statistics too.
         if populate_quota_info and response_hook is not None:
-            response_hook({"x-ms-resource-usage": self.usage, "x-ms-request-charge": "1"}, properties)
+            charge = {"x-ms-request-charge": self.read_charge} if self.read_charge is not None else {}
+            response_hook({"x-ms-resource-usage": self.usage, **charge}, properties)
         if populate_partition_key_range_statistics and self.statistics is not None:
             properties["statistics"] = copy.deepcopy(self.statistics)
         return properties
@@ -132,6 +136,8 @@ class FakeContainer:
         self, query, parameters=None, enable_cross_partition_query=None, max_item_count=None, response_hook=None
     ):
         if query == "SELECT VALUE GetCurrentTimestamp()":
+            if response_hook is not None and self.clock_charge is not None:
+                response_hook({"x-ms-request-charge": self.clock_charge}, None)
             return iter(list(self.now_ms))
         self.queries.append({"query": query, "parameters": parameters, "cross": enable_cross_partition_query})
         self.page_sizes.append(max_item_count)
@@ -853,3 +859,15 @@ def test_a_run_keeps_the_request_units_its_reads_were_charged(cosmos):
     # Every request's charge, the ones that held nothing included.
     assert orders.feed_requests > 3
     assert stats["request_units"] == 1.5 * orders.feed_requests
+
+
+def test_the_charge_counts_the_containers_read_and_the_clock_query(cosmos):
+    orders = cosmos.containers["orders"]
+    orders.read_charge, orders.clock_charge = "1", "2.79"
+    orders.documents.append(_document("1", 1_790_000_000))
+
+    source = _source()
+    source.discovery_mode = DiscoveryMode.RUN
+    _rows(source, state={"cursor_column": "_ts", "cursor_value": None})
+
+    assert source.source_stats()["request_units"] == 3.79

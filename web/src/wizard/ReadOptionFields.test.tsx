@@ -32,3 +32,17 @@ it('gives a whole number as a number, and what does not fit as it was typed', ()
   rerender(<ReadOptionFields schema={schema} values={{ page_size: '5000' }} onChange={onChange} />)
   expect(field).toBeInvalid()
 })
+
+it('gives what the browser could not read as not a number, never as nothing', () => {
+  const onChange = vi.fn()
+  const { rerender } = render(
+    <ReadOptionFields schema={schema} values={{ page_size: 1000 }} onChange={onChange} />,
+  )
+  const field = screen.getByRole('spinbutton', { name: 'Documents per request' }) as HTMLInputElement
+  // "1e": a number box gives its value as empty and says so in its validity.
+  Object.defineProperty(field, 'validity', { value: { badInput: true }, configurable: true })
+  fireEvent.change(field, { target: { value: '' } })
+  expect(onChange).toHaveBeenLastCalledWith('page_size', Number.NaN)
+  rerender(<ReadOptionFields schema={schema} values={{ page_size: Number.NaN }} onChange={onChange} />)
+  expect(field).toBeInvalid()
+})

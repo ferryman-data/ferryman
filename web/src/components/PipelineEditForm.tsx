@@ -166,7 +166,8 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   )
   // Stable without a memo: the catalog entry's own array, or the one empty array.
   const supportedRead = sourceConnector?.supported_strategies ?? NO_STRATEGIES
-  const readSchema = savedReadOptions ? sourceConnector?.read_schema : undefined
+  // A pipeline saved with no read settings (through the API) still has the ones it may change.
+  const readSchema = sourceConnector?.read_schema ?? undefined
   const editableRead = readSchema ? editableReadSchema(readSchema) : null
   const readValues = readSchema
     ? shownReadOptions(readSchema, { ...savedReadOptions, ...readOptionsEdit })
@@ -291,7 +292,9 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   const readConfig = () => {
     const config: Record<string, unknown> = {}
     if (readStrategy === 'INCREMENTAL') config.cursor_column = cursor
-    if (Object.keys(readOptionsEdit).length > 0) config.options = readOptionsEdit
+    // A number's box left blank is not an edit: the pipeline keeps the value it has.
+    const edited = Object.fromEntries(Object.entries(readOptionsEdit).filter(([, value]) => value !== ''))
+    if (Object.keys(edited).length > 0) config.options = edited
     if (columnsSent) config.columns = columnsSent
     return Object.keys(config).length > 0 ? config : null
   }
