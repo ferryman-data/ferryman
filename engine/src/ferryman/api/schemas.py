@@ -602,6 +602,8 @@ class FlowPipelineOut(BaseModel):
     name: str
     status: str
     held_by: HeldByOut | None = None
+    # The job it is a step of, which is what runs it; null for a pipeline on its own schedule.
+    job: JobRefOut | None = None
     last_run: LastRunOut | None = None
     source_connection_id: str
     source_connection_name: str | None = None

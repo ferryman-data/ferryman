@@ -2,6 +2,7 @@ from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import exists, func, select
 
+from ferryman import jobs
 from ferryman.api.pipelines import _latest_runs, _places, _run_summary, holding_connections
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
@@ -53,6 +54,7 @@ def data_flow(session, tenant_id, window: str) -> dict:
     oldest = _history_from(session, tenant_id)
     places = _places(session, pipelines)
     held = holding_connections(session, [p.id for p in pipelines])
+    in_job = jobs.job_of_pipeline(session, [p.id for p in pipelines])
     items = []
     for p in pipelines:
         reads_from, writes_to, source_connector, destination_connector, source_name, destination_name = places[p.id]
@@ -63,6 +65,7 @@ def data_flow(session, tenant_id, window: str) -> dict:
                 "name": p.name,
                 "status": p.status.value,
                 "held_by": held.get(p.id),
+                "job": in_job.get(p.id),
                 "last_run": _run_summary(latest.get(p.id)),
                 "source_connection_id": str(p.source_config_id),
                 "source_connection_name": source_name,

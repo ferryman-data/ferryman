@@ -732,6 +732,8 @@ export interface FlowPipeline {
   name: string
   status: string
   held_by?: HeldBy | null
+  // The job it is a step of, which is what runs it.
+  job?: JobRef | null
   last_run: { id: string; status: string; queued_at: string | null; completed_at: string | null } | null
   source_connection_id: string
   source_connection_name: string | null

@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useCan } from '../auth/permissions'
 import { Link } from 'react-router-dom'
-import { api, type Connection, type Pipeline, type Run, type RunStats } from '../api/client'
+import { api, type Connection, type Job, type Pipeline, type Run, type RunStats } from '../api/client'
 import MetricCell from '../components/MetricCell'
+import Notice from '../components/Notice'
 import RecordTotals from '../components/RecordTotals'
 import RunsTable from '../components/RunsTable'
 import { loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
 import { useLatestRequest } from '../lib/latest'
-import { isActive } from '../lib/runs'
+import { isActive, shortWhen } from '../lib/runs'
 import { usePolling } from '../lib/usePolling'
 import ErrorText from '../components/ErrorText'
 import RefreshButton from '../components/RefreshButton'
@@ -25,6 +26,8 @@ export default function Overview() {
   const [fetchedPipelines, setPipelines] = useState<Pipeline[] | null>(null)
   const pipelines = useMemo(() => fetchedPipelines ?? [], [fetchedPipelines])
   const [connections, setConnections] = useState<Connection[] | null>(null)
+  const canJobs = can('jobs:view')
+  const [jobs, setJobs] = useState<Job[] | null>(null)
   const [stats, setStats] = useState<RunStats | null>(null)
   const [error, setErrorFor, errors] = useErrorSlots()
   const beginRunsRequest = useLatestRequest()
@@ -72,7 +75,12 @@ export default function Overview() {
         .listConnections()
         .then(setConnections)
         .catch((e) => setErrorFor('connections', loadFailed('connections', e)))
-  }, [loadRuns, canPipelines, canConnections, setErrorFor])
+    if (canJobs)
+      api
+        .listJobs()
+        .then(setJobs)
+        .catch((e) => setErrorFor('jobs', loadFailed('jobs', e)))
+  }, [loadRuns, canPipelines, canConnections, canJobs, setErrorFor])
 
   // Follow a queued or running run without a reload; stops once none is in flight.
   usePolling(
@@ -80,6 +88,7 @@ export default function Overview() {
     (fetchedRuns ?? []).some((r) => isActive(r.status)),
   )
 
+  const attention = jobsNeedingAttention(jobs ?? [])
   const succeeded = runs.filter((r) => r.status === 'SUCCEEDED').length
   const failed = runs.filter((r) => r.status === 'FAILED' || r.status === 'CONFIG_ERROR').length
   const active = runs.filter((r) => isActive(r.status)).length
@@ -150,6 +159,25 @@ export default function Overview() {
         </div>
       ) : (
         <>
+          {attention.length > 0 && (
+            <Notice
+              tone="warn"
+              title={
+                attention.length === 1 ? 'A job needs attention' : `${attention.length} jobs need attention`
+              }
+            >
+              <ul className="notice-list">
+                {attention.map(({ job, why, to }) => (
+                  <li key={job.id}>
+                    <Link to={to} className="link">
+                      {job.name}
+                    </Link>
+                    : {why}
+                  </li>
+                ))}
+              </ul>
+            </Notice>
+          )}
           <div className="metric-cards">
             <RecordTotals stats={stats} failed={Boolean(errors.stats)} />
             {canPipelines && (
@@ -201,4 +229,29 @@ export default function Overview() {
       )}
     </div>
   )
+}
+
+// The jobs someone should look at: failing (a failed run with no success since), or with a run
+// waiting on a person. The server says both; nothing here is worked out from runs.
+function jobsNeedingAttention(jobs: Job[]): { job: Job; why: string; to: string }[] {
+  return jobs.flatMap((job) => {
+    const last = job.last_run
+    if (last?.status === 'RUNNING' && last.waiting_since)
+      return [
+        {
+          job,
+          why: `its run has waited since ${shortWhen(last.waiting_since)}`,
+          to: `/jobs/${job.id}/runs/${last.id}`,
+        },
+      ]
+    if (job.failing_since)
+      return [
+        {
+          job,
+          why: `failing since ${shortWhen(job.failing_since)}`,
+          to: last ? `/jobs/${job.id}/runs/${last.id}` : `/jobs/${job.id}`,
+        },
+      ]
+    return []
+  })
 }

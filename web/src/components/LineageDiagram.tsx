@@ -1,5 +1,6 @@
 import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
+import { useCan } from '../auth/permissions'
 import { count, pathOf, TONE_CLASS, type Lineage, type LineageNode } from '../lib/dataFlow'
 import ConnectorIcon from './ConnectorIcon'
 import { PipelineIcon } from './ActionIcons'
@@ -44,6 +45,7 @@ export default function LineageDiagram({
   onOpenConnection: (id: string) => void
 }) {
   const navigate = useNavigate()
+  const can = useCan()
   // The markers' ids, unique to this diagram, in characters a url(#…) reference takes as they are.
   const markers = `lineage${useId().replace(/[^a-zA-Z0-9]/g, '')}`
   const box = useRef<HTMLDivElement>(null)
@@ -137,6 +139,17 @@ export default function LineageDiagram({
           <span className="lineage-sub">
             <span className="lineage-meta">
               <span className={TONE_CLASS[n.standing.tone]}>{n.standing.text}</span>
+              {n.job &&
+                (can('jobs:view') ? (
+                  <span>
+                    in job{' '}
+                    <Link to={`/jobs/${n.job.id}`} className="link">
+                      {n.job.name}
+                    </Link>
+                  </span>
+                ) : (
+                  <span>in job {n.job.name}</span>
+                ))}
             </span>
             <span className="lineage-figure">
               <Counted n={n.rows} one="row" many="rows" /> in <Counted n={n.runs} one="run" many="runs" />
