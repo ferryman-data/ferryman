@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.52.0](https://github.com/ferryman-data/ferryman/compare/v0.51.0...v0.52.0) (2026-11-29)
+
+
+### ⚠ BREAKING CHANGES
+
+* migration 0049 puts each user's organization and role back on the user and drops the memberships table. An account that was in several organizations stays in the one it joined first, with its role there, and leaves the others' teams. An organization left with no user keeps its data, with its active pipelines and jobs paused. Run the migration before starting this version. POST /auth/organization and POST /organizations are removed, /me and POST /auth/login no longer return organizations, POST /users answers 409 for an email that already has an account, and the X-Ferryman-Organization header is ignored.
+
+### Features
+
+* go back to one organization per deployment ([16c5143](https://github.com/ferryman-data/ferryman/commit/16c5143eeb71e9a5eccddf909df662af81d40c72))
+
+
+### Bug fixes
+
+* ask for jobs:sql to raise a SQL step's retries ([0f6fd67](https://github.com/ferryman-data/ferryman/commit/0f6fd6729e0ac3deb27d03648954c2ef7e171e89))
+* say what a waiting job step waits on ([211b58b](https://github.com/ferryman-data/ferryman/commit/211b58ba07b4d413db9a80d9910d1cabe53cc2e2))
+* say what canceled a job's waiting retry ([3669c7d](https://github.com/ferryman-data/ferryman/commit/3669c7da6ced81704a4286ac62ba75b2591d7b14))
+* show a SQL step's error only to who may use its connection ([2d59686](https://github.com/ferryman-data/ferryman/commit/2d59686d569adbb4002f15f537965d7ca2ee59d5))
+
 ## [0.51.0](https://github.com/ferryman-data/ferryman/compare/v0.50.0...v0.51.0) (2026-11-29)
 
 
