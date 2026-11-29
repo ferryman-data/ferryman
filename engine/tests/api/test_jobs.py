@@ -326,6 +326,24 @@ def test_a_sql_steps_error_is_shown_only_to_someone_who_may_use_its_connection(
     assert "alice" not in client.get("/jobs").text
 
 
+def test_a_sql_steps_error_is_shown_to_nobody_once_its_connection_is_gone(client, user, seeded, api_engine):
+    # A run keeps the steps it was queued with, and its attempts outlive the connection: nothing
+    # is left to say who could use it.
+    login(client, user)
+    job = client.post("/jobs", json={"name": "report", "steps": [_sql(seeded)]}).json()
+    run = client.post(f"/jobs/{job['id']}/runs").json()
+    with Session(api_engine) as s:
+        attempt = s.scalar(sa.select(SqlStepRun).where(SqlStepRun.job_run_id == uuid.UUID(run["id"])))
+        attempt.status = RunStatus.FAILED
+        attempt.error_message = "Key (email)=(alice@corp.test) already exists."
+        stored = s.get(JobRun, uuid.UUID(run["id"]))
+        stored.steps = [{**stored.steps[0], "connection_id": str(uuid.uuid4())}]
+        s.commit()
+
+    attempt = client.get(f"/job-runs/{run['id']}").json()["steps"][0]["attempts"][0]
+    assert attempt["error_message"] is None and attempt["error_hidden"] is True
+
+
 def test_a_step_held_by_a_paused_connection_says_what_it_waits_on(client, user, seeded, api_engine):
     login(client, user)
     job = client.post("/jobs", json={"name": "report", "steps": [_sql(seeded)]}).json()
@@ -337,6 +355,30 @@ def test_a_step_held_by_a_paused_connection_says_what_it_waits_on(client, user, 
 
     step = client.get(f"/job-runs/{run['id']}").json()["steps"][0]
     assert step["waiting_on"] == "Connection warehouse is paused"
+
+
+def test_a_step_paused_between_attempts_beside_another_says_it_waits_only_with_retries_left(
+    client, user, seeded, api_engine
+):
+    login(client, user)
+    steps = [
+        {"kind": "PIPELINE", "pipeline_id": seeded["orders"]},
+        {"kind": "PIPELINE", "pipeline_id": seeded["customers"], "with_previous": True},
+    ]
+    job = client.post("/jobs", json={"name": "loads", "steps": steps}).json()
+    run = client.post(f"/jobs/{job['id']}/runs").json()
+
+    def waits(max_retries):
+        with Session(api_engine) as s:
+            orders = s.get(Pipeline, uuid.UUID(seeded["orders"]))
+            orders.status, orders.max_retries = PipelineStatus.PAUSED, max_retries
+            for attempt in s.scalars(sa.select(PipelineRun).where(PipelineRun.pipeline_id == orders.id)):
+                attempt.status = RunStatus.FAILED
+            s.commit()
+        return [step["waiting_on"] for step in client.get(f"/job-runs/{run['id']}").json()["steps"]]
+
+    assert waits(1) == ["Its pipeline is paused", None]
+    assert waits(0) == [None, None]
 
 
 def test_a_job_through_a_connection_the_caller_may_not_use_is_seen_but_not_changed(

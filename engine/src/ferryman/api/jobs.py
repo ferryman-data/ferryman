@@ -494,7 +494,7 @@ def _attempts(session, runs) -> tuple[dict, dict]:
 _WAITING = ("PENDING", RunStatus.QUEUED.value)
 
 
-def _waits(session, tenant_id, runs) -> Callable[[dict], str | None]:
+def _waits(session, tenant_id, runs) -> Callable[[dict, list[dict]], str | None]:
     # Why a step of a job run still going has not started, when that is something only a person
     # ends: its pipeline paused beside other steps, or a connection it acts through paused or
     # disabled. Two queries for a page of runs, none when no run is going.
@@ -515,12 +515,18 @@ def _waits(session, tenant_id, runs) -> Callable[[dict], str | None]:
             ):
                 connections[c.id] = f"Connection {c.name} is {c.status.value.lower()}"
 
-    def waits(step) -> str | None:
+    def waits(step, attempts) -> str | None:
+        failed = bool(attempts) and attempts[-1]["status"] == RunStatus.FAILED.value
         if step["kind"] == _SQL:
-            return connections.get(uuid.UUID(step["connection_id"]))
+            return None if failed else connections.get(uuid.UUID(step["connection_id"]))
         pipeline = pipelines.get(step["pipeline_id"])
         if pipeline is None:
             return None
+        if failed:
+            # Beside other steps, paused between attempts with retries left: held, as
+            # jobs._pipeline_step holds it. Any other failed step is only failed.
+            held = pipeline.status == PipelineStatus.PAUSED and attempts[-1]["attempt"] <= pipeline.max_retries
+            return "Its pipeline is paused" if held else None
         if pipeline.status == PipelineStatus.PAUSED:
             return "Its pipeline is paused"
         return connections.get(pipeline.source_config_id) or connections.get(pipeline.destination_config_id)
@@ -557,20 +563,21 @@ def _serialize_runs(session, actor, runs) -> list[dict]:
                 attempts = by_pipeline.get((run.id, step["pipeline_id"]), [])
             else:
                 attempts = by_position.get((run.id, index), [])
-                if not usable.get(step["connection_id"], True):
+                if not usable.get(step["connection_id"], False):
                     # The database's own words can quote a row, so they are for whoever may use
-                    # the connection the SQL ran on.
+                    # the connection the SQL ran on: nobody, once it is deleted.
                     attempts = [
                         {**a, "error_message": None, "error_hidden": a["error_message"] is not None} for a in attempts
                     ]
             status = _step_status(run, index, attempts)
-            waiting = status in _WAITING and index in jobs.group_at(run.steps, run.position)
+            group = jobs.group_at(run.steps, run.position)
+            waiting = index in group and (status in _WAITING or (status == "FAILED" and len(group) > 1))
             steps.append(
                 {
                     **step,
                     "with_previous": bool(step.get("with_previous")),
                     "status": status,
-                    "waiting_on": waits(step) if waiting and run.status == JobRunStatus.RUNNING else None,
+                    "waiting_on": waits(step, attempts) if waiting and run.status == JobRunStatus.RUNNING else None,
                     "attempts": attempts,
                 }
             )

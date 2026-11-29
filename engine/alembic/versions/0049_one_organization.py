@@ -3,9 +3,10 @@
 A deployment held several organizations and an account a role in each (memberships, 0043). It
 holds one again: users.tenant_id and users.role come back, filled from each account's
 membership, and memberships goes. An account that was in several organizations stays in the one
-it joined first, out of the others' teams. An organization left with no user keeps everything it
-has, with its active pipelines and jobs paused: nobody could see them run. A custom role loses
-the organization:create permission, which is gone.
+it joined first, out of the others' teams. Nothing merges organizations, and nothing checks one
+organization's destination tables against another's, so only the oldest organization that still
+has a user keeps running: every other one keeps everything it has, with its active pipelines and
+jobs paused. A custom role loses the organization:create permission, which is gone.
 
 Revision ID: 0049
 Revises: 0048
@@ -22,7 +23,10 @@ down_revision = "0048"
 branch_labels = None
 depends_on = None
 
-_NO_USERS = "tenant_id NOT IN (SELECT tenant_id FROM users)"
+_NOT_KEPT = (
+    "tenant_id IS DISTINCT FROM (SELECT t.id FROM tenants t WHERE t.id IN (SELECT tenant_id FROM users) "
+    "ORDER BY t.created_at, t.id LIMIT 1)"
+)
 
 
 def upgrade() -> None:
@@ -44,8 +48,8 @@ def upgrade() -> None:
     op.drop_index("ix_memberships_tenant_id", table_name="memberships")
     op.drop_table("memberships")
     op.drop_index("uq_tenants_name", table_name="tenants")
-    op.execute(f"UPDATE pipelines SET status = 'PAUSED' WHERE status = 'ACTIVE' AND {_NO_USERS}")
-    op.execute(f"UPDATE jobs SET status = 'PAUSED' WHERE status = 'ACTIVE' AND {_NO_USERS}")
+    op.execute(f"UPDATE pipelines SET status = 'PAUSED' WHERE status = 'ACTIVE' AND {_NOT_KEPT}")
+    op.execute(f"UPDATE jobs SET status = 'PAUSED' WHERE status = 'ACTIVE' AND {_NOT_KEPT}")
     bind = op.get_bind()
     for role_id, permissions in bind.execute(sa.text("SELECT id, permissions FROM roles")).fetchall():
         held = permissions if isinstance(permissions, list) else json.loads(permissions)
