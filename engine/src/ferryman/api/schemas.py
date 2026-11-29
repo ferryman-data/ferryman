@@ -1149,7 +1149,8 @@ class JobStepAttemptOut(BaseModel):
 
 class JobRunStepOut(JobStepOut):
     # PENDING until the job run reaches it, then its latest attempt's status; NOT_RUN when the
-    # job run ended before it.
+    # job run ended before it; SKIPPED when the run began after it, or retries a run it had
+    # succeeded in.
     status: str
     # Why a step of a run still going has not started, when only a person ends the wait: its
     # pipeline is paused, or a connection it acts through is paused or disabled.
@@ -1165,6 +1166,14 @@ class JobRunOut(BaseModel):
     # The number of the step it is on, from 1, the first of them when it is on several that run
     # side by side (those after it marked with_previous); null once it has ended.
     current_step: int | None
+    # The number of the step it began at, from 1: past 1 for a run a person started from a step,
+    # or a retry (`retry_of`, the job run it retries). The steps it left out are SKIPPED.
+    start_step: int = 1
+    retry_of: str | None = None
+    # Whether it can be retried from the step it stopped at (POST /job-runs/{id}/retry): it
+    # failed or was canceled, is its job's latest run, and the job's steps are still the same
+    # steps in the same order.
+    can_retry: bool = False
     scheduled_for: str | None
     queued_at: str | None
     completed_at: str | None
@@ -1176,6 +1185,11 @@ class JobRunOut(BaseModel):
     # what); null when it waits on nothing.
     waiting_since: str | None = None
     steps: list[JobRunStepOut]
+
+
+class JobRunStart(BaseModel):
+    # The step to begin at, from 1; the first step when left out.
+    from_step: int | None = Field(default=None, ge=1, le=MAX_JOB_STEPS)
 
 
 class JobRunPage(BaseModel):

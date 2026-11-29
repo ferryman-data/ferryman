@@ -540,6 +540,9 @@ def _waits(session, tenant_id, runs, latest) -> tuple[Callable[[JobRun, dict, li
 
 
 def _step_status(run, index: int, attempts: list[dict]) -> str:
+    # Not this run's: before the step a person had it start from, or done in the run it retries.
+    if index < run.start_position or index in (run.skipped or ()):
+        return "SKIPPED"
     if attempts:
         return attempts[-1]["status"]
     # Its attempts were purged with the pipeline's old runs (retention.purge_runs), so the job
@@ -552,6 +555,39 @@ def _step_status(run, index: int, attempts: list[dict]) -> str:
     return "NOT_RUN" if run.status in TERMINAL_JOB_RUN_STATUSES else "PENDING"
 
 
+_RETRIED = (JobRunStatus.FAILED, JobRunStatus.CANCELED)
+
+
+def _same_shape(then: list[dict], now: list[dict]) -> bool:
+    # Whether a run's copy of the steps and the job's steps now are the same steps in the same
+    # order and groups: a step's position then is its position now. A SQL step's text and
+    # connection may differ, which is the fix a retry is for.
+    return len(then) == len(now) and all(
+        a["kind"] == b["kind"]
+        and bool(a.get("with_previous")) == bool(b.get("with_previous"))
+        and a.get("pipeline_id") == b.get("pipeline_id")
+        for a, b in zip(then, now, strict=True)
+    )
+
+
+def _retry_problem(session, run) -> str | None:
+    # Why a run can't be retried from the step it stopped at; None when it can. Only a job's
+    # latest run: after a newer one, the steps before the failed one are no longer the load the
+    # rest would follow.
+    if run.status not in _RETRIED:
+        return "Only a job run that failed or was canceled can be retried"
+    newest = _latest_runs(session, [run.job_id]).get(run.job_id)
+    if newest is None or newest.id != run.id:
+        return "The job has run since. Run it from a step instead."
+    if not _same_shape(run.steps, jobs.snapshot(session, run.job_id)):
+        return "The job's steps have changed since this run. Run it from a step instead."
+    return None
+
+
+def _retryable(session, runs) -> set[uuid.UUID]:
+    return {run.id for run in runs if run.status in _RETRIED and _retry_problem(session, run) is None}
+
+
 def _serialize_runs(session, actor, runs) -> list[dict]:
     # usable: whether the caller may use every connection the run acts through, by the steps it
     # was queued with, which is what canceling it asks (connections_of_run).
@@ -560,6 +596,7 @@ def _serialize_runs(session, actor, runs) -> list[dict]:
     names = dict(session.execute(sa.select(Job.id, Job.name).where(Job.id.in_({run.job_id for run in runs}))).all())
     by_pipeline, by_position, latest = _attempts(session, runs)
     waits, pipelines = _waits(session, actor.tenant_id, runs, latest)
+    retryable = _retryable(session, runs)
     out = []
     for run in runs:
         steps = []
@@ -599,6 +636,9 @@ def _serialize_runs(session, actor, runs) -> list[dict]:
                 "job_name": names.get(run.job_id, ""),
                 "status": run.status.value,
                 "current_step": run.position + 1 if run.status == JobRunStatus.RUNNING else None,
+                "start_step": run.start_position + 1,
+                "retry_of": str(run.retry_of) if run.retry_of else None,
+                "can_retry": run.id in retryable,
                 "scheduled_for": _iso(run.scheduled_for),
                 "queued_at": _iso(run.queued_at),
                 "completed_at": _iso(run.completed_at),
@@ -636,15 +676,12 @@ def get_run(session, actor, run_id) -> dict:
     return _serialize_runs(session, actor, [_run(session, actor.tenant_id, run_id)])[0]
 
 
-def trigger_run(session, actor, job_id) -> dict:
-    # Locked so two requests serialize; the one-running-run index is what holds against the
-    # scheduler. A paused job still runs when asked, as a paused pipeline does.
+def _start(session, job, **how) -> uuid.UUID:
     # The read first is more than the friendly answer: an insert beside a run the scheduler is
     # ending would wait on that run's row while holding the job's, and the scheduler, holding the
     # run's, waits on the job's to record its alert (jobs._alert). A read waits on nothing.
-    row = _job(session, actor.tenant_id, job_id, lock=True)
-    going = session.scalar(sa.select(JobRun.id).where(JobRun.job_id == row.id, JobRun.status == JobRunStatus.RUNNING))
-    run_id = None if going is not None else jobs.queue_run(session, row)
+    going = session.scalar(sa.select(JobRun.id).where(JobRun.job_id == job.id, JobRun.status == JobRunStatus.RUNNING))
+    run_id = None if going is not None else jobs.queue_run(session, job, **how)
     if run_id is None:
         session.rollback()
         raise HTTPException(status_code=409, detail="A run of this job is already in progress")
@@ -657,7 +694,73 @@ def trigger_run(session, actor, job_id) -> dict:
     except Exception:
         log.exception("Job run %s: could not start its first step", run_id)
         session.rollback()
-    return get_run(session, actor, run_id)
+    return run_id
+
+
+def trigger_run(session, actor, job_id, from_step: int | None = None) -> dict:
+    # Locked so two requests serialize; the one-running-run index is what holds against the
+    # scheduler. A paused job still runs when asked, as a paused pipeline does.
+    # from_step, from 1: the run begins there and the steps before it are not its own. Only a
+    # step that starts a group: one beside another has no start of its own.
+    row = _job(session, actor.tenant_id, job_id, lock=True)
+    start = 0
+    if from_step is not None:
+        steps = jobs.snapshot(session, row.id)
+        start = from_step - 1
+        if start >= len(steps):
+            raise HTTPException(status_code=400, detail=f"The job has no step {from_step}")
+        if steps[start]["with_previous"]:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Step {from_step} runs beside the step before it. Start from the first of them.",
+            )
+    return get_run(session, actor, _start(session, row, start=start))
+
+
+def job_of_run(session, tenant_id, run_id) -> uuid.UUID:
+    return _run(session, tenant_id, run_id).job_id
+
+
+def retry_run(session, actor, run_id) -> dict:
+    # A new run of the job as it is now, from the step this one stopped at, leaving out the steps
+    # beside it that had finished. Under the job's lock, which an edit of its steps takes too.
+    run = _run(session, actor.tenant_id, run_id)
+    row = _job(session, actor.tenant_id, run.job_id, lock=True)
+    run = _run(session, actor.tenant_id, run_id)
+    problem = _retry_problem(session, run)
+    if problem is not None:
+        raise HTTPException(status_code=409, detail=problem)
+    return get_run(
+        session,
+        actor,
+        _start(
+            session, row, start=run.position, skipped=_finished_beside(session, actor.tenant_id, run), retry_of=run.id
+        ),
+    )
+
+
+def _finished_beside(session, tenant_id, run) -> set[int]:
+    # The steps of the group a run stopped at that a retry leaves out: those it had already left
+    # out, and those whose last attempt succeeded with nothing more owed (a capped read that
+    # stopped at its cap is run again, and carries on from its checkpoint). A step whose attempts
+    # are gone is run again.
+    _, by_position, latest = _attempts(session, [run])
+    done = set()
+    for index in jobs.group_at(run.steps, run.position):
+        step = run.steps[index]
+        if index in (run.skipped or ()):
+            done.add(index)
+        elif step["kind"] == _PIPELINE:
+            last = latest.get((run.id, step["pipeline_id"]))
+            pipeline = session.get(Pipeline, uuid.UUID(step["pipeline_id"]))
+            if last is not None and last.status == RunStatus.SUCCEEDED:
+                if pipeline is None or pipeline.tenant_id != tenant_id or jobs.owed(pipeline, last) is None:
+                    done.add(index)
+        else:
+            attempts = by_position.get((run.id, index), [])
+            if attempts and attempts[-1]["status"] == RunStatus.SUCCEEDED.value:
+                done.add(index)
+    return done
 
 
 def cancel_run(session, actor, run_id) -> dict:

@@ -64,6 +64,7 @@ EXPECTED = {
     ("GET", "/jobs/{job_id}/runs"): {"jobs:view"},
     ("POST", "/jobs/{job_id}/runs"): {"jobs:operate"},
     ("GET", "/job-runs/{run_id}"): {"jobs:view"},
+    ("POST", "/job-runs/{run_id}/retry"): {"jobs:operate"},
     ("POST", "/job-runs/{run_id}/cancel"): {"jobs:operate"},
     ("GET", "/users"): {"users:view"},
     ("POST", "/users"): {"users:create"},

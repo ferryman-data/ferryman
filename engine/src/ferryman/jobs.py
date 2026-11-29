@@ -1,5 +1,6 @@
 import logging
 import uuid
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import cast
@@ -114,9 +115,19 @@ def sql_steps_on(session, connection_id) -> list[str]:
     )
 
 
-def queue_run(session: Session, job: Job, scheduled_for: datetime | None = None) -> uuid.UUID | None:
+def queue_run(
+    session: Session,
+    job: Job,
+    scheduled_for: datetime | None = None,
+    *,
+    start: int = 0,
+    skipped: Collection[int] = (),
+    retry_of: uuid.UUID | None = None,
+) -> uuid.UUID | None:
     # In the caller's transaction, inside a savepoint: None when the job already has a run going,
     # or another scheduler took the slot (the two unique indexes on job_runs decide, never a read).
+    # `start` is the first step of the group it begins at, and `skipped` the steps of that group
+    # it leaves out: a run a person starts from a step, or a retry of the run `retry_of`.
     run_id = uuid.uuid4()
     try:
         with session.begin_nested():
@@ -127,7 +138,10 @@ def queue_run(session: Session, job: Job, scheduled_for: datetime | None = None)
                     job_id=job.id,
                     status=JobRunStatus.RUNNING,
                     steps=snapshot(session, job.id),
-                    position=0,
+                    position=start,
+                    start_position=start,
+                    skipped=sorted(skipped) or None,
+                    retry_of=retry_of,
                     scheduled_for=scheduled_for,
                     queued_at=database_now(session),
                 )
@@ -243,6 +257,7 @@ def advance(session: Session, run_id: uuid.UUID, waiting_alert_seconds: int = 0)
         return
     position = run.position
     steps = list(run.steps)
+    left_out = set(run.skipped or ())
     while position < len(steps):
         # Every step of the group is asked, each tick: that is what starts them together, and
         # what queues each one's retries. The group is done when none is still going: all
@@ -251,7 +266,9 @@ def advance(session: Session, run_id: uuid.UUID, waiting_alert_seconds: int = 0)
         outcomes = []
         for index in group:
             step = steps[index]
-            if step["kind"] == JobStepKind.PIPELINE.value:
+            if index in left_out:
+                outcomes.append((index, _DONE))
+            elif step["kind"] == JobStepKind.PIPELINE.value:
                 outcomes.append((index, _pipeline_step(session, run, index, step)))
             else:
                 outcomes.append((index, _sql_step(session, run, index, step)))

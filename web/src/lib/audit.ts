@@ -26,6 +26,7 @@ const LABELS: Record<string, string> = {
   'job.resume': 'Resumed job',
   'job.delete': 'Deleted job',
   'job_run.trigger': 'Started job run',
+  'job_run.retry': 'Retried job run',
   'job_run.cancel': 'Canceled job run',
   'run.trigger': 'Started run',
   'run.cancel': 'Canceled run',
@@ -181,6 +182,8 @@ const METHOD_WORDS: Record<string, string> = {
 const DETAIL_WORDS: Record<string, (value: unknown) => string> = {
   pipeline_id: (v) => `pipeline ${shortId(String(v))}`,
   job_id: (v) => `job ${shortId(String(v))}`,
+  from_step: (v) => `from step ${String(v)}`,
+  retry_of: (v) => `retry of job run ${shortId(String(v))}`,
   steps: (v) => (Array.isArray(v) ? stepsText(v) : String(v)),
   connection_id: (v) => `connection ${shortId(String(v))}`,
   method: (v) => `with ${METHOD_WORDS[String(v)] ?? String(v)}`,
