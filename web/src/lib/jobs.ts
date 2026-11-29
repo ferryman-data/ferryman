@@ -1,4 +1,4 @@
-import type { Job, JobRun, JobRunStep, JobStep, JobStepBody } from '../api/client'
+import type { Job, JobRun, JobStep, JobStepBody } from '../api/client'
 import { statusClass } from './runs'
 import { MAX_RETRIES } from './schedule'
 
@@ -31,18 +31,45 @@ export function stepStatusLabel(status: string): string {
 // A job run has four statuses, each a run status's color: RUNNING, SUCCEEDED, FAILED, CANCELED.
 export const jobRunActive = (run: Pick<JobRun, 'status'>): boolean => run.status === 'RUNNING'
 
-// "Step 2 of 3: customers" while it runs.
+// The steps that run side by side with the one at `index`, as [first, past the last]: it, the
+// steps before it back to one that isn't joined to its own, and those after it joined to theirs
+// (jobs.group_at). A step alone is a group of one.
+export function groupOf(steps: Pick<JobStep, 'with_previous'>[], index: number): [number, number] {
+  let first = index
+  while (first > 0 && steps[first].with_previous) first--
+  let end = index + 1
+  while (end < steps.length && steps[end].with_previous) end++
+  return [first, end]
+}
+
+// What a step joined to the one before it says of when it starts: "starts with step 1", the
+// first of the steps it runs beside. Null for a step that waits for the one before it.
+export function besideText(steps: Pick<JobStep, 'with_previous'>[], index: number): string | null {
+  if (index === 0 || !steps[index].with_previous) return null
+  return `starts with step ${groupOf(steps, index)[0] + 1}`
+}
+
+// "Step 2 of 3: customers" while it runs; "Steps 1 and 2 of 3: orders, customers" and "Steps 1
+// to 3 of 4: …" while it is on steps that run side by side.
 export function progressText(run: JobRun): string | null {
   if (run.current_step === null) return null
-  const step: JobRunStep | undefined = run.steps[run.current_step - 1]
-  return `Step ${run.current_step} of ${run.steps.length}${step ? `: ${stepName(step)}` : ''}`
+  const at = run.current_step - 1
+  if (at >= run.steps.length) return `Step ${run.current_step} of ${run.steps.length}`
+  const [first, end] = groupOf(run.steps, at)
+  const names = run.steps.slice(first, end).map(stepName).join(', ')
+  const of = `of ${run.steps.length}: ${names}`
+  if (end - first === 1) return `Step ${first + 1} ${of}`
+  return `Steps ${first + 1} ${end - first === 2 ? 'and' : 'to'} ${end} ${of}`
 }
 
 // A job's stored steps as a save sends them back.
 export function stepBody(step: JobStep): JobStepBody {
-  if (step.kind === 'PIPELINE') return { kind: 'PIPELINE', pipeline_id: step.pipeline_id ?? '' }
+  const with_previous = Boolean(step.with_previous)
+  if (step.kind === 'PIPELINE')
+    return { kind: 'PIPELINE', with_previous, pipeline_id: step.pipeline_id ?? '' }
   return {
     kind: 'SQL',
+    with_previous,
     name: step.name ?? '',
     connection_id: step.connection_id ?? '',
     statement: step.statement ?? '',

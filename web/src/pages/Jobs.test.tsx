@@ -262,6 +262,15 @@ describe("A job's page", () => {
     expect(screen.getByRole('link', { name: 'Edit' })).toHaveAttribute('href', '/jobs/j1/edit')
   })
 
+  it('says which step a step that runs beside another starts with', async () => {
+    const steps = job().steps
+    stub({ steps: [steps[0], { ...steps[1], with_previous: true }] })
+    wrap(<JobDetail />)
+    const items = within(await screen.findByRole('list', { name: 'Steps' })).getAllByRole('listitem')
+    expect(items[0]).not.toHaveTextContent('starts with')
+    expect(items[1]).toHaveTextContent('starts with step 1')
+  })
+
   it('warns that a step whose pipeline is paused will fail the job', async () => {
     stub({
       steps: [{ kind: 'PIPELINE', pipeline_id: 'p1', pipeline_name: 'orders', pipeline_status: 'PAUSED' }],
@@ -398,13 +407,14 @@ describe('The job form', () => {
         steps: [
           {
             kind: 'SQL',
+            with_previous: false,
             name: 'refresh',
             connection_id: 'c1',
             statement: 'SELECT 1',
             max_retries: 0,
             retry_delay_seconds: 60,
           },
-          { kind: 'PIPELINE', pipeline_id: 'p1' },
+          { kind: 'PIPELINE', with_previous: false, pipeline_id: 'p1' },
         ],
       }),
     )
@@ -440,6 +450,7 @@ describe('The job form', () => {
     expect(body.steps).toEqual([
       {
         kind: 'SQL',
+        with_previous: false,
         name: 'refresh',
         connection_id: 'c1',
         statement: 'REFRESH MATERIALIZED VIEW daily',
@@ -448,6 +459,29 @@ describe('The job form', () => {
       },
     ])
     expect(body.schedule_config).toEqual({ interval_seconds: 3600 })
+  })
+
+  it('sets a step to run beside the one above it, never the first', async () => {
+    stubForm()
+    vi.spyOn(api, 'getJob').mockResolvedValue(job())
+    const update = vi.spyOn(api, 'updateJob').mockResolvedValue(job())
+    wrap(<JobEdit />)
+    const beside = await screen.findByRole('switch', { name: 'Run step 2 beside step 1' })
+    expect(screen.queryByRole('switch', { name: /^Run step 1 beside/ })).toBeNull()
+    expect(beside).not.toBeChecked()
+    fireEvent.click(beside)
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1))
+    expect((update.mock.calls[0][1].steps ?? []).map((s) => s.with_previous)).toEqual([false, true])
+
+    // Moved to the top, it has no step to run beside.
+    fireEvent.click(screen.getByRole('button', { name: 'Move step 2 up' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(2))
+    expect((update.mock.calls[1][1].steps ?? []).map((s) => [s.kind, s.with_previous])).toEqual([
+      ['SQL', false],
+      ['PIPELINE', false],
+    ])
   })
 
   it('lets someone without jobs:sql move a SQL step but not write one', async () => {
@@ -461,6 +495,7 @@ describe('The job form', () => {
     expect(screen.queryByRole('button', { name: 'Add SQL step' })).toBeNull()
     expect(screen.getByText(/needs the permission jobs:sql/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Move step 2 up' })).toBeEnabled()
+    expect(screen.getByRole('switch', { name: 'Run step 2 beside step 1' })).toBeEnabled()
     // Nothing its permissions don't imply is asked for.
     expect(connections).not.toHaveBeenCalled()
   })

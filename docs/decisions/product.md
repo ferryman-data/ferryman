@@ -58,4 +58,4 @@
 
 - **Decided by the maintainer** (#213, #431): a job of ordered steps, and SQL on a destination connection as a step. The reasons and what was considered are in `engine-execution.md` under the same date.
 - **Why SQL and not dbt:** the user this is built for loads a warehouse and then rebuilds a few tables from what landed. That is a statement or five, and the connection that wrote the tables can run them. dbt is the right tool past that size, and a team that has it already has something to run it.
-- **Left out:** parallel steps, a step that runs on failure, dbt, a webhook step, parameters in SQL (the run's date, an earlier step's counts), resuming a failed job run from the step that failed, and jobs in the `ferryman` command's files.
+- **Left out:** parallel steps (added 2026-11-29: `engine-execution.md`, "A job's steps can run side by side"), a step that runs on failure, dbt, a webhook step, parameters in SQL (the run's date, an earlier step's counts), resuming a failed job run from the step that failed, and jobs in the `ferryman` command's files.

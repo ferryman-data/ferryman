@@ -104,12 +104,15 @@ export default function JobForm({ existing, onSaved, onCancel }: Props) {
 
   const change = (key: number, patch: Partial<StepDraft>) =>
     setSteps((current) => current.map((s) => (s.key === key ? { ...s, ...patch } : s)))
+  // The first step has none to run beside: one that becomes first stops being joined.
+  const firstAlone = (list: StepDraft[]) =>
+    list.map((s, i) => (i === 0 && s.with_previous ? { ...s, with_previous: false } : s))
   const move = (index: number, by: -1 | 1) =>
     setSteps((current) => {
       const next = [...current]
       const [step] = next.splice(index, 1)
       next.splice(index + by, 0, step)
-      return next
+      return firstAlone(next)
     })
 
   // A pipeline a job can start: on a Manual schedule, in no other job, and not in this one twice.
@@ -163,9 +166,10 @@ export default function JobForm({ existing, onSaved, onCancel }: Props) {
       }),
       steps: steps.map((s) =>
         s.kind === 'PIPELINE'
-          ? { kind: s.kind, pipeline_id: s.pipeline_id }
+          ? { kind: s.kind, with_previous: Boolean(s.with_previous), pipeline_id: s.pipeline_id }
           : {
               kind: s.kind,
+              with_previous: Boolean(s.with_previous),
               name: s.name?.trim(),
               connection_id: s.connection_id,
               statement: s.statement,
@@ -208,8 +212,9 @@ export default function JobForm({ existing, onSaved, onCancel }: Props) {
 
       <h2 className="form-part">Steps</h2>
       <p className="muted small">
-        They run from the top, one at a time. A step starts when the one before it has succeeded; when one
-        fails, or is canceled, the job stops there. A pipeline keeps its own retries.
+        They run from the top. A step starts when the one before it has succeeded, or together with it when it
+        is set to run beside it. When one fails, or is canceled, the steps running beside it finish and the
+        job stops there. A pipeline keeps its own retries.
       </p>
       <ol className="job-steps editing">
         {steps.map((s, i) => (
@@ -231,6 +236,23 @@ export default function JobForm({ existing, onSaved, onCancel }: Props) {
                   connections={connectionChoices}
                   onChange={(patch) => change(s.key, patch)}
                 />
+              )}
+              {i > 0 && (
+                <label className="toggle-field">
+                  Run beside step {i}, starting together with it
+                  <span className="switch">
+                    <input
+                      type="checkbox"
+                      role="switch"
+                      aria-label={`Run step ${i + 1} beside step ${i}`}
+                      checked={Boolean(s.with_previous)}
+                      onChange={(e) => change(s.key, { with_previous: e.target.checked })}
+                    />
+                    <span className="track" aria-hidden>
+                      <span className="knob" />
+                    </span>
+                  </span>
+                </label>
               )}
             </div>
             <div className="row-actions">
@@ -259,7 +281,7 @@ export default function JobForm({ existing, onSaved, onCancel }: Props) {
                   type="button"
                   className="btn-icon danger"
                   aria-label={`Remove step ${i + 1}`}
-                  onClick={() => setSteps((current) => current.filter((x) => x.key !== s.key))}
+                  onClick={() => setSteps((current) => firstAlone(current.filter((x) => x.key !== s.key)))}
                 >
                   <CloseIcon />
                 </button>

@@ -80,12 +80,14 @@ def _step(step, pipeline, connection_name) -> dict:
     if step.kind == JobStepKind.PIPELINE:
         return {
             "kind": _PIPELINE,
+            "with_previous": step.with_previous,
             "pipeline_id": str(step.pipeline_id),
             "pipeline_name": pipeline.name if pipeline is not None else None,
             "pipeline_status": pipeline.status.value if pipeline is not None else None,
         }
     return {
         "kind": _SQL,
+        "with_previous": step.with_previous,
         "name": step.name,
         "connection_id": str(step.connection_id),
         "connection_name": connection_name,
@@ -252,6 +254,8 @@ def writes_sql(session, tenant_id, job_id, steps) -> bool:
 
 
 def _check_steps(session, tenant_id, steps, job_id=None) -> None:
+    if steps and steps[0].with_previous:
+        raise HTTPException(status_code=400, detail="The first step has no step before it to run beside")
     pipeline_ids = [step.pipeline_id for step in steps if step.kind == _PIPELINE]
     if len(set(pipeline_ids)) != len(pipeline_ids):
         raise HTTPException(status_code=400, detail="A pipeline can be a step of a job only once")
@@ -316,7 +320,13 @@ def _write_steps(session, job_id, steps) -> None:
     for position, step in enumerate(steps):
         if step.kind == _PIPELINE:
             session.add(
-                JobStep(job_id=job_id, position=position, kind=JobStepKind.PIPELINE, pipeline_id=step.pipeline_id)
+                JobStep(
+                    job_id=job_id,
+                    position=position,
+                    kind=JobStepKind.PIPELINE,
+                    pipeline_id=step.pipeline_id,
+                    with_previous=step.with_previous,
+                )
             )
         else:
             session.add(
@@ -329,6 +339,7 @@ def _write_steps(session, job_id, steps) -> None:
                     statement=step.statement,
                     max_retries=step.max_retries,
                     retry_delay_seconds=step.retry_delay_seconds,
+                    with_previous=step.with_previous,
                 )
             )
 
@@ -476,10 +487,11 @@ def _step_status(run, index: int, attempts: list[dict]) -> str:
     if attempts:
         return attempts[-1]["status"]
     # Its attempts were purged with the pipeline's old runs (retention.purge_runs), so the job
-    # run's own row says how it went: past it, or ended on it.
+    # run's own row says how it went: past it, or ended on it. Of steps that ran side by side
+    # the row doesn't say which one ended it, so each without attempts shows how the run ended.
     if index < run.position:
         return "SUCCEEDED"
-    if index == run.position and run.status in (JobRunStatus.FAILED, JobRunStatus.CANCELED):
+    if index in jobs.group_at(run.steps, run.position) and run.status in (JobRunStatus.FAILED, JobRunStatus.CANCELED):
         return run.status.value
     return "NOT_RUN" if run.status in TERMINAL_JOB_RUN_STATUSES else "PENDING"
 
@@ -499,7 +511,14 @@ def _serialize_runs(session, actor, runs) -> list[dict]:
                 attempts = by_pipeline.get((run.id, step["pipeline_id"]), [])
             else:
                 attempts = by_position.get((run.id, index), [])
-            steps.append({**step, "status": _step_status(run, index, attempts), "attempts": attempts})
+            steps.append(
+                {
+                    **step,
+                    "with_previous": bool(step.get("with_previous")),
+                    "status": _step_status(run, index, attempts),
+                    "attempts": attempts,
+                }
+            )
         out.append(
             {
                 "id": str(run.id),

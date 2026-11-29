@@ -123,6 +123,7 @@ It is built for data teams loading a warehouse: weigh features and connectors ag
   - `api/pipelines.py:_TimeOfDayConfig` and `MAX_TIMES`, `scheduler/times.py:DAYS`, and `web/src/lib/schedule.ts`'s `DAYS`, `MAX_TIMES`, `timedProblem` and `buildScheduleConfig`;
   - `schemas.MaxRetries`/`RetryDelay`, `pipelines._check_retries` and the retry constants in `web/src/lib/schedule.ts`;
   - `schemas.MAX_JOB_STEPS` and `SqlText`'s length, and `web/src/lib/jobs.ts`' `MAX_JOB_STEPS` and `MAX_SQL_LENGTH`;
+  - `jobs.group_at` and `web/src/lib/jobs.ts:groupOf`;
   - `LICENSE` and its copy `engine/LICENSE`, which the engine's package and images carry;
   - the brand marks in `docs/brand/` and their copies: `web/public/favicon.svg`, `engine/src/ferryman/api/docs_assets/favicon.svg`, `web/src/components/BrandMark.tsx` and `docs/site/public/*.svg`.
 - **Tables and lists to update:**

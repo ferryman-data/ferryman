@@ -16,6 +16,7 @@ import { SkeletonRows } from '../components/Skeleton'
 import { loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
 import {
+  besideText,
   jobRunActive,
   progressText,
   stepName,
@@ -169,6 +170,9 @@ function JobPage({ id }: { id: string | undefined }) {
                           {statusLabel(step.pipeline_status)}
                         </span>
                       )}
+                      {besideText(job.steps, i) && (
+                        <span className="muted small">{besideText(job.steps, i)}</span>
+                      )}
                     </>
                   ) : (
                     <>
@@ -179,6 +183,7 @@ function JobPage({ id }: { id: string | undefined }) {
                         {step.max_retries
                           ? retryText(step.max_retries, step.retry_delay_seconds ?? 60)
                           : 'never retried'}
+                        {besideText(job.steps, i) && ` · ${besideText(job.steps, i)}`}
                       </span>
                     </>
                   )}
@@ -298,7 +303,7 @@ function JobRunsTable({
       {canceling && (
         <ConfirmDialog
           title="Cancel job run"
-          body="The step it is on is canceled and no later step starts. A pipeline's merge, or SQL, that has already started on the destination may still complete."
+          body="The step it is on, and each step running beside it, is canceled and no later step starts. A pipeline's merge, or SQL, that has already started on the destination may still complete."
           confirmLabel="Cancel this run"
           busy={busy}
           error={cancelError}
@@ -364,7 +369,7 @@ function JobRunRows({
               <div className="row-detail">
                 <ol className="job-steps">
                   {r.steps.map((step, i) => (
-                    <RunStep key={i} n={i + 1} step={step} />
+                    <RunStep key={i} n={i + 1} step={step} beside={besideText(r.steps, i)} />
                   ))}
                 </ol>
                 <div className="meta">
@@ -387,7 +392,7 @@ function JobRunRows({
   )
 }
 
-function RunStep({ n, step }: { n: number; step: JobRunStep }) {
+function RunStep({ n, step, beside }: { n: number; step: JobRunStep; beside: string | null }) {
   const can = useCan()
   return (
     <li>
@@ -400,6 +405,7 @@ function RunStep({ n, step }: { n: number; step: JobRunStep }) {
           <span className="tag word">{step.kind === 'PIPELINE' ? 'Pipeline' : 'SQL'}</span>
           <span>{stepName(step)}</span>
           {step.kind === 'SQL' && <span className="muted small">on {step.connection_name}</span>}
+          {beside && <span className="muted small">{beside}</span>}
           {/* Its runs, with their stages, counts and whole errors, are the Runs page's. */}
           {step.kind === 'PIPELINE' && step.attempts.length > 0 && can('runs:view') && (
             <Link to={`/runs?pipeline=${step.pipeline_id}`} className="link small">

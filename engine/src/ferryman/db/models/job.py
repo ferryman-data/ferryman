@@ -11,7 +11,8 @@ DEFAULT_STEP_RETRY_DELAY_SECONDS = 60
 
 
 class Job(Base):
-    # Steps run in a set order (#213): each starts when the one before it has succeeded.
+    # Steps run in a set order (#213): each starts when the one before it has succeeded, or, for
+    # a step marked with_previous, together with it.
     __tablename__ = "jobs"
     __table_args__ = (sa.UniqueConstraint("tenant_id", "name", name="uix_job_tenant_name"),)
 
@@ -75,6 +76,10 @@ class JobStep(Base):
         sa.Enum(JobStepKind, name="job_step_kind", native_enum=False, length=50),
         nullable=False,
     )
+    # Whether it starts together with the step before it rather than after it: steps joined
+    # this way are a group, which runs side by side and is done when every one of them is. Never
+    # true on a job's first step.
+    with_previous: Mapped[bool] = mapped_column(sa.Boolean, nullable=False, default=False, server_default=sa.false())
     # A PIPELINE step's pipeline.
     pipeline_id: Mapped[uuid.UUID | None] = mapped_column(sa.Uuid, sa.ForeignKey("pipelines.id"), nullable=True)
     # A SQL step: its name, the destination connection it runs on and the SQL it sends.
@@ -122,9 +127,11 @@ class JobRun(Base):
     # The job's steps as they were when this run was queued, in order: an edit to the job changes
     # the next run, never one under way, and the history shows what ran. Each is {"kind",
     # "pipeline_id", "pipeline_name"} or {"kind", "name", "connection_id", "connection_name",
-    # "statement", "max_retries", "retry_delay_seconds"}.
+    # "statement", "max_retries", "retry_delay_seconds"}, with "with_previous" true on a step
+    # that runs beside the one before it (absent on a run queued before steps could).
     steps: Mapped[list] = mapped_column(sa.JSON, nullable=False)
-    # The index in `steps` of the step it is on; len(steps) once every step has succeeded.
+    # The index in `steps` of the step it is on, the first of its group when steps run side by
+    # side (jobs.group_at); len(steps) once every step has succeeded.
     position: Mapped[int] = mapped_column(sa.Integer, nullable=False, default=0, server_default="0")
     scheduled_for: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
     queued_at: Mapped[datetime] = mapped_column(

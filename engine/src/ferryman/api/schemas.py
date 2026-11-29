@@ -1061,6 +1061,8 @@ class JobStepIn(BaseModel):
     # A SQL step's alone: 0, the default, never retries it. A pipeline step's retries are its pipeline's.
     max_retries: MaxRetries = 0
     retry_delay_seconds: RetryDelay = DEFAULT_RETRY_DELAY_SECONDS
+    # Starts together with the step before it, not after it. Never on a job's first step.
+    with_previous: bool = False
 
     @model_validator(mode="after")
     def _one_kind(self):
@@ -1111,6 +1113,8 @@ class JobUpdate(BaseModel):
 
 class JobStepOut(BaseModel):
     kind: str
+    # Whether it runs beside the step before it: the steps so joined are one group.
+    with_previous: bool = False
     # A PIPELINE step. Its pipeline's status, so a page can say a paused one will fail the job.
     pipeline_id: str | None = None
     pipeline_name: str | None = None
@@ -1174,7 +1178,8 @@ class JobRunOut(BaseModel):
     job_id: str
     job_name: str
     status: str
-    # The number of the step it is on, from 1; null once it has ended.
+    # The number of the step it is on, from 1, the first of them when it is on several that run
+    # side by side (those after it marked with_previous); null once it has ended.
     current_step: int | None
     scheduled_for: str | None
     queued_at: str | None

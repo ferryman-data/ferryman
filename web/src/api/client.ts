@@ -465,6 +465,8 @@ export interface JobRef {
 // A step of a job: a pipeline, or SQL run on a destination connection.
 export interface JobStep {
   kind: 'PIPELINE' | 'SQL'
+  // Starts together with the step before it, not after it: steps so joined run side by side.
+  with_previous?: boolean
   pipeline_id?: string | null
   pipeline_name?: string | null
   pipeline_status?: string | null
@@ -501,6 +503,7 @@ export interface Job {
 // What a step is sent as: a pipeline's id, or a SQL step's name, connection, text and retries.
 export interface JobStepBody {
   kind: 'PIPELINE' | 'SQL'
+  with_previous?: boolean
   pipeline_id?: string
   name?: string
   connection_id?: string
@@ -542,7 +545,8 @@ export interface JobRun {
   job_id: string
   job_name: string
   status: string
-  // The number of the step it is on, from 1; null once it has ended.
+  // The number of the step it is on, from 1, the first of them when it is on several that run
+  // side by side; null once it has ended.
   current_step: number | null
   scheduled_for: string | null
   queued_at: string | null

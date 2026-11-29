@@ -144,7 +144,7 @@ A capped read goes in cursor order, then primary key order. Add an index on the 
 
 ## Jobs
 
-A **job** runs several steps in a set order, on one schedule: load these tables, then those, then rebuild what is made from them. Each step starts when the one before it has succeeded. If a step fails or is canceled, the job stops there and the steps after it don't run.
+A **job** runs several steps in a set order, on one schedule: load these tables, then those, then rebuild what is made from them. Each step starts when the one before it has succeeded, or together with it when you set it to run beside it. If a step fails or is canceled, the job stops there and the steps after it don't run.
 
 A step is one of two things:
 
@@ -154,11 +154,12 @@ A step is one of two things:
 Under **Jobs**, **New job** takes a name, the steps and a schedule. A job holds up to 50 steps.
 
 - A pipeline can be a step when its schedule is **Manual** and it is in no other job, because the job is what starts it. While it is a step, it can't be given a schedule of its own or be deleted; take it out of the job first. **Run now** on the pipeline still works.
+- Every step after the first has a switch, **Run beside step N**, that starts it together with the step above it instead of after it. Steps joined this way run side by side: load five tables at once, then rebuild what is made from them. The step after them starts when every one of them has succeeded. If one of them fails or is canceled, the others still finish what they are doing, and then the job stops: failed if any of them failed, canceled otherwise.
 - A job's schedule is a fixed interval, set times of day, or manual. It can't be SLA-driven.
 - A job runs one run at a time. A time that comes while a run is still going runs once, as soon as that run ends.
 - An edit changes the job's next run. A run under way keeps the steps it started with, and the history shows what each run ran.
 
-A job's page lists its runs. Open one to see each step, its attempts, how long each took, and a failed attempt's error. A pipeline step links to its run. You can cancel a job run, which cancels the step it is on. Pausing a job stops its schedule: a run under way carries on, and **Run now** still works.
+A job's page lists its runs. Open one to see each step, its attempts, how long each took, and a failed attempt's error. A pipeline step links to its run. You can cancel a job run, which cancels the step it is on and every step running beside it. Pausing a job stops its schedule: a run under way carries on, and **Run now** still works.
 
 A pipeline that is paused or disabled when its step comes fails the job run. A step whose connection is paused or disabled waits until the connection is back.
 

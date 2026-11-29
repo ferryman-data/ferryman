@@ -18,7 +18,9 @@
   - If the rows left to read are an exact multiple of the cap, the backfill's last run reads nothing.
   - A run that must fill a rebuilt column ([when the source's columns change](./connectors.md#when-source-columns-change)) reads the whole table, uncapped.
 - **Jobs:**
-  - Steps run one at a time, in order. A job has no steps that run side by side, and no step that runs only when another fails.
+  - Steps run in order, and only neighboring steps can run side by side. A job has no step that waits for two separate branches, and no step that runs only when another fails.
+  - Steps that run side by side are not limited in number by the job. A connection's limit on runs at once still holds for the pipelines among them, which then wait their turn; a SQL step doesn't count against it.
+  - When one of the steps running side by side fails, the others are not stopped. One that fails with retries left is still retried.
   - A job moves to its next step on the scheduler's tick, so a few seconds pass between one step ending and the next starting.
   - A pipeline is a step of one job at most, and only while its schedule is Manual.
   - A failed job run doesn't resume: the next run starts from the first step again.
