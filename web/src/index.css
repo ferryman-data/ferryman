@@ -3893,10 +3893,10 @@ td.empty .empty-action {
   position: absolute;
 }
 /* While one card is followed, the cards off its path lie flat on the canvas, their words at full
-   contrast, and the lines off it step back. */
+   contrast and their outline kept (a connection's is still a button, a failing one still says so),
+   and the lines off it step back. */
 .flow-canvas.following .flow-node:not(.on) .flow-card {
   background: color-mix(in srgb, var(--surface) 55%, var(--bg));
-  border-color: var(--border);
   box-shadow: none;
 }
 .flow-lines {
@@ -4005,16 +4005,21 @@ td.empty .empty-action {
   font-size: var(--fs-sm);
   line-height: var(--lh-sm);
 }
+/* What a card joins gives way first; its figures are cut only when they alone are too long for
+   the card, and never run past it onto the lines. */
 .flow-meta {
-  flex: 0 1 auto;
+  flex: 0 1000 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .flow-figure {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
   margin-left: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }

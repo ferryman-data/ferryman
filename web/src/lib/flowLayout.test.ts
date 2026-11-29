@@ -14,6 +14,9 @@ describe('fit', () => {
 
   it('has no gap to divide by with one column', () => {
     expect(fit(1000, 1).card).toBe(CARD_MAX)
+    // One column leaves no gap: a card as wide as the room fits it.
+    expect(fit(CARD_MAX, 1).card).toBe(CARD_MAX)
+    expect(fit(260, 1).card).toBe(260)
   })
 })
 

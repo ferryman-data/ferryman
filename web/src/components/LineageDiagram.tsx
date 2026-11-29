@@ -56,8 +56,9 @@ export default function LineageDiagram({
   const card = (n: LineageNode) => {
     if (n.kind === 'connection')
       return (
-        // The whole button shows a cut name, on hover and on the keyboard's focus alike.
-        <FullText text={n.name}>
+        // The whole button shows what its card cuts, a name or a figure, on hover and on the
+        // keyboard's focus alike.
+        <FullText text={`${n.name}: ${count(n.pipelines, 'pipeline', 'pipelines')}, ${rowsText(n.rows)}`}>
           <button
             type="button"
             className={`flow-card action${n.failing ? ' fail' : ''}`}
@@ -115,9 +116,11 @@ export default function LineageDiagram({
                 </span>
               </FullText>
             )}
-            <span className="flow-figure">
-              <Counted n={n.rows} one="row" many="rows" /> in <Counted n={n.runs} one="run" many="runs" />
-            </span>
+            <FullText text={`${rowsText(n.rows)} in ${count(n.runs, 'run', 'runs')}`}>
+              <span className="flow-figure">
+                <Counted n={n.rows} one="row" many="rows" /> in <Counted n={n.runs} one="run" many="runs" />
+              </span>
+            </FullText>
           </span>
         </div>
       )

@@ -94,6 +94,14 @@ function FlowCard({ step }: { step: FlowStep }) {
       : step.writes_to
         ? `writes ${placeText(step.writes_to.namespace, step.writes_to.table, step.writes_to.separator)}`
         : 'Pipeline'
+  const rowsText = (n: number) => `${n.toLocaleString('en-US')} ${n === 1 ? 'row' : 'rows'}`
+  const took = began ? formatBetween(began, last?.completed_at ?? new Date().toISOString()) : 'not started'
+  // The figures in words, for when the card cuts them.
+  const figure = [
+    ...(read != null ? [rowsText(read)] : []),
+    ...(last?.rows_affected != null ? [rowsText(last.rows_affected)] : []),
+    took,
+  ].join(' · ')
   return (
     <div
       className={`flow-card${failed ? ' fail' : ''}${running ? ' running' : ''}${held ? ' held' : ''}${ahead ? ' ahead' : ''}`}
@@ -133,21 +141,23 @@ function FlowCard({ step }: { step: FlowStep }) {
           </span>
         </FullText>
         {last && (last.started_at || last.rows_read != null || last.rows_affected != null) && (
-          <span className="flow-figure">
-            {read != null && (
-              <>
-                <span className="mono">{read.toLocaleString('en-US')}</span> {read === 1 ? 'row' : 'rows'}{' '}
-                ·{' '}
-              </>
-            )}
-            {last.rows_affected != null && (
-              <>
-                <span className="mono">{last.rows_affected.toLocaleString('en-US')}</span>{' '}
-                {last.rows_affected === 1 ? 'row' : 'rows'} ·{' '}
-              </>
-            )}
-            {began ? formatBetween(began, last.completed_at ?? new Date().toISOString()) : 'not started'}
-          </span>
+          <FullText text={figure}>
+            <span className="flow-figure">
+              {read != null && (
+                <>
+                  <span className="mono">{read.toLocaleString('en-US')}</span> {read === 1 ? 'row' : 'rows'}{' '}
+                  ·{' '}
+                </>
+              )}
+              {last.rows_affected != null && (
+                <>
+                  <span className="mono">{last.rows_affected.toLocaleString('en-US')}</span>{' '}
+                  {last.rows_affected === 1 ? 'row' : 'rows'} ·{' '}
+                </>
+              )}
+              {took}
+            </span>
+          </FullText>
         )}
       </span>
     </div>

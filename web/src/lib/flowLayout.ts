@@ -35,9 +35,10 @@ const ROW_GAP = 16
 // A card as wide as the room allows, and the columns spread over what is left: the diagram fills
 // its canvas up to a point, and scrolls sideways only when the narrowest cards don't fit.
 export function fit(room: number, columns: number): { card: number; gap: number } {
-  const between = Math.max(columns - 1, 1)
-  const card = Math.min(CARD_MAX, Math.max(CARD_MIN, Math.floor((room - between * GAP_MIN) / columns)))
-  const gap = Math.min(GAP_MAX, Math.max(GAP_MIN, Math.floor((room - columns * card) / between)))
+  // One column has no gap to leave room for: its card takes the whole room.
+  const gaps = columns - 1
+  const card = Math.min(CARD_MAX, Math.max(CARD_MIN, Math.floor((room - gaps * GAP_MIN) / columns)))
+  const gap = Math.min(GAP_MAX, Math.max(GAP_MIN, Math.floor((room - columns * card) / Math.max(gaps, 1))))
   return { card, gap }
 }
 
