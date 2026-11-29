@@ -10,6 +10,7 @@ import {
 import { useCan } from '../auth/permissions'
 import ConnectorIcon from '../components/ConnectorIcon'
 import EmptyRow from '../components/EmptyRow'
+import Figure from '../components/Figure'
 import { connectorName, namespaceLabel } from '../lib/connectors'
 import {
   approxRows,
@@ -472,16 +473,6 @@ function PaneBar({
 }
 
 // One of the figures across the top of the pane: its name, its value, and a note under it.
-function Figure({ name, children, note }: { name: string; children: ReactNode; note?: ReactNode }) {
-  return (
-    <div>
-      <div className="k">{name}</div>
-      <div className="v">{children}</div>
-      {note && <div className="note">{note}</div>}
-    </div>
-  )
-}
-
 function Pane({
   selected,
   catalog,

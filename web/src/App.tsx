@@ -12,6 +12,7 @@ import Jobs from './pages/Jobs'
 import JobNew from './pages/JobNew'
 import JobDetail from './pages/JobDetail'
 import JobEdit from './pages/JobEdit'
+import JobRun from './pages/JobRun'
 import Connections from './pages/Connections'
 import ConnectionNew from './pages/ConnectionNew'
 import ConnectionEdit from './pages/ConnectionEdit'
@@ -64,6 +65,7 @@ export default function App() {
         <Route path="/jobs/new" element={guard('jobs:create', <JobNew />)} />
         <Route path="/jobs/:id" element={guard('jobs:view', <JobDetail />)} />
         <Route path="/jobs/:id/edit" element={guard('jobs:update', <JobEdit />)} />
+        <Route path="/jobs/:id/runs/:runId" element={guard('jobs:view', <JobRun />)} />
         <Route path="/connections" element={guard('connections:view', <Connections />)} />
         <Route path="/connections/new" element={guard('connections:create', <ConnectionNew />)} />
         <Route path="/connections/:id/edit" element={guard('connections:update', <ConnectionEdit />)} />

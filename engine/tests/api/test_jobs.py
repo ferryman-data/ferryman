@@ -142,7 +142,9 @@ def test_a_job_is_created_with_its_steps_in_order(client, user, seeded):
     assert job["steps"][2]["max_retries"] == 0
     assert job["last_run"] is None and job["next_run_at"] is None
     assert job["usable"] is True
-    assert client.get("/jobs").json() == [job]
+    # A job's own page gets its latest runs with it; the list leaves them out.
+    assert job["recent_runs"] == []
+    assert client.get("/jobs").json() == [{**job, "recent_runs": None}]
     assert client.get(f"/jobs/{job['id']}").json() == job
 
 
@@ -996,3 +998,31 @@ def test_a_retry_needs_the_connections_the_job_acts_through(new_client, user, me
     login(other, member)
     assert other.post(f"/job-runs/{run['id']}/retry").status_code == 403
     assert other.post(f"/jobs/{job['id']}/runs", json={"from_step": 2}).status_code == 403
+
+
+def test_a_jobs_page_gets_where_its_pipelines_read_and_write_and_its_latest_runs(client, user, seeded, api_engine):
+    login(client, user)
+    job = _create(client, seeded)
+    step = client.get(f"/jobs/{job['id']}").json()["steps"][0]
+    assert step["reads_from"]["table"] and step["writes_to"]["table"]
+    assert (step["source_connection_name"], step["destination_connection_name"]) == ("app", "warehouse")
+    assert client.get("/jobs").json()[0]["recent_runs"] is None
+
+    run = client.post(f"/jobs/{job['id']}/runs").json()
+    assert run["steps"][0]["writes_to"] == step["writes_to"]
+    assert run["steps"][2].get("writes_to") is None
+    with Session(api_engine) as s:
+        attempt = s.scalars(sa.select(PipelineRun)).one()
+        attempt.records_extracted, attempt.records_written = 12, 10
+        s.commit()
+    # The Runs page narrowed to this job run's steps.
+    listed = client.get(f"/runs?job_run_id={run['id']}").json()
+    assert (listed["total"], listed["items"][0]["job_run_id"]) == (1, run["id"])
+    assert client.get(f"/runs?job_run_id={uuid.uuid4()}").json()["total"] == 0
+    shown = client.get(f"/job-runs/{run['id']}").json()["steps"][0]["attempts"][0]
+    assert (shown["rows_read"], shown["rows_written"], shown["rows_affected"]) == (12, 10, None)
+
+    client.post(f"/job-runs/{run['id']}/cancel")
+    page = client.get(f"/jobs/{job['id']}").json()
+    assert [(r["id"], r["status"]) for r in page["recent_runs"]] == [(run["id"], "CANCELED")]
+    assert page["failing_since"] is None

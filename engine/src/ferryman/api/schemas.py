@@ -1095,6 +1095,12 @@ class JobStepOut(BaseModel):
     pipeline_id: str | None = None
     pipeline_name: str | None = None
     pipeline_status: str | None = None
+    # Where its pipeline reads and writes, and the connection at each end; null for a pipeline
+    # since deleted.
+    reads_from: PlaceOut | None = None
+    writes_to: PlaceOut | None = None
+    source_connection_name: str | None = None
+    destination_connection_name: str | None = None
     # A SQL step.
     name: str | None = None
     connection_id: str | None = None
@@ -1114,6 +1120,13 @@ class JobLastRunOut(BaseModel):
     waiting_since: str | None = None
 
 
+class JobRecentRunOut(BaseModel):
+    id: str
+    status: str
+    queued_at: str | None
+    completed_at: str | None
+
+
 class JobOut(BaseModel):
     id: str
     name: str
@@ -1125,6 +1138,10 @@ class JobOut(BaseModel):
     last_run: JobLastRunOut | None = None
     # When its schedule next queues a run; null for a manual or paused job, and while one is going.
     next_run_at: str | None = None
+    # Since when its runs have been failing: the first failed run with no success after it.
+    failing_since: str | None = None
+    # Its latest runs, newest first, on GET /jobs/{id} alone; null in the list.
+    recent_runs: list[JobRecentRunOut] | None = None
     # Whether the caller may change or run it: the use of every connection its steps act through.
     usable: bool = True
     created_at: str | None = None
@@ -1144,7 +1161,10 @@ class JobStepAttemptOut(BaseModel):
     # A SQL step's error is the database's own words, shown only to someone who may use the
     # step's connection: true when there is one and the caller may not see it.
     error_hidden: bool = False
+    # A SQL step's, as its database counted them; a pipeline step's are rows_read and rows_written.
     rows_affected: int | None = None
+    rows_read: int | None = None
+    rows_written: int | None = None
 
 
 class JobRunStepOut(JobStepOut):

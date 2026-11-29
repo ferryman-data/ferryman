@@ -9,7 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from ferryman import alerts, jobs
 from ferryman.api.connection_access import usable_connections
 from ferryman.api.paging import DEFAULT_LIMIT, page
-from ferryman.api.pipelines import _check_schedule_config
+from ferryman.api.pipelines import _check_schedule_config, _places
 from ferryman.config import Settings
 from ferryman.connection_state import disabled_reason
 from ferryman.connectors.registry import get_registry
@@ -37,6 +37,8 @@ from ferryman.scheduler.times import same_schedule
 log = logging.getLogger(__name__)
 
 _PIPELINE, _SQL = JobStepKind.PIPELINE.value, JobStepKind.SQL.value
+# How many of a job's latest runs its own page gets with it (JobOut.recent_runs).
+RECENT_RUNS = 10
 
 
 def _iso(moment):
@@ -79,7 +81,20 @@ def _step_rows(session, job_ids) -> dict:
     return out
 
 
-def _step(step, pipeline, connection_name) -> dict:
+def _ends(place) -> dict:
+    # Where a pipeline step reads and writes, as its pipeline's own page says it (_places).
+    if place is None:
+        return {}
+    reads_from, writes_to, _, _, source_name, destination_name = place
+    return {
+        "reads_from": reads_from,
+        "writes_to": writes_to,
+        "source_connection_name": source_name,
+        "destination_connection_name": destination_name,
+    }
+
+
+def _step(step, pipeline, connection_name, places) -> dict:
     if step.kind == JobStepKind.PIPELINE:
         return {
             "kind": _PIPELINE,
@@ -87,6 +102,7 @@ def _step(step, pipeline, connection_name) -> dict:
             "pipeline_id": str(step.pipeline_id),
             "pipeline_name": pipeline.name if pipeline is not None else None,
             "pipeline_status": pipeline.status.value if pipeline is not None else None,
+            **_ends(places.get(step.pipeline_id)),
         }
     return {
         "kind": _SQL,
@@ -124,10 +140,30 @@ def _latest_runs(session, job_ids) -> dict:
     return {r.job_id: r for r in rows}
 
 
-def _serialize(session, actor, rows) -> list[dict]:
+def _recent_runs(session, job_id) -> list[dict]:
+    rows = session.scalars(
+        sa.select(JobRun)
+        .where(JobRun.job_id == job_id)
+        .order_by(JobRun.queued_at.desc(), JobRun.id.desc())
+        .limit(RECENT_RUNS)
+    )
+    return [
+        {
+            "id": str(r.id),
+            "status": r.status.value,
+            "queued_at": _iso(r.queued_at),
+            "completed_at": _iso(r.completed_at),
+        }
+        for r in rows
+    ]
+
+
+def _serialize(session, actor, rows, *, whole: bool = False) -> list[dict]:
+    # whole: one job for its own page, with its latest runs; a list leaves them out.
     ids = [row.id for row in rows]
     steps = _step_rows(session, ids)
     latest = _latest_runs(session, ids)
+    places = _places(session, [p for job_id in ids for _, p, _ in steps[job_id] if p is not None])
     usable = usable_connections(session, actor, {c for job_id in ids for c in _acts_through(steps[job_id])})
     out = []
     for row in rows:
@@ -141,7 +177,7 @@ def _serialize(session, actor, rows) -> list[dict]:
                 "schedule_type": row.schedule_type.value,
                 "schedule_config": row.schedule_config,
                 "status": row.status.value,
-                "steps": [_step(*step) for step in steps[row.id]],
+                "steps": [_step(step, pipeline, name, places) for step, pipeline, name in steps[row.id]],
                 "last_run": (
                     {
                         "id": str(last.id),
@@ -155,6 +191,8 @@ def _serialize(session, actor, rows) -> list[dict]:
                     else None
                 ),
                 "next_run_at": _iso(at),
+                "failing_since": _iso(row.alert_failure_at),
+                "recent_runs": _recent_runs(session, row.id) if whole else None,
                 "usable": all(usable.get(str(c), True) for c in _acts_through(steps[row.id])),
                 "created_at": _iso(row.created_at),
                 "updated_at": _iso(row.updated_at),
@@ -169,7 +207,7 @@ def list_jobs(session, actor) -> list[dict]:
 
 
 def get_job(session, actor, job_id) -> dict:
-    return _serialize(session, actor, [_job(session, actor.tenant_id, job_id)])[0]
+    return _serialize(session, actor, [_job(session, actor.tenant_id, job_id)], whole=True)[0]
 
 
 def connections_of(session, tenant_id, job_id) -> set[uuid.UUID]:
@@ -475,6 +513,8 @@ def _attempts(session, runs) -> tuple[dict, dict, dict]:
                 # Its first line: the whole of it is on the run's own page.
                 "error_message": alerts.headline(r.error_message) if r.error_message else None,
                 "rows_affected": None,
+                "rows_read": r.records_extracted,
+                "rows_written": r.records_written,
             }
         )
     for s in session.scalars(
@@ -584,6 +624,16 @@ def _retry_problem(session, run) -> str | None:
     return None
 
 
+def _run_places(session, tenant_id, runs) -> dict:
+    # Where the pipeline steps of a page of runs read and write, as their pipelines stand now: a
+    # pipeline's route never changes, and one since deleted has none.
+    ids = {uuid.UUID(s["pipeline_id"]) for run in runs for s in run.steps if s["kind"] == _PIPELINE}
+    if not ids:
+        return {}
+    pipelines = session.scalars(sa.select(Pipeline).where(Pipeline.tenant_id == tenant_id, Pipeline.id.in_(ids))).all()
+    return {str(pipeline_id): place for pipeline_id, place in _places(session, pipelines).items()}
+
+
 def _retryable(session, runs) -> set[uuid.UUID]:
     return {run.id for run in runs if run.status in _RETRIED and _retry_problem(session, run) is None}
 
@@ -597,6 +647,7 @@ def _serialize_runs(session, actor, runs) -> list[dict]:
     by_pipeline, by_position, latest = _attempts(session, runs)
     waits, pipelines = _waits(session, actor.tenant_id, runs, latest)
     retryable = _retryable(session, runs)
+    places = _run_places(session, actor.tenant_id, runs)
     out = []
     for run in runs:
         steps = []
@@ -623,6 +674,7 @@ def _serialize_runs(session, actor, runs) -> list[dict]:
             steps.append(
                 {
                     **step,
+                    **(_ends(places.get(step["pipeline_id"])) if step["kind"] == _PIPELINE else {}),
                     "with_previous": bool(step.get("with_previous")),
                     "status": status,
                     "waiting_on": waits(run, step, attempts) if current else None,

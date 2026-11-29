@@ -977,3 +977,11 @@ def test_a_tenant_without_a_channel_still_marks_the_key_so_a_later_channel_hears
 def test_a_key_alert_links_to_the_keys_page():
     payload = {"event": "api_key_expiring", "text": "t", "pipeline": None, "api_key": {"id": "k", "name": "ci"}}
     assert render("slack", payload, "https://dr.example.com/") == {"text": "t https://dr.example.com/admin/api-keys"}
+
+
+def test_a_job_alert_links_to_the_job_run_it_is_about():
+    payload = {"text": "t", "job": {"id": "j1"}, "job_run": {"id": "r1", "status": "FAILED"}}
+    assert render("slack", payload, "https://dr.example.com/") == {"text": "t https://dr.example.com/jobs/j1/runs/r1"}
+    assert render("slack", {"text": "t", "job": {"id": "j1"}}, "https://dr.example.com") == {
+        "text": "t https://dr.example.com/jobs/j1"
+    }

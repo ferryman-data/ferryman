@@ -11,11 +11,11 @@ import RefreshButton from '../components/RefreshButton'
 import { SkeletonRows } from '../components/Skeleton'
 import { FullText } from '../components/Tooltip'
 import { loadFailed } from '../lib/errors'
-import { jobRunActive, stepsText } from '../lib/jobs'
+import { jobRunActive, jobRunStatus, stepsText } from '../lib/jobs'
 import { useLatestRequest } from '../lib/latest'
 import { listStatus } from '../lib/listState'
-import { pipelineStatusClass, relativeTime, statusClass, statusLabel } from '../lib/runs'
-import { scheduleText } from '../lib/schedule'
+import { pipelineStatusClass, relativeTime, shortWhen, statusLabel } from '../lib/runs'
+import { nextRunText, scheduleText } from '../lib/schedule'
 import { usePolling } from '../lib/usePolling'
 
 export default function Jobs() {
@@ -81,6 +81,7 @@ export default function Jobs() {
                 <th className="grow">Steps</th>
                 <th className="opt-col">Schedule</th>
                 <th>Last run</th>
+                <th className="opt-col">Next run</th>
                 <th className="actions-cell" />
               </tr>
             </thead>
@@ -118,14 +119,24 @@ export default function Jobs() {
                   <td className="last-run" data-label="Last run">
                     {j.last_run ? (
                       <span className="run-at">
-                        <span className={statusClass(j.last_run.status)}>
-                          {statusLabel(j.last_run.status)}
+                        <span className={jobRunStatus(j.last_run).className}>
+                          {jobRunStatus(j.last_run).label}
                         </span>
-                        <span className="muted small">{relativeTime(j.last_run.queued_at)}</span>
+                        <Link to={`/jobs/${j.id}/runs/${j.last_run.id}`} className="link small">
+                          {relativeTime(j.last_run.queued_at)}
+                        </Link>
+                        {j.failing_since && (
+                          <span className="muted small">failing since {shortWhen(j.failing_since)}</span>
+                        )}
                       </span>
                     ) : (
                       <span className="muted">Never</span>
                     )}
+                  </td>
+                  <td className="opt-col muted" data-label="Next run">
+                    {j.next_run_at
+                      ? nextRunText({ at: j.next_run_at, attempt: 1, kind: 'scheduled' }, new Date())
+                      : '—'}
                   </td>
                   <td className="actions-cell" onClick={(e) => e.stopPropagation()}>
                     <JobActions job={j} onChanged={() => void load()} />
@@ -134,7 +145,7 @@ export default function Jobs() {
               ))}
               {listStatus(jobs, error) === 'loading' && <SkeletonRows />}
               {listStatus(jobs, error) === 'empty' && (
-                <EmptyRow colSpan={5} title="No jobs yet">
+                <EmptyRow colSpan={6} title="No jobs yet">
                   A job runs pipelines one after another, and SQL on a destination once they have loaded.
                 </EmptyRow>
               )}

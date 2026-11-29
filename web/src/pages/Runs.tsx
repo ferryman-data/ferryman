@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useCan } from '../auth/permissions'
+import { Link } from 'react-router-dom'
 import { api, type CatalogOptions, type Pipeline, type Run } from '../api/client'
 import RunsTable from '../components/RunsTable'
 import Pagination from '../components/Pagination'
@@ -26,12 +27,14 @@ export default function Runs() {
   const { page, pageSize } = url
   const status = url.get('status')
   const pipelineId = url.get('pipeline')
+  // The runs that were steps of one job run: where a job run's step links to (JobRunSteps).
+  const jobRunId = url.get('job_run')
   const [pipelines, setPipelines] = useState<Pipeline[]>([])
   const [options, setOptions] = useState<CatalogOptions | null>(null)
   const [error, setErrorFor, errors] = useErrorSlots()
   const beginRequest = useLatestRequest()
 
-  const asking = [page, pageSize, status, pipelineId].join('|')
+  const asking = [page, pageSize, status, pipelineId, jobRunId].join('|')
   const load = useCallback(() => {
     const isCurrent = beginRequest()
     return api
@@ -40,6 +43,7 @@ export default function Runs() {
         offset: (page - 1) * pageSize,
         status: status || undefined,
         pipeline_id: pipelineId || undefined,
+        job_run_id: jobRunId || undefined,
       })
       .then((p) => {
         if (!isCurrent()) return
@@ -53,7 +57,7 @@ export default function Runs() {
       .finally(() => {
         if (isCurrent()) setAnswered(asking)
       })
-  }, [page, pageSize, status, pipelineId, asking, beginRequest, setErrorFor])
+  }, [page, pageSize, status, pipelineId, jobRunId, asking, beginRequest, setErrorFor])
   useEffect(() => {
     void load()
   }, [load])
@@ -97,6 +101,14 @@ export default function Runs() {
           onPipeline={(v) => url.set({ pipeline: v, page: null })}
           onRefresh={load}
         />
+        {jobRunId && (
+          <p className="list-help">
+            Only the runs that were steps of one job run.{' '}
+            <Link to="/runs" className="link">
+              Show every run
+            </Link>
+          </p>
+        )}
         <RunsTable
           runs={runs}
           refreshing={runs !== null && answered !== asking}
@@ -106,7 +118,9 @@ export default function Runs() {
           showPipeline
           onCanceled={can('pipelines:operate') ? () => void load() : undefined}
           onClearFilters={
-            status || pipelineId ? () => url.set({ status: null, pipeline: null, page: null }) : undefined
+            status || pipelineId || jobRunId
+              ? () => url.set({ status: null, pipeline: null, job_run: null, page: null })
+              : undefined
           }
         />
         <Pagination

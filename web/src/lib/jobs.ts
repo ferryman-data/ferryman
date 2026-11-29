@@ -1,4 +1,4 @@
-import type { Job, JobRun, JobStep, JobStepBody } from '../api/client'
+import type { Job, JobRecentRun, JobRun, JobStep, JobStepBody } from '../api/client'
 import { statusClass } from './runs'
 import { MAX_RETRIES } from './schedule'
 
@@ -17,12 +17,15 @@ export function stepsText(steps: JobStep[]): string {
 // A step of a job run: a run's own color once it has one, grey before the job run reaches it and
 // when it never did.
 export function stepStatusClass(status: string): string {
-  return status === 'PENDING' || status === 'NOT_RUN' ? 'pill canceled' : statusClass(status)
+  return status === 'PENDING' || status === 'NOT_RUN' || status === 'SKIPPED'
+    ? 'pill canceled'
+    : statusClass(status)
 }
 
 export function stepStatusLabel(status: string): string {
   if (status === 'PENDING') return 'Waiting'
   if (status === 'NOT_RUN') return 'Not run'
+  if (status === 'SKIPPED') return 'Left out'
   if (status === 'CONFIG_ERROR') return 'Error'
   const s = status.replace(/_/g, ' ').toLowerCase()
   return s.charAt(0).toUpperCase() + s.slice(1)
@@ -40,6 +43,58 @@ export function groupOf(steps: Pick<JobStep, 'with_previous'>[], index: number):
   let end = index + 1
   while (end < steps.length && steps[end].with_previous) end++
   return [first, end]
+}
+
+// A job's steps as the groups they run in, in order: each [first, past the last].
+export function groupsOf(steps: Pick<JobStep, 'with_previous'>[]): [number, number][] {
+  const groups: [number, number][] = []
+  for (let at = 0; at < steps.length;) {
+    const group = groupOf(steps, at)
+    groups.push(group)
+    at = group[1]
+  }
+  return groups
+}
+
+// The steps a run can be started from, by number from 1: the first of each group (the API
+// refuses a step that runs beside the one before it).
+export function startSteps(steps: JobStep[]): { step: number; label: string }[] {
+  return groupsOf(steps).map(([first, end]) => ({
+    step: first + 1,
+    label: `Step ${first + 1}: ${steps.slice(first, end).map(stepName).join(', ')}`,
+  }))
+}
+
+// How a job run shows: a run still going that waits on a person is Waiting, as a queued run
+// held by its connection is on the Runs page.
+export function jobRunStatus(run: { status: string; waiting_since?: string | null }): {
+  label: string
+  className: string
+} {
+  if (run.status === 'RUNNING' && run.waiting_since) return { label: 'Waiting', className: 'pill waiting' }
+  return { label: stepStatusLabel(run.status), className: statusClass(run.status) }
+}
+
+// "7 of the last 10 succeeded", counting only runs that have ended; null with none.
+export function recentText(recent: JobRecentRun[]): string | null {
+  const ended = recent.filter((r) => r.status !== 'RUNNING')
+  if (ended.length === 0) return null
+  const ok = ended.filter((r) => r.status === 'SUCCEEDED').length
+  if (ended.length === 1) return ok === 1 ? 'The last run succeeded' : 'The last run did not succeed'
+  return `${ok} of the last ${ended.length} succeeded`
+}
+
+// The middle duration of its latest successful runs, as an ISO pair formatBetween takes; null
+// with none to go by.
+export function usualDuration(recent: JobRecentRun[]): number | null {
+  const took = recent
+    .filter((r) => r.status === 'SUCCEEDED' && r.queued_at && r.completed_at)
+    .map((r) => new Date(r.completed_at ?? '').getTime() - new Date(r.queued_at ?? '').getTime())
+    .filter((ms) => Number.isFinite(ms) && ms >= 0)
+    .sort((a, b) => a - b)
+  if (took.length === 0) return null
+  const mid = Math.floor(took.length / 2)
+  return took.length % 2 ? took[mid] : Math.round((took[mid - 1] + took[mid]) / 2)
 }
 
 // What a step joined to the one before it says of when it starts: "starts with step 1", the

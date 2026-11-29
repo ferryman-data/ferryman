@@ -2,6 +2,7 @@ import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from '
 import { Link, useNavigate } from 'react-router-dom'
 import { count, pathOf, TONE_CLASS, type Lineage, type LineageNode } from '../lib/dataFlow'
 import ConnectorIcon from './ConnectorIcon'
+import { PipelineIcon } from './ActionIcons'
 
 type Path = { from: string; to: string; failing: boolean; d: string }
 
@@ -15,9 +16,6 @@ function Counted({ n, one, many }: { n: number; one: string; many: string }) {
     </>
   )
 }
-
-// A pipeline's glyph: something moved along to where it lands.
-const PIPELINE_ICON = 'M3.5 12h13M12.5 7.5 17 12l-4.5 4.5M20.5 5.5v13'
 
 // The kinds of line, each with its own arrowhead and start dot, colored as the line is.
 const LINE_KINDS = ['', 'fail', 'on', 'fail-on'] as const
@@ -130,9 +128,7 @@ export default function LineageDiagram({
         >
           <span className="lineage-name">
             <span className="lineage-icon">
-              <svg className="connector-icon" viewBox="0 0 24 24" aria-hidden="true">
-                <path d={PIPELINE_ICON} />
-              </svg>
+              <PipelineIcon />
             </span>
             <Link to={`/pipelines/${n.pipelineId}`} className="link">
               {n.name}

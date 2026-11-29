@@ -491,6 +491,8 @@ def render(fmt: str, payload: dict, public_url: str | None) -> dict:
         link = f"{public_url.rstrip('/')}/pipelines/{pipeline['id']}"
     elif public_url and payload.get("job"):
         link = f"{public_url.rstrip('/')}/jobs/{payload['job']['id']}"
+        if (payload.get("job_run") or {}).get("id"):
+            link = f"{link}/runs/{payload['job_run']['id']}"
     elif public_url and payload.get("api_key"):
         link = f"{public_url.rstrip('/')}/admin/api-keys"
     text = f"{payload['text']} {link}" if link else payload["text"]

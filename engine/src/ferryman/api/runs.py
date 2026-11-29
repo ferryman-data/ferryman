@@ -225,12 +225,15 @@ def list_runs(
     queued_after: datetime | None = None,
     queued_before: datetime | None = None,
     names: bool = False,
+    job_run_id=None,
 ) -> dict:
     limit, offset = page(limit, offset)
 
     filters = [PipelineRun.tenant_id == tenant_id]
     if pipeline_id is not None:
         filters.append(PipelineRun.pipeline_id == pipeline_id)
+    if job_run_id is not None:
+        filters.append(PipelineRun.job_run_id == job_run_id)
     if status:
         known = {s.value for s in RunStatus}
         invalid = [s for s in status if s not in known]

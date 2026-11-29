@@ -503,6 +503,7 @@ button {
 /* The secondary button (the Harbor board's): a second action beside a primary one, or on its own
    in a list card's toolbar (Download CSV), at a control's height. .btn-ghost is its small form. */
 .btn-secondary,
+.page-head button.btn-secondary,
 .login-card .login-switch,
 .modal-actions .btn-ghost,
 .form .actions button.link,
@@ -524,6 +525,7 @@ button {
   text-decoration: none;
 }
 .btn-secondary:hover,
+.page-head button.btn-secondary:hover:not(:disabled),
 .login-card .login-switch:hover,
 .modal-actions .btn-ghost:hover,
 .form .actions button.link:hover,
@@ -4063,6 +4065,9 @@ td.empty .empty-action {
 .job-card > p {
   margin: 0;
 }
+.job-card > .label:first-child {
+  margin-top: 0;
+}
 /* A job's steps, numbered in the order they run: on its page, in a run's opened row and in its
    form, where each also has its controls at the end. */
 .job-steps {
@@ -4155,6 +4160,93 @@ td.empty .empty-action {
   }
   .job-steps.editing .job-step-fields {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+/* A job's steps as they run (components/JobFlow): a column per group, left to right, on Data
+   flow's canvas and in its cards. The arrows between columns are decoration: the order is the
+   list's. Wider than its card, it scrolls sideways; below 640px the columns stack. */
+.job-flow {
+  display: flex;
+  align-items: stretch;
+  margin: 0;
+  padding: var(--space-5) var(--space-6);
+  list-style: none;
+  overflow-x: auto;
+  background-color: var(--bg);
+  background-image: radial-gradient(var(--border-strong) 1px, transparent 1px);
+  background-size: var(--space-4) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+.job-flow-group {
+  display: flex;
+  align-items: center;
+  flex: 0 1 300px;
+  min-width: 220px;
+}
+.job-flow-group:not(:first-child) {
+  flex-basis: 348px;
+  min-width: 268px;
+}
+.job-flow-arrow {
+  flex: none;
+  width: 32px;
+  height: 12px;
+  margin: 0 var(--space-2);
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.job-flow-col {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.job-flow-col ul {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.job-flow-head {
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
+  font-weight: var(--fw-medium);
+  color: var(--muted);
+}
+/* A job's figures over its page, and a job run's: the Catalog pane's strip in a card of its own. */
+.job-figures {
+  padding: 0;
+  margin-bottom: var(--space-4);
+}
+.job-figures .figure-strip {
+  border-bottom: 0;
+}
+.job-figures .figure-strip .v .pill {
+  font-weight: var(--fw-medium);
+}
+@media (width < 640px) {
+  .job-flow {
+    flex-direction: column;
+    padding: var(--space-4);
+  }
+  .job-flow-group,
+  .job-flow-group:not(:first-child) {
+    flex: none;
+    flex-direction: column;
+    align-items: stretch;
+    min-width: 0;
+  }
+  .job-flow-arrow {
+    align-self: center;
+    margin: var(--space-2) 0;
+    transform: rotate(90deg);
   }
 }
 

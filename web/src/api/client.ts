@@ -443,6 +443,12 @@ export interface JobStep {
   pipeline_id?: string | null
   pipeline_name?: string | null
   pipeline_status?: string | null
+  // Where its pipeline reads and writes, and the connection at each end; absent once the
+  // pipeline is deleted.
+  reads_from?: Place | null
+  writes_to?: Place | null
+  source_connection_name?: string | null
+  destination_connection_name?: string | null
   name?: string | null
   connection_id?: string | null
   connection_name?: string | null
@@ -471,8 +477,19 @@ export interface Job {
   } | null
   // When its schedule next queues a run; null for a manual or paused job, and while one is going.
   next_run_at?: string | null
+  // Since when its runs have been failing: the first failed run with no success after it.
+  failing_since?: string | null
+  // Its latest runs, newest first, with the job's own page alone; null in the list.
+  recent_runs?: JobRecentRun[] | null
   // Whether the caller may change or run it: the use of every connection its steps act through.
   usable?: boolean
+}
+
+export interface JobRecentRun {
+  id: string
+  status: string
+  queued_at: string | null
+  completed_at: string | null
 }
 
 // What a step is sent as: a pipeline's id, or a SQL step's name, connection, text and retries.
@@ -507,12 +524,15 @@ export interface JobStepAttempt {
   error_message: string | null
   // A SQL step has an error the caller may not see: it is for whoever may use its connection.
   error_hidden?: boolean
+  // A SQL step's, as its database counted them; a pipeline step's are the two after it.
   rows_affected: number | null
+  rows_read?: number | null
+  rows_written?: number | null
 }
 
 export interface JobRunStep extends JobStep {
   // PENDING until the job run reaches it, then its latest attempt's status; NOT_RUN when the
-  // job run ended before it.
+  // job run ended before it; SKIPPED when the run began after it, or retries one it succeeded in.
   status: string
   // Why a step of a run still going has not started, when only a person ends the wait.
   waiting_on?: string | null
@@ -527,6 +547,11 @@ export interface JobRun {
   // The number of the step it is on, from 1, the first of them when it is on several that run
   // side by side; null once it has ended.
   current_step: number | null
+  // The step it began at, from 1: past 1 for a run started from a step, or a retry (`retry_of`).
+  start_step?: number
+  retry_of?: string | null
+  // Whether the server would retry it from the step it stopped at.
+  can_retry?: boolean
   scheduled_for: string | null
   queued_at: string | null
   completed_at: string | null
@@ -1129,7 +1154,8 @@ export const api = {
   deleteJob: (id: string) => request<void>('DELETE', `/jobs/${id}`),
   pauseJob: (id: string) => request<Job>('POST', `/jobs/${id}/pause`),
   resumeJob: (id: string) => request<Job>('POST', `/jobs/${id}/resume`),
-  triggerJobRun: (id: string) => request<JobRun>('POST', `/jobs/${id}/runs`),
+  triggerJobRun: (id: string, fromStep?: number) =>
+    request<JobRun>('POST', `/jobs/${id}/runs`, fromStep ? { from_step: fromStep } : undefined),
   listJobRuns: (id: string, params?: { limit?: number; offset?: number }) => {
     const q = new URLSearchParams()
     if (params?.limit) q.set('limit', String(params.limit))
@@ -1137,11 +1163,20 @@ export const api = {
     const qs = q.toString()
     return request<JobRunPage>('GET', `/jobs/${id}/runs${qs ? `?${qs}` : ''}`)
   },
+  getJobRun: (id: string) => request<JobRun>('GET', `/job-runs/${id}`),
+  retryJobRun: (id: string) => request<JobRun>('POST', `/job-runs/${id}/retry`),
   cancelJobRun: (id: string) => request<JobRun>('POST', `/job-runs/${id}/cancel`),
 
-  listRuns: (params?: { pipeline_id?: string; status?: string; limit?: number; offset?: number }) => {
+  listRuns: (params?: {
+    pipeline_id?: string
+    job_run_id?: string
+    status?: string
+    limit?: number
+    offset?: number
+  }) => {
     const q = new URLSearchParams()
     if (params?.pipeline_id) q.set('pipeline_id', params.pipeline_id)
+    if (params?.job_run_id) q.set('job_run_id', params.job_run_id)
     if (params?.status) q.set('status', params.status)
     if (params?.limit) q.set('limit', String(params.limit))
     if (params?.offset) q.set('offset', String(params.offset))
