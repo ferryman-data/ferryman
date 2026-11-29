@@ -45,6 +45,7 @@ from ferryman.db.models.run_claim import RunClaim
 from ferryman.db.session import database_now
 from ferryman.enums import (
     ACTIVE_RUN_STATUSES,
+    CancelCause,
     ConnectionStatus,
     DeleteStrategy,
     DiscoveryMode,
@@ -834,7 +835,13 @@ def update_pipeline(session, actor, pipeline_id, payload) -> dict:
     )
     if changed_behavior:
         # A retry waiting out its backoff would run under the old behavior: the edit replaces it.
-        cancel_queued(session, [pipeline_id], "Canceled: the pipeline's behavior was changed", waiting_only=True)
+        cancel_queued(
+            session,
+            [pipeline_id],
+            "Canceled: the pipeline's behavior was changed",
+            cause=CancelCause.EDIT,
+            waiting_only=True,
+        )
         active = session.scalar(
             select(PipelineRun.id).where(
                 PipelineRun.pipeline_id == pipeline_id,
@@ -959,7 +966,9 @@ def set_status(session, tenant_id, pipeline_id, action: str) -> dict:
     if action == "pause":
         # Pausing stops what the scheduler queued too (a retry, the next part of a capped read);
         # a manual run still runs while paused (#127).
-        cancel_queued(session, [row.id], "Canceled: the pipeline was paused", waiting_only=False)
+        cancel_queued(
+            session, [row.id], "Canceled: the pipeline was paused", cause=CancelCause.PAUSE, waiting_only=False
+        )
     session.commit()
     session.refresh(row)
     return _one(session, row)
@@ -1106,7 +1115,9 @@ def _lock_and_recheck(session, pipeline_id) -> None:
     # no worker took goes with it, not only one still waiting: a retry the early check passed can
     # have fallen due during the destination work, and refusing now would restore a pipeline
     # whose table may be dropped. The pipeline is DISABLED, so a worker would cancel it anyway.
-    cancel_queued(session, [pipeline_id], "Canceled: the pipeline was deleted", waiting_only=False)
+    cancel_queued(
+        session, [pipeline_id], "Canceled: the pipeline was deleted", cause=CancelCause.DELETE, waiting_only=False
+    )
     _assert_no_active_run(session, pipeline_id)
     _assert_no_run_stopping(session, pipeline_id)
 
@@ -1129,7 +1140,14 @@ def delete_pipeline(session, fernet, tenant_id, pipeline_id, drop_destination_ta
     # in progress, and the pipeline was restored with its table already dropped. A manual run
     # among them: the delete was asked for after it.
     session.flush()
-    cancel_queued(session, [pid], "Canceled: the pipeline was deleted", waiting_only=False, held_only=True)
+    cancel_queued(
+        session,
+        [pid],
+        "Canceled: the pipeline was deleted",
+        cause=CancelCause.DELETE,
+        waiting_only=False,
+        held_only=True,
+    )
     session.commit()
 
     staging = staging_table_name(row.id)

@@ -2,6 +2,7 @@ import logging
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from typing import cast
 
 import sqlalchemy as sa
 from sqlalchemy.exc import IntegrityError
@@ -18,6 +19,7 @@ from ferryman.db.session import database_now, rows_changed
 from ferryman.enums import (
     ACTIVE_RUN_STATUSES,
     SQL_STEP_ACTIVE_STATUSES,
+    CancelCause,
     JobRunStatus,
     JobStatus,
     JobStepKind,
@@ -26,7 +28,7 @@ from ferryman.enums import (
     ScheduleType,
 )
 from ferryman.run_limits import hold
-from ferryman.scheduler.evaluator import next_run_time, retries_left, stopped_at_cap, upcoming_run
+from ferryman.scheduler.evaluator import next_run_time, retry_after, stopped_at_cap, upcoming_run
 
 # A job (#213) is an ordered list of steps. A job run works through the copy of them it was queued
 # with, a group at a time: a step alone, or the steps marked to run beside it (group_at). A
@@ -224,6 +226,13 @@ _WAIT = "wait"
 _DONE = "done"
 
 
+@dataclass(frozen=True)
+class _Held:
+    # A step that waits for a person: its pipeline paused, or a connection it acts through paused
+    # or disabled. It waits as _WAIT does; `on` is what the job run says it waits on.
+    on: str
+
+
 def advance(session: Session, run_id: uuid.UUID) -> None:
     # In the caller's transaction, which it commits. A job run another scheduler holds is left
     # to it.
@@ -241,10 +250,10 @@ def advance(session: Session, run_id: uuid.UUID) -> None:
         for index in group:
             step = steps[index]
             if step["kind"] == JobStepKind.PIPELINE.value:
-                outcomes.append((index, _pipeline_step(session, run, index, step, beside=len(group) > 1)))
+                outcomes.append((index, _pipeline_step(session, run, index, step)))
             else:
                 outcomes.append((index, _sql_step(session, run, index, step)))
-        if any(outcome == _WAIT for _, outcome in outcomes):
+        if any(outcome == _WAIT or isinstance(outcome, _Held) for _, outcome in outcomes):
             break
         ended = [(index, outcome) for index, outcome in outcomes if isinstance(outcome, _Ended)]
         if ended:
@@ -297,41 +306,60 @@ def _latest_pipeline_run(session: Session, run_id: uuid.UUID, pipeline_id: uuid.
     )
 
 
-def _pipeline_step(session: Session, run: JobRun, position: int, step: dict, beside: bool = False):
+# What canceled a step's queued run without ending the step: the attempt is still owed.
+_OWED = frozenset({CancelCause.PAUSE, CancelCause.EDIT, CancelCause.RESTART, CancelCause.MOVE})
+
+
+def _pipeline_step(session: Session, run: JobRun, position: int, step: dict):
     name = _numbered(position, step)
     pipeline = session.get(Pipeline, uuid.UUID(step["pipeline_id"]), populate_existing=True)
     if pipeline is None:
         message = f"{name}: the pipeline no longer exists."
         return _Ended(JobRunStatus.FAILED, message, message)
     last = _latest_pipeline_run(session, run.id, pipeline.id)
+    if last is not None and last.status in ACTIVE_RUN_STATUSES:
+        return _WAIT
+    next_attempt = owed(pipeline, last)
+    if next_attempt is None:
+        return _ended(name, pipeline, cast(PipelineRun, last))
+    # A paused pipeline holds its step, wherever the step is and whichever attempt is owed, until
+    # it is resumed: nothing has failed. A disabled one is a hard stop.
+    if pipeline.status == PipelineStatus.PAUSED:
+        return _Held(f"{name}: its pipeline is paused")
+    if pipeline.status != PipelineStatus.ACTIVE:
+        message = f"{name}: the pipeline is {pipeline.status.value.lower()}."
+        return _Ended(JobRunStatus.FAILED, message, message)
+    # With no slot (scheduled_for NULL), as a run asked for by hand: a worker takes it at once,
+    # and a pause of the pipeline leaves it. Only a retry waits out its backoff in a slot. While
+    # the pipeline has a run of its own going, or a connection holds it, the step waits.
+    attempt, at = next_attempt
+    _insert_pipeline_run(session, pipeline, run.id, attempt=attempt, scheduled_for=at)
+    return _WAIT
+
+
+def owed(pipeline: Pipeline, last: PipelineRun | None) -> tuple[int, datetime | None] | None:
+    # The attempt a step is still owed, and when: its first; the next part of a capped read; the
+    # attempt a pause, an edit, a restart or a move canceled while it was queued (CancelCause),
+    # again and at once; its pipeline's own retry, by the scheduler's one rule, after its backoff.
+    # This job run queues each, so that none is queued for a job run that has ended. None: the
+    # step is over, and _ended says how.
     if last is None:
-        if beside and pipeline.status == PipelineStatus.PAUSED:
-            # Among steps that run side by side a paused pipeline holds its step, and with it the
-            # step after the group, until it is resumed: the others run, and nothing has failed.
-            return _WAIT
-        if pipeline.status != PipelineStatus.ACTIVE:
-            message = f"{name}: the pipeline is {pipeline.status.value.lower()}."
-            return _Ended(JobRunStatus.FAILED, message, message)
-        # Its first attempt has no slot (scheduled_for NULL), as a run asked for by hand: a
-        # worker takes it at once, and a pause of the pipeline leaves it. While the pipeline
-        # has a run of its own going, or a connection holds it, the step waits.
-        _insert_pipeline_run(session, pipeline, run.id, attempt=1, scheduled_for=None)
-        return _WAIT
-    if last.status in ACTIVE_RUN_STATUSES:
-        return _WAIT
+        return 1, None
     if last.status == RunStatus.SUCCEEDED:
-        if stopped_at_cap(pipeline, last):
-            # A capped run that stopped at its cap: the step is done when a run has read to the
-            # end, so the step after it never works on part of the table. Queued here, as its
-            # retries are, with no slot: the scheduler leaves a job's step alone.
-            _insert_pipeline_run(session, pipeline, run.id, attempt=1, scheduled_for=None)
-            return _WAIT
+        return (1, None) if stopped_at_cap(pipeline, last) else None
+    if last.status == RunStatus.CANCELED:
+        return (last.attempt, None) if last.cancel_cause in _OWED else None
+    retry = retry_after(pipeline, last)
+    return (retry.attempt, retry.at) if retry is not None else None
+
+
+def _ended(name: str, pipeline: Pipeline, last: PipelineRun):
+    if last.status == RunStatus.SUCCEEDED:
         return _DONE
     if last.status == RunStatus.CANCELED:
-        # A pause, an edit, a restart or Run now cancels a run that was waiting, a retry among
-        # them, and says which in Ferryman's own words (api/queued.cancel_queued's reasons, all
-        # "Canceled: ..."). The job run ends either way; it says why, so it doesn't read as a
-        # person canceling it.
+        # A cancel that leaves nothing owed: a person's, or one from before a cause was kept,
+        # which says what canceled it in Ferryman's own words (api/queued.cancel_queued's
+        # reasons, all "Canceled: ..."), so that it doesn't read as a person canceling it.
         what = "retry" if last.attempt > 1 else "run"
         why = (last.error_message or "").removeprefix(_REPLACED)
         if why and why != last.error_message:
@@ -339,16 +367,6 @@ def _pipeline_step(session: Session, run: JobRun, position: int, step: dict, bes
         return _Ended(JobRunStatus.CANCELED, f"{name}: its run was canceled.")
     reason = alerts.headline(last.error_message)
     if last.status == RunStatus.FAILED:
-        # The pipeline's own retries, by the scheduler's one rule; this job run queues them, so
-        # that none is queued for a job run that has ended.
-        plan = upcoming_run(pipeline, last)
-        if plan is not None and plan.kind == "retry":
-            _insert_pipeline_run(session, pipeline, run.id, attempt=plan.attempt, scheduled_for=plan.at)
-            return _WAIT
-        if beside and pipeline.status == PipelineStatus.PAUSED and retries_left(pipeline, last):
-            # Paused between attempts: held as a paused step that never started is, and retried
-            # once it is resumed.
-            return _WAIT
         attempts = f"{last.attempt} {'attempt' if last.attempt == 1 else 'attempts'}"
         message = f"{name} failed after {attempts}: {reason}"
         return _Ended(JobRunStatus.FAILED, message, message)

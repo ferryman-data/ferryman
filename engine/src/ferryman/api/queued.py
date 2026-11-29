@@ -9,12 +9,14 @@ from ferryman.alerts import record_run_finished
 from ferryman.connection_state import run_is_held
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.run_claim import RunClaim
-from ferryman.enums import RunStatus
+from ferryman.enums import CancelCause, RunStatus
 
 
 def cancel_queued(
-    session, pipeline_ids, reason: str, *, waiting_only: bool, held_only: bool = False
+    session, pipeline_ids, reason: str, *, cause: CancelCause, waiting_only: bool, held_only: bool = False
 ) -> list[uuid.UUID]:
+    # `cause` is kept on each run canceled: a job run whose step it was reads it, never the
+    # reason's words, to tell an attempt still owed from one that was replaced (jobs._pipeline_step).
     # Cancels, in the caller's transaction, the runs the scheduler queued for these pipelines that
     # no worker has claimed: a retry waiting out its backoff, the next part of a capped read, a
     # scheduled run. A manual run (scheduled_for NULL) is one only when a connection holds it
@@ -43,7 +45,14 @@ def cancel_queued(
         session.scalars(
             update(PipelineRun)
             .where(PipelineRun.id.in_(ids), PipelineRun.status == RunStatus.QUEUED)
-            .values(status=RunStatus.CANCELED, completed_at=now, error_message=reason, claim_token=None, worker_id=None)
+            .values(
+                status=RunStatus.CANCELED,
+                completed_at=now,
+                error_message=reason,
+                cancel_cause=cause,
+                claim_token=None,
+                worker_id=None,
+            )
             .returning(PipelineRun.id)
             .execution_options(synchronize_session=False)
         )

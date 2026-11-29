@@ -50,6 +50,7 @@ from ferryman.db.session import database_now
 from ferryman.enums import (
     ACTIVE_RUN_STATUSES,
     CHANGE_READS,
+    CancelCause,
     ConnectionStatus,
     DeleteStrategy,
     DiscoveryMode,
@@ -622,7 +623,11 @@ def _check_repoint(session, actor: Principal, moving, restarting) -> None:
         )
     # A retry waiting out its backoff would read or write the old place: the move replaces it.
     cancel_queued(
-        session, [p.id for p, _ in moving], "Canceled: the pipeline's connection was changed", waiting_only=True
+        session,
+        [p.id for p, _ in moving],
+        "Canceled: the pipeline's connection was changed",
+        cause=CancelCause.MOVE,
+        waiting_only=True,
     )
     busy = session.scalars(
         select(Pipeline.name)

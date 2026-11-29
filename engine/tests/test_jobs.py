@@ -12,6 +12,7 @@ from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.run_claim import RunClaim
 from ferryman.db.models.secret import Secret
 from ferryman.enums import (
+    CancelCause,
     ConnectionStatus,
     DeleteStrategy,
     JobRunStatus,
@@ -238,15 +239,80 @@ def test_a_job_alerts_once_per_incident_and_once_when_it_recovers(session, tenan
     assert events(session) == ["job_failed", "job_recovered"]
 
 
-@pytest.mark.parametrize("status", [PipelineStatus.PAUSED, PipelineStatus.DISABLED])
-def test_a_step_whose_pipeline_is_not_active_fails_the_job(session, tenant, two, status):
+def test_a_step_whose_pipeline_is_disabled_fails_the_job(session, tenant, two):
     orders, _ = two
-    orders.status = status
+    orders.status = PipelineStatus.DISABLED
     session.commit()
     run = advance(session, start(session, make_job(session, tenant, two)))
     assert run.status == JobRunStatus.FAILED
-    assert run.error_message == f"Step 1 (orders): the pipeline is {status.value.lower()}."
+    assert run.error_message == "Step 1 (orders): the pipeline is disabled."
     assert runs_of(session, orders) == []
+
+
+def test_a_step_whose_pipeline_is_paused_waits_until_it_is_resumed(session, tenant, two, channel):
+    orders, customers = two
+    orders.status = PipelineStatus.PAUSED
+    session.commit()
+    run = advance(session, start(session, make_job(session, tenant, two)))
+    assert (run.status, run.position) == (JobRunStatus.RUNNING, 0)
+    assert runs_of(session, orders) == []
+    assert events(session) == []
+
+    orders.status = PipelineStatus.ACTIVE
+    session.commit()
+    advance(session, run)
+    end(session, runs_of(session, orders)[0], RunStatus.SUCCEEDED)
+    assert advance(session, run).position == 1
+    assert len(runs_of(session, customers)) == 1
+
+
+@pytest.mark.parametrize("cause", [CancelCause.EDIT, CancelCause.RESTART, CancelCause.MOVE])
+def test_a_retry_an_edit_canceled_is_queued_again_at_once(session, tenant, source_config, dest_config, cause):
+    orders = make_pipeline(session, tenant, source_config, dest_config, "orders", max_retries=1)
+    run = advance(session, start(session, make_job(session, tenant, [orders])))
+    end(session, runs_of(session, orders)[0], RunStatus.FAILED, "boom")
+    advance(session, run)
+    retry = runs_of(session, orders)[1]
+    retry.cancel_cause = cause
+    end(session, retry, RunStatus.CANCELED, "Canceled: the pipeline's behavior was changed")
+
+    assert advance(session, run).status == JobRunStatus.RUNNING
+    again = [r for r in runs_of(session, orders) if r.status == RunStatus.QUEUED]
+    assert [(r.attempt, r.scheduled_for, r.job_run_id) for r in again] == [(2, None, run.id)]
+
+    end(session, again[0], RunStatus.SUCCEEDED)
+    assert advance(session, run).status == JobRunStatus.SUCCEEDED
+
+
+def test_a_retry_a_pause_canceled_is_held_and_queued_again_once_resumed(session, tenant, source_config, dest_config):
+    orders = make_pipeline(session, tenant, source_config, dest_config, "orders", max_retries=1)
+    run = advance(session, start(session, make_job(session, tenant, [orders])))
+    end(session, runs_of(session, orders)[0], RunStatus.FAILED, "boom")
+    advance(session, run)
+    retry = runs_of(session, orders)[1]
+    retry.cancel_cause = CancelCause.PAUSE
+    end(session, retry, RunStatus.CANCELED, "Canceled: the pipeline was paused")
+    orders.status = PipelineStatus.PAUSED
+    session.commit()
+
+    for _ in range(2):
+        assert advance(session, run).status == JobRunStatus.RUNNING
+    assert [r.status for r in runs_of(session, orders)] == [RunStatus.FAILED, RunStatus.CANCELED]
+
+    orders.status = PipelineStatus.ACTIVE
+    session.commit()
+    advance(session, run)
+    assert [r.attempt for r in runs_of(session, orders) if r.status == RunStatus.QUEUED] == [2]
+
+
+def test_a_failed_step_out_of_retries_fails_the_job_though_its_pipeline_is_paused(
+    session, tenant, source_config, dest_config
+):
+    orders = make_pipeline(session, tenant, source_config, dest_config, "orders")
+    run = advance(session, start(session, make_job(session, tenant, [orders])))
+    orders.status = PipelineStatus.PAUSED
+    end(session, runs_of(session, orders)[0], RunStatus.FAILED, "boom")
+    assert advance(session, run).status == JobRunStatus.FAILED
 
 
 def test_a_step_waits_for_a_run_of_its_pipeline_that_is_already_going(session, tenant, two):

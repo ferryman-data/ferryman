@@ -41,6 +41,7 @@ from ferryman.enums import (
     ACTIVE_RUN_STATUSES,
     CHANGE_READS,
     TERMINAL_RUN_STATUSES,
+    CancelCause,
     PipelineStatus,
     ReadStrategy,
     RunStatus,
@@ -114,8 +115,10 @@ class _ShuttingDown(Exception):
 
 class _PipelineDisabled(Exception):
     # The pipeline doesn't take this run any more (disabled, or paused for a scheduled one): its
-    # message says which.
-    pass
+    # message says which, and `cause` what the run keeps of it (CancelCause).
+    def __init__(self, message: str, cause: CancelCause | None = None) -> None:
+        super().__init__(message)
+        self.cause = cause
 
 
 def _serialize_cursor(value: object) -> object:
@@ -275,7 +278,7 @@ class RunExecutor:
             if pipeline.status == PipelineStatus.DISABLED:
                 raise _PipelineDisabled("The pipeline was disabled before this run started.")
             if pipeline.status == PipelineStatus.PAUSED and run.scheduled_for is not None:
-                raise _PipelineDisabled("The pipeline was paused before this run started.")
+                raise _PipelineDisabled("The pipeline was paused before this run started.", CancelCause.PAUSE)
             source_cfg = self._session.get(Connection, pipeline.source_config_id)
             dest_cfg = self._session.get(Connection, pipeline.destination_config_id)
             if source_cfg is None or dest_cfg is None:
@@ -583,7 +586,7 @@ class RunExecutor:
 
         except _PipelineDisabled as exc:
             outcome = "canceled"
-            finished = self._finish(run_id, token, RunStatus.CANCELED, str(exc))
+            finished = self._finish(run_id, token, RunStatus.CANCELED, str(exc), cancel_cause=exc.cause)
 
         except PipelineConfigError as exc:
             outcome = "config_error"
@@ -741,7 +744,7 @@ class RunExecutor:
             record_run_finished(self._session, run_id)
         self._session.commit()
 
-    def _finish(self, run_id: uuid.UUID, token: uuid.UUID | None, status: RunStatus, message: str) -> bool:
+    def _finish(self, run_id: uuid.UUID, token: uuid.UUID | None, status: RunStatus, message: str, **more) -> bool:
         for attempt in range(1, _FINISH_ATTEMPTS + 1):
             self._session.rollback()
             try:
@@ -751,6 +754,7 @@ class RunExecutor:
                     status=status,
                     error_message=message,
                     completed_at=datetime.now(timezone.utc),
+                    **more,
                 )
                 return True
             except _ClaimLost:

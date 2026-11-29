@@ -149,20 +149,20 @@ describe('stoppedSteps', () => {
   it('names the pipelines a run would fail on', () => {
     expect(
       stoppedSteps({ steps: [pipeline('a'), pipeline('b', 'PAUSED'), pipeline('c', 'DISABLED'), sql] }),
-    ).toEqual(['b', 'c'])
+    ).toEqual(['c'])
   })
 })
 
 describe('heldSteps', () => {
-  it('names the paused pipelines among steps that run side by side, which a run waits at', () => {
+  it('names the paused pipelines, which a run waits at wherever their step is', () => {
     const steps = [
       pipeline('a', 'PAUSED'),
       pipeline('b'),
       { ...pipeline('c', 'PAUSED'), with_previous: true },
       { ...pipeline('d', 'DISABLED'), with_previous: true },
     ]
-    expect(heldSteps({ steps })).toEqual(['c'])
-    // Alone, or disabled, a step still fails the run.
-    expect(stoppedSteps({ steps })).toEqual(['a', 'd'])
+    expect(heldSteps({ steps })).toEqual(['a', 'c'])
+    // Disabled, a step still fails the run.
+    expect(stoppedSteps({ steps })).toEqual(['d'])
   })
 })

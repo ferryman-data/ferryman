@@ -8,7 +8,7 @@ from ferryman.api.queued import cancel_queued
 from ferryman.db.models.connection import Connection
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
-from ferryman.enums import DeleteStrategy, PipelineStatus, ReadStrategy, RunStatus, ScheduleType, WriteMode
+from ferryman.enums import CancelCause, DeleteStrategy, PipelineStatus, ReadStrategy, RunStatus, ScheduleType, WriteMode
 
 NOW = datetime.now(timezone.utc)
 
@@ -90,7 +90,9 @@ def test_only_runs_the_scheduler_queued_and_no_worker_claimed_are_canceled(api_e
     pids = [pid for pid, _ in runs.values()]
 
     with Session(api_engine) as s:
-        assert cancel_queued(s, pids, "Canceled: test", waiting_only=True) == [runs["waiting"][1]]
+        assert cancel_queued(s, pids, "Canceled: test", cause=CancelCause.EDIT, waiting_only=True) == [
+            runs["waiting"][1]
+        ]
         s.commit()
     assert _status(api_engine, runs["waiting"][1]) == (RunStatus.CANCELED, "Canceled: test")
     assert [_status(api_engine, runs[c][1])[0] for c in ("due", "manual", "claimed")] == [
@@ -101,7 +103,7 @@ def test_only_runs_the_scheduler_queued_and_no_worker_claimed_are_canceled(api_e
 
     # Not only those waiting: every one the scheduler queued, never a manual or a claimed one.
     with Session(api_engine) as s:
-        assert cancel_queued(s, pids, "Canceled: test", waiting_only=False) == [runs["due"][1]]
+        assert cancel_queued(s, pids, "Canceled: test", cause=CancelCause.PAUSE, waiting_only=False) == [runs["due"][1]]
         s.commit()
     assert [_status(api_engine, runs[c][1])[0] for c in ("manual", "claimed")] == [RunStatus.QUEUED, RunStatus.CLAIMED]
 

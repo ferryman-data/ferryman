@@ -5,7 +5,7 @@ import sqlalchemy as sa
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ferryman.db.base import Base
-from ferryman.enums import ACTIVE_RUN_STATUSES, HELD_RUN_STATUSES, RunStatus
+from ferryman.enums import ACTIVE_RUN_STATUSES, HELD_RUN_STATUSES, CancelCause, RunStatus
 
 _ACTIVE = sa.text("status IN (" + ", ".join(f"'{s.value}'" for s in sorted(ACTIVE_RUN_STATUSES)) + ")")
 _HELD = sa.text("status IN (" + ", ".join(f"'{s.value}'" for s in sorted(HELD_RUN_STATUSES)) + ")")
@@ -62,6 +62,11 @@ class PipelineRun(Base):
     # The job run this run is a step of (#213): queued, retried and canceled by that job run
     # (ferryman/jobs.py), never by the pipeline's own schedule. NULL on every other run.
     job_run_id: Mapped[uuid.UUID | None] = mapped_column(sa.Uuid, sa.ForeignKey("job_runs.id"), nullable=True)
+    # What canceled it while it was queued, when that was no person's cancel (CancelCause). NULL on
+    # every other run, one a person canceled included.
+    cancel_cause: Mapped[CancelCause | None] = mapped_column(
+        sa.Enum(CancelCause, name="cancel_cause", native_enum=False, length=50), nullable=True
+    )
 
     __table_args__ = (
         # Partial unique index: prevents duplicate scheduled runs per pipeline.

@@ -1,4 +1,5 @@
 import uuid
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -7,6 +8,7 @@ from fastapi import HTTPException
 from sqlalchemy.orm import Session
 from tests.api.conftest import login
 
+from ferryman import jobs
 from ferryman.api import jobs as svc
 from ferryman.db.base import Base
 from ferryman.db.models.audit import AuditEvent
@@ -16,6 +18,7 @@ from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.tenant import Tenant
 from ferryman.enums import (
+    CancelCause,
     ConnectionStatus,
     DeleteStrategy,
     JobRunStatus,
@@ -789,3 +792,37 @@ def test_steps_side_by_side_share_how_the_run_ended_once_their_attempts_are_purg
 
     steps = client.get(f"/job-runs/{run['id']}").json()["steps"]
     assert [step["status"] for step in steps] == ["FAILED", "FAILED", "NOT_RUN"]
+
+
+def test_run_now_is_refused_while_a_job_is_about_to_run_the_pipeline(client, user, seeded):
+    login(client, user)
+    job = _create(client, seeded)
+    client.post(f"/jobs/{job['id']}/runs")
+    refused = client.post(f"/pipelines/{seeded['orders']}/runs")
+    assert refused.status_code == 409
+    assert refused.json()["detail"] == (
+        "The job 'nightly' is about to run this pipeline. Cancel that job run to run the pipeline by hand."
+    )
+
+
+def test_pausing_a_pipeline_holds_the_retry_its_job_run_was_waiting_for(client, user, seeded, api_engine):
+    login(client, user)
+    job = _create(client, seeded)
+    run = client.post(f"/jobs/{job['id']}/runs").json()
+    with Session(api_engine) as s:
+        s.get(Pipeline, uuid.UUID(seeded["orders"])).max_retries = 1
+        step = s.scalars(sa.select(PipelineRun).where(PipelineRun.job_run_id == uuid.UUID(run["id"]))).one()
+        step.status, step.completed_at = RunStatus.FAILED, datetime.now(timezone.utc)
+        s.commit()
+        jobs.advance(s, uuid.UUID(run["id"]))
+        s.commit()
+
+    assert client.post(f"/pipelines/{seeded['orders']}/pause").status_code == 200
+    with Session(api_engine) as s:
+        retry = s.scalars(sa.select(PipelineRun).where(PipelineRun.attempt == 2)).one()
+        assert (retry.status, retry.cancel_cause) == (RunStatus.CANCELED, CancelCause.PAUSE)
+        jobs.advance(s, uuid.UUID(run["id"]))
+        s.commit()
+
+    after = client.get(f"/job-runs/{run['id']}").json()
+    assert (after["status"], after["steps"][0]["waiting_on"]) == ("RUNNING", "Its pipeline is paused")

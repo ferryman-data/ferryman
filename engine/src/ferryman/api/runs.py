@@ -20,7 +20,7 @@ from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.run_claim import RunClaim
 from ferryman.db.session import database_now, rows_changed
-from ferryman.enums import ACTIVE_RUN_STATUSES, JobRunStatus, PipelineStatus, RunStatus
+from ferryman.enums import ACTIVE_RUN_STATUSES, CancelCause, JobRunStatus, PipelineStatus, RunStatus
 from ferryman.run_limits import held, hold, limited
 
 
@@ -346,7 +346,21 @@ def trigger_run(session, tenant_id, pipeline_id, names: bool = False) -> dict:
         raise HTTPException(status_code=409, detail=held_reason(holder))
 
     # A retry waiting out its backoff is replaced by the run asked for now (#126).
-    cancel_queued(session, [pipeline_id], "Canceled: replaced by Run now", waiting_only=True)
+    # Not a job's (#213): its job run would queue the attempt again, and the pipeline would run
+    # twice. The job is what runs this pipeline until that job run ends.
+    retrying = session.execute(
+        select(Job.name)
+        .join(JobRun, JobRun.job_id == Job.id)
+        .join(PipelineRun, PipelineRun.job_run_id == JobRun.id)
+        .where(PipelineRun.pipeline_id == pipeline_id, PipelineRun.status == RunStatus.QUEUED)
+    ).first()
+    if retrying is not None:
+        raise HTTPException(
+            status_code=409,
+            detail=f"The job '{retrying[0]}' is about to run this pipeline. "
+            "Cancel that job run to run the pipeline by hand.",
+        )
+    cancel_queued(session, [pipeline_id], "Canceled: replaced by Run now", cause=CancelCause.RUN_NOW, waiting_only=True)
     # Staging tables are keyed by pipeline, not run, so two concurrent runs of one
     # pipeline would corrupt each other. This check gives the friendly answer; the
     # one-active-run index is what makes it hold against the scheduler's insert.

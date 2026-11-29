@@ -271,21 +271,22 @@ describe("A job's page", () => {
     expect(items[1]).toHaveTextContent('starts with step 1')
   })
 
-  it('warns that a step whose pipeline is paused will fail the job', async () => {
+  it('warns that a step whose pipeline is disabled will fail the job', async () => {
+    stub({
+      steps: [{ kind: 'PIPELINE', pipeline_id: 'p1', pipeline_name: 'orders', pipeline_status: 'DISABLED' }],
+    })
+    wrap(<JobDetail />)
+    expect(await screen.findByText("A step's pipeline is disabled")).toBeInTheDocument()
+  })
+
+  it('says a run waits at a paused pipeline', async () => {
     stub({
       steps: [{ kind: 'PIPELINE', pipeline_id: 'p1', pipeline_name: 'orders', pipeline_status: 'PAUSED' }],
     })
     wrap(<JobDetail />)
-    expect(await screen.findByText("A step's pipeline is not active")).toBeInTheDocument()
-  })
-
-  it('says a run waits at a paused pipeline that runs beside another step', async () => {
-    const steps = job().steps
-    stub({ steps: [steps[1], { ...steps[0], pipeline_status: 'PAUSED', with_previous: true }] })
-    wrap(<JobDetail />)
     expect(await screen.findByText("A step's pipeline is paused")).toBeInTheDocument()
     expect(screen.getByText(/orders: a run of this job waits there/)).toBeInTheDocument()
-    expect(screen.queryByText("A step's pipeline is not active")).toBeNull()
+    expect(screen.queryByText("A step's pipeline is disabled")).toBeNull()
   })
 
   it("opens a run to each step's attempts and the error that stopped it", async () => {

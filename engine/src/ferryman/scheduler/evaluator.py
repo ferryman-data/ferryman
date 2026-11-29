@@ -91,6 +91,16 @@ def retries_left(pipeline, last_run) -> bool:
     return last_run is not None and last_run.status == RunStatus.FAILED and last_run.attempt <= pipeline.max_retries
 
 
+def retry_after(pipeline, last_run) -> UpcomingRun | None:
+    # The retry a failed run with retries left is owed, whatever the pipeline's status: its
+    # backoff is counted from the failure, never from now.
+    if not retries_left(pipeline, last_run):
+        return None
+    failed_at = _as_utc(last_run.completed_at or last_run.queued_at)
+    delay = pipeline.retry_delay_seconds * (2 ** (last_run.attempt - 1))
+    return UpcomingRun(at=failed_at + timedelta(seconds=delay), attempt=last_run.attempt + 1, kind="retry")
+
+
 def stopped_at_cap(pipeline, last_run) -> bool:
     # Whether a successful run left more to read: a capped run that stopped at its cap keeps where
     # it stopped in its checkpoint, and the next run carries on from there. Not with a restart
@@ -116,10 +126,9 @@ def upcoming_run(pipeline, last_run) -> UpcomingRun | None:
     # failure (not on now) so every scheduler computes the same slot, and also for MANUAL
     # pipelines. The scheduled pass must leave it alone: with the SLA already breached it used
     # to queue attempt 1 at once, so backoff and max_retries never applied.
-    if retries_left(pipeline, last_run):
-        failed_at = _as_utc(last_run.completed_at or last_run.queued_at)
-        delay = pipeline.retry_delay_seconds * (2 ** (last_run.attempt - 1))
-        return UpcomingRun(at=failed_at + timedelta(seconds=delay), attempt=last_run.attempt + 1, kind="retry")
+    retry = retry_after(pipeline, last_run)
+    if retry is not None:
+        return retry
 
     # A capped run that stopped at its cap is followed at once, whatever the schedule, MANUAL
     # included, until a run reads to the end. Anchored on that run's end, so every scheduler

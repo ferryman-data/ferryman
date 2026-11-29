@@ -19,6 +19,7 @@ from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.session import database_now
 from ferryman.enums import (
+    ACTIVE_RUN_STATUSES,
     TERMINAL_JOB_RUN_STATUSES,
     ConnectionStatus,
     JobRunStatus,
@@ -447,17 +448,20 @@ def delete_job(session, tenant_id, job_id) -> None:
     session.commit()
 
 
-def _attempts(session, runs) -> tuple[dict, dict]:
+def _attempts(session, runs) -> tuple[dict, dict, dict]:
     # Every attempt at every step of a page of job runs, in two queries: a pipeline step's by
-    # (job run, pipeline), a SQL step's by (job run, position).
+    # (job run, pipeline), a SQL step's by (job run, position). And each pipeline step's latest
+    # run itself, which is what its job run reads to decide what the step is owed (jobs.owed).
     ids = [run.id for run in runs]
     by_pipeline: dict = {}
     by_position: dict = {}
+    latest: dict = {}
     if not ids:
-        return by_pipeline, by_position
+        return by_pipeline, by_position, latest
     for r in session.scalars(
         sa.select(PipelineRun).where(PipelineRun.job_run_id.in_(ids)).order_by(PipelineRun.queued_at, PipelineRun.id)
     ):
+        latest[(r.job_run_id, str(r.pipeline_id))] = r
         by_pipeline.setdefault((r.job_run_id, str(r.pipeline_id)), []).append(
             {
                 "run_id": str(r.id),
@@ -488,16 +492,13 @@ def _attempts(session, runs) -> tuple[dict, dict]:
                 "rows_affected": s.rows_affected,
             }
         )
-    return by_pipeline, by_position
+    return by_pipeline, by_position, latest
 
 
-_WAITING = ("PENDING", RunStatus.QUEUED.value)
-
-
-def _waits(session, tenant_id, runs) -> Callable[[dict, list[dict]], str | None]:
+def _waits(session, tenant_id, runs, latest) -> tuple[Callable[[JobRun, dict, list[dict]], str | None], dict]:
     # Why a step of a job run still going has not started, when that is something only a person
-    # ends: its pipeline paused beside other steps, or a connection it acts through paused or
-    # disabled. Two queries for a page of runs, none when no run is going.
+    # ends: its pipeline paused, or a connection it acts through paused or disabled. Two queries
+    # for a page of runs, none when no run is going. With it, those runs' pipelines.
     going = [run for run in runs if run.status == JobRunStatus.RUNNING]
     pipelines: dict = {}
     connections: dict = {}
@@ -515,23 +516,26 @@ def _waits(session, tenant_id, runs) -> Callable[[dict, list[dict]], str | None]
             ):
                 connections[c.id] = f"Connection {c.name} is {c.status.value.lower()}"
 
-    def waits(step, attempts) -> str | None:
-        failed = bool(attempts) and attempts[-1]["status"] == RunStatus.FAILED.value
+    def waits(run, step, attempts) -> str | None:
         if step["kind"] == _SQL:
-            return None if failed else connections.get(uuid.UUID(step["connection_id"]))
+            # Only one that is queued, or still to be: a connection holds nothing that has run.
+            queued = not attempts or attempts[-1]["status"] == RunStatus.QUEUED.value
+            return connections.get(uuid.UUID(step["connection_id"])) if queued else None
         pipeline = pipelines.get(step["pipeline_id"])
-        if pipeline is None:
+        last = latest.get((run.id, step["pipeline_id"]))
+        if pipeline is None or (last is not None and last.status in ACTIVE_RUN_STATUSES - {RunStatus.QUEUED}):
             return None
-        if failed:
-            # Beside other steps, paused between attempts with retries left: held, as
-            # jobs._pipeline_step holds it. Any other failed step is only failed.
-            held = pipeline.status == PipelineStatus.PAUSED and attempts[-1]["attempt"] <= pipeline.max_retries
-            return "Its pipeline is paused" if held else None
+        if last is not None and last.status == RunStatus.QUEUED:
+            return connections.get(pipeline.source_config_id) or connections.get(pipeline.destination_config_id)
+        # As its job run decides it (jobs._pipeline_step): an attempt still owed is held while the
+        # pipeline is paused; a step with nothing owed is over, whatever its pipeline's status.
+        if jobs.owed(pipeline, last) is None:
+            return None
         if pipeline.status == PipelineStatus.PAUSED:
             return "Its pipeline is paused"
         return connections.get(pipeline.source_config_id) or connections.get(pipeline.destination_config_id)
 
-    return waits
+    return waits, pipelines
 
 
 def _step_status(run, index: int, attempts: list[dict]) -> str:
@@ -552,9 +556,9 @@ def _serialize_runs(session, actor, runs) -> list[dict]:
     # was queued with, which is what canceling it asks (connections_of_run).
     through = _runs_act_through(session, actor.tenant_id, runs)
     usable = usable_connections(session, actor, set().union(*through.values()))
-    waits = _waits(session, actor.tenant_id, runs)
     names = dict(session.execute(sa.select(Job.id, Job.name).where(Job.id.in_({run.job_id for run in runs}))).all())
-    by_pipeline, by_position = _attempts(session, runs)
+    by_pipeline, by_position, latest = _attempts(session, runs)
+    waits, pipelines = _waits(session, actor.tenant_id, runs, latest)
     out = []
     for run in runs:
         steps = []
@@ -570,14 +574,20 @@ def _serialize_runs(session, actor, runs) -> list[dict]:
                         {**a, "error_message": None, "error_hidden": a["error_message"] is not None} for a in attempts
                     ]
             status = _step_status(run, index, attempts)
-            group = jobs.group_at(run.steps, run.position)
-            waiting = index in group and (status in _WAITING or (status == "FAILED" and len(group) > 1))
+            current = run.status == JobRunStatus.RUNNING and index in jobs.group_at(run.steps, run.position)
+            if current and status == RunStatus.SUCCEEDED.value and step["kind"] == _PIPELINE:
+                # A capped run that stopped at its cap: the step is still going until a run has
+                # read to the end (jobs.owed).
+                pipeline = pipelines.get(step["pipeline_id"])
+                last = latest.get((run.id, step["pipeline_id"]))
+                if pipeline is not None and jobs.owed(pipeline, last) is not None:
+                    status = RunStatus.RUNNING.value
             steps.append(
                 {
                     **step,
                     "with_previous": bool(step.get("with_previous")),
                     "status": status,
-                    "waiting_on": waits(step, attempts) if waiting and run.status == JobRunStatus.RUNNING else None,
+                    "waiting_on": waits(run, step, attempts) if current else None,
                     "attempts": attempts,
                 }
             )

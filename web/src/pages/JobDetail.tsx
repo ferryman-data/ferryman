@@ -143,14 +143,14 @@ function JobPage({ id }: { id: string | undefined }) {
       </div>
       {error && <ErrorText>{error}</ErrorText>}
       {stopped.length > 0 && (
-        <Notice tone="warn" title="A step's pipeline is not active">
-          {stopped.join(', ')}: a run of this job fails when it reaches a pipeline that is paused or disabled.
+        <Notice tone="warn" title="A step's pipeline is disabled">
+          {stopped.join(', ')}: a run of this job fails when it reaches a pipeline that is disabled.
         </Notice>
       )}
       {held.length > 0 && (
         <Notice tone="warn" title="A step's pipeline is paused">
-          {held.join(', ')}: a run of this job waits there until the pipeline is resumed. The steps beside it
-          run, and the step after them starts once every one of them has finished.
+          {held.join(', ')}: a run of this job waits there until the pipeline is resumed. Steps beside it
+          still run, and no later step starts until it has finished.
         </Notice>
       )}
 
