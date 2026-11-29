@@ -98,9 +98,27 @@ export function jobProblem(name: string, steps: JobStepBody[]): string | null {
   return null
 }
 
+// A paused pipeline among steps that run side by side: a run waits there for it to be resumed
+// (jobs._pipeline_step), and so does the step after them.
+const waitsAt = (steps: JobStep[], index: number): boolean => {
+  const [first, end] = groupOf(steps, index)
+  return steps[index].kind === 'PIPELINE' && steps[index].pipeline_status === 'PAUSED' && end - first > 1
+}
+
 // A job whose pipeline step is paused or disabled fails when it reaches it: said before it runs.
 export function stoppedSteps(job: Pick<Job, 'steps'>): string[] {
   return job.steps
-    .filter((s) => s.kind === 'PIPELINE' && s.pipeline_status && s.pipeline_status !== 'ACTIVE')
+    .filter(
+      (s, i) =>
+        s.kind === 'PIPELINE' &&
+        s.pipeline_status &&
+        s.pipeline_status !== 'ACTIVE' &&
+        !waitsAt(job.steps, i),
+    )
     .map(stepName)
+}
+
+// The steps a run would wait at, until their pipeline is resumed.
+export function heldSteps(job: Pick<Job, 'steps'>): string[] {
+  return job.steps.filter((_, i) => waitsAt(job.steps, i)).map(stepName)
 }

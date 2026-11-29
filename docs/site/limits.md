@@ -21,7 +21,7 @@
   - Steps run in order, and only neighboring steps can run side by side. A job has no step that waits for two separate branches, and no step that runs only when another fails.
   - Steps that run side by side are not limited in number by the job. A connection's limit on runs at once still holds for the pipelines among them, which then wait their turn; a SQL step doesn't count against it.
   - When one of the steps running side by side fails, the others are not stopped. One that fails with retries left is still retried.
-  - A step whose pipeline is paused or disabled fails the job run, but among steps running side by side only once the others have finished. If the pipeline is resumed before then, the step runs after all.
+  - A job run that waits at a paused pipeline among steps running side by side waits until the pipeline is resumed or the run is canceled, and sends no alert while it does. A scheduled job starts no new run in that time. A disabled pipeline there fails the job run, but only once the steps beside it have finished.
   - A job moves to its next step on the scheduler's tick, so a few seconds pass between one step ending and the next starting.
   - A pipeline is a step of one job at most, and only while its schedule is Manual.
   - A failed job run doesn't resume: the next run starts from the first step again.

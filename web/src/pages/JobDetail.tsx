@@ -21,6 +21,7 @@ import {
   progressText,
   stepName,
   stepStatusClass,
+  heldSteps,
   stepStatusLabel,
   stoppedSteps,
 } from '../lib/jobs'
@@ -112,6 +113,7 @@ function JobPage({ id }: { id: string | undefined }) {
   if (!job) return <PageState section={{ label: 'Jobs', to: '/jobs' }} error={errors.job ?? null} />
 
   const stopped = stoppedSteps(job)
+  const held = heldSteps(job)
   return (
     <div>
       <div className="page-head">
@@ -143,6 +145,12 @@ function JobPage({ id }: { id: string | undefined }) {
       {stopped.length > 0 && (
         <Notice tone="warn" title="A step's pipeline is not active">
           {stopped.join(', ')}: a run of this job fails when it reaches a pipeline that is paused or disabled.
+        </Notice>
+      )}
+      {held.length > 0 && (
+        <Notice tone="warn" title="A step's pipeline is paused">
+          {held.join(', ')}: a run of this job waits there until the pipeline is resumed. The steps beside it
+          run, and the step after them starts once every one of them has finished.
         </Notice>
       )}
 

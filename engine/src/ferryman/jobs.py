@@ -241,7 +241,7 @@ def advance(session: Session, run_id: uuid.UUID) -> None:
         for index in group:
             step = steps[index]
             if step["kind"] == JobStepKind.PIPELINE.value:
-                outcomes.append((index, _pipeline_step(session, run, index, step)))
+                outcomes.append((index, _pipeline_step(session, run, index, step, beside=len(group) > 1)))
             else:
                 outcomes.append((index, _sql_step(session, run, index, step)))
         if any(outcome == _WAIT for _, outcome in outcomes):
@@ -294,7 +294,7 @@ def _latest_pipeline_run(session: Session, run_id: uuid.UUID, pipeline_id: uuid.
     )
 
 
-def _pipeline_step(session: Session, run: JobRun, position: int, step: dict):
+def _pipeline_step(session: Session, run: JobRun, position: int, step: dict, beside: bool = False):
     name = _numbered(position, step)
     pipeline = session.get(Pipeline, uuid.UUID(step["pipeline_id"]), populate_existing=True)
     if pipeline is None:
@@ -302,6 +302,10 @@ def _pipeline_step(session: Session, run: JobRun, position: int, step: dict):
         return _Ended(JobRunStatus.FAILED, message, message)
     last = _latest_pipeline_run(session, run.id, pipeline.id)
     if last is None:
+        if beside and pipeline.status == PipelineStatus.PAUSED:
+            # Among steps that run side by side a paused pipeline holds its step, and with it the
+            # step after the group, until it is resumed: the others run, and nothing has failed.
+            return _WAIT
         if pipeline.status != PipelineStatus.ACTIVE:
             message = f"{name}: the pipeline is {pipeline.status.value.lower()}."
             return _Ended(JobRunStatus.FAILED, message, message)

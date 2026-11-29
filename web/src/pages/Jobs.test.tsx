@@ -279,6 +279,15 @@ describe("A job's page", () => {
     expect(await screen.findByText("A step's pipeline is not active")).toBeInTheDocument()
   })
 
+  it('says a run waits at a paused pipeline that runs beside another step', async () => {
+    const steps = job().steps
+    stub({ steps: [steps[1], { ...steps[0], pipeline_status: 'PAUSED', with_previous: true }] })
+    wrap(<JobDetail />)
+    expect(await screen.findByText("A step's pipeline is paused")).toBeInTheDocument()
+    expect(screen.getByText(/orders: a run of this job waits there/)).toBeInTheDocument()
+    expect(screen.queryByText("A step's pipeline is not active")).toBeNull()
+  })
+
   it("opens a run to each step's attempts and the error that stopped it", async () => {
     stub()
     const { container } = wrap(<JobDetail />)

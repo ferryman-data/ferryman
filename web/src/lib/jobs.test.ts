@@ -3,6 +3,7 @@ import type { JobRun, JobStep } from '../api/client'
 import {
   besideText,
   groupOf,
+  heldSteps,
   jobProblem,
   progressText,
   stepBody,
@@ -149,5 +150,19 @@ describe('stoppedSteps', () => {
     expect(
       stoppedSteps({ steps: [pipeline('a'), pipeline('b', 'PAUSED'), pipeline('c', 'DISABLED'), sql] }),
     ).toEqual(['b', 'c'])
+  })
+})
+
+describe('heldSteps', () => {
+  it('names the paused pipelines among steps that run side by side, which a run waits at', () => {
+    const steps = [
+      pipeline('a', 'PAUSED'),
+      pipeline('b'),
+      { ...pipeline('c', 'PAUSED'), with_previous: true },
+      { ...pipeline('d', 'DISABLED'), with_previous: true },
+    ]
+    expect(heldSteps({ steps })).toEqual(['c'])
+    // Alone, or disabled, a step still fails the run.
+    expect(stoppedSteps({ steps })).toEqual(['a', 'd'])
   })
 })

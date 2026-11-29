@@ -606,3 +606,48 @@ def test_canceling_a_job_run_cancels_every_step_of_the_group_it_is_on(session, t
     assert sql_runs(session, run)[0].status == RunStatus.CANCELED
     advance(session, run)
     assert runs_of(session, invoices) == []
+
+
+def test_a_paused_pipeline_beside_other_steps_holds_the_group_until_it_is_resumed(session, tenant, three, channel):
+    orders, customers, invoices = three
+    customers.status = PipelineStatus.PAUSED
+    session.commit()
+    run = advance(session, start(session, make_job(session, tenant, three, beside={1})))
+
+    assert len(runs_of(session, orders)) == 1 and runs_of(session, customers) == []
+    end(session, runs_of(session, orders)[0], RunStatus.SUCCEEDED)
+    advance(session, run)
+    # Nothing failed and nothing moved on: the step after them waits for both.
+    assert (run.status, run.position) == (JobRunStatus.RUNNING, 0)
+    assert runs_of(session, invoices) == [] and events(session) == []
+
+    customers.status = PipelineStatus.ACTIVE
+    session.commit()
+    advance(session, run)
+    assert len(runs_of(session, customers)) == 1 and runs_of(session, invoices) == []
+    end(session, runs_of(session, customers)[0], RunStatus.SUCCEEDED)
+    advance(session, run)
+    assert run.position == 2 and len(runs_of(session, invoices)) == 1
+
+
+def test_a_held_group_is_still_canceled_with_its_job_run(session, tenant, two):
+    orders, customers = two
+    customers.status = PipelineStatus.PAUSED
+    session.commit()
+    run = advance(session, start(session, make_job(session, tenant, two, beside={1})))
+    assert jobs.cancel_run(session, run.id, "Canceled by Ada", hold_seconds=None) is True
+    session.commit()
+    session.refresh(run)
+    assert run.status == JobRunStatus.CANCELED
+    assert runs_of(session, orders)[0].status == RunStatus.CANCELED and runs_of(session, customers) == []
+
+
+def test_a_disabled_pipeline_beside_other_steps_still_fails_the_job_once_they_finish(session, tenant, two):
+    orders, customers = two
+    customers.status = PipelineStatus.DISABLED
+    session.commit()
+    run = advance(session, start(session, make_job(session, tenant, two, beside={1})))
+    assert run.status == JobRunStatus.RUNNING
+    end(session, runs_of(session, orders)[0], RunStatus.SUCCEEDED)
+    advance(session, run)
+    assert (run.status, run.error_message) == (JobRunStatus.FAILED, "Step 2 (customers): the pipeline is disabled.")
