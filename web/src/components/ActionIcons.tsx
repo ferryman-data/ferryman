@@ -116,3 +116,17 @@ export const SearchIcon = () => (
     <path d="M4 11a7 7 0 1 0 14 0 7 7 0 1 0-14 0M20 20l-3.5-3.5" />
   </svg>
 )
+
+// What a card on a diagram is (.lineage-icon): a pipeline, something moved along to where it
+// lands, or a SQL step, a statement at its prompt.
+export const PipelineIcon = () => (
+  <svg className="connector-icon" viewBox="0 0 24 24" aria-hidden="true">
+    <path d="M3.5 12h13M12.5 7.5 17 12l-4.5 4.5M20.5 5.5v13" />
+  </svg>
+)
+
+export const SqlIcon = () => (
+  <svg className="connector-icon" viewBox="0 0 24 24" aria-hidden="true">
+    <path d="m5 8 4 4-4 4M12 16.5h7" />
+  </svg>
+)

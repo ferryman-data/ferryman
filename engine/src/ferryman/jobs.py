@@ -1,14 +1,16 @@
 import logging
 import uuid
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from typing import cast
 
 import sqlalchemy as sa
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ferryman import alerts
-from ferryman.connection_state import pipeline_is_held
+from ferryman.connection_state import holders, pipeline_is_held
 from ferryman.db.models.connection import Connection
 from ferryman.db.models.job import Job, JobRun, JobStep, SqlStepRun
 from ferryman.db.models.pipeline import Pipeline
@@ -18,6 +20,8 @@ from ferryman.db.session import database_now, rows_changed
 from ferryman.enums import (
     ACTIVE_RUN_STATUSES,
     SQL_STEP_ACTIVE_STATUSES,
+    CancelCause,
+    ConnectionStatus,
     JobRunStatus,
     JobStatus,
     JobStepKind,
@@ -26,7 +30,7 @@ from ferryman.enums import (
     ScheduleType,
 )
 from ferryman.run_limits import hold
-from ferryman.scheduler.evaluator import next_run_time, retries_left, upcoming_run
+from ferryman.scheduler.evaluator import left_more, next_run_time, retry_after, upcoming_run
 
 # A job (#213) is an ordered list of steps. A job run works through the copy of them it was queued
 # with, a group at a time: a step alone, or the steps marked to run beside it (group_at). A
@@ -111,9 +115,19 @@ def sql_steps_on(session, connection_id) -> list[str]:
     )
 
 
-def queue_run(session: Session, job: Job, scheduled_for: datetime | None = None) -> uuid.UUID | None:
+def queue_run(
+    session: Session,
+    job: Job,
+    scheduled_for: datetime | None = None,
+    *,
+    start: int = 0,
+    skipped: Collection[int] = (),
+    retry_of: uuid.UUID | None = None,
+) -> uuid.UUID | None:
     # In the caller's transaction, inside a savepoint: None when the job already has a run going,
     # or another scheduler took the slot (the two unique indexes on job_runs decide, never a read).
+    # `start` is the first step of the group it begins at, and `skipped` the steps of that group
+    # it leaves out: a run a person starts from a step, or a retry of the run `retry_of`.
     run_id = uuid.uuid4()
     try:
         with session.begin_nested():
@@ -124,7 +138,10 @@ def queue_run(session: Session, job: Job, scheduled_for: datetime | None = None)
                     job_id=job.id,
                     status=JobRunStatus.RUNNING,
                     steps=snapshot(session, job.id),
-                    position=0,
+                    position=start,
+                    start_position=start,
+                    skipped=sorted(skipped) or None,
+                    retry_of=retry_of,
                     scheduled_for=scheduled_for,
                     queued_at=database_now(session),
                 )
@@ -188,12 +205,12 @@ def enqueue_due(session: Session) -> int:
     return queued
 
 
-def advance_running(session: Session) -> None:
+def advance_running(session: Session, waiting_alert_seconds: int = 0) -> None:
     # Ids, not rows: a rollback after one job run's failure expires everything loaded.
     run_ids = session.scalars(sa.select(JobRun.id).where(JobRun.status == JobRunStatus.RUNNING)).all()
     for run_id in run_ids:
         try:
-            advance(session, run_id)
+            advance(session, run_id, waiting_alert_seconds)
             session.commit()
         except Exception:
             log.exception("Could not advance job run %s", run_id)
@@ -224,14 +241,23 @@ _WAIT = "wait"
 _DONE = "done"
 
 
-def advance(session: Session, run_id: uuid.UUID) -> None:
+@dataclass(frozen=True)
+class _Held:
+    # A step that waits for a person: its pipeline paused, or a connection it acts through paused
+    # or disabled. It waits as _WAIT does; `on` is what the job run says it waits on.
+    on: str
+
+
+def advance(session: Session, run_id: uuid.UUID, waiting_alert_seconds: int = 0) -> None:
     # In the caller's transaction, which it commits. A job run another scheduler holds is left
-    # to it.
+    # to it. `waiting_alert_seconds`: how long it may wait on a person before its job's alert
+    # channels hear of it; 0, never (the API's first advance, which has waited on nothing yet).
     run = _locked(session, run_id, wait=False)
     if run is None:
         return
     position = run.position
     steps = list(run.steps)
+    left_out = set(run.skipped or ())
     while position < len(steps):
         # Every step of the group is asked, each tick: that is what starts them together, and
         # what queues each one's retries. The group is done when none is still going: all
@@ -240,11 +266,19 @@ def advance(session: Session, run_id: uuid.UUID) -> None:
         outcomes = []
         for index in group:
             step = steps[index]
-            if step["kind"] == JobStepKind.PIPELINE.value:
-                outcomes.append((index, _pipeline_step(session, run, index, step, beside=len(group) > 1)))
+            if index in left_out:
+                outcomes.append((index, _DONE))
+            elif step["kind"] == JobStepKind.PIPELINE.value:
+                outcomes.append((index, _pipeline_step(session, run, index, step)))
             else:
                 outcomes.append((index, _sql_step(session, run, index, step)))
-        if any(outcome == _WAIT for _, outcome in outcomes):
+        if any(outcome == _WAIT or isinstance(outcome, _Held) for _, outcome in outcomes):
+            # Waiting on a person only when nothing of the group is still going: a step that
+            # runs, or waits out a retry, will move the job run on by itself.
+            going = any(outcome == _WAIT for _, outcome in outcomes)
+            held = [(index, outcome) for index, outcome in outcomes if isinstance(outcome, _Held)]
+            # A group reached on this tick starts a wait of its own, whatever the last one left.
+            _note_waiting(session, run, [] if going else held, waiting_alert_seconds, fresh=position != run.position)
             break
         ended = [(index, outcome) for index, outcome in outcomes if isinstance(outcome, _Ended)]
         if ended:
@@ -264,6 +298,63 @@ def advance(session: Session, run_id: uuid.UUID) -> None:
             .values(position=position)
             .execution_options(synchronize_session=False)
         )
+
+
+def _note_waiting(session: Session, run: JobRun, held: list, alert_seconds: int, fresh: bool = False) -> None:
+    # Keeps since when the job run has waited on a person, and raises one alert for a wait that
+    # has lasted `alert_seconds`: such a run stays RUNNING, its job's schedule queues nothing
+    # meanwhile, and nothing has failed, so no other alert would ever say so. A wait that ends
+    # clears both, and the next one is another incident.
+    now = datetime.now(timezone.utc)
+    mine = (JobRun.id == run.id, JobRun.status == JobRunStatus.RUNNING)
+    if not held:
+        if run.waiting_since is not None:
+            session.execute(
+                sa.update(JobRun)
+                .where(*mine)
+                .values(waiting_since=None, waiting_alert_at=None)
+                .execution_options(synchronize_session=False)
+            )
+        return
+    if run.waiting_since is None or fresh:
+        session.execute(
+            sa.update(JobRun)
+            .where(*mine)
+            .values(waiting_since=now, waiting_alert_at=None)
+            .execution_options(synchronize_session=False)
+        )
+        return
+    if not alert_seconds or run.waiting_alert_at is not None:
+        return
+    if (now - _as_utc(run.waiting_since)).total_seconds() < alert_seconds:
+        return
+    job = session.get(Job, run.job_id)
+    if job is None:
+        return
+    # Inside a savepoint, as _finish's alert is: a fault in alerting never stops the job run. The
+    # guard is in it too, so an alert that could not be recorded is tried again on the next tick.
+    try:
+        with session.begin_nested():
+            raised = session.execute(
+                sa.update(JobRun)
+                .where(*mine, JobRun.waiting_alert_at.is_(None))
+                .values(waiting_alert_at=now)
+                .execution_options(synchronize_session=False)
+            )
+            if rows_changed(raised) != 1:
+                return
+            index, first = held[0]
+            detail = {
+                "job": {"id": str(job.id), "name": job.name},
+                "job_run": {"id": str(run.id), "status": run.status.value, "step": index + 1},
+            }
+            text = (
+                f"Ferryman: job {job.name} has waited more than {alerts.duration(alert_seconds)} "
+                f"and will not go on by itself. {first.on}."
+            )
+            alerts.enqueue(session, job.tenant_id, alerts.JOB_WAITING, text, detail=detail)
+    except Exception:
+        log.exception("Job run %s: could not record its waiting alert", run.id)
 
 
 def _together(ended: list[_Ended]) -> _Ended:
@@ -297,35 +388,71 @@ def _latest_pipeline_run(session: Session, run_id: uuid.UUID, pipeline_id: uuid.
     )
 
 
-def _pipeline_step(session: Session, run: JobRun, position: int, step: dict, beside: bool = False):
+# What canceled a step's queued run without ending the step: the attempt is still owed.
+_OWED = frozenset({CancelCause.PAUSE, CancelCause.EDIT, CancelCause.RESTART, CancelCause.MOVE})
+
+
+def _pipeline_step(session: Session, run: JobRun, position: int, step: dict):
     name = _numbered(position, step)
     pipeline = session.get(Pipeline, uuid.UUID(step["pipeline_id"]), populate_existing=True)
     if pipeline is None:
         message = f"{name}: the pipeline no longer exists."
         return _Ended(JobRunStatus.FAILED, message, message)
     last = _latest_pipeline_run(session, run.id, pipeline.id)
+    if last is not None and last.status in ACTIVE_RUN_STATUSES:
+        # Queued and no worker may take it while a connection holds its pipeline (#484).
+        return _held_by_connection(session, name, pipeline) if last.status == RunStatus.QUEUED else _WAIT
+    next_attempt = owed(pipeline, last)
+    if next_attempt is None:
+        return _ended(name, pipeline, cast(PipelineRun, last))
+    # A paused pipeline holds its step, wherever the step is and whichever attempt is owed, until
+    # it is resumed: nothing has failed. A disabled one is a hard stop.
+    if pipeline.status == PipelineStatus.PAUSED:
+        return _Held(f"{name}: its pipeline is paused")
+    if pipeline.status != PipelineStatus.ACTIVE:
+        message = f"{name}: the pipeline is {pipeline.status.value.lower()}."
+        return _Ended(JobRunStatus.FAILED, message, message)
+    # With no slot (scheduled_for NULL), as a run asked for by hand: a worker takes it at once.
+    # A pause of the pipeline cancels it all the same, as owed (cancel_queued, the worker's pause
+    # cancel), so the step is held. Only a retry waits out its backoff in a slot. While
+    # the pipeline has a run of its own going, or a connection holds it, the step waits.
+    attempt, at = next_attempt
+    _insert_pipeline_run(session, pipeline, run.id, attempt=attempt, scheduled_for=at)
+    return _held_by_connection(session, name, pipeline)
+
+
+def _held_by_connection(session: Session, name: str, pipeline: Pipeline):
+    holder = holders(session, [pipeline.id]).get(pipeline.id)
+    if holder is None:
+        return _WAIT
+    return _Held(f"{name}: connection {holder.name} is {holder.status.value.lower()}")
+
+
+def owed(pipeline: Pipeline, last: PipelineRun | None) -> tuple[int, datetime | None] | None:
+    # The attempt a step is still owed, and when: its first; the next part of a capped read, a
+    # restart or a move pending or not (the run that follows reads from wherever that puts it,
+    # and the step is not over on a part); the
+    # attempt a pause, an edit, a restart or a move canceled while it was queued (CancelCause),
+    # again and at once; its pipeline's own retry, by the scheduler's one rule, after its backoff.
+    # This job run queues each, so that none is queued for a job run that has ended. None: the
+    # step is over, and _ended says how.
     if last is None:
-        if beside and pipeline.status == PipelineStatus.PAUSED:
-            # Among steps that run side by side a paused pipeline holds its step, and with it the
-            # step after the group, until it is resumed: the others run, and nothing has failed.
-            return _WAIT
-        if pipeline.status != PipelineStatus.ACTIVE:
-            message = f"{name}: the pipeline is {pipeline.status.value.lower()}."
-            return _Ended(JobRunStatus.FAILED, message, message)
-        # Its first attempt has no slot (scheduled_for NULL), as a run asked for by hand: a
-        # worker takes it at once, and a pause of the pipeline leaves it. While the pipeline
-        # has a run of its own going, or a connection holds it, the step waits.
-        _insert_pipeline_run(session, pipeline, run.id, attempt=1, scheduled_for=None)
-        return _WAIT
-    if last.status in ACTIVE_RUN_STATUSES:
-        return _WAIT
+        return 1, None
+    if last.status == RunStatus.SUCCEEDED:
+        return (1, None) if left_more(last) else None
+    if last.status == RunStatus.CANCELED:
+        return (last.attempt, None) if last.cancel_cause in _OWED else None
+    retry = retry_after(pipeline, last)
+    return (retry.attempt, retry.at) if retry is not None else None
+
+
+def _ended(name: str, pipeline: Pipeline, last: PipelineRun):
     if last.status == RunStatus.SUCCEEDED:
         return _DONE
     if last.status == RunStatus.CANCELED:
-        # A pause, an edit, a restart or Run now cancels a run that was waiting, a retry among
-        # them, and says which in Ferryman's own words (api/queued.cancel_queued's reasons, all
-        # "Canceled: ..."). The job run ends either way; it says why, so it doesn't read as a
-        # person canceling it.
+        # A cancel that leaves nothing owed: a person's, or one from before a cause was kept,
+        # which says what canceled it in Ferryman's own words (api/queued.cancel_queued's
+        # reasons, all "Canceled: ..."), so that it doesn't read as a person canceling it.
         what = "retry" if last.attempt > 1 else "run"
         why = (last.error_message or "").removeprefix(_REPLACED)
         if why and why != last.error_message:
@@ -333,16 +460,6 @@ def _pipeline_step(session: Session, run: JobRun, position: int, step: dict, bes
         return _Ended(JobRunStatus.CANCELED, f"{name}: its run was canceled.")
     reason = alerts.headline(last.error_message)
     if last.status == RunStatus.FAILED:
-        # The pipeline's own retries, by the scheduler's one rule; this job run queues them, so
-        # that none is queued for a job run that has ended.
-        plan = upcoming_run(pipeline, last)
-        if plan is not None and plan.kind == "retry":
-            _insert_pipeline_run(session, pipeline, run.id, attempt=plan.attempt, scheduled_for=plan.at)
-            return _WAIT
-        if beside and pipeline.status == PipelineStatus.PAUSED and retries_left(pipeline, last):
-            # Paused between attempts: held as a paused step that never started is, and retried
-            # once it is resumed.
-            return _WAIT
         attempts = f"{last.attempt} {'attempt' if last.attempt == 1 else 'attempts'}"
         message = f"{name} failed after {attempts}: {reason}"
         return _Ended(JobRunStatus.FAILED, message, message)
@@ -405,9 +522,9 @@ def _sql_step(session: Session, run: JobRun, position: int, step: dict):
     last = _latest_sql_run(session, run.id, position)
     if last is None:
         _insert_sql_run(session, run, position, step, attempt=1, scheduled_for=None)
-        return _WAIT
+        return _sql_held(session, name, step)
     if last.status in SQL_STEP_ACTIVE_STATUSES:
-        return _WAIT
+        return _sql_held(session, name, step) if last.status == RunStatus.QUEUED else _WAIT
     if last.status == RunStatus.SUCCEEDED:
         return _DONE
     if last.status == RunStatus.CANCELED:
@@ -425,12 +542,21 @@ def _sql_step(session: Session, run: JobRun, position: int, step: dict):
                 attempt=last.attempt + 1,
                 scheduled_for=failed_at + timedelta(seconds=delay),
             )
-            return _WAIT
+            return _sql_held(session, name, step)
         attempts = f"{last.attempt} {'attempt' if last.attempt == 1 else 'attempts'}"
         return _Ended(JobRunStatus.FAILED, f"{name} failed after {attempts}. Its error is on the step.", said)
     return _Ended(
         JobRunStatus.FAILED, f"{name} stopped on an error that a retry would repeat. Its error is on the step.", said
     )
+
+
+def _sql_held(session: Session, name: str, step: dict):
+    # A queued SQL step no worker takes while its connection is paused or disabled
+    # (worker/sql_steps._held).
+    connection = session.get(Connection, uuid.UUID(step["connection_id"]), populate_existing=True)
+    if connection is None or connection.status == ConnectionStatus.ACTIVE:
+        return _WAIT
+    return _Held(f"{name}: connection {connection.name} is {connection.status.value.lower()}")
 
 
 def _as_utc(value: datetime) -> datetime:

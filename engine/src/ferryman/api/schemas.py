@@ -602,6 +602,8 @@ class FlowPipelineOut(BaseModel):
     name: str
     status: str
     held_by: HeldByOut | None = None
+    # The job it is a step of, which is what runs it; null for a pipeline on its own schedule.
+    job: JobRefOut | None = None
     last_run: LastRunOut | None = None
     source_connection_id: str
     source_connection_name: str | None = None
@@ -1095,6 +1097,12 @@ class JobStepOut(BaseModel):
     pipeline_id: str | None = None
     pipeline_name: str | None = None
     pipeline_status: str | None = None
+    # Where its pipeline reads and writes, and the connection at each end; null for a pipeline
+    # since deleted.
+    reads_from: PlaceOut | None = None
+    writes_to: PlaceOut | None = None
+    source_connection_name: str | None = None
+    destination_connection_name: str | None = None
     # A SQL step.
     name: str | None = None
     connection_id: str | None = None
@@ -1110,6 +1118,15 @@ class JobLastRunOut(BaseModel):
     queued_at: str | None
     completed_at: str | None
     error_message: str | None = None
+    # Since when it has waited on something only a person can end; null when it waits on nothing.
+    waiting_since: str | None = None
+
+
+class JobRecentRunOut(BaseModel):
+    id: str
+    status: str
+    queued_at: str | None
+    completed_at: str | None
 
 
 class JobOut(BaseModel):
@@ -1123,6 +1140,10 @@ class JobOut(BaseModel):
     last_run: JobLastRunOut | None = None
     # When its schedule next queues a run; null for a manual or paused job, and while one is going.
     next_run_at: str | None = None
+    # Since when its runs have been failing: the first failed run with no success after it.
+    failing_since: str | None = None
+    # Its latest runs, newest first, on GET /jobs/{id} alone; null in the list.
+    recent_runs: list[JobRecentRunOut] | None = None
     # Whether the caller may change or run it: the use of every connection its steps act through.
     usable: bool = True
     created_at: str | None = None
@@ -1142,12 +1163,16 @@ class JobStepAttemptOut(BaseModel):
     # A SQL step's error is the database's own words, shown only to someone who may use the
     # step's connection: true when there is one and the caller may not see it.
     error_hidden: bool = False
+    # A SQL step's, as its database counted them; a pipeline step's are rows_read and rows_written.
     rows_affected: int | None = None
+    rows_read: int | None = None
+    rows_written: int | None = None
 
 
 class JobRunStepOut(JobStepOut):
     # PENDING until the job run reaches it, then its latest attempt's status; NOT_RUN when the
-    # job run ended before it.
+    # job run ended before it; SKIPPED when the run began after it, or retries a run it had
+    # succeeded in.
     status: str
     # Why a step of a run still going has not started, when only a person ends the wait: its
     # pipeline is paused, or a connection it acts through is paused or disabled.
@@ -1163,6 +1188,16 @@ class JobRunOut(BaseModel):
     # The number of the step it is on, from 1, the first of them when it is on several that run
     # side by side (those after it marked with_previous); null once it has ended.
     current_step: int | None
+    # The number of the step it began at, from 1: past 1 for a run a person started from a step,
+    # or a retry (`retry_of`, the job run it retries). The steps it left out are SKIPPED.
+    start_step: int = 1
+    retry_of: str | None = None
+    # Whether it can be retried from the step it stopped at (POST /job-runs/{id}/retry): it
+    # failed or was canceled, is its job's latest run, and the job's steps are still the same
+    # steps in the same order.
+    can_retry: bool = False
+    # The number of the step a retry would begin at, from 1; null when it can't be retried.
+    retry_step: int | None = None
     scheduled_for: str | None
     queued_at: str | None
     completed_at: str | None
@@ -1170,7 +1205,15 @@ class JobRunOut(BaseModel):
     # Whether the caller may use every connection the run acts through, by the steps it was
     # queued with: canceling it needs that.
     usable: bool = True
+    # Since when it has waited on something only a person can end (a step's waiting_on says
+    # what); null when it waits on nothing.
+    waiting_since: str | None = None
     steps: list[JobRunStepOut]
+
+
+class JobRunStart(BaseModel):
+    # The step to begin at, from 1; the first step when left out.
+    from_step: int | None = Field(default=None, ge=1, le=MAX_JOB_STEPS)
 
 
 class JobRunPage(BaseModel):

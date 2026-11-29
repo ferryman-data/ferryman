@@ -1,7 +1,9 @@
 import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
+import { useCan } from '../auth/permissions'
 import { count, pathOf, TONE_CLASS, type Lineage, type LineageNode } from '../lib/dataFlow'
 import ConnectorIcon from './ConnectorIcon'
+import { PipelineIcon } from './ActionIcons'
 
 type Path = { from: string; to: string; failing: boolean; d: string }
 
@@ -15,9 +17,6 @@ function Counted({ n, one, many }: { n: number; one: string; many: string }) {
     </>
   )
 }
-
-// A pipeline's glyph: something moved along to where it lands.
-const PIPELINE_ICON = 'M3.5 12h13M12.5 7.5 17 12l-4.5 4.5M20.5 5.5v13'
 
 // The kinds of line, each with its own arrowhead and start dot, colored as the line is.
 const LINE_KINDS = ['', 'fail', 'on', 'fail-on'] as const
@@ -46,6 +45,7 @@ export default function LineageDiagram({
   onOpenConnection: (id: string) => void
 }) {
   const navigate = useNavigate()
+  const can = useCan()
   // The markers' ids, unique to this diagram, in characters a url(#…) reference takes as they are.
   const markers = `lineage${useId().replace(/[^a-zA-Z0-9]/g, '')}`
   const box = useRef<HTMLDivElement>(null)
@@ -130,9 +130,7 @@ export default function LineageDiagram({
         >
           <span className="lineage-name">
             <span className="lineage-icon">
-              <svg className="connector-icon" viewBox="0 0 24 24" aria-hidden="true">
-                <path d={PIPELINE_ICON} />
-              </svg>
+              <PipelineIcon />
             </span>
             <Link to={`/pipelines/${n.pipelineId}`} className="link">
               {n.name}
@@ -141,6 +139,17 @@ export default function LineageDiagram({
           <span className="lineage-sub">
             <span className="lineage-meta">
               <span className={TONE_CLASS[n.standing.tone]}>{n.standing.text}</span>
+              {n.job &&
+                (can('jobs:view') ? (
+                  <span>
+                    in job{' '}
+                    <Link to={`/jobs/${n.job.id}`} className="link">
+                      {n.job.name}
+                    </Link>
+                  </span>
+                ) : (
+                  <span>in job {n.job.name}</span>
+                ))}
             </span>
             <span className="lineage-figure">
               <Counted n={n.rows} one="row" many="rows" /> in <Counted n={n.runs} one="run" many="runs" />

@@ -1,4 +1,4 @@
-import type { FlowPipeline, FlowWindow, Place } from '../api/client'
+import type { FlowPipeline, FlowWindow, JobRef, Place } from '../api/client'
 import { isActive, statusLabel } from './runs'
 import { placeText } from './target'
 
@@ -90,6 +90,8 @@ export type LineageNode =
       standing: { text: string; tone: Tone }
       // Paused or disabled: not running on purpose, which its card shows in a dashed outline.
       held: boolean
+      // The job that runs it, when it is a job's step.
+      job: JobRef | null
       runs: number
       rows: number
     }
@@ -232,6 +234,7 @@ export function tableLineage(pipelines: FlowPipeline[], connectionId: string): L
       pipelineId: p.id,
       standing: s,
       held: p.status === 'PAUSED' || p.status === 'DISABLED',
+      job: p.job ?? null,
       runs: p.succeeded_runs,
       rows: p.rows,
     })

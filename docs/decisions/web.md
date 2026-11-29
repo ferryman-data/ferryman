@@ -1173,3 +1173,17 @@ All five findings were real.
 - **Below 640px** a step's number and controls share a line and its fields take the panel's width under them: beside the controls, a SQL box was about 100px wide.
 - **Seen in Chromium** against the built app with the API's answers stood in: the list, a job's page and the edit form at 1280px in both themes, the page and the form at 390px.
 - **Not done here:** no guide screenshot of Jobs, and no e2e spec; both need a running stack.
+
+## Jobs: a flow, a page per run, and figures (2026-11-29)
+
+From the maintainer's review of Jobs at 0.52.0: no picture of a job's flow, little on its page, no way to rerun from a failed step.
+
+- **The flow is `components/JobFlow`:** an ordered list of groups, each a list of its steps, in Data flow's cards on its canvas. A column per group, left to right; the arrows between columns are `aria-hidden` SVG in the flex row, not measured lines, because a job is a straight sequence and needs no routing. Below 640px the columns stack. The same component draws a job (a pipeline that is not active is said) and a run (each step's status, rows and duration).
+- **A job run has its own page** (`/jobs/:id/runs/:runId`, `pages/JobRun.tsx`), replacing the row that opened inside the job's runs table. A run now has an address an alert can link to, room for the flow and every attempt, and its two actions in the page head. The runs table's rows are links, first column the start time.
+- **Whether a run can be retried is the server's `can_retry`,** shown as a notice saying what a retry does and a primary button. Who may press it is the job's `usable` (a retry is a run of the job as it is now), while Cancel stays the run's own.
+- **The figures** over a job (last run, next run, usual duration, latest runs) and over a run are the Catalog pane's `.figure-strip`, with `Figure` moved to `components/`. "Usually takes" is the middle of the successful runs among the job's latest ten, which the server sends with the job's own page (`recent_runs`).
+- **Waiting is a status in words:** a run still going with `waiting_since` shows as Waiting (`lib/jobs.jobRunStatus`), on the list, the job's page and the run's.
+- **Overview** names the jobs that need someone, in a `Notice`, only when there are any. A ninth metric card was tried and dropped: the cards are a grid of four, and a ninth left a row of one.
+- **A secondary button in a page head was primary.** `.page-head button` outweighed `.btn-secondary`; the secondary rule now names it. Only links had been secondary there before.
+- **Seen in Chromium** against the built app with the API's answers stood in, at 1440px: a job's page (dark), a failed run's page (light), a running run's (dark), the list (light); and a failed run's page at 390px. `e2e/jobs.spec.ts` is new and was not run here, and no guide screenshot was retaken: both need a running stack.
+

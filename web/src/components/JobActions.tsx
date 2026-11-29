@@ -1,10 +1,13 @@
-import { useState, type ReactNode } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import { api, type Job } from '../api/client'
 import { useCanOn } from '../auth/permissions'
+import { startSteps } from '../lib/jobs'
 import { useToast } from '../toast/ToastContext'
 import { PauseIcon, ResumeIcon, RunIcon } from './ActionIcons'
 import ConfirmDialog from './ConfirmDialog'
 import DeleteButton from './DeleteButton'
+import FieldHelp from './FieldHelp'
+import Select from './Select'
 import Tooltip from './Tooltip'
 
 interface Props {
@@ -42,6 +45,26 @@ export default function JobActions({ job, onChanged, onDeleted, labeled, childre
     }
   }
   const run = () => void act(() => api.triggerJobRun(job.id), 'run started')
+
+  // Run from a step: only on the job's page, and only for a job with a later step to start at.
+  const starts = startSteps(job.steps)
+  const [choosing, setChoosing] = useState(false)
+  const [from, setFrom] = useState('')
+  const fromId = useId()
+  const runFrom = async () => {
+    setBusy(true)
+    setModalError(null)
+    try {
+      await api.triggerJobRun(job.id, Number(from))
+      toast.success(`${job.name}: run started from step ${from}`)
+      setChoosing(false)
+      onChanged()
+    } catch (err) {
+      setModalError(err instanceof Error ? err.message : 'Run failed')
+    } finally {
+      setBusy(false)
+    }
+  }
 
   const confirmDelete = async () => {
     setBusy(true)
@@ -106,6 +129,20 @@ export default function JobActions({ job, onChanged, onDeleted, labeled, childre
           />
         )}
         {labeled && children}
+        {labeled && canOperate && starts.length > 1 && (
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={busy}
+            onClick={() => {
+              setModalError(null)
+              setFrom(String(starts[1].step))
+              setChoosing(true)
+            }}
+          >
+            Run from step…
+          </button>
+        )}
         {labeled && canOperate && (
           <button type="button" className="btn" disabled={busy} onClick={run}>
             <RunIcon />
@@ -113,6 +150,33 @@ export default function JobActions({ job, onChanged, onDeleted, labeled, childre
           </button>
         )}
       </div>
+      {choosing && (
+        <ConfirmDialog
+          title="Run from a step"
+          confirmLabel="Run from this step"
+          danger={false}
+          asForm
+          error={modalError}
+          busy={busy}
+          onConfirm={() => void runFrom()}
+          onCancel={() => setChoosing(false)}
+        >
+          <label className="modal-typed">
+            <span>Start at</span>
+            <Select
+              ariaLabel="Start at"
+              value={from}
+              options={starts.map((s) => ({ value: String(s.step), label: s.label }))}
+              onChange={setFrom}
+              describedBy={`${fromId}-help`}
+            />
+          </label>
+          <FieldHelp
+            id={`${fromId}-help`}
+            text="The steps before it are left out of this run: nothing is loaded again for them. Steps that run side by side start together, so a run starts at the first of them."
+          />
+        </ConfirmDialog>
+      )}
       {confirming && (
         <ConfirmDialog
           title="Delete job"

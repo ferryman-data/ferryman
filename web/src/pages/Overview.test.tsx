@@ -3,11 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { signInAs } from '../test/signIn'
 import { MemoryRouter } from 'react-router-dom'
 import Overview from './Overview'
-import { api, type Connection, type Pipeline, type Run, type RunStats } from '../api/client'
+import { api, type Connection, type Job, type Pipeline, type Run, type RunStats } from '../api/client'
 
 afterEach(() => vi.restoreAllMocks())
 beforeEach(() => {
   signInAs('ADMIN')
+  vi.spyOn(api, 'listJobs').mockResolvedValue([])
 })
 const noStats: RunStats = {
   succeeded_runs: 0,
@@ -104,6 +105,48 @@ describe('Overview metrics', () => {
     await waitFor(() => expect(cell('Connections').querySelector('.n')).toHaveTextContent('2'))
     expect(cell('Connections').querySelector('.sub')).toHaveTextContent('configured')
     expect(document.querySelectorAll('.metric-cards .cell')).toHaveLength(8)
+  })
+
+  it('names the jobs that are failing or waiting on a person, each a link to the run', async () => {
+    vi.spyOn(api, 'listRuns').mockResolvedValue({ items: [run()], total: 1 })
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([])
+    vi.spyOn(api, 'listConnections').mockResolvedValue([])
+    const last = { id: 'r1', status: 'FAILED', queued_at: null, completed_at: null }
+    vi.spyOn(api, 'listJobs').mockResolvedValue([
+      { id: 'j1', name: 'nightly', failing_since: '2026-08-08T10:00:00Z', last_run: last },
+      {
+        id: 'j2',
+        name: 'hourly',
+        last_run: { ...last, id: 'r2', status: 'RUNNING', waiting_since: '2026-08-08T11:00:00Z' },
+      },
+      { id: 'j3', name: 'fine', last_run: { ...last, status: 'SUCCEEDED' } },
+    ] as Job[])
+    render(<Overview />, { wrapper: MemoryRouter })
+    expect(await screen.findByText('2 jobs need attention')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'nightly' })).toHaveAttribute('href', '/jobs/j1/runs/r1')
+    expect(screen.getByRole('link', { name: 'hourly' })).toHaveAttribute('href', '/jobs/j2/runs/r2')
+    expect(screen.queryByRole('link', { name: 'fine' })).toBeNull()
+  })
+
+  it('names a failing job of SQL alone, though nothing else has been set up or run', async () => {
+    vi.spyOn(api, 'listRuns').mockResolvedValue({ items: [], total: 0 })
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([])
+    vi.spyOn(api, 'listConnections').mockResolvedValue([])
+    const last = { id: 'r1', status: 'FAILED', queued_at: null, completed_at: null }
+    vi.spyOn(api, 'listJobs').mockResolvedValue([
+      { id: 'j1', name: 'nightly', failing_since: '2026-08-08T10:00:00Z', last_run: last },
+    ] as Job[])
+    render(<Overview />, { wrapper: MemoryRouter })
+    expect(await screen.findByText('A job needs attention')).toBeInTheDocument()
+    expect(screen.queryByText('Nothing to monitor yet')).toBeNull()
+  })
+
+  it('asks for no jobs of a role that may not view them', async () => {
+    signInAs(['runs:view'])
+    vi.spyOn(api, 'listRuns').mockResolvedValue({ items: [run()], total: 1 })
+    render(<Overview />, { wrapper: MemoryRouter })
+    await waitFor(() => expect(cell('Succeeded').querySelector('.n')).toHaveTextContent('1'))
+    expect(api.listJobs).not.toHaveBeenCalled()
   })
 
   it('leaves the connections card out for a role that may not view connections', async () => {
@@ -236,5 +279,26 @@ describe('Overview follows a run in flight', () => {
 
     await tick(15000)
     expect(list).toHaveBeenCalledTimes(2)
+  })
+
+  it('reads the jobs again while a job run is going, one of SQL alone too', async () => {
+    vi.spyOn(api, 'listRuns').mockResolvedValue({ items: [run()], total: 1 })
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([])
+    const last = { id: 'r1', status: 'RUNNING', queued_at: null, completed_at: null }
+    const job = { id: 'j1', name: 'nightly', last_run: last }
+    const jobs = vi
+      .spyOn(api, 'listJobs')
+      .mockResolvedValueOnce([job] as Job[])
+      .mockResolvedValue([
+        { ...job, failing_since: '2026-08-08T10:00:00Z', last_run: { ...last, status: 'FAILED' } },
+      ] as Job[])
+    render(<Overview />, { wrapper: MemoryRouter })
+    await waitFor(() => expect(jobs).toHaveBeenCalledTimes(1))
+    expect(screen.queryByText('A job needs attention')).toBeNull()
+
+    await tick(3000)
+    expect(await screen.findByText('A job needs attention')).toBeInTheDocument()
+    await tick(15000)
+    expect(jobs).toHaveBeenCalledTimes(2)
   })
 })

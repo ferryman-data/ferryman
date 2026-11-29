@@ -6,7 +6,7 @@ from ferryman.api import audit
 from ferryman.api import connection_access as access
 from ferryman.api import jobs as svc
 from ferryman.api.deps import get_session, require
-from ferryman.api.schemas import JobCreate, JobOut, JobRunOut, JobRunPage, JobUpdate
+from ferryman.api.schemas import JobCreate, JobOut, JobRunOut, JobRunPage, JobRunStart, JobUpdate
 
 router = APIRouter()
 
@@ -115,17 +115,37 @@ def list_job_runs(
 
 
 @router.post("/jobs/{job_id}/runs", response_model=JobRunOut, status_code=201)
-def trigger_job_run(job_id: uuid.UUID, actor=Depends(require("jobs:operate")), db=Depends(get_session)):
+def trigger_job_run(
+    job_id: uuid.UUID,
+    body: JobRunStart | None = None,
+    actor=Depends(require("jobs:operate")),
+    db=Depends(get_session),
+):
     svc.lock_job(db, actor.tenant_id, job_id)
     _require_use(db, actor, svc.connections_of(db, actor.tenant_id, job_id))
-    out = svc.trigger_run(db, actor, job_id)
-    audit.record(db, actor, "job_run.trigger", "job_run", out["id"], None, {"job_id": str(job_id)})
+    from_step = body.from_step if body is not None else None
+    out = svc.trigger_run(db, actor, job_id, from_step)
+    detail = {"job_id": str(job_id)} | ({"from_step": from_step} if from_step is not None else {})
+    audit.record(db, actor, "job_run.trigger", "job_run", out["id"], None, detail)
     return out
 
 
 @router.get("/job-runs/{run_id}", response_model=JobRunOut)
 def get_job_run(run_id: uuid.UUID, actor=Depends(require("jobs:view")), db=Depends(get_session)):
     return svc.get_run(db, actor, run_id)
+
+
+@router.post("/job-runs/{run_id}/retry", response_model=JobRunOut, status_code=201)
+def retry_job_run(run_id: uuid.UUID, actor=Depends(require("jobs:operate")), db=Depends(get_session)):
+    # A new run of the job as it is now, so by the job's steps now, as Run now asks. An unknown
+    # run is the service's 404.
+    job_id = svc.job_of_run(db, actor.tenant_id, run_id)
+    svc.lock_job(db, actor.tenant_id, job_id)
+    _require_use(db, actor, svc.connections_of(db, actor.tenant_id, job_id))
+    out = svc.retry_run(db, actor, run_id)
+    detail = {"job_id": str(job_id), "retry_of": str(run_id), "from_step": out["start_step"]}
+    audit.record(db, actor, "job_run.retry", "job_run", out["id"], None, detail)
+    return out
 
 
 @router.post("/job-runs/{run_id}/cancel", response_model=JobRunOut)

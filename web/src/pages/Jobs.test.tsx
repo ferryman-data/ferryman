@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter } from 'react-router-dom'
 import {
@@ -16,6 +16,7 @@ import { ToastProvider } from '../toast/ToastContext'
 import JobDetail from './JobDetail'
 import JobEdit from './JobEdit'
 import JobNew from './JobNew'
+import JobRunPage from './JobRun'
 import Jobs from './Jobs'
 
 afterEach(() => vi.restoreAllMocks())
@@ -27,7 +28,7 @@ beforeEach(() => {
 const navigate = vi.fn()
 vi.mock('react-router-dom', async (orig) => {
   const actual = await orig<typeof import('react-router-dom')>()
-  return { ...actual, useNavigate: () => navigate, useParams: () => ({ id: 'j1' }) }
+  return { ...actual, useNavigate: () => navigate, useParams: () => ({ id: 'j1', runId: 'r1' }) }
 })
 
 const wrap = (ui: React.ReactElement) =>
@@ -271,110 +272,116 @@ describe("A job's page", () => {
     expect(items[1]).toHaveTextContent('starts with step 1')
   })
 
-  it('warns that a step whose pipeline is paused will fail the job', async () => {
+  it('warns that a step whose pipeline is disabled will fail the job', async () => {
+    stub({
+      steps: [{ kind: 'PIPELINE', pipeline_id: 'p1', pipeline_name: 'orders', pipeline_status: 'DISABLED' }],
+    })
+    wrap(<JobDetail />)
+    expect(await screen.findByText("A step's pipeline is disabled")).toBeInTheDocument()
+  })
+
+  it('says a run waits at a paused pipeline', async () => {
     stub({
       steps: [{ kind: 'PIPELINE', pipeline_id: 'p1', pipeline_name: 'orders', pipeline_status: 'PAUSED' }],
     })
     wrap(<JobDetail />)
-    expect(await screen.findByText("A step's pipeline is not active")).toBeInTheDocument()
-  })
-
-  it('says a run waits at a paused pipeline that runs beside another step', async () => {
-    const steps = job().steps
-    stub({ steps: [steps[1], { ...steps[0], pipeline_status: 'PAUSED', with_previous: true }] })
-    wrap(<JobDetail />)
     expect(await screen.findByText("A step's pipeline is paused")).toBeInTheDocument()
     expect(screen.getByText(/orders: a run of this job waits there/)).toBeInTheDocument()
-    expect(screen.queryByText("A step's pipeline is not active")).toBeNull()
+    expect(screen.queryByText("A step's pipeline is disabled")).toBeNull()
   })
 
-  it("opens a run to each step's attempts and the error that stopped it", async () => {
+  it('lists its runs, each a link to its own page', async () => {
     stub()
     const { container } = wrap(<JobDetail />)
-    const toggle = await screen.findByRole('button', { name: 'Failed', expanded: false })
-    expect(toggle.closest('tr')).toHaveTextContent('Step 2 (refresh) failed after 1 attempt')
+    const link = await screen.findByRole('link', { name: /Aug 8/ })
+    expect(link).toHaveAttribute('href', '/jobs/j1/runs/r1')
+    expect(link.closest('tr')).toHaveTextContent('Failed')
+    expect(link.closest('tr')).toHaveTextContent('Step 2 (refresh) failed after 1 attempt')
     expectCardLabels(container.querySelector('table')!)
-    fireEvent.click(toggle)
-    const detail = container.querySelector('#job-run-r1')!
-    const steps = within(detail as HTMLElement).getAllByRole('listitem')
-    expect(steps[0]).toHaveTextContent('Succeeded')
-    expect(within(steps[0]).getByRole('link', { name: 'Its runs' })).toHaveAttribute(
-      'href',
-      '/runs?pipeline=p1',
-    )
-    expect(steps[1]).toHaveTextContent('Error')
-    expect(steps[1]).toHaveTextContent('relation "daily" does not exist')
-    // Ended: nothing to cancel.
-    expect(within(detail as HTMLElement).queryByRole('button', { name: 'Cancel run' })).toBeNull()
+    fireEvent.click(link.closest('tr')!.querySelector('td.reason')!)
+    expect(navigate).toHaveBeenCalledWith('/jobs/j1/runs/r1')
   })
 
-  it('says which step a running run is on, and cancels it after a confirmation', async () => {
-    const running = jobRun({ status: 'RUNNING', current_step: 1, completed_at: null, error_message: null })
-    running.steps[0] = { ...running.steps[0], status: 'RUNNING' }
-    running.steps[1] = { ...running.steps[1], status: 'PENDING', attempts: [] }
-    stub({}, [running])
-    const cancel = vi.spyOn(api, 'cancelJobRun').mockResolvedValue(jobRun({ status: 'CANCELED' }))
-    wrap(<JobDetail />)
-    const toggle = await screen.findByRole('button', { name: 'Running', expanded: false })
-    expect(toggle.closest('tr')).toHaveTextContent('Step 1 of 2: orders')
-    fireEvent.click(toggle)
-    expect(screen.getByText('Waiting')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel run' }))
-    expect(cancel).not.toHaveBeenCalled()
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel this run' }))
-    await waitFor(() => expect(cancel).toHaveBeenCalledWith('r1'))
-  })
-
-  it("offers Cancel by the run's own connections, whatever the job's are now", async () => {
-    const running = (usable: boolean) =>
-      jobRun({ status: 'RUNNING', current_step: 1, completed_at: null, error_message: null, usable })
-    stub({ usable: false }, [running(true)])
-    const { unmount } = wrap(<JobDetail />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Running', expanded: false }))
-    expect(screen.getByRole('button', { name: 'Cancel run' })).toBeInTheDocument()
-    unmount()
-    stub({ usable: true }, [running(false)])
-    wrap(<JobDetail />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Running', expanded: false }))
-    expect(screen.queryByRole('button', { name: 'Cancel run' })).toBeNull()
-  })
-
-  it('says what a held step waits on', async () => {
-    const base = jobRun()
-    const held = jobRun({
+  it('marks a run that is a retry, and one that waits on a person', async () => {
+    const waiting = jobRun({
+      id: 'r2',
       status: 'RUNNING',
-      current_step: 0,
+      current_step: 2,
       completed_at: null,
       error_message: null,
-      steps: [
-        { ...base.steps[0], status: 'PENDING', waiting_on: 'Connection app is paused', attempts: [] },
-        base.steps[1],
-      ],
+      retry_of: 'r1',
+      start_step: 2,
+      waiting_since: '2026-08-08T11:00:00Z',
     })
-    stub({}, [held])
-    const { container } = wrap(<JobDetail />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Running', expanded: false }))
-    const steps = within(container.querySelector('#job-run-r1') as HTMLElement).getAllByRole('listitem')
-    expect(steps[0]).toHaveTextContent('Waiting: Connection app is paused')
+    stub({}, [waiting, jobRun()])
+    wrap(<JobDetail />)
+    const row = (await screen.findAllByRole('link', { name: /Aug 8/ }))[0].closest('tr')!
+    expect(row).toHaveTextContent('Waiting')
+    expect(row).toHaveTextContent('a retry, from step 2')
   })
 
-  it('says an error is kept from someone who may not use its connection', async () => {
-    const base = jobRun()
-    const kept = jobRun({
-      steps: [
-        base.steps[0],
+  it('draws its steps as the groups they run in', async () => {
+    const steps = job().steps
+    stub({ steps: [steps[0], { ...steps[1], with_previous: true }, { ...steps[1], name: 'publish' }] })
+    wrap(<JobDetail />)
+    const flow = await screen.findByRole('list', { name: "The job's steps, in the order they run" })
+    const groups = Array.from(flow.children) as HTMLElement[]
+    expect(groups).toHaveLength(2)
+    expect(groups[0]).toHaveTextContent('Steps 1 and 2, together')
+    expect(within(groups[0]).getByRole('link', { name: 'orders' })).toHaveAttribute('href', '/pipelines/p1')
+    expect(groups[0]).toHaveTextContent('SQL on warehouse')
+    expect(groups[1]).toHaveTextContent('Step 3')
+    expect(groups[1]).toHaveTextContent('publish')
+  })
+
+  it('says how its last run went, what it usually takes and how its latest runs ended', async () => {
+    stub({
+      failing_since: '2026-08-08T10:01:00Z',
+      recent_runs: [
         {
-          ...base.steps[1],
-          attempts: [{ ...base.steps[1].attempts[0], error_message: null, error_hidden: true }],
+          id: 'r1',
+          status: 'FAILED',
+          queued_at: '2026-08-08T10:00:00Z',
+          completed_at: '2026-08-08T10:01:00Z',
+        },
+        {
+          id: 'r0',
+          status: 'SUCCEEDED',
+          queued_at: '2026-08-08T09:00:00Z',
+          completed_at: '2026-08-08T09:02:00Z',
+        },
+        {
+          id: 'q9',
+          status: 'SUCCEEDED',
+          queued_at: '2026-08-08T08:00:00Z',
+          completed_at: '2026-08-08T08:04:00Z',
         },
       ],
     })
-    stub({}, [kept])
-    const { container } = wrap(<JobDetail />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Failed', expanded: false }))
-    const steps = within(container.querySelector('#job-run-r1') as HTMLElement).getAllByRole('listitem')
-    expect(steps[1]).toHaveTextContent('Its error is shown only to someone who may use warehouse.')
-    expect(steps[1]).not.toHaveTextContent('does not exist')
+    wrap(<JobDetail />)
+    expect(await screen.findByText('2 of the last 3 succeeded')).toBeInTheDocument()
+    expect(screen.getByText('3m 0s')).toBeInTheDocument()
+    expect(screen.getByText(/failing since/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /^started / })).toHaveAttribute('href', '/jobs/j1/runs/r1')
+  })
+
+  it('runs from a chosen step, offering only a step that starts its group', async () => {
+    stub()
+    const trigger = vi.spyOn(api, 'triggerJobRun').mockResolvedValue(jobRun())
+    wrap(<JobDetail />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Run from step…' }))
+    const dialog = screen.getByRole('dialog')
+    expect(within(dialog).getByRole('combobox', { name: 'Start at' })).toHaveTextContent('Step 2: refresh')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Run from this step' }))
+    await waitFor(() => expect(trigger).toHaveBeenCalledWith('j1', 2))
+  })
+
+  it('offers no step to run from when every step runs together', async () => {
+    const steps = job().steps
+    stub({ steps: [steps[0], { ...steps[1], with_previous: true }] })
+    wrap(<JobDetail />)
+    await screen.findByRole('button', { name: 'Run now' })
+    expect(screen.queryByRole('button', { name: 'Run from step…' })).toBeNull()
   })
 
   it('shows a job that could not be read as an error, under its section', async () => {
@@ -545,5 +552,225 @@ describe('The job form', () => {
     expect(screen.getByRole('switch', { name: 'Run step 2 beside step 1' })).toBeEnabled()
     // Nothing its permissions don't imply is asked for.
     expect(connections).not.toHaveBeenCalled()
+  })
+})
+
+describe("A job run's page", () => {
+  function stub(run: JobRun, over: Partial<Job> = {}) {
+    vi.spyOn(api, 'getJob').mockResolvedValue(job(over))
+    return vi.spyOn(api, 'getJobRun').mockResolvedValue(run)
+  }
+
+  it("shows each step's attempts, the rows it moved and the error that stopped it", async () => {
+    const run = jobRun()
+    run.steps[0].attempts[0] = { ...run.steps[0].attempts[0], rows_read: 1200, rows_written: 1180 }
+    run.steps[0] = {
+      ...run.steps[0],
+      reads_from: { namespace: 'src', table: 'orders' },
+      writes_to: { namespace: 'dst', table: 'orders' },
+    }
+    stub(run)
+    wrap(<JobRunPage />)
+    const steps = within(await screen.findByRole('list', { name: 'Steps' })).getAllByRole('listitem')
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/Jobs\s*\/\s*nightly\s*\/\s*Run of/)
+    expect(steps[0]).toHaveTextContent('Succeeded')
+    expect(steps[0]).toHaveTextContent('src.orders to dst.orders')
+    expect(steps[0]).toHaveTextContent('1,200 rows read, 1,180 rows written')
+    expect(within(steps[0]).getByRole('link', { name: 'Its run' })).toHaveAttribute(
+      'href',
+      '/runs?job_run=r1&pipeline=p1',
+    )
+    expect(steps[1]).toHaveTextContent('Error')
+    expect(steps[1]).toHaveTextContent('relation "daily" does not exist')
+    // Ended, and the server offers no retry: nothing to cancel or retry.
+    expect(screen.queryByRole('button', { name: 'Cancel run' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Retry/ })).toBeNull()
+    const flow = screen.getByRole('list', { name: "This run's steps, in the order they run" })
+    expect(flow).toHaveTextContent('1,200 rows read')
+  })
+
+  it("sums a capped step's parts on its flow card, each part still listed with its own rows", async () => {
+    const run = jobRun()
+    const part = run.steps[0].attempts[0]
+    run.steps[0].attempts = [
+      { ...part, run_id: 'a', rows_read: 4 },
+      { ...part, run_id: 'b', rows_read: 4 },
+      { ...part, run_id: 'c', rows_read: 2 },
+    ]
+    stub(run)
+    wrap(<JobRunPage />)
+    const flow = await screen.findByRole('list', { name: "This run's steps, in the order they run" })
+    expect(flow).toHaveTextContent('10 rows read')
+  })
+
+  it('says which step a running run is on, and cancels it after a confirmation', async () => {
+    const running = jobRun({ status: 'RUNNING', current_step: 1, completed_at: null, error_message: null })
+    running.steps[0] = { ...running.steps[0], status: 'RUNNING' }
+    running.steps[1] = { ...running.steps[1], status: 'PENDING', attempts: [] }
+    stub(running)
+    const cancel = vi.spyOn(api, 'cancelJobRun').mockResolvedValue(jobRun({ status: 'CANCELED' }))
+    wrap(<JobRunPage />)
+    expect(await screen.findByText('Step 1 of 2: orders')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel run' }))
+    expect(cancel).not.toHaveBeenCalled()
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel this run' }))
+    await waitFor(() => expect(cancel).toHaveBeenCalledWith('r1'))
+    expect(await screen.findByText('Canceled')).toBeInTheDocument()
+  })
+
+  it("offers Cancel by the run's own connections, whatever the job's are now", async () => {
+    const running = (usable: boolean) =>
+      jobRun({ status: 'RUNNING', current_step: 1, completed_at: null, error_message: null, usable })
+    stub(running(true), { usable: false })
+    const { unmount } = wrap(<JobRunPage />)
+    expect(await screen.findByRole('button', { name: 'Cancel run' })).toBeInTheDocument()
+    unmount()
+    stub(running(false), { usable: true })
+    wrap(<JobRunPage />)
+    await screen.findByRole('list', { name: 'Steps' })
+    expect(screen.queryByRole('button', { name: 'Cancel run' })).toBeNull()
+  })
+
+  it('retries from the failed step when the server offers it, and goes to the new run', async () => {
+    stub(jobRun({ can_retry: true, retry_step: 2 }))
+    const retry = vi.spyOn(api, 'retryJobRun').mockResolvedValue(jobRun({ id: 'r2', retry_of: 'r1' }))
+    wrap(<JobRunPage />)
+    expect(await screen.findByText(/It begins at\s+step 2/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Retry from failed step' }))
+    await waitFor(() => expect(retry).toHaveBeenCalledWith('r1'))
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/jobs/j1/runs/r2'))
+  })
+
+  it("names the step the server would retry from, whatever the steps' statuses suggest", async () => {
+    // Canceled between a capped step's parts: its last part succeeded, and it still owes one.
+    const canceled = jobRun({ status: 'CANCELED', can_retry: true, retry_step: 1 })
+    canceled.steps[0] = { ...canceled.steps[0], status: 'SUCCEEDED' }
+    canceled.steps[1] = { ...canceled.steps[1], status: 'NOT_RUN', attempts: [] }
+    stub(canceled)
+    wrap(<JobRunPage />)
+    expect(await screen.findByRole('button', { name: 'Retry from step 1' })).toBeInTheDocument()
+    expect(screen.getByText(/It begins at\s+step 1/)).toBeInTheDocument()
+  })
+
+  it('offers no retry until the job has answered, nor when it could not be read', async () => {
+    vi.spyOn(api, 'getJobRun').mockResolvedValue(jobRun({ can_retry: true, retry_step: 2 }))
+    let answer: (j: Job) => void = () => {}
+    vi.spyOn(api, 'getJob').mockReturnValue(new Promise<Job>((resolve) => (answer = resolve)))
+    const { unmount } = wrap(<JobRunPage />)
+    await screen.findByRole('list', { name: 'Steps' })
+    expect(screen.queryByRole('button', { name: /^Retry/ })).toBeNull()
+    answer(job())
+    expect(await screen.findByRole('button', { name: 'Retry from failed step' })).toBeInTheDocument()
+    unmount()
+    vi.spyOn(api, 'getJob').mockRejectedValue(new Error('Job not found'))
+    wrap(<JobRunPage />)
+    await screen.findByRole('list', { name: 'Steps' })
+    await screen.findByRole('alert')
+    expect(screen.queryByRole('button', { name: /^Retry/ })).toBeNull()
+  })
+
+  it('keeps a canceled run canceled when a poll asked before the cancel answers after it', async () => {
+    const running = jobRun({ status: 'RUNNING', current_step: 1, completed_at: null, error_message: null })
+    running.steps[0] = { ...running.steps[0], status: 'RUNNING' }
+    running.steps[1] = { ...running.steps[1], status: 'PENDING', attempts: [] }
+    let late: (r: JobRun) => void = () => {}
+    const get = stub(running)
+    vi.spyOn(api, 'cancelJobRun').mockResolvedValue(jobRun({ status: 'CANCELED' }))
+    wrap(<JobRunPage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel run' }))
+    // A read still out when the cancel is confirmed.
+    get.mockReturnValue(new Promise<JobRun>((resolve) => (late = resolve)))
+    const calls = get.mock.calls.length
+    act(() => void document.dispatchEvent(new Event('visibilitychange')))
+    expect(get.mock.calls.length).toBe(calls + 1)
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel this run' }))
+    expect(await screen.findByText('Canceled')).toBeInTheDocument()
+    await act(async () => late(running))
+    expect(screen.getByText('Canceled')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Cancel run' })).toBeNull()
+  })
+
+  it("offers a retry by the job's connections, since a retry runs the job as it is now", async () => {
+    stub(jobRun({ can_retry: true }), { usable: false })
+    wrap(<JobRunPage />)
+    await screen.findByRole('list', { name: 'Steps' })
+    await waitFor(() => expect(api.getJob).toHaveBeenCalled())
+    expect(screen.queryByRole('button', { name: /^Retry/ })).toBeNull()
+  })
+
+  it('says where a retry began and which run it retries, and which steps it left out', async () => {
+    const base = jobRun()
+    stub(
+      jobRun({
+        id: 'r2',
+        status: 'SUCCEEDED',
+        error_message: null,
+        retry_of: 'r1',
+        start_step: 2,
+        steps: [
+          { ...base.steps[0], status: 'SKIPPED', attempts: [] },
+          { ...base.steps[1], status: 'SUCCEEDED' },
+        ],
+      }),
+    )
+    wrap(<JobRunPage />)
+    expect(await screen.findByRole('link', { name: 'an earlier run' })).toHaveAttribute(
+      'href',
+      '/jobs/j1/runs/r1',
+    )
+    const steps = within(screen.getByRole('list', { name: 'Steps' })).getAllByRole('listitem')
+    expect(steps[0]).toHaveTextContent('Left out')
+    expect(screen.getByText('1 of 2 succeeded')).toBeInTheDocument()
+    // The heading counts what succeeded too, never the step left out.
+    expect(screen.getByText('1 step succeeded')).toBeInTheDocument()
+  })
+
+  it('says what a held step waits on, and since when the run has waited', async () => {
+    const base = jobRun()
+    stub(
+      jobRun({
+        status: 'RUNNING',
+        current_step: 1,
+        completed_at: null,
+        error_message: null,
+        waiting_since: '2026-08-08T10:00:00Z',
+        steps: [
+          { ...base.steps[0], status: 'PENDING', waiting_on: 'Connection app is paused', attempts: [] },
+          { ...base.steps[1], status: 'PENDING', attempts: [] },
+        ],
+      }),
+    )
+    wrap(<JobRunPage />)
+    const steps = within(await screen.findByRole('list', { name: 'Steps' })).getAllByRole('listitem')
+    expect(steps[0]).toHaveTextContent('Waiting: Connection app is paused')
+    expect(screen.getByText(/^Waiting since/)).toBeInTheDocument()
+    expect(screen.getByText(/orders: Connection app is paused/)).toBeInTheDocument()
+  })
+
+  it('says an error is kept from someone who may not use its connection', async () => {
+    const base = jobRun()
+    stub(
+      jobRun({
+        steps: [
+          base.steps[0],
+          {
+            ...base.steps[1],
+            attempts: [{ ...base.steps[1].attempts[0], error_message: null, error_hidden: true }],
+          },
+        ],
+      }),
+    )
+    wrap(<JobRunPage />)
+    const steps = within(await screen.findByRole('list', { name: 'Steps' })).getAllByRole('listitem')
+    expect(steps[1]).toHaveTextContent('Its error is shown only to someone who may use warehouse.')
+    expect(steps[1]).not.toHaveTextContent('does not exist')
+  })
+
+  it('shows a run that could not be read as an error, under its section', async () => {
+    vi.spyOn(api, 'getJob').mockRejectedValue(new Error('Job not found'))
+    vi.spyOn(api, 'getJobRun').mockRejectedValue(new Error('Job run not found'))
+    wrap(<JobRunPage />)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Job run not found')
+    expect(screen.getByRole('link', { name: 'Jobs' })).toHaveAttribute('href', '/jobs')
   })
 })

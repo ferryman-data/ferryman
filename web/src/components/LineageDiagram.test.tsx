@@ -1,9 +1,12 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { FlowPipeline } from '../api/client'
 import { connectionLineage, tableLineage, type Lineage } from '../lib/dataFlow'
+import { signInAs } from '../test/signIn'
 import LineageDiagram from './LineageDiagram'
+
+beforeEach(() => signInAs('ADMIN'))
 
 const pipe = (over: Partial<FlowPipeline> & { id: string }): FlowPipeline => ({
   name: over.id,
@@ -80,6 +83,18 @@ describe('LineageDiagram', () => {
     // The whole card opens it.
     fireEvent.click(figure)
     expect(screen.getByRole('heading', { name: 'Pipeline page' })).toBeInTheDocument()
+  })
+
+  it('names the job that runs a pipeline, a link for someone who may view jobs', () => {
+    const inJob = [pipe({ id: 'orders', job: { id: 'j1', name: 'nightly' } }), pipe({ id: 'refunds' })]
+    draw(tableLineage(inJob, 'wh'), ['Tables read', 'Pipelines', 'Tables written'])
+    expect(screen.getByRole('link', { name: 'nightly' })).toHaveAttribute('href', '/jobs/j1')
+    expect(screen.getAllByText(/in job/)).toHaveLength(1)
+    cleanup()
+    signInAs(['pipelines:view', 'runs:view'])
+    draw(tableLineage(inJob, 'wh'), ['Tables read', 'Pipelines', 'Tables written'])
+    expect(screen.getByText('in job nightly')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'nightly' })).toBeNull()
   })
 
   it('shows tables as text: neither a link nor a button', () => {

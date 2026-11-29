@@ -257,8 +257,8 @@ function RunRows({
                     <>
                       {' · a step of '}
                       {r.job && can('jobs:view') ? (
-                        <Link to={`/jobs/${r.job.id}`} className="link">
-                          the job {r.job.name}
+                        <Link to={`/jobs/${r.job.id}/runs/${r.job_run_id}`} className="link">
+                          a run of the job {r.job.name}
                         </Link>
                       ) : (
                         `the job ${r.job?.name ?? 'since deleted'}`

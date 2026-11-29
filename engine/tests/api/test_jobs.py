@@ -1,4 +1,5 @@
 import uuid
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -7,6 +8,7 @@ from fastapi import HTTPException
 from sqlalchemy.orm import Session
 from tests.api.conftest import login
 
+from ferryman import jobs
 from ferryman.api import jobs as svc
 from ferryman.db.base import Base
 from ferryman.db.models.audit import AuditEvent
@@ -16,6 +18,7 @@ from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.tenant import Tenant
 from ferryman.enums import (
+    CancelCause,
     ConnectionStatus,
     DeleteStrategy,
     JobRunStatus,
@@ -38,6 +41,7 @@ _ROUTES = [
     ("GET", "/jobs/{id}/runs"),
     ("POST", "/jobs/{id}/runs"),
     ("GET", "/job-runs/{id}"),
+    ("POST", "/job-runs/{id}/retry"),
     ("POST", "/job-runs/{id}/cancel"),
 ]
 
@@ -138,7 +142,9 @@ def test_a_job_is_created_with_its_steps_in_order(client, user, seeded):
     assert job["steps"][2]["max_retries"] == 0
     assert job["last_run"] is None and job["next_run_at"] is None
     assert job["usable"] is True
-    assert client.get("/jobs").json() == [job]
+    # A job's own page gets its latest runs with it; the list leaves them out.
+    assert job["recent_runs"] == []
+    assert client.get("/jobs").json() == [{**job, "recent_runs": None}]
     assert client.get(f"/jobs/{job['id']}").json() == job
 
 
@@ -789,3 +795,283 @@ def test_steps_side_by_side_share_how_the_run_ended_once_their_attempts_are_purg
 
     steps = client.get(f"/job-runs/{run['id']}").json()["steps"]
     assert [step["status"] for step in steps] == ["FAILED", "FAILED", "NOT_RUN"]
+
+
+def test_run_now_is_refused_while_a_job_is_about_to_run_the_pipeline(client, user, seeded):
+    login(client, user)
+    job = _create(client, seeded)
+    client.post(f"/jobs/{job['id']}/runs")
+    refused = client.post(f"/pipelines/{seeded['orders']}/runs")
+    assert refused.status_code == 409
+    assert refused.json()["detail"] == (
+        "The job 'nightly' is about to run this pipeline. Cancel that job run to run the pipeline by hand."
+    )
+
+
+def test_pausing_a_pipeline_holds_the_retry_its_job_run_was_waiting_for(client, user, seeded, api_engine):
+    login(client, user)
+    job = _create(client, seeded)
+    run = client.post(f"/jobs/{job['id']}/runs").json()
+    with Session(api_engine) as s:
+        s.get(Pipeline, uuid.UUID(seeded["orders"])).max_retries = 1
+        step = s.scalars(sa.select(PipelineRun).where(PipelineRun.job_run_id == uuid.UUID(run["id"]))).one()
+        step.status, step.completed_at = RunStatus.FAILED, datetime.now(timezone.utc)
+        s.commit()
+        jobs.advance(s, uuid.UUID(run["id"]))
+        s.commit()
+
+    assert client.post(f"/pipelines/{seeded['orders']}/pause").status_code == 200
+    with Session(api_engine) as s:
+        retry = s.scalars(sa.select(PipelineRun).where(PipelineRun.attempt == 2)).one()
+        assert (retry.status, retry.cancel_cause) == (RunStatus.CANCELED, CancelCause.PAUSE)
+        jobs.advance(s, uuid.UUID(run["id"]))
+        s.commit()
+
+    after = client.get(f"/job-runs/{run['id']}").json()
+    assert (after["status"], after["steps"][0]["waiting_on"]) == ("RUNNING", "Its pipeline is paused")
+
+
+def test_a_job_run_waiting_on_a_paused_pipeline_says_since_when(client, user, seeded, api_engine):
+    login(client, user)
+    job = _create(client, seeded)
+    with Session(api_engine) as s:
+        s.get(Pipeline, uuid.UUID(seeded["orders"])).status = PipelineStatus.PAUSED
+        s.commit()
+    run = client.post(f"/jobs/{job['id']}/runs").json()
+    assert run["status"] == "RUNNING"
+    assert run["waiting_since"] is not None
+    assert run["steps"][0]["waiting_on"] == "Its pipeline is paused"
+    assert client.get(f"/jobs/{job['id']}").json()["last_run"]["waiting_since"] == run["waiting_since"]
+
+
+def _fail_at(api_engine, run, pipeline_id):
+    # The run ended FAILED on that pipeline's step, the steps before it done, as the scheduler
+    # leaves it.
+    with Session(api_engine) as s:
+        row = s.get(JobRun, uuid.UUID(run["id"]))
+        at = next(i for i, step in enumerate(row.steps) if step.get("pipeline_id") == pipeline_id)
+        while row.steps[at]["with_previous"]:
+            at -= 1
+        row.position = at
+        for attempt in s.scalars(sa.select(PipelineRun).where(PipelineRun.job_run_id == row.id)):
+            failed = str(attempt.pipeline_id) == pipeline_id
+            attempt.status = RunStatus.FAILED if failed else RunStatus.SUCCEEDED
+            attempt.attempt = 4 if failed else 1
+        row.status = JobRunStatus.FAILED
+        row.error_message = "Step failed"
+        s.commit()
+
+
+def test_a_run_from_a_step_leaves_out_the_steps_before_it(client, user, seeded, api_engine):
+    login(client, user)
+    job = _create(client, seeded)
+
+    r = client.post(f"/jobs/{job['id']}/runs", json={"from_step": 2})
+    assert r.status_code == 201, r.text
+    run = r.json()
+    assert (run["start_step"], run["current_step"], run["retry_of"]) == (2, 2, None)
+    assert [s["status"] for s in run["steps"]] == ["SKIPPED", "QUEUED", "PENDING"]
+    with Session(api_engine) as s:
+        assert [str(p) for p in s.scalars(sa.select(PipelineRun.pipeline_id))] == [seeded["customers"]]
+        event = s.scalars(sa.select(AuditEvent).where(AuditEvent.action == "job_run.trigger")).one()
+        assert event.detail == {"job_id": job["id"], "from_step": 2}
+
+
+def test_a_run_starts_only_from_a_step_the_job_has_that_starts_its_group(client, user, seeded):
+    login(client, user)
+    job = _create(client, seeded, steps=_beside(seeded))
+
+    assert client.post(f"/jobs/{job['id']}/runs", json={"from_step": 4}).status_code == 400
+    beside = client.post(f"/jobs/{job['id']}/runs", json={"from_step": 2})
+    assert beside.status_code == 400
+    assert "beside the step before it" in beside.json()["detail"]
+    assert client.post(f"/jobs/{job['id']}/runs", json={"from_step": 0}).status_code == 422
+    assert client.get(f"/jobs/{job['id']}/runs").json()["total"] == 0
+
+
+def test_a_failed_run_is_retried_from_the_step_it_stopped_at(client, user, seeded, api_engine):
+    login(client, user)
+    job = _create(client, seeded)
+    run = client.post(f"/jobs/{job['id']}/runs").json()
+    assert run["can_retry"] is False
+    assert run["retry_step"] is None
+    assert client.post(f"/job-runs/{run['id']}/retry").status_code == 409
+    with Session(api_engine) as s:
+        s.add(
+            PipelineRun(
+                tenant_id=s.get(JobRun, uuid.UUID(run["id"])).tenant_id,
+                pipeline_id=uuid.UUID(seeded["customers"]),
+                job_run_id=uuid.UUID(run["id"]),
+                status=RunStatus.QUEUED,
+                attempt=1,
+            )
+        )
+        s.commit()
+    _fail_at(api_engine, run, seeded["customers"])
+    failed = client.get(f"/job-runs/{run['id']}").json()
+    assert failed["can_retry"] is True
+
+    r = client.post(f"/job-runs/{run['id']}/retry")
+    # The step the page was told a retry begins at is the one it began at.
+    assert failed["retry_step"] == r.json()["start_step"]
+    assert r.status_code == 201, r.text
+    again = r.json()
+    assert again["id"] != run["id"]
+    assert (again["retry_of"], again["start_step"], again["current_step"]) == (run["id"], 2, 2)
+    assert [s["status"] for s in again["steps"]] == ["SKIPPED", "QUEUED", "PENDING"]
+    assert again["steps"][1]["attempts"][0]["attempt"] == 1
+    # The run it retried is no longer the job's latest.
+    assert client.get(f"/job-runs/{run['id']}").json()["can_retry"] is False
+    with Session(api_engine) as s:
+        event = s.scalars(sa.select(AuditEvent).where(AuditEvent.action == "job_run.retry")).one()
+        assert event.detail == {"job_id": job["id"], "retry_of": run["id"], "from_step": 2}
+
+
+def test_a_retry_leaves_out_the_steps_beside_the_failed_one_that_had_finished(client, user, seeded, api_engine):
+    login(client, user)
+    job = _create(client, seeded, steps=_beside(seeded))
+    run = client.post(f"/jobs/{job['id']}/runs").json()
+    with Session(api_engine) as s:
+        s.execute(sa.update(SqlStepRun).values(status=RunStatus.SUCCEEDED))
+        s.commit()
+    _fail_at(api_engine, run, seeded["customers"])
+
+    again = client.post(f"/job-runs/{run['id']}/retry").json()
+    assert again["start_step"] == 1
+    assert [s["status"] for s in again["steps"]] == ["SKIPPED", "QUEUED", "SKIPPED"]
+    with Session(api_engine) as s:
+        assert s.scalar(sa.select(sa.func.count()).select_from(SqlStepRun)) == 1
+
+    # A retry of the retry still leaves them out.
+    client.post(f"/job-runs/{again['id']}/cancel")
+    third = client.post(f"/job-runs/{again['id']}/retry").json()
+    assert [s["status"] for s in third["steps"]] == ["SKIPPED", "QUEUED", "SKIPPED"]
+
+
+def test_a_retry_runs_the_jobs_sql_as_it_is_now(client, user, seeded, api_engine):
+    login(client, user)
+    job = client.post("/jobs", json={"name": "sql", "steps": [_sql(seeded, "SELEC 1")]}).json()
+    run = client.post(f"/jobs/{job['id']}/runs").json()
+    client.post(f"/job-runs/{run['id']}/cancel")
+    assert client.patch(f"/jobs/{job['id']}", json={"steps": [_sql(seeded, "SELECT 1")]}).status_code == 200
+
+    again = client.post(f"/job-runs/{run['id']}/retry").json()
+    assert again["steps"][0]["statement"] == "SELECT 1"
+    assert client.get(f"/job-runs/{run['id']}").json()["steps"][0]["statement"] == "SELEC 1"
+
+
+def test_a_run_is_not_retried_once_the_jobs_steps_are_other_steps(client, user, seeded):
+    login(client, user)
+    job = _create(client, seeded)
+    run = client.post(f"/jobs/{job['id']}/runs").json()
+    client.post(f"/job-runs/{run['id']}/cancel")
+    steps = _body(seeded)["steps"]
+    assert client.patch(f"/jobs/{job['id']}", json={"steps": [steps[1], steps[0], steps[2]]}).status_code == 200
+
+    assert client.get(f"/job-runs/{run['id']}").json()["can_retry"] is False
+    refused = client.post(f"/job-runs/{run['id']}/retry")
+    assert refused.status_code == 409
+    assert "steps have changed" in refused.json()["detail"]
+
+
+def test_a_run_is_not_retried_once_two_sql_steps_have_changed_places(client, user, seeded):
+    # Both are SQL with no pipeline: only their names tell them apart, and a retry at the old
+    # position would run the one that had succeeded.
+    login(client, user)
+    steps = [_sql(seeded, "SELECT 1", name="first"), _sql(seeded, "SELECT 2", name="second")]
+    job = client.post("/jobs", json={"name": "sql", "steps": steps}).json()
+    run = client.post(f"/jobs/{job['id']}/runs").json()
+    client.post(f"/job-runs/{run['id']}/cancel")
+    assert client.patch(f"/jobs/{job['id']}", json={"steps": steps[::-1]}).status_code == 200
+
+    assert client.get(f"/job-runs/{run['id']}").json()["can_retry"] is False
+    assert client.post(f"/job-runs/{run['id']}/retry").status_code == 409
+
+
+def test_a_run_is_not_retried_while_two_sql_steps_share_a_name(client, user, seeded):
+    login(client, user)
+    steps = [_sql(seeded, "SELECT 1"), _sql(seeded, "SELECT 2")]
+    job = client.post("/jobs", json={"name": "sql", "steps": steps}).json()
+    run = client.post(f"/jobs/{job['id']}/runs").json()
+    client.post(f"/job-runs/{run['id']}/cancel")
+    assert client.patch(f"/jobs/{job['id']}", json={"steps": steps[::-1]}).status_code == 200
+
+    assert client.get(f"/job-runs/{run['id']}").json()["can_retry"] is False
+    assert client.post(f"/job-runs/{run['id']}/retry").status_code == 409
+
+
+def test_a_step_left_out_of_a_retry_waits_on_nothing(client, user, seeded, api_engine):
+    login(client, user)
+    job = _create(client, seeded, steps=_beside(seeded))
+    run = client.post(f"/jobs/{job['id']}/runs").json()
+    with Session(api_engine) as s:
+        s.execute(sa.update(SqlStepRun).values(status=RunStatus.SUCCEEDED))
+        s.commit()
+    _fail_at(api_engine, run, seeded["customers"])
+    again = client.post(f"/job-runs/{run['id']}/retry").json()
+    with Session(api_engine) as s:
+        s.execute(
+            sa.update(Pipeline).where(Pipeline.id == uuid.UUID(seeded["orders"])).values(status=PipelineStatus.PAUSED)
+        )
+        s.commit()
+
+    steps = client.get(f"/job-runs/{again['id']}").json()["steps"]
+    assert [(s["status"], s["waiting_on"]) for s in steps if s["status"] == "SKIPPED"] == [("SKIPPED", None)] * 2
+
+
+def test_only_a_jobs_latest_run_is_retried(client, user, seeded):
+    login(client, user)
+    job = _create(client, seeded)
+    first = client.post(f"/jobs/{job['id']}/runs").json()
+    client.post(f"/job-runs/{first['id']}/cancel")
+    second = client.post(f"/jobs/{job['id']}/runs").json()
+    client.post(f"/job-runs/{second['id']}/cancel")
+
+    refused = client.post(f"/job-runs/{first['id']}/retry")
+    assert refused.status_code == 409
+    assert "has run since" in refused.json()["detail"]
+    assert client.post(f"/job-runs/{uuid.uuid4()}/retry").status_code == 404
+
+
+def test_a_retry_needs_the_connections_the_job_acts_through(new_client, user, member, seeded, api_engine):
+    admin = new_client()
+    login(admin, user)
+    job = _create(admin, seeded)
+    run = admin.post(f"/jobs/{job['id']}/runs").json()
+    admin.post(f"/job-runs/{run['id']}/cancel")
+    with Session(api_engine) as s:
+        s.get(Connection, uuid.UUID(seeded["warehouse"])).access_teams = []
+        s.commit()
+
+    other = new_client()
+    login(other, member)
+    assert other.post(f"/job-runs/{run['id']}/retry").status_code == 403
+    assert other.post(f"/jobs/{job['id']}/runs", json={"from_step": 2}).status_code == 403
+
+
+def test_a_jobs_page_gets_where_its_pipelines_read_and_write_and_its_latest_runs(client, user, seeded, api_engine):
+    login(client, user)
+    job = _create(client, seeded)
+    step = client.get(f"/jobs/{job['id']}").json()["steps"][0]
+    assert step["reads_from"]["table"] and step["writes_to"]["table"]
+    assert (step["source_connection_name"], step["destination_connection_name"]) == ("app", "warehouse")
+    assert client.get("/jobs").json()[0]["recent_runs"] is None
+
+    run = client.post(f"/jobs/{job['id']}/runs").json()
+    assert run["steps"][0]["writes_to"] == step["writes_to"]
+    assert run["steps"][2].get("writes_to") is None
+    with Session(api_engine) as s:
+        attempt = s.scalars(sa.select(PipelineRun)).one()
+        attempt.records_extracted, attempt.records_written = 12, 10
+        s.commit()
+    # The Runs page narrowed to this job run's steps.
+    listed = client.get(f"/runs?job_run_id={run['id']}").json()
+    assert (listed["total"], listed["items"][0]["job_run_id"]) == (1, run["id"])
+    assert client.get(f"/runs?job_run_id={uuid.uuid4()}").json()["total"] == 0
+    shown = client.get(f"/job-runs/{run['id']}").json()["steps"][0]["attempts"][0]
+    assert (shown["rows_read"], shown["rows_written"], shown["rows_affected"]) == (12, 10, None)
+
+    client.post(f"/job-runs/{run['id']}/cancel")
+    page = client.get(f"/jobs/{job['id']}").json()
+    assert [(r["id"], r["status"]) for r in page["recent_runs"]] == [(run["id"], "CANCELED")]
+    assert page["failing_since"] is None

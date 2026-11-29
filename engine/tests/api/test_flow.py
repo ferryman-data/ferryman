@@ -177,3 +177,18 @@ def test_flow_says_where_purging_stopped_though_an_idle_pipeline_keeps_an_older_
     started = datetime.fromisoformat(_flow(client, "30d")["history_from"])
     assert abs(started - (datetime.now(timezone.utc) - timedelta(days=5))) < timedelta(minutes=1)
     assert _flow(client, "24h")["history_from"] is None
+
+
+def test_flow_names_the_job_a_pipeline_is_a_step_of(client, user, api_engine):
+    login(client, user)
+    in_job = _pipeline(api_engine, user.tenant_id, "orders")
+    _pipeline(api_engine, user.tenant_id, "customers")
+    with Session(api_engine) as s:
+        s.execute(update(Pipeline).where(Pipeline.id == in_job).values(schedule_type=ScheduleType.MANUAL))
+        s.commit()
+    job = client.post("/jobs", json={"name": "nightly", "steps": [{"kind": "PIPELINE", "pipeline_id": str(in_job)}]})
+    assert job.status_code == 201, job.text
+
+    by_name = {p["name"]: p for p in _flow(client)["pipelines"]}
+    assert by_name["orders"]["job"] == {"id": job.json()["id"], "name": "nightly"}
+    assert by_name["customers"]["job"] is None

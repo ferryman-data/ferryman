@@ -88,9 +88,11 @@ class SchedulerService:
         run_retention_days: int = 0,
         audit_retention_days: int = 0,
         sweep_grace_seconds: float = 0,
+        job_waiting_alert_seconds: int = 0,
     ) -> None:
         self._session = session
         self._stale_threshold = stale_claim_threshold_seconds
+        self._job_waiting_alert = job_waiting_alert_seconds
         # How long this scheduler must have reached the database without a failed tick before
         # it reclaims a stale claim. While the database was away the workers' heartbeats
         # failed too: every claim is old when it comes back, and the first tick ran before
@@ -167,7 +169,7 @@ class SchedulerService:
             # Jobs last, so a step's run that the sweep or the pass above just changed is read
             # as they left it. Each job and each job run is isolated inside.
             jobs.enqueue_due(self._session)
-            jobs.advance_running(self._session)
+            jobs.advance_running(self._session, self._job_waiting_alert)
         except Exception:
             self._reaching_since = self._last_good_start = None
             raise

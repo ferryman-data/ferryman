@@ -3,8 +3,10 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api, ApiError, type DataFlow as Flow, type FlowPipeline } from '../api/client'
 import { expectCardLabels } from '../test/cards'
+import { signInAs } from '../test/signIn'
 import DataFlow from './DataFlow'
 
+beforeEach(() => signInAs('ADMIN'))
 afterEach(() => {
   vi.restoreAllMocks()
   vi.unstubAllGlobals()

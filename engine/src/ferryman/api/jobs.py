@@ -9,7 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from ferryman import alerts, jobs
 from ferryman.api.connection_access import usable_connections
 from ferryman.api.paging import DEFAULT_LIMIT, page
-from ferryman.api.pipelines import _check_schedule_config
+from ferryman.api.pipelines import _check_schedule_config, _places
 from ferryman.config import Settings
 from ferryman.connection_state import disabled_reason
 from ferryman.connectors.registry import get_registry
@@ -19,6 +19,7 @@ from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.session import database_now
 from ferryman.enums import (
+    ACTIVE_RUN_STATUSES,
     TERMINAL_JOB_RUN_STATUSES,
     ConnectionStatus,
     JobRunStatus,
@@ -36,6 +37,8 @@ from ferryman.scheduler.times import same_schedule
 log = logging.getLogger(__name__)
 
 _PIPELINE, _SQL = JobStepKind.PIPELINE.value, JobStepKind.SQL.value
+# How many of a job's latest runs its own page gets with it (JobOut.recent_runs).
+RECENT_RUNS = 10
 
 
 def _iso(moment):
@@ -78,7 +81,20 @@ def _step_rows(session, job_ids) -> dict:
     return out
 
 
-def _step(step, pipeline, connection_name) -> dict:
+def _ends(place) -> dict:
+    # Where a pipeline step reads and writes, as its pipeline's own page says it (_places).
+    if place is None:
+        return {}
+    reads_from, writes_to, _, _, source_name, destination_name = place
+    return {
+        "reads_from": reads_from,
+        "writes_to": writes_to,
+        "source_connection_name": source_name,
+        "destination_connection_name": destination_name,
+    }
+
+
+def _step(step, pipeline, connection_name, places) -> dict:
     if step.kind == JobStepKind.PIPELINE:
         return {
             "kind": _PIPELINE,
@@ -86,6 +102,7 @@ def _step(step, pipeline, connection_name) -> dict:
             "pipeline_id": str(step.pipeline_id),
             "pipeline_name": pipeline.name if pipeline is not None else None,
             "pipeline_status": pipeline.status.value if pipeline is not None else None,
+            **_ends(places.get(step.pipeline_id)),
         }
     return {
         "kind": _SQL,
@@ -123,10 +140,30 @@ def _latest_runs(session, job_ids) -> dict:
     return {r.job_id: r for r in rows}
 
 
-def _serialize(session, actor, rows) -> list[dict]:
+def _recent_runs(session, job_id) -> list[dict]:
+    rows = session.scalars(
+        sa.select(JobRun)
+        .where(JobRun.job_id == job_id)
+        .order_by(JobRun.queued_at.desc(), JobRun.id.desc())
+        .limit(RECENT_RUNS)
+    )
+    return [
+        {
+            "id": str(r.id),
+            "status": r.status.value,
+            "queued_at": _iso(r.queued_at),
+            "completed_at": _iso(r.completed_at),
+        }
+        for r in rows
+    ]
+
+
+def _serialize(session, actor, rows, *, whole: bool = False) -> list[dict]:
+    # whole: one job for its own page, with its latest runs; a list leaves them out.
     ids = [row.id for row in rows]
     steps = _step_rows(session, ids)
     latest = _latest_runs(session, ids)
+    places = _places(session, [p for job_id in ids for _, p, _ in steps[job_id] if p is not None])
     usable = usable_connections(session, actor, {c for job_id in ids for c in _acts_through(steps[job_id])})
     out = []
     for row in rows:
@@ -140,7 +177,7 @@ def _serialize(session, actor, rows) -> list[dict]:
                 "schedule_type": row.schedule_type.value,
                 "schedule_config": row.schedule_config,
                 "status": row.status.value,
-                "steps": [_step(*step) for step in steps[row.id]],
+                "steps": [_step(step, pipeline, name, places) for step, pipeline, name in steps[row.id]],
                 "last_run": (
                     {
                         "id": str(last.id),
@@ -148,11 +185,14 @@ def _serialize(session, actor, rows) -> list[dict]:
                         "queued_at": _iso(last.queued_at),
                         "completed_at": _iso(last.completed_at),
                         "error_message": last.error_message,
+                        "waiting_since": _iso(last.waiting_since) if last.status == JobRunStatus.RUNNING else None,
                     }
                     if last is not None
                     else None
                 ),
                 "next_run_at": _iso(at),
+                "failing_since": _iso(row.alert_failure_at),
+                "recent_runs": _recent_runs(session, row.id) if whole else None,
                 "usable": all(usable.get(str(c), True) for c in _acts_through(steps[row.id])),
                 "created_at": _iso(row.created_at),
                 "updated_at": _iso(row.updated_at),
@@ -167,7 +207,7 @@ def list_jobs(session, actor) -> list[dict]:
 
 
 def get_job(session, actor, job_id) -> dict:
-    return _serialize(session, actor, [_job(session, actor.tenant_id, job_id)])[0]
+    return _serialize(session, actor, [_job(session, actor.tenant_id, job_id)], whole=True)[0]
 
 
 def connections_of(session, tenant_id, job_id) -> set[uuid.UUID]:
@@ -447,17 +487,20 @@ def delete_job(session, tenant_id, job_id) -> None:
     session.commit()
 
 
-def _attempts(session, runs) -> tuple[dict, dict]:
+def _attempts(session, runs) -> tuple[dict, dict, dict]:
     # Every attempt at every step of a page of job runs, in two queries: a pipeline step's by
-    # (job run, pipeline), a SQL step's by (job run, position).
+    # (job run, pipeline), a SQL step's by (job run, position). And each pipeline step's latest
+    # run itself, which is what its job run reads to decide what the step is owed (jobs.owed).
     ids = [run.id for run in runs]
     by_pipeline: dict = {}
     by_position: dict = {}
+    latest: dict = {}
     if not ids:
-        return by_pipeline, by_position
+        return by_pipeline, by_position, latest
     for r in session.scalars(
         sa.select(PipelineRun).where(PipelineRun.job_run_id.in_(ids)).order_by(PipelineRun.queued_at, PipelineRun.id)
     ):
+        latest[(r.job_run_id, str(r.pipeline_id))] = r
         by_pipeline.setdefault((r.job_run_id, str(r.pipeline_id)), []).append(
             {
                 "run_id": str(r.id),
@@ -470,6 +513,8 @@ def _attempts(session, runs) -> tuple[dict, dict]:
                 # Its first line: the whole of it is on the run's own page.
                 "error_message": alerts.headline(r.error_message) if r.error_message else None,
                 "rows_affected": None,
+                "rows_read": r.records_extracted,
+                "rows_written": r.records_written,
             }
         )
     for s in session.scalars(
@@ -488,16 +533,13 @@ def _attempts(session, runs) -> tuple[dict, dict]:
                 "rows_affected": s.rows_affected,
             }
         )
-    return by_pipeline, by_position
+    return by_pipeline, by_position, latest
 
 
-_WAITING = ("PENDING", RunStatus.QUEUED.value)
-
-
-def _waits(session, tenant_id, runs) -> Callable[[dict, list[dict]], str | None]:
+def _waits(session, tenant_id, runs, latest) -> tuple[Callable[[JobRun, dict, list[dict]], str | None], dict]:
     # Why a step of a job run still going has not started, when that is something only a person
-    # ends: its pipeline paused beside other steps, or a connection it acts through paused or
-    # disabled. Two queries for a page of runs, none when no run is going.
+    # ends: its pipeline paused, or a connection it acts through paused or disabled. Two queries
+    # for a page of runs, none when no run is going. With it, those runs' pipelines.
     going = [run for run in runs if run.status == JobRunStatus.RUNNING]
     pipelines: dict = {}
     connections: dict = {}
@@ -515,26 +557,32 @@ def _waits(session, tenant_id, runs) -> Callable[[dict, list[dict]], str | None]
             ):
                 connections[c.id] = f"Connection {c.name} is {c.status.value.lower()}"
 
-    def waits(step, attempts) -> str | None:
-        failed = bool(attempts) and attempts[-1]["status"] == RunStatus.FAILED.value
+    def waits(run, step, attempts) -> str | None:
         if step["kind"] == _SQL:
-            return None if failed else connections.get(uuid.UUID(step["connection_id"]))
+            # Only one that is queued, or still to be: a connection holds nothing that has run.
+            queued = not attempts or attempts[-1]["status"] == RunStatus.QUEUED.value
+            return connections.get(uuid.UUID(step["connection_id"])) if queued else None
         pipeline = pipelines.get(step["pipeline_id"])
-        if pipeline is None:
+        last = latest.get((run.id, step["pipeline_id"]))
+        if pipeline is None or (last is not None and last.status in ACTIVE_RUN_STATUSES - {RunStatus.QUEUED}):
             return None
-        if failed:
-            # Beside other steps, paused between attempts with retries left: held, as
-            # jobs._pipeline_step holds it. Any other failed step is only failed.
-            held = pipeline.status == PipelineStatus.PAUSED and attempts[-1]["attempt"] <= pipeline.max_retries
-            return "Its pipeline is paused" if held else None
+        if last is not None and last.status == RunStatus.QUEUED:
+            return connections.get(pipeline.source_config_id) or connections.get(pipeline.destination_config_id)
+        # As its job run decides it (jobs._pipeline_step): an attempt still owed is held while the
+        # pipeline is paused; a step with nothing owed is over, whatever its pipeline's status.
+        if jobs.owed(pipeline, last) is None:
+            return None
         if pipeline.status == PipelineStatus.PAUSED:
             return "Its pipeline is paused"
         return connections.get(pipeline.source_config_id) or connections.get(pipeline.destination_config_id)
 
-    return waits
+    return waits, pipelines
 
 
 def _step_status(run, index: int, attempts: list[dict]) -> str:
+    # Not this run's: before the step a person had it start from, or done in the run it retries.
+    if index < run.start_position or index in (run.skipped or ()):
+        return "SKIPPED"
     if attempts:
         return attempts[-1]["status"]
     # Its attempts were purged with the pipeline's old runs (retention.purge_runs), so the job
@@ -547,14 +595,71 @@ def _step_status(run, index: int, attempts: list[dict]) -> str:
     return "NOT_RUN" if run.status in TERMINAL_JOB_RUN_STATUSES else "PENDING"
 
 
+_RETRIED = (JobRunStatus.FAILED, JobRunStatus.CANCELED)
+
+
+def _same_shape(then: list[dict], now: list[dict]) -> bool:
+    # Whether a run's copy of the steps and the job's steps now are the same steps in the same
+    # order and groups: a step's position then is its position now. A SQL step is told by its
+    # name, the one thing of it a fix leaves alone: its text and connection may differ, which is
+    # the fix a retry is for, and two SQL steps that changed places are not the same steps.
+    # Two SQL steps of one name can't be told apart at all, so such steps are never the same.
+    for steps in (then, now):
+        names = [step.get("name") for step in steps if step["kind"] != _PIPELINE]
+        if len(set(names)) != len(names):
+            return False
+    return len(then) == len(now) and all(
+        a["kind"] == b["kind"]
+        and bool(a.get("with_previous")) == bool(b.get("with_previous"))
+        and a.get("pipeline_id") == b.get("pipeline_id")
+        and a.get("name") == b.get("name")
+        for a, b in zip(then, now, strict=True)
+    )
+
+
+def _retry_problem(session, run, latest: dict | None = None) -> str | None:
+    # Why a run can't be retried from the step it stopped at; None when it can. Only a job's
+    # latest run: after a newer one, the steps before the failed one are no longer the load the
+    # rest would follow. `latest`: its job's latest run, when the caller has read it already.
+    if run.status not in _RETRIED:
+        return "Only a job run that failed or was canceled can be retried"
+    newest = (latest if latest is not None else _latest_runs(session, [run.job_id])).get(run.job_id)
+    if newest is None or newest.id != run.id:
+        return "The job has run since. Run it from a step instead."
+    if not _same_shape(run.steps, jobs.snapshot(session, run.job_id)):
+        return "The job's steps have changed since this run. Run it from a step instead."
+    return None
+
+
+def _run_places(session, tenant_id, runs) -> dict:
+    # Where the pipeline steps of a page of runs read and write, as their pipelines stand now: a
+    # pipeline's route never changes, and one since deleted has none.
+    ids = {uuid.UUID(s["pipeline_id"]) for run in runs for s in run.steps if s["kind"] == _PIPELINE}
+    if not ids:
+        return {}
+    pipelines = session.scalars(sa.select(Pipeline).where(Pipeline.tenant_id == tenant_id, Pipeline.id.in_(ids))).all()
+    return {str(pipeline_id): place for pipeline_id, place in _places(session, pipelines).items()}
+
+
+def _retryable(session, runs) -> set[uuid.UUID]:
+    # One read of each job's latest run for the page: only that run can be retried.
+    ended = [run for run in runs if run.status in _RETRIED]
+    if not ended:
+        return set()
+    latest = _latest_runs(session, list({run.job_id for run in ended}))
+    return {run.id for run in ended if _retry_problem(session, run, latest) is None}
+
+
 def _serialize_runs(session, actor, runs) -> list[dict]:
     # usable: whether the caller may use every connection the run acts through, by the steps it
     # was queued with, which is what canceling it asks (connections_of_run).
     through = _runs_act_through(session, actor.tenant_id, runs)
     usable = usable_connections(session, actor, set().union(*through.values()))
-    waits = _waits(session, actor.tenant_id, runs)
     names = dict(session.execute(sa.select(Job.id, Job.name).where(Job.id.in_({run.job_id for run in runs}))).all())
-    by_pipeline, by_position = _attempts(session, runs)
+    by_pipeline, by_position, latest = _attempts(session, runs)
+    waits, pipelines = _waits(session, actor.tenant_id, runs, latest)
+    retryable = _retryable(session, runs)
+    places = _run_places(session, actor.tenant_id, runs)
     out = []
     for run in runs:
         steps = []
@@ -570,14 +675,26 @@ def _serialize_runs(session, actor, runs) -> list[dict]:
                         {**a, "error_message": None, "error_hidden": a["error_message"] is not None} for a in attempts
                     ]
             status = _step_status(run, index, attempts)
-            group = jobs.group_at(run.steps, run.position)
-            waiting = index in group and (status in _WAITING or (status == "FAILED" and len(group) > 1))
+            # A step left out is not one the run is on: it waits on nothing.
+            current = (
+                run.status == JobRunStatus.RUNNING
+                and status != "SKIPPED"
+                and index in jobs.group_at(run.steps, run.position)
+            )
+            if current and status == RunStatus.SUCCEEDED.value and step["kind"] == _PIPELINE:
+                # A capped run that stopped at its cap: the step is still going until a run has
+                # read to the end (jobs.owed).
+                pipeline = pipelines.get(step["pipeline_id"])
+                last = latest.get((run.id, step["pipeline_id"]))
+                if pipeline is not None and jobs.owed(pipeline, last) is not None:
+                    status = RunStatus.RUNNING.value
             steps.append(
                 {
                     **step,
+                    **(_ends(places.get(step["pipeline_id"])) if step["kind"] == _PIPELINE else {}),
                     "with_previous": bool(step.get("with_previous")),
                     "status": status,
-                    "waiting_on": waits(step, attempts) if waiting and run.status == JobRunStatus.RUNNING else None,
+                    "waiting_on": waits(run, step, attempts) if current else None,
                     "attempts": attempts,
                 }
             )
@@ -588,11 +705,18 @@ def _serialize_runs(session, actor, runs) -> list[dict]:
                 "job_name": names.get(run.job_id, ""),
                 "status": run.status.value,
                 "current_step": run.position + 1 if run.status == JobRunStatus.RUNNING else None,
+                "start_step": run.start_position + 1,
+                "retry_of": str(run.retry_of) if run.retry_of else None,
+                "can_retry": run.id in retryable,
+                # Where retry_run would begin, which the page says: never worked out from the
+                # steps' statuses, which don't show a capped step that still owes a part.
+                "retry_step": run.position + 1 if run.id in retryable else None,
                 "scheduled_for": _iso(run.scheduled_for),
                 "queued_at": _iso(run.queued_at),
                 "completed_at": _iso(run.completed_at),
                 "error_message": run.error_message,
                 "usable": all(usable.get(str(c), True) for c in through[run.id]),
+                "waiting_since": _iso(run.waiting_since) if run.status == JobRunStatus.RUNNING else None,
                 "steps": steps,
             }
         )
@@ -624,15 +748,12 @@ def get_run(session, actor, run_id) -> dict:
     return _serialize_runs(session, actor, [_run(session, actor.tenant_id, run_id)])[0]
 
 
-def trigger_run(session, actor, job_id) -> dict:
-    # Locked so two requests serialize; the one-running-run index is what holds against the
-    # scheduler. A paused job still runs when asked, as a paused pipeline does.
+def _start(session, job, **how) -> uuid.UUID:
     # The read first is more than the friendly answer: an insert beside a run the scheduler is
     # ending would wait on that run's row while holding the job's, and the scheduler, holding the
     # run's, waits on the job's to record its alert (jobs._alert). A read waits on nothing.
-    row = _job(session, actor.tenant_id, job_id, lock=True)
-    going = session.scalar(sa.select(JobRun.id).where(JobRun.job_id == row.id, JobRun.status == JobRunStatus.RUNNING))
-    run_id = None if going is not None else jobs.queue_run(session, row)
+    going = session.scalar(sa.select(JobRun.id).where(JobRun.job_id == job.id, JobRun.status == JobRunStatus.RUNNING))
+    run_id = None if going is not None else jobs.queue_run(session, job, **how)
     if run_id is None:
         session.rollback()
         raise HTTPException(status_code=409, detail="A run of this job is already in progress")
@@ -645,7 +766,73 @@ def trigger_run(session, actor, job_id) -> dict:
     except Exception:
         log.exception("Job run %s: could not start its first step", run_id)
         session.rollback()
-    return get_run(session, actor, run_id)
+    return run_id
+
+
+def trigger_run(session, actor, job_id, from_step: int | None = None) -> dict:
+    # Locked so two requests serialize; the one-running-run index is what holds against the
+    # scheduler. A paused job still runs when asked, as a paused pipeline does.
+    # from_step, from 1: the run begins there and the steps before it are not its own. Only a
+    # step that starts a group: one beside another has no start of its own.
+    row = _job(session, actor.tenant_id, job_id, lock=True)
+    start = 0
+    if from_step is not None:
+        steps = jobs.snapshot(session, row.id)
+        start = from_step - 1
+        if start >= len(steps):
+            raise HTTPException(status_code=400, detail=f"The job has no step {from_step}")
+        if steps[start]["with_previous"]:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Step {from_step} runs beside the step before it. Start from the first of them.",
+            )
+    return get_run(session, actor, _start(session, row, start=start))
+
+
+def job_of_run(session, tenant_id, run_id) -> uuid.UUID:
+    return _run(session, tenant_id, run_id).job_id
+
+
+def retry_run(session, actor, run_id) -> dict:
+    # A new run of the job as it is now, from the step this one stopped at, leaving out the steps
+    # beside it that had finished. Under the job's lock, which an edit of its steps takes too.
+    run = _run(session, actor.tenant_id, run_id)
+    row = _job(session, actor.tenant_id, run.job_id, lock=True)
+    run = _run(session, actor.tenant_id, run_id)
+    problem = _retry_problem(session, run)
+    if problem is not None:
+        raise HTTPException(status_code=409, detail=problem)
+    return get_run(
+        session,
+        actor,
+        _start(
+            session, row, start=run.position, skipped=_finished_beside(session, actor.tenant_id, run), retry_of=run.id
+        ),
+    )
+
+
+def _finished_beside(session, tenant_id, run) -> set[int]:
+    # The steps of the group a run stopped at that a retry leaves out: those it had already left
+    # out, and those whose last attempt succeeded with nothing more owed (a capped read that
+    # stopped at its cap is run again, and carries on from its checkpoint). A step whose attempts
+    # are gone is run again.
+    _, by_position, latest = _attempts(session, [run])
+    done = set()
+    for index in jobs.group_at(run.steps, run.position):
+        step = run.steps[index]
+        if index in (run.skipped or ()):
+            done.add(index)
+        elif step["kind"] == _PIPELINE:
+            last = latest.get((run.id, step["pipeline_id"]))
+            pipeline = session.get(Pipeline, uuid.UUID(step["pipeline_id"]))
+            if last is not None and last.status == RunStatus.SUCCEEDED:
+                if pipeline is None or pipeline.tenant_id != tenant_id or jobs.owed(pipeline, last) is None:
+                    done.add(index)
+        else:
+            attempts = by_position.get((run.id, index), [])
+            if attempts and attempts[-1]["status"] == RunStatus.SUCCEEDED.value:
+                done.add(index)
+    return done
 
 
 def cancel_run(session, actor, run_id) -> dict:

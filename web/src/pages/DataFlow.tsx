@@ -1,3 +1,4 @@
+import { useCan } from '../auth/permissions'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { api, type DataFlow as Flow, type FlowWindow } from '../api/client'
@@ -41,6 +42,7 @@ const isWindow = (v: string | null): v is FlowWindow => WINDOWS.some((w) => w.va
 // connection to connection; a connection chosen shows its tables and pipelines.
 export default function DataFlow() {
   const navigate = useNavigate()
+  const canJobs = useCan()('jobs:view')
   const [params, setParams] = useSearchParams()
   const flowWindow = isWindow(params.get('window')) ? (params.get('window') as FlowWindow) : '24h'
   const chosen = params.get('connection')
@@ -304,6 +306,7 @@ export default function DataFlow() {
                   <th>Reads from</th>
                   <th>Writes to</th>
                   <th>Status</th>
+                  <th className="opt-col">Job</th>
                   <th className="num">Successful runs</th>
                   <th className="num">Rows read</th>
                 </tr>
@@ -347,6 +350,19 @@ export default function DataFlow() {
                       <td data-label="Status">
                         <span className={TONE_CLASS[s.tone]}>{s.text}</span>
                       </td>
+                      <td className="opt-col" data-label="Job">
+                        {p.job ? (
+                          canJobs ? (
+                            <Link to={`/jobs/${p.job.id}`} className="link">
+                              {p.job.name}
+                            </Link>
+                          ) : (
+                            p.job.name
+                          )
+                        ) : (
+                          <span className="muted">—</span>
+                        )}
+                      </td>
                       <td className="num" data-label="Successful runs">
                         {p.succeeded_runs.toLocaleString('en-US')}
                       </td>
@@ -358,7 +374,7 @@ export default function DataFlow() {
                 })}
                 {listStatus(rows, error) === 'loading' && <SkeletonRows />}
                 {listStatus(rows, error) === 'empty' && (
-                  <EmptyRow colSpan={6} title="No pipelines yet">
+                  <EmptyRow colSpan={7} title="No pipelines yet">
                     Data flow shows what pipelines move once there are some.
                   </EmptyRow>
                 )}

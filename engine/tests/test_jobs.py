@@ -12,6 +12,7 @@ from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.run_claim import RunClaim
 from ferryman.db.models.secret import Secret
 from ferryman.enums import (
+    CancelCause,
     ConnectionStatus,
     DeleteStrategy,
     JobRunStatus,
@@ -238,15 +239,80 @@ def test_a_job_alerts_once_per_incident_and_once_when_it_recovers(session, tenan
     assert events(session) == ["job_failed", "job_recovered"]
 
 
-@pytest.mark.parametrize("status", [PipelineStatus.PAUSED, PipelineStatus.DISABLED])
-def test_a_step_whose_pipeline_is_not_active_fails_the_job(session, tenant, two, status):
+def test_a_step_whose_pipeline_is_disabled_fails_the_job(session, tenant, two):
     orders, _ = two
-    orders.status = status
+    orders.status = PipelineStatus.DISABLED
     session.commit()
     run = advance(session, start(session, make_job(session, tenant, two)))
     assert run.status == JobRunStatus.FAILED
-    assert run.error_message == f"Step 1 (orders): the pipeline is {status.value.lower()}."
+    assert run.error_message == "Step 1 (orders): the pipeline is disabled."
     assert runs_of(session, orders) == []
+
+
+def test_a_step_whose_pipeline_is_paused_waits_until_it_is_resumed(session, tenant, two, channel):
+    orders, customers = two
+    orders.status = PipelineStatus.PAUSED
+    session.commit()
+    run = advance(session, start(session, make_job(session, tenant, two)))
+    assert (run.status, run.position) == (JobRunStatus.RUNNING, 0)
+    assert runs_of(session, orders) == []
+    assert events(session) == []
+
+    orders.status = PipelineStatus.ACTIVE
+    session.commit()
+    advance(session, run)
+    end(session, runs_of(session, orders)[0], RunStatus.SUCCEEDED)
+    assert advance(session, run).position == 1
+    assert len(runs_of(session, customers)) == 1
+
+
+@pytest.mark.parametrize("cause", [CancelCause.EDIT, CancelCause.RESTART, CancelCause.MOVE])
+def test_a_retry_an_edit_canceled_is_queued_again_at_once(session, tenant, source_config, dest_config, cause):
+    orders = make_pipeline(session, tenant, source_config, dest_config, "orders", max_retries=1)
+    run = advance(session, start(session, make_job(session, tenant, [orders])))
+    end(session, runs_of(session, orders)[0], RunStatus.FAILED, "boom")
+    advance(session, run)
+    retry = runs_of(session, orders)[1]
+    retry.cancel_cause = cause
+    end(session, retry, RunStatus.CANCELED, "Canceled: the pipeline's behavior was changed")
+
+    assert advance(session, run).status == JobRunStatus.RUNNING
+    again = [r for r in runs_of(session, orders) if r.status == RunStatus.QUEUED]
+    assert [(r.attempt, r.scheduled_for, r.job_run_id) for r in again] == [(2, None, run.id)]
+
+    end(session, again[0], RunStatus.SUCCEEDED)
+    assert advance(session, run).status == JobRunStatus.SUCCEEDED
+
+
+def test_a_retry_a_pause_canceled_is_held_and_queued_again_once_resumed(session, tenant, source_config, dest_config):
+    orders = make_pipeline(session, tenant, source_config, dest_config, "orders", max_retries=1)
+    run = advance(session, start(session, make_job(session, tenant, [orders])))
+    end(session, runs_of(session, orders)[0], RunStatus.FAILED, "boom")
+    advance(session, run)
+    retry = runs_of(session, orders)[1]
+    retry.cancel_cause = CancelCause.PAUSE
+    end(session, retry, RunStatus.CANCELED, "Canceled: the pipeline was paused")
+    orders.status = PipelineStatus.PAUSED
+    session.commit()
+
+    for _ in range(2):
+        assert advance(session, run).status == JobRunStatus.RUNNING
+    assert [r.status for r in runs_of(session, orders)] == [RunStatus.FAILED, RunStatus.CANCELED]
+
+    orders.status = PipelineStatus.ACTIVE
+    session.commit()
+    advance(session, run)
+    assert [r.attempt for r in runs_of(session, orders) if r.status == RunStatus.QUEUED] == [2]
+
+
+def test_a_failed_step_out_of_retries_fails_the_job_though_its_pipeline_is_paused(
+    session, tenant, source_config, dest_config
+):
+    orders = make_pipeline(session, tenant, source_config, dest_config, "orders")
+    run = advance(session, start(session, make_job(session, tenant, [orders])))
+    orders.status = PipelineStatus.PAUSED
+    end(session, runs_of(session, orders)[0], RunStatus.FAILED, "boom")
+    assert advance(session, run).status == JobRunStatus.FAILED
 
 
 def test_a_step_waits_for_a_run_of_its_pipeline_that_is_already_going(session, tenant, two):
@@ -703,3 +769,180 @@ def test_a_disabled_pipeline_beside_other_steps_still_fails_the_job_once_they_fi
     end(session, runs_of(session, orders)[0], RunStatus.SUCCEEDED)
     advance(session, run)
     assert (run.status, run.error_message) == (JobRunStatus.FAILED, "Step 2 (customers): the pipeline is disabled.")
+
+
+def test_a_capped_pipeline_step_is_run_until_it_has_read_to_the_end(session, tenant, two, dest_config):
+    orders, _ = two
+    job = make_job(session, tenant, [orders, sql_step(dest_config)])
+    run = advance(session, start(session, job))
+    first = runs_of(session, orders)[0]
+    first.checkpoint_data = {"cursor_value": "5", "resume": {"cursor": "5", "key": [5]}}
+    end(session, first, RunStatus.SUCCEEDED)
+
+    run = advance(session, run)
+    parts = list(
+        session.scalars(
+            sa.select(PipelineRun).where(PipelineRun.pipeline_id == orders.id).order_by(PipelineRun.queued_at)
+        )
+    )
+    assert [p.status for p in parts] == [RunStatus.SUCCEEDED, RunStatus.QUEUED]
+    assert (parts[1].job_run_id, parts[1].attempt, parts[1].scheduled_for) == (run.id, 1, None)
+    assert run.position == 0
+    assert session.scalars(sa.select(SqlStepRun)).all() == []
+
+    parts[1].checkpoint_data = {"cursor_value": "9"}
+    end(session, parts[1], RunStatus.SUCCEEDED)
+    run = advance(session, run)
+    assert run.position == 1
+    assert len(session.scalars(sa.select(SqlStepRun)).all()) == 1
+
+
+def test_a_capped_step_is_not_over_on_a_part_though_a_restart_is_pending(session, tenant, two, dest_config):
+    # The scheduler's own pass leaves such a run to the restart, but a job's step is not done on
+    # a part: the SQL after it would run on half a load.
+    orders, _ = two
+    run = advance(session, start(session, make_job(session, tenant, [orders, sql_step(dest_config)])))
+    first = runs_of(session, orders)[0]
+    first.checkpoint_data = {"cursor_value": "5", "resume": {"cursor": "5", "key": [5]}}
+    end(session, first, RunStatus.SUCCEEDED)
+    orders.restart_id = uuid.uuid4()
+    session.commit()
+
+    run = advance(session, run)
+    assert run.position == 0
+    assert session.scalars(sa.select(SqlStepRun)).all() == []
+    assert sorted(r.status.value for r in runs_of(session, orders)) == ["QUEUED", "SUCCEEDED"]
+
+
+def test_a_held_step_beside_one_still_running_is_no_wait_on_a_person(session, tenant, two):
+    orders, customers = two
+    customers.status = PipelineStatus.PAUSED
+    session.commit()
+    run = advance(session, start(session, make_job(session, tenant, two, beside={1})))
+    assert run.waiting_since is None
+
+    end(session, runs_of(session, orders)[0], RunStatus.SUCCEEDED)
+    assert advance(session, run).waiting_since is not None
+
+
+def test_a_wait_at_the_next_group_is_a_wait_of_its_own(session, tenant, two, dest_config, channel):
+    # The connection is resumed and the step finishes between two ticks, and the next step is
+    # held: it has waited since now, and its alert is still to come.
+    orders, customers = two
+    run = advance(session, start(session, make_job(session, tenant, two)))
+    dest_config.status = ConnectionStatus.PAUSED
+    session.commit()
+    assert advance(session, run).waiting_since is not None
+    long_ago = datetime.now(timezone.utc) - timedelta(hours=2)
+    run.waiting_since = run.waiting_alert_at = long_ago
+    dest_config.status = ConnectionStatus.ACTIVE
+    customers.status = PipelineStatus.PAUSED
+    end(session, runs_of(session, orders)[0], RunStatus.SUCCEEDED)
+
+    jobs.advance(session, run.id, 3600)
+    session.commit()
+    session.refresh(run)
+    assert run.position == 1 and run.waiting_alert_at is None
+    assert run.waiting_since.replace(tzinfo=timezone.utc) > long_ago + timedelta(hours=1)
+    assert events(session) == []
+
+
+def test_pausing_a_pipeline_cancels_its_queued_step_which_the_job_run_then_holds(session, tenant, two):
+    from ferryman.api.queued import cancel_queued
+
+    orders, _ = two
+    run = advance(session, start(session, make_job(session, tenant, two)))
+    orders.status = PipelineStatus.PAUSED
+    cancel_queued(
+        session, [orders.id], "Canceled: the pipeline was paused", cause=CancelCause.PAUSE, waiting_only=False
+    )
+    session.commit()
+
+    run = advance(session, run)
+    assert (run.status, run.position) == (JobRunStatus.RUNNING, 0)
+    assert run.waiting_since is not None
+    assert [r.status for r in runs_of(session, orders)] == [RunStatus.CANCELED]
+
+    orders.status = PipelineStatus.ACTIVE
+    session.commit()
+    advance(session, run)
+    assert sorted(r.status.value for r in runs_of(session, orders)) == ["CANCELED", "QUEUED"]
+
+
+def test_a_waiting_alert_that_could_not_be_recorded_is_tried_again(session, tenant, two, channel, monkeypatch):
+    two[0].status = PipelineStatus.PAUSED
+    session.commit()
+    run = advance(session, start(session, make_job(session, tenant, two)))
+    run.waiting_since = datetime.now(timezone.utc) - timedelta(hours=2)
+    session.commit()
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("no room")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(jobs.alerts, "enqueue", broken)
+        jobs.advance(session, run.id, 3600)
+        session.commit()
+    session.refresh(run)
+    assert run.waiting_alert_at is None and events(session) == []
+
+    jobs.advance(session, run.id, 3600)
+    session.commit()
+    assert events(session) == ["job_waiting"]
+
+
+def test_a_job_run_that_waits_on_a_paused_pipeline_alerts_once_after_the_set_time(session, tenant, two, channel):
+    orders, _ = two
+    orders.status = PipelineStatus.PAUSED
+    session.commit()
+    run = advance(session, start(session, make_job(session, tenant, two)))
+    assert run.waiting_since is not None
+
+    jobs.advance(session, run.id, 3600)
+    session.commit()
+    assert events(session) == []
+
+    run.waiting_since = datetime.now(timezone.utc) - timedelta(hours=2)
+    session.commit()
+    for _ in range(2):
+        jobs.advance(session, run.id, 3600)
+        session.commit()
+    assert events(session) == ["job_waiting"]
+    sent = session.scalars(sa.select(AlertDelivery)).one()
+    assert sent.payload["text"] == (
+        "Ferryman: job nightly has waited more than 1h and will not go on by itself. "
+        "Step 1 (orders): its pipeline is paused."
+    )
+    assert sent.payload["job_run"] == {"id": str(run.id), "status": "RUNNING", "step": 1}
+
+    orders.status = PipelineStatus.ACTIVE
+    session.commit()
+    run = advance(session, run)
+    assert (run.waiting_since, run.waiting_alert_at) == (None, None)
+
+
+def test_a_job_run_never_alerts_of_a_wait_when_the_time_is_zero(session, tenant, two, channel):
+    two[0].status = PipelineStatus.PAUSED
+    session.commit()
+    run = advance(session, start(session, make_job(session, tenant, two)))
+    run.waiting_since = datetime.now(timezone.utc) - timedelta(days=2)
+    session.commit()
+    advance(session, run)
+    assert events(session) == []
+
+
+def test_a_step_a_paused_connection_holds_counts_as_waiting_on_a_person(session, tenant, two, dest_config):
+    dest_config.status = ConnectionStatus.PAUSED
+    session.commit()
+    run = advance(session, start(session, make_job(session, tenant, [sql_step(dest_config)])))
+    assert run.waiting_since is not None
+
+    dest_config.status = ConnectionStatus.ACTIVE
+    session.commit()
+    assert advance(session, run).waiting_since is None
+
+    held = advance(session, start(session, make_job(session, tenant, two, name="loads")))
+    assert held.waiting_since is None
+    dest_config.status = ConnectionStatus.PAUSED
+    session.commit()
+    assert advance(session, held).waiting_since is not None

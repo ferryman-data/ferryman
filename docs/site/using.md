@@ -1,6 +1,6 @@
 # Using Ferryman
 
-The sidebar groups its pages under Data, Monitoring, Access and Settings, below Overview. It shows only the pages your role lets you see, and hides a group when you can see none of its pages. The foot of the sidebar shows the organization, your email and the version the deployment runs. Quote the version when you report a problem. Click your email to open the account menu, which sets the theme, changes your password and signs you out. The theme is System (follow your device), Light or Dark. Ferryman keeps it with your account, so it is the same in every browser you sign in from. On a screen 1280 pixels wide or more, the round button on the sidebar's right edge folds the sidebar into a narrow column of icons, and unfolds it again. Ferryman remembers the fold in that browser only.
+The sidebar groups its pages under Data, Monitoring, Access and Settings, below Overview, which shows the rows moved, the latest runs, and any job that is failing or has a run waiting on someone. It shows only the pages your role lets you see, and hides a group when you can see none of its pages. The foot of the sidebar shows the organization, your email and the version the deployment runs. Quote the version when you report a problem. Click your email to open the account menu, which sets the theme, changes your password and signs you out. The theme is System (follow your device), Light or Dark. Ferryman keeps it with your account, so it is the same in every browser you sign in from. On a screen 1280 pixels wide or more, the round button on the sidebar's right edge folds the sidebar into a narrow column of icons, and unfolds it again. Ferryman remembers the fold in that browser only.
 
 The round arrow at the end of a list's filters reloads the list, with the same filters and page, without reloading the whole page.
 
@@ -153,15 +153,33 @@ A step is one of two things:
 
 Under **Jobs**, **New job** takes a name, the steps and a schedule. A job holds up to 50 steps.
 
-- A pipeline can be a step when its schedule is **Manual** and it is in no other job, because the job is what starts it. While it is a step, it can't be given a schedule of its own or be deleted; take it out of the job first. **Run now** on the pipeline still works.
+- A pipeline can be a step when its schedule is **Manual** and it is in no other job, because the job is what starts it. While it is a step, it can't be given a schedule of its own or be deleted; take it out of the job first. **Run now** on the pipeline still works, except while a job run has a run of it queued: cancel the job run to run the pipeline by hand.
 - Every step after the first has a switch, **Run beside step N**, that starts it together with the step above it instead of after it. Steps joined this way run side by side: load five tables at once, then rebuild what is made from them. The step after them starts when every one of them has succeeded. If one of them fails or is canceled, the others still finish what they are doing, and then the job stops: failed if any of them failed, canceled otherwise.
+- A pipeline with a row cap (**Rows per run**) is read to the end as one step: the job runs it part after part, and starts the next step only when a run has read everything.
 - A job's schedule is a fixed interval, set times of day, or manual. It can't be SLA-driven.
 - A job runs one run at a time. A time that comes while a run is still going runs once, as soon as that run ends.
 - An edit changes the job's next run. A run under way keeps the steps it started with, and the history shows what each run ran.
 
-A job's page lists its runs. Open one to see each step, its attempts, how long each took, and a failed attempt's error. A SQL step's error is the database's own words, which can quote a row, so it is shown only to someone who may use the step's connection. A pipeline step links to its run. You can cancel a job run, which cancels the step it is on and every step running beside it. Pausing a job stops its schedule: a run under way carries on, and **Run now** still works.
+A job's page draws its steps as a flow, left to right: a column for each step, and steps that run side by side stacked in one column. Above it the page says how the last run went, when the next one is, how long a run usually takes (the middle of its latest successful runs) and how its latest runs ended. Below it are the steps with their SQL, the schedule, and the job's runs. Pausing a job stops its schedule: a run under way carries on, and **Run now** still works.
 
-A pipeline that is paused or disabled when its step comes fails the job run, with one exception: a paused pipeline among steps that run side by side holds its step instead. The steps beside it run, and the step after them waits until the pipeline is resumed and its run has finished too. A step whose connection is paused or disabled waits until the connection is back. A step that is waiting this way says what it waits on.
+### A job run
+
+Each run has a page of its own, opened from the job's list of runs. It shows the same flow with each step's status, the rows it read and how long it took, and under it each step's attempts: when each started, how long it took, the rows it read and wrote or the rows its SQL affected, and a failed attempt's error. A pipeline step links to its runs on the Runs page. A SQL step's error is the database's own words, which can quote a row, so it is shown only to someone who may use the step's connection.
+
+- **Cancel run** cancels the step the run is on and every step running beside it. No later step starts.
+- **Retry from failed step** is offered on a run that failed or was canceled. It starts a new run of the job as it is now, beginning at the step the old run stopped at. The steps before it are left out, and so are steps beside it that had already finished. Fix what failed first: an edited SQL step runs with its new text. Only the job's latest run can be retried, and only while the job still has the same steps in the same order. A SQL step is told by its name, so a job with two SQL steps of one name can't be retried this way. Otherwise use **Run from step**.
+- **Run from step**, on the job's page, starts a run at the step you choose and leaves out the steps before it. Steps that run side by side start together, so a run starts at the first of them.
+
+A step a run leaves out shows as **Left out**.
+
+### When a step has to wait
+
+- A **paused pipeline** holds its step. The run waits there until the pipeline is resumed, then carries on; steps beside it still run, and no later step starts. This holds whether the pipeline was paused before its step came, while its run was queued and no worker had started it, or while a retry of it was waiting: that run starts after the resume.
+- A **disabled pipeline** fails the job run when its step comes.
+- A step whose **connection** is paused or disabled waits until the connection is back.
+- Editing a pipeline, restarting it or moving its connection while its step waits for a retry does not end the job run: the attempt is queued again at once.
+
+A step that is waiting this way says what it waits on, and the run shows as **Waiting**. A run that has waited longer than an hour (`FERRYMAN_JOB_WAITING_ALERT_SECONDS`) sends an alert, once. A scheduled job starts no new run while one waits.
 
 ### SQL steps
 
@@ -202,11 +220,11 @@ See [known limits](./limits.md) for what a SQL step can't do.
 - **The figures over it** count what it shows: the pipelines in the window, the rows they read, how many are failing (and which), and the connections they read from and write to.
 
 - **First, connections:** Every connection pipelines read from is on the left, joined by a line to every connection they write to on the right. Each card says how many pipelines use the connection, how many of them are failing, and the rows they read. A connection that is both a source and a destination has a card on each side. Choose one to see its tables and the pipelines between them. **All connections** goes back.
-- **Then, tables and pipelines:** The tables the connection's pipelines read, the pipelines, and the tables they write. A pipeline's card gives its status in words (Succeeded, Failed, Config error, Queued, Running, Canceled, Paused, Disabled, No runs yet) and its rows and runs. Its name opens the pipeline.
+- **Then, tables and pipelines:** The tables the connection's pipelines read, the pipelines, and the tables they write. A pipeline's card gives its status in words (Succeeded, Failed, Config error, Queued, Running, Canceled, Paused, Disabled, No runs yet) and its rows and runs. Its name opens the pipeline. A pipeline that is a job's step names its job, which is what runs it; a job's SQL steps are not drawn.
 - **Rows** are those read by successful runs in the window (**Window**: 24 hours, 7 days or 30 days). A failed run's rows aren't counted, because its retry reads them again. A full load reads its whole table on every run, so its count stays high when nothing changed.
 - **Status at a glance:** Beside the status is a dot in its color (green succeeded, red failed or config error, amber paused, blue queued or running, gray disabled, canceled or no runs yet). A failing pipeline's card is outlined in red and its lines are dashed red. Every line ends in an arrowhead at the card the data goes to.
 - **Following a path:** Point at or focus a card to light it and everything upstream and downstream of it.
-- **View: Table** lists every pipeline shown, with where it reads and writes, its status, its successful runs and rows. **Diagram** goes back. The choice stays in the address, so a link keeps it. On a phone, the table shows instead of the diagram. The round arrow reloads the flow.
+- **View: Table** lists every pipeline shown, with where it reads and writes, its status, its job if it is a step of one, its successful runs and rows. **Diagram** goes back. The choice stays in the address, so a link keeps it. On a phone, the table shows instead of the diagram. The round arrow reloads the flow.
 - **Run history:** When [run retention](./operations.md) has removed runs inside the window, or the deployment is younger than the window, a line under the diagram (or table) says when the run history that was kept starts. Retention keeps each pipeline's latest run whatever its age, and those runs are counted. Rows that other runs moved before that date may be missing.
 - **Who sees it:** Anyone who may view pipelines.
 
@@ -217,6 +235,7 @@ See [known limits](./limits.md) for what a SQL step can't do.
 **Runs** lists every run, newest first. You can filter it by pipeline and status. The filters and the page are in the address, so you can bookmark a filtered view or send it to someone, and Back returns to it.
 
 - A run in progress shows its stage and a live count of rows read.
+- A run that was a step of a job says so in its details, with a link to the job run. A job run's page links back here, to that run's steps alone.
 - A failed run leads with its error and says whether another attempt is coming. The full traceback is one click away.
 - A queued run held back by a connection's **Runs at once** says so. It names the connection only if you may view pipelines.
 - A run's details list what it changed in the destination table: columns added, widened, converted or kept, and columns no longer in the source.
@@ -234,10 +253,11 @@ Under **Alerts**, an admin adds webhook channels. Every enabled channel gets an 
 - a pipeline whose run **failed for good**: a configuration error, a failure with no retry left, or any failure on a paused or disabled pipeline;
 - that pipeline **recovering**, at its next successful run;
 - a **job** whose run failed, and its recovering at its next successful run. A pipeline that fails as a job's step sends no alert of its own: the job's alert names the step;
+- a **job run** that has waited more than an hour on something only a person can end: a paused pipeline, or a paused or disabled connection;
 - an `SLA_DRIVEN` pipeline whose data is older than its SLA (plus a grace of 5%, at least a minute), and its data being fresh again. The age counts from its last successful run, or from when it was last resumed, enabled or switched to `SLA_DRIVEN` if that is later. So a pipeline that comes back from a long pause gets a full SLA period before it counts as late;
 - an **API key** two weeks from expiring.
 
-A pipeline that keeps failing sends one alert, and no more until it recovers. An alert carries only the last line of the error. It leaves out the traceback, which can hold row values. It links to the pipeline when `FERRYMAN_PUBLIC_URL` is set.
+A pipeline that keeps failing sends one alert, and no more until it recovers. An alert carries only the last line of the error. It leaves out the traceback, which can hold row values. It links to the pipeline, or to the job run, when `FERRYMAN_PUBLIC_URL` is set.
 
 There are two formats. **Slack** posts `{"text": …}`, which Slack and Mattermost incoming webhooks accept. **JSON** posts the whole event, for a receiver of your own (Microsoft Teams workflows need one).
 

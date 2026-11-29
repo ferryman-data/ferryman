@@ -133,6 +133,15 @@ class JobRun(Base):
     # The index in `steps` of the step it is on, the first of its group when steps run side by
     # side (jobs.group_at); len(steps) once every step has succeeded.
     position: Mapped[int] = mapped_column(sa.Integer, nullable=False, default=0, server_default="0")
+    # Where it began: 0, or the first step of the group a person had it start from (a run from a
+    # step, a retry of a run that failed there). The steps before it were never this run's.
+    start_position: Mapped[int] = mapped_column(sa.Integer, nullable=False, default=0, server_default="0")
+    # The steps of the group it began at that it leaves out, as indexes in `steps`: those that
+    # had succeeded in the run it retries. NULL: none.
+    skipped: Mapped[list | None] = mapped_column(sa.JSON(none_as_null=True), nullable=True)
+    # The job run it retries from the step that one stopped at. No FK: retention takes the two
+    # apart. NULL on every other run.
+    retry_of: Mapped[uuid.UUID | None] = mapped_column(sa.Uuid, nullable=True)
     scheduled_for: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
     queued_at: Mapped[datetime] = mapped_column(
         sa.DateTime(timezone=True),
@@ -142,6 +151,12 @@ class JobRun(Base):
     )
     completed_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
     error_message: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
+    # Since when it has waited, without a break, on something only a person can end: a step's
+    # pipeline paused, or a connection a step acts through paused or disabled. NULL while it
+    # waits on nothing of the kind. Set and cleared by jobs.advance alone.
+    waiting_since: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
+    # When that wait's alert was raised: once per wait, cleared with waiting_since.
+    waiting_alert_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
 
 
 _SQL_QUEUED = sa.text(f"status = '{RunStatus.QUEUED.value}'")

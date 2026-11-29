@@ -30,11 +30,21 @@ def list_runs(
     offset: int = 0,
     queued_after: datetime | None = None,
     queued_before: datetime | None = None,
+    job_run_id: uuid.UUID | None = None,
     actor=Depends(require("runs:view")),
     db=Depends(get_session),
 ):
     return svc.list_runs(
-        db, actor.tenant_id, pipeline_id, status, limit, offset, queued_after, queued_before, names=_names(actor)
+        db,
+        actor.tenant_id,
+        pipeline_id,
+        status,
+        limit,
+        offset,
+        queued_after,
+        queued_before,
+        names=_names(actor),
+        job_run_id=job_run_id,
     )
 
 

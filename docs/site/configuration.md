@@ -51,6 +51,7 @@ These are all unset by default, so people sign in with an email and a password. 
 
 | Variable | Default | Notes |
 |---|---|---|
+| `FERRYMAN_JOB_WAITING_ALERT_SECONDS` | `3600` | How long a job run may wait on something only a person can end (a paused pipeline, a paused or disabled connection) before the alert channels are told. `0` never tells them. Set on the scheduler. See [Jobs](./using.md#jobs). |
 | `FERRYMAN_RUN_RETENTION_DAYS` | `90` | How many days of run history, and of sent alerts, to keep. `0` keeps everything. See [History retention](./operations.md). |
 | `FERRYMAN_AUDIT_RETENTION_DAYS` | `0` | How many days of audit log to keep. The default, `0`, keeps it all. |
 | `FERRYMAN_PUBLIC_URL` | none | The address where people open the web app (`https://ferryman.example.com`). Alerts use it to link to their pipeline. When single sign-on is set up, the API also reads it to send the browser back there, so set it on both the scheduler and the API. |

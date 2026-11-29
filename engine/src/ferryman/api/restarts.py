@@ -10,7 +10,7 @@ from ferryman.api.queued import cancel_queued
 from ferryman.checkpoints import since_move
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
-from ferryman.enums import ReadStrategy, RunStatus
+from ferryman.enums import CancelCause, ReadStrategy, RunStatus
 
 _POINTS = 20
 # How far back the points are looked for: runs, not points, since many runs share one.
@@ -107,7 +107,9 @@ def set_restart(db, tenant_id, pipeline_id, payload) -> dict:
         )
     # Like a behavior edit: the run in progress has already read where it starts from. A retry
     # waiting out its backoff is replaced by the restart.
-    cancel_queued(db, [row.id], "Canceled: the pipeline was set to restart", waiting_only=True)
+    cancel_queued(
+        db, [row.id], "Canceled: the pipeline was set to restart", cause=CancelCause.RESTART, waiting_only=True
+    )
     _assert_no_active_run(db, row.id)
     now = datetime.now(timezone.utc).isoformat()
     restart: dict[str, Any]
