@@ -26,7 +26,7 @@ from ferryman.enums import (
     ScheduleType,
 )
 from ferryman.run_limits import hold
-from ferryman.scheduler.evaluator import next_run_time, upcoming_run
+from ferryman.scheduler.evaluator import next_run_time, retries_left, upcoming_run
 
 # A job (#213) is an ordered list of steps. A job run works through the copy of them it was queued
 # with, a group at a time: a step alone, or the steps marked to run beside it (group_at). A
@@ -327,6 +327,10 @@ def _pipeline_step(session: Session, run: JobRun, position: int, step: dict, bes
         plan = upcoming_run(pipeline, last)
         if plan is not None and plan.kind == "retry":
             _insert_pipeline_run(session, pipeline, run.id, attempt=plan.attempt, scheduled_for=plan.at)
+            return _WAIT
+        if beside and pipeline.status == PipelineStatus.PAUSED and retries_left(pipeline, last):
+            # Paused between attempts: held as a paused step that never started is, and retried
+            # once it is resumed.
             return _WAIT
         attempts = f"{last.attempt} {'attempt' if last.attempt == 1 else 'attempts'}"
         message = f"{name} failed after {attempts}: {reason}"

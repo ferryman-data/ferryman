@@ -630,6 +630,37 @@ def test_a_paused_pipeline_beside_other_steps_holds_the_group_until_it_is_resume
     assert run.position == 2 and len(runs_of(session, invoices)) == 1
 
 
+def test_a_pipeline_paused_between_attempts_beside_other_steps_holds_the_group(
+    session, tenant, source_config, dest_config, channel
+):
+    orders = make_pipeline(session, tenant, source_config, dest_config, "orders", max_retries=1)
+    customers = make_pipeline(session, tenant, source_config, dest_config, "customers")
+    run = advance(session, start(session, make_job(session, tenant, [orders, customers], beside={1})))
+    end(session, runs_of(session, orders)[0], RunStatus.FAILED, "boom")
+    end(session, runs_of(session, customers)[0], RunStatus.SUCCEEDED)
+    orders.status = PipelineStatus.PAUSED
+    session.commit()
+
+    advance(session, run)
+    assert run.status == JobRunStatus.RUNNING and len(runs_of(session, orders)) == 1
+    assert events(session) == []
+
+    orders.status = PipelineStatus.ACTIVE
+    session.commit()
+    advance(session, run)
+    assert [(r.status, r.attempt) for r in runs_of(session, orders)] == [(RunStatus.FAILED, 1), (RunStatus.QUEUED, 2)]
+
+
+def test_a_paused_pipeline_out_of_retries_beside_other_steps_fails_the_job(session, tenant, two):
+    orders, customers = two
+    run = advance(session, start(session, make_job(session, tenant, two, beside={1})))
+    end(session, runs_of(session, orders)[0], RunStatus.FAILED, "boom")
+    end(session, runs_of(session, customers)[0], RunStatus.SUCCEEDED)
+    orders.status = PipelineStatus.PAUSED
+    session.commit()
+    assert advance(session, run).status == JobRunStatus.FAILED
+
+
 def test_a_held_group_is_still_canceled_with_its_job_run(session, tenant, two):
     orders, customers = two
     customers.status = PipelineStatus.PAUSED
