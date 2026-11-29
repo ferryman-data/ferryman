@@ -13,7 +13,7 @@
 * keep a Cosmos DB container's size and partition statistics with each run ([a093a4a](https://github.com/ferryman-data/ferryman/commit/a093a4a2c9ef9099dd3a7d80f870161bee654e41))
 * read Azure Cosmos DB's change feed as CDC ([e922817](https://github.com/ferryman-data/ferryman/commit/e9228178b280225c232b4feafaced9889772b312))
 * run a job's steps side by side ([c72da1a](https://github.com/ferryman-data/ferryman/commit/c72da1a4c6fe603d6023cd52e2b72bbc36eb9a74))
-* set a Cosmos DB connection's documents per request, and keep the request units a run was charged ([34998cd](https://github.com/ferryman-data/ferryman/commit/34998cd778a24850ff63e971106b5d2e2962ba53))
+* keep the request units a Cosmos DB run's reads were charged ([34998cd](https://github.com/ferryman-data/ferryman/commit/34998cd778a24850ff63e971106b5d2e2962ba53))
 * set Cosmos DB's documents per request on the pipeline ([acd4b74](https://github.com/ferryman-data/ferryman/commit/acd4b74bcd71283db9f6275fcaeb3e733d0bea98))
 
 ## [0.50.0](https://github.com/ferryman-data/ferryman/compare/v0.49.1...v0.50.0) (2026-11-28)
