@@ -37,7 +37,9 @@ def cancel_queued(
         # held connection being pointed somewhere else, which is what it was paused for.
         conditions.append(sa_or(sa_and(scheduled, PipelineRun.scheduled_for > now), run_is_held()))
     else:
-        conditions.append(scheduled)
+        # And a job run's step (#213), which has no slot: a paused pipeline holds its step, so
+        # the attempt is canceled as owed (CancelCause.PAUSE) and queued again on a resume.
+        conditions.append(sa_or(scheduled, PipelineRun.job_run_id.is_not(None)))
     ids = list(session.scalars(select(PipelineRun.id).where(*conditions)))
     if not ids:
         return []

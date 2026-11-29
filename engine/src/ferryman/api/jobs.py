@@ -603,6 +603,11 @@ def _same_shape(then: list[dict], now: list[dict]) -> bool:
     # order and groups: a step's position then is its position now. A SQL step is told by its
     # name, the one thing of it a fix leaves alone: its text and connection may differ, which is
     # the fix a retry is for, and two SQL steps that changed places are not the same steps.
+    # Two SQL steps of one name can't be told apart at all, so such steps are never the same.
+    for steps in (then, now):
+        names = [step.get("name") for step in steps if step["kind"] != _PIPELINE]
+        if len(set(names)) != len(names):
+            return False
     return len(then) == len(now) and all(
         a["kind"] == b["kind"]
         and bool(a.get("with_previous")) == bool(b.get("with_previous"))

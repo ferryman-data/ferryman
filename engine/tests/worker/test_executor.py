@@ -294,6 +294,33 @@ def test_a_run_the_scheduler_queued_for_a_paused_pipeline_is_canceled(session, t
     assert session.get(RunClaim, run.id) is None
 
 
+def test_a_job_runs_step_claimed_for_a_paused_pipeline_is_canceled_as_owed(session, tenant):
+    # It has no slot, but a paused pipeline holds its step: canceled with the cause its job run
+    # reads, which queues it again on a resume (jobs.owed).
+    from ferryman import jobs
+    from ferryman.db.models.job import Job, JobStep
+    from ferryman.enums import CancelCause, JobStatus, JobStepKind, ScheduleType
+
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    job = Job(
+        id=uuid.uuid4(), tenant_id=tenant.id, name="nightly", schedule_type=ScheduleType.MANUAL, status=JobStatus.ACTIVE
+    )
+    session.add(job)
+    session.flush()
+    session.add(JobStep(job_id=job.id, position=0, kind=JobStepKind.PIPELINE, pipeline_id=pipeline.id))
+    session.commit()
+    run.job_run_id = jobs.queue_run(session, job)
+    pipeline.status = PipelineStatus.PAUSED
+    session.commit()
+    registry = MagicMock()
+
+    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0").execute(run.id)
+
+    session.refresh(run)
+    assert (run.status, run.cancel_cause) == (RunStatus.CANCELED, CancelCause.PAUSE)
+    registry.get_source.assert_not_called()
+
+
 def test_shutdown_is_noticed_between_records_not_only_when_a_batch_fills(session, tenant):
     # The shutdown and lost-claim checks ran only once `batch_size` records had arrived, so a
     # source that trickles rows kept the run going long after a stop was requested.

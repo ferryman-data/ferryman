@@ -167,14 +167,14 @@ A job's page draws its steps as a flow, left to right: a column for each step, a
 Each run has a page of its own, opened from the job's list of runs. It shows the same flow with each step's status, the rows it read and how long it took, and under it each step's attempts: when each started, how long it took, the rows it read and wrote or the rows its SQL affected, and a failed attempt's error. A pipeline step links to its runs on the Runs page. A SQL step's error is the database's own words, which can quote a row, so it is shown only to someone who may use the step's connection.
 
 - **Cancel run** cancels the step the run is on and every step running beside it. No later step starts.
-- **Retry from failed step** is offered on a run that failed or was canceled. It starts a new run of the job as it is now, beginning at the step the old run stopped at. The steps before it are left out, and so are steps beside it that had already finished. Fix what failed first: an edited SQL step runs with its new text. Only the job's latest run can be retried, and only while the job still has the same steps in the same order, a SQL step told by its name; after that, use **Run from step**.
+- **Retry from failed step** is offered on a run that failed or was canceled. It starts a new run of the job as it is now, beginning at the step the old run stopped at. The steps before it are left out, and so are steps beside it that had already finished. Fix what failed first: an edited SQL step runs with its new text. Only the job's latest run can be retried, and only while the job still has the same steps in the same order. A SQL step is told by its name, so a job with two SQL steps of one name can't be retried this way. Otherwise use **Run from step**.
 - **Run from step**, on the job's page, starts a run at the step you choose and leaves out the steps before it. Steps that run side by side start together, so a run starts at the first of them.
 
 A step a run leaves out shows as **Left out**.
 
 ### When a step has to wait
 
-- A **paused pipeline** holds its step. The run waits there until the pipeline is resumed, then carries on; steps beside it still run, and no later step starts. This holds whether the pipeline was paused before its step came or while a retry of it was waiting: the retry runs after the resume.
+- A **paused pipeline** holds its step. The run waits there until the pipeline is resumed, then carries on; steps beside it still run, and no later step starts. This holds whether the pipeline was paused before its step came, while its run was queued and no worker had started it, or while a retry of it was waiting: that run starts after the resume.
 - A **disabled pipeline** fails the job run when its step comes.
 - A step whose **connection** is paused or disabled waits until the connection is back.
 - Editing a pipeline, restarting it or moving its connection while its step waits for a retry does not end the job run: the attempt is queued again at once.

@@ -825,6 +825,50 @@ def test_a_held_step_beside_one_still_running_is_no_wait_on_a_person(session, te
     assert advance(session, run).waiting_since is not None
 
 
+def test_a_wait_at_the_next_group_is_a_wait_of_its_own(session, tenant, two, dest_config, channel):
+    # The connection is resumed and the step finishes between two ticks, and the next step is
+    # held: it has waited since now, and its alert is still to come.
+    orders, customers = two
+    run = advance(session, start(session, make_job(session, tenant, two)))
+    dest_config.status = ConnectionStatus.PAUSED
+    session.commit()
+    assert advance(session, run).waiting_since is not None
+    long_ago = datetime.now(timezone.utc) - timedelta(hours=2)
+    run.waiting_since = run.waiting_alert_at = long_ago
+    dest_config.status = ConnectionStatus.ACTIVE
+    customers.status = PipelineStatus.PAUSED
+    end(session, runs_of(session, orders)[0], RunStatus.SUCCEEDED)
+
+    jobs.advance(session, run.id, 3600)
+    session.commit()
+    session.refresh(run)
+    assert run.position == 1 and run.waiting_alert_at is None
+    assert run.waiting_since.replace(tzinfo=timezone.utc) > long_ago + timedelta(hours=1)
+    assert events(session) == []
+
+
+def test_pausing_a_pipeline_cancels_its_queued_step_which_the_job_run_then_holds(session, tenant, two):
+    from ferryman.api.queued import cancel_queued
+
+    orders, _ = two
+    run = advance(session, start(session, make_job(session, tenant, two)))
+    orders.status = PipelineStatus.PAUSED
+    cancel_queued(
+        session, [orders.id], "Canceled: the pipeline was paused", cause=CancelCause.PAUSE, waiting_only=False
+    )
+    session.commit()
+
+    run = advance(session, run)
+    assert (run.status, run.position) == (JobRunStatus.RUNNING, 0)
+    assert run.waiting_since is not None
+    assert [r.status for r in runs_of(session, orders)] == [RunStatus.CANCELED]
+
+    orders.status = PipelineStatus.ACTIVE
+    session.commit()
+    advance(session, run)
+    assert sorted(r.status.value for r in runs_of(session, orders)) == ["CANCELED", "QUEUED"]
+
+
 def test_a_waiting_alert_that_could_not_be_recorded_is_tried_again(session, tenant, two, channel, monkeypatch):
     two[0].status = PipelineStatus.PAUSED
     session.commit()

@@ -984,6 +984,18 @@ def test_a_run_is_not_retried_once_two_sql_steps_have_changed_places(client, use
     assert client.post(f"/job-runs/{run['id']}/retry").status_code == 409
 
 
+def test_a_run_is_not_retried_while_two_sql_steps_share_a_name(client, user, seeded):
+    login(client, user)
+    steps = [_sql(seeded, "SELECT 1"), _sql(seeded, "SELECT 2")]
+    job = client.post("/jobs", json={"name": "sql", "steps": steps}).json()
+    run = client.post(f"/jobs/{job['id']}/runs").json()
+    client.post(f"/job-runs/{run['id']}/cancel")
+    assert client.patch(f"/jobs/{job['id']}", json={"steps": steps[::-1]}).status_code == 200
+
+    assert client.get(f"/job-runs/{run['id']}").json()["can_retry"] is False
+    assert client.post(f"/job-runs/{run['id']}/retry").status_code == 409
+
+
 def test_a_step_left_out_of_a_retry_waits_on_nothing(client, user, seeded, api_engine):
     login(client, user)
     job = _create(client, seeded, steps=_beside(seeded))

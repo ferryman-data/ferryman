@@ -46,6 +46,15 @@ export default function JobFlow({ steps, label }: { steps: FlowStep[]; label: st
 
 function FlowCard({ step }: { step: FlowStep }) {
   const last = step.attempts?.at(-1)
+  // A capped pipeline is read in parts, each a run of its own: the card says what the whole step
+  // read and how long it took, from its first run's start. Each part's own figures are the Steps
+  // list's.
+  const parts = (step.kind === 'PIPELINE' ? (step.attempts ?? []) : []).filter(
+    (a) => a.started_at && a.rows_read != null && (a.status === 'SUCCEEDED' || a === last),
+  )
+  const read = parts.length > 0 ? parts.reduce((n, a) => n + (a.rows_read ?? 0), 0) : null
+  const began =
+    (step.kind === 'PIPELINE' && step.attempts?.find((a) => a.started_at)?.started_at) || last?.started_at
   const off =
     step.status === undefined &&
     step.kind === 'PIPELINE' &&
@@ -92,10 +101,10 @@ function FlowCard({ step }: { step: FlowStep }) {
         </span>
         {last && (last.started_at || last.rows_read != null || last.rows_affected != null) && (
           <span className="lineage-figure">
-            {last.rows_read != null && step.kind === 'PIPELINE' && last.started_at && (
+            {read != null && (
               <>
-                <span className="mono">{last.rows_read.toLocaleString('en-US')}</span>{' '}
-                {last.rows_read === 1 ? 'row' : 'rows'} read ·{' '}
+                <span className="mono">{read.toLocaleString('en-US')}</span> {read === 1 ? 'row' : 'rows'}{' '}
+                read ·{' '}
               </>
             )}
             {last.rows_affected != null && (
@@ -104,9 +113,7 @@ function FlowCard({ step }: { step: FlowStep }) {
                 {last.rows_affected === 1 ? 'row' : 'rows'} affected ·{' '}
               </>
             )}
-            {last.started_at
-              ? formatBetween(last.started_at, last.completed_at ?? new Date().toISOString())
-              : 'not started'}
+            {began ? formatBetween(began, last.completed_at ?? new Date().toISOString()) : 'not started'}
           </span>
         )}
       </span>

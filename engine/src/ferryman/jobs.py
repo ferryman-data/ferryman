@@ -277,7 +277,8 @@ def advance(session: Session, run_id: uuid.UUID, waiting_alert_seconds: int = 0)
             # runs, or waits out a retry, will move the job run on by itself.
             going = any(outcome == _WAIT for _, outcome in outcomes)
             held = [(index, outcome) for index, outcome in outcomes if isinstance(outcome, _Held)]
-            _note_waiting(session, run, [] if going else held, waiting_alert_seconds)
+            # A group reached on this tick starts a wait of its own, whatever the last one left.
+            _note_waiting(session, run, [] if going else held, waiting_alert_seconds, fresh=position != run.position)
             break
         ended = [(index, outcome) for index, outcome in outcomes if isinstance(outcome, _Ended)]
         if ended:
@@ -299,7 +300,7 @@ def advance(session: Session, run_id: uuid.UUID, waiting_alert_seconds: int = 0)
         )
 
 
-def _note_waiting(session: Session, run: JobRun, held: list, alert_seconds: int) -> None:
+def _note_waiting(session: Session, run: JobRun, held: list, alert_seconds: int, fresh: bool = False) -> None:
     # Keeps since when the job run has waited on a person, and raises one alert for a wait that
     # has lasted `alert_seconds`: such a run stays RUNNING, its job's schedule queues nothing
     # meanwhile, and nothing has failed, so no other alert would ever say so. A wait that ends
@@ -315,9 +316,12 @@ def _note_waiting(session: Session, run: JobRun, held: list, alert_seconds: int)
                 .execution_options(synchronize_session=False)
             )
         return
-    if run.waiting_since is None:
+    if run.waiting_since is None or fresh:
         session.execute(
-            sa.update(JobRun).where(*mine).values(waiting_since=now).execution_options(synchronize_session=False)
+            sa.update(JobRun)
+            .where(*mine)
+            .values(waiting_since=now, waiting_alert_at=None)
+            .execution_options(synchronize_session=False)
         )
         return
     if not alert_seconds or run.waiting_alert_at is not None:
@@ -408,8 +412,9 @@ def _pipeline_step(session: Session, run: JobRun, position: int, step: dict):
     if pipeline.status != PipelineStatus.ACTIVE:
         message = f"{name}: the pipeline is {pipeline.status.value.lower()}."
         return _Ended(JobRunStatus.FAILED, message, message)
-    # With no slot (scheduled_for NULL), as a run asked for by hand: a worker takes it at once,
-    # and a pause of the pipeline leaves it. Only a retry waits out its backoff in a slot. While
+    # With no slot (scheduled_for NULL), as a run asked for by hand: a worker takes it at once.
+    # A pause of the pipeline cancels it all the same, as owed (cancel_queued, the worker's pause
+    # cancel), so the step is held. Only a retry waits out its backoff in a slot. While
     # the pipeline has a run of its own going, or a connection holds it, the step waits.
     attempt, at = next_attempt
     _insert_pipeline_run(session, pipeline, run.id, attempt=attempt, scheduled_for=at)

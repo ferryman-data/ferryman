@@ -589,6 +589,20 @@ describe("A job run's page", () => {
     expect(flow).toHaveTextContent('1,200 rows read')
   })
 
+  it("sums a capped step's parts on its flow card, each part still listed with its own rows", async () => {
+    const run = jobRun()
+    const part = run.steps[0].attempts[0]
+    run.steps[0].attempts = [
+      { ...part, run_id: 'a', rows_read: 4 },
+      { ...part, run_id: 'b', rows_read: 4 },
+      { ...part, run_id: 'c', rows_read: 2 },
+    ]
+    stub(run)
+    wrap(<JobRunPage />)
+    const flow = await screen.findByRole('list', { name: "This run's steps, in the order they run" })
+    expect(flow).toHaveTextContent('10 rows read')
+  })
+
   it('says which step a running run is on, and cancels it after a confirmation', async () => {
     const running = jobRun({ status: 'RUNNING', current_step: 1, completed_at: null, error_message: null })
     running.steps[0] = { ...running.steps[0], status: 'RUNNING' }

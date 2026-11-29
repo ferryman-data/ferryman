@@ -401,5 +401,10 @@ A functionality review of Jobs at 0.52.0 found three engine faults by reading th
   - The waiting timer started while another step of the group was still running. It now starts only when none is going, which is what the rule above says.
   - `waiting_alert_at` was written outside the alert's savepoint, so an alert that could not be recorded was never tried again. The guard is inside it now.
   - A step left out of a retry could show as waiting when its pipeline was paused. A SKIPPED step is not a current one.
+- **Copilot's second review of #561** found four more, each confirmed by a test that failed before its fix.
+  - Two SQL steps of one name still passed `_same_shape` after changing places. Steps with a duplicate SQL name, in the run's copy or the job's, are never the same shape: such a job is run from a step. Making names unique in a job was the alternative; it would refuse jobs that exist.
+  - A job run's step has no slot, so a pause left its queued run to execute, against the one pause rule above. `cancel_queued` for a pause and the worker's pause cancel now take a run with a `job_run_id` too, with `CancelCause.PAUSE`, which `owed` queues again on a resume. A run asked for by hand on a paused pipeline still runs, as before.
+  - A wait at a group reached on the same tick inherited the previous group's `waiting_since` and `waiting_alert_at`. It starts its own.
+  - The flow card showed a capped step's last part alone. It sums the rows of the parts that succeeded and times the step from its first run's start; each part's figures stay in the Steps list.
 - **Not reproduced:** all of this is covered by control-plane tests on SQLite and, for the migrations, the model check on Postgres. No stack was run, and no worker executed a job in this change.
 - **Left out:** a job's SQL steps on Data flow (Ferryman does not know what free SQL reads or writes, and guessing by parsing it would be wrong often enough to mislead; declared tables per step is a feature to decide on its own); the SQL text is still returned with every run in a job's run list.

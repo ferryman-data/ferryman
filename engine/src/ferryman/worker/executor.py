@@ -277,7 +277,9 @@ class RunExecutor:
             # committed. A manual run still runs while paused.
             if pipeline.status == PipelineStatus.DISABLED:
                 raise _PipelineDisabled("The pipeline was disabled before this run started.")
-            if pipeline.status == PipelineStatus.PAUSED and run.scheduled_for is not None:
+            if pipeline.status == PipelineStatus.PAUSED and (
+                run.scheduled_for is not None or run.job_run_id is not None
+            ):
                 raise _PipelineDisabled("The pipeline was paused before this run started.", CancelCause.PAUSE)
             source_cfg = self._session.get(Connection, pipeline.source_config_id)
             dest_cfg = self._session.get(Connection, pipeline.destination_config_id)
