@@ -653,45 +653,6 @@ textarea:disabled {
   width: 100%;
   height: auto;
 }
-/* Choosing among one's organizations (auth/ChooseOrganization): the sign-in card, with a button
-   per organization, as wide as the card, and a quiet way back out. */
-.login-choose {
-  margin: 0;
-  font-size: var(--fs-lg);
-  line-height: var(--lh-lg);
-  font-weight: var(--fw-semibold);
-}
-.login-organizations {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.login-organizations .login-switch {
-  width: 100%;
-  justify-content: flex-start;
-}
-.login-organization {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.login-card .login-out,
-.login-card .login-out:hover {
-  align-self: center;
-  height: var(--h-sm);
-  padding: 0 var(--space-2);
-  background: none;
-  border-color: transparent;
-  color: var(--text-2);
-  font-weight: var(--fw-regular);
-  text-decoration: underline;
-}
-.login-card .login-out:hover {
-  color: var(--text);
-}
 .login-tag {
   margin: 0;
   color: var(--muted);
@@ -1099,11 +1060,6 @@ textarea:disabled {
   white-space: nowrap;
   cursor: pointer;
 }
-.menu-item-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 .menu-item[aria-checked='true'] {
   color: var(--text);
   font-weight: var(--fw-medium);
@@ -1111,8 +1067,8 @@ textarea:disabled {
 .menu-item[aria-checked='true'] svg {
   stroke: var(--accent);
 }
-/* A group of the menu, ruled off from what follows: the organizations to switch between and
-   New organization, then the theme's three choices, above the account's own actions. */
+/* A group of the menu, ruled off from what follows: the theme's three choices, above the
+   account's own actions. */
 .menu-group {
   padding-bottom: var(--space-1);
   margin-bottom: var(--space-1);

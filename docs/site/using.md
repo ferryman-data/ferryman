@@ -159,15 +159,15 @@ Under **Jobs**, **New job** takes a name, the steps and a schedule. A job holds 
 - A job runs one run at a time. A time that comes while a run is still going runs once, as soon as that run ends.
 - An edit changes the job's next run. A run under way keeps the steps it started with, and the history shows what each run ran.
 
-A job's page lists its runs. Open one to see each step, its attempts, how long each took, and a failed attempt's error. A pipeline step links to its run. You can cancel a job run, which cancels the step it is on and every step running beside it. Pausing a job stops its schedule: a run under way carries on, and **Run now** still works.
+A job's page lists its runs. Open one to see each step, its attempts, how long each took, and a failed attempt's error. A SQL step's error is the database's own words, which can quote a row, so it is shown only to someone who may use the step's connection. A pipeline step links to its run. You can cancel a job run, which cancels the step it is on and every step running beside it. Pausing a job stops its schedule: a run under way carries on, and **Run now** still works.
 
-A pipeline that is paused or disabled when its step comes fails the job run, with one exception: a paused pipeline among steps that run side by side holds its step instead. The steps beside it run, and the step after them waits until the pipeline is resumed and its run has finished too. A step whose connection is paused or disabled waits until the connection is back.
+A pipeline that is paused or disabled when its step comes fails the job run, with one exception: a paused pipeline among steps that run side by side holds its step instead. The steps beside it run, and the step after them waits until the pipeline is resumed and its run has finished too. A step whose connection is paused or disabled waits until the connection is back. A step that is waiting this way says what it waits on.
 
 ### SQL steps
 
 A SQL step sends its text to the database as written, with the connection's own sign-in, so it may do whatever that sign-in may. Treat the permission to write one as the permission to run anything on those databases.
 
-- **Who may write one.** Adding a SQL step, or changing its SQL or its connection, needs the permission `jobs:sql` and the use of the connection. Only Admin has it among the built-in roles, and an API key can't be given it. Without it you can still reorder, remove and run SQL steps that exist.
+- **Who may write one.** Adding a SQL step, or changing its SQL or its connection, needs the permission `jobs:sql` and the use of the connection. Only Admin has it among the built-in roles, and an API key can't be given it. Without it you can still reorder, remove and run SQL steps that exist, and lower their retries. Raising a step's retries needs it, since that runs someone else's SQL more often than its author allowed.
 - **Who can read it.** Anyone who may view jobs can read a step's SQL. The audit log keeps the text each time a job is created or changed.
 - **One transaction, where the database has one.** PostgreSQL and SQL Server run the whole text in one transaction, committed at the end, so a failure part way leaves nothing behind. Snowflake commits each DDL statement (`CREATE`, `ALTER`, `DROP`) by itself, whatever transaction it is in.
 - **Retries are off unless you turn them on.** Nothing dedups what free SQL writes, so Ferryman runs a failed SQL step again only if you give the step retries. Give it retries when running the SQL twice is safe. An error the same SQL would meet again (its syntax, a missing table, a refused permission, a broken constraint) is never retried.
@@ -249,13 +249,7 @@ The scheduler sends alerts in order for each pipeline (a recovery waits behind i
 
 ## Organization
 
-An organization holds its own users, roles, connections, pipelines, runs, alert channels, API keys, cloud credentials and audit log. Nothing in one organization is visible from another. A deployment starts with one and can hold several, for example one per environment or business unit.
-
-- **Belonging to several.** A user has one account, with one email and one password, and a role in each organization they belong to. Someone in one organization goes straight to it when they sign in. Someone in several chooses one first, and switches later from the account menu at the foot of the sidebar. A switch opens the other organization's Overview.
-- **Creating one.** **New organization**, in the account menu, creates an empty organization and makes you its Admin. It needs the permission to create organizations, which Admin holds and a custom role can be given. An API key can never hold it. An organization's name is unique in the deployment, whatever its case. Nothing deletes an organization.
-- **Adding people.** You add a user to the organization you are in, under **Users**. An email that already has an account in the deployment joins with the role you choose and keeps its own password. Deleting a user removes them from this organization only, and deletes the account when it belongs to no other.
-- **Renaming.** The name shows in the sidebar and in the list people choose from. Whoever holds the permission renames it under **Organization**.
-- **What organizations share.** One scheduler and one pool of workers run every organization's pipelines, single sign-on is one provider for the deployment, and the `FERRYMAN_*` settings apply to all. Companies that must not learn of each other should still run separate deployments: an admin adding a user learns whether an email already has an account, and creating an organization tells whether a name is taken.
+A deployment is one organization. Everyone who signs in works in it, and every connection, pipeline, job, role, team, alert channel and API key belongs to it. Its name shows in the sidebar, and whoever holds the permission renames it under **Organization**. There is nothing to create or switch between. Inside it, [teams](#teams) decide who can use which connections. Groups that must not see each other's work at all run separate deployments.
 
 **Cloud credentials** are the organization's sign-ins to Azure and AWS. You set them up once under **Organization**, and connections can then sign in with one instead of a database password. A Postgres, Azure SQL, Azure Blob Storage or Azure Cosmos DB connection can sign in with one (**Sign in with: Cloud credential**). Azure Database for PostgreSQL, Azure SQL, Blob Storage and Cosmos DB sign in through Microsoft Entra, and RDS or Aurora PostgreSQL through IAM database authentication. [Cloud sign-in](./cloud-sign-in.md) covers setting up each cloud and checking it end to end.
 
@@ -285,7 +279,7 @@ Because joining a team hands over everything restricted to it, only an admin or 
 
 Seeing and managing teams are permissions of their own (`teams:view`, `teams:create`, `teams:update`, `teams:delete`), which Admin has and which a custom role can be given. An API key is never in a team: it uses a restricted connection only when the key lists it.
 
-With [single sign-on](./deployment.md#single-sign-on) set up, the sign-in page offers the organization's identity provider, and a user signs in there when their email matches. You still add a user here first, with a role and a password. If the deployment allows password sign-in for only a few accounts, everyone else's password is kept, but they can't sign in with it. The audit log's sign-in events say which way each was made (a password, single sign-on, or a switch from another organization), and are recorded in the organization that was entered.
+With [single sign-on](./deployment.md#single-sign-on) set up, the sign-in page offers the organization's identity provider, and a user signs in there when their email matches. You still add a user here first, with a role and a password. If the deployment allows password sign-in for only a few accounts, everyone else's password is kept, but they can't sign in with it. The audit log's sign-in events say which way each was made (a password or single sign-on).
 
 Anyone signed in can change their own password with **Change password**, in the account menu that opens from their email at the foot of the sidebar. It asks for the current password. It then signs you out everywhere, this session included, and you sign in again with the new password. Wrong current passwords count toward the sign-in limit below. An admin can't reset their own password from the Users page, because that page doesn't ask for the current one.
 

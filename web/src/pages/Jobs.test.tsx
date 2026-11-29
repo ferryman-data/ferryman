@@ -339,6 +339,44 @@ describe("A job's page", () => {
     expect(screen.queryByRole('button', { name: 'Cancel run' })).toBeNull()
   })
 
+  it('says what a held step waits on', async () => {
+    const base = jobRun()
+    const held = jobRun({
+      status: 'RUNNING',
+      current_step: 0,
+      completed_at: null,
+      error_message: null,
+      steps: [
+        { ...base.steps[0], status: 'PENDING', waiting_on: 'Connection app is paused', attempts: [] },
+        base.steps[1],
+      ],
+    })
+    stub({}, [held])
+    const { container } = wrap(<JobDetail />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Running', expanded: false }))
+    const steps = within(container.querySelector('#job-run-r1') as HTMLElement).getAllByRole('listitem')
+    expect(steps[0]).toHaveTextContent('Waiting: Connection app is paused')
+  })
+
+  it('says an error is kept from someone who may not use its connection', async () => {
+    const base = jobRun()
+    const kept = jobRun({
+      steps: [
+        base.steps[0],
+        {
+          ...base.steps[1],
+          attempts: [{ ...base.steps[1].attempts[0], error_message: null, error_hidden: true }],
+        },
+      ],
+    })
+    stub({}, [kept])
+    const { container } = wrap(<JobDetail />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Failed', expanded: false }))
+    const steps = within(container.querySelector('#job-run-r1') as HTMLElement).getAllByRole('listitem')
+    expect(steps[1]).toHaveTextContent('Its error is shown only to someone who may use warehouse.')
+    expect(steps[1]).not.toHaveTextContent('does not exist')
+  })
+
   it('shows a job that could not be read as an error, under its section', async () => {
     vi.spyOn(api, 'getJob').mockRejectedValue(new Error('Job not found'))
     vi.spyOn(api, 'listJobRuns').mockRejectedValue(new Error('Job not found'))

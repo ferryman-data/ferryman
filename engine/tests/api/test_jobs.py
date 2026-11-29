@@ -265,7 +265,7 @@ def test_a_member_reorders_and_runs_a_job_whose_sql_someone_else_wrote(new_clien
     client = new_client()
     login(client, member)
 
-    steps = [_sql(seeded, max_retries=1), *_body(seeded)["steps"][:2]]
+    steps = [_sql(seeded), *_body(seeded)["steps"][:2]]
     moved = client.patch(f"/jobs/{job['id']}", json={"steps": steps})
     assert moved.status_code == 200, moved.text
     assert [s["kind"] for s in moved.json()["steps"]] == ["SQL", "PIPELINE", "PIPELINE"]
@@ -274,6 +274,111 @@ def test_a_member_reorders_and_runs_a_job_whose_sql_someone_else_wrote(new_clien
     assert changed.status_code == 403
     assert client.post(f"/jobs/{job['id']}/runs").status_code == 201
     assert client.delete(f"/jobs/{job['id']}").status_code == 403
+
+
+def test_a_member_gives_someone_elses_sql_no_more_retries_than_its_author_did(new_client, user, member, seeded):
+    # A retry runs the SQL once more, and only its author can say that is safe.
+    admin = new_client()
+    login(admin, user)
+    body = _body(seeded)
+    body["steps"][2] = _sql(seeded, max_retries=2)
+    job = admin.post("/jobs", json=body).json()
+    client = new_client()
+    login(client, member)
+
+    def save(retries):
+        steps = [*body["steps"][:2], _sql(seeded, max_retries=retries)]
+        return client.patch(f"/jobs/{job['id']}", json={"steps": steps})
+
+    raised = save(3)
+    assert raised.status_code == 403
+    assert "jobs:sql" in raised.json()["detail"]
+    assert save(2).status_code == 200
+    assert save(1).status_code == 200
+    assert save(2).status_code == 403
+
+
+def test_a_sql_steps_error_is_shown_only_to_someone_who_may_use_its_connection(
+    new_client, user, member, seeded, api_engine
+):
+    # The database's words can quote a row: a team's restriction of the connection covers them.
+    admin = new_client()
+    login(admin, user)
+    job = admin.post("/jobs", json={"name": "report", "steps": [_sql(seeded)]}).json()
+    run = admin.post(f"/jobs/{job['id']}/runs").json()
+    with Session(api_engine) as s:
+        attempt = s.scalar(sa.select(SqlStepRun).where(SqlStepRun.job_run_id == uuid.UUID(run["id"])))
+        attempt.status = RunStatus.FAILED
+        attempt.error_message = "Key (email)=(alice@corp.test) already exists."
+        s.get(Connection, uuid.UUID(seeded["warehouse"])).access_teams = []
+        s.commit()
+    client = new_client()
+    login(client, member)
+
+    def attempts(who):
+        return who.get(f"/job-runs/{run['id']}").json()["steps"][0]["attempts"]
+
+    assert attempts(admin)[0]["error_message"] == "Key (email)=(alice@corp.test) already exists."
+    assert attempts(admin)[0]["error_hidden"] is False
+    assert attempts(client)[0]["error_message"] is None
+    assert attempts(client)[0]["error_hidden"] is True
+    assert "alice" not in client.get(f"/jobs/{job['id']}/runs").text
+    assert "alice" not in client.get("/jobs").text
+
+
+def test_a_sql_steps_error_is_shown_to_nobody_once_its_connection_is_gone(client, user, seeded, api_engine):
+    # A run keeps the steps it was queued with, and its attempts outlive the connection: nothing
+    # is left to say who could use it.
+    login(client, user)
+    job = client.post("/jobs", json={"name": "report", "steps": [_sql(seeded)]}).json()
+    run = client.post(f"/jobs/{job['id']}/runs").json()
+    with Session(api_engine) as s:
+        attempt = s.scalar(sa.select(SqlStepRun).where(SqlStepRun.job_run_id == uuid.UUID(run["id"])))
+        attempt.status = RunStatus.FAILED
+        attempt.error_message = "Key (email)=(alice@corp.test) already exists."
+        stored = s.get(JobRun, uuid.UUID(run["id"]))
+        stored.steps = [{**stored.steps[0], "connection_id": str(uuid.uuid4())}]
+        s.commit()
+
+    attempt = client.get(f"/job-runs/{run['id']}").json()["steps"][0]["attempts"][0]
+    assert attempt["error_message"] is None and attempt["error_hidden"] is True
+
+
+def test_a_step_held_by_a_paused_connection_says_what_it_waits_on(client, user, seeded, api_engine):
+    login(client, user)
+    job = client.post("/jobs", json={"name": "report", "steps": [_sql(seeded)]}).json()
+    run = client.post(f"/jobs/{job['id']}/runs").json()
+    assert run["steps"][0]["waiting_on"] is None
+    with Session(api_engine) as s:
+        s.get(Connection, uuid.UUID(seeded["warehouse"])).status = ConnectionStatus.PAUSED
+        s.commit()
+
+    step = client.get(f"/job-runs/{run['id']}").json()["steps"][0]
+    assert step["waiting_on"] == "Connection warehouse is paused"
+
+
+def test_a_step_paused_between_attempts_beside_another_says_it_waits_only_with_retries_left(
+    client, user, seeded, api_engine
+):
+    login(client, user)
+    steps = [
+        {"kind": "PIPELINE", "pipeline_id": seeded["orders"]},
+        {"kind": "PIPELINE", "pipeline_id": seeded["customers"], "with_previous": True},
+    ]
+    job = client.post("/jobs", json={"name": "loads", "steps": steps}).json()
+    run = client.post(f"/jobs/{job['id']}/runs").json()
+
+    def waits(max_retries):
+        with Session(api_engine) as s:
+            orders = s.get(Pipeline, uuid.UUID(seeded["orders"]))
+            orders.status, orders.max_retries = PipelineStatus.PAUSED, max_retries
+            for attempt in s.scalars(sa.select(PipelineRun).where(PipelineRun.pipeline_id == orders.id)):
+                attempt.status = RunStatus.FAILED
+            s.commit()
+        return [step["waiting_on"] for step in client.get(f"/job-runs/{run['id']}").json()["steps"]]
+
+    assert waits(1) == ["Its pipeline is paused", None]
+    assert waits(0) == [None, None]
 
 
 def test_a_job_through_a_connection_the_caller_may_not_use_is_seen_but_not_changed(

@@ -5,7 +5,6 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ferryman.db.models.membership import Membership
 from ferryman.db.models.tenant import Tenant
 from ferryman.db.models.user import User
 from ferryman.enums import UserRole
@@ -20,7 +19,7 @@ MEMBER = ("member@ferryman.dev", "member123")
 
 def _roles(engine):
     with Session(engine) as s:
-        rows = s.execute(select(User.email, Membership.role).join(Membership, Membership.user_id == User.id))
+        rows = s.execute(select(User.email, User.role))
         return {email: role for email, role in rows}
 
 
@@ -67,8 +66,8 @@ def test_both_users_share_one_tenant(api_engine):
     with Session(api_engine) as s:
         seed_users(s, ADMIN, MEMBER)
     with Session(api_engine) as s:
-        tenants = set(s.scalars(select(Membership.tenant_id)))
-        assert len(s.scalars(select(Membership)).all()) == 2
+        tenants = set(s.scalars(select(User.tenant_id)))
+        assert len(s.scalars(select(User)).all()) == 2
     assert len(tenants) == 1
 
 

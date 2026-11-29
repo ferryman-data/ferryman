@@ -414,6 +414,7 @@ function RunStep({ n, step, beside }: { n: number; step: JobRunStep; beside: str
           <span>{stepName(step)}</span>
           {step.kind === 'SQL' && <span className="muted small">on {step.connection_name}</span>}
           {beside && <span className="muted small">{beside}</span>}
+          {step.waiting_on && <span className="muted small">Waiting: {step.waiting_on}</span>}
           {/* Its runs, with their stages, counts and whole errors, are the Runs page's. */}
           {step.kind === 'PIPELINE' && step.attempts.length > 0 && can('runs:view') && (
             <Link to={`/runs?pipeline=${step.pipeline_id}`} className="link small">
@@ -435,6 +436,11 @@ function RunStep({ n, step, beside }: { n: number; step: JobRunStep; beside: str
               {a.rows_affected !== null && ` · ${a.rows_affected.toLocaleString('en-US')} rows affected`}
             </span>
             {a.error_message && <p className="err-headline">{a.error_message}</p>}
+            {a.error_hidden && (
+              <p className="muted small">
+                Its error is shown only to someone who may use {step.connection_name ?? 'its connection'}.
+              </p>
+            )}
           </div>
         ))}
         {step.kind === 'SQL' && (

@@ -31,8 +31,7 @@ export default function Organization() {
         <div className="titles">
           <h1>Organization</h1>
           <span className="subtitle">
-            The organization you are working in. Its name shows in the sidebar, and where its members choose
-            between their organizations.
+            Everyone who signs in here works in this one organization. Its name shows in the sidebar.
           </span>
         </div>
       </div>

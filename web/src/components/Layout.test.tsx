@@ -1,11 +1,11 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter, useNavigate } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import Layout, { navItemsFor, navSectionsFor } from './Layout'
 import * as auth from '../auth/AuthContext'
 import contract from '../auth/permissions.contract.json'
 import { ToastProvider } from '../toast/ToastContext'
-import { api, type User } from '../api/client'
+import type { User } from '../api/client'
 import { signInAs } from '../test/signIn'
 
 afterEach(() => vi.restoreAllMocks())
@@ -16,11 +16,9 @@ function renderShell(
   who: Parameters<typeof signInAs>[0] = 'ADMIN',
   over: Partial<User> = {},
   logout?: () => Promise<void>,
-  chooseOrganization?: (id: string) => Promise<void>,
 ) {
   signInAs(who, over)
   if (logout) vi.mocked(auth.useAuth).mockReturnValue({ ...auth.useAuth(), logout })
-  if (chooseOrganization) vi.mocked(auth.useAuth).mockReturnValue({ ...auth.useAuth(), chooseOrganization })
   return render(
     <MemoryRouter>
       <ToastProvider>
@@ -182,7 +180,7 @@ describe('Layout footer', () => {
       within(account())
         .getAllByRole('menuitem')
         .map((i) => i.textContent),
-    ).toEqual(['New organization', 'Change password', 'Sign out'])
+    ).toEqual(['Change password', 'Sign out'])
     expect(
       within(within(account()).getByRole('group', { name: 'Theme' }))
         .getAllByRole('menuitemradio')
@@ -192,7 +190,7 @@ describe('Layout footer', () => {
       ['Light', 'false'],
       ['Dark', 'false'],
     ])
-    expect(within(account()).getByRole('menuitem', { name: 'New organization' })).toHaveFocus()
+    expect(within(account()).getByRole('menuitemradio', { name: 'System' })).toHaveFocus()
   })
 
   it('moves through the menu with the arrow keys, round the ends', () => {
@@ -201,7 +199,7 @@ describe('Layout footer', () => {
     fireEvent.keyDown(document.activeElement!, { key: 'ArrowUp' })
     expect(screen.getByRole('menuitem', { name: 'Sign out' })).toHaveFocus()
     fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' })
-    expect(screen.getByRole('menuitem', { name: 'New organization' })).toHaveFocus()
+    expect(screen.getByRole('menuitemradio', { name: 'System' })).toHaveFocus()
   })
 
   it('closes on Escape and on Tab, with focus back on its button', () => {
@@ -212,99 +210,6 @@ describe('Layout footer', () => {
       expect(screen.queryByRole('menu')).toBeNull()
       expect(screen.getByRole('button', { name: /^Account/ })).toHaveFocus()
     }
-  })
-
-  const TWO = [
-    { id: 't1', name: 'Acme' },
-    { id: 't2', name: 'Harbor' },
-  ]
-
-  it('offers no switcher to someone in one organization', () => {
-    renderShell()
-    openAccount()
-    expect(within(account()).queryByRole('group', { name: 'Switch organization' })).toBeNull()
-  })
-
-  it('starts the menu with the organizations of someone in several, the current one checked', () => {
-    renderShell('ADMIN', { organizations: TWO })
-    openAccount()
-    const group = within(account()).getByRole('group', { name: 'Switch organization' })
-    const rows = within(group).getAllByRole('menuitemradio')
-    expect(rows.map((r) => [r.textContent, r.getAttribute('aria-checked')])).toEqual([
-      ['Acme', 'true'],
-      ['Harbor', 'false'],
-    ])
-    expect(rows[0]).toHaveFocus()
-  })
-
-  it('switches to the organization chosen, and not to the one already open', async () => {
-    const choose = vi.fn().mockResolvedValue(undefined)
-    renderShell('ADMIN', { organizations: TWO }, undefined, choose)
-    openAccount()
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Acme' }))
-    expect(choose).not.toHaveBeenCalled()
-    openAccount()
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Harbor' }))
-    expect(choose).toHaveBeenCalledWith('t2')
-    expect(screen.queryByRole('menu')).toBeNull()
-  })
-
-  it('says so when a switch fails', async () => {
-    const refused = vi.fn().mockRejectedValue(new Error('Organization not found'))
-    renderShell('ADMIN', { organizations: TWO }, undefined, refused)
-    openAccount()
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Harbor' }))
-    expect(
-      await screen.findByText('Could not switch organization: Organization not found'),
-    ).toBeInTheDocument()
-  })
-
-  it('offers New organization only to someone who may create one', () => {
-    renderShell('MEMBER')
-    openAccount()
-    expect(screen.queryByRole('menuitem', { name: 'New organization' })).toBeNull()
-  })
-
-  it('creates an organization from the menu and switches to it', async () => {
-    const choose = vi.fn().mockResolvedValue(undefined)
-    renderShell('ADMIN', {}, undefined, choose)
-    const create = vi.spyOn(api, 'createOrganization').mockResolvedValue({ id: 't9', name: 'Harbor' })
-    openAccount()
-    fireEvent.click(screen.getByRole('menuitem', { name: 'New organization' }))
-    const dialog = screen.getByRole('dialog', { name: 'New organization' })
-    fireEvent.change(within(dialog).getByLabelText('Name *'), { target: { value: ' Harbor ' } })
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Create organization' }))
-    await waitFor(() => expect(choose).toHaveBeenCalledWith('t9'))
-    expect(create).toHaveBeenCalledWith('Harbor')
-    expect(screen.getByText('Harbor created. You are its Admin.')).toBeInTheDocument()
-  })
-
-  it('closes the dialog once the organization is made, even when the switch to it fails', async () => {
-    // It stayed open and busy, with nothing to press (Copilot's review of #535).
-    const choose = vi.fn().mockRejectedValue(new Error('offline'))
-    renderShell('ADMIN', {}, undefined, choose)
-    vi.spyOn(api, 'createOrganization').mockResolvedValue({ id: 't9', name: 'Harbor' })
-    openAccount()
-    fireEvent.click(screen.getByRole('menuitem', { name: 'New organization' }))
-    const dialog = screen.getByRole('dialog', { name: 'New organization' })
-    fireEvent.change(within(dialog).getByLabelText('Name *'), { target: { value: 'Harbor' } })
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Create organization' }))
-    expect(await screen.findByText('Could not switch organization: offline')).toBeInTheDocument()
-    expect(screen.queryByRole('dialog', { name: 'New organization' })).toBeNull()
-  })
-
-  it('keeps a refused name in the dialog, with the reason', async () => {
-    renderShell('ADMIN')
-    vi.spyOn(api, 'createOrganization').mockRejectedValue(
-      new Error('An organization named Acme already exists'),
-    )
-    openAccount()
-    fireEvent.click(screen.getByRole('menuitem', { name: 'New organization' }))
-    const dialog = screen.getByRole('dialog', { name: 'New organization' })
-    fireEvent.change(within(dialog).getByLabelText('Name *'), { target: { value: 'Acme' } })
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Create organization' }))
-    expect(await within(dialog).findByRole('alert')).toHaveTextContent('already exists')
-    expect(within(dialog).getByLabelText('Name *')).toHaveValue('Acme')
   })
 
   it('closes when a choice is made', () => {
@@ -610,7 +515,7 @@ describe('Layout rail', () => {
     expect(button.querySelector('svg')).not.toBeNull()
     fireEvent.click(button)
     expect(account().querySelector('.account-menu-who')?.textContent).toBe('Acmea@b.com')
-    expect(within(account()).getAllByRole('menuitem')).toHaveLength(3)
+    expect(within(account()).getAllByRole('menuitem')).toHaveLength(2)
     expect(within(account()).getAllByRole('menuitemradio')).toHaveLength(3)
   })
 })

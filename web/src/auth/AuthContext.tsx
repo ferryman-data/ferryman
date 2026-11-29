@@ -8,27 +8,12 @@ import {
   useState,
   type ReactNode,
 } from 'react'
-import {
-  api,
-  ApiError,
-  onOrganizationChanged,
-  onUnauthorized,
-  showsOrganization,
-  type Account,
-  type Organization,
-  type User,
-} from '../api/client'
+import { api, ApiError, onUnauthorized, type User } from '../api/client'
 import { errorMessage } from '../lib/errors'
 import { applyTheme, followAccount, toAccountTheme, type AccountTheme, type ThemeChoice } from '../theme'
 
 interface AuthState {
-  // Whoever is signed in and in an organization: null while signed out, and while someone in
-  // several organizations has yet to choose one (`choosing`).
   user: User | null
-  // The organizations to choose from, for someone signed in who is in none yet; else null.
-  choosing: Organization[] | null
-  // Enters one of the user's organizations: the first choice after signing in, or a switch.
-  chooseOrganization: (id: string) => Promise<void>
   loading: boolean
   // Why the sign-in page is showing when the visitor may have a session: a 401 mid-use, or a
   // server that couldn't answer /me. Null for a plain visitor or a deliberate sign-out.
@@ -46,7 +31,7 @@ interface AuthState {
 const AuthCtx = createContext<AuthState | null>(null)
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [account, setAccount] = useState<Account | null>(null)
+  const [user, setAccount] = useState<User | null>(null)
   // Whose session this is, as of the last account read: a ref, so a queued save sees a sign-out
   // or another sign-in before it is sent.
   const who = useRef<string | null>(null)
@@ -78,7 +63,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // none is offered this browser's choice, if it holds one; a failure is tried again at the
   // next read.
   const setUser = useCallback(
-    (next: Account | null, asked: number = choices.current) => {
+    (next: User | null, asked: number = choices.current) => {
       if ((next?.id ?? null) !== who.current) unsaved.current = new Set()
       who.current = next?.id ?? null
       setAccount(next)
@@ -106,35 +91,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   )
   // Reads the account and takes the answer, knowing how many choices had been made when it asked.
   const read = useCallback(
-    async (request: () => Promise<Account>) => {
+    async (request: () => Promise<User>) => {
       const asked = choices.current
       setUser(await request(), asked)
     },
     [setUser],
   )
-  // An account is a user once its session is in an organization.
-  const user = account !== null && account.tenant_id !== null ? (account as User) : null
-  const choosing = account !== null && user === null ? account.organizations : null
   const [loading, setLoading] = useState(true)
   const [signedOutReason, setSignedOutReason] = useState<string | null>(null)
   const signedIn = useRef(false)
   // A layout effect, not a passive one: it runs in the same commit that renders the user, so a
   // 401 arriving right after can't see a stale "not signed in" and drop the reason.
   useLayoutEffect(() => {
-    signedIn.current = account !== null
-    // In the same commit that renders the organization, so no request of its pages goes without.
-    showsOrganization(account?.tenant_id ?? null)
-  }, [account])
-
-  // The session is in another organization than this page shows (another tab switched): follow
-  // the session. App keys the shell by the organization, so every page starts again in it.
-  useEffect(
-    () =>
-      onOrganizationChanged(() => {
-        read(api.me).catch(() => {})
-      }),
-    [read],
-  )
+    signedIn.current = user !== null
+  }, [user])
 
   useEffect(
     () =>
@@ -169,9 +139,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await api.logout()
     setUser(null)
   }
-  const chooseOrganization = async (id: string) => {
-    await read(() => api.chooseOrganization(id))
-  }
   const reload = async () => {
     await read(api.me)
   }
@@ -203,8 +170,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     <AuthCtx.Provider
       value={{
         user,
-        choosing,
-        chooseOrganization,
         loading,
         signedOutReason,
         login,

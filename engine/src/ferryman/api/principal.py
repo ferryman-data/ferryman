@@ -4,9 +4,9 @@ from typing import Final, Literal
 
 from sqlalchemy import select
 
-from ferryman.api.membership import Member
 from ferryman.api.roles import permissions_of
 from ferryman.db.models.team import Team, TeamMember
+from ferryman.db.models.user import User
 
 USER: Final = "user"
 API_KEY: Final = "api_key"
@@ -22,11 +22,11 @@ class Principal:
     tenant_id: uuid.UUID
     name: str  # the user's email, or the key's name
     permissions: frozenset[str]
-    # Only for kind == "user": the person, as a member of the organization the request is in.
-    user: Member | None = None
+    # Only for kind == "user": the person.
+    user: User | None = None
     # A key's restricted connections (connection_access.can_use); a user's come from their teams.
     connection_ids: frozenset[str] = frozenset()
-    # Only for kind == "user": the teams they are in, in this organization.
+    # Only for kind == "user": the teams they are in.
     team_ids: frozenset[str] = frozenset()
 
     @property
@@ -34,7 +34,7 @@ class Principal:
         return self.name if self.kind == USER else f"API key {self.name}"
 
 
-def of_user(db, user: Member) -> Principal:
+def of_user(db, user: User) -> Principal:
     return Principal(
         kind=USER,
         id=user.id,

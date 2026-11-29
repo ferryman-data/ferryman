@@ -172,7 +172,7 @@ const PROVIDER_WORDS: Record<string, string> = { azure: 'Microsoft Azure', aws: 
 const METHOD_WORDS: Record<string, string> = {
   password: 'a password',
   sso: 'single sign-on',
-  // Already signed in, in another of their organizations.
+  // Recorded by a version that held several organizations.
   switch: 'a switch from another organization',
 }
 

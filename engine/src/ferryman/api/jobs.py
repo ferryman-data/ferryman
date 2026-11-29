@@ -1,6 +1,6 @@
 import logging
 import uuid
-from collections import Counter
+from collections.abc import Callable
 
 import sqlalchemy as sa
 from fastapi import HTTPException
@@ -24,6 +24,8 @@ from ferryman.enums import (
     JobRunStatus,
     JobStatus,
     JobStepKind,
+    PipelineStatus,
+    RunStatus,
     ScheduleType,
 )
 from ferryman.scheduler.times import same_schedule
@@ -235,22 +237,28 @@ def connections_named(session, tenant_id, steps) -> set[uuid.UUID]:
 
 def writes_sql(session, tenant_id, job_id, steps) -> bool:
     # Whether saving these steps puts SQL on a connection that the job doesn't already run there
-    # (jobs:sql): a statement that is new or changed, moved to another connection, or there once
-    # more than before, which runs it once more. Reordering steps, renaming one and changing its
-    # retries are not. Read under the job's lock (lock_job), so the steps compared are the ones
-    # the save replaces.
-    stored: Counter = Counter()
+    # (jobs:sql): a statement that is new or changed, moved to another connection, there once
+    # more than before, or given more retries than its author gave it, each of which runs it
+    # once more. Reordering steps, renaming one and lowering its retries are not. Read under the
+    # job's lock (lock_job), so the steps compared are the ones the save replaces.
+    stored: dict = {}
     if job_id is not None:
-        stored = Counter(
-            (connection_id, statement)
-            for connection_id, statement in session.execute(
-                sa.select(JobStep.connection_id, JobStep.statement)
-                .join(Job, Job.id == JobStep.job_id)
-                .where(JobStep.job_id == job_id, Job.tenant_id == tenant_id, JobStep.kind == JobStepKind.SQL)
-            )
-        )
-    sent = Counter((step.connection_id, step.statement) for step in steps if step.kind == _SQL)
-    return any(count > stored[pair] for pair, count in sent.items())
+        for connection_id, statement, max_retries in session.execute(
+            sa.select(JobStep.connection_id, JobStep.statement, JobStep.max_retries)
+            .join(Job, Job.id == JobStep.job_id)
+            .where(JobStep.job_id == job_id, Job.tenant_id == tenant_id, JobStep.kind == JobStepKind.SQL)
+        ):
+            stored.setdefault((connection_id, statement), []).append(max_retries)
+    sent: dict = {}
+    for step in steps:
+        if step.kind == _SQL:
+            sent.setdefault((step.connection_id, step.statement), []).append(step.max_retries or 0)
+    for pair, retries in sent.items():
+        # Copies of one statement are matched most retries first, so moving them changes nothing.
+        had = sorted(stored.get(pair, []), reverse=True)
+        if len(retries) > len(had) or any(now > before for now, before in zip(sorted(retries, reverse=True), had)):
+            return True
+    return False
 
 
 def _check_steps(session, tenant_id, steps, job_id=None) -> None:
@@ -483,6 +491,49 @@ def _attempts(session, runs) -> tuple[dict, dict]:
     return by_pipeline, by_position
 
 
+_WAITING = ("PENDING", RunStatus.QUEUED.value)
+
+
+def _waits(session, tenant_id, runs) -> Callable[[dict, list[dict]], str | None]:
+    # Why a step of a job run still going has not started, when that is something only a person
+    # ends: its pipeline paused beside other steps, or a connection it acts through paused or
+    # disabled. Two queries for a page of runs, none when no run is going.
+    going = [run for run in runs if run.status == JobRunStatus.RUNNING]
+    pipelines: dict = {}
+    connections: dict = {}
+    if going:
+        ids = {uuid.UUID(s["pipeline_id"]) for run in going for s in run.steps if s["kind"] == _PIPELINE}
+        if ids:
+            for p in session.scalars(sa.select(Pipeline).where(Pipeline.tenant_id == tenant_id, Pipeline.id.in_(ids))):
+                pipelines[str(p.id)] = p
+        used = {uuid.UUID(s["connection_id"]) for run in going for s in run.steps if s["kind"] == _SQL}
+        for p in pipelines.values():
+            used.update((p.source_config_id, p.destination_config_id))
+        if used:
+            for c in session.scalars(
+                sa.select(Connection).where(Connection.id.in_(used), Connection.status != ConnectionStatus.ACTIVE)
+            ):
+                connections[c.id] = f"Connection {c.name} is {c.status.value.lower()}"
+
+    def waits(step, attempts) -> str | None:
+        failed = bool(attempts) and attempts[-1]["status"] == RunStatus.FAILED.value
+        if step["kind"] == _SQL:
+            return None if failed else connections.get(uuid.UUID(step["connection_id"]))
+        pipeline = pipelines.get(step["pipeline_id"])
+        if pipeline is None:
+            return None
+        if failed:
+            # Beside other steps, paused between attempts with retries left: held, as
+            # jobs._pipeline_step holds it. Any other failed step is only failed.
+            held = pipeline.status == PipelineStatus.PAUSED and attempts[-1]["attempt"] <= pipeline.max_retries
+            return "Its pipeline is paused" if held else None
+        if pipeline.status == PipelineStatus.PAUSED:
+            return "Its pipeline is paused"
+        return connections.get(pipeline.source_config_id) or connections.get(pipeline.destination_config_id)
+
+    return waits
+
+
 def _step_status(run, index: int, attempts: list[dict]) -> str:
     if attempts:
         return attempts[-1]["status"]
@@ -501,6 +552,7 @@ def _serialize_runs(session, actor, runs) -> list[dict]:
     # was queued with, which is what canceling it asks (connections_of_run).
     through = _runs_act_through(session, actor.tenant_id, runs)
     usable = usable_connections(session, actor, set().union(*through.values()))
+    waits = _waits(session, actor.tenant_id, runs)
     names = dict(session.execute(sa.select(Job.id, Job.name).where(Job.id.in_({run.job_id for run in runs}))).all())
     by_pipeline, by_position = _attempts(session, runs)
     out = []
@@ -511,11 +563,21 @@ def _serialize_runs(session, actor, runs) -> list[dict]:
                 attempts = by_pipeline.get((run.id, step["pipeline_id"]), [])
             else:
                 attempts = by_position.get((run.id, index), [])
+                if not usable.get(step["connection_id"], False):
+                    # The database's own words can quote a row, so they are for whoever may use
+                    # the connection the SQL ran on: nobody, once it is deleted.
+                    attempts = [
+                        {**a, "error_message": None, "error_hidden": a["error_message"] is not None} for a in attempts
+                    ]
+            status = _step_status(run, index, attempts)
+            group = jobs.group_at(run.steps, run.position)
+            waiting = index in group and (status in _WAITING or (status == "FAILED" and len(group) > 1))
             steps.append(
                 {
                     **step,
                     "with_previous": bool(step.get("with_previous")),
-                    "status": _step_status(run, index, attempts),
+                    "status": status,
+                    "waiting_on": waits(step, attempts) if waiting and run.status == JobRunStatus.RUNNING else None,
                     "attempts": attempts,
                 }
             )

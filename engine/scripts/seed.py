@@ -11,7 +11,6 @@ from sqlalchemy.orm import Session
 
 from ferryman.api.schemas import Email
 from ferryman.api.security import hash_password
-from ferryman.db.models.membership import Membership
 from ferryman.db.models.tenant import Tenant
 from ferryman.db.models.user import User
 from ferryman.enums import UserRole
@@ -34,10 +33,15 @@ def ensure_user(session, tenant_id, email: str, password: str, role: UserRole) -
     email = TypeAdapter(Email).validate_python(email)
     if session.scalar(select(User).where(User.email == email)):
         return False
-    user = User(id=uuid.uuid4(), email=email, password_hash=hash_password(password))
-    session.add(user)
-    session.flush()
-    session.add(Membership(user_id=user.id, tenant_id=tenant_id, role=role.value))
+    session.add(
+        User(
+            id=uuid.uuid4(),
+            tenant_id=tenant_id,
+            email=email,
+            password_hash=hash_password(password),
+            role=role.value,
+        )
+    )
     return True
 
 

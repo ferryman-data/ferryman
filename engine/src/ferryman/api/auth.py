@@ -3,7 +3,6 @@ from sqlalchemy import select, update
 
 from ferryman import VERSION
 from ferryman.api import roles
-from ferryman.api.membership import Member, organizations_of
 from ferryman.api.security import DUMMY_HASH, hash_password, verify_password
 from ferryman.db.models.tenant import Tenant
 from ferryman.db.models.user import User
@@ -23,9 +22,6 @@ def authenticate(session, throttle, client_host: str, payload, password_emails: 
     # Password sign-in kept for a few accounts only (password_sign_in_emails): anyone else is
     # answered as an unknown email is, at the same cost, so the answer names no kept account.
     if password_emails is not None and payload.email not in password_emails:
-        user = None
-    # An account in no organization has nowhere to sign in to, and is answered the same way.
-    if user is not None and not organizations_of(session, user.id):
         user = None
     # An unknown email still pays for a hash check, or its speed tells which emails exist.
     valid = verify_password(user.password_hash if user else DUMMY_HASH, payload.password)
@@ -83,19 +79,16 @@ def set_theme(session, user: User, theme: Theme, if_unset: bool) -> None:
     session.refresh(user)
 
 
-def me(session, user: User, member: Member | None) -> dict:
-    # member is None for someone signed in who has yet to choose among their organizations:
-    # they hold nothing until they do.
-    tenant = session.get(Tenant, member.tenant_id) if member is not None else None
+def me(session, user: User) -> dict:
+    tenant = session.get(Tenant, user.tenant_id)
     return {
         "id": user.id,
         "email": user.email,
-        "tenant_id": member.tenant_id if member is not None else None,
-        "role": member.role if member is not None else None,
-        "role_name": roles.role_name(session, member) if member is not None else None,
-        "tenant_name": tenant.name if tenant is not None else None,
-        "permissions": sorted(roles.permissions_of(session, member)) if member is not None else [],
-        "organizations": organizations_of(session, user.id),
+        "tenant_id": user.tenant_id,
+        "role": str(user.role),
+        "role_name": roles.role_name(session, user),
+        "tenant_name": tenant.name,
+        "permissions": sorted(roles.permissions_of(session, user)),
         "theme": user.theme,
         "version": VERSION,
     }

@@ -325,14 +325,35 @@ def test_a_sql_step_is_queued_for_a_worker_after_the_steps_before_it(session, te
     assert advance(session, run).status == JobRunStatus.SUCCEEDED
 
 
+def test_a_job_run_whose_waiting_retry_was_canceled_says_what_canceled_it(session, tenant, source_config, dest_config):
+    orders = make_pipeline(session, tenant, source_config, dest_config, "orders", max_retries=1)
+    run = advance(session, start(session, make_job(session, tenant, [orders])))
+    end(session, runs_of(session, orders)[0], RunStatus.FAILED, "boom")
+    advance(session, run)
+    end(session, runs_of(session, orders)[1], RunStatus.CANCELED, "Canceled: the pipeline was paused")
+    advance(session, run)
+    assert (run.status, run.error_message) == (
+        JobRunStatus.CANCELED,
+        "Step 1 (orders): its retry was canceled: the pipeline was paused.",
+    )
+
+
+def test_a_job_run_whose_step_a_person_canceled_names_nobody(session, tenant, two):
+    run = advance(session, start(session, make_job(session, tenant, two)))
+    end(session, runs_of(session, two[0])[0], RunStatus.CANCELED, "Canceled by ada@example.com")
+    advance(session, run)
+    assert run.error_message == "Step 1 (orders): its run was canceled."
+
+
 def test_a_failed_sql_step_is_not_retried_unless_it_was_given_retries(session, tenant, dest_config, channel):
     run = advance(session, start(session, make_job(session, tenant, [sql_step(dest_config)])))
     end(session, sql_runs(session, run)[0], RunStatus.FAILED, 'duplicate key value (id)=(42) violates "report_pkey"')
     advance(session, run)
 
     assert run.status == JobRunStatus.FAILED and len(sql_runs(session, run)) == 1
-    assert "(id)=(42)" in run.error_message
-    # The database's words can quote a row: they stay in Ferryman.
+    # The database's words can quote a row: they stay on the attempt, off the job run and the alert.
+    assert "(id)=(42)" in sql_runs(session, run)[0].error_message
+    assert "(id)=(42)" not in run.error_message
     text = session.scalar(sa.select(AlertDelivery.payload))["text"]
     assert text == "Ferryman: job nightly failed. Step 1 (build report) failed. Its error is on the job run's page."
 
@@ -351,7 +372,7 @@ def test_a_sql_step_given_retries_is_retried_with_backoff_and_then_fails(session
     end(session, retry, RunStatus.FAILED, "deadlock")
     advance(session, run)
     assert run.status == JobRunStatus.FAILED
-    assert run.error_message == "Step 1 (build report) failed after 2 attempts: deadlock"
+    assert run.error_message == "Step 1 (build report) failed after 2 attempts. Its error is on the step."
 
 
 def test_a_sql_step_stopped_on_an_error_a_retry_would_repeat_is_never_retried(session, tenant, dest_config):
@@ -555,7 +576,7 @@ def test_a_job_run_says_each_step_of_a_group_that_failed(session, tenant, two, d
     assert run.status == JobRunStatus.FAILED
     assert run.error_message == (
         "Step 1 (orders): its run was canceled. Step 2 (customers) failed after 1 attempt: boom "
-        "Step 3 (build report) failed after 1 attempt: (id)=(42) is a duplicate"
+        "Step 3 (build report) failed after 1 attempt. Its error is on the step."
     )
     text = session.scalar(sa.select(AlertDelivery.payload))["text"]
     assert text == (
