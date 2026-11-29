@@ -293,6 +293,13 @@ class BaseSource(ABC):
         # re-bootstrap), so the destination may treat keys absent from it as deleted.
         return False
 
+    def source_stats(self) -> dict | None:
+        # What the source said of the stream's size as this run read it, kept on the run
+        # (pipeline_runs.source_stats) and shown with it: only what came with a request the
+        # read makes anyway, never a count or a query of its own. Estimates, the source's
+        # own, and never a row's value. None: the source says nothing.
+        return None
+
     def row_cap_problem(self, read_options: dict) -> str | None:
         # Why an INCREMENTAL read of this source can't be capped (a pipeline's
         # max_rows_per_run), or None. A source that can takes, in its state, "row_limit",

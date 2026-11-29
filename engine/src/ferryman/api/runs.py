@@ -76,6 +76,7 @@ def _serialize(r, pipeline, retry=None, next_attempt_at=None, connector=None, wa
         "error_message": r.error_message,
         "checkpoint_data": _checkpoint_view(r.checkpoint_data, connector),
         "schema_changes": r.schema_changes,
+        "source_stats": r.source_stats,
     }
 
 

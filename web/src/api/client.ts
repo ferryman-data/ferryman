@@ -653,6 +653,24 @@ export interface Run {
   checkpoint_data: Record<string, unknown> | null
   // What the run changed in the destination table; null or absent when nothing.
   schema_changes?: SchemaChange[] | null
+  // What the source said of the stream's size as the run read it; null or absent when nothing.
+  source_stats?: SourceStats | null
+}
+
+// A Cosmos DB container's documents, size and partition key ranges, sizes in kilobytes: the
+// source's own estimates, any of which can be missing.
+export interface SourceStats {
+  documents?: number
+  documents_kb?: number
+  size_kb?: number
+  partitions?: PartitionStats[]
+}
+
+export interface PartitionStats {
+  id: string
+  documents?: number
+  size_kb?: number
+  largest_key_kb?: number
 }
 
 export interface SchemaChange {

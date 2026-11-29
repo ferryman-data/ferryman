@@ -2528,12 +2528,16 @@ def test_a_pipeline_and_its_runs_show_what_changed_in_the_destination(client, us
                 status=RunStatus.SUCCEEDED,
                 queued_at=datetime.now(timezone.utc),
                 schema_changes=changes,
+                source_stats={"documents": 5, "size_kb": 80},
             )
         )
         s.commit()
     assert client.get(f"/pipelines/{p['id']}").json()["columns_not_in_source"] == ["legacy"]
     (run,) = client.get(f"/pipelines/{p['id']}/runs").json()["items"]
     assert run["schema_changes"] == changes
+    # And what its source said of the stream's size, as the run kept it.
+    assert run["source_stats"] == {"documents": 5, "size_kb": 80}
+    assert client.get(f"/runs/{run['id']}").json()["source_stats"] == {"documents": 5, "size_kb": 80}
 
 
 def test_the_catalog_describes_each_type_change_policy(client, user):

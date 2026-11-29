@@ -2848,3 +2848,23 @@ def test_a_connection_that_lost_its_role_is_a_config_error(session, tenant):
     assert "Connection 'isrc' is no longer a source" in run.error_message
     fake_src.connect.assert_not_called()
     fake_dst.connect.assert_not_called()
+
+
+def test_a_run_keeps_what_its_source_said_of_the_streams_size(session, tenant, mocker):
+    source = _make_fake_source()
+    source.source_stats.return_value = {"documents": 3, "size_kb": 80}
+
+    run, _ = _run_to_success(session, tenant, mocker, fake_src=source)
+
+    assert run.status == RunStatus.SUCCEEDED
+    assert run.source_stats == {"documents": 3, "size_kb": 80}
+
+
+def test_a_source_that_says_nothing_of_its_size_leaves_the_run_without(session, tenant, mocker):
+    source = _make_fake_source()
+    source.source_stats.return_value = None
+
+    run, _ = _run_to_success(session, tenant, mocker, fake_src=source)
+
+    assert run.status == RunStatus.SUCCEEDED
+    assert run.source_stats is None

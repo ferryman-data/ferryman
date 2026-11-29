@@ -10,7 +10,7 @@ from ferryman import cloud
 from ferryman.connectors.base import BaseSource, JsonText, SourceSchema
 from ferryman.connectors.endpoints import CONNECT_TIMEOUT_SECONDS, check_endpoint
 from ferryman.connectors.json_values import _fit, _json_text, _json_type, _kind, _wider
-from ferryman.enums import Operation, ReadStrategy
+from ferryman.enums import DiscoveryMode, Operation, ReadStrategy
 from ferryman.errors import PipelineConfigError
 from ferryman.records import Record
 
@@ -38,6 +38,7 @@ _SETTLE_SECONDS = 60
 _FEED_START = "Beginning"
 # What the feed adds to each document it gives, which a query's doesn't have.
 _FEED_ONLY = "_lsn"
+_USAGE_HEADER = "x-ms-resource-usage"
 _RENEW_BEFORE = timedelta(minutes=5)
 _UNREADABLE_EXPIRY = timedelta(minutes=45)
 
@@ -198,6 +199,7 @@ class AzureCosmosSource(BaseSource):
         self._database: str | None = None
         self._paths: dict[str, list[list[str]]] = {}
         self._rids: dict[str, str | None] = {}
+        self._stats: dict | None = None
         self._place: dict | None = None
         self._full_snapshot = False
         self._schemas: dict[str, SourceSchema] = {}
@@ -252,8 +254,22 @@ class AzureCosmosSource(BaseSource):
     def _container(self, stream: str):
         container = self._require_database().get_container_client(stream)
         if stream not in self._paths:
+            # A run asks for the container's usage and its partition key ranges' statistics with
+            # this one read, which answers them in a header and the body: no request of their own.
+            headers: dict = {}
+            asked = (
+                {
+                    "populate_partition_key_range_statistics": True,
+                    "populate_quota_info": True,
+                    "response_hook": lambda response, _: headers.update(response),
+                }
+                if self.discovery_mode == DiscoveryMode.RUN
+                else {}
+            )
             with _requests(f"the container {self._database}/{stream}"):
-                properties = container.read()
+                properties = container.read(**asked)
+            if asked:
+                self._stats = _container_stats(headers, properties)
             self._paths[stream] = [_segments(p) for p in (properties.get("partitionKey") or {}).get("paths") or []]
             self._rids[stream] = properties.get("_rid")
         return container
@@ -424,6 +440,9 @@ class AzureCosmosSource(BaseSource):
     def checkpoint(self) -> dict | None:
         return self._place
 
+    def source_stats(self) -> dict | None:
+        return self._stats
+
     def extracted_full_snapshot(self) -> bool:
         return self._full_snapshot
 
@@ -480,6 +499,54 @@ class AzureCosmosSource(BaseSource):
         if self._client is not None:
             self._client.close()
             self._client = None
+
+
+def _count(value) -> int | None:
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return None
+    return number if number >= 0 else None
+
+
+def _container_stats(headers: dict, properties: dict) -> dict | None:
+    # The container as Cosmos DB counted it when the run read its properties: the usage header
+    # (documentsCount, and documentsSize and collectionSize in kilobytes), and each partition
+    # key range's own statistics where the service gives them. Its figures are estimates. A
+    # range's largest logical partitions are named there by their key's values, which are a
+    # row's: only the largest one's size is kept.
+    usage = {}
+    for part in str(headers.get(_USAGE_HEADER) or "").split(";"):
+        name, _, value = part.partition("=")
+        usage[name.strip()] = value.strip()
+    stats: dict = {}
+    for key, name in (
+        ("documents", "documentsCount"),
+        ("documents_kb", "documentsSize"),
+        ("size_kb", "collectionSize"),
+    ):
+        number = _count(usage.get(name))
+        if number is not None:
+            stats[key] = number
+    partitions = []
+    ranges = properties.get("statistics")
+    for item in ranges if isinstance(ranges, list) else []:
+        if not isinstance(item, dict):
+            continue
+        partition: dict = {"id": str(item.get("id"))}
+        for key, name in (("documents", "documentCount"), ("size_kb", "sizeInKB")):
+            number = _count(item.get(name))
+            if number is not None:
+                partition[key] = number
+        keys = item.get("partitionKeys")
+        sizes = [_count(k.get("sizeInKB")) for k in keys if isinstance(k, dict)] if isinstance(keys, list) else []
+        largest = max((size for size in sizes if size is not None), default=None)
+        if largest is not None:
+            partition["largest_key_kb"] = largest
+        partitions.append(partition)
+    if partitions:
+        stats["partitions"] = partitions
+    return stats or None
 
 
 def _clock() -> int:

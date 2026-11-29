@@ -123,6 +123,12 @@ A bucket's folders are read as Blob Storage's are: the same file formats and set
 - If the container is deleted and made again under the same name, the next `CDC` run reads the new one from its beginning. Rows the old container put in the destination stay.
 - There is no **Rows per run** cap.
 
+**The container's size, with each run**
+
+- A run's row on the pipeline's page (open it) shows what Cosmos DB said of the container when the run read it: its number of documents, its size, and, where the service gives them, each physical partition's documents and size and the size of that partition's largest partition key. A partition key is never named, since its values are your data.
+- These come with the one request a run already makes for the container's partition key, so they add no request and no query. They are Cosmos DB's own estimates. The largest partition key's size comes from a sample, and Cosmos DB may leave out keys holding less than 1 GB.
+- Ferryman doesn't count documents itself, and doesn't record the request units a run used or the container's throughput. Each of those would cost a query or a second request.
+
 ### Reading MySQL and MariaDB
 
 **What it reads**

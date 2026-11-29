@@ -19,6 +19,7 @@ import {
 import ConfirmDialog from './ConfirmDialog'
 import { listStatus } from '../lib/listState'
 import { schemaChangeText } from '../lib/schemaChanges'
+import { sourceStatsLines } from '../lib/sourceStats'
 import StageProgress from './StageProgress'
 import { FullText } from './Tooltip'
 import EmptyRow from './EmptyRow'
@@ -279,6 +280,16 @@ function RunRows({
                     <ul className="schema-changes">
                       {r.schema_changes.map((c) => (
                         <li key={`${c.column}-${c.change}`}>{schemaChangeText(c)}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                {r.source_stats != null && sourceStatsLines(r.source_stats).length > 0 && (
+                  <div>
+                    <div className="sect">Source when this run read it</div>
+                    <ul className="schema-changes">
+                      {sourceStatsLines(r.source_stats).map((line) => (
+                        <li key={line}>{line}</li>
                       ))}
                     </ul>
                   </div>

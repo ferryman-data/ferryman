@@ -149,3 +149,20 @@ def test_a_place_that_is_no_token_is_a_configuration_error(account):
 
     with pytest.raises(PipelineConfigError, match="restart the pipeline from the beginning"):
         _changes(account, {**place, "continuation": "not a token"})
+
+
+def test_a_run_reads_the_containers_usage_with_its_properties(account):
+    # The emulator answers the usage header and no partition key range statistics.
+    orders = _orders(account)
+    for number in range(4):
+        orders.upsert_item({"id": str(number), "region": "eu"})
+    source = _source(account)
+    try:
+        assert len(list(source.extract("orders", None))) == 4
+        stats = source.source_stats()
+    finally:
+        source.close()
+
+    assert stats is not None
+    assert stats["documents"] == 4
+    assert stats["size_kb"] >= 0 and stats["documents_kb"] >= 0

@@ -453,12 +453,14 @@ class RunExecutor:
             # A capped read that stopped at its cap says where; the next run carries on there.
             resume = source.resume_position() if state and state.get("row_limit") else None
 
+            stats = source.source_stats()
             self._set_run(
                 run_id,
                 token,
                 status=RunStatus.STAGED,
                 staged_at=datetime.now(timezone.utc),
                 records_extracted=records_extracted,
+                source_stats=stats if isinstance(stats, dict) and stats else None,
             )
             watermark = None
             if pipeline.read_strategy not in CHANGE_READS and cursor_column is not None:

@@ -56,6 +56,9 @@ class PipelineRun(Base):
     # What preparing the destination changed in its table, as {column, change, from, to} items
     # (connectors.base.SchemaChanges); NULL when it changed nothing.
     schema_changes: Mapped[list | None] = mapped_column(sa.JSON(none_as_null=True), nullable=True)
+    # What the source said of the stream's size as the run read it (BaseSource.source_stats: a
+    # Cosmos DB container's documents, size and partitions); NULL when it said nothing.
+    source_stats: Mapped[dict | None] = mapped_column(sa.JSON(none_as_null=True), nullable=True)
     # The job run this run is a step of (#213): queued, retried and canceled by that job run
     # (ferryman/jobs.py), never by the pipeline's own schedule. NULL on every other run.
     job_run_id: Mapped[uuid.UUID | None] = mapped_column(sa.Uuid, sa.ForeignKey("job_runs.id"), nullable=True)

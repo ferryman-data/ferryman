@@ -15,7 +15,7 @@ from ferryman.connectors.endpoints import Endpoint
 from ferryman.connectors.sources import azure_cosmos
 from ferryman.connectors.sources.azure_cosmos import AzureCosmosSource
 from ferryman.connectors.validation import apply_read_options, validate_row_cap, validate_source_stream
-from ferryman.enums import Operation, ReadStrategy, WriteMode
+from ferryman.enums import DiscoveryMode, Operation, ReadStrategy, WriteMode
 from ferryman.errors import PipelineConfigError
 
 KEY = base64.b64encode(b"account key").decode()
@@ -51,6 +51,11 @@ class FakeContainer:
         # documents last changed in (their place in `documents`: a changed one is appended anew),
         # and where the SDK leaves the continuation token after each page.
         self.rid = f"rid-{name}"
+        # What the container's read answers of its size: the usage header, and each partition
+        # key range's statistics (None: none given, as the emulator).
+        self.reads: list[dict] = []
+        self.usage = "documentsCount=0;documentsSize=0;collectionSize=0"
+        self.statistics: list | None = None
         self.ranges = 1
         self.feed_calls: list[dict] = []
         self.between_feed_pages = None
@@ -58,10 +63,17 @@ class FakeContainer:
         self._lsns: dict[int, int] = {}
         self._lsn = 0
 
-    def read(self):
+    def read(self, populate_partition_key_range_statistics=None, populate_quota_info=None, response_hook=None):
+        self.reads.append({"statistics": populate_partition_key_range_statistics, "quota": populate_quota_info})
         if self.refuse is not None:
             raise self.refuse
-        return {"id": self.name, "_rid": self.rid, "partitionKey": {"paths": self.paths, "kind": "Hash"}}
+        properties = {"id": self.name, "_rid": self.rid, "partitionKey": {"paths": self.paths, "kind": "Hash"}}
+        # As the service: the usage header only when asked for, and the ranges' statistics too.
+        if populate_quota_info and response_hook is not None:
+            response_hook({"x-ms-resource-usage": self.usage, "x-ms-request-charge": "1"}, properties)
+        if populate_partition_key_range_statistics and self.statistics is not None:
+            properties["statistics"] = copy.deepcopy(self.statistics)
+        return properties
 
     def read_feed_ranges(self):
         return iter([{"Range": {"min": str(n), "max": str(n + 1)}} for n in range(self.ranges)])
@@ -724,3 +736,70 @@ def test_a_refused_change_read_is_retried_and_names_no_key(cosmos, mocker):
     with pytest.raises(ConnectionError, match="HTTP 429") as raised:
         _changes()
     assert KEY not in str(raised.value)
+
+
+# What the container says of its size ---------------------------------------------------------------
+
+
+def test_a_run_keeps_the_containers_size_from_the_read_it_already_makes(cosmos):
+    orders = cosmos.containers["orders"]
+    orders.documents.append(_document("1", 1_790_000_000))
+    orders.usage = "documentsCount=150530;documentsSize=3803113;collectionSize=4100200;functions=0"
+    orders.statistics = [
+        {"id": "0", "sizeInKB": 1410184, "documentCount": 42807, "partitionKeys": []},
+        {
+            "id": "1",
+            "sizeInKB": 3803113,
+            "documentCount": 107723,
+            "partitionKeys": [
+                {"partitionKey": ["4009696"], "sizeInKB": 2731654},
+                {"partitionKey": ["4004207"], "sizeInKB": 1293163},
+            ],
+        },
+    ]
+    source = _source()
+
+    _rows(source)
+
+    assert source.source_stats() == {
+        "documents": 150530,
+        "documents_kb": 3803113,
+        "size_kb": 4100200,
+        "partitions": [
+            {"id": "0", "documents": 42807, "size_kb": 1410184},
+            {"id": "1", "documents": 107723, "size_kb": 3803113, "largest_key_kb": 2731654},
+        ],
+    }
+    # One read of the container, the one that gives its partition key, and it carries both asks.
+    assert orders.reads == [{"statistics": True, "quota": True}]
+    # A partition key's values are a row's: none is kept.
+    assert "4009696" not in json.dumps(source.source_stats())
+
+
+def test_a_container_that_gives_no_ranges_keeps_its_usage_alone(cosmos):
+    cosmos.containers["orders"].usage = "documentsCount=5;documentsSize=0;collectionSize=80;documents=0"
+    source = _source()
+
+    _rows(source)
+
+    assert source.source_stats() == {"documents": 5, "documents_kb": 0, "size_kb": 80}
+
+
+@pytest.mark.parametrize("usage", ["", "nonsense", "documentsCount=-1", "documentsCount=many;collectionSize="])
+def test_a_usage_header_that_cant_be_read_is_no_statistics_and_no_failure(cosmos, usage):
+    cosmos.containers["orders"].usage = usage
+    source = _source()
+
+    assert _rows(source) == []
+    assert source.source_stats() is None
+
+
+@pytest.mark.parametrize("mode", [DiscoveryMode.SAMPLE, DiscoveryMode.SAVED])
+def test_setting_a_pipeline_up_asks_for_no_statistics(cosmos, mode):
+    source = _source()
+    source.discovery_mode = mode
+
+    source.discover("orders")
+
+    assert cosmos.containers["orders"].reads == [{"statistics": None, "quota": None}]
+    assert source.source_stats() is None

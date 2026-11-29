@@ -613,6 +613,9 @@ class RunOut(BaseModel):
     checkpoint_data: dict | None
     # What the run changed in the destination table: {column, change, from?, to?, kept_as?}.
     schema_changes: list[dict] | None = None
+    # What the source said of the stream's size as the run read it (a Cosmos DB container's
+    # documents, size in kilobytes and partitions), its own estimates; null when it said nothing.
+    source_stats: dict | None = None
     # The job run it was a step of (#213), and that job; null for a run of the pipeline's own.
     job_run_id: str | None = None
     job: JobRefOut | None = None
