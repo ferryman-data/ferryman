@@ -1,46 +1,66 @@
+import { useMemo } from 'react'
 import { Link } from 'react-router-dom'
 import type { JobRunStep, JobStep } from '../api/client'
+import type { FlowLine } from '../lib/flowLayout'
 import { groupsOf, stepName, stepStatusClass, stepStatusLabel } from '../lib/jobs'
-import { formatBetween, pipelineStatusClass, statusLabel } from '../lib/runs'
+import { formatBetween, isActive, pipelineStatusClass, statusLabel } from '../lib/runs'
 import { placeText } from '../lib/target'
 import { PipelineIcon, SqlIcon } from './ActionIcons'
+import FlowDiagram from './FlowDiagram'
+import { FullText } from './Tooltip'
 
 type FlowStep = JobStep & Partial<Pick<JobRunStep, 'status' | 'attempts' | 'waiting_on'>>
+type Card = { key: string; step: FlowStep }
 
+const CARD_HEIGHT = 64
 const FAILED = new Set(['FAILED', 'CONFIG_ERROR'])
+const AHEAD = new Set(['PENDING', 'NOT_RUN', 'SKIPPED'])
 
-// A job's steps as they run: a column per group, left to right, the steps of a group one under
-// another, in Data flow's card language. An ordered list of groups, each a list of its steps, so
-// the order is the markup's and the arrows between columns are decoration. Given a run's steps it
-// shows how each went; given a job's, a pipeline that is not active. Below 640px the columns
-// stack, top to bottom.
+// A job's steps as they run, on the shared diagram (FlowDiagram): a column per group, left to
+// right, the steps of a group one under another, every step joined to each of the next group's.
+// Given a run's steps it shows how each went, the lines into a step still ahead dashed and into
+// one running now moving; given a job's, a pipeline that is not active.
 export default function JobFlow({ steps, label }: { steps: FlowStep[]; label: string }) {
+  const { columns, heads, lines } = useMemo(() => {
+    const groups = groupsOf(steps)
+    const columns: Card[][] = groups.map(([first, end]) =>
+      steps.slice(first, end).map((step, i) => ({ key: `step${first + i}`, step })),
+    )
+    const heads = groups.map(([first, end]) =>
+      end - first === 1
+        ? `Step ${first + 1}`
+        : `Steps ${first + 1} ${end - first === 2 ? 'and' : 'to'} ${end}, together`,
+    )
+    const lines: FlowLine[] = columns.slice(1).flatMap((column, g) =>
+      columns[g].flatMap((from) =>
+        column.map((to) => ({
+          from: from.key,
+          to: to.key,
+          tone:
+            to.step.status === undefined
+              ? undefined
+              : AHEAD.has(to.step.status)
+                ? ('pending' as const)
+                : isActive(to.step.status) && !to.step.waiting_on
+                  ? ('active' as const)
+                  : undefined,
+        })),
+      ),
+    )
+    return { columns, heads, lines }
+  }, [steps])
   return (
-    <ol className="job-flow" aria-label={label}>
-      {groupsOf(steps).map(([first, end], g) => (
-        <li key={first} className="job-flow-group">
-          {g > 0 && (
-            <svg className="job-flow-arrow" viewBox="0 0 32 12" aria-hidden="true">
-              <path d="M1 6h28M25 2l4.5 4-4.5 4" />
-            </svg>
-          )}
-          <div className="job-flow-col">
-            <span className="job-flow-head">
-              {end - first === 1
-                ? `Step ${first + 1}`
-                : `Steps ${first + 1} ${end - first === 2 ? 'and' : 'to'} ${end}, together`}
-            </span>
-            <ul>
-              {steps.slice(first, end).map((step, i) => (
-                <li key={first + i}>
-                  <FlowCard step={step} />
-                </li>
-              ))}
-            </ul>
-          </div>
-        </li>
-      ))}
-    </ol>
+    <FlowDiagram
+      label={label}
+      columns={columns}
+      heads={heads}
+      lines={lines}
+      cardHeight={CARD_HEIGHT}
+      follow="beside"
+      keepOrder
+    >
+      {({ step }) => <FlowCard step={step} />}
+    </FlowDiagram>
   )
 }
 
@@ -62,55 +82,65 @@ function FlowCard({ step }: { step: FlowStep }) {
     step.pipeline_status !== 'ACTIVE'
   const held = off || Boolean(step.waiting_on)
   const failed = step.status !== undefined && FAILED.has(step.status)
+  const running = step.status !== undefined && isActive(step.status) && !step.waiting_on
+  const ahead = step.status !== undefined && AHEAD.has(step.status)
+  const name = stepName(step)
+  const meta =
+    step.kind === 'SQL'
+      ? `SQL on ${step.connection_name ?? 'a deleted connection'}`
+      : step.writes_to
+        ? `writes ${placeText(step.writes_to.namespace, step.writes_to.table, step.writes_to.separator)}`
+        : 'Pipeline'
   return (
-    <div className={`lineage-card${failed ? ' fail' : ''}${held ? ' held' : ''}`}>
-      <span className="lineage-name">
-        <span className="lineage-icon">{step.kind === 'PIPELINE' ? <PipelineIcon /> : <SqlIcon />}</span>
-        {step.kind === 'PIPELINE' && (step.pipeline_status || step.writes_to) ? (
-          <Link to={`/pipelines/${step.pipeline_id}`} className="link">
-            {stepName(step)}
-          </Link>
-        ) : (
-          <span>{stepName(step)}</span>
+    <div
+      className={`flow-card${failed ? ' fail' : ''}${running ? ' running' : ''}${held ? ' held' : ''}${ahead ? ' ahead' : ''}`}
+    >
+      <span className="flow-top">
+        <span className="flow-icon">{step.kind === 'PIPELINE' ? <PipelineIcon /> : <SqlIcon />}</span>
+        <FullText text={name}>
+          {step.kind === 'PIPELINE' && (step.pipeline_status || step.writes_to) ? (
+            <Link to={`/pipelines/${step.pipeline_id}`} className="link flow-name">
+              {name}
+            </Link>
+          ) : (
+            <span className="flow-name">{name}</span>
+          )}
+        </FullText>
+        {step.status !== undefined && (
+          <span className={step.waiting_on ? 'pill waiting' : stepStatusClass(step.status)}>
+            {step.waiting_on ? 'Waiting' : stepStatusLabel(step.status)}
+          </span>
+        )}
+        {off && (
+          <span className={pipelineStatusClass(step.pipeline_status ?? '')}>
+            {statusLabel(step.pipeline_status ?? '')}
+          </span>
         )}
       </span>
-      <span className="lineage-sub">
-        <span className="lineage-meta">
-          {step.status !== undefined && (
-            <span className={step.waiting_on ? 'pill waiting' : stepStatusClass(step.status)}>
-              {step.waiting_on ? 'Waiting' : stepStatusLabel(step.status)}
-            </span>
-          )}
-          {off && (
-            <span className={pipelineStatusClass(step.pipeline_status ?? '')}>
-              {statusLabel(step.pipeline_status ?? '')}
-            </span>
-          )}
-          {step.kind === 'SQL' ? (
-            <span>SQL on {step.connection_name ?? 'a deleted connection'}</span>
-          ) : step.writes_to ? (
-            <span>
-              writes{' '}
-              <span className="mono">
-                {placeText(step.writes_to.namespace, step.writes_to.table, step.writes_to.separator)}
-              </span>
-            </span>
-          ) : (
-            <span>Pipeline</span>
-          )}
-        </span>
+      <span className="flow-sub">
+        <FullText text={meta}>
+          <span className="flow-meta">
+            {step.kind === 'PIPELINE' && step.writes_to ? (
+              <>
+                writes <span className="mono">{meta.slice('writes '.length)}</span>
+              </>
+            ) : (
+              meta
+            )}
+          </span>
+        </FullText>
         {last && (last.started_at || last.rows_read != null || last.rows_affected != null) && (
-          <span className="lineage-figure">
+          <span className="flow-figure">
             {read != null && (
               <>
                 <span className="mono">{read.toLocaleString('en-US')}</span> {read === 1 ? 'row' : 'rows'}{' '}
-                read ·{' '}
+                ·{' '}
               </>
             )}
             {last.rows_affected != null && (
               <>
                 <span className="mono">{last.rows_affected.toLocaleString('en-US')}</span>{' '}
-                {last.rows_affected === 1 ? 'row' : 'rows'} affected ·{' '}
+                {last.rows_affected === 1 ? 'row' : 'rows'} ·{' '}
               </>
             )}
             {began ? formatBetween(began, last.completed_at ?? new Date().toISOString()) : 'not started'}

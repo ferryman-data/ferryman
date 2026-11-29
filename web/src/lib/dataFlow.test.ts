@@ -63,8 +63,8 @@ describe('connectionLineage', () => {
       ['Warehouse', 1000],
     ])
     expect(lineage.links).toEqual([
-      { from: 'source|src', to: 'destination|wh', failing: true },
-      { from: 'source|src', to: 'destination|lake', failing: false },
+      { from: 'source|src', to: 'destination|wh', failing: true, moving: false },
+      { from: 'source|src', to: 'destination|lake', failing: false, moving: false },
     ])
   })
 
@@ -73,7 +73,9 @@ describe('connectionLineage', () => {
       pipe({ id: 'a', destination_connection_id: 'src', destination_connection_name: 'Sales DB' }),
     ])
     expect(lineage.columns.map(names)).toEqual([['Sales DB'], ['Sales DB']])
-    expect(lineage.links).toEqual([{ from: 'source|src', to: 'destination|src', failing: false }])
+    expect(lineage.links).toEqual([
+      { from: 'source|src', to: 'destination|src', failing: false, moving: false },
+    ])
   })
 
   it('places each card beside the ones it is joined to, so lines cross as little as they can', () => {
@@ -126,8 +128,18 @@ describe('tableLineage', () => {
     ])
     expect(names(written)).toEqual(['dst.orders'])
     expect(lineage.links).toEqual([
-      { from: table('source', 'src', 'sales', 'orders'), to: 'pipeline|orders', failing: false },
-      { from: 'pipeline|orders', to: table('destination', 'wh', 'dst', 'orders'), failing: false },
+      {
+        from: table('source', 'src', 'sales', 'orders'),
+        to: 'pipeline|orders',
+        failing: false,
+        moving: false,
+      },
+      {
+        from: 'pipeline|orders',
+        to: table('destination', 'wh', 'dst', 'orders'),
+        failing: false,
+        moving: false,
+      },
     ])
   })
 

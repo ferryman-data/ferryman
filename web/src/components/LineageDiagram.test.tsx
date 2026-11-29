@@ -75,7 +75,9 @@ describe('LineageDiagram', () => {
     draw(tableLineage(pipelines, 'wh'), ['Tables read', 'Pipelines', 'Tables written'])
     const column = within(screen.getByRole('list', { name: 'Pipelines' }))
     expect(column.getByText('Failed')).toBeInTheDocument()
-    const figure = column.getByText((_, el) => el?.textContent === '1,500 rows in 2 runs')
+    const figure = column.getByText(
+      (_, el) => !!el?.classList.contains('flow-figure') && el.textContent === '1,500 rows in 2 runs',
+    )
     // #517: only the numbers are in the mono face; "rows in … runs" are words.
     expect([...figure.querySelectorAll('.mono')].map((el) => el.textContent)).toEqual(['1,500', '2'])
     expect(figure).not.toHaveClass('mono')
@@ -105,44 +107,60 @@ describe('LineageDiagram', () => {
     expect(read.queryByRole('button')).toBeNull()
   })
 
-  it("lights a card's path on hover or focus, and only its path", () => {
+  it("lights a card's path on hover or focus, and quiets the rest", () => {
     draw(tableLineage(pipelines, 'wh'), ['Tables read', 'Pipelines', 'Tables written'])
-    const card = (text: string) => screen.getByText(text).closest('.lineage-card')!
+    const node = (text: string) => screen.getByText(text).closest('li')!
+    const canvas = document.querySelector('.flow-canvas')!
+    expect(canvas).not.toHaveClass('following')
     fireEvent.focus(screen.getByRole('link', { name: 'orders' }))
-    expect(card('sales.orders')).toHaveClass('on')
-    expect(card('dst.orders')).toHaveClass('on')
-    expect(card('sales.refunds')).not.toHaveClass('on')
+    expect(canvas).toHaveClass('following')
+    expect(node('sales.orders')).toHaveClass('on')
+    expect(node('dst.orders')).toHaveClass('on')
+    expect(node('sales.refunds')).not.toHaveClass('on')
+    const lines = [...document.querySelectorAll('path.flow-line')]
+    expect(lines.filter((l) => l.classList.contains('on'))).toHaveLength(2)
+    expect(lines.filter((l) => l.classList.contains('quiet'))).toHaveLength(2)
     fireEvent.blur(screen.getByRole('link', { name: 'orders' }))
-    expect(card('sales.orders')).not.toHaveClass('on')
-    fireEvent.mouseEnter(card('dst.refunds').parentElement!)
-    expect(card('refunds')).toHaveClass('on')
+    expect(node('sales.orders')).not.toHaveClass('on')
+    expect(canvas).not.toHaveClass('following')
+    fireEvent.mouseEnter(node('dst.refunds'))
+    expect(node('refunds')).toHaveClass('on')
   })
 
-  it('redraws its lines when any card changes size, not only the whole diagram', () => {
-    const observed: Element[] = []
-    vi.stubGlobal(
-      'ResizeObserver',
-      class {
-        observe(el: Element) {
-          observed.push(el)
-        }
-        disconnect() {}
-      },
-    )
-    try {
-      draw(tableLineage(pipelines, 'wh'), ['Tables read', 'Pipelines', 'Tables written'])
-      const cards = screen.getAllByRole('listitem')
-      expect(cards).toHaveLength(6)
-      for (const card of cards) expect(observed).toContain(card)
-      expect(observed).toContain(document.querySelector('.lineage'))
-    } finally {
-      vi.unstubAllGlobals()
+  it('places every card and draws every line from the layout, with nothing measured', () => {
+    draw(tableLineage(pipelines, 'wh'), ['Tables read', 'Pipelines', 'Tables written'])
+    const cards = screen.getAllByRole('listitem')
+    expect(cards).toHaveLength(6)
+    const lefts = new Set(cards.map((c) => c.style.left))
+    expect(lefts.size).toBe(3)
+    for (const c of cards) {
+      expect(c.style.width).not.toBe('')
+      expect(c.style.height).toBe('64px')
     }
+    for (const l of document.querySelectorAll('path.flow-line'))
+      expect(l.getAttribute('d')).toMatch(/^M[\d.]+,/)
+  })
+
+  it('cuts a long name on its card and keeps it whole for assistive tech', () => {
+    const long = 'a pipeline with a name far too long for one line of its card'
+    draw(tableLineage([pipe({ id: 'p', name: long })], 'wh'), ['Tables read', 'Pipelines', 'Tables written'])
+    expect(screen.getByRole('link', { name: long })).toHaveClass('flow-name')
+  })
+
+  it('marks the lines of a pipeline running now', () => {
+    const running = [
+      pipe({ id: 'orders', last_run: { id: 'r', status: 'RUNNING', queued_at: null, completed_at: null } }),
+      pipe({ id: 'refunds', last_run: { id: 'r', status: 'QUEUED', queued_at: null, completed_at: null } }),
+    ]
+    draw(tableLineage(running, 'wh'), ['Tables read', 'Pipelines', 'Tables written'])
+    expect(document.querySelectorAll('path.flow-line.active')).toHaveLength(2)
+    expect(screen.getByRole('link', { name: 'orders' }).closest('.flow-card')).toHaveClass('running')
+    expect(screen.getByRole('link', { name: 'refunds' }).closest('.flow-card')).not.toHaveClass('running')
   })
 
   it("outlines a failing pipeline's card, its status in words beside its dot", () => {
     draw(tableLineage(pipelines, 'wh'), ['Tables read', 'Pipelines', 'Tables written'])
-    const card = (name: string) => screen.getByRole('link', { name }).closest('.lineage-card')!
+    const card = (name: string) => screen.getByRole('link', { name }).closest('.flow-card')!
     expect(card('orders')).not.toHaveClass('fail')
     expect(within(card('orders') as HTMLElement).getByText('Succeeded')).toHaveClass('pill', 'ok')
     expect(card('refunds')).toHaveClass('fail')
@@ -156,7 +174,7 @@ describe('LineageDiagram', () => {
       pipe({ id: 'returns', status: 'DISABLED' }),
     ]
     draw(tableLineage(held, 'wh'), ['Tables read', 'Pipelines', 'Tables written'])
-    const card = (name: string) => screen.getByRole('link', { name }).closest('.lineage-card')!
+    const card = (name: string) => screen.getByRole('link', { name }).closest('.flow-card')!
     expect(card('orders')).not.toHaveClass('held')
     expect(card('refunds')).toHaveClass('held')
     expect(within(card('refunds') as HTMLElement).getByText('Paused')).toBeInTheDocument()
@@ -165,30 +183,20 @@ describe('LineageDiagram', () => {
   })
 
   it("ends each line in an arrowhead the diagram defines, in the line's own kind", () => {
-    const box = { left: 0, top: 0, right: 100, bottom: 40, width: 100, height: 40, x: 0, y: 0 }
-    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({ ...box, toJSON: () => box })
-    vi.stubGlobal('requestAnimationFrame', (run: () => void) => {
-      run()
-      return 0
-    })
-    try {
-      draw(tableLineage(pipelines, 'wh'), ['Tables read', 'Pipelines', 'Tables written'])
-      const lines = [...document.querySelectorAll<SVGPathElement>('path.lineage-link')]
-      expect(lines).toHaveLength(4)
-      for (const line of lines) {
-        const id = line.getAttribute('marker-end')!.match(/^url\(#(.+)\)$/)![1]
-        const marker = document.getElementById(id)!
-        expect(marker.tagName.toLowerCase()).toBe('marker')
-        expect(marker).toHaveClass(line.classList.contains('fail') ? 'fail' : 'lineage-marker')
-      }
-      expect(lines.filter((l) => l.classList.contains('fail'))).toHaveLength(2)
-    } finally {
-      vi.unstubAllGlobals()
+    draw(tableLineage(pipelines, 'wh'), ['Tables read', 'Pipelines', 'Tables written'])
+    const lines = [...document.querySelectorAll<SVGPathElement>('path.flow-line')]
+    expect(lines).toHaveLength(4)
+    for (const line of lines) {
+      const id = line.getAttribute('marker-end')!.match(/^url\(#(.+)\)$/)![1]
+      const marker = document.getElementById(id)!
+      expect(marker.tagName.toLowerCase()).toBe('marker')
+      expect(marker).toHaveClass(line.classList.contains('fail') ? 'fail' : 'flow-marker')
     }
+    expect(lines.filter((l) => l.classList.contains('fail'))).toHaveLength(2)
   })
 
   it('draws the lines for sight only', () => {
     draw(connectionLineage(pipelines), ['Read from', 'Written to'])
-    expect(document.querySelector('svg.lineage-lines')).toHaveAttribute('aria-hidden', 'true')
+    expect(document.querySelector('svg.flow-lines')).toHaveAttribute('aria-hidden', 'true')
   })
 })

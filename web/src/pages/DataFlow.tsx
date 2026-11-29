@@ -277,6 +277,10 @@ export default function DataFlow() {
                 <span className="line-swatch fail" aria-hidden="true" />
                 Last run failed
               </li>
+              <li>
+                <span className="line-swatch active" aria-hidden="true" />
+                Running now
+              </li>
             </ul>
           )}
         </div>

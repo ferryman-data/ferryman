@@ -324,14 +324,14 @@ describe("A job's page", () => {
     const steps = job().steps
     stub({ steps: [steps[0], { ...steps[1], with_previous: true }, { ...steps[1], name: 'publish' }] })
     wrap(<JobDetail />)
-    const flow = await screen.findByRole('list', { name: "The job's steps, in the order they run" })
-    const groups = Array.from(flow.children) as HTMLElement[]
-    expect(groups).toHaveLength(2)
-    expect(groups[0]).toHaveTextContent('Steps 1 and 2, together')
-    expect(within(groups[0]).getByRole('link', { name: 'orders' })).toHaveAttribute('href', '/pipelines/p1')
-    expect(groups[0]).toHaveTextContent('SQL on warehouse')
-    expect(groups[1]).toHaveTextContent('Step 3')
-    expect(groups[1]).toHaveTextContent('publish')
+    const flow = await screen.findByRole('group', { name: "The job's steps, in the order they run" })
+    expect(within(flow).getAllByRole('list')).toHaveLength(2)
+    const together = within(flow).getByRole('list', { name: 'Steps 1 and 2, together' })
+    expect(within(together).getByRole('link', { name: 'orders' })).toHaveAttribute('href', '/pipelines/p1')
+    expect(together).toHaveTextContent('SQL on warehouse')
+    expect(within(flow).getByRole('list', { name: 'Step 3' })).toHaveTextContent('publish')
+    // Each step of a group is joined to each of the next.
+    expect(flow.querySelectorAll('path.flow-line')).toHaveLength(2)
   })
 
   it('says how its last run went, what it usually takes and how its latest runs ended', async () => {
@@ -585,8 +585,8 @@ describe("A job run's page", () => {
     // Ended, and the server offers no retry: nothing to cancel or retry.
     expect(screen.queryByRole('button', { name: 'Cancel run' })).toBeNull()
     expect(screen.queryByRole('button', { name: /^Retry/ })).toBeNull()
-    const flow = screen.getByRole('list', { name: "This run's steps, in the order they run" })
-    expect(flow).toHaveTextContent('1,200 rows read')
+    const flow = screen.getByRole('group', { name: "This run's steps, in the order they run" })
+    expect(flow).toHaveTextContent('1,200 rows ·')
   })
 
   it("sums a capped step's parts on its flow card, each part still listed with its own rows", async () => {
@@ -599,8 +599,8 @@ describe("A job run's page", () => {
     ]
     stub(run)
     wrap(<JobRunPage />)
-    const flow = await screen.findByRole('list', { name: "This run's steps, in the order they run" })
-    expect(flow).toHaveTextContent('10 rows read')
+    const flow = await screen.findByRole('group', { name: "This run's steps, in the order they run" })
+    expect(flow).toHaveTextContent('10 rows ·')
   })
 
   it('says which step a running run is on, and cancels it after a confirmation', async () => {

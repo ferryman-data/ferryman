@@ -40,6 +40,7 @@ export function standing(p: Pick<FlowPipeline, 'status' | 'last_run' | 'held_by'
 }
 
 const isFailing = (p: FlowPipeline) => standing(p).tone === 'fail'
+const isMoving = (p: FlowPipeline) => standing(p).text === 'Running'
 
 export const count = (n: number, one: string, many: string) =>
   `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`
@@ -100,6 +101,8 @@ export interface LineageLink {
   from: string
   to: string
   failing: boolean
+  // A run is moving rows along it now.
+  moving: boolean
 }
 
 export interface Lineage {
@@ -185,7 +188,12 @@ export function connectionLineage(pipelines: FlowPipeline[]): Lineage {
     const from = `source|${p.source_connection_id}`
     const to = `destination|${p.destination_connection_id}`
     const link = links.get(`${from}>${to}`)
-    links.set(`${from}>${to}`, { from, to, failing: failing || (link?.failing ?? false) })
+    links.set(`${from}>${to}`, {
+      from,
+      to,
+      failing: failing || (link?.failing ?? false),
+      moving: isMoving(p) || (link?.moving ?? false),
+    })
   }
   const all = [...links.values()]
   return { columns: ordered([sources, destinations], all), links: all }
@@ -239,8 +247,14 @@ export function tableLineage(pipelines: FlowPipeline[], connectionId: string): L
       rows: p.rows,
     })
     const failing = s.tone === 'fail'
-    links.push({ from: tableKey('source', p.source_connection_id, p.reads_from), to: key, failing })
-    links.push({ from: key, to: tableKey('destination', p.destination_connection_id, p.writes_to), failing })
+    const moving = isMoving(p)
+    links.push({ from: tableKey('source', p.source_connection_id, p.reads_from), to: key, failing, moving })
+    links.push({
+      from: key,
+      to: tableKey('destination', p.destination_connection_id, p.writes_to),
+      failing,
+      moving,
+    })
   }
   return { columns: ordered([sources, middle, destinations], links), links }
 }
