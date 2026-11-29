@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.53.0](https://github.com/ferryman-data/ferryman/compare/v0.52.0...v0.53.0) (2026-11-29)
+
+
+### ⚠ BREAKING CHANGES
+
+* migration 0053 adds start_position, skipped and retry_of to job_runs. Run the migrations before starting this version.
+* migration 0052 adds job_runs.waiting_since and waiting_alert_at. A new setting, FERRYMAN_JOB_WAITING_ALERT_SECONDS, is read by the scheduler.
+* migration 0051 adds pipeline_runs.cancel_cause. A job run that reaches a paused pipeline now waits for it instead of failing.
+
+### Features
+
+* a job's flow, a page for each job run, and fuller job details ([c360906](https://github.com/ferryman-data/ferryman/commit/c36090679a0bc32d18bda143acad559ad27ddee7))
+* alert when a job run has waited too long on a person ([94ff54c](https://github.com/ferryman-data/ferryman/commit/94ff54ce98c989893f123a05353c1fe227f75f68))
+* jobs on Data flow, Runs and Overview ([888a71c](https://github.com/ferryman-data/ferryman/commit/888a71cb3924bb01dbe4d8ad1126c3b153d7bce5))
+* retry a job run from the step it stopped at, or run a job from a chosen step ([eb16e27](https://github.com/ferryman-data/ferryman/commit/eb16e27d1bd5f6c23f60588f96a8677ebaf7f80e))
+
+
+### Bug fixes
+
+* a capped pipeline that is a job's step is read to the end before the next step ([9bcbf01](https://github.com/ferryman-data/ferryman/commit/9bcbf0183eb4f400d0fdac940b33bfc9d68ed909))
+* a paused pipeline holds its job's step, and its waiting retry, until it is resumed ([e20efda](https://github.com/ferryman-data/ferryman/commit/e20efda0dc403f8760d01da498728afb556a7d01))
+
 ## [0.52.0](https://github.com/ferryman-data/ferryman/compare/v0.51.0...v0.52.0) (2026-11-29)
 
 
