@@ -684,7 +684,7 @@ def test_0049_keeps_each_account_in_the_organization_it_joined_first(pg_config, 
         assert sorted(cur.fetchall()) == [("Here", "both@x.com"), ("There", "second@x.com")]
         cur.execute("SELECT permissions FROM roles WHERE name = 'Makers'")
         assert cur.fetchall() == [(["jobs:view"],)]
-        for table in ("pipelines", "jobs"):
+        for table in ("pipelines", "jobs", "connections"):
             cur.execute(f"SELECT tenant_id, status FROM {table}")  # noqa: S608
             # Only the oldest organization with a user keeps running: nothing checks its tables
             # against another's.
@@ -718,6 +718,9 @@ def test_0050_takes_the_databases_words_out_of_job_runs_a_sql_step_ended(pg_conf
         # Steps side by side end a run together, each with a sentence, in either order.
         "after": f"Step 1 (orders) failed after 1 attempt: boom Step 2 (build (daily)) failed after 1 attempt: {quoted}",
         "before": f"Step 1 (build (daily)) failed after 1 attempt: {quoted} Step 2 (orders): its run was canceled.",
+        # A row the database quotes can hold anything, another step's opening among it.
+        "quoted": "Step 1 (build (daily)) failed after 1 attempt: Key (note)=(see Step 2 (orders) failed after "
+        "1 attempt: alice@corp.test) already exists.",
     }
     flipped = '[{"kind": "SQL", "name": "build (daily)"}, {"kind": "PIPELINE", "pipeline_name": "orders"}]'
     with conn.cursor() as cur:
@@ -734,7 +737,7 @@ def test_0050_takes_the_databases_words_out_of_job_runs_a_sql_step_ended(pg_conf
             cur.execute(
                 "INSERT INTO job_runs (id, tenant_id, job_id, status, steps, error_message) "
                 "VALUES (gen_random_uuid(), %s, %s, 'FAILED', %s, %s) RETURNING id",
-                (tenant, job, flipped if key == "before" else steps, message),
+                (tenant, job, flipped if key in ("before", "quoted") else steps, message),
             )
             ids[cur.fetchone()[0]] = key
 
@@ -748,9 +751,8 @@ def test_0050_takes_the_databases_words_out_of_job_runs_a_sql_step_ended(pg_conf
         "repeat": "Step 2 (build (daily)) stopped on an error that a retry would repeat. Its error is on the step.",
         "pipeline": messages["pipeline"],
         "other": messages["other"],
-        "after": "Step 1 (orders) failed after 1 attempt: boom "
-        "Step 2 (build (daily)) failed after 1 attempt. Its error is on the step.",
-        "before": "Step 1 (build (daily)) failed after 1 attempt. Its error is on the step. "
-        "Step 2 (orders): its run was canceled.",
+        "after": "Step 2 (build (daily)) failed after 1 attempt. Its error is on the step.",
+        "before": "Step 1 (build (daily)) failed after 1 attempt. Its error is on the step.",
+        "quoted": "Step 1 (build (daily)) failed after 1 attempt. Its error is on the step.",
     }
     conn.close()

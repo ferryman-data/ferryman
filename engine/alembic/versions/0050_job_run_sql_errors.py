@@ -2,8 +2,8 @@
 
 A job run that failed on a SQL step kept the database's message in its own error_message, which
 anyone who may view jobs reads, and such a message can quote a row. New ones only name the step
-(jobs._sql_step); this rewrites the ones already stored the same way, each
-SQL step's sentence in a message that several steps side by side wrote together. The message stays on the
+(jobs._sql_step); this rewrites the ones already stored the same way, keeping
+nothing else of a message that several steps side by side wrote together. The message stays on the
 step's attempt, which is returned only to someone who may use its connection.
 
 Revision ID: 0050
@@ -25,28 +25,22 @@ depends_on = None
 _ENDED = re.compile(r" (failed after \d+ attempts?|stopped on an error that a retry would repeat): ")
 
 
-def _parts(steps: list, message: str) -> list[tuple[dict, str, str]]:
-    # A job run's message is one sentence for each step that ended it, in the steps' order, each
-    # opening with the step's number and name: steps side by side can end it together.
-    starts = []
-    at = 0
-    for index, step in enumerate(steps):
-        header = f"Step {index + 1} ({step.get('pipeline_name') or step.get('name') or ''})"
-        found = message.find(header, at)
-        while found > 0 and message[found - 1] != " ":
-            found = message.find(header, found + 1)
-        if found >= 0:
-            starts.append((found, step, header))
-            at = found + len(header)
-    ends = [start for start, _, _ in starts[1:]] + [len(message)]
-    return [(step, header, message[start:end]) for (start, step, header), end in zip(starts, ends)]
-
-
 def _safe(steps: list, message: str) -> str:
+    # Only words made here from the run's own steps: the database's can hold anything, another
+    # step's opening among it, so nothing of a message a SQL step's failure is in is kept. What
+    # another step beside it said goes too; its attempts still say it.
     out = []
-    for step, header, text in _parts(steps, message):
-        ended = _ENDED.match(text, len(header)) if step.get("kind") == "SQL" else None
-        out.append(f"{header} {ended.group(1)}. Its error is on the step." if ended else text.strip())
+    for index, step in enumerate(steps):
+        if step.get("kind") != "SQL":
+            continue
+        header = f"Step {index + 1} ({step.get('name') or ''})"
+        at = message.find(header)
+        while at >= 0:
+            ended = _ENDED.match(message, at + len(header))
+            if ended and (at == 0 or message[at - 1] == " "):
+                out.append(f"{header} {ended.group(1)}. Its error is on the step.")
+                break
+            at = message.find(header, at + 1)
     return " ".join(out) if out else message
 
 

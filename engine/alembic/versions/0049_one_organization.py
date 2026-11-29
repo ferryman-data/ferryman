@@ -5,8 +5,8 @@ holds one again: users.tenant_id and users.role come back, filled from each acco
 membership, and memberships goes. An account that was in several organizations stays in the one
 it joined first, out of the others' teams. Nothing merges organizations, and nothing checks one
 organization's destination tables against another's, so only the oldest organization that still
-has a user keeps running: every other one keeps everything it has, with its active pipelines and
-jobs paused. A custom role loses the organization:create permission, which is gone.
+has a user keeps running: every other one keeps everything it has, with its active pipelines,
+jobs and connections paused. A custom role loses the organization:create permission, which is gone.
 
 Revision ID: 0049
 Revises: 0048
@@ -50,6 +50,8 @@ def upgrade() -> None:
     op.drop_index("uq_tenants_name", table_name="tenants")
     op.execute(f"UPDATE pipelines SET status = 'PAUSED' WHERE status = 'ACTIVE' AND {_NOT_KEPT}")
     op.execute(f"UPDATE jobs SET status = 'PAUSED' WHERE status = 'ACTIVE' AND {_NOT_KEPT}")
+    # A run already queued, a job run under way among them, is held by its connection alone.
+    op.execute(f"UPDATE connections SET status = 'PAUSED' WHERE status = 'ACTIVE' AND {_NOT_KEPT}")
     bind = op.get_bind()
     for role_id, permissions in bind.execute(sa.text("SELECT id, permissions FROM roles")).fetchall():
         held = permissions if isinstance(permissions, list) else json.loads(permissions)
