@@ -372,3 +372,7 @@ There is no row hashing — dedup is by the business primary key in SQL (`ON CON
 - **Known gap:** once retention has purged a step's attempts, the job run's row can't say which step of a group ended it, so each step of that group without attempts shows how the job run ended.
 - **The alert** names the first step of the group that didn't succeed (`detail.job_run.step`), and its text every failed step's reason, a SQL step's still without the database's words.
 - **Verified:** control-plane and API tests on SQLite, the migration on Postgres in Docker, and the form and the job's page rendered in a browser with a faked API. Not run: steps side by side on a real stack with workers, so nothing here has shown two pipeline runs of one job claimed at once by real workers; no e2e spec covers jobs.
+
+## Three faults in jobs from the 0.51.0 review (2026-11-29)
+
+- **Raising a SQL step's retries needs `jobs:sql`.** `writes_sql` compared `(connection_id, statement)` only, so someone with `jobs:update` alone could give another author's statement retries it was written without. That breaks the rule that free SQL runs again only when its author said it may. Reverses the part of "who may write SQL" that left retries out of the check. Lowering them, reordering and removing need no more than before.

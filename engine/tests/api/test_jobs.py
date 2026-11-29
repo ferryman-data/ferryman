@@ -265,7 +265,7 @@ def test_a_member_reorders_and_runs_a_job_whose_sql_someone_else_wrote(new_clien
     client = new_client()
     login(client, member)
 
-    steps = [_sql(seeded, max_retries=1), *_body(seeded)["steps"][:2]]
+    steps = [_sql(seeded), *_body(seeded)["steps"][:2]]
     moved = client.patch(f"/jobs/{job['id']}", json={"steps": steps})
     assert moved.status_code == 200, moved.text
     assert [s["kind"] for s in moved.json()["steps"]] == ["SQL", "PIPELINE", "PIPELINE"]
@@ -274,6 +274,28 @@ def test_a_member_reorders_and_runs_a_job_whose_sql_someone_else_wrote(new_clien
     assert changed.status_code == 403
     assert client.post(f"/jobs/{job['id']}/runs").status_code == 201
     assert client.delete(f"/jobs/{job['id']}").status_code == 403
+
+
+def test_a_member_gives_someone_elses_sql_no_more_retries_than_its_author_did(new_client, user, member, seeded):
+    # A retry runs the SQL once more, and only its author can say that is safe.
+    admin = new_client()
+    login(admin, user)
+    body = _body(seeded)
+    body["steps"][2] = _sql(seeded, max_retries=2)
+    job = admin.post("/jobs", json=body).json()
+    client = new_client()
+    login(client, member)
+
+    def save(retries):
+        steps = [*body["steps"][:2], _sql(seeded, max_retries=retries)]
+        return client.patch(f"/jobs/{job['id']}", json={"steps": steps})
+
+    raised = save(3)
+    assert raised.status_code == 403
+    assert "jobs:sql" in raised.json()["detail"]
+    assert save(2).status_code == 200
+    assert save(1).status_code == 200
+    assert save(2).status_code == 403
 
 
 def test_a_job_through_a_connection_the_caller_may_not_use_is_seen_but_not_changed(

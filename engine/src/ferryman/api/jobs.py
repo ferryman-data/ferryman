@@ -1,6 +1,5 @@
 import logging
 import uuid
-from collections import Counter
 
 import sqlalchemy as sa
 from fastapi import HTTPException
@@ -235,22 +234,28 @@ def connections_named(session, tenant_id, steps) -> set[uuid.UUID]:
 
 def writes_sql(session, tenant_id, job_id, steps) -> bool:
     # Whether saving these steps puts SQL on a connection that the job doesn't already run there
-    # (jobs:sql): a statement that is new or changed, moved to another connection, or there once
-    # more than before, which runs it once more. Reordering steps, renaming one and changing its
-    # retries are not. Read under the job's lock (lock_job), so the steps compared are the ones
-    # the save replaces.
-    stored: Counter = Counter()
+    # (jobs:sql): a statement that is new or changed, moved to another connection, there once
+    # more than before, or given more retries than its author gave it, each of which runs it
+    # once more. Reordering steps, renaming one and lowering its retries are not. Read under the
+    # job's lock (lock_job), so the steps compared are the ones the save replaces.
+    stored: dict = {}
     if job_id is not None:
-        stored = Counter(
-            (connection_id, statement)
-            for connection_id, statement in session.execute(
-                sa.select(JobStep.connection_id, JobStep.statement)
-                .join(Job, Job.id == JobStep.job_id)
-                .where(JobStep.job_id == job_id, Job.tenant_id == tenant_id, JobStep.kind == JobStepKind.SQL)
-            )
-        )
-    sent = Counter((step.connection_id, step.statement) for step in steps if step.kind == _SQL)
-    return any(count > stored[pair] for pair, count in sent.items())
+        for connection_id, statement, max_retries in session.execute(
+            sa.select(JobStep.connection_id, JobStep.statement, JobStep.max_retries)
+            .join(Job, Job.id == JobStep.job_id)
+            .where(JobStep.job_id == job_id, Job.tenant_id == tenant_id, JobStep.kind == JobStepKind.SQL)
+        ):
+            stored.setdefault((connection_id, statement), []).append(max_retries)
+    sent: dict = {}
+    for step in steps:
+        if step.kind == _SQL:
+            sent.setdefault((step.connection_id, step.statement), []).append(step.max_retries or 0)
+    for pair, retries in sent.items():
+        # Copies of one statement are matched most retries first, so moving them changes nothing.
+        had = sorted(stored.get(pair, []), reverse=True)
+        if len(retries) > len(had) or any(now > before for now, before in zip(sorted(retries, reverse=True), had)):
+            return True
+    return False
 
 
 def _check_steps(session, tenant_id, steps, job_id=None) -> None:
