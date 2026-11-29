@@ -120,8 +120,14 @@ export function loadDraft(owner: string): Partial<WizardDraft> {
 }
 
 export function saveDraft(draft: WizardDraft, owner: string): void {
+  // A number box holding text the browser can't read is NaN, which JSON writes as null, and a
+  // null there would cost the draft every other read setting when it is loaded. It is left out:
+  // the text itself is gone with the page, so the box comes back empty.
+  const readOptions = Object.fromEntries(
+    Object.entries(draft.readOptions).filter(([, v]) => typeof v !== 'number' || Number.isFinite(v)),
+  )
   try {
-    sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ ...draft, owner }))
+    sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ ...draft, readOptions, owner }))
   } catch {
     // Private windows and blocked storage: the wizard still works, it just won't survive a reload.
   }
