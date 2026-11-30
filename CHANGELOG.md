@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.56.0](https://github.com/ferryman-data/ferryman/compare/v0.55.0...v0.56.0) (2026-11-30)
+
+
+### ⚠ BREAKING CHANGES
+
+* a pipeline reading a folder that already holds .csv.gz, .jsonl.gz or .ndjson.gz files beside plain ones of its format reads those files too from its next run.
+
+### Features
+
+* read gzip CSV and JSON Lines files from Blob Storage and S3 ([5ba1da2](https://github.com/ferryman-data/ferryman/commit/5ba1da2927e770426fdd53cb9cbd2e4240e3a4eb))
+
 ## [0.55.0](https://github.com/ferryman-data/ferryman/compare/v0.54.0...v0.55.0) (2026-11-30)
 
 
