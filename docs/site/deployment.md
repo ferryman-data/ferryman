@@ -6,7 +6,7 @@ Ferryman ships as four images, published for each release: three engine images a
 
 | Piece | Image / command | How many | Notes |
 |---|---|---|---|
-| Control-plane Postgres | Any Postgres 16 you operate | 1 | Holds all state and the job queue. Back it up. |
+| Control-plane Postgres | Any Postgres 16 you operate | 1 | Holds all state and the job queue. [Back it up](./backup.md). |
 | Migrations | `engine/Dockerfile.api` image, `alembic upgrade head` | Once per release | Let it finish before you start the new API, scheduler and workers. |
 | Secret rotation | `engine/Dockerfile.api` image, `ferryman-rotate-secrets` | When you rotate `FERRYMAN_SECRET_KEY` | Re-encrypts stored secrets under the first key. See [Operating notes](./operations.md). |
 | Files | `engine/Dockerfile.api` image, `ferryman export`, `plan` and `apply` | When you want them | Writes the connections and pipelines as YAML files, tells you what a set of files would change, and applies them. It works through the API with an API key. See [Connections and pipelines as files](./files.md). |
@@ -74,7 +74,7 @@ To see which accounts the seed created, or which variable is missing, run `docke
 You still need to take care of the following yourself:
 
 - **TLS.** The file publishes the web image on `127.0.0.1` only, and the session cookie is `Secure`, so put a TLS proxy on the machine in front of that port. The proxy reaches the web container from the compose network's gateway, so add `FERRYMAN_TRUSTED_PROXIES=10.211.89.10,10.211.89.1` to `.env`. Without it, the API sees every client as the proxy, and they all share one sign-in limit. Leave it unset if there is no proxy in front of the web image. To try the stack over plain http on the machine itself, set `FERRYMAN_API_SESSION_HTTPS_ONLY=false`. Never set that on a deployment people use.
-- **Backups.** Everything Ferryman keeps is in the `pgdata` volume. Back it up, and back up `FERRYMAN_SECRET_KEY` with it.
+- **Backups.** Everything Ferryman keeps is in the `pgdata` volume. Back up its database and keep a copy of `FERRYMAN_SECRET_KEY`: [Backup and restore](./backup.md) has the commands, and what to check after a restore.
 - **Other settings.** The file passes only the variables above. Add any other [setting](./configuration.md) under `x-engine-env` in your copy, where every engine process reads it.
 - **More workers.** Run `docker compose -f docker-compose.release.yml up -d --scale worker=3`.
 - **Upgrading.** Read the release's **⚠ BREAKING CHANGES**, change `FERRYMAN_VERSION`, and run `up -d` again. The migration runs first, and the rest start only when it has finished.

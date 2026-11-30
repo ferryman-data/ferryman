@@ -33,7 +33,7 @@ The guide is published at **https://docs.ferrymandata.dev/** with each release, 
 - [Running locally](docs/site/running-locally.md)
 - [Deployment](docs/site/deployment.md): what to run, releases and upgrading, serving the web app, probes, metrics and logs
 - [Configuration](docs/site/configuration.md): every `FERRYMAN_*` setting
-- [Operating notes](docs/site/operations.md) and [known limits](docs/site/limits.md)
+- [Operating notes](docs/site/operations.md), [backup and restore](docs/site/backup.md) and [known limits](docs/site/limits.md)
 
 To preview it: `cd docs/site && npm ci && npm run dev`.
 

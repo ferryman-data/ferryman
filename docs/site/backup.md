@@ -1,0 +1,96 @@
+# Backup and restore
+
+Ferryman keeps everything it knows in one PostgreSQL database, the control plane. A backup of that database and a copy of one key are all you need to bring a deployment back.
+
+## What to back up
+
+| What | Where it is | Why |
+|---|---|---|
+| The control-plane database | The `pgdata` volume of the [compose file](./deployment.md#one-machine-with-docker-compose), or the Postgres you run | Connections and their encrypted passwords, pipelines, jobs, each pipeline's place in its source (its checkpoint), run history, alerts, users, roles, teams, API keys and the audit log. |
+| `FERRYMAN_SECRET_KEY` | Your `.env` file, or wherever you set it | It decrypts the stored passwords. The database is no use for running pipelines without the key it was written under. If you have [rotated the key](./operations.md), keep every key the variable lists. |
+| The rest of your settings | Your `.env` file and your copy of the compose file | `POSTGRES_PASSWORD`, `FERRYMAN_API_SESSION_SECRET`, the single sign-on client's secret and any [setting](./configuration.md) you added. These can be made again, but a restore is quicker with them. |
+
+Keep the key apart from the database's backup. Whoever holds both can read every stored password.
+
+A backup of Ferryman is not a backup of your data. The tables Ferryman writes live in your destinations, and the rows it reads live in your sources. Back those up as you would any database. Ferryman stores no rows from either.
+
+Nothing else needs a backup. The workers hold a run's staging files only while it runs, and the web image holds nothing.
+
+## Take a backup
+
+Use `pg_dump`. It reads one consistent moment of the database while Ferryman keeps running, so you don't have to stop anything.
+
+With the compose file:
+
+```bash
+docker compose -f docker-compose.release.yml exec -T db \
+  pg_dump -U postgres -Fc ferryman > ferryman-$(date +%F).dump
+```
+
+With a Postgres of your own, run `pg_dump -Fc` against the database that `FERRYMAN_DB_URL` names, or use your provider's backups. Point-in-time recovery is the better choice where you have it, because it brings back a later moment than last night's dump.
+
+Take a backup on a schedule, at least once a day, and copy each one off the machine. Take one before every upgrade too. Write down the `FERRYMAN_VERSION` each backup was taken on.
+
+A copy of the `pgdata` volume is a backup only if the `db` container was stopped while you copied it. A copy of a running Postgres's files may not start.
+
+## Restore
+
+Restore onto the same Ferryman version the backup was taken on, with the same `FERRYMAN_SECRET_KEY`.
+
+**Into the stack the backup came from**, to go back to an earlier moment. Stop everything that uses the database, replace it, and start again:
+
+```bash
+docker compose -f docker-compose.release.yml stop api worker scheduler
+docker compose -f docker-compose.release.yml exec -T db dropdb -U postgres --force ferryman
+docker compose -f docker-compose.release.yml exec -T db createdb -U postgres ferryman
+docker compose -f docker-compose.release.yml exec -T db \
+  pg_restore -U postgres -d ferryman --no-owner < ferryman-2026-01-31.dump
+docker compose -f docker-compose.release.yml up -d
+```
+
+**Onto a new machine**, after losing the old one. Put the compose file and your `.env` in a directory, with the old `FERRYMAN_SECRET_KEY` and `FERRYMAN_VERSION`. Start only the database, restore into it, and then start the rest:
+
+```bash
+docker compose -f docker-compose.release.yml up -d --wait db
+docker compose -f docker-compose.release.yml exec -T db \
+  pg_restore -U postgres -d ferryman --no-owner < ferryman-2026-01-31.dump
+docker compose -f docker-compose.release.yml up -d
+```
+
+`POSTGRES_PASSWORD` may be a new one here, since the new volume takes whatever `.env` holds. Leave the `FERRYMAN_SEED_*` lines out: the accounts come back with the backup.
+
+**With a Postgres of your own**, stop the API, the scheduler and the workers, restore the database by your own means, and start them again.
+
+Sign in and open **Connections**. Press **Test** on one that signs in with a password. If it connects, the key matches the backup.
+
+## After a restore
+
+The database is now as it was when the backup was taken. Your sources and destinations are not: they kept changing. Ferryman is built to catch up from there, and a few things need your eye.
+
+- **Pipelines catch up by themselves.** Each one reads on from the checkpoint in the backup, so it reads again what it had already copied since then. Every write is matched on the pipeline's key, so reading rows a second time adds no duplicates. The first runs after a restore are larger than usual.
+- **A PostgreSQL `CDC` pipeline that has run since the backup reads its whole table again** on its first run. Its replication slot has moved past the backup's place and can't replay from it, so Ferryman takes a new snapshot. Allow for the time and the load on the source.
+- **A run that was going when the backup was taken** comes back as still running. Ferryman finds that no worker holds it, and retries it.
+- **Run history, alerts and audit events since the backup are gone.** Nothing can bring them back.
+- **Anything created since the backup is gone from Ferryman.** Create those connections and pipelines again. A pipeline's table is still in the destination, and the new pipeline loads onto it. If you keep your connections and pipelines [as files](./files.md), `ferryman apply` puts them back.
+  - A PostgreSQL `CDC` pipeline that was created since the backup has left its replication slot on the source, where it holds back WAL. Ferryman no longer knows the slot, so [drop it yourself](./operations.md).
+- **Anything deleted since the backup is back.** Delete it again. That matters most for accounts and API keys: a user you removed can sign in again, and a key you revoked works again. Go through **Users** and **API keys** before you let people back in.
+  - A pipeline that is back, and whose table you dropped when you deleted it, has a checkpoint for a table that no longer exists. Delete the pipeline again, or use **Restart from…** to read from the beginning.
+- **Passwords changed since the backup are the old ones again.** That goes for a connection's password, an alert channel's address and a user's own password. Enter the current ones.
+
+When you can't tell how far a destination table and its pipeline have drifted apart, **Restart from…** the beginning is always safe. It reads the whole table again and matches every row on the key.
+
+## Try a restore before you need one
+
+A backup you have never restored is a guess. Try one on another machine now and then, with care: a second Ferryman started from your backup has the same pipelines, the same passwords and the same schedules as the first. It would read the same sources, write the same tables and take the same replication slots.
+
+So start only the database, and look at it with `psql`:
+
+```bash
+docker compose -f docker-compose.release.yml up -d --wait db
+docker compose -f docker-compose.release.yml exec -T db \
+  pg_restore -U postgres -d ferryman --no-owner < ferryman-2026-01-31.dump
+docker compose -f docker-compose.release.yml exec db \
+  psql -U postgres -d ferryman -c "SELECT count(*) FROM pipelines"
+```
+
+If you want to see the web app on the copy too, start it on a machine that can't reach your sources and destinations.

@@ -67,6 +67,7 @@ export default defineConfig({
           { text: 'Deployment', link: '/deployment' },
           { text: 'Configuration', link: '/configuration' },
           { text: 'Operating notes', link: '/operations' },
+          { text: 'Backup and restore', link: '/backup' },
           { text: 'Known limits', link: '/limits' },
         ],
       },
