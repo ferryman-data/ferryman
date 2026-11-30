@@ -941,11 +941,12 @@ def test_only_csv_and_json_lines_are_read_through_gzip(storage):
 @pytest.mark.parametrize(
     "body",
     [
+        b"",
         b"id,name\n1,secret-value\n",
         gzip.compress(b"id,name\n" + b"1,secret-value\n" * 1000)[:-20],
         gzip.compress(b"id,name\n1,secret-value\n")[:12] + b"\x00" * 40,
     ],
-    ids=["not gzip", "cut short", "damaged"],
+    ids=["empty", "not gzip", "cut short", "damaged"],
 )
 def test_an_unreadable_gzip_file_is_a_config_error_naming_the_file_and_none_of_its_bytes(storage, body):
     storage.put("sales/a.csv.gz", body, NOW - timedelta(hours=1))
@@ -957,6 +958,12 @@ def test_an_unreadable_gzip_file_is_a_config_error_naming_the_file_and_none_of_i
         "sales/a.csv.gz isn't readable as gzip: it isn't a gzip file, or it is cut short or damaged"
     )
     assert refused.value.__cause__ is None
+
+
+def test_a_gzip_file_holding_no_rows_is_read_as_an_empty_one(storage):
+    storage.put("sales/a.csv.gz", gzip.compress(b"id\n1\n"), NOW - timedelta(hours=2))
+    storage.put("sales/b.csv.gz", gzip.compress(b""), NOW - timedelta(hours=1))
+    assert [r["id"] for r in _rows(_source())] == ["1"]
 
 
 def test_a_gzip_file_named_as_a_plain_one_is_read_as_stored(storage):

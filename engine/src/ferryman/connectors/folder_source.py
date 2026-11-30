@@ -50,6 +50,7 @@ _FORMATS = {".csv": "csv", ".parquet": "parquet", ".jsonl": "jsonl", ".ndjson": 
 # file's bytes are read as stored, whatever Content-Encoding it was given. Never .json, whose
 # size limit is the stored file's, nor Parquet, which compresses inside the file.
 _GZIP_FORMATS = {"csv", "jsonl"}
+_NOT_GZIP = "{} isn't readable as gzip: it isn't a gzip file, or it is cut short or damaged"
 _DELIMITERS = {"comma": ",", "semicolon": ";", "tab": "\t", "pipe": "|"}
 _QUOTES = {"double": '"', "single": "'", "none": None}
 # utf-8-sig reads UTF-8 and drops a byte-order mark; utf-16 needs one to know its byte order.
@@ -887,6 +888,9 @@ class FolderSource(BaseSource):
                 f"{blob.name} is {blob.size >> 20} MiB; a .json file is read as one object, up to "
                 f"{_JSON_FILE_BYTES >> 20} MiB"
             )
+        if _gzipped(blob.name) and blob.size == 0:
+            # No gzip file is empty, and GzipFile reads one as a file with no rows.
+            raise PipelineConfigError(_NOT_GZIP.format(blob.name))
         body = (
             io.BytesIO(data)
             if data is not None
@@ -905,9 +909,7 @@ class FolderSource(BaseSource):
             raise RuntimeError("The read was canceled") from None
         except (gzip.BadGzipFile, EOFError, zlib.error):
             # In our words: gzip's own name the bytes it found.
-            raise PipelineConfigError(
-                f"{blob.name} isn't readable as gzip: it isn't a gzip file, or it is cut short or damaged"
-            ) from None
+            raise PipelineConfigError(_NOT_GZIP.format(blob.name)) from None
         finally:
             body.close()
 
