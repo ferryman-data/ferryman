@@ -18,6 +18,7 @@
 **What it reads**
 
 - The connector reads a folder of CSV, Parquet, JSON Lines or JSON files, or a Delta table, from a container. The files are `.csv`, `.parquet`, `.jsonl`/`.ndjson` with an object per line, and `.json` with one object per file (a `.json` file can be up to 64 MiB). Subfolders are included, and names starting `_` or `.` are skipped.
+- A CSV or JSON Lines file can be gzip-compressed: name it with `.gz` after its extension (`.csv.gz`, `.jsonl.gz`, `.ndjson.gz`). It is read with the plain files of its format, in the same pipeline, and its row's `_file` is its whole name. A `.gz` file that isn't readable as gzip fails the run as a configuration error that names it.
 - A blob in the archive tier can't be read. The run ends with an error that names it: rehydrate the blob to the hot or cool tier, or move it out of the folder.
 - On an account with a hierarchical namespace (Data Lake Storage), a directory is never read as a file, even when it is named like one. Spark's output `2026-11.csv/part-0000.csv` is read as the file `part-0000.csv`.
 - Each folder is a stream. `*` is the whole container: its top and every folder (for a dated layout such as `2026/05/04/`).

@@ -1,6 +1,7 @@
 import base64
 import email.message
 import functools
+import gzip
 import http.server
 import io
 import json
@@ -891,6 +892,77 @@ def test_a_column_missing_from_a_file_is_null(storage):
     storage.put("sales/old.csv", b"id\n1\n", NOW - timedelta(days=1))
     storage.put("sales/new.csv", b"id,extra\n2,x\n", NOW - timedelta(hours=1))
     assert [(r["id"], r["extra"]) for r in _rows(_source())] == [("1", None), ("2", "x")]
+
+
+# --- gzip -----------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("prefetch", [folder_source._PREFETCH_FILE_BYTES, 0])
+def test_a_gzip_csv_is_read_with_the_plain_ones_fetched_ahead_or_as_it_streams(storage, mocker, prefetch):
+    mocker.patch.object(folder_source, "_PREFETCH_FILE_BYTES", prefetch)
+    storage.put("sales/a.csv", b"id,name\n1,a\n", NOW - timedelta(hours=3))
+    storage.put("sales/b.csv.gz", gzip.compress(b"id,name\n2,b\n3,c\n"), NOW - timedelta(hours=2))
+    storage.put("sales/C.CSV.GZ", gzip.compress(b"id,name\n4,d\n"), NOW - timedelta(hours=1))
+    source = _source()
+    assert source.discover("sales").read_options["file_format"] == "csv"
+    assert [(r["id"], r["name"], r["_file"], r["_file_row"]) for r in _rows(source)] == [
+        ("1", "a", "sales/a.csv", 1),
+        ("2", "b", "sales/b.csv.gz", 1),
+        ("3", "c", "sales/b.csv.gz", 2),
+        ("4", "d", "sales/C.CSV.GZ", 1),
+    ]
+
+
+def test_a_gzip_csv_follows_the_pipelines_csv_settings_and_its_members_are_one_file(storage):
+    body = gzip.compress("id;name\n1;é\n".encode("latin-1")) + gzip.compress(b"2;b\n")
+    storage.put("sales/a.csv.gz", body, NOW - timedelta(hours=1))
+    source = _source(options={"file_format": "csv", "csv_delimiter": "semicolon", "csv_encoding": "latin-1"})
+    assert [(r["id"], r["name"]) for r in _rows(source)] == [("1", "é"), ("2", "b")]
+
+
+@pytest.mark.parametrize("name", ["events/a.jsonl.gz", "events/a.ndjson.gz"])
+def test_gzip_json_lines_are_typed_and_read_as_plain_ones(storage, name):
+    storage.put(name, gzip.compress(b'{"id": 1, "n": "x"}\n{"id": 2, "n": "y"}\n'), NOW - timedelta(hours=1))
+    source = _source()
+    schema = source.discover("events")
+    assert schema.read_options["file_format"] == "jsonl"
+    assert (schema.columns["id"], schema.columns["n"]) == ("bigint", "text")
+    assert [(r["id"], r["n"]) for r in _rows(source, "events")] == [(1, "x"), (2, "y")]
+
+
+def test_only_csv_and_json_lines_are_read_through_gzip(storage):
+    for name in ["one/a.json.gz", "one/b.parquet.gz", "one/c.gz", "one/d.tar.gz", "one/e.csv.zip"]:
+        storage.put(name, gzip.compress(b'{"id": 1}'), NOW)
+    storage.put("two/a.csv.gz", gzip.compress(b"id\n1\n"), NOW)
+    assert _source().list_streams() == ["*", "two"]
+    assert _rows(_source(), "one") == []
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"id,name\n1,secret-value\n",
+        gzip.compress(b"id,name\n" + b"1,secret-value\n" * 1000)[:-20],
+        gzip.compress(b"id,name\n1,secret-value\n")[:12] + b"\x00" * 40,
+    ],
+    ids=["not gzip", "cut short", "damaged"],
+)
+def test_an_unreadable_gzip_file_is_a_config_error_naming_the_file_and_none_of_its_bytes(storage, body):
+    storage.put("sales/a.csv.gz", body, NOW - timedelta(hours=1))
+    source = _source(options={"file_format": "csv"})
+    with pytest.raises(PipelineConfigError) as refused:
+        source.discover("sales")
+        _rows(source)
+    assert str(refused.value) == (
+        "sales/a.csv.gz isn't readable as gzip: it isn't a gzip file, or it is cut short or damaged"
+    )
+    assert refused.value.__cause__ is None
+
+
+def test_a_gzip_file_named_as_a_plain_one_is_read_as_stored(storage):
+    storage.put("sales/a.csv", gzip.compress(b"id\n1\n"), NOW - timedelta(hours=1))
+    with pytest.raises(PipelineConfigError, match="sales/a.csv, line .* isn't readable as utf-8 CSV"):
+        _source().discover("sales")
 
 
 # --- JSON Lines ---------------------------------------------------------------------------------

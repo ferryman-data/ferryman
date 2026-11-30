@@ -1,11 +1,13 @@
 import csv
 import functools
+import gzip
 import io
 import itertools
 import json
 import posixpath
 import re
 import threading
+import zlib
 from abc import abstractmethod
 from collections import deque
 from collections.abc import Callable, Generator, Iterator
@@ -44,6 +46,10 @@ _CHANGES = {"delete": Operation.DELETE, "update_postimage": Operation.UPDATE, "i
 _GONE = re.compile(r"Object at location \S+ not found")
 
 _FORMATS = {".csv": "csv", ".parquet": "parquet", ".jsonl": "jsonl", ".ndjson": "jsonl", ".json": "json"}
+# The formats read through gzip when the name ends .gz (sales.csv.gz), told by the name alone: a
+# file's bytes are read as stored, whatever Content-Encoding it was given. Never .json, whose
+# size limit is the stored file's, nor Parquet, which compresses inside the file.
+_GZIP_FORMATS = {"csv", "jsonl"}
 _DELIMITERS = {"comma": ",", "semicolon": ";", "tab": "\t", "pipe": "|"}
 _QUOTES = {"double": '"', "single": "'", "none": None}
 # utf-8-sig reads UTF-8 and drops a byte-order mark; utf-16 needs one to know its byte order.
@@ -236,7 +242,8 @@ def folder_read_schema(file_discovery: dict | None = None) -> dict:
             },
             "description": (
                 "Only the folder's files of this format are read: .csv; .parquet; .jsonl or .ndjson, an "
-                "object per line; .json, one object per file. A Delta table is a folder with a _delta_log, "
+                "object per line; .json, one object per file. A .csv, .jsonl or .ndjson file may be gzip, "
+                "named .gz after its extension (.csv.gz). A Delta table is a folder with a _delta_log, "
                 "read as the table's current rows."
             ),
         },
@@ -885,15 +892,22 @@ class FolderSource(BaseSource):
             if data is not None
             else _Body(self._service.get(container, blob), lambda: self._canceled, self._service.reaching)
         )
+        # Decompressed as it is read, never whole: a fetched file is held as stored.
+        content = gzip.GzipFile(fileobj=io.BufferedReader(body, _CHUNK_BYTES)) if _gzipped(blob.name) else body
         try:
             if fmt == "csv":
-                yield from self._csv_rows(blob, body, options, header_only)
+                yield from self._csv_rows(blob, content, options, header_only)
             elif fmt == "json":
-                yield self._json_object(blob, body)
+                yield self._json_object(blob, content)
             else:
-                yield from self._jsonl_rows(blob, body)
+                yield from self._jsonl_rows(blob, content)
         except _Canceled:
             raise RuntimeError("The read was canceled") from None
+        except (gzip.BadGzipFile, EOFError, zlib.error):
+            # In our words: gzip's own name the bytes it found.
+            raise PipelineConfigError(
+                f"{blob.name} isn't readable as gzip: it isn't a gzip file, or it is cut short or damaged"
+            ) from None
         finally:
             body.close()
 
@@ -1196,7 +1210,14 @@ def _dialect(options: dict) -> dict:
 
 
 def _format_of(name: str) -> str | None:
+    if _gzipped(name):
+        fmt = _FORMATS.get(posixpath.splitext(name[: -len(".gz")])[1].lower())
+        return fmt if fmt in _GZIP_FORMATS else None
     return _FORMATS.get(posixpath.splitext(name)[1].lower())
+
+
+def _gzipped(name: str) -> bool:
+    return name.lower().endswith(".gz")
 
 
 def _hidden(path: str) -> bool:
