@@ -72,7 +72,7 @@ def test_a_first_run_reads_every_document_and_the_next_only_what_changed(account
     assert _ids(records) == ["0", "1", "2", "3", "4"]
     assert {r.operation for r in records} == {Operation.INSERT}
     assert full is True
-    assert place is not None and place["continuation"]
+    assert place is not None and all(place["ranges"])
 
     orders.upsert_item({"id": "1", "region": "eu", "total": 100})
     orders.upsert_item({"id": "9", "region": "us", "total": 9})
@@ -81,7 +81,7 @@ def test_a_first_run_reads_every_document_and_the_next_only_what_changed(account
 
     assert _ids(records) == ["1", "9"]
     assert full is False
-    assert later["continuation"] != place["continuation"]
+    assert later["ranges"] != place["ranges"]
     assert _changes(account, later)[0] == []
 
 
@@ -104,7 +104,7 @@ def test_an_empty_container_saves_a_place_the_next_run_reads_from(account):
     records, place, full = _changes(account)
 
     assert records == [] and full is True
-    assert place is not None and place["continuation"]
+    assert place is not None and all(place["ranges"])
     orders.upsert_item({"id": "1", "region": "eu"})
     assert _ids(_changes(account, place)[0]) == ["1"]
 
@@ -147,7 +147,40 @@ def test_a_place_that_is_no_token_is_a_configuration_error(account):
     _, place, _ = _changes(account)
 
     with pytest.raises(PipelineConfigError, match="restart the pipeline from the beginning"):
-        _changes(account, {**place, "continuation": "not a token"})
+        _changes(account, {**place, "ranges": ["not a token"]})
+
+
+def test_a_place_saved_as_one_token_for_the_container_is_read_on(account):
+    # As a run saved it before a place was kept per feed range: the SDK's token for a read of
+    # the whole container, which the SDK reads and whose ranges are counted from it.
+    orders = _orders(account)
+    orders.upsert_item({"id": "1", "region": "eu"})
+    pages = orders.query_items_change_feed(start_time="Beginning").by_page()
+    assert [d["id"] for d in next(pages)] == ["1"]
+    token = orders.client_connection.last_response_headers["etag"]
+    assert azure_cosmos._spans(token) == 1
+    orders.upsert_item({"id": "2", "region": "us"})
+
+    records, place, full = _changes(account, {"container": orders.read()["_rid"], "continuation": token})
+
+    assert _ids(records) == ["2"]
+    assert full is False
+    assert len(place["ranges"]) == 1
+    assert _changes(account, place)[0] == []
+
+
+def test_a_feed_ranges_own_token_names_the_range_it_follows(account):
+    # A first read asks for each feed range the container gives, and saves the SDK's token for
+    # it: the same shape as the whole container's, following one range.
+    orders = _orders(account)
+    for number in range(5):
+        orders.upsert_item({"id": str(number), "region": "eu" if number % 2 else "us"})
+    assert len(list(orders.read_feed_ranges())) == 1
+
+    records, place, _ = _changes(account, page_size=2, feed_readers=4)
+
+    assert _ids(records) == ["0", "1", "2", "3", "4"]
+    assert [azure_cosmos._spans(token) for token in place["ranges"]] == [1]
 
 
 def test_a_run_reads_the_containers_usage_with_its_properties(account):
@@ -188,3 +221,21 @@ def test_the_sdk_reports_each_requests_charge_and_keeps_to_the_page_size(account
     assert all(charge > 0 for pair in charges.values() for charge in pair)
     assert charges[2][0] >= charges[1000][0] and charges[2][1] >= charges[1000][1]
     print("request units (feed, query) by page size:", charges)
+
+
+def test_readers_at_once_each_keep_their_own_place_on_the_sdks_clients(account):
+    # The emulator has one feed range, so two readers are given the same place: each reads the
+    # same changes on a thread and a client of its own, and saves where it itself stopped.
+    orders = _orders(account)
+    orders.upsert_item({"id": "0", "region": "eu"})
+    _, place, _ = _changes(account)
+    for number in range(1, 8):
+        orders.upsert_item({"id": str(number), "region": "eu" if number % 2 else "us"})
+    twice = {**place, "ranges": place["ranges"] * 2}
+
+    records, later, _ = _changes(account, twice, page_size=2, feed_readers=2)
+
+    assert _ids(records) == sorted([str(n) for n in range(1, 8)] * 2)
+    assert len(later["ranges"]) == 2
+    for token in later["ranges"]:
+        assert _changes(account, {**later, "ranges": [token]})[0] == []

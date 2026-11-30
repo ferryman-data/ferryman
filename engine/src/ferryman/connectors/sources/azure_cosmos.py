@@ -1,10 +1,15 @@
+import base64
+import functools
 import json
+import queue
+import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
 
 from ferryman import cloud
 from ferryman.connectors.base import BaseSource, JsonText, SourceSchema
@@ -30,6 +35,10 @@ _SAMPLE_DOCUMENTS = 1000
 _DEFAULT_PAGE_SIZE = 1000
 _MAX_PAGE_SIZE = 1000
 _CHARGE_HEADER = "x-ms-request-charge"
+# A CDC read's ranges fetched from at once, unless the pipeline says otherwise (read_schema's
+# feed_readers): the request units drawn each second grow with it, the total doesn't.
+_DEFAULT_FEED_READERS = 4
+_MAX_FEED_READERS = 16
 # A partition key path a document doesn't have, in _partition_key: a key's value is never an object.
 _ABSENT: dict = {}
 # An INCREMENTAL run reads only documents changed this long before the server's time when it starts
@@ -37,8 +46,10 @@ _ABSENT: dict = {}
 # one only leaves the newest changes to the next run.
 _SETTLE_SECONDS = 60
 # A CDC run reads the container's change feed in latest version mode: each document as it now is,
-# in the order it last changed within its partition, and never a delete. Its place is the SDK's
-# continuation token, taken at the end of a page.
+# in the order it last changed within its partition, and never a delete. Its place is a list of
+# the SDK's continuation tokens, one for each of the feed ranges the first read found, each taken
+# at the end of a page. A token names the keys it covers and is never taken apart or built: a
+# range split since is the SDK's to follow inside its token, so the list always covers the container.
 _FEED_START = "Beginning"
 # What the feed adds to each document it gives, which a query's doesn't have.
 _FEED_ONLY = "_lsn"
@@ -207,12 +218,28 @@ class AzureCosmosSource(BaseSource):
                 ),
                 "x-editable": True,
             },
+            "feed_readers": {
+                "type": "integer",
+                "title": "Ranges read at once",
+                "minimum": 1,
+                "maximum": _MAX_FEED_READERS,
+                "default": _DEFAULT_FEED_READERS,
+                "description": (
+                    "How many of the container's physical partitions a CDC read fetches from at once. "
+                    "More reads a large container sooner and draws more request units a second; the "
+                    "total is the same. Lower it for a container with little throughput to spare."
+                ),
+                "x-editable": True,
+            },
         },
         "additionalProperties": False,
     }
 
     def __init__(self) -> None:
         self._client: Any = None
+        self._url: str = cast(str, None)
+        self._credential: Any = None
+        self._charge_lock = threading.Lock()
         self._database: str | None = None
         self._paths: dict[str, list[list[str]]] = {}
         self._rids: dict[str, str | None] = {}
@@ -244,6 +271,7 @@ class AzureCosmosSource(BaseSource):
         with _requests("signing in to the account"):
             try:
                 self._client = _client(f"https://{host}:443/", credential)
+                self._url, self._credential = f"https://{host}:443/", credential
             except ValueError:
                 # The SDK decodes the key as base64 to sign with it.
                 raise PipelineConfigError("The account key isn't a Cosmos DB key") from None
@@ -398,69 +426,124 @@ class AzureCosmosSource(BaseSource):
         return lambda document: self._row(stream, document, paths, data_columns, typed, payload)
 
     def _extract_changes(self, container, stream: str, schema: SourceSchema, state: dict) -> Iterator[Record]:
-        # The feed from the place the last run saved, or from the container's beginning: every
-        # document it holds, each once, as it now is. A place is only ever a whole page's, so a
-        # run that stops between pages has read exactly what its place says. A container made
-        # again under the name has another _rid, and is read from its beginning.
+        # The feed from the places the last run saved, or from the container's beginning: every
+        # document it holds, each once, as it now is. A range's place is only ever a whole page's,
+        # moved once the page's documents are handed on, so a run that stops between pages has
+        # read exactly what its places say. A container made again under the name has another
+        # _rid, and is read from its beginning.
         self._place = None
         rid = self._rids[stream]
         prior = state.get("checkpoint") or {}
-        token = prior.get("continuation") if prior.get("container") == rid else None
-        self._full_snapshot = token is None
+        places = _places(prior) if prior.get("container") == rid else None
+        self._full_snapshot = places is None
         row = self._reader(stream, schema)
+        what = f"reading the changes of {self._database}/{stream}"
+        if places is None:
+            with _requests(what):
+                found = list(container.read_feed_ranges())
+            starts: list[dict] = [{"feed_range": r, "start_time": _FEED_START} for r in found]
+            starts = starts or [{"start_time": _FEED_START}]
+        else:
+            starts = [{"continuation": place} for place in places]
+        tokens: list[str | None] = [start.get("continuation") for start in starts]
+        readers = min(self._feed_readers(), len(starts))
+        # The SDK leaves a page's token on its client, where a second thread's request would
+        # replace it: readers working at once each get a client of their own.
+        clients: list = []
+        opened: Callable[[], Any] = (
+            (lambda: container)
+            if readers == 1
+            else functools.partial(self._own_container, stream, clients, threading.local())
+        )
+        # One page waits here, and each reader holds the one it is handing on.
+        pages: queue.Queue = queue.Queue(maxsize=1)
+        stop = threading.Event()
         started = _clock()
-        ranges = None
-        caught_up = 0
-        with _requests(f"reading the changes of {self._database}/{stream}"):
-            asked = {"max_item_count": self._page_size(), "response_hook": self._charged}
-            if token is None:
-                pages = container.query_items_change_feed(start_time=_FEED_START, **asked).by_page()
-            else:
-                pages = container.query_items_change_feed(continuation=token, **asked).by_page()
-            seen = False
-            while True:
-                try:
-                    page = next(pages, None)
-                except ValueError:
-                    # The SDK reads the token as it asks for the first page.
-                    raise PipelineConfigError(
-                        f"The saved place in the changes of {self._database}/{stream} can't be read: "
-                        f"restart the pipeline from the beginning"
-                    ) from None
-                if page is None:
-                    break
-                seen = True
-                newest = None
-                for document in page:
-                    if self._canceled:
-                        raise RuntimeError("The read was canceled")
-                    stamp = document.get(MODIFIED_COLUMN)
-                    if isinstance(stamp, int) and (newest is None or stamp > newest):
-                        newest = stamp
-                    document.pop(_FEED_ONLY, None)
-                    # Tagged INSERT so apply_changes upserts the documents already there.
-                    yield Record(
-                        stream=stream,
-                        data=row(document),
-                        extracted_at=datetime.now(timezone.utc),
-                        operation=Operation.INSERT,
-                    )
-                token = container.client_connection.last_response_headers.get("etag") or token
-                # A container written faster than it is read never runs out of changes. The SDK
-                # takes a page from each of the container's ranges in turn, so once as many pages
-                # in a row as it has ranges held only documents changed since this run began,
-                # every range is past that moment, and the rest is the next run's. Only when to
-                # stop is judged by this clock, never what was read.
-                caught_up = caught_up + 1 if newest is not None and newest > started else 0
-                if caught_up:
-                    if ranges is None:
-                        ranges = max(1, len(list(container.read_feed_ranges())))
-                    if caught_up >= ranges:
+        pool = ThreadPoolExecutor(readers, thread_name_prefix="cosmos-feed")
+        try:
+            for index, start in enumerate(starts):
+                pool.submit(self._read_range, stream, index, start, opened, started, pages, stop)
+            reading = len(starts)
+            while reading:
+                index, documents, token = pages.get()
+                if isinstance(documents, BaseException):
+                    raise documents
+                if documents is None:
+                    reading -= 1
+                else:
+                    for document in documents:
+                        if self._canceled:
+                            raise RuntimeError("The read was canceled")
+                        document.pop(_FEED_ONLY, None)
+                        # Tagged INSERT so apply_changes upserts the documents already there.
+                        yield Record(
+                            stream=stream,
+                            data=row(document),
+                            extracted_at=datetime.now(timezone.utc),
+                            operation=Operation.INSERT,
+                        )
+                tokens[index] = token or tokens[index]
+        finally:
+            # A reader stops at its next page, one waiting to hand a page on at once: no thread
+            # outlives the read.
+            stop.set()
+            pool.shutdown(wait=True, cancel_futures=True)
+            for client in clients:
+                client.close()
+        # Every range's place or none: a list short of one would leave its keys unread for good.
+        if all(token is not None for token in tokens):
+            self._place = {"ranges": tokens, "container": rid}
+
+    def _own_container(self, stream: str, clients: list, mine):
+        # The calling thread's own client, made for its first range and kept for its later ones.
+        if not hasattr(mine, "container"):
+            client = _client(self._url, self._credential)
+            clients.append(client)
+            mine.container = client.get_database_client(self._database).get_container_client(stream)
+        return mine.container
+
+    def _read_range(self, stream: str, index: int, start: dict, opened, started: int, pages, stop) -> None:
+        # One of the feed's ranges, on a thread of its own: each page whole, with the token the
+        # SDK left at its end, then None with the range's last token.
+        try:
+            token = start.get("continuation")
+            with _requests(f"reading the changes of {self._database}/{stream}"):
+                container = opened()
+                asked = {"max_item_count": self._page_size(), "response_hook": self._charged}
+                feed = container.query_items_change_feed(**start, **asked).by_page()
+                seen = False
+                caught_up = 0
+                while not stop.is_set():
+                    try:
+                        page = next(feed, None)
+                    except ValueError:
+                        # The SDK reads the token as it asks for the first page.
+                        raise PipelineConfigError(
+                            f"The saved place in the changes of {self._database}/{stream} can't be read: "
+                            f"restart the pipeline from the beginning"
+                        ) from None
+                    if page is None:
                         break
-            if not seen:
-                token = container.client_connection.last_response_headers.get("etag") or token
-        if token is not None:
-            self._place = {"continuation": token, "container": rid}
+                    seen = True
+                    documents = list(page)
+                    token = container.client_connection.last_response_headers.get("etag") or token
+                    stamps = [d.get(MODIFIED_COLUMN) for d in documents]
+                    newest = max((s for s in stamps if isinstance(s, int)), default=None)
+                    if not _hand(pages, stop, (index, documents, token)):
+                        return
+                    # A range written faster than it is read never runs out of changes. The SDK
+                    # takes a page from each of a token's ranges in turn (one, until a split), so
+                    # once as many pages in a row as it has held only documents changed since
+                    # this run began, each is past that moment, and the rest is the next run's.
+                    # Only when to stop is judged by this clock and that count, never what was read.
+                    caught_up = caught_up + 1 if newest is not None and newest > started else 0
+                    if caught_up and caught_up >= _spans(token):
+                        break
+                if not seen:
+                    token = container.client_connection.last_response_headers.get("etag") or token
+            _hand(pages, stop, (index, None, token))
+        except BaseException as exc:  # noqa: BLE001
+            _hand(pages, stop, (index, exc, None))
 
     def checkpoint(self) -> dict | None:
         return self._place
@@ -468,12 +551,18 @@ class AzureCosmosSource(BaseSource):
     def _page_size(self) -> int:
         return self.read_options.get("page_size", _DEFAULT_PAGE_SIZE)
 
+    def _feed_readers(self) -> int:
+        return self.read_options.get("feed_readers", _DEFAULT_FEED_READERS)
+
     def _charged(self, headers, _result=None) -> None:
         # Each request's charge, as the service states it in the response: read, never asked for.
+        # A CDC read's requests answer on its readers' threads.
         try:
-            self._charge += float(headers.get(_CHARGE_HEADER) or 0)
+            charge = float(headers.get(_CHARGE_HEADER) or 0)
         except (TypeError, ValueError):
-            pass
+            return
+        with self._charge_lock:
+            self._charge += charge
 
     def source_stats(self) -> dict | None:
         # With the request units the run's requests were charged, from the container's read and
@@ -589,6 +678,38 @@ def _container_stats(headers: dict, properties: dict) -> dict | None:
     if partitions:
         stats["partitions"] = partitions
     return stats or None
+
+
+def _places(checkpoint: dict) -> list[str] | None:
+    # A checkpoint's tokens. One saved before ranges were read at once holds a single token for
+    # the whole container, which stays one reader's.
+    ranges = checkpoint.get("ranges")
+    if isinstance(ranges, list) and ranges:
+        return ranges
+    token = checkpoint.get("continuation")
+    return [token] if token is not None else None
+
+
+def _spans(token: str | None) -> int:
+    # How many ranges the SDK is following inside a token (base64 JSON, a continuation per
+    # range): more than one after a split, or in a token for the whole container. Read only to
+    # judge when a reader has caught up; one that can't be read counts as one, which stops
+    # sooner and leaves the rest to the next run.
+    try:
+        return max(1, len(json.loads(base64.b64decode(token or ""))["continuation"]["continuation"]))
+    except (ValueError, KeyError, TypeError):
+        return 1
+
+
+def _hand(pages, stop, item) -> bool:
+    # Onto the queue, unless the read has ended and nobody is taking from it.
+    while not stop.is_set():
+        try:
+            pages.put(item, timeout=0.1)
+            return True
+        except queue.Full:
+            continue
+    return False
 
 
 def _clock() -> int:
