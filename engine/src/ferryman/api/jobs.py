@@ -11,7 +11,7 @@ from ferryman.api.connection_access import usable_connections
 from ferryman.api.paging import DEFAULT_LIMIT, page
 from ferryman.api.pipelines import _check_schedule_config, _places
 from ferryman.config import Settings
-from ferryman.connection_state import disabled_reason
+from ferryman.connection_state import disabled_reason, held_reason, job_holders
 from ferryman.connectors.registry import get_registry
 from ferryman.db.models.connection import Connection
 from ferryman.db.models.job import Job, JobRun, JobStep, SqlStepRun
@@ -165,10 +165,12 @@ def _serialize(session, actor, rows, *, whole: bool = False) -> list[dict]:
     latest = _latest_runs(session, ids)
     places = _places(session, [p for job_id in ids for _, p, _ in steps[job_id] if p is not None])
     usable = usable_connections(session, actor, {c for job_id in ids for c in _acts_through(steps[job_id])})
+    held = job_holders(session, ids)
     out = []
     for row in rows:
         last = latest.get(row.id)
-        at = jobs.next_run_at(row, last)
+        holder = held.get(row.id)
+        at = None if holder is not None else jobs.next_run_at(row, last)
         out.append(
             {
                 "id": str(row.id),
@@ -191,6 +193,11 @@ def _serialize(session, actor, rows, *, whole: bool = False) -> list[dict]:
                     else None
                 ),
                 "next_run_at": _iso(at),
+                "held_by": (
+                    {"connection_id": str(holder.id), "connection_name": holder.name, "state": holder.status.value}
+                    if holder is not None
+                    else None
+                ),
                 "failing_since": _iso(row.alert_failure_at),
                 "recent_runs": _recent_runs(session, row.id) if whole else None,
                 "usable": all(usable.get(str(c), True) for c in _acts_through(steps[row.id])),
@@ -749,6 +756,13 @@ def get_run(session, actor, run_id) -> dict:
 
 
 def _start(session, job, **how) -> uuid.UUID:
+    # Nor while a connection one of its steps acts through is paused or disabled, as a pipeline's
+    # Run now (#484): the run would only wait at that step. Only the friendly answer: a pause
+    # that commits after this read finds a run that waits there.
+    holder = job_holders(session, [job.id]).get(job.id)
+    if holder is not None:
+        session.rollback()
+        raise HTTPException(status_code=409, detail=held_reason(holder))
     # The read first is more than the friendly answer: an insert beside a run the scheduler is
     # ending would wait on that run's row while holding the job's, and the scheduler, holding the
     # run's, waits on the job's to record its alert (jobs._alert). A read waits on nothing.

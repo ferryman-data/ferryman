@@ -363,6 +363,45 @@ def test_a_step_held_by_a_paused_connection_says_what_it_waits_on(client, user, 
     assert step["waiting_on"] == "Connection warehouse is paused"
 
 
+@pytest.mark.parametrize("state", [ConnectionStatus.PAUSED, ConnectionStatus.DISABLED])
+@pytest.mark.parametrize("which", ["source", "warehouse"])
+def test_a_job_a_connection_holds_says_so_and_starts_no_run(client, user, seeded, api_engine, state, which):
+    login(client, user)
+    job = _create(client, seeded, schedule_type="FIXED_INTERVAL", schedule_config={"interval_seconds": 3600})
+    assert job["held_by"] is None and job["next_run_at"] is not None
+    failed = client.post(f"/jobs/{job['id']}/runs").json()
+    client.post(f"/job-runs/{failed['id']}/cancel")
+    with Session(api_engine) as s:
+        s.get(Connection, uuid.UUID(seeded[which])).status = state
+        s.commit()
+
+    name = "app" if which == "source" else "warehouse"
+    held = {"connection_id": seeded[which], "connection_name": name, "state": state.value}
+    one = client.get(f"/jobs/{job['id']}").json()
+    assert (one["held_by"], one["next_run_at"], one["status"]) == (held, None, "ACTIVE")
+    assert client.get("/jobs").json()[0]["held_by"] == held
+
+    back = "resumed" if state == ConnectionStatus.PAUSED else "enabled"
+    reason = f"{name} is {state.value.lower()}: nothing runs through it until it is {back}."
+    for refused in (
+        client.post(f"/jobs/{job['id']}/runs"),
+        client.post(f"/jobs/{job['id']}/runs", json={"from_step": 2}),
+        client.post(f"/job-runs/{failed['id']}/retry"),
+    ):
+        assert (refused.status_code, refused.json()["detail"]) == (409, reason)
+    assert client.get(f"/jobs/{job['id']}/runs").json()["total"] == 1
+
+
+def test_a_disabled_connection_holds_a_job_before_a_paused_one(client, user, seeded, api_engine):
+    login(client, user)
+    job = _create(client, seeded)
+    with Session(api_engine) as s:
+        s.get(Connection, uuid.UUID(seeded["source"])).status = ConnectionStatus.PAUSED
+        s.get(Connection, uuid.UUID(seeded["warehouse"])).status = ConnectionStatus.DISABLED
+        s.commit()
+    assert client.get(f"/jobs/{job['id']}").json()["held_by"]["connection_name"] == "warehouse"
+
+
 def test_a_step_paused_between_attempts_beside_another_says_it_waits_only_with_retries_left(
     client, user, seeded, api_engine
 ):

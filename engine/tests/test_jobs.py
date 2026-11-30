@@ -931,6 +931,31 @@ def test_a_job_run_never_alerts_of_a_wait_when_the_time_is_zero(session, tenant,
     assert events(session) == []
 
 
+@pytest.mark.parametrize("state", [ConnectionStatus.PAUSED, ConnectionStatus.DISABLED])
+def test_a_scheduled_job_a_connection_holds_is_not_queued_until_it_is_back(
+    session, tenant, two, source_config, dest_config, state
+):
+    hourly = {"schedule_type": ScheduleType.FIXED_INTERVAL, "schedule_config": {"interval_seconds": 3600}}
+    loads = make_job(session, tenant, two[:1], name="loads", **hourly)
+    report = make_job(session, tenant, [sql_step(dest_config)], name="report", **hourly)
+
+    # Either end of a pipeline step holds its job; a SQL step's connection holds its own.
+    source_config.status = state
+    session.commit()
+    assert jobs.enqueue_due(session) == 1
+    assert jobs.latest_run(session, loads.id) is None and jobs.latest_run(session, report.id) is not None
+
+    source_config.status = ConnectionStatus.ACTIVE
+    dest_config.status = state
+    session.commit()
+    assert jobs.enqueue_due(session) == 0
+
+    dest_config.status = ConnectionStatus.ACTIVE
+    session.commit()
+    assert jobs.enqueue_due(session) == 1
+    assert jobs.latest_run(session, loads.id) is not None
+
+
 def test_a_step_a_paused_connection_holds_counts_as_waiting_on_a_person(session, tenant, two, dest_config):
     dest_config.status = ConnectionStatus.PAUSED
     session.commit()

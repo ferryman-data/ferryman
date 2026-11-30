@@ -10,7 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ferryman import alerts
-from ferryman.connection_state import holders, pipeline_is_held
+from ferryman.connection_state import holders, job_is_held, pipeline_is_held
 from ferryman.db.models.connection import Connection
 from ferryman.db.models.job import Job, JobRun, JobStep, SqlStepRun
 from ferryman.db.models.pipeline import Pipeline
@@ -185,9 +185,13 @@ def next_run_at(job: Job, last: JobRun | None) -> datetime | None:
 
 def enqueue_due(session: Session) -> int:
     # The scheduler's pass over jobs with a schedule: one latest-run query per job, each job on
-    # its own, committed as it goes.
+    # its own, committed as it goes. A job a connection holds is left out (connection_state): a pause
+    # that commits after this read finds a run that started just before, which waits at the step
+    # the connection holds, as a run under way does.
     job_ids = session.scalars(
-        sa.select(Job.id).where(Job.status == JobStatus.ACTIVE, Job.schedule_type != ScheduleType.MANUAL)
+        sa.select(Job.id).where(
+            Job.status == JobStatus.ACTIVE, Job.schedule_type != ScheduleType.MANUAL, ~job_is_held()
+        )
     ).all()
     queued = 0
     for job_id in job_ids:

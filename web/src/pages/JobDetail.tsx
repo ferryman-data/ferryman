@@ -124,6 +124,14 @@ function JobPage({ id }: { id: string | undefined }) {
           <Breadcrumb trail={[{ label: 'Jobs', to: '/jobs' }, { label: job.name }]} />
           <span className="subtitle">
             <span className={pipelineStatusClass(job.status)}>{statusLabel(job.status)}</span>
+            {job.status === 'ACTIVE' && job.held_by && (
+              <>
+                <span className={pipelineStatusClass(job.held_by.state)}>
+                  {statusLabel(job.held_by.state)}
+                </span>
+                <span className="muted small">by {job.held_by.connection_name}</span>
+              </>
+            )}
             {job.usable === false && (
               <>
                 <span className="tag word restricted-tag">Restricted</span>
@@ -289,13 +297,15 @@ function JobFigures({ job }: { job: Job }) {
         <Figure name="Next run" note={job.next_run_at ? exactWhen(job.next_run_at) : undefined}>
           {job.next_run_at
             ? nextRunText({ at: job.next_run_at, attempt: 1, kind: 'scheduled' }, new Date())
-            : last && jobRunActive(last)
-              ? 'After this run'
-              : job.status === 'PAUSED'
-                ? 'Schedule paused'
-                : job.schedule_type === 'MANUAL'
-                  ? 'When run by hand'
-                  : 'Not scheduled'}
+            : job.held_by
+              ? `When ${job.held_by.connection_name} is ${job.held_by.state === 'DISABLED' ? 'enabled' : 'resumed'}`
+              : last && jobRunActive(last)
+                ? 'After this run'
+                : job.status === 'PAUSED'
+                  ? 'Schedule paused'
+                  : job.schedule_type === 'MANUAL'
+                    ? 'When run by hand'
+                    : 'Not scheduled'}
         </Figure>
         <Figure
           name="Usually takes"

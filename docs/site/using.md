@@ -42,7 +42,7 @@ Some rights can't be checked without changing the database. The dialog lists tho
 
 **Pause and disable.** Anyone who may edit a connection can pause it, for a maintenance window, or disable it. Either way, no pipeline that reads or writes through it runs: no scheduled run, no retry and no run by hand. Runs already going finish. Runs already queued stay queued and start when the connection is back. You can still create pipelines on a paused connection, and they wait with the rest. You can't create any on a disabled one.
 
-The pipelines keep their own status throughout, so one you had paused or disabled yourself stays that way when you resume or enable the connection. Pipelines that came due in the meantime are queued as soon as the connection is back, and start as its **Runs at once** allows. A held pipeline shows **Paused** or **Disabled** with the connection's name beside it. A queued run that the connection holds shows the same in place of Queued.
+The pipelines keep their own status throughout, so one you had paused or disabled yourself stays that way when you resume or enable the connection. Pipelines that came due in the meantime are queued as soon as the connection is back, and start as its **Runs at once** allows. A held pipeline shows **Paused** or **Disabled** with the connection's name beside it. So does a [job](#jobs) with a step that uses the connection. A queued run that the connection holds shows the same in place of Queued.
 
 ![The Connections page: each connection with its role, connector, server and schema](./screenshots/connections.png)
 
@@ -176,7 +176,8 @@ A step a run leaves out shows as **Left out**.
 
 - A **paused pipeline** holds its step. The run waits there until the pipeline is resumed, then carries on; steps beside it still run, and no later step starts. This holds whether the pipeline was paused before its step came, while its run was queued and no worker had started it, or while a retry of it was waiting: that run starts after the resume.
 - A **disabled pipeline** fails the job run when its step comes.
-- A step whose **connection** is paused or disabled waits until the connection is back.
+- A paused or disabled **connection** holds every job with a step that uses it: a pipeline step that reads or writes through it, or a SQL step that runs on it. The job starts no run, on its schedule or by hand, until the connection is back. Its page and the Jobs list show **Paused** or **Disabled** with the connection's name, and **Run now**, **Run from step** and a retry say why they can't start. The job keeps its own status, so one you paused yourself stays paused. A scheduled job that came due in the meantime runs once when the connection is back.
+- A run already going when the connection is paused or disabled carries on, and waits at the step that uses it until the connection is back.
 - Editing a pipeline, restarting it or moving its connection while its step waits for a retry does not end the job run: the attempt is queued again at once.
 
 A step that is waiting this way says what it waits on, and the run shows as **Waiting**. A run that has waited longer than an hour (`FERRYMAN_JOB_WAITING_ALERT_SECONDS`) sends an alert, once. A scheduled job starts no new run while one waits.
@@ -235,7 +236,7 @@ See [known limits](./limits.md) for what a SQL step can't do.
 **Runs** lists every run, newest first. You can filter it by pipeline and status. The filters and the page are in the address, so you can bookmark a filtered view or send it to someone, and Back returns to it.
 
 - A run in progress shows its stage and a live count of rows read.
-- A run that was a step of a job says so in its details, with a link to the job run. A job run's page links back here, to that run's steps alone.
+- A run that a job started names the job in the **Job** column, and its details say so too. Both link to the job run. A job run's page links back here, to that run's steps alone.
 - A failed run leads with its error and says whether another attempt is coming. The full traceback is one click away.
 - A queued run held back by a connection's **Runs at once** says so. It names the connection only if you may view pipelines.
 - A run's details list what it changed in the destination table: columns added, widened, converted or kept, and columns no longer in the source.

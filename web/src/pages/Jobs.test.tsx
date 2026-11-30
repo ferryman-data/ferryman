@@ -204,6 +204,19 @@ describe('Jobs list', () => {
     expect(screen.queryByRole('button', { name: 'Run nightly now' })).toBeNull()
   })
 
+  it('marks a job a connection holds, by the connection, and keeps Run now from it', async () => {
+    vi.spyOn(api, 'listJobs').mockResolvedValue([
+      job({ held_by: { connection_id: 'c1', connection_name: 'warehouse', state: 'DISABLED' } }),
+    ])
+    wrap(<Jobs />)
+    const row = (await screen.findByRole('link', { name: 'nightly' })).closest('tr')!
+    expect(row).toHaveTextContent('Disabledby warehouse')
+    expect(within(row).getByRole('button', { name: 'Run nightly now' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
+  })
+
   it('runs a job now and reads the list again', async () => {
     const listJobs = vi.spyOn(api, 'listJobs').mockResolvedValue([job()])
     const trigger = vi.spyOn(api, 'triggerJobRun').mockResolvedValue(jobRun({ status: 'RUNNING' }))
@@ -277,6 +290,28 @@ describe("A job's page", () => {
     expect(screen.queryByRole('group', { name: flowName })).toBeNull()
     fireEvent.click(within(view).getByRole('radio', { name: 'Diagram' }))
     expect(await screen.findByRole('group', { name: flowName })).toBeInTheDocument()
+  })
+
+  it('says a paused or disabled connection holds it, and offers no run', async () => {
+    stub({
+      held_by: { connection_id: 'c1', connection_name: 'warehouse', state: 'PAUSED' },
+      next_run_at: null,
+    })
+    wrap(<JobDetail />)
+    expect(await screen.findByText('by warehouse')).toBeInTheDocument()
+    expect(screen.getByText('When warehouse is resumed')).toBeInTheDocument()
+    for (const name of ['Run now', 'Run from step…']) {
+      const button = screen.getByRole('button', { name })
+      expect(button).toHaveAttribute('aria-disabled', 'true')
+      expect(button).toHaveAccessibleDescription('warehouse is paused: nothing runs through it')
+    }
+    const run = vi.spyOn(api, 'triggerJobRun')
+    fireEvent.click(screen.getByRole('button', { name: 'Run now' }))
+    expect(run).not.toHaveBeenCalled()
+    // Its own schedule is still its own to pause.
+    expect(screen.getByRole('button', { name: 'Pause schedule for nightly' })).not.toHaveAttribute(
+      'aria-disabled',
+    )
   })
 
   it('says which step a step that runs beside another starts with', async () => {
