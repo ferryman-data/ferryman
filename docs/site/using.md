@@ -160,7 +160,7 @@ Under **Jobs**, **New job** takes a name, the steps and a schedule. A job holds 
 - A job runs one run at a time. A time that comes while a run is still going runs once, as soon as that run ends.
 - An edit changes the job's next run. A run under way keeps the steps it started with, and the history shows what each run ran.
 
-A job's page draws its steps as a flow, left to right, in the same cards and lines as Data flow: a column for each step, steps that run side by side stacked in one column, and a line from each step to every step that waits for it. Above it the page says how the last run went, when the next one is, how long a run usually takes (the middle of its latest successful runs) and how its latest runs ended. Below it are the steps with their SQL, the schedule, and the job's runs. Pausing a job stops its schedule: a run under way carries on, and **Run now** still works.
+A job's page draws its steps as a flow, left to right, in the same cards and lines as Data flow: a column for each step, steps that run side by side stacked in one column, and a line from each step to every step that waits for it. Above it the page says how the last run went, when the next one is, how long a run usually takes (the middle of its latest successful runs) and how its latest runs ended. **View** switches the flow for **Steps**, the same steps as a numbered list with each SQL step's text, its connection and its retries; **Diagram** goes back. The choice stays in the address, so a link keeps it. Below are the schedule and the job's runs. Pausing a job stops its schedule: a run under way carries on, and **Run now** still works.
 
 ### A job run
 

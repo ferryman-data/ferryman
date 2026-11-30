@@ -31,9 +31,9 @@ vi.mock('react-router-dom', async (orig) => {
   return { ...actual, useNavigate: () => navigate, useParams: () => ({ id: 'j1', runId: 'r1' }) }
 })
 
-const wrap = (ui: React.ReactElement) =>
+const wrap = (ui: React.ReactElement, at = '/') =>
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[at]}>
       <ToastProvider>{ui}</ToastProvider>
     </MemoryRouter>,
   )
@@ -250,7 +250,7 @@ describe("A job's page", () => {
 
   it('shows its steps in order, the SQL whole, and its schedule', async () => {
     stub()
-    wrap(<JobDetail />)
+    wrap(<JobDetail />, '/?view=steps')
     const steps = await screen.findByRole('list', { name: 'Steps' })
     const items = within(steps).getAllByRole('listitem')
     expect(items).toHaveLength(2)
@@ -263,10 +263,26 @@ describe("A job's page", () => {
     expect(screen.getByRole('link', { name: 'Edit' })).toHaveAttribute('href', '/jobs/j1/edit')
   })
 
+  it('shows its steps as a diagram or as a list, one at a time, the diagram first', async () => {
+    stub()
+    wrap(<JobDetail />)
+    const flowName = "The job's steps, in the order they run"
+    expect(await screen.findByRole('group', { name: flowName })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Flow' })).toBeInTheDocument()
+    expect(screen.queryByRole('list', { name: 'Steps' })).toBeNull()
+    const view = screen.getByRole('radiogroup', { name: 'View' })
+    expect(within(view).getByRole('radio', { name: 'Diagram' })).toBeChecked()
+    fireEvent.click(within(view).getByRole('radio', { name: 'Steps' }))
+    expect(await screen.findByRole('list', { name: 'Steps' })).toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: flowName })).toBeNull()
+    fireEvent.click(within(view).getByRole('radio', { name: 'Diagram' }))
+    expect(await screen.findByRole('group', { name: flowName })).toBeInTheDocument()
+  })
+
   it('says which step a step that runs beside another starts with', async () => {
     const steps = job().steps
     stub({ steps: [steps[0], { ...steps[1], with_previous: true }] })
-    wrap(<JobDetail />)
+    wrap(<JobDetail />, '/?view=steps')
     const items = within(await screen.findByRole('list', { name: 'Steps' })).getAllByRole('listitem')
     expect(items[0]).not.toHaveTextContent('starts with')
     expect(items[1]).toHaveTextContent('starts with step 1')

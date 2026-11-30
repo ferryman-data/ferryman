@@ -13,6 +13,7 @@ import Notice from '../components/Notice'
 import PageState from '../components/PageState'
 import Pagination from '../components/Pagination'
 import RefreshButton from '../components/RefreshButton'
+import Segmented from '../components/Segmented'
 import { SkeletonRows } from '../components/Skeleton'
 import { loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
@@ -56,6 +57,8 @@ function JobPage({ id }: { id: string | undefined }) {
   const [answered, setAnswered] = useState('')
   const url = useListParams()
   const { page, pageSize } = url
+  // As on Data flow: the diagram unless the address asks for the other view.
+  const view = url.get('view') === 'steps' ? 'steps' : 'diagram'
   const asking = [page, pageSize].join('|')
   const [error, setErrorFor, errors] = useErrorSlots()
   const beginJobRequest = useLatestRequest()
@@ -158,53 +161,71 @@ function JobPage({ id }: { id: string | undefined }) {
 
       <div className="card job-card">
         {job.description && <p className="muted">{job.description}</p>}
-        <h2 className="label">Flow</h2>
-        <JobFlow steps={job.steps} label="The job's steps, in the order they run" />
-        <h2 id={`${groupId}-steps`} className="label">
-          Steps
-        </h2>
-        <ol className="job-steps" aria-labelledby={`${groupId}-steps`}>
-          {job.steps.map((step, i) => (
-            <li key={i}>
-              <span className="job-step-n mono" aria-hidden="true">
-                {i + 1}
-              </span>
-              <div className="job-step-body">
-                <div className="job-step-head">
-                  {step.kind === 'PIPELINE' ? (
-                    <>
-                      <span className="tag word">Pipeline</span>
-                      <Link to={`/pipelines/${step.pipeline_id}`} className="link">
-                        {step.pipeline_name}
-                      </Link>
-                      {step.pipeline_status && step.pipeline_status !== 'ACTIVE' && (
-                        <span className={pipelineStatusClass(step.pipeline_status)}>
-                          {statusLabel(step.pipeline_status)}
+        {/* One part, two views of the same steps: the heading says which is shown. */}
+        <div className="job-view">
+          <h2 id={`${groupId}-steps`} className="label">
+            {view === 'steps' ? 'Steps' : 'Flow'}
+          </h2>
+          <div className="pager-filter">
+            <span>View</span>
+            <Segmented
+              name="job-view"
+              ariaLabel="View"
+              value={view}
+              options={[
+                { value: 'diagram', label: 'Diagram' },
+                { value: 'steps', label: 'Steps' },
+              ]}
+              onChange={(v) => url.set({ view: v === 'steps' ? 'steps' : null })}
+            />
+          </div>
+        </div>
+        {view === 'diagram' ? (
+          <JobFlow steps={job.steps} label="The job's steps, in the order they run" />
+        ) : (
+          <ol className="job-steps" aria-labelledby={`${groupId}-steps`}>
+            {job.steps.map((step, i) => (
+              <li key={i}>
+                <span className="job-step-n mono" aria-hidden="true">
+                  {i + 1}
+                </span>
+                <div className="job-step-body">
+                  <div className="job-step-head">
+                    {step.kind === 'PIPELINE' ? (
+                      <>
+                        <span className="tag word">Pipeline</span>
+                        <Link to={`/pipelines/${step.pipeline_id}`} className="link">
+                          {step.pipeline_name}
+                        </Link>
+                        {step.pipeline_status && step.pipeline_status !== 'ACTIVE' && (
+                          <span className={pipelineStatusClass(step.pipeline_status)}>
+                            {statusLabel(step.pipeline_status)}
+                          </span>
+                        )}
+                        {besideText(job.steps, i) && (
+                          <span className="muted small">{besideText(job.steps, i)}</span>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <span className="tag word">SQL</span>
+                        <span>{step.name}</span>
+                        <span className="muted small">
+                          on {step.connection_name} ·{' '}
+                          {step.max_retries
+                            ? retryText(step.max_retries, step.retry_delay_seconds ?? 60)
+                            : 'never retried'}
+                          {besideText(job.steps, i) && ` · ${besideText(job.steps, i)}`}
                         </span>
-                      )}
-                      {besideText(job.steps, i) && (
-                        <span className="muted small">{besideText(job.steps, i)}</span>
-                      )}
-                    </>
-                  ) : (
-                    <>
-                      <span className="tag word">SQL</span>
-                      <span>{step.name}</span>
-                      <span className="muted small">
-                        on {step.connection_name} ·{' '}
-                        {step.max_retries
-                          ? retryText(step.max_retries, step.retry_delay_seconds ?? 60)
-                          : 'never retried'}
-                        {besideText(job.steps, i) && ` · ${besideText(job.steps, i)}`}
-                      </span>
-                    </>
-                  )}
+                      </>
+                    )}
+                  </div>
+                  {step.kind === 'SQL' && <pre className="err-detail">{step.statement}</pre>}
                 </div>
-                {step.kind === 'SQL' && <pre className="err-detail">{step.statement}</pre>}
-              </div>
-            </li>
-          ))}
-        </ol>
+              </li>
+            ))}
+          </ol>
+        )}
         <h2 id={`${groupId}-schedule`} className="label">
           Schedule
         </h2>

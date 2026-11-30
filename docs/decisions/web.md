@@ -1210,3 +1210,11 @@ From the maintainer's review of Jobs at 0.52.0: no picture of a job's flow, litt
 - **The browser was Chromium 1243,** the one installed there, through a config of its own that was not kept; `@playwright/test` pins a later build. No picture depends on it that was noticed.
 - **Seen in them, not changed:** on the Organization page the required mark of **Name** sits on a line of its own under the label.
 - **Still without a picture:** Jobs and Teams. The spec takes neither.
+
+## A job's page shows its steps one way at a time; a run names its job in the list (2026-11-30)
+
+- **Asked for by the owner,** after using the job's page: the flow and the Steps list said the same thing twice, one above the other, and a job of many steps pushed the schedule and the runs far down the page.
+- **View: Diagram or Steps,** a `Segmented` as on Data flow, with the choice in the address (`?view=steps`; the diagram is the default and is never written). The part has one `h2`, Flow or Steps, with the switch at the end of its line. Unlike Data flow it is offered on a phone too: a job's flow scrolls sideways there, it is not replaced.
+- **Steps stays a list, not a table:** a SQL step's text is shown whole under it, which a table row has no room for.
+- **Seen in Chromium** as the real pages with the API's answers stood in, in both themes. `e2e/jobs.spec.ts` was not run here: it needs a running stack.
+

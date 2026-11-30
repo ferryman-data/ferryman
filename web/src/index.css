@@ -4141,6 +4141,20 @@ td.empty .empty-action {
 .job-card > .label:first-child {
   margin-top: 0;
 }
+/* The part's heading with the choice of its view at the end of the same line. */
+.job-view {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin-bottom: var(--space-2);
+}
+.job-view:not(:first-child) {
+  margin-top: var(--space-6);
+}
+.job-view > .label {
+  margin: 0;
+}
 /* A job's steps, numbered in the order they run: on its page, in a run's opened row and in its
    form, where each also has its controls at the end. */
 .job-steps {
