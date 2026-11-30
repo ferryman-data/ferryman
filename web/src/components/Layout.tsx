@@ -44,7 +44,9 @@ const NAV: NavItem[] = [
     end: false,
     needs: 'pipelines:view',
     section: 'Data',
-    d: 'M3 7h18M3 12h18M3 17h18',
+    // The glyph a pipeline has on a diagram's card (ActionIcons' PipelineIcon): something moved
+    // along to where it lands. Three bars read as a list, or a menu.
+    d: 'M3.5 12h13M12.5 7.5 17 12l-4.5 4.5M20.5 5.5v13',
   },
   // Pipelines and SQL run in a set order (#213); after Pipelines, whose runs it starts.
   {
