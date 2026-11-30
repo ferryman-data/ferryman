@@ -1,3 +1,4 @@
+import gzip
 import json
 import shutil
 import subprocess
@@ -44,6 +45,16 @@ def test_a_folders_files_are_read_with_every_request_signed(s3):
     # The fake refuses a signature that doesn't match, so every answer here was signed rightly.
     assert s3.requests and all(h["authorization"].startswith("AWS4-HMAC-SHA256") for _, _, h in s3.requests)
     assert s3.pinned.call_args.args[:2] == (HOST, "192.0.2.20")
+
+
+def test_a_gzip_file_is_read_through_gzip(s3):
+    s3.put("sales/a.csv.gz", gzip.compress(b"id,name\n1,a\n"), NOW - timedelta(hours=2))
+    s3.put("sales/b.csv", b"id,name\n2,b\n", NOW - timedelta(hours=1))
+    source = _source(options={"file_format": "csv"})
+    assert [(r["id"], r["name"], r["_file"]) for r in _rows(source)] == [
+        ("1", "a", "sales/a.csv.gz"),
+        ("2", "b", "sales/b.csv"),
+    ]
 
 
 def test_the_pipelines_settings_have_no_change_feed(s3):
