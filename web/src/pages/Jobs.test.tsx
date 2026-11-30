@@ -314,6 +314,19 @@ describe("A job's page", () => {
     )
   })
 
+  it("keeps a held job's own reason for no next run when resuming the connection would start none", async () => {
+    const held_by = { connection_id: 'c1', connection_name: 'warehouse', state: 'PAUSED' as const }
+    stub({ held_by, next_run_at: null, status: 'PAUSED' })
+    const { unmount } = wrap(<JobDetail />)
+    expect(await screen.findByText('Schedule paused')).toBeInTheDocument()
+    expect(screen.queryByText('When warehouse is resumed')).toBeNull()
+    unmount()
+    stub({ held_by, next_run_at: null, schedule_type: 'MANUAL', schedule_config: {} })
+    wrap(<JobDetail />)
+    expect(await screen.findByText('When run by hand')).toBeInTheDocument()
+    expect(screen.queryByText('When warehouse is resumed')).toBeNull()
+  })
+
   it('says which step a step that runs beside another starts with', async () => {
     const steps = job().steps
     stub({ steps: [steps[0], { ...steps[1], with_previous: true }] })

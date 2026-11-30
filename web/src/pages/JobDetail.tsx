@@ -297,7 +297,7 @@ function JobFigures({ job }: { job: Job }) {
         <Figure name="Next run" note={job.next_run_at ? exactWhen(job.next_run_at) : undefined}>
           {job.next_run_at
             ? nextRunText({ at: job.next_run_at, attempt: 1, kind: 'scheduled' }, new Date())
-            : job.held_by
+            : job.held_by && job.status === 'ACTIVE' && job.schedule_type !== 'MANUAL'
               ? `When ${job.held_by.connection_name} is ${job.held_by.state === 'DISABLED' ? 'enabled' : 'resumed'}`
               : last && jobRunActive(last)
                 ? 'After this run'
