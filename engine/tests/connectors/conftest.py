@@ -363,7 +363,7 @@ def minio():
                 endpoint_url=f"http://{host}:{port}",
                 aws_access_key_id=key_id,
                 aws_secret_access_key=secret,
-                config=Config(s3={"addressing_style": "path"}, retries={"max_attempts": attempts}),
+                config=Config(s3={"addressing_style": "path"}, retries={"total_max_attempts": attempts}),
             )
 
         deadline = time.monotonic() + 60
