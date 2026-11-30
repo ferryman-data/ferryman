@@ -55,11 +55,12 @@ So a restore goes in two parts. First bring back only the API and the web app, c
    ```
 
    That starts the database, the migration, the API and the web app. No worker and no scheduler are running, so nothing is read, written or queued.
-4. **Review.** Sign in and go through:
-   - **Users** and **API keys.** Delete or revoke what should not be back, and set the passwords that have changed.
+4. **Review.** Everything is as it was at the backup, so anything you have changed since has to be changed again, before it can act. Sign in and go through:
+   - **Users, Roles, Teams and API keys.** Delete or revoke what should not be back, and set the passwords that have changed. Someone you moved to a lesser role or took out of a team has the old role and the old team again, and a connection you restricted to a team is open as it was.
    - **Connections.** Point each one you have moved since the backup at where it should be now, and enter the passwords that have changed.
-   - **Pipelines.** Delete the ones you had deleted since the backup. Pause any you are not sure of: a paused pipeline doesn't run until you resume it.
-   - **Jobs.** Cancel every job run that is still running if one of its SQL steps may already have run since the backup and is not safe to run twice. You can run the job again afterwards, from the step you choose.
+   - **Pipelines.** Delete the ones you had deleted since the backup. Disable any you are not sure of. Disabling stops everything; pausing stops only the schedule, and a run that was asked for by hand still starts.
+   - **Jobs.** Delete the ones you had deleted, pause the ones you had paused, and read the SQL of the rest: a step's statement is the one it had at the backup. Cancel every job run that is still running if one of its SQL steps may already have run since the backup and is not safe to run twice. You can run the job again afterwards, from the step you choose.
+   - **Runs.** Cancel any queued or running run you don't want to start when the workers do.
 5. **Start the rest and open the way in:**
 
    ```bash
@@ -100,7 +101,7 @@ The database is now as it was when the backup was taken. Your sources and destin
 - **Run history, alerts and audit events since the backup are gone.** Nothing can bring them back.
 - **Anything created since the backup is gone from Ferryman.** Create those connections and pipelines again. A pipeline's table is still in the destination, and the new pipeline loads onto it. If you keep your connections and pipelines [as files](./files.md), `ferryman apply` puts them back.
   - A PostgreSQL `CDC` pipeline that was created since the backup has left its replication slot on the source, where it holds back WAL. Ferryman no longer knows the slot, so [drop it yourself](./operations.md).
-- **Anything deleted since the backup is back.** You have dealt with users, API keys and pipelines in the review above. Jobs, alert channels, roles and teams are back too: delete them again.
+- **Anything deleted since the backup is back.** You have dealt with most of it in the review above. Alert channels are back too: delete them again.
   - A pipeline that is back, and whose table you dropped when you deleted it, has a checkpoint for a table that no longer exists. Delete the pipeline again, or use **Restart from…** to read from the beginning.
 - **An alert channel's address changed since the backup is the old one again.** Enter the current one.
 
