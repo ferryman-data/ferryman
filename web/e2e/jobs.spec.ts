@@ -39,7 +39,7 @@ test('a failed job run is retried from the step it stopped at, once its SQL is f
   await expect(page.getByRole('heading', { level: 1, name: new RegExp(name) })).toBeVisible()
 
   // The flow: the pipeline, then the SQL, each a group of its own.
-  const flow = page.getByRole('list', { name: "The job's steps, in the order they run" })
+  const flow = page.getByRole('group', { name: "The job's steps, in the order they run" })
   await expect(flow.getByRole('link', { name: pipelineName, exact: true })).toBeVisible()
   await expect(flow).toContainText('Step 2')
   await expect(flow).toContainText(`SQL on ${pipeline.destination_connection_name}`)

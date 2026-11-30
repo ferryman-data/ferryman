@@ -3848,70 +3848,75 @@ td.empty .empty-action {
   font-variant-numeric: tabular-nums;
 }
 
-/* Data flow (#212): a lineage diagram. Cards in columns, lines drawn behind them in an SVG the
-   size of the diagram, on a canvas the page's color (--bg) with a faint dot grid, so its cards are
-   told from it by their fill as every card is from the page. A failing pipeline is outlined in
-   --danger, its lines dashed, its status said in words; a paused or disabled one in dashes. */
-.lineage {
-  position: relative;
-  display: grid;
-  column-gap: var(--space-12);
+/* A diagram of cards joined by lines (components/FlowDiagram): Data flow's and a job's. A canvas
+   the page's color (--bg) with a faint dot grid, so its cards are told from it by their fill as
+   every card is from the page; the cards are placed, and the lines drawn over them, from one
+   worked-out layout. Wider than its card, it scrolls sideways. A failing card is outlined in
+   --danger, its lines dashed, its status said in words; a paused or disabled one in dashes; one
+   running in --info, the lines into it moving. */
+.flow {
   min-width: 0;
   padding: var(--space-5) var(--space-6) var(--space-6);
-  /* A faint dot grid: the canvas the cards are laid on. */
+  overflow-x: auto;
   background-color: var(--bg);
   background-image: radial-gradient(var(--border-strong) 1px, transparent 1px);
   background-size: var(--space-4) var(--space-4);
 }
-.lineage.cols-2 {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  /* Two columns as wide as three would be: the lines between them don't need half the card. */
-  /* stylelint-disable-next-line declaration-property-unit-allowed-list -- a share of the diagram's width, not a spacing */
-  column-gap: 25%;
+.list-help + .flow {
+  padding-top: var(--space-3);
 }
-.lineage.cols-3 {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+/* In a card of its own parts (a job's page), the canvas is a panel. */
+.job-card > .flow {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
 }
-.lineage-lines {
+.flow-canvas {
+  position: relative;
+  margin: 0 auto;
+}
+.flow-canvas ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.flow-head {
+  position: absolute;
+  top: 0;
+  margin: 0;
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
+  font-weight: var(--fw-medium);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.flow-node {
+  position: absolute;
+}
+/* While one card is followed, the cards off its path lie flat on the canvas, their words at full
+   contrast and their outline kept (a connection's is still a button, a failing one still says so),
+   and the lines off it step back. */
+.flow-canvas.following .flow-node:not(.on) .flow-card {
+  background: color-mix(in srgb, var(--surface) 55%, var(--bg));
+  box-shadow: none;
+}
+.flow-lines {
   position: absolute;
   inset: 0;
   pointer-events: none;
   overflow: visible;
 }
-.lineage-col {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-.lineage-head {
-  margin: 0 0 var(--space-3);
-  font-size: var(--fs-sm);
-  line-height: var(--lh-sm);
-  font-weight: var(--fw-medium);
-  color: var(--muted);
-}
-.lineage-col ul {
-  flex: 1;
+/* A card on the canvas: outlined as a control is (a connection's is a button), 3:1 against the
+   canvas. Two lines of one height each, so every card is one size: what it is and how it stands,
+   then what it joins and its figures. A name too long for its line is cut, and shown whole when
+   pointed at. */
+.flow-card {
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: var(--space-3);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.list-help + .lineage {
-  padding-top: var(--space-2);
-}
-/* A card on the canvas: outlined as a control is (a connection's is a button), 3:1 against the
-   canvas, its status in words with its dot, its figures at the end of its second line. */
-.lineage-card {
-  display: flex;
-  flex-direction: column;
   gap: var(--space-2);
   width: 100%;
-  padding: var(--space-3) var(--space-4);
+  height: 100%;
+  padding: 0 var(--space-4);
   background: var(--surface);
   color: var(--text);
   border: 1px solid var(--border-control);
@@ -3925,42 +3930,62 @@ td.empty .empty-action {
     background var(--t),
     border-color var(--t);
 }
-.lineage-card.fail {
-  border-color: color-mix(in srgb, var(--danger) 60%, var(--border-container));
-}
-/* Paused or disabled: not running on purpose. Told from a running one by its dashes, not a color. */
-.lineage-card.held {
-  border-style: dashed;
-}
-.lineage-card.action,
-.lineage-card.clickable {
+.flow-card.action {
   cursor: pointer;
 }
-.lineage-card.on {
+.flow-card.fail {
+  border-color: color-mix(in srgb, var(--danger) 60%, var(--border-container));
+}
+.flow-card.running {
+  border-color: color-mix(in srgb, var(--info) 60%, var(--border-container));
+}
+/* Paused or disabled: not running on purpose. Told from a running one by its dashes, not a color. */
+.flow-card.held {
+  border-style: dashed;
+}
+/* A step a run has not reached, or never did: flat on the canvas, its name in the quieter ink. */
+.flow-card.ahead {
+  background: color-mix(in srgb, var(--surface) 55%, var(--bg));
+  box-shadow: none;
+}
+.flow-card.ahead .flow-name {
+  color: var(--text-2);
+}
+.flow-node.on .flow-card {
   background: var(--highlight);
   border-color: var(--accent-line);
 }
-.lineage-card.fail.on {
+.flow-node.on .flow-card.fail {
   border-color: var(--danger);
 }
-.lineage-sub {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  min-width: 0;
+.flow-node.on .flow-card.running {
+  border-color: var(--info);
 }
-.lineage-name {
+.flow-top,
+.flow-sub {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
-  font-weight: var(--fw-medium);
-  overflow-wrap: anywhere;
 }
-/* What the card is, in a small tinted square: the connector's kind, or a pipeline. */
-.lineage-icon {
+.flow-sub {
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: var(--lh-sm);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
+  color: var(--text-2);
+}
+.flow-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: var(--fw-medium);
+}
+/* What the card is, in a small tinted square: the connector's kind, a pipeline, or SQL. */
+.flow-icon {
   display: inline-flex;
   flex: none;
   align-items: center;
@@ -3971,54 +3996,98 @@ td.empty .empty-action {
   background: var(--surface-3);
   color: var(--text-2);
 }
-.lineage-icon .connector-icon {
+.flow-icon .connector-icon {
   width: var(--icon-sm);
   height: var(--icon-sm);
 }
-.lineage-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1) var(--space-3);
+.flow-top .pill {
+  flex: none;
   font-size: var(--fs-sm);
   line-height: var(--lh-sm);
-  color: var(--text-2);
 }
-.lineage-figure {
+/* What a card joins gives way first; its figures are cut only when they alone are too long for
+   the card, and never run past it onto the lines. */
+.flow-meta {
+  flex: 0 1000 auto;
   min-width: 0;
-  overflow-wrap: anywhere;
-  font-variant-numeric: tabular-nums;
-  font-size: var(--fs-sm);
-  line-height: var(--lh-sm);
-  color: var(--text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.lineage-link {
+.flow-figure {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-left: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.flow-line {
   fill: none;
   stroke: var(--muted);
   stroke-width: 1.5;
+  stroke-linecap: round;
+  transition:
+    opacity var(--t),
+    stroke var(--t);
 }
-.lineage-link.fail {
+.flow-line.fail {
   stroke: var(--danger);
   stroke-dasharray: 6 4;
 }
-.lineage-link.on {
+/* A line rows are moving along now: dashes running toward the card they feed. */
+.flow-line.active {
+  stroke: var(--info);
+  stroke-dasharray: 4 6;
+  animation: flow-move var(--dur-pulse) linear infinite;
+}
+/* Into a step a run has not reached: the plain line's ink, so it holds against the canvas, told
+   from a line already followed by its dots. */
+.flow-line.pending {
+  stroke-dasharray: 1 5;
+}
+.flow-line.on {
   stroke: var(--text);
   stroke-width: 2;
 }
-.lineage-link.fail-on {
+.flow-line.fail.on {
   stroke: var(--danger);
-  stroke-dasharray: 6 4;
-  stroke-width: 2;
 }
-.lineage-marker {
-  fill: var(--muted);
+.flow-line.active.on {
+  stroke: var(--info);
 }
-.lineage-marker.fail,
-.lineage-marker.fail-on {
-  fill: var(--danger);
+.flow-line.quiet {
+  opacity: 0.3;
 }
-.lineage-marker.on {
-  fill: var(--text);
+.flow-marker {
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.flow-marker.on,
+.flow-marker.pending-on {
+  stroke: var(--text);
+}
+.flow-marker.fail,
+.flow-marker.fail-on {
+  stroke: var(--danger);
+}
+.flow-marker.active,
+.flow-marker.active-on {
+  stroke: var(--info);
+}
+.flow-port {
+  fill: var(--surface);
+  stroke: var(--muted);
+  stroke-width: 1.5;
+}
+@keyframes flow-move {
+  to {
+    stroke-dashoffset: -20;
+  }
 }
 .chart-legend .line-swatch {
   width: var(--space-4);
@@ -4027,6 +4096,10 @@ td.empty .empty-action {
 .chart-legend .line-swatch.fail {
   border-top-style: dashed;
   border-top-color: var(--danger);
+}
+.chart-legend .line-swatch.active {
+  border-top-style: dashed;
+  border-top-color: var(--info);
 }
 /* Focused by code when a breadcrumb changes level (Data flow's diagram, the Catalog's pane), for
    screen readers; it isn't interactive. */
@@ -4162,64 +4235,6 @@ td.empty .empty-action {
     grid-template-columns: minmax(0, 1fr);
   }
 }
-/* A job's steps as they run (components/JobFlow): a column per group, left to right, on Data
-   flow's canvas and in its cards. The arrows between columns are decoration: the order is the
-   list's. Wider than its card, it scrolls sideways; below 640px the columns stack. */
-.job-flow {
-  display: flex;
-  align-items: stretch;
-  margin: 0;
-  padding: var(--space-5) var(--space-6);
-  list-style: none;
-  overflow-x: auto;
-  background-color: var(--bg);
-  background-image: radial-gradient(var(--border-strong) 1px, transparent 1px);
-  background-size: var(--space-4) var(--space-4);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-}
-.job-flow-group {
-  display: flex;
-  align-items: center;
-  flex: 0 1 300px;
-  min-width: 220px;
-}
-.job-flow-group:not(:first-child) {
-  flex-basis: 348px;
-  min-width: 268px;
-}
-.job-flow-arrow {
-  flex: none;
-  width: 32px;
-  height: 12px;
-  margin: 0 var(--space-2);
-  fill: none;
-  stroke: var(--muted);
-  stroke-width: 1.5;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-.job-flow-col {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-.job-flow-col ul {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.job-flow-head {
-  font-size: var(--fs-sm);
-  line-height: var(--lh-sm);
-  font-weight: var(--fw-medium);
-  color: var(--muted);
-}
 /* A job's figures over its page, and a job run's: the Catalog pane's strip in a card of its own. */
 .job-figures {
   padding: 0;
@@ -4231,25 +4246,6 @@ td.empty .empty-action {
 .job-figures .figure-strip .v .pill {
   font-weight: var(--fw-medium);
 }
-@media (width < 640px) {
-  .job-flow {
-    flex-direction: column;
-    padding: var(--space-4);
-  }
-  .job-flow-group,
-  .job-flow-group:not(:first-child) {
-    flex: none;
-    flex-direction: column;
-    align-items: stretch;
-    min-width: 0;
-  }
-  .job-flow-arrow {
-    align-self: center;
-    margin: var(--space-2) 0;
-    transform: rotate(90deg);
-  }
-}
-
 /* ---------- Responsive ---------- */
 /* Below 1600px the least-needed table columns (.wide-col) go; from 1024 to 1279px the sidebar is
    a rail of icons; up to 1023px it is a drawer behind a menu button and the next tier (.opt-col)
@@ -5292,7 +5288,7 @@ td.empty .empty-action {
   }
   .select-option.active,
   .tree-row.selected,
-  .lineage-card.on,
+  .flow-node.on .flow-card,
   .option-card.on,
   table.grid tbody tr:hover > td {
     outline: 2px solid Highlight;

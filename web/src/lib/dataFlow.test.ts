@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { FlowPipeline } from '../api/client'
-import { connectionLineage, pathOf, pipelinesOf, standing, tableLineage } from './dataFlow'
+import { connectionLineage, pipelinesOf, standing, tableLineage } from './dataFlow'
 
 const pipe = (over: Partial<FlowPipeline> & { id: string }): FlowPipeline => ({
   name: over.id,
@@ -63,8 +63,8 @@ describe('connectionLineage', () => {
       ['Warehouse', 1000],
     ])
     expect(lineage.links).toEqual([
-      { from: 'source|src', to: 'destination|wh', failing: true },
-      { from: 'source|src', to: 'destination|lake', failing: false },
+      { from: 'source|src', to: 'destination|wh', failing: true, moving: false },
+      { from: 'source|src', to: 'destination|lake', failing: false, moving: false },
     ])
   })
 
@@ -73,7 +73,9 @@ describe('connectionLineage', () => {
       pipe({ id: 'a', destination_connection_id: 'src', destination_connection_name: 'Sales DB' }),
     ])
     expect(lineage.columns.map(names)).toEqual([['Sales DB'], ['Sales DB']])
-    expect(lineage.links).toEqual([{ from: 'source|src', to: 'destination|src', failing: false }])
+    expect(lineage.links).toEqual([
+      { from: 'source|src', to: 'destination|src', failing: false, moving: false },
+    ])
   })
 
   it('places each card beside the ones it is joined to, so lines cross as little as they can', () => {
@@ -126,8 +128,18 @@ describe('tableLineage', () => {
     ])
     expect(names(written)).toEqual(['dst.orders'])
     expect(lineage.links).toEqual([
-      { from: table('source', 'src', 'sales', 'orders'), to: 'pipeline|orders', failing: false },
-      { from: 'pipeline|orders', to: table('destination', 'wh', 'dst', 'orders'), failing: false },
+      {
+        from: table('source', 'src', 'sales', 'orders'),
+        to: 'pipeline|orders',
+        failing: false,
+        moving: false,
+      },
+      {
+        from: 'pipeline|orders',
+        to: table('destination', 'wh', 'dst', 'orders'),
+        failing: false,
+        moving: false,
+      },
     ])
   })
 
@@ -177,19 +189,6 @@ describe('tableLineage', () => {
         .map((l) => l.to)
         .sort(),
     ).toEqual(['pipeline|a', 'pipeline|b'])
-  })
-})
-
-describe('pathOf', () => {
-  it('follows a card upstream and down, never across to its siblings', () => {
-    const lineage = tableLineage(
-      [pipe({ id: 'a' }), pipe({ id: 'b', reads_from: { namespace: 'sales', table: 'a' } })],
-      'src',
-    )
-    expect([...pathOf(lineage, 'pipeline|a')].sort()).toEqual(
-      [table('destination', 'wh', 'dst', 'a'), 'pipeline|a', table('source', 'src', 'sales', 'a')].sort(),
-    )
-    expect(pathOf(lineage, table('source', 'src', 'sales', 'a')).size).toBe(5)
   })
 })
 
