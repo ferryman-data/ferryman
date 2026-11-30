@@ -31,9 +31,9 @@ vi.mock('react-router-dom', async (orig) => {
   return { ...actual, useNavigate: () => navigate, useParams: () => ({ id: 'j1', runId: 'r1' }) }
 })
 
-const wrap = (ui: React.ReactElement) =>
+const wrap = (ui: React.ReactElement, at = '/') =>
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[at]}>
       <ToastProvider>{ui}</ToastProvider>
     </MemoryRouter>,
   )
@@ -204,6 +204,19 @@ describe('Jobs list', () => {
     expect(screen.queryByRole('button', { name: 'Run nightly now' })).toBeNull()
   })
 
+  it('marks a job a connection holds, by the connection, and keeps Run now from it', async () => {
+    vi.spyOn(api, 'listJobs').mockResolvedValue([
+      job({ held_by: { connection_id: 'c1', connection_name: 'warehouse', state: 'DISABLED' } }),
+    ])
+    wrap(<Jobs />)
+    const row = (await screen.findByRole('link', { name: 'nightly' })).closest('tr')!
+    expect(row).toHaveTextContent('Disabledby warehouse')
+    expect(within(row).getByRole('button', { name: 'Run nightly now' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
+  })
+
   it('runs a job now and reads the list again', async () => {
     const listJobs = vi.spyOn(api, 'listJobs').mockResolvedValue([job()])
     const trigger = vi.spyOn(api, 'triggerJobRun').mockResolvedValue(jobRun({ status: 'RUNNING' }))
@@ -250,7 +263,7 @@ describe("A job's page", () => {
 
   it('shows its steps in order, the SQL whole, and its schedule', async () => {
     stub()
-    wrap(<JobDetail />)
+    wrap(<JobDetail />, '/?view=steps')
     const steps = await screen.findByRole('list', { name: 'Steps' })
     const items = within(steps).getAllByRole('listitem')
     expect(items).toHaveLength(2)
@@ -263,10 +276,61 @@ describe("A job's page", () => {
     expect(screen.getByRole('link', { name: 'Edit' })).toHaveAttribute('href', '/jobs/j1/edit')
   })
 
+  it('shows its steps as a diagram or as a list, one at a time, the diagram first', async () => {
+    stub()
+    wrap(<JobDetail />)
+    const flowName = "The job's steps, in the order they run"
+    expect(await screen.findByRole('group', { name: flowName })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Flow' })).toBeInTheDocument()
+    expect(screen.queryByRole('list', { name: 'Steps' })).toBeNull()
+    const view = screen.getByRole('radiogroup', { name: 'View' })
+    expect(within(view).getByRole('radio', { name: 'Diagram' })).toBeChecked()
+    fireEvent.click(within(view).getByRole('radio', { name: 'Steps' }))
+    expect(await screen.findByRole('list', { name: 'Steps' })).toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: flowName })).toBeNull()
+    fireEvent.click(within(view).getByRole('radio', { name: 'Diagram' }))
+    expect(await screen.findByRole('group', { name: flowName })).toBeInTheDocument()
+  })
+
+  it('says a paused or disabled connection holds it, and offers no run', async () => {
+    stub({
+      held_by: { connection_id: 'c1', connection_name: 'warehouse', state: 'PAUSED' },
+      next_run_at: null,
+    })
+    wrap(<JobDetail />)
+    expect(await screen.findByText('by warehouse')).toBeInTheDocument()
+    expect(screen.getByText('When warehouse is resumed')).toBeInTheDocument()
+    for (const name of ['Run now', 'Run from step…']) {
+      const button = screen.getByRole('button', { name })
+      expect(button).toHaveAttribute('aria-disabled', 'true')
+      expect(button).toHaveAccessibleDescription('warehouse is paused: nothing runs through it')
+    }
+    const run = vi.spyOn(api, 'triggerJobRun')
+    fireEvent.click(screen.getByRole('button', { name: 'Run now' }))
+    expect(run).not.toHaveBeenCalled()
+    // Its own schedule is still its own to pause.
+    expect(screen.getByRole('button', { name: 'Pause schedule for nightly' })).not.toHaveAttribute(
+      'aria-disabled',
+    )
+  })
+
+  it("keeps a held job's own reason for no next run when resuming the connection would start none", async () => {
+    const held_by = { connection_id: 'c1', connection_name: 'warehouse', state: 'PAUSED' as const }
+    stub({ held_by, next_run_at: null, status: 'PAUSED' })
+    const { unmount } = wrap(<JobDetail />)
+    expect(await screen.findByText('Schedule paused')).toBeInTheDocument()
+    expect(screen.queryByText('When warehouse is resumed')).toBeNull()
+    unmount()
+    stub({ held_by, next_run_at: null, schedule_type: 'MANUAL', schedule_config: {} })
+    wrap(<JobDetail />)
+    expect(await screen.findByText('When run by hand')).toBeInTheDocument()
+    expect(screen.queryByText('When warehouse is resumed')).toBeNull()
+  })
+
   it('says which step a step that runs beside another starts with', async () => {
     const steps = job().steps
     stub({ steps: [steps[0], { ...steps[1], with_previous: true }] })
-    wrap(<JobDetail />)
+    wrap(<JobDetail />, '/?view=steps')
     const items = within(await screen.findByRole('list', { name: 'Steps' })).getAllByRole('listitem')
     expect(items[0]).not.toHaveTextContent('starts with')
     expect(items[1]).toHaveTextContent('starts with step 1')

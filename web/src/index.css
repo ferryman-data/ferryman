@@ -1365,6 +1365,23 @@ table.grid td.when .when-note {
   margin-left: var(--space-2);
   font-family: var(--font-ui);
 }
+/* The job that started a run has a column of its own, cut at a cap as any long name. On a
+   phone's cards, where that column is hidden, it is said under the pipeline's name instead. */
+table.grid td.job-cell {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+table.grid td.pipeline-cell .job-note {
+  display: none;
+  font-weight: var(--fw-regular);
+}
+@media (width <= 640px) {
+  table.grid td.pipeline-cell .job-note {
+    display: block;
+  }
+}
 table.grid tr.clickable {
   cursor: pointer;
 }
@@ -3233,9 +3250,15 @@ table.grid td.reason {
   display: inline-flex;
   gap: var(--space-1);
 }
-/* Beside a connection's name in the list. */
+/* Beside a connection's name in the list. In the magenta tone, as a behavior tag's
+   (.tag.tone-magenta, measured there): it says what the reader can't do here, so it must not be
+   passed over as a grey tag is, and it is no fault, which --warn and --danger are for. */
 .restricted-tag {
   margin-left: var(--space-2);
+}
+.tag.restricted-tag {
+  color: var(--tag-magenta);
+  background: color-mix(in srgb, var(--tag-magenta) 14%, transparent);
 }
 /* In a name cell the cell's own gap spaces it. */
 .name-cell .restricted-tag {
@@ -4140,6 +4163,20 @@ td.empty .empty-action {
 }
 .job-card > .label:first-child {
   margin-top: 0;
+}
+/* The part's heading with the choice of its view at the end of the same line. */
+.job-view {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin-bottom: var(--space-2);
+}
+.job-view:not(:first-child) {
+  margin-top: var(--space-6);
+}
+.job-view > .label {
+  margin: 0;
 }
 /* A job's steps, numbered in the order they run: on its page, in a run's opened row and in its
    form, where each also has its controls at the end. */

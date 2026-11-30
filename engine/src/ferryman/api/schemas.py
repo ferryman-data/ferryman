@@ -1138,8 +1138,12 @@ class JobOut(BaseModel):
     status: str
     steps: list[JobStepOut]
     last_run: JobLastRunOut | None = None
-    # When its schedule next queues a run; null for a manual or paused job, and while one is going.
+    # When its schedule next queues a run; null for a manual, paused or held job, and while one is
+    # going.
     next_run_at: str | None = None
+    # The connection that holds it, when one its steps act through is paused or disabled: no run
+    # of it starts, though its own status says nothing of that. Null when none is.
+    held_by: HeldByOut | None = None
     # Since when its runs have been failing: the first failed run with no success after it.
     failing_since: str | None = None
     # Its latest runs, newest first, on GET /jobs/{id} alone; null in the list.

@@ -465,6 +465,9 @@ export interface Job {
   schedule_type: string
   schedule_config: Record<string, unknown> | null
   status: string
+  // The connection that holds it, when one its steps act through is paused or disabled: no run
+  // of it starts. Its own status is untouched.
+  held_by?: HeldBy | null
   steps: JobStep[]
   last_run?: {
     id: string

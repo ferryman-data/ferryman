@@ -29,6 +29,12 @@ export default function JobActions({ job, onChanged, onDeleted, labeled, childre
   const canOperate = can('jobs:operate')
   const paused = job.status === 'PAUSED'
   const toggleLabel = paused ? 'Resume schedule' : 'Pause schedule'
+  // A run, by hand too, needs every connection its steps act through active, as a pipeline's
+  // (#484). Its own schedule is still its own to pause or resume.
+  const held = job.held_by
+  const runBlocked = held
+    ? `${held.connection_name} is ${held.state.toLowerCase()}: nothing runs through it`
+    : undefined
 
   // "A run is already in progress" is the server's to say: mirrored into a disabled button here,
   // it would go stale.
@@ -81,13 +87,34 @@ export default function JobActions({ job, onChanged, onDeleted, labeled, childre
     }
   }
 
+  const runFromStep = (
+    <button
+      type="button"
+      className="btn-secondary"
+      disabled={busy}
+      onClick={() => {
+        setModalError(null)
+        setFrom(String(starts[1]?.step))
+        setChoosing(true)
+      }}
+    >
+      Run from step…
+    </button>
+  )
+  const runNow = (
+    <button type="button" className="btn" disabled={busy} onClick={run}>
+      <RunIcon />
+      Run now
+    </button>
+  )
+
   return (
     <>
       <div className="row-actions">
         {canOperate && (
           <>
             {!labeled && (
-              <Tooltip text="Run now">
+              <Tooltip text="Run now" reason={runBlocked}>
                 <button
                   type="button"
                   className="btn-icon act-run"
@@ -129,26 +156,26 @@ export default function JobActions({ job, onChanged, onDeleted, labeled, childre
           />
         )}
         {labeled && children}
-        {labeled && canOperate && starts.length > 1 && (
-          <button
-            type="button"
-            className="btn-secondary"
-            disabled={busy}
-            onClick={() => {
-              setModalError(null)
-              setFrom(String(starts[1].step))
-              setChoosing(true)
-            }}
-          >
-            Run from step…
-          </button>
-        )}
-        {labeled && canOperate && (
-          <button type="button" className="btn" disabled={busy} onClick={run}>
-            <RunIcon />
-            Run now
-          </button>
-        )}
+        {labeled &&
+          canOperate &&
+          starts.length > 1 &&
+          (runBlocked ? (
+            <Tooltip text="Run from step" reason={runBlocked}>
+              {runFromStep}
+            </Tooltip>
+          ) : (
+            runFromStep
+          ))}
+        {labeled &&
+          canOperate &&
+          // Its name is on it, so it takes a tooltip only to say why it can't run.
+          (runBlocked ? (
+            <Tooltip text="Run now" reason={runBlocked}>
+              {runNow}
+            </Tooltip>
+          ) : (
+            runNow
+          ))}
       </div>
       {choosing && (
         <ConfirmDialog

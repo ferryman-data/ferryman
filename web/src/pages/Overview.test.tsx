@@ -294,6 +294,9 @@ describe('Overview follows a run in flight', () => {
       ] as Job[])
     render(<Overview />, { wrapper: MemoryRouter })
     await waitFor(() => expect(jobs).toHaveBeenCalledTimes(1))
+    // The first answer is rendered, and the poll it starts set, before the clock moves: nothing
+    // on screen says a job run is going, so there is nothing to wait for instead.
+    await tick(0)
     expect(screen.queryByText('A job needs attention')).toBeNull()
 
     await tick(3000)

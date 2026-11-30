@@ -1210,3 +1210,15 @@ From the maintainer's review of Jobs at 0.52.0: no picture of a job's flow, litt
 - **The browser was Chromium 1243,** the one installed there, through a config of its own that was not kept; `@playwright/test` pins a later build. No picture depends on it that was noticed.
 - **Seen in them, not changed:** on the Organization page the required mark of **Name** sits on a line of its own under the label.
 - **Still without a picture:** Jobs and Teams. The spec takes neither.
+
+## A job's page shows its steps one way at a time; a run names its job in the list (2026-11-30)
+
+- **Asked for by the owner,** after using the job's page: the flow and the Steps list said the same thing twice, one above the other, and a job of many steps pushed the schedule and the runs far down the page.
+- **View: Diagram or Steps,** a `Segmented` as on Data flow, with the choice in the address (`?view=steps`; the diagram is the default and is never written). The part has one `h2`, Flow or Steps, with the switch at the end of its line. Unlike Data flow it is offered on a phone too: a job's flow scrolls sideways there, it is not replaced.
+- **Steps stays a list, not a table:** a SQL step's text is shown whole under it, which a table row has no room for.
+- **The Runs list names the job** in a column of its own, Job, after Pipeline, for a run a job started, from the run's own `job`. First built as grey words after the pipeline's name; the owner asked for a column or a right-aligned name, and a column was chosen: it lines the jobs up to be scanned, where words after names of different lengths start at a different place on every row. A phone's cards hide the column and say "job nightly" under the pipeline's name. It links to the job run, as the line in the opened row does, for someone who may view jobs. A run whose job was since deleted has a dash; its opened row still says so.
+- **A held job says so** as a held pipeline does: the connection's pill and name on the Jobs list and the job's page, "When warehouse is resumed" for its next run, and Run now and Run from step disabled with the reason (the rule is `docs/decisions/engine-execution.md`'s). A retry on a job run's page is left to the server's refusal, shown where its other refusals are.
+- **Restricted is magenta** (`--tag-magenta` on its 14% wash, the behavior tags' measured pair), everywhere the tag appears, not only on Connections: asked for by the owner, who passed over it as a grey tag. Not yellow or red: those are `--warn` and `--danger`, a fault's colors, and a restriction is none.
+- **The Pipelines menu icon is the diagram's pipeline glyph** (an arrow moved along to a bar, `PipelineIcon`'s path): the three bars it replaces read as a list or a menu, and the same thing now has one glyph in the menu, on Data flow and on a job's flow. Two others were drawn for the owner to choose from (a flanged pipe section; three joined stages) and not kept.
+- **Seen in Chromium** as the real pages with the API's answers stood in, in both themes. `e2e/jobs.spec.ts` was not run here: it needs a running stack.
+

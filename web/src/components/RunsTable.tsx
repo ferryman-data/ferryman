@@ -78,6 +78,9 @@ export default function RunsTable({
           <thead>
             <tr>
               {showPipeline && <th className="grow">Pipeline</th>}
+              {/* The job that started the run. On a phone's cards it is said under the pipeline's
+                  name instead, where the card's heading is. */}
+              {showPipeline && <th className="card-hide">Job</th>}
               {/* Without a pipeline column the status takes the spare width: a table with no
                   .grow column had its columns spread evenly across it. */}
               <th className={showPipeline ? undefined : 'grow'}>Status</th>
@@ -103,12 +106,12 @@ export default function RunsTable({
             {listStatus(runs, error) === 'empty' &&
               (onClearFilters ? (
                 <EmptyRow
-                  colSpan={showPipeline ? 7 : 6}
+                  colSpan={showPipeline ? 8 : 6}
                   title="No runs match these filters"
                   clear={{ label: 'Clear filters', onClick: onClearFilters }}
                 />
               ) : (
-                <EmptyRow colSpan={showPipeline ? 7 : 6} title="No runs yet" />
+                <EmptyRow colSpan={showPipeline ? 8 : 6} title="No runs yet" />
               ))}
           </tbody>
         </table>
@@ -145,7 +148,7 @@ function RunRows({
   onCancel?: () => void
 }) {
   const can = useCan()
-  const cols = showPipeline ? 7 : 6
+  const cols = showPipeline ? 8 : 6
   const headline = r.error_message ? errorHeadline(r.error_message) : null
   // One or the other: a failed run says whether it is retried, a queued one what it waits on.
   const verdict = retryLine(r) ?? waitingLine(r)
@@ -167,9 +170,24 @@ function RunRows({
               ) : (
                 r.pipeline_name
               )}
+              {r.job && (
+                <span className="muted small job-note">
+                  job <JobName run={r} />
+                </span>
+              )}
             </td>
           </FullText>
         )}
+        {showPipeline &&
+          (r.job ? (
+            <FullText text={r.job.name}>
+              <td className="job-cell card-hide">
+                <JobName run={r} />
+              </td>
+            </FullText>
+          ) : (
+            <td className="job-cell card-hide muted">—</td>
+          ))}
         <td className={showPipeline ? undefined : 'grow'} data-label={showPipeline ? 'Status' : undefined}>
           <button
             type="button"
@@ -312,6 +330,24 @@ function RunRows({
         </tr>
       )}
     </>
+  )
+}
+
+// The job that started a run, as its opened row names it: a link to that job run for someone
+// who may view jobs.
+function JobName({ run }: { run: Run }) {
+  const can = useCan()
+  if (!run.job) return null
+  return run.job_run_id && can('jobs:view') ? (
+    <Link
+      to={`/jobs/${run.job.id}/runs/${run.job_run_id}`}
+      className="link"
+      onClick={(e) => e.stopPropagation()}
+    >
+      {run.job.name}
+    </Link>
+  ) : (
+    run.job.name
   )
 }
 

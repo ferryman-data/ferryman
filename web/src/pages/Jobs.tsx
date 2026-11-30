@@ -103,8 +103,19 @@ export default function Jobs() {
                         </Link>
                       </FullText>
                       {j.usable === false && <span className="tag word restricted-tag">Restricted</span>}
-                      {j.status !== 'ACTIVE' && (
+                      {j.status !== 'ACTIVE' ? (
                         <span className={pipelineStatusClass(j.status)}>{statusLabel(j.status)}</span>
+                      ) : (
+                        // Active itself, and held: a connection a step acts through is paused or
+                        // disabled, as a pipeline's (#484).
+                        j.held_by && (
+                          <>
+                            <span className={pipelineStatusClass(j.held_by.state)}>
+                              {statusLabel(j.held_by.state)}
+                            </span>
+                            <span className="muted small">by {j.held_by.connection_name}</span>
+                          </>
+                        )
                       )}
                     </span>
                   </td>
