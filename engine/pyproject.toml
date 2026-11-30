@@ -1,6 +1,6 @@
 [project]
 name = "ferryman-engine"
-version = "0.54.0"
+version = "0.55.0"
 description = "Ferryman pipeline engine"
 # Apache 2.0 with the Commons Clause (the repository's LICENSE): not plain Apache-2.0, so no SPDX id.
 license = "LicenseRef-Apache-2.0-with-Commons-Clause"
