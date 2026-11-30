@@ -1202,3 +1202,11 @@ From the maintainer's review of Jobs at 0.52.0: no picture of a job's flow, litt
 - **Queued is not running.** A job's step waiting for a worker or a retry's delay has no blue outline and no moving line, as on Data flow. A job's card lights the steps beside it only: every step is up or down the line from every other.
 - **A job's flow no longer stacks below 640px;** it scrolls sideways in its canvas. Its cards carry "rows" where they said "rows read" and "rows affected": the Steps list under it says which.
 - **Seen in Chromium** against the built app with the API's answers stood in, at 1440px in both themes: Data flow at both levels, a job's page, a running run's and a failed run's. `e2e/flow.spec.ts` and `e2e/jobs.spec.ts` were not run here, and the guide's Data flow screenshot was not retaken: both need a running stack.
+
+## The guide's screenshots, retaken without the compose stack (2026-11-30)
+
+- **All 24 were retaken** with `e2e/docs/screenshots.spec.ts`, unchanged. They were out of date since the organization left the sidebar's switcher (0.52.0), the set-times schedule joined the wizard and Data flow took the shared diagram.
+- **The stack was real but not the compose file's:** two `postgres:16-alpine` containers named `db` and `demo-db`, started one after the other, and the migration, the seed, the API, the scheduler, a worker and Vite's dev server run from the working tree with the compose file's settings. The images could not be built where this was done. The data and the runs are real ones.
+- **The browser was Chromium 1243,** the one installed there, through a config of its own that was not kept; `@playwright/test` pins a later build. No picture depends on it that was noticed.
+- **Seen in them, not changed:** on the Organization page the required mark of **Name** sits on a line of its own under the label.
+- **Still without a picture:** Jobs and Teams. The spec takes neither.
