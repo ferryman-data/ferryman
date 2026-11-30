@@ -356,14 +356,14 @@ def minio():
 
         host, port = container.get_container_host_ip(), int(container.get_exposed_port(9000))
 
-        def client(service="s3", key_id=MINIO_KEY_ID, secret=MINIO_KEY_SECRET):
+        def client(service="s3", key_id=MINIO_KEY_ID, secret=MINIO_KEY_SECRET, attempts=1):
             return botocore.session.Session().create_client(
                 service,
                 region_name=MINIO_REGION,
                 endpoint_url=f"http://{host}:{port}",
                 aws_access_key_id=key_id,
                 aws_secret_access_key=secret,
-                config=Config(s3={"addressing_style": "path"}, retries={"max_attempts": 1}),
+                config=Config(s3={"addressing_style": "path"}, retries={"max_attempts": attempts}),
             )
 
         deadline = time.monotonic() + 60
