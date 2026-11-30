@@ -831,6 +831,71 @@ def test_pausing_a_pipeline_holds_the_retry_its_job_run_was_waiting_for(client, 
     assert (after["status"], after["steps"][0]["waiting_on"]) == ("RUNNING", "Its pipeline is paused")
 
 
+_PAUSED_STEP = (
+    "The job 'nightly' is waiting to run this pipeline, which is paused. "
+    "Resume the pipeline, or cancel that job run to run the pipeline by hand."
+)
+
+
+def test_run_now_is_refused_while_a_pause_holds_the_retry_a_job_run_owes(client, user, seeded, api_engine):
+    login(client, user)
+    job = _create(client, seeded)
+    run = client.post(f"/jobs/{job['id']}/runs").json()
+    with Session(api_engine) as s:
+        s.get(Pipeline, uuid.UUID(seeded["orders"])).max_retries = 1
+        step = s.scalars(sa.select(PipelineRun).where(PipelineRun.job_run_id == uuid.UUID(run["id"]))).one()
+        step.status, step.completed_at = RunStatus.FAILED, datetime.now(timezone.utc)
+        s.commit()
+        jobs.advance(s, uuid.UUID(run["id"]))
+        s.commit()
+    assert client.post(f"/pipelines/{seeded['orders']}/pause").status_code == 200
+
+    refused = client.post(f"/pipelines/{seeded['orders']}/runs")
+    assert (refused.status_code, refused.json()["detail"]) == (409, _PAUSED_STEP)
+    with Session(api_engine) as s:
+        assert s.scalars(sa.select(PipelineRun.status).order_by(PipelineRun.attempt)).all() == [
+            RunStatus.FAILED,
+            RunStatus.CANCELED,
+        ]
+
+    assert client.post(f"/pipelines/{seeded['orders']}/resume").status_code == 200
+    with Session(api_engine) as s:
+        jobs.advance(s, uuid.UUID(run["id"]))
+        s.commit()
+        again = s.scalars(sa.select(PipelineRun).where(PipelineRun.status == RunStatus.QUEUED)).all()
+        assert [(r.attempt, r.job_run_id) for r in again] == [(2, uuid.UUID(run["id"]))]
+
+
+def test_run_now_is_refused_while_a_job_run_waits_to_start_a_paused_pipeline(client, user, seeded, api_engine):
+    login(client, user)
+    job = _create(client, seeded)
+    with Session(api_engine) as s:
+        s.get(Pipeline, uuid.UUID(seeded["orders"])).status = PipelineStatus.PAUSED
+        s.commit()
+    run = client.post(f"/jobs/{job['id']}/runs").json()
+
+    refused = client.post(f"/pipelines/{seeded['orders']}/runs")
+    assert (refused.status_code, refused.json()["detail"]) == (409, _PAUSED_STEP)
+
+    assert client.post(f"/job-runs/{run['id']}/cancel").status_code == 200
+    assert client.post(f"/pipelines/{seeded['orders']}/runs").status_code == 201
+
+
+def test_run_now_is_allowed_for_a_step_its_job_run_has_not_reached_or_has_finished(client, user, seeded, api_engine):
+    login(client, user)
+    job = _create(client, seeded)
+    run = client.post(f"/jobs/{job['id']}/runs").json()
+    assert client.post(f"/pipelines/{seeded['customers']}/runs").status_code == 201
+
+    with Session(api_engine) as s:
+        s.execute(sa.update(PipelineRun).values(status=RunStatus.SUCCEEDED, completed_at=datetime.now(timezone.utc)))
+        s.commit()
+        jobs.advance(s, uuid.UUID(run["id"]))
+        s.commit()
+    assert client.get(f"/job-runs/{run['id']}").json()["current_step"] == 2
+    assert client.post(f"/pipelines/{seeded['orders']}/runs").status_code == 201
+
+
 def test_a_job_run_waiting_on_a_paused_pipeline_says_since_when(client, user, seeded, api_engine):
     login(client, user)
     job = _create(client, seeded)

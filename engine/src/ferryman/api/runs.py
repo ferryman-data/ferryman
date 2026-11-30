@@ -7,6 +7,7 @@ from sqlalchemy import DateTime, Integer, Uuid, delete, func, insert, literal, s
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased
 
+from ferryman import jobs
 from ferryman.alerts import record_run_finished
 from ferryman.api.paging import DEFAULT_LIMIT, page
 from ferryman.api.pipelines import _pipeline
@@ -350,19 +351,18 @@ def trigger_run(session, tenant_id, pipeline_id, names: bool = False) -> dict:
 
     # A retry waiting out its backoff is replaced by the run asked for now (#126).
     # Not a job's (#213): its job run would queue the attempt again, and the pipeline would run
-    # twice. The job is what runs this pipeline until that job run ends.
-    retrying = session.execute(
-        select(Job.name)
-        .join(JobRun, JobRun.job_id == Job.id)
-        .join(PipelineRun, PipelineRun.job_run_id == JobRun.id)
-        .where(PipelineRun.pipeline_id == pipeline_id, PipelineRun.status == RunStatus.QUEUED)
-    ).first()
-    if retrying is not None:
-        raise HTTPException(
-            status_code=409,
-            detail=f"The job '{retrying[0]}' is about to run this pipeline. "
-            "Cancel that job run to run the pipeline by hand.",
+    # twice. The job is what runs this pipeline until that job run ends, also while a pause
+    # holds the step with nothing queued: that attempt is queued when the pipeline is resumed.
+    step = jobs.runs_pipeline(session, pipeline)
+    if step is not None:
+        job_name, paused = step
+        detail = (
+            f"The job '{job_name}' is waiting to run this pipeline, which is paused. "
+            "Resume the pipeline, or cancel that job run to run the pipeline by hand."
+            if paused
+            else f"The job '{job_name}' is about to run this pipeline. Cancel that job run to run the pipeline by hand."
         )
+        raise HTTPException(status_code=409, detail=detail)
     cancel_queued(session, [pipeline_id], "Canceled: replaced by Run now", cause=CancelCause.RUN_NOW, waiting_only=True)
     # Staging tables are keyed by pipeline, not run, so two concurrent runs of one
     # pipeline would corrupt each other. This check gives the friendly answer; the

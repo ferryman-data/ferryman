@@ -6,7 +6,8 @@
 #   docker compose -f docker-compose.release.yml up -d
 #
 # The guide's Deployment page says what goes in .env, how to upgrade, and what this leaves to
-# you: TLS in front of the web port, and backups of the `pgdata` volume.
+# you: TLS in front of the web port, and backups of the database in the `pgdata` volume
+# (the guide's Backup and restore page).
 
 # Its own project, so it never shares containers or the `pgdata` volume with the development
 # stack started from the same directory.

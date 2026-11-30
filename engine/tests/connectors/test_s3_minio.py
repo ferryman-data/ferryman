@@ -45,7 +45,10 @@ def bucket(minio, mocker):
     import urllib3
 
     name = f"b{uuid.uuid4().hex[:16]}"
-    client = minio.client()
+    # The test's own arranging, never the connector's requests: MinIO has twice dropped the
+    # connection on a bucket made straight after a Delta read (testing-ci-branching.md), so
+    # these calls are sent again.
+    client = minio.client(attempts=3)
     client.create_bucket(Bucket=name, CreateBucketConfiguration={"LocationConstraint": MINIO_REGION})
     mocker.patch.object(s3_source, "check_endpoint", return_value=Endpoint("192.0.2.20", False))
     mocker.patch.object(object_store, "proxied", return_value=False)

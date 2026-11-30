@@ -668,3 +668,12 @@ Issue #106, from the 2026-10-27 audit.
 - **The likely cause, not proven:** Postgres makes a cluster's `system_identifier` at `initdb` from the time and the process id. `db` and `demo-db` start together from one image on a fresh runner, so both can be initialized in the same instant with the same pid and get one identifier. It was not reproduced.
 - **Changed:** `demo-db` waits for `db` to be healthy (`docker-compose.yml`), so the two are never initialized together. The release compose file has no `demo-db`.
 - **Not changed:** `check_server` still treats an equal identifier as the same server. That rule is what catches a replica or a restored copy of the control plane (#336).
+
+## The MinIO fixture sends its own setup calls again (2026-11-30)
+
+- **Asked for:** a fix for the e2e refusal above ("control-plane database server"). It was already made on 2026-11-28, and none of the 60 CI runs since shows it again. Nothing more was changed for it.
+- **What did cost reruns since:** the `engine` job failed twice on `master` (2026-11-29, runs 46262912724 and 46314919166), both times with one error at the setup of `test_a_delta_table_in_a_folder_with_reserved_characters_is_the_one_read`: MinIO closed the connection on the `bucket` fixture's `create_bucket`, the first request after the test before it read a Delta table through delta-rs.
+- **The cause is not known.** It was not reproduced. Both failures are the same request at the same place, which points at MinIO after delta-rs's connections close rather than at chance.
+- **Changed:** the `bucket` fixture's botocore client makes up to three attempts (`minio.client(attempts=3)`). That client only arranges a test (make a bucket, put a file, read one back); the connector's requests go through its own pool and are sent once, so nothing the tests assert about the connector is retried. The readiness probe keeps one attempt.
+- **From Copilot's review of #565:** botocore's `max_attempts` counts retries, so `attempts=3` was four requests and the probe's "one attempt" two. The fixture now sets `total_max_attempts`, which counts requests.
+- **Seen once while checking that,** and not again in 14 runs: one test of `test_s3_minio.py` failed on the first run after the Docker daemon was restarted. Its output was not kept, so which test and why are not known.
