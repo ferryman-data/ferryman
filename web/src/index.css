@@ -1365,6 +1365,23 @@ table.grid td.when .when-note {
   margin-left: var(--space-2);
   font-family: var(--font-ui);
 }
+/* The job that started a run has a column of its own, cut at a cap as any long name. On a
+   phone's cards, where that column is hidden, it is said under the pipeline's name instead. */
+table.grid td.job-cell {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+table.grid td.pipeline-cell .job-note {
+  display: none;
+  font-weight: var(--fw-regular);
+}
+@media (width <= 640px) {
+  table.grid td.pipeline-cell .job-note {
+    display: block;
+  }
+}
 table.grid tr.clickable {
   cursor: pointer;
 }

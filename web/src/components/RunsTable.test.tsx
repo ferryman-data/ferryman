@@ -1,4 +1,4 @@
-import { fireEvent, render as rtlRender, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render as rtlRender, screen, waitFor, within } from '@testing-library/react'
 import type { ReactElement } from 'react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -81,7 +81,7 @@ describe('RunsTable', () => {
     render(<RunsTable runs={[run()]} showPipeline />)
     expect(screen.getByText('Demo').closest('td')).toHaveClass('pipeline-cell')
     expect(screen.getByText('Demo').closest('td')).not.toHaveClass('mono')
-    const started = screen.getAllByRole('cell')[2]
+    const started = screen.getAllByRole('cell')[3]
     expect(started).toHaveClass('when')
     expect(started.textContent).not.toMatch(/2026/)
   })
@@ -101,6 +101,38 @@ describe('RunsTable', () => {
     render(<RunsTable runs={[run()]} showPipeline />)
     expect(screen.getByText('Demo')).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'Demo' })).toBeNull()
+  })
+
+  it('names the job that started a run in a column of its own, linked to that job run', () => {
+    const inJob = run({ job_run_id: 'jr1', job: { id: 'j1', name: 'nightly' } })
+    render(<RunsTable runs={[inJob, run({ id: 'r2' })]} showPipeline />)
+    expect(screen.getByRole('columnheader', { name: 'Job' })).toHaveClass('card-hide')
+    const cells = document.querySelectorAll('td.job-cell')
+    expect(cells[0]).toHaveClass('card-hide')
+    const link = within(cells[0] as HTMLElement).getByRole('link', { name: 'nightly' })
+    expect(link).toHaveAttribute('href', '/jobs/j1/runs/jr1')
+    expect(cells[1]).toHaveTextContent(/^—$/)
+    // The link opens the job run; it never toggles the row.
+    fireEvent.click(link)
+    expect(screen.queryByText(/worker w1/)).toBeNull()
+    // An opened row spans the column too.
+    fireEvent.click(screen.getAllByText('Succeeded')[0])
+    expect(document.querySelector('td[colspan]')).toHaveAttribute('colspan', '8')
+  })
+
+  it("says the job under the pipeline's name too, for a phone's cards, which hide the column", () => {
+    const inJob = run({ job_run_id: 'jr1', job: { id: 'j1', name: 'nightly' } })
+    render(<RunsTable runs={[inJob, run({ id: 'r2' })]} showPipeline />)
+    const cells = document.querySelectorAll('td.pipeline-cell')
+    expect(cells[0].querySelector('.job-note')).toHaveTextContent('job nightly')
+    expect(cells[1].querySelector('.job-note')).toBeNull()
+  })
+
+  it("names a run's job without a link for someone who can't open jobs", () => {
+    signInAs(['runs:view'])
+    render(<RunsTable runs={[run({ job_run_id: 'jr1', job: { id: 'j1', name: 'nightly' } })]} showPipeline />)
+    expect(document.querySelector('td.job-cell')).toHaveTextContent('nightly')
+    expect(screen.queryByRole('link', { name: 'nightly' })).toBeNull()
   })
 
   it('scrolls the table inside its own wrapper', () => {
