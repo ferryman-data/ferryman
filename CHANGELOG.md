@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.53.2](https://github.com/ferryman-data/ferryman/compare/v0.53.1...v0.53.2) (2026-11-30)
+
+
+### Bug fixes
+
+* refuse Run now while a job run holds the pipeline's step ([dc2fa96](https://github.com/ferryman-data/ferryman/commit/dc2fa965df83ea3594564770256294aa79f56a60))
+
 ## [0.53.1](https://github.com/ferryman-data/ferryman/compare/v0.53.0...v0.53.1) (2026-11-30)
 
 
