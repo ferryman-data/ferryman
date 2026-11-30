@@ -174,7 +174,7 @@ export default function Connections() {
                           <span className="tag word restricted-tag">Restricted</span>
                         )}
                         {c.max_concurrent_runs != null && (
-                          <span className="tag word restricted-tag">
+                          <span className="tag word">
                             At most {c.max_concurrent_runs.toLocaleString('en-US')} at once
                           </span>
                         )}
