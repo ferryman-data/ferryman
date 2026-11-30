@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.55.0](https://github.com/ferryman-data/ferryman/compare/v0.54.0...v0.55.0) (2026-11-30)
+
+
+### Features
+
+* read a Cosmos DB change feed's ranges at once ([17160a3](https://github.com/ferryman-data/ferryman/commit/17160a326ac33377ef6d73635d4130a27345977d))
+
 ## [0.54.0](https://github.com/ferryman-data/ferryman/compare/v0.53.2...v0.54.0) (2026-11-30)
 
 
