@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.54.0](https://github.com/ferryman-data/ferryman/compare/v0.53.2...v0.54.0) (2026-11-30)
+
+
+### ⚠ BREAKING CHANGES
+
+* a job no longer starts while a connection one of its steps uses is paused or disabled. Before, it ran the steps ahead of that one and then waited. Run now, Run from step and a retry are refused (409) for as long as the connection is held.
+
+### Features
+
+* a paused or disabled connection holds the jobs that use it ([ce73207](https://github.com/ferryman-data/ferryman/commit/ce732077357ba11c4f1eb21fbba33635e34f8846))
+
+
+### Bug fixes
+
+* a held job that is paused or manual keeps its own reason for no next run ([cd82647](https://github.com/ferryman-data/ferryman/commit/cd826474fbb398b2195c10a1d34a579cbc8de303))
+
+
+### Design
+
+* a job's page shows its steps as a diagram or a list ([d4554a8](https://github.com/ferryman-data/ferryman/commit/d4554a85d8babd3e705c548658a285ee45e4136c))
+* the Pipelines menu link takes the diagram's pipeline glyph ([99c8552](https://github.com/ferryman-data/ferryman/commit/99c8552b2b4ac691504967a4b16bf2c7133bc968))
+* the Restricted tag is magenta ([312f19e](https://github.com/ferryman-data/ferryman/commit/312f19ee2b635d5211e56c87b9056614bc0ed566))
+* the Runs list names the job that started a run ([3f8ee7e](https://github.com/ferryman-data/ferryman/commit/3f8ee7e18ea3bf198c1dd1331fa0d9d66db4539d))
+
 ## [0.53.2](https://github.com/ferryman-data/ferryman/compare/v0.53.1...v0.53.2) (2026-11-30)
 
 
