@@ -446,6 +446,36 @@ def owed(pipeline: Pipeline, last: PipelineRun | None) -> tuple[int, datetime | 
     return (retry.attempt, retry.at) if retry is not None else None
 
 
+def runs_pipeline(session: Session, pipeline: Pipeline) -> tuple[str, bool] | None:
+    # The job whose running job run is at this pipeline's step and has still to run it: an
+    # attempt queued, or one owed that the job run queues once it may (its pipeline resumed, a
+    # retry's tick). Until that job run ends, the job is what runs the pipeline, and a run asked
+    # for by hand would be one run more than the step is owed (api/runs.trigger_run). With it,
+    # whether a pause is what holds the step. A step under way is the caller's "run in
+    # progress", and one the job run has yet to reach, or has finished, is nobody's.
+    running = session.execute(
+        sa.select(JobRun, Job.name)
+        .join(Job, Job.id == JobRun.job_id)
+        .where(JobRun.tenant_id == pipeline.tenant_id, JobRun.status == JobRunStatus.RUNNING)
+        .order_by(JobRun.queued_at, JobRun.id)
+    ).all()
+    for run, name in running:
+        if run.position >= len(run.steps):
+            continue
+        left_out = set(run.skipped or ())
+        for index in group_at(run.steps, run.position):
+            step = run.steps[index]
+            if index in left_out or step.get("pipeline_id") != str(pipeline.id):
+                continue
+            last = _latest_pipeline_run(session, run.id, pipeline.id)
+            if last is not None and last.status in ACTIVE_RUN_STATUSES:
+                if last.status == RunStatus.QUEUED:
+                    return name, False
+            elif owed(pipeline, last) is not None:
+                return name, pipeline.status == PipelineStatus.PAUSED
+    return None
+
+
 def _ended(name: str, pipeline: Pipeline, last: PipelineRun):
     if last.status == RunStatus.SUCCEEDED:
         return _DONE
