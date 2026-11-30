@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.53.1](https://github.com/ferryman-data/ferryman/compare/v0.53.0...v0.53.1) (2026-11-30)
+
+
+### Design
+
+* draw Data flow and a job's flow as one diagram ([164ae9d](https://github.com/ferryman-data/ferryman/commit/164ae9ddfb31b54b2bfbf40da57b69f6c85d1f3c))
+
 ## [0.53.0](https://github.com/ferryman-data/ferryman/compare/v0.52.0...v0.53.0) (2026-11-29)
 
 
