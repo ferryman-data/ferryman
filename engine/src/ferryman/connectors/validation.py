@@ -282,6 +282,12 @@ def validate_row_cap(pipeline, source: BaseSource) -> None:
     # A cap on the rows one run reads is a pass that spans runs, each carrying on from where the
     # last stopped: only an INCREMENTAL read has a position to carry on from, and only a source
     # that reads in (cursor, key) order can stop at a row count and resume.
+    # A source's own cap (a folder's files_per_run) is a read setting, held to the same rule.
+    # Settings that aren't a mapping are apply_read_options' to refuse.
+    options = (pipeline.read_config or {}).get("options") or {}
+    problem = source.part_problem(pipeline.read_strategy, options) if isinstance(options, dict) else None
+    if problem:
+        raise PipelineConfigError(problem)
     cap = getattr(pipeline, "max_rows_per_run", None)
     if cap is None:
         return

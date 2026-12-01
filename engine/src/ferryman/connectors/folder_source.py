@@ -61,6 +61,8 @@ _FORMAT_ORDER = ("csv", "parquet", "jsonl", "json")
 # Columns and types come from the newest files of a folder, not all of them: reading every file
 # to plan a run would read the folder twice.
 _SAMPLE_FILES = 20
+# The most files a pipeline can ask one INCREMENTAL run to read (files_per_run).
+_MAX_FILES_PER_RUN = 100_000
 _SAMPLE_LINES = 1000
 # How many blobs the folder picker looks through.
 _LIST_LIMIT = 50_000
@@ -262,6 +264,20 @@ def folder_read_schema(file_discovery: dict | None = None) -> dict:
     if file_discovery is not None:
         properties["file_discovery"] = file_discovery
     properties |= {
+        "files_per_run": {
+            "type": "integer",
+            "title": "Files per run",
+            # 0 is no limit: an edit keeps a setting it leaves out, so a limit is taken off by
+            # writing 0, never by clearing the box.
+            "minimum": 0,
+            "maximum": _MAX_FILES_PER_RUN,
+            "x-when": {"file_format": list(_FORMAT_ORDER)},
+            "x-editable": True,
+            "description": (
+                "The most files one run of an incremental read takes, oldest first. The next run starts "
+                "at once where it stopped, until one reaches the newest file. Leave blank, or 0, for no limit."
+            ),
+        },
         "json_columns": {
             "type": "string",
             "title": "Columns",
@@ -351,6 +367,9 @@ class FolderSource(BaseSource):
     ]
     namespace_separator = "/"
     browsable_streams = True
+    # An INCREMENTAL read of files may stop at files_per_run, or before a file whose columns the
+    # run doesn't have (extract).
+    reads_in_parts = True
     store_name: str
 
     @property
@@ -426,13 +445,19 @@ class FolderSource(BaseSource):
             self._listings[stream] = found
         files, fmt = found.files, found.fmt
         if fmt == "delta":
+            if self.read_options.get("files_per_run"):
+                # A table found by its _delta_log, with no file_format chosen for part_problem to read.
+                problem = self.part_problem(ReadStrategy.INCREMENTAL, {**self.read_options, "file_format": "delta"})
+                raise PipelineConfigError(cast(str, problem))
             schema = self._discover_delta(container, stream)
             self._schemas[stream] = schema
             return schema
         options = self._settings(fmt)
-        # From the change feed, the newest files are only those that changed: the folder's columns
-        # as the last run had them, widened by these.
-        columns: dict[str, str | None] = dict(cast(dict, self.discovery_position)["columns"]) if found.by_feed else {}
+        # The folder's columns as the last run had them, widened by the newest files: from the
+        # change feed, those are only the files that changed.
+        # Or, listed, as the last run saved them: a column only older files have is kept, and
+        # so is what a read widened for a file that didn't fit (_widened).
+        columns: dict[str, str | None] = dict((self.discovery_position or {}).get("columns") or {})
         if (files or columns) and options.get("json_columns") == "payload":
             columns = {PAYLOAD_COLUMN: "jsonb"}
         elif files:
@@ -518,43 +543,111 @@ class FolderSource(BaseSource):
         data_columns = {c: t for c, t in schema.columns.items() if c not in _PROVENANCE}
         typed = self._copied(data_columns)
         payload = options.get("json_columns") == "payload"
+        # A read in parts (the executor's "parts": an INCREMENTAL read that isn't a refill) may end
+        # early, and the next run carries on: at files_per_run, or before a file that doesn't fit.
+        parts = bool((state or {}).get("parts"))
+        file_limit = self.read_options.get("files_per_run") if parts else None
         count = 0
         fetched = self._fetched(container, files)
         try:
             for index, (blob, fetch) in enumerate(fetched):
-                if limit and count >= limit and index >= together:
+                capped = (limit and count >= limit) or (file_limit and index >= file_limit)
+                if capped and index >= together:
                     # Capped at a file's end, never inside one: the next run starts at the next file.
                     # Checked before the file's own fetch is waited on, so one fetched ahead past the
                     # cap can't fail the run.
-                    previous = files[index - 1]
-                    self._resume = {"cursor": previous.modified, "key": [previous.name]}
-                    self._discovered = self._place(found, data_columns, state, files[:index])
+                    self._stop(found, data_columns, cast(dict, state), files, index)
                     return
-                for row_number, row in enumerate(self._rows(container, blob, cast(str, fmt), options, data=fetch()), 1):
-                    count += 1
-                    if payload:
-                        yield self._record(stream, blob, row_number, {PAYLOAD_COLUMN: JsonText(_json_text(row))})
-                        continue
-                    # A column list never copies a column the newest files don't have (#210).
-                    unknown = [c for c in row if c not in data_columns] if self.copied_columns is None else []
-                    if unknown:
-                        raise PipelineConfigError(
-                            f"{blob.name} has a column the folder's newest files don't ({unknown[0]}): "
-                            f"columns come from the newest {_SAMPLE_FILES} files"
+                rows = cast(Generator, self._rows(container, blob, cast(str, fmt), options, data=fetch()))
+                try:
+                    for row_number, row in enumerate(rows, 1):
+                        count += 1
+                        if payload:
+                            yield self._record(stream, blob, row_number, {PAYLOAD_COLUMN: JsonText(_json_text(row))})
+                            continue
+                        # A column list never copies a column the newest files don't have (#210).
+                        unknown = [c for c in row if c not in data_columns] if self.copied_columns is None else []
+                        values, misfit = {}, None
+                        if not unknown:
+                            for column, pg_type in typed.items():
+                                try:
+                                    values[column] = _fit(row.get(column), pg_type)
+                                except ValueError:
+                                    misfit = column
+                                    break
+                        if not unknown and misfit is None:
+                            yield self._record(stream, blob, row_number, values)
+                            continue
+                        # A file that doesn't fit the run's columns: an older one with a column
+                        # the folder's files have since dropped, or a value its column's type
+                        # can't hold. Read in parts, the run ends before the file, keeping the
+                        # columns made wide enough for it, and the next run reads it. The rows
+                        # of it already read fit, and are read again; writes dedup on the key.
+                        # Never under APPEND once a row of the file is read: the row read again
+                        # would not replace it, so a key the file holds twice would keep its
+                        # first row, where the file read whole keeps its last. Nor once a row of a
+                        # late file's replay is read, which the next run reads again from its start.
+                        rows.close()
+                        reread = row_number > 1 or (index < together and count > 1)
+                        wider = (
+                            self._widened(container, blob, cast(str, fmt), options, data_columns, row, typed)
+                            if parts and (not reread or cast(dict, state).get("rewrites"))
+                            else None
                         )
-                    values = {}
-                    for column, pg_type in typed.items():
-                        try:
-                            values[column] = _fit(row.get(column), pg_type)
-                        except ValueError:
+                        if wider is None:
+                            if unknown:
+                                raise PipelineConfigError(
+                                    f"{blob.name} has a column the folder's newest files don't ({unknown[0]}): "
+                                    f"columns come from the newest {_SAMPLE_FILES} files"
+                                )
+                            pg_type = typed[cast(str, misfit)]
                             raise PipelineConfigError(
-                                f"{blob.name}, row {row_number}: {column} holds {_kind(row[column])}, which "
+                                f"{blob.name}, row {row_number}: {misfit} holds {_kind(row[misfit])}, which "
                                 f"doesn't fit its type {pg_type}, worked out from the folder's newest files"
-                            ) from None
-                    yield self._record(stream, blob, row_number, values)
+                            )
+                        # Among a late file's replay nothing counts as read: stopped part way, the
+                        # files after this one would never be read again, and an older row would stand.
+                        self._stop(found, wider, cast(dict, state), files, index if index >= together else 0)
+                        return
+                finally:
+                    rows.close()
         finally:
             cast(Generator, fetched).close()
         self._discovered = self._place(found, data_columns, state, files)
+
+    def _stop(self, found: _Found, columns: dict, state: dict, files: list[StoredFile], read: int) -> None:
+        # A read that ends after the first `read` of its files: where the next run carries on, as a
+        # capped read says it, and the place that counts only those files as read. With none read,
+        # the position is just before the first file.
+        if read:
+            self._resume = {"cursor": files[read - 1].modified, "key": [files[read - 1].name]}
+        else:
+            self._resume = {"cursor": files[0].modified, "key": [""]}
+        self._discovered = self._place(found, columns, state, files[:read])
+
+    def _widened(
+        self, container: str, blob: StoredFile, fmt: str, options: dict, columns: dict, row: dict, typed: dict
+    ) -> dict | None:
+        # The folder's columns made to hold this file too, by its own sample and the row that
+        # didn't fit; None when that row still doesn't fit them, which nothing wider would mend.
+        wider: dict[str, str | None] = dict(columns)
+        found = self._sample(container, blob, fmt, options)
+        if fmt in ("jsonl", "json"):
+            found = [*found, *((name, _json_type(value)) for name, value in row.items())]
+        for name, pg_type in found:
+            if name in _PROVENANCE:
+                raise PipelineConfigError(
+                    f"{blob.name} has a column named {name}, which Ferryman adds to every row from a file"
+                )
+            wider[name] = _wider(wider.get(name), pg_type)
+        if self.copied_columns is None and any(name not in wider for name in row):
+            return None
+        for column in typed:
+            try:
+                _fit(row.get(column), wider[column] or "text")
+            except ValueError:
+                return None
+        return wider
 
     def _unread(self, container: str, found: _Found, state: dict, limit) -> tuple[list[StoredFile], int]:
         # The files an INCREMENTAL run reads, in the read's (Last-Modified, name) order, and how many
@@ -569,7 +662,7 @@ class FolderSource(BaseSource):
         if position.get("newest") is None:
             # No record (a first run, a restart, a refill, a checkpoint from before it): past a capped
             # part's last file, else from _LOOKBACK before the watermark; writes dedup on the key.
-            resume = state.get("resume") if limit else None
+            resume = state.get("resume")
             if resume is not None:
                 after = (_watermark_time(resume["cursor"], found, self._top), resume["key"][0])
                 return [f for f in fresh if (f.modified, f.name) > after], 0
@@ -629,16 +722,17 @@ class FolderSource(BaseSource):
             ]:
                 if modified > newest - _LOOKBACK:
                     seen[(name, _etag(etag))] = modified
+        # With the folder's columns, which the next run's discover starts from.
         place: dict = {
             "newest": newest.isoformat() if newest else None,
             "seen": [[name, etag, modified.isoformat()] for (name, etag), modified in sorted(seen.items())],
+            "columns": dict(columns),
         }
         if self.read_options.get("file_discovery") != "change_feed":
             return place
         # Before the feed place, every file was read or was at or below the watermark. After a
         # capped run's last file, since its pass carries on there; else after this run's cut-off
-        # (a listing's start), never before the last run's place. With the folder's columns, which
-        # the next run's discover starts from.
+        # (a listing's start), never before the last run's place.
         if self._resume is not None:
             at = self._resume["cursor"]
             if held is not None:
@@ -652,7 +746,7 @@ class FolderSource(BaseSource):
             at = found.listed_at
         if at is None:
             return place
-        return {**place, "from": at.isoformat(), "columns": dict(columns)}
+        return {**place, "from": at.isoformat()}
 
     def _fetched(
         self, container: str, files: list[StoredFile]
@@ -844,6 +938,8 @@ class FolderSource(BaseSource):
         out: dict[str, Any] = {"file_format": fmt}
         if self.read_options.get("file_name_contains"):
             out["file_name_contains"] = self.read_options["file_name_contains"]
+        if fmt != "delta" and self.read_options.get("files_per_run"):
+            out["files_per_run"] = self.read_options["files_per_run"]
         if fmt != "delta" and "file_discovery" in self.read_schema["properties"]:
             out["file_discovery"] = self.read_options.get("file_discovery", "listing")
         if fmt == "csv":
@@ -1113,6 +1209,17 @@ class FolderSource(BaseSource):
         # Delta table is scanned unordered: ordering it would sort the rest of the table each run.
         if read_options.get("file_format") == "delta":
             return "A Delta table can't be read in capped runs yet: leave Rows per run empty"
+        return None
+
+    def part_problem(self, read_strategy, read_options: dict) -> str | None:
+        if not read_options.get("files_per_run"):
+            return None
+        if read_options.get("file_format") == "delta":
+            return "A Delta table isn't read a number of files at a time: leave Files per run empty"
+        if read_strategy != ReadStrategy.INCREMENTAL:
+            return (
+                f"Files per run caps an INCREMENTAL read; a {read_strategy.value} pipeline reads every file in one run"
+            )
         return None
 
     def resume_position(self) -> dict | None:

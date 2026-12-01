@@ -30,8 +30,9 @@
 - The pipeline, not the connection, picks these settings:
   - The file format. It is prefilled with the one most of the folder's files have, and files of other formats are left out.
   - Which files to read, by name (**File names containing**). The match is case-sensitive and uses the file's own name. When a folder mixes kinds of file, use one pipeline per kind.
+  - How many files one run of an `INCREMENTAL` read takes (**Files per run**), oldest first. The next run is queued at once and starts where the last one stopped, as with **Rows per run** ([backfilling in parts](./using.md#backfilling-a-large-table-in-parts)). Leave it blank, or set 0, for no limit. A full load reads every file, and a Delta table has no such setting.
   - For CSV, the delimiter (comma, semicolon, tab, pipe or another single character), whether the first row names the columns (otherwise they are `column_1`, `column_2`, …), the quote character (double, single or none) and the encoding (UTF-8, UTF-16, Latin-1 or Windows-1252).
-- You can't change them once the pipeline exists, except **Find new files by** (below).
+- You can't change them once the pipeline exists, except **Find new files by** (below) and **Files per run**. To take a file limit off, set it to 0: a box left blank keeps the limit the pipeline has.
 - Quoting is optional per field, but Ferryman reads it strictly. A field that opens with the quote character without being properly quoted (`'90s` under single quotes) fails the run as a configuration error that names the file and line. The run fails rather than merge rows.
 
 **Sign-in:** use a SAS token (Read and List; an account SAS to read the change feed), an Azure [cloud credential](./cloud-sign-in.md) with Storage Blob Data Reader (its token is renewed during a long read), or anonymous access for a container whose public access level is Container.
@@ -61,7 +62,9 @@
 **Columns**
 
 - When you set a pipeline up (the wizard's columns and its check before **Create**), Ferryman lists only the folder's first 5,000 names, by name. For a larger folder, the columns come from the 20 newest of those files, not the 20 newest of the folder, and the wizard says so. The first run reads the folder's newest files and adds any column they have. With **Columns: The whole object** the columns are already known, so setting up lists nothing.
-- When you edit a pipeline that reads the change feed, it takes the columns its last run saved. A pipeline that lists reads them as a run does.
+- When you edit an `INCREMENTAL` pipeline, it takes the columns its last run saved. A full load reads them as a run does.
+- An `INCREMENTAL` pipeline keeps its columns from run to run and adds what the folder's 20 newest files have. A file that doesn't fit them (an older file with a column the newer ones dropped, or a value its column's type can't hold) ends the run before that file. The run succeeds with the files before it, and the next run, queued at once, adds the column or widens the type and reads on. A widened type follows the pipeline's **Type changes** setting ([when the source's columns change](#when-source-columns-change)). A column list (**Columns copied**) leaves an extra column out instead. With **Append**, this holds only when the file's first row is the one that doesn't fit ([Limits](./limits.md)).
+- A full load has no next run to carry on in, and neither has the full read that fills a rebuilt column. There, a file that doesn't fit the 20 newest fails the run as a configuration error ([Limits](./limits.md)).
 - Columns and types come from the folder's 20 newest files:
   - CSV columns are text, and an empty field is read as NULL.
   - JSON Lines and JSON types follow the values (numbers exactly, nested values as `jsonb`). With **Columns: The whole object**, each object lands whole in one `jsonb` column, `payload`, whatever fields it has. Key it by `_file` for `.json`, and by `_file` and `_file_row` for JSON Lines.

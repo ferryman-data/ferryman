@@ -313,6 +313,18 @@ class BaseSource(ABC):
         # executor serializes them as it does a watermark), or None when it read to the end.
         return None
 
+    # A source that may end an INCREMENTAL read before its end by a rule of its own (a folder's
+    # files_per_run, a file whose columns the run doesn't have yet). Its state then carries
+    # "parts", with "key_columns" and "resume" as a capped read's, whatever the pipeline's row
+    # cap, and it says where it stopped (resume_position). A read without "parts" (a refill)
+    # must reach the end.
+    reads_in_parts = False
+
+    def part_problem(self, read_strategy, read_options: dict) -> str | None:
+        # Why a read setting that ends a read early (above) can't be used with this read
+        # strategy or these settings, or None.
+        return None
+
     def discovery_checkpoint(self) -> dict | None:
         # How an INCREMENTAL source found what changed, for its next run (a Blob Storage folder's
         # place in the change feed), stored in the checkpoint beside the watermark as
