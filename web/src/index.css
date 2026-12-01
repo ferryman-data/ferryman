@@ -4543,6 +4543,11 @@ td.empty .empty-action {
   .page-head {
     flex-wrap: wrap;
   }
+  /* A job's page has five actions, more than a phone is wide: the row ran off the screen, which
+     doesn't pan, and cut Run now. */
+  .page-head > .row-actions {
+    flex-wrap: wrap;
+  }
 
   /* A phone shows each row as a card: the first cell is its title, the rest a two-column grid
      of fields, each under its column's name (data-label, which the markup sets from the
