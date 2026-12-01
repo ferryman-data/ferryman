@@ -35,7 +35,7 @@ export default function RequirePermission({
               <span className="tag">{p}</span>
             </span>
           ))}
-          . Your account has the <span className="tag">{user?.role ?? 'MEMBER'}</span> role. Ask an
+          . Your account has the <span className="tag word">{user?.role_name ?? 'Member'}</span> role. Ask an
           administrator if you need access.
         </p>
         <p>
