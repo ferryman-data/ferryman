@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.57.0](https://github.com/ferryman-data/ferryman/compare/v0.56.0...v0.57.0) (2026-12-01)
+
+
+### Features
+
+* cap an incremental read of a folder by files per run ([47dfb32](https://github.com/ferryman-data/ferryman/commit/47dfb321ac11d7f1040341baba3051244dd90a2d))
+
+
+### Bug fixes
+
+* a folder's file that doesn't fit its columns no longer stops an incremental pipeline for good ([07e1d68](https://github.com/ferryman-data/ferryman/commit/07e1d684e168f760ea0cdb9d6d26c7443df83480))
+* a job run ends when a step fails beside one that is paused or held ([ff3d25f](https://github.com/ferryman-data/ferryman/commit/ff3d25f24659d5f6264d74deb7c15fc10c45f584))
+
 ## [0.56.0](https://github.com/ferryman-data/ferryman/compare/v0.55.0...v0.56.0) (2026-11-30)
 
 
