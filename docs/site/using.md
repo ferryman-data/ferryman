@@ -140,6 +140,8 @@ An `INCREMENTAL` pipeline reads everything past its watermark in one run, so its
 - Pause the pipeline to stop between parts. Each part's rows are in the destination as soon as it succeeds, so the table fills while the backfill runs.
 - Clearing **Rows per run** or changing the key during a backfill, or using **Restart from…** on one of its parts, doesn't skip any rows. The next run reads again from the cursor value the part stopped at.
 
+A folder of files (Blob Storage, S3) can also be capped by files, with **Files per run** among its file settings ([connectors](./connectors.md)). It works the same way: the next run is queued at once, and the page says **Backfilling**.
+
 A capped read goes in cursor order, then primary key order. Add an index on the cursor column then the key (`(updated_at, id)`). Without it, each part sorts the rest of the table. See [known limits](./limits.md).
 
 ## Jobs

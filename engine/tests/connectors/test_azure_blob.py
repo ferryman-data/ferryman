@@ -894,7 +894,7 @@ def test_a_column_missing_from_a_file_is_null(storage):
     assert [(r["id"], r["extra"]) for r in _rows(_source())] == [("1", None), ("2", "x")]
 
 
-# --- a file that doesn't fit the folder's columns ----------------------------------------------------
+# --- a file that doesn't fit the folder's columns, and files per run -------------------------------
 
 
 def _parts(place=None, resume=None, options=None, watermark=None, source=None):
@@ -993,6 +993,38 @@ def test_a_file_that_doesnt_fit_among_a_late_files_replay_leaves_every_file_of_i
     assert (place["newest"], place["seen"]) == (before["newest"], before["seen"])
     ids, watermark, place, resume, _ = _parts(place, resume, watermark=watermark)
     assert (ids, resume) == (["1", "2", "3"], None)
+
+
+def test_files_per_run_ends_an_incremental_read_and_the_next_carries_on(storage):
+    t = NOW - timedelta(hours=5)
+    for i in range(1, 6):
+        storage.put(f"sales/{i}.csv", f"id\n{i}\n".encode(), t + timedelta(hours=i - 1))
+    options = {"file_format": "csv", "files_per_run": 2}
+    ids, watermark, place, resume, schema = _parts(options=options)
+    assert ids == ["1", "2"]
+    assert resume == {"cursor": (t + timedelta(hours=1)).isoformat(), "key": ["sales/2.csv"]}
+    assert schema.read_options["files_per_run"] == 2
+    ids, watermark, place, resume, _ = _parts(place, resume, options, watermark)
+    assert (ids, resume is None) == (["3", "4"], False)
+    ids, watermark, place, resume, _ = _parts(place, resume, options, watermark)
+    assert (ids, resume) == (["5"], None)
+    # A refill reads every file, whatever the setting.
+    assert len(_rows(_source(options=options), state=_incremental())) == 5
+
+
+def test_files_per_run_is_for_an_incremental_read_of_files(storage):
+    source = _source(options={"file_format": "csv", "files_per_run": 2})
+    assert source.part_problem(ReadStrategy.INCREMENTAL, source.read_options) is None
+    assert "caps an INCREMENTAL read" in source.part_problem(ReadStrategy.FULL_LOAD, source.read_options)
+    assert "Delta table" in source.part_problem(ReadStrategy.INCREMENTAL, {"file_format": "delta", "files_per_run": 2})
+    assert source.part_problem(ReadStrategy.FULL_LOAD, {"file_format": "csv"}) is None
+    # 0 is no limit, which is how an edit takes one off.
+    none = _source(options={"file_format": "csv", "files_per_run": 0})
+    assert none.part_problem(ReadStrategy.FULL_LOAD, none.read_options) is None
+    assert "files_per_run" not in none._settings("csv")
+    for bad in (-1, "2", folder_source._MAX_FILES_PER_RUN + 1):
+        with pytest.raises(PipelineConfigError):
+            _source(options={"file_format": "csv", "files_per_run": bad})
 
 
 # --- gzip -----------------------------------------------------------------------------------------

@@ -40,6 +40,7 @@ describe('read options', () => {
       'file_format',
       'file_name_contains',
       'file_discovery',
+      'files_per_run',
     ])
     expect(fields({ file_format: 'delta' })).toEqual(['file_format'])
     expect(shownReadOptions(BLOB_READ_SCHEMA, { file_format: 'parquet', file_name_contains: '' })).toEqual({
@@ -85,10 +86,13 @@ describe('read options', () => {
     ).toBe('File format: CSV · Delimiter: Semicolon (;) · First row names the columns: no')
   })
 
-  // How new files are found decides no columns, so an existing pipeline may change it: the edit
-  // form offers it as a field, not in the fixed settings' words.
+  // How new files are found, and how many a run takes, decide no columns, so an existing pipeline
+  // may change them: the edit form offers each as a field, not in the fixed settings' words.
   it('sets apart the settings an existing pipeline may change', () => {
-    expect(Object.keys(editableReadSchema(BLOB_READ_SCHEMA).properties ?? {})).toEqual(['file_discovery'])
+    expect(Object.keys(editableReadSchema(BLOB_READ_SCHEMA).properties ?? {})).toEqual([
+      'file_discovery',
+      'files_per_run',
+    ])
     expect(
       describeReadOptions(BLOB_READ_SCHEMA, { file_format: 'parquet', file_discovery: 'change_feed' }),
     ).toBe('File format: Parquet')

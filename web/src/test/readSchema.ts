@@ -29,6 +29,14 @@ export const BLOB_READ_SCHEMA: ReadSchema = {
       'x-when': { file_format: ['csv', 'parquet', 'jsonl', 'json'] },
       'x-enum-titles': { listing: 'Listing the folder', change_feed: "The account's change feed" },
     },
+    files_per_run: {
+      type: 'integer',
+      title: 'Files per run',
+      minimum: 0,
+      maximum: 100000,
+      'x-editable': true,
+      'x-when': { file_format: ['csv', 'parquet', 'jsonl', 'json'] },
+    },
     json_columns: {
       type: 'string',
       title: 'Columns',

@@ -61,6 +61,8 @@ _FORMAT_ORDER = ("csv", "parquet", "jsonl", "json")
 # Columns and types come from the newest files of a folder, not all of them: reading every file
 # to plan a run would read the folder twice.
 _SAMPLE_FILES = 20
+# The most files a pipeline can ask one INCREMENTAL run to read (files_per_run).
+_MAX_FILES_PER_RUN = 100_000
 _SAMPLE_LINES = 1000
 # How many blobs the folder picker looks through.
 _LIST_LIMIT = 50_000
@@ -262,6 +264,20 @@ def folder_read_schema(file_discovery: dict | None = None) -> dict:
     if file_discovery is not None:
         properties["file_discovery"] = file_discovery
     properties |= {
+        "files_per_run": {
+            "type": "integer",
+            "title": "Files per run",
+            # 0 is no limit: an edit keeps a setting it leaves out, so a limit is taken off by
+            # writing 0, never by clearing the box.
+            "minimum": 0,
+            "maximum": _MAX_FILES_PER_RUN,
+            "x-when": {"file_format": list(_FORMAT_ORDER)},
+            "x-editable": True,
+            "description": (
+                "The most files one run of an incremental read takes, oldest first. The next run starts "
+                "at once where it stopped, until one reaches the newest file. Leave blank, or 0, for no limit."
+            ),
+        },
         "json_columns": {
             "type": "string",
             "title": "Columns",
