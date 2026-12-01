@@ -33,6 +33,7 @@ function setup(over: Partial<Parameters<typeof ScheduleStep>[0]> = {}) {
     typeChange: 'REBUILD',
     primaryKey: ['id', 'region'],
     copiedColumns: null,
+    readSettings: '',
     targetSettings: [] as { label: string; value: string }[],
     validation: null,
     validationWarning: null,
@@ -92,6 +93,16 @@ describe('ScheduleStep summary', () => {
     setup({ targetSettings: [{ label: 'Names', value: 'Upper snake case' }] })
     const names = [...document.querySelectorAll('.summary dt')].find((d) => d.textContent === 'Names')
     expect(names?.nextElementSibling?.textContent).toBe('Upper snake case')
+  })
+
+  it("shows the source's read settings, and no row for a source with none", () => {
+    const row = () =>
+      [...document.querySelectorAll('.summary dt')].find((d) => d.textContent === 'Read settings')
+    setup()
+    expect(row()).toBeUndefined()
+    cleanup()
+    setup({ readSettings: 'File format: CSV · Files per run: 2' })
+    expect(row()?.nextElementSibling?.textContent).toBe('File format: CSV · Files per run: 2')
   })
 
   // UX-28: the summary read "FIXED_INTERVAL · 900s" right under a picker that says 15m.

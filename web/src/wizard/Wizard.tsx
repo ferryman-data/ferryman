@@ -28,7 +28,7 @@ import {
 } from './route'
 import BehaviorStep from './BehaviorStep'
 import KeyStep from './KeyStep'
-import { readOptionProblem, shownReadOptions } from './readOptions'
+import { describeReadOptions, readOptionProblem, shownReadOptions } from './readOptions'
 import ScheduleStep from './ScheduleStep'
 import {
   DEFAULT_MAX_RETRIES,
@@ -772,7 +772,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
       if (!sourceConnId) return 'Pick a source connection.'
       if (needsNamespace && !namespace)
         return `Pick a ${(namespaceInfo?.label ?? 'namespace').toLowerCase()}.`
-      if (!stream) return 'Pick a table.'
+      if (!stream) return sourceConnector?.browsable_streams ? 'Pick a folder.' : 'Pick a table.'
       if (readProblem) return readProblem
       if (!destConnId) return 'Pick a destination connection.'
       const target = targetProblem()
@@ -1046,6 +1046,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           lineage={lineage}
           primaryKey={primaryKey}
           copiedColumns={columnsSent ?? null}
+          readSettings={readSchema && readOptions ? describeReadOptions(readSchema, readOptions, true) : ''}
           targetSettings={hasTarget ? describeTargetOptions(targetSchema, targetOptions) : []}
           validation={validation}
           validationWarning={validationWarning}
