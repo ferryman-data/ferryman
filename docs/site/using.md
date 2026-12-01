@@ -172,7 +172,7 @@ Each run has a page of its own, opened from the job's list of runs. It shows the
 - **Retry from failed step** is offered on a run that failed or was canceled. It starts a new run of the job as it is now, beginning at the step the old run stopped at. The steps before it are left out, and so are steps beside it that had already finished. Fix what failed first: an edited SQL step runs with its new text. Only the job's latest run can be retried, and only while the job still has the same steps in the same order. A SQL step is told by its name, so a job with two SQL steps of one name can't be retried this way. Otherwise use **Run from step**.
 - **Run from step**, on the job's page, starts a run at the step you choose and leaves out the steps before it. Steps that run side by side start together, so a run starts at the first of them.
 
-A step a run leaves out shows as **Left out**.
+A step a run leaves out shows as **Left out**. A step the run has not reached yet shows as **Not started**, and one it ended without starting as **Not run**.
 
 ### When a step has to wait
 

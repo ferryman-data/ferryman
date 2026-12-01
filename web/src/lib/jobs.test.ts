@@ -44,7 +44,7 @@ describe('stepsText', () => {
 describe("a step's status", () => {
   it('is grey and in words before the job run reaches it and when it never did', () => {
     expect(stepStatusClass('PENDING')).toBe('pill canceled')
-    expect(stepStatusLabel('PENDING')).toBe('Waiting')
+    expect(stepStatusLabel('PENDING')).toBe('Not started')
     expect(stepStatusClass('NOT_RUN')).toBe('pill canceled')
     expect(stepStatusLabel('NOT_RUN')).toBe('Not run')
   })

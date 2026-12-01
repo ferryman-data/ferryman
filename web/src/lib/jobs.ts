@@ -23,7 +23,8 @@ export function stepStatusClass(status: string): string {
 }
 
 export function stepStatusLabel(status: string): string {
-  if (status === 'PENDING') return 'Waiting'
+  // Still ahead of the run. Never "Waiting": that is a step held until a person acts.
+  if (status === 'PENDING') return 'Not started'
   if (status === 'NOT_RUN') return 'Not run'
   if (status === 'SKIPPED') return 'Left out'
   if (status === 'CONFIG_ERROR') return 'Error'
