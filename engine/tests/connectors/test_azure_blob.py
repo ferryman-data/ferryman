@@ -980,6 +980,23 @@ def test_under_append_a_file_that_doesnt_fit_part_way_is_refused_and_one_at_its_
     assert _parts(place, resume, watermark=watermark, rewrites=False)[0] == [1, 3]
 
 
+def test_under_append_a_file_that_doesnt_fit_after_a_row_of_a_late_files_replay_is_refused(storage, mocker):
+    # The replay is read again from its start: the row already written for a key would stand over
+    # the newer file's.
+    mocker.patch.object(folder_source, "_SAMPLE_FILES", 1)
+    t = NOW - timedelta(minutes=1)
+    storage.put("sales/c.csv", b"id\n3\n", t)
+    ids, watermark, place, resume, _ = _parts(rewrites=False)
+    storage.put("sales/a.csv", b"id\n1\n", t - timedelta(minutes=4))
+    storage.put("sales/b.csv", b"id,extra\n1,x\n", t - timedelta(minutes=3))
+    with pytest.raises(PipelineConfigError, match=r"sales/b.csv has a column .* \(extra\)"):
+        _parts(place, resume, watermark=watermark, rewrites=False)
+    # With no row of the replay read yet, the run still ends before the file.
+    del storage.containers["data"]["sales/a.csv"]
+    ids, _, place, _, _ = _parts(place, resume, watermark=watermark, rewrites=False)
+    assert (ids, "extra" in place["columns"]) == ([], True)
+
+
 def test_files_per_run_is_refused_for_a_delta_table_found_with_no_format_chosen(storage):
     storage.put("sales/_delta_log/00000000000000000000.json", b"{}", NOW - timedelta(hours=1))
     with pytest.raises(PipelineConfigError, match="A Delta table isn't read a number of files at a time"):

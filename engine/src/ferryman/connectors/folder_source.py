@@ -585,11 +585,13 @@ class FolderSource(BaseSource):
                         # of it already read fit, and are read again; writes dedup on the key.
                         # Never under APPEND once a row of the file is read: the row read again
                         # would not replace it, so a key the file holds twice would keep its
-                        # first row, where the file read whole keeps its last.
+                        # first row, where the file read whole keeps its last. Nor once a row of a
+                        # late file's replay is read, which the next run reads again from its start.
                         rows.close()
+                        reread = row_number > 1 or (index < together and count > 1)
                         wider = (
                             self._widened(container, blob, cast(str, fmt), options, data_columns, row, typed)
-                            if parts and (row_number == 1 or cast(dict, state).get("rewrites"))
+                            if parts and (not reread or cast(dict, state).get("rewrites"))
                             else None
                         )
                         if wider is None:
