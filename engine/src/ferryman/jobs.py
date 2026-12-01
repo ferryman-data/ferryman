@@ -243,6 +243,8 @@ class _Ended:
 
 _WAIT = "wait"
 _DONE = "done"
+# A step its job run ended without starting: held, beside the step that ended it.
+NOT_RUN = "NOT_RUN"
 
 
 @dataclass(frozen=True)
@@ -301,7 +303,16 @@ def advance(session: Session, run_id: uuid.UUID, waiting_alert_seconds: int = 0)
             # The alert's step: the first that failed, which is what its text starts with.
             failed = [index for index, outcome in ended if outcome.status == JobRunStatus.FAILED]
             together = _together([outcome for _, outcome in ended])
-            _finish(session, run, together, position, step=(failed or [ended[0][0]])[0])
+            came_to = {
+                str(index): outcome.status.value
+                if isinstance(outcome, _Ended)
+                else RunStatus.SUCCEEDED.value
+                if outcome == _DONE
+                else NOT_RUN
+                for index, outcome in outcomes
+                if index not in left_out
+            }
+            _finish(session, run, together, position, step=(failed or [ended[0][0]])[0], came_to=came_to)
             return
         position = group.stop
     if position >= len(steps):
@@ -627,14 +638,28 @@ def _insert_sql_run(
     session.flush()
 
 
-def _finish(session: Session, run: JobRun, ended: _Ended, position: int, step: int | None = None) -> bool:
+def _finish(
+    session: Session,
+    run: JobRun,
+    ended: _Ended,
+    position: int,
+    step: int | None = None,
+    came_to: dict[str, str] | None = None,
+) -> bool:
     # `position` is where the job run stops, its group's first step; `step` the step that ended
-    # it, for the alert, when that is another of the group.
+    # it, for the alert, when that is another of the group; `came_to` how each step of that group
+    # came out (JobRun.ended_steps).
     now = datetime.now(timezone.utc)
     finished = session.execute(
         sa.update(JobRun)
         .where(JobRun.id == run.id, JobRun.status == JobRunStatus.RUNNING)
-        .values(status=ended.status, position=position, completed_at=now, error_message=ended.message or None)
+        .values(
+            status=ended.status,
+            position=position,
+            completed_at=now,
+            error_message=ended.message or None,
+            ended_steps=came_to,
+        )
         .execution_options(synchronize_session=False)
     )
     if rows_changed(finished) != 1:

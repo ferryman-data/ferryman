@@ -592,11 +592,15 @@ def _step_status(run, index: int, attempts: list[dict]) -> str:
         return "SKIPPED"
     if attempts:
         return attempts[-1]["status"]
-    # Its attempts were purged with the pipeline's old runs (retention.purge_runs), so the job
-    # run's own row says how it went: past it, or ended on it. Of steps that ran side by side
-    # the row doesn't say which one ended it, so each without attempts shows how the run ended.
+    # It has none: they were purged with the pipeline's old runs (retention.purge_runs), or it
+    # never started (its pipeline paused, or disabled). The job run's own row says how it went:
+    # past it, or ended on it, where each step of the group is as the run recorded it
+    # (ended_steps). A run with no record (a person's cancel, one from before the record) doesn't
+    # say which step ended it, so each without attempts shows how the run ended.
     if index < run.position:
         return "SUCCEEDED"
+    if run.ended_steps and str(index) in run.ended_steps:
+        return run.ended_steps[str(index)]
     if index in jobs.group_at(run.steps, run.position) and run.status in (JobRunStatus.FAILED, JobRunStatus.CANCELED):
         return run.status.value
     return "NOT_RUN" if run.status in TERMINAL_JOB_RUN_STATUSES else "PENDING"

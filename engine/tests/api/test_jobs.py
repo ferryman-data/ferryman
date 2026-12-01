@@ -836,6 +836,34 @@ def test_steps_side_by_side_share_how_the_run_ended_once_their_attempts_are_purg
     assert [step["status"] for step in steps] == ["FAILED", "FAILED", "NOT_RUN"]
 
 
+def test_a_step_that_never_started_beside_the_one_that_failed_is_not_run(client, user, seeded, api_engine):
+    login(client, user)
+    job = _create(client, seeded, steps=[*_beside(seeded)[:2], _sql(seeded)])
+    second = uuid.UUID(job["steps"][1]["pipeline_id"])
+    with Session(api_engine) as s:
+        s.get(Pipeline, second).status = PipelineStatus.PAUSED
+        s.get(Pipeline, uuid.UUID(job["steps"][0]["pipeline_id"])).max_retries = 0
+        s.commit()
+    run = client.post(f"/jobs/{job['id']}/runs").json()
+    with Session(api_engine) as s:
+        first = s.scalars(sa.select(PipelineRun).where(PipelineRun.job_run_id == uuid.UUID(run["id"]))).one()
+        first.status, first.completed_at, first.error_message = RunStatus.FAILED, datetime.now(timezone.utc), "boom"
+        s.commit()
+        jobs.advance(s, uuid.UUID(run["id"]))
+        s.commit()
+
+    ended = client.get(f"/job-runs/{run['id']}").json()
+    assert ended["status"] == "FAILED"
+    assert [step["status"] for step in ended["steps"]] == ["FAILED", "NOT_RUN", "NOT_RUN"]
+    assert ended["steps"][1]["attempts"] == []
+
+    with Session(api_engine) as s:
+        s.execute(sa.delete(PipelineRun).where(PipelineRun.job_run_id == uuid.UUID(run["id"])))
+        s.commit()
+    purged = client.get(f"/job-runs/{run['id']}").json()["steps"]
+    assert [step["status"] for step in purged] == ["FAILED", "NOT_RUN", "NOT_RUN"]
+
+
 def test_run_now_is_refused_while_a_job_is_about_to_run_the_pipeline(client, user, seeded):
     login(client, user)
     job = _create(client, seeded)

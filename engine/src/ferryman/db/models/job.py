@@ -151,6 +151,11 @@ class JobRun(Base):
     )
     completed_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
     error_message: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
+    # How each step of the group it ended on came out, by its index in `steps` as text: a run
+    # status's value, or NOT_RUN for one that was held and never started. What a step's attempts
+    # no longer say once they are purged, and what a step that had none never said. NULL on a run
+    # that succeeded, one a person canceled, and one that ended before this was kept.
+    ended_steps: Mapped[dict | None] = mapped_column(sa.JSON(none_as_null=True), nullable=True)
     # Since when it has waited, without a break, on something only a person can end: a step's
     # pipeline paused, or a connection a step acts through paused or disabled. NULL while it
     # waits on nothing of the kind. Set and cleared by jobs.advance alone.

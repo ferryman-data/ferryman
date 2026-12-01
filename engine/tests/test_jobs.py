@@ -761,6 +761,33 @@ def test_a_failed_step_beside_a_paused_one_fails_the_job_without_waiting_for_a_r
     assert run.waiting_since is None
     assert runs_of(session, customers) == [] and runs_of(session, invoices) == []
     assert session.scalar(sa.select(AlertDelivery.payload))["job_run"]["step"] == 1
+    assert run.ended_steps == {"0": "FAILED", "1": "NOT_RUN"}
+
+
+def test_a_job_run_keeps_how_each_step_beside_the_failed_one_came_out(session, tenant, three, channel):
+    orders, customers, invoices = three
+    invoices.status = PipelineStatus.DISABLED
+    session.commit()
+    run = advance(session, start(session, make_job(session, tenant, three, beside={1, 2})))
+    end(session, runs_of(session, orders)[0], RunStatus.SUCCEEDED)
+    end(session, runs_of(session, customers)[0], RunStatus.CANCELED)
+
+    advance(session, run)
+    assert run.status == JobRunStatus.FAILED
+    assert run.ended_steps == {"0": "SUCCEEDED", "1": "CANCELED", "2": "FAILED"}
+
+
+def test_a_job_run_that_succeeds_or_is_canceled_by_a_person_keeps_no_outcomes(session, tenant, two):
+    orders, _ = two
+    run = advance(session, start(session, make_job(session, tenant, [orders])))
+    end(session, runs_of(session, orders)[0], RunStatus.SUCCEEDED)
+    assert advance(session, run).ended_steps is None
+
+    again = advance(session, start(session, make_job(session, tenant, [two[1]], name="second")))
+    jobs.cancel_run(session, again.id, "Canceled by a person", None)
+    session.commit()
+    session.refresh(again)
+    assert (again.status, again.ended_steps) == (JobRunStatus.CANCELED, None)
 
 
 def test_a_failed_step_ends_the_attempt_a_connection_holds_beside_it(session, tenant, two, dest_config):
