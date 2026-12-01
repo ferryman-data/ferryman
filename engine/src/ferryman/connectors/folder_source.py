@@ -445,6 +445,10 @@ class FolderSource(BaseSource):
             self._listings[stream] = found
         files, fmt = found.files, found.fmt
         if fmt == "delta":
+            if self.read_options.get("files_per_run"):
+                # A table found by its _delta_log, with no file_format chosen for part_problem to read.
+                problem = self.part_problem(ReadStrategy.INCREMENTAL, {**self.read_options, "file_format": "delta"})
+                raise PipelineConfigError(cast(str, problem))
             schema = self._discover_delta(container, stream)
             self._schemas[stream] = schema
             return schema
@@ -579,10 +583,13 @@ class FolderSource(BaseSource):
                         # can't hold. Read in parts, the run ends before the file, keeping the
                         # columns made wide enough for it, and the next run reads it. The rows
                         # of it already read fit, and are read again; writes dedup on the key.
+                        # Never under APPEND once a row of the file is read: the row read again
+                        # would not replace it, so a key the file holds twice would keep its
+                        # first row, where the file read whole keeps its last.
                         rows.close()
                         wider = (
                             self._widened(container, blob, cast(str, fmt), options, data_columns, row, typed)
-                            if parts
+                            if parts and (row_number == 1 or cast(dict, state).get("rewrites"))
                             else None
                         )
                         if wider is None:

@@ -171,7 +171,7 @@ def _backfill(pipeline: Pipeline, run, state: dict | None, resume, rows: int) ->
 
 # The read state of a capped run (Pipeline.max_rows_per_run): the cap, the key the read is
 # ordered by after the cursor, and where the last run stopped.
-_CAPPED = ("row_limit", "key_columns", "resume", "partial_watermark", "parts")
+_CAPPED = ("row_limit", "key_columns", "resume", "partial_watermark", "parts", "rewrites")
 
 
 class RunExecutor:
@@ -833,6 +833,9 @@ class RunExecutor:
         if parts:
             # The source may end the read early by a rule of its own (BaseSource.reads_in_parts).
             state["parts"] = True
+            # Whether a row read again replaces the one written: a source that ends a read inside
+            # something it reads again whole (a folder's file) may only then.
+            state["rewrites"] = pipeline.write_mode != WriteMode.APPEND
         if pipeline.max_rows_per_run or parts:
             state["key_columns"] = list(pipeline.primary_key_columns)
             # Carries on only where the last run stopped on this cursor and key: a position on

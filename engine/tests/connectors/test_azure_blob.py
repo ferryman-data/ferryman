@@ -897,10 +897,10 @@ def test_a_column_missing_from_a_file_is_null(storage):
 # --- a file that doesn't fit the folder's columns, and files per run -------------------------------
 
 
-def _parts(place=None, resume=None, options=None, watermark=None, source=None):
+def _parts(place=None, resume=None, options=None, watermark=None, source=None, rewrites=True):
     # One INCREMENTAL run read in parts, as the executor makes it for a folder: the ids read, the
     # watermark, the discovery and the position it leaves for the next.
-    state = {**_incremental(watermark), "parts": True, "key_columns": ["id"]}
+    state = {**_incremental(watermark), "parts": True, "rewrites": rewrites, "key_columns": ["id"]}
     if resume:
         state["resume"] = resume
     source = source or _source(options=options)
@@ -964,6 +964,26 @@ def test_a_value_that_doesnt_fit_ends_the_read_and_the_file_is_read_again_with_a
     assert place["seen"] == []
     ids, watermark, place, resume, schema = _parts(place, resume, watermark=watermark)
     assert (ids, resume, schema.columns["n"]) == ([1, 2, 3], None, "text")
+
+
+def test_under_append_a_file_that_doesnt_fit_part_way_is_refused_and_one_at_its_first_row_is_not(storage, mocker):
+    # APPEND never replaces a row: the rows of the file already read would stand over the file
+    # read whole, which keeps the last row of a key it holds twice.
+    mocker.patch.object(folder_source, "_SAMPLE_FILES", 1)
+    storage.put("sales/a.jsonl", b'{"id": 1, "n": 5}\n{"id": 1, "n": "x"}\n', NOW - timedelta(days=1))
+    storage.put("sales/b.jsonl", b'{"id": 3, "n": 7}\n', NOW - timedelta(hours=1))
+    with pytest.raises(PipelineConfigError, match=r"sales/a.jsonl, row 2: n holds"):
+        _parts(rewrites=False)
+    storage.put("sales/a.jsonl", b'{"id": 1, "n": "x"}\n', NOW - timedelta(days=1))
+    ids, watermark, place, resume, _ = _parts(rewrites=False)
+    assert (ids, place["columns"]["n"]) == ([], "text")
+    assert _parts(place, resume, watermark=watermark, rewrites=False)[0] == [1, 3]
+
+
+def test_files_per_run_is_refused_for_a_delta_table_found_with_no_format_chosen(storage):
+    storage.put("sales/_delta_log/00000000000000000000.json", b"{}", NOW - timedelta(hours=1))
+    with pytest.raises(PipelineConfigError, match="A Delta table isn't read a number of files at a time"):
+        _source(options={"files_per_run": 2}).discover("sales")
 
 
 def test_a_read_that_isnt_in_parts_still_refuses_a_file_that_doesnt_fit(storage, mocker):
