@@ -5,7 +5,9 @@ import {
   groupOf,
   heldSteps,
   jobProblem,
+  firstRunStep,
   progressText,
+  retryText,
   stepBody,
   stepStatusClass,
   stepStatusLabel,
@@ -72,6 +74,53 @@ describe('progressText', () => {
     expect(progressText(two)).toBe('Steps 1 and 2 of 3: orders, customers')
     const three = { current_step: 2, steps: [sql, pipeline('a'), beside('b'), beside('c')] } as JobRun
     expect(progressText(three)).toBe('Steps 2 to 4 of 4: a, b, c')
+  })
+
+  it('leaves out the steps a retry left out of those side by side', () => {
+    const beside = (name: string, status: string) => ({ ...pipeline(name), with_previous: true, status })
+    const run = (statuses: string[]) =>
+      ({
+        current_step: 1,
+        steps: [
+          { ...pipeline('a'), status: statuses[0] },
+          beside('b', statuses[1]),
+          beside('c', statuses[2]),
+          beside('d', statuses[3]),
+        ],
+      }) as JobRun
+    expect(progressText(run(['SKIPPED', 'RUNNING', 'SKIPPED', 'SKIPPED']))).toBe('Step 2 of 4: b')
+    expect(progressText(run(['RUNNING', 'SKIPPED', 'RUNNING', 'SKIPPED']))).toBe('Steps 1 and 3 of 4: a, c')
+    expect(progressText(run(['RUNNING', 'SKIPPED', 'RUNNING', 'QUEUED']))).toBe(
+      'Steps 1, 3 and 4 of 4: a, c, d',
+    )
+  })
+})
+
+describe('a retry', () => {
+  const beside = (name: string) => ({ ...pipeline(name), with_previous: true })
+
+  it('began at the first step it did not leave out', () => {
+    const steps = [
+      { ...pipeline('a'), status: 'SKIPPED' },
+      { ...beside('b'), status: 'SUCCEEDED' },
+    ]
+    expect(firstRunStep({ start_step: 1, steps } as JobRun)).toBe(2)
+    expect(firstRunStep({ start_step: 1, steps: [pipeline('a')] } as JobRun)).toBe(1)
+  })
+
+  it('says what it would run again and leave out, by the group the run stopped at', () => {
+    const alone = [pipeline('a'), pipeline('b'), sql]
+    expect(retryText({ retry_step: 1, steps: alone } as JobRun)).toBe(
+      'It runs step 1 again and the steps after it.',
+    )
+    expect(retryText({ retry_step: 3, steps: alone } as JobRun)).toBe(
+      'It runs step 3 again, and leaves out the steps before it.',
+    )
+    // The failed step is the group's second: "begins at step 1" named the one left out.
+    const group = [sql, pipeline('a'), beside('b'), sql]
+    expect(retryText({ retry_step: 2, steps: group } as JobRun)).toBe(
+      'Of steps 2 and 3, which run side by side, it runs again those that had not finished, then the steps after them. It leaves out those that had, and the steps before them.',
+    )
   })
 })
 

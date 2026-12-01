@@ -377,6 +377,7 @@ describe("A job's page", () => {
       start_step: 2,
       waiting_since: '2026-08-08T11:00:00Z',
     })
+    waiting.steps[0] = { ...waiting.steps[0], status: 'SKIPPED', attempts: [] }
     stub({}, [waiting, jobRun()])
     wrap(<JobDetail />)
     const row = (await screen.findAllByRole('link', { name: /Aug 8/ }))[0].closest('tr')!
@@ -699,7 +700,9 @@ describe("A job run's page", () => {
     stub(jobRun({ can_retry: true, retry_step: 2 }))
     const retry = vi.spyOn(api, 'retryJobRun').mockResolvedValue(jobRun({ id: 'r2', retry_of: 'r1' }))
     wrap(<JobRunPage />)
-    expect(await screen.findByText(/It begins at\s+step 2/)).toBeInTheDocument()
+    expect(
+      await screen.findByText(/It runs step 2 again, and leaves out the steps before it\./),
+    ).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Retry from failed step' }))
     await waitFor(() => expect(retry).toHaveBeenCalledWith('r1'))
     await waitFor(() => expect(navigate).toHaveBeenCalledWith('/jobs/j1/runs/r2'))
@@ -713,7 +716,7 @@ describe("A job run's page", () => {
     stub(canceled)
     wrap(<JobRunPage />)
     expect(await screen.findByRole('button', { name: 'Retry from step 1' })).toBeInTheDocument()
-    expect(screen.getByText(/It begins at\s+step 1/)).toBeInTheDocument()
+    expect(screen.getByText(/It runs step 1 again and the steps after it\./)).toBeInTheDocument()
   })
 
   it('offers no retry until the job has answered, nor when it could not be read', async () => {

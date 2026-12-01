@@ -19,6 +19,7 @@ import { loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
 import {
   besideText,
+  firstRunStep,
   heldSteps,
   jobRunActive,
   jobRunStatus,
@@ -373,9 +374,9 @@ function JobRunsTable({
                   {progressText(r) ??
                     r.error_message ??
                     `${r.steps.filter((s) => s.status === 'SUCCEEDED').length} of ${r.steps.length} ${r.steps.length === 1 ? 'step' : 'steps'} succeeded`}
-                  {(r.retry_of || (r.start_step ?? 1) > 1) && (
+                  {(r.retry_of || firstRunStep(r) > 1) && (
                     <span className="muted small when-note">
-                      {r.retry_of ? 'a retry, ' : ''}from step {r.start_step}
+                      {r.retry_of ? 'a retry, ' : ''}from step {firstRunStep(r)}
                     </span>
                   )}
                 </td>
