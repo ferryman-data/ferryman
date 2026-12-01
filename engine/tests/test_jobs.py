@@ -776,6 +776,33 @@ def test_a_failed_step_ends_the_attempt_a_connection_holds_beside_it(session, te
     assert (held.status, held.error_message) == (RunStatus.CANCELED, "Canceled: a step beside it ended the job run")
 
 
+def test_a_held_attempt_a_worker_claimed_since_the_tick_read_it_is_waited_for(
+    session, tenant, two, dest_config, monkeypatch
+):
+    orders, _ = two
+    run = advance(session, start(session, make_job(session, tenant, [orders, sql_step(dest_config)], beside={1})))
+    end(session, runs_of(session, orders)[0], RunStatus.FAILED, "boom")
+    dest_config.status = ConnectionStatus.PAUSED
+    session.commit()
+    cancel = jobs._cancel_steps
+
+    def claimed_first(session, run, *args, **more):
+        # The connection is back and a worker takes the step between the tick's read and its cancel.
+        session.execute(sa.update(SqlStepRun).values(status=RunStatus.RUNNING))
+        cancel(session, run, *args, **more)
+
+    monkeypatch.setattr(jobs, "_cancel_steps", claimed_first)
+    advance(session, run)
+    assert run.status == JobRunStatus.RUNNING and run.waiting_since is None
+    assert sql_runs(session, run)[0].status == RunStatus.RUNNING
+
+    monkeypatch.undo()
+    dest_config.status = ConnectionStatus.ACTIVE
+    session.commit()
+    end(session, sql_runs(session, run)[0], RunStatus.SUCCEEDED)
+    assert advance(session, run).status == JobRunStatus.FAILED
+
+
 def test_a_failed_step_beside_a_held_one_still_waits_for_a_step_that_is_running(session, tenant, three):
     orders, customers, invoices = three
     customers.status = PipelineStatus.PAUSED
