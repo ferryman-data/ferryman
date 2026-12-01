@@ -304,11 +304,7 @@ def advance(session: Session, run_id: uuid.UUID, waiting_alert_seconds: int = 0)
             failed = [index for index, outcome in ended if outcome.status == JobRunStatus.FAILED]
             together = _together([outcome for _, outcome in ended])
             came_to = {
-                str(index): outcome.status.value
-                if isinstance(outcome, _Ended)
-                else RunStatus.SUCCEEDED.value
-                if outcome == _DONE
-                else NOT_RUN
+                str(index): _came_to(session, run, index, steps[index], outcome)
                 for index, outcome in outcomes
                 if index not in left_out
             }
@@ -325,6 +321,22 @@ def advance(session: Session, run_id: uuid.UUID, waiting_alert_seconds: int = 0)
             .values(position=position)
             .execution_options(synchronize_session=False)
         )
+
+
+def _came_to(session: Session, run: JobRun, index: int, step: dict, outcome) -> str:
+    # What a step shows once its job run has ended: its latest attempt's own status, read after
+    # the held steps' queued attempts were canceled, so the record says what the attempts say
+    # until they are purged (CONFIG_ERROR, never the job run's FAILED; a held step's canceled
+    # retry, never NOT_RUN). Only a step with no attempt goes by how the tick read it.
+    if step["kind"] == JobStepKind.PIPELINE.value:
+        last: PipelineRun | SqlStepRun | None = _latest_pipeline_run(session, run.id, uuid.UUID(step["pipeline_id"]))
+    else:
+        last = _latest_sql_run(session, run.id, index)
+    if last is not None:
+        return last.status.value
+    if isinstance(outcome, _Ended):
+        return outcome.status.value
+    return RunStatus.SUCCEEDED.value if outcome == _DONE else NOT_RUN
 
 
 def _note_waiting(session: Session, run: JobRun, held: list, alert_seconds: int, fresh: bool = False) -> None:

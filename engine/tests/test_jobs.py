@@ -777,6 +777,28 @@ def test_a_job_run_keeps_how_each_step_beside_the_failed_one_came_out(session, t
     assert run.ended_steps == {"0": "SUCCEEDED", "1": "CANCELED", "2": "FAILED"}
 
 
+def test_a_job_run_keeps_each_step_s_own_last_status_never_the_job_run_s(
+    session, tenant, source_config, dest_config, channel
+):
+    orders = make_pipeline(session, tenant, source_config, dest_config, "orders")
+    customers = make_pipeline(session, tenant, source_config, dest_config, "customers", max_retries=1)
+    run = advance(session, start(session, make_job(session, tenant, [orders, customers], beside={1})))
+    # customers fails once; the pause cancels its queued retry, which the job run then holds.
+    end(session, runs_of(session, customers)[0], RunStatus.FAILED, "boom")
+    advance(session, run)
+    retry = runs_of(session, customers)[1]
+    assert retry.status == RunStatus.QUEUED
+    customers.status = PipelineStatus.PAUSED
+    retry.cancel_cause = CancelCause.PAUSE
+    end(session, retry, RunStatus.CANCELED)
+    end(session, runs_of(session, orders)[0], RunStatus.CONFIG_ERROR, "no such table")
+
+    advance(session, run)
+    assert run.status == JobRunStatus.FAILED
+    # As its attempts say while they are kept: Error for one, the canceled retry for the other.
+    assert run.ended_steps == {"0": "CONFIG_ERROR", "1": "CANCELED"}
+
+
 def test_a_job_run_that_succeeds_or_is_canceled_by_a_person_keeps_no_outcomes(session, tenant, two):
     orders, _ = two
     run = advance(session, start(session, make_job(session, tenant, [orders])))
