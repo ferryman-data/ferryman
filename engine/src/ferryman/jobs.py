@@ -276,16 +276,23 @@ def advance(session: Session, run_id: uuid.UUID, waiting_alert_seconds: int = 0)
                 outcomes.append((index, _pipeline_step(session, run, index, step)))
             else:
                 outcomes.append((index, _sql_step(session, run, index, step)))
-        if any(outcome == _WAIT or isinstance(outcome, _Held) for _, outcome in outcomes):
+        going = any(outcome == _WAIT for _, outcome in outcomes)
+        held = [(index, outcome) for index, outcome in outcomes if isinstance(outcome, _Held)]
+        over = any(isinstance(outcome, _Ended) for _, outcome in outcomes)
+        if going or (held and not over):
             # Waiting on a person only when nothing of the group is still going: a step that
-            # runs, or waits out a retry, will move the job run on by itself.
-            going = any(outcome == _WAIT for _, outcome in outcomes)
-            held = [(index, outcome) for index, outcome in outcomes if isinstance(outcome, _Held)]
+            # runs, or waits out a retry, will move the job run on by itself. Never beside a
+            # step that has ended the job run (below): its failure would go unsaid until
+            # someone resumed what holds the other.
             # A group reached on this tick starts a wait of its own, whatever the last one left.
             _note_waiting(session, run, [] if going else held, waiting_alert_seconds, fresh=position != run.position)
             break
         ended = [(index, outcome) for index, outcome in outcomes if isinstance(outcome, _Ended)]
         if ended:
+            if held:
+                # The held steps' queued attempts go with the job run, as a cancel's do: none
+                # is left to start, once its pipeline or connection is back, for a run that ended.
+                _cancel_steps(session, run, group, "Canceled: a step beside it ended the job run", None)
             # The alert's step: the first that failed, which is what its text starts with.
             failed = [index for index, outcome in ended if outcome.status == JobRunStatus.FAILED]
             together = _together([outcome for _, outcome in ended])
@@ -679,8 +686,16 @@ def cancel_run(session: Session, run_id: uuid.UUID, reason: str, hold_seconds: f
     run = _locked(session, run_id, wait=True)
     if run is None:
         return False
+    _cancel_steps(
+        session, run, group_at(run.steps, run.position) if run.position < len(run.steps) else (), reason, hold_seconds
+    )
+    return _finish(session, run, _Ended(JobRunStatus.CANCELED, reason), run.position)
+
+
+def _cancel_steps(session: Session, run: JobRun, group, reason: str, hold_seconds: float | None) -> None:
+    # Ends the attempt of each of these steps that is queued or running, and every SQL step's.
     now = datetime.now(timezone.utc)
-    for index in group_at(run.steps, run.position) if run.position < len(run.steps) else ():
+    for index in group:
         step = run.steps[index]
         if step["kind"] == JobStepKind.PIPELINE.value:
             _cancel_pipeline_step(session, run, uuid.UUID(step["pipeline_id"]), reason, now, hold_seconds)
@@ -690,7 +705,6 @@ def cancel_run(session: Session, run_id: uuid.UUID, reason: str, hold_seconds: f
         .values(status=RunStatus.CANCELED, completed_at=now, error_message=reason, claim_token=None, worker_id=None)
         .execution_options(synchronize_session=False)
     )
-    return _finish(session, run, _Ended(JobRunStatus.CANCELED, reason), run.position)
 
 
 def _cancel_pipeline_step(
