@@ -428,3 +428,56 @@ def test_a_run_refuses_a_cap_its_source_cant_honor(session, tenant):
     session.refresh(run)
     assert run.status == RunStatus.CONFIG_ERROR and "can't stop a read" in run.error_message
     assert source.states == []
+
+
+class _PartsSource(_OrderedSource):
+    # A source that ends a read early by a rule of its own (a folder's files_per_run): two rows a
+    # run while its state says it may, with no cap on the pipeline.
+    reads_in_parts = True
+
+    def extract(self, stream, state):
+        if (state or {}).get("parts"):
+            state = {**state, "row_limit": 2}
+        yield from super().extract(stream, state)
+        self.states[-1].pop("row_limit", None)
+
+
+def test_a_source_that_reads_in_parts_carries_on_without_a_row_cap(session, tenant):
+    pipeline = _pipeline(session, tenant, cap=None)
+    source = _PartsSource(_rows(5))
+    first = _run_once(session, pipeline, source)
+    assert source.states[0]["parts"] is True and source.states[0]["key_columns"] == ["id"]
+    assert "row_limit" not in source.states[0] and "resume" not in source.states[0]
+    assert first.records_extracted == 2
+    assert first.checkpoint_data["resume"]["key"] == [1]
+    # Followed at once, as a capped run that stopped at its cap is.
+    assert upcoming_run(pipeline, first).kind == "continue"
+    second = _run_once(session, pipeline, source)
+    assert source.states[1]["resume"] == first.checkpoint_data["resume"]
+    assert second.records_extracted == 2
+    assert pipeline.backfill["rows"] == 4
+    third = _run_once(session, pipeline, source)
+    assert third.records_extracted == 1 and "resume" not in third.checkpoint_data
+    assert pipeline.backfill is None and upcoming_run(pipeline, third) is None
+
+
+def test_a_refill_of_a_source_that_reads_in_parts_reads_to_the_end(session, tenant):
+    pipeline = _pipeline(session, tenant, cap=None)
+    source = _PartsSource(_rows(5))
+    _run_once(session, pipeline, source)
+    run = _run_once(session, pipeline, source, dst=fake_destination(SchemaChanges(refill=["updated_at"])))
+    assert "parts" not in source.states[1] and "resume" not in source.states[1]
+    assert run.records_extracted == 5 and "resume" not in run.checkpoint_data
+
+
+def test_a_sources_own_cap_is_checked_with_the_row_cap():
+    class Refusing(_OrderedSource):
+        def part_problem(self, read_strategy, read_options):
+            return f"no parts under {read_strategy.value} with {read_options}"
+
+    spec = SimpleNamespace(
+        max_rows_per_run=None, read_strategy=ReadStrategy.FULL_LOAD, read_config={"options": {"files_per_run": 2}}
+    )
+    with pytest.raises(PipelineConfigError, match="no parts under FULL_LOAD with {'files_per_run': 2}"):
+        validate_row_cap(spec, Refusing([]))
+    validate_row_cap(spec, _OrderedSource([]))

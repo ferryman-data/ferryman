@@ -171,7 +171,7 @@ def _backfill(pipeline: Pipeline, run, state: dict | None, resume, rows: int) ->
 
 # The read state of a capped run (Pipeline.max_rows_per_run): the cap, the key the read is
 # ordered by after the cursor, and where the last run stopped.
-_CAPPED = ("row_limit", "key_columns", "resume", "partial_watermark")
+_CAPPED = ("row_limit", "key_columns", "resume", "partial_watermark", "parts")
 
 
 class RunExecutor:
@@ -301,7 +301,7 @@ class RunExecutor:
             target = pipeline.target_config or {}
             # Resolve all config-level state before touching external systems, so a
             # misconfiguration fails fast without opening connections or creating tables.
-            state, cursor_column, prior_cursor_value = self._build_extract_state(pipeline, run_id)
+            state, cursor_column, prior_cursor_value = self._build_extract_state(pipeline, run_id, source)
             staging_table = staging_table_name(pipeline.id)
 
             resolved_source = resolve_connection(
@@ -455,8 +455,9 @@ class RunExecutor:
 
             if batch:
                 destination.write_staging(staging_table, iter(batch))
-            # A capped read that stopped at its cap says where; the next run carries on there.
-            resume = source.resume_position() if state and state.get("row_limit") else None
+            # A capped read that stopped at its cap, or a source that ended its read early by a
+            # rule of its own, says where; the next run carries on there.
+            resume = source.resume_position() if state and (state.get("row_limit") or state.get("parts")) else None
 
             stats = source.source_stats()
             self._set_run(
@@ -772,7 +773,7 @@ class RunExecutor:
         )
         return False
 
-    def _build_extract_state(self, pipeline: Pipeline, run_id: uuid.UUID):
+    def _build_extract_state(self, pipeline: Pipeline, run_id: uuid.UUID, source):
         # A restart set from the UI takes the place of the stored checkpoint until a run succeeds.
         restart = pipeline.restart_from
         rewind = restart is not None and restart.get("from") == "run"
@@ -826,8 +827,13 @@ class RunExecutor:
             "cursor_value": prior_value,
             "inclusive": pipeline.write_mode != WriteMode.APPEND,
         }
+        parts = bool(source.reads_in_parts)
         if pipeline.max_rows_per_run:
             state["row_limit"] = pipeline.max_rows_per_run
+        if parts:
+            # The source may end the read early by a rule of its own (BaseSource.reads_in_parts).
+            state["parts"] = True
+        if pipeline.max_rows_per_run or parts:
             state["key_columns"] = list(pipeline.primary_key_columns)
             # Carries on only where the last run stopped on this cursor and key: a position on
             # another is no position at all. A restart starts a new pass.

@@ -894,6 +894,107 @@ def test_a_column_missing_from_a_file_is_null(storage):
     assert [(r["id"], r["extra"]) for r in _rows(_source())] == [("1", None), ("2", "x")]
 
 
+# --- a file that doesn't fit the folder's columns ----------------------------------------------------
+
+
+def _parts(place=None, resume=None, options=None, watermark=None, source=None):
+    # One INCREMENTAL run read in parts, as the executor makes it for a folder: the ids read, the
+    # watermark, the discovery and the position it leaves for the next.
+    state = {**_incremental(watermark), "parts": True, "key_columns": ["id"]}
+    if resume:
+        state["resume"] = resume
+    source = source or _source(options=options)
+    source.discovery_position = place
+    schema = source.discover("sales")
+    rows = _rows(source, state=state)
+    times = [r["_file_modified_at"] for r in rows]
+    newest = max(times).isoformat() if times else watermark
+    position = source.resume_position()
+    if position is not None:
+        position = {"cursor": position["cursor"].isoformat(), "key": position["key"]}
+    return [r["id"] for r in rows], newest, source.discovery_checkpoint(), position, schema
+
+
+def test_an_older_files_extra_column_ends_the_read_before_it_and_the_next_run_has_the_column(storage, mocker):
+    # An export whose newest files dropped a column the old ones have: the read starts at the old
+    # ones. It was a configuration error for good; the run now ends before the file with the
+    # columns made wider, and the run after it reads the file.
+    mocker.patch.object(folder_source, "_SAMPLE_FILES", 1)
+    storage.put("sales/2019.csv", b"id,gone\n1,x\n", NOW - timedelta(days=2))
+    storage.put("sales/2026.csv", b"id\n2\n", NOW - timedelta(hours=1))
+    ids, watermark, place, resume, schema = _parts()
+    assert (ids, "gone" in schema.columns) == ([], False)
+    assert resume == {"cursor": (NOW - timedelta(days=2)).isoformat(), "key": [""]}
+    assert place["columns"] == {"id": "text", "gone": "text"}
+    assert (place["newest"], place["seen"]) == (None, [])
+    source = _source()
+    source.discovery_position = place
+    state = {**_incremental(watermark), "parts": True, "key_columns": ["id"], "resume": resume}
+    assert list(source.discover("sales").columns)[:2] == ["id", "gone"]
+    rows = _rows(source, state=state)
+    assert [(r["id"], r["gone"]) for r in rows] == [("1", "x"), ("2", None)]
+    assert source.resume_position() is None
+
+
+def test_a_file_that_doesnt_fit_ends_the_read_after_the_files_before_it(storage, mocker):
+    mocker.patch.object(folder_source, "_SAMPLE_FILES", 1)
+    t = NOW - timedelta(days=3)
+    storage.put("sales/a.csv", b"id\n1\n", t)
+    storage.put("sales/b.csv", b"id,extra\n2,x\n", t + timedelta(days=1))
+    storage.put("sales/c.csv", b"id\n3\n", t + timedelta(days=2))
+    ids, watermark, place, resume, _ = _parts()
+    assert ids == ["1"]
+    assert resume == {"cursor": t.isoformat(), "key": ["sales/a.csv"]}
+    assert place["newest"] == t.isoformat()
+    ids, watermark, place, resume, schema = _parts(place, resume, watermark=watermark)
+    assert (ids, resume) == (["2", "3"], None)
+    assert "extra" in schema.columns
+    # The column stays the folder's though no newer file has it.
+    assert "extra" in _parts(place, watermark=watermark)[4].columns
+
+
+def test_a_value_that_doesnt_fit_ends_the_read_and_the_file_is_read_again_with_a_wider_type(storage, mocker):
+    mocker.patch.object(folder_source, "_SAMPLE_FILES", 1)
+    storage.put("sales/a.jsonl", b'{"id": 1, "n": 5}\n{"id": 2, "n": "x", "m": 1}\n', NOW - timedelta(days=1))
+    storage.put("sales/b.jsonl", b'{"id": 3, "n": 7}\n', NOW - timedelta(hours=1))
+    ids, watermark, place, resume, schema = _parts()
+    # The row before it fit, and is read again with its file: writes dedup on the key.
+    assert (ids, schema.columns["n"]) == ([1], "bigint")
+    assert place["columns"] == {"id": "bigint", "n": "text", "m": "bigint"}
+    assert place["seen"] == []
+    ids, watermark, place, resume, schema = _parts(place, resume, watermark=watermark)
+    assert (ids, resume, schema.columns["n"]) == ([1, 2, 3], None, "text")
+
+
+def test_a_read_that_isnt_in_parts_still_refuses_a_file_that_doesnt_fit(storage, mocker):
+    # A full load, and the full read that refills a rebuilt column, have no next run to carry on in.
+    mocker.patch.object(folder_source, "_SAMPLE_FILES", 1)
+    storage.put("sales/old.csv", b"id,gone\n1,x\n", NOW - timedelta(days=1))
+    storage.put("sales/new.csv", b"id\n2\n", NOW - timedelta(hours=1))
+    for state in (None, _incremental()):
+        with pytest.raises(PipelineConfigError, match=r"sales/old.csv has a column .* \(gone\)"):
+            _rows(_source(), state=state)
+
+
+def test_a_file_that_doesnt_fit_among_a_late_files_replay_leaves_every_file_of_it_unread(storage, mocker):
+    # Stopped part way through a replay, the files after the stop would never be read again, and
+    # the older file's row would stand for a key both hold.
+    mocker.patch.object(folder_source, "_SAMPLE_FILES", 1)
+    t = NOW - timedelta(minutes=1)
+    storage.put("sales/c.csv", b"id\n3\n", t)
+    ids, watermark, place, resume, _ = _parts()
+    assert ids == ["3"]
+    storage.put("sales/a.csv", b"id\n1\n", t - timedelta(minutes=4))
+    storage.put("sales/b.csv", b"id,extra\n2,x\n", t - timedelta(minutes=3))
+    before = place
+    ids, watermark, place, resume, _ = _parts(place, resume, watermark=watermark)
+    assert ids == ["1"]
+    assert resume is not None
+    assert (place["newest"], place["seen"]) == (before["newest"], before["seen"])
+    ids, watermark, place, resume, _ = _parts(place, resume, watermark=watermark)
+    assert (ids, resume) == (["1", "2", "3"], None)
+
+
 # --- gzip -----------------------------------------------------------------------------------------
 
 
@@ -2017,8 +2118,8 @@ def test_only_an_incremental_read_has_a_place(storage):
     assert full.discovery_checkpoint() is None
     listed = _source(options={"file_format": "csv"})
     _rows(listed, state=_incremental())
-    # A listed folder keeps only the newest file read and the files read near it, no place in the feed.
-    assert list(listed.discovery_checkpoint()) == ["newest", "seen"]
+    # A listed folder keeps the newest file read, the files read near it and its columns, no place in the feed.
+    assert list(listed.discovery_checkpoint()) == ["newest", "seen", "columns"]
 
 
 # --- Delta tables ------------------------------------------------------------------------------
