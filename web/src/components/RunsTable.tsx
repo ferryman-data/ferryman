@@ -216,11 +216,17 @@ function RunRows({
             shortWhen(r.started_at)
           ) : (
             // No start to show: the time it was queued, said to be that, and whether a start is
-            // still coming. In grey with one small word it read as a start time.
+            // still coming. In grey with one small word it read as a start time. A run gets its
+            // start when it begins reading: one that failed while connecting was claimed, so only
+            // a canceled one "never started".
             <>
               {shortWhen(r.queued_at)}
               <span className="muted small when-note">
-                {isActive(r.status) ? 'queued, not started yet' : 'queued, never started'}
+                {isActive(r.status)
+                  ? 'queued, not started yet'
+                  : r.status === 'CANCELED'
+                    ? 'queued, never started'
+                    : 'queued, ended before it began reading'}
               </span>
             </>
           )}

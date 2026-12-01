@@ -95,12 +95,18 @@ function FlowCard({ step }: { step: FlowStep }) {
         ? `writes ${placeText(step.writes_to.namespace, step.writes_to.table, step.writes_to.separator)}`
         : 'Pipeline'
   const rowsText = (n: number) => `${n.toLocaleString('en-US')} ${n === 1 ? 'row' : 'rows'}`
-  const took = began ? formatBetween(began, last?.completed_at ?? new Date().toISOString()) : 'not started'
+  // "not started" only of an attempt that still may: one that ended with no start (it failed
+  // while connecting) has its status to say so.
+  const took = began
+    ? formatBetween(began, last?.completed_at ?? new Date().toISOString())
+    : last && isActive(last.status)
+      ? 'not started'
+      : null
   // The figures in words, for when the card cuts them.
   const figure = [
     ...(read != null ? [rowsText(read)] : []),
     ...(last?.rows_affected != null ? [rowsText(last.rows_affected)] : []),
-    took,
+    ...(took ? [took] : []),
   ].join(' · ')
   return (
     <div
@@ -140,7 +146,7 @@ function FlowCard({ step }: { step: FlowStep }) {
             )}
           </span>
         </FullText>
-        {last && (last.started_at || last.rows_read != null || last.rows_affected != null) && (
+        {last && figure && (last.started_at || last.rows_read != null || last.rows_affected != null) && (
           <FullText text={figure}>
             <span className="flow-figure">
               {read != null && (
