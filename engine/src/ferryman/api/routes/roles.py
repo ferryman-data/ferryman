@@ -1,14 +1,11 @@
-from typing import cast
-
 from fastapi import APIRouter, Depends, Response
 from sqlalchemy.orm import Session
 
 from ferryman.api import audit
 from ferryman.api import roles as svc
 from ferryman.api.deps import get_session, require
-from ferryman.api.principal import Principal
+from ferryman.api.principal import Principal, user_of
 from ferryman.api.schemas import PermissionOut, RoleCreate, RoleOut, RoleUpdate
-from ferryman.db.models.user import User
 
 router = APIRouter()
 
@@ -27,7 +24,7 @@ def permission_catalog(actor: Principal = Depends(require("roles:view"))):
 def create_role(
     body: RoleCreate, actor: Principal = Depends(require("roles:create")), db: Session = Depends(get_session)
 ):
-    out = svc.create_role(db, cast(User, actor.user), body)
+    out = svc.create_role(db, user_of(actor), body)
     audit.record(db, actor, "role.create", "role", out["id"], out["name"], {"permissions": out["permissions"]})
     return out
 
@@ -39,7 +36,7 @@ def update_role(
     actor: Principal = Depends(require("roles:update")),
     db: Session = Depends(get_session),
 ):
-    out = svc.update_role(db, cast(User, actor.user), role_id, body)
+    out = svc.update_role(db, user_of(actor), role_id, body)
     audit.record(db, actor, "role.update", "role", out["id"], out["name"], audit.changed_fields(body))
     return out
 
@@ -47,6 +44,6 @@ def update_role(
 @router.delete("/roles/{role_id}", status_code=204)
 def delete_role(role_id: str, actor: Principal = Depends(require("roles:delete")), db: Session = Depends(get_session)):
     before = svc.get_role(db, actor.tenant_id, role_id)
-    svc.delete_role(db, cast(User, actor.user), role_id)
+    svc.delete_role(db, user_of(actor), role_id)
     audit.record(db, actor, "role.delete", "role", role_id, before.name)
     return Response(status_code=204)
