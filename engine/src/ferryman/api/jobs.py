@@ -29,6 +29,7 @@ from ferryman.enums import (
     RunStatus,
     ScheduleType,
 )
+from ferryman.latest import latest_of_each, newest_first
 from ferryman.scheduler.times import same_schedule
 
 # Jobs (#213) and their SQL steps (#431) for the API: what a job may hold is checked here, and
@@ -128,24 +129,14 @@ def _acts_through(steps) -> set[uuid.UUID]:
 
 def _latest_runs(session, job_ids) -> dict:
     # One index probe per job (ix_job_runs_job_queued), as a pipeline's latest run is read.
-    newest = (
-        sa.select(JobRun.id)
-        .where(JobRun.job_id == Job.id)
-        .order_by(JobRun.queued_at.desc(), JobRun.id.desc())
-        .limit(1)
-        .correlate(Job)
-        .scalar_subquery()
-    )
+    newest = latest_of_each(JobRun, JobRun.job_id, Job)
     rows = session.scalars(sa.select(JobRun).where(JobRun.id.in_(sa.select(newest).where(Job.id.in_(list(job_ids))))))
     return {r.job_id: r for r in rows}
 
 
 def _recent_runs(session, job_id) -> list[dict]:
     rows = session.scalars(
-        sa.select(JobRun)
-        .where(JobRun.job_id == job_id)
-        .order_by(JobRun.queued_at.desc(), JobRun.id.desc())
-        .limit(RECENT_RUNS)
+        sa.select(JobRun).where(JobRun.job_id == job_id).order_by(*newest_first(JobRun)).limit(RECENT_RUNS)
     )
     return [
         {
@@ -739,11 +730,7 @@ def list_runs(session, actor, job_id, limit=DEFAULT_LIMIT, offset=0) -> dict:
     limit, offset = page(limit, offset)
     total = session.scalar(sa.select(sa.func.count()).select_from(JobRun).where(JobRun.job_id == job_id))
     runs = session.scalars(
-        sa.select(JobRun)
-        .where(JobRun.job_id == job_id)
-        .order_by(JobRun.queued_at.desc(), JobRun.id.desc())
-        .limit(limit)
-        .offset(offset)
+        sa.select(JobRun).where(JobRun.job_id == job_id).order_by(*newest_first(JobRun)).limit(limit).offset(offset)
     ).all()
     return {"items": _serialize_runs(session, actor, runs), "total": total or 0}
 

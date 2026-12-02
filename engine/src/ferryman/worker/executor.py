@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from ferryman import data_loss
 from ferryman.alerts import record_run_finished
-from ferryman.checkpoints import since_move
+from ferryman.checkpoints import latest_checkpoint
 from ferryman.connectors.base import ServerText
 from ferryman.connectors.registry import ConnectorRegistry
 from ferryman.connectors.validation import (
@@ -48,6 +48,7 @@ from ferryman.enums import (
     WriteMode,
 )
 from ferryman.errors import PipelineConfigError
+from ferryman.latest import latest
 from ferryman.logs import bind_log_context, log_context
 from ferryman.ops import Progress
 from ferryman.records import Record
@@ -884,10 +885,7 @@ class RunExecutor:
         if self._session.scalar(sa.select(sa.exists().where(*mine, later))):
             return {k: v for k, v in checkpoint.items() if k != "discovery"}
         prior = self._session.execute(
-            sa.select(PipelineRun.id, PipelineRun.checkpoint_data)
-            .where(*mine, PipelineRun.id != run_id)
-            .order_by(PipelineRun.queued_at.desc(), PipelineRun.id.desc())
-            .limit(1)
+            latest(PipelineRun, *mine, PipelineRun.id != run_id, columns=(PipelineRun.id, PipelineRun.checkpoint_data))
         ).first()
         if prior is not None and "discovery" in prior.checkpoint_data:
             self._session.execute(
@@ -899,17 +897,7 @@ class RunExecutor:
         return checkpoint
 
     def _load_checkpoint(self, pipeline: Pipeline, run_id: uuid.UUID) -> dict | None:
-        return self._session.scalar(
-            sa.select(PipelineRun.checkpoint_data)
-            .where(
-                PipelineRun.pipeline_id == pipeline.id,
-                PipelineRun.id != run_id,
-                PipelineRun.checkpoint_data.is_not(None),
-                since_move(pipeline.moved_at),
-            )
-            .order_by(PipelineRun.queued_at.desc(), PipelineRun.id.desc())
-            .limit(1)
-        )
+        return self._session.scalar(latest_checkpoint(pipeline.id, pipeline.moved_at, PipelineRun.id != run_id))
 
     def _delete_claim(self, run_id: uuid.UUID, token: uuid.UUID | None) -> None:
         self._session.execute(

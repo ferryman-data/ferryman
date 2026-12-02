@@ -29,6 +29,7 @@ from ferryman.enums import (
     RunStatus,
     ScheduleType,
 )
+from ferryman.latest import latest
 from ferryman.run_limits import hold
 from ferryman.scheduler.evaluator import left_more, next_run_time, retry_after, upcoming_run
 
@@ -155,13 +156,7 @@ def queue_run(
 
 
 def latest_run(session: Session, job_id: uuid.UUID) -> JobRun | None:
-    return session.scalar(
-        sa.select(JobRun)
-        .where(JobRun.job_id == job_id)
-        .order_by(JobRun.queued_at.desc(), JobRun.id.desc())
-        .limit(1)
-        .execution_options(populate_existing=True)
-    )
+    return session.scalar(latest(JobRun, JobRun.job_id == job_id).execution_options(populate_existing=True))
 
 
 def next_run_at(job: Job, last: JobRun | None) -> datetime | None:
@@ -419,11 +414,9 @@ def _numbered(position: int, step: dict) -> str:
 
 def _latest_pipeline_run(session: Session, run_id: uuid.UUID, pipeline_id: uuid.UUID) -> PipelineRun | None:
     return session.scalar(
-        sa.select(PipelineRun)
-        .where(PipelineRun.job_run_id == run_id, PipelineRun.pipeline_id == pipeline_id)
-        .order_by(PipelineRun.queued_at.desc(), PipelineRun.id.desc())
-        .limit(1)
-        .execution_options(populate_existing=True)
+        latest(PipelineRun, PipelineRun.job_run_id == run_id, PipelineRun.pipeline_id == pipeline_id).execution_options(
+            populate_existing=True
+        )
     )
 
 

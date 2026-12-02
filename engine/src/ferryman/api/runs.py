@@ -22,6 +22,7 @@ from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.run_claim import RunClaim
 from ferryman.db.session import database_now, rows_changed
 from ferryman.enums import ACTIVE_RUN_STATUSES, CancelCause, JobRunStatus, PipelineStatus, RunStatus
+from ferryman.latest import newest_first
 from ferryman.run_limits import held, hold, limited
 
 
@@ -250,13 +251,7 @@ def list_runs(
 
     # total is the size of the whole filtered set, so the pager can show "x-y of N".
     total = session.scalar(select(func.count()).select_from(PipelineRun).where(*filters))
-    stmt = (
-        select(PipelineRun)
-        .where(*filters)
-        .order_by(PipelineRun.queued_at.desc(), PipelineRun.id.desc())
-        .limit(limit)
-        .offset(offset)
-    )
+    stmt = select(PipelineRun).where(*filters).order_by(*newest_first(PipelineRun)).limit(limit).offset(offset)
     return {"items": _serialize_page(session, session.scalars(stmt).all(), names), "total": total or 0}
 
 

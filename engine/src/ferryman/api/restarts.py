@@ -7,7 +7,7 @@ from sqlalchemy import select
 
 from ferryman.api.pipelines import _assert_no_active_run, _one, _pipeline
 from ferryman.api.queued import cancel_queued
-from ferryman.checkpoints import since_move
+from ferryman.checkpoints import latest_checkpoint, since_move
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.enums import CancelCause, ReadStrategy, RunStatus
@@ -40,15 +40,12 @@ def restart_points(db, tenant_id, pipeline_id) -> list[dict]:
         return []
     cursor_column = _cursor_column(row)
     runs = db.execute(
-        select(PipelineRun.id, PipelineRun.completed_at, PipelineRun.checkpoint_data)
-        .where(
-            PipelineRun.pipeline_id == row.id,
+        latest_checkpoint(
+            row.id,
+            row.moved_at,
             PipelineRun.status == RunStatus.SUCCEEDED,
-            PipelineRun.checkpoint_data.is_not(None),
-            since_move(row.moved_at),
-        )
-        .order_by(PipelineRun.queued_at.desc(), PipelineRun.id.desc())
-        .limit(_SCANNED)
+            columns=(PipelineRun.id, PipelineRun.completed_at, PipelineRun.checkpoint_data),
+        ).limit(_SCANNED)
     )
     # Only runs that stored the watermark as the latest checkpoint did: a restart copies the value
     # as stored, and a cursor column whose type has changed (bigint to numeric leaves 41, then

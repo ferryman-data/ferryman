@@ -57,6 +57,7 @@ from ferryman.enums import (
     WriteMode,
 )
 from ferryman.errors import PipelineConfigError
+from ferryman.latest import latest_of_each
 from ferryman.run_limits import holding
 from ferryman.scheduler.evaluator import upcoming_run
 from ferryman.scheduler.times import same_schedule
@@ -392,14 +393,7 @@ def _latest_runs(session, pipeline_ids) -> dict:
     # One index probe per pipeline (ix_pipeline_runs_pipeline_queued), as the scheduler and
     # retention read it. Ranking every run of every pipeline read the whole run history on each
     # call, and the Pipelines page polls this (#273).
-    newest = (
-        select(PipelineRun.id)
-        .where(PipelineRun.pipeline_id == Pipeline.id)
-        .order_by(PipelineRun.queued_at.desc(), PipelineRun.id.desc())
-        .limit(1)
-        .correlate(Pipeline)
-        .scalar_subquery()
-    )
+    newest = latest_of_each(PipelineRun, PipelineRun.pipeline_id, Pipeline)
     rows = session.scalars(
         select(PipelineRun).where(PipelineRun.id.in_(select(newest).where(Pipeline.id.in_(list(pipeline_ids)))))
     )

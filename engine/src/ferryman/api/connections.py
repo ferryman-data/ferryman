@@ -24,7 +24,7 @@ from ferryman.api.places import (
 )
 from ferryman.api.principal import API_KEY, Principal
 from ferryman.api.queued import cancel_queued
-from ferryman.checkpoints import since_move
+from ferryman.checkpoints import latest_checkpoint
 from ferryman.connection_state import pipeline_is_held
 from ferryman.connectors.base import FAILED, PASSED, BaseSource, close_quietly
 from ferryman.connectors.registry import get_registry
@@ -1101,14 +1101,5 @@ def _saved_discovery(session, tenant_id, conn_id, stream, pipeline_id) -> dict |
     pipeline = session.scalar(select(Pipeline).where(Pipeline.id == pipeline_id, Pipeline.tenant_id == tenant_id))
     if pipeline is None or pipeline.source_config_id != conn_id or pipeline.stream != stream:
         raise HTTPException(status_code=400, detail="That pipeline doesn't read this stream")
-    checkpoint = session.scalar(
-        select(PipelineRun.checkpoint_data)
-        .where(
-            PipelineRun.pipeline_id == pipeline_id,
-            PipelineRun.checkpoint_data.is_not(None),
-            since_move(pipeline.moved_at),
-        )
-        .order_by(PipelineRun.queued_at.desc(), PipelineRun.id.desc())
-        .limit(1)
-    )
+    checkpoint = session.scalar(latest_checkpoint(pipeline_id, pipeline.moved_at))
     return (checkpoint or {}).get("discovery")
