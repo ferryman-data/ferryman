@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -836,6 +836,34 @@ def test_steps_side_by_side_share_how_the_run_ended_once_their_attempts_are_purg
     assert [step["status"] for step in steps] == ["FAILED", "FAILED", "NOT_RUN"]
 
 
+def test_a_step_that_never_started_beside_the_one_that_failed_is_not_run(client, user, seeded, api_engine):
+    login(client, user)
+    job = _create(client, seeded, steps=[*_beside(seeded)[:2], _sql(seeded)])
+    second = uuid.UUID(job["steps"][1]["pipeline_id"])
+    with Session(api_engine) as s:
+        s.get(Pipeline, second).status = PipelineStatus.PAUSED
+        s.get(Pipeline, uuid.UUID(job["steps"][0]["pipeline_id"])).max_retries = 0
+        s.commit()
+    run = client.post(f"/jobs/{job['id']}/runs").json()
+    with Session(api_engine) as s:
+        first = s.scalars(sa.select(PipelineRun).where(PipelineRun.job_run_id == uuid.UUID(run["id"]))).one()
+        first.status, first.completed_at, first.error_message = RunStatus.FAILED, datetime.now(timezone.utc), "boom"
+        s.commit()
+        jobs.advance(s, uuid.UUID(run["id"]))
+        s.commit()
+
+    ended = client.get(f"/job-runs/{run['id']}").json()
+    assert ended["status"] == "FAILED"
+    assert [step["status"] for step in ended["steps"]] == ["FAILED", "NOT_RUN", "NOT_RUN"]
+    assert ended["steps"][1]["attempts"] == []
+
+    with Session(api_engine) as s:
+        s.execute(sa.delete(PipelineRun).where(PipelineRun.job_run_id == uuid.UUID(run["id"])))
+        s.commit()
+    purged = client.get(f"/job-runs/{run['id']}").json()["steps"]
+    assert [step["status"] for step in purged] == ["FAILED", "NOT_RUN", "NOT_RUN"]
+
+
 def test_run_now_is_refused_while_a_job_is_about_to_run_the_pipeline(client, user, seeded):
     login(client, user)
     job = _create(client, seeded)
@@ -1179,3 +1207,48 @@ def test_a_jobs_page_gets_where_its_pipelines_read_and_write_and_its_latest_runs
     page = client.get(f"/jobs/{job['id']}").json()
     assert [(r["id"], r["status"]) for r in page["recent_runs"]] == [(run["id"], "CANCELED")]
     assert page["failing_since"] is None
+
+
+def test_a_step_keeps_how_it_ended_when_only_its_failed_attempt_is_purged(client, user, seeded, api_engine):
+    # Retention keeps a capped step's earlier successful part for its checkpoint, and can purge
+    # the part that failed after it: what is left of the attempts then says Succeeded.
+    login(client, user)
+    job = _create(client, seeded, steps=[*_beside(seeded)[:2], _sql(seeded)])
+    first_id = uuid.UUID(job["steps"][0]["pipeline_id"])
+    with Session(api_engine) as s:
+        s.get(Pipeline, first_id).max_retries = 0
+        s.get(Pipeline, uuid.UUID(job["steps"][1]["pipeline_id"])).max_retries = 0
+        s.commit()
+    run = client.post(f"/jobs/{job['id']}/runs").json()
+    run_id = uuid.UUID(run["id"])
+    now = datetime.now(timezone.utc)
+    with Session(api_engine) as s:
+        for attempt in s.scalars(sa.select(PipelineRun).where(PipelineRun.job_run_id == run_id)):
+            if attempt.pipeline_id == first_id:
+                attempt.status, attempt.completed_at, attempt.error_message = RunStatus.FAILED, now, "boom"
+                earlier = PipelineRun(
+                    id=uuid.uuid4(),
+                    tenant_id=attempt.tenant_id,
+                    pipeline_id=first_id,
+                    job_run_id=run_id,
+                    status=RunStatus.SUCCEEDED,
+                    attempt=1,
+                    queued_at=now - timedelta(minutes=5),
+                    completed_at=now - timedelta(minutes=4),
+                )
+                failed = attempt.id
+            else:
+                attempt.status, attempt.completed_at = RunStatus.SUCCEEDED, now
+        s.add(earlier)
+        s.commit()
+        jobs.advance(s, run_id)
+        s.commit()
+
+    def statuses():
+        return [step["status"] for step in client.get(f"/job-runs/{run['id']}").json()["steps"]]
+
+    assert statuses() == ["FAILED", "SUCCEEDED", "NOT_RUN"]
+    with Session(api_engine) as s:
+        s.execute(sa.delete(PipelineRun).where(PipelineRun.id == failed))
+        s.commit()
+    assert statuses() == ["FAILED", "SUCCEEDED", "NOT_RUN"]

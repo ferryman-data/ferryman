@@ -32,6 +32,13 @@ describe('RequirePermission', () => {
     expect(screen.getByText('MEMBER')).toBeInTheDocument()
   })
 
+  it('names a custom role, never its id', () => {
+    signInAs(['runs:view'], { role: '0b0e6a1c-4a55-4c7e-9a43-0f3f1f7a2b11', role_name: 'Viewer' })
+    renderGuard('audit:view')
+    expect(screen.getByText('Viewer')).toHaveClass('tag', 'word')
+    expect(screen.queryByText(/0b0e6a1c/)).toBeNull()
+  })
+
   it('goes by the permission, not the role name', () => {
     signInAs(['users:view'])
     renderGuard('users:view')

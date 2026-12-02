@@ -135,6 +135,16 @@ describe('PipelineActions — disable', () => {
     expect(screen.getByRole('button', { name: 'Enable Demo' })).toBeTruthy()
   })
 
+  it('blocks Delete on a step of a job, and says which job', () => {
+    const step = pipeline({ job: { id: 'j1', name: 'nightly' } })
+    render(withToasts(<PipelineActions pipeline={step} onChanged={() => {}} />))
+    const remove = screen.getByRole('button', { name: 'Delete Demo' })
+    expect(remove).toHaveAttribute('aria-disabled', 'true')
+    expect(remove).toHaveAccessibleDescription('A step of the job nightly: take it out of the job first')
+    fireEvent.click(remove)
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
   it('blocks Run now while a connection holds the pipeline, and says which', () => {
     const held = pipeline({ held_by: { connection_id: 'c1', connection_name: 'Orders DB', state: 'PAUSED' } })
     render(withToasts(<PipelineActions pipeline={held} onChanged={() => {}} />))

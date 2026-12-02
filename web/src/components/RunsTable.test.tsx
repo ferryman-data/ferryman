@@ -148,9 +148,13 @@ describe('RunsTable', () => {
     expect(cell).toHaveTextContent(/queued, not started yet$/)
   })
 
-  it('says a finished run never started, where a queued one has not started yet', () => {
-    render(<RunsTable runs={[run({ status: 'FAILED', started_at: null })]} />)
+  it('says a canceled run never started, and one that failed before reading that it ended there', () => {
+    const { unmount } = render(<RunsTable runs={[run({ status: 'CANCELED', started_at: null })]} />)
     expect(screen.getAllByRole('cell')[1]).toHaveTextContent(/queued, never started$/)
+    unmount()
+    // A run gets its start when it begins reading: one that failed while connecting has none.
+    render(<RunsTable runs={[run({ status: 'FAILED', started_at: null })]} />)
+    expect(screen.getAllByRole('cell')[1]).toHaveTextContent(/queued, ended before it began reading$/)
   })
 
   it('labels only the phases the run reached', () => {

@@ -23,12 +23,23 @@ export function stepStatusClass(status: string): string {
 }
 
 export function stepStatusLabel(status: string): string {
-  if (status === 'PENDING') return 'Waiting'
+  // Still ahead of the run. Never "Waiting": that is a step held until a person acts.
+  if (status === 'PENDING') return 'Not started'
   if (status === 'NOT_RUN') return 'Not run'
   if (status === 'SKIPPED') return 'Left out'
   if (status === 'CONFIG_ERROR') return 'Error'
   const s = status.replace(/_/g, ' ').toLowerCase()
   return s.charAt(0).toUpperCase() + s.slice(1)
+}
+
+// A step's badge, in a job run's flow and its list of steps alike: Waiting while only a person
+// can start it (`waiting_on`), whatever its status says, else its status.
+export function stepPill(step: { status: string; waiting_on?: string | null }): {
+  label: string
+  className: string
+} {
+  if (step.waiting_on) return { label: 'Waiting', className: 'pill waiting' }
+  return { label: stepStatusLabel(step.status), className: stepStatusClass(step.status) }
 }
 
 // A job run has four statuses, each a run status's color: RUNNING, SUCCEEDED, FAILED, CANCELED.
@@ -111,10 +122,38 @@ export function progressText(run: JobRun): string | null {
   const at = run.current_step - 1
   if (at >= run.steps.length) return `Step ${run.current_step} of ${run.steps.length}`
   const [first, end] = groupOf(run.steps, at)
-  const names = run.steps.slice(first, end).map(stepName).join(', ')
-  const of = `of ${run.steps.length}: ${names}`
-  if (end - first === 1) return `Step ${first + 1} ${of}`
-  return `Steps ${first + 1} ${end - first === 2 ? 'and' : 'to'} ${end} ${of}`
+  // A retry leaves out the steps of the group that had finished: the run is not on those.
+  const on = run.steps
+    .slice(first, end)
+    .map((step, i) => ({ step, n: first + i + 1 }))
+    .filter(({ step }) => step.status !== 'SKIPPED')
+  const of = `of ${run.steps.length}: ${on.map(({ step }) => stepName(step)).join(', ')}`
+  const ns = on.map(({ n }) => n)
+  if (ns.length <= 1) return `Step ${ns[0] ?? first + 1} ${of}`
+  if (ns.length === 2) return `Steps ${ns[0]} and ${ns[1]} ${of}`
+  if (ns[ns.length - 1] - ns[0] === ns.length - 1) return `Steps ${ns[0]} to ${ns[ns.length - 1]} ${of}`
+  return `Steps ${ns.slice(0, -1).join(', ')} and ${ns[ns.length - 1]} ${of}`
+}
+
+// The first step a run took, from 1: past `start_step` when a retry left out the steps of that
+// group that had finished.
+export function firstRunStep(run: Pick<JobRun, 'steps' | 'start_step'>): number {
+  const at = run.steps.findIndex((s) => s.status !== 'SKIPPED')
+  return at < 0 ? (run.start_step ?? 1) : at + 1
+}
+
+// What a retry of a run would do, by the group it stopped at (`retry_step` is its first step).
+// Which steps had finished is the server's to say (a capped step that still owes a part shows as
+// succeeded, and a run canceled just after a step succeeded stopped at that step), so the retry
+// is described, a step alone included, never worked out from the steps' statuses.
+export function retryText(run: Pick<JobRun, 'steps' | 'retry_step'>): string {
+  const [first, end] = groupOf(run.steps, Math.min((run.retry_step ?? 1) - 1, run.steps.length - 1))
+  const before = first > 0
+  const after = end < run.steps.length
+  if (end - first === 1)
+    return `It picks up at step ${first + 1}, which runs again unless it had finished${after ? ', then runs the steps after it' : ''}.${before ? ' The steps before it are left out.' : ''}`
+  const group = `steps ${first + 1} ${end - first === 2 ? 'and' : 'to'} ${end}`
+  return `It picks up at ${group}, which run side by side: those that had not finished run again${after ? ', then the steps after them' : ''}. Those that had${before ? ', and the steps before them,' : ''} are left out.`
 }
 
 // A job's stored steps as a save sends them back.

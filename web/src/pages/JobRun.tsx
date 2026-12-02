@@ -14,7 +14,7 @@ import Notice from '../components/Notice'
 import PageState from '../components/PageState'
 import { loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
-import { jobRunActive, jobRunStatus, progressText, stepName } from '../lib/jobs'
+import { firstRunStep, jobRunActive, jobRunStatus, progressText, retryText, stepName } from '../lib/jobs'
 import { useLatestRequest } from '../lib/latest'
 import { exactWhen, formatBetween, relativeTime, shortWhen } from '../lib/runs'
 import { usePolling } from '../lib/usePolling'
@@ -112,7 +112,7 @@ function JobRunPage({ jobId, runId }: { jobId: string | undefined; runId: string
   const shown = jobRunStatus(run)
   const active = jobRunActive(run)
   const stoppedAt = run.steps.findIndex((s) => s.status === 'FAILED' || s.status === 'CONFIG_ERROR')
-  const began = run.start_step ?? 1
+  const began = firstRunStep(run)
   // A run from a step leaves steps out, so what succeeded is counted, never the run's length.
   const done = run.steps.filter((s) => s.status === 'SUCCEEDED').length
   return (
@@ -166,8 +166,8 @@ function JobRunPage({ jobId, runId }: { jobId: string | undefined; runId: string
       )}
       {run.can_retry && (
         <Notice tone="info" title="This run can be retried from where it stopped">
-          A retry is a new run of the job as it is now: fix the step first if it needs fixing. It begins at
-          step {run.retry_step ?? 1} and leaves out the steps before it, and any beside it that had finished.
+          A retry is a new run of the job as it is now: fix the step first if it needs fixing.{' '}
+          {retryText(run)}
         </Notice>
       )}
 

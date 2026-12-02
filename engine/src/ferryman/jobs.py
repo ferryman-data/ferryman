@@ -243,6 +243,8 @@ class _Ended:
 
 _WAIT = "wait"
 _DONE = "done"
+# A step its job run ended without starting: held, beside the step that ended it.
+NOT_RUN = "NOT_RUN"
 
 
 @dataclass(frozen=True)
@@ -301,7 +303,12 @@ def advance(session: Session, run_id: uuid.UUID, waiting_alert_seconds: int = 0)
             # The alert's step: the first that failed, which is what its text starts with.
             failed = [index for index, outcome in ended if outcome.status == JobRunStatus.FAILED]
             together = _together([outcome for _, outcome in ended])
-            _finish(session, run, together, position, step=(failed or [ended[0][0]])[0])
+            came_to = {
+                str(index): _came_to(session, run, index, steps[index], outcome)
+                for index, outcome in outcomes
+                if index not in left_out
+            }
+            _finish(session, run, together, position, step=(failed or [ended[0][0]])[0], came_to=came_to)
             return
         position = group.stop
     if position >= len(steps):
@@ -314,6 +321,22 @@ def advance(session: Session, run_id: uuid.UUID, waiting_alert_seconds: int = 0)
             .values(position=position)
             .execution_options(synchronize_session=False)
         )
+
+
+def _came_to(session: Session, run: JobRun, index: int, step: dict, outcome) -> str:
+    # What a step shows once its job run has ended: its latest attempt's own status, read after
+    # the held steps' queued attempts were canceled, so the record says what the attempts say
+    # until they are purged (CONFIG_ERROR, never the job run's FAILED; a held step's canceled
+    # retry, never NOT_RUN). Only a step with no attempt goes by how the tick read it.
+    if step["kind"] == JobStepKind.PIPELINE.value:
+        last: PipelineRun | SqlStepRun | None = _latest_pipeline_run(session, run.id, uuid.UUID(step["pipeline_id"]))
+    else:
+        last = _latest_sql_run(session, run.id, index)
+    if last is not None:
+        return last.status.value
+    if isinstance(outcome, _Ended):
+        return outcome.status.value
+    return RunStatus.SUCCEEDED.value if outcome == _DONE else NOT_RUN
 
 
 def _note_waiting(session: Session, run: JobRun, held: list, alert_seconds: int, fresh: bool = False) -> None:
@@ -627,14 +650,28 @@ def _insert_sql_run(
     session.flush()
 
 
-def _finish(session: Session, run: JobRun, ended: _Ended, position: int, step: int | None = None) -> bool:
+def _finish(
+    session: Session,
+    run: JobRun,
+    ended: _Ended,
+    position: int,
+    step: int | None = None,
+    came_to: dict[str, str] | None = None,
+) -> bool:
     # `position` is where the job run stops, its group's first step; `step` the step that ended
-    # it, for the alert, when that is another of the group.
+    # it, for the alert, when that is another of the group; `came_to` how each step of that group
+    # came out (JobRun.ended_steps).
     now = datetime.now(timezone.utc)
     finished = session.execute(
         sa.update(JobRun)
         .where(JobRun.id == run.id, JobRun.status == JobRunStatus.RUNNING)
-        .values(status=ended.status, position=position, completed_at=now, error_message=ended.message or None)
+        .values(
+            status=ended.status,
+            position=position,
+            completed_at=now,
+            error_message=ended.message or None,
+            ended_steps=came_to,
+        )
         .execution_options(synchronize_session=False)
     )
     if rows_changed(finished) != 1:

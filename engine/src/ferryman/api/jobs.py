@@ -590,11 +590,15 @@ def _step_status(run, index: int, attempts: list[dict]) -> str:
     # Not this run's: before the step a person had it start from, or done in the run it retries.
     if index < run.start_position or index in (run.skipped or ()):
         return "SKIPPED"
+    # A step of the group the run ended on is as the run recorded it (ended_steps): retention can
+    # keep an earlier attempt of a capped step for its checkpoint and purge the one that failed.
+    if run.ended_steps and str(index) in run.ended_steps:
+        return run.ended_steps[str(index)]
     if attempts:
         return attempts[-1]["status"]
-    # Its attempts were purged with the pipeline's old runs (retention.purge_runs), so the job
-    # run's own row says how it went: past it, or ended on it. Of steps that ran side by side
-    # the row doesn't say which one ended it, so each without attempts shows how the run ended.
+    # It has none: they were purged with the pipeline's old runs (retention.purge_runs), or it
+    # never started. The job run's own row says how it went: past it, or, with no record (a
+    # person's cancel, a run from before the record), how the run ended.
     if index < run.position:
         return "SUCCEEDED"
     if index in jobs.group_at(run.steps, run.position) and run.status in (JobRunStatus.FAILED, JobRunStatus.CANCELED):

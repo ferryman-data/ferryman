@@ -144,6 +144,11 @@ export default function PipelineActions({ pipeline, onChanged, onDeleted, labele
             label={`Delete ${pipeline.name}`}
             title="Delete pipeline"
             disabled={busy}
+            // A job's step: said on the button, which then opens nothing. The server refuses it
+            // too (api/pipelines.py).
+            reason={
+              pipeline.job ? `A step of the job ${pipeline.job.name}: take it out of the job first` : null
+            }
             onClick={() => {
               setDropTable(false)
               setModalError(null)

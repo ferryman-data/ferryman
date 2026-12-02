@@ -843,7 +843,10 @@ describe('Wizard file settings', () => {
     await screen.findByRole('heading', { name: 'Behavior' })
     await waitFor(() => expect(nextButton().disabled).toBe(false))
     fireEvent.click(nextButton())
-    fireEvent.click(await screen.findByText('Create pipeline'))
+    expect(
+      await screen.findByText('File format: Parquet · Find new files by: Listing the folder'),
+    ).toBeInTheDocument()
+    fireEvent.click(screen.getByText('Create pipeline'))
     await waitFor(() => expect(create).toHaveBeenCalled())
     expect(create.mock.calls[0][0].read_config).toEqual({
       options: { file_format: 'parquet', file_discovery: 'listing' },
@@ -885,6 +888,7 @@ describe('Wizard file settings', () => {
     await screen.findByRole('heading', { name: 'Route' })
     await choose('Source connection', 'blob-src (Azure Blob Storage)')
     const field = await screen.findByRole('combobox', { name: 'Folder' })
+    expect(screen.getByText('Pick a folder.')).toBeInTheDocument()
     expect(streams.mock.calls.length).toBe(before)
     expect(folders).not.toHaveBeenCalled()
 

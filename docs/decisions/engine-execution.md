@@ -442,3 +442,14 @@ A functionality review of Jobs at 0.52.0 found three engine faults by reading th
 - **Considered:** raising the failure alert early and leaving the run open. It would make two alerts for one incident possible (the failure, then the wait) and leave the schedule blocked on a run already known to have failed.
 - **Retry from failed step** starts at the group and leaves out the steps that had finished, so the held step is part of the new run, and is refused while its connection still holds the job.
 - **Tested** on SQLite (`tests/test_jobs.py`): the three new tests fail without the change. Not run against a real stack with workers.
+
+## A job run keeps how each step of its last group came out (2026-12-01)
+
+- **Found** by the review of the SPA on a running stack: a job run that ended because one step failed while the step beside it was held (its pipeline paused) showed both as Failed. The held step had no attempts, and `api/jobs._step_status` gave every step without attempts in the ending group the run's own status. The same happened to any step of that group once retention purged its attempts. The engine knew which step ended the run (`jobs.advance`) and did not store it.
+- **The rule now:** when `advance` ends a run on a group, `_finish` writes `job_runs.ended_steps` in the same `UPDATE` as the terminal status: each step of the group by its index, as its last run status, or `NOT_RUN` for one that was held and never started. Steps the run left out (`skipped`) are not in it. The API reads it for a step with no attempts before falling back to the run's status.
+- **NULL** on a run that succeeded (every step is SUCCEEDED by position), one a person canceled (`cancel_run` does not go through `advance`'s outcomes; its steps without attempts still show the run's status, as before), and every run from before migration `0054`. Old runs are not backfilled: what they would need was never stored.
+- **The record is each step's latest attempt's own status** (`_came_to`), read after the held steps' queued attempts are canceled, and only for a step with no attempt how the tick read it. From Copilot's review of #576: recording the job run's view made retention change what a step showed, Error (`CONFIG_ERROR`) to Failed, and a held step's canceled retry to Not run.
+- **The API shows the record before the attempts** for the steps it names (from the same review): retention keeps a capped step's earlier successful part for its checkpoint and can purge the part that failed after it, and the attempts left then said Succeeded.
+- **Considered:** an attempt row for a held step (it never ran, so a run row would be a lie on the Runs page), and working it out in the API from the pipeline's status now (it changes after the run ends).
+- **Tested** on SQLite (`tests/test_jobs.py`, `tests/api/test_jobs.py`, before and after the attempts are purged), and by hand on a stack from the working tree.
+

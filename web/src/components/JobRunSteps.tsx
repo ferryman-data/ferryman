@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom'
 import type { JobRun, JobRunStep } from '../api/client'
 import { useCan } from '../auth/permissions'
-import { besideText, stepName, stepStatusClass, stepStatusLabel } from '../lib/jobs'
+import { besideText, stepName, stepPill, stepStatusLabel } from '../lib/jobs'
 import { exactWhen, formatBetween, relativeTime } from '../lib/runs'
 import { placeText } from '../lib/target'
 
@@ -12,7 +12,15 @@ export default function JobRunSteps({ run, labelledBy }: { run: JobRun; labelled
   return (
     <ol className="job-steps" aria-labelledby={labelledBy}>
       {run.steps.map((step, i) => (
-        <RunStep key={i} n={i + 1} runId={run.id} step={step} beside={besideText(run.steps, i)} />
+        <RunStep
+          key={i}
+          n={i + 1}
+          runId={run.id}
+          step={step}
+          beside={besideText(run.steps, i)}
+          // Left out of the group a retry began at: it had finished in the run retried.
+          finishedBefore={i + 1 >= (run.start_step ?? 1)}
+        />
       ))}
     </ol>
   )
@@ -25,11 +33,13 @@ function RunStep({
   runId,
   step,
   beside,
+  finishedBefore,
 }: {
   n: number
   runId: string
   step: JobRunStep
   beside: string | null
+  finishedBefore: boolean
 }) {
   const can = useCan()
   return (
@@ -39,7 +49,7 @@ function RunStep({
       </span>
       <div className="job-step-body">
         <div className="job-step-head">
-          <span className={stepStatusClass(step.status)}>{stepStatusLabel(step.status)}</span>
+          <span className={stepPill(step).className}>{stepPill(step).label}</span>
           <span className="tag word">{step.kind === 'PIPELINE' ? 'Pipeline' : 'SQL'}</span>
           {step.kind === 'PIPELINE' && step.writes_to ? (
             <Link to={`/pipelines/${step.pipeline_id}`} className="link">
@@ -64,7 +74,11 @@ function RunStep({
           )}
         </div>
         {step.status === 'SKIPPED' && (
-          <span className="muted small">Not part of this run: it began at a later step.</span>
+          <span className="muted small">
+            {finishedBefore
+              ? 'Not part of this run: it had finished in the run this one retries.'
+              : 'Not part of this run: it began at a later step.'}
+          </span>
         )}
         {step.attempts.map((a) => (
           // A capped step's parts are each attempt 1, so its run is what tells them apart.

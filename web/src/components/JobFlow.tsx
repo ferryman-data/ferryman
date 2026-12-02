@@ -2,7 +2,7 @@ import { useMemo } from 'react'
 import { Link } from 'react-router-dom'
 import type { JobRunStep, JobStep } from '../api/client'
 import type { FlowLine } from '../lib/flowLayout'
-import { groupsOf, stepName, stepStatusClass, stepStatusLabel } from '../lib/jobs'
+import { groupsOf, stepName, stepPill } from '../lib/jobs'
 import { formatBetween, isActive, pipelineStatusClass, statusLabel } from '../lib/runs'
 import { placeText } from '../lib/target'
 import { PipelineIcon, SqlIcon } from './ActionIcons'
@@ -88,6 +88,8 @@ function FlowCard({ step }: { step: FlowStep }) {
   const running = moving(step)
   const ahead = step.status !== undefined && AHEAD.has(step.status)
   const name = stepName(step)
+  const pill =
+    step.status !== undefined ? stepPill({ status: step.status, waiting_on: step.waiting_on }) : null
   const meta =
     step.kind === 'SQL'
       ? `SQL on ${step.connection_name ?? 'a deleted connection'}`
@@ -95,12 +97,18 @@ function FlowCard({ step }: { step: FlowStep }) {
         ? `writes ${placeText(step.writes_to.namespace, step.writes_to.table, step.writes_to.separator)}`
         : 'Pipeline'
   const rowsText = (n: number) => `${n.toLocaleString('en-US')} ${n === 1 ? 'row' : 'rows'}`
-  const took = began ? formatBetween(began, last?.completed_at ?? new Date().toISOString()) : 'not started'
+  // "not started" only of an attempt that still may: one that ended with no start (it failed
+  // while connecting) has its status to say so.
+  const took = began
+    ? formatBetween(began, last?.completed_at ?? new Date().toISOString())
+    : last && isActive(last.status)
+      ? 'not started'
+      : null
   // The figures in words, for when the card cuts them.
   const figure = [
     ...(read != null ? [rowsText(read)] : []),
     ...(last?.rows_affected != null ? [rowsText(last.rows_affected)] : []),
-    took,
+    ...(took ? [took] : []),
   ].join(' · ')
   return (
     <div
@@ -117,11 +125,7 @@ function FlowCard({ step }: { step: FlowStep }) {
             <span className="flow-name">{name}</span>
           )}
         </FullText>
-        {step.status !== undefined && (
-          <span className={step.waiting_on ? 'pill waiting' : stepStatusClass(step.status)}>
-            {step.waiting_on ? 'Waiting' : stepStatusLabel(step.status)}
-          </span>
-        )}
+        {pill && <span className={pill.className}>{pill.label}</span>}
         {off && (
           <span className={pipelineStatusClass(step.pipeline_status ?? '')}>
             {statusLabel(step.pipeline_status ?? '')}
@@ -140,7 +144,7 @@ function FlowCard({ step }: { step: FlowStep }) {
             )}
           </span>
         </FullText>
-        {last && (last.started_at || last.rows_read != null || last.rows_affected != null) && (
+        {last && figure && (last.started_at || last.rows_read != null || last.rows_affected != null) && (
           <FullText text={figure}>
             <span className="flow-figure">
               {read != null && (

@@ -34,6 +34,9 @@ interface Props {
   // The columns copied when some are left out; null: every column, any added later too.
   copiedColumns: string[] | null
   // The destination's other choices in words (Snowflake's names: "Upper snake case").
+  // The source's read settings as chosen on Route, in the words the pipeline's page says them
+  // (a folder's file format, Files per run). Empty for a source with none.
+  readSettings: string
   targetSettings: { label: string; value: string }[]
   validation: ValidateResult | null
   validationWarning: string | null
@@ -131,6 +134,12 @@ export default function ScheduleStep(p: Props) {
               {p.copiedColumns ? p.copiedColumns.join(', ') : 'Every column, and any the source adds later'}
             </dd>
           </div>
+          {p.readSettings && (
+            <div>
+              <dt className="muted">Read settings</dt>
+              <dd>{p.readSettings}</dd>
+            </div>
+          )}
           {p.targetSettings.map((setting) => (
             <div key={setting.label}>
               <dt className="muted">{setting.label}</dt>
