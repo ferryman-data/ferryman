@@ -1,6 +1,5 @@
 import uuid
 from datetime import datetime, timedelta, timezone
-from unittest.mock import MagicMock
 
 import sqlalchemy as sa
 
@@ -8,10 +7,10 @@ from ferryman.connectors.base import BaseSource, SchemaChanges, SourceSchema, Wr
 from ferryman.db.models.connection import Connection
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
-from ferryman.db.models.run_claim import RunClaim
 from ferryman.enums import DeleteStrategy, PipelineStatus, ReadStrategy, RunStatus, ScheduleType, WriteMode
 from ferryman.records import Record
 from ferryman.worker.executor import RunExecutor
+from tests.made import claimed_run
 from tests.worker.conftest import fake_destination, fake_registry
 
 T0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -84,19 +83,7 @@ def _pipeline(session, tenant):
 
 
 def _run_once(session, pipeline, source, dst=None, queued_at=None):
-    run = PipelineRun(
-        id=uuid.uuid4(),
-        tenant_id=pipeline.tenant_id,
-        pipeline_id=pipeline.id,
-        status=RunStatus.CLAIMED,
-        queued_at=queued_at or datetime.now(timezone.utc),
-        worker_id="w0",
-        claim_token=uuid.uuid4(),
-    )
-    session.add(run)
-    session.commit()
-    session.add(RunClaim(run_id=run.id, worker_id="w0"))
-    session.commit()
+    run = claimed_run(session, pipeline, queued_at=queued_at)
     registry = fake_registry(source, dst)
     RunExecutor(session=session, registry=registry, worker_id="w0", batch_size=3).execute(run.id)
     session.refresh(run)
@@ -167,22 +154,8 @@ def test_the_place_waits_for_a_run_that_succeeds(session, tenant):
     _run_once(session, pipeline, source)
     failing = fake_destination()
     failing.merge_to_final.side_effect = ConnectionError("lost")
-    run = PipelineRun(
-        id=uuid.uuid4(),
-        tenant_id=pipeline.tenant_id,
-        pipeline_id=pipeline.id,
-        status=RunStatus.CLAIMED,
-        queued_at=datetime.now(timezone.utc) + timedelta(seconds=1),
-        worker_id="w0",
-        claim_token=uuid.uuid4(),
-    )
-    session.add(run)
-    session.commit()
-    session.add(RunClaim(run_id=run.id, worker_id="w0"))
-    session.commit()
-    registry = MagicMock()
-    registry.source_type.return_value = registry.get_source.return_value = source
-    registry.destination_type.return_value = registry.get_destination.return_value = failing
+    run = claimed_run(session, pipeline, queued_at=datetime.now(timezone.utc) + timedelta(seconds=1))
+    registry = fake_registry(source, failing)
     RunExecutor(session=session, registry=registry, worker_id="w0", batch_size=3).execute(run.id)
     session.refresh(run)
     assert run.status == RunStatus.FAILED
@@ -215,22 +188,8 @@ def test_a_run_that_fails_leaves_the_last_place_whole(session, tenant):
     first = _run_once(session, pipeline, source)
     failing = fake_destination()
     failing.merge_to_final.side_effect = ConnectionError("lost")
-    run = PipelineRun(
-        id=uuid.uuid4(),
-        tenant_id=pipeline.tenant_id,
-        pipeline_id=pipeline.id,
-        status=RunStatus.CLAIMED,
-        queued_at=datetime.now(timezone.utc) + timedelta(seconds=1),
-        worker_id="w0",
-        claim_token=uuid.uuid4(),
-    )
-    session.add(run)
-    session.commit()
-    session.add(RunClaim(run_id=run.id, worker_id="w0"))
-    session.commit()
-    registry = MagicMock()
-    registry.source_type.return_value = registry.get_source.return_value = source
-    registry.destination_type.return_value = registry.get_destination.return_value = failing
+    run = claimed_run(session, pipeline, queued_at=datetime.now(timezone.utc) + timedelta(seconds=1))
+    registry = fake_registry(source, failing)
     RunExecutor(session=session, registry=registry, worker_id="w0", batch_size=3).execute(run.id)
     session.refresh(first)
     assert first.checkpoint_data["discovery"] == PLACE_1
@@ -294,19 +253,7 @@ def test_a_run_that_loses_its_claim_leaves_the_last_place_whole(session, tenant)
     pipeline = _pipeline(session, tenant)
     source = _FindingSource([PLACE_1, PLACE_2])
     first = _run_once(session, pipeline, source)
-    run = PipelineRun(
-        id=uuid.uuid4(),
-        tenant_id=pipeline.tenant_id,
-        pipeline_id=pipeline.id,
-        status=RunStatus.CLAIMED,
-        queued_at=datetime.now(timezone.utc) + timedelta(seconds=1),
-        worker_id="w0",
-        claim_token=uuid.uuid4(),
-    )
-    session.add(run)
-    session.commit()
-    session.add(RunClaim(run_id=run.id, worker_id="w0"))
-    session.commit()
+    run = claimed_run(session, pipeline, queued_at=datetime.now(timezone.utc) + timedelta(seconds=1))
 
     def reclaimed(*_, **__):
         session.execute(sa.update(PipelineRun).where(PipelineRun.id == run.id).values(claim_token=uuid.uuid4()))
@@ -315,9 +262,7 @@ def test_a_run_that_loses_its_claim_leaves_the_last_place_whole(session, tenant)
 
     dst = fake_destination()
     dst.merge_to_final.side_effect = reclaimed
-    registry = MagicMock()
-    registry.source_type.return_value = registry.get_source.return_value = source
-    registry.destination_type.return_value = registry.get_destination.return_value = dst
+    registry = fake_registry(source, dst)
     RunExecutor(session=session, registry=registry, worker_id="w0", batch_size=3).execute(run.id)
     session.refresh(run)
     session.refresh(first)

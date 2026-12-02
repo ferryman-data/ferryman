@@ -16,7 +16,7 @@ from ferryman.connectors.destinations.azure_blob import AzureBlobDestination
 from ferryman.enums import DeleteStrategy, Operation, TypeChangePolicy, WriteMode
 from ferryman.errors import PipelineConfigError
 from ferryman.records import Record
-from tests.made import made_with
+from tests.made import claimed_run, made_with
 
 
 @pytest.fixture(autouse=True)
@@ -876,8 +876,6 @@ def test_a_postgres_table_lands_in_delta_and_reads_back_through_the_blob_source(
     from ferryman.connectors.sources.postgres import PostgresSource
     from ferryman.db.models.connection import Connection
     from ferryman.db.models.pipeline import Pipeline
-    from ferryman.db.models.pipeline_run import PipelineRun
-    from ferryman.db.models.run_claim import RunClaim
     from ferryman.enums import PipelineStatus, ReadStrategy, RunStatus, ScheduleType
     from ferryman.worker.executor import RunExecutor
 
@@ -929,19 +927,7 @@ def test_a_postgres_table_lands_in_delta_and_reads_back_through_the_blob_source(
     )
     session.add(pipeline)
     session.flush()
-    run = PipelineRun(
-        id=uuid.uuid4(),
-        tenant_id=tenant.id,
-        pipeline_id=pipeline.id,
-        status=RunStatus.CLAIMED,
-        claim_token=uuid.uuid4(),
-        queued_at=datetime.now(timezone.utc),
-        worker_id="w0",
-    )
-    session.add(run)
-    session.commit()
-    session.add(RunClaim(run_id=run.id, worker_id="w0"))
-    session.commit()
+    run = claimed_run(session, pipeline)
     registry = ConnectorRegistry()
     registry.register_source(PostgresSource)
     registry.register_destination(AzureBlobDestination)

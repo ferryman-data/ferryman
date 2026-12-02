@@ -19,6 +19,7 @@ from ferryman.connectors.sources.azure_sql import (
 )
 from ferryman.connectors.sqlserver import _build_connection_string
 from ferryman.enums import Operation, ReadStrategy
+from tests.made import claimed_run
 from tests.reads import read_of
 
 
@@ -1429,7 +1430,6 @@ def test_change_tracking_needs_the_source_user_to_see_the_changes(ct_config):
 # #192: SQL Server change tracking through the worker into Postgres, deletes marked.
 def test_change_tracking_soft_deletes_through_a_run(ct_config, pg_config, session, tenant):
     import uuid
-    from datetime import datetime, timezone
 
     import psycopg2
 
@@ -1437,8 +1437,6 @@ def test_change_tracking_soft_deletes_through_a_run(ct_config, pg_config, sessio
     from ferryman.connectors.registry import ConnectorRegistry
     from ferryman.db.models.connection import Connection
     from ferryman.db.models.pipeline import Pipeline
-    from ferryman.db.models.pipeline_run import PipelineRun
-    from ferryman.db.models.run_claim import RunClaim
     from ferryman.enums import DeleteStrategy, PipelineStatus, RunStatus, ScheduleType, WriteMode
     from ferryman.worker.executor import RunExecutor
 
@@ -1478,19 +1476,7 @@ def test_change_tracking_soft_deletes_through_a_run(ct_config, pg_config, sessio
     executor = RunExecutor(session=session, registry=registry, worker_id="w0", batch_size=100)
 
     def _run():
-        run = PipelineRun(
-            id=uuid.uuid4(),
-            tenant_id=tenant.id,
-            pipeline_id=pipeline.id,
-            status=RunStatus.CLAIMED,
-            claim_token=uuid.uuid4(),
-            queued_at=datetime.now(timezone.utc),
-            worker_id="w0",
-        )
-        session.add(run)
-        session.commit()
-        session.add(RunClaim(run_id=run.id, worker_id="w0"))
-        session.commit()
+        run = claimed_run(session, pipeline)
         executor.execute(run.id)
         session.refresh(run)
         assert run.status == RunStatus.SUCCEEDED, run.error_message

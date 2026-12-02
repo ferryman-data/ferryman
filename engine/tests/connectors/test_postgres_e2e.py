@@ -21,6 +21,7 @@ from ferryman.enums import (
     WriteMode,
 )
 from ferryman.worker.executor import RunExecutor
+from tests.made import claimed_run
 
 
 def test_full_load_merge_end_to_end(pg_config, session, tenant):
@@ -66,19 +67,7 @@ def test_full_load_merge_end_to_end(pg_config, session, tenant):
     )
     session.add(pipeline)
     session.flush()
-    run = PipelineRun(
-        id=uuid.uuid4(),
-        tenant_id=tenant.id,
-        pipeline_id=pipeline.id,
-        status=RunStatus.CLAIMED,
-        claim_token=uuid.uuid4(),
-        queued_at=datetime.now(timezone.utc),
-        worker_id="w0",
-    )
-    session.add(run)
-    session.commit()
-    session.add(RunClaim(run_id=run.id, worker_id="w0"))
-    session.commit()
+    run = claimed_run(session, pipeline)
 
     registry = ConnectorRegistry()
     registry.register_source(PostgresSource)
@@ -142,19 +131,7 @@ def test_a_successful_run_leaves_no_staging_table_end_to_end(pg_config, session,
     )
     session.add(pipeline)
     session.flush()
-    run = PipelineRun(
-        id=uuid.uuid4(),
-        tenant_id=tenant.id,
-        pipeline_id=pipeline.id,
-        status=RunStatus.CLAIMED,
-        claim_token=uuid.uuid4(),
-        queued_at=datetime.now(timezone.utc),
-        worker_id="w0",
-    )
-    session.add(run)
-    session.commit()
-    session.add(RunClaim(run_id=run.id, worker_id="w0"))
-    session.commit()
+    run = claimed_run(session, pipeline)
     registry = ConnectorRegistry()
     registry.register_source(PostgresSource)
     registry.register_destination(PostgresDestination)
@@ -223,19 +200,7 @@ def test_incremental_two_run_merge_end_to_end(pg_config, session, tenant):
     executor = RunExecutor(session=session, registry=registry, worker_id="w0", batch_size=100)
 
     def _run():
-        run = PipelineRun(
-            id=uuid.uuid4(),
-            tenant_id=tenant.id,
-            pipeline_id=pipeline.id,
-            status=RunStatus.CLAIMED,
-            claim_token=uuid.uuid4(),
-            queued_at=datetime.now(timezone.utc),
-            worker_id="w0",
-        )
-        session.add(run)
-        session.commit()
-        session.add(RunClaim(run_id=run.id, worker_id="w0"))
-        session.commit()
+        run = claimed_run(session, pipeline)
         executor.execute(run.id)
         session.refresh(run)
         return run
@@ -312,19 +277,7 @@ def test_cdc_end_to_end(cdc_pg_config, session, tenant):
     executor = RunExecutor(session=session, registry=registry, worker_id="w0", batch_size=100)
 
     def _run():
-        run = PipelineRun(
-            id=uuid.uuid4(),
-            tenant_id=tenant.id,
-            pipeline_id=pipeline.id,
-            status=RunStatus.CLAIMED,
-            claim_token=uuid.uuid4(),
-            queued_at=datetime.now(timezone.utc),
-            worker_id="w0",
-        )
-        session.add(run)
-        session.commit()
-        session.add(RunClaim(run_id=run.id, worker_id="w0"))
-        session.commit()
+        run = claimed_run(session, pipeline)
         executor.execute(run.id)
         session.refresh(run)
         return run
@@ -407,19 +360,7 @@ def test_cdc_soft_delete_end_to_end(cdc_pg_config, session, tenant):
     executor = RunExecutor(session=session, registry=registry, worker_id="w0", batch_size=100)
 
     def _run():
-        run = PipelineRun(
-            id=uuid.uuid4(),
-            tenant_id=tenant.id,
-            pipeline_id=pipeline.id,
-            status=RunStatus.CLAIMED,
-            claim_token=uuid.uuid4(),
-            queued_at=datetime.now(timezone.utc),
-            worker_id="w0",
-        )
-        session.add(run)
-        session.commit()
-        session.add(RunClaim(run_id=run.id, worker_id="w0"))
-        session.commit()
+        run = claimed_run(session, pipeline)
         executor.execute(run.id)
         session.refresh(run)
         assert run.status == RunStatus.SUCCEEDED, run.error_message
@@ -500,19 +441,7 @@ def test_array_types_through_discover_end_to_end(pg_config, session, tenant):
     )
     session.add(pipeline)
     session.flush()
-    run = PipelineRun(
-        id=uuid.uuid4(),
-        tenant_id=tenant.id,
-        pipeline_id=pipeline.id,
-        status=RunStatus.CLAIMED,
-        claim_token=uuid.uuid4(),
-        queued_at=datetime.now(timezone.utc),
-        worker_id="w0",
-    )
-    session.add(run)
-    session.commit()
-    session.add(RunClaim(run_id=run.id, worker_id="w0"))
-    session.commit()
+    run = claimed_run(session, pipeline)
 
     registry = ConnectorRegistry()
     registry.register_source(PostgresSource)
@@ -600,19 +529,7 @@ def test_cdc_bootstrap_backfills_existing_rows_end_to_end(cdc_pg_config, session
     executor = RunExecutor(session=session, registry=registry, worker_id="w0", batch_size=100)
 
     def _run():
-        run = PipelineRun(
-            id=uuid.uuid4(),
-            tenant_id=tenant.id,
-            pipeline_id=pipeline.id,
-            status=RunStatus.CLAIMED,
-            claim_token=uuid.uuid4(),
-            queued_at=datetime.now(timezone.utc),
-            worker_id="w0",
-        )
-        session.add(run)
-        session.commit()
-        session.add(RunClaim(run_id=run.id, worker_id="w0"))
-        session.commit()
+        run = claimed_run(session, pipeline)
         executor.execute(run.id)
         session.refresh(run)
         return run
@@ -688,19 +605,7 @@ def test_cdc_recovers_from_a_lost_slot_end_to_end(cdc_pg_config, session, tenant
     executor = RunExecutor(session=session, registry=registry, worker_id="w0", batch_size=100)
 
     def _run():
-        run = PipelineRun(
-            id=uuid.uuid4(),
-            tenant_id=tenant.id,
-            pipeline_id=pipeline.id,
-            status=RunStatus.CLAIMED,
-            claim_token=uuid.uuid4(),
-            queued_at=datetime.now(timezone.utc),
-            worker_id="w0",
-        )
-        session.add(run)
-        session.commit()
-        session.add(RunClaim(run_id=run.id, worker_id="w0"))
-        session.commit()
+        run = claimed_run(session, pipeline)
         executor.execute(run.id)
         session.refresh(run)
         assert run.status == RunStatus.SUCCEEDED, run.error_message
@@ -779,19 +684,7 @@ def test_cdc_update_keeps_unchanged_toasted_columns_end_to_end(cdc_pg_config, se
     executor = RunExecutor(session=session, registry=registry, worker_id="w0", batch_size=100)
 
     def _run():
-        run = PipelineRun(
-            id=uuid.uuid4(),
-            tenant_id=tenant.id,
-            pipeline_id=pipeline.id,
-            status=RunStatus.CLAIMED,
-            claim_token=uuid.uuid4(),
-            queued_at=datetime.now(timezone.utc),
-            worker_id="w0",
-        )
-        session.add(run)
-        session.commit()
-        session.add(RunClaim(run_id=run.id, worker_id="w0"))
-        session.commit()
+        run = claimed_run(session, pipeline)
         executor.execute(run.id)
         session.refresh(run)
         assert run.status == RunStatus.SUCCEEDED, run.error_message
@@ -979,19 +872,7 @@ def test_cdc_numeric_values_keep_their_precision_end_to_end(cdc_pg_config, sessi
     executor = RunExecutor(session=session, registry=registry, worker_id="w0", batch_size=100)
 
     def _run():
-        run = PipelineRun(
-            id=uuid.uuid4(),
-            tenant_id=tenant.id,
-            pipeline_id=pipeline.id,
-            status=RunStatus.CLAIMED,
-            claim_token=uuid.uuid4(),
-            queued_at=datetime.now(timezone.utc),
-            worker_id="w0",
-        )
-        session.add(run)
-        session.commit()
-        session.add(RunClaim(run_id=run.id, worker_id="w0"))
-        session.commit()
+        run = claimed_run(session, pipeline)
         executor.execute(run.id)
         session.refresh(run)
         assert run.status == RunStatus.SUCCEEDED, run.error_message
@@ -1527,19 +1408,7 @@ def test_incremental_watermark_round_trips_end_to_end(
     executor = RunExecutor(session=session, registry=registry, worker_id="w0", batch_size=100)
 
     def _run():
-        run = PipelineRun(
-            id=uuid.uuid4(),
-            tenant_id=tenant.id,
-            pipeline_id=pipeline.id,
-            status=RunStatus.CLAIMED,
-            claim_token=uuid.uuid4(),
-            queued_at=datetime.now(timezone.utc),
-            worker_id="w0",
-        )
-        session.add(run)
-        session.commit()
-        session.add(RunClaim(run_id=run.id, worker_id="w0"))
-        session.commit()
+        run = claimed_run(session, pipeline)
         executor.execute(run.id)
         session.refresh(run)
         return run
@@ -1601,19 +1470,7 @@ def _run_pipeline(
     )
     session.add(pipeline)
     session.flush()
-    run = PipelineRun(
-        id=uuid.uuid4(),
-        tenant_id=tenant.id,
-        pipeline_id=pipeline.id,
-        status=RunStatus.CLAIMED,
-        claim_token=uuid.uuid4(),
-        queued_at=datetime.now(timezone.utc),
-        worker_id="w0",
-    )
-    session.add(run)
-    session.commit()
-    session.add(RunClaim(run_id=run.id, worker_id="w0"))
-    session.commit()
+    run = claimed_run(session, pipeline)
     registry = ConnectorRegistry()
     registry.register_source(PostgresSource)
     registry.register_destination(PostgresDestination)
