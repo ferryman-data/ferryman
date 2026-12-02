@@ -289,11 +289,11 @@ export function namedValues(
     { heading: 'This run', values: of(RUN_VALUES, (name) => `run.${name}`) },
     {
       heading: "The job's parameters",
-      none: defined.length === 0 ? 'None are defined yet: add them under Parameters.' : undefined,
+      none: defined.length === 0 ? 'None yet. Add them under Parameters.' : undefined,
       values: defined.map((p) => ({
         reference: `{{ params.${p.name} }}`,
         type: p.type,
-        what: 'a run may be given another value than its default',
+        what: 'can be changed for a single run',
       })),
     },
   ]
@@ -303,7 +303,11 @@ export function namedValues(
     const heading = `Step ${i + 1}: ${step.name || 'not named yet'} (${pipeline ? 'pipeline' : 'SQL'})`
     if (!step.name) groups.push({ heading, none: 'Give it a name first.', values: [] })
     else if (steps.filter((s) => s.name === step.name).length > 1)
-      groups.push({ heading, none: 'Another step has this name, so neither can be named.', values: [] })
+      groups.push({
+        heading,
+        none: "Another step has the same name, so this one's values can't be used.",
+        values: [],
+      })
     else
       groups.push({
         heading,
@@ -313,7 +317,7 @@ export function namedValues(
   if (first === 0)
     groups.push({
       heading: 'Earlier steps',
-      none: 'No step finishes before this one. A step can name values only of steps above it, never of one it runs beside.',
+      none: 'No steps finish before this one starts. A step can use values only from steps that run before it.',
       values: [],
     })
   return groups

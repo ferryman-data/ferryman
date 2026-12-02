@@ -306,7 +306,7 @@ describe('what a SQL step can name', () => {
       'Step 1: orders (pipeline)',
     ])
     const first = namedValues([{ kind: 'SQL', name: 'only' }], 0, [])
-    expect(first[1].none).toMatch(/None are defined yet/)
+    expect(first[1].none).toMatch(/None yet/)
     expect(first[2]).toMatchObject({ heading: 'Earlier steps', values: [] })
   })
 
@@ -318,7 +318,10 @@ describe('what a SQL step can name', () => {
       { kind: 'SQL', name: 'z' },
     ]
     const groups = namedValues(twice, 3, [])
-    expect(groups[2]).toMatchObject({ values: [], none: expect.stringMatching(/Another step has this name/) })
+    expect(groups[2]).toMatchObject({
+      values: [],
+      none: expect.stringMatching(/Another step has the same name/),
+    })
     expect(groups[4]).toMatchObject({ heading: 'Step 3: not named yet (SQL)', values: [] })
   })
 })

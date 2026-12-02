@@ -616,8 +616,8 @@ describe('The job form', () => {
       job({ parameters: [{ name: 'day', type: 'DATE', default: null }] }),
     )
     wrap(<JobEdit />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Values step 2 can name' }))
-    const dialog = screen.getByRole('dialog', { name: 'Values step 2 can name' })
+    fireEvent.click(await screen.findByRole('button', { name: 'Available parameters for step 2' }))
+    const dialog = screen.getByRole('dialog', { name: 'Available parameters for step 2' })
     expect(within(dialog).getByText('{{ run.id }}')).toBeInTheDocument()
     expect(within(dialog).getByText('{{ params.day }}')).toBeInTheDocument()
     expect(within(dialog).getByRole('heading', { name: 'Step 1: orders (pipeline)' })).toBeInTheDocument()

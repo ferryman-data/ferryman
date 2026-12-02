@@ -233,7 +233,7 @@ There are three kinds.
 
 A date and time must say its zone and is kept in UTC. A number holds up to 28 digits before the decimal point and 10 after. An empty default is NULL.
 
-- **What a step can name is listed on the form.** Under a SQL step's text, **Values it can name** opens every value that step can use, each written as you would type it.
+- **What a step can use is listed on the form.** Under a SQL step's text, **Available parameters** opens every value that step can use, each written as you would type it.
 - **Checked when the job is saved.** A name that isn't there (a parameter the job doesn't define, a step it doesn't have, a value that step doesn't produce) is refused with the step and the name. Only braces that begin with `run`, `params` or `steps` are read as a parameter; any others in your SQL are sent as they are.
 - **A value for one run.** **Run now** and **Run from step** ask for the job's parameters, each starting at its default, and the API's `POST /jobs/{id}/runs` takes them as `parameters`. A scheduled run has the defaults. A value that isn't one of its type is refused before the run starts.
 - **Who may do what.** Defining a job's parameters, or changing one's name, type or default, needs `jobs:sql`, as writing the SQL does. Giving a run other values needs only `jobs:operate`: whoever may run the job chooses which rows its SQL acts on, never what the SQL is. If that is too much for a parameter, write the value into the SQL instead.

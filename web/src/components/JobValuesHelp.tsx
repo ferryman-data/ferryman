@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { parameterTypeName, type NamedValues } from '../lib/jobs'
 import ConfirmDialog from './ConfirmDialog'
 
-// What a SQL step's text can name, behind a button under its SQL: the run's values, the job's
+// What a SQL step's text can use, behind the Available parameters button under its SQL: the run's values, the job's
 // parameters and each earlier step's, every one as it is typed. A list this long has no room in
 // a line of help.
 export default function JobValuesHelp({ n, groups }: { n: number; groups: NamedValues[] }) {
@@ -13,16 +13,15 @@ export default function JobValuesHelp({ n, groups }: { n: number; groups: NamedV
         type="button"
         className="btn-ghost"
         aria-haspopup="dialog"
-        aria-label={`Values step ${n} can name`}
+        aria-label={`Available parameters for step ${n}`}
         onClick={() => setOpen(true)}
       >
-        Values it can name
+        Available parameters
       </button>
       {open && (
-        <ConfirmDialog title={`Values step ${n} can name`} info onCancel={() => setOpen(false)}>
+        <ConfirmDialog title={`Available parameters for step ${n}`} info onCancel={() => setOpen(false)}>
           <p className="muted small">
-            Write one bare in the SQL, never inside quotes. It is handed to the database as a value, apart
-            from the text.
+            Type one into this step's SQL exactly as shown, with no quotes around it.
           </p>
           <div className="named-values">
             {groups.map((group) => (
