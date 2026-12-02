@@ -2,7 +2,7 @@ import { useMemo } from 'react'
 import { Link } from 'react-router-dom'
 import type { JobRunStep, JobStep } from '../api/client'
 import type { FlowLine } from '../lib/flowLayout'
-import { groupsOf, stepName, stepStatusClass, stepStatusLabel } from '../lib/jobs'
+import { groupsOf, stepName, stepPill } from '../lib/jobs'
 import { formatBetween, isActive, pipelineStatusClass, statusLabel } from '../lib/runs'
 import { placeText } from '../lib/target'
 import { PipelineIcon, SqlIcon } from './ActionIcons'
@@ -88,6 +88,8 @@ function FlowCard({ step }: { step: FlowStep }) {
   const running = moving(step)
   const ahead = step.status !== undefined && AHEAD.has(step.status)
   const name = stepName(step)
+  const pill =
+    step.status !== undefined ? stepPill({ status: step.status, waiting_on: step.waiting_on }) : null
   const meta =
     step.kind === 'SQL'
       ? `SQL on ${step.connection_name ?? 'a deleted connection'}`
@@ -123,11 +125,7 @@ function FlowCard({ step }: { step: FlowStep }) {
             <span className="flow-name">{name}</span>
           )}
         </FullText>
-        {step.status !== undefined && (
-          <span className={step.waiting_on ? 'pill waiting' : stepStatusClass(step.status)}>
-            {step.waiting_on ? 'Waiting' : stepStatusLabel(step.status)}
-          </span>
-        )}
+        {pill && <span className={pill.className}>{pill.label}</span>}
         {off && (
           <span className={pipelineStatusClass(step.pipeline_status ?? '')}>
             {statusLabel(step.pipeline_status ?? '')}

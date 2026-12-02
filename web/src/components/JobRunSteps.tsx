@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom'
 import type { JobRun, JobRunStep } from '../api/client'
 import { useCan } from '../auth/permissions'
-import { besideText, stepName, stepStatusClass, stepStatusLabel } from '../lib/jobs'
+import { besideText, stepName, stepPill, stepStatusLabel } from '../lib/jobs'
 import { exactWhen, formatBetween, relativeTime } from '../lib/runs'
 import { placeText } from '../lib/target'
 
@@ -49,7 +49,7 @@ function RunStep({
       </span>
       <div className="job-step-body">
         <div className="job-step-head">
-          <span className={stepStatusClass(step.status)}>{stepStatusLabel(step.status)}</span>
+          <span className={stepPill(step).className}>{stepPill(step).label}</span>
           <span className="tag word">{step.kind === 'PIPELINE' ? 'Pipeline' : 'SQL'}</span>
           {step.kind === 'PIPELINE' && step.writes_to ? (
             <Link to={`/pipelines/${step.pipeline_id}`} className="link">

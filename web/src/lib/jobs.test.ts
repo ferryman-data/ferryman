@@ -9,6 +9,7 @@ import {
   progressText,
   retryText,
   stepBody,
+  stepPill,
   stepStatusClass,
   stepStatusLabel,
   stepsText,
@@ -47,6 +48,14 @@ describe("a step's status", () => {
     expect(stepStatusLabel('PENDING')).toBe('Not started')
     expect(stepStatusClass('NOT_RUN')).toBe('pill canceled')
     expect(stepStatusLabel('NOT_RUN')).toBe('Not run')
+  })
+
+  it('is Waiting while only a person can start it, whatever its status', () => {
+    expect(stepPill({ status: 'PENDING', waiting_on: 'its pipeline is paused' })).toEqual({
+      label: 'Waiting',
+      className: 'pill waiting',
+    })
+    expect(stepPill({ status: 'PENDING' })).toEqual({ label: 'Not started', className: 'pill canceled' })
   })
 
   it("is its run's otherwise", () => {
@@ -108,18 +117,24 @@ describe('a retry', () => {
     expect(firstRunStep({ start_step: 1, steps: [pipeline('a')] } as JobRun)).toBe(1)
   })
 
+  it('never promises to run again a step alone that had finished before a cancel', () => {
+    // Canceled after its SQL succeeded and before the run moved on: the retry leaves it out.
+    const steps = [{ ...sql, status: 'SUCCEEDED' }, pipeline('a')]
+    expect(retryText({ retry_step: 1, steps } as JobRun)).toContain('runs again unless it had finished')
+  })
+
   it('says what it would run again and leave out, by the group the run stopped at', () => {
     const alone = [pipeline('a'), pipeline('b'), sql]
     expect(retryText({ retry_step: 1, steps: alone } as JobRun)).toBe(
-      'It runs step 1 again and the steps after it.',
+      'It picks up at step 1, which runs again unless it had finished, then runs the steps after it.',
     )
     expect(retryText({ retry_step: 3, steps: alone } as JobRun)).toBe(
-      'It runs step 3 again, and leaves out the steps before it.',
+      'It picks up at step 3, which runs again unless it had finished. The steps before it are left out.',
     )
     // The failed step is the group's second: "begins at step 1" named the one left out.
     const group = [sql, pipeline('a'), beside('b'), sql]
     expect(retryText({ retry_step: 2, steps: group } as JobRun)).toBe(
-      'Of steps 2 and 3, which run side by side, it runs again those that had not finished, then the steps after them. It leaves out those that had, and the steps before them.',
+      'It picks up at steps 2 and 3, which run side by side: those that had not finished run again, then the steps after them. Those that had, and the steps before them, are left out.',
     )
   })
 })

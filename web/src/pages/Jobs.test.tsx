@@ -701,7 +701,9 @@ describe("A job run's page", () => {
     const retry = vi.spyOn(api, 'retryJobRun').mockResolvedValue(jobRun({ id: 'r2', retry_of: 'r1' }))
     wrap(<JobRunPage />)
     expect(
-      await screen.findByText(/It runs step 2 again, and leaves out the steps before it\./),
+      await screen.findByText(
+        /It picks up at step 2, which runs again unless it had finished\. The steps before it are left out\./,
+      ),
     ).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Retry from failed step' }))
     await waitFor(() => expect(retry).toHaveBeenCalledWith('r1'))
@@ -716,7 +718,11 @@ describe("A job run's page", () => {
     stub(canceled)
     wrap(<JobRunPage />)
     expect(await screen.findByRole('button', { name: 'Retry from step 1' })).toBeInTheDocument()
-    expect(screen.getByText(/It runs step 1 again and the steps after it\./)).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        /It picks up at step 1, which runs again unless it had finished, then runs the steps after it\./,
+      ),
+    ).toBeInTheDocument()
   })
 
   it('offers no retry until the job has answered, nor when it could not be read', async () => {
@@ -810,6 +816,9 @@ describe("A job run's page", () => {
     wrap(<JobRunPage />)
     const steps = within(await screen.findByRole('list', { name: 'Steps' })).getAllByRole('listitem')
     expect(steps[0]).toHaveTextContent('Waiting: Connection app is paused')
+    // Held is Waiting, as on the flow; the step after it has only not started.
+    expect(within(steps[0]).getByText('Waiting')).toHaveClass('pill', 'waiting')
+    expect(within(steps[1]).getByText('Not started')).toBeInTheDocument()
     expect(screen.getByText(/^Waiting since/)).toBeInTheDocument()
     expect(screen.getByText(/orders: Connection app is paused/)).toBeInTheDocument()
   })

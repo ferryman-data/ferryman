@@ -32,6 +32,16 @@ export function stepStatusLabel(status: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1)
 }
 
+// A step's badge, in a job run's flow and its list of steps alike: Waiting while only a person
+// can start it (`waiting_on`), whatever its status says, else its status.
+export function stepPill(step: { status: string; waiting_on?: string | null }): {
+  label: string
+  className: string
+} {
+  if (step.waiting_on) return { label: 'Waiting', className: 'pill waiting' }
+  return { label: stepStatusLabel(step.status), className: stepStatusClass(step.status) }
+}
+
 // A job run has four statuses, each a run status's color: RUNNING, SUCCEEDED, FAILED, CANCELED.
 export const jobRunActive = (run: Pick<JobRun, 'status'>): boolean => run.status === 'RUNNING'
 
@@ -133,16 +143,17 @@ export function firstRunStep(run: Pick<JobRun, 'steps' | 'start_step'>): number 
 }
 
 // What a retry of a run would do, by the group it stopped at (`retry_step` is its first step).
-// Which of a group's steps had finished is the server's to say (a capped step that still owes a
-// part shows as succeeded), so a group is described, never worked out from its steps' statuses.
+// Which steps had finished is the server's to say (a capped step that still owes a part shows as
+// succeeded, and a run canceled just after a step succeeded stopped at that step), so the retry
+// is described, a step alone included, never worked out from the steps' statuses.
 export function retryText(run: Pick<JobRun, 'steps' | 'retry_step'>): string {
   const [first, end] = groupOf(run.steps, Math.min((run.retry_step ?? 1) - 1, run.steps.length - 1))
   const before = first > 0
   const after = end < run.steps.length
   if (end - first === 1)
-    return `It runs step ${first + 1} again${after ? ' and the steps after it' : ''}${before ? ', and leaves out the steps before it' : ''}.`
+    return `It picks up at step ${first + 1}, which runs again unless it had finished${after ? ', then runs the steps after it' : ''}.${before ? ' The steps before it are left out.' : ''}`
   const group = `steps ${first + 1} ${end - first === 2 ? 'and' : 'to'} ${end}`
-  return `Of ${group}, which run side by side, it runs again those that had not finished${after ? ', then the steps after them' : ''}. It leaves out those that had${before ? ', and the steps before them' : ''}.`
+  return `It picks up at ${group}, which run side by side: those that had not finished run again${after ? ', then the steps after them' : ''}. Those that had${before ? ', and the steps before them,' : ''} are left out.`
 }
 
 // A job's stored steps as a save sends them back.
