@@ -117,7 +117,7 @@ export const SearchIcon = () => (
   </svg>
 )
 
-// What a card on a diagram is (.lineage-icon): a pipeline, something moved along to where it
+// What a card on a diagram is (.flow-icon): a pipeline, something moved along to where it
 // lands, or a SQL step, a statement at its prompt.
 export const PipelineIcon = () => (
   <svg className="connector-icon" viewBox="0 0 24 24" aria-hidden="true">
