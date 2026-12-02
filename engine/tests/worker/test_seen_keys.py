@@ -75,6 +75,8 @@ def test_values_are_not_run_together_across_columns():
         (b"\x01", memoryview(b"\x01")),
         (Decimal("0"), Decimal("-0.00")),
         (0.0, -0.0),
+        ([Decimal("1.0"), None], [Decimal("1.00"), None]),
+        ([[1], [Decimal("2.50")]], ([Decimal("1")], [Decimal("2.5")])),
         (Decimal("12345678901234567890123456789012345678"), Decimal("12345678901234567890123456789012345678.0")),
     ],
 )
@@ -88,7 +90,19 @@ def test_one_key_in_two_forms_is_one_key(one, other):
     seen.close()
 
 
-@pytest.mark.parametrize("one, other", [("1", 1), ("a", "A"), (True, 1), (Decimal("NaN"), Decimal("1"))])
+@pytest.mark.parametrize(
+    "one, other",
+    [
+        ("1", 1),
+        ("a", "A"),
+        (True, 1),
+        (Decimal("NaN"), Decimal("1")),
+        (["a", "b"], ["a,b"]),
+        (["ab", "c"], ["a", "bc"]),
+        ([None], [""]),
+        ([[1], [2]], [[1, 2]]),
+    ],
+)
 def test_values_that_only_look_alike_are_two_keys(one, other):
     seen = _seen()
     seen.add({"id": one})

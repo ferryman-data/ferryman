@@ -45,6 +45,11 @@ def _text(value: Any) -> str:
         return f"d:{value.astimezone(timezone.utc).isoformat()}"
     if isinstance(value, bytes | bytearray | memoryview):
         return f"x:{bytes(value).hex()}"
+    if isinstance(value, list | tuple):
+        # An array (PostgreSQL's numeric[]): each element as it would be alone, with its length
+        # before it, so [1.0] is [1.00] and no two arrays run together into one text.
+        parts = [_text(element) if element is not None else "" for element in value]
+        return f"a{len(parts)}:" + "".join(f"{'-' if e is None else len(p)}:{p}" for e, p in zip(value, parts))
     return f"{type(value).__name__}:{value}"
 
 
