@@ -11,10 +11,9 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from sqlalchemy import delete as sa_delete
 from sqlalchemy import select
 from sqlalchemy import update as sa_update
-from sqlalchemy.exc import IntegrityError
 
 from ferryman import data_loss, jobs
-from ferryman.api.lookup import get_in_tenant
+from ferryman.api.lookup import conflict, get_in_tenant
 from ferryman.api.places import assert_not_its_source, lock_database, others_writing, target_label
 from ferryman.api.queued import cancel_queued
 from ferryman.api.schemas import COLUMN_NAME
@@ -744,11 +743,8 @@ def create_pipeline(session, tenant_id, payload, acknowledged_by: str) -> dict:
     )
     session.add(row)
     session.add(PipelineSlot(pipeline_id=row.id))
-    try:
+    with conflict(session, "A pipeline with this name already exists"):
         session.commit()
-    except IntegrityError:
-        session.rollback()
-        raise HTTPException(status_code=409, detail="A pipeline with this name already exists")
     session.refresh(row)
     return _one(session, row)
 
@@ -933,11 +929,8 @@ def update_pipeline(session, actor, pipeline_id, payload) -> dict:
     if "retry_delay_seconds" in patch:
         row.retry_delay_seconds = patch["retry_delay_seconds"]
 
-    try:
+    with conflict(session, "A pipeline with this name already exists"):
         session.commit()
-    except IntegrityError:
-        session.rollback()
-        raise HTTPException(status_code=409, detail="A pipeline with this name already exists")
     session.refresh(row)
     return _one(session, row)
 

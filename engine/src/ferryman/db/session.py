@@ -4,6 +4,7 @@ from typing import Any, cast
 import sqlalchemy as sa
 from sqlalchemy import CursorResult, Engine, Result, create_engine
 from sqlalchemy.engine import make_url
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 # Bounds on a control-plane connection whose server has gone (a failover, a dropped network
@@ -44,3 +45,9 @@ def rows_changed(result: Result[Any]) -> int:
     # How many rows an UPDATE, INSERT or DELETE touched. `Session.execute` is typed to return
     # a plain Result, which has no rowcount; for a DML statement it is always a CursorResult.
     return cast(CursorResult[Any], result).rowcount
+
+
+def is_unique_violation(exc: IntegrityError) -> bool:
+    # A unique index's refusal, as Postgres and SQLite each say it: the one IntegrityError a
+    # caller that lost a race may take for an answer.
+    return getattr(exc.orig, "pgcode", None) == "23505" or "UNIQUE constraint failed" in str(exc.orig)

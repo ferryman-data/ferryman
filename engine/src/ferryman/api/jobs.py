@@ -8,7 +8,7 @@ from sqlalchemy.exc import IntegrityError
 
 from ferryman import alerts, jobs
 from ferryman.api.connection_access import usable_connections
-from ferryman.api.lookup import get_in_tenant
+from ferryman.api.lookup import conflict, get_in_tenant
 from ferryman.api.paging import DEFAULT_LIMIT, page
 from ferryman.api.pipelines import _check_schedule_config, _places
 from ferryman.config import Settings
@@ -410,11 +410,8 @@ def create_job(session, actor, payload) -> dict:
         status=JobStatus.ACTIVE,
     )
     session.add(row)
-    try:
+    with conflict(session, "A job with this name already exists"):
         session.flush()
-    except IntegrityError:
-        session.rollback()
-        raise HTTPException(status_code=409, detail="A job with this name already exists")
     _write_steps(session, row.id, payload.steps)
     _commit(session)
     return get_job(session, actor, row.id)

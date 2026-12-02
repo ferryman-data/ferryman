@@ -16,7 +16,7 @@ from ferryman.db.models.job import Job, JobRun, JobStep, SqlStepRun
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.run_claim import RunClaim
-from ferryman.db.session import database_now, rows_changed
+from ferryman.db.session import database_now, is_unique_violation, rows_changed
 from ferryman.enums import (
     ACTIVE_RUN_STATUSES,
     SQL_STEP_ACTIVE_STATUSES,
@@ -42,10 +42,6 @@ from ferryman.utc import aware
 # schedulers, or a scheduler and a cancel, never act on one job run at once.
 
 log = logging.getLogger(__name__)
-
-
-def is_unique_violation(exc: IntegrityError) -> bool:
-    return getattr(exc.orig, "pgcode", None) == "23505" or "UNIQUE constraint failed" in str(exc.orig)
 
 
 def step_label(step: dict) -> str:

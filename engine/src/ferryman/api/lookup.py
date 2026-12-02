@@ -1,4 +1,8 @@
+from collections.abc import Iterator
+from contextlib import contextmanager
+
 from fastapi import HTTPException
+from sqlalchemy.exc import IntegrityError
 
 
 def get_in_tenant(session, model, row_id, tenant_id, what: str, *, lock: bool = False, afresh: bool | None = None):
@@ -9,3 +13,15 @@ def get_in_tenant(session, model, row_id, tenant_id, what: str, *, lock: bool = 
     if row is None or row.tenant_id != tenant_id:
         raise HTTPException(status_code=404, detail=f"{what} not found")
     return row
+
+
+@contextmanager
+def conflict(session, detail: str) -> Iterator[None]:
+    # What the database's constraints refuse in the block is a 409 in these words, and nothing
+    # of the request is kept. A unique index decides whether a name is taken, whatever a check
+    # read before it, and any flush in the block, not only the commit, can be the first to meet it.
+    try:
+        yield
+    except IntegrityError:
+        session.rollback()
+        raise HTTPException(status_code=409, detail=detail)

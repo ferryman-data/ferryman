@@ -37,3 +37,26 @@ def test_a_locked_read_takes_the_row_as_the_database_has_it_unless_told_otherwis
     assert name() == "Test Source"
     assert name(lock=True, afresh=False) == "Test Source"
     assert name(lock=True) == "renamed elsewhere"
+
+
+def test_what_the_database_refuses_in_the_block_is_a_409_and_nothing_is_kept(session, tenant):
+    from ferryman.api.lookup import conflict
+    from ferryman.db.models.team import Team
+
+    session.add(Team(tenant_id=tenant.id, name="analysts"))
+    session.commit()
+    with pytest.raises(HTTPException) as refused:
+        with conflict(session, "A team named analysts already exists"):
+            session.add(Team(tenant_id=tenant.id, name="analysts"))
+            session.flush()
+    assert (refused.value.status_code, refused.value.detail) == (409, "A team named analysts already exists")
+    assert session.scalar(sa.select(sa.func.count()).select_from(Team)) == 1
+
+
+def test_any_other_error_in_the_block_passes_through(session):
+    from ferryman.api.lookup import conflict
+
+    with pytest.raises(HTTPException) as refused:
+        with conflict(session, "taken"):
+            raise HTTPException(status_code=400, detail="something else")
+    assert refused.value.status_code == 400

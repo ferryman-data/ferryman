@@ -4,8 +4,8 @@ from typing import cast
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
-from sqlalchemy.exc import IntegrityError
 
+from ferryman.api.lookup import conflict
 from ferryman.db.models.role import Role
 from ferryman.db.models.user import User
 from ferryman.enums import UserRole
@@ -152,11 +152,8 @@ def create_role(db, actor: User, payload) -> dict:
         permissions=permissions,
     )
     db.add(row)
-    try:
+    with conflict(db, f"A role named {name} already exists"):
         db.commit()
-    except IntegrityError:
-        db.rollback()
-        raise HTTPException(status_code=409, detail=f"A role named {name} already exists")
     return _serialize(_info(row), 0)
 
 
@@ -184,11 +181,8 @@ def update_role(db, actor: User, key: str, payload) -> dict:
         permissions = _clean_permissions(patch["permissions"])
         _only_what_you_hold(db, actor, permissions)
         row.permissions = permissions
-    try:
+    with conflict(db, "A role with this name already exists"):
         db.commit()
-    except IntegrityError:
-        db.rollback()
-        raise HTTPException(status_code=409, detail="A role with this name already exists")
     db.refresh(row)
     return _serialize(_info(row), _counts(db, actor.tenant_id).get(str(row.id), 0))
 

@@ -4,12 +4,11 @@ from typing import cast
 
 from fastapi import HTTPException
 from sqlalchemy import DateTime, Integer, Uuid, delete, func, insert, literal, select, update
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased
 
 from ferryman import jobs
 from ferryman.alerts import record_run_finished
-from ferryman.api.lookup import get_in_tenant
+from ferryman.api.lookup import conflict, get_in_tenant
 from ferryman.api.paging import DEFAULT_LIMIT, page
 from ferryman.api.pipelines import _pipeline
 from ferryman.api.queued import cancel_queued
@@ -376,7 +375,7 @@ def trigger_run(session, tenant_id, pipeline_id, names: bool = False) -> dict:
         "attempt": literal(1, type_=Integer),
         "queued_at": literal(database_now(session), type_=DateTime(timezone=True)),
     }
-    try:
+    with conflict(session, "A run is already in progress"):
         inserted = session.execute(
             insert(PipelineRun).from_select(
                 list(columns),
@@ -391,9 +390,6 @@ def trigger_run(session, tenant_id, pipeline_id, names: bool = False) -> dict:
             detail = held_reason(holder) if holder is not None else "The pipeline's connection is paused or disabled"
             raise HTTPException(status_code=409, detail=detail)
         session.commit()
-    except IntegrityError:
-        session.rollback()
-        raise HTTPException(status_code=409, detail="A run is already in progress")
     run = session.get(PipelineRun, run_id)
     # As a list shows it: Run now on a connection at its limit says what the run waits on.
     return _serialize_page(session, [run], names)[0]

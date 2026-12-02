@@ -2,10 +2,9 @@ import uuid
 
 from fastapi import HTTPException
 from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
 
 from ferryman.api import roles, teams
-from ferryman.api.lookup import get_in_tenant
+from ferryman.api.lookup import conflict, get_in_tenant
 from ferryman.api.principal import team_ids_of
 from ferryman.api.security import hash_password
 from ferryman.db.models.user import User
@@ -57,11 +56,8 @@ def create_user(session, actor: User, payload) -> dict:
         role=payload.role,
     )
     session.add(row)
-    try:
+    with conflict(session, "A user with this email already exists"):
         session.commit()
-    except IntegrityError:
-        session.rollback()
-        raise HTTPException(status_code=409, detail="A user with this email already exists")
     session.refresh(row)
     return _serialize(session, row)
 

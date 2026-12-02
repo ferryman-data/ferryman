@@ -23,3 +23,25 @@ def test_a_sqlite_engine_gets_no_libpq_options():
     with engine.connect():
         pass
     engine.dispose()
+
+
+def test_a_unique_violation_is_told_from_another_constraints_refusal(session, tenant):
+    import uuid
+
+    import pytest
+    import sqlalchemy as sa
+    from sqlalchemy.exc import IntegrityError
+
+    from ferryman.db.models.team import Team, TeamMember
+    from ferryman.db.session import is_unique_violation
+
+    session.add(Team(tenant_id=tenant.id, name="analysts"))
+    session.commit()
+    with pytest.raises(IntegrityError) as twice:
+        session.execute(sa.insert(Team).values(id=uuid.uuid4(), tenant_id=tenant.id, name="analysts"))
+    session.rollback()
+    assert is_unique_violation(twice.value)
+    with pytest.raises(IntegrityError) as orphan:
+        session.execute(sa.insert(TeamMember).values(team_id=tenant.id, user_id=tenant.id))
+    session.rollback()
+    assert not is_unique_violation(orphan.value)

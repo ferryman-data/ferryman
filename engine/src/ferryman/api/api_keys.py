@@ -7,11 +7,10 @@ from datetime import datetime, timedelta, timezone
 from fastapi import HTTPException
 from prometheus_client import Counter
 from sqlalchemy import or_, select, update
-from sqlalchemy.exc import IntegrityError
 
 from ferryman.api import roles
 from ferryman.api.connection_access import can_use, connection_exists, require_use
-from ferryman.api.lookup import get_in_tenant
+from ferryman.api.lookup import conflict, get_in_tenant
 from ferryman.api.principal import API_KEY, Principal
 from ferryman.api.throttle import KeyRateLimit
 from ferryman.db.models.api_key import ApiKey
@@ -223,14 +222,8 @@ def create_key(db, actor: Principal, payload) -> dict:
         expires_at=now + timedelta(days=payload.expires_in_days),
     )
     db.add(key)
-    try:
+    with conflict(db, f"An API key named {name} already exists. Rotate it for a new secret under the same name."):
         db.commit()
-    except IntegrityError:
-        db.rollback()
-        raise HTTPException(
-            status_code=409,
-            detail=f"An API key named {name} already exists. Rotate it for a new secret under the same name.",
-        )
     return {**_serialize(key, now), "token": token}
 
 

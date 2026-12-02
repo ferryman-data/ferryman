@@ -2,9 +2,8 @@ import uuid
 
 from fastapi import HTTPException
 from sqlalchemy import delete, select
-from sqlalchemy.exc import IntegrityError
 
-from ferryman.api.lookup import get_in_tenant
+from ferryman.api.lookup import conflict, get_in_tenant
 from ferryman.api.principal import Principal
 from ferryman.db.models.cloud_credential import CloudCredential
 from ferryman.db.models.connection import Connection
@@ -70,11 +69,8 @@ def _member_ids(db, tenant_id, member_ids) -> set[uuid.UUID]:
 
 
 def _commit(db, name: str) -> None:
-    try:
+    with conflict(db, f"A team named {name} already exists"):
         db.commit()
-    except IntegrityError:
-        db.rollback()
-        raise HTTPException(status_code=409, detail=f"A team named {name} already exists")
 
 
 def create_team(db, actor: Principal, payload) -> dict:
@@ -88,11 +84,8 @@ def create_team(db, actor: Principal, payload) -> dict:
         description=(payload.description or "").strip() or None,
     )
     db.add(row)
-    try:
+    with conflict(db, f"A team named {name} already exists"):
         db.flush()
-    except IntegrityError:
-        db.rollback()
-        raise HTTPException(status_code=409, detail=f"A team named {name} already exists")
     db.add_all(TeamMember(team_id=row.id, user_id=user_id) for user_id in members)
     _commit(db, name)
     return get_team(db, actor.tenant_id, row.id)

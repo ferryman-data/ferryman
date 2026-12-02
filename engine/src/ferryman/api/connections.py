@@ -2,18 +2,16 @@ import dataclasses
 import hashlib
 import json
 import uuid
-from contextlib import contextmanager
 from datetime import datetime, timezone
 
 from fastapi import HTTPException
 from sqlalchemy import delete as sa_delete
 from sqlalchemy import or_, select, update
-from sqlalchemy.exc import IntegrityError
 
 from ferryman import cloud, jobs, run_limits
 from ferryman.api.cloud_credentials import can_attach
 from ferryman.api.connection_access import check_access_teams, require_use, usable_connections
-from ferryman.api.lookup import get_in_tenant
+from ferryman.api.lookup import conflict, get_in_tenant
 from ferryman.api.places import (
     assert_not_its_source,
     lock_database,
@@ -277,15 +275,10 @@ def _keep_for_its_key(session, actor: Principal, row) -> None:
         key.connection_ids = sorted({*(key.connection_ids or []), str(row.id)})
 
 
-@contextmanager
 def _named(session, name: str):
-    # The name is the organization's to give once. Any flush in the block, not only the commit,
-    # can be the first to meet the constraint: a query autoflushes, and so do replaced secrets.
-    try:
-        yield
-    except IntegrityError:
-        session.rollback()
-        raise HTTPException(status_code=409, detail=f"A connection named {name} already exists")
+    # The name is the organization's to give once. Any flush in the block can be the first to
+    # meet the constraint: a query autoflushes, and so do replaced secrets.
+    return conflict(session, f"A connection named {name} already exists")
 
 
 def list_connections(session, tenant_id) -> list[dict]:
@@ -794,7 +787,7 @@ def delete_connection(session, tenant_id, conn_id) -> None:
         )
     _refuse_sql_steps(session, row, "then delete it")
     refs = _secret_refs(row.config)
-    try:
+    with conflict(session, "A pipeline now uses this connection; it was not deleted."):
         # No key goes on listing it: a list grows by what its key makes (_keep_for_its_key).
         # Each key read afresh under its lock, as a save that adds to its list reads it: two
         # writers of one list would otherwise each put back what the other took out or added.
@@ -806,9 +799,6 @@ def delete_connection(session, tenant_id, conn_id) -> None:
         session.delete(row)
         _drop_unreferenced_secrets(session, tenant_id, refs)
         session.commit()
-    except IntegrityError:
-        session.rollback()
-        raise HTTPException(status_code=409, detail="A pipeline now uses this connection; it was not deleted.")
 
 
 def test_connection(session, fernet, tenant_id, conn_id) -> dict:

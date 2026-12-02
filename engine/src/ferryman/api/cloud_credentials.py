@@ -1,11 +1,10 @@
 from cryptography.fernet import InvalidToken
 from fastapi import HTTPException
 from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
 
 from ferryman import cloud
 from ferryman.api.connection_access import check_access_teams, in_a_team, team_options
-from ferryman.api.lookup import get_in_tenant
+from ferryman.api.lookup import conflict, get_in_tenant
 from ferryman.api.principal import API_KEY, Principal
 from ferryman.db.models.cloud_credential import CloudCredential
 from ferryman.db.models.connection import Connection
@@ -32,11 +31,8 @@ def _store_secret(db, fernet, tenant_id, name: str, value: str) -> Secret:
 
 
 def _commit_unique(db) -> None:
-    try:
+    with conflict(db, "A cloud credential with that name already exists"):
         db.commit()
-    except IntegrityError:
-        db.rollback()
-        raise HTTPException(status_code=409, detail="A cloud credential with that name already exists")
 
 
 def can_attach(actor: Principal, access_teams: list | None) -> bool:
@@ -125,14 +121,11 @@ def delete_credential(db, tenant_id, credential_id) -> str:
             detail=f"Used by connections: {', '.join(in_use)}. Give them another sign-in first.",
         )
     name, secret_id = row.name, row.secret_id
-    try:
+    with conflict(db, "A connection now uses this credential; it was not deleted."):
         db.delete(row)
         db.flush()
         db.delete(db.get(Secret, secret_id))
         db.commit()
-    except IntegrityError:
-        db.rollback()
-        raise HTTPException(status_code=409, detail="A connection now uses this credential; it was not deleted.")
     return name
 
 

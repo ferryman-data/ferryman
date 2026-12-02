@@ -3,10 +3,9 @@ from datetime import datetime, timezone
 from cryptography.fernet import InvalidToken
 from fastapi import HTTPException
 from sqlalchemy import func, select
-from sqlalchemy.exc import IntegrityError
 
 from ferryman import alerts as engine
-from ferryman.api.lookup import get_in_tenant
+from ferryman.api.lookup import conflict, get_in_tenant
 from ferryman.api.paging import DEFAULT_LIMIT, page
 from ferryman.db.models.alert import AlertChannel, AlertDelivery
 from ferryman.db.models.pipeline import Pipeline
@@ -35,11 +34,8 @@ def _store_url(db, fernet, tenant_id, name: str, url: str) -> Secret:
 
 
 def _commit_unique(db) -> None:
-    try:
+    with conflict(db, "An alert channel with that name already exists"):
         db.commit()
-    except IntegrityError:
-        db.rollback()
-        raise HTTPException(status_code=409, detail="An alert channel with that name already exists")
 
 
 def list_channels(db, tenant_id) -> list[AlertChannel]:

@@ -15,7 +15,7 @@ from ferryman.db.models.alert import AlertDelivery
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.run_claim import RunClaim
-from ferryman.db.session import database_now, rows_changed
+from ferryman.db.session import database_now, is_unique_violation, rows_changed
 from ferryman.enums import ACTIVE_RUN_STATUSES, PipelineStatus, RunStatus
 from ferryman.latest import latest
 from ferryman.ops import Progress
@@ -76,10 +76,6 @@ OLDEST_QUEUED_SECONDS = Gauge(
 
 
 _REFUSALS_BEFORE_WARNING = 3
-
-
-def _is_unique_violation(exc: IntegrityError) -> bool:
-    return getattr(exc.orig, "pgcode", None) == "23505" or "UNIQUE constraint failed" in str(exc.orig)
 
 
 class SchedulerService:
@@ -390,6 +386,6 @@ class SchedulerService:
             # is already active". Anything else (foreign key, NOT NULL) is a real failure that
             # used to vanish here, leaving the pipeline silently unscheduled; the callers'
             # per-pipeline handler logs it.
-            if not _is_unique_violation(exc):
+            if not is_unique_violation(exc):
                 raise
             return "taken"
