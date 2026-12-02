@@ -4258,6 +4258,26 @@ td.empty .empty-action {
   flex: 1 1 0;
   max-width: var(--w-form);
 }
+/* What a SQL step can name, in its dialog: each value as it is typed, over what it is. */
+.named-values {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+}
+.named-values ul {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+.named-values li {
+  display: flex;
+  flex-direction: column;
+  overflow-wrap: anywhere;
+}
 /* A job's parameters in the form: a row each of name, type and default, then Remove. */
 .job-params {
   display: flex;

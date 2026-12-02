@@ -16,18 +16,21 @@ import {
   MAX_SQL_LENGTH,
   PARAMETER_TYPES,
   jobProblem,
+  namedValues,
   parameterTypeName,
   parameterValue,
   shownValue,
   stepBody,
 } from '../lib/jobs'
 import { MAX_RETRIES, buildScheduleConfig, timedFromConfig, timedProblem } from '../lib/schedule'
+import type { NamedValues } from '../lib/jobs'
 import { useToast } from '../toast/ToastContext'
 import { CloseIcon, PlusIcon } from './ActionIcons'
 import BusyLabel from './BusyLabel'
 import ErrorText from './ErrorText'
 import FieldHelp from './FieldHelp'
 import { ParameterValueInput } from './JobParameterFields'
+import JobValuesHelp from './JobValuesHelp'
 import ScheduleFields from './ScheduleFields'
 import Select from './Select'
 import { SkeletonBlock } from './Skeleton'
@@ -275,6 +278,18 @@ export default function JobForm({ existing, onSaved, onCancel }: Props) {
                   step={s}
                   editable={canSql}
                   connections={connectionChoices}
+                  values={namedValues(
+                    steps.map((x) => ({
+                      kind: x.kind,
+                      name:
+                        (x.kind === 'PIPELINE'
+                          ? (pipelines.find((p) => p.id === x.pipeline_id)?.name ?? x.label)
+                          : x.name?.trim()) ?? '',
+                      with_previous: x.with_previous,
+                    })),
+                    i,
+                    sentParameters,
+                  )}
                   onChange={(patch) => change(s.key, patch)}
                 />
               )}
@@ -545,12 +560,14 @@ function SqlStepFields({
   step,
   editable,
   connections,
+  values,
   onChange,
 }: {
   n: number
   step: StepDraft
   editable: boolean
   connections: { value: string; label: string; disabled?: boolean; note?: string }[]
+  values: NamedValues[]
   onChange: (patch: Partial<StepDraft>) => void
 }) {
   const id = useId()
@@ -624,8 +641,11 @@ function SqlStepFields({
           />
           <FieldHelp
             id={`${id}-sql-help`}
-            text="One statement or several, ended with semicolons. They run in one transaction where the database allows it, and the text is kept in the audit log. A value is named in double braces, as {{ params.name }}: see Parameters below."
+            text="One statement or several, ended with semicolons. They run in one transaction where the database allows it, and the text is kept in the audit log. A value is named in double braces, as {{ params.name }}."
           />
+          <div className="job-step-add">
+            <JobValuesHelp n={n} groups={values} />
+          </div>
         </div>
         <div className="field">
           <label htmlFor={`${id}-retries`}>Retries after a failure</label>

@@ -610,6 +610,22 @@ describe('The job form', () => {
     ])
   })
 
+  it('lists what a SQL step can name in a dialog opened from under its SQL', async () => {
+    stubForm()
+    vi.spyOn(api, 'getJob').mockResolvedValue(
+      job({ parameters: [{ name: 'day', type: 'DATE', default: null }] }),
+    )
+    wrap(<JobEdit />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Values step 2 can name' }))
+    const dialog = screen.getByRole('dialog', { name: 'Values step 2 can name' })
+    expect(within(dialog).getByText('{{ run.id }}')).toBeInTheDocument()
+    expect(within(dialog).getByText('{{ params.day }}')).toBeInTheDocument()
+    expect(within(dialog).getByRole('heading', { name: 'Step 1: orders (pipeline)' })).toBeInTheDocument()
+    expect(within(dialog).getByText('{{ steps["orders"].watermark_after }}')).toBeInTheDocument()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
   it("keeps the server's refusal on the form", async () => {
     stubForm()
     vi.spyOn(api, 'createJob').mockRejectedValue(new Error('A job with this name already exists'))

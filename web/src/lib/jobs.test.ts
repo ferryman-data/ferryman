@@ -5,6 +5,7 @@ import {
   groupOf,
   heldSteps,
   jobProblem,
+  namedValues,
   firstRunStep,
   givenValues,
   parametersProblem,
@@ -262,5 +263,62 @@ describe("a job's parameters", () => {
     expect(givenValues([day, limit], { day: '2026-01-31', limit: '' })).toBeUndefined()
     expect(givenValues([day, limit], { day: '2026-02-01', limit: ' ' })).toEqual({ day: '2026-02-01' })
     expect(givenValues([day, limit], { day: '', limit: '5' })).toEqual({ day: null, limit: '5' })
+  })
+})
+
+describe('what a SQL step can name', () => {
+  const steps = [
+    { kind: 'PIPELINE', name: 'orders' },
+    { kind: 'SQL', name: 'refresh' },
+    { kind: 'SQL', name: 'report', with_previous: true },
+    { kind: 'SQL', name: 'log' },
+  ]
+
+  it("lists the run's values, the job's parameters and each step that finishes first, as typed", () => {
+    const groups = namedValues(steps, 3, [{ name: 'day', type: 'DATE' }])
+    expect(groups.map((g) => g.heading)).toEqual([
+      'This run',
+      "The job's parameters",
+      'Step 1: orders (pipeline)',
+      'Step 2: refresh (SQL)',
+      'Step 3: report (SQL)',
+    ])
+    expect(groups[0].values.map((v) => v.reference)).toEqual([
+      '{{ run.id }}',
+      '{{ run.scheduled_for }}',
+      '{{ run.started_at }}',
+    ])
+    expect(groups[1].values).toEqual([
+      { reference: '{{ params.day }}', type: 'DATE', what: expect.any(String) },
+    ])
+    expect(groups[2].values).toHaveLength(9)
+    expect(groups[2].values[1]).toMatchObject({
+      reference: '{{ steps["orders"].rows_written }}',
+      type: 'INTEGER',
+    })
+    expect(groups[3].values.map((v) => v.reference)).toContain('{{ steps["refresh"].rows_affected }}')
+  })
+
+  it('never offers a step it runs beside, and says so of a first step', () => {
+    expect(namedValues(steps, 2, []).map((g) => g.heading)).toEqual([
+      'This run',
+      "The job's parameters",
+      'Step 1: orders (pipeline)',
+    ])
+    const first = namedValues([{ kind: 'SQL', name: 'only' }], 0, [])
+    expect(first[1].none).toMatch(/None are defined yet/)
+    expect(first[2]).toMatchObject({ heading: 'Earlier steps', values: [] })
+  })
+
+  it('offers no value of a step that shares its name, or has none yet', () => {
+    const twice = [
+      { kind: 'SQL', name: 'a' },
+      { kind: 'SQL', name: 'a' },
+      { kind: 'SQL', name: '' },
+      { kind: 'SQL', name: 'z' },
+    ]
+    const groups = namedValues(twice, 3, [])
+    expect(groups[2]).toMatchObject({ values: [], none: expect.stringMatching(/Another step has this name/) })
+    expect(groups[4]).toMatchObject({ heading: 'Step 3: not named yet (SQL)', values: [] })
   })
 })

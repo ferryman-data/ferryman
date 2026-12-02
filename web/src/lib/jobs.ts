@@ -242,6 +242,83 @@ export function givenValues(
   return Object.keys(given).length > 0 ? given : undefined
 }
 
+// What a SQL step's text can name, by where it comes from (parameters.py: RUN_FIELDS,
+// PIPELINE_FIELDS, SQL_FIELDS): each value's name, its type and what it is.
+type ValueField = [name: string, type: string, what: string]
+const RUN_VALUES: ValueField[] = [
+  ['id', 'TEXT', "the job run's id"],
+  ['scheduled_for', 'TIMESTAMP', 'the time its schedule set for it; NULL for a run started by hand'],
+  ['started_at', 'TIMESTAMP', 'when the run was queued'],
+]
+const PIPELINE_VALUES: ValueField[] = [
+  ['rows_read', 'INTEGER', 'rows read from the source'],
+  ['rows_written', 'INTEGER', 'rows written to the destination'],
+  ['rows_inserted', 'INTEGER', 'rows inserted'],
+  ['rows_updated', 'INTEGER', 'rows changed'],
+  ['rows_deleted', 'INTEGER', 'rows deleted'],
+  ['started_at', 'TIMESTAMP', 'when its run started'],
+  ['completed_at', 'TIMESTAMP', 'when its run ended'],
+  ['watermark_before', 'TEXT', 'where an incremental read began; cast it in your SQL'],
+  ['watermark_after', 'TEXT', 'where an incremental read ended; cast it in your SQL'],
+]
+const SQL_VALUES: ValueField[] = [
+  ['rows_affected', 'INTEGER', 'rows its last statement changed'],
+  ['started_at', 'TIMESTAMP', 'when it started'],
+  ['completed_at', 'TIMESTAMP', 'when it ended'],
+]
+
+export interface NamedValues {
+  heading: string
+  // Said in place of the values when there are none to name.
+  none?: string
+  values: { reference: string; type: string; what: string }[]
+}
+
+// Everything the SQL step at `index` can name, each as it is written in the text: the run's own
+// values, the job's parameters, and what each step that finishes before it produced. A step is
+// named by its name, so one that shares its name with another can't be.
+export function namedValues(
+  steps: { kind: string; name: string; with_previous?: boolean }[],
+  index: number,
+  parameters: { name: string; type: string }[],
+): NamedValues[] {
+  const of = (fields: ValueField[], reference: (name: string) => string) =>
+    fields.map(([name, type, what]) => ({ reference: `{{ ${reference(name)} }}`, type, what }))
+  const defined = parameters.filter((p) => p.name)
+  const groups: NamedValues[] = [
+    { heading: 'This run', values: of(RUN_VALUES, (name) => `run.${name}`) },
+    {
+      heading: "The job's parameters",
+      none: defined.length === 0 ? 'None are defined yet: add them under Parameters.' : undefined,
+      values: defined.map((p) => ({
+        reference: `{{ params.${p.name} }}`,
+        type: p.type,
+        what: 'a run may be given another value than its default',
+      })),
+    },
+  ]
+  const [first] = groupOf(steps, index)
+  for (const [i, step] of steps.slice(0, first).entries()) {
+    const pipeline = step.kind === 'PIPELINE'
+    const heading = `Step ${i + 1}: ${step.name || 'not named yet'} (${pipeline ? 'pipeline' : 'SQL'})`
+    if (!step.name) groups.push({ heading, none: 'Give it a name first.', values: [] })
+    else if (steps.filter((s) => s.name === step.name).length > 1)
+      groups.push({ heading, none: 'Another step has this name, so neither can be named.', values: [] })
+    else
+      groups.push({
+        heading,
+        values: of(pipeline ? PIPELINE_VALUES : SQL_VALUES, (name) => `steps["${step.name}"].${name}`),
+      })
+  }
+  if (first === 0)
+    groups.push({
+      heading: 'Earlier steps',
+      none: 'No step finishes before this one. A step can name values only of steps above it, never of one it runs beside.',
+      values: [],
+    })
+  return groups
+}
+
 // Why a job can't be saved as it stands, in the order the form shows its fields; null when it can.
 export function jobProblem(
   name: string,
