@@ -6,7 +6,7 @@ import re
 import threading
 import uuid
 from collections.abc import Iterator
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time
 from decimal import Decimal
 from typing import Any
 
@@ -26,18 +26,18 @@ from ferryman.connectors.base import (
     data_loss,
     exact_text,
     fraction_digits,
+    kept_name,
     refuse_lineage_type,
 )
 from ferryman.connectors.endpoints import check_endpoint
 from ferryman.connectors.sqlserver import (
-    _ALLOWED_DRIVERS,
-    _DEFAULT_DRIVER,
     GuardedCursor,
     _qi,
+    connection_schema,
     open_connection,
     schema_access,
 )
-from ferryman.enums import DataLossKind, DeleteStrategy, TypeChangePolicy, WriteMode
+from ferryman.enums import DataLossKind, DeleteStrategy, SchemaChangeKind, TypeChangePolicy, WriteMode
 from ferryman.errors import PipelineConfigError
 from ferryman.records import Record
 
@@ -264,16 +264,8 @@ def _text(value, digits: int = 6) -> str | None:
 
 
 def _kept_name(column: str, taken: set[str], day: date | None = None) -> str:
-    # "<column>_before_<yyyymmdd>", the column cut to SQL Server's 128 characters, numbered if a
-    # rebuild that day already took the name.
-    suffix = f"_before_{(day or datetime.now(timezone.utc).date()).strftime('%Y%m%d')}"
-    n = 0
-    while True:
-        n += 1
-        tail = suffix if n == 1 else f"{suffix}_{n}"
-        name = column[: MAX_NAME_CHARS - len(tail)] + tail
-        if name not in taken:
-            return name
+    # The column cut to SQL Server's 128 characters.
+    return kept_name(column, taken, lambda column, tail: column[: MAX_NAME_CHARS - len(tail)], day=day)
 
 
 def _unique_index_name(table: str) -> str:
@@ -324,74 +316,10 @@ class AzureSqlDestination(BaseDestination):
             "rights to create and change tables in the schema."
         ),
     }
-    config_schema = {
-        "type": "object",
-        "properties": {
-            "server": {
-                "type": "string",
-                "title": "Server",
-                "examples": ["myserver.database.windows.net"],
-                "description": "SQL Server / Azure SQL hostname (e.g. myserver.database.windows.net).",
-            },
-            "port": {
-                "type": "integer",
-                "title": "Port",
-                "minimum": 1,
-                "maximum": 65535,
-                "examples": [1433],
-                "x-pair": True,
-                "description": "Defaults to 1433.",
-                "x-width": "short",
-            },
-            "database": {
-                "type": "string",
-                "title": "Database",
-                "examples": ["warehouse"],
-            },
-            "schema": {
-                "type": "string",
-                "title": "Schema",
-                "examples": ["dbo"],
-                "x-pair": True,
-                "description": "Schema to write tables into. Defaults to dbo.",
-            },
-            "encrypt": {
-                "type": "string",
-                "title": "Encrypt",
-                "enum": ["yes", "no"],
-                "default": "yes",
-                "description": "Encrypt the connection. Recommended.",
-            },
-            "trust_server_certificate": {
-                "type": "string",
-                "title": "Trust server certificate",
-                "enum": ["yes", "no"],
-                "default": "no",
-                "description": "Skip TLS certificate validation. Use 'yes' only for self-signed certs.",
-            },
-            "odbc_driver": {
-                "type": "string",
-                "title": "ODBC driver",
-                "enum": list(_ALLOWED_DRIVERS),
-                "default": _DEFAULT_DRIVER,
-            },
-            "user": {
-                "type": "string",
-                "title": "User",
-                "x-group": "credentials",
-                "description": "SQL login username. Not used with a cloud credential.",
-            },
-            "password": {
-                "type": "string",
-                "title": "Password",
-                "x-secret": True,
-                "description": "Stored encrypted; never returned.",
-            },
-        },
-        # user is required with a password (secrets.check_sign_in): a cloud credential replaces it.
-        "required": ["server", "database"],
-        "additionalProperties": False,
-    }
+    config_schema = connection_schema(
+        database_example="warehouse",
+        schema_description="Schema to write tables into. Defaults to dbo.",
+    )
 
     def __init__(self, **settings) -> None:
         super().__init__(**settings)
@@ -712,14 +640,14 @@ class AzureSqlDestination(BaseDestination):
         keyed = self._take_key(schema, table, source_schema, existing, pk)
         if keyed:
             changes += keyed
-            added |= {c["column"] for c in keyed if c["change"] == "added"}
+            added |= {c["column"] for c in keyed if c["change"] == SchemaChangeKind.ADDED.value}
             existing = self._columns(schema, table)
 
         for name, src_type in source_schema.columns.items():
             target = _target_type(src_type, key=name in pk)
             if name not in existing:
                 self._run(f"ALTER TABLE {final} ADD {self._column_def(name, target, True)}")
-                changes.append({"column": name, "change": "added", "to": target})
+                changes.append({"column": name, "change": SchemaChangeKind.ADDED.value, "to": target})
                 added.add(name)
                 continue
             current = existing[name]["type"]
@@ -753,7 +681,9 @@ class AzureSqlDestination(BaseDestination):
                     self._column_def(name, target, info["nullable"], info["collation"]),
                     f"widen it from {current} to {target}",
                 )
-                changes.append({"column": name, "change": "widened", "from": current, "to": target})
+                changes.append(
+                    {"column": name, "change": SchemaChangeKind.WIDENED.value, "from": current, "to": target}
+                )
             elif _is_widening(target, current):
                 # The destination column already holds every value of the source's.
                 pass
@@ -761,7 +691,7 @@ class AzureSqlDestination(BaseDestination):
                 changes.append(
                     self._rebuild(schema, table, name, existing, target, pk, type_change, set(source_schema.columns))
                 )
-                if changes[-1]["change"] == "kept_as":
+                if changes[-1]["change"] == SchemaChangeKind.KEPT_AS.value:
                     added.add(name)
 
         # NOT NULL follows the source on columns in both, as on Postgres; ALTER COLUMN restates the
@@ -784,7 +714,7 @@ class AzureSqlDestination(BaseDestination):
                     self._column_def(name, info["type"], False, info["collation"]),
                     "make it NOT NULL, as at the source",
                 )
-                changes.append({"column": name, "change": "not_null_set"})
+                changes.append({"column": name, "change": SchemaChangeKind.NOT_NULL_SET.value})
             elif not src_nn and not info["nullable"]:
                 self._alter(
                     schema,
@@ -793,7 +723,7 @@ class AzureSqlDestination(BaseDestination):
                     self._column_def(name, info["type"], True, info["collation"]),
                     "let it hold NULL, as at the source",
                 )
-                changes.append({"column": name, "change": "not_null_dropped"})
+                changes.append({"column": name, "change": SchemaChangeKind.NOT_NULL_DROPPED.value})
         # A column the source no longer sends must accept NULL, or every insert fails on it.
         for name, info in now.items():
             # Ferryman's own two keep theirs; a lineage name may be a source column's (review of #453).
@@ -858,7 +788,7 @@ class AzureSqlDestination(BaseDestination):
             target = _target_type(source_schema.columns[name], key=True)
             if name not in existing:
                 self._run(f"ALTER TABLE {final} ADD {self._column_def(name, target, True, _KEY_COLLATION)}")
-                changes.append({"column": name, "change": "added", "to": target})
+                changes.append({"column": name, "change": SchemaChangeKind.ADDED.value, "to": target})
                 continue
             keyed = self._make_key_column(schema, table, name, existing[name], target)
             if keyed:
@@ -913,9 +843,9 @@ class AzureSqlDestination(BaseDestination):
                     f"{'characters' if text else 'bytes'}, but the table already has longer values in it. "
                     f"Shorten them, or choose another key, then run the pipeline again."
                 )
-            change = "converted"
+            change = SchemaChangeKind.CONVERTED.value
         else:
-            change = "widened"
+            change = SchemaChangeKind.WIDENED.value
         self._alter(
             schema,
             table,
@@ -996,7 +926,12 @@ class AzureSqlDestination(BaseDestination):
                 f"won't drop it. Drop or change that primary key yourself, then run the pipeline again."
             )
         self._run(f"ALTER TABLE {final} DROP CONSTRAINT {_qi(name)}")
-        return {"column": ", ".join(pk), "change": "key_replaced", "from": ", ".join(old_cols), "to": ", ".join(pk)}
+        return {
+            "column": ", ".join(pk),
+            "change": SchemaChangeKind.KEY_REPLACED.value,
+            "from": ", ".join(old_cols),
+            "to": ", ".join(pk),
+        }
 
     def _has_unique_on(self, schema: str, table: str, pk: list[str]) -> bool:
         rows = self._rows(
@@ -1049,7 +984,7 @@ class AzureSqlDestination(BaseDestination):
                         f"ALTER TABLE {final} ALTER COLUMN "
                         f"{self._column_def(name, target, info['nullable'], info['collation'])}"
                     )
-                    return {"column": name, "change": "converted", "from": current, "to": target}
+                    return {"column": name, "change": SchemaChangeKind.CONVERTED.value, "from": current, "to": target}
             except pyodbc.Error:
                 self._conn.rollback()
 
@@ -1082,7 +1017,13 @@ class AzureSqlDestination(BaseDestination):
             f"{_REFILLING} from the source after its type changed; cleared by the next run that fills it.",
             marks,
         )
-        return {"column": name, "change": "kept_as", "from": current, "to": target, "kept_as": kept}
+        return {
+            "column": name,
+            "change": SchemaChangeKind.KEPT_AS.value,
+            "from": current,
+            "to": target,
+            "kept_as": kept,
+        }
 
     def write_staging(self, staging_table: str, records: Iterator[Record]) -> None:
         records = iter(records)

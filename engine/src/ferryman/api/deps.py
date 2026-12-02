@@ -8,9 +8,10 @@ from ferryman.api import api_keys, principal
 from ferryman.api.principal import Principal
 from ferryman.db.models.user import User
 from ferryman.permissions import ALL_PERMISSIONS
+from ferryman.secrets import Keys
 
 
-def get_fernet(request: Request):
+def get_fernet(request: Request) -> Keys:
     fernet = request.app.state.fernet
     if fernet is None:
         raise HTTPException(status_code=500, detail="Secret store not configured (set FERRYMAN_SECRET_KEY)")

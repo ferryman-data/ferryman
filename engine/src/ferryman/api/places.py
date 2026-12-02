@@ -3,13 +3,14 @@ import json
 
 from fastapi import HTTPException
 from sqlalchemy import func, or_, select
+from sqlalchemy.orm import Session
 
 from ferryman.connectors.validation import database_of, effective_source, effective_target
 from ferryman.db.models.connection import Connection
 from ferryman.db.models.pipeline import Pipeline
 
 
-def same_database(session, dst, row) -> dict:
+def same_database(db: Session, dst, row: Connection) -> dict:
     # The organization's destination connections that write to the database row reaches, by id,
     # row included: matched by settings (validation.database_of), so a connection made per team,
     # or made again under another name, is the same place.
@@ -17,7 +18,7 @@ def same_database(session, dst, row) -> dict:
     found = {row.id: row}
     if here is None:
         return found
-    others = session.scalars(
+    others = db.scalars(
         select(Connection)
         .where(
             Connection.tenant_id == row.tenant_id,
@@ -32,7 +33,7 @@ def same_database(session, dst, row) -> dict:
     return found
 
 
-def lock_database(session, dst, row) -> None:
+def lock_database(db: Session, dst, row: Connection) -> None:
     # Held to the end of the transaction, before the check that a place is free: a pipeline
     # create locks only its own connections, and a connection edit only its own, so two requests
     # reaching one database through different connections each read "free" before either
@@ -41,17 +42,17 @@ def lock_database(session, dst, row) -> None:
     # advisory lock, not the other connections' rows: taken after one's own row, those deadlock.
     # (No-op on SQLite, which the API tests use; real on Postgres.)
     here = database_of(dst, row.config)
-    if here is None or session.get_bind().dialect.name != "postgresql":
+    if here is None or db.get_bind().dialect.name != "postgresql":
         return
     digest = hashlib.sha256(json.dumps([str(row.tenant_id), *here]).encode()).digest()
-    session.execute(select(func.pg_advisory_xact_lock(int.from_bytes(digest[:8], "big", signed=True))))
+    db.execute(select(func.pg_advisory_xact_lock(int.from_bytes(digest[:8], "big", signed=True))))
 
 
-def targets_on(session, dst, row) -> list[tuple]:
+def targets_on(db: Session, dst, row: Connection) -> list[tuple]:
     # (pipeline id, name, connection, namespace, table) for every pipeline writing the database
     # row reaches, each place worked out from its own connection, as the executor would.
-    connections = same_database(session, dst, row)
-    rows = session.execute(
+    connections = same_database(db, dst, row)
+    rows = db.execute(
         select(Pipeline.id, Pipeline.name, Pipeline.destination_config_id, Pipeline.stream, Pipeline.target_config)
         .where(Pipeline.tenant_id == row.tenant_id, Pipeline.destination_config_id.in_(connections))
         .order_by(Pipeline.name)
@@ -79,19 +80,23 @@ def target_label(namespace: str | None, table: str) -> str:
     return table if namespace is None else f"{namespace}.{table}"
 
 
-def others_writing(session, dst, dst_row, namespace, table, exclude_id=None) -> list[str]:
+def others_writing(
+    db: Session, dst, dst_row: Connection, namespace: str | None, table: str, exclude_id=None
+) -> list[str]:
     # Pipelines of this tenant writing the same place in the database dst_row reaches, through
     # it or another connection to that database (named, then). A place is the effective
     # namespace and table, so a pipeline with no target_config (the connection's namespace, the
     # stream's name) is compared by what it actually writes.
     return [
         name if conn.id == dst_row.id else f"{name} (through {conn.name})"
-        for pid, name, conn, *place in targets_on(session, dst, dst_row)
+        for pid, name, conn, *place in targets_on(db, dst, dst_row)
         if pid != exclude_id and same_place(dst, tuple(place), (namespace, table))
     ]
 
 
-def assert_not_its_source(src, src_row, dst, dst_row, read_config, target_config, stream) -> None:
+def assert_not_its_source(
+    src, src_row: Connection, dst, dst_row: Connection, read_config, target_config, stream: str
+) -> None:
     # A pipeline may read and write one database, through one connection that is both or two
     # that reach it, and by default the target is the source's namespace and the stream's name:
     # the table it reads, which a run would alter and rewrite (under REPLACE, with only what it
@@ -111,12 +116,12 @@ def assert_not_its_source(src, src_row, dst, dst_row, read_config, target_config
         )
 
 
-def moved(session, row, old_config: dict, new_config: dict, connectors: dict) -> list[tuple]:
+def moved(db: Session, row: Connection, old_config: dict, new_config: dict, connectors: dict) -> list[tuple]:
     # The pipelines on row that a change of its settings from old_config to new_config moves,
     # each with the ends it moves ("source", "destination"): to another database, or by the
     # connection's own default, to another namespace. A password changes no place.
     out = []
-    pipelines = session.scalars(
+    pipelines = db.scalars(
         select(Pipeline)
         .where(
             Pipeline.tenant_id == row.tenant_id,

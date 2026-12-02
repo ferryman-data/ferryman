@@ -6,7 +6,7 @@ from typing import cast
 from ferryman import cloud
 from ferryman.config import Settings
 from ferryman.connectors import changefeed
-from ferryman.connectors.blob import _BlobService, _Refused, delta_options, parse_account, parse_sas
+from ferryman.connectors.blob import _BlobService, _Refused, connection_schema, delta_options, parse_account, parse_sas
 from ferryman.connectors.endpoints import check_endpoint
 from ferryman.connectors.folder_source import (
     _FORMAT_ORDER,
@@ -46,41 +46,17 @@ class AzureBlobSource(FolderSource):
             "new files from the change feed, on the account, or on its $blobchangefeed container too."
         ),
     }
-    config_schema = {
-        "type": "object",
-        "properties": {
-            "account": {
-                "type": "string",
-                "title": "Storage account",
-                "pattern": cloud.STORAGE_ACCOUNT.pattern,
-                "examples": ["contosodata"],
-                "description": "The storage account's name: files are read from <name>.blob.core.windows.net.",
-            },
-            "container": {
-                "type": "string",
-                "title": "Container",
-                "minLength": 3,
-                "maxLength": 63,
-                "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
-                "examples": ["landing"],
-                "description": "The container to read folders from. Leave blank to choose one per pipeline.",
-            },
-            "sas_token": {
-                "type": "string",
-                "title": "SAS token",
-                "x-secret": True,
-                "description": (
-                    "A shared access signature with Read and List permissions, from sv= to sig=; for a "
-                    "SAS on one container, set Container too. To find new files from the change feed it "
-                    "must also read the $blobchangefeed container: an account SAS. Leave blank for a "
-                    "container open to anonymous reads. Stored encrypted; never returned."
-                ),
-                "x-width": "full",
-            },
-        },
-        "required": ["account"],
-        "additionalProperties": False,
-    }
+    config_schema = connection_schema(
+        account_description="The storage account's name: files are read from <name>.blob.core.windows.net.",
+        container_example="landing",
+        container_description="The container to read folders from. Leave blank to choose one per pipeline.",
+        sas_description=(
+            "A shared access signature with Read and List permissions, from sv= to sig=; for a "
+            "SAS on one container, set Container too. To find new files from the change feed it "
+            "must also read the $blobchangefeed container: an account SAS. Leave blank for a "
+            "container open to anonymous reads. Stored encrypted; never returned."
+        ),
+    )
     # Azure Storage can also find new files from the account's change feed (changefeed.py).
     read_schema = folder_read_schema(
         file_discovery={

@@ -1,6 +1,6 @@
 import uuid
 from dataclasses import dataclass
-from typing import Final, Literal
+from typing import Final, Literal, cast
 
 from sqlalchemy import select
 
@@ -32,6 +32,11 @@ class Principal:
     @property
     def label(self) -> str:
         return self.name if self.kind == USER else f"API key {self.name}"
+
+
+def user_of(actor: Principal) -> User:
+    # For routes whose permissions no key can be given (permissions.KEY_GRANTABLE): the caller is a person.
+    return cast(User, actor.user)
 
 
 def of_user(db, user: User) -> Principal:

@@ -15,13 +15,14 @@ from ferryman.db.models.alert import AlertDelivery
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.run_claim import RunClaim
-from ferryman.db.session import database_now, rows_changed
+from ferryman.db.session import database_now, is_unique_violation, rows_changed
 from ferryman.enums import ACTIVE_RUN_STATUSES, PipelineStatus, RunStatus
 from ferryman.latest import latest
 from ferryman.ops import Progress
 from ferryman.retention import PURGE_BATCH, purge_audit, purge_deliveries, purge_job_runs, purge_runs
 from ferryman.run_limits import may_start
 from ferryman.scheduler.evaluator import upcoming_run
+from ferryman.utc import aware
 from ferryman.worker.cleanup import reclaim_run
 from ferryman.worker.signals import ShutdownFlag, sleep_unless_stopping
 
@@ -75,10 +76,6 @@ OLDEST_QUEUED_SECONDS = Gauge(
 
 
 _REFUSALS_BEFORE_WARNING = 3
-
-
-def _is_unique_violation(exc: IntegrityError) -> bool:
-    return getattr(exc.orig, "pgcode", None) == "23505" or "UNIQUE constraint failed" in str(exc.orig)
 
 
 class SchedulerService:
@@ -200,14 +197,12 @@ class SchedulerService:
                 may_start(),
             )
         )
-        if oldest is not None and oldest.tzinfo is None:
-            oldest = oldest.replace(tzinfo=timezone.utc)
+        oldest = aware(oldest)
         OLDEST_QUEUED_SECONDS.set(max((now - oldest).total_seconds(), 0) if oldest else 0)
         pending, oldest_alert = self._session.execute(
             sa.select(sa.func.count(), sa.func.min(AlertDelivery.created_at)).where(AlertDelivery.status == "pending")
         ).one()
-        if oldest_alert is not None and oldest_alert.tzinfo is None:
-            oldest_alert = oldest_alert.replace(tzinfo=timezone.utc)
+        oldest_alert = aware(oldest_alert)
         ALERTS_PENDING.set(pending)
         OLDEST_PENDING_ALERT_SECONDS.set(max((now - oldest_alert).total_seconds(), 0) if oldest_alert else 0)
         self._session.rollback()
@@ -391,6 +386,6 @@ class SchedulerService:
             # is already active". Anything else (foreign key, NOT NULL) is a real failure that
             # used to vanish here, leaving the pipeline silently unscheduled; the callers'
             # per-pipeline handler logs it.
-            if not _is_unique_violation(exc):
+            if not is_unique_violation(exc):
                 raise
             return "taken"

@@ -28,11 +28,12 @@ from ferryman.connectors.base import (
     WriteResult,
     data_loss,
     exact_text,
+    kept_name,
     refuse_lineage_type,
 )
 from ferryman.connectors.endpoints import CONNECT_TIMEOUT_SECONDS, check_endpoint
 from ferryman.connectors.names import upper_snake
-from ferryman.enums import DataLossKind, DeleteStrategy, TypeChangePolicy, WriteMode
+from ferryman.enums import DataLossKind, DeleteStrategy, SchemaChangeKind, TypeChangePolicy, WriteMode
 from ferryman.errors import PipelineConfigError
 from ferryman.records import Record
 
@@ -170,31 +171,33 @@ def _convert(expr: str, sftype: str, try_: bool = False) -> str:
     t = try_ and "TRY_" or ""
     base = _base(sftype)
     p = _params(sftype)
-    if base == "NUMBER":
-        precision, scale = (p + [38, 0])[:2] if p else (38, 0)
-        return f"{t}TO_NUMBER({expr}, {precision}, {scale})"
-    if base in ("FLOAT", "DOUBLE", "REAL"):
-        return f"{t}TO_DOUBLE({expr})"
-    if base == "BOOLEAN":
-        return f"{t}TO_BOOLEAN({expr})"
-    if base == "DATE":
-        return f"{t}TO_DATE({expr})"
-    if base == "TIMESTAMP_TZ":
-        return f"CONVERT_TIMEZONE('UTC', {t}TO_TIMESTAMP_TZ({expr}))"
-    if base == "TIMESTAMP_NTZ":
-        return f"{t}TO_TIMESTAMP_NTZ({expr})"
-    if base == "TIMESTAMP_LTZ":
-        return f"{t}TO_TIMESTAMP_LTZ({expr})"
-    if base == "TIME":
-        return f"{t}TO_TIME({expr})"
-    if base in ("VARIANT", "OBJECT", "ARRAY"):
-        parsed = f"{t}PARSE_JSON({expr})"
-        return parsed if base == "VARIANT" else f"{parsed}::{base}"
-    if base == "BINARY":
-        return f"{t}TO_BINARY({expr}, 'HEX')"
-    if base == "VARCHAR":
-        return expr
-    return f"{t}CAST({expr} AS {sftype})"
+    match base:
+        case "NUMBER":
+            precision, scale = (p + [38, 0])[:2] if p else (38, 0)
+            return f"{t}TO_NUMBER({expr}, {precision}, {scale})"
+        case "FLOAT" | "DOUBLE" | "REAL":
+            return f"{t}TO_DOUBLE({expr})"
+        case "BOOLEAN":
+            return f"{t}TO_BOOLEAN({expr})"
+        case "DATE":
+            return f"{t}TO_DATE({expr})"
+        case "TIMESTAMP_TZ":
+            return f"CONVERT_TIMEZONE('UTC', {t}TO_TIMESTAMP_TZ({expr}))"
+        case "TIMESTAMP_NTZ":
+            return f"{t}TO_TIMESTAMP_NTZ({expr})"
+        case "TIMESTAMP_LTZ":
+            return f"{t}TO_TIMESTAMP_LTZ({expr})"
+        case "TIME":
+            return f"{t}TO_TIME({expr})"
+        case "VARIANT" | "OBJECT" | "ARRAY":
+            parsed = f"{t}PARSE_JSON({expr})"
+            return parsed if base == "VARIANT" else f"{parsed}::{base}"
+        case "BINARY":
+            return f"{t}TO_BINARY({expr}, 'HEX')"
+        case "VARCHAR":
+            return expr
+        case _:
+            return f"{t}CAST({expr} AS {sftype})"
 
 
 def _text(value) -> str | None:
@@ -433,14 +436,13 @@ def _private_key(text: str, passphrase: str | None) -> bytes:
 _LINEAGE_TYPES = {RUN_ID: "VARCHAR(36)", FIRST_SEEN_AT: "TIMESTAMP_TZ(9)"}
 
 
+# "_before_yyyymmdd" and "_nnn".
+_KEPT_TAIL = 20
+
+
 def _kept_name(column: str, taken: set[str], upper: bool) -> str:
-    suffix = f"{'_BEFORE_' if upper else '_before_'}{date.today().strftime('%Y%m%d')}"
-    n = 0
-    while True:
-        n += 1
-        name = column[: MAX_NAME_CHARS - len(suffix) - 4] + (suffix if n == 1 else f"{suffix}_{n}")
-        if name not in taken:
-            return name
+    # The column cut to leave room for the date and a number after it, whatever the number.
+    return kept_name(column, taken, lambda column, tail: column[: MAX_NAME_CHARS - _KEPT_TAIL], upper=upper)
 
 
 class SnowflakeDestination(BaseDestination):
@@ -754,6 +756,13 @@ class SnowflakeDestination(BaseDestination):
         # step canceled between two statements sends no more of them, as _ddl sends none.
         import snowflake.connector
 
+        # A name the text gives without a schema is the connection's schema's, as a pipeline's
+        # tables are. A schema nothing has made yet leaves the session without one, and the text
+        # may be what creates it.
+        try:
+            self._run(f"USE SCHEMA {_qi(self._database)}.{_qi(self._schema)}")
+        except snowflake.connector.errors.ProgrammingError:
+            pass
         rows: int | None = None
         self._run("BEGIN")
         try:
@@ -967,10 +976,12 @@ class SnowflakeDestination(BaseDestination):
                 if kept is not None:
                     # A rebuild stopped between renaming the old column and adding the new: finished.
                     self._add_refilling(final, name, target)
-                    changes.append({"column": name, "change": "kept_as", "to": target, "kept_as": kept})
+                    changes.append(
+                        {"column": name, "change": SchemaChangeKind.KEPT_AS.value, "to": target, "kept_as": kept}
+                    )
                     continue
                 self._ddl(f"ALTER TABLE {final} ADD COLUMN {_qi(name)} {target}")
-                changes.append({"column": name, "change": "added", "to": target})
+                changes.append({"column": name, "change": SchemaChangeKind.ADDED.value, "to": target})
                 continue
             current = existing[name]["type"]
             if current == target or _widening(target, current):
@@ -981,7 +992,9 @@ class SnowflakeDestination(BaseDestination):
                 continue
             if _widening(current, target):
                 self._ddl(f"ALTER TABLE {final} ALTER COLUMN {_qi(name)} SET DATA TYPE {target}")
-                changes.append({"column": name, "change": "widened", "from": current, "to": target})
+                changes.append(
+                    {"column": name, "change": SchemaChangeKind.WIDENED.value, "from": current, "to": target}
+                )
                 continue
             changes.append(self._rebuild(schema, table, name, current, target, pk, type_change, set(names.values())))
         now = self._columns(schema, table)
@@ -1028,7 +1041,12 @@ class SnowflakeDestination(BaseDestination):
         self._ddl(f"ALTER TABLE {final} ADD PRIMARY KEY ({group})")
         if not declared:
             return None
-        return {"column": ", ".join(pk), "change": "key_replaced", "from": ", ".join(declared), "to": ", ".join(pk)}
+        return {
+            "column": ", ".join(pk),
+            "change": SchemaChangeKind.KEY_REPLACED.value,
+            "from": ", ".join(declared),
+            "to": ", ".join(pk),
+        }
 
     @staticmethod
     def _kept_for(columns, name: str) -> str | None:
@@ -1065,7 +1083,13 @@ class SnowflakeDestination(BaseDestination):
         self._ddl(f"ALTER TABLE {final} ALTER COLUMN {_qi(name)} COMMENT {_literal(why)}")
         self._ddl(f"ALTER TABLE {final} RENAME COLUMN {_qi(name)} TO {_qi(kept)}")
         self._add_refilling(final, name, target)
-        return {"column": name, "change": "kept_as", "from": current, "to": target, "kept_as": kept}
+        return {
+            "column": name,
+            "change": SchemaChangeKind.KEPT_AS.value,
+            "from": current,
+            "to": target,
+            "kept_as": kept,
+        }
 
     def write_staging(self, staging_table: str, records: Iterator[Record]) -> None:
         # Rows go to a JSON Lines file on the worker's disk, every value text or null, so nothing is

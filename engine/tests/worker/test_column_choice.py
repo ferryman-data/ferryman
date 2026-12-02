@@ -1,16 +1,14 @@
 import uuid
 from datetime import datetime, timezone
-from unittest.mock import MagicMock
 
 from ferryman.connectors.base import BaseSource, SchemaChanges, SourceSchema
 from ferryman.db.models.connection import Connection
 from ferryman.db.models.pipeline import Pipeline
-from ferryman.db.models.pipeline_run import PipelineRun
-from ferryman.db.models.run_claim import RunClaim
 from ferryman.enums import DeleteStrategy, PipelineStatus, ReadStrategy, RunStatus, ScheduleType, WriteMode
 from ferryman.records import Record
 from ferryman.worker.executor import RunExecutor
-from tests.worker.conftest import fake_destination
+from tests.made import claimed_run
+from tests.worker.conftest import fake_destination, fake_registry
 
 T0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
 COLUMNS = {"id": "integer", "name": "text", "secret": "text", "updated_at": "timestamp with time zone"}
@@ -75,22 +73,8 @@ def _run(session, tenant, read_config, source=None, dst=None, read_strategy=Read
     )
     session.add(pipeline)
     session.flush()
-    run = PipelineRun(
-        id=uuid.uuid4(),
-        tenant_id=tenant.id,
-        pipeline_id=pipeline.id,
-        status=RunStatus.CLAIMED,
-        queued_at=datetime.now(timezone.utc),
-        worker_id="w0",
-        claim_token=uuid.uuid4(),
-    )
-    session.add(run)
-    session.commit()
-    session.add(RunClaim(run_id=run.id, worker_id="w0"))
-    session.commit()
-    registry = MagicMock()
-    registry.source_type.return_value = registry.get_source.return_value = source or _Source()
-    registry.destination_type.return_value = registry.get_destination.return_value = dst
+    run = claimed_run(session, pipeline)
+    registry = fake_registry(source or _Source(), dst)
     RunExecutor(session=session, registry=registry, worker_id="w0", batch_size=3).execute(run.id)
     session.refresh(run)
     session.refresh(pipeline)

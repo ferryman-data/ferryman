@@ -2,10 +2,11 @@ import uuid
 
 from fastapi import HTTPException
 from sqlalchemy import delete, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
 
-from ferryman.api.lookup import get_in_tenant
+from ferryman.api.lookup import conflict, get_in_tenant
 from ferryman.api.principal import Principal
+from ferryman.api.schemas import TeamCreate, TeamUpdate
 from ferryman.db.models.cloud_credential import CloudCredential
 from ferryman.db.models.connection import Connection
 from ferryman.db.models.team import Team, TeamMember
@@ -13,7 +14,7 @@ from ferryman.db.models.user import User
 from ferryman.enums import UserRole
 
 
-def _members(db, team_ids) -> dict[uuid.UUID, list[dict]]:
+def _members(db: Session, team_ids) -> dict[uuid.UUID, list[dict]]:
     out: dict[uuid.UUID, list[dict]] = {team_id: [] for team_id in team_ids}
     if not out:
         return out
@@ -32,24 +33,24 @@ def _serialize(row: Team, members: list[dict]) -> dict:
     return {"id": str(row.id), "name": row.name, "description": row.description, "members": members}
 
 
-def list_teams(db, tenant_id) -> list[dict]:
+def list_teams(db: Session, tenant_id: uuid.UUID) -> list[dict]:
     rows = list(db.scalars(select(Team).where(Team.tenant_id == tenant_id).order_by(Team.name)))
     members = _members(db, [r.id for r in rows])
     return [_serialize(r, members[r.id]) for r in rows]
 
 
-def _row(db, tenant_id, team_id: uuid.UUID, *, lock: bool = False) -> Team:
+def _row(db: Session, tenant_id: uuid.UUID, team_id: uuid.UUID, *, lock: bool = False) -> Team:
     # lock: for a change to its members, so two at once can't each add to what the other read
     # and leave a list neither asked for.
     return get_in_tenant(db, Team, team_id, tenant_id, "Team", lock=lock)
 
 
-def get_team(db, tenant_id, team_id: uuid.UUID) -> dict:
+def get_team(db: Session, tenant_id: uuid.UUID, team_id: uuid.UUID) -> dict:
     row = _row(db, tenant_id, team_id)
     return _serialize(row, _members(db, [row.id])[row.id])
 
 
-def _clean_name(db, tenant_id, name: str, ignore: uuid.UUID | None = None) -> str:
+def _clean_name(db: Session, tenant_id: uuid.UUID, name: str, ignore: uuid.UUID | None = None) -> str:
     # One name whatever its capitals, as a role's is: two teams told apart by a capital are one
     # team to whoever ticks a box.
     others = db.execute(select(Team.id, Team.name).where(Team.tenant_id == tenant_id))
@@ -58,7 +59,7 @@ def _clean_name(db, tenant_id, name: str, ignore: uuid.UUID | None = None) -> st
     return name
 
 
-def _member_ids(db, tenant_id, member_ids) -> set[uuid.UUID]:
+def _member_ids(db: Session, tenant_id: uuid.UUID, member_ids) -> set[uuid.UUID]:
     # Only the organization's own users: any other id is unknown here. Their rows are locked
     # until the commit, so deleting one waits and then takes them out of this team too
     # (users.delete_user), never leaving a member behind.
@@ -69,15 +70,12 @@ def _member_ids(db, tenant_id, member_ids) -> set[uuid.UUID]:
     return wanted
 
 
-def _commit(db, name: str) -> None:
-    try:
+def _commit(db: Session, name: str) -> None:
+    with conflict(db, f"A team named {name} already exists"):
         db.commit()
-    except IntegrityError:
-        db.rollback()
-        raise HTTPException(status_code=409, detail=f"A team named {name} already exists")
 
 
-def create_team(db, actor: Principal, payload) -> dict:
+def create_team(db: Session, actor: Principal, payload: TeamCreate) -> dict:
     # Anyone may be put in a new team: nothing is restricted to it yet.
     name = _clean_name(db, actor.tenant_id, payload.name)
     members = _member_ids(db, actor.tenant_id, payload.member_ids)
@@ -88,17 +86,14 @@ def create_team(db, actor: Principal, payload) -> dict:
         description=(payload.description or "").strip() or None,
     )
     db.add(row)
-    try:
+    with conflict(db, f"A team named {name} already exists"):
         db.flush()
-    except IntegrityError:
-        db.rollback()
-        raise HTTPException(status_code=409, detail=f"A team named {name} already exists")
     db.add_all(TeamMember(team_id=row.id, user_id=user_id) for user_id in members)
     _commit(db, name)
     return get_team(db, actor.tenant_id, row.id)
 
 
-def update_team(db, actor: Principal, team_id: uuid.UUID, payload) -> tuple[dict, dict]:
+def update_team(db: Session, actor: Principal, team_id: uuid.UUID, payload: TeamUpdate) -> tuple[dict, dict]:
     # The team as it was and as it is, both read under its lock, for the audit's added and removed.
     row = _row(db, actor.tenant_id, team_id, lock=True)
     before = _serialize(row, _members(db, [row.id])[row.id])
@@ -110,7 +105,7 @@ def update_team(db, actor: Principal, team_id: uuid.UUID, payload) -> tuple[dict
     return before, get_team(db, actor.tenant_id, row.id)
 
 
-def _apply(db, actor: Principal, row: Team, patch: dict) -> None:
+def _apply(db: Session, actor: Principal, row: Team, patch: dict) -> None:
     if patch.get("name") is not None:
         row.name = _clean_name(db, actor.tenant_id, patch["name"], ignore=row.id)
     if "description" in patch:
@@ -132,7 +127,7 @@ def _apply(db, actor: Principal, row: Team, patch: dict) -> None:
         db.add_all(TeamMember(team_id=row.id, user_id=user_id) for user_id in added)
 
 
-def _restricted_to(db, tenant_id, key: str) -> list[str]:
+def _restricted_to(db: Session, tenant_id: uuid.UUID, key: str) -> list[str]:
     # What is restricted to the team, each named with its kind.
     out = []
     for model, kind in ((Connection, "connection"), (CloudCredential, "cloud credential")):
@@ -145,7 +140,7 @@ def _restricted_to(db, tenant_id, key: str) -> list[str]:
     return out
 
 
-def delete_team(db, actor: Principal, team_id: uuid.UUID) -> None:
+def delete_team(db: Session, actor: Principal, team_id: uuid.UUID) -> None:
     row = _row(db, actor.tenant_id, team_id, lock=True)
     # Deleted while named there, its id would stay in the list, where no form could untick it
     # (#266), and a list left with only that id would lock out everyone but an Admin.
@@ -160,7 +155,7 @@ def delete_team(db, actor: Principal, team_id: uuid.UUID) -> None:
     db.commit()
 
 
-def leave_all(db, tenant_id, user_id) -> None:
+def leave_all(db: Session, tenant_id: uuid.UUID, user_id: uuid.UUID) -> None:
     # A deleted user is out of every team. Not committed here.
     teams = select(Team.id).where(Team.tenant_id == tenant_id)
     db.execute(delete(TeamMember).where(TeamMember.user_id == user_id, TeamMember.team_id.in_(teams)))

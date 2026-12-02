@@ -2,6 +2,7 @@ import uuid
 
 from fastapi import HTTPException
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from ferryman.api.principal import API_KEY, Principal
 from ferryman.db.models.connection import Connection
@@ -17,7 +18,7 @@ def in_a_team(actor: Principal, access_teams: list) -> bool:
     )
 
 
-def can_use(actor: Principal, conn_id, access_teams: list | None) -> bool:
+def can_use(actor: Principal, conn_id: uuid.UUID, access_teams: list | None) -> bool:
     # Using a connection sends its stored credentials wherever the request takes them: a test,
     # a table list, a schema created, a pipeline created, edited or run. Seeing it, and the
     # pipelines on it, doesn't, and is not gated here.
@@ -28,7 +29,7 @@ def can_use(actor: Principal, conn_id, access_teams: list | None) -> bool:
     return in_a_team(actor, access_teams)
 
 
-def usable_connections(db, actor: Principal, conn_ids) -> dict[str, bool]:
+def usable_connections(db: Session, actor: Principal, conn_ids) -> dict[str, bool]:
     ids = set(conn_ids)
     if not ids:
         return {}
@@ -40,7 +41,7 @@ def usable_connections(db, actor: Principal, conn_ids) -> dict[str, bool]:
     return {str(cid): can_use(actor, cid, access_teams) for cid, access_teams in rows}
 
 
-def require_pipeline_use(db, actor: Principal, pipeline_id: uuid.UUID) -> None:
+def require_pipeline_use(db: Session, actor: Principal, pipeline_id: uuid.UUID) -> None:
     # Changing or running a pipeline acts through both its connections' credentials, so it needs
     # the use of both. An unknown pipeline is left to the service, which answers 404.
     row = db.get(Pipeline, pipeline_id)
@@ -50,7 +51,7 @@ def require_pipeline_use(db, actor: Principal, pipeline_id: uuid.UUID) -> None:
     require_use(db, actor, row.destination_config_id)
 
 
-def require_use(db, actor: Principal, conn_id: uuid.UUID, *, referenced: bool = False) -> None:
+def require_use(db: Session, actor: Principal, conn_id: uuid.UUID, *, referenced: bool = False) -> None:
     # referenced: an id from a request body, whose service answers an unknown one with a 400.
     row = db.get(Connection, conn_id)
     if row is not None and row.tenant_id == actor.tenant_id:
@@ -61,18 +62,20 @@ def require_use(db, actor: Principal, conn_id: uuid.UUID, *, referenced: bool = 
         raise HTTPException(status_code=404, detail="Connection not found")
 
 
-def connection_exists(db, tenant_id, conn_id) -> bool:
+def connection_exists(db: Session, tenant_id: uuid.UUID, conn_id: uuid.UUID) -> bool:
     row = db.get(Connection, uuid.UUID(str(conn_id)))
     return row is not None and row.tenant_id == tenant_id
 
 
-def team_options(db, tenant_id) -> list[dict]:
+def team_options(db: Session, tenant_id: uuid.UUID) -> list[dict]:
     # The teams a connection can be restricted to. Admin always has access, and is not one.
     teams = db.scalars(select(Team).where(Team.tenant_id == tenant_id).order_by(Team.name))
     return [{"key": str(t.id), "name": t.name} for t in teams]
 
 
-def check_access_teams(db, tenant_id, access_teams: list | None, stored: list | None = None) -> list | None:
+def check_access_teams(
+    db: Session, tenant_id: uuid.UUID, access_teams: list | None, stored: list | None = None
+) -> list | None:
     # stored: the list being replaced. A team in it that no longer exists (deleted in the moment
     # between this check and a delete's) is dropped when a form sends it back, never refused: no
     # form has a box to untick for it (#266).

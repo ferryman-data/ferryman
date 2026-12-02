@@ -1,11 +1,14 @@
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import cast
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
 
+from ferryman.api.lookup import conflict
+from ferryman.api.schemas import RoleCreate, RoleUpdate
 from ferryman.db.models.role import Role
 from ferryman.db.models.user import User
 from ferryman.enums import UserRole
@@ -42,7 +45,7 @@ def _info(row: Role) -> RoleInfo:
     return RoleInfo(str(row.id), row.name, row.description, frozenset(row.permissions), False)
 
 
-def _row(db, tenant_id, key: str) -> Role | None:
+def _row(db: Session, tenant_id: uuid.UUID, key: str) -> Role | None:
     try:
         role_id = uuid.UUID(key)
     except ValueError:
@@ -51,7 +54,7 @@ def _row(db, tenant_id, key: str) -> Role | None:
     return row if row is not None and row.tenant_id == tenant_id else None
 
 
-def find_role(db, tenant_id, key: str) -> RoleInfo | None:
+def find_role(db: Session, tenant_id: uuid.UUID, key: str) -> RoleInfo | None:
     builtin = _builtin(key)
     if builtin is not None:
         return builtin
@@ -59,18 +62,18 @@ def find_role(db, tenant_id, key: str) -> RoleInfo | None:
     return _info(row) if row is not None else None
 
 
-def permissions_of(db, user: User) -> frozenset[str]:
+def permissions_of(db: Session, user: User) -> frozenset[str]:
     # A role that no longer exists holds nothing: the default is deny.
     info = find_role(db, user.tenant_id, str(user.role))
     return info.permissions if info is not None else frozenset()
 
 
-def role_name(db, user: User) -> str:
+def role_name(db: Session, user: User) -> str:
     info = find_role(db, user.tenant_id, str(user.role))
     return info.name if info is not None else "No role"
 
 
-def role_for_grant(db, actor: User, key: str) -> RoleInfo:
+def role_for_grant(db: Session, actor: User, key: str) -> RoleInfo:
     # Nobody hands out more than they hold: otherwise a user who may create users makes an
     # administrator of themselves.
     info = find_role(db, actor.tenant_id, key)
@@ -85,7 +88,7 @@ def role_for_grant(db, actor: User, key: str) -> RoleInfo:
     return info
 
 
-def _only_what_you_hold(db, actor: User, permissions) -> None:
+def _only_what_you_hold(db: Session, actor: User, permissions: Iterable[str]) -> None:
     beyond = set(permissions) - permissions_of(db, actor)
     if beyond:
         raise HTTPException(
@@ -105,12 +108,12 @@ def _serialize(info: RoleInfo, user_count: int) -> dict:
     }
 
 
-def _counts(db, tenant_id) -> dict[str, int]:
+def _counts(db: Session, tenant_id: uuid.UUID) -> dict[str, int]:
     rows = db.execute(select(User.role, func.count()).where(User.tenant_id == tenant_id).group_by(User.role))
     return {str(role): n for role, n in rows}
 
 
-def list_roles(db, tenant_id) -> list[dict]:
+def list_roles(db: Session, tenant_id: uuid.UUID) -> list[dict]:
     counts = _counts(db, tenant_id)
     custom = db.scalars(select(Role).where(Role.tenant_id == tenant_id).order_by(Role.name))
     infos = [cast(RoleInfo, _builtin(k)) for k in _BUILTIN] + [_info(r) for r in custom]
@@ -124,7 +127,7 @@ def permission_catalog() -> list[dict]:
     ]
 
 
-def _clean_name(db, tenant_id, name: str, ignore: uuid.UUID | None = None) -> str:
+def _clean_name(db: Session, tenant_id: uuid.UUID, name: str, ignore: uuid.UUID | None = None) -> str:
     taken = {r.lower() for r in (n for (n, _) in _BUILTIN.values())}
     others = db.scalars(select(Role.name).where(Role.tenant_id == tenant_id, Role.id != (ignore or uuid.uuid4())))
     taken |= {n.lower() for n in others}
@@ -133,14 +136,14 @@ def _clean_name(db, tenant_id, name: str, ignore: uuid.UUID | None = None) -> st
     return name
 
 
-def _clean_permissions(permissions) -> list[str]:
+def _clean_permissions(permissions: Iterable[str]) -> list[str]:
     problems = check_permission_set(permissions)
     if problems:
         raise HTTPException(status_code=400, detail="; ".join(problems))
     return sorted(set(permissions))
 
 
-def create_role(db, actor: User, payload) -> dict:
+def create_role(db: Session, actor: User, payload: RoleCreate) -> dict:
     name = _clean_name(db, actor.tenant_id, payload.name)
     permissions = _clean_permissions(payload.permissions)
     _only_what_you_hold(db, actor, permissions)
@@ -152,15 +155,12 @@ def create_role(db, actor: User, payload) -> dict:
         permissions=permissions,
     )
     db.add(row)
-    try:
+    with conflict(db, f"A role named {name} already exists"):
         db.commit()
-    except IntegrityError:
-        db.rollback()
-        raise HTTPException(status_code=409, detail=f"A role named {name} already exists")
     return _serialize(_info(row), 0)
 
 
-def _editable(db, actor: User, key: str) -> Role:
+def _editable(db: Session, actor: User, key: str) -> Role:
     if key in _BUILTIN:
         raise HTTPException(status_code=409, detail="Built-in roles can't be changed")
     row = _row(db, actor.tenant_id, key)
@@ -171,7 +171,7 @@ def _editable(db, actor: User, key: str) -> Role:
     return row
 
 
-def update_role(db, actor: User, key: str, payload) -> dict:
+def update_role(db: Session, actor: User, key: str, payload: RoleUpdate) -> dict:
     row = _editable(db, actor, key)
     if str(row.id) == str(actor.role):
         raise HTTPException(status_code=409, detail="You can't change the role you hold")
@@ -184,23 +184,20 @@ def update_role(db, actor: User, key: str, payload) -> dict:
         permissions = _clean_permissions(patch["permissions"])
         _only_what_you_hold(db, actor, permissions)
         row.permissions = permissions
-    try:
+    with conflict(db, "A role with this name already exists"):
         db.commit()
-    except IntegrityError:
-        db.rollback()
-        raise HTTPException(status_code=409, detail="A role with this name already exists")
     db.refresh(row)
     return _serialize(_info(row), _counts(db, actor.tenant_id).get(str(row.id), 0))
 
 
-def get_role(db, tenant_id, key: str) -> RoleInfo:
+def get_role(db: Session, tenant_id: uuid.UUID, key: str) -> RoleInfo:
     info = find_role(db, tenant_id, key)
     if info is None:
         raise HTTPException(status_code=404, detail="Role not found")
     return info
 
 
-def delete_role(db, actor: User, key: str) -> None:
+def delete_role(db: Session, actor: User, key: str) -> None:
     row = _editable(db, actor, key)
     n = _counts(db, actor.tenant_id).get(str(row.id), 0)
     if n:

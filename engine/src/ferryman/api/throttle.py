@@ -1,6 +1,7 @@
 import math
 import threading
 import time
+import uuid
 from collections import deque
 
 # The most keys either limit keeps. Past it the oldest go: a flood of new keys must cost its
@@ -64,7 +65,7 @@ class KeyRateLimit:
         self._hits: dict[object, deque] = {}
         self._lock = threading.Lock()
 
-    def take(self, key) -> int | None:
+    def take(self, key: uuid.UUID) -> int | None:
         # Counts the request and returns None, or refuses it and returns the seconds to wait.
         if self._max <= 0:
             return None

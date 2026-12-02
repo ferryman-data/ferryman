@@ -12,6 +12,8 @@ from ferryman.db.models.cloud_credential import CloudCredential
 from ferryman.db.models.secret import Secret
 from ferryman.errors import PipelineConfigError
 
+Keys = Fernet | MultiFernet
+
 _KV_PREFIX = "kv:"
 _NON_ALNUM = re.compile(r"[^A-Z0-9]")
 # Settings.secret_key (the Fernet key for the `secrets` table) is read from this variable,

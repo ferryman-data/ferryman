@@ -5,7 +5,7 @@ import json
 import logging
 import re
 from collections.abc import Iterator
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time
 from decimal import Decimal
 from typing import Any, cast
 
@@ -30,12 +30,13 @@ from ferryman.connectors.base import (
     WriteResult,
     data_loss,
     fraction_digits,
+    kept_name,
     refuse_lineage_type,
 )
 from ferryman.connectors.endpoints import CONNECT_TIMEOUT_SECONDS, check_endpoint
 from ferryman.connectors.pg_schemas import MAX_IDENTIFIER_BYTES, create_schema, list_schemas, schema_access
-from ferryman.connectors.pg_server import check_server
-from ferryman.enums import DataLossKind, DeleteStrategy, TypeChangePolicy, WriteMode
+from ferryman.connectors.pg_server import check_server, connection_schema
+from ferryman.enums import DataLossKind, DeleteStrategy, SchemaChangeKind, TypeChangePolicy, WriteMode
 from ferryman.errors import PipelineConfigError
 from ferryman.records import Record
 
@@ -129,17 +130,11 @@ def _unique_index_name(table: str) -> str:
 
 
 def _kept_name(column: str, taken: set[str], day: date | None = None) -> str:
-    # "<column>_before_<yyyymmdd>", the column cut (on a character) to fit Postgres's 63 bytes,
-    # numbered if a rebuild that day already took the name.
-    suffix = f"_before_{(day or datetime.now(timezone.utc).date()).strftime('%Y%m%d')}"
-    n = 0
-    while True:
-        n += 1
-        tail = suffix if n == 1 else f"{suffix}_{n}"
-        room = MAX_IDENTIFIER_BYTES - len(tail.encode())
-        name = column.encode()[:room].decode("utf-8", "ignore") + tail
-        if name not in taken:
-            return name
+    # The column cut (on a character) to fit Postgres's 63 bytes.
+    def cut(column: str, tail: str) -> str:
+        return column.encode()[: MAX_IDENTIFIER_BYTES - len(tail.encode())].decode("utf-8", "ignore")
+
+    return kept_name(column, taken, cut, day=day)
 
 
 # A type as format_type writes a built-in one: a name, a length or precision and scale, a time
@@ -439,59 +434,7 @@ class PostgresDestination(BaseDestination):
         ),
         cloud.AWS: "SSL mode require or stricter, and User a database user granted the rds_iam role.",
     }
-    config_schema = {
-        "type": "object",
-        "properties": {
-            "host": {
-                "type": "string",
-                "title": "Host",
-                "examples": ["db.internal"],
-                "description": "Hostname or IP address.",
-            },
-            "port": {
-                "type": "integer",
-                "title": "Port",
-                "minimum": 1,
-                "maximum": 65535,
-                "examples": [5432],
-                "x-pair": True,
-                "description": "Defaults to 5432.",
-                "x-width": "short",
-            },
-            "dbname": {
-                "type": "string",
-                "title": "Database",
-                "examples": ["app"],
-            },
-            "schema": {
-                "type": "string",
-                "title": "Schema",
-                "examples": ["public"],
-                "x-pair": True,
-                "description": "Schema to write tables into. Defaults to public.",
-            },
-            "sslmode": {
-                "type": "string",
-                "title": "SSL mode",
-                "enum": ["disable", "allow", "prefer", "require", "verify-ca", "verify-full"],
-                "description": "How strictly the connection is encrypted. Default leaves it to the server's preference.",
-            },
-            "user": {
-                "type": "string",
-                "title": "User",
-                "x-group": "credentials",
-            },
-            "password": {
-                "type": "string",
-                "title": "Password",
-                "x-secret": True,
-                "description": "Stored encrypted; never returned.",
-            },
-        },
-        "required": ["host", "dbname", "user"],
-        # A misspelled key (ssl_mode) was silently ignored, dropping the TLS requirement.
-        "additionalProperties": False,
-    }
+    config_schema = connection_schema("Schema to write tables into. Defaults to public.")
 
     def __init__(self, **settings) -> None:
         super().__init__(**settings)
@@ -896,7 +839,7 @@ class PostgresDestination(BaseDestination):
                         final_ident, sql.Identifier(name), sql.SQL(target)
                     )
                 )
-                changes.append({"column": name, "change": "added", "to": target})
+                changes.append({"column": name, "change": SchemaChangeKind.ADDED.value, "to": target})
                 added.add(name)
                 taken.add(name)
             elif existing[name] != target:
@@ -906,7 +849,9 @@ class PostgresDestination(BaseDestination):
                             final_ident, sql.Identifier(name), sql.SQL(target)
                         )
                     )
-                    changes.append({"column": name, "change": "widened", "from": existing[name], "to": target})
+                    changes.append(
+                        {"column": name, "change": SchemaChangeKind.WIDENED.value, "from": existing[name], "to": target}
+                    )
                 elif _is_widening(target, existing[name]):
                     # Destination column is already wider than the source — it can hold
                     # the source's values; leave it as-is.
@@ -915,7 +860,7 @@ class PostgresDestination(BaseDestination):
                     changes.append(
                         self._rebuild_column(cur, schema, table, name, existing, target, pk_cols, type_change, taken)
                     )
-                    if changes[-1]["change"] == "kept_as":
+                    if changes[-1]["change"] == SchemaChangeKind.KEPT_AS.value:
                         added.add(name)
                         taken.add(changes[-1]["kept_as"])
 
@@ -940,12 +885,12 @@ class PostgresDestination(BaseDestination):
                 cur.execute(
                     sql.SQL("ALTER TABLE {} ALTER COLUMN {} SET NOT NULL").format(final_ident, sql.Identifier(name))
                 )
-                changes.append({"column": name, "change": "not_null_set"})
+                changes.append({"column": name, "change": SchemaChangeKind.NOT_NULL_SET.value})
             elif dst_nn and not src_nn:
                 cur.execute(
                     sql.SQL("ALTER TABLE {} ALTER COLUMN {} DROP NOT NULL").format(final_ident, sql.Identifier(name))
                 )
-                changes.append({"column": name, "change": "not_null_dropped"})
+                changes.append({"column": name, "change": SchemaChangeKind.NOT_NULL_DROPPED.value})
         # Columns are never dropped, but one the source no longer sends must accept NULL:
         # otherwise every insert fails on it, forever. The curated columns are Ferryman's, and
         # an identity column fills itself: its NOT NULL can't be dropped, and needn't be.
@@ -1044,7 +989,7 @@ class PostgresDestination(BaseDestination):
         cur.execute("RELEASE SAVEPOINT dr_key")
         return {
             "column": ", ".join(pk_cols),
-            "change": "key_replaced",
+            "change": SchemaChangeKind.KEY_REPLACED.value,
             "from": ", ".join(old_cols),
             "to": ", ".join(pk_cols),
         }
@@ -1170,7 +1115,7 @@ class PostgresDestination(BaseDestination):
                 ) from None
             if lossless:
                 cur.execute("RELEASE SAVEPOINT dr_convert")
-                return {"column": name, "change": "converted", "from": current, "to": target}
+                return {"column": name, "change": SchemaChangeKind.CONVERTED.value, "from": current, "to": target}
             cur.execute("ROLLBACK TO SAVEPOINT dr_convert")
 
         kept = _kept_name(name, taken)
@@ -1198,7 +1143,13 @@ class PostgresDestination(BaseDestination):
                 ),
             )
         )
-        return {"column": name, "change": "kept_as", "from": current, "to": target, "kept_as": kept}
+        return {
+            "column": name,
+            "change": SchemaChangeKind.KEPT_AS.value,
+            "from": current,
+            "to": target,
+            "kept_as": kept,
+        }
 
     def _dependent(self, cur, schema: str, table: str, column: str) -> tuple[str, str] | None:
         # Something that reads the column and would follow a rename of it: a view's rule,

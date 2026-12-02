@@ -4,16 +4,17 @@ import json
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from typing import cast
 
 from fastapi import HTTPException
 from sqlalchemy import delete as sa_delete
 from sqlalchemy import or_, select, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
 
 from ferryman import cloud, jobs, run_limits
 from ferryman.api.cloud_credentials import can_attach
 from ferryman.api.connection_access import check_access_teams, require_use, usable_connections
-from ferryman.api.lookup import get_in_tenant
+from ferryman.api.lookup import conflict, get_in_tenant
 from ferryman.api.places import (
     assert_not_its_source,
     lock_database,
@@ -25,6 +26,7 @@ from ferryman.api.places import (
 )
 from ferryman.api.principal import API_KEY, Principal
 from ferryman.api.queued import cancel_queued
+from ferryman.api.schemas import ConnectionCheck, ConnectionCreate, ConnectionUpdate
 from ferryman.checkpoints import latest_checkpoint
 from ferryman.connection_state import pipeline_is_held
 from ferryman.connectors.base import FAILED, PASSED, BaseSource, close_quietly
@@ -59,7 +61,7 @@ from ferryman.enums import (
     ReadStrategy,
 )
 from ferryman.errors import PipelineConfigError
-from ferryman.secrets import check_sign_in, resolve_stored, secret_fields
+from ferryman.secrets import Keys, check_sign_in, resolve_stored, secret_fields
 from ferryman.slots import unused_slots
 
 
@@ -88,7 +90,9 @@ def _settings(config: dict, config_schema: dict) -> dict:
     return {k: v for k, v in config.items() if k in declared and v not in (None, "")}
 
 
-def _store_secrets(config: dict, config_schema: dict, tenant_id, fernet, session, existing: dict | None = None) -> dict:
+def _store_secrets(
+    config: dict, config_schema: dict, tenant_id: uuid.UUID, fernet: Keys, db: Session, existing: dict | None = None
+) -> dict:
     # Replace x-secret plaintext values with kv:<secret-id-hex>; the ciphertext lives in
     # the secrets table. A kv: value is accepted only as this connection's own unchanged
     # ref: a client-chosen ref would let anyone point a connection at a secret they
@@ -115,8 +119,8 @@ def _store_secrets(config: dict, config_schema: dict, tenant_id, fernet, session
                 )
             continue
         secret = Secret(tenant_id=tenant_id, name=name, ciphertext=fernet.encrypt(val.encode()))
-        session.add(secret)
-        session.flush()
+        db.add(secret)
+        db.flush()
         out[name] = f"kv:{secret.id.hex}"
     return out
 
@@ -132,22 +136,22 @@ def _secret_refs(config: dict) -> set[uuid.UUID]:
     return refs
 
 
-def _drop_unreferenced_secrets(session, tenant_id, candidates: set[uuid.UUID]) -> None:
+def _drop_unreferenced_secrets(db: Session, tenant_id: uuid.UUID, candidates: set[uuid.UUID]) -> None:
     # A secret leaves a connection when its password is replaced or the connection is
     # deleted; without this the ciphertext stayed decryptable forever. Rows written before
     # refs were tied to one connection may be shared, so keep any still referenced.
     if not candidates:
         return
-    session.flush()
+    db.flush()
     in_use = set()
-    for config in session.scalars(select(Connection.config).where(Connection.tenant_id == tenant_id)):
+    for config in db.scalars(select(Connection.config).where(Connection.tenant_id == tenant_id)):
         in_use |= _secret_refs(config)
     orphaned = candidates - in_use
     if orphaned:
-        session.execute(sa_delete(Secret).where(Secret.tenant_id == tenant_id, Secret.id.in_(orphaned)))
+        db.execute(sa_delete(Secret).where(Secret.tenant_id == tenant_id, Secret.id.in_(orphaned)))
 
 
-def _database_key(row) -> str:
+def _database_key(row: Connection) -> str:
     # Equal for connections that reach one database (validation.database_of), so the wizard can
     # tell a pipeline's ends share one without the rule; the connection's own id when its
     # connector declares no database_settings or is no longer installed.
@@ -160,7 +164,7 @@ def _database_key(row) -> str:
     return hashlib.sha256(json.dumps(here).encode()).hexdigest()[:32]
 
 
-def _where(row) -> tuple[str | None, str | None]:
+def _where(row: Connection) -> tuple[str | None, str | None]:
     # Where a connection points, for lists: its first database setting (the host, as
     # database_of takes it: host, server, account) and the namespace it sets, if any. The
     # connector names the settings, so a list never hard-codes one connector's keys (#139).
@@ -178,7 +182,7 @@ def _where(row) -> tuple[str | None, str | None]:
     return value(server), value(namespace)
 
 
-def _serialize(row, credential: CloudCredential | None = None) -> dict:
+def _serialize(row: Connection, credential: CloudCredential | None = None) -> dict:
     server, namespace = _where(row)
     return {
         "id": str(row.id),
@@ -200,12 +204,14 @@ def _serialize(row, credential: CloudCredential | None = None) -> dict:
     }
 
 
-def _with_credential(session, row) -> dict:
-    credential = session.get(CloudCredential, row.cloud_credential_id) if row.cloud_credential_id else None
+def _with_credential(db: Session, row: Connection) -> dict:
+    credential = db.get(CloudCredential, row.cloud_credential_id) if row.cloud_credential_id else None
     return _serialize(row, credential)
 
 
-def _cloud_sign_in(session, actor: Principal, connector, config: dict, credential_id, *, changed: bool):
+def _cloud_sign_in(
+    db: Session, actor: Principal, connector, config: dict, credential_id: uuid.UUID | None, *, changed: bool
+):
     # The credential a connection is to sign in with, checked: one of this organization's, of a
     # cloud the connector can sign in to, and allowed to send its token where the config points.
     # Giving it to a connection, or repointing a connection that has it, sends a token wherever
@@ -217,7 +223,7 @@ def _cloud_sign_in(session, actor: Principal, connector, config: dict, credentia
         raise HTTPException(status_code=400, detail=str(exc))
     if credential_id is None:
         return None
-    credential = session.get(CloudCredential, credential_id)
+    credential = db.get(CloudCredential, credential_id)
     if credential is None or credential.tenant_id != actor.tenant_id:
         raise HTTPException(status_code=400, detail="Unknown cloud credential")
     problem = cloud.sign_in_problem(connector.cloud_database, credential.provider, config)
@@ -230,7 +236,7 @@ def _cloud_sign_in(session, actor: Principal, connector, config: dict, credentia
     return credential
 
 
-def create_connection(session, fernet, actor: Principal, payload) -> dict:
+def create_connection(db: Session, fernet: Keys, actor: Principal, payload: ConnectionCreate) -> dict:
     tenant_id = actor.tenant_id
     connectors = _connectors_for(payload.connector, payload.roles)
     connector = next(iter(connectors.values()))
@@ -239,8 +245,8 @@ def create_connection(session, fernet, actor: Principal, payload) -> dict:
         validate_connector_config(connector, payload.config, schema)
     except PipelineConfigError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    credential = _cloud_sign_in(session, actor, connector, payload.config, payload.cloud_credential_id, changed=True)
-    stored = _store_secrets(payload.config, schema, tenant_id, fernet, session)
+    credential = _cloud_sign_in(db, actor, connector, payload.config, payload.cloud_credential_id, changed=True)
+    stored = _store_secrets(payload.config, schema, tenant_id, fernet, db)
     row = Connection(
         id=uuid.uuid4(),
         tenant_id=tenant_id,
@@ -249,20 +255,20 @@ def create_connection(session, fernet, actor: Principal, payload) -> dict:
         config=stored,
         is_source="source" in connectors,
         is_destination="destination" in connectors,
-        access_teams=check_access_teams(session, tenant_id, payload.access_teams),
+        access_teams=check_access_teams(db, tenant_id, payload.access_teams),
         cloud_credential_id=credential.id if credential else None,
         max_concurrent_runs=payload.max_concurrent_runs,
     )
-    session.add(row)
-    with _named(session, row.name):
+    db.add(row)
+    with _named(db, row.name):
         # Inside: reading the key flushes the new row, which is where a taken name is met.
-        _keep_for_its_key(session, actor, row)
-        session.commit()
-    session.refresh(row)
+        _keep_for_its_key(db, actor, row)
+        db.commit()
+    db.refresh(row)
     return _serialize(row, credential)
 
 
-def _keep_for_its_key(session, actor: Principal, row) -> None:
+def _keep_for_its_key(db: Session, actor: Principal, row: Connection) -> None:
     # A key that makes a connection restricted to teams, or restricts one it could use, may go
     # on using it (#425): a key's restricted connections are otherwise a list fixed when the key
     # was made, so files applied with it would lock it out of what it just made. It gave the
@@ -272,36 +278,31 @@ def _keep_for_its_key(session, actor: Principal, row) -> None:
         return
     # Read afresh under its lock, as _find_row reads a connection: two saves by one key each add
     # to the list the other left.
-    key = session.get(ApiKey, actor.id, with_for_update=True, populate_existing=True)
+    key = db.get(ApiKey, actor.id, with_for_update=True, populate_existing=True)
     if key is not None and str(row.id) not in (key.connection_ids or []):
         key.connection_ids = sorted({*(key.connection_ids or []), str(row.id)})
 
 
-@contextmanager
-def _named(session, name: str):
-    # The name is the organization's to give once. Any flush in the block, not only the commit,
-    # can be the first to meet the constraint: a query autoflushes, and so do replaced secrets.
-    try:
-        yield
-    except IntegrityError:
-        session.rollback()
-        raise HTTPException(status_code=409, detail=f"A connection named {name} already exists")
+def _named(db: Session, name: str):
+    # The name is the organization's to give once. Any flush in the block can be the first to
+    # meet the constraint: a query autoflushes, and so do replaced secrets.
+    return conflict(db, f"A connection named {name} already exists")
 
 
-def list_connections(session, tenant_id) -> list[dict]:
-    credentials = {
-        c.id: c for c in session.scalars(select(CloudCredential).where(CloudCredential.tenant_id == tenant_id))
+def list_connections(db: Session, tenant_id: uuid.UUID) -> list[dict]:
+    credentials: dict[uuid.UUID | None, CloudCredential] = {
+        c.id: c for c in db.scalars(select(CloudCredential).where(CloudCredential.tenant_id == tenant_id))
     }
     return [
         _serialize(row, credentials.get(row.cloud_credential_id))
-        for row in session.scalars(select(Connection).where(Connection.tenant_id == tenant_id))
+        for row in db.scalars(select(Connection).where(Connection.tenant_id == tenant_id))
     ]
 
 
-def _find_row(session, tenant_id, conn_id, lock: bool = False) -> Connection:
+def _find_row(db: Session, tenant_id: uuid.UUID, conn_id: uuid.UUID, lock: bool = False) -> Connection:
     # Locked, and read again past the identity map (the route's access check loaded it): an edit
     # works out what it moves from settings no other edit or pipeline create can change meanwhile.
-    return get_in_tenant(session, Connection, conn_id, tenant_id, "Connection", lock=lock)
+    return get_in_tenant(db, Connection, conn_id, tenant_id, "Connection", lock=lock)
 
 
 _ACTIVE, _PAUSED, _DISABLED = ConnectionStatus.ACTIVE, ConnectionStatus.PAUSED, ConnectionStatus.DISABLED
@@ -315,27 +316,27 @@ _STATUS_ACTIONS = {
 }
 
 
-def set_status(session, actor: Principal, conn_id, action: str) -> dict:
+def set_status(db: Session, actor: Principal, conn_id: uuid.UUID, action: str) -> dict:
     # The connection's own state (#484). Nothing is written to its pipelines: the scheduler and
     # the workers read the connection (connection_state), so a pipeline that was paused or
     # disabled itself is as it was when the connection comes back.
-    row = _find_row(session, actor.tenant_id, conn_id, lock=True)
+    row = _find_row(db, actor.tenant_id, conn_id, lock=True)
     # Again, on the row as locked, as an edit checks it.
-    require_use(session, actor, conn_id)
+    require_use(db, actor, conn_id)
     allowed_from, status = _STATUS_ACTIONS[action]
     if row.status not in allowed_from:
         raise HTTPException(status_code=409, detail=f"Cannot {action} a {row.status.value.lower()} connection")
     was_held = row.status != _ACTIVE
     row.status = status
     if was_held and status == _ACTIVE:
-        session.flush()
+        db.flush()
         # Its pipelines are locked before who else holds them is read: two connections of one
         # pipeline resumed at once each saw the other still held, uncommitted, and neither moved
         # the SLA's start. The second now waits here for the first, and reads it as committed.
         # Connection, then pipelines in id order, as an edit takes them.
         _lock_pipelines(
-            session,
-            session.scalars(
+            db,
+            db.scalars(
                 select(Pipeline).where(
                     or_(Pipeline.source_config_id == row.id, Pipeline.destination_config_id == row.id)
                 )
@@ -343,7 +344,7 @@ def set_status(session, actor: Principal, conn_id, action: str) -> dict:
         )
         # Their SLA counts from here, as a resumed pipeline's does: time held isn't lateness.
         # Only pipelines that are themselves active and that nothing else still holds.
-        session.execute(
+        db.execute(
             update(Pipeline)
             .where(
                 or_(Pipeline.source_config_id == row.id, Pipeline.destination_config_id == row.id),
@@ -353,16 +354,16 @@ def set_status(session, actor: Principal, conn_id, action: str) -> dict:
             .values(sla_since=datetime.now(timezone.utc))
             .execution_options(synchronize_session=False)
         )
-    session.commit()
-    session.refresh(row)
-    return _with_credential(session, row)
+    db.commit()
+    db.refresh(row)
+    return _with_credential(db, row)
 
 
-def get_connection(session, tenant_id, conn_id) -> dict:
-    return _with_credential(session, _find_row(session, tenant_id, conn_id))
+def get_connection(db: Session, tenant_id: uuid.UUID, conn_id: uuid.UUID) -> dict:
+    return _with_credential(db, _find_row(db, tenant_id, conn_id))
 
 
-def _edited(session, fernet, actor: Principal, row, payload, roles):
+def _edited(db: Session, fernet: Keys, actor: Principal, row: Connection, payload, roles):
     # An edit as it would be saved: its connectors, its cloud credential, and its settings with
     # every secret stored (flushed, not committed). The one place an edit's secrets are worked
     # out, for the save and for the check before it (#288): a stored secret is kept only for the
@@ -388,8 +389,8 @@ def _edited(session, fernet, actor: Principal, row, payload, roles):
     except PipelineConfigError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     changed = credential_id != row.cloud_credential_id or (_settings(config, schema) != _settings(row.config, schema))
-    credential = _cloud_sign_in(session, actor, connector, config, credential_id, changed=changed)
-    stored = _store_secrets(config, schema, actor.tenant_id, fernet, session, existing=row.config)
+    credential = _cloud_sign_in(db, actor, connector, config, credential_id, changed=changed)
+    stored = _store_secrets(config, schema, actor.tenant_id, fernet, db, existing=row.config)
     return connectors, credential, stored
 
 
@@ -400,7 +401,7 @@ def _run_checks(connectors: dict, resolved: dict) -> dict:
     checks: list[dict] = []
     for role, connector in connectors.items():
 
-        def said(check, outcome, detail=None, fix=None, role=role) -> None:
+        def said(check, outcome, detail=None, fix=None, role: str = role) -> None:
             checks.append({"role": role, "check": check, "outcome": outcome, "detail": detail, "fix": fix})
 
         try:
@@ -426,38 +427,36 @@ def _run_checks(connectors: dict, resolved: dict) -> dict:
     return {"ok": not any(c["outcome"] == FAILED for c in checks), "checks": checks}
 
 
-def check_connection(session, fernet, actor: Principal, payload) -> dict:
+def check_connection(db: Session, fernet: Keys, actor: Principal, payload: ConnectionCheck) -> dict:
     # What a save of this connection would connect with, checked, and nothing saved (#288). Its
     # secrets are worked out exactly as the save works them out, inside a transaction that is
     # rolled back before anything connects: no row is locked and nothing is held while it does.
     tenant_id = actor.tenant_id
     try:
         if payload.connection_id is None:
-            connectors = _connectors_for(payload.connector, payload.roles)
+            connectors = _connectors_for(cast(str, payload.connector), payload.roles)
             connector = next(iter(connectors.values()))
             schema = connection_schema(connectors)
             try:
                 validate_connector_config(connector, payload.config, schema)
             except PipelineConfigError as exc:
                 raise HTTPException(status_code=400, detail=str(exc))
-            credential = _cloud_sign_in(
-                session, actor, connector, payload.config, payload.cloud_credential_id, changed=True
-            )
-            stored = _store_secrets(payload.config, schema, tenant_id, fernet, session)
+            credential = _cloud_sign_in(db, actor, connector, payload.config, payload.cloud_credential_id, changed=True)
+            stored = _store_secrets(payload.config, schema, tenant_id, fernet, db)
         else:
-            row = _find_row(session, tenant_id, payload.connection_id)
+            row = _find_row(db, tenant_id, payload.connection_id)
             roles = payload.roles if payload.roles is not None else row.roles
-            connectors, credential, stored = _edited(session, fernet, actor, row, payload, roles)
+            connectors, credential, stored = _edited(db, fernet, actor, row, payload, roles)
         credential_id = credential.id if credential else None
         try:
             resolved = {
-                role: resolve_stored(session, fernet, stored, credential_id, connector=c, tenant_id=tenant_id)
+                role: resolve_stored(db, fernet, stored, credential_id, connector=c, tenant_id=tenant_id)
                 for role, c in connectors.items()
             }
         except Exception as exc:
             return {"ok": False, "checks": [_refused(next(iter(connectors)), exc)]}
     finally:
-        session.rollback()
+        db.rollback()
     return _run_checks(connectors, resolved)
 
 
@@ -465,14 +464,16 @@ def _refused(role: str, exc: Exception) -> dict:
     return {"role": role, "check": "Connects", "outcome": FAILED, "detail": str(exc), "fix": None}
 
 
-def update_connection(session, fernet, actor: Principal, conn_id, payload, dry_run: bool = False) -> dict:
+def update_connection(
+    db: Session, fernet: Keys, actor: Principal, conn_id: uuid.UUID, payload: ConnectionUpdate, dry_run: bool = False
+) -> dict:
     # The connector is immutable; name, roles and config change. Secret fields kept as their
     # existing kv: ref pass straight through _store_secrets; a new plaintext value is re-encrypted.
     # Roles are not settings: adding or dropping one sends the credentials nowhere new.
     tenant_id = actor.tenant_id
-    row = _find_row(session, tenant_id, conn_id, lock=True)
+    row = _find_row(db, tenant_id, conn_id, lock=True)
     # Again, on the row as locked: the route checked it before an edit restricting it committed.
-    require_use(session, actor, conn_id)
+    require_use(db, actor, conn_id)
     new_limit = (
         "max_concurrent_runs" in payload.model_fields_set and payload.max_concurrent_runs != row.max_concurrent_runs
     )
@@ -481,25 +482,25 @@ def update_connection(session, fernet, actor: Principal, conn_id, payload, dry_r
         # limit commits before this does, and none reads a limit this is about to replace. Taken
         # here, before anything below touches a run: a claim holds it and then updates its run, so
         # a save that canceled a run first and asked for it second would deadlock with one.
-        run_limits.lock(session, [row.id])
+        run_limits.lock(db, [row.id])
     roles = payload.roles if payload.roles is not None else row.roles
     if "destination" in set(row.roles) - set(roles):
-        _refuse_sql_steps(session, row, "or keep it a destination")
+        _refuse_sql_steps(db, row, "or keep it a destination")
     for role in set(row.roles) - set(roles):
-        in_use = _pipelines_using(session, role, row.id)
+        in_use = _pipelines_using(db, role, row.id)
         if in_use:
             raise HTTPException(
                 status_code=409,
                 detail=f"Used as a {role} by pipelines: {', '.join(sorted(in_use))}. "
                 f"Delete them first, or keep it a {role}.",
             )
-    connectors, credential, stored = _edited(session, fernet, actor, row, payload, roles)
+    connectors, credential, stored = _edited(db, fernet, actor, row, payload, roles)
     replaced = _secret_refs(row.config) - _secret_refs(stored)
-    _check_namespaces(session, row, stored, connectors)
-    moving = moved(session, row, row.config, stored, connectors)
-    _lock_pipelines(session, [p for p, _ in moving])
+    _check_namespaces(db, row, stored, connectors)
+    moving = moved(db, row, row.config, stored, connectors)
+    _lock_pipelines(db, [p for p, _ in moving])
     restarting = [p for p, _ in moving if p.read_strategy != ReadStrategy.FULL_LOAD]
-    _check_repoint(session, actor, moving, restarting)
+    _check_repoint(db, actor, moving, restarting)
     if payload.confirmed_restarts is not None and set(payload.confirmed_restarts) != {p.id for p in restarting}:
         raise HTTPException(
             status_code=409,
@@ -531,24 +532,24 @@ def update_connection(session, fernet, actor: Principal, conn_id, payload, dry_r
         if p in restarting
     ]
     # Resolved now: the old password's secret is deleted with this commit.
-    old_slots = None if dry_run else _old_slots(session, fernet, row, slots_left, restarted)
-    with _named(session, payload.name):
+    old_slots = None if dry_run else _old_slots(db, fernet, row, slots_left, restarted)
+    with _named(db, payload.name):
         row.name = payload.name
         row.is_source = "source" in connectors
         row.is_destination = "destination" in connectors
         row.config = stored
         row.cloud_credential_id = credential.id if credential else None
         if "access_teams" in payload.model_fields_set:
-            row.access_teams = check_access_teams(session, tenant_id, payload.access_teams, row.access_teams)
-            _keep_for_its_key(session, actor, row)
+            row.access_teams = check_access_teams(db, tenant_id, payload.access_teams, row.access_teams)
+            _keep_for_its_key(db, actor, row)
         # Not a setting of where it points: it moves no pipeline and needs no secret again. It
         # applies to the next claim, and stops no run already going.
         if new_limit:
             row.max_concurrent_runs = payload.max_concurrent_runs
-        _drop_unreferenced_secrets(session, tenant_id, replaced)
-        _check_new_places(session, row, connectors, moving)
+        _drop_unreferenced_secrets(db, tenant_id, replaced)
+        _check_new_places(db, row, connectors, moving)
         # The clock runs are queued by (database_now): since_move compares the two.
-        moved_at = database_now(session)
+        moved_at = database_now(db)
         now = moved_at.isoformat()
         for p in restarting:
             # Marked, so the restart API won't cancel it or swap in a run from the old place.
@@ -563,16 +564,16 @@ def update_connection(session, fernet, actor: Principal, conn_id, payload, dry_r
         if dry_run:
             # Every check above has run, a name clash included; what it would do is all that's
             # kept, so the form can ask before a change that restarts pipelines.
-            session.flush()
-            session.rollback()
-            unchanged = _with_credential(session, _find_row(session, tenant_id, conn_id))
+            db.flush()
+            db.rollback()
+            unchanged = _with_credential(db, _find_row(db, tenant_id, conn_id))
             return {**unchanged, "restarted": restarted, "warnings": []}
-        session.commit()
-    session.refresh(row)
-    return {**_serialize(row, credential), "restarted": restarted, "warnings": _drop_old_slots(session, old_slots)}
+        db.commit()
+    db.refresh(row)
+    return {**_serialize(row, credential), "restarted": restarted, "warnings": _drop_old_slots(db, old_slots)}
 
 
-def _lock_pipelines(session, pipelines) -> None:
+def _lock_pipelines(db: Session, pipelines) -> None:
     # Which ones restart, and whether a restart from a past run is pending, are read from rows
     # locked and read afresh: a behavior edit or a restart request takes the same lock, so one
     # landing meanwhile either commits first and is seen, or waits for this one and finds
@@ -584,7 +585,7 @@ def _lock_pipelines(session, pipelines) -> None:
     # from before moved_at for a run that read the new place, whose checkpoint was then discarded.
     ids = sorted(p.id for p in pipelines)
     if ids:
-        session.scalars(
+        db.scalars(
             select(Pipeline)
             .where(Pipeline.id.in_(ids))
             .order_by(Pipeline.id)
@@ -593,7 +594,7 @@ def _lock_pipelines(session, pipelines) -> None:
         ).all()
 
 
-def _check_repoint(session, actor: Principal, moving, restarting) -> None:
+def _check_repoint(db: Session, actor: Principal, moving, restarting) -> None:
     # Moving a pipeline's source or destination restarts it from the beginning (#130): its
     # watermark and checkpoint describe the old place. That is a pipeline change, so it needs
     # pipelines:update, and like a restart it waits for a run in progress.
@@ -608,7 +609,7 @@ def _check_repoint(session, actor: Principal, moving, restarting) -> None:
     # A move changes each pipeline it moves, restarted or not, which takes the use of both its
     # connections (#525): someone with only this one doesn't move a pipeline on another's.
     usable = usable_connections(
-        session, actor, {c for p, _ in moving for c in (p.source_config_id, p.destination_config_id)}
+        db, actor, {c for p, _ in moving for c in (p.source_config_id, p.destination_config_id)}
     )
     closed = [
         p.name
@@ -622,13 +623,13 @@ def _check_repoint(session, actor: Principal, moving, restarting) -> None:
         )
     # A retry waiting out its backoff would read or write the old place: the move replaces it.
     cancel_queued(
-        session,
+        db,
         [p.id for p, _ in moving],
         "Canceled: the pipeline's connection was changed",
         cause=CancelCause.MOVE,
         waiting_only=True,
     )
-    busy = session.scalars(
+    busy = db.scalars(
         select(Pipeline.name)
         .join(PipelineRun, PipelineRun.pipeline_id == Pipeline.id)
         .where(Pipeline.id.in_([p.id for p, _ in moving]), PipelineRun.status.in_(ACTIVE_RUN_STATUSES))
@@ -642,11 +643,11 @@ def _check_repoint(session, actor: Principal, moving, restarting) -> None:
         )
 
 
-def _check_namespaces(session, row, new_config, connectors) -> None:
+def _check_namespaces(db: Session, row: Connection, new_config, connectors) -> None:
     # A pipeline that names its own namespace runs only while the connection leaves it unset or
     # sets the same one (validation.apply_namespace). An edit that sets another would end every
     # run CONFIG_ERROR without moving the pipeline, so it is refused here, as create refuses it.
-    pipelines = session.scalars(
+    pipelines = db.scalars(
         select(Pipeline)
         .where(
             Pipeline.tenant_id == row.tenant_id,
@@ -668,11 +669,11 @@ def _check_namespaces(session, row, new_config, connectors) -> None:
                 raise HTTPException(status_code=409, detail=f"After this change {p.name} could not run: {exc}.")
 
 
-def _check_new_places(session, row, connectors, moving) -> None:
+def _check_new_places(db: Session, row: Connection, connectors, moving) -> None:
     # Where the moved pipelines will read and write, under the rules create checks: never a
     # table another pipeline writes in that database, never the table a pipeline reads.
     if any("destination" in ends for _, ends in moving):
-        lock_database(session, connectors["destination"], row)
+        lock_database(db, connectors["destination"], row)
     for p, ends in moving:
         if "destination" in ends:
             dst = connectors["destination"]
@@ -684,15 +685,17 @@ def _check_new_places(session, row, connectors, moving) -> None:
                 check_target_table(dst, table)
             except PipelineConfigError as exc:
                 raise HTTPException(status_code=409, detail=f"After this change {p.name} could not run: {exc}")
-            others = others_writing(session, dst, row, namespace, table, exclude_id=p.id)
+            others = others_writing(db, dst, row, namespace, table, exclude_id=p.id)
             if others:
                 raise HTTPException(
                     status_code=409,
                     detail=f"After this change {p.name} would write {target_label(namespace, table)}, "
                     f"which is already written by: {', '.join(others)}.",
                 )
-        src_row = row if p.source_config_id == row.id else session.get(Connection, p.source_config_id)
-        dst_row = row if p.destination_config_id == row.id else session.get(Connection, p.destination_config_id)
+        src_row = row if p.source_config_id == row.id else cast(Connection, db.get(Connection, p.source_config_id))
+        dst_row = (
+            row if p.destination_config_id == row.id else cast(Connection, db.get(Connection, p.destination_config_id))
+        )
         src = connectors["source"] if src_row is row else _connector_for("source", src_row.connector)
         dst = connectors["destination"] if dst_row is row else _connector_for("destination", dst_row.connector)
         try:
@@ -704,7 +707,7 @@ def _check_new_places(session, row, connectors, moving) -> None:
             )
 
 
-def _old_slots(session, fernet, row, slots_left, restarted):
+def _old_slots(db: Session, fernet: Keys, row: Connection, slots_left, restarted):
     # The pipelines whose source moves to another database may keep a replication slot on the
     # old one, holding its WAL, which no cleanup on the new one reaches: (connector, old resolved
     # config, their slots, the CDC ones' slots, which a failure is reported for).
@@ -715,14 +718,14 @@ def _old_slots(session, fernet, row, slots_left, restarted):
     src = _connector_for("source", row.connector)
     try:
         resolved = resolve_stored(
-            session, fernet, row.config, row.cloud_credential_id, connector=src, tenant_id=row.tenant_id
+            db, fernet, row.config, row.cloud_credential_id, connector=src, tenant_id=row.tenant_id
         )
     except Exception as exc:
         return src, None, hexes, cdc, exc
     return src, resolved, hexes, cdc, None
 
 
-def _drop_old_slots(session, old) -> list[str]:
+def _drop_old_slots(db: Session, old) -> list[str]:
     # As a pipeline delete does, with the moved pipelines' slots, which nothing reads there now.
     # Best effort: the old server may be gone.
     if old is None:
@@ -732,7 +735,7 @@ def _drop_old_slots(session, old) -> list[str]:
     if failure is None:
         try:
             src.connect(resolved)
-            left = src.drop_slots(unused_slots(session, also=hexes))
+            left = src.drop_slots(unused_slots(db, also=hexes))
         except Exception as exc:
             failure = exc
         finally:
@@ -751,7 +754,7 @@ def _drop_old_slots(session, old) -> list[str]:
     ]
 
 
-def pipelines_using(session, tenant_id, conn_id=None) -> dict[str, list[dict]]:
+def pipelines_using(db: Session, tenant_id: uuid.UUID, conn_id: uuid.UUID | None = None) -> dict[str, list[dict]]:
     # The pipelines that read or write through each connection, by connection id, in one query:
     # never one per connection for a list.
     query = select(Pipeline.id, Pipeline.name, Pipeline.source_config_id, Pipeline.destination_config_id).where(
@@ -760,20 +763,20 @@ def pipelines_using(session, tenant_id, conn_id=None) -> dict[str, list[dict]]:
     if conn_id is not None:
         query = query.where(or_(Pipeline.source_config_id == conn_id, Pipeline.destination_config_id == conn_id))
     using: dict[str, list[dict]] = {}
-    for pid, name, source_id, destination_id in session.execute(query.order_by(Pipeline.name, Pipeline.id)):
+    for pid, name, source_id, destination_id in db.execute(query.order_by(Pipeline.name, Pipeline.id)):
         for end in {source_id, destination_id}:
             using.setdefault(str(end), []).append({"id": str(pid), "name": name})
     return using
 
 
-def _pipelines_using(session, role: str, conn_id) -> list[str]:
+def _pipelines_using(db: Session, role: str, conn_id: uuid.UUID) -> list[str]:
     column = Pipeline.source_config_id if role == "source" else Pipeline.destination_config_id
-    return list(session.scalars(select(Pipeline.name).where(column == conn_id)))
+    return list(db.scalars(select(Pipeline.name).where(column == conn_id)))
 
 
-def _refuse_sql_steps(session, row, otherwise: str) -> None:
+def _refuse_sql_steps(db: Session, row: Connection, otherwise: str) -> None:
     # A job's SQL step (#431) runs on the connection it names, as a destination.
-    in_jobs = jobs.sql_steps_on(session, row.id)
+    in_jobs = jobs.sql_steps_on(db, row.id)
     if in_jobs:
         raise HTTPException(
             status_code=409,
@@ -781,54 +784,52 @@ def _refuse_sql_steps(session, row, otherwise: str) -> None:
         )
 
 
-def delete_connection(session, tenant_id, conn_id) -> None:
+def delete_connection(db: Session, tenant_id: uuid.UUID, conn_id: uuid.UUID) -> None:
     # Pipelines reference connections by foreign key, so a delete would otherwise surface
     # as a raw 500 from the database.
     # Locked, and before any key: connection, then keys, the order a save takes them.
-    row = _find_row(session, tenant_id, conn_id, lock=True)
-    in_use = {name for role in row.roles for name in _pipelines_using(session, role, row.id)}
+    row = _find_row(db, tenant_id, conn_id, lock=True)
+    in_use = {name for role in row.roles for name in _pipelines_using(db, role, row.id)}
     if in_use:
         raise HTTPException(
             status_code=409,
             detail=f"Used by pipelines: {', '.join(sorted(in_use))}. Delete them first.",
         )
-    _refuse_sql_steps(session, row, "then delete it")
+    _refuse_sql_steps(db, row, "then delete it")
     refs = _secret_refs(row.config)
-    try:
+    with conflict(db, "A pipeline now uses this connection; it was not deleted."):
         # No key goes on listing it: a list grows by what its key makes (_keep_for_its_key).
         # Each key read afresh under its lock, as a save that adds to its list reads it: two
         # writers of one list would otherwise each put back what the other took out or added.
         listed = str(row.id)
         keys = select(ApiKey).where(ApiKey.tenant_id == tenant_id).order_by(ApiKey.id).with_for_update()
-        for key in session.scalars(keys.execution_options(populate_existing=True)):
-            if listed in (key.connection_ids or []):
-                key.connection_ids = [c for c in key.connection_ids if c != listed]
-        session.delete(row)
-        _drop_unreferenced_secrets(session, tenant_id, refs)
-        session.commit()
-    except IntegrityError:
-        session.rollback()
-        raise HTTPException(status_code=409, detail="A pipeline now uses this connection; it was not deleted.")
+        for key in db.scalars(keys.execution_options(populate_existing=True)):
+            held = key.connection_ids or []
+            if listed in held:
+                key.connection_ids = [c for c in held if c != listed]
+        db.delete(row)
+        _drop_unreferenced_secrets(db, tenant_id, refs)
+        db.commit()
 
 
-def test_connection(session, fernet, tenant_id, conn_id) -> dict:
+def test_connection(db: Session, fernet: Keys, tenant_id: uuid.UUID, conn_id: uuid.UUID) -> dict:
     # The saved connection's check (#288): the same as before it was saved, so the two never
     # disagree. A connection that is both is checked as each: a destination may connect where a
     # source may not (FERRYMAN_ALLOW_CONTROL_PLANE_DESTINATION). `ok` and `error` (the first thing
     # that failed) are what it always answered.
-    info = get_connection(session, tenant_id, conn_id)
+    info = get_connection(db, tenant_id, conn_id)
     connectors = _connectors_for(info["connector"], info["roles"])
     both = len(connectors) > 1
     resolved = {}
     for role, connector in connectors.items():
         try:
             resolved[role] = resolve_stored(
-                session, fernet, info["config"], _credential_id(info), connector=connector, tenant_id=tenant_id
+                db, fernet, info["config"], _credential_id(info), connector=connector, tenant_id=tenant_id
             )
         except Exception as exc:
-            session.rollback()
+            db.rollback()
             return {"ok": False, "error": f"As a {role}: {exc}" if both else str(exc), "checks": [_refused(role, exc)]}
-    session.rollback()
+    db.rollback()
     out = _run_checks(connectors, resolved)
     failed = next((c for c in out["checks"] if c["outcome"] == FAILED), None)
     error = None
@@ -844,7 +845,15 @@ def _credential_id(info: dict):
 
 
 def _connect(
-    session, fernet, tenant_id, info, role, namespace=None, namespaces_only=False, read_options=None, **settings
+    db: Session,
+    fernet: Keys,
+    tenant_id: uuid.UUID,
+    info,
+    role: str,
+    namespace: str | None = None,
+    namespaces_only=False,
+    read_options=None,
+    **settings,
 ):
     # read_options: a pipeline's, checked here against what the connector declares it takes.
     if read_options is not None:
@@ -855,7 +864,7 @@ def _connect(
             raise HTTPException(status_code=400, detail=str(exc))
     connector = _connector_for(role, info["connector"], **settings)
     resolved = resolve_stored(
-        session, fernet, info["config"], _credential_id(info), connector=connector, tenant_id=tenant_id
+        db, fernet, info["config"], _credential_id(info), connector=connector, tenant_id=tenant_id
     )
     try:
         resolved = apply_namespace(connector, resolved, namespace)
@@ -868,10 +877,33 @@ def _connect(
     return connector
 
 
-def _connected_source(session, fernet, tenant_id, info, namespace=None, read_options=None, **settings):
+def _connected_source(
+    db: Session, fernet: Keys, tenant_id: uuid.UUID, info, namespace: str | None = None, read_options=None, **settings
+):
     if "source" not in info["roles"]:
         raise HTTPException(status_code=400, detail="Only source connections support this")
-    return _connect(session, fernet, tenant_id, info, "source", namespace, read_options=read_options, **settings)
+    return _connect(db, fernet, tenant_id, info, "source", namespace, read_options=read_options, **settings)
+
+
+@contextmanager
+def _reaching(connect, could_not, *, config_errors_whole: bool = False):
+    # A connector connected for the block and closed after it, whatever happens in it. What the
+    # connecting or the block raises is a 400 in the caller's words. connect: makes and connects
+    # it. could_not: what could not be done, or a function of the connector (None when it never
+    # connected) that says so. config_errors_whole: a PipelineConfigError is the answer as it is.
+    connector = None
+    try:
+        connector = connect()
+        yield connector
+    except HTTPException:
+        raise
+    except Exception as exc:
+        if config_errors_whole and isinstance(exc, PipelineConfigError):
+            raise HTTPException(status_code=400, detail=str(exc))
+        said = could_not(connector) if callable(could_not) else could_not
+        raise HTTPException(status_code=400, detail=f"{said}: {exc}")
+    finally:
+        close_quietly(connector)
 
 
 def _role_for(info, role: str | None) -> str:
@@ -888,11 +920,13 @@ def _role_for(info, role: str | None) -> str:
     return role
 
 
-def _streams_with_pipelines(session, tenant_id, conn_id, info, src, namespace) -> dict:
+def _streams_with_pipelines(
+    db: Session, tenant_id: uuid.UUID, conn_id: uuid.UUID, info, src, namespace: str | None
+) -> dict:
     wanted = effective_namespace(src, info["config"], namespace)
     key = getattr(src, "namespace_key", None)
     taken: dict[str, dict[str, str]] = {}
-    rows = session.execute(
+    rows = db.execute(
         select(Pipeline.id, Pipeline.name, Pipeline.stream, Pipeline.read_config)
         .where(Pipeline.tenant_id == tenant_id, Pipeline.source_config_id == conn_id)
         .order_by(Pipeline.name)
@@ -905,60 +939,53 @@ def _streams_with_pipelines(session, tenant_id, conn_id, info, src, namespace) -
     return taken
 
 
-def list_namespaces_for(session, fernet, tenant_id, conn_id, role=None) -> list[str]:
-    info = get_connection(session, tenant_id, conn_id)
+def list_namespaces_for(
+    db: Session, fernet: Keys, tenant_id: uuid.UUID, conn_id: uuid.UUID, role: str | None = None
+) -> list[str]:
+    info = get_connection(db, tenant_id, conn_id)
     role = _role_for(info, role)
-    src = None
-    try:
-        src = _connect(session, fernet, tenant_id, info, role, namespaces_only=True)
+    with _reaching(
+        lambda: _connect(db, fernet, tenant_id, info, role, namespaces_only=True),
+        lambda src: f"Could not list {_noun(src)}",
+    ) as src:
         return src.list_namespaces()
-    except HTTPException:
-        raise
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"Could not list {_noun(src)}: {exc}")
-    finally:
-        close_quietly(src)
 
 
-def create_namespace_for(session, fernet, tenant_id, conn_id, name) -> list[str]:
-    info = get_connection(session, tenant_id, conn_id)
+def create_namespace_for(db: Session, fernet: Keys, tenant_id: uuid.UUID, conn_id: uuid.UUID, name: str) -> list[str]:
+    info = get_connection(db, tenant_id, conn_id)
     if "destination" not in info["roles"]:
         raise HTTPException(status_code=400, detail="Only destination connections can create a namespace")
-    dst = None
-    try:
-        dst = _connect(session, fernet, tenant_id, info, "destination", namespaces_only=True)
+    with _reaching(
+        lambda: _connect(db, fernet, tenant_id, info, "destination", namespaces_only=True),
+        lambda dst: f"Could not create {_noun(dst)[:-1]} '{name}'",
+        config_errors_whole=True,
+    ) as dst:
         if not dst.namespace_creatable:
             raise HTTPException(status_code=400, detail=f"{dst.name} cannot create a namespace")
         dst.create_namespace(name)
         return dst.list_namespaces()
-    except HTTPException:
-        raise
-    except PipelineConfigError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"Could not create {_noun(dst)[:-1]} '{name}': {exc}")
-    finally:
-        close_quietly(dst)
 
 
-def list_targets_for(session, tenant_id, conn_id) -> list[dict]:
+def list_targets_for(db: Session, tenant_id: uuid.UUID, conn_id: uuid.UUID) -> list[dict]:
     # What the pipelines on a destination's database write, so the wizard never re-derives that
     # rule: it only asks.
-    row = _find_row(session, tenant_id, conn_id)
+    row = _find_row(db, tenant_id, conn_id)
     if "destination" not in row.roles:
         raise HTTPException(status_code=400, detail="Only destination connections have targets")
     dst = _connector_for("destination", row.connector)
     return [
         {"namespace": namespace, "table": table, "pipeline": {"id": str(pid), "name": name}}
-        for pid, name, _, namespace, table in targets_on(session, dst, row)
+        for pid, name, _, namespace, table in targets_on(db, dst, row)
     ]
 
 
-def describe_destination_table(session, fernet, tenant_id, conn_id, namespace, table) -> dict:
+def describe_destination_table(
+    db: Session, fernet: Keys, tenant_id: uuid.UUID, conn_id: uuid.UUID, namespace: str | None, table: str
+) -> dict:
     # The Catalog (#214, #449): one table a pipeline writes, metadata only, read through a
     # connection that can't write (connect_for_namespaces). Only a pipeline's target: which tables
     # those are is the control plane's answer (targets_on), never a guess from a table's columns.
-    row = _find_row(session, tenant_id, conn_id)
+    row = _find_row(db, tenant_id, conn_id)
     if "destination" not in row.roles:
         raise HTTPException(status_code=400, detail="Only destination connections have a catalog")
     dst_cls = _connector_for("destination", row.connector)
@@ -968,7 +995,7 @@ def describe_destination_table(session, fernet, tenant_id, conn_id, namespace, t
     matched = next(
         (
             ({"id": str(pid), "name": name}, ns, tbl)
-            for pid, name, conn, ns, tbl in targets_on(session, dst_cls, row)
+            for pid, name, conn, ns, tbl in targets_on(db, dst_cls, row)
             if database_of(dst_cls, conn.config, exact=True) == here
             and same_name(dst_cls, ns, namespace)
             and same_name(dst_cls, tbl, table)
@@ -982,19 +1009,13 @@ def describe_destination_table(session, fernet, tenant_id, conn_id, namespace, t
     # collation is the database's).
     pipeline, target_ns, target_table = matched
     namespace, table = target_ns if target_ns is not None else namespace, target_table
-    info = get_connection(session, tenant_id, conn_id)
-    dst = None
-    try:
-        dst = _connect(session, fernet, tenant_id, info, "destination", namespaces_only=True)
+    info = get_connection(db, tenant_id, conn_id)
+    with _reaching(
+        lambda: _connect(db, fernet, tenant_id, info, "destination", namespaces_only=True),
+        "Could not read the destination",
+        config_errors_whole=True,
+    ) as dst:
         found = dst.describe_table(namespace, table)
-    except HTTPException:
-        raise
-    except PipelineConfigError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"Could not read the destination: {exc}")
-    finally:
-        close_quietly(dst)
     return {
         "namespace": namespace,
         "name": table,
@@ -1013,71 +1034,64 @@ def _noun(src) -> str:
     return f"{label.lower()}s" if label else "namespaces"
 
 
-def list_streams_for(session, fernet, tenant_id, conn_id, namespace=None) -> dict:
-    info = get_connection(session, tenant_id, conn_id)
-    src = None
-    try:
-        src = _connected_source(session, fernet, tenant_id, info, namespace)
+def list_streams_for(
+    db: Session, fernet: Keys, tenant_id: uuid.UUID, conn_id: uuid.UUID, namespace: str | None = None
+) -> dict:
+    info = get_connection(db, tenant_id, conn_id)
+    with _reaching(lambda: _connected_source(db, fernet, tenant_id, info, namespace), "Could not list streams") as src:
         return {
             "streams": src.list_streams(),
-            "pipelines": _streams_with_pipelines(session, tenant_id, conn_id, info, src, namespace),
+            "pipelines": _streams_with_pipelines(db, tenant_id, conn_id, info, src, namespace),
         }
-    except HTTPException:
-        raise
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"Could not list streams: {exc}")
-    finally:
-        close_quietly(src)
 
 
-def list_stream_folders_for(session, fernet, tenant_id, conn_id, namespace=None, under="", search="") -> dict:
-    info = get_connection(session, tenant_id, conn_id)
+def list_stream_folders_for(
+    db: Session,
+    fernet: Keys,
+    tenant_id: uuid.UUID,
+    conn_id: uuid.UUID,
+    namespace: str | None = None,
+    under="",
+    search="",
+) -> dict:
+    info = get_connection(db, tenant_id, conn_id)
     # Asked of the connector before anything connects: an unreachable database answered "could
     # not resolve host" where this was the answer, after its secrets were resolved (#270).
     if "source" in info["roles"] and not _connector_for("source", info["connector"]).browsable_streams:
         raise HTTPException(status_code=400, detail="This connection lists its tables whole")
-    src = None
-    try:
-        src = _connected_source(session, fernet, tenant_id, info, namespace)
+    with _reaching(lambda: _connected_source(db, fernet, tenant_id, info, namespace), "Could not list folders") as src:
         level = src.list_stream_level(under, search)
         return {
             **dataclasses.asdict(level),
-            "pipelines": _streams_with_pipelines(session, tenant_id, conn_id, info, src, namespace),
+            "pipelines": _streams_with_pipelines(db, tenant_id, conn_id, info, src, namespace),
         }
-    except HTTPException:
-        raise
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"Could not list folders: {exc}")
-    finally:
-        close_quietly(src)
 
 
 def get_stream_schema(
-    session,
-    fernet,
-    tenant_id,
-    conn_id,
-    stream,
-    namespace=None,
+    db: Session,
+    fernet: Keys,
+    tenant_id: uuid.UUID,
+    conn_id: uuid.UUID,
+    stream: str,
+    namespace: str | None = None,
     options=None,
-    pipeline_id=None,
+    pipeline_id: uuid.UUID | None = None,
 ) -> dict:
     # options: the read settings a pipeline would give the source, as JSON text from the query.
     # pipeline_id: the pipeline being edited, whose last run saved the columns it found (a folder
     # read from the change feed); without one the wizard is setting a pipeline up, and a source
     # may answer from a sample.
-    info = get_connection(session, tenant_id, conn_id)
-    saved = _saved_discovery(session, tenant_id, conn_id, stream, pipeline_id) if pipeline_id else None
+    info = get_connection(db, tenant_id, conn_id)
+    saved = _saved_discovery(db, tenant_id, conn_id, stream, pipeline_id) if pipeline_id else None
     read_options = None
     if options is not None:
         try:
             read_options = json.loads(options)
         except ValueError:
             raise HTTPException(status_code=400, detail="options must be a JSON object")
-    src = None
-    try:
-        src = _connected_source(
-            session,
+    with _reaching(
+        lambda: _connected_source(
+            db,
             fernet,
             tenant_id,
             info,
@@ -1085,14 +1099,10 @@ def get_stream_schema(
             read_options,
             discovery_mode=DiscoveryMode.SAVED if pipeline_id else DiscoveryMode.SAMPLE,
             discovery_position=saved,
-        )
+        ),
+        "Could not read schema",
+    ) as src:
         schema = src.discover(stream)
-    except HTTPException:
-        raise
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"Could not read schema: {exc}")
-    finally:
-        close_quietly(src)
     return {
         "stream": schema.stream,
         "columns": schema.columns,
@@ -1105,11 +1115,13 @@ def get_stream_schema(
     }
 
 
-def _saved_discovery(session, tenant_id, conn_id, stream, pipeline_id) -> dict | None:
+def _saved_discovery(
+    db: Session, tenant_id: uuid.UUID, conn_id: uuid.UUID, stream: str, pipeline_id: uuid.UUID
+) -> dict | None:
     # The discovery position of the pipeline's latest checkpoint, as executor._load_checkpoint
     # finds it; the pipeline must be this tenant's and read this stream of this connection.
-    pipeline = session.scalar(select(Pipeline).where(Pipeline.id == pipeline_id, Pipeline.tenant_id == tenant_id))
+    pipeline = db.scalar(select(Pipeline).where(Pipeline.id == pipeline_id, Pipeline.tenant_id == tenant_id))
     if pipeline is None or pipeline.source_config_id != conn_id or pipeline.stream != stream:
         raise HTTPException(status_code=400, detail="That pipeline doesn't read this stream")
-    checkpoint = session.scalar(latest_checkpoint(pipeline_id, pipeline.moved_at))
+    checkpoint = db.scalar(latest_checkpoint(pipeline_id, pipeline.moved_at))
     return (checkpoint or {}).get("discovery")

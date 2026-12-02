@@ -40,7 +40,9 @@ from ferryman.enums import (
 )
 from ferryman.errors import SendError
 from ferryman.secrets import build_fernet
+from ferryman.utc import aware
 from ferryman.worker.cleanup import reclaim_run
+from tests.worker.conftest import fake_registry
 
 KEY = Fernet.generate_key().decode()
 NOW = datetime.now(timezone.utc)
@@ -292,9 +294,7 @@ def test_the_executor_raises_the_alert_with_the_failed_status(session, tenant, m
     session.commit()
     fake_dst = fake_destination()
     fake_dst.merge_to_final.side_effect = RuntimeError("merge blew up")
-    registry = MagicMock()
-    registry.source_type.return_value = registry.get_source.return_value = _make_fake_source()
-    registry.destination_type.return_value = registry.get_destination.return_value = fake_dst
+    registry = fake_registry(_make_fake_source(), fake_dst)
     mocker.patch("ferryman.worker.executor.log")
 
     RunExecutor(session=session, registry=registry, worker_id="batch-worker-0").execute(run.id)
@@ -625,7 +625,7 @@ def test_a_transient_failure_is_retried_with_backoff_then_gives_up(session, tena
     _deliver(session, send)
     row = session.get(AlertDelivery, d)
     assert (row.status, row.attempts, row.last_error) == ("pending", 1, "The webhook answered HTTP 503")
-    wait = (alerts._utc(row.next_attempt_at) - datetime.now(timezone.utc)).total_seconds()
+    wait = (aware(row.next_attempt_at) - datetime.now(timezone.utc)).total_seconds()
     assert 25 < wait <= 30
 
     for _ in range(alerts.MAX_ATTEMPTS - 1):
@@ -899,7 +899,7 @@ def test_retry_after_paces_the_whole_channel_without_spending_attempts(session, 
     session.expire_all()
 
     def wait(i):
-        return (alerts._utc(session.get(AlertDelivery, i).next_attempt_at) - datetime.now(timezone.utc)).total_seconds()
+        return (aware(session.get(AlertDelivery, i).next_attempt_at) - datetime.now(timezone.utc)).total_seconds()
 
     assert session.get(AlertDelivery, first).attempts == 1 and 590 < wait(first) <= 600
     assert session.get(AlertDelivery, queued).attempts == 0 and 590 < wait(queued) <= 600

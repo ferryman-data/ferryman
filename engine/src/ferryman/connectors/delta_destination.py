@@ -6,7 +6,7 @@ from abc import abstractmethod
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time
 from decimal import ROUND_HALF_UP, Context, Decimal
 from pathlib import Path
 from typing import cast
@@ -25,10 +25,11 @@ from ferryman.connectors.base import (
     WriteResult,
     data_loss,
     fraction_digits,
+    kept_name,
     refuse_lineage_type,
 )
 from ferryman.connectors.object_store import _DELTA_LOG, FileStore, _delta_reason
-from ferryman.enums import DataLossKind, DeleteStrategy, TypeChangePolicy, WriteMode
+from ferryman.enums import DataLossKind, DeleteStrategy, SchemaChangeKind, TypeChangePolicy, WriteMode
 from ferryman.errors import PipelineConfigError
 from ferryman.records import Record
 
@@ -205,14 +206,7 @@ def _value(value, t):
 
 
 def _kept_name(column: str, taken: set[str], day: date | None = None) -> str:
-    # "<column>_before_<yyyymmdd>", numbered if a rebuild that day already took the name.
-    suffix = f"_before_{(day or datetime.now(timezone.utc).date()).strftime('%Y%m%d')}"
-    n = 0
-    while True:
-        n += 1
-        name = column + (suffix if n == 1 else f"{suffix}_{n}")
-        if name not in taken:
-            return name
+    return kept_name(column, taken, day=day)
 
 
 @contextmanager
@@ -453,7 +447,7 @@ class DeltaDestination(BaseDestination):
             current = by_name.get(name)
             if current is None:
                 added.append(pa.field(name, target))
-                changes.append({"column": name, "change": "added", "to": _type_name(target)})
+                changes.append({"column": name, "change": SchemaChangeKind.ADDED.value, "to": _type_name(target)})
                 continue
             if _same(current.type, target) or _is_widening(target, current.type):
                 # The same, or a narrower source type: the wider column holds every value.
@@ -464,7 +458,7 @@ class DeltaDestination(BaseDestination):
                 changes.append(
                     {
                         "column": name,
-                        "change": "widened",
+                        "change": SchemaChangeKind.WIDENED.value,
                         "from": _type_name(current.type),
                         "to": _type_name(target),
                     }
@@ -534,7 +528,7 @@ class DeltaDestination(BaseDestination):
             )
         if self._converts(table, name, current.type, target):
             plan = [(f.with_type(target), src) if f.name == name else (f, src) for f, src in plan]
-            return {"column": name, "change": "converted", "from": cur, "to": new}, plan, []
+            return {"column": name, "change": SchemaChangeKind.CONVERTED.value, "from": cur, "to": new}, plan, []
         kept = _kept_name(name, set(by_name) | {f.name for f, _ in plan} | set(CURATED))
         meta = {_MARK: f"{_KEPT}: the values of {name} before its type changed from {cur} to {new}."}
         plan = [(f.with_name(kept).with_metadata(meta), src) if f.name == name else (f, src) for f, src in plan]
@@ -545,7 +539,11 @@ class DeltaDestination(BaseDestination):
                 _MARK: f"{_REFILLING} from the source after its type changed; cleared by the next run that fills it.",
             },
         )
-        return {"column": name, "change": "kept_as", "from": cur, "to": new, "kept_as": kept}, plan, [refilling]
+        return (
+            {"column": name, "change": SchemaChangeKind.KEPT_AS.value, "from": cur, "to": new, "kept_as": kept},
+            plan,
+            [refilling],
+        )
 
     @staticmethod
     def _converts(table, name: str, current, target) -> bool:

@@ -16,7 +16,7 @@ from ferryman.db.models.job import Job, JobRun, JobStep, SqlStepRun
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.run_claim import RunClaim
-from ferryman.db.session import database_now, rows_changed
+from ferryman.db.session import database_now, is_unique_violation, rows_changed
 from ferryman.enums import (
     ACTIVE_RUN_STATUSES,
     SQL_STEP_ACTIVE_STATUSES,
@@ -32,6 +32,7 @@ from ferryman.enums import (
 from ferryman.latest import latest
 from ferryman.run_limits import hold
 from ferryman.scheduler.evaluator import left_more, next_run_time, retry_after, upcoming_run
+from ferryman.utc import aware
 
 # A job (#213) is an ordered list of steps. A job run works through the copy of them it was queued
 # with, a group at a time: a step alone, or the steps marked to run beside it (group_at). A
@@ -41,10 +42,6 @@ from ferryman.scheduler.evaluator import left_more, next_run_time, retry_after, 
 # schedulers, or a scheduler and a cancel, never act on one job run at once.
 
 log = logging.getLogger(__name__)
-
-
-def is_unique_violation(exc: IntegrityError) -> bool:
-    return getattr(exc.orig, "pgcode", None) == "23505" or "UNIQUE constraint failed" in str(exc.orig)
 
 
 def step_label(step: dict) -> str:
@@ -360,7 +357,7 @@ def _note_waiting(session: Session, run: JobRun, held: list, alert_seconds: int,
         return
     if not alert_seconds or run.waiting_alert_at is not None:
         return
-    if (now - _as_utc(run.waiting_since)).total_seconds() < alert_seconds:
+    if (now - aware(run.waiting_since)).total_seconds() < alert_seconds:
         return
     job = session.get(Job, run.job_id)
     if job is None:
@@ -594,7 +591,7 @@ def _sql_step(session: Session, run: JobRun, position: int, step: dict):
     said = f"{name} failed. Its error is on the job run's page."
     if last.status == RunStatus.FAILED:
         if last.attempt <= step.get("max_retries", 0):
-            failed_at = _as_utc(last.completed_at or last.queued_at)
+            failed_at = aware(last.completed_at or last.queued_at)
             delay = step.get("retry_delay_seconds", 0) * (2 ** (last.attempt - 1))
             _insert_sql_run(
                 session,
@@ -619,10 +616,6 @@ def _sql_held(session: Session, name: str, step: dict):
     if connection is None or connection.status == ConnectionStatus.ACTIVE:
         return _WAIT
     return _Held(f"{name}: connection {connection.name} is {connection.status.value.lower()}")
-
-
-def _as_utc(value: datetime) -> datetime:
-    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
 
 
 def _insert_sql_run(

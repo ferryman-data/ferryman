@@ -22,7 +22,6 @@ from ferryman.connectors.base import BaseSource, JsonText, ServerText, SourceSch
 from ferryman.db.models.connection import Connection
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
-from ferryman.db.models.run_claim import RunClaim
 from ferryman.enums import DeleteStrategy, Operation, PipelineStatus, ReadStrategy, RunStatus, ScheduleType, WriteMode
 from ferryman.worker.executor import RunExecutor
 
@@ -31,6 +30,7 @@ from ferryman.worker.executor import RunExecutor
 # what the connector does with a service's answers, not the service itself.
 from tests.connectors.test_azure_blob import NOW, SAS, delta, storage  # noqa: F401 -- fixtures used by name
 from tests.connectors.test_azure_cosmos import KEY, _document, cosmos  # noqa: F401 -- fixture used by name
+from tests.made import claimed_run
 from tests.worker.conftest import fake_destination
 
 # Each row is (id, name, at): `at` orders the rows as the source's cursor does, None for a row
@@ -958,19 +958,7 @@ class _Pipeline:
         registry.source_type.return_value = self.source.kind
         registry.get_source.side_effect = lambda name, **settings: self.source.kind(**settings)
         registry.destination_type.return_value = registry.get_destination.return_value = dst
-        run = PipelineRun(
-            id=uuid.uuid4(),
-            tenant_id=self.pipeline.tenant_id,
-            pipeline_id=self.pipeline.id,
-            status=RunStatus.CLAIMED,
-            queued_at=datetime.now(timezone.utc),
-            worker_id="w0",
-            claim_token=uuid.uuid4(),
-        )
-        self.session.add(run)
-        self.session.commit()
-        self.session.add(RunClaim(run_id=run.id, worker_id="w0"))
-        self.session.commit()
+        run = claimed_run(self.session, self.pipeline)
         RunExecutor(session=self.session, registry=registry, worker_id="w0", batch_size=100).execute(run.id)
         self.session.refresh(run)
         schemas = [a for c in dst.prepare_staging_table.call_args_list for a in [*c.args, *c.kwargs.values()]]

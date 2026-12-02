@@ -2,7 +2,6 @@ import dataclasses
 import uuid
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from unittest.mock import MagicMock
 
 import pytest
 import sqlalchemy as sa
@@ -11,8 +10,6 @@ from ferryman.connectors.base import BaseSource, SchemaChanges, SourceSchema
 from ferryman.connectors.validation import validate_row_cap
 from ferryman.db.models.connection import Connection
 from ferryman.db.models.pipeline import Pipeline
-from ferryman.db.models.pipeline_run import PipelineRun
-from ferryman.db.models.run_claim import RunClaim
 from ferryman.enums import (
     DeleteStrategy,
     PipelineStatus,
@@ -25,8 +22,9 @@ from ferryman.errors import PipelineConfigError
 from ferryman.records import Record
 from ferryman.scheduler.evaluator import upcoming_run
 from ferryman.worker.executor import RunExecutor
+from tests.made import claimed_run
 from tests.reads import state_of
-from tests.worker.conftest import fake_destination
+from tests.worker.conftest import fake_destination, fake_registry
 
 T0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
@@ -128,22 +126,8 @@ def _pipeline(session, tenant, cap=4, schedule=ScheduleType.MANUAL, write_mode=W
 
 
 def _run_once(session, pipeline, source, dst=None):
-    run = PipelineRun(
-        id=uuid.uuid4(),
-        tenant_id=pipeline.tenant_id,
-        pipeline_id=pipeline.id,
-        status=RunStatus.CLAIMED,
-        queued_at=datetime.now(timezone.utc),
-        worker_id="w0",
-        claim_token=uuid.uuid4(),
-    )
-    session.add(run)
-    session.commit()
-    session.add(RunClaim(run_id=run.id, worker_id="w0"))
-    session.commit()
-    registry = MagicMock()
-    registry.source_type.return_value = registry.get_source.return_value = source
-    registry.destination_type.return_value = registry.get_destination.return_value = dst or fake_destination()
+    run = claimed_run(session, pipeline)
+    registry = fake_registry(source, dst or fake_destination())
     RunExecutor(session=session, registry=registry, worker_id="w0", batch_size=3).execute(run.id)
     session.refresh(run)
     session.refresh(pipeline)
@@ -411,22 +395,8 @@ def test_a_run_refuses_a_cap_its_source_cant_honor(session, tenant):
     pipeline = _pipeline(session, tenant, cap=4)
     source = _OrderedSource(_rows(3))
     source.row_cap_problem = lambda options: "Fake can't stop a read at a number of rows"
-    run = PipelineRun(
-        id=uuid.uuid4(),
-        tenant_id=pipeline.tenant_id,
-        pipeline_id=pipeline.id,
-        status=RunStatus.CLAIMED,
-        queued_at=datetime.now(timezone.utc),
-        worker_id="w0",
-        claim_token=uuid.uuid4(),
-    )
-    session.add(run)
-    session.commit()
-    session.add(RunClaim(run_id=run.id, worker_id="w0"))
-    session.commit()
-    registry = MagicMock()
-    registry.source_type.return_value = registry.get_source.return_value = source
-    registry.destination_type.return_value = registry.get_destination.return_value = fake_destination()
+    run = claimed_run(session, pipeline)
+    registry = fake_registry(source)
     RunExecutor(session=session, registry=registry, worker_id="w0").execute(run.id)
     session.refresh(run)
     assert run.status == RunStatus.CONFIG_ERROR and "can't stop a read" in run.error_message

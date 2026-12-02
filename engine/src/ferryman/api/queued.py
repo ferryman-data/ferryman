@@ -1,9 +1,11 @@
 import uuid
+from collections.abc import Iterable
 from datetime import datetime, timezone
 
 from sqlalchemy import and_ as sa_and
 from sqlalchemy import delete, select, update
 from sqlalchemy import or_ as sa_or
+from sqlalchemy.orm import Session
 
 from ferryman.alerts import record_run_finished
 from ferryman.connection_state import run_is_held
@@ -13,7 +15,13 @@ from ferryman.enums import CancelCause, RunStatus
 
 
 def cancel_queued(
-    session, pipeline_ids, reason: str, *, cause: CancelCause, waiting_only: bool, held_only: bool = False
+    db: Session,
+    pipeline_ids: Iterable[uuid.UUID],
+    reason: str,
+    *,
+    cause: CancelCause,
+    waiting_only: bool,
+    held_only: bool = False,
 ) -> list[uuid.UUID]:
     # `cause` is kept on each run canceled: a job run whose step it was reads it, never the
     # reason's words, to tell an attempt still owed from one that was replaced (jobs._pipeline_step).
@@ -40,11 +48,11 @@ def cancel_queued(
         # And a job run's step (#213), which has no slot: a paused pipeline holds its step, so
         # the attempt is canceled as owed (CancelCause.PAUSE) and queued again on a resume.
         conditions.append(sa_or(scheduled, PipelineRun.job_run_id.is_not(None)))
-    ids = list(session.scalars(select(PipelineRun.id).where(*conditions)))
+    ids = list(db.scalars(select(PipelineRun.id).where(*conditions)))
     if not ids:
         return []
     canceled = list(
-        session.scalars(
+        db.scalars(
             update(PipelineRun)
             .where(PipelineRun.id.in_(ids), PipelineRun.status == RunStatus.QUEUED)
             .values(
@@ -60,7 +68,7 @@ def cancel_queued(
         )
     )
     if canceled:
-        session.execute(delete(RunClaim).where(RunClaim.run_id.in_(canceled)))
+        db.execute(delete(RunClaim).where(RunClaim.run_id.in_(canceled)))
     for run_id in canceled:
-        record_run_finished(session, run_id)
+        record_run_finished(db, run_id)
     return canceled

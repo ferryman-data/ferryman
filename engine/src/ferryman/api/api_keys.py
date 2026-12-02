@@ -2,21 +2,24 @@ import hashlib
 import ipaddress
 import secrets
 import uuid
+from collections.abc import Iterable
 from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException
 from prometheus_client import Counter
 from sqlalchemy import or_, select, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
 
 from ferryman.api import roles
 from ferryman.api.connection_access import can_use, connection_exists, require_use
-from ferryman.api.lookup import get_in_tenant
+from ferryman.api.lookup import conflict, get_in_tenant
 from ferryman.api.principal import API_KEY, Principal
+from ferryman.api.schemas import ApiKeyCreate, ApiKeyRotate, ApiKeyUpdate
 from ferryman.api.throttle import KeyRateLimit
 from ferryman.db.models.api_key import ApiKey
 from ferryman.db.models.connection import Connection
 from ferryman.permissions import KEY_GRANTABLE, check_permission_set
+from ferryman.utc import aware
 
 # Recognisable to secret scanners (GitHub custom patterns, gitleaks) wherever a key leaks.
 TOKEN_PREFIX = "drk_"
@@ -37,10 +40,6 @@ def generate() -> str:
 
 def hash_token(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
-
-
-def _aware(when: datetime) -> datetime:
-    return when if when.tzinfo else when.replace(tzinfo=timezone.utc)
 
 
 def _refused(detail: str) -> HTTPException:
@@ -75,7 +74,7 @@ def _allowed_from(client_host: str | None, allowed_ips) -> bool:
 
 
 def authenticate(
-    db,
+    db: Session,
     token: str,
     limit: KeyRateLimit | None = None,
     now: datetime | None = None,
@@ -86,7 +85,7 @@ def authenticate(
     if key is None:
         API_KEY_AUTH.labels("unknown").inc()
         raise _refused("Invalid API key")
-    if _aware(key.expires_at) <= now:
+    if aware(key.expires_at) <= now:
         API_KEY_AUTH.labels("expired").inc()
         raise _refused("This API key has expired")
     # Before the rate limit, so requests from a refused address don't spend the key's budget.
@@ -105,7 +104,7 @@ def authenticate(
             headers={"Retry-After": str(wait)},
         )
     API_KEY_AUTH.labels("ok").inc()
-    if key.last_used_at is None or _aware(key.last_used_at) < now - LAST_USED_RESOLUTION:
+    if key.last_used_at is None or aware(key.last_used_at) < now - LAST_USED_RESOLUTION:
         db.execute(
             update(ApiKey)
             .where(
@@ -139,11 +138,11 @@ def _serialize(key: ApiKey, now: datetime) -> dict:
         "created_at": key.created_at,
         "expires_at": key.expires_at,
         "last_used_at": key.last_used_at,
-        "expired": _aware(key.expires_at) <= now,
+        "expired": aware(key.expires_at) <= now,
     }
 
 
-def list_keys(db, tenant_id) -> list[dict]:
+def list_keys(db: Session, tenant_id: uuid.UUID) -> list[dict]:
     now = datetime.now(timezone.utc)
     rows = db.scalars(select(ApiKey).where(ApiKey.tenant_id == tenant_id).order_by(ApiKey.name))
     return [_serialize(k, now) for k in rows]
@@ -153,7 +152,7 @@ def grantable_permissions() -> list[dict]:
     return [p for p in roles.permission_catalog() if p["permission"] in KEY_GRANTABLE]
 
 
-def _clean_permissions(actor: Principal, permissions) -> list[str]:
+def _clean_permissions(actor: Principal, permissions: Iterable[str]) -> list[str]:
     held = set(permissions)
     if not held:
         raise HTTPException(status_code=400, detail="Give the key at least one permission")
@@ -175,7 +174,7 @@ def _clean_permissions(actor: Principal, permissions) -> list[str]:
     return sorted(held)
 
 
-def _clean_connections(db, actor: Principal, connection_ids) -> list[str]:
+def _clean_connections(db: Session, actor: Principal, connection_ids) -> list[str]:
     # Like permissions: a key may list only the connections whoever makes it may use.
     for conn_id in connection_ids:
         if not connection_exists(db, actor.tenant_id, conn_id):
@@ -184,7 +183,7 @@ def _clean_connections(db, actor: Principal, connection_ids) -> list[str]:
     return sorted({str(conn_id) for conn_id in connection_ids})
 
 
-def _usable(db, actor: Principal, conn_id) -> bool:
+def _usable(db: Session, actor: Principal, conn_id: uuid.UUID) -> bool:
     row = db.get(Connection, uuid.UUID(str(conn_id)))
     return row is not None and row.tenant_id == actor.tenant_id and can_use(actor, row.id, row.access_teams)
 
@@ -204,7 +203,7 @@ def _clean_ips(entries) -> list[str]:
     return out
 
 
-def create_key(db, actor: Principal, payload) -> dict:
+def create_key(db: Session, actor: Principal, payload: ApiKeyCreate) -> dict:
     name = payload.name
     permissions = _clean_permissions(actor, payload.permissions)
     connection_ids = _clean_connections(db, actor, payload.connection_ids)
@@ -226,24 +225,18 @@ def create_key(db, actor: Principal, payload) -> dict:
         expires_at=now + timedelta(days=payload.expires_in_days),
     )
     db.add(key)
-    try:
+    with conflict(db, f"An API key named {name} already exists. Rotate it for a new secret under the same name."):
         db.commit()
-    except IntegrityError:
-        db.rollback()
-        raise HTTPException(
-            status_code=409,
-            detail=f"An API key named {name} already exists. Rotate it for a new secret under the same name.",
-        )
     return {**_serialize(key, now), "token": token}
 
 
-def _key_in_tenant(db, tenant_id, key_id, lock: bool = False) -> ApiKey:
+def _key_in_tenant(db: Session, tenant_id: uuid.UUID, key_id: uuid.UUID, lock: bool = False) -> ApiKey:
     # lock: read afresh under its row lock, by whoever rewrites its list of connections, which a
     # connection's save or delete may be changing at that moment.
     return get_in_tenant(db, ApiKey, key_id, tenant_id, "API key", lock=lock)
 
 
-def rotate_key(db, actor: Principal, key_id, payload) -> dict:
+def rotate_key(db: Session, actor: Principal, key_id: uuid.UUID, payload: ApiKeyRotate) -> dict:
     # The same key (name, permissions, id) with a new secret and a new expiry; the old secret
     # stops working at once. It hands out a secret carrying the key's permissions, so it takes
     # what creating that key would: api_keys:create and every permission the key holds. Whoever
@@ -268,7 +261,7 @@ def rotate_key(db, actor: Principal, key_id, payload) -> dict:
     return {**_serialize(key, now), "token": token}
 
 
-def update_key(db, actor: Principal, key_id, payload) -> dict:
+def update_key(db: Session, actor: Principal, key_id: uuid.UUID, payload: ApiKeyUpdate) -> dict:
     # Widening where a key works is acting on it, so it takes what rotating does: nobody
     # opens up a key that holds more than they do.
     key = _key_in_tenant(db, actor.tenant_id, key_id)
@@ -278,7 +271,7 @@ def update_key(db, actor: Principal, key_id, payload) -> dict:
     return _serialize(key, datetime.now(timezone.utc))
 
 
-def revoke_key(db, tenant_id, key_id) -> str:
+def revoke_key(db: Session, tenant_id: uuid.UUID, key_id: uuid.UUID) -> str:
     key = _key_in_tenant(db, tenant_id, key_id)
     name = key.name
     db.delete(key)

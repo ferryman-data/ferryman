@@ -19,10 +19,9 @@ from ferryman.connectors.base import (
 from ferryman.connectors.endpoints import check_endpoint
 from ferryman.connectors.json_values import _kind
 from ferryman.connectors.sqlserver import (
-    _ALLOWED_DRIVERS,
-    _DEFAULT_DRIVER,
     GuardedCursor,
     _qi,
+    connection_schema,
     open_connection,
     schema_access,
 )
@@ -42,50 +41,52 @@ def _sqlserver_to_pg_type(data_type, char_len, precision, scale, dt_precision=No
     # which only recognizes Postgres type names (else -> text). So translate SQL Server
     # types to canonical Postgres types (`character varying`, not `varchar`, etc.).
     t = data_type.lower()
-    if t in ("int",):
-        return "integer"
-    if t in ("bigint", "smallint"):
-        return t
-    if t == "tinyint":
-        return "smallint"  # SQL Server tinyint is 1-byte unsigned (0-255)
-    if t == "bit":
-        return "boolean"
-    if t in ("decimal", "numeric"):
-        if precision is None:
-            return "numeric"
-        return f"numeric({precision},{scale or 0})"
-    if t == "money":
-        return "numeric(19,4)"
-    if t == "smallmoney":
-        return "numeric(10,4)"
-    if t == "float":
-        return "double precision"
-    if t == "real":
-        return "real"
-    if t in ("varchar", "nvarchar"):
-        return "text" if char_len in (None, -1) else f"character varying({char_len})"
-    if t in ("char", "nchar"):
-        return f"character({char_len})" if char_len not in (None, -1) else "character"
-    if t in ("text", "ntext"):
-        return "text"
-    if t == "date":
-        return "date"
     # Seven fractional digits, which only these three types have, are named: a destination that
     # keeps them makes its column so, and one that can't says so (lossy_columns, #264). Six or fewer
     # stay unnamed, as Postgres's default of 6, so no existing destination column changes.
     seven = "(7)" if t in _FRACTIONAL_KEY_TYPES and dt_precision == 7 else ""
-    if t in ("datetime", "datetime2", "smalldatetime"):
-        return f"timestamp{seven} without time zone"
-    if t == "datetimeoffset":
-        return f"timestamp{seven} with time zone"
-    if t == "time":
-        return f"time{seven} without time zone"
-    if t == "uniqueidentifier":
-        return "uuid"
-    # "timestamp" is SQL Server's old name for rowversion, binary(8), not a date/time.
-    if t in ("binary", "varbinary", "image", "timestamp", "rowversion"):
-        return "bytea"
-    return "text"
+    match t:
+        case "int":
+            return "integer"
+        case "bigint" | "smallint":
+            return t
+        case "tinyint":
+            return "smallint"  # SQL Server tinyint is 1-byte unsigned (0-255)
+        case "bit":
+            return "boolean"
+        case "decimal" | "numeric":
+            if precision is None:
+                return "numeric"
+            return f"numeric({precision},{scale or 0})"
+        case "money":
+            return "numeric(19,4)"
+        case "smallmoney":
+            return "numeric(10,4)"
+        case "float":
+            return "double precision"
+        case "real":
+            return "real"
+        case "varchar" | "nvarchar":
+            return "text" if char_len in (None, -1) else f"character varying({char_len})"
+        case "char" | "nchar":
+            return f"character({char_len})" if char_len not in (None, -1) else "character"
+        case "text" | "ntext":
+            return "text"
+        case "date":
+            return "date"
+        case "datetime" | "datetime2" | "smalldatetime":
+            return f"timestamp{seven} without time zone"
+        case "datetimeoffset":
+            return f"timestamp{seven} with time zone"
+        case "time":
+            return f"time{seven} without time zone"
+        case "uniqueidentifier":
+            return "uuid"
+        # "timestamp" is SQL Server's old name for rowversion, binary(8), not a date/time.
+        case "binary" | "varbinary" | "image" | "timestamp" | "rowversion":
+            return "bytea"
+        case _:
+            return "text"
 
 
 _NAIVE_DATETIME_TYPES = frozenset({"datetime", "datetime2", "smalldatetime"})
@@ -404,57 +405,10 @@ class AzureSqlSource(BaseSource):
             "a database user for the app: CREATE USER [app name] FROM EXTERNAL PROVIDER."
         ),
     }
-    config_schema = {
-        "type": "object",
-        "properties": {
-            "server": {
-                "type": "string",
-                "title": "Server",
-                "examples": ["myserver.database.windows.net"],
-                "description": "SQL Server / Azure SQL hostname (e.g. myserver.database.windows.net).",
-            },
-            "port": {
-                "type": "integer",
-                "title": "Port",
-                "minimum": 1,
-                "maximum": 65535,
-                "examples": [1433],
-                "x-pair": True,
-                "description": "Defaults to 1433.",
-                "x-width": "short",
-            },
-            "database": {
-                "type": "string",
-                "title": "Database",
-                "examples": ["app"],
-            },
-            "schema": {
-                "type": "string",
-                "title": "Schema",
-                "examples": ["dbo"],
-                "x-pair": True,
-                "description": "Schema to read tables from. Defaults to dbo.",
-            },
-            "encrypt": {
-                "type": "string",
-                "title": "Encrypt",
-                "enum": ["yes", "no"],
-                "default": "yes",
-                "description": "Encrypt the connection. Recommended.",
-            },
-            "trust_server_certificate": {
-                "type": "string",
-                "title": "Trust server certificate",
-                "enum": ["yes", "no"],
-                "default": "no",
-                "description": "Skip TLS certificate validation. Use 'yes' only for self-signed certs.",
-            },
-            "odbc_driver": {
-                "type": "string",
-                "title": "ODBC driver",
-                "enum": list(_ALLOWED_DRIVERS),
-                "default": _DEFAULT_DRIVER,
-            },
+    config_schema = connection_schema(
+        database_example="app",
+        schema_description="Schema to read tables from. Defaults to dbo.",
+        reading={
             "page_size": {
                 "type": "integer",
                 "title": "Rows per query",
@@ -468,24 +422,8 @@ class AzureSqlSource(BaseSource):
                     f"Defaults to {_DEFAULT_PAGE_SIZE:,}."
                 ),
             },
-            "user": {
-                "type": "string",
-                "title": "User",
-                "x-group": "credentials",
-                "description": "SQL login username. Not used with a cloud credential.",
-            },
-            "password": {
-                "type": "string",
-                "title": "Password",
-                "x-secret": True,
-                "description": "Stored encrypted; never returned.",
-            },
         },
-        # user is required with a password (secrets.check_sign_in): a cloud credential replaces it.
-        "required": ["server", "database"],
-        # A misspelled key was silently ignored, falling back to the default.
-        "additionalProperties": False,
-    }
+    )
 
     def __init__(self, **settings) -> None:
         super().__init__(**settings)

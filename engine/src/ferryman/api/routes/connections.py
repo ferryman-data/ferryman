@@ -2,12 +2,13 @@ import uuid
 from dataclasses import replace
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from sqlalchemy.orm import Session
 
 from ferryman.api import audit, cloud_credentials
 from ferryman.api import connection_access as access
 from ferryman.api import connections as svc
 from ferryman.api.deps import get_fernet, get_session, require
-from ferryman.api.principal import API_KEY
+from ferryman.api.principal import API_KEY, Principal
 from ferryman.api.schemas import (
     AccessTeamOut,
     ConnectionCheck,
@@ -27,11 +28,12 @@ from ferryman.api.schemas import (
     StreamsOut,
     TargetsOut,
 )
+from ferryman.secrets import Keys
 
 router = APIRouter()
 
 
-def _out(actor, db, connection: dict, using: dict | None = None) -> dict:
+def _out(actor: Principal, db: Session, connection: dict, using: dict | None = None) -> dict:
     usable = access.can_use(actor, connection["id"], connection["access_teams"])
     if "pipelines:view" not in actor.permissions:
         return {**connection, "usable": usable, "pipelines": None}
@@ -40,7 +42,7 @@ def _out(actor, db, connection: dict, using: dict | None = None) -> dict:
     return {**connection, "usable": usable, "pipelines": using.get(connection["id"], [])}
 
 
-def _with_its_own(actor, connection: dict):
+def _with_its_own(actor: Principal, connection: dict):
     # The key as the save left it (connections._keep_for_its_key): the principal was read before,
     # and the answer says whether the caller may use what it just made or restricted.
     if actor.kind != API_KEY or connection["access_teams"] is None:
@@ -51,9 +53,9 @@ def _with_its_own(actor, connection: dict):
 @router.post("/connections", response_model=ConnectionOut, status_code=201)
 def create(
     body: ConnectionCreate,
-    actor=Depends(require("connections:create")),
-    db=Depends(get_session),
-    fernet=Depends(get_fernet),
+    actor: Principal = Depends(require("connections:create")),
+    db: Session = Depends(get_session),
+    fernet: Keys = Depends(get_fernet),
 ):
     out = svc.create_connection(db, fernet, actor, body)
     audit.record(db, actor, "connection.create", "connection", out["id"], out["name"])
@@ -61,21 +63,23 @@ def create(
 
 
 @router.get("/connections", response_model=list[ConnectionOut])
-def list_connections(actor=Depends(require("connections:view")), db=Depends(get_session)):
+def list_connections(actor: Principal = Depends(require("connections:view")), db: Session = Depends(get_session)):
     using = svc.pipelines_using(db, actor.tenant_id) if "pipelines:view" in actor.permissions else None
     return [_out(actor, db, c, using) for c in svc.list_connections(db, actor.tenant_id)]
 
 
 # Before /connections/{conn_id}, which would read "access-teams" as an id.
 @router.get("/connections/access-teams", response_model=list[AccessTeamOut])
-def access_teams(actor=Depends(require("connections:view")), db=Depends(get_session)):
+def access_teams(actor: Principal = Depends(require("connections:view")), db: Session = Depends(get_session)):
     return access.team_options(db, actor.tenant_id)
 
 
 # The cloud credentials the caller may give a connection, for its sign-in choice. Before
 # /connections/{conn_id} too.
 @router.get("/connections/cloud-credentials", response_model=list[ConnectionCredentialOut])
-def usable_cloud_credentials(actor=Depends(require("connections:view")), db=Depends(get_session)):
+def usable_cloud_credentials(
+    actor: Principal = Depends(require("connections:view")), db: Session = Depends(get_session)
+):
     return [
         {"id": str(c.id), "name": c.name, "provider": c.provider}
         for c in cloud_credentials.usable_credentials(db, actor)
@@ -83,7 +87,9 @@ def usable_cloud_credentials(actor=Depends(require("connections:view")), db=Depe
 
 
 @router.get("/connections/{conn_id}", response_model=ConnectionOut)
-def get_connection(conn_id: uuid.UUID, actor=Depends(require("connections:view")), db=Depends(get_session)):
+def get_connection(
+    conn_id: uuid.UUID, actor: Principal = Depends(require("connections:view")), db: Session = Depends(get_session)
+):
     return _out(actor, db, svc.get_connection(db, actor.tenant_id, conn_id))
 
 
@@ -92,9 +98,9 @@ def update_connection(
     conn_id: uuid.UUID,
     body: ConnectionUpdate,
     dry_run: bool = False,
-    actor=Depends(require("connections:update")),
-    db=Depends(get_session),
-    fernet=Depends(get_fernet),
+    actor: Principal = Depends(require("connections:update")),
+    db: Session = Depends(get_session),
+    fernet: Keys = Depends(get_fernet),
 ):
     access.require_use(db, actor, conn_id)
     out = svc.update_connection(db, fernet, actor, conn_id, body, dry_run=dry_run)
@@ -113,7 +119,9 @@ def update_connection(
 
 
 @router.delete("/connections/{conn_id}", status_code=204)
-def delete_connection(conn_id: uuid.UUID, actor=Depends(require("connections:delete")), db=Depends(get_session)):
+def delete_connection(
+    conn_id: uuid.UUID, actor: Principal = Depends(require("connections:delete")), db: Session = Depends(get_session)
+):
     access.require_use(db, actor, conn_id)
     before = svc.get_connection(db, actor.tenant_id, conn_id)
     svc.delete_connection(db, actor.tenant_id, conn_id)
@@ -126,9 +134,9 @@ def delete_connection(conn_id: uuid.UUID, actor=Depends(require("connections:del
 def check_connection(
     body: ConnectionCheck,
     request: Request,
-    actor=Depends(require("connections:view")),
-    db=Depends(get_session),
-    fernet=Depends(get_fernet),
+    actor: Principal = Depends(require("connections:view")),
+    db: Session = Depends(get_session),
+    fernet: Keys = Depends(get_fernet),
 ):
     # The check a save is made behind (#288), for whoever may make that save: creating for a new
     # connection, editing (and the connection's own access) for one that exists. Not
@@ -153,7 +161,11 @@ def check_connection(
 def _set_status(action: str):
     # Pause, resume, disable and enable: the connection's own state (#484). Whoever may edit it,
     # under the access check of any other edit; using it, or operating its pipelines, is not enough.
-    def route(conn_id: uuid.UUID, actor=Depends(require("connections:update")), db=Depends(get_session)):
+    def route(
+        conn_id: uuid.UUID,
+        actor: Principal = Depends(require("connections:update")),
+        db: Session = Depends(get_session),
+    ):
         access.require_use(db, actor, conn_id)
         out = svc.set_status(db, actor, conn_id, action)
         audit.record(db, actor, f"connection.{action}", "connection", out["id"], out["name"])
@@ -170,9 +182,9 @@ for _action in ("pause", "resume", "disable", "enable"):
 @router.post("/connections/{conn_id}/test", response_model=ConnectionTestOut)
 def test_connection(
     conn_id: uuid.UUID,
-    actor=Depends(require("connections:test")),
-    db=Depends(get_session),
-    fernet=Depends(get_fernet),
+    actor: Principal = Depends(require("connections:test")),
+    db: Session = Depends(get_session),
+    fernet: Keys = Depends(get_fernet),
 ):
     access.require_use(db, actor, conn_id)
     return svc.test_connection(db, fernet, actor.tenant_id, conn_id)
@@ -182,9 +194,9 @@ def test_connection(
 def streams(
     conn_id: uuid.UUID,
     namespace: str | None = Query(default=None, max_length=255),
-    actor=Depends(require("connections:use")),
-    db=Depends(get_session),
-    fernet=Depends(get_fernet),
+    actor: Principal = Depends(require("connections:use")),
+    db: Session = Depends(get_session),
+    fernet: Keys = Depends(get_fernet),
 ):
     access.require_use(db, actor, conn_id)
     return svc.list_streams_for(db, fernet, actor.tenant_id, conn_id, namespace)
@@ -198,9 +210,9 @@ def stream_folders(
     namespace: str | None = Query(default=None, max_length=255),
     under: str = Query(default="", max_length=1024),
     search: str = Query(default="", max_length=1024),
-    actor=Depends(require("connections:use")),
-    db=Depends(get_session),
-    fernet=Depends(get_fernet),
+    actor: Principal = Depends(require("connections:use")),
+    db: Session = Depends(get_session),
+    fernet: Keys = Depends(get_fernet),
 ):
     access.require_use(db, actor, conn_id)
     return svc.list_stream_folders_for(db, fernet, actor.tenant_id, conn_id, namespace, under, search)
@@ -212,9 +224,9 @@ def stream_folders(
 def namespaces(
     conn_id: uuid.UUID,
     role: ConnectionRole | None = None,
-    actor=Depends(require("connections:use")),
-    db=Depends(get_session),
-    fernet=Depends(get_fernet),
+    actor: Principal = Depends(require("connections:use")),
+    db: Session = Depends(get_session),
+    fernet: Keys = Depends(get_fernet),
 ):
     access.require_use(db, actor, conn_id)
     return {"namespaces": svc.list_namespaces_for(db, fernet, actor.tenant_id, conn_id, role)}
@@ -223,8 +235,8 @@ def namespaces(
 @router.get("/connections/{conn_id}/targets", response_model=TargetsOut)
 def targets(
     conn_id: uuid.UUID,
-    actor=Depends(require("connections:use", "pipelines:view")),
-    db=Depends(get_session),
+    actor: Principal = Depends(require("connections:use", "pipelines:view")),
+    db: Session = Depends(get_session),
 ):
     return {"targets": svc.list_targets_for(db, actor.tenant_id, conn_id)}
 
@@ -236,9 +248,9 @@ def destination_table(
     conn_id: uuid.UUID,
     namespace: str = Query(max_length=255),
     name: str = Query(max_length=1024),
-    actor=Depends(require("connections:use", "pipelines:view")),
-    db=Depends(get_session),
-    fernet=Depends(get_fernet),
+    actor: Principal = Depends(require("connections:use", "pipelines:view")),
+    db: Session = Depends(get_session),
+    fernet: Keys = Depends(get_fernet),
 ):
     access.require_use(db, actor, conn_id)
     return svc.describe_destination_table(db, fernet, actor.tenant_id, conn_id, namespace, name)
@@ -248,9 +260,9 @@ def destination_table(
 def create_namespace(
     conn_id: uuid.UUID,
     payload: NamespaceCreate,
-    actor=Depends(require("connections:use", "pipelines:create")),
-    db=Depends(get_session),
-    fernet=Depends(get_fernet),
+    actor: Principal = Depends(require("connections:use", "pipelines:create")),
+    db: Session = Depends(get_session),
+    fernet: Keys = Depends(get_fernet),
 ):
     access.require_use(db, actor, conn_id)
     namespaces = svc.create_namespace_for(db, fernet, actor.tenant_id, conn_id, payload.name)
@@ -265,9 +277,9 @@ def stream_schema(
     namespace: str | None = Query(default=None, max_length=255),
     options: str | None = Query(default=None, max_length=4096),
     pipeline_id: uuid.UUID | None = None,
-    actor=Depends(require("connections:use")),
-    db=Depends(get_session),
-    fernet=Depends(get_fernet),
+    actor: Principal = Depends(require("connections:use")),
+    db: Session = Depends(get_session),
+    fernet: Keys = Depends(get_fernet),
 ):
     access.require_use(db, actor, conn_id)
     return svc.get_stream_schema(db, fernet, actor.tenant_id, conn_id, stream, namespace, options, pipeline_id)

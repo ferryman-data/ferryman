@@ -40,8 +40,6 @@ from ferryman.connectors.sources.azure_blob import AzureBlobSource
 from ferryman.connectors.validation import checked_read_options, validate_source_stream
 from ferryman.db.models.connection import Connection
 from ferryman.db.models.pipeline import Pipeline
-from ferryman.db.models.pipeline_run import PipelineRun
-from ferryman.db.models.run_claim import RunClaim
 from ferryman.enums import (
     DeleteStrategy,
     DiscoveryMode,
@@ -53,6 +51,7 @@ from ferryman.enums import (
 )
 from ferryman.errors import PipelineConfigError
 from ferryman.worker.executor import RunExecutor
+from tests.made import claimed_run
 from tests.reads import read_of
 
 NOW = datetime(2026, 10, 26, 12, 0, 0, tzinfo=timezone.utc)
@@ -2643,19 +2642,7 @@ def test_files_land_in_postgres_and_the_next_run_reads_only_changed_files(storag
     executor = RunExecutor(session=session, registry=registry, worker_id="w0", batch_size=100)
 
     def _run():
-        run = PipelineRun(
-            id=uuid.uuid4(),
-            tenant_id=tenant.id,
-            pipeline_id=pipeline.id,
-            status=RunStatus.CLAIMED,
-            claim_token=uuid.uuid4(),
-            queued_at=datetime.now(timezone.utc),
-            worker_id="w0",
-        )
-        session.add(run)
-        session.commit()
-        session.add(RunClaim(run_id=run.id, worker_id="w0"))
-        session.commit()
+        run = claimed_run(session, pipeline)
         executor.execute(run.id)
         session.refresh(run)
         return run
@@ -2738,19 +2725,7 @@ def test_a_container_of_json_events_lands_whole_as_payload_keyed_by_file(storage
     registry = ConnectorRegistry()
     registry.register_source(AzureBlobSource)
     registry.register_destination(PostgresDestination)
-    run = PipelineRun(
-        id=uuid.uuid4(),
-        tenant_id=tenant.id,
-        pipeline_id=pipeline.id,
-        status=RunStatus.CLAIMED,
-        claim_token=uuid.uuid4(),
-        queued_at=datetime.now(timezone.utc),
-        worker_id="w0",
-    )
-    session.add(run)
-    session.commit()
-    session.add(RunClaim(run_id=run.id, worker_id="w0"))
-    session.commit()
+    run = claimed_run(session, pipeline)
     RunExecutor(session=session, registry=registry, worker_id="w0", batch_size=100).execute(run.id)
     session.refresh(run)
     assert run.status == RunStatus.SUCCEEDED, run.error_message
@@ -2860,19 +2835,7 @@ def test_a_delta_table_on_storage_lands_in_postgres_and_the_next_run_reads_from_
     executor = RunExecutor(session=session, registry=registry, worker_id="w0", batch_size=100)
 
     def _run():
-        run = PipelineRun(
-            id=uuid.uuid4(),
-            tenant_id=tenant.id,
-            pipeline_id=pipeline.id,
-            status=RunStatus.CLAIMED,
-            claim_token=uuid.uuid4(),
-            queued_at=datetime.now(timezone.utc),
-            worker_id="w0",
-        )
-        session.add(run)
-        session.commit()
-        session.add(RunClaim(run_id=run.id, worker_id="w0"))
-        session.commit()
+        run = claimed_run(session, pipeline)
         executor.execute(run.id)
         session.refresh(run)
         return run
@@ -2954,19 +2917,7 @@ def test_cdc_from_a_delta_table_lands_in_postgres_with_its_deletes(delta, pg_con
     executor = RunExecutor(session=session, registry=registry, worker_id="w0", batch_size=100)
 
     def _run():
-        run = PipelineRun(
-            id=uuid.uuid4(),
-            tenant_id=tenant.id,
-            pipeline_id=pipeline.id,
-            status=RunStatus.CLAIMED,
-            claim_token=uuid.uuid4(),
-            queued_at=datetime.now(timezone.utc),
-            worker_id="w0",
-        )
-        session.add(run)
-        session.commit()
-        session.add(RunClaim(run_id=run.id, worker_id="w0"))
-        session.commit()
+        run = claimed_run(session, pipeline)
         executor.execute(run.id)
         session.refresh(run)
         assert run.status == RunStatus.SUCCEEDED, run.error_message

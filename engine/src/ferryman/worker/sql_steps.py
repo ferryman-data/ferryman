@@ -20,7 +20,7 @@ from ferryman.errors import PipelineConfigError
 from ferryman.logs import log_context
 from ferryman.ops import Progress
 from ferryman.secrets import EnvSecretResolver, SecretResolver, resolve_connection
-from ferryman.worker.heartbeat import ClaimHeartbeat
+from ferryman.worker.heartbeat import ClaimHeartbeat, ClaimLost, time_limit
 from ferryman.worker.signals import ShutdownFlag
 
 # A job's SQL step (#431), run by a worker: one attempt is one sql_step_runs row, claimed with a
@@ -109,18 +109,6 @@ class SqlStepHeartbeat(ClaimHeartbeat):
         return rows_changed(result) == 1
 
 
-class _ClaimLost(Exception):
-    pass
-
-
-def _duration(seconds: float) -> str:
-    hours, rest = divmod(int(seconds), 3600)
-    minutes = rest // 60
-    if hours:
-        return f"{hours}h {minutes}m" if minutes else f"{hours}h"
-    return f"{minutes}m" if minutes else f"{int(seconds)}s"
-
-
 class SqlStepExecutor:
     def __init__(
         self,
@@ -174,7 +162,7 @@ class SqlStepExecutor:
                 on_beat=self._progress.beat if self._progress else None,
                 deadline=started + limit if limit else None,
                 timeout_message=(
-                    f"The step exceeded its time limit of {_duration(limit)} and was stopped." if limit else ""
+                    f"The step exceeded its time limit of {time_limit(limit)} and was stopped." if limit else ""
                 ),
                 on_timeout=lambda: _cancel(connectors),
                 on_lost=lambda: _cancel(connectors),
@@ -208,11 +196,11 @@ class SqlStepExecutor:
             # Ended while it was connecting (a cancel, its time limit): the cancel found no
             # statement to stop, so none is sent.
             if heartbeat is not None and (heartbeat.lost or heartbeat.timed_out):
-                raise _ClaimLost(run_id)
+                raise ClaimLost(run_id)
             rows = destination.run_sql(statement)
             self._record(run_id, token, status=RunStatus.SUCCEEDED, rows_affected=rows)
             outcome = "succeeded"
-        except _ClaimLost:
+        except ClaimLost:
             outcome = "timed_out" if heartbeat is not None and heartbeat.timed_out else "claim_lost"
         except PipelineConfigError as exc:
             outcome = self._ended(run_id, token, heartbeat, RunStatus.CONFIG_ERROR, str(exc), "config_error")
@@ -238,7 +226,7 @@ class SqlStepExecutor:
             return "claim_lost"
         try:
             self._record(run_id, token, status=status, error_message=message)
-        except _ClaimLost:
+        except ClaimLost:
             return "claim_lost"
         return outcome
 
@@ -258,11 +246,11 @@ class SqlStepExecutor:
             except SQLAlchemyError:
                 log.warning("SQL step %s: recording its end failed (attempt %d)", run_id, attempt)
                 if attempt == _RECORD_ATTEMPTS:
-                    raise _ClaimLost(run_id) from None
+                    raise ClaimLost(run_id) from None
                 time_module.sleep(_RECORD_RETRY_DELAY)
                 continue
             if rows_changed(result) != 1:
-                raise _ClaimLost(run_id)
+                raise ClaimLost(run_id)
             return
 
     def _hand_back(self, run_id: uuid.UUID, token: uuid.UUID) -> None:
