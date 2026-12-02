@@ -32,9 +32,9 @@ from ferryman.connectors.registry import get_registry
 from ferryman.connectors.validation import (
     CONNECTION_ROLES,
     apply_namespace,
-    apply_read_options,
     check_name_lengths,
     check_target_table,
+    checked_read_options,
     connection_schema,
     database_of,
     effective_namespace,
@@ -63,13 +63,14 @@ from ferryman.secrets import check_sign_in, resolve_stored, secret_fields
 from ferryman.slots import unused_slots
 
 
-def _connector_for(role: str, connector: str):
+def _connector_for(role: str, connector: str, **settings):
+    # settings: what the connector is made with (a source's read settings and how it discovers).
     registry = get_registry()
     getter = {"source": registry.get_source, "destination": registry.get_destination}.get(role)
     if getter is None:
         raise HTTPException(status_code=400, detail=f"Invalid role: {role}")
     try:
-        return getter(connector)
+        return getter(connector, **settings)
     except KeyError:
         raise HTTPException(status_code=400, detail=f"Unknown {role} connector: {connector}")
 
@@ -842,13 +843,17 @@ def _credential_id(info: dict):
     return uuid.UUID(credential["id"]) if credential else None
 
 
-def _connect(session, fernet, tenant_id, info, role, namespace=None, namespaces_only=False, read_options=None):
-    connector = _connector_for(role, info["connector"])
+def _connect(
+    session, fernet, tenant_id, info, role, namespace=None, namespaces_only=False, read_options=None, **settings
+):
+    # read_options: a pipeline's, checked here against what the connector declares it takes.
     if read_options is not None:
+        declared = _connector_for(role, info["connector"])
         try:
-            apply_read_options(connector, {"options": read_options})
+            settings["read_options"] = checked_read_options(declared, {"options": read_options})
         except PipelineConfigError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
+    connector = _connector_for(role, info["connector"], **settings)
     resolved = resolve_stored(
         session, fernet, info["config"], _credential_id(info), connector=connector, tenant_id=tenant_id
     )
@@ -863,10 +868,10 @@ def _connect(session, fernet, tenant_id, info, role, namespace=None, namespaces_
     return connector
 
 
-def _connected_source(session, fernet, tenant_id, info, namespace=None, read_options=None):
+def _connected_source(session, fernet, tenant_id, info, namespace=None, read_options=None, **settings):
     if "source" not in info["roles"]:
         raise HTTPException(status_code=400, detail="Only source connections support this")
-    return _connect(session, fernet, tenant_id, info, "source", namespace, read_options=read_options)
+    return _connect(session, fernet, tenant_id, info, "source", namespace, read_options=read_options, **settings)
 
 
 def _role_for(info, role: str | None) -> str:
@@ -1071,9 +1076,16 @@ def get_stream_schema(
             raise HTTPException(status_code=400, detail="options must be a JSON object")
     src = None
     try:
-        src = _connected_source(session, fernet, tenant_id, info, namespace, read_options)
-        src.discovery_mode = DiscoveryMode.SAVED if pipeline_id else DiscoveryMode.SAMPLE
-        src.discovery_position = saved
+        src = _connected_source(
+            session,
+            fernet,
+            tenant_id,
+            info,
+            namespace,
+            read_options,
+            discovery_mode=DiscoveryMode.SAVED if pipeline_id else DiscoveryMode.SAMPLE,
+            discovery_position=saved,
+        )
         schema = src.discover(stream)
     except HTTPException:
         raise

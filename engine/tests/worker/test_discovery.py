@@ -12,7 +12,7 @@ from ferryman.db.models.run_claim import RunClaim
 from ferryman.enums import DeleteStrategy, PipelineStatus, ReadStrategy, RunStatus, ScheduleType, WriteMode
 from ferryman.records import Record
 from ferryman.worker.executor import RunExecutor
-from tests.worker.conftest import fake_destination
+from tests.worker.conftest import fake_destination, fake_registry
 
 T0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
@@ -25,7 +25,6 @@ class _FindingSource(BaseSource):
     supported_strategies = [ReadStrategy.INCREMENTAL, ReadStrategy.FULL_LOAD]
     namespace_key = None
     read_schema = {}
-    read_options = {}
     config_schema = {"type": "object", "properties": {}}
 
     def __init__(self, places):
@@ -98,9 +97,7 @@ def _run_once(session, pipeline, source, dst=None, queued_at=None):
     session.commit()
     session.add(RunClaim(run_id=run.id, worker_id="w0"))
     session.commit()
-    registry = MagicMock()
-    registry.get_source.return_value = source
-    registry.get_destination.return_value = dst or fake_destination()
+    registry = fake_registry(source, dst)
     RunExecutor(session=session, registry=registry, worker_id="w0", batch_size=3).execute(run.id)
     session.refresh(run)
     session.refresh(pipeline)
@@ -184,8 +181,8 @@ def test_the_place_waits_for_a_run_that_succeeds(session, tenant):
     session.add(RunClaim(run_id=run.id, worker_id="w0"))
     session.commit()
     registry = MagicMock()
-    registry.get_source.return_value = source
-    registry.get_destination.return_value = failing
+    registry.source_type.return_value = registry.get_source.return_value = source
+    registry.destination_type.return_value = registry.get_destination.return_value = failing
     RunExecutor(session=session, registry=registry, worker_id="w0", batch_size=3).execute(run.id)
     session.refresh(run)
     assert run.status == RunStatus.FAILED
@@ -232,8 +229,8 @@ def test_a_run_that_fails_leaves_the_last_place_whole(session, tenant):
     session.add(RunClaim(run_id=run.id, worker_id="w0"))
     session.commit()
     registry = MagicMock()
-    registry.get_source.return_value = source
-    registry.get_destination.return_value = failing
+    registry.source_type.return_value = registry.get_source.return_value = source
+    registry.destination_type.return_value = registry.get_destination.return_value = failing
     RunExecutor(session=session, registry=registry, worker_id="w0", batch_size=3).execute(run.id)
     session.refresh(first)
     assert first.checkpoint_data["discovery"] == PLACE_1
@@ -319,8 +316,8 @@ def test_a_run_that_loses_its_claim_leaves_the_last_place_whole(session, tenant)
     dst = fake_destination()
     dst.merge_to_final.side_effect = reclaimed
     registry = MagicMock()
-    registry.get_source.return_value = source
-    registry.get_destination.return_value = dst
+    registry.source_type.return_value = registry.get_source.return_value = source
+    registry.destination_type.return_value = registry.get_destination.return_value = dst
     RunExecutor(session=session, registry=registry, worker_id="w0", batch_size=3).execute(run.id)
     session.refresh(run)
     session.refresh(first)

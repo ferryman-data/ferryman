@@ -19,6 +19,7 @@ from ferryman.connectors.sources.azure_sql import (
 )
 from ferryman.connectors.sqlserver import _build_connection_string
 from ferryman.enums import Operation, ReadStrategy
+from tests.reads import read_of
 
 
 def test_registered_name():
@@ -465,8 +466,8 @@ def test_extract_incremental(mssql_config):
     src = AzureSqlSource()
     src.connect(mssql_config)
     try:
-        inclusive = list(src.extract("events", {"cursor_column": "v", "cursor_value": 20, "inclusive": True}))
-        exclusive = list(src.extract("events", {"cursor_column": "v", "cursor_value": 20, "inclusive": False}))
+        inclusive = list(src.extract("events", read_of({"cursor_column": "v", "cursor_value": 20, "inclusive": True})))
+        exclusive = list(src.extract("events", read_of({"cursor_column": "v", "cursor_value": 20, "inclusive": False})))
     finally:
         src.close()
     assert sorted(r.data["v"] for r in inclusive) == [20, 30]
@@ -477,7 +478,7 @@ def _extract_paged(config, stream, page_size, state=None):
     src = AzureSqlSource()
     src.connect({**config, "page_size": page_size})
     try:
-        return [r.data for r in src.extract(stream, state)]
+        return [r.data for r in src.extract(stream, read_of(state))]
     finally:
         src.close()
 
@@ -880,7 +881,7 @@ def test_incremental_watermark_round_trips_for_temporal_cursors(mssql_config, co
     src.connect(mssql_config)
     try:
         state = {"cursor_column": "c", "cursor_value": watermark, "inclusive": True}
-        rows = list(src.extract("wm_t", state))
+        rows = list(src.extract("wm_t", read_of(state)))
     finally:
         src.close()
     assert sorted(r.data["id"] for r in rows) == [1, 2]
@@ -902,7 +903,7 @@ def test_incremental_rowversion_watermark_round_trips(mssql_config):
         watermark = _serialize_cursor(max(r.data["rv"] for r in first))
         _mssql_exec(mssql_config, "UPDATE dbo.rv_t SET name = 'a2' WHERE id = 1")
         state = {"cursor_column": "rv", "cursor_value": watermark, "inclusive": False}
-        rows = list(src.extract("rv_t", state))
+        rows = list(src.extract("rv_t", read_of(state)))
     finally:
         src.close()
     assert [(r.data["id"], r.data["name"]) for r in rows] == [(1, "a2")]
@@ -1104,7 +1105,7 @@ def _read_capped(config, page_size, state):
         src = AzureSqlSource()
         src.connect({**config, "page_size": page_size})
         try:
-            chunks.append([r.data["id"] for r in src.extract("capped", state)])
+            chunks.append([r.data["id"] for r in src.extract("capped", read_of(state))])
             resume = src.resume_position()
         finally:
             src.close()
@@ -1198,7 +1199,7 @@ def _read_changes(config, table, checkpoint):
     src = AzureSqlSource()
     src.connect(config)
     try:
-        records = list(src.extract(table, {"checkpoint": checkpoint}))
+        records = list(src.extract(table, read_of({"checkpoint": checkpoint})))
         level = (
             src._conn.cursor()
             .execute("SELECT transaction_isolation_level FROM sys.dm_exec_sessions WHERE session_id = @@SPID")
@@ -1320,7 +1321,7 @@ def test_a_paused_change_read_holds_no_lock_a_writer_waits_on(ct_config):
     )
     src = AzureSqlSource()
     src.connect(ct_config)
-    rows = src.extract(table, {"checkpoint": checkpoint})
+    rows = src.extract(table, read_of({"checkpoint": checkpoint}))
     try:
         list(itertools.islice(rows, 1000))
         writer = pyodbc.connect(_build_connection_string(ct_config), autocommit=True)
@@ -1570,7 +1571,7 @@ def _copied_read(config, table, copied, state):
     src._cursor = recording
     src.copied_columns = copied
     try:
-        records = list(src.extract(table, state))
+        records = list(src.extract(table, read_of(state)))
         return records, [s for s in statements if f"[{table}]" in s and "sys." not in s], src.checkpoint()
     finally:
         src.close()
@@ -1655,12 +1656,14 @@ def test_seven_fractional_digits_are_read_whole(mssql_config):
         reads = {
             "full": list(src.extract("exact", None)),
             "watermark": list(
-                src.extract("exact", {"cursor_column": "at", "cursor_value": "2024-01-01T00:00:00", "inclusive": True})
+                src.extract(
+                    "exact", read_of({"cursor_column": "at", "cursor_value": "2024-01-01T00:00:00", "inclusive": True})
+                )
             ),
             "capped": list(
                 src.extract(
                     "exact",
-                    {"cursor_column": "at", "cursor_value": None, "row_limit": 10, "key_columns": ["id"]},
+                    read_of({"cursor_column": "at", "cursor_value": None, "row_limit": 10, "key_columns": ["id"]}),
                 )
             ),
         }
@@ -1733,7 +1736,7 @@ def test_a_watermark_is_checked_against_the_columns_declared_type(mssql_config):
     src.connect(mssql_config)
     try:
         state = {"cursor_column": "amount", "cursor_value": "1000000000000000000.25", "inclusive": True}
-        assert sorted(r.data["id"] for r in src.extract(table, state)) == [1, 2]
+        assert sorted(r.data["id"] for r in src.extract(table, read_of(state))) == [1, 2]
     finally:
         src.close()
 
@@ -1761,7 +1764,7 @@ def test_a_capped_runs_position_its_key_column_cant_take_names_no_value(mssql_co
     src.connect(mssql_config)
     try:
         with pytest.raises(PipelineConfigError, match="Where the last capped run stopped") as failed:
-            list(src.extract(table, state))
+            list(src.extract(table, read_of(state)))
     finally:
         src.close()
     assert value not in "".join(traceback.format_exception(failed.value))

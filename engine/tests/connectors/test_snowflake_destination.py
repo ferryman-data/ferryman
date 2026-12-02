@@ -18,6 +18,7 @@ from ferryman.connectors.destinations.snowflake import (
 from ferryman.enums import DeleteStrategy, Operation, TypeChangePolicy, WriteMode
 from ferryman.errors import PipelineConfigError
 from ferryman.records import Record
+from tests.made import made_with
 
 
 @pytest.fixture(autouse=True)
@@ -25,7 +26,7 @@ def _soft_deleting(monkeypatch):
     # These tests were written against tables that have _deleted_at, which a destination now adds
     # only for a pipeline that soft-deletes (#450): every instance here writes it, unless a test
     # sets curated_columns itself. The rule per strategy is in test_destination_contract.py.
-    monkeypatch.setattr(SnowflakeDestination, "curated_columns", frozenset({"_deleted_at"}))
+    made_with(monkeypatch, SnowflakeDestination, curated_columns=frozenset({"_deleted_at"}))
 
 
 STAGING = "_dr_staging_snowflaketest"
@@ -307,10 +308,12 @@ def test_upper_snake_writes_snowflakes_own_names(snowflake_config):
 
 def test_upper_snake_names_the_lineage_columns_with_their_underscore(snowflake_config, monkeypatch):
     # #451: upper snake case would make _run_id RUN_ID, a name a source column can have.
-    monkeypatch.setattr(
-        SnowflakeDestination, "curated_columns", frozenset({"_deleted_at", "_run_id", "_first_seen_at"})
+    made_with(
+        monkeypatch,
+        SnowflakeDestination,
+        curated_columns=frozenset({"_deleted_at", "_run_id", "_first_seen_at"}),
+        run_id="6f1c2b4e-0d6a-4a52-9a3e-2f0c7f3d1b11",
     )
-    monkeypatch.setattr(SnowflakeDestination, "run_id", "6f1c2b4e-0d6a-4a52-9a3e-2f0c7f3d1b11")
     schema = SourceSchema(stream="orders", columns={"orderId": "integer", "runId": "text"})
     _load(snowflake_config, [_rec({"orderId": 1, "runId": "theirs"})], schema)
     rows = _query(

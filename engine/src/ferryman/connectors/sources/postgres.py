@@ -18,7 +18,16 @@ from psycopg2.extras import (
 )
 
 from ferryman import cloud
-from ferryman.connectors.base import AccessCheck, BaseSource, JsonText, ServerText, SourceSchema
+from ferryman.connectors.base import (
+    AccessCheck,
+    BaseSource,
+    ChangeRead,
+    IncrementalRead,
+    JsonText,
+    Read,
+    ServerText,
+    SourceSchema,
+)
 from ferryman.connectors.endpoints import CONNECT_TIMEOUT_SECONDS, Endpoint, check_endpoint
 from ferryman.connectors.json_values import _kind
 from ferryman.connectors.pg_schemas import list_schemas, schema_access
@@ -216,7 +225,8 @@ class PostgresSource(BaseSource):
         "additionalProperties": False,
     }
 
-    def __init__(self) -> None:
+    def __init__(self, **settings) -> None:
+        super().__init__(**settings)
         self._conn: Any = None
         self._schema = "public"
         self._config: Any = None
@@ -324,8 +334,8 @@ class PostgresSource(BaseSource):
         self._conn.rollback()
         return key
 
-    def extract(self, stream: str, state: dict | None) -> Iterator[Record]:
-        if state and "slot" in state:
+    def extract(self, stream: str, state: Read | None) -> Iterator[Record]:
+        if isinstance(state, ChangeRead):
             yield from self._extract_cdc(stream, state)
         else:
             yield from self._extract_query(stream, state)
@@ -373,31 +383,32 @@ class PostgresSource(BaseSource):
             except psycopg2.Error:
                 pass
 
-    def row_cap_problem(self, read_options: dict) -> str | None:
+    @classmethod
+    def row_cap_problem(cls, read_options: dict) -> str | None:
         return None
 
     def resume_position(self) -> dict | None:
         return self._resume
 
-    def _extract_capped(self, stream: str, state: dict) -> Iterator[Record]:
+    def _extract_capped(self, stream: str, state: IncrementalRead) -> Iterator[Record]:
         # At most row_limit rows, in (cursor, key) order with NULL cursors last, where a plain
         # ascending index has them (NULLS FIRST can't use one, and every run would sort the
         # rest of the table): strictly after where the last capped run stopped, else from the
         # watermark. Past every non-NULL cursor come the NULLs, in key order.
         self._resume = None
         schema_name, table = self._locate(stream)
-        cursor = state["cursor_column"]
-        keys = [k for k in state["key_columns"] if k != cursor]
+        cursor = state.cursor_column
+        keys = [k for k in state.key_columns or [] if k != cursor]
         c = sql.Identifier(cursor)
         key_list = sql.SQL(", ").join(sql.Identifier(k) for k in keys)
-        resume = state.get("resume")
+        resume = state.resume
         params: list = []
         if resume is None:
             where = None
-            if state.get("cursor_value") is not None:
-                operator = sql.SQL(">=") if state.get("inclusive") else sql.SQL(">")
+            if state.cursor_value is not None:
+                operator = sql.SQL(">=") if state.inclusive else sql.SQL(">")
                 where = sql.SQL("({c} {op} %s OR {c} IS NULL)").format(c=c, op=operator)
-                params.append(state["cursor_value"])
+                params.append(state.cursor_value)
         elif resume["cursor"] is None:
             where = sql.SQL("({c} IS NULL AND ({keys}) > ({marks}))").format(
                 c=c, keys=key_list, marks=sql.SQL(", ").join(sql.Placeholder() * len(keys))
@@ -416,7 +427,7 @@ class PostgresSource(BaseSource):
         if where is not None:
             query += sql.SQL(" WHERE ") + where
         query += sql.SQL(" ORDER BY {} LIMIT %s").format(order)
-        params.append(state["row_limit"])
+        params.append(state.row_limit)
         refused: PipelineConfigError | None
         if resume is not None:
             values = [resume["cursor"], *resume["key"]]
@@ -426,8 +437,8 @@ class PostgresSource(BaseSource):
             )
             marks = list(zip([cursor, *keys], values))
         else:
-            refused = _not_a_watermark(state.get("cursor_value"), f"{schema_name}.{table}'s {cursor}")
-            marks = [(cursor, state.get("cursor_value"))]
+            refused = _not_a_watermark(state.cursor_value, f"{schema_name}.{table}'s {cursor}")
+            marks = [(cursor, state.cursor_value)]
         if not params[:-1]:
             refused = None
         self._check_marks(schema_name, table, marks, refused)
@@ -438,7 +449,7 @@ class PostgresSource(BaseSource):
             yield record
         self._resume = (
             {"cursor": last[cursor], "key": [last[k] for k in keys]}
-            if last is not None and count >= state["row_limit"]
+            if last is not None and count >= cast(int, state.row_limit)
             else None
         )
 
@@ -477,8 +488,8 @@ class PostgresSource(BaseSource):
             return sql.SQL("*")
         return sql.SQL(", ").join(sql.Identifier(c) for c in self.copied_columns)
 
-    def _extract_query(self, stream: str, state: dict | None) -> Iterator[Record]:
-        if state and state.get("row_limit"):
+    def _extract_query(self, stream: str, state: IncrementalRead | None) -> Iterator[Record]:
+        if state and state.row_limit:
             yield from self._extract_capped(stream, state)
             return
         schema_name, table = self._locate(stream)
@@ -487,16 +498,16 @@ class PostgresSource(BaseSource):
         )
         params: list = []
         refused = None
-        if state and state.get("cursor_value") is not None:
-            operator = sql.SQL(">=") if state.get("inclusive") else sql.SQL(">")
+        if state and state.cursor_value is not None:
+            operator = sql.SQL(">=") if state.inclusive else sql.SQL(">")
             # NULL never compares past a watermark; re-reading such rows is harmless (writes
             # dedup on the PK) and is the only way they ever get synced.
             query = query + sql.SQL(" WHERE ({col} {op} %s OR {col} IS NULL)").format(
-                col=sql.Identifier(state["cursor_column"]), op=operator
+                col=sql.Identifier(state.cursor_column), op=operator
             )
-            params.append(state["cursor_value"])
-            refused = _not_a_watermark(state["cursor_value"], f"{schema_name}.{table}'s {state['cursor_column']}")
-            self._check_marks(schema_name, table, [(state["cursor_column"], state["cursor_value"])], refused)
+            params.append(state.cursor_value)
+            refused = _not_a_watermark(state.cursor_value, f"{schema_name}.{table}'s {state.cursor_column}")
+            self._check_marks(schema_name, table, [(state.cursor_column, state.cursor_value)], refused)
         yield from self._yield_rows(stream, query, params, None, "dr_extract", refused)
 
     def _snapshot(self, stream: str) -> Iterator[Record]:
@@ -507,11 +518,11 @@ class PostgresSource(BaseSource):
         # Tagged INSERT so apply_changes upserts the pre-existing rows on the PK.
         yield from self._yield_rows(stream, query, [], Operation.INSERT, "dr_cdc_snapshot")
 
-    def _extract_cdc(self, stream: str, state: dict) -> Iterator[Record]:
+    def _extract_cdc(self, stream: str, state: ChangeRead) -> Iterator[Record]:
         schema_name, table = self._locate(stream)
-        slot = state["slot"]
-        prior_lsn = state.get("lsn")
-        self._cdc_key = state.get("key_columns")
+        slot = state.slot
+        prior_lsn = state.lsn
+        self._cdc_key = state.key_columns
         self._cdc_columns = None
 
         # Before the slot's position is read: a reader still holding the slot can confirm past
@@ -629,7 +640,7 @@ class PostgresSource(BaseSource):
             # An UPDATE carries "identity" (the old replica-identity values) when the key
             # changed, and always under REPLICA IDENTITY FULL. If the old key differs from the
             # new row, the row left that key; without a DELETE for it the old key's row stays
-            # in the final table. The key is the pipeline's (state["key_columns"]), which every
+            # in the final table. The key is the pipeline's (state.key_columns), which every
             # write dedups on: under FULL "identity" is the whole old row, and comparing all
             # of it staged a DELETE and asked the source for its columns on every UPDATE
             # (#260). Without the key, or with one "identity" doesn't hold, any column counts.

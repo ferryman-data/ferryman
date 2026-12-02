@@ -3,7 +3,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import datetime, time
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from ferryman.enums import DataLossKind, DeleteStrategy, DiscoveryMode, TypeChangePolicy, WriteMode
 from ferryman.errors import PipelineConfigError
@@ -210,6 +210,47 @@ class AccessCheck:
 PASSED, FAILED, NOT_CHECKED, WARNING = "passed", "failed", "not_checked", "warning"
 
 
+@dataclass(frozen=True)
+class ChangeRead:
+    # What a change read (CDC, CHANGE_TRACKING) is given: where the last run's changes ended, or
+    # no position at all, which is a new snapshot and then the changes after it.
+    # The replication slot's name, and the pipeline's id for a source that keeps none.
+    slot: str = ""
+    # The last run's checkpoint, whole, for a source whose position isn't an LSN (a Delta table's
+    # version, a binary log's file and position), and its LSN for one whose is.
+    checkpoint: dict | None = None
+    lsn: str | None = None
+    table: str | None = None
+    # The pipeline's key: what a key-changing update deletes the old row by.
+    key_columns: list[str] | None = None
+
+
+@dataclass(frozen=True)
+class IncrementalRead:
+    # What an INCREMENTAL read is given: the column it follows and the watermark it reads from
+    # (None: from the start), at it too (>=) when inclusive.
+    cursor_column: str
+    cursor_value: Any = None
+    inclusive: bool = False
+    # A capped read (Pipeline.max_rows_per_run): at most this many rows in (cursor, key) order,
+    # the key the pipeline's, strictly after `resume`, where the last one stopped.
+    row_limit: int | None = None
+    key_columns: list[str] | None = None
+    resume: dict | None = None
+    # The read stops inside a tie at the watermark it was given, so it reads at it again.
+    partial_watermark: bool = False
+    # The source may end the read early by a rule of its own (reads_in_parts), and whether a row
+    # read again then replaces the one written (false under APPEND).
+    parts: bool = False
+    rewrites: bool = False
+    # The last run's discovery_checkpoint(), kept only with the watermark it was measured with.
+    discovery: dict | None = None
+
+
+# How extract() is to read: one of the two above, or None for a full read.
+Read = ChangeRead | IncrementalRead
+
+
 class BaseSource(ABC):
     name: str
     # The product name people pick a connector by ("PostgreSQL"); `name` is the stable key
@@ -263,18 +304,28 @@ class BaseSource(ABC):
     # folder's file format), stored as read_config.options and fixed once the pipeline exists,
     # except a property marked x-editable, which doesn't decide the columns. Empty: none.
     read_schema: dict = {}
-    # The last run's discovery_checkpoint(), set by the executor on this instance before
-    # discover(), as read_options is; None for a first run, after a restart, or a refill.
-    discovery_position: dict | None = None
-    # The columns this run copies (#210), set by the executor before extract(): the pipeline's
-    # chosen ones the source still has, or None for every column. A source may read only these;
-    # the executor drops any other a record carries.
+    # The columns this run copies (#210), set by the executor before extract(), since only
+    # discover() says which the source still has: the pipeline's chosen ones among them, or None
+    # for every column. A source may read only these; the executor drops any other a record carries.
     copied_columns: list[str] | None = None
-    # How discover() may find the columns, set by the API before it (DiscoveryMode); a run's is RUN.
-    discovery_mode: DiscoveryMode = DiscoveryMode.RUN
-    # Those settings, checked, set by validation.apply_read_options on this instance before
-    # connect(), as cloud_token is. Empty when the pipeline gives none.
-    read_options: dict = {}
+
+    def __init__(
+        self,
+        *,
+        read_options: dict | None = None,
+        discovery_mode: DiscoveryMode = DiscoveryMode.RUN,
+        discovery_position: dict | None = None,
+    ) -> None:
+        # What a pipeline gives the source it reads with, each known before the source is made
+        # (registry.get_source, validation.make_source), never set on it afterwards.
+        # read_options: its read settings, checked (validation.checked_read_options). Empty when it gives none.
+        self.read_options: dict = dict(read_options or {})
+        # How discover() may find the columns (DiscoveryMode); a run's is RUN.
+        self.discovery_mode = discovery_mode
+        # The last run's discovery_checkpoint(); None for a first run or after a restart. The one
+        # setting the executor takes back, for a refill, which it learns of only once the
+        # destination has prepared its table.
+        self.discovery_position = discovery_position
 
     @abstractmethod
     def connect(self, config: dict) -> None: ...
@@ -283,7 +334,7 @@ class BaseSource(ABC):
     def discover(self, stream: str) -> SourceSchema: ...
 
     @abstractmethod
-    def extract(self, stream: str, state: dict | None) -> Iterator[Record]: ...
+    def extract(self, stream: str, state: Read | None) -> Iterator[Record]: ...
 
     def checkpoint(self) -> dict | None:
         return None
@@ -300,13 +351,14 @@ class BaseSource(ABC):
         # own, and never a row's value. None: the source says nothing.
         return None
 
-    def row_cap_problem(self, read_options: dict) -> str | None:
+    @classmethod
+    def row_cap_problem(cls, read_options: dict) -> str | None:
         # Why an INCREMENTAL read of this source can't be capped (a pipeline's
-        # max_rows_per_run), or None. A source that can takes, in its state, "row_limit",
-        # "key_columns" (the pipeline's key) and, carrying on, "resume": it reads in (cursor,
-        # key) order, NULL cursors where its index puts them, from strictly after "resume", and
+        # max_rows_per_run), or None. A source that can takes, in its IncrementalRead, row_limit,
+        # key_columns (the pipeline's key) and, carrying on, resume: it reads in (cursor,
+        # key) order, NULL cursors where its index puts them, from strictly after resume, and
         # stops at the limit.
-        return f"{self.display_name or self.name} can't stop a read at a number of rows"
+        return f"{cls.display_name or cls.name} can't stop a read at a number of rows"
 
     def resume_position(self) -> dict | None:
         # Where the last capped extract() stopped ({"cursor": value, "key": [values]}, raw: the
@@ -314,13 +366,14 @@ class BaseSource(ABC):
         return None
 
     # A source that may end an INCREMENTAL read before its end by a rule of its own (a folder's
-    # files_per_run, a file whose columns the run doesn't have yet). Its state then carries
-    # "parts", with "key_columns" and "resume" as a capped read's, whatever the pipeline's row
-    # cap, and it says where it stopped (resume_position). A read without "parts" (a refill)
-    # must reach the end.
+    # files_per_run, a file whose columns the run doesn't have yet). Its read then has parts
+    # set, with key_columns and resume as a capped read's, whatever the pipeline's row cap, and
+    # it says where it stopped (resume_position). A read without parts (a refill) must reach
+    # the end.
     reads_in_parts = False
 
-    def part_problem(self, read_strategy, read_options: dict) -> str | None:
+    @classmethod
+    def part_problem(cls, read_strategy, read_options: dict) -> str | None:
         # Why a read setting that ends a read early (above) can't be used with this read
         # strategy or these settings, or None.
         return None
@@ -436,17 +489,26 @@ class BaseDestination(ABC):
     # The same in characters, for a database that counts them (SQL Server: 128) and refuses a
     # longer name rather than cutting it.
     max_name_chars: int | None = None
-    # The pipeline's target settings beyond its namespace and table (Snowflake's `names`), defaults
-    # filled in: checked and set on the instance by validation.apply_target_options before
-    # connect(), as a source's read_options. Empty when the destination declares none.
-    target_options: dict = {}
-    # Which of Ferryman's own columns beyond `_extracted_at` this pipeline writes (`DELETED_AT`,
-    # `RUN_ID`, `FIRST_SEEN_AT`), by their lower-case names, and the run writing them, for `_run_id`:
-    # set on the instance by validation.apply_curated_columns before prepare_staging_table, as
-    # target_options is. A table that already has one it doesn't write keeps it, and its values;
-    # nothing writes to it.
-    curated_columns: frozenset[str] = frozenset()
-    run_id: str | None = None
+
+    def __init__(
+        self,
+        *,
+        target_options: dict | None = None,
+        curated_columns: frozenset[str] = frozenset(),
+        run_id: str | None = None,
+    ) -> None:
+        # What a pipeline gives the destination it writes with, each known before the destination
+        # is made (registry.get_destination, validation.make_destination), never set afterwards.
+        # target_options: its target settings beyond its namespace and table (Snowflake's `names`),
+        # checked, defaults filled in (validation.checked_target_options). Empty when the
+        # destination declares none.
+        self.target_options: dict = dict(target_options or {})
+        # Which of Ferryman's own columns beyond `_extracted_at` this pipeline writes (`DELETED_AT`,
+        # `RUN_ID`, `FIRST_SEEN_AT`), by their lower-case names (validation.curated_columns), and
+        # the run writing them, for `_run_id`. A table that already has one it doesn't write keeps
+        # it, and its values; nothing writes to it.
+        self.curated_columns = frozenset(curated_columns)
+        self.run_id = run_id
 
     def reserved_columns(self) -> tuple[str, ...]:
         # The curated names a source column may not have: `_extracted_at` and `_deleted_at` always

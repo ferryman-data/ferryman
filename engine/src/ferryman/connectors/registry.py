@@ -37,15 +37,24 @@ class ConnectorRegistry:
     def register_destination(self, cls: type[BaseDestination]) -> None:
         _register(self._destinations, cls)
 
-    def get_source(self, name: str) -> BaseSource:
+    def source_type(self, name: str) -> type[BaseSource]:
+        # The connector's class, for what it declares (its schemas, what it supports): read
+        # before an instance is made, since an instance is made with settings checked against it.
         if name not in self._sources:
             raise KeyError(f"Source connector not found: {name}{self._failed_note()}")
-        return self._sources[name]()
+        return self._sources[name]
 
-    def get_destination(self, name: str) -> BaseDestination:
+    def destination_type(self, name: str) -> type[BaseDestination]:
         if name not in self._destinations:
             raise KeyError(f"Destination connector not found: {name}{self._failed_note()}")
-        return self._destinations[name]()
+        return self._destinations[name]
+
+    def get_source(self, name: str, **settings) -> BaseSource:
+        # settings: what a pipeline gives the source (BaseSource.__init__), already checked.
+        return self.source_type(name)(**settings)
+
+    def get_destination(self, name: str, **settings) -> BaseDestination:
+        return self.destination_type(name)(**settings)
 
     def _failed_note(self) -> str:
         # A module that failed to import left only a log line at startup, and every run of its

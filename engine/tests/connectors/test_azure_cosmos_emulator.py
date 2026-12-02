@@ -6,10 +6,11 @@ from azure.cosmos import CosmosClient, PartitionKey
 from ferryman.connectors.endpoints import Endpoint
 from ferryman.connectors.sources import azure_cosmos
 from ferryman.connectors.sources.azure_cosmos import AzureCosmosSource
-from ferryman.connectors.validation import apply_read_options
+from ferryman.connectors.validation import checked_read_options
 from ferryman.enums import Operation
 from ferryman.errors import PipelineConfigError
 from tests.connectors.conftest import COSMOS_EMULATOR_KEY
+from tests.reads import read_of
 
 # The Cosmos DB source's change feed read against Microsoft's emulator (the `cosmos_emulator`
 # fixture): the feed's pages, its continuation token and what it leaves out, as Microsoft's code
@@ -42,8 +43,9 @@ def _orders(account, name="orders"):
 
 
 def _source(account, **options) -> AzureCosmosSource:
-    source = AzureCosmosSource()
-    apply_read_options(source, {"options": {"json_columns": "payload", **options}})
+    source = AzureCosmosSource(
+        read_options=checked_read_options(AzureCosmosSource, {"options": {"json_columns": "payload", **options}})
+    )
     source.connect({"account": "contoso-orders", "database": account.id, "key": COSMOS_EMULATOR_KEY})
     return source
 
@@ -52,7 +54,7 @@ def _changes(account, checkpoint=None, stream="orders", **options):
     source = _source(account, **options)
     try:
         state = {"slot": "dr_slot_x", "lsn": None, "table": stream, "checkpoint": checkpoint, "key_columns": ["id"]}
-        records = list(source.extract(stream, state))
+        records = list(source.extract(stream, read_of(state)))
         return records, source.checkpoint(), source.extracted_full_snapshot()
     finally:
         source.close()
@@ -210,7 +212,7 @@ def test_the_sdk_reports_each_requests_charge_and_keeps_to_the_page_size(account
         feed, query = _source(account, page_size=size), _source(account, page_size=size)
         try:
             state = {"slot": "dr_slot_x", "lsn": None, "table": "orders", "checkpoint": None, "key_columns": ["id"]}
-            assert len(list(feed.extract("orders", state))) == 5
+            assert len(list(feed.extract("orders", read_of(state)))) == 5
             assert len(list(query.extract("orders", None))) == 5
             charges[size] = (feed.source_stats()["request_units"], query.source_stats()["request_units"])
         finally:

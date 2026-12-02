@@ -16,7 +16,10 @@ from ferryman.connectors.base import (
     PASSED,
     AccessCheck,
     BaseSource,
+    ChangeRead,
+    IncrementalRead,
     JsonText,
+    Read,
     ServerText,
     SourceSchema,
 )
@@ -383,7 +386,8 @@ class MySqlSource(BaseSource):
         "additionalProperties": False,
     }
 
-    def __init__(self) -> None:
+    def __init__(self, **settings) -> None:
+        super().__init__(**settings)
         self._conn: Any = None
         self._config: Any = None
         self._endpoint = cast(Endpoint, None)
@@ -605,11 +609,11 @@ class MySqlSource(BaseSource):
 
     # Reading -------------------------------------------------------------------------------------
 
-    def extract(self, stream: str, state: dict | None) -> Iterator[Record]:
+    def extract(self, stream: str, state: Read | None) -> Iterator[Record]:
         self._canceled.clear()
-        if state and "slot" in state:
+        if isinstance(state, ChangeRead):
             yield from self._extract_cdc(stream, state)
-        elif state and state.get("row_limit"):
+        elif state and state.row_limit:
             yield from self._extract_capped(stream, state)
         else:
             yield from self._extract_query(stream, state)
@@ -668,29 +672,30 @@ class MySqlSource(BaseSource):
         except ValueError:
             raise refused from None
 
-    def _extract_query(self, stream: str, state: dict | None) -> Iterator[Record]:
+    def _extract_query(self, stream: str, state: IncrementalRead | None) -> Iterator[Record]:
         database, table = self._locate(stream)
         columns = self._read_columns(database, table)
         query = self._select(database, table, columns)
         params: list = []
-        if state and state.get("cursor_value") is not None:
-            cursor = state["cursor_column"]
-            refused = _not_a_watermark(state["cursor_value"], f"{database}.{table}'s {cursor}")
-            mark = self._mark(self._describe(database, table), cursor, state["cursor_value"], refused)
+        if state and state.cursor_value is not None:
+            cursor = state.cursor_column
+            refused = _not_a_watermark(state.cursor_value, f"{database}.{table}'s {cursor}")
+            mark = self._mark(self._describe(database, table), cursor, state.cursor_value, refused)
             # NULL never compares past a watermark; reading such rows again is harmless (writes
             # dedup on the key) and is the only way they are ever copied.
-            operator = ">=" if state.get("inclusive") else ">"
+            operator = ">=" if state.inclusive else ">"
             query += f" WHERE ({_qi(cursor)} {operator} %s OR {_qi(cursor)} IS NULL)"
             params.append(mark)
         yield from self._rows(stream, columns, query, params, None)
 
-    def row_cap_problem(self, read_options: dict) -> str | None:
+    @classmethod
+    def row_cap_problem(cls, read_options: dict) -> str | None:
         return None
 
     def resume_position(self) -> dict | None:
         return self._resume
 
-    def _extract_capped(self, stream: str, state: dict) -> Iterator[Record]:
+    def _extract_capped(self, stream: str, state: IncrementalRead) -> Iterator[Record]:
         # At most row_limit rows, in (cursor, key) order with NULL cursors first, where MySQL's
         # indexes have them: strictly after where the last capped run stopped, else from the
         # watermark. The NULLs come first, in key order, then every cursor past the watermark.
@@ -698,8 +703,8 @@ class MySqlSource(BaseSource):
         database, table = self._locate(stream)
         described = self._describe(database, table)
         columns = self._read_columns(database, table)
-        cursor = state["cursor_column"]
-        keys = [k for k in state["key_columns"] if k != cursor]
+        cursor = state.cursor_column
+        keys = [k for k in state.key_columns or [] if k != cursor]
         by_name = {d.name: d for d in described}
 
         def ordered(name: str) -> str:
@@ -710,9 +715,9 @@ class MySqlSource(BaseSource):
 
         c = ordered(cursor)
         key_list = ", ".join(ordered(k) for k in keys)
-        resume = state.get("resume")
-        watermark = state.get("cursor_value")
-        operator = ">=" if state.get("inclusive") else ">"
+        resume = state.resume
+        watermark = state.cursor_value
+        operator = ">=" if state.inclusive else ">"
         params: list = []
         where = None
         if resume is None:
@@ -745,7 +750,7 @@ class MySqlSource(BaseSource):
         if where is not None:
             query += f" WHERE {where}"
         query += f" ORDER BY {', '.join([c, *(ordered(k) for k in keys)])} LIMIT %s"
-        params.append(int(state["row_limit"]))
+        params.append(int(cast(int, state.row_limit)))
         count, last = 0, None
         for record in self._rows(stream, columns, query, params, None):
             count += 1
@@ -753,7 +758,7 @@ class MySqlSource(BaseSource):
             yield record
         self._resume = (
             {"cursor": last[cursor], "key": [last[k] for k in keys]}
-            if last is not None and count >= state["row_limit"]
+            if last is not None and count >= cast(int, state.row_limit)
             else None
         )
 
@@ -796,13 +801,13 @@ class MySqlSource(BaseSource):
             return None
         return file, pos
 
-    def _extract_cdc(self, stream: str, state: dict) -> Iterator[Record]:
+    def _extract_cdc(self, stream: str, state: ChangeRead) -> Iterator[Record]:
         import pymysql
 
         database, table = self._locate(stream)
         self._position = None
         server = self._server()
-        start = self._replays_from(state.get("checkpoint") or {}, server)
+        start = self._replays_from(state.checkpoint or {}, server)
         self._full_snapshot = start is None
         if start is None:
             # The place is read before the rows: what changes while they are read is in the log
@@ -815,8 +820,8 @@ class MySqlSource(BaseSource):
         reached = start
         if _position(*end) > _position(*start):
             try:
-                server_id = self._server_id(state["slot"])
-                key = state.get("key_columns")
+                server_id = self._server_id(state.slot)
+                key = state.key_columns
                 for record in self._changes(stream, database, table, start, end, key, server_id):
                     if isinstance(record, tuple):
                         reached = record

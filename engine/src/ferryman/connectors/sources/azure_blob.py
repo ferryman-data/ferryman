@@ -103,8 +103,8 @@ class AzureBlobSource(FolderSource):
         }
     )
 
-    def __init__(self) -> None:
-        super().__init__()
+    def __init__(self, **settings) -> None:
+        super().__init__(**settings)
         self._account: str | None = None
         self._sas: str | None = None
 

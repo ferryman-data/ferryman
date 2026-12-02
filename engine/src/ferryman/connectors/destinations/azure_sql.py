@@ -393,7 +393,8 @@ class AzureSqlDestination(BaseDestination):
         "additionalProperties": False,
     }
 
-    def __init__(self) -> None:
+    def __init__(self, **settings) -> None:
+        super().__init__(**settings)
         self._conn: Any = None
         self._last_cursor: GuardedCursor | None = None
         # Held by a cursor's close or cancel and by close(): see GuardedCursor.

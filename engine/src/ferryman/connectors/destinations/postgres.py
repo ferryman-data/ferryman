@@ -493,7 +493,8 @@ class PostgresDestination(BaseDestination):
         "additionalProperties": False,
     }
 
-    def __init__(self) -> None:
+    def __init__(self, **settings) -> None:
+        super().__init__(**settings)
         self._conn: Any = None
         self._schema = "public"
         self._control_plane = False

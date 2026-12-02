@@ -18,7 +18,7 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, cast
 
-from ferryman.connectors.base import BaseSource, JsonText, SourceSchema, StreamLevel
+from ferryman.connectors.base import BaseSource, ChangeRead, IncrementalRead, JsonText, Read, SourceSchema, StreamLevel
 from ferryman.connectors.json_values import _fit, _json_text, _json_type, _kind, _wider
 from ferryman.connectors.object_store import _DELTA_LOG, FileStore, StoredFile, _delta_reason, _tables
 from ferryman.enums import DiscoveryMode, Operation, ReadStrategy
@@ -379,7 +379,8 @@ class FolderSource(BaseSource):
 
     read_schema = folder_read_schema()
 
-    def __init__(self) -> None:
+    def __init__(self, **settings) -> None:
+        super().__init__(**settings)
         self._service: FileStore = cast(FileStore, None)  # set by connect()
         self._container: str | None = None
         self._schemas: dict[str, SourceSchema] = {}
@@ -510,7 +511,7 @@ class FolderSource(BaseSource):
             self._feed_ready()
         return self._schema_of(stream, columns, options)
 
-    def extract(self, stream: str, state: dict | None) -> Iterator[Record]:
+    def extract(self, stream: str, state: Read | None) -> Iterator[Record]:
         container = self._require_container()
         schema = self._schemas.get(stream) or self.discover(stream)
         found = self._listings.pop(stream, None)
@@ -520,10 +521,11 @@ class FolderSource(BaseSource):
         files, fmt = found.files, found.fmt
         self._resume = None
         self._discovered = None
-        limit = (state or {}).get("row_limit")
+        incremental = state if isinstance(state, IncrementalRead) else None
+        limit = incremental.row_limit if incremental is not None else None
         if limit and fmt == "delta":
             raise PipelineConfigError(self.row_cap_problem({"file_format": "delta"}))
-        if state is not None and "checkpoint" in state and fmt != "delta":
+        if isinstance(state, ChangeRead) and fmt != "delta":
             raise PipelineConfigError(
                 f"CDC reads a Delta table's change data feed; {stream.strip('/')} isn't a Delta table"
             )
@@ -531,21 +533,21 @@ class FolderSource(BaseSource):
             yield from self._extract_delta(container, stream, schema, state)
             return
         options = self._settings(fmt)
-        if state is not None:
-            if state.get("cursor_column") != MODIFIED_COLUMN:
+        if incremental is not None:
+            if incremental.cursor_column != MODIFIED_COLUMN:
                 raise PipelineConfigError(
                     f"A folder of files is read incrementally only by {MODIFIED_COLUMN}, "
-                    f"not {state.get('cursor_column')!r}"
+                    f"not {incremental.cursor_column!r}"
                 )
-            files, together = self._unread(container, found, state, limit)
+            files, together = self._unread(container, found, incremental, limit)
         else:
             together = 0
         data_columns = {c: t for c, t in schema.columns.items() if c not in _PROVENANCE}
         typed = self._copied(data_columns)
         payload = options.get("json_columns") == "payload"
-        # A read in parts (the executor's "parts": an INCREMENTAL read that isn't a refill) may end
+        # A read in parts (the executor's `parts`: an INCREMENTAL read that isn't a refill) may end
         # early, and the next run carries on: at files_per_run, or before a file that doesn't fit.
-        parts = bool((state or {}).get("parts"))
+        parts = incremental is not None and incremental.parts
         file_limit = self.read_options.get("files_per_run") if parts else None
         count = 0
         fetched = self._fetched(container, files)
@@ -556,7 +558,7 @@ class FolderSource(BaseSource):
                     # Capped at a file's end, never inside one: the next run starts at the next file.
                     # Checked before the file's own fetch is waited on, so one fetched ahead past the
                     # cap can't fail the run.
-                    self._stop(found, data_columns, cast(dict, state), files, index)
+                    self._stop(found, data_columns, cast(IncrementalRead, incremental), files, index)
                     return
                 rows = cast(Generator, self._rows(container, blob, cast(str, fmt), options, data=fetch()))
                 try:
@@ -591,7 +593,7 @@ class FolderSource(BaseSource):
                         reread = row_number > 1 or (index < together and count > 1)
                         wider = (
                             self._widened(container, blob, cast(str, fmt), options, data_columns, row, typed)
-                            if parts and (not reread or cast(dict, state).get("rewrites"))
+                            if parts and (not reread or cast(IncrementalRead, incremental).rewrites)
                             else None
                         )
                         if wider is None:
@@ -607,15 +609,17 @@ class FolderSource(BaseSource):
                             )
                         # Among a late file's replay nothing counts as read: stopped part way, the
                         # files after this one would never be read again, and an older row would stand.
-                        self._stop(found, wider, cast(dict, state), files, index if index >= together else 0)
+                        self._stop(
+                            found, wider, cast(IncrementalRead, incremental), files, index if index >= together else 0
+                        )
                         return
                 finally:
                     rows.close()
         finally:
             cast(Generator, fetched).close()
-        self._discovered = self._place(found, data_columns, state, files)
+        self._discovered = self._place(found, data_columns, incremental, files)
 
-    def _stop(self, found: _Found, columns: dict, state: dict, files: list[StoredFile], read: int) -> None:
+    def _stop(self, found: _Found, columns: dict, state: IncrementalRead, files: list[StoredFile], read: int) -> None:
         # A read that ends after the first `read` of its files: where the next run carries on, as a
         # capped read says it, and the place that counts only those files as read. With none read,
         # the position is just before the first file.
@@ -649,7 +653,7 @@ class FolderSource(BaseSource):
                 return None
         return wider
 
-    def _unread(self, container: str, found: _Found, state: dict, limit) -> tuple[list[StoredFile], int]:
+    def _unread(self, container: str, found: _Found, state: IncrementalRead, limit) -> tuple[list[StoredFile], int]:
         # The files an INCREMENTAL run reads, in the read's (Last-Modified, name) order, and how many
         # of the first a capped run reads before it may stop. With the last run's record (discovery's
         # "newest" and "seen"): every file from _LOOKBACK before the newest file read so far, less
@@ -662,13 +666,13 @@ class FolderSource(BaseSource):
         if position.get("newest") is None:
             # No record (a first run, a restart, a refill, a checkpoint from before it): past a capped
             # part's last file, else from _LOOKBACK before the watermark; writes dedup on the key.
-            resume = state.get("resume")
+            resume = state.resume
             if resume is not None:
                 after = (_watermark_time(resume["cursor"], found, self._top), resume["key"][0])
                 return [f for f in fresh if (f.modified, f.name) > after], 0
-            if state.get("cursor_value") is None:
+            if state.cursor_value is None:
                 return fresh, 0
-            since = _watermark_time(state["cursor_value"], found, self._top) - _LOOKBACK
+            since = _watermark_time(state.cursor_value, found, self._top) - _LOOKBACK
             return [f for f in fresh if f.modified > since], 0
         newest = datetime.fromisoformat(position["newest"])
         read = _seen(position)
@@ -695,7 +699,9 @@ class FolderSource(BaseSource):
         replay = sorted(now.values(), key=lambda b: (b.modified, b.name))
         return replay, sum(1 for f in replay if (f.modified, f.name) <= last)
 
-    def _place(self, found: _Found, columns: dict, state: dict | None, read: list[StoredFile]) -> dict | None:
+    def _place(
+        self, found: _Found, columns: dict, state: IncrementalRead | None, read: list[StoredFile]
+    ) -> dict | None:
         # What the next INCREMENTAL run needs to find what changed: the newest file read so far and
         # the files read within _LOOKBACK of it ("seen"), and for the change feed, where it reads from.
         if state is None:
@@ -706,7 +712,7 @@ class FolderSource(BaseSource):
         # or past its cut-off (rewritten since it was read) doesn't move it, or a file before it
         # the feed hasn't shown yet would fall out of the window; it stays in "seen", so such a
         # file is read as late, with it after.
-        before = (self.discovery_position or {}).get("newest") or state.get("cursor_value")
+        before = (self.discovery_position or {}).get("newest") or state.cursor_value
         held = found.cutoff if found.by_feed else None
         newest = max(
             [b.modified for b in read if held is None or b.modified < held]
@@ -1146,11 +1152,12 @@ class FolderSource(BaseSource):
             read_options={"file_format": "delta"},
         )
 
-    def _extract_delta(self, container: str, stream: str, schema: SourceSchema, state: dict | None) -> Iterator[Record]:
+    def _extract_delta(self, container: str, stream: str, schema: SourceSchema, state: Read | None) -> Iterator[Record]:
         folder = stream.strip("/")
         data_columns = {c: t for c, t in schema.columns.items() if c != VERSION_COLUMN}
         typed = self._copied(data_columns)
-        cdc = state is not None and "checkpoint" in state
+        changed = state if isinstance(state, ChangeRead) else None
+        cdc = changed is not None
         with _delta_errors(folder, self.store_name):
             table = self._delta_table(container, folder)
             version = table.version()
@@ -1161,9 +1168,9 @@ class FolderSource(BaseSource):
                     raise PipelineConfigError("; ".join(problems))
                 changes = _changes(
                     table,
-                    (cast(dict, state)["checkpoint"] or {}).get("version"),
+                    (cast(ChangeRead, changed).checkpoint or {}).get("version"),
                     version,
-                    cast(dict, state).get("key_columns"),
+                    cast(ChangeRead, changed).key_columns,
                 )
                 # No changes to read from: the whole table, which the destination takes as a
                 # snapshot, deleting the keys it lacks (as Postgres CDC re-snapshots).
@@ -1172,7 +1179,7 @@ class FolderSource(BaseSource):
                 if changes is not None:
                     batches = changes.to_batches(max_chunksize=_PARQUET_BATCH_ROWS)
             if batches is None:
-                batches = _delta_batches(folder, table, None if cdc else state)
+                batches = _delta_batches(folder, table, state if isinstance(state, IncrementalRead) else None)
             for batch in batches:
                 if self._canceled:
                     raise _Canceled()
@@ -1204,14 +1211,16 @@ class FolderSource(BaseSource):
                         stream=stream, data=values, extracted_at=datetime.now(timezone.utc), operation=operation
                     )
 
-    def row_cap_problem(self, read_options: dict) -> str | None:
+    @classmethod
+    def row_cap_problem(cls, read_options: dict) -> str | None:
         # Files are listed in (modified, name) order and a capped read stops at a file's end. A
         # Delta table is scanned unordered: ordering it would sort the rest of the table each run.
         if read_options.get("file_format") == "delta":
             return "A Delta table can't be read in capped runs yet: leave Rows per run empty"
         return None
 
-    def part_problem(self, read_strategy, read_options: dict) -> str | None:
+    @classmethod
+    def part_problem(cls, read_strategy, read_options: dict) -> str | None:
         if not read_options.get("files_per_run"):
             return None
         if read_options.get("file_format") == "delta":
@@ -1462,24 +1471,24 @@ def _plain(t):
     return t
 
 
-def _delta_batches(folder: str, table, state: dict | None):
+def _delta_batches(folder: str, table, state: IncrementalRead | None):
     # The table's current rows, or for an INCREMENTAL run with a watermark, those its cursor
     # selects. delta-rs skips the files whose statistics rule them out.
     import pyarrow as pa
 
     predicate = None
-    if state is not None and state.get("cursor_value") is not None:
+    if state is not None and state.cursor_value is not None:
         predicate = _cursor_predicate(folder, pa.schema(table.schema().to_arrow()), state)
     return pa.RecordBatchReader.from_stream(table.scan(predicate=predicate))
 
 
-def _cursor_predicate(folder: str, fields, state: dict) -> str:
+def _cursor_predicate(folder: str, fields, state: IncrementalRead) -> str:
     # The engine's INCREMENTAL rule, c >= w OR c IS NULL (> under APPEND), in delta-rs's SQL. The
     # name is quoted and the watermark written again from its parsed value as a literal of the
     # column's type, so neither reaches the SQL as given.
     import pyarrow as pa
 
-    column, value = state["cursor_column"], state["cursor_value"]
+    column, value = state.cursor_column, state.cursor_value
     if column not in fields.names or not _orderable(fields.field(column).type):
         raise PipelineConfigError(f"{folder} has no column {column!r} to read incrementally by")
     t = fields.field(column).type
@@ -1500,7 +1509,7 @@ def _cursor_predicate(folder: str, fields, state: dict) -> str:
         # The watermark is a row's value, and this message goes out in alerts: its kind, never it.
         raise PipelineConfigError(f"The watermark, {_kind(value)}, isn't a value of {folder}'s {column}") from None
     name = '"' + column.replace('"', '""') + '"'
-    return f"{name} {'>=' if state.get('inclusive', True) else '>'} {literal} OR {name} IS NULL"
+    return f"{name} {'>=' if state.inclusive else '>'} {literal} OR {name} IS NULL"
 
 
 @contextmanager

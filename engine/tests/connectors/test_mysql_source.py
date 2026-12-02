@@ -11,6 +11,7 @@ from ferryman.connectors.sources import mysql
 from ferryman.connectors.sources.mysql import MySqlSource, _Column, _mysql_to_pg_type, _truncated
 from ferryman.enums import Operation, ReadStrategy
 from ferryman.errors import PipelineConfigError
+from tests.reads import read_of
 
 
 def _run(config, *statements, database=True):
@@ -36,7 +37,7 @@ def _source(config) -> MySqlSource:
 def _read(config, stream, state=None):
     src = _source(config)
     try:
-        return list(src.extract(stream, state))
+        return list(src.extract(stream, read_of(state)))
     finally:
         src.close()
 
@@ -51,7 +52,7 @@ class _Cdc:
     def run(self):
         src = _source(self.config)
         try:
-            records = list(src.extract(self.stream, self.state))
+            records = list(src.extract(self.stream, read_of(self.state)))
             self.full = src.extracted_full_snapshot()
             self.state["checkpoint"] = src.checkpoint()
             return records
@@ -338,7 +339,7 @@ def test_a_capped_read_takes_null_cursors_first_then_each_row_once(mysql_config)
     try:
         for _ in range(6):
             state = {"cursor_column": "seq", "key_columns": ["id"], "row_limit": 2, "resume": resume}
-            read.append([r.data["id"] for r in src.extract("t", state)])
+            read.append([r.data["id"] for r in src.extract("t", read_of(state))])
             resume = src.resume_position()
             if resume is None:
                 break
@@ -659,7 +660,7 @@ def test_a_capped_read_orders_an_enum_as_it_compares_it(mysql_config):
     for _ in range(3):
         src = _source(mysql_config)
         try:
-            seen += [r.data["kind"] for r in src.extract("t", {**state, "resume": resume})]
+            seen += [r.data["kind"] for r in src.extract("t", read_of({**state, "resume": resume}))]
             resume = src.resume_position()
         finally:
             src.close()
@@ -808,7 +809,7 @@ def test_prerequisites_name_each_setting_and_grant_that_is_missing(mysql_config)
     try:
         assert src.cdc_prerequisite_problems("t") == []
         # And with only those grants the read itself works.
-        assert list(src.extract("t", {"slot": f"dr_slot_{uuid.uuid4().hex}", "checkpoint": None})) == []
+        assert list(src.extract("t", read_of({"slot": f"dr_slot_{uuid.uuid4().hex}", "checkpoint": None}))) == []
     finally:
         src.close()
 
@@ -820,7 +821,7 @@ def test_a_cancel_stops_a_read_of_the_log(mysql_config, mocker):
     _run(mysql_config, *[(f"INSERT INTO t VALUES ({i})",) for i in range(1, 6)])
     src = _source(mysql_config)
     try:
-        read = src.extract("t", cdc.state)
+        read = src.extract("t", read_of(cdc.state))
         assert next(read).data == {"id": 1}
         src.cancel()
         with pytest.raises(RuntimeError, match="canceled"):

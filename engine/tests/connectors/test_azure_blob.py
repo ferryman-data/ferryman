@@ -37,7 +37,7 @@ from ferryman.connectors.endpoints import Endpoint
 from ferryman.connectors.registry import ConnectorRegistry
 from ferryman.connectors.sources import azure_blob
 from ferryman.connectors.sources.azure_blob import AzureBlobSource
-from ferryman.connectors.validation import apply_read_options, validate_source_stream
+from ferryman.connectors.validation import checked_read_options, validate_source_stream
 from ferryman.db.models.connection import Connection
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
@@ -53,6 +53,7 @@ from ferryman.enums import (
 )
 from ferryman.errors import PipelineConfigError
 from ferryman.worker.executor import RunExecutor
+from tests.reads import read_of
 
 NOW = datetime(2026, 10, 26, 12, 0, 0, tzinfo=timezone.utc)
 HOST = "acct.blob.core.windows.net"
@@ -279,16 +280,17 @@ def storage(mocker):
 
 
 def _source(config=None, token=None, options=None, renew=None) -> AzureBlobSource:
-    source = AzureBlobSource()
+    source = AzureBlobSource(
+        read_options=checked_read_options(AzureBlobSource, {"options": options} if options is not None else None)
+    )
     source.cloud_token = token
     source.renew_cloud_token = renew
-    apply_read_options(source, {"options": options} if options is not None else None)
     source.connect({"account": "acct", "container": "data", "sas_token": SAS, **(config or {})})
     return source
 
 
 def _rows(source, stream="sales", state=None):
-    return [r.data for r in source.extract(stream, state)]
+    return [r.data for r in source.extract(stream, read_of(state))]
 
 
 def _parquet(table: pa.Table, **kwargs) -> bytes:
@@ -2424,7 +2426,7 @@ def _cdc(source, stream="sales", checkpoint=None):
     # Rows in the order they were read, which must be by version and, within one, deletes first;
     # the order among rows of one version and kind is delta-rs's, so it is sorted by id.
     records = list(
-        source.extract(stream, {"slot": "dr_slot_x", "lsn": None, "table": stream, "checkpoint": checkpoint})
+        source.extract(stream, read_of({"slot": "dr_slot_x", "lsn": None, "table": stream, "checkpoint": checkpoint}))
     )
     rows = [(r.operation.value, r.data["id"], r.data["v"], r.data["_delta_version"]) for r in records]
     order = [(version, _KINDS.index(kind)) for kind, _, _, version in rows]
@@ -2474,7 +2476,7 @@ def test_cdc_deletes_only_the_keys_an_update_moved_rows_off(delta):
     write_deltalake(path, pa.table({"id": [1, 2, 4], "v": ["a", "b", "d"]}), configuration=FEED)
     DeltaTable(path).update(predicate="id < 3", updates={"id": "id + 1"})
     state = {"slot": "dr_slot_x", "lsn": None, "table": "sales", "checkpoint": {"version": 0}, "key_columns": ["id"]}
-    records = [(r.operation.value, r.data["id"], r.data["v"]) for r in _source().extract("sales", state)]
+    records = [(r.operation.value, r.data["id"], r.data["v"]) for r in _source().extract("sales", read_of(state))]
     assert records[0] == ("DELETE", 1, "a")
     assert sorted(records[1:]) == [("UPDATE", 2, "a"), ("UPDATE", 3, "b")]
 
@@ -2488,7 +2490,7 @@ def test_cdc_compares_a_nested_key_by_its_json(delta):
     DeltaTable(path).update(predicate="v = 'x'", updates={"v": "'xx'"})  # 1: the key kept
     DeltaTable(path).update(predicate="v = 'y'", updates={"k": "named_struct('a', 3)"})  # 2: the key moved
     state = {"slot": "dr_slot_x", "lsn": None, "table": "sales", "checkpoint": {"version": 0}, "key_columns": ["k"]}
-    records = [(r.operation.value, r.data["k"], r.data["v"]) for r in _source().extract("sales", state)]
+    records = [(r.operation.value, r.data["k"], r.data["v"]) for r in _source().extract("sales", read_of(state))]
     assert records == [("UPDATE", '{"a":1}', "xx"), ("DELETE", '{"a":2}', "y"), ("UPDATE", '{"a":3}', "y")]
 
 

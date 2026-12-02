@@ -12,9 +12,10 @@ from ferryman.connectors import s3 as s3_client
 from ferryman.connectors.endpoints import Endpoint
 from ferryman.connectors.sources import s3 as s3_source
 from ferryman.connectors.sources.s3 import S3Source
-from ferryman.connectors.validation import apply_read_options
+from ferryman.connectors.validation import checked_read_options
 from ferryman.errors import PipelineConfigError
 from tests.connectors.conftest import MINIO_KEY_ID, MINIO_KEY_SECRET, MINIO_REGION
+from tests.reads import read_of
 
 # The S3 connector against an S3 server that isn't ours (MinIO, the `minio` fixture): its
 # signatures worked out by someone else's code, its listings, errors and conditional reads as
@@ -78,16 +79,19 @@ def bucket(minio, mocker):
 
 
 def _source(bucket, config=None, options=None, keys=None) -> S3Source:
-    source = S3Source()
+    source = S3Source(
+        read_options=checked_read_options(
+            S3Source, {"options": options if options is not None else {"file_format": "csv"}}
+        )
+    )
     source.cloud_keys = keys
     source.renew_cloud_keys = None
-    apply_read_options(source, {"options": options if options is not None else {"file_format": "csv"}})
     source.connect({**bucket.config, **(config or {})})
     return source
 
 
 def _rows(source, stream="sales", state=None):
-    return [r.data for r in source.extract(stream, state)]
+    return [r.data for r in source.extract(stream, read_of(state))]
 
 
 def test_a_folder_is_listed_and_read_with_signatures_minio_accepts(bucket):

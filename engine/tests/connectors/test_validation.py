@@ -1,15 +1,16 @@
+import uuid
 from types import SimpleNamespace
 
 import pytest
 
 from ferryman.connectors.destinations.postgres import PostgresDestination
 from ferryman.connectors.validation import (
-    apply_curated_columns,
     apply_namespace,
-    apply_target_options,
     check_column_names,
     check_name_lengths,
     check_target_table,
+    checked_target_options,
+    curated_columns,
     database_of,
     effective_namespace,
     effective_source,
@@ -741,21 +742,22 @@ def test_the_effective_target_names_a_default_table_as_the_destination_writes_na
 
 
 def test_a_destinations_target_options_are_checked_and_set_with_their_defaults():
-    dest = SnowflakeDestination()
-    apply_target_options(dest, {"table": "t"})
-    assert dest.target_options == {"names": "upper_snake"}
-    apply_target_options(dest, {"table": "t", "names": "as_source"})
-    assert dest.target_options == {"names": "as_source"}
+    dest = SnowflakeDestination
+    assert checked_target_options(dest, {"table": "t"}) == {"names": "upper_snake"}
+    assert checked_target_options(dest, {"table": "t", "names": "as_source"}) == {"names": "as_source"}
     with pytest.raises(PipelineConfigError, match="snowflake target invalid"):
-        apply_target_options(dest, {"table": "t", "names": "shouting"})
+        checked_target_options(dest, {"table": "t", "names": "shouting"})
+    assert SnowflakeDestination(target_options={"names": "as_source"}).target_options == {"names": "as_source"}
+    assert SnowflakeDestination().target_options == {}
 
 
 def test_column_names_are_checked_as_the_destination_writes_them():
-    dest = SnowflakeDestination()
-    apply_target_options(dest, {"table": "t"})
+    dest = SnowflakeDestination(target_options=checked_target_options(SnowflakeDestination, {"table": "t"}))
     with pytest.raises(PipelineConfigError, match="orderId and order_id are both ORDER_ID"):
         check_column_names(dest, ["orderId", "order_id"])
-    apply_target_options(dest, {"table": "t", "names": "as_source"})
+    dest = SnowflakeDestination(
+        target_options=checked_target_options(SnowflakeDestination, {"table": "t", "names": "as_source"})
+    )
     check_column_names(dest, ["orderId", "order_id"])
 
 
@@ -845,17 +847,42 @@ def test_the_sql_server_destination_declares_what_sql_server_allows():
     assert AzureSqlDestination.max_name_bytes is None
 
 
-# --- apply_read_options: a pipeline's settings on how a source reads its stream ---
+# --- checked_read_options: a pipeline's settings on how a source reads its stream ---
 
-from ferryman.connectors.validation import apply_read_options  # noqa: E402
+from ferryman.connectors.validation import checked_read_options, make_destination, make_source  # noqa: E402
 
 
 def test_read_options_are_checked_against_the_sources_read_schema():
-    source = AzureBlobSource()
-    apply_read_options(source, {"options": {"file_format": "csv", "csv_delimiter": "tab"}})
-    assert source.read_options == {"file_format": "csv", "csv_delimiter": "tab"}
-    apply_read_options(source, {"cursor_column": "x"})
-    assert source.read_options == {}
+    options = {"file_format": "csv", "csv_delimiter": "tab"}
+    assert checked_read_options(AzureBlobSource, {"options": options}) == options
+    assert checked_read_options(AzureBlobSource, {"cursor_column": "x"}) == {}
+    assert AzureBlobSource(read_options=options).read_options == options
+    assert AzureBlobSource().read_options == {}
+
+
+def test_a_connector_keeps_its_own_settings_and_shares_none_with_its_class():
+    first, second = AzureBlobSource(), AzureBlobSource()
+    first.read_options["file_format"] = "csv"
+    assert second.read_options == {} and not hasattr(AzureBlobSource, "read_options")
+    one, other = SnowflakeDestination(), SnowflakeDestination()
+    one.target_options["names"] = "as_source"
+    assert other.target_options == {} and not hasattr(SnowflakeDestination, "target_options")
+
+
+def test_a_source_and_a_destination_are_made_with_their_checked_settings():
+    registry = get_registry()
+    source = make_source(registry, "azureblob", {"options": {"file_format": "csv"}}, discovery_position={"from": "x"})
+    assert (source.read_options, source.discovery_position) == ({"file_format": "csv"}, {"from": "x"})
+    with pytest.raises(PipelineConfigError, match="takes no read options"):
+        make_source(registry, "postgres", {"options": {"file_format": "csv"}})
+    writes = SimpleNamespace(delete_strategy=DeleteStrategy.SOFT_DELETE, lineage_columns=["run_id"])
+    run_id = uuid.uuid4()
+    destination = make_destination(registry, "snowflake", {"table": "t"}, writes, run_id)
+    assert destination.target_options == {"names": "upper_snake"}
+    assert (destination.curated_columns, destination.run_id) == (frozenset({"_deleted_at", "_run_id"}), str(run_id))
+    assert make_destination(registry, "postgres").curated_columns == frozenset()
+    with pytest.raises(PipelineConfigError, match="snowflake target invalid"):
+        make_destination(registry, "snowflake", {"table": "t", "names": "shouting"})
 
 
 @pytest.mark.parametrize(
@@ -869,12 +896,12 @@ def test_read_options_are_checked_against_the_sources_read_schema():
 )
 def test_read_options_the_schema_refuses_are_a_config_error(options, match):
     with pytest.raises(PipelineConfigError, match=match):
-        apply_read_options(AzureBlobSource(), {"options": options})
+        checked_read_options(AzureBlobSource, {"options": options})
 
 
 def test_a_source_without_read_settings_takes_no_options():
     with pytest.raises(PipelineConfigError, match="takes no read options"):
-        apply_read_options(PostgresSource(), {"options": {"file_format": "csv"}})
+        checked_read_options(PostgresSource, {"options": {"file_format": "csv"}})
 
 
 # --- a connection that is both a source and a destination ---
@@ -1019,8 +1046,9 @@ def test_pre_flight_refuses_a_source_column_named_as_a_column_ferryman_writes(li
     # Review of #453: on Postgres, SQL Server and Delta this was found only when the first run
     # prepared the table. A lineage name only while the pipeline writes it (#451); _extracted_at
     # and _deleted_at always (#450).
-    dest = PostgresDestination()
-    apply_curated_columns(dest, SimpleNamespace(delete_strategy=DeleteStrategy.IGNORE, lineage_columns=lineage))
+    dest = PostgresDestination(
+        curated_columns=curated_columns(SimpleNamespace(delete_strategy=DeleteStrategy.IGNORE, lineage_columns=lineage))
+    )
     if refused:
         with pytest.raises(PipelineConfigError, match=column):
             check_column_names(dest, ["id", column])
@@ -1032,12 +1060,18 @@ def test_pre_flight_compares_ferrymans_column_names_as_the_database_does():
     # Review of #453: on SQL Server's case-blind collation a source's _RUN_ID is the lineage column.
     from ferryman.connectors.destinations.azure_sql import AzureSqlDestination
 
-    dest = AzureSqlDestination()
-    apply_curated_columns(dest, SimpleNamespace(delete_strategy=DeleteStrategy.IGNORE, lineage_columns=["run_id"]))
+    dest = AzureSqlDestination(
+        curated_columns=curated_columns(
+            SimpleNamespace(delete_strategy=DeleteStrategy.IGNORE, lineage_columns=["run_id"])
+        )
+    )
     with pytest.raises(PipelineConfigError, match="_RUN_ID"):
         check_column_names(dest, ["id", "_RUN_ID"])
-    postgres = PostgresDestination()
-    apply_curated_columns(postgres, SimpleNamespace(delete_strategy=DeleteStrategy.IGNORE, lineage_columns=["run_id"]))
+    postgres = PostgresDestination(
+        curated_columns=curated_columns(
+            SimpleNamespace(delete_strategy=DeleteStrategy.IGNORE, lineage_columns=["run_id"])
+        )
+    )
     check_column_names(postgres, ["id", "_RUN_ID"])
 
 

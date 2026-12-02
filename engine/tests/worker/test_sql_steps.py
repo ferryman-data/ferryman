@@ -34,7 +34,7 @@ def _destination(runs_sql=True) -> MagicMock:
 
 def _registry(destination) -> MagicMock:
     registry = MagicMock()
-    registry.get_destination.return_value = destination
+    registry.destination_type.return_value = registry.get_destination.return_value = destination
     return registry
 
 

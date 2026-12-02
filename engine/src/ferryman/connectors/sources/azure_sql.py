@@ -7,7 +7,15 @@ from functools import partial
 from typing import Any
 
 from ferryman import cloud
-from ferryman.connectors.base import AccessCheck, BaseSource, ExactDatetime, ExactTime, SourceSchema
+from ferryman.connectors.base import (
+    AccessCheck,
+    BaseSource,
+    ChangeRead,
+    ExactDatetime,
+    ExactTime,
+    Read,
+    SourceSchema,
+)
 from ferryman.connectors.endpoints import check_endpoint
 from ferryman.connectors.json_values import _kind
 from ferryman.connectors.sqlserver import (
@@ -479,7 +487,8 @@ class AzureSqlSource(BaseSource):
         "additionalProperties": False,
     }
 
-    def __init__(self) -> None:
+    def __init__(self, **settings) -> None:
+        super().__init__(**settings)
         self._conn: Any = None
         self._last_cursor: GuardedCursor | None = None
         # Held by a cursor's close or cancel and by close(): see GuardedCursor.
@@ -592,7 +601,7 @@ class AzureSqlSource(BaseSource):
         cur.close()
         return described
 
-    def extract(self, stream: str, state: dict | None) -> Iterator[Record]:
+    def extract(self, stream: str, state: Read | None) -> Iterator[Record]:
         import pyodbc
 
         try:
@@ -609,8 +618,8 @@ class AzureSqlSource(BaseSource):
                 "the view's definition, at the source"
             ) from None
 
-    def _extract(self, stream: str, state: dict | None) -> Iterator[Record]:
-        if state is not None and "checkpoint" in state:
+    def _extract(self, stream: str, state: Read | None) -> Iterator[Record]:
+        if isinstance(state, ChangeRead):
             yield from self._extract_changes(stream, state)
             return
         schema_name, table = self._locate(stream)
@@ -619,8 +628,8 @@ class AzureSqlSource(BaseSource):
         columns = _read_columns(described)
         select_columns = self._select_columns(columns)
         params: list = []
-        if state and state.get("cursor_value") is not None:
-            column, value = state["cursor_column"], state["cursor_value"]
+        if state and state.cursor_value is not None:
+            column, value = state.cursor_column, state.cursor_value
             refused = PipelineConfigError(
                 f"The watermark, {_kind(value)}, isn't a value of {schema_name}.{table}'s {column}"
             )
@@ -629,14 +638,14 @@ class AzureSqlSource(BaseSource):
             except ValueError:
                 raise refused from None
             self._check_fits(described, [(column, bound)], refused)
-        if state and state.get("row_limit"):
+        if state and state.row_limit:
             yield from self._extract_capped(stream, schema_name, table, described, select_columns, state)
             return
         key = self._primary_key(schema_name, table)
-        if state and state.get("cursor_value") is not None:
-            cursor_column = state["cursor_column"]
-            watermark = _cursor_param(state["cursor_value"], _plain(dict(columns).get(cursor_column)))
-            inclusive = bool(state.get("inclusive"))
+        if state and state.cursor_value is not None:
+            cursor_column = state.cursor_column
+            watermark = _cursor_param(state.cursor_value, _plain(dict(columns).get(cursor_column)))
+            inclusive = bool(state.inclusive)
             # Paged only when an index is in this order: without one every page was a scan of
             # the whole table and a sort (10 s a page at 5M rows, against 38 s for the one
             # query), where the index makes each page a seek.
@@ -677,7 +686,7 @@ class AzureSqlSource(BaseSource):
             schema_name,
             table,
             cursor_column,
-            bool(state and state.get("inclusive")),
+            bool(state and state.inclusive),
             columns=select_columns,
         )
         yield from self._extract_one_query(stream, query, params, _exact_columns(select_columns))
@@ -816,7 +825,7 @@ class AzureSqlSource(BaseSource):
             if len(rows) < self._page_size:
                 return
 
-    def _extract_changes(self, stream: str, state: dict) -> Iterator[Record]:
+    def _extract_changes(self, stream: str, state: ChangeRead) -> Iterator[Record]:
         # CHANGE_TRACKING: the rows changed since the checkpoint's version, or every row when it has
         # none or change tracking no longer holds what lies past it.
         schema_name, table = self._locate(stream)
@@ -824,7 +833,7 @@ class AzureSqlSource(BaseSource):
         described = self._describe(schema_name, table)
         columns = _read_columns(described)
         key = self._primary_key(schema_name, table)
-        prior = (state.get("checkpoint") or {}).get("version")
+        prior = (state.checkpoint or {}).get("version")
         self._version = None
         self._full_snapshot = False
         # Every step in one snapshot transaction, as Microsoft's guidance has it: the cleanup can't
@@ -973,7 +982,8 @@ class AzureSqlSource(BaseSource):
             )
         return problems
 
-    def row_cap_problem(self, read_options: dict) -> str | None:
+    @classmethod
+    def row_cap_problem(cls, read_options: dict) -> str | None:
         return None
 
     def resume_position(self) -> dict | None:
@@ -984,8 +994,8 @@ class AzureSqlSource(BaseSource):
         # bookmark the last capped run stopped at, else from the watermark. In pages when an
         # index is in this order (each a seek); without one, one query, which scans and sorts
         # the rows past the bookmark and holds a lock wherever it pauses, as the unpaged read does.
-        cursor = state["cursor_column"]
-        names = [cursor] + [k for k in state["key_columns"] if k != cursor]
+        cursor = state.cursor_column
+        names = [cursor] + [k for k in state.key_columns or [] if k != cursor]
         order = self._order(names, described)
         if order is None:
             raise PipelineConfigError(
@@ -993,10 +1003,10 @@ class AzureSqlSource(BaseSource):
                 f"that can't be compared exactly"
             )
         types = {name: dtype for name, dtype, _ in order}
-        watermark = state.get("cursor_value")
+        watermark = state.cursor_value
         watermark = None if watermark is None else _cursor_param(watermark, types[cursor])
-        page_filter = _capped_page_filter(order, bool(state.get("inclusive")), watermark)
-        resume = state.get("resume")
+        page_filter = _capped_page_filter(order, bool(state.inclusive), watermark)
+        resume = state.resume
         last = None
         if resume is not None:
             # The bookmark as the page reported it: exact text for the fractional types, bound as
@@ -1016,7 +1026,7 @@ class AzureSqlSource(BaseSource):
             except ValueError:
                 raise refused from None
             self._check_fits(described, list(zip(names, last)), refused)
-        limit = state["row_limit"]
+        limit = state.row_limit
         exact = _exact_columns(select_columns)
         paged = self._has_index_ordered_by(schema_name, table, names)
         if not paged:

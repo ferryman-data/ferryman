@@ -2742,7 +2742,12 @@ def test_the_schema_is_sampled_to_set_up_and_saved_to_edit(client, user, api_eng
         return SourceSchema(stream=stream, columns={"id": "integer"}, sampled=True)
 
     fake_src.discover = discover
-    mocker.patch("ferryman.api.connections._connected_source", return_value=fake_src)
+
+    def connected(*args, discovery_mode=None, discovery_position=None, **settings):
+        fake_src.discovery_mode, fake_src.discovery_position = discovery_mode, discovery_position
+        return fake_src
+
+    mocker.patch("ferryman.api.connections._connected_source", side_effect=connected)
     _fake_dest(mocker)
     login(client, user)
     s, d = _connections(client)
@@ -2790,7 +2795,12 @@ def test_the_edit_form_gets_no_saved_columns_from_before_a_move(client, user, ap
         return SourceSchema(stream=stream, columns={"id": "integer"})
 
     fake_src.discover = discover
-    mocker.patch("ferryman.api.connections._connected_source", return_value=fake_src)
+
+    def connected(*args, discovery_mode=None, discovery_position=None, **settings):
+        fake_src.discovery_mode, fake_src.discovery_position = discovery_mode, discovery_position
+        return fake_src
+
+    mocker.patch("ferryman.api.connections._connected_source", side_effect=connected)
     _fake_dest(mocker)
     login(client, user)
     s, d = _connections(client)
@@ -2828,12 +2838,12 @@ def test_the_create_check_reads_the_source_from_a_sample_as_the_wizard_did(clien
     seen = []
     fake_src = mocker.Mock()
 
-    def discover(stream):
-        seen.append(fake_src.discovery_mode)
-        return SourceSchema(stream=stream, columns={"id": "integer"})
+    def connected(*args, discovery_mode=None, **settings):
+        seen.append(discovery_mode)
+        return fake_src
 
-    fake_src.discover = discover
-    mocker.patch("ferryman.api.pipelines._connected_source", return_value=fake_src)
+    fake_src.discover.return_value = SourceSchema(stream="orders", columns={"id": "integer"})
+    mocker.patch("ferryman.api.pipelines._connected_source", side_effect=connected)
     mocker.patch("ferryman.api.pipelines.validate_source_stream")
     _fake_dest(mocker)
     login(client, user)
