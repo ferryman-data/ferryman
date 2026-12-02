@@ -38,6 +38,9 @@ def _text(value: Any) -> str:
         with localcontext() as exactly:
             exactly.prec = max(len(number.as_tuple().digits), 1)
             return f"n:{number.normalize():f}"
+    if isinstance(value, float) and value == 0:
+        # 0.0 and -0.0 are one key to every destination.
+        return "float:0.0"
     if isinstance(value, datetime) and value.tzinfo is not None:
         return f"d:{value.astimezone(timezone.utc).isoformat()}"
     if isinstance(value, bytes | bytearray | memoryview):

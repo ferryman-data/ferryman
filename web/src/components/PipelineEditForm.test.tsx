@@ -821,6 +821,32 @@ describe('PipelineEditForm', () => {
         expect(update.mock.calls[0][1]).toMatchObject({ max_rows_per_run: null })
       })
 
+      it('goes by the stored acceptance while the schema cannot be read', async () => {
+        // Else the form offered a cap the server refuses beside the acceptance it keeps.
+        stubCatalog()
+        vi.mocked(api.streamSchema).mockRejectedValue(new Error('unreachable'))
+        const update = vi.spyOn(api, 'updatePipeline').mockResolvedValue(pipeline())
+        renderForm(
+          pipeline({
+            primary_key_columns: ['region'],
+            unverified_key: accepted,
+            read_strategy: 'INCREMENTAL',
+            read_config: { cursor_column: 'updated_at' },
+          }),
+        )
+
+        expect(
+          await screen.findByText(
+            'Rows per run is not offered here: it needs a key the source table declares.',
+          ),
+        ).toBeInTheDocument()
+        fireEvent.change(screen.getByDisplayValue('Demo'), { target: { value: 'Renamed' } })
+        fireEvent.click(save())
+        await waitFor(() => expect(update).toHaveBeenCalled())
+        expect(update.mock.calls[0][1]).not.toHaveProperty('accept_unverified_key')
+        expect(update.mock.calls[0][1]).toMatchObject({ max_rows_per_run: null })
+      })
+
       it('blocks Save on a view key nobody accepted until it is, then sends the acceptance', async () => {
         stubCatalog()
         declaring([], true)

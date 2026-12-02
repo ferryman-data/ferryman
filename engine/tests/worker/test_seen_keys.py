@@ -74,6 +74,7 @@ def test_values_are_not_run_together_across_columns():
         ),
         (b"\x01", memoryview(b"\x01")),
         (Decimal("0"), Decimal("-0.00")),
+        (0.0, -0.0),
         (Decimal("12345678901234567890123456789012345678"), Decimal("12345678901234567890123456789012345678.0")),
     ],
 )

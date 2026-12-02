@@ -270,8 +270,14 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   const keyDiffers = uniqueKeys === null && sourceKey.length > 0 && !keyLocked
   // A key the source can't prove unique is saved only once accepted: the pipeline's own record
   // covers the key it was given for, and any other is accepted here.
-  const keyKind = schemaKnown ? unverifiedKey(primaryKey, uniqueKeys, notNull) : null
   const stored = pipeline.unverified_key ?? null
+  // Until the schema is read (or when it can't be: no `connections:use`, a failed request), the
+  // pipeline's own record says what its key is, so nothing an accepted key rules out is offered.
+  const keyKind = schemaKnown
+    ? unverifiedKey(primaryKey, uniqueKeys, notNull)
+    : stored !== null && sameKey(stored.columns, primaryKey)
+      ? stored.kind
+      : null
   const keyStands =
     stored !== null && keyKind !== null && stored.kind === keyKind && sameKey(stored.columns, primaryKey)
   // The table has since declared the key the pipeline's acceptance was given for: the record is

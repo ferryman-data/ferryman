@@ -572,12 +572,6 @@ def require_key_override_at_pre_flight(db: Session, actor: Principal, payload: P
     require_key_override(actor, asked)
 
 
-def stored_acceptance(db: Session, actor: Principal, pipeline_id: uuid.UUID) -> dict | None:
-    # The pipeline's record of an accepted key as it stands, for the route to tell an edit that
-    # gave one from an edit that kept it.
-    return accepted_key(_pipeline(db, actor.tenant_id, pipeline_id))
-
-
 def _key_record(kind: UnverifiedKey | None, columns: list[str], by: str) -> dict | None:
     if kind is None:
         return None
@@ -862,7 +856,12 @@ def _kept_acceptance(actor: Principal, row: Pipeline, patch: dict, key: list[str
     return _key_record(asked, key, actor.name)
 
 
-def update_pipeline(db: Session, actor: Principal, pipeline_id: uuid.UUID, payload: PipelineUpdate) -> dict:
+def update_pipeline(
+    db: Session, actor: Principal, pipeline_id: uuid.UUID, payload: PipelineUpdate
+) -> tuple[dict, bool]:
+    # The pipeline as saved, and whether this edit gave it an accepted key (for the audit entry):
+    # told here, under the row's lock, so an acceptance another request gave meanwhile is not
+    # taken for this one's.
     tenant_id = actor.tenant_id
     # Locked, like a restart request: a connection edit moving this pipeline locks it to decide
     # whether it restarts, so a strategy edit can't change that between its read and its commit.
@@ -885,6 +884,7 @@ def update_pipeline(db: Session, actor: Principal, pipeline_id: uuid.UUID, paylo
     type_change = _type_change(merged["type_change"])
     lineage = _lineage(merged["lineage_columns"])
     unverified_key = _kept_acceptance(actor, row, patch, merged["primary_key_columns"])
+    key_given = unverified_key is not None and unverified_key != row.unverified_key
     if schedule_type != ScheduleType.MANUAL:
         _refuse_a_job_step(db, row)
 
@@ -1005,7 +1005,7 @@ def update_pipeline(db: Session, actor: Principal, pipeline_id: uuid.UUID, paylo
     with conflict(db, "A pipeline with this name already exists"):
         db.commit()
     db.refresh(row)
-    return _one(db, row)
+    return _one(db, row), key_given
 
 
 _ACTIVE, _PAUSED, _DISABLED = PipelineStatus.ACTIVE, PipelineStatus.PAUSED, PipelineStatus.DISABLED
