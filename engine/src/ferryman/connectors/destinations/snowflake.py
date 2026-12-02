@@ -756,6 +756,13 @@ class SnowflakeDestination(BaseDestination):
         # step canceled between two statements sends no more of them, as _ddl sends none.
         import snowflake.connector
 
+        # A name the text gives without a schema is the connection's schema's, as a pipeline's
+        # tables are. A schema nothing has made yet leaves the session without one, and the text
+        # may be what creates it.
+        try:
+            self._run(f"USE SCHEMA {_qi(self._database)}.{_qi(self._schema)}")
+        except snowflake.connector.errors.ProgrammingError:
+            pass
         rows: int | None = None
         self._run("BEGIN")
         try:

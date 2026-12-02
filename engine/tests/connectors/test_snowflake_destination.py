@@ -821,6 +821,7 @@ def test_sql_canceled_between_two_statements_sends_no_more_and_rolls_back():
     dest = SnowflakeDestination()
     dest._conn = MagicMock()
     dest._conn.session_id = None
+    dest._database = "DB"
     sent = []
 
     def statements(_stream):
@@ -836,7 +837,31 @@ def test_sql_canceled_between_two_statements_sends_no_more_and_rolls_back():
 
     assert sent == ["INSERT"]
     ran = [call.args[0] for call in dest._conn.cursor.return_value.execute.call_args_list]
-    assert ran == ["BEGIN", "ROLLBACK"]
+    assert ran == ['USE SCHEMA "DB"."PUBLIC"', "BEGIN", "ROLLBACK"]
+
+
+def test_sql_runs_without_a_schema_when_the_connection_s_is_not_there_yet():
+    import snowflake.connector
+
+    dest = SnowflakeDestination()
+    dest._conn = MagicMock()
+    dest._conn.session_id = None
+    dest._database = "DB"
+    dest._schema = "NEW"
+    ran = []
+
+    def execute(sql, params=None):
+        ran.append(sql)
+        if sql.startswith("USE SCHEMA"):
+            raise snowflake.connector.errors.ProgrammingError("Object does not exist")
+        return MagicMock()
+
+    dest._conn.cursor.return_value.execute.side_effect = execute
+    dest._conn.execute_stream.return_value = iter([MagicMock(rowcount=0)])
+
+    dest.run_sql('CREATE SCHEMA "NEW"')
+
+    assert ran[:2] == ['USE SCHEMA "DB"."NEW"', "BEGIN"]
 
 
 def test_a_canceled_run_makes_no_schema_change():
@@ -849,6 +874,8 @@ def test_a_canceled_run_makes_no_schema_change():
 def test_run_sql_runs_each_statement_and_commits(snowflake_config):
     dest = _connect(snowflake_config)
     try:
+        # A name without a schema is the connection's schema's.
+        dest.create_namespace(snowflake_config["schema"])
         dest.run_sql('CREATE TABLE "sql_step" ("id" NUMBER, "note" VARCHAR)')
         rows = dest.run_sql(
             'INSERT INTO "sql_step" VALUES (1, \'a;b\'), (2, \'c\'); UPDATE "sql_step" SET "note" = \'x\' WHERE "id" = 2'
@@ -859,4 +886,7 @@ def test_run_sql_runs_each_statement_and_commits(snowflake_config):
     finally:
         dest.close()
     # The refused text's first statement was rolled back with it.
-    assert sorted(_query(snowflake_config, 'SELECT "id", "note" FROM "sql_step"')) == [(1, "a;b"), (2, "x")]
+    assert sorted(_query(snowflake_config, f'SELECT "id", "note" FROM {snowflake_config["schema"]}."sql_step"')) == [
+        (1, "a;b"),
+        (2, "x"),
+    ]
