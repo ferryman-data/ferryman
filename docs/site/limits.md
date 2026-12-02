@@ -40,7 +40,7 @@
   - A step reports the rows its last statement changed, when the database says. It returns no result set: a `SELECT`'s rows go nowhere.
   - If a worker dies while a step runs, the step fails once the scheduler notices (`FERRYMAN_STALE_CLAIM_THRESHOLD_SECONDS`). Whether its SQL finished is unknown, so it is run again only if the step has retries.
   - A SQL step's error stays in Ferryman, on the job run's page. The alert says only which step failed, because a database's message can quote a row's values.
-  - On Snowflake, a SQL step has not been run against a real account. Its tests need one, and run only when the Snowflake workflow is started by hand.
+  - On Snowflake, a SQL step's tests need a real account, and run only when the Snowflake workflow is started by hand.
 - **Amazon S3:**
   - It is a source only, and is not checked against a real AWS account. The tests run against a stand-in that checks each request's signature as S3 would, for Ferryman's own requests and for the ones delta-rs makes to read a Delta table.
   - It lists a folder 1,000 files per request, one after another, and has no change feed to find new files by.
