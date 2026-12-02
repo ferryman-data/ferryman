@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.58.0](https://github.com/ferryman-data/ferryman/compare/v0.57.0...v0.58.0) (2026-12-02)
+
+
+### ⚠ BREAKING CHANGES
+
+* migration 0054 adds job_runs.ended_steps. Run `alembic upgrade head` when upgrading.
+
+### Bug fixes
+
+* a job retry says what it runs again, and where it began ([88120a7](https://github.com/ferryman-data/ferryman/commit/88120a7561119a8388f78ae2350a3f6a20a3b13f))
+* a job's step still ahead of the run is Not started, never Waiting ([44b24a1](https://github.com/ferryman-data/ferryman/commit/44b24a17d223e6237987063f022230afc206514b))
+* a job's step that never started beside the one that failed shows Not run ([3dc5fcd](https://github.com/ferryman-data/ferryman/commit/3dc5fcd952f93f19bbedc574729bb77c2b931a9c))
+* a page heading's actions wrap on a phone ([0b8acca](https://github.com/ferryman-data/ferryman/commit/0b8acca4d2700f19442e1a6bcf7614a54e093410))
+* a run that failed while connecting no longer reads "never started" ([ff8b674](https://github.com/ferryman-data/ferryman/commit/ff8b6740da74cb288639834a83e37ba41c5ab341))
+* Delete on a pipeline that is a job's step says why, and opens no dialog ([dd9e61a](https://github.com/ferryman-data/ferryman/commit/dd9e61ab93f1c76063d6970a0140171ec0e1e318))
+* the No access page names a custom role, not its id ([1ad6e1a](https://github.com/ferryman-data/ferryman/commit/1ad6e1ae076fd9dffc99ee432956bcbfc2c7e80c))
+* the wizard asks for a folder of a folder source, and its review lists the read settings ([88d2297](https://github.com/ferryman-data/ferryman/commit/88d22975702989c01c2e4fde6059a99779a3079d))
+
 ## [0.57.0](https://github.com/ferryman-data/ferryman/compare/v0.56.0...v0.57.0) (2026-12-01)
 
 
