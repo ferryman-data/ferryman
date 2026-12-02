@@ -1,161 +1,229 @@
 # Known limits
 
-- **Incremental reads see only committed rows past the watermark.** Ferryman never reads a row that is committed after a run but has a cursor value below that run's watermark. This happens with a long transaction, or when `updated_at` is set when the transaction started. Under `APPEND`, it also misses a later row with exactly the watermark's value. When that matters, use a cursor set at commit, `FULL_LOAD` or `CDC`. If you find rows that were missed, use **Restart from…** with a run before the gap, and they are read.
-- **Runs at once on a connection:**
-  - You can set a limit from 1 to 1,000, or none. The limit is per connection, not per server. Several connections to one server each need their own limit, and their limits don't add up to one limit for the server.
-  - Newer runs that need only one of two limited connections can pass over a run that needs both ([operating notes](./operations.md)).
-  - A pipeline's page, the Catalog and Data flow show a held-back run as queued. The run itself, in a runs list, says what it is waiting on.
-  - A canceled run, or one past its time limit, keeps its place until its worker releases the database connection. If the worker never does, the run keeps its place for at most `FERRYMAN_STALE_CLAIM_THRESHOLD_SECONDS` (10 minutes by default). If a database call runs longer than the threshold, it overlaps the run that takes its place. With the defaults, that is a PostgreSQL CDC read that is not interrupted and ends by its own deadline of 15 minutes. Raise the threshold to cover it. The limit bounds load. A hard cap on sessions belongs on the server.
-- **The check before a connection is saved:**
-  - The app makes this check. The API's own create and update save a connection unchecked, because a script that sets connections up ahead of their databases needs that.
-  - Ferryman asks PostgreSQL and SQL Server what the user may do in the connection's schema. It can ask MySQL only whether the database is there, not which tables the user may read. It doesn't ask Snowflake what a role may create, and it can't ask a Delta destination whether it may write, so both are shown as not checked. It checks a Blob Storage or Cosmos DB source by connecting, which reads it.
-  - A connection with no schema set is checked only for connecting, because each pipeline names its schema later.
-  - The read check covers the schema's tables as a whole, not the one table a pipeline will read.
-- **Rows per run:**
-  - Each part reads the rows past where the last one stopped, in cursor order and then key order. Without an index on the cursor column and then the key, each part scans and sorts the rest of the table. For example, a 100-million-row backfill in parts of one million reads the table about 50 times in all. For a SQL Server source, Ferryman's worker logs a warning when it finds no such index.
-  - Rows with a NULL cursor come last on PostgreSQL and first on SQL Server and MySQL, which is where each one's index puts them. Every run reads them, as it would without a cap, so when a table has many of them, every run is a backfill of those rows.
-  - A folder of files (Blob Storage, S3) stops at the end of the file that reaches the cap, so a run reads past the cap by up to one file. Its own **Files per run** caps a run by files instead, or as well. A Delta table can't be read in parts.
-  - If the rows left to read are an exact multiple of the cap, the backfill's last run reads nothing.
-  - A run that must fill a rebuilt column ([when the source's columns change](./connectors.md#when-source-columns-change)) reads the whole table, uncapped.
-- **Unverified keys and views:**
-  - The check for two rows with one key covers the rows one run reads. An incremental run doesn't compare its rows with the ones earlier runs copied.
-  - The check runs for PostgreSQL, SQL Server and MySQL sources. Files, Cosmos DB and Delta tables declare no key for Ferryman to compare yours with, so their keys are taken as you pick them.
-  - A unique key with a column that allows `NULL` isn't offered as a declared key, because the database lets two rows with `NULL` in it stand side by side.
-  - PostgreSQL's materialized views aren't listed. A SQL Server indexed view is read as any view, and its unique index isn't offered as a key.
-  - The many-tables wizard leaves out views and tables with no primary key, and takes each table's primary key, never another unique key.
-- **Jobs:**
-  - Steps run in order, and only neighboring steps can run side by side. A job has no step that waits for two separate branches, and no step that runs only when another fails.
-  - Steps that run side by side are not limited in number by the job. A connection's limit on runs at once still holds for the pipelines among them, which then wait their turn; a SQL step doesn't count against it.
-  - When one of the steps running side by side fails, the others are not stopped. One that fails with retries left is still retried.
-  - A job run that waits at a paused pipeline, or at a paused or disabled connection, waits until that is put right, the run is canceled, or a step beside the waiting one fails or is canceled. It sends one alert after an hour of waiting, and a scheduled job starts no new run in that time. A disabled pipeline fails the job run, but only once the steps beside it have finished.
-  - A job moves to its next step on the scheduler's tick, so a few seconds pass between one step ending and the next starting.
-  - A pipeline is a step of one job at most, and only while its schedule is Manual.
-  - A failed job run doesn't resume by itself: the next scheduled run starts from the first step again. A person can retry it from the step it stopped at, but only the job's latest run, and only while the job has the same steps in the same order.
-  - A retry, or a run from a step, runs the job's steps as they are now, never the failed run's copy of them.
-  - Data flow names the job that runs a pipeline, but draws no SQL step: Ferryman does not know which tables a SQL step reads or writes.
-  - The Runs page lists pipeline runs. A SQL step's attempts are on its job run's page only.
-  - Deleting a job keeps its pipelines and their runs. A failed run that was a step of it and still has retries left is then retried by the pipeline's own rule.
-  - Jobs are not part of the [`ferryman` command's files](./files.md).
-- **SQL steps:**
-  - PostgreSQL, SQL Server and Snowflake only. A Delta destination has no engine to run SQL.
-  - A SQL step doesn't count toward a connection's **Runs at once**.
-  - The text is sent as written, with no parameters and no templating: a step can't name the run's date or what an earlier step read.
-  - On PostgreSQL, a statement that can't run inside a transaction (`VACUUM`, `CREATE INDEX CONCURRENTLY`, `CREATE DATABASE`) fails.
-  - On SQL Server, the text is one batch. `GO` is a client tool's word, not T-SQL, and fails.
-  - On Snowflake, DDL commits by itself, so a failure after a `CREATE` or `ALTER` leaves that change in place.
-  - A step reports the rows its last statement changed, when the database says. It returns no result set: a `SELECT`'s rows go nowhere.
-  - If a worker dies while a step runs, the step fails once the scheduler notices (`FERRYMAN_STALE_CLAIM_THRESHOLD_SECONDS`). Whether its SQL finished is unknown, so it is run again only if the step has retries.
-  - A SQL step's error stays in Ferryman, on the job run's page. The alert says only which step failed, because a database's message can quote a row's values.
-  - On Snowflake, a SQL step's tests need a real account, and run only when the Snowflake workflow is started by hand.
-- **Amazon S3:**
-  - It is a source only, and is not checked against a real AWS account. The tests run against a stand-in that checks each request's signature as S3 would, for Ferryman's own requests and for the ones delta-rs makes to read a Delta table.
-  - It lists a folder 1,000 files per request, one after another, and has no change feed to find new files by.
-  - A Delta table whose folder has a space or a `%` in its name can't be read: delta-rs can't address it. The pipeline is refused with a message that says so. A folder of files with such a name is read as any other.
-  - A worker or API with `AWS_SESSION_TOKEN` in its environment can't read a Delta table through a connection's own access key, because delta-rs would send that token with it. The run is refused with a message that says to remove it.
-  - It reads from `s3.<region>.amazonaws.com` only: no S3-compatible service at another address, and no China or GovCloud region.
-- **Blob Storage folders:**
-  - A full load takes columns and types from a folder's 20 newest files. An older file with a column they don't have, or a value that doesn't fit its column's type, fails the run as a configuration error that names the file and row. Read the folder with `INCREMENTAL`, which widens its columns for such a file and carries on, or rewrite or move the file. The full read that fills a rebuilt column fails the same way. So does an `INCREMENTAL` pipeline that writes with **Append** when the row that doesn't fit comes after the file's first row (a JSON Lines property or a value part way through a file), or after a row of the files read again with a late file: Append never replaces a row, so they can't be read again from their start. Use **Merge** for such a folder.
-  - An `INCREMENTAL` run that meets such a file ends before it and the next run reads it, so a folder whose files changed shape many times takes that many more runs. A run that stops at the first file it would read succeeds with no rows.
-  - With **Append**, a key that two files hold keeps the row of the run that wrote it first. Files read in one run give the newer file's row; files read in two runs (they arrived at different times, **Rows per run** or **Files per run** ended a run between them, or a run ended before a file that doesn't fit) give the older file's. Use **Merge** when a later file can hold a key again.
-  - A column the pipeline once had stays one of its columns after every file that had it is gone, until the pipeline is restarted from the beginning.
-  - The wizard's folder picker lists one level at a time, up to 5,000 folders and files of that level together. Past that it says so, and you can type the start of a name to find the rest. It offers every folder, whether or not the folder holds files a pipeline can read.
-  - A Parquet file is read a row group at a time, so the worker holds the file's largest row group in memory.
-  - Gzip is the only compression read, only for CSV and JSON Lines, and only by the `.gz` at the end of the name. A `.json.gz` file, a `.zip` and any other compression (`.bz2`, `.zst`) are skipped like any file that isn't data, without an error. A gzip file named `.csv`, or stored plain with a `Content-Encoding` of gzip, is read as its stored bytes and fails as unreadable CSV. Parquet's own compression is read as before.
-  - Deleting rows from a folder doesn't delete them from the destination. If you rewrite a file without some rows, those rows stay, and so do the rows of a file you delete. The exception is `FULL_LOAD` with `HARD_DELETE`, `SOFT_DELETE` or `REPLACE`.
-- **Blob Storage reads:**
-  - A run lists the whole folder once, however few of its files are new. This is because Storage lists by name and a run reads oldest first. A folder of hundreds of thousands of files spends minutes on that each run. The run lists the folder in parts at once, split where it guesses the names lie. That helps most when the names spread (dated folders, random ids) and least for a folder whose names all share a long start. How much faster it is against your account isn't measured.
-  - Setting a pipeline up samples the folder's first 5,000 names instead. A column that only newer files have shows up at the first run, not in the wizard. If you pick a key from the sample that those newer files lack, the first run fails.
-  - **Find new files by: The account's change feed** avoids the listing, at a cost. A file is found an hour or two after it lands. The feed is the whole account's, so a run reads the records of every container's changes for its window (about the hours since the last run, plus two). A pipeline whose feed can't reach its last place lists the folder again ([Reading Blob Storage](./connectors.md#reading-blob-storage)).
-  - A run holds up to 64 MiB of files fetched ahead in memory.
-  - A cloud credential's token is renewed while a folder's read goes on. A Delta table's read keeps the token it started with, so a read longer than the token's life (about an hour) fails and is retried.
-- **MySQL and MariaDB:**
-  - It is a source only.
-  - `CDC` follows the binary log by file and position, not by GTID. After a failover to another server, the next run reads the whole table again.
-  - `CDC` needs `binlog_row_metadata = FULL`, which neither MySQL nor MariaDB sets by default, and which MySQL before 8.0.14 and MariaDB before 10.5 don't have. Read those with `FULL_LOAD` or `INCREMENTAL`.
-  - Nothing holds the binary log for a pipeline. When the server purges a file a pipeline hasn't read yet (a pause longer than the log's retention), the next run reads the whole table again.
-  - A `CDC` run reads the log of every table from its place on and keeps only its own table's changes. Ten pipelines on one server read the log ten times.
-  - A `CDC` snapshot isn't one consistent read: rows changed while it runs are corrected by the changes read after it, in the same run.
-  - A JSON document that `CDC` reads is written again from the log's binary form, so its text can differ from what a query returns (key order, spacing, a number's digits) while holding the same document. On PostgreSQL the `jsonb` values compare equal.
-  - `CDC` can't read a compressed binary log (`binlog_transaction_compression` on MySQL, `log_bin_compress` on MariaDB), and stops as a configuration error at a change whose row holds a zero date. A zero `timestamp` wasn't tried under `CDC`.
-  - `CDC` doesn't follow XA transactions or statement-logged changes. A run that meets either on its table stops as a configuration error, and the pipeline has to be restarted from the beginning. A statement is matched to the table by the table's name appearing in it, so one on a same-named table of another database stops the run too.
-  - With **Rows per run**, an `ENUM` or `SET` column in the cursor or key is ordered as text, which no index helps.
-  - A `tinyint(1)` is copied as a number (`smallint`), not a boolean. An unsigned `bigint` is copied as `numeric(20,0)`.
-  - A `TIME` is a span from `-838:59:59` to `838:59:59`. Outside one day it isn't a time of day, and a zero date (`0000-00-00`) isn't a date. Ferryman passes either on as the server's text, and a PostgreSQL destination, whose `time` and `date` can't hold it, stops the run as a configuration error naming the column. The other destinations weren't tried with one.
-  - `verify-ca` and `verify-identity` check the server's certificate against the certificate authorities the host already trusts. A connection can't carry a CA certificate of its own, so a private CA goes into the images' trust store.
-  - There is no cloud credential sign-in (IAM or Microsoft Entra).
-  - Tested on MySQL 8.4 and MariaDB 11.4 only.
-- **Azure Cosmos DB:**
-  - Ferryman takes columns and types from a container's 1,000 newest documents. An older document with a property they don't have, or a value that doesn't fit its column's type, fails the run as a configuration error that names it. In that case, read the container with **Columns: The whole document**.
-  - A run reads at the last run's `_ts` again, so the documents changed in that second are read twice (written once).
-  - A run takes only documents changed a minute or more before it began, by Cosmos DB's clock. The newest minute's changes reach the destination a run later. That minute is also the only allowance for partitions whose clocks disagree. If one partition stamps `_ts` more than a minute behind another, a change could still be missed. How far apart they can be wasn't measured.
-  - The two points above are `INCREMENTAL`'s. `CDC` reads the change feed from a saved place and has neither.
-  - Deletes reach the destination only under `FULL_LOAD`, which reads the whole container and pays the request units for it. `CDC` reads the change feed's latest version mode, which never reports a delete, so it takes only the delete handling `IGNORE`. The feed's other mode (all versions and deletes) isn't read.
-  - `CDC` was tested against Microsoft's Cosmos DB emulator, which has one partition range per container, and not against an Azure account. A container large enough to be split across several ranges, and reading its ranges at once, were tested only against a stand-in. A range splitting or merging was never tested at all: Ferryman relies on the Cosmos DB client library to follow it. How much faster several ranges at once read wasn't measured.
-  - There is no **Rows per run** cap.
-- **Delta tables:** a worker or API whose environment sets `AZURE_STORAGE_ACCOUNT_KEY` (or `_ACCESS_KEY`, `_MASTER_KEY`) refuses Delta reads and writes signed with a SAS. This is because delta-rs would sign with that key instead.
-- **Data loss:** the wizard asks you to accept a column the destination holds less of before it creates the pipeline. An edit doesn't ask. If you change the key or the columns copied so that a column becomes lossy, or so that a lossy one is in the key, the pipeline's page lists it after the next run, which has already written it. Creating a pipeline through the API accepts what the request names without reading the source.
-- **Values a destination can't hold:** PostgreSQL text can't hold the character U+0000, so Ferryman drops it from text written there (`a\0b` arrives as `ab`). SQL Server, Blob Storage and Snowflake keep it. SQL Server's `float` can't hold NaN or infinity, so a row with one stops the run as a configuration error that names the column.
-- **SQL Server destination:**
-  - A text key value may be 450 characters and a binary one 900 bytes, and the primary key as a whole 900 bytes. A row past either fails the run as a configuration error. Ferryman doesn't cut the value short, because it could then land on another row's key.
-  - Keys that differ only in trailing spaces (`a` and `a `) are one key, because that is how SQL Server compares them. A row with one overwrites the row with the other.
-  - A `numeric` without precision becomes `decimal(38,18)`. Its values are rounded to 18 decimal places, and a value with more than 20 digits before the point fails the run as a configuration error.
-  - JSON and arrays are stored as JSON text.
-  - When a pipeline copies into a table that existed first, a `varchar` or `char` column is changed to `nvarchar`. Its new length is the longer of its old length and the source's. This is because a `varchar` can't hold every character the source can send. A key column is the exception, since SQL Server can't alter an indexed column. It stays `varchar`, its length is checked in bytes, and a run that reads a character the column can't store stops as a configuration error that names it. To take such values, drop the table's primary key or unique index on the column, alter the column to `nvarchar`, and add the key again.
-- **Delta destination:**
-  - A run signed in with a cloud credential uses one token, made when it connects. A run longer than the token's lifetime (about an hour) fails at its commit and is retried.
-  - Each run stages its rows on the worker's local disk, compressed, so the worker needs room for one run's rows.
-  - A merge reads the table's files to find the rows it changes. Ferryman doesn't partition or cluster the table, so a large table makes every run slower.
-  - Every run adds files, and `REPLACE`, widening and rebuilding leave the replaced ones behind. Run `OPTIMIZE` and `VACUUM` yourself.
-  - NOT NULL isn't mirrored from the source. Only key columns are NOT NULL.
-  - A `numeric` without precision is `decimal(38,18)`, rounded to 18 decimal places. A value with more than 20 digits before the point fails the run as a configuration error.
-  - A column name with spaces or characters such as `,;{}()=` is written as it is. Some readers, Spark among them, may refuse it without column mapping (not tested).
-  - The Delta destination is not yet verified on an account with a hierarchical namespace (ADLS Gen2).
-- **Snowflake destination:**
-  - Ferryman declares the primary key, but Snowflake doesn't enforce it, as with every Snowflake key. Another writer to the table can add a second row for a key, and Ferryman's merge then updates both. Ferryman checks a table for such rows only when its declared key isn't the pipeline's.
-  - A value larger than Snowflake holds (16 MiB of text, JSON or an array; 8 MiB of binary) stops the run as a configuration error that names the column.
-  - A run's rows wait on the worker's disk, up to 64 MiB at a time before each upload, so the worker needs room for that.
-  - An array is written as a JSON array of its elements. A Postgres array's own lower bound (`[0:1]={1,2}`) isn't kept, and a full read doesn't keep it either.
-  - A JSON number with more than 64 digits either side of the point is written as the source wrote it. Snowflake stores it as a double, or refuses it.
-  - A `time` of `24:00:00`, which PostgreSQL allows, isn't a Snowflake `TIME`. A row with one stops the run as a configuration error that names the column.
-  - A `numeric` without precision is `NUMBER(38,18)`, rounded to 18 decimal places. A value with more than 20 digits before the point fails the run as a configuration error.
-  - Under upper snake case, Ferryman can't write a source column whose name has a character outside ASCII, or two columns whose names become one. Leave them out, or create the pipeline with **As in the source**. The choice is fixed once the pipeline is created.
-  - Every run resumes the warehouse, which then runs until its auto-suspend. A pipeline that runs every few minutes keeps it running.
-  - Ferryman signs in with a key pair only. It doesn't support a password, OAuth or a cloud credential. It is not tested on an account behind PrivateLink.
-- **DNS rebinding:**
-  - A SQL Server / Azure SQL connection is checked but not pinned to the checked address. This is because Azure SQL's gateway refuses a login made to an IP address. The connection's driver resolves the name again. A name that is rebound to Ferryman's database or the cloud metadata service gets nowhere, because neither speaks SQL Server's protocol.
-  - delta-rs reads and writes a Delta table. It makes its own connections and resolves the name again too. That name is always `<account>.blob.core.windows.net`, in Microsoft's zone.
-  - The same goes for a Delta table on Amazon S3: delta-rs connects to `s3.<region>.amazonaws.com`, in Amazon's zone.
-  - Snowflake's driver makes its own connections too. It connects to `<account>.snowflakecomputing.com`, which is checked first, and to the stage storage that Snowflake names in its answers.
-  - An alert sent through an egress proxy (`HTTPS_PROXY`) isn't pinned either, because the proxy resolves the name.
-- **Two connections to one database** are recognized as one by their settings. That means the same host (or server, storage account, or S3 region), port and database, ignoring case and with the default port filled in. Ferryman doesn't match an IP address and a host name for it, two names for one server, or a different user on the same database. So it doesn't refuse two pipelines writing one table through such connections, or a pipeline writing the table it reads. Give each database one connection, or keep these apart yourself.
-- **Schema changes:**
-  - A lineage column that you turn on for a pipeline that has already run is empty in the rows already there, because Ferryman can't recover when those rows first arrived. One that you turn off is kept and no longer written. It is never dropped.
-  - A renamed source column is handled as one column dropped and one added. The old one stays, empty in new rows, and the new one starts empty in the rows already there.
-  - A rebuilt column is filled only in the rows the source still has. Rows the source deleted (kept under `IGNORE`, marked under `SOFT_DELETE`) keep their earlier values only in `<column>_before_<yyyymmdd>`.
-  - A key column is never rebuilt, and neither is a PostgreSQL column that a view reads (the run stops as under `STOP`).
-  - An index on a kept column stays with it, so the new column has none until you add one.
-- **Restart from…**
-  - It never empties the destination. Rows the source deleted stay, except after a `CDC` or `CHANGE_TRACKING` + `HARD_DELETE` re-snapshot.
-  - It can't rewind a `CDC` or `CHANGE_TRACKING` pipeline to an earlier position. It can only re-snapshot it.
-  - It offers only the watermarks of the 20 latest successful runs kept by history retention that measured the current cursor column. It offers none from before the connection last moved. You can't type a value.
-- **Alerts:**
-  - Alerts are delivered at least once. A scheduler that dies after a receiver accepted an alert, but before recording it, sends the alert again.
-  - A pipeline that fails and also misses its SLA sends an alert for each.
-  - A failed run that still had a retry never alerts if it is followed by a pause, a disable, a canceled retry, an edit that leaves it no retry, or an edit, restart, connection change or Run now that replaced the retry. This is because nothing fails again.
-  - Ferryman sends no alerts while the scheduler itself is down. Watch its last tick in Prometheus.
-- **API keys:**
-  - The rate limit is per API process, and it is one number for every key.
-  - A key's allowed addresses depend on `FERRYMAN_TRUSTED_PROXIES` being right. A proxy that isn't listed hides the client, and a listed range that clients can reach lets them claim any address.
-  - An organization with no alert channel sees an expiring key only on the page.
-  - Rotation has no overlap, so the old secret stops working the moment the new one is issued.
-- **Access:** an unrestricted connection is open to everyone holding `connections:use` (browsing tables and schemas, which `pipelines:create` needs), for users and keys alike. Restricting a connection gates using its credentials, and changing or running the pipelines on it, which needs the use of both of a pipeline's connections. It doesn't gate seeing the connection, its pipelines or their runs, and admins can always use it. An API key that operates pipelines on a restricted connection must list that connection. A key's list of restricted connections is fixed when the key is made, like its permissions.
-- **One organization per deployment.** Everyone who signs in works in the same organization, and teams are how its connections are kept apart. Groups that must not see each other's pipelines and runs at all, such as separate companies, each run a deployment of their own.
-- **Teams decide who can use a connection, not who can see it.** Everyone in an organization sees every connection, pipeline and run listed; a team only limits who can use a connection and change or run the pipelines on it. Teams are made in the app, never from the identity provider's groups or from files. An alert channel belongs to the organization, not to a team, and an API key is in no team.
-- **Throttling is per process.** Each API replica keeps its own sign-in failure and key request counts, and a restart clears them. Behind a proxy, the client address is the proxy's unless the proxy is in `FERRYMAN_TRUSTED_PROXIES`.
-- **Single sign-on:**
-  - Ferryman supports OpenID Connect only, with one provider per deployment. SAML is not supported.
-  - Ferryman never creates users or sets roles from the provider. You add a user in Ferryman first, and the provider's user is matched by email.
-  - Adding a user still asks for a password, even when password sign-in is limited to a few accounts and the new user will never use theirs.
-  - Someone removed at the provider stays signed in to Ferryman for as long as they keep using it. A session ends 12 hours after its last request (`FERRYMAN_API_SESSION_MAX_AGE_SECONDS`), not 12 hours after sign-in, because every answer renews it. To end a session, delete the user in Ferryman or reset their password there. Changing their role does not end a session. Signing out of Ferryman doesn't sign out of the provider.
-  - Ferryman reads the provider's settings when the API starts. It keeps the provider's discovery document and signing keys for an hour, and picks up a key the provider rotates in at the next sign-in that uses it.
-  - Single sign-on is not checked against a real provider. The tests run against a stand-in that signs tokens as a real one would.
+What Ferryman doesn't do, and where it behaves in a way you might not expect. Each section starts with the limits most people meet.
+
+## Reading
+
+### Incremental reads
+
+- An `INCREMENTAL` run reads only committed rows past its watermark. A row committed after a run, with a cursor value below that run's watermark, is never read. This happens with a long transaction, or when `updated_at` is set when the transaction starts. Under `APPEND`, a later row with exactly the watermark's value is missed too.
+- When that matters, use a cursor set at commit, `FULL_LOAD` or `CDC`. To read rows that were missed, use **Restart from…** with a run before the gap.
+
+### Rows per run
+
+- Each part reads in cursor order and then key order, from where the last one stopped. Without an index on the cursor column and then the key, each part scans and sorts the rest of the table: a 100-million-row backfill in parts of one million reads the table about 50 times in all. For a SQL Server source, the worker logs a warning when it finds no such index.
+- Rows with a NULL cursor come last on PostgreSQL and first on SQL Server and MySQL. Every run reads them, so a table with many of them backfills those rows on every run.
+- A folder of files stops at the end of the file that reaches the cap, so a run reads past the cap by up to one file. **Files per run** caps a run by files instead, or as well.
+- A Delta table and a Cosmos DB container can't be read in parts. Neither can a view, or a table read with an [unverified key](./connectors.md#keys-and-views).
+- If the rows left to read are an exact multiple of the cap, the backfill's last run reads nothing.
+- A run that fills a rebuilt column ([when the source's columns change](./connectors.md#when-source-columns-change)) reads the whole table, uncapped.
+
+### Keys and views
+
+- The check for two rows with one key ([keys and views](./connectors.md#keys-and-views)) covers the rows one run reads. An incremental run doesn't compare its rows with the ones earlier runs copied.
+- Only PostgreSQL, SQL Server and MySQL declare keys for Ferryman to check yours against. On files, Cosmos DB and Delta tables, a key is taken as you pick it.
+- A unique key with a column that allows `NULL` isn't offered, because the database lets two rows with `NULL` in it stand side by side. A declared key with such a column added beside it is unverified too.
+- PostgreSQL's materialized views aren't listed. A SQL Server indexed view is read as any view, and its unique index isn't offered as a key.
+- The many-tables wizard takes each table's primary key, never another unique key, and leaves out views and tables with no primary key.
+
+### Restart from…
+
+- It never empties the destination. Rows the source deleted stay, except after a `CDC` or `CHANGE_TRACKING` re-snapshot with `HARD_DELETE`.
+- It can't rewind a `CDC` or `CHANGE_TRACKING` pipeline to an earlier position, only re-snapshot it.
+- It offers the watermarks of the 20 latest successful runs that history retention kept and that used the current cursor column, and none from before the connection last moved. You can't type a value.
+
+## Sources
+
+### Folders of files (Blob Storage and Amazon S3)
+
+- **A file that doesn't fit the folder's columns.** Columns and types come from the folder's 20 newest files ([Reading Blob Storage](./connectors.md#reading-blob-storage)). An older file with a column they lack, or a value its column's type can't hold, is handled by how the pipeline reads:
+  - `INCREMENTAL` with **Merge** ends the run before that file, widens its columns and reads on in the next run. A folder whose files changed shape many times takes that many more runs.
+  - `FULL_LOAD`, and the full read that fills a rebuilt column, fail as a configuration error that names the file and row. Read the folder with `INCREMENTAL`, or rewrite or move the file.
+  - `INCREMENTAL` with **Append** fails the same way unless the row that doesn't fit is the file's first. Append never replaces a row, so a file can't be read again from its start. Use **Merge** for such a folder.
+- With **Append**, a key that two files hold keeps the row written first. Files read in one run give the newer file's row; files read in two runs give the older file's. Use **Merge** when a later file can hold a key again.
+- Deleting rows from a file, or deleting a file, doesn't delete rows from the destination. The exception is `FULL_LOAD` with `HARD_DELETE`, `SOFT_DELETE` or `REPLACE`.
+- A column the pipeline once had stays after every file that had it is gone, until the pipeline is restarted from the beginning.
+- Gzip is the only compression read, only for CSV and JSON Lines, and only by a name ending in `.gz`. A `.json.gz`, a `.zip` or any other compression (`.bz2`, `.zst`) is skipped without an error, like any file that isn't data. A gzip file named `.csv`, or stored plain with a `Content-Encoding` of gzip, fails as unreadable CSV. Parquet's own compression is read.
+- The worker holds a Parquet file's largest row group in memory, and up to 64 MiB of files fetched ahead.
+- The wizard's folder picker lists one level at a time, up to 5,000 folders and files. Past that it says so, and you can type the start of a name. It offers every folder, whether or not a pipeline can read what it holds.
+- Setting a pipeline up samples the folder's first 5,000 names. A column that only newer files have shows up at the first run, not in the wizard, and a key picked from the sample that those files lack fails the first run.
+
+### Blob Storage
+
+- A run lists the whole folder once, however few of its files are new, and a folder of hundreds of thousands of files spends minutes on that. The run lists in parts at once, which helps most when names spread (dated folders, random ids) and least when they all share a long start.
+- **Find new files by: The account's change feed** avoids the listing, at a cost. A file is found an hour or two after it lands, and a run reads the records of every container's changes in the account for its window. A pipeline whose feed can't reach its last place lists the folder again.
+- A cloud credential's token is renewed during a folder's read, but not during a Delta table's. A Delta read longer than the token's life (about an hour) fails and is retried.
+
+### Amazon S3
+
+- It reads from `s3.<region>.amazonaws.com` only: no S3-compatible service at another address, and no China or GovCloud region.
+- It has no change feed, and lists a folder 1,000 files per request.
+- A Delta table whose folder has a space or a `%` in its name can't be read, and the pipeline is refused with a message that says so. A folder of files with such a name is read as any other.
+
+### MySQL and MariaDB
+
+- `CDC` needs `binlog_row_metadata = FULL`, which neither server sets by default and which MySQL before 8.0.14 and MariaDB before 10.5 don't have. Read those with `FULL_LOAD` or `INCREMENTAL`.
+- `CDC` follows the binary log by file and position, not by GTID, and nothing holds the log for a pipeline. After a failover, or when the server purges a file a pipeline hasn't read (a pause longer than the log's retention), the next run reads the whole table again.
+- Each `CDC` pipeline reads the whole log from its place and keeps its own table's changes. Ten pipelines on one server read the log ten times.
+- `CDC` stops as a configuration error on a compressed binary log (`binlog_transaction_compression`, `log_bin_compress`), a change whose row holds a zero date, an XA transaction or a statement-logged change. After the last two, the pipeline has to be restarted from the beginning. A statement is matched by the table's name appearing in it, so one on a same-named table of another database stops the run too.
+- A `CDC` snapshot isn't one consistent read: rows changed while it runs are corrected by the changes read after it, in the same run.
+- A JSON document read by `CDC` is written again from the log's binary form, so its text can differ from a query's (key order, spacing, a number's digits) while holding the same document.
+- A `tinyint(1)` is copied as a number, not a boolean, and an unsigned `bigint` as `numeric(20,0)`.
+- A `TIME` outside one day and a zero date (`0000-00-00`) are passed on as the server's text. A PostgreSQL destination can't hold either and stops the run as a configuration error naming the column.
+- With **Rows per run**, an `ENUM` or `SET` column in the cursor or key is ordered as text, which no index helps.
+- `verify-ca` and `verify-identity` check the server's certificate against the authorities the host trusts. A connection can't carry a CA certificate of its own, so a private CA goes into the images' trust store.
+- There is no cloud credential sign-in (IAM or Microsoft Entra).
+
+### Azure Cosmos DB
+
+- Columns and types come from a container's 1,000 newest documents. An older document with a property they lack, or a value that doesn't fit, fails the run as a configuration error that names it. Read such a container with **Columns: The whole document**.
+- Deletes reach the destination only under `FULL_LOAD`, which reads the whole container and pays the request units for it. `CDC` reads the change feed's latest version mode, which never reports a delete, so it takes only `IGNORE`.
+- An `INCREMENTAL` run takes only documents changed a minute or more before it began, so the newest minute's changes arrive a run later. If one partition stamps `_ts` more than a minute behind another, a change could still be missed. `CDC` reads from a saved place and has neither limit.
+- An `INCREMENTAL` run reads the last run's `_ts` second again. Those documents are read twice and written once.
+
+## Destinations
+
+### Every destination
+
+- **Data loss on an edit.** The wizard asks you to accept a column the destination holds less of. An edit doesn't. If a change to the key or the columns copied makes a column lossy, the pipeline's page lists it after the next run, which has already written it. Creating a pipeline through the API accepts what the request names without reading the source.
+- A `numeric` without precision becomes `decimal(38,18)` on SQL Server, Delta and Snowflake. Values are rounded to 18 decimal places, and one with more than 20 digits before the point fails the run as a configuration error.
+- PostgreSQL text can't hold the character U+0000, so Ferryman drops it there (`a\0b` arrives as `ab`). The other destinations keep it.
+- SQL Server's `float` can't hold NaN or infinity. A row with one stops the run as a configuration error that names the column.
+- **Two connections to one database** are recognized as one only by their settings: the same host (or server, storage account, or S3 region), port and database. An IP address and a host name, two names for one server, or a different user are not matched. Ferryman then doesn't refuse two pipelines writing one table, or a pipeline writing the table it reads. Give each database one connection.
+
+### SQL Server
+
+- A text key value may be 450 characters, a binary one 900 bytes, and the key as a whole 900 bytes. A row past that fails the run as a configuration error: a value cut short could land on another row's key.
+- Keys that differ only in trailing spaces (`a` and `a `) are one key, as SQL Server compares them. A row with one overwrites the row with the other.
+- JSON and arrays are stored as JSON text.
+- In a table that existed first, a `varchar` or `char` column is changed to `nvarchar`, because `varchar` can't hold every character a source can send. A key column can't be altered and stays as it is: a run that reads a character it can't store stops as a configuration error that names it. To take such values, drop the key or index on the column, alter it to `nvarchar`, and add the key again.
+
+### Delta tables on Blob Storage
+
+- Ferryman doesn't partition or cluster the table. A merge reads the table's files to find the rows it changes, so a large table makes every run slower.
+- Every run adds files, and `REPLACE`, widening and rebuilding leave the replaced ones behind. Run `OPTIMIZE` and `VACUUM` yourself.
+- A run signed in with a cloud credential uses one token. A run longer than the token's lifetime (about an hour) fails at its commit and is retried.
+- Each run stages its rows on the worker's local disk, compressed, so the worker needs room for one run's rows.
+- Only key columns are NOT NULL, whatever the source declares.
+- A column name with spaces or characters such as `,;{}()=` is written as it is. Some readers, Spark among them, may refuse it without column mapping.
+
+### Snowflake
+
+- Ferryman signs in with a key pair only: no password, OAuth or cloud credential.
+- Snowflake doesn't enforce the primary key Ferryman declares. Another writer can add a second row for a key, and Ferryman's merge then updates both.
+- Every run resumes the warehouse, which runs until its auto-suspend. A pipeline that runs every few minutes keeps it running.
+- Under upper snake case, Ferryman can't write a source column whose name has a character outside ASCII, or two columns whose names become one. Leave them out, or create the pipeline with **As in the source**. The choice is fixed once the pipeline is created.
+- A value larger than Snowflake holds (16 MiB of text, JSON or an array; 8 MiB of binary) stops the run as a configuration error that names the column. So does a `time` of `24:00:00`, which PostgreSQL allows.
+- An array is written as a JSON array of its elements, without a PostgreSQL array's own lower bound. A JSON number with more than 64 digits either side of the point is stored as a double, or refused.
+- A run's rows wait on the worker's disk, up to 64 MiB at a time before each upload.
+
+### When the source's columns change
+
+- A renamed source column is one column dropped and one added. The old one stays, empty in new rows, and the new one starts empty in the rows already there.
+- A rebuilt column is filled only in the rows the source still has. Rows the source deleted keep their earlier values only in `<column>_before_<yyyymmdd>`. An index on the kept column stays with it, so the new column has none until you add one.
+- A key column is never rebuilt, and neither is a PostgreSQL column that a view reads. The run stops, as under `STOP`.
+- A lineage column turned on after a pipeline has run is empty in the rows already there. One turned off is kept and no longer written.
+
+## Connections
+
+### Runs at once
+
+- The limit is per connection, not per server. Several connections to one server each need their own, and their limits don't add up.
+- It bounds load. A hard cap on sessions belongs on the database server.
+- A canceled run, or one past its time limit, keeps its place until its worker releases the database connection, for at most `FERRYMAN_STALE_CLAIM_THRESHOLD_SECONDS` (10 minutes by default). A database call that outlasts the threshold overlaps the run that takes its place. With the defaults, that is a PostgreSQL CDC read, which ends by its own deadline of 15 minutes: raise the threshold to cover it.
+- Newer runs that need only one of two limited connections can pass a run that needs both ([operating notes](./operations.md)).
+- A pipeline's page, the Catalog and Data flow show a held-back run as queued. The run, in a runs list, says what it is waiting on.
+- A job's SQL step doesn't count toward the limit.
+
+### The check before a connection is saved
+
+- The app makes the check. The API saves a connection unchecked, so a script can set connections up ahead of their databases.
+- It asks PostgreSQL and SQL Server what the user may do in the connection's schema, as a whole and not for one table. A connection with no schema set is checked only for connecting.
+- It can ask MySQL only whether the database is there. It doesn't ask Snowflake what a role may create, or a Delta destination whether it may write: both show as not checked.
+- It checks a Blob Storage or Cosmos DB source by reading it.
+
+### Environment variables that stop Delta tables
+
+delta-rs, which reads and writes Delta tables, takes credentials from the environment over a connection's own. A worker or API refuses, with a message that names the variable:
+
+- Delta reads and writes signed with a SAS, while `AZURE_STORAGE_ACCOUNT_KEY` (or `_ACCESS_KEY`, `_MASTER_KEY`) is set;
+- a Delta read on S3 through a connection's own access key, while `AWS_SESSION_TOKEN` is set.
+
+## Jobs
+
+- Steps run in order, and only neighboring steps can run side by side. No step waits for two separate branches, and none runs only when another fails.
+- A pipeline is a step of one job at most, and only while its schedule is Manual.
+- A failed job run doesn't resume by itself: the next scheduled run starts from the first step. A person can retry the job's latest run from the step it stopped at, while the job has the same steps in the same order. A retry runs the steps as they are now, never the failed run's copy.
+- When one of the steps running side by side fails, the others are not stopped, and the job doesn't limit how many run at once.
+- A job run that reaches a paused pipeline, or a paused or disabled connection, waits until that is put right, the run is canceled, or a step beside it fails. It sends one alert after an hour, and a scheduled job starts no new run meanwhile. A disabled pipeline fails the job run once the steps beside it have finished.
+- A job moves to its next step on the scheduler's tick, a few seconds after the last one ends.
+- Deleting a job keeps its pipelines and their runs. A failed run that was one of its steps and has retries left is then retried by the pipeline's own rule.
+- Jobs are not part of the [`ferryman` command's files](./files.md).
+
+### SQL steps
+
+- PostgreSQL, SQL Server and Snowflake only. A Delta destination has no engine to run SQL.
+- The text is sent as written, with no parameters or templating: a step can't name the run's date or what an earlier step read.
+- A step returns no result set. It reports the rows its last statement changed, when the database says.
+- On PostgreSQL, a statement that can't run inside a transaction (`VACUUM`, `CREATE INDEX CONCURRENTLY`, `CREATE DATABASE`) fails.
+- On SQL Server, the text is one batch: `GO` is a client tool's word and fails.
+- On Snowflake, DDL commits by itself, so a failure after a `CREATE` or `ALTER` leaves that change in place.
+- If a worker dies while a step runs, whether its SQL finished is unknown. The step fails once the scheduler notices, and runs again only if it has retries.
+- A step's error is on the job run's page only. The alert says which step failed, because a database's message can quote a row's values.
+- Data flow draws no SQL step, since Ferryman doesn't know which tables it touches. The Runs page lists pipeline runs only: a SQL step's attempts are on its job run's page.
+
+## Alerts
+
+- Delivery is at least once. A scheduler that dies after a receiver accepted an alert, but before recording it, sends it again.
+- No alerts are sent while the scheduler is down. Watch its last tick in Prometheus.
+- A pipeline that fails and also misses its SLA sends an alert for each.
+- A failed run with a retry left never alerts if the retry doesn't happen: after a pause, a disable, a cancel, or an edit, restart, connection change or **Run now** that replaced it.
+- An organization with no alert channel sees an expiring API key only on the API keys page.
+
+## Access and sign-in
+
+### Organizations, teams and connections
+
+- **One organization per deployment.** Groups that must not see each other's pipelines and runs at all, such as separate companies, each run a deployment of their own.
+- **A team decides who can use a connection, not who can see it.** Everyone sees every connection, pipeline and run. Restricting a connection to a team limits using its credentials and changing or running its pipelines, which needs both of a pipeline's connections. Admins can always use it.
+- An unrestricted connection is open to everyone with `connections:use`, users and keys alike.
+- Teams are made in the app, never from the identity provider's groups or from files. An alert channel belongs to the organization, and an API key is in no team.
+
+### API keys
+
+- A key that operates pipelines on a restricted connection must list that connection. The list is fixed when the key is made, like its permissions.
+- Rotation has no overlap: the old secret stops working the moment the new one is issued.
+- The request limit is one number for every key.
+
+### Single sign-on
+
+- OpenID Connect only, with one provider per deployment. No SAML.
+- Ferryman never creates users or sets roles from the provider. You add a user in Ferryman first, and the provider's user is matched by email. Adding a user asks for a password even when they will never use it.
+- Someone removed at the provider stays signed in while they keep using Ferryman: a session ends 12 hours after its last request (`FERRYMAN_API_SESSION_MAX_AGE_SECONDS`), not after sign-in. To end one, delete the user in Ferryman or reset their password. Changing their role doesn't, and signing out of Ferryman doesn't sign out of the provider.
+- The provider's settings are read when the API starts. Its discovery document and signing keys are kept for an hour, and a key it rotates in is picked up at the next sign-in that uses it.
+
+### More than one API process, and proxies
+
+- Sign-in failures and key requests are counted per API process, and a restart clears the counts.
+- Behind a proxy, the client's address is the proxy's unless the proxy is in `FERRYMAN_TRUSTED_PROXIES`. A key's allowed addresses depend on that list being right: a listed range that clients can reach lets them claim any address.
+
+### Host names resolved again
+
+Ferryman checks where a connection's host name points before it connects, and pins the connection to that address. Four clients make their own connections and resolve the name again:
+
+- SQL Server's driver, because Azure SQL's gateway refuses a login made to an IP address. A name rebound to Ferryman's database or the cloud metadata service gets nowhere: neither speaks SQL Server's protocol.
+- delta-rs, always to `<account>.blob.core.windows.net` or `s3.<region>.amazonaws.com`, in Microsoft's and Amazon's zones.
+- Snowflake's driver, to `<account>.snowflakecomputing.com` and the stage storage Snowflake names.
+- An egress proxy (`HTTPS_PROXY`) sending an alert.
+
+## Not tested against the real service
+
+These work against the stand-ins named, and haven't been run against the service itself.
+
+- **Amazon S3 and Blob Storage requests:** tested against MinIO and Azurite. Regions, storage classes and the Blob Storage change feed follow the services' references.
+- **Blob Storage with a hierarchical namespace (ADLS Gen2):** neither the folder picker nor the Delta destination.
+- **Single sign-on:** tested against Keycloak. Microsoft Entra ID, Okta and Google weren't tried.
+- **Cosmos DB `CDC`:** tested against Microsoft's emulator, which has one partition range per container. Several ranges read at once ran only against a stand-in, and a range splitting or merging was never tested: Ferryman relies on the Cosmos DB client library to follow it.
+- **MySQL and MariaDB:** MySQL 8.4 and MariaDB 11.4 only. A zero `timestamp` under `CDC`, and a `TIME` outside one day on destinations other than PostgreSQL, weren't tried.
+- **Snowflake:** not on an account behind PrivateLink.
+- **Not measured:** how much faster a Blob Storage listing in parts or several Cosmos DB ranges at once are against a real account, and how far apart Cosmos DB partitions' clocks can be.
