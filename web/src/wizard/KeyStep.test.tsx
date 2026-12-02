@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import KeyStep from './KeyStep'
 
@@ -90,5 +90,72 @@ describe('KeyStep', () => {
     expect(id.checked && id.disabled).toBe(true)
     fireEvent.click(id)
     expect(props.onToggleCopy).not.toHaveBeenCalled()
+  })
+
+  describe('a table that declares keys (#580)', () => {
+    const declared = [
+      { columns: ['id'], primary: true },
+      { columns: ['tenant_id', 'slug'], primary: false },
+    ]
+
+    it('offers each declared key by its columns, the one in use marked', () => {
+      const onChoose = vi.fn()
+      setup({
+        primaryKey: ['id'],
+        primaryKeyLocked: true,
+        keyChoice: { declared, chosen: 0, ownOffered: false, onChoose },
+      })
+      const group = screen.getByRole('group', { name: 'Key to use' })
+      expect(within(group).getByRole('radio', { name: 'Primary key (id)' })).toBeChecked()
+      fireEvent.click(within(group).getByRole('radio', { name: 'Unique key (tenant_id, slug)' }))
+      expect(onChoose).toHaveBeenCalledWith(1)
+      // Without the permission to override a key, columns of one's own are not offered.
+      expect(within(group).queryByRole('radio', { name: 'Other columns' })).toBeNull()
+    })
+
+    it('offers other columns to someone who may override a declared key', () => {
+      const onChoose = vi.fn()
+      setup({ keyChoice: { declared, chosen: 0, ownOffered: true, onChoose }, primaryKeyLocked: true })
+      fireEvent.click(screen.getByRole('radio', { name: 'Other columns' }))
+      expect(onChoose).toHaveBeenCalledWith('own')
+    })
+
+    it('shows no choice for a table with one key and nothing else on offer', () => {
+      setup({ primaryKey: ['id'], primaryKeyLocked: true })
+      expect(screen.queryByRole('group', { name: 'Key to use' })).toBeNull()
+      expect(screen.getByText(/taken from the source's own key/i)).toBeInTheDocument()
+    })
+  })
+
+  describe('a key the source cannot prove unique (#580, #581)', () => {
+    it('says in plain words that rows are merged, and asks for it to be accepted', () => {
+      const onAccept = vi.fn()
+      setup({
+        primaryKey: ['region'],
+        keyWarning: { kind: 'NO_SOURCE_KEY', view: true, accepted: false, onAccept },
+      })
+      const notice = screen.getByRole('note')
+      expect(notice).toHaveTextContent("Ferryman can't check this key: a view declares no key")
+      expect(notice).toHaveTextContent('the destination keeps only one of them, and nothing fails')
+      expect(notice).toHaveTextContent('Rows that arrive in different runs replace each other silently')
+      const accept = within(notice).getByRole('switch', { name: 'Accept the unverified key' })
+      expect(accept).not.toBeChecked()
+      fireEvent.click(accept)
+      expect(onAccept).toHaveBeenCalledWith(true)
+    })
+
+    it('says when the columns stand in for a key the table declares', () => {
+      setup({
+        primaryKey: ['region'],
+        keyWarning: { kind: 'REPLACES_SOURCE_KEY', view: false, accepted: true, onAccept: vi.fn() },
+      })
+      expect(screen.getByRole('note')).toHaveTextContent('it replaces the key the table declares')
+      expect(screen.getByRole('switch', { name: 'Accept the unverified key' })).toBeChecked()
+    })
+
+    it('shows no warning for a key that needs none', () => {
+      setup({ primaryKey: ['id'] })
+      expect(screen.queryByRole('note')).toBeNull()
+    })
   })
 })

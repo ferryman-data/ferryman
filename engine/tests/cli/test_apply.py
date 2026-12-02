@@ -174,6 +174,27 @@ def test_an_edit_is_saved_and_nothing_is_left(api, deployment):  # noqa: F811
     )
 
 
+def test_an_accepted_key_follows_the_document(api, deployment, client):  # noqa: F811
+    # The acceptance covers the columns it was given for, so a new key is sent with it again;
+    # a document that drops it withdraws it.
+    body = dict(_row(api, "pipelines", "orders"))
+    body = {key: body[key] for key in ("source_connection_id", "destination_connection_id", "read_strategy")}
+    body |= {"name": "late", "stream": "late", "write_mode": "MERGE", "delete_strategy": "IGNORE"}
+    body |= {"primary_key_columns": ["id"], "read_config": {"cursor_column": "at"}, "schedule_type": "MANUAL"}
+    _made(client.post("/pipelines", json=body | {"accept_unverified_key": "NO_SOURCE_KEY"}))
+    assert _apply(api, documents(api)) == []
+
+    found = _edit(documents(api), "Pipeline", "late", primary_key_columns=["id", "line"])
+    assert _said(_apply(api, found)) == [("done", "updated", "Pipeline late")]
+    assert _left(api, found) == {}
+    assert _row(api, "pipelines", "late")["unverified_key"]["columns"] == ["id", "line"]
+
+    found = _edit(found, "Pipeline", "late", drop=("accept_unverified_key",))
+    assert _said(_apply(api, found)) == [("done", "updated", "Pipeline late")]
+    assert _left(api, found) == {}
+    assert _row(api, "pipelines", "late")["unverified_key"] is None
+
+
 def test_a_rename_keeps_the_object(api, deployment):  # noqa: F811
     found = _edit(documents(api), "Connection", "crm", top={"name": "crm2", "previously": "crm"})
     found = _edit(_edit(found, "Pipeline", "orders", source="crm2"), "Pipeline", "refunds", source="crm2")

@@ -1235,3 +1235,17 @@ From the maintainer's review of Jobs at 0.52.0: no picture of a job's flow, litt
 - **Delete on a pipeline that is a job's step** says why on the button and opens no dialog; the server's refusal stays. **The No access page** names the role (`role_name`); a custom role's `role` is its id.
 - **A phone:** a page heading's actions wrap (`.page-head > .row-actions`): a job's five ran off a 390px screen with Run now cut.
 
+
+## The key step offers the keys a table declares, and asks before taking any other (2026-12-02)
+
+- **Why** (#580, #581; the engine's side is in `engine-data.md`): the step locked the primary key and offered nothing else, and on a view it took whatever was ticked.
+- **A radio row, not a second table.** A table rarely declares more than a few keys, and each is named by its columns (`Primary key (id)`, `Unique key (region, number)`), so the choice reads in one line above the columns it then ticks. **Other columns** is in the same row and only for someone with `pipelines:override_key`: a choice a person can't make is left out, not disabled, because the reason would be the permission's name.
+- **The warning sits where the key is picked** and gates Next with a switch, as the data-loss acceptance gates Create: the words say that rows sharing a key are merged into one with nothing said, and that a run stops when it finds two in what it reads. It names a view as a view.
+- **The acceptance is not kept in the draft.** A reload asks again: it is a statement about columns the person is looking at, and the draft restores choices before the columns are read.
+- **Change reads are hidden with the reason** while the key is unverified, as every other invalid combination is.
+- **The pipeline's page says who accepted the key and when**, under Columns, and the audit log's Details say it in words.
+- **Review, the same day (Copilot, PR 586).** Four findings changed the forms:
+  - **The acceptance is for one key of one table** (`keyMarkOf`). The mark held only the kind and the columns, so a key accepted on one view was already accepted on the next view chosen with the same column names.
+  - **`unverifiedKey` takes the schema's `not_null`.** A declared key with a nullable column ticked beside it passed in the forms and was refused by pre-flight, with no switch to accept it.
+  - **The edit form withdraws a stored acceptance the table now proves** (`keyProven` sends an explicit null). Kept, it went on refusing the change reads the form had begun to offer.
+  - **Rows per run is hidden with its reason** while the key is unverified, as change reads are, and a cap typed before the key was chosen is not sent (the engine's rule and why: `engine-data.md`). Until the schema is read, or when it can't be, the edit form goes by the pipeline's stored acceptance (the second review: it offered a cap the server then refused).

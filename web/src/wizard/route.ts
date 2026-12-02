@@ -1,5 +1,6 @@
 import type { Connection, DataLoss, PipelineCreate, ReadOptions, TargetSchema } from '../api/client'
 import type { NameLimit } from '../lib/bytes'
+import type { UnverifiedKey } from '../lib/key'
 import { placeText } from '../lib/target'
 import { nameMisfit } from '../lib/targetName'
 import { namedAsWritten, type TargetOptions } from '../lib/targetOptions'
@@ -132,6 +133,8 @@ export interface SpecParts {
   writeMode: string
   deleteStrategy: string
   primaryKey: string[]
+  // How the user accepted a key the source can't prove unique (lib/key.ts); none: nothing to accept.
+  unverifiedKey?: UnverifiedKey | null
   readConfig: Record<string, unknown> | null
   targetConfig: Record<string, string> | undefined
   lineage: string[]
@@ -147,6 +150,7 @@ export function pipelineSpec(p: SpecParts): Record<string, unknown> {
     write_mode: p.writeMode,
     delete_strategy: p.deleteStrategy,
     primary_key_columns: p.primaryKey,
+    ...(p.unverifiedKey && { accept_unverified_key: p.unverifiedKey }),
     stream: p.stream,
     read_config: p.readConfig,
     target_config: p.targetConfig,

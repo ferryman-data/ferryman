@@ -9,6 +9,7 @@ import {
   type ConnectorCatalogEntry,
   type ValidateResult,
   type ReadOptions,
+  type UniqueKey,
 } from '../api/client'
 import { deleteReasonOf, readReasonOf, useBehaviorCorrection, writeReasonOf } from './behavior'
 import { nameLimit } from '../lib/bytes'
@@ -28,6 +29,7 @@ import {
 } from './route'
 import BehaviorStep from './BehaviorStep'
 import KeyStep from './KeyStep'
+import { keyMarkOf, OVERRIDE_KEY, ROW_CAP_NEEDS_KEY, sameKey, unverifiedKey } from '../lib/key'
 import { describeReadOptions, readOptionProblem, shownReadOptions } from './readOptions'
 import ScheduleStep from './ScheduleStep'
 import {
@@ -62,6 +64,14 @@ type SchemaState = 'none' | 'loading' | 'loaded' | 'failed'
 // source and destination name the setting alike, so one answer serves both ends.
 function fixedNamespace(conn: Connection | undefined): string {
   return conn?.namespace ?? ''
+}
+
+// What a source says of a table's keys (the schema answer's `unique_keys` and `view`); before it
+// answers, and for a source that declares none, nothing.
+const NO_KEYS: { keys: UniqueKey[] | null; view: boolean; notNull: string[] } = {
+  keys: null,
+  view: false,
+  notNull: [],
 }
 
 export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCancel: () => void }) {
@@ -109,10 +119,37 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   const [deleteStrategy, setDeleteStrategy] = useState(draft.deleteStrategy ?? 'IGNORE')
   const [typeChange, setTypeChange] = useState(draft.typeChange ?? 'STOP')
   const [lineage, setLineage] = useState<string[]>(draft.lineage ?? [])
-  // What the user ticked; the source's own key, when it has one, wins and cannot be edited.
+  // What the user ticked, for a key of their own. A source that declares keys (#580) offers them
+  // to choose from, the first by default, and a key of the user's own in their place only to
+  // someone who may override one; with none declared, the ticks are the key. Any other source's
+  // own key, when it has one, wins and cannot be edited.
   const [pkEdit, setPkEdit] = useState<string[]>(draft.primaryKey ?? [])
   const [sourceKey, setSourceKey] = useState<string[]>([])
-  const primaryKey = sourceKey.length > 0 ? sourceKey : pkEdit
+  const [declared, setDeclared] = useState(NO_KEYS)
+  // The declared key chosen, by its columns, or 'own'; null: the first one declared.
+  const [keyChoice, setKeyChoice] = useState<string[] | 'own' | null>(
+    draft.keyOwn ? 'own' : draft.primaryKey?.length ? draft.primaryKey : null,
+  )
+  const uniqueKeys = declared.keys
+  const mayOverride = can(OVERRIDE_KEY)
+  const ownKey =
+    uniqueKeys !== null
+      ? uniqueKeys.length === 0 || (keyChoice === 'own' && mayOverride)
+      : sourceKey.length === 0
+  const chosenKey =
+    uniqueKeys === null || ownKey
+      ? -1
+      : Math.max(
+          0,
+          uniqueKeys.findIndex((k) => Array.isArray(keyChoice) && sameKey(k.columns, keyChoice)),
+        )
+  const primaryKey = ownKey ? pkEdit : uniqueKeys ? uniqueKeys[chosenKey].columns : sourceKey
+  // Whether the source can prove the key unique, and the user's acceptance when it can't, which
+  // holds for these very columns.
+  const keyKind = unverifiedKey(primaryKey, uniqueKeys, declared.notNull)
+  const keyMark = keyMarkOf(keyKind, primaryKey, [sourceConnId, namespace, stream])
+  const [keyAcceptedFor, setKeyAcceptedFor] = useState<string | null>(null)
+  const keyAccepted = keyKind !== null && keyAcceptedFor === keyMark
   // The only columns the source can follow (a folder of files, by when each changed); null: any.
   // With just one, it is the cursor.
   const [cursorColumns, setCursorColumns] = useState<string[] | null>(null)
@@ -142,7 +179,9 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     draft.retryDelaySeconds ?? DEFAULT_RETRY_DELAY_SECONDS,
   )
   // Only an INCREMENTAL read is capped; a cap left from before a change of strategy isn't sent.
-  const rowCap = readStrategy === 'INCREMENTAL' ? maxRowsPerRun : null
+  // Not with a key the source can't prove (validation.validate_key_acceptance): the field is
+  // then not shown, and a cap typed before the key was chosen is not sent.
+  const rowCap = readStrategy === 'INCREMENTAL' && keyKind === null ? maxRowsPerRun : null
   // The cap's field holds text that isn't a cap; `maxRowsPerRun` is then what it held before.
   const [rowCapInvalid, setRowCapInvalid] = useState(false)
   // What the user typed. The suggestion below is derived from the route, so it follows it.
@@ -167,6 +206,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
         typeChange,
         lineage,
         primaryKey,
+        keyOwn: keyChoice === 'own',
         leftOut: leftOutEdit,
         scheduleType,
         intervalSeconds,
@@ -201,6 +241,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     typeChange,
     lineage,
     primaryKey,
+    keyChoice,
     scheduleType,
     intervalSeconds,
     slaSeconds,
@@ -327,7 +368,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     !destConnId ||
     targetProblem()
       ? 0
-      : primaryKey.length === 0
+      : primaryKey.length === 0 || (keyKind !== null && !keyAccepted)
         ? 1
         : readStrategy === 'INCREMENTAL' && !cursor
           ? 2
@@ -377,7 +418,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   // No cursor columns at all: the table can't be followed (a Delta table with no column
   // that orders).
   const noIncremental = cursorColumns?.length === 0
-  const limits = { noCdc, noIncremental }
+  const limits = { noCdc, noIncremental, unverifiedKey: keyKind !== null }
   const readReason = (rs: string) => readReasonOf(supportedRead, limits, rs)
   const writeReason = (m: string) => writeReasonOf(destConnector, options, readStrategy, m)
   const deleteReason = (d: string) =>
@@ -428,6 +469,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
       writeMode,
       deleteStrategy,
       primaryKey,
+      unverifiedKey: keyAccepted ? keyKind : null,
       readConfig: readConfig(),
       targetConfig: targetConfig(),
       lineage,
@@ -487,6 +529,8 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     setPkEdit([])
     setLeftOutEdit([])
     setSourceKey([])
+    setDeclared(NO_KEYS)
+    setKeyChoice(null)
     setCursorColumns(null)
     setNoCdc(false)
     setCursorColumn('')
@@ -587,6 +631,8 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     setPkEdit([])
     setLeftOutEdit([])
     setSourceKey([])
+    setDeclared(NO_KEYS)
+    setKeyChoice(null)
     setCursorColumns(null)
     setNoCdc(false)
     setCursorColumn('')
@@ -602,6 +648,8 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     setPkEdit([])
     setLeftOutEdit([])
     setSourceKey([])
+    setDeclared(NO_KEYS)
+    setKeyChoice(null)
     setCursorColumns(null)
     setNoCdc(false)
     setCursorColumn('')
@@ -624,6 +672,8 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     setPkEdit([])
     setLeftOutEdit([])
     setSourceKey([])
+    setDeclared(NO_KEYS)
+    setKeyChoice(null)
     setCursorColumns(null)
     setNoCdc(false)
     setCursorColumn('')
@@ -677,15 +727,21 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     if (!id || !s) return
     setSchemaState('loading')
     try {
-      const { columns, primary_key, cursor_columns, read_options, sampled, cdc } = await api.streamSchema(
-        id,
-        s,
-        ns,
-        settings,
-      )
+      const {
+        columns,
+        not_null,
+        primary_key,
+        unique_keys,
+        view,
+        cursor_columns,
+        read_options,
+        sampled,
+        cdc,
+      } = await api.streamSchema(id, s, ns, settings)
       if (isCurrent()) {
         setColumns(columns)
         setSourceKey(primary_key)
+        setDeclared({ keys: unique_keys ?? null, view: view ?? false, notNull: not_null })
         setCursorColumns(cursor_columns ?? null)
         setNoCdc(cdc === false)
         setReadOptionsRead(read_options ?? null)
@@ -792,6 +848,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
       if (primaryKey.length === 0) return 'Pick at least one primary-key column.'
       if (!primaryKey.every((c) => Object.hasOwn(columns, c)))
         return 'Pick primary-key columns from this table.'
+      if (keyKind !== null && !keyAccepted) return 'Accept the unverified key to go on.'
       return null
     }
     if (!primaryKey.every((c) => Object.hasOwn(columns, c)))
@@ -804,7 +861,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
         !(Object.hasOwn(columns, cursor) && cursorChoices.includes(cursor))
       )
         return 'Pick a cursor column for INCREMENTAL.'
-      if (readStrategy === 'INCREMENTAL' && rowCapInvalid)
+      if (readStrategy === 'INCREMENTAL' && keyKind === null && rowCapInvalid)
         return `Rows per run takes a whole number from 1 to ${MAX_ROWS_PER_RUN.toLocaleString('en-US')}, or nothing.`
       const write = writeReason(writeMode)
       if (write) return `Pick another write mode: ${write}.`
@@ -991,8 +1048,28 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           }
           columns={columns}
           primaryKey={primaryKey}
-          primaryKeyLocked={sourceKey.length > 0}
+          primaryKeyLocked={!ownKey}
           onTogglePk={togglePk}
+          keyChoice={
+            uniqueKeys && uniqueKeys.length > 0 && (uniqueKeys.length > 1 || mayOverride)
+              ? {
+                  declared: uniqueKeys,
+                  chosen: ownKey ? 'own' : chosenKey,
+                  ownOffered: mayOverride,
+                  onChoose: (c) => setKeyChoice(c === 'own' ? 'own' : uniqueKeys[c].columns),
+                }
+              : undefined
+          }
+          keyWarning={
+            keyKind
+              ? {
+                  kind: keyKind,
+                  view: declared.view,
+                  accepted: keyAccepted,
+                  onAccept: (yes) => setKeyAcceptedFor(yes ? keyMark : null),
+                }
+              : undefined
+          }
           copied={wholeJson ? undefined : copied}
           copyLocked={alwaysCopied}
           onToggleCopy={toggleCopy}
@@ -1019,6 +1096,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           maxRowsPerRun={maxRowsPerRun}
           onMaxRowsPerRun={setMaxRowsPerRun}
           onRowCapInvalid={setRowCapInvalid}
+          noRowCap={keyKind !== null ? ROW_CAP_NEEDS_KEY : undefined}
           cdcPrerequisites={sourceConnector?.cdc_prerequisites}
           lineage={lineage}
           onLineage={setLineage}
@@ -1045,6 +1123,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           typeChange={typeChange}
           lineage={lineage}
           primaryKey={primaryKey}
+          unverifiedKey={keyAccepted ? keyKind : null}
           copiedColumns={columnsSent ?? null}
           readSettings={readSchema && readOptions ? describeReadOptions(readSchema, readOptions, true) : ''}
           targetSettings={hasTarget ? describeTargetOptions(targetSchema, targetOptions) : []}

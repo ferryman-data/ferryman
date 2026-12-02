@@ -585,20 +585,22 @@ class MySqlSource(BaseSource):
             primary_key=key,
         )
 
-    def has_unique_key(self, stream: str, columns: list[str]) -> bool | None:
+    declares_keys = True
+
+    def unique_keys(self, stream: str) -> list[list[str]] | None:
         database, table = self._locate(stream)
         if not self._is_table(database, table):
             return None
         indexes: dict[str, list] = {}
         for index, column in self._query(
             "SELECT index_name, column_name FROM information_schema.statistics "
-            "WHERE table_schema = %s AND table_name = %s AND non_unique = 0",
+            "WHERE table_schema = %s AND table_name = %s AND non_unique = 0 "
+            "ORDER BY index_name <> 'PRIMARY', index_name, seq_in_index",
             (database, table),
         ):
             indexes.setdefault(index, []).append(column)
-        target = set(columns)
         # An index on an expression has a part with no column: it proves nothing about columns.
-        return any(None not in cols and set(cols) <= target for cols in indexes.values())
+        return [cols for cols in indexes.values() if None not in cols]
 
     def replica_identity_columns(self, stream: str) -> set[str] | None:
         # Under binlog_row_image = FULL, a prerequisite, a delete carries the whole row.

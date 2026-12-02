@@ -17,6 +17,7 @@ PIPELINE_SETTINGS = (
     "write_mode",
     "delete_strategy",
     "primary_key_columns",
+    "accept_unverified_key",
     "read_config",
     "target_config",
     "type_change",
@@ -120,11 +121,20 @@ def _pipeline(row: dict, connections: dict[str, str]) -> Document:
         spec[end] = name
     for setting in PIPELINE_SETTINGS:
         # What the API would fill in is left out: the file says what was chosen.
-        if row[setting] != PipelineCreate.model_fields[setting].get_default(call_default_factory=True):
-            spec[setting] = row[setting]
+        chosen = _chosen(row, setting)
+        if chosen != PipelineCreate.model_fields[setting].get_default(call_default_factory=True):
+            spec[setting] = chosen
     if row["data_loss_acknowledged"]:
         spec["acknowledged_data_loss"] = [{key: loss[key] for key in LOSS} for loss in row["data_loss_acknowledged"]]
     return Document("Pipeline", row["name"], spec, _status(row))
+
+
+def _chosen(row: dict, setting: str):
+    # A setting as a create would send it. An accepted key is stored with who and when; the file
+    # says only which acceptance it is.
+    if setting == "accept_unverified_key":
+        return (row["unverified_key"] or {}).get("kind")
+    return row[setting]
 
 
 def _status(row: dict) -> str | None:

@@ -146,6 +146,7 @@ def _ts_rec(rid, name, ts):
 def _inc_registry(records, write_result=None):
     fake_src = MagicMock()
     fake_src.reads_in_parts = False
+    fake_src.declares_keys = False
     fake_src.part_problem.return_value = None
     fake_src.discovery_checkpoint.return_value = None
     fake_src.supported_strategies = [ReadStrategy.FULL_LOAD, ReadStrategy.INCREMENTAL]
@@ -170,6 +171,7 @@ def _make_fake_source(records=None):
     src.extracted_full_snapshot.return_value = False
     src.discovery_checkpoint.return_value = None
     src.reads_in_parts = False
+    src.declares_keys = False
     src.part_problem.return_value = None
     src.extract.return_value = iter(
         records
@@ -417,6 +419,7 @@ def test_executor_fails_on_source_error(session, tenant):
 
     fake_src = MagicMock()
     fake_src.reads_in_parts = False
+    fake_src.declares_keys = False
     fake_src.part_problem.return_value = None
     fake_src.discovery_checkpoint.return_value = None
     fake_src.supported_strategies = [ReadStrategy.FULL_LOAD, ReadStrategy.INCREMENTAL]
@@ -1197,6 +1200,7 @@ def test_executor_cdc_calls_apply_changes(session, tenant):
 
     fake_src = MagicMock()
     fake_src.reads_in_parts = False
+    fake_src.declares_keys = False
     fake_src.part_problem.return_value = None
     fake_src.discovery_checkpoint.return_value = None
     fake_src.supported_strategies = [ReadStrategy.CDC]
@@ -1254,6 +1258,7 @@ def test_executor_cdc_loads_and_persists_lsn_checkpoint(session, tenant):
 
     fake_src = MagicMock()
     fake_src.reads_in_parts = False
+    fake_src.declares_keys = False
     fake_src.part_problem.return_value = None
     fake_src.discovery_checkpoint.return_value = None
     fake_src.supported_strategies = [ReadStrategy.CDC]
@@ -1309,6 +1314,7 @@ def test_executor_applies_change_tracking_and_saves_its_version(session, tenant)
 
     fake_src = MagicMock()
     fake_src.reads_in_parts = False
+    fake_src.declares_keys = False
     fake_src.part_problem.return_value = None
     fake_src.discovery_checkpoint.return_value = None
     fake_src.supported_strategies = [ReadStrategy.CHANGE_TRACKING]
@@ -1347,6 +1353,7 @@ def test_executor_handles_binary_column_values(session, tenant):
     pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
     fake_src = MagicMock()
     fake_src.reads_in_parts = False
+    fake_src.declares_keys = False
     fake_src.part_problem.return_value = None
     fake_src.discovery_checkpoint.return_value = None
     fake_src.supported_strategies = [ReadStrategy.FULL_LOAD, ReadStrategy.INCREMENTAL]
@@ -1370,6 +1377,7 @@ def test_executor_fails_fast_on_unsupported_capability(session, tenant):
     pipeline, run, sc, dc = _make_full_pipeline(session, tenant)  # delete_strategy=SOFT_DELETE
     fake_src = MagicMock()
     fake_src.reads_in_parts = False
+    fake_src.declares_keys = False
     fake_src.part_problem.return_value = None
     fake_src.discovery_checkpoint.return_value = None
     fake_src.supported_strategies = [ReadStrategy.FULL_LOAD]
@@ -1858,6 +1866,80 @@ def test_executor_config_error_when_source_pk_not_unique(session, tenant):
     assert "unique" in run.error_message
     fake_dst.prepare_staging_table.assert_not_called()
     assert session.scalar(sa.select(RunClaim).where(RunClaim.run_id == run.id)) is None
+
+
+def _accepted_key_run(session, tenant, rows, kind="NO_SOURCE_KEY", unique=False):
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    pipeline.unverified_key = {"kind": kind, "columns": ["id"], "by": "ada@example.com", "at": "2026-12-02T00:00:00"}
+    session.commit()
+    now = datetime.now(timezone.utc)
+    fake_src = _make_fake_source([Record(stream="users", data=row, extracted_at=now) for row in rows])
+    fake_src.declares_keys = True
+    fake_src.has_unique_key.return_value = unique
+    fake_src.unique_keys.return_value = [["name"]] if kind == "REPLACES_SOURCE_KEY" else []
+    fake_dst = fake_destination(written=WriteResult(len(rows), 0))
+    registry = fake_registry(fake_src, fake_dst)
+    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=100).execute(run.id)
+    session.refresh(run)
+    return run, fake_dst
+
+
+def test_an_accepted_key_runs_where_the_source_cannot_prove_it(session, tenant):
+    run, dst = _accepted_key_run(session, tenant, [{"id": 1, "name": "Alice"}, {"id": 2, "name": "Bob"}])
+    assert run.status == RunStatus.SUCCEEDED, run.error_message
+    dst.merge_to_final.assert_called_once()
+
+
+def test_two_rows_with_one_accepted_key_end_the_run_before_anything_is_merged(session, tenant):
+    # #580: MERGE would keep one of the two and say nothing.
+    run, dst = _accepted_key_run(session, tenant, [{"id": 1, "name": "Alice"}, {"id": 1, "name": "Bob"}])
+    assert run.status == RunStatus.CONFIG_ERROR
+    assert "(id)" in run.error_message and "Alice" not in run.error_message
+    dst.merge_to_final.assert_not_called()
+
+
+def test_a_row_with_no_value_in_an_accepted_key_ends_the_run(session, tenant):
+    run, dst = _accepted_key_run(session, tenant, [{"id": None, "name": "Alice"}])
+    assert run.status == RunStatus.CONFIG_ERROR
+    dst.merge_to_final.assert_not_called()
+
+
+def test_the_lesser_acceptance_does_not_run_on_a_table_that_declares_a_key(session, tenant):
+    # The API records the kind without reading the source, so the run is where a NO_SOURCE_KEY
+    # acceptance meets a table that has a key after all: that needs the override permission.
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    pipeline.unverified_key = {"kind": "NO_SOURCE_KEY", "columns": ["id"], "by": "a@example.com", "at": "x"}
+    session.commit()
+    fake_src = _make_fake_source()
+    fake_src.declares_keys = True
+    fake_src.has_unique_key.return_value = False
+    fake_src.unique_keys.return_value = [["name"]]
+    fake_src.discover.return_value = SourceSchema(
+        stream="users", columns={"id": "integer", "name": "varchar"}, not_null={"name"}
+    )
+    fake_dst = fake_destination(written=WriteResult(1, 0))
+    RunExecutor(
+        session=session, registry=fake_registry(fake_src, fake_dst), worker_id="batch-worker-0", batch_size=100
+    ).execute(run.id)
+    session.refresh(run)
+    assert run.status == RunStatus.CONFIG_ERROR
+    assert "pipelines:override_key" in run.error_message
+    fake_dst.prepare_staging_table.assert_not_called()
+
+
+def test_a_key_nobody_accepted_does_not_run_on_a_source_that_declares_keys(session, tenant):
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    fake_src = _make_fake_source()
+    fake_src.declares_keys = True
+    fake_src.has_unique_key.return_value = None  # a view
+    fake_dst = fake_destination(written=WriteResult(1, 0))
+    RunExecutor(
+        session=session, registry=fake_registry(fake_src, fake_dst), worker_id="batch-worker-0", batch_size=100
+    ).execute(run.id)
+    session.refresh(run)
+    assert run.status == RunStatus.CONFIG_ERROR
+    assert "it is a view" in run.error_message and "Accept the unverified key" in run.error_message
+    fake_dst.prepare_staging_table.assert_not_called()
 
 
 def test_executor_config_error_when_pk_column_absent(session, tenant):
@@ -2544,6 +2626,7 @@ def _cdc_run(session, tenant):
     session.commit()
     fake_src = MagicMock()
     fake_src.reads_in_parts = False
+    fake_src.declares_keys = False
     fake_src.part_problem.return_value = None
     fake_src.discovery_checkpoint.return_value = None
     fake_src.supported_strategies = [ReadStrategy.CDC]

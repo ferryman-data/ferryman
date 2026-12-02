@@ -144,7 +144,7 @@ A bucket's folders are read as Blob Storage's are: the same file formats and set
 
 - The connector reads the tables and views of one database of a MySQL or MariaDB server. Each table is a stream. The connection names the database, or leaves it empty for each pipeline to choose one. The server's own databases (`mysql`, `sys`, `information_schema`, `performance_schema`) aren't offered.
 - It is tested against MySQL 8.4 and MariaDB 11.4. Services that speak MySQL's protocol (Amazon RDS and Aurora, Azure Database for MySQL, Cloud SQL) connect the same way, but none of them is in the tests.
-- The wizard preselects the table's primary key.
+- The wizard preselects the table's primary key, and a view's key is yours to pick and accept ([keys and views](#keys-and-views)).
 
 **Types**
 
@@ -178,6 +178,27 @@ Any other type is copied as text.
 - With **Rows per run**, each part reads in cursor order and then key order, with NULL cursors first. Give the table an index on the cursor column and then the key ([Limits](./limits.md)).
 - `CDC` reads the binary log (below).
 - A wrong password or a user the server doesn't know is a configuration error. A server that can't be reached fails the run, and the run is retried.
+
+### Keys and views
+
+PostgreSQL, SQL Server and MySQL say which columns identify a row: a table's primary key and its unique indexes. Ferryman reads them, and a pipeline's key is one of three kinds:
+
+- **A key the table declares.** The wizard offers the primary key and every unique key whose columns all refuse `NULL`. Any of them can be the pipeline's key, and nothing more is asked.
+- **Columns you pick on a view, or on a table with no key.** The database can't say they identify a row, so the key is **unverified**. You have to accept it before the pipeline can run.
+- **Other columns on a table that has a key.** This is also unverified, and it sets aside what the database vouches for, so it needs the **Use other columns as a pipeline's key** permission (`pipelines:override_key`) as well. Admins hold it. A custom role can be given it.
+
+An unverified key matters because the destination keeps one row per key. If two source rows share a key, one silently replaces the other. Ferryman guards against that in three ways:
+
+- The pipeline records who accepted the key and when, and its page shows it. The acceptance covers those columns only: change the key and it has to be accepted again.
+- Every run checks the rows it reads. Two rows with one key, or a row with no value in a key column, stop the run with a configuration error before anything reaches the destination table. The error names the key columns, never a row's values.
+- `CDC` and `CHANGE_TRACKING` never take an unverified key, because the database reports a change by a key of its own.
+- **Rows per run** isn't offered with an unverified key. A capped read carries on after the last key it read, so it would pass over a second row that shares that key.
+
+The check sees one run's rows. A full load reads every row, so it finds every duplicate. An incremental run reads only the new rows, so a row that repeats a key copied by an earlier run still replaces the older one, as an update would.
+
+A **view** is read like a table, with `FULL_LOAD` or `INCREMENTAL`, and each run reads it whole or from its cursor on: it can't be read in parts. Its key is always unverified, since a view declares none. An incremental read of a view costs what the view's query costs for each run, because the cursor column has no index of its own to use. PostgreSQL's materialized views aren't offered.
+
+A run whose key nobody accepted (the source table lost its key after the pipeline was made) stops with a configuration error that says to accept the key in the pipeline's settings.
 
 ### What a connection's check asks
 
@@ -310,7 +331,7 @@ Some combinations assume a complete snapshot that a partial read can't give, so 
 - `SOFT_DELETE` requires `FULL_LOAD`, `CDC` or `CHANGE_TRACKING`, with `MERGE`.
 - `CDC` and `CHANGE_TRACKING` require `MERGE`.
 - `CHANGE_TRACKING` takes the table's primary key, or some of its columns, as the pipeline's key. This is because change tracking reports a deleted row by that key alone.
-- Every pipeline needs a primary key, because writes are deduplicated on it. Ferryman uses the source table's own primary key when it has one.
+- Every pipeline needs a key, because writes are deduplicated on it. Ferryman offers the keys the source table declares, and asks you to accept any other ([keys and views](#keys-and-views)).
 - When you change a pipeline's key, the next run gives the PostgreSQL or SQL Server destination table a unique key on the new key columns. It drops the table's old primary key if that could refuse rows the new key allows, and the run's history says so. If something depends on the old primary key (a foreign key), the run stops with a configuration error instead, and you have to change the key by hand.
   - On SQL Server, a text column that joins the key is changed to a key column's type and case-sensitive collation, the same as a new key column gets. If it already holds values longer than 450 characters, the run stops.
   - On PostgreSQL, once the old primary key is gone, a row with no value in a key column stops the run with a configuration error. Otherwise it would be added again on every run.

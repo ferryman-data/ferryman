@@ -183,6 +183,71 @@ def test_has_unique_key_missing_relation_returns_none(pg_config):
     assert _has_uk(pg_config, "does_not_exist", ["id"]) is None
 
 
+def _keys(pg_config, stream):
+    src = PostgresSource()
+    src.connect(pg_config)
+    try:
+        return src.unique_keys(stream)
+    finally:
+        src.close()
+
+
+def test_unique_keys_lists_each_key_in_its_own_column_order_primary_first(pg_config):
+    # The wizard offers each of these as the pipeline's key (#580), so a key's columns come in
+    # the key's order, not the table's, and the primary key leads whatever its index is named.
+    _exec(
+        pg_config,
+        "CREATE TABLE orders (number int NOT NULL, region text NOT NULL, id int, code text, "
+        "CONSTRAINT a_first_by_name UNIQUE (region, number), CONSTRAINT z_pk PRIMARY KEY (id), UNIQUE (code))",
+    )
+    assert _keys(pg_config, "orders") == [["id"], ["region", "number"], ["code"]]
+
+
+def test_unique_keys_leaves_out_what_proves_nothing(pg_config):
+    _exec(pg_config, "CREATE TABLE t (a int, b int, c int, d int)")
+    _exec(pg_config, "CREATE UNIQUE INDEX t_partial ON t (a) WHERE b > 0")
+    _exec(pg_config, "CREATE UNIQUE INDEX t_expression ON t ((c + 1))")
+    _exec(pg_config, "CREATE UNIQUE INDEX t_include ON t (d) INCLUDE (a)")
+    assert _keys(pg_config, "t") == [["d"]]
+
+
+def test_unique_keys_is_empty_for_a_table_with_no_key_and_none_for_a_view(pg_config):
+    _exec(pg_config, "CREATE TABLE base (id int, v int)")
+    _exec(pg_config, "CREATE VIEW v_base AS SELECT id, v FROM base")
+    assert _keys(pg_config, "base") == []
+    assert _keys(pg_config, "v_base") is None
+    assert _keys(pg_config, "does_not_exist") is None
+
+
+def test_a_view_is_listed_discovered_and_read_like_a_table(pg_config):
+    # #581: a view was pickable before anything said it could be read. Every column of a view
+    # reports nullable, whatever the table under it says.
+    _exec(pg_config, "CREATE TABLE events (id int PRIMARY KEY, v int NOT NULL, updated_at timestamptz NOT NULL)")
+    _exec(
+        pg_config,
+        "INSERT INTO events VALUES (1, 10, '2026-01-01T00:00:00+00'), (2, 20, '2026-01-02T00:00:00+00'), "
+        "(3, 30, '2026-01-03T00:00:00+00')",
+    )
+    _exec(pg_config, "CREATE VIEW late_events AS SELECT id, v * 2 AS doubled, updated_at FROM events WHERE id > 1")
+    _exec(pg_config, "CREATE MATERIALIZED VIEW stored_events AS SELECT * FROM events")
+    src = PostgresSource()
+    src.connect(pg_config)
+    try:
+        streams = src.list_streams()
+        assert "late_events" in streams and "stored_events" not in streams
+        schema = src.discover("late_events")
+        assert list(schema.columns) == ["id", "doubled", "updated_at"]
+        assert schema.not_null == set()
+        assert sorted(r.data["doubled"] for r in src.extract("late_events", None)) == [40, 60]
+        state = {"cursor_column": "updated_at", "cursor_value": "2026-01-02T00:00:00+00:00", "inclusive": False}
+        assert [r.data["id"] for r in src.extract("late_events", read_of(state))] == [3]
+        # Capped, the read orders by the cursor and then the pipeline's key.
+        capped = {"cursor_column": "updated_at", "cursor_value": None, "key_columns": ["id"], "row_limit": 1}
+        assert [r.data["id"] for r in src.extract("late_events", read_of(capped))] == [2]
+    finally:
+        src.close()
+
+
 def test_discover_preserves_type_fidelity(pg_config):
     _exec(pg_config, "CREATE TABLE t (id int PRIMARY KEY, name varchar(10), price numeric(10,2), tags int[])")
     src = PostgresSource()

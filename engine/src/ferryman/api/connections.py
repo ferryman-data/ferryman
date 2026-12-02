@@ -39,6 +39,7 @@ from ferryman.connectors.validation import (
     checked_read_options,
     connection_schema,
     database_of,
+    declared_keys,
     effective_namespace,
     effective_target,
     validate_connector_config,
@@ -1103,11 +1104,18 @@ def get_stream_schema(
         "Could not read schema",
     ) as src:
         schema = src.discover(stream)
+        keys = declared_keys(src, schema, stream) if src.declares_keys else None
     return {
         "stream": schema.stream,
         "columns": schema.columns,
         "not_null": sorted(schema.not_null),
         "primary_key": schema.primary_key,
+        "unique_keys": (
+            [{"columns": key, "primary": key == schema.primary_key} for key in keys or []]
+            if src.declares_keys
+            else None
+        ),
+        "view": src.declares_keys and keys is None,
         "cursor_columns": schema.cursor_columns,
         "read_options": schema.read_options,
         "sampled": schema.sampled,

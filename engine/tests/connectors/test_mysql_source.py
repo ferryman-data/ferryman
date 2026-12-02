@@ -378,6 +378,10 @@ def test_a_unique_key_is_proven_only_by_an_index_on_columns(mysql_config):
         assert src.has_unique_key("t", ["a"]) is False
         assert src.has_unique_key("t", ["c"]) is False
         assert src.has_unique_key("v", ["id"]) is None
+        # Each key in its own column order, the primary key first; the expression index is no key.
+        assert src.unique_keys("t") == [["id"], ["a", "b"]]
+        assert src.unique_keys("v") is None
+        assert src.unique_keys("missing") is None
         assert src.replica_identity_columns("t") == {"id", "a", "b", "c"}
         assert src.replica_identity_columns("v") is None
     finally:

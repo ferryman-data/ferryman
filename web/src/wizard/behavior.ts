@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import type { CatalogOptions, ConnectorCatalogEntry } from '../api/client'
-import { deleteStrategyInvalidReason, noDeletesReason, writeModeInvalidReason } from './matrix'
+import { CHANGE_READ_NEEDS_KEY } from '../lib/key'
+import { CHANGE_READS, deleteStrategyInvalidReason, noDeletesReason, writeModeInvalidReason } from './matrix'
 
 // Which read strategies, write modes and delete handlings a pipeline is offered, and why not,
 // for the wizard of one table and the wizard of several.
@@ -11,11 +12,14 @@ export interface TableLimits {
   noCdc: boolean
   // No column the source can follow (a Delta table with no column that orders).
   noIncremental: boolean
+  // The key is one the source can't prove unique (lib/key.ts), which no change read takes.
+  unverifiedKey: boolean
 }
 
 export function readReasonOf(supported: string[], limits: TableLimits, strategy: string): string | null {
   if (!supported.includes(strategy)) return `source doesn't support ${strategy}`
   if (strategy === 'CDC' && limits.noCdc) return 'this table has no change feed to read'
+  if (CHANGE_READS.includes(strategy) && limits.unverifiedKey) return CHANGE_READ_NEEDS_KEY
   return strategy === 'INCREMENTAL' && limits.noIncremental ? "this table can't be read incrementally" : null
 }
 
@@ -61,7 +65,7 @@ export function useBehaviorCorrection(a: {
   onDelete: (v: string) => void
 }): void {
   const { options, supportedRead, dest, source, destConnId, readStrategy, writeMode, deleteStrategy } = a
-  const { noCdc, noIncremental } = a.limits
+  const { noCdc, noIncremental, unverifiedKey } = a.limits
   const { onRead, onWrite, onDelete } = a
 
   // writeMode is a dependency because delete handling narrows on it, so changing the write mode
@@ -92,10 +96,13 @@ export function useBehaviorCorrection(a: {
   // same way.
   useEffect(() => {
     const offered = supportedRead.filter(
-      (rs) => (rs !== 'INCREMENTAL' || !noIncremental) && (rs !== 'CDC' || !noCdc),
+      (rs) =>
+        (rs !== 'INCREMENTAL' || !noIncremental) &&
+        (rs !== 'CDC' || !noCdc) &&
+        !(unverifiedKey && CHANGE_READS.includes(rs)),
     )
     // Deliberate, like the effect above: it depends on data that arrives asynchronously.
     if (offered.length > 0 && !offered.includes(readStrategy)) onRead(offered[0])
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [supportedRead, readStrategy, noIncremental, noCdc])
+  }, [supportedRead, readStrategy, noIncremental, noCdc, unverifiedKey])
 }

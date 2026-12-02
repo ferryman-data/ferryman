@@ -745,6 +745,178 @@ describe('PipelineEditForm', () => {
       expect(update.mock.calls[0][1]).toMatchObject({ primary_key_columns: ['region'] })
     })
 
+    describe('on a source that declares its keys (#580, #581)', () => {
+      const declaring = (unique_keys: { columns: string[]; primary: boolean }[], view = false) =>
+        vi.mocked(api.streamSchema).mockResolvedValue(
+          schemaOf({
+            columns: { id: 'integer', region: 'text', updated_at: 'timestamp' },
+            not_null: unique_keys.flatMap((k) => k.columns),
+            primary_key: unique_keys.find((k) => k.primary)?.columns ?? [],
+            unique_keys,
+            view,
+          }),
+        )
+      const pk = { columns: ['id'], primary: true }
+      const accepted = {
+        kind: 'NO_SOURCE_KEY' as const,
+        columns: ['region'],
+        by: 'ada@example.com',
+        at: '2026-12-01T10:00:00+00:00',
+      }
+      const save = () => screen.getByText('Save changes') as HTMLButtonElement
+
+      it('says who accepted the key it has, and saves an unrelated edit without accepting again', async () => {
+        stubCatalog()
+        declaring([], true)
+        const update = vi.spyOn(api, 'updatePipeline').mockResolvedValue(pipeline())
+        renderForm(pipeline({ primary_key_columns: ['region'], unverified_key: accepted }))
+
+        expect(await screen.findByText(/Accepted by ada@example.com/)).toHaveTextContent(
+          'a view declares no key',
+        )
+        expect(screen.queryByRole('switch', { name: 'Accept the unverified key' })).toBeNull()
+        fireEvent.change(screen.getByDisplayValue('Demo'), { target: { value: 'Renamed' } })
+        fireEvent.click(save())
+        await waitFor(() => expect(update).toHaveBeenCalled())
+        expect(update.mock.calls[0][1]).not.toHaveProperty('accept_unverified_key')
+      })
+
+      it('withdraws an acceptance once the table declares the key it was given for', async () => {
+        // Left in place, the record went on refusing the change reads the form now offers.
+        stubCatalog()
+        declaring([{ columns: ['region'], primary: true }])
+        const update = vi.spyOn(api, 'updatePipeline').mockResolvedValue(pipeline())
+        renderForm(pipeline({ primary_key_columns: ['region'], unverified_key: accepted }))
+
+        await waitFor(() => expect(api.streamSchema).toHaveBeenCalled())
+        expect(screen.queryByRole('switch', { name: 'Accept the unverified key' })).toBeNull()
+        fireEvent.change(screen.getByDisplayValue('Demo'), { target: { value: 'Renamed' } })
+        fireEvent.click(save())
+        await waitFor(() => expect(update).toHaveBeenCalled())
+        expect(update.mock.calls[0][1]).toMatchObject({ accept_unverified_key: null })
+      })
+
+      it('offers no row cap with a key the source cannot prove, and sends none', async () => {
+        stubCatalog()
+        declaring([], true)
+        const update = vi.spyOn(api, 'updatePipeline').mockResolvedValue(pipeline())
+        renderForm(
+          pipeline({
+            primary_key_columns: ['region'],
+            unverified_key: accepted,
+            read_strategy: 'INCREMENTAL',
+            read_config: { cursor_column: 'updated_at' },
+            max_rows_per_run: 500,
+          }),
+        )
+
+        expect(
+          await screen.findByText(
+            'Rows per run is not offered here: it needs a key the source table declares.',
+          ),
+        ).toBeInTheDocument()
+        fireEvent.change(screen.getByDisplayValue('Demo'), { target: { value: 'Renamed' } })
+        fireEvent.click(save())
+        await waitFor(() => expect(update).toHaveBeenCalled())
+        expect(update.mock.calls[0][1]).toMatchObject({ max_rows_per_run: null })
+      })
+
+      it('goes by the stored acceptance while the schema cannot be read', async () => {
+        // Else the form offered a cap the server refuses beside the acceptance it keeps.
+        stubCatalog()
+        vi.mocked(api.streamSchema).mockRejectedValue(new Error('unreachable'))
+        const update = vi.spyOn(api, 'updatePipeline').mockResolvedValue(pipeline())
+        renderForm(
+          pipeline({
+            primary_key_columns: ['region'],
+            unverified_key: accepted,
+            read_strategy: 'INCREMENTAL',
+            read_config: { cursor_column: 'updated_at' },
+          }),
+        )
+
+        expect(
+          await screen.findByText(
+            'Rows per run is not offered here: it needs a key the source table declares.',
+          ),
+        ).toBeInTheDocument()
+        fireEvent.change(screen.getByDisplayValue('Demo'), { target: { value: 'Renamed' } })
+        fireEvent.click(save())
+        await waitFor(() => expect(update).toHaveBeenCalled())
+        expect(update.mock.calls[0][1]).not.toHaveProperty('accept_unverified_key')
+        expect(update.mock.calls[0][1]).toMatchObject({ max_rows_per_run: null })
+      })
+
+      it('blocks Save on a view key nobody accepted until it is, then sends the acceptance', async () => {
+        stubCatalog()
+        declaring([], true)
+        const update = vi.spyOn(api, 'updatePipeline').mockResolvedValue(pipeline())
+        renderForm(pipeline({ primary_key_columns: ['region'] }))
+
+        const accept = await screen.findByRole('switch', { name: 'Accept the unverified key' })
+        expect(save().disabled).toBe(true)
+        expect(screen.getByText('Accept the unverified key to save.')).toBeInTheDocument()
+        fireEvent.click(accept)
+        fireEvent.click(save())
+        await waitFor(() => expect(update).toHaveBeenCalled())
+        expect(update.mock.calls[0][1]).toMatchObject({
+          primary_key_columns: ['region'],
+          accept_unverified_key: 'NO_SOURCE_KEY',
+        })
+      })
+
+      it('asks again when the accepted key is changed', async () => {
+        stubCatalog()
+        declaring([])
+        const { container } = renderForm(
+          pipeline({ primary_key_columns: ['region'], unverified_key: accepted }),
+        )
+        await screen.findByText(/Accepted by ada@example.com/)
+        fireEvent.click(boxes(container)[0])
+        expect(screen.getByRole('switch', { name: 'Accept the unverified key' })).not.toBeChecked()
+        expect(save().disabled).toBe(true)
+      })
+
+      it('lets someone who may override a key move off the declared one', async () => {
+        stubCatalog()
+        declaring([pk])
+        const update = vi.spyOn(api, 'updatePipeline').mockResolvedValue(pipeline())
+        const { container } = renderForm(pipeline({ primary_key_columns: ['id'] }))
+
+        fireEvent.click(await screen.findByRole('radio', { name: 'Other columns' }))
+        fireEvent.click(boxes(container)[0])
+        fireEvent.click(boxes(container)[1])
+        expect(screen.getByRole('note')).toHaveTextContent('it replaces the key the table declares')
+        fireEvent.click(screen.getByRole('switch', { name: 'Accept the unverified key' }))
+        fireEvent.click(save())
+        await waitFor(() => expect(update).toHaveBeenCalled())
+        expect(update.mock.calls[0][1]).toMatchObject({
+          primary_key_columns: ['region'],
+          accept_unverified_key: 'REPLACES_SOURCE_KEY',
+        })
+      })
+
+      it('keeps the declared key locked for someone who may not override one', async () => {
+        signInAs('MEMBER')
+        stubCatalog()
+        declaring([pk])
+        const { container } = renderForm(pipeline({ primary_key_columns: ['id'] }))
+        await waitFor(() => expect(boxes(container).map((b) => b.checked)).toEqual([true, false, false]))
+        expect(boxes(container).every((b) => b.disabled)).toBe(true)
+        expect(screen.queryByRole('radio', { name: 'Other columns' })).toBeNull()
+      })
+
+      it('refuses, without the permission, to save columns in place of a declared key nobody accepted', async () => {
+        signInAs('MEMBER')
+        stubCatalog()
+        declaring([pk])
+        renderForm(pipeline({ primary_key_columns: ['region'] }))
+        expect(await screen.findByText(/needs the permission to override a declared key/)).toBeInTheDocument()
+        expect(save().disabled).toBe(true)
+        expect(screen.queryByRole('switch', { name: 'Accept the unverified key' })).toBeNull()
+      })
+    })
+
     it('leaves the key editable, with no note, when the source has none', async () => {
       stubCatalog()
       schemaWith([])

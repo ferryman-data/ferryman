@@ -33,6 +33,10 @@ class Pipeline(Base):
         nullable=False,
     )
     primary_key_columns: Mapped[list] = mapped_column(sa.JSON, nullable=False)
+    # The record that somebody accepted this key though the source can't prove it unique (#580):
+    # {"kind" (enums.UnverifiedKey), "columns", "by", "at"}. It covers those columns alone
+    # (validation.accepted_key). NULL when nobody has.
+    unverified_key: Mapped[dict | None] = mapped_column(sa.JSON(none_as_null=True), nullable=True)
     read_config: Mapped[dict | None] = mapped_column(sa.JSON, nullable=True)
     target_config: Mapped[dict | None] = mapped_column(sa.JSON, nullable=True)
     write_mode: Mapped[WriteMode] = mapped_column(

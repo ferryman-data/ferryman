@@ -24,6 +24,7 @@ from ferryman.connection_state import disabled_reason, holders
 from ferryman.connectors.base import close_quietly
 from ferryman.connectors.registry import get_registry
 from ferryman.connectors.validation import (
+    accepted_key,
     apply_namespace,
     check_column_names,
     check_name_lengths,
@@ -37,6 +38,7 @@ from ferryman.connectors.validation import (
     make_source,
     validate_capabilities,
     validate_chosen_columns,
+    validate_key_acceptance,
     validate_row_cap,
     validate_source_stream,
 )
@@ -57,10 +59,12 @@ from ferryman.enums import (
     RunStatus,
     ScheduleType,
     TypeChangePolicy,
+    UnverifiedKey,
     WriteMode,
 )
 from ferryman.errors import PipelineConfigError
 from ferryman.latest import latest_of_each
+from ferryman.permissions import PIPELINES_OVERRIDE_KEY
 from ferryman.run_limits import holding
 from ferryman.scheduler.evaluator import upcoming_run
 from ferryman.scheduler.times import same_schedule
@@ -517,6 +521,8 @@ def _serialize(
         "write_mode": p.write_mode.value,
         "delete_strategy": p.delete_strategy.value,
         "primary_key_columns": p.primary_key_columns,
+        # Only while it covers the key: a record of other columns says nothing of this key.
+        "unverified_key": accepted_key(p),
         "read_config": p.read_config,
         "target_config": p.target_config,
         "schedule_type": p.schedule_type.value,
@@ -544,7 +550,37 @@ def _serialize(
     }
 
 
-def validate_pipeline(db: Session, fernet: Keys, tenant_id: uuid.UUID, payload: PipelineValidateRequest) -> dict:
+def require_key_override(actor: Principal, kind: UnverifiedKey | None) -> None:
+    # Accepting a key in place of one the source table declares is its own permission (#580): a
+    # declared key is the source's word, and this sets it aside. Asked wherever such an
+    # acceptance is newly given: create, pre-flight and an edit.
+    if kind == UnverifiedKey.REPLACES_SOURCE_KEY and PIPELINES_OVERRIDE_KEY not in actor.permissions:
+        raise HTTPException(status_code=403, detail=f"Missing permission: {PIPELINES_OVERRIDE_KEY}")
+
+
+def require_key_override_at_pre_flight(db: Session, actor: Principal, payload: PipelineValidateRequest) -> None:
+    # Pre-flight of an existing pipeline's settings sends its stored acceptance back, as the
+    # `ferryman` command does for any edit: that gives nothing new, as in an edit (_kept_acceptance).
+    asked = payload.accept_unverified_key
+    if asked is not None and payload.pipeline_id is not None:
+        row = _pipeline(db, actor.tenant_id, payload.pipeline_id)
+        kept = accepted_key(
+            SimpleNamespace(primary_key_columns=payload.primary_key_columns, unverified_key=row.unverified_key)
+        )
+        if kept is not None and kept["kind"] == asked.value:
+            return
+    require_key_override(actor, asked)
+
+
+def _key_record(kind: UnverifiedKey | None, columns: list[str], by: str) -> dict | None:
+    if kind is None:
+        return None
+    return {"kind": kind.value, "columns": list(columns), "by": by, "at": datetime.now(timezone.utc).isoformat()}
+
+
+def validate_pipeline(
+    db: Session, fernet: Keys, tenant_id: uuid.UUID, payload: PipelineValidateRequest, acknowledged_by: str
+) -> dict:
     existing = _pipeline(db, tenant_id, payload.pipeline_id) if payload.pipeline_id is not None else None
     src, dst = _connectors(db, tenant_id, payload.source_connection_id, payload.destination_connection_id)
     read_strategy, write_mode, delete_strategy, *schedule_type = _enums(
@@ -555,12 +591,14 @@ def validate_pipeline(db: Session, fernet: Keys, tenant_id: uuid.UUID, payload: 
         write_mode=write_mode,
         delete_strategy=delete_strategy,
         primary_key_columns=payload.primary_key_columns,
+        unverified_key=_key_record(payload.accept_unverified_key, payload.primary_key_columns, acknowledged_by),
         max_rows_per_run=payload.max_rows_per_run,
         read_config=payload.read_config,
     )
     try:
         validate_capabilities(spec, src, dst)
         validate_row_cap(spec, src)
+        validate_key_acceptance(spec, src)
     except PipelineConfigError as exc:
         return {"valid": False, "errors": [str(exc)]}
     # What the run would write beside the source's columns, for the name checks below (#451).
@@ -685,12 +723,14 @@ def create_pipeline(db: Session, tenant_id: uuid.UUID, payload: PipelineCreate, 
         write_mode=write_mode,
         delete_strategy=delete_strategy,
         primary_key_columns=payload.primary_key_columns,
+        unverified_key=_key_record(payload.accept_unverified_key, payload.primary_key_columns, acknowledged_by),
         max_rows_per_run=payload.max_rows_per_run,
         read_config=payload.read_config,
     )
     try:
         validate_capabilities(spec, src, dst)
         validate_row_cap(spec, src)
+        validate_key_acceptance(spec, src)
     except PipelineConfigError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     if not payload.stream.strip():
@@ -725,6 +765,7 @@ def create_pipeline(db: Session, tenant_id: uuid.UUID, payload: PipelineCreate, 
         stream=payload.stream,
         read_strategy=read_strategy,
         primary_key_columns=payload.primary_key_columns,
+        unverified_key=spec.unverified_key,
         read_config=payload.read_config,
         target_config=target_config,
         write_mode=write_mode,
@@ -799,7 +840,28 @@ def _refuse_a_job_step(db: Session, row: Pipeline) -> None:
         )
 
 
-def update_pipeline(db: Session, actor: Principal, pipeline_id: uuid.UUID, payload: PipelineUpdate) -> dict:
+def _kept_acceptance(actor: Principal, row: Pipeline, patch: dict, key: list[str]) -> dict | None:
+    # The record of an accepted key after an edit. A stored one stays, with who gave it, while the
+    # key's columns do, and goes with them: it covered those columns alone. One the edit asks for
+    # is recorded anew, under its own permission, unless it is the stored one sent back.
+    kept = accepted_key(SimpleNamespace(primary_key_columns=key, unverified_key=row.unverified_key))
+    if "accept_unverified_key" not in patch:
+        return kept
+    asked = patch["accept_unverified_key"]
+    if asked is None:
+        return None
+    if kept is not None and kept["kind"] == asked.value:
+        return kept
+    require_key_override(actor, asked)
+    return _key_record(asked, key, actor.name)
+
+
+def update_pipeline(
+    db: Session, actor: Principal, pipeline_id: uuid.UUID, payload: PipelineUpdate
+) -> tuple[dict, bool]:
+    # The pipeline as saved, and whether this edit gave it an accepted key (for the audit entry):
+    # told here, under the row's lock, so an acceptance another request gave meanwhile is not
+    # taken for this one's.
     tenant_id = actor.tenant_id
     # Locked, like a restart request: a connection edit moving this pipeline locks it to decide
     # whether it restarts, so a strategy edit can't change that between its read and its commit.
@@ -821,6 +883,8 @@ def update_pipeline(db: Session, actor: Principal, pipeline_id: uuid.UUID, paylo
     )
     type_change = _type_change(merged["type_change"])
     lineage = _lineage(merged["lineage_columns"])
+    unverified_key = _kept_acceptance(actor, row, patch, merged["primary_key_columns"])
+    key_given = unverified_key is not None and unverified_key != row.unverified_key
     if schedule_type != ScheduleType.MANUAL:
         _refuse_a_job_step(db, row)
 
@@ -832,6 +896,7 @@ def update_pipeline(db: Session, actor: Principal, pipeline_id: uuid.UUID, paylo
         or write_mode != row.write_mode
         or delete_strategy != row.delete_strategy
         or merged["primary_key_columns"] != row.primary_key_columns
+        or unverified_key != row.unverified_key
         or merged["read_config"] != row.read_config
         or type_change != row.type_change
         or lineage != row.lineage_columns
@@ -878,6 +943,7 @@ def update_pipeline(db: Session, actor: Principal, pipeline_id: uuid.UUID, paylo
         write_mode=write_mode,
         delete_strategy=delete_strategy,
         primary_key_columns=merged["primary_key_columns"],
+        unverified_key=unverified_key,
         # A strategy edit away from INCREMENTAL with a cap still set is refused, as a cap set
         # on another strategy is.
         max_rows_per_run=patch.get("max_rows_per_run", row.max_rows_per_run),
@@ -886,6 +952,7 @@ def update_pipeline(db: Session, actor: Principal, pipeline_id: uuid.UUID, paylo
     try:
         validate_capabilities(spec, src, dst)
         validate_row_cap(spec, src)
+        validate_key_acceptance(spec, src)
     except PipelineConfigError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
@@ -910,6 +977,7 @@ def update_pipeline(db: Session, actor: Principal, pipeline_id: uuid.UUID, paylo
         row.schedule_since = database_now(db)
     row.schedule_type = schedule_type
     row.primary_key_columns = merged["primary_key_columns"]
+    row.unverified_key = unverified_key
     row.read_config = merged["read_config"]
     row.type_change = type_change
     row.lineage_columns = lineage
@@ -937,7 +1005,7 @@ def update_pipeline(db: Session, actor: Principal, pipeline_id: uuid.UUID, paylo
     with conflict(db, "A pipeline with this name already exists"):
         db.commit()
     db.refresh(row)
-    return _one(db, row)
+    return _one(db, row), key_given
 
 
 _ACTIVE, _PAUSED, _DISABLED = PipelineStatus.ACTIVE, PipelineStatus.PAUSED, PipelineStatus.DISABLED

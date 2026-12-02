@@ -314,12 +314,31 @@ export interface CatalogOptions {
   run_timeout_default_seconds: number
 }
 
+export interface UniqueKey {
+  columns: string[]
+  primary: boolean
+}
+
+// A key somebody accepted though the source can't prove it unique (#580).
+export interface AcceptedKey {
+  kind: 'NO_SOURCE_KEY' | 'REPLACES_SOURCE_KEY'
+  columns: string[]
+  by: string
+  at: string
+}
+
 export interface StreamSchema {
   stream: string
   columns: Record<string, string>
   not_null: string[]
   // The source's own PRIMARY KEY, in key order; empty when it has none.
   primary_key: string[]
+  // The keys the source vouches for, the primary key first (#580): a pipeline key holding one of
+  // them whole needs nobody's acceptance. Empty for a table with none and for a view; absent or
+  // null for a source that declares no keys (a folder of files), where nothing is checked.
+  unique_keys?: UniqueKey[] | null
+  // A view of a source that declares keys: no key of it can be checked (#581).
+  view?: boolean
   // The only columns an INCREMENTAL read can follow; absent or null: any column.
   cursor_columns?: string[] | null
   // The read settings the columns were read with, defaults and what the source worked out
@@ -388,6 +407,8 @@ export interface Pipeline {
   write_mode: string
   delete_strategy: string
   primary_key_columns: string[]
+  // Set while the key is one somebody accepted unproved; null or absent otherwise.
+  unverified_key?: AcceptedKey | null
   read_config: Record<string, unknown> | null
   target_config?: Record<string, string> | null
   schedule_type: string
@@ -606,6 +627,9 @@ export interface PipelineCreate {
   write_mode: string
   delete_strategy: string
   primary_key_columns: string[]
+  // The user accepts a key the source can't prove unique (lib/key.ts).
+  // null, on an edit: the stored acceptance is withdrawn (the table now declares the key).
+  accept_unverified_key?: 'NO_SOURCE_KEY' | 'REPLACES_SOURCE_KEY' | null
   read_config?: Record<string, unknown> | null
   target_config?: Record<string, string> | null
   type_change?: string

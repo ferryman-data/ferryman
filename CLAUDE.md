@@ -96,6 +96,7 @@ It is built for data teams loading a warehouse: weigh features and connectors ag
 ### Invariants across the engine, API and SPA
 
 - Every write dedups on the pipeline's primary key, so a retry never duplicates a row. Delivery is at-least-once.
+- A key the source can't prove unique is never taken silently: someone accepts it, in place of a key the table declares only with `pipelines:override_key`, and its run stops on two rows with one key.
 - A run's writes are fenced on its `claim_token`. Its terminal status, the alert it raises (`record_run_finished`) and the restart it clears commit in one transaction.
 - `PipelineConfigError` means `CONFIG_ERROR`: terminal, never retried. Any other failure is FAILED and retried.
 - A deployment is one organization. The tenant comes from the API key or the signed-in user, read on every request. Never from a request's body, path, query or header.
@@ -119,6 +120,7 @@ It is built for data teams loading a warehouse: weigh features and connectors ag
   - the refusal codes in `api/sso.py` and their words in `web/src/lib/sso.ts`;
   - `BaseSource.cdc_prerequisites` and `cdc_prerequisite_problems()`;
   - `schemas.NewPassword` and `web/src/lib/password.ts:MIN_PASSWORD`;
+  - `connectors/validation.py`'s unverified-key rule (`_require_accepted_key`, `declared_keys`) and `web/src/lib/key.ts:unverifiedKey`;
   - `api/pipelines.py:MIN_INTERVAL_SECONDS` and `web/src/lib/schedule.ts:toSeconds`' default floor;
   - `api/pipelines.py:_TimeOfDayConfig` and `MAX_TIMES`, `scheduler/times.py:DAYS`, and `web/src/lib/schedule.ts`'s `DAYS`, `MAX_TIMES`, `timedProblem` and `buildScheduleConfig`;
   - `schemas.MaxRetries`/`RetryDelay`, `pipelines._check_retries` and the retry constants in `web/src/lib/schedule.ts`;

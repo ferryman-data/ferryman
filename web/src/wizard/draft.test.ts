@@ -17,6 +17,7 @@ const draft: WizardDraft = {
   typeChange: 'REBUILD',
   lineage: ['run_id'],
   primaryKey: ['id'],
+  keyOwn: false,
   leftOut: ['secret'],
   scheduleType: 'FIXED_INTERVAL',
   intervalSeconds: 900,

@@ -207,6 +207,12 @@ def test_a_pipeline_s_own_settings_are_written(api, deployment):
     assert refunds["acknowledged_data_loss"] == [LOSS]
 
 
+def test_an_accepted_key_is_written_as_its_kind(api, deployment, client):
+    _pipeline(client, "late_orders", deployment["crm"], deployment["warehouse"], accept_unverified_key="NO_SOURCE_KEY")
+    # Which acceptance it is, without who and when.
+    assert _by_name(documents(api), "Pipeline")["late_orders"].spec["accept_unverified_key"] == "NO_SOURCE_KEY"
+
+
 def test_a_team_that_no_longer_exists_is_left_out(api, deployment, api_engine):
     gone = str(uuid.uuid4())
     with Session(api_engine) as session:

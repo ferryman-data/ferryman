@@ -36,6 +36,7 @@ import { writesToText } from '../lib/target'
 import { useNow } from '../lib/useNow'
 import { usePolling } from '../lib/usePolling'
 import { behaviorTagClass } from '../lib/behaviorTags'
+import { unverifiedReason } from '../lib/key'
 import { lineageNames } from '../lib/lineage'
 import ErrorText from '../components/ErrorText'
 import { describeTargetOptions } from '../lib/targetOptions'
@@ -442,6 +443,17 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
                   ))}
                 </dd>
               </div>
+              {pipeline.unverified_key && (
+                <div>
+                  <dt>Key not verified</dt>
+                  <dd>
+                    <span className="muted small">
+                      {unverifiedReason(pipeline.unverified_key.kind)}: rows that share it are merged.
+                      Accepted by {pipeline.unverified_key.by}, {shortWhen(pipeline.unverified_key.at)}
+                    </span>
+                  </dd>
+                </div>
+              )}
               {cursor && (
                 <div>
                   <dt>Cursor</dt>

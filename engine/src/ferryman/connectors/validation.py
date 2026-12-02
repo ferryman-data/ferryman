@@ -3,7 +3,7 @@ from typing import cast
 import jsonschema
 
 from ferryman.connectors.base import DELETED_AT, LINEAGE_COLUMNS, BaseDestination, BaseSource, SourceSchema
-from ferryman.enums import CHANGE_READS, DeleteStrategy, ReadStrategy, WriteMode
+from ferryman.enums import CHANGE_READS, DeleteStrategy, ReadStrategy, UnverifiedKey, WriteMode
 from ferryman.errors import PipelineConfigError
 
 CONNECTION_ROLES = ("source", "destination")
@@ -391,6 +391,55 @@ def validate_capabilities(
             )
 
 
+def accepted_key(pipeline) -> dict | None:
+    # The pipeline's record that somebody accepted its key unproved (#580), while it still covers
+    # the key: {"kind", "columns", "by", "at"}. Accepted for those columns alone, so another key
+    # is one nobody has accepted.
+    record = getattr(pipeline, "unverified_key", None)
+    if not record or sorted(record.get("columns") or []) != sorted(pipeline.primary_key_columns):
+        return None
+    return record
+
+
+def validate_key_acceptance(pipeline, source: BaseSource | type[BaseSource]) -> None:
+    # What an accepted key can't be used with, from the pipeline's settings alone: checked by the
+    # API on create, edit and pre-flight and by every run before it connects.
+    if accepted_key(pipeline) is None:
+        return
+    if not source.declares_keys:
+        raise PipelineConfigError(
+            f"{source.display_name or source.name} declares no keys to check a pipeline's key against, "
+            f"so there is no unverified key to accept"
+        )
+    if pipeline.read_strategy in CHANGE_READS:
+        # A delete event carries only the key the table declares, so a key outside it stages
+        # deletes that match no row; and a change read has no moment when two rows with one key
+        # are seen together.
+        raise PipelineConfigError(
+            f"{pipeline.read_strategy.value} needs a key the source table declares; a key accepted without "
+            f"that proof can be read only with FULL_LOAD or INCREMENTAL"
+        )
+    if getattr(pipeline, "max_rows_per_run", None):
+        # A capped read carries on strictly after the last row's (cursor, key): of two rows that
+        # share both, the second is past the cap in one run and behind the position in the next,
+        # so it would be skipped for good and never seen beside the first.
+        raise PipelineConfigError(
+            "Rows per run needs a key the source table declares: with a key accepted without that proof, "
+            "two rows that share it could fall either side of a run's end, and the second would never be read. "
+            "Leave Rows per run empty"
+        )
+
+
+def declared_keys(source: BaseSource, schema: SourceSchema, stream: str) -> list[list[str]] | None:
+    # The keys of the stream that identify one row and that the source vouches for: its unique
+    # keys whose columns are all NOT NULL (a unique index over a nullable column admits any
+    # number of NULLs), the primary key first. None for what isn't a table (a view).
+    keys = source.unique_keys(stream)
+    if keys is None:
+        return None
+    return [key for key in keys if all(c in schema.not_null for c in key)]
+
+
 def validate_source_primary_key(pipeline, source: BaseSource, schema: SourceSchema) -> None:
     # Runs after connect()/discover() (unlike validate_capabilities) because it needs the
     # live source. Still pre-flight: no staging table or data yet. Raises
@@ -402,19 +451,22 @@ def validate_source_primary_key(pipeline, source: BaseSource, schema: SourceSche
             f"primary_key_columns {missing} do not exist in source {pipeline.stream} "
             f"(columns: {sorted(schema.columns)})"
         )
-    # None => can't structurally verify (view/foreign table); trust the config.
+    # None => can't structurally verify (a view, or a source that declares no keys).
     unique = source.has_unique_key(pipeline.stream, pk)
-    if unique is False:
+    # A unique index over nullable columns admits any number of NULLs, so it doesn't prove
+    # uniqueness, and the final table's primary key can't store NULL. Views report every
+    # column nullable.
+    nullable = [c for c in pk if c not in schema.not_null]
+    if source.declares_keys:
+        if unique is not True or nullable:
+            _require_accepted_key(pipeline, source, schema, unique, nullable)
+    elif unique is False:
         raise PipelineConfigError(
             f"Source {pipeline.stream} has no unique key covering primary_key_columns "
             f"{pk}; dedup-on-PK would silently collapse distinct rows. Declare a "
             f"PRIMARY KEY/UNIQUE constraint or correct primary_key_columns."
         )
-    # A unique index over nullable columns admits any number of NULLs, so it doesn't prove
-    # uniqueness, and the final table's primary key can't store NULL. Only checked where
-    # uniqueness was verified: views report every column nullable.
-    nullable = [c for c in pk if c not in schema.not_null]
-    if unique is True and nullable:
+    elif unique is True and nullable:
         raise PipelineConfigError(
             f"primary_key_columns {nullable} of {pipeline.stream} allow NULL; a unique "
             f"index there does not make the key unique, and the destination primary key "
@@ -439,6 +491,38 @@ def validate_source_primary_key(pipeline, source: BaseSource, schema: SourceSche
             f"CHANGE_TRACKING primary_key_columns {pk} must be columns of the primary key of "
             f"{pipeline.stream} ({', '.join(key)}): change tracking reports a deleted row by that "
             f"key alone, so deletes could not be applied. Use the table's primary key."
+        )
+
+
+def _require_accepted_key(pipeline, source: BaseSource, schema: SourceSchema, unique: bool | None, nullable) -> None:
+    # A key the source can't prove unique (#580) runs only once somebody accepted it, and in place
+    # of a key the table declares only when that person held pipelines:override_key (the API
+    # records which, UnverifiedKey). The run then fails on two rows with one key (worker/seen_keys).
+    pk = pipeline.primary_key_columns
+    if unique is None:
+        why = "it is a view, which declares no key"
+    elif unique:
+        why = f"{nullable} allow NULL, and a unique index admits any number of NULLs"
+    else:
+        why = "no PRIMARY KEY or UNIQUE constraint covers them"
+    if pipeline.read_strategy in CHANGE_READS:
+        raise PipelineConfigError(
+            f"{pipeline.read_strategy.value} needs a key {pipeline.stream} declares, and primary_key_columns {pk} "
+            f"are not one: {why}. Use a key the table declares, or read it with FULL_LOAD or INCREMENTAL."
+        )
+    accepted = accepted_key(pipeline)
+    if accepted is None:
+        raise PipelineConfigError(
+            f"Ferryman can't check that primary_key_columns {pk} identify one row of {pipeline.stream}: {why}. "
+            f"Rows that share a key would be merged into one. Accept the unverified key in the pipeline's "
+            f"settings, or use a key the table declares."
+        )
+    declared = declared_keys(source, schema, pipeline.stream)
+    if declared and accepted.get("kind") != UnverifiedKey.REPLACES_SOURCE_KEY.value:
+        raise PipelineConfigError(
+            f"{pipeline.stream} declares a key ({', '.join(declared[0])}), and primary_key_columns {pk} are not "
+            f"one it can vouch for: {why}. Using them in its place needs the pipelines:override_key permission: "
+            f"someone who holds it must accept the key in the pipeline's settings."
         )
 
 

@@ -19,6 +19,7 @@ CATALOG = {
     "pipelines:update",
     "pipelines:operate",
     "pipelines:delete",
+    "pipelines:override_key",
     "jobs:view",
     "jobs:create",
     "jobs:update",

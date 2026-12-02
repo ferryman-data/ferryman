@@ -767,6 +767,27 @@ def test_has_unique_key(mssql_config):
         assert src.has_unique_key("pk_t", ["id", "region"]) is True  # subset covers
         assert src.has_unique_key("no_pk_t", ["id"]) is False
         assert src.has_unique_key("missing", ["id"]) is None
+        assert src.unique_keys("pk_t") == [["id"]]
+        assert src.unique_keys("no_pk_t") == []
+        assert src.unique_keys("missing") is None
+    finally:
+        src.close()
+
+
+def test_unique_keys_lists_each_key_in_its_own_column_order_primary_first(mssql_config):
+    _mssql_exec(
+        mssql_config,
+        "DROP VIEW IF EXISTS dbo.uk_v",
+        "DROP TABLE IF EXISTS dbo.uk_t",
+        "CREATE TABLE dbo.uk_t (number int NOT NULL, region nvarchar(10) NOT NULL, id int NOT NULL, "
+        "CONSTRAINT a_first_by_name UNIQUE (region, number), CONSTRAINT z_pk PRIMARY KEY (id))",
+        "CREATE VIEW dbo.uk_v AS SELECT id, region FROM dbo.uk_t",
+    )
+    src = AzureSqlSource()
+    src.connect(mssql_config)
+    try:
+        assert src.unique_keys("uk_t") == [["id"], ["region", "number"]]
+        assert src.unique_keys("uk_v") is None
     finally:
         src.close()
 

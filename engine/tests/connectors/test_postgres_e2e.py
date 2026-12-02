@@ -1157,7 +1157,7 @@ def test_untrustworthy_unique_keys_are_config_errors_end_to_end(pg_config, sessi
         cur.execute("CREATE TABLE src.nul (id int UNIQUE, name text)")
         cur.execute("INSERT INTO src.nul VALUES (NULL, 'a'), (NULL, 'b'), (1, 'c')")
     src.close()
-    for stream, expected in (("dup", "no unique key"), ("nul", "allow NULL")):
+    for stream, expected in (("dup", "no PRIMARY KEY or UNIQUE constraint covers them"), ("nul", "allow NULL")):
         run = _pipeline(session, tenant, pg_config, ReadStrategy.FULL_LOAD, f"pk-{stream}", stream=stream)
         assert expected in run(expect=RunStatus.CONFIG_ERROR).error_message
 

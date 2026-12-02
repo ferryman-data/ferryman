@@ -19,6 +19,8 @@ export type WizardDraft = {
   // The lineage columns chosen (#451).
   lineage: string[]
   primaryKey: string[]
+  // The key is columns the user ticked in place of a key the table declares (#580).
+  keyOwn: boolean
   // The columns the user unticked: the pipeline copies the rest.
   leftOut: string[]
   scheduleType: string
@@ -60,6 +62,7 @@ const KINDS: Record<keyof WizardDraft, DraftKind> = {
   typeChange: 'string',
   lineage: 'strings',
   primaryKey: 'strings',
+  keyOwn: 'boolean',
   leftOut: 'strings',
   scheduleType: 'string',
   intervalSeconds: 'number',

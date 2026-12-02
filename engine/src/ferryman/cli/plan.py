@@ -28,6 +28,7 @@ _BEHAVIOR = (
     "write_mode",
     "delete_strategy",
     "primary_key_columns",
+    "accept_unverified_key",
     "read_config",
     "type_change",
     "lineage_columns",

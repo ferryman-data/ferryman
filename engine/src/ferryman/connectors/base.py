@@ -425,10 +425,26 @@ class BaseSource(ABC):
         # The folders directly under `under` ("" for the top) whose names start with `search`.
         raise PipelineConfigError(f"{self.display_name or self.name} lists its streams whole")
 
-    def has_unique_key(self, stream: str, columns: list[str]) -> bool | None:
-        # True: a declared unique key proves `columns` is unique at the source.
-        # False: definitely no covering unique key. None: can't determine (default).
+    # Whether its tables declare their keys (a relational database): a pipeline key it can't
+    # prove unique is then one somebody must accept (validation.validate_source_primary_key,
+    # #580), and a run on such a key fails on two rows with one key. False for a source whose
+    # rows have no declared key to hold a choice against (a folder of files).
+    declares_keys: bool = False
+
+    def unique_keys(self, stream: str) -> list[list[str]] | None:
+        # The stream's unique keys as the source declares them, each its columns in key order,
+        # the primary key first: whole-column ones a duplicate can't get past (never a partial,
+        # expression, disabled or invalid index). None: not a table (a view), so nothing can be
+        # proved of it, or the source can't say (default).
         return None
+
+    def has_unique_key(self, stream: str, columns: list[str]) -> bool | None:
+        # True: a declared unique key proves `columns` is unique at the source: one on a subset
+        # of them does. False: definitely no covering unique key. None: can't determine.
+        keys = self.unique_keys(stream)
+        if keys is None:
+            return None
+        return any(set(key) <= set(columns) for key in keys)
 
     def replica_identity_columns(self, stream: str) -> set[str] | None:
         # The columns a CDC DELETE event identifies its row by. None: can't determine, or

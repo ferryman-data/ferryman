@@ -56,7 +56,7 @@ import TargetFields from './TargetFields'
 // No source picked yet: one array, so the effect that reads it doesn't run on every render.
 const NO_STRATEGIES: string[] = []
 // Several tables are judged one by one in the review, so nothing is ruled out for all of them.
-const ANY_TABLE = { noCdc: false, noIncremental: false }
+const ANY_TABLE = { noCdc: false, noIncremental: false, unverifiedKey: false }
 
 const STEPS = ['Route', 'Behavior', 'Schedule', 'Review & create']
 
