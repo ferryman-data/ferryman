@@ -233,13 +233,13 @@ export function givenValues(
   parameters: JobParameter[],
   texts: Record<string, string>,
 ): Record<string, string | null> | undefined {
-  const given: Record<string, string | null> = {}
-  for (const parameter of parameters) {
-    if (!Object.hasOwn(texts, parameter.name)) continue
-    const value = parameterValue(texts[parameter.name])
-    if (value !== parameter.default) given[parameter.name] = value
-  }
-  return Object.keys(given).length > 0 ? given : undefined
+  // From entries, never by assignment: a parameter may be named __proto__, which assigned to
+  // an object sets nothing.
+  const given = parameters
+    .filter((parameter) => Object.hasOwn(texts, parameter.name))
+    .map((parameter) => [parameter.name, parameterValue(texts[parameter.name])] as const)
+    .filter(([name, value]) => value !== parameters.find((p) => p.name === name)?.default)
+  return given.length > 0 ? Object.fromEntries(given) : undefined
 }
 
 // What a SQL step's text can name, by where it comes from (parameters.py: RUN_FIELDS,
@@ -276,7 +276,8 @@ export interface NamedValues {
 
 // Everything the SQL step at `index` can name, each as it is written in the text: the run's own
 // values, the job's parameters, and what each step that finishes before it produced. A step is
-// named by its name, so one that shares its name with another can't be.
+// named by its name, so one that shares its name with another can't be, nor one whose name holds
+// what ends the name (") or the reference (}}), as the engine reads them (parameters.py: _STEP).
 export function namedValues(
   steps: { kind: string; name: string; with_previous?: boolean }[],
   index: number,
@@ -306,6 +307,12 @@ export function namedValues(
       groups.push({
         heading,
         none: "Another step has the same name, so this one's values can't be used.",
+        values: [],
+      })
+    else if (step.name.includes('"') || step.name.includes('}}'))
+      groups.push({
+        heading,
+        none: `Its name has a " or }} in it, so its values can't be used. ${pipeline ? 'Rename the pipeline' : 'Rename the step'} to use them.`,
         values: [],
       })
     else

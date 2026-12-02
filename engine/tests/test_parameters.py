@@ -141,6 +141,11 @@ def test_a_value_has_one_text(kind, raw, text):
         (ParameterType.INTEGER, 2**63, "64-bit"),
         (ParameterType.NUMBER, "NaN", "must be a number"),
         (ParameterType.NUMBER, "1.00000000001", "digits"),
+        # Refused by its exponent, never written out to be counted.
+        (ParameterType.NUMBER, "1e1000000", "digits"),
+        (ParameterType.NUMBER, "0e1000000", "digits"),
+        (ParameterType.NUMBER, "1e-1000000", "digits"),
+        (ParameterType.NUMBER, "1" + "0" * 28, "digits"),
         (ParameterType.NUMBER, "1; DROP", "must be a number"),
         (ParameterType.DATE, "30/11/2026", "2026-01-31"),
         (ParameterType.DATE, 20261130, "2026-01-31"),

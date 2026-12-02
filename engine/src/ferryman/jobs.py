@@ -314,7 +314,9 @@ def advance(session: Session, run_id: uuid.UUID, waiting_alert_seconds: int = 0)
                 position,
                 step=(failed or [ended[0][0]])[0],
                 came_to=came_to,
-                outputs=_with(run, produced),
+                # With what the steps beside the one that ended it produced: a retry leaves those
+                # out, and the SQL steps after them name their values.
+                outputs=_with(run, produced | _produced_beside(session, run, group)),
             )
             return
         # What the group's steps produced, kept before the next group's SQL steps are queued in
@@ -337,6 +339,25 @@ def advance(session: Session, run_id: uuid.UUID, waiting_alert_seconds: int = 0)
 
 def _with(run: JobRun, produced: dict[str, dict]) -> dict | None:
     return {**(run.outputs or {}), **produced} or None
+
+
+def _produced_beside(session: Session, run: JobRun, group) -> dict[str, dict]:
+    # What the steps of the group a job run ends at had produced: those that succeeded with
+    # nothing more owed, which are the ones its retry leaves out (api/jobs._finished_beside).
+    # Never a step the run itself left out: its values are the ones the run took over.
+    beside = {}
+    for index in group:
+        step = run.steps[index]
+        if index in (run.skipped or ()):
+            continue
+        if step["kind"] == JobStepKind.SQL.value:
+            done = getattr(_latest_sql_run(session, run.id, index), "status", None) == RunStatus.SUCCEEDED
+        else:
+            last = _latest_pipeline_run(session, run.id, uuid.UUID(step["pipeline_id"]))
+            done = last is not None and last.status == RunStatus.SUCCEEDED and not left_more(last)
+        if done:
+            beside[str(index)] = _produced(session, run, index, step)
+    return beside
 
 
 def _sum(values: list) -> int | None:
@@ -782,10 +803,10 @@ def cancel_run(session: Session, run_id: uuid.UUID, reason: str, hold_seconds: f
     run = _locked(session, run_id, wait=True)
     if run is None:
         return False
-    _cancel_steps(
-        session, run, group_at(run.steps, run.position) if run.position < len(run.steps) else (), reason, hold_seconds
-    )
-    return _finish(session, run, _Ended(JobRunStatus.CANCELED, reason), run.position)
+    group = group_at(run.steps, run.position) if run.position < len(run.steps) else ()
+    _cancel_steps(session, run, group, reason, hold_seconds)
+    outputs = _with(run, _produced_beside(session, run, group))
+    return _finish(session, run, _Ended(JobRunStatus.CANCELED, reason), run.position, outputs=outputs)
 
 
 def _cancel_steps(

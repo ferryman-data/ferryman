@@ -206,14 +206,16 @@ def canonical(kind: ParameterType, raw: object) -> str | None:
                 raise ValueError("must be a number") from None
             if not number.is_finite():
                 raise ValueError("must be a number")
-            text = format(number, "f")
-            whole_part, _, decimals = text.lstrip("-").partition(".")
-            if len(whole_part) > _NUMBER_WHOLE_DIGITS or len(decimals) > _NUMBER_DECIMALS:
+            # Judged from the exponent, before the digits are written out: 1e1000000 is nine
+            # characters and a million digits.
+            exponent = number.as_tuple().exponent
+            assert isinstance(exponent, int)
+            if number.adjusted() >= _NUMBER_WHOLE_DIGITS or -exponent > _NUMBER_DECIMALS:
                 raise ValueError(
                     f"has more than {_NUMBER_WHOLE_DIGITS} digits before the decimal point "
                     f"or {_NUMBER_DECIMALS} after it"
                 )
-            return text
+            return format(number, "f")
         case ParameterType.DATE:
             if not isinstance(raw, str):
                 raise ValueError("must be a date written as 2026-01-31")

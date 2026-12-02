@@ -264,6 +264,13 @@ describe("a job's parameters", () => {
     expect(givenValues([day, limit], { day: '2026-02-01', limit: ' ' })).toEqual({ day: '2026-02-01' })
     expect(givenValues([day, limit], { day: '', limit: '5' })).toEqual({ day: null, limit: '5' })
   })
+
+  it('gives a run the value of a parameter named __proto__', () => {
+    const proto = { name: '__proto__', type: 'TEXT', default: null }
+    const texts = Object.fromEntries([['__proto__', 'x']])
+    const given = givenValues([proto], texts)
+    expect(JSON.stringify(given)).toBe('{"__proto__":"x"}')
+  })
 })
 
 describe('what a SQL step can name', () => {
@@ -308,6 +315,17 @@ describe('what a SQL step can name', () => {
     const first = namedValues([{ kind: 'SQL', name: 'only' }], 0, [])
     expect(first[1].none).toMatch(/None yet/)
     expect(first[2]).toMatchObject({ heading: 'Earlier steps', values: [] })
+  })
+
+  it('offers no value of a step whose name a reference could not hold', () => {
+    const named = [
+      { kind: 'PIPELINE', name: 'say "hi"' },
+      { kind: 'SQL', name: 'a }} b' },
+      { kind: 'SQL', name: 'last' },
+    ]
+    const groups = namedValues(named, 2, [])
+    expect(groups[2]).toMatchObject({ values: [], none: expect.stringMatching(/Rename the pipeline/) })
+    expect(groups[3]).toMatchObject({ values: [], none: expect.stringMatching(/Rename the step/) })
   })
 
   it('offers no value of a step that shares its name, or has none yet', () => {

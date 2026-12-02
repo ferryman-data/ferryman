@@ -1469,6 +1469,8 @@ def test_a_run_from_before_values_were_kept_is_not_retried_past_a_step_whose_val
             attempt.status = RunStatus.SUCCEEDED
         row.position, row.status = 1, JobRunStatus.FAILED
         s.commit()
+    # What the run says of itself is what a retry would answer.
+    assert client.get(f"/job-runs/{run['id']}").json()["can_retry"] is False
     r = client.post(f"/job-runs/{run['id']}/retry")
     assert r.status_code == 409
     assert "which this run would not run" in r.json()["detail"]

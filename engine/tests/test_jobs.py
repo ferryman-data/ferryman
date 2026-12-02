@@ -1139,6 +1139,33 @@ def test_a_job_run_keeps_what_each_finished_step_produced(session, tenant, two, 
     }
 
 
+def test_a_job_run_that_fails_keeps_what_the_steps_beside_the_failed_one_produced(session, tenant, two, dest_config):
+    orders, customers = two
+    job = make_job(session, tenant, [orders, customers, sql_step(dest_config)], beside={1, 2})
+    run = advance(session, start(session, job))
+    done = runs_of(session, customers)[0]
+    done.records_extracted = done.records_written = 4
+    end(session, done, RunStatus.SUCCEEDED)
+    end(session, runs_of(session, orders)[0], RunStatus.FAILED, "boom")
+    # Still going beside them: the run ends once it has, and it produced nothing.
+    end(session, sql_runs(session, run)[0], RunStatus.CANCELED)
+    advance(session, run)
+
+    assert run.status == JobRunStatus.FAILED
+    assert list(run.outputs) == ["1"]
+    assert run.outputs["1"]["rows_written"] == 4
+
+
+def test_a_canceled_job_run_keeps_what_the_finished_steps_of_its_group_produced(session, tenant, two):
+    orders, _ = two
+    run = advance(session, start(session, make_job(session, tenant, two, beside={1})))
+    end(session, runs_of(session, orders)[0], RunStatus.SUCCEEDED)
+    assert jobs.cancel_run(session, run.id, "Canceled by Ada", hold_seconds=None) is True
+    session.commit()
+    session.refresh(run)
+    assert list(run.outputs) == ["0"]
+
+
 def test_a_run_is_queued_with_the_jobs_parameters_at_their_defaults(session, tenant, dest_config):
     job = make_job(session, tenant, [sql_step(dest_config)])
     job.parameters = [

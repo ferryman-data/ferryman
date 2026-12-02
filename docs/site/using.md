@@ -217,7 +217,7 @@ There are three kinds.
 
 - **The run's own:** `{{ run.id }}` (text), `{{ run.scheduled_for }}` (the time the schedule set for it; NULL for a run started by hand) and `{{ run.started_at }}` (when the run was queued). Both times are a date and time.
 - **The job's parameters:** `{{ params.name }}`, defined on the job's form under **Parameters**, each with a name, a type and a default. A job holds up to 20.
-- **What an earlier step produced:** `{{ steps["Step name"].value }}`, by the step's name: a pipeline's name, or the name you gave a SQL step.
+- **What an earlier step produced:** `{{ steps["Step name"].value }}`, by the step's name: a pipeline's name, or the name you gave a SQL step. A step whose name is shared with another step, or has a `"` or `}}` in it, can't be named this way: rename it first.
   - A pipeline step has `rows_read`, `rows_written`, `rows_inserted`, `rows_updated` and `rows_deleted` (whole numbers), `started_at` and `completed_at` (date and time), and `watermark_before` and `watermark_after` (text): where an `INCREMENTAL` read began and ended. A count the destination didn't report, and a watermark of a pipeline that has none, is NULL. A watermark is text whatever its column's type: cast it in your SQL. When a step took several runs, as a pipeline with **Rows per run** does, the counts are their sum and the times and watermarks span them all.
   - A SQL step has `rows_affected`, `started_at` and `completed_at`.
   - The step must have finished before yours starts: one above it, never one it runs beside. Two steps with one name can't be told apart, so neither can be named.

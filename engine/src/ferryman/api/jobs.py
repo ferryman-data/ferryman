@@ -672,9 +672,30 @@ def _retry_problem(db: Session, run: JobRun, latest: dict | None = None) -> str 
     newest = (latest if latest is not None else _latest_runs(db, [run.job_id])).get(run.job_id)
     if newest is None or newest.id != run.id:
         return "The job has run since. Run it from a step instead."
-    if not _same_shape(run.steps, jobs.snapshot(db, run.job_id)):
+    steps = jobs.snapshot(db, run.job_id)
+    if not _same_shape(run.steps, steps):
         return "The job's steps have changed since this run. Run it from a step instead."
-    return None
+    # What its SQL steps name must still be there to give (#582): the same checks as a run asked
+    # for from a step, so a run said to be retryable is one a retry takes.
+    job = db.get(Job, run.job_id)
+    try:
+        parameters.check(steps, parameters.definitions(job.parameters if job is not None else None))
+    except parameters.ParameterProblem as exc:
+        return str(exc)
+    skipped, outputs = _taken_over(db, run)
+    return _skipped_source(steps, run.position, skipped, outputs)
+
+
+def _taken_over(db: Session, run: JobRun) -> tuple[set[int], dict]:
+    # What a retry takes from the run it retries: the steps it leaves out, and what they and the
+    # steps before them produced there.
+    skipped = _finished_beside(db, run.tenant_id, run)
+    outputs = {
+        index: produced
+        for index, produced in (run.outputs or {}).items()
+        if int(index) < run.position or int(index) in skipped
+    }
+    return skipped, outputs
 
 
 def _run_places(db: Session, tenant_id: uuid.UUID, runs: Sequence[JobRun]) -> dict:
@@ -887,19 +908,9 @@ def retry_run(db: Session, actor: Principal, run_id: uuid.UUID) -> dict:
     problem = _retry_problem(db, run)
     if problem is not None:
         raise HTTPException(status_code=409, detail=problem)
-    steps = jobs.snapshot(db, row.id)
-    _check_parameters(steps, row.parameters, status_code=409)
-    skipped = _finished_beside(db, actor.tenant_id, run)
     # The retry has the values the run it retries had (#582): what the steps it leaves out
     # produced there, and each parameter the job still defines with that type, at that run's value.
-    outputs = {
-        index: produced
-        for index, produced in (run.outputs or {}).items()
-        if int(index) < run.position or int(index) in skipped
-    }
-    problem = _skipped_source(steps, run.position, skipped, outputs)
-    if problem is not None:
-        raise HTTPException(status_code=409, detail=problem)
+    skipped, outputs = _taken_over(db, run)
     defined = parameters.definitions(row.parameters)
     had = {
         name: value["value"]
