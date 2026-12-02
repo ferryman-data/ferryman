@@ -1244,3 +1244,8 @@ From the maintainer's review of Jobs at 0.52.0: no picture of a job's flow, litt
 - **The acceptance is not kept in the draft.** A reload asks again: it is a statement about columns the person is looking at, and the draft restores choices before the columns are read.
 - **Change reads are hidden with the reason** while the key is unverified, as every other invalid combination is.
 - **The pipeline's page says who accepted the key and when**, under Columns, and the audit log's Details say it in words.
+- **Review, the same day (Copilot, PR 586).** Four findings changed the forms:
+  - **The acceptance is for one key of one table** (`keyMarkOf`). The mark held only the kind and the columns, so a key accepted on one view was already accepted on the next view chosen with the same column names.
+  - **`unverifiedKey` takes the schema's `not_null`.** A declared key with a nullable column ticked beside it passed in the forms and was refused by pre-flight, with no switch to accept it.
+  - **The edit form withdraws a stored acceptance the table now proves** (`keyProven` sends an explicit null). Kept, it went on refusing the change reads the form had begun to offer.
+  - **Rows per run is hidden with its reason** while the key is unverified, as change reads are, and a cap typed before the key was chosen is not sent (the engine's rule and why: `engine-data.md`).

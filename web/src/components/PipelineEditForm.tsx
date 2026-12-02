@@ -35,6 +35,8 @@ import {
   CHANGE_READ_NEEDS_KEY,
   MERGE_WARNING,
   OVERRIDE_KEY,
+  keyMarkOf,
+  ROW_CAP_NEEDS_KEY,
   sameKey,
   unverifiedKey,
   unverifiedTitle,
@@ -69,6 +71,7 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   // declares none. And whether the table is a view, of which no key can be checked.
   const [uniqueKeys, setUniqueKeys] = useState<UniqueKey[] | null>(null)
   const [isView, setIsView] = useState(false)
+  const [notNull, setNotNull] = useState<string[]>([])
   // As in the wizard: the only columns the source can follow, null for any; with one, it is the cursor.
   const [cursorColumns, setCursorColumns] = useState<string[] | null>(null)
   // The table can't be read by CDC though its source can (a folder that isn't a Delta table).
@@ -140,6 +143,7 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
         setSourceKey(s.primary_key)
         setUniqueKeys(s.unique_keys ?? null)
         setIsView(s.view ?? false)
+        setNotNull(s.not_null)
         setCursorColumns(s.cursor_columns ?? null)
         setNoCdc(s.cdc === false)
         setSchemaKnown(true)
@@ -266,11 +270,14 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   const keyDiffers = uniqueKeys === null && sourceKey.length > 0 && !keyLocked
   // A key the source can't prove unique is saved only once accepted: the pipeline's own record
   // covers the key it was given for, and any other is accepted here.
-  const keyKind = schemaKnown ? unverifiedKey(primaryKey, uniqueKeys) : null
+  const keyKind = schemaKnown ? unverifiedKey(primaryKey, uniqueKeys, notNull) : null
   const stored = pipeline.unverified_key ?? null
   const keyStands =
     stored !== null && keyKind !== null && stored.kind === keyKind && sameKey(stored.columns, primaryKey)
-  const keyMark = `${keyKind}:${JSON.stringify([...primaryKey].sort())}`
+  // The table has since declared the key the pipeline's acceptance was given for: the record is
+  // withdrawn with this save, or it would go on refusing the change reads the form now offers.
+  const keyProven = schemaKnown && keyKind === null && stored !== null && sameKey(stored.columns, primaryKey)
+  const keyMark = keyMarkOf(keyKind, primaryKey, [])
   const [keyAcceptedFor, setKeyAcceptedFor] = useState<string | null>(null)
   const keyAccepted = keyKind !== null && keyAcceptedFor === keyMark
   const keyNeedsRole = keyKind === 'REPLACES_SOURCE_KEY' && !keyStands && !mayOverride
@@ -363,6 +370,7 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
         primary_key_columns: primaryKey,
         // Only an acceptance given here: the pipeline's own stays with its key, and goes with it.
         ...(keyKind !== null && !keyStands && { accept_unverified_key: keyKind }),
+        ...(keyProven && { accept_unverified_key: null }),
         schedule_type: scheduleType,
         schedule_config: buildScheduleConfig(scheduleType, {
           intervalSeconds,
@@ -373,7 +381,7 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
         // null puts the pipeline back on the deployment's default.
         run_timeout_seconds: runTimeoutSeconds,
         // Cleared with a change to a strategy it doesn't apply to, which the server refuses it on.
-        max_rows_per_run: readStrategy === 'INCREMENTAL' ? maxRowsPerRun : null,
+        max_rows_per_run: readStrategy === 'INCREMENTAL' && keyKind === null ? maxRowsPerRun : null,
         max_retries: maxRetries,
         retry_delay_seconds: retryDelaySeconds,
       })
@@ -471,6 +479,7 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
             onCursor={setCursorColumn}
             maxRowsPerRun={maxRowsPerRun}
             onMaxRowsPerRun={setMaxRowsPerRun}
+            noRowCap={keyKind !== null ? ROW_CAP_NEEDS_KEY : undefined}
             cdcPrerequisites={sourceConnector?.cdc_prerequisites}
             lineage={lineage}
             onLineage={setLineage}

@@ -2368,8 +2368,13 @@ describe('Wizard source primary key', () => {
   })
 
   describe('on a source that declares its keys (#580, #581)', () => {
-    const declaring = (unique_keys: { columns: string[]; primary: boolean }[], view = false) => ({
+    const declaring = (
+      unique_keys: { columns: string[]; primary: boolean }[],
+      view = false,
+      not_null = ['id', 'region', 'name'],
+    ) => ({
       ...sch(unique_keys.find((k) => k.primary)?.columns ?? []),
+      not_null,
       unique_keys,
       view,
     })
@@ -2451,6 +2456,55 @@ describe('Wizard source primary key', () => {
       fireEvent.click(boxes()[1])
       expect(screen.queryByRole('note')).toBeNull()
       expect(next().disabled).toBe(false)
+    })
+
+    it('asks for a declared key with a column beside it that can be empty to be accepted', async () => {
+      // As the engine judges it: such a key is not one the table vouches for.
+      vi.mocked(api.streamSchema).mockResolvedValue(declaring([pk], false, ['id']))
+      await toKey()
+      fireEvent.click(await screen.findByRole('radio', { name: 'Other columns' }))
+      fireEvent.click(boxes()[0])
+      expect(screen.queryByRole('note')).toBeNull()
+      fireEvent.click(boxes()[1])
+      expect(accept()).not.toBeChecked()
+      expect(next().disabled).toBe(true)
+    })
+
+    it('does not take a key accepted on one view as accepted on the next one chosen', async () => {
+      vi.spyOn(api, 'listStreams').mockResolvedValue({ streams: ['orders', 'late'], pipelines: {} })
+      vi.mocked(api.streamSchema).mockResolvedValue(declaring([], true))
+      await toKey()
+      await waitFor(() => expect(boxes().length).toBe(3))
+      fireEvent.click(boxes()[0])
+      fireEvent.click(accept())
+      expect(accept()).toBeChecked()
+
+      fireEvent.click(screen.getByText('Back'))
+      await screen.findByRole('heading', { name: 'Route' })
+      await choose('Table / stream', 'late')
+      fireEvent.click(next())
+      await screen.findByRole('heading', { name: 'Columns & key' })
+      await waitFor(() => expect(boxes().length).toBe(3))
+      if (!boxes()[0].checked) fireEvent.click(boxes()[0])
+      expect(accept()).not.toBeChecked()
+      expect(next().disabled).toBe(true)
+    })
+
+    it('offers no row cap with a key the source cannot prove, and sends none', async () => {
+      vi.mocked(api.streamSchema).mockResolvedValue(declaring([], true))
+      await toKey()
+      await waitFor(() => expect(boxes().length).toBe(3))
+      fireEvent.click(boxes()[0])
+      fireEvent.click(accept())
+      fireEvent.click(next())
+      await screen.findByRole('heading', { name: 'Behavior' })
+      fireEvent.click(screen.getByRole('radio', { name: /INCREMENTAL/ }))
+      expect(
+        await screen.findByText(
+          'Rows per run is not offered here: it needs a key the source table declares.',
+        ),
+      ).toBeInTheDocument()
+      expect(screen.queryByLabelText(/Rows per run/)).toBeNull()
     })
 
     it('keeps a declared key locked for someone who may not override one', async () => {

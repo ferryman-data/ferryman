@@ -62,7 +62,7 @@ def validate(
 ):
     access.require_use(db, actor, body.source_connection_id, referenced=True)
     access.require_use(db, actor, body.destination_connection_id, referenced=True)
-    svc.require_key_override(actor, body.accept_unverified_key)
+    svc.require_key_override_at_pre_flight(db, actor, body)
     return svc.validate_pipeline(db, fernet, actor.tenant_id, body, actor.name)
 
 
@@ -107,8 +107,11 @@ def update_pipeline(
     db: Session = Depends(get_session),
 ):
     access.require_pipeline_use(db, actor, pipeline_id)
+    before = svc.stored_acceptance(db, actor, pipeline_id)
     out = svc.update_pipeline(db, actor, pipeline_id, body)
-    detail = {**audit.changed_fields(body), **(_key_named(out) if body.accept_unverified_key else {})}
+    # Only an acceptance this edit gave: the stored one sent back is still whoever gave it's.
+    given = out["unverified_key"] is not None and out["unverified_key"] != before
+    detail = {**audit.changed_fields(body), **(_key_named(out) if given else {})}
     audit.record(db, actor, "pipeline.update", "pipeline", out["id"], out["name"], detail)
     return out
 

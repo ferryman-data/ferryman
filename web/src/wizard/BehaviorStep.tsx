@@ -42,6 +42,8 @@ interface Props {
   // Whether the row cap's text is something other than a cap: the value applied is then an
   // earlier one, which the wizard must not go on with.
   onRowCapInvalid?: (invalid: boolean) => void
+  // Why the pipeline can't have a row cap (a key the source can't prove): said in the field's place.
+  noRowCap?: string
   cdcPrerequisites?: string[]
   // The lineage columns chosen (#451), and whether the pipeline may already have written rows
   // (the edit form), which a column turned on now leaves empty.
@@ -274,9 +276,12 @@ export default function BehaviorStep(p: Props) {
           </button>
         </p>
       )}
-      {p.readStrategy === 'INCREMENTAL' && (
-        <RowCapField rows={p.maxRowsPerRun} onChange={p.onMaxRowsPerRun} onInvalid={p.onRowCapInvalid} />
-      )}
+      {p.readStrategy === 'INCREMENTAL' &&
+        (p.noRowCap ? (
+          <p className="muted small withheld">{p.noRowCap}</p>
+        ) : (
+          <RowCapField rows={p.maxRowsPerRun} onChange={p.onMaxRowsPerRun} onInvalid={p.onRowCapInvalid} />
+        ))}
       <OptionGroup
         label="Write mode"
         group="write"

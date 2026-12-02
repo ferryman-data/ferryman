@@ -1,12 +1,14 @@
 import hashlib
+import re
 import sqlite3
 from datetime import datetime, timezone
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from typing import Any
 
 from ferryman.errors import PipelineConfigError
 
 _FLUSH_AT = 10_000
+_FRACTION = re.compile(r"\.(\d+)")
 
 
 def _text(value: Any) -> str:
@@ -16,12 +18,26 @@ def _text(value: Any) -> str:
     # finds the rows a source returned twice, not every pair a destination would fold.
     exact = getattr(value, "text", None)
     if isinstance(exact, str):
+        if isinstance(value, datetime) and value.tzinfo is not None:
+            # An instant with digits past Python's six (datetimeoffset(7)): in UTC like any other,
+            # with the digits the value was cut of, so two offsets of one instant are one key.
+            fraction = _FRACTION.search(exact)
+            rest = fraction.group(1)[6:].rstrip("0") if fraction else ""
+            return f"d:{value.astimezone(timezone.utc).isoformat()}{'+' + rest if rest else ''}"
         return f"t:{exact}"
     if isinstance(value, bool):
         return f"b:{value}"
     if isinstance(value, int | Decimal):
         number = Decimal(value)
-        return f"n:{number.normalize():f}" if number.is_finite() else f"n:{number}"
+        if not number.is_finite():
+            return f"n:{number}"
+        if not number:
+            return "n:0"
+        # Every digit kept: normalize() rounds to the context's precision, 28 digits unless
+        # told, and a numeric(38) key past that would read as a key already seen.
+        with localcontext() as exactly:
+            exactly.prec = max(len(number.as_tuple().digits), 1)
+            return f"n:{number.normalize():f}"
     if isinstance(value, datetime) and value.tzinfo is not None:
         return f"d:{value.astimezone(timezone.utc).isoformat()}"
     if isinstance(value, bytes | bytearray | memoryview):

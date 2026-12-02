@@ -750,6 +750,7 @@ describe('PipelineEditForm', () => {
         vi.mocked(api.streamSchema).mockResolvedValue(
           schemaOf({
             columns: { id: 'integer', region: 'text', updated_at: 'timestamp' },
+            not_null: unique_keys.flatMap((k) => k.columns),
             primary_key: unique_keys.find((k) => k.primary)?.columns ?? [],
             unique_keys,
             view,
@@ -778,6 +779,46 @@ describe('PipelineEditForm', () => {
         fireEvent.click(save())
         await waitFor(() => expect(update).toHaveBeenCalled())
         expect(update.mock.calls[0][1]).not.toHaveProperty('accept_unverified_key')
+      })
+
+      it('withdraws an acceptance once the table declares the key it was given for', async () => {
+        // Left in place, the record went on refusing the change reads the form now offers.
+        stubCatalog()
+        declaring([{ columns: ['region'], primary: true }])
+        const update = vi.spyOn(api, 'updatePipeline').mockResolvedValue(pipeline())
+        renderForm(pipeline({ primary_key_columns: ['region'], unverified_key: accepted }))
+
+        await waitFor(() => expect(api.streamSchema).toHaveBeenCalled())
+        expect(screen.queryByRole('switch', { name: 'Accept the unverified key' })).toBeNull()
+        fireEvent.change(screen.getByDisplayValue('Demo'), { target: { value: 'Renamed' } })
+        fireEvent.click(save())
+        await waitFor(() => expect(update).toHaveBeenCalled())
+        expect(update.mock.calls[0][1]).toMatchObject({ accept_unverified_key: null })
+      })
+
+      it('offers no row cap with a key the source cannot prove, and sends none', async () => {
+        stubCatalog()
+        declaring([], true)
+        const update = vi.spyOn(api, 'updatePipeline').mockResolvedValue(pipeline())
+        renderForm(
+          pipeline({
+            primary_key_columns: ['region'],
+            unverified_key: accepted,
+            read_strategy: 'INCREMENTAL',
+            read_config: { cursor_column: 'updated_at' },
+            max_rows_per_run: 500,
+          }),
+        )
+
+        expect(
+          await screen.findByText(
+            'Rows per run is not offered here: it needs a key the source table declares.',
+          ),
+        ).toBeInTheDocument()
+        fireEvent.change(screen.getByDisplayValue('Demo'), { target: { value: 'Renamed' } })
+        fireEvent.click(save())
+        await waitFor(() => expect(update).toHaveBeenCalled())
+        expect(update.mock.calls[0][1]).toMatchObject({ max_rows_per_run: null })
       })
 
       it('blocks Save on a view key nobody accepted until it is, then sends the acceptance', async () => {

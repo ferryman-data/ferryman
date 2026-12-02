@@ -95,7 +95,6 @@ def deployment(client, user):
         run_timeout_seconds=600,
         max_rows_per_run=1000,
         acknowledged_data_loss=[LOSS],
-        accept_unverified_key="NO_SOURCE_KEY",
     )
     _made(client.post(f"/pipelines/{refunds['id']}/disable"))
     return {"crm": crm, "warehouse": warehouse, "both": both, "refunds": refunds, "member": member}
@@ -206,7 +205,12 @@ def test_a_pipeline_s_own_settings_are_written(api, deployment):
     assert (refunds["run_timeout_seconds"], refunds["max_rows_per_run"]) == (600, 1000)
     # What was accepted, without who and when.
     assert refunds["acknowledged_data_loss"] == [LOSS]
-    assert refunds["accept_unverified_key"] == "NO_SOURCE_KEY"
+
+
+def test_an_accepted_key_is_written_as_its_kind(api, deployment, client):
+    _pipeline(client, "late_orders", deployment["crm"], deployment["warehouse"], accept_unverified_key="NO_SOURCE_KEY")
+    # Which acceptance it is, without who and when.
+    assert _by_name(documents(api), "Pipeline")["late_orders"].spec["accept_unverified_key"] == "NO_SOURCE_KEY"
 
 
 def test_a_team_that_no_longer_exists_is_left_out(api, deployment, api_engine):

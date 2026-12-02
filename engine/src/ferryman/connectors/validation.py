@@ -419,6 +419,15 @@ def validate_key_acceptance(pipeline, source: BaseSource | type[BaseSource]) -> 
             f"{pipeline.read_strategy.value} needs a key the source table declares; a key accepted without "
             f"that proof can be read only with FULL_LOAD or INCREMENTAL"
         )
+    if getattr(pipeline, "max_rows_per_run", None):
+        # A capped read carries on strictly after the last row's (cursor, key): of two rows that
+        # share both, the second is past the cap in one run and behind the position in the next,
+        # so it would be skipped for good and never seen beside the first.
+        raise PipelineConfigError(
+            "Rows per run needs a key the source table declares: with a key accepted without that proof, "
+            "two rows that share it could fall either side of a run's end, and the second would never be read. "
+            "Leave Rows per run empty"
+        )
 
 
 def declared_keys(source: BaseSource, schema: SourceSchema, stream: str) -> list[list[str]] | None:

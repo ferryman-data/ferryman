@@ -73,6 +73,8 @@ def test_values_are_not_run_together_across_columns():
             datetime(2026, 1, 1, 13, tzinfo=timezone(timedelta(hours=1))),
         ),
         (b"\x01", memoryview(b"\x01")),
+        (Decimal("0"), Decimal("-0.00")),
+        (Decimal("12345678901234567890123456789012345678"), Decimal("12345678901234567890123456789012345678.0")),
     ],
 )
 def test_one_key_in_two_forms_is_one_key(one, other):
@@ -106,6 +108,46 @@ def test_a_time_with_more_digits_than_python_keeps_is_told_by_all_of_them():
     seen.add({"id": exact("2026-01-01T00:00:00.1234562")})
     seen.flush()
     seen.add({"id": exact("2026-01-01T00:00:00.1234561")})
+    with pytest.raises(PipelineConfigError, match="same key"):
+        seen.flush()
+    seen.close()
+
+
+def test_a_number_is_told_by_every_digit_it_has():
+    # normalize() rounds to 28 digits unless told: two numeric(38) keys that differ past them
+    # read as one, and a view with a real key stopped as a duplicate.
+    seen = _seen()
+    seen.add({"id": Decimal("12345678901234567890123456789012345671")})
+    seen.add({"id": Decimal("12345678901234567890123456789012345672")})
+    seen.add({"id": Decimal("1.2345678901234567890123456789012345671")})
+    seen.add({"id": Decimal("1.2345678901234567890123456789012345672")})
+    seen.flush()
+    seen.close()
+
+
+def _offset(text, hour, offset):
+    value = ExactDatetime(2026, 1, 1, hour, 0, 0, 123456, timezone(timedelta(hours=offset)))
+    value.text = text
+    return value
+
+
+def test_an_instant_with_more_digits_is_one_key_whatever_its_offset():
+    # SQL Server's datetimeoffset(7): the same instant at two offsets is one key, and the
+    # seventh digit still tells two instants apart.
+    seen = _seen()
+    seen.add({"id": _offset("2026-01-01T12:00:00.1234567+00:00", 12, 0)})
+    seen.add({"id": _offset("2026-01-01T12:00:00.1234568+00:00", 12, 0)})
+    seen.flush()
+    seen.add({"id": _offset("2026-01-01T13:00:00.1234567+01:00", 13, 1)})
+    with pytest.raises(PipelineConfigError, match="same key"):
+        seen.flush()
+    seen.close()
+
+
+def test_an_instant_with_no_more_digits_is_the_plain_instant():
+    seen = _seen()
+    seen.add({"id": _offset("2026-01-01T12:00:00.1234560+00:00", 12, 0)})
+    seen.add({"id": datetime(2026, 1, 1, 13, 0, 0, 123456, timezone(timedelta(hours=1)))})
     with pytest.raises(PipelineConfigError, match="same key"):
         seen.flush()
     seen.close()

@@ -96,6 +96,29 @@ def test_a_change_read_takes_no_unverified_key(client, user):
     assert "needs a key the source table declares" in refused.json()["detail"]
 
 
+def test_a_capped_read_takes_no_unverified_key(client, user):
+    # Two rows sharing (cursor, key) could fall either side of a run's end: the next run carries
+    # on strictly after that pair and would never read the second.
+    login(client, user)
+    s, d = _connections(client)
+    capped = _payload(
+        s,
+        d,
+        read_strategy="INCREMENTAL",
+        read_config={"cursor_column": "updated_at"},
+        max_rows_per_run=1000,
+        accept_unverified_key=NO_KEY,
+    )
+    refused = client.post("/pipelines", json=capped)
+    assert refused.status_code == 400
+    assert "Rows per run needs a key the source table declares" in refused.json()["detail"]
+    answer = client.post("/pipelines/validate", json=capped).json()
+    assert answer["valid"] is False and "Rows per run" in answer["errors"][0]
+    p = client.post("/pipelines", json={**capped, "max_rows_per_run": None})
+    assert p.status_code == 201, p.text
+    assert client.patch(f"/pipelines/{p.json()['id']}", json={"max_rows_per_run": 1000}).status_code == 400
+
+
 def test_an_acceptance_is_refused_where_the_source_declares_no_keys(client, user):
     login(client, user)
     s = client.post(
@@ -168,6 +191,16 @@ def test_a_member_keeps_but_cannot_give_an_override_in_an_edit(client, user, mem
     same = client.patch(f"/pipelines/{p['id']}", json={"name": "renamed", "accept_unverified_key": REPLACES})
     assert same.status_code == 200, same.text
     assert same.json()["unverified_key"] == p["unverified_key"]
+    # Nor is it the member's acceptance in the audit log: the event names no key.
+    event = client.get("/audit", params={"action": "pipeline.update"})
+    if event.status_code == 200:
+        assert "unverified_key" not in event.json()["items"][0]["detail"]
+    # Pre-flight of the pipeline's own settings, as `ferryman plan` asks it, gives nothing new either.
+    body = _payload(s, d, accept_unverified_key=REPLACES)
+    assert client.post("/pipelines/validate", json={**body, "pipeline_id": p["id"]}).status_code == 200
+    assert client.post("/pipelines/validate", json=body).status_code == 403
+    other_key = {**body, "pipeline_id": p["id"], "primary_key_columns": ["region"]}
+    assert client.post("/pipelines/validate", json=other_key).status_code == 403
     # Other columns are a new override, and the member's to give only with the permission.
     other = client.patch(
         f"/pipelines/{p['id']}", json={"primary_key_columns": ["region"], "accept_unverified_key": REPLACES}

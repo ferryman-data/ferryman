@@ -558,6 +558,26 @@ def require_key_override(actor: Principal, kind: UnverifiedKey | None) -> None:
         raise HTTPException(status_code=403, detail=f"Missing permission: {PIPELINES_OVERRIDE_KEY}")
 
 
+def require_key_override_at_pre_flight(db: Session, actor: Principal, payload: PipelineValidateRequest) -> None:
+    # Pre-flight of an existing pipeline's settings sends its stored acceptance back, as the
+    # `ferryman` command does for any edit: that gives nothing new, as in an edit (_kept_acceptance).
+    asked = payload.accept_unverified_key
+    if asked is not None and payload.pipeline_id is not None:
+        row = _pipeline(db, actor.tenant_id, payload.pipeline_id)
+        kept = accepted_key(
+            SimpleNamespace(primary_key_columns=payload.primary_key_columns, unverified_key=row.unverified_key)
+        )
+        if kept is not None and kept["kind"] == asked.value:
+            return
+    require_key_override(actor, asked)
+
+
+def stored_acceptance(db: Session, actor: Principal, pipeline_id: uuid.UUID) -> dict | None:
+    # The pipeline's record of an accepted key as it stands, for the route to tell an edit that
+    # gave one from an edit that kept it.
+    return accepted_key(_pipeline(db, actor.tenant_id, pipeline_id))
+
+
 def _key_record(kind: UnverifiedKey | None, columns: list[str], by: str) -> dict | None:
     if kind is None:
         return None

@@ -192,10 +192,11 @@ An unverified key matters because the destination keeps one row per key. If two 
 - The pipeline records who accepted the key and when, and its page shows it. The acceptance covers those columns only: change the key and it has to be accepted again.
 - Every run checks the rows it reads. Two rows with one key, or a row with no value in a key column, stop the run with a configuration error before anything reaches the destination table. The error names the key columns, never a row's values.
 - `CDC` and `CHANGE_TRACKING` never take an unverified key, because the database reports a change by a key of its own.
+- **Rows per run** isn't offered with an unverified key. A capped read carries on after the last key it read, so it would pass over a second row that shares that key.
 
 The check sees one run's rows. A full load reads every row, so it finds every duplicate. An incremental run reads only the new rows, so a row that repeats a key copied by an earlier run still replaces the older one, as an update would.
 
-A **view** is read like a table, with `FULL_LOAD` or `INCREMENTAL`. Its key is always unverified, since a view declares none. An incremental read of a view costs what the view's query costs for each run, because the cursor column has no index of its own to use. PostgreSQL's materialized views aren't offered.
+A **view** is read like a table, with `FULL_LOAD` or `INCREMENTAL`, and each run reads it whole or from its cursor on: it can't be read in parts. Its key is always unverified, since a view declares none. An incremental read of a view costs what the view's query costs for each run, because the cursor column has no index of its own to use. PostgreSQL's materialized views aren't offered.
 
 A run whose key nobody accepted (the source table lost its key after the pipeline was made) stops with a configuration error that says to accept the key in the pipeline's settings.
 

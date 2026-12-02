@@ -29,7 +29,7 @@ import {
 } from './route'
 import BehaviorStep from './BehaviorStep'
 import KeyStep from './KeyStep'
-import { OVERRIDE_KEY, sameKey, unverifiedKey } from '../lib/key'
+import { keyMarkOf, OVERRIDE_KEY, ROW_CAP_NEEDS_KEY, sameKey, unverifiedKey } from '../lib/key'
 import { describeReadOptions, readOptionProblem, shownReadOptions } from './readOptions'
 import ScheduleStep from './ScheduleStep'
 import {
@@ -68,7 +68,11 @@ function fixedNamespace(conn: Connection | undefined): string {
 
 // What a source says of a table's keys (the schema answer's `unique_keys` and `view`); before it
 // answers, and for a source that declares none, nothing.
-const NO_KEYS: { keys: UniqueKey[] | null; view: boolean } = { keys: null, view: false }
+const NO_KEYS: { keys: UniqueKey[] | null; view: boolean; notNull: string[] } = {
+  keys: null,
+  view: false,
+  notNull: [],
+}
 
 export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCancel: () => void }) {
   const can = useCan()
@@ -142,8 +146,8 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   const primaryKey = ownKey ? pkEdit : uniqueKeys ? uniqueKeys[chosenKey].columns : sourceKey
   // Whether the source can prove the key unique, and the user's acceptance when it can't, which
   // holds for these very columns.
-  const keyKind = unverifiedKey(primaryKey, uniqueKeys)
-  const keyMark = `${keyKind}:${JSON.stringify([...primaryKey].sort())}`
+  const keyKind = unverifiedKey(primaryKey, uniqueKeys, declared.notNull)
+  const keyMark = keyMarkOf(keyKind, primaryKey, [sourceConnId, namespace, stream])
   const [keyAcceptedFor, setKeyAcceptedFor] = useState<string | null>(null)
   const keyAccepted = keyKind !== null && keyAcceptedFor === keyMark
   // The only columns the source can follow (a folder of files, by when each changed); null: any.
@@ -175,7 +179,9 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     draft.retryDelaySeconds ?? DEFAULT_RETRY_DELAY_SECONDS,
   )
   // Only an INCREMENTAL read is capped; a cap left from before a change of strategy isn't sent.
-  const rowCap = readStrategy === 'INCREMENTAL' ? maxRowsPerRun : null
+  // Not with a key the source can't prove (validation.validate_key_acceptance): the field is
+  // then not shown, and a cap typed before the key was chosen is not sent.
+  const rowCap = readStrategy === 'INCREMENTAL' && keyKind === null ? maxRowsPerRun : null
   // The cap's field holds text that isn't a cap; `maxRowsPerRun` is then what it held before.
   const [rowCapInvalid, setRowCapInvalid] = useState(false)
   // What the user typed. The suggestion below is derived from the route, so it follows it.
@@ -721,12 +727,21 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     if (!id || !s) return
     setSchemaState('loading')
     try {
-      const { columns, primary_key, unique_keys, view, cursor_columns, read_options, sampled, cdc } =
-        await api.streamSchema(id, s, ns, settings)
+      const {
+        columns,
+        not_null,
+        primary_key,
+        unique_keys,
+        view,
+        cursor_columns,
+        read_options,
+        sampled,
+        cdc,
+      } = await api.streamSchema(id, s, ns, settings)
       if (isCurrent()) {
         setColumns(columns)
         setSourceKey(primary_key)
-        setDeclared({ keys: unique_keys ?? null, view: view ?? false })
+        setDeclared({ keys: unique_keys ?? null, view: view ?? false, notNull: not_null })
         setCursorColumns(cursor_columns ?? null)
         setNoCdc(cdc === false)
         setReadOptionsRead(read_options ?? null)
@@ -846,7 +861,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
         !(Object.hasOwn(columns, cursor) && cursorChoices.includes(cursor))
       )
         return 'Pick a cursor column for INCREMENTAL.'
-      if (readStrategy === 'INCREMENTAL' && rowCapInvalid)
+      if (readStrategy === 'INCREMENTAL' && keyKind === null && rowCapInvalid)
         return `Rows per run takes a whole number from 1 to ${MAX_ROWS_PER_RUN.toLocaleString('en-US')}, or nothing.`
       const write = writeReason(writeMode)
       if (write) return `Pick another write mode: ${write}.`
@@ -1081,6 +1096,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           maxRowsPerRun={maxRowsPerRun}
           onMaxRowsPerRun={setMaxRowsPerRun}
           onRowCapInvalid={setRowCapInvalid}
+          noRowCap={keyKind !== null ? ROW_CAP_NEEDS_KEY : undefined}
           cdcPrerequisites={sourceConnector?.cdc_prerequisites}
           lineage={lineage}
           onLineage={setLineage}

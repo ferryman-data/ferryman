@@ -628,7 +628,8 @@ export interface PipelineCreate {
   delete_strategy: string
   primary_key_columns: string[]
   // The user accepts a key the source can't prove unique (lib/key.ts).
-  accept_unverified_key?: 'NO_SOURCE_KEY' | 'REPLACES_SOURCE_KEY'
+  // null, on an edit: the stored acceptance is withdrawn (the table now declares the key).
+  accept_unverified_key?: 'NO_SOURCE_KEY' | 'REPLACES_SOURCE_KEY' | null
   read_config?: Record<string, unknown> | null
   target_config?: Record<string, string> | null
   type_change?: string
