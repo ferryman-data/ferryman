@@ -44,6 +44,7 @@ from ferryman.enums import (
     PipelineStatus,
     ReadStrategy,
     RunStatus,
+    SchemaChangeKind,
     WriteMode,
 )
 from ferryman.errors import PipelineConfigError
@@ -467,7 +468,7 @@ class RunExecutor:
             self._set_pipeline(pipeline, data_loss_unacknowledged=losses or None)
         known_missing = set(pipeline.columns_not_in_source or [])
         schema_changes = list(prepared.changes) + [
-            {"column": c, "change": "no_longer_in_source"} for c in gone if c not in known_missing
+            {"column": c, "change": SchemaChangeKind.NO_LONGER_IN_SOURCE.value} for c in gone if c not in known_missing
         ]
         if set(gone) != known_missing:
             # Committed with the run's RUNNING status below, and rolled back with it if the

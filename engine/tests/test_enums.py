@@ -83,3 +83,18 @@ def test_a_connection_is_active_paused_or_disabled():
     from ferryman.enums import ConnectionStatus
 
     assert {s.value for s in ConnectionStatus} == {"ACTIVE", "PAUSED", "DISABLED"}
+
+
+def test_schema_change_kinds_are_the_names_runs_already_hold():
+    from ferryman.enums import SchemaChangeKind
+
+    assert {k.value for k in SchemaChangeKind} == {
+        "added",
+        "widened",
+        "converted",
+        "kept_as",
+        "not_null_set",
+        "not_null_dropped",
+        "key_replaced",
+        "no_longer_in_source",
+    }

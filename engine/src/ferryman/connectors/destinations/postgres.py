@@ -36,7 +36,7 @@ from ferryman.connectors.base import (
 from ferryman.connectors.endpoints import CONNECT_TIMEOUT_SECONDS, check_endpoint
 from ferryman.connectors.pg_schemas import MAX_IDENTIFIER_BYTES, create_schema, list_schemas, schema_access
 from ferryman.connectors.pg_server import check_server, connection_schema
-from ferryman.enums import DataLossKind, DeleteStrategy, TypeChangePolicy, WriteMode
+from ferryman.enums import DataLossKind, DeleteStrategy, SchemaChangeKind, TypeChangePolicy, WriteMode
 from ferryman.errors import PipelineConfigError
 from ferryman.records import Record
 
@@ -839,7 +839,7 @@ class PostgresDestination(BaseDestination):
                         final_ident, sql.Identifier(name), sql.SQL(target)
                     )
                 )
-                changes.append({"column": name, "change": "added", "to": target})
+                changes.append({"column": name, "change": SchemaChangeKind.ADDED.value, "to": target})
                 added.add(name)
                 taken.add(name)
             elif existing[name] != target:
@@ -849,7 +849,9 @@ class PostgresDestination(BaseDestination):
                             final_ident, sql.Identifier(name), sql.SQL(target)
                         )
                     )
-                    changes.append({"column": name, "change": "widened", "from": existing[name], "to": target})
+                    changes.append(
+                        {"column": name, "change": SchemaChangeKind.WIDENED.value, "from": existing[name], "to": target}
+                    )
                 elif _is_widening(target, existing[name]):
                     # Destination column is already wider than the source — it can hold
                     # the source's values; leave it as-is.
@@ -858,7 +860,7 @@ class PostgresDestination(BaseDestination):
                     changes.append(
                         self._rebuild_column(cur, schema, table, name, existing, target, pk_cols, type_change, taken)
                     )
-                    if changes[-1]["change"] == "kept_as":
+                    if changes[-1]["change"] == SchemaChangeKind.KEPT_AS.value:
                         added.add(name)
                         taken.add(changes[-1]["kept_as"])
 
@@ -883,12 +885,12 @@ class PostgresDestination(BaseDestination):
                 cur.execute(
                     sql.SQL("ALTER TABLE {} ALTER COLUMN {} SET NOT NULL").format(final_ident, sql.Identifier(name))
                 )
-                changes.append({"column": name, "change": "not_null_set"})
+                changes.append({"column": name, "change": SchemaChangeKind.NOT_NULL_SET.value})
             elif dst_nn and not src_nn:
                 cur.execute(
                     sql.SQL("ALTER TABLE {} ALTER COLUMN {} DROP NOT NULL").format(final_ident, sql.Identifier(name))
                 )
-                changes.append({"column": name, "change": "not_null_dropped"})
+                changes.append({"column": name, "change": SchemaChangeKind.NOT_NULL_DROPPED.value})
         # Columns are never dropped, but one the source no longer sends must accept NULL:
         # otherwise every insert fails on it, forever. The curated columns are Ferryman's, and
         # an identity column fills itself: its NOT NULL can't be dropped, and needn't be.
@@ -987,7 +989,7 @@ class PostgresDestination(BaseDestination):
         cur.execute("RELEASE SAVEPOINT dr_key")
         return {
             "column": ", ".join(pk_cols),
-            "change": "key_replaced",
+            "change": SchemaChangeKind.KEY_REPLACED.value,
             "from": ", ".join(old_cols),
             "to": ", ".join(pk_cols),
         }
@@ -1113,7 +1115,7 @@ class PostgresDestination(BaseDestination):
                 ) from None
             if lossless:
                 cur.execute("RELEASE SAVEPOINT dr_convert")
-                return {"column": name, "change": "converted", "from": current, "to": target}
+                return {"column": name, "change": SchemaChangeKind.CONVERTED.value, "from": current, "to": target}
             cur.execute("ROLLBACK TO SAVEPOINT dr_convert")
 
         kept = _kept_name(name, taken)
@@ -1141,7 +1143,13 @@ class PostgresDestination(BaseDestination):
                 ),
             )
         )
-        return {"column": name, "change": "kept_as", "from": current, "to": target, "kept_as": kept}
+        return {
+            "column": name,
+            "change": SchemaChangeKind.KEPT_AS.value,
+            "from": current,
+            "to": target,
+            "kept_as": kept,
+        }
 
     def _dependent(self, cur, schema: str, table: str, column: str) -> tuple[str, str] | None:
         # Something that reads the column and would follow a rename of it: a view's rule,

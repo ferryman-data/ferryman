@@ -56,6 +56,20 @@ class DataLossKind(str, enum.Enum):
     NUMERIC_ROUNDED = "NUMERIC_ROUNDED"
 
 
+class SchemaChangeKind(str, enum.Enum):
+    # What preparing a destination did to one column of its table (SchemaChanges.changes), as a
+    # run keeps it and the SPA words it (lib/schemaChanges.ts); NO_LONGER_IN_SOURCE is the
+    # executor's, for a column that has just left the source.
+    ADDED = "added"
+    WIDENED = "widened"
+    CONVERTED = "converted"
+    KEPT_AS = "kept_as"
+    NOT_NULL_SET = "not_null_set"
+    NOT_NULL_DROPPED = "not_null_dropped"
+    KEY_REPLACED = "key_replaced"
+    NO_LONGER_IN_SOURCE = "no_longer_in_source"
+
+
 class ScheduleType(str, enum.Enum):
     SLA_DRIVEN = "SLA_DRIVEN"
     FIXED_INTERVAL = "FIXED_INTERVAL"

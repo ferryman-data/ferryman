@@ -33,7 +33,7 @@ from ferryman.connectors.base import (
 )
 from ferryman.connectors.endpoints import CONNECT_TIMEOUT_SECONDS, check_endpoint
 from ferryman.connectors.names import upper_snake
-from ferryman.enums import DataLossKind, DeleteStrategy, TypeChangePolicy, WriteMode
+from ferryman.enums import DataLossKind, DeleteStrategy, SchemaChangeKind, TypeChangePolicy, WriteMode
 from ferryman.errors import PipelineConfigError
 from ferryman.records import Record
 
@@ -969,10 +969,12 @@ class SnowflakeDestination(BaseDestination):
                 if kept is not None:
                     # A rebuild stopped between renaming the old column and adding the new: finished.
                     self._add_refilling(final, name, target)
-                    changes.append({"column": name, "change": "kept_as", "to": target, "kept_as": kept})
+                    changes.append(
+                        {"column": name, "change": SchemaChangeKind.KEPT_AS.value, "to": target, "kept_as": kept}
+                    )
                     continue
                 self._ddl(f"ALTER TABLE {final} ADD COLUMN {_qi(name)} {target}")
-                changes.append({"column": name, "change": "added", "to": target})
+                changes.append({"column": name, "change": SchemaChangeKind.ADDED.value, "to": target})
                 continue
             current = existing[name]["type"]
             if current == target or _widening(target, current):
@@ -983,7 +985,9 @@ class SnowflakeDestination(BaseDestination):
                 continue
             if _widening(current, target):
                 self._ddl(f"ALTER TABLE {final} ALTER COLUMN {_qi(name)} SET DATA TYPE {target}")
-                changes.append({"column": name, "change": "widened", "from": current, "to": target})
+                changes.append(
+                    {"column": name, "change": SchemaChangeKind.WIDENED.value, "from": current, "to": target}
+                )
                 continue
             changes.append(self._rebuild(schema, table, name, current, target, pk, type_change, set(names.values())))
         now = self._columns(schema, table)
@@ -1030,7 +1034,12 @@ class SnowflakeDestination(BaseDestination):
         self._ddl(f"ALTER TABLE {final} ADD PRIMARY KEY ({group})")
         if not declared:
             return None
-        return {"column": ", ".join(pk), "change": "key_replaced", "from": ", ".join(declared), "to": ", ".join(pk)}
+        return {
+            "column": ", ".join(pk),
+            "change": SchemaChangeKind.KEY_REPLACED.value,
+            "from": ", ".join(declared),
+            "to": ", ".join(pk),
+        }
 
     @staticmethod
     def _kept_for(columns, name: str) -> str | None:
@@ -1067,7 +1076,13 @@ class SnowflakeDestination(BaseDestination):
         self._ddl(f"ALTER TABLE {final} ALTER COLUMN {_qi(name)} COMMENT {_literal(why)}")
         self._ddl(f"ALTER TABLE {final} RENAME COLUMN {_qi(name)} TO {_qi(kept)}")
         self._add_refilling(final, name, target)
-        return {"column": name, "change": "kept_as", "from": current, "to": target, "kept_as": kept}
+        return {
+            "column": name,
+            "change": SchemaChangeKind.KEPT_AS.value,
+            "from": current,
+            "to": target,
+            "kept_as": kept,
+        }
 
     def write_staging(self, staging_table: str, records: Iterator[Record]) -> None:
         # Rows go to a JSON Lines file on the worker's disk, every value text or null, so nothing is
