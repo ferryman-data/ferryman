@@ -19,10 +19,9 @@ from ferryman.connectors.base import (
 from ferryman.connectors.endpoints import check_endpoint
 from ferryman.connectors.json_values import _kind
 from ferryman.connectors.sqlserver import (
-    _ALLOWED_DRIVERS,
-    _DEFAULT_DRIVER,
     GuardedCursor,
     _qi,
+    connection_schema,
     open_connection,
     schema_access,
 )
@@ -404,57 +403,10 @@ class AzureSqlSource(BaseSource):
             "a database user for the app: CREATE USER [app name] FROM EXTERNAL PROVIDER."
         ),
     }
-    config_schema = {
-        "type": "object",
-        "properties": {
-            "server": {
-                "type": "string",
-                "title": "Server",
-                "examples": ["myserver.database.windows.net"],
-                "description": "SQL Server / Azure SQL hostname (e.g. myserver.database.windows.net).",
-            },
-            "port": {
-                "type": "integer",
-                "title": "Port",
-                "minimum": 1,
-                "maximum": 65535,
-                "examples": [1433],
-                "x-pair": True,
-                "description": "Defaults to 1433.",
-                "x-width": "short",
-            },
-            "database": {
-                "type": "string",
-                "title": "Database",
-                "examples": ["app"],
-            },
-            "schema": {
-                "type": "string",
-                "title": "Schema",
-                "examples": ["dbo"],
-                "x-pair": True,
-                "description": "Schema to read tables from. Defaults to dbo.",
-            },
-            "encrypt": {
-                "type": "string",
-                "title": "Encrypt",
-                "enum": ["yes", "no"],
-                "default": "yes",
-                "description": "Encrypt the connection. Recommended.",
-            },
-            "trust_server_certificate": {
-                "type": "string",
-                "title": "Trust server certificate",
-                "enum": ["yes", "no"],
-                "default": "no",
-                "description": "Skip TLS certificate validation. Use 'yes' only for self-signed certs.",
-            },
-            "odbc_driver": {
-                "type": "string",
-                "title": "ODBC driver",
-                "enum": list(_ALLOWED_DRIVERS),
-                "default": _DEFAULT_DRIVER,
-            },
+    config_schema = connection_schema(
+        database_example="app",
+        schema_description="Schema to read tables from. Defaults to dbo.",
+        reading={
             "page_size": {
                 "type": "integer",
                 "title": "Rows per query",
@@ -468,24 +420,8 @@ class AzureSqlSource(BaseSource):
                     f"Defaults to {_DEFAULT_PAGE_SIZE:,}."
                 ),
             },
-            "user": {
-                "type": "string",
-                "title": "User",
-                "x-group": "credentials",
-                "description": "SQL login username. Not used with a cloud credential.",
-            },
-            "password": {
-                "type": "string",
-                "title": "Password",
-                "x-secret": True,
-                "description": "Stored encrypted; never returned.",
-            },
         },
-        # user is required with a password (secrets.check_sign_in): a cloud credential replaces it.
-        "required": ["server", "database"],
-        # A misspelled key was silently ignored, falling back to the default.
-        "additionalProperties": False,
-    }
+    )
 
     def __init__(self, **settings) -> None:
         super().__init__(**settings)

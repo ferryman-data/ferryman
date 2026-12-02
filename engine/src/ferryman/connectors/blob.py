@@ -509,6 +509,43 @@ def _between(low: str, high: str | None, prefix: str, alphabet: list[str]) -> st
     return None
 
 
+def connection_schema(
+    *, account_description: str, container_example: str, container_description: str, sas_description: str
+) -> dict:
+    # The settings of an Azure Storage connection, which its source and its destination share:
+    # they differ only in their wording.
+    return {
+        "type": "object",
+        "properties": {
+            "account": {
+                "type": "string",
+                "title": "Storage account",
+                "pattern": cloud.STORAGE_ACCOUNT.pattern,
+                "examples": ["contosodata"],
+                "description": account_description,
+            },
+            "container": {
+                "type": "string",
+                "title": "Container",
+                "minLength": 3,
+                "maxLength": 63,
+                "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+                "examples": [container_example],
+                "description": container_description,
+            },
+            "sas_token": {
+                "type": "string",
+                "title": "SAS token",
+                "x-secret": True,
+                "description": sas_description,
+                "x-width": "full",
+            },
+        },
+        "required": ["account"],
+        "additionalProperties": False,
+    }
+
+
 def parse_account(config: dict) -> str:
     # Checked here as well as in config_schema: /test connects a stored config without
     # re-validating it, and the name becomes the host every request goes to.

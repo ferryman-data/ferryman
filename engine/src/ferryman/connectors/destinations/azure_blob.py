@@ -2,7 +2,7 @@ from typing import cast
 
 from ferryman import cloud
 from ferryman.connectors.base import NOT_CHECKED, AccessCheck
-from ferryman.connectors.blob import _BlobService, _Refused, delta_options, parse_account, parse_sas
+from ferryman.connectors.blob import _BlobService, _Refused, connection_schema, delta_options, parse_account, parse_sas
 from ferryman.connectors.delta_destination import _FOLDER, _MAX_FOLDER, DeltaDestination
 from ferryman.connectors.endpoints import check_endpoint
 
@@ -51,40 +51,16 @@ class AzureBlobDestination(DeltaDestination):
         },
         "additionalProperties": False,
     }
-    config_schema = {
-        "type": "object",
-        "properties": {
-            "account": {
-                "type": "string",
-                "title": "Storage account",
-                "pattern": cloud.STORAGE_ACCOUNT.pattern,
-                "examples": ["contosodata"],
-                "description": "The storage account's name: tables are written to <name>.blob.core.windows.net.",
-            },
-            "container": {
-                "type": "string",
-                "title": "Container",
-                "minLength": 3,
-                "maxLength": 63,
-                "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
-                "examples": ["lake"],
-                "description": "The container to write tables to. Leave blank to choose one per pipeline.",
-            },
-            "sas_token": {
-                "type": "string",
-                "title": "SAS token",
-                "x-secret": True,
-                "description": (
-                    "A shared access signature with Read, Add, Create, Write and List permissions, and Delete to "
-                    "drop a table with its pipeline, from sv= to sig=; for a SAS on one container, set Container "
-                    "too. Stored encrypted; never returned."
-                ),
-                "x-width": "full",
-            },
-        },
-        "required": ["account"],
-        "additionalProperties": False,
-    }
+    config_schema = connection_schema(
+        account_description="The storage account's name: tables are written to <name>.blob.core.windows.net.",
+        container_example="lake",
+        container_description="The container to write tables to. Leave blank to choose one per pipeline.",
+        sas_description=(
+            "A shared access signature with Read, Add, Create, Write and List permissions, and Delete to "
+            "drop a table with its pipeline, from sv= to sig=; for a SAS on one container, set Container "
+            "too. Stored encrypted; never returned."
+        ),
+    )
 
     def __init__(self, **settings) -> None:
         super().__init__(**settings)

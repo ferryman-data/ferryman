@@ -25,6 +25,64 @@ _WONT_TELL = (
 _LOOK_SECONDS = 10.0
 
 
+def connection_schema(schema_description: str) -> dict:
+    # The settings of a PostgreSQL connection, which its source and its destination share: they
+    # differ only in what the schema is for.
+    return {
+        "type": "object",
+        "properties": {
+            "host": {
+                "type": "string",
+                "title": "Host",
+                "examples": ["db.internal"],
+                "description": "Hostname or IP address.",
+            },
+            "port": {
+                "type": "integer",
+                "title": "Port",
+                "minimum": 1,
+                "maximum": 65535,
+                "examples": [5432],
+                "x-pair": True,
+                "description": "Defaults to 5432.",
+                "x-width": "short",
+            },
+            "dbname": {
+                "type": "string",
+                "title": "Database",
+                "examples": ["app"],
+            },
+            "schema": {
+                "type": "string",
+                "title": "Schema",
+                "examples": ["public"],
+                "x-pair": True,
+                "description": schema_description,
+            },
+            "sslmode": {
+                "type": "string",
+                "title": "SSL mode",
+                "enum": ["disable", "allow", "prefer", "require", "verify-ca", "verify-full"],
+                "description": "How strictly the connection is encrypted. Default leaves it to the server's preference.",
+            },
+            "user": {
+                "type": "string",
+                "title": "User",
+                "x-group": "credentials",
+            },
+            "password": {
+                "type": "string",
+                "title": "Password",
+                "x-secret": True,
+                "description": "Stored encrypted; never returned.",
+            },
+        },
+        "required": ["host", "dbname", "user"],
+        # A misspelled key (ssl_mode) was silently ignored, dropping the TLS requirement.
+        "additionalProperties": False,
+    }
+
+
 def check_server(conn: Any, endpoint: Endpoint, *, destination: bool = False, replication: bool = False) -> Endpoint:
     # check_endpoint compares addresses, and Ferryman's own server reached by another route (a
     # pooler, a published port, a second interface) has another address (#336). So every

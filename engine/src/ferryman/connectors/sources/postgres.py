@@ -31,7 +31,7 @@ from ferryman.connectors.base import (
 from ferryman.connectors.endpoints import CONNECT_TIMEOUT_SECONDS, Endpoint, check_endpoint
 from ferryman.connectors.json_values import _kind
 from ferryman.connectors.pg_schemas import list_schemas, schema_access
-from ferryman.connectors.pg_server import check_server
+from ferryman.connectors.pg_server import check_server, connection_schema
 from ferryman.enums import Operation, ReadStrategy
 from ferryman.errors import PipelineConfigError
 from ferryman.records import Record
@@ -171,59 +171,7 @@ class PostgresSource(BaseSource):
         ),
         cloud.AWS: "SSL mode require or stricter, and User a database user granted the rds_iam role.",
     }
-    config_schema = {
-        "type": "object",
-        "properties": {
-            "host": {
-                "type": "string",
-                "title": "Host",
-                "examples": ["db.internal"],
-                "description": "Hostname or IP address.",
-            },
-            "port": {
-                "type": "integer",
-                "title": "Port",
-                "minimum": 1,
-                "maximum": 65535,
-                "examples": [5432],
-                "x-pair": True,
-                "description": "Defaults to 5432.",
-                "x-width": "short",
-            },
-            "dbname": {
-                "type": "string",
-                "title": "Database",
-                "examples": ["app"],
-            },
-            "schema": {
-                "type": "string",
-                "title": "Schema",
-                "examples": ["public"],
-                "x-pair": True,
-                "description": "Schema to read tables from. Defaults to public.",
-            },
-            "sslmode": {
-                "type": "string",
-                "title": "SSL mode",
-                "enum": ["disable", "allow", "prefer", "require", "verify-ca", "verify-full"],
-                "description": "How strictly the connection is encrypted. Default leaves it to the server's preference.",
-            },
-            "user": {
-                "type": "string",
-                "title": "User",
-                "x-group": "credentials",
-            },
-            "password": {
-                "type": "string",
-                "title": "Password",
-                "x-secret": True,
-                "description": "Stored encrypted; never returned.",
-            },
-        },
-        "required": ["host", "dbname", "user"],
-        # A misspelled key (ssl_mode) was silently ignored, dropping the TLS requirement.
-        "additionalProperties": False,
-    }
+    config_schema = connection_schema("Schema to read tables from. Defaults to public.")
 
     def __init__(self, **settings) -> None:
         super().__init__(**settings)
