@@ -40,6 +40,8 @@ SNOWFLAKE_TEST_ACCOUNT=orgname-accountname SNOWFLAKE_TEST_PRIVATE_KEY_B64=... \
 - No comments except to explain a non-obvious invariant. No docstrings.
 - mypy checks `src/ferryman` (`[tool.mypy]`, default strictness); CI fails on a finding. Where the code knows more than the types say, narrow with `cast`, never `assert` and never a bare `# type: ignore` (one with its code, only where no annotation can say it). An attribute `connect()` sets is `Any` when its driver has no types, else declared with its type and `cast(T, None)` until then. Read an UPDATE's row count through `db.session.rows_changed`.
 - ruff lints and formats everything under `engine/` (`[tool.ruff]` in `pyproject.toml`, 120 columns); CI fails on either. A `# noqa` names its rule. What ruff has no rule for (docstrings, `session.query`) is in `tests/test_code_conventions.py`.
+- A dispatch on one enum or one name is a `match`, ending `case _: assert_never(...)` when it is an enum; conditions on more than one thing stay an `if` chain.
+- A datetime read back from the database is made aware with `utc.aware`, moved to UTC with `utc.in_utc` and written out with `utc.iso`: never a private copy.
 - Enums: all in `enums.py`, as `str, enum.Enum`. `TERMINAL_RUN_STATUSES` and `ACTIVE_RUN_STATUSES` live there too. A new `RunStatus` needs no migration.
 - Cross-cutting exceptions go in `errors.py` (`PipelineConfigError`), not in a connector module.
 - A pipeline's or a job's latest run is read through `latest.py` (`latest`, `latest_of_each`, `newest_first`), and a checkpoint through `checkpoints.latest_checkpoint`: never a hand-written `ORDER BY queued_at DESC, id DESC LIMIT 1`.
@@ -64,7 +66,7 @@ SNOWFLAKE_TEST_ACCOUNT=orgname-accountname SNOWFLAKE_TEST_PRIVATE_KEY_B64=... \
 - Connector tests use concrete subclasses against real Postgres (the `pg_config` fixture in `tests/connectors/conftest.py`). Anything that needs a row lock (`FOR UPDATE`) or real Postgres belongs under `tests/connectors/`, even when it tests API code.
 - Integration tests fail, not skip, when Docker is installed but not answering, unless `FERRYMAN_ALLOW_SKIP_DOCKER=1`.
 - A new integration fixture calls `tests/conftest.py:unavailable(kind, reason)`, never `pytest.skip`, with `broken=True` when the dependency is installed but didn't answer.
-- Worker and scheduler tests mock only external boundaries (connectors, time). Fake connectors declare `supported_strategies`, `supported_write_modes` and `supported_delete_strategies` (`_make_fake_source`; `tests/worker/conftest.fake_destination`, the one fake destination).
+- Worker and scheduler tests mock only external boundaries (connectors, time). Fake connectors declare `supported_strategies`, `supported_write_modes` and `supported_delete_strategies` (`_make_fake_source`; `tests/worker/conftest.fake_destination`, the one fake destination). A registry of fakes is `tests/worker/conftest.fake_registry`, and a run for the executor is `tests/made.claimed_run`: never built inline.
 - `RunExecutor` without `heartbeat_interval_seconds` runs no heartbeat thread. Tests that need the thread use a file-backed SQLite engine, because in-memory SQLite gives a second connection an empty database.
 - Assert log calls with a mocked `log`, not `caplog`: alembic's `fileConfig` disables existing loggers.
 - Metrics are read as before/after deltas of `REGISTRY.get_sample_value`.
@@ -425,7 +427,8 @@ SNOWFLAKE_TEST_ACCOUNT=orgname-accountname SNOWFLAKE_TEST_PRIVATE_KEY_B64=... \
 
 - **Route/service split:**
   - `routes/<resource>.py` does injection, request and response handling, and status codes, and declares a Pydantic `response_model` on every route.
-  - Queries, checks and writes live in `api/<resource>.py`, which raises `HTTPException`. A row read by id for the caller's tenant is `api/lookup.get_in_tenant`, which answers 404 for another tenant's as for none.
+  - Queries, checks and writes live in `api/<resource>.py`, which raises `HTTPException`. A row read by id for the caller's tenant is `api/lookup.get_in_tenant`, which answers 404 for another tenant's as for none. What a constraint refuses is answered with `with lookup.conflict(db, detail):` around the flush or commit, never a hand-written `except IntegrityError`. A connector opened for a request is opened and closed by `connections._reaching`.
+  - The database session is `db` in every route and service, and every parameter is annotated (`db: Session`, `actor: Principal`, `fernet: Keys`, ids `uuid.UUID`, a body its schema), so mypy checks what is done with them.
   - `tests/api/test_route_conventions.py` enforces this.
 - **Auth:**
   - Routes act on a `Principal` (parameter `actor`) from `deps.require("resource:action", ...)`. They never check a role.
