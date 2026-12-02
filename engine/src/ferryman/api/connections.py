@@ -2,6 +2,7 @@ import dataclasses
 import hashlib
 import json
 import uuid
+from contextlib import contextmanager
 from datetime import datetime, timezone
 
 from fastapi import HTTPException
@@ -864,6 +865,27 @@ def _connected_source(session, fernet, tenant_id, info, namespace=None, read_opt
     return _connect(session, fernet, tenant_id, info, "source", namespace, read_options=read_options, **settings)
 
 
+@contextmanager
+def _reaching(connect, could_not, *, config_errors_whole: bool = False):
+    # A connector connected for the block and closed after it, whatever happens in it. What the
+    # connecting or the block raises is a 400 in the caller's words. connect: makes and connects
+    # it. could_not: what could not be done, or a function of the connector (None when it never
+    # connected) that says so. config_errors_whole: a PipelineConfigError is the answer as it is.
+    connector = None
+    try:
+        connector = connect()
+        yield connector
+    except HTTPException:
+        raise
+    except Exception as exc:
+        if config_errors_whole and isinstance(exc, PipelineConfigError):
+            raise HTTPException(status_code=400, detail=str(exc))
+        said = could_not(connector) if callable(could_not) else could_not
+        raise HTTPException(status_code=400, detail=f"{said}: {exc}")
+    finally:
+        close_quietly(connector)
+
+
 def _role_for(info, role: str | None) -> str:
     # Which of a connection's roles a request means: its own, when it has one.
     if role is None:
@@ -898,37 +920,26 @@ def _streams_with_pipelines(session, tenant_id, conn_id, info, src, namespace) -
 def list_namespaces_for(session, fernet, tenant_id, conn_id, role=None) -> list[str]:
     info = get_connection(session, tenant_id, conn_id)
     role = _role_for(info, role)
-    src = None
-    try:
-        src = _connect(session, fernet, tenant_id, info, role, namespaces_only=True)
+    with _reaching(
+        lambda: _connect(session, fernet, tenant_id, info, role, namespaces_only=True),
+        lambda src: f"Could not list {_noun(src)}",
+    ) as src:
         return src.list_namespaces()
-    except HTTPException:
-        raise
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"Could not list {_noun(src)}: {exc}")
-    finally:
-        close_quietly(src)
 
 
 def create_namespace_for(session, fernet, tenant_id, conn_id, name) -> list[str]:
     info = get_connection(session, tenant_id, conn_id)
     if "destination" not in info["roles"]:
         raise HTTPException(status_code=400, detail="Only destination connections can create a namespace")
-    dst = None
-    try:
-        dst = _connect(session, fernet, tenant_id, info, "destination", namespaces_only=True)
+    with _reaching(
+        lambda: _connect(session, fernet, tenant_id, info, "destination", namespaces_only=True),
+        lambda dst: f"Could not create {_noun(dst)[:-1]} '{name}'",
+        config_errors_whole=True,
+    ) as dst:
         if not dst.namespace_creatable:
             raise HTTPException(status_code=400, detail=f"{dst.name} cannot create a namespace")
         dst.create_namespace(name)
         return dst.list_namespaces()
-    except HTTPException:
-        raise
-    except PipelineConfigError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"Could not create {_noun(dst)[:-1]} '{name}': {exc}")
-    finally:
-        close_quietly(dst)
 
 
 def list_targets_for(session, tenant_id, conn_id) -> list[dict]:
@@ -973,18 +984,12 @@ def describe_destination_table(session, fernet, tenant_id, conn_id, namespace, t
     pipeline, target_ns, target_table = matched
     namespace, table = target_ns if target_ns is not None else namespace, target_table
     info = get_connection(session, tenant_id, conn_id)
-    dst = None
-    try:
-        dst = _connect(session, fernet, tenant_id, info, "destination", namespaces_only=True)
+    with _reaching(
+        lambda: _connect(session, fernet, tenant_id, info, "destination", namespaces_only=True),
+        "Could not read the destination",
+        config_errors_whole=True,
+    ) as dst:
         found = dst.describe_table(namespace, table)
-    except HTTPException:
-        raise
-    except PipelineConfigError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"Could not read the destination: {exc}")
-    finally:
-        close_quietly(dst)
     return {
         "namespace": namespace,
         "name": table,
@@ -1005,19 +1010,13 @@ def _noun(src) -> str:
 
 def list_streams_for(session, fernet, tenant_id, conn_id, namespace=None) -> dict:
     info = get_connection(session, tenant_id, conn_id)
-    src = None
-    try:
-        src = _connected_source(session, fernet, tenant_id, info, namespace)
+    with _reaching(
+        lambda: _connected_source(session, fernet, tenant_id, info, namespace), "Could not list streams"
+    ) as src:
         return {
             "streams": src.list_streams(),
             "pipelines": _streams_with_pipelines(session, tenant_id, conn_id, info, src, namespace),
         }
-    except HTTPException:
-        raise
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"Could not list streams: {exc}")
-    finally:
-        close_quietly(src)
 
 
 def list_stream_folders_for(session, fernet, tenant_id, conn_id, namespace=None, under="", search="") -> dict:
@@ -1026,20 +1025,14 @@ def list_stream_folders_for(session, fernet, tenant_id, conn_id, namespace=None,
     # not resolve host" where this was the answer, after its secrets were resolved (#270).
     if "source" in info["roles"] and not _connector_for("source", info["connector"]).browsable_streams:
         raise HTTPException(status_code=400, detail="This connection lists its tables whole")
-    src = None
-    try:
-        src = _connected_source(session, fernet, tenant_id, info, namespace)
+    with _reaching(
+        lambda: _connected_source(session, fernet, tenant_id, info, namespace), "Could not list folders"
+    ) as src:
         level = src.list_stream_level(under, search)
         return {
             **dataclasses.asdict(level),
             "pipelines": _streams_with_pipelines(session, tenant_id, conn_id, info, src, namespace),
         }
-    except HTTPException:
-        raise
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"Could not list folders: {exc}")
-    finally:
-        close_quietly(src)
 
 
 def get_stream_schema(
@@ -1064,9 +1057,8 @@ def get_stream_schema(
             read_options = json.loads(options)
         except ValueError:
             raise HTTPException(status_code=400, detail="options must be a JSON object")
-    src = None
-    try:
-        src = _connected_source(
+    with _reaching(
+        lambda: _connected_source(
             session,
             fernet,
             tenant_id,
@@ -1075,14 +1067,10 @@ def get_stream_schema(
             read_options,
             discovery_mode=DiscoveryMode.SAVED if pipeline_id else DiscoveryMode.SAMPLE,
             discovery_position=saved,
-        )
+        ),
+        "Could not read schema",
+    ) as src:
         schema = src.discover(stream)
-    except HTTPException:
-        raise
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"Could not read schema: {exc}")
-    finally:
-        close_quietly(src)
     return {
         "stream": schema.stream,
         "columns": schema.columns,
