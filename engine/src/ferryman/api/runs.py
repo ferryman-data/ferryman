@@ -100,7 +100,7 @@ def _retry_state(run, pipeline, following, held: bool = False) -> tuple[str | No
     return "pending", None
 
 
-def _following_runs(session, runs) -> dict:
+def _following_runs(db, runs) -> dict:
     # The run right after each failed run, for the whole page in two queries: asked one run at
     # a time, a page of 200 runs made up to 200 more.
     failed = [r.id for r in runs if r.status == RunStatus.FAILED]
@@ -115,13 +115,13 @@ def _following_runs(session, runs) -> dict:
         .correlate(PipelineRun)
         .scalar_subquery()
     )
-    pairs = session.execute(select(PipelineRun.id, next_id).where(PipelineRun.id.in_(failed))).all()
+    pairs = db.execute(select(PipelineRun.id, next_id).where(PipelineRun.id.in_(failed))).all()
     ids = {following for _, following in pairs if following is not None}
-    loaded = {r.id: r for r in session.scalars(select(PipelineRun).where(PipelineRun.id.in_(ids)))} if ids else {}
+    loaded = {r.id: r for r in db.scalars(select(PipelineRun).where(PipelineRun.id.in_(ids)))} if ids else {}
     return {run_id: loaded.get(following) for run_id, following in pairs}
 
 
-def _waiting(session, runs, names: bool) -> dict:
+def _waiting(db, runs, names: bool) -> dict:
     # What each queued run of the page waits on, by run id, and why (`reason`):
     # - `paused` or `disabled`: a connection of its pipeline is held (#484), due or not;
     # - `limit`: the first of its connections (the source's first) already holding its limit, only
@@ -140,7 +140,7 @@ def _waiting(session, runs, names: bool) -> dict:
             "reason": reason,
         }
 
-    holding_now = holders(session, {r.pipeline_id for r in queued})
+    holding_now = holders(db, {r.pipeline_id for r in queued})
     waiting = {
         r.id: on(holding_now[r.pipeline_id], holding_now[r.pipeline_id].status.value.lower())
         for r in queued
@@ -148,10 +148,10 @@ def _waiting(session, runs, names: bool) -> dict:
     }
     now = datetime.now(timezone.utc)
     due = [r for r in queued if r.id not in waiting and (r.scheduled_for is None or in_utc(r.scheduled_for) <= now)]
-    connections = limited(session, {r.pipeline_id for r in due}) if due else {}
+    connections = limited(db, {r.pipeline_id for r in due}) if due else {}
     if not connections:
         return waiting
-    counts = held(session, {c.id for found in connections.values() for c in found})
+    counts = held(db, {c.id for found in connections.values() for c in found})
     for r in due:
         full = next(
             (c for c in connections.get(r.pipeline_id, []) if counts[c.id] >= cast(int, c.max_concurrent_runs)), None
@@ -161,29 +161,27 @@ def _waiting(session, runs, names: bool) -> dict:
     return waiting
 
 
-def _serialize_page(session, runs, names: bool) -> list[dict]:
-    pipelines = {
-        p.id: p for p in session.scalars(select(Pipeline).where(Pipeline.id.in_({r.pipeline_id for r in runs})))
-    }
-    following = _following_runs(session, runs)
+def _serialize_page(db, runs, names: bool) -> list[dict]:
+    pipelines = {p.id: p for p in db.scalars(select(Pipeline).where(Pipeline.id.in_({r.pipeline_id for r in runs})))}
+    following = _following_runs(db, runs)
     connectors = dict(
-        session.execute(
+        db.execute(
             select(Connection.id, Connection.connector).where(
                 Connection.id.in_({p.source_config_id for p in pipelines.values()})
             )
         ).all()
     )
-    waiting = _waiting(session, runs, names)
+    waiting = _waiting(db, runs, names)
     # The pipelines a connection holds, among those with a failed run on the page: their retry waits.
     failed = {r.pipeline_id for r in runs if r.status == RunStatus.FAILED}
-    held_now = set(holders(session, failed)) if failed else set()
+    held_now = set(holders(db, failed)) if failed else set()
     job_runs = {r.job_run_id for r in runs if r.job_run_id}
     jobs: dict = {}
     # A job's step is retried by its job run alone (jobs._pipeline_step): once that has ended,
     # no retry is coming, whatever the pipeline's own rule would say.
     ended_job_runs = set()
     if job_runs:
-        for job_run_id, status, job_id, name in session.execute(
+        for job_run_id, status, job_id, name in db.execute(
             select(JobRun.id, JobRun.status, Job.id, Job.name)
             .join(Job, Job.id == JobRun.job_id)
             .where(JobRun.id.in_(job_runs))
@@ -210,7 +208,7 @@ def _serialize_page(session, runs, names: bool) -> list[dict]:
 
 
 def list_runs(
-    session,
+    db,
     tenant_id,
     pipeline_id=None,
     status=None,
@@ -242,13 +240,13 @@ def list_runs(
         filters.append(PipelineRun.queued_at < in_utc(queued_before))
 
     # total is the size of the whole filtered set, so the pager can show "x-y of N".
-    total = session.scalar(select(func.count()).select_from(PipelineRun).where(*filters))
+    total = db.scalar(select(func.count()).select_from(PipelineRun).where(*filters))
     stmt = select(PipelineRun).where(*filters).order_by(*newest_first(PipelineRun)).limit(limit).offset(offset)
-    return {"items": _serialize_page(session, session.scalars(stmt).all(), names), "total": total or 0}
+    return {"items": _serialize_page(db, db.scalars(stmt).all(), names), "total": total or 0}
 
 
 def list_pipeline_runs(
-    session,
+    db,
     tenant_id,
     pipeline_id,
     status=None,
@@ -258,9 +256,9 @@ def list_pipeline_runs(
     queued_before: datetime | None = None,
     names: bool = False,
 ) -> dict:
-    _pipeline(session, tenant_id, pipeline_id)
+    _pipeline(db, tenant_id, pipeline_id)
     return list_runs(
-        session,
+        db,
         tenant_id,
         pipeline_id=pipeline_id,
         status=status,
@@ -272,18 +270,18 @@ def list_pipeline_runs(
     )
 
 
-def get_run(session, tenant_id, run_id, names: bool = False) -> dict:
+def get_run(db, tenant_id, run_id, names: bool = False) -> dict:
     # As a list shows it, retry state and checkpoint view included: a script that queued a run
     # reads it by the id it was given, where it had to page a list and search (#272).
-    run = get_in_tenant(session, PipelineRun, run_id, tenant_id, "Run")
-    return _serialize_page(session, [run], names)[0]
+    run = get_in_tenant(db, PipelineRun, run_id, tenant_id, "Run")
+    return _serialize_page(db, [run], names)[0]
 
 
-def _stats(session, *scope) -> dict:
+def _stats(db, *scope) -> dict:
     # Successful runs only: a failed run's extract count is partial and its retry reads the same
     # rows again, and the change counts are only ever recorded on success.
     succeeded = (*scope, PipelineRun.status == RunStatus.SUCCEEDED)
-    runs, read, inserted, updated, deleted = session.execute(
+    runs, read, inserted, updated, deleted = db.execute(
         select(
             func.count(),
             func.coalesce(func.sum(PipelineRun.records_extracted), 0),
@@ -293,9 +291,9 @@ def _stats(session, *scope) -> dict:
         ).where(*succeeded)
     ).one()
     # The oldest run counted: with retention, older runs are gone and the totals start here.
-    since = session.scalar(select(func.min(PipelineRun.queued_at)).where(*succeeded))
+    since = db.scalar(select(func.min(PipelineRun.queued_at)).where(*succeeded))
     # Runs from before migration 0015 have no change counts; the SPA says where they start.
-    counted_since = session.scalar(
+    counted_since = db.scalar(
         select(func.min(PipelineRun.queued_at)).where(*succeeded, PipelineRun.records_inserted.is_not(None))
     )
     return {
@@ -309,20 +307,20 @@ def _stats(session, *scope) -> dict:
     }
 
 
-def pipeline_stats(session, tenant_id, pipeline_id) -> dict:
-    _pipeline(session, tenant_id, pipeline_id)
-    return _stats(session, PipelineRun.pipeline_id == pipeline_id)
+def pipeline_stats(db, tenant_id, pipeline_id) -> dict:
+    _pipeline(db, tenant_id, pipeline_id)
+    return _stats(db, PipelineRun.pipeline_id == pipeline_id)
 
 
-def run_stats(session, tenant_id) -> dict:
-    return _stats(session, PipelineRun.tenant_id == tenant_id)
+def run_stats(db, tenant_id) -> dict:
+    return _stats(db, PipelineRun.tenant_id == tenant_id)
 
 
-def trigger_run(session, tenant_id, pipeline_id, names: bool = False) -> dict:
+def trigger_run(db, tenant_id, pipeline_id, names: bool = False) -> dict:
     # Row-lock the pipeline so two simultaneous triggers serialize: without it both
     # requests read "no active run" before either commits and both queue a run.
     # (No-op on SQLite, which the API tests use; real on Postgres.)
-    pipeline = _pipeline(session, tenant_id, pipeline_id, lock=True)
+    pipeline = _pipeline(db, tenant_id, pipeline_id, lock=True)
 
     # Disabled is a hard stop: no schedule (the scheduler skips non-ACTIVE) and no
     # manual runs either. Paused deliberately still allows manual runs.
@@ -330,7 +328,7 @@ def trigger_run(session, tenant_id, pipeline_id, names: bool = False) -> dict:
         raise HTTPException(status_code=409, detail="Pipeline is disabled")
     # Nor through a connection that is paused or disabled (#484): stricter than a paused
     # pipeline, which a person may still run. A run queued here would only wait.
-    holder = holders(session, [pipeline_id]).get(pipeline_id)
+    holder = holders(db, [pipeline_id]).get(pipeline_id)
     if holder is not None:
         raise HTTPException(status_code=409, detail=held_reason(holder))
 
@@ -338,7 +336,7 @@ def trigger_run(session, tenant_id, pipeline_id, names: bool = False) -> dict:
     # Not a job's (#213): its job run would queue the attempt again, and the pipeline would run
     # twice. The job is what runs this pipeline until that job run ends, also while a pause
     # holds the step with nothing queued: that attempt is queued when the pipeline is resumed.
-    step = jobs.runs_pipeline(session, pipeline)
+    step = jobs.runs_pipeline(db, pipeline)
     if step is not None:
         job_name, paused = step
         detail = (
@@ -348,11 +346,11 @@ def trigger_run(session, tenant_id, pipeline_id, names: bool = False) -> dict:
             else f"The job '{job_name}' is about to run this pipeline. Cancel that job run to run the pipeline by hand."
         )
         raise HTTPException(status_code=409, detail=detail)
-    cancel_queued(session, [pipeline_id], "Canceled: replaced by Run now", cause=CancelCause.RUN_NOW, waiting_only=True)
+    cancel_queued(db, [pipeline_id], "Canceled: replaced by Run now", cause=CancelCause.RUN_NOW, waiting_only=True)
     # Staging tables are keyed by pipeline, not run, so two concurrent runs of one
     # pipeline would corrupt each other. This check gives the friendly answer; the
     # one-active-run index is what makes it hold against the scheduler's insert.
-    active = session.scalar(
+    active = db.scalar(
         select(PipelineRun.id).where(
             PipelineRun.pipeline_id == pipeline_id,
             PipelineRun.status.in_(list(ACTIVE_RUN_STATUSES)),
@@ -373,10 +371,10 @@ def trigger_run(session, tenant_id, pipeline_id, names: bool = False) -> dict:
         "pipeline_id": Pipeline.id,
         "status": literal(RunStatus.QUEUED, type_=PipelineRun.status.type),
         "attempt": literal(1, type_=Integer),
-        "queued_at": literal(database_now(session), type_=DateTime(timezone=True)),
+        "queued_at": literal(database_now(db), type_=DateTime(timezone=True)),
     }
-    with conflict(session, "A run is already in progress"):
-        inserted = session.execute(
+    with conflict(db, "A run is already in progress"):
+        inserted = db.execute(
             insert(PipelineRun).from_select(
                 list(columns),
                 select(*columns.values()).where(Pipeline.id == pipeline_id, ~pipeline_is_held()),
@@ -385,23 +383,23 @@ def trigger_run(session, tenant_id, pipeline_id, names: bool = False) -> dict:
         )
         if rows_changed(inserted) != 1:
             # Nothing of this request is kept, the retry it canceled above included.
-            session.rollback()
-            holder = holders(session, [pipeline_id]).get(pipeline_id)
+            db.rollback()
+            holder = holders(db, [pipeline_id]).get(pipeline_id)
             detail = held_reason(holder) if holder is not None else "The pipeline's connection is paused or disabled"
             raise HTTPException(status_code=409, detail=detail)
-        session.commit()
-    run = session.get(PipelineRun, run_id)
+        db.commit()
+    run = db.get(PipelineRun, run_id)
     # As a list shows it: Run now on a connection at its limit says what the run waits on.
-    return _serialize_page(session, [run], names)[0]
+    return _serialize_page(db, [run], names)[0]
 
 
-def cancel_run(session, tenant_id, run_id, actor) -> dict:
-    run = get_in_tenant(session, PipelineRun, run_id, tenant_id, "Run")
+def cancel_run(db, tenant_id, run_id, actor) -> dict:
+    run = get_in_tenant(db, PipelineRun, run_id, tenant_id, "Run")
     # Revoking the claim token is what stops a worker that is executing the run: its next
     # fenced write (or heartbeat) no longer matches, so it stops without writing. Best
     # effort: a merge already in flight on the destination still commits.
     now = datetime.now(timezone.utc)
-    canceled = session.execute(
+    canceled = db.execute(
         update(PipelineRun)
         .where(PipelineRun.id == run_id, PipelineRun.status.in_(list(ACTIVE_RUN_STATUSES)))
         .values(
@@ -418,10 +416,10 @@ def cancel_run(session, tenant_id, run_id, actor) -> dict:
         .execution_options(synchronize_session=False)
     )
     if canceled.rowcount != 1:
-        session.rollback()
+        db.rollback()
         raise HTTPException(status_code=409, detail="The run has already finished")
-    session.execute(delete(RunClaim).where(RunClaim.run_id == run_id))
-    record_run_finished(session, run_id)
-    session.commit()
-    session.refresh(run)
-    return _serialize(run, session.get(Pipeline, run.pipeline_id))
+    db.execute(delete(RunClaim).where(RunClaim.run_id == run_id))
+    record_run_finished(db, run_id)
+    db.commit()
+    db.refresh(run)
+    return _serialize(run, db.get(Pipeline, run.pipeline_id))
