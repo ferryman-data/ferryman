@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.58.1](https://github.com/ferryman-data/ferryman/compare/v0.58.0...v0.58.1) (2026-12-02)
+
+
+### Bug fixes
+
+* a SQL step on Snowflake runs in the connection's schema ([dce36ab](https://github.com/ferryman-data/ferryman/commit/dce36ab75d072ecde60970d81c3299c57f10cd2a))
+
 ## [0.58.0](https://github.com/ferryman-data/ferryman/compare/v0.57.0...v0.58.0) (2026-12-02)
 
 
