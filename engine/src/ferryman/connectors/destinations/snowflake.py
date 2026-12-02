@@ -171,31 +171,33 @@ def _convert(expr: str, sftype: str, try_: bool = False) -> str:
     t = try_ and "TRY_" or ""
     base = _base(sftype)
     p = _params(sftype)
-    if base == "NUMBER":
-        precision, scale = (p + [38, 0])[:2] if p else (38, 0)
-        return f"{t}TO_NUMBER({expr}, {precision}, {scale})"
-    if base in ("FLOAT", "DOUBLE", "REAL"):
-        return f"{t}TO_DOUBLE({expr})"
-    if base == "BOOLEAN":
-        return f"{t}TO_BOOLEAN({expr})"
-    if base == "DATE":
-        return f"{t}TO_DATE({expr})"
-    if base == "TIMESTAMP_TZ":
-        return f"CONVERT_TIMEZONE('UTC', {t}TO_TIMESTAMP_TZ({expr}))"
-    if base == "TIMESTAMP_NTZ":
-        return f"{t}TO_TIMESTAMP_NTZ({expr})"
-    if base == "TIMESTAMP_LTZ":
-        return f"{t}TO_TIMESTAMP_LTZ({expr})"
-    if base == "TIME":
-        return f"{t}TO_TIME({expr})"
-    if base in ("VARIANT", "OBJECT", "ARRAY"):
-        parsed = f"{t}PARSE_JSON({expr})"
-        return parsed if base == "VARIANT" else f"{parsed}::{base}"
-    if base == "BINARY":
-        return f"{t}TO_BINARY({expr}, 'HEX')"
-    if base == "VARCHAR":
-        return expr
-    return f"{t}CAST({expr} AS {sftype})"
+    match base:
+        case "NUMBER":
+            precision, scale = (p + [38, 0])[:2] if p else (38, 0)
+            return f"{t}TO_NUMBER({expr}, {precision}, {scale})"
+        case "FLOAT" | "DOUBLE" | "REAL":
+            return f"{t}TO_DOUBLE({expr})"
+        case "BOOLEAN":
+            return f"{t}TO_BOOLEAN({expr})"
+        case "DATE":
+            return f"{t}TO_DATE({expr})"
+        case "TIMESTAMP_TZ":
+            return f"CONVERT_TIMEZONE('UTC', {t}TO_TIMESTAMP_TZ({expr}))"
+        case "TIMESTAMP_NTZ":
+            return f"{t}TO_TIMESTAMP_NTZ({expr})"
+        case "TIMESTAMP_LTZ":
+            return f"{t}TO_TIMESTAMP_LTZ({expr})"
+        case "TIME":
+            return f"{t}TO_TIME({expr})"
+        case "VARIANT" | "OBJECT" | "ARRAY":
+            parsed = f"{t}PARSE_JSON({expr})"
+            return parsed if base == "VARIANT" else f"{parsed}::{base}"
+        case "BINARY":
+            return f"{t}TO_BINARY({expr}, 'HEX')"
+        case "VARCHAR":
+            return expr
+        case _:
+            return f"{t}CAST({expr} AS {sftype})"
 
 
 def _text(value) -> str | None:

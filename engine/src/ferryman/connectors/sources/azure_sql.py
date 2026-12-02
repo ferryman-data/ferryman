@@ -41,50 +41,52 @@ def _sqlserver_to_pg_type(data_type, char_len, precision, scale, dt_precision=No
     # which only recognizes Postgres type names (else -> text). So translate SQL Server
     # types to canonical Postgres types (`character varying`, not `varchar`, etc.).
     t = data_type.lower()
-    if t in ("int",):
-        return "integer"
-    if t in ("bigint", "smallint"):
-        return t
-    if t == "tinyint":
-        return "smallint"  # SQL Server tinyint is 1-byte unsigned (0-255)
-    if t == "bit":
-        return "boolean"
-    if t in ("decimal", "numeric"):
-        if precision is None:
-            return "numeric"
-        return f"numeric({precision},{scale or 0})"
-    if t == "money":
-        return "numeric(19,4)"
-    if t == "smallmoney":
-        return "numeric(10,4)"
-    if t == "float":
-        return "double precision"
-    if t == "real":
-        return "real"
-    if t in ("varchar", "nvarchar"):
-        return "text" if char_len in (None, -1) else f"character varying({char_len})"
-    if t in ("char", "nchar"):
-        return f"character({char_len})" if char_len not in (None, -1) else "character"
-    if t in ("text", "ntext"):
-        return "text"
-    if t == "date":
-        return "date"
     # Seven fractional digits, which only these three types have, are named: a destination that
     # keeps them makes its column so, and one that can't says so (lossy_columns, #264). Six or fewer
     # stay unnamed, as Postgres's default of 6, so no existing destination column changes.
     seven = "(7)" if t in _FRACTIONAL_KEY_TYPES and dt_precision == 7 else ""
-    if t in ("datetime", "datetime2", "smalldatetime"):
-        return f"timestamp{seven} without time zone"
-    if t == "datetimeoffset":
-        return f"timestamp{seven} with time zone"
-    if t == "time":
-        return f"time{seven} without time zone"
-    if t == "uniqueidentifier":
-        return "uuid"
-    # "timestamp" is SQL Server's old name for rowversion, binary(8), not a date/time.
-    if t in ("binary", "varbinary", "image", "timestamp", "rowversion"):
-        return "bytea"
-    return "text"
+    match t:
+        case "int":
+            return "integer"
+        case "bigint" | "smallint":
+            return t
+        case "tinyint":
+            return "smallint"  # SQL Server tinyint is 1-byte unsigned (0-255)
+        case "bit":
+            return "boolean"
+        case "decimal" | "numeric":
+            if precision is None:
+                return "numeric"
+            return f"numeric({precision},{scale or 0})"
+        case "money":
+            return "numeric(19,4)"
+        case "smallmoney":
+            return "numeric(10,4)"
+        case "float":
+            return "double precision"
+        case "real":
+            return "real"
+        case "varchar" | "nvarchar":
+            return "text" if char_len in (None, -1) else f"character varying({char_len})"
+        case "char" | "nchar":
+            return f"character({char_len})" if char_len not in (None, -1) else "character"
+        case "text" | "ntext":
+            return "text"
+        case "date":
+            return "date"
+        case "datetime" | "datetime2" | "smalldatetime":
+            return f"timestamp{seven} without time zone"
+        case "datetimeoffset":
+            return f"timestamp{seven} with time zone"
+        case "time":
+            return f"time{seven} without time zone"
+        case "uniqueidentifier":
+            return "uuid"
+        # "timestamp" is SQL Server's old name for rowversion, binary(8), not a date/time.
+        case "binary" | "varbinary" | "image" | "timestamp" | "rowversion":
+            return "bytea"
+        case _:
+            return "text"
 
 
 _NAIVE_DATETIME_TYPES = frozenset({"datetime", "datetime2", "smalldatetime"})
