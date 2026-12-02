@@ -223,7 +223,7 @@ These work against the stand-ins named, and haven't been run against the service
 - **Amazon S3 and Blob Storage requests:** tested against MinIO and Azurite. Regions, storage classes and the Blob Storage change feed follow the services' references.
 - **Blob Storage with a hierarchical namespace (ADLS Gen2):** neither the folder picker nor the Delta destination.
 - **Single sign-on:** tested against Keycloak. Microsoft Entra ID, Okta and Google weren't tried.
-- **Cosmos DB `CDC`:** tested against Microsoft's emulator, which has one partition range per container. Several ranges read at once ran only against a stand-in, and a range splitting or merging was never tested: Ferryman relies on the Cosmos DB client library to follow it.
+- **Cosmos DB:** `FULL_LOAD` and `CDC` have run against a real account. A range splitting or merging was never tested: Ferryman relies on the Cosmos DB client library to follow it.
 - **MySQL and MariaDB:** MySQL 8.4 and MariaDB 11.4 only. A zero `timestamp` under `CDC`, and a `TIME` outside one day on destinations other than PostgreSQL, weren't tried.
 - **Snowflake:** not on an account behind PrivateLink.
 - **Not measured:** how much faster a Blob Storage listing in parts or several Cosmos DB ranges at once are against a real account, and how far apart Cosmos DB partitions' clocks can be.
