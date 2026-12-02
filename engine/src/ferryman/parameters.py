@@ -235,7 +235,11 @@ def canonical(kind: ParameterType, raw: object) -> str | None:
                 raise ValueError("must be a time written as 2026-01-31T08:00:00Z")
             if moment.tzinfo is None:
                 raise ValueError("must say its time zone, as in 2026-01-31T08:00:00Z")
-            return in_utc(moment).isoformat()
+            try:
+                return in_utc(moment).isoformat()
+            except OverflowError:
+                # 0001-01-01T00:00:00+01:00 reads as a time and has no UTC to be written in.
+                raise ValueError("is outside the times that can be held") from None
         case ParameterType.BOOLEAN:
             if isinstance(raw, bool):
                 return "true" if raw else "false"

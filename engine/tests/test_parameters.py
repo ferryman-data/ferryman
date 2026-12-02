@@ -147,6 +147,8 @@ def test_a_value_has_one_text(kind, raw, text):
         (ParameterType.NUMBER, "1e-1000000", "digits"),
         (ParameterType.NUMBER, "1" + "0" * 28, "digits"),
         (ParameterType.NUMBER, "1; DROP", "must be a number"),
+        (ParameterType.TIMESTAMP, "0001-01-01T00:00:00+01:00", "outside the times"),
+        (ParameterType.TIMESTAMP, "9999-12-31T23:59:59-01:00", "outside the times"),
         (ParameterType.DATE, "30/11/2026", "2026-01-31"),
         (ParameterType.DATE, 20261130, "2026-01-31"),
         (ParameterType.TIMESTAMP, "2026-11-30T06:00:00", "time zone"),
