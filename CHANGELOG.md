@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.59.0](https://github.com/ferryman-data/ferryman/compare/v0.58.1...v0.59.0) (2026-12-02)
+
+
+### ⚠ BREAKING CHANGES
+
+* migration 0055 adds pipelines.unverified_key. A pipeline that reads a view, or whose key the source table no longer proves unique, now stops with a configuration error until its key is accepted in the pipeline's settings.
+
+### Features
+
+* pick any key a table declares, and accept one the source can't prove ([4191a4f](https://github.com/ferryman-data/ferryman/commit/4191a4fb61959889c6396a23aeda6303f863244d))
+
 ## [0.58.1](https://github.com/ferryman-data/ferryman/compare/v0.58.0...v0.58.1) (2026-12-02)
 
 
