@@ -1,11 +1,15 @@
 import logging
 import uuid
+from datetime import datetime
 from typing import Any
 
+from pydantic import BaseModel
 from sqlalchemy import func, select
+from sqlalchemy.orm import Session
 
 from ferryman.api.connection_access import usable_connections
 from ferryman.api.paging import DEFAULT_LIMIT, page
+from ferryman.api.principal import Principal
 from ferryman.db.models.audit import AuditEvent
 from ferryman.db.models.connection import Connection
 from ferryman.db.models.job import Job
@@ -16,7 +20,7 @@ from ferryman.db.models.team import Team
 log = logging.getLogger(__name__)
 
 
-def _insert(db, actor, action, target_type, target_id, target_name, detail):
+def _insert(db: Session, actor: Principal, action, target_type, target_id, target_name, detail):
     db.add(
         AuditEvent(
             tenant_id=actor.tenant_id,
@@ -33,7 +37,7 @@ def _insert(db, actor, action, target_type, target_id, target_name, detail):
     db.commit()
 
 
-def record(db, actor, action, target_type, target_id=None, target_name=None, detail=None) -> None:
+def record(db: Session, actor: Principal, action, target_type, target_id=None, target_name=None, detail=None) -> None:
     # Called by the route after the action has succeeded and committed, so it cannot share
     # that transaction: a crash between the two loses the event. A failure here is logged and
     # swallowed because the action already happened and failing the request would not undo it.
@@ -44,7 +48,7 @@ def record(db, actor, action, target_type, target_id=None, target_name=None, det
         log.exception("audit event %s on %s %s was not recorded", action, target_type, target_id)
 
 
-def changed_fields(body) -> dict:
+def changed_fields(body: BaseModel) -> dict:
     # Names only: an update carries passwords, and the log is readable by more people than
     # the secret store.
     return {"fields": sorted(body.model_dump(exclude_unset=True))}
@@ -71,7 +75,7 @@ _PAGED_TARGETS: dict[str, Any] = {
 }
 
 
-def _existing(db, tenant_id, events) -> set[tuple[str, str]]:
+def _existing(db: Session, tenant_id: uuid.UUID, events) -> set[tuple[str, str]]:
     # Which of a page's targets still exist, one query per kind of target: an event outlives
     # what it was about, and a link to a deleted pipeline would open "not found".
     found: set[tuple[str, str]] = set()
@@ -89,7 +93,7 @@ def _existing(db, tenant_id, events) -> set[tuple[str, str]]:
     return found
 
 
-def _usable(db, viewer, events) -> dict[str, bool]:
+def _usable(db: Session, viewer: Principal, events) -> dict[str, bool]:
     # Whether the caller may use each connection a page of events names: one restricted to
     # other teams opens no edit page for them, so its name must not be a link.
     ids = set()
@@ -103,16 +107,16 @@ def _usable(db, viewer, events) -> dict[str, bool]:
 
 
 def list_events(
-    db,
+    db: Session,
     tenant_id: uuid.UUID,
-    limit=DEFAULT_LIMIT,
-    offset=0,
+    limit: int = DEFAULT_LIMIT,
+    offset: int = 0,
     action: str | None = None,
     actor: str | None = None,
-    since=None,
-    until=None,
+    since: datetime | None = None,
+    until: datetime | None = None,
     *,
-    viewer,
+    viewer: Principal,
 ) -> dict:
     limit, offset = page(limit, offset)
     filters = [AuditEvent.tenant_id == tenant_id]
@@ -138,7 +142,7 @@ def list_events(
     items = [
         {
             **{f: getattr(e, f) for f in _FIELDS},
-            "target_usable": usable.get(e.target_id) if e.target_type == "connection" else None,
+            "target_usable": usable.get(e.target_id or "") if e.target_type == "connection" else None,
             "target_exists": ((e.target_type, e.target_id) in existing if e.target_type in _PAGED_TARGETS else None),
         }
         for e in events

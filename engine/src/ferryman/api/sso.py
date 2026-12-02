@@ -14,6 +14,7 @@ from urllib.parse import quote, urlencode, urlsplit
 
 import jwt
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from ferryman.config import Settings
 from ferryman.connectors.endpoints import UnresolvedHost, check_endpoint, pinned_opener
@@ -326,7 +327,7 @@ class CallbackQueryFilter(logging.Filter):
 
 
 def finish(
-    db, provider: Provider, session: dict, *, code: str | None, state: str | None, error: str | None
+    db: Session, provider: Provider, session: dict, *, code: str | None, state: str | None, error: str | None
 ) -> tuple[User, str]:
     pending = session.pop(SESSION_KEY, None)
     if not isinstance(pending, dict) or not state or not _same(str(pending.get("state", "")), state):

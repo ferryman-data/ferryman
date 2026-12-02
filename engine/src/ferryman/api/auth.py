@@ -1,15 +1,22 @@
+from typing import cast
+
 from fastapi import HTTPException
 from sqlalchemy import select, update
+from sqlalchemy.orm import Session
 
 from ferryman import VERSION
 from ferryman.api import roles
+from ferryman.api.schemas import LoginRequest, OwnPasswordChange
 from ferryman.api.security import DUMMY_HASH, hash_password, verify_password
 from ferryman.db.models.tenant import Tenant
 from ferryman.db.models.user import User
+from ferryman.db.session import rows_changed
 from ferryman.enums import Theme
 
 
-def authenticate(db, throttle, client_host: str, payload, password_emails: frozenset[str] | None = None) -> User:
+def authenticate(
+    db: Session, throttle, client_host: str, payload: LoginRequest, password_emails: frozenset[str] | None = None
+) -> User:
     key = (client_host, payload.email)
     retry_after = throttle.take(key)
     if retry_after is not None:
@@ -31,7 +38,7 @@ def authenticate(db, throttle, client_host: str, payload, password_emails: froze
     return user
 
 
-def change_password(db, throttle, client_host: str, user: User, payload) -> None:
+def change_password(db: Session, throttle, client_host: str, user: User, payload: OwnPasswordChange) -> None:
     # The sign-in limit's own key: a wrong current password is a password guess too.
     key = (client_host, user.email)
     retry_after = throttle.take(key)
@@ -47,28 +54,32 @@ def change_password(db, throttle, client_host: str, user: User, payload) -> None
     throttle.reset(key)
     # Guarded on the hash and version just checked: a reset landing meanwhile (an admin locking
     # out a leaked password) must not be overwritten by whoever knew the old one.
-    changed = db.execute(
-        update(User)
-        .where(
-            User.id == user.id, User.password_hash == user.password_hash, User.session_version == user.session_version
+    changed = rows_changed(
+        db.execute(
+            update(User)
+            .where(
+                User.id == user.id,
+                User.password_hash == user.password_hash,
+                User.session_version == user.session_version,
+            )
+            .values(password_hash=hash_password(payload.new_password), session_version=user.session_version + 1)
+            .execution_options(synchronize_session=False)
         )
-        .values(password_hash=hash_password(payload.new_password), session_version=user.session_version + 1)
-        .execution_options(synchronize_session=False)
-    ).rowcount
+    )
     if changed != 1:
         db.rollback()
         raise HTTPException(status_code=409, detail="Your password was changed meanwhile; sign in again")
     db.commit()
 
 
-def end_sessions(db, user: User) -> None:
+def end_sessions(db: Session, user: User) -> None:
     # Cookies are signed, not stored, so clearing one would leave any copy of it valid until
     # it expires; bumping the version invalidates every session the user holds.
     user.session_version += 1
     db.commit()
 
 
-def set_theme(db, user: User, theme: Theme, if_unset: bool) -> None:
+def set_theme(db: Session, user: User, theme: Theme, if_unset: bool) -> None:
     # if_unset is decided by the database, not by the row as this request read it: two browsers
     # that both read no theme must not let the later one replace what the first has set since.
     wanted = [User.id == user.id]
@@ -79,8 +90,8 @@ def set_theme(db, user: User, theme: Theme, if_unset: bool) -> None:
     db.refresh(user)
 
 
-def me(db, user: User) -> dict:
-    tenant = db.get(Tenant, user.tenant_id)
+def me(db: Session, user: User) -> dict:
+    tenant = cast(Tenant, db.get(Tenant, user.tenant_id))
     return {
         "id": user.id,
         "email": user.email,

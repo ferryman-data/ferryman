@@ -1,19 +1,24 @@
+import uuid
 from datetime import datetime, timezone
+from typing import cast
 
 from cryptography.fernet import InvalidToken
 from fastapi import HTTPException
 from sqlalchemy import func, select
+from sqlalchemy.orm import Session
 
 from ferryman import alerts as engine
 from ferryman.api.lookup import conflict, get_in_tenant
 from ferryman.api.paging import DEFAULT_LIMIT, page
+from ferryman.api.schemas import AlertChannelCreate, AlertChannelUpdate
 from ferryman.db.models.alert import AlertChannel, AlertDelivery
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.secret import Secret
 from ferryman.errors import SendError
+from ferryman.secrets import Keys
 
 
-def _channel(db, tenant_id, channel_id) -> AlertChannel:
+def _channel(db: Session, tenant_id: uuid.UUID, channel_id: uuid.UUID) -> AlertChannel:
     return get_in_tenant(db, AlertChannel, channel_id, tenant_id, "Alert channel")
 
 
@@ -26,23 +31,23 @@ def _checked_host(url: str) -> str:
         raise HTTPException(status_code=400, detail=str(exc))
 
 
-def _store_url(db, fernet, tenant_id, name: str, url: str) -> Secret:
+def _store_url(db: Session, fernet: Keys, tenant_id: uuid.UUID, name: str, url: str) -> Secret:
     secret = Secret(tenant_id=tenant_id, name=f"alert:{name}", ciphertext=fernet.encrypt(url.encode()))
     db.add(secret)
     db.flush()
     return secret
 
 
-def _commit_unique(db) -> None:
+def _commit_unique(db: Session) -> None:
     with conflict(db, "An alert channel with that name already exists"):
         db.commit()
 
 
-def list_channels(db, tenant_id) -> list[AlertChannel]:
-    return db.scalars(select(AlertChannel).where(AlertChannel.tenant_id == tenant_id).order_by(AlertChannel.name)).all()
+def list_channels(db: Session, tenant_id: uuid.UUID) -> list[AlertChannel]:
+    return list(db.scalars(select(AlertChannel).where(AlertChannel.tenant_id == tenant_id).order_by(AlertChannel.name)))
 
 
-def create_channel(db, fernet, tenant_id, body) -> AlertChannel:
+def create_channel(db: Session, fernet: Keys, tenant_id: uuid.UUID, body: AlertChannelCreate) -> AlertChannel:
     host = _checked_host(body.url)
     secret = _store_url(db, fernet, tenant_id, body.name, body.url)
     channel = AlertChannel(
@@ -58,7 +63,9 @@ def create_channel(db, fernet, tenant_id, body) -> AlertChannel:
     return channel
 
 
-def update_channel(db, fernet, tenant_id, channel_id, body) -> AlertChannel:
+def update_channel(
+    db: Session, fernet: Keys, tenant_id: uuid.UUID, channel_id: uuid.UUID, body: AlertChannelUpdate
+) -> AlertChannel:
     channel = _channel(db, tenant_id, channel_id)
     patch = body.model_dump(exclude_unset=True)
     if patch.get("url") is not None:
@@ -78,7 +85,7 @@ def update_channel(db, fernet, tenant_id, channel_id, body) -> AlertChannel:
     return channel
 
 
-def delete_channel(db, tenant_id, channel_id) -> str:
+def delete_channel(db: Session, tenant_id: uuid.UUID, channel_id: uuid.UUID) -> str:
     channel = _channel(db, tenant_id, channel_id)
     name, secret_id = channel.name, channel.url_secret_id
     db.delete(channel)
@@ -88,7 +95,7 @@ def delete_channel(db, tenant_id, channel_id) -> str:
     return name
 
 
-def send_test(db, fernet, tenant_id, channel_id) -> dict:
+def send_test(db: Session, fernet: Keys, tenant_id: uuid.UUID, channel_id: uuid.UUID) -> dict:
     # Sent now, from the API, so the answer is on screen; recorded with the other alerts.
     channel = _channel(db, tenant_id, channel_id)
     if not channel.enabled:
@@ -102,7 +109,7 @@ def send_test(db, fernet, tenant_id, channel_id) -> dict:
     }
     error = None
     try:
-        url = fernet.decrypt(db.get(Secret, channel.url_secret_id).ciphertext).decode()
+        url = fernet.decrypt(cast(Secret, db.get(Secret, channel.url_secret_id)).ciphertext).decode()
         engine.post(url, engine.render(channel.format, payload, None))
     except InvalidToken:
         # FERRYMAN_SECRET_KEY changed since the URL was stored: it has to be entered again.
@@ -128,7 +135,9 @@ def send_test(db, fernet, tenant_id, channel_id) -> dict:
     return {"ok": error is None, "error": error}
 
 
-def list_deliveries(db, tenant_id, limit=DEFAULT_LIMIT, offset=0, status=None) -> dict:
+def list_deliveries(
+    db: Session, tenant_id: uuid.UUID, limit: int = DEFAULT_LIMIT, offset: int = 0, status: str | None = None
+) -> dict:
     limit, offset = page(limit, offset)
     scope = [AlertDelivery.tenant_id == tenant_id]
     if status is not None:

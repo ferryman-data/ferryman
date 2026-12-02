@@ -2,16 +2,18 @@ import uuid
 
 from fastapi import HTTPException
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from ferryman.api import roles, teams
 from ferryman.api.lookup import conflict, get_in_tenant
 from ferryman.api.principal import team_ids_of
+from ferryman.api.schemas import PasswordReset, RoleChange, UserCreate
 from ferryman.api.security import hash_password
 from ferryman.db.models.user import User
 from ferryman.enums import UserRole
 
 
-def _serialize(db, u: User) -> dict:
+def _serialize(db: Session, u: User) -> dict:
     return {
         "id": u.id,
         "email": u.email,
@@ -21,11 +23,11 @@ def _serialize(db, u: User) -> dict:
     }
 
 
-def _get_in_tenant(db, tenant_id, user_id) -> User:
+def _get_in_tenant(db: Session, tenant_id: uuid.UUID, user_id: uuid.UUID) -> User:
     return get_in_tenant(db, User, user_id, tenant_id, "User")
 
 
-def _not_more_powerful(db, actor: User, target: User) -> None:
+def _not_more_powerful(db: Session, actor: User, target: User) -> None:
     # Resetting an administrator's password is taking the account: a user may only act on
     # someone whose role allows no more than their own.
     if not roles.permissions_of(db, target) <= roles.permissions_of(db, actor):
@@ -41,12 +43,12 @@ def _not_more_powerful(db, actor: User, target: User) -> None:
         raise HTTPException(status_code=403, detail="You can't change a user who is in a team you are not in")
 
 
-def list_users(db, tenant_id) -> list[dict]:
+def list_users(db: Session, tenant_id: uuid.UUID) -> list[dict]:
     rows = db.scalars(select(User).where(User.tenant_id == tenant_id).order_by(User.email))
     return [_serialize(db, u) for u in rows]
 
 
-def create_user(db, actor: User, payload) -> dict:
+def create_user(db: Session, actor: User, payload: UserCreate) -> dict:
     roles.role_for_grant(db, actor, payload.role)
     row = User(
         id=uuid.uuid4(),
@@ -62,11 +64,11 @@ def create_user(db, actor: User, payload) -> dict:
     return _serialize(db, row)
 
 
-def get_user(db, tenant_id, user_id) -> dict:
+def get_user(db: Session, tenant_id: uuid.UUID, user_id: uuid.UUID) -> dict:
     return _serialize(db, _get_in_tenant(db, tenant_id, user_id))
 
 
-def reset_password(db, actor: User, user_id, payload) -> dict:
+def reset_password(db: Session, actor: User, user_id: uuid.UUID, payload: PasswordReset) -> dict:
     row = _get_in_tenant(db, actor.tenant_id, user_id)
     # A reset asks for no current password: one's own goes through PUT /me/password, which does.
     if row.id == actor.id:
@@ -83,7 +85,7 @@ def reset_password(db, actor: User, user_id, payload) -> dict:
     return _serialize(db, row)
 
 
-def set_role(db, actor: User, user_id, payload) -> dict:
+def set_role(db: Session, actor: User, user_id: uuid.UUID, payload: RoleChange) -> dict:
     row = _get_in_tenant(db, actor.tenant_id, user_id)
     # Demoting yourself is the easy way to leave a tenant with nobody who can administer it.
     # With the self-delete guard and the not-more-powerful rule this makes a separate "last
@@ -99,7 +101,7 @@ def set_role(db, actor: User, user_id, payload) -> dict:
     return _serialize(db, row)
 
 
-def delete_user(db, tenant_id, user_id, actor: User) -> None:
+def delete_user(db: Session, tenant_id: uuid.UUID, user_id: uuid.UUID, actor: User) -> None:
     # Locked first: a team taking this user in holds the same lock (teams._member_ids), so
     # by the time it is ours that team's row is there for leave_all to remove.
     row = get_in_tenant(db, User, user_id, tenant_id, "User", lock=True)

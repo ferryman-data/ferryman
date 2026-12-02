@@ -1,16 +1,19 @@
 import logging
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Sequence
 
 import sqlalchemy as sa
 from fastapi import HTTPException
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
 
 from ferryman import alerts, jobs
 from ferryman.api.connection_access import usable_connections
 from ferryman.api.lookup import conflict, get_in_tenant
 from ferryman.api.paging import DEFAULT_LIMIT, page
 from ferryman.api.pipelines import _check_schedule_config, _places
+from ferryman.api.principal import Principal
+from ferryman.api.schemas import JobCreate, JobUpdate
 from ferryman.config import Settings
 from ferryman.connection_state import disabled_reason, held_reason, job_holders
 from ferryman.connectors.registry import get_registry
@@ -44,7 +47,7 @@ _PIPELINE, _SQL = JobStepKind.PIPELINE.value, JobStepKind.SQL.value
 RECENT_RUNS = 10
 
 
-def _job(db, tenant_id, job_id, lock: bool = False) -> Job:
+def _job(db: Session, tenant_id: uuid.UUID, job_id: uuid.UUID, lock: bool = False) -> Job:
     return get_in_tenant(db, Job, job_id, tenant_id, "Job", lock=lock)
 
 
@@ -61,7 +64,7 @@ def _schedule_type(value: str) -> ScheduleType:
     return schedule_type
 
 
-def _step_rows(db, job_ids) -> dict:
+def _step_rows(db: Session, job_ids: Iterable[uuid.UUID]) -> dict:
     # Each job's steps in order, with what a page shows of the pipeline or connection behind each
     # and the connections it acts through, in one query for a list.
     rows = db.execute(
@@ -90,7 +93,7 @@ def _ends(place) -> dict:
     }
 
 
-def _step(step, pipeline, connection_name, places) -> dict:
+def _step(step, pipeline: Pipeline | None, connection_name, places) -> dict:
     if step.kind == JobStepKind.PIPELINE:
         return {
             "kind": _PIPELINE,
@@ -122,14 +125,14 @@ def _acts_through(steps) -> set[uuid.UUID]:
     return used
 
 
-def _latest_runs(db, job_ids) -> dict:
+def _latest_runs(db: Session, job_ids: Iterable[uuid.UUID]) -> dict:
     # One index probe per job (ix_job_runs_job_queued), as a pipeline's latest run is read.
     newest = latest_of_each(JobRun, JobRun.job_id, Job)
     rows = db.scalars(sa.select(JobRun).where(JobRun.id.in_(sa.select(newest).where(Job.id.in_(list(job_ids))))))
     return {r.job_id: r for r in rows}
 
 
-def _recent_runs(db, job_id) -> list[dict]:
+def _recent_runs(db: Session, job_id: uuid.UUID) -> list[dict]:
     rows = db.scalars(
         sa.select(JobRun).where(JobRun.job_id == job_id).order_by(*newest_first(JobRun)).limit(RECENT_RUNS)
     )
@@ -144,7 +147,7 @@ def _recent_runs(db, job_id) -> list[dict]:
     ]
 
 
-def _serialize(db, actor, rows, *, whole: bool = False) -> list[dict]:
+def _serialize(db: Session, actor: Principal, rows, *, whole: bool = False) -> list[dict]:
     # whole: one job for its own page, with its latest runs; a list leaves them out.
     ids = [row.id for row in rows]
     steps = _step_rows(db, ids)
@@ -194,16 +197,16 @@ def _serialize(db, actor, rows, *, whole: bool = False) -> list[dict]:
     return out
 
 
-def list_jobs(db, actor) -> list[dict]:
+def list_jobs(db: Session, actor: Principal) -> list[dict]:
     rows = db.scalars(sa.select(Job).where(Job.tenant_id == actor.tenant_id).order_by(Job.name)).all()
     return _serialize(db, actor, rows)
 
 
-def get_job(db, actor, job_id) -> dict:
+def get_job(db: Session, actor: Principal, job_id: uuid.UUID) -> dict:
     return _serialize(db, actor, [_job(db, actor.tenant_id, job_id)], whole=True)[0]
 
 
-def connections_of(db, tenant_id, job_id) -> set[uuid.UUID]:
+def connections_of(db: Session, tenant_id: uuid.UUID, job_id: uuid.UUID) -> set[uuid.UUID]:
     # The connections a job acts through: both of each pipeline step's, and each SQL step's.
     # Running or changing the job needs the use of every one. An unknown job has none, and is
     # left to the service's 404.
@@ -213,13 +216,13 @@ def connections_of(db, tenant_id, job_id) -> set[uuid.UUID]:
     return _acts_through(_step_rows(db, [job_id])[job_id])
 
 
-def lock_job(db, tenant_id, job_id) -> None:
+def lock_job(db: Session, tenant_id: uuid.UUID, job_id: uuid.UUID) -> None:
     # Taken by a route before it reads the job's steps to decide what the caller may do, and
     # held until the service commits: the steps it judged are the ones the save replaces.
     _job(db, tenant_id, job_id, lock=True)
 
 
-def connections_of_run(db, tenant_id, run_id) -> set[uuid.UUID]:
+def connections_of_run(db: Session, tenant_id: uuid.UUID, run_id: uuid.UUID) -> set[uuid.UUID]:
     # The connections a job run acts through, by the steps it was queued with, which an edit of
     # its job since doesn't change. One deleted since is left out. An unknown run has none, and
     # is left to the service's 404.
@@ -232,7 +235,7 @@ def connections_of_run(db, tenant_id, run_id) -> set[uuid.UUID]:
     return set(db.scalars(sa.select(Connection.id).where(Connection.id.in_(used))))
 
 
-def _runs_act_through(db, tenant_id, runs) -> dict:
+def _runs_act_through(db: Session, tenant_id: uuid.UUID, runs: Sequence[JobRun]) -> dict:
     pipeline_ids = {uuid.UUID(step["pipeline_id"]) for run in runs for step in run.steps if step["kind"] == _PIPELINE}
     ends: dict = {}
     if pipeline_ids:
@@ -253,7 +256,7 @@ def _runs_act_through(db, tenant_id, runs) -> dict:
     return out
 
 
-def connections_named(db, tenant_id, steps) -> set[uuid.UUID]:
+def connections_named(db: Session, tenant_id: uuid.UUID, steps) -> set[uuid.UUID]:
     # The same for the steps a request sends. An unknown pipeline names none: the service
     # refuses it.
     used = {step.connection_id for step in steps if step.kind == _SQL}
@@ -268,7 +271,7 @@ def connections_named(db, tenant_id, steps) -> set[uuid.UUID]:
     return used
 
 
-def writes_sql(db, tenant_id, job_id, steps) -> bool:
+def writes_sql(db: Session, tenant_id: uuid.UUID, job_id: uuid.UUID | None, steps) -> bool:
     # Whether saving these steps puts SQL on a connection that the job doesn't already run there
     # (jobs:sql): a statement that is new or changed, moved to another connection, there once
     # more than before, or given more retries than its author gave it, each of which runs it
@@ -294,7 +297,7 @@ def writes_sql(db, tenant_id, job_id, steps) -> bool:
     return False
 
 
-def _check_steps(db, tenant_id, steps, job_id=None) -> None:
+def _check_steps(db: Session, tenant_id: uuid.UUID, steps, job_id: uuid.UUID | None = None) -> None:
     if steps and steps[0].with_previous:
         raise HTTPException(status_code=400, detail="The first step has no step before it to run beside")
     pipeline_ids = [step.pipeline_id for step in steps if step.kind == _PIPELINE]
@@ -356,7 +359,7 @@ def _check_steps(db, tenant_id, steps, job_id=None) -> None:
             )
 
 
-def _write_steps(db, job_id, steps) -> None:
+def _write_steps(db: Session, job_id: uuid.UUID, steps) -> None:
     db.execute(sa.delete(JobStep).where(JobStep.job_id == job_id))
     for position, step in enumerate(steps):
         if step.kind == _PIPELINE:
@@ -385,7 +388,7 @@ def _write_steps(db, job_id, steps) -> None:
             )
 
 
-def _commit(db) -> None:
+def _commit(db: Session) -> None:
     # The two unique indexes decide, whatever the checks above read: a name taken, or a pipeline
     # another job took since.
     try:
@@ -397,7 +400,7 @@ def _commit(db) -> None:
         raise HTTPException(status_code=409, detail="A job with this name already exists")
 
 
-def create_job(db, actor, payload) -> dict:
+def create_job(db: Session, actor: Principal, payload: JobCreate) -> dict:
     schedule_type = _schedule_type(payload.schedule_type)
     _check_schedule_config(schedule_type, payload.schedule_config)
     _check_steps(db, actor.tenant_id, payload.steps)
@@ -417,7 +420,7 @@ def create_job(db, actor, payload) -> dict:
     return get_job(db, actor, row.id)
 
 
-def update_job(db, actor, job_id, payload) -> dict:
+def update_job(db: Session, actor: Principal, job_id: uuid.UUID, payload: JobUpdate) -> dict:
     # A run under way keeps the steps it was queued with: an edit changes the next one.
     row = _job(db, actor.tenant_id, job_id, lock=True)
     patch = payload.model_dump(exclude_unset=True)
@@ -447,7 +450,7 @@ _ACTIVE, _PAUSED = JobStatus.ACTIVE, JobStatus.PAUSED
 _TRANSITIONS = {"pause": _PAUSED, "resume": _ACTIVE}
 
 
-def set_status(db, actor, job_id, action: str) -> dict:
+def set_status(db: Session, actor: Principal, job_id: uuid.UUID, action: str) -> dict:
     # A pause stops the schedule. A run under way carries on, and Run now still works, as for a
     # paused pipeline.
     row = _job(db, actor.tenant_id, job_id, lock=True)
@@ -456,7 +459,7 @@ def set_status(db, actor, job_id, action: str) -> dict:
     return get_job(db, actor, row.id)
 
 
-def delete_job(db, tenant_id, job_id) -> None:
+def delete_job(db: Session, tenant_id: uuid.UUID, job_id: uuid.UUID) -> None:
     row = _job(db, tenant_id, job_id, lock=True)
     running = db.scalar(sa.select(JobRun.id).where(JobRun.job_id == row.id, JobRun.status == JobRunStatus.RUNNING))
     if running is not None:
@@ -477,7 +480,7 @@ def delete_job(db, tenant_id, job_id) -> None:
     db.commit()
 
 
-def _attempts(db, runs) -> tuple[dict, dict, dict]:
+def _attempts(db: Session, runs: Sequence[JobRun]) -> tuple[dict, dict, dict]:
     # Every attempt at every step of a page of job runs, in two queries: a pipeline step's by
     # (job run, pipeline), a SQL step's by (job run, position). And each pipeline step's latest
     # run itself, which is what its job run reads to decide what the step is owed (jobs.owed).
@@ -526,7 +529,9 @@ def _attempts(db, runs) -> tuple[dict, dict, dict]:
     return by_pipeline, by_position, latest
 
 
-def _waits(db, tenant_id, runs, latest) -> tuple[Callable[[JobRun, dict, list[dict]], str | None], dict]:
+def _waits(
+    db: Session, tenant_id: uuid.UUID, runs: Sequence[JobRun], latest
+) -> tuple[Callable[[JobRun, dict, list[dict]], str | None], dict]:
     # Why a step of a job run still going has not started, when that is something only a person
     # ends: its pipeline paused, or a connection it acts through paused or disabled. Two queries
     # for a page of runs, none when no run is going. With it, those runs' pipelines.
@@ -547,7 +552,7 @@ def _waits(db, tenant_id, runs, latest) -> tuple[Callable[[JobRun, dict, list[di
             ):
                 connections[c.id] = f"Connection {c.name} is {c.status.value.lower()}"
 
-    def waits(run, step, attempts) -> str | None:
+    def waits(run: JobRun, step, attempts) -> str | None:
         if step["kind"] == _SQL:
             # Only one that is queued, or still to be: a connection holds nothing that has run.
             queued = not attempts or attempts[-1]["status"] == RunStatus.QUEUED.value
@@ -569,7 +574,7 @@ def _waits(db, tenant_id, runs, latest) -> tuple[Callable[[JobRun, dict, list[di
     return waits, pipelines
 
 
-def _step_status(run, index: int, attempts: list[dict]) -> str:
+def _step_status(run: JobRun, index: int, attempts: list[dict]) -> str:
     # Not this run's: before the step a person had it start from, or done in the run it retries.
     if index < run.start_position or index in (run.skipped or ()):
         return "SKIPPED"
@@ -611,7 +616,7 @@ def _same_shape(then: list[dict], now: list[dict]) -> bool:
     )
 
 
-def _retry_problem(db, run, latest: dict | None = None) -> str | None:
+def _retry_problem(db: Session, run: JobRun, latest: dict | None = None) -> str | None:
     # Why a run can't be retried from the step it stopped at; None when it can. Only a job's
     # latest run: after a newer one, the steps before the failed one are no longer the load the
     # rest would follow. `latest`: its job's latest run, when the caller has read it already.
@@ -625,7 +630,7 @@ def _retry_problem(db, run, latest: dict | None = None) -> str | None:
     return None
 
 
-def _run_places(db, tenant_id, runs) -> dict:
+def _run_places(db: Session, tenant_id: uuid.UUID, runs: Sequence[JobRun]) -> dict:
     # Where the pipeline steps of a page of runs read and write, as their pipelines stand now: a
     # pipeline's route never changes, and one since deleted has none.
     ids = {uuid.UUID(s["pipeline_id"]) for run in runs for s in run.steps if s["kind"] == _PIPELINE}
@@ -635,7 +640,7 @@ def _run_places(db, tenant_id, runs) -> dict:
     return {str(pipeline_id): place for pipeline_id, place in _places(db, pipelines).items()}
 
 
-def _retryable(db, runs) -> set[uuid.UUID]:
+def _retryable(db: Session, runs: Sequence[JobRun]) -> set[uuid.UUID]:
     # One read of each job's latest run for the page: only that run can be retried.
     ended = [run for run in runs if run.status in _RETRIED]
     if not ended:
@@ -644,12 +649,12 @@ def _retryable(db, runs) -> set[uuid.UUID]:
     return {run.id for run in ended if _retry_problem(db, run, latest) is None}
 
 
-def _serialize_runs(db, actor, runs) -> list[dict]:
+def _serialize_runs(db: Session, actor: Principal, runs: Sequence[JobRun]) -> list[dict]:
     # usable: whether the caller may use every connection the run acts through, by the steps it
     # was queued with, which is what canceling it asks (connections_of_run).
     through = _runs_act_through(db, actor.tenant_id, runs)
     usable = usable_connections(db, actor, set().union(*through.values()))
-    names = dict(db.execute(sa.select(Job.id, Job.name).where(Job.id.in_({run.job_id for run in runs}))).all())
+    names = dict(db.execute(sa.select(Job.id, Job.name).where(Job.id.in_({run.job_id for run in runs}))).tuples().all())
     by_pipeline, by_position, latest = _attempts(db, runs)
     waits, pipelines = _waits(db, actor.tenant_id, runs, latest)
     retryable = _retryable(db, runs)
@@ -717,7 +722,7 @@ def _serialize_runs(db, actor, runs) -> list[dict]:
     return out
 
 
-def list_runs(db, actor, job_id, limit=DEFAULT_LIMIT, offset=0) -> dict:
+def list_runs(db: Session, actor: Principal, job_id: uuid.UUID, limit: int = DEFAULT_LIMIT, offset: int = 0) -> dict:
     _job(db, actor.tenant_id, job_id)
     limit, offset = page(limit, offset)
     total = db.scalar(sa.select(sa.func.count()).select_from(JobRun).where(JobRun.job_id == job_id))
@@ -727,15 +732,15 @@ def list_runs(db, actor, job_id, limit=DEFAULT_LIMIT, offset=0) -> dict:
     return {"items": _serialize_runs(db, actor, runs), "total": total or 0}
 
 
-def _run(db, tenant_id, run_id) -> JobRun:
+def _run(db: Session, tenant_id: uuid.UUID, run_id: uuid.UUID) -> JobRun:
     return get_in_tenant(db, JobRun, run_id, tenant_id, "Job run", afresh=True)
 
 
-def get_run(db, actor, run_id) -> dict:
+def get_run(db: Session, actor: Principal, run_id: uuid.UUID) -> dict:
     return _serialize_runs(db, actor, [_run(db, actor.tenant_id, run_id)])[0]
 
 
-def _start(db, job, **how) -> uuid.UUID:
+def _start(db: Session, job: Job, **how) -> uuid.UUID:
     # Nor while a connection one of its steps acts through is paused or disabled, as a pipeline's
     # Run now (#484): the run would only wait at that step. Only the friendly answer: a pause
     # that commits after this read finds a run that waits there.
@@ -763,7 +768,7 @@ def _start(db, job, **how) -> uuid.UUID:
     return run_id
 
 
-def trigger_run(db, actor, job_id, from_step: int | None = None) -> dict:
+def trigger_run(db: Session, actor: Principal, job_id: uuid.UUID, from_step: int | None = None) -> dict:
     # Locked so two requests serialize; the one-running-run index is what holds against the
     # scheduler. A paused job still runs when asked, as a paused pipeline does.
     # from_step, from 1: the run begins there and the steps before it are not its own. Only a
@@ -783,11 +788,11 @@ def trigger_run(db, actor, job_id, from_step: int | None = None) -> dict:
     return get_run(db, actor, _start(db, row, start=start))
 
 
-def job_of_run(db, tenant_id, run_id) -> uuid.UUID:
+def job_of_run(db: Session, tenant_id: uuid.UUID, run_id: uuid.UUID) -> uuid.UUID:
     return _run(db, tenant_id, run_id).job_id
 
 
-def retry_run(db, actor, run_id) -> dict:
+def retry_run(db: Session, actor: Principal, run_id: uuid.UUID) -> dict:
     # A new run of the job as it is now, from the step this one stopped at, leaving out the steps
     # beside it that had finished. Under the job's lock, which an edit of its steps takes too.
     run = _run(db, actor.tenant_id, run_id)
@@ -803,7 +808,7 @@ def retry_run(db, actor, run_id) -> dict:
     )
 
 
-def _finished_beside(db, tenant_id, run) -> set[int]:
+def _finished_beside(db: Session, tenant_id: uuid.UUID, run: JobRun) -> set[int]:
     # The steps of the group a run stopped at that a retry leaves out: those it had already left
     # out, and those whose last attempt succeeded with nothing more owed (a capped read that
     # stopped at its cap is run again, and carries on from its checkpoint). A step whose attempts
@@ -827,7 +832,7 @@ def _finished_beside(db, tenant_id, run) -> set[int]:
     return done
 
 
-def cancel_run(db, actor, run_id) -> dict:
+def cancel_run(db: Session, actor: Principal, run_id: uuid.UUID) -> dict:
     _run(db, actor.tenant_id, run_id)
     if not jobs.cancel_run(db, run_id, f"Canceled by {actor.label}", Settings().stale_claim_threshold_seconds):
         db.rollback()

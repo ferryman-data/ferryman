@@ -1,5 +1,6 @@
 import re
 import uuid
+from collections.abc import Iterable
 from datetime import datetime, timezone
 from functools import cache
 from types import SimpleNamespace
@@ -11,12 +12,14 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from sqlalchemy import delete as sa_delete
 from sqlalchemy import select
 from sqlalchemy import update as sa_update
+from sqlalchemy.orm import Session
 
 from ferryman import data_loss, jobs
 from ferryman.api.lookup import conflict, get_in_tenant
 from ferryman.api.places import assert_not_its_source, lock_database, others_writing, target_label
+from ferryman.api.principal import Principal
 from ferryman.api.queued import cancel_queued
-from ferryman.api.schemas import COLUMN_NAME
+from ferryman.api.schemas import COLUMN_NAME, PipelineCreate, PipelineUpdate, PipelineValidateRequest
 from ferryman.connection_state import disabled_reason, holders
 from ferryman.connectors.base import close_quietly
 from ferryman.connectors.registry import get_registry
@@ -61,13 +64,13 @@ from ferryman.latest import latest_of_each
 from ferryman.run_limits import holding
 from ferryman.scheduler.evaluator import upcoming_run
 from ferryman.scheduler.times import same_schedule
-from ferryman.secrets import resolve_stored
+from ferryman.secrets import Keys, resolve_stored
 from ferryman.slots import unused_slots
 from ferryman.utc import iso
 from ferryman.worker.executor import staging_table_name
 
 
-def _config_row(db, tenant_id, cid, role):
+def _config_row(db: Session, tenant_id: uuid.UUID, cid, role):
     row = db.get(Connection, cid)
     if row is None or row.tenant_id != tenant_id:
         raise HTTPException(status_code=400, detail=f"{role} connection not found")
@@ -83,7 +86,7 @@ def _refuse_disabled(*rows) -> None:
             raise HTTPException(status_code=409, detail=disabled_reason(row))
 
 
-def _connectors(db, tenant_id, source_id, dest_id):
+def _connectors(db: Session, tenant_id: uuid.UUID, source_id, dest_id):
     sc = _config_row(db, tenant_id, source_id, "source")
     dc = _config_row(db, tenant_id, dest_id, "destination")
     registry = get_registry()
@@ -219,7 +222,7 @@ def _check_read_config(read_strategy: ReadStrategy, read_config: dict | None, pr
         raise HTTPException(status_code=400, detail=str(exc))
 
 
-def _check_namespace(src, src_row, read_config: dict | None) -> None:
+def _check_namespace(src, src_row: Connection, read_config: dict | None) -> None:
     if not read_config or "namespace" not in read_config:
         return
     namespace = read_config["namespace"]
@@ -238,7 +241,7 @@ def _check_read_options(src, read_config: dict | None) -> None:
         raise HTTPException(status_code=400, detail=str(exc))
 
 
-def _check_target(dst_row, target_config: dict | None, writes=None):
+def _check_target(dst_row: Connection, target_config: dict | None, writes=None):
     # The destination as the pipeline would write with it, made with its target settings once
     # they are checked. writes: what says which of Ferryman's own columns it writes (#451).
     try:
@@ -249,7 +252,7 @@ def _check_target(dst_row, target_config: dict | None, writes=None):
     return dst
 
 
-def _check_target_names(dst, dst_row, target_config: dict | None, stream: str) -> None:
+def _check_target_names(dst, dst_row: Connection, target_config: dict | None, stream: str) -> None:
     namespace, table = effective_target(dst, dst_row.config, target_config, stream)
     try:
         check_name_lengths(dst, namespace, table)
@@ -261,7 +264,7 @@ def _check_target_names(dst, dst_row, target_config: dict | None, stream: str) -
         raise HTTPException(status_code=400, detail=f"{exc}{hint}")
 
 
-def _assert_target_free(db, dst, dst_row, target_config, stream, exclude_id=None) -> None:
+def _assert_target_free(db: Session, dst, dst_row: Connection, target_config, stream: str, exclude_id=None) -> None:
     namespace, table = effective_target(dst, dst_row.config, target_config, stream)
     others = others_writing(db, dst, dst_row, namespace, table, exclude_id)
     if others:
@@ -311,7 +314,7 @@ _FIXED_ROUTE = {
 }
 
 
-def _refuse_a_moved_route(row, patch: dict) -> None:
+def _refuse_a_moved_route(row: Pipeline, patch: dict) -> None:
     # Sent as it is stored, a route field is no change and passes, so a client may send a
     # pipeline back whole. The stored target has the destination's defaults filled in, so the
     # target sent is compared key by key.
@@ -332,7 +335,7 @@ def _refuse_a_moved_route(row, patch: dict) -> None:
             raise HTTPException(status_code=400, detail=f"The {what} of an existing pipeline cannot be changed")
 
 
-def _kept_schedule(row) -> dict | None:
+def _kept_schedule(row: Pipeline | None) -> dict | None:
     return row.schedule_config if row is not None else None
 
 
@@ -395,7 +398,7 @@ def _check_retries(max_retries: int, delay: int) -> None:
         )
 
 
-def _latest_runs(db, pipeline_ids) -> dict:
+def _latest_runs(db: Session, pipeline_ids: Iterable[uuid.UUID]) -> dict:
     # One index probe per pipeline (ix_pipeline_runs_pipeline_queued), as the scheduler and
     # retention read it. Ranking every run of every pipeline read the whole run history on each
     # call, and the Pipelines page polls this (#273).
@@ -428,7 +431,7 @@ def _next_run(p, last_run) -> dict | None:
     return {"at": plan.at.isoformat(), "attempt": plan.attempt, "kind": plan.kind}
 
 
-def _places(db, pipelines) -> dict:
+def _places(db: Session, pipelines) -> dict:
     # Where each pipeline reads and writes, as the executor works it out (effective_source and
     # effective_target), and the connector and connection name at each end, so the UI shows them
     # and never re-derives them. One query for all the source connections and one for all the destinations.
@@ -468,7 +471,7 @@ def _places(db, pipelines) -> dict:
     return out
 
 
-def holding_connections(db, pipeline_ids) -> dict:
+def holding_connections(db: Session, pipeline_ids: Iterable[uuid.UUID]) -> dict:
     # The connection holding each held pipeline, as the answers give it. One query for a list.
     return {
         pipeline_id: {"connection_id": str(c.id), "connection_name": c.name, "state": c.status.value}
@@ -476,7 +479,7 @@ def holding_connections(db, pipeline_ids) -> dict:
     }
 
 
-def _one(db, p) -> dict:
+def _one(db: Session, p) -> dict:
     return _serialize(
         p,
         _latest_runs(db, [p.id]).get(p.id),
@@ -541,7 +544,7 @@ def _serialize(
     }
 
 
-def validate_pipeline(db, fernet, tenant_id, payload) -> dict:
+def validate_pipeline(db: Session, fernet: Keys, tenant_id: uuid.UUID, payload: PipelineValidateRequest) -> dict:
     existing = _pipeline(db, tenant_id, payload.pipeline_id) if payload.pipeline_id is not None else None
     src, dst = _connectors(db, tenant_id, payload.source_connection_id, payload.destination_connection_id)
     read_strategy, write_mode, delete_strategy, *schedule_type = _enums(
@@ -600,7 +603,7 @@ def validate_pipeline(db, fernet, tenant_id, payload) -> dict:
     return {"valid": True, "errors": [], "data_loss": losses}
 
 
-def _destination_problem(db, fernet, dst, dst_row, target_config, stream) -> str | None:
+def _destination_problem(db: Session, fernet: Keys, dst, dst_row: Connection, target_config, stream: str) -> str | None:
     if dst.namespace_key is None or not dst.namespace_creatable:
         return None
     namespace, _ = effective_target(dst, dst_row.config, target_config, stream)
@@ -622,7 +625,9 @@ def _destination_problem(db, fernet, dst, dst_row, target_config, stream) -> str
     return None
 
 
-def _source_stream_problem(db, fernet, tenant_id, payload, spec, dst) -> tuple[str | None, list[dict]]:
+def _source_stream_problem(
+    db: Session, fernet: Keys, tenant_id: uuid.UUID, payload, spec, dst
+) -> tuple[str | None, list[dict]]:
     # A problem with the stream, if any, and what the destination would hold less of (#264).
     row = _config_row(db, tenant_id, payload.source_connection_id, "source")
     pipeline = SimpleNamespace(**{**vars(spec), "stream": payload.stream, "read_config": payload.read_config})
@@ -656,7 +661,7 @@ def _source_stream_problem(db, fernet, tenant_id, payload, spec, dst) -> tuple[s
     return None, losses
 
 
-def lock_connections(db, ids) -> None:
+def lock_connections(db: Session, ids: Iterable[uuid.UUID]) -> None:
     # Locked and read afresh, in id order, before the route checks access to them and create
     # reads them: a connection edit locks its row while it works out the pipelines it moves, so
     # a pipeline made meanwhile waits, and is then either among them or made on the new
@@ -670,7 +675,7 @@ def lock_connections(db, ids) -> None:
     ).all()
 
 
-def create_pipeline(db, tenant_id, payload, acknowledged_by: str) -> dict:
+def create_pipeline(db: Session, tenant_id: uuid.UUID, payload: PipelineCreate, acknowledged_by: str) -> dict:
     src, dst = _connectors(db, tenant_id, payload.source_connection_id, payload.destination_connection_id)
     read_strategy, write_mode, delete_strategy, schedule_type = _enums(
         payload.read_strategy, payload.write_mode, payload.delete_strategy, payload.schedule_type
@@ -749,7 +754,7 @@ def create_pipeline(db, tenant_id, payload, acknowledged_by: str) -> dict:
     return _one(db, row)
 
 
-def list_pipelines(db, tenant_id, status=None, name=None) -> list[dict]:
+def list_pipelines(db: Session, tenant_id: uuid.UUID, status=None, name: str | None = None) -> list[dict]:
     query = select(Pipeline).where(Pipeline.tenant_id == tenant_id)
     if status is not None:
         query = query.where(Pipeline.status == status)
@@ -763,11 +768,11 @@ def list_pipelines(db, tenant_id, status=None, name=None) -> list[dict]:
     return [_serialize(p, latest.get(p.id), *places[p.id], held_by=held.get(p.id), job=in_job.get(p.id)) for p in rows]
 
 
-def _pipeline(db, tenant_id, pipeline_id, lock=False) -> Pipeline:
+def _pipeline(db: Session, tenant_id: uuid.UUID, pipeline_id: uuid.UUID, lock=False) -> Pipeline:
     return get_in_tenant(db, Pipeline, pipeline_id, tenant_id, "Pipeline", lock=lock, afresh=False)
 
 
-def get_pipeline(db, tenant_id, pipeline_id) -> dict:
+def get_pipeline(db: Session, tenant_id: uuid.UUID, pipeline_id: uuid.UUID) -> dict:
     row = _pipeline(db, tenant_id, pipeline_id)
     return _one(db, row)
 
@@ -783,7 +788,7 @@ _BEHAVIOR_FIELDS = (
 )
 
 
-def _refuse_a_job_step(db, row) -> None:
+def _refuse_a_job_step(db: Session, row: Pipeline) -> None:
     # A job's step runs when its job reaches it, and only then (#213): a schedule of its own would
     # start it between the job's steps, and a job can't lose a step from under it.
     job = jobs.job_of_pipeline(db, [row.id]).get(row.id)
@@ -794,7 +799,7 @@ def _refuse_a_job_step(db, row) -> None:
         )
 
 
-def update_pipeline(db, actor, pipeline_id, payload) -> dict:
+def update_pipeline(db: Session, actor: Principal, pipeline_id: uuid.UUID, payload: PipelineUpdate) -> dict:
     tenant_id = actor.tenant_id
     # Locked, like a restart request: a connection edit moving this pipeline locks it to decide
     # whether it restarts, so a strategy edit can't change that between its read and its commit.
@@ -947,7 +952,7 @@ _TRANSITIONS = {
 }
 
 
-def set_status(db, tenant_id, pipeline_id, action: str) -> dict:
+def set_status(db: Session, tenant_id: uuid.UUID, pipeline_id: uuid.UUID, action: str) -> dict:
     # Locked like trigger_run: a delete holds the row from its last check to its commit, so
     # a status change made in that window waits and then finds the pipeline gone.
     row = _pipeline(db, tenant_id, pipeline_id, lock=True)
@@ -967,7 +972,7 @@ def set_status(db, tenant_id, pipeline_id, action: str) -> dict:
     return _one(db, row)
 
 
-def acknowledge_data_loss(db, actor, pipeline_id, losses: list[dict]) -> dict:
+def acknowledge_data_loss(db: Session, actor: Principal, pipeline_id: uuid.UUID, losses: list[dict]) -> dict:
     # Accepts what the latest run found that nobody had (#264), exactly as the caller saw it: a run
     # that found something else meanwhile is refused, so nothing is accepted unseen. Saved on the
     # pipeline in this transaction; the route records the audit event after.
@@ -988,7 +993,7 @@ def acknowledge_data_loss(db, actor, pipeline_id, losses: list[dict]) -> dict:
     return _one(db, row)
 
 
-def _connected_destination(db, fernet, dest_row, namespace=None):
+def _connected_destination(db: Session, fernet: Keys, dest_row, namespace: str | None = None):
     dest = get_registry().get_destination(dest_row.connector)
     resolved = resolve_stored(
         db, fernet, dest_row.config, dest_row.cloud_credential_id, connector=dest, tenant_id=dest_row.tenant_id
@@ -997,7 +1002,9 @@ def _connected_destination(db, fernet, dest_row, namespace=None):
     return dest
 
 
-def _connected_source(db, fernet, src_row, namespace=None, read_config=None, **settings):
+def _connected_source(
+    db: Session, fernet: Keys, src_row: Connection, namespace: str | None = None, read_config=None, **settings
+):
     src = make_source(get_registry(), src_row.connector, read_config, **settings)
     resolved = resolve_stored(
         db, fernet, src_row.config, src_row.cloud_credential_id, connector=src, tenant_id=src_row.tenant_id
@@ -1006,7 +1013,7 @@ def _connected_source(db, fernet, src_row, namespace=None, read_config=None, **s
     return src
 
 
-def _assert_no_active_run(db, pipeline_id, *, waiting_allowed: bool = False) -> None:
+def _assert_no_active_run(db: Session, pipeline_id: uuid.UUID, *, waiting_allowed: bool = False) -> None:
     # waiting_allowed: a retry waiting out its backoff doesn't count, for a caller that cancels it
     # later, under the pipeline's lock (delete).
     query = (
@@ -1027,7 +1034,7 @@ def _assert_no_active_run(db, pipeline_id, *, waiting_allowed: bool = False) -> 
         raise HTTPException(status_code=409, detail="Pipeline has a run in progress")
 
 
-def _assert_no_run_stopping(db, pipeline_id) -> None:
+def _assert_no_run_stopping(db: Session, pipeline_id: uuid.UUID) -> None:
     # For a delete only: a run canceled or timed out whose worker has not yet let go. Deleting its
     # row would drop its hold on its connections' limits, and that worker may still be writing the
     # table a delete drops. Anything that leaves the run's row alone (a restart) doesn't wait.
@@ -1042,7 +1049,9 @@ def _assert_no_run_stopping(db, pipeline_id) -> None:
         )
 
 
-def _assert_table_not_shared(db, row, dst, dst_row, namespace, table) -> None:
+def _assert_table_not_shared(
+    db: Session, row: Pipeline, dst, dst_row: Connection, namespace: str | None, table: str
+) -> None:
     # Tenant-scoped by necessity: another tenant's connection could point at the same
     # physical table and would be invisible here. The typed confirmation guards that.
     others = others_writing(db, dst, dst_row, namespace, table, exclude_id=row.id)
@@ -1056,16 +1065,16 @@ def _assert_table_not_shared(db, row, dst, dst_row, namespace, table) -> None:
         )
 
 
-def _slot_left(name, reason) -> str:
+def _slot_left(name: str, reason) -> str:
     return f"Replication slot for {name} could not be dropped: {reason}"
 
 
-def _cleanup_slots(db, fernet, row) -> list[str]:
+def _cleanup_slots(db: Session, fernet: Keys, row: Pipeline) -> list[str]:
     # Runs after the row is deleted, so this pipeline's own slot is reclaimed, with any other this
     # deployment no longer reads.
     src = None
     try:
-        src_row = db.get(Connection, row.source_config_id)
+        src_row = cast(Connection, db.get(Connection, row.source_config_id))
         src = _connected_source(db, fernet, src_row)
         left = src.drop_slots(unused_slots(db, also=[row.id.hex]))
         if row.id.hex in left:
@@ -1077,7 +1086,7 @@ def _cleanup_slots(db, fernet, row) -> list[str]:
         close_quietly(src)
 
 
-def _restore_status(db, pipeline_id, original_status) -> None:
+def _restore_status(db: Session, pipeline_id: uuid.UUID, original_status) -> None:
     # Conditional, so a status another request set meanwhile is not overwritten.
     db.rollback()
     db.execute(
@@ -1089,7 +1098,7 @@ def _restore_status(db, pipeline_id, original_status) -> None:
     db.commit()
 
 
-def _lock_and_recheck(db, pipeline_id) -> None:
+def _lock_and_recheck(db: Session, pipeline_id: uuid.UUID) -> None:
     # The last checks run under a row lock that _delete_rows' commit releases, and set_status
     # and trigger_run take the same lock: an `enable` or a Run now arriving after this point
     # waits, then finds the pipeline gone. Checked earlier, in a transaction of their own,
@@ -1112,7 +1121,9 @@ def _lock_and_recheck(db, pipeline_id) -> None:
     _assert_no_run_stopping(db, pipeline_id)
 
 
-def delete_pipeline(db, fernet, tenant_id, pipeline_id, drop_destination_table=False):
+def delete_pipeline(
+    db: Session, fernet: Keys, tenant_id: uuid.UUID, pipeline_id: uuid.UUID, drop_destination_table=False
+):
     row = _pipeline(db, tenant_id, pipeline_id)
     _refuse_a_job_step(db, row)
 
@@ -1150,7 +1161,7 @@ def delete_pipeline(db, fernet, tenant_id, pipeline_id, drop_destination_table=F
         # locks in the reverse of the pipeline-then-run order everything else uses.
         _assert_no_active_run(db, row.id, waiting_allowed=True)
         _assert_no_run_stopping(db, row.id)
-        dest_row = db.get(Connection, row.destination_config_id)
+        dest_row = cast(Connection, db.get(Connection, row.destination_config_id))
         try:
             dst_cls = get_registry().get_destination(dest_row.connector)
         except KeyError:
@@ -1202,7 +1213,7 @@ def delete_pipeline(db, fernet, tenant_id, pipeline_id, drop_destination_table=F
 
 
 # Children are removed explicitly: no foreign key here has an ON DELETE CASCADE.
-def _delete_rows(db, row) -> None:
+def _delete_rows(db: Session, row: Pipeline) -> None:
     # A subquery, not a list of ids: one bound parameter per run is slow for a long history
     # and fails past the driver's parameter limit.
     db.execute(

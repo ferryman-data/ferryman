@@ -4,9 +4,11 @@ from typing import Any
 
 from fastapi import HTTPException
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from ferryman.api.pipelines import _assert_no_active_run, _one, _pipeline
 from ferryman.api.queued import cancel_queued
+from ferryman.api.schemas import RestartRequest
 from ferryman.checkpoints import latest_checkpoint, since_move
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
@@ -30,7 +32,7 @@ def _watermark(run: PipelineRun, cursor_column: str | None):
     return cp.get("cursor_value")
 
 
-def restart_points(db, tenant_id, pipeline_id) -> list[dict]:
+def restart_points(db: Session, tenant_id: uuid.UUID, pipeline_id: uuid.UUID) -> list[dict]:
     # One point per distinct watermark, the latest first. A run that read nothing keeps the
     # watermark before it, so one per run offered the same restart many times, and a pipeline
     # that runs often and moves data seldom offered nothing else. The dialog shows only the
@@ -87,7 +89,7 @@ def _moved(row: Pipeline) -> bool:
     return (row.restart_from or {}).get("because") == "connection"
 
 
-def set_restart(db, tenant_id, pipeline_id, payload) -> dict:
+def set_restart(db: Session, tenant_id: uuid.UUID, pipeline_id: uuid.UUID, payload: RestartRequest) -> dict:
     # Locked like the status changes, so a delete in progress isn't given a restart.
     row = _pipeline(db, tenant_id, pipeline_id, lock=True)
     if _moved(row):
@@ -136,7 +138,7 @@ def set_restart(db, tenant_id, pipeline_id, payload) -> dict:
         value = None
         if run is not None and run.pipeline_id == row.id and run.status == RunStatus.SUCCEEDED:
             value = _watermark(run, cursor_column)
-        if value is None:
+        if run is None or value is None:
             raise HTTPException(
                 status_code=400,
                 detail=f"That run left no watermark for cursor column {cursor_column!r} to restart from",
@@ -159,7 +161,7 @@ def set_restart(db, tenant_id, pipeline_id, payload) -> dict:
     return _one(db, row)
 
 
-def cancel_restart(db, tenant_id, pipeline_id) -> dict:
+def cancel_restart(db: Session, tenant_id: uuid.UUID, pipeline_id: uuid.UUID) -> dict:
     row = _pipeline(db, tenant_id, pipeline_id, lock=True)
     if row.restart_from is None:
         raise HTTPException(status_code=404, detail="No restart is pending")

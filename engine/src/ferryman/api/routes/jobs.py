@@ -1,25 +1,27 @@
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Response
+from sqlalchemy.orm import Session
 
 from ferryman.api import audit
 from ferryman.api import connection_access as access
 from ferryman.api import jobs as svc
 from ferryman.api.deps import get_session, require
 from ferryman.api.paging import DEFAULT_LIMIT
+from ferryman.api.principal import Principal
 from ferryman.api.schemas import JobCreate, JobOut, JobRunOut, JobRunPage, JobRunStart, JobUpdate
 
 router = APIRouter()
 
 
-def _require_sql(actor) -> None:
+def _require_sql(actor: Principal) -> None:
     # Apart from jobs:create and jobs:update: SQL sent with a connection's own sign-in does
     # whatever that sign-in may, and only jobs:sql lets someone write it.
     if "jobs:sql" not in actor.permissions:
         raise HTTPException(status_code=403, detail="Missing permission: jobs:sql")
 
 
-def _require_use(db, actor, connection_ids, *, referenced: bool = False) -> None:
+def _require_use(db: Session, actor: Principal, connection_ids, *, referenced: bool = False) -> None:
     for connection_id in sorted(connection_ids):
         access.require_use(db, actor, connection_id, referenced=referenced)
 
@@ -41,12 +43,16 @@ def _steps_named(job: dict) -> list[dict]:
 
 
 @router.get("/jobs", response_model=list[JobOut])
-def list_jobs(actor=Depends(require("jobs:view")), db=Depends(get_session)):
+def list_jobs(actor: Principal = Depends(require("jobs:view")), db: Session = Depends(get_session)):
     return svc.list_jobs(db, actor)
 
 
 @router.post("/jobs", response_model=JobOut, status_code=201)
-def create_job(body: JobCreate, actor=Depends(require("connections:use", "jobs:create")), db=Depends(get_session)):
+def create_job(
+    body: JobCreate,
+    actor: Principal = Depends(require("connections:use", "jobs:create")),
+    db: Session = Depends(get_session),
+):
     if svc.writes_sql(db, actor.tenant_id, None, body.steps):
         _require_sql(actor)
     _require_use(db, actor, svc.connections_named(db, actor.tenant_id, body.steps), referenced=True)
@@ -56,12 +62,17 @@ def create_job(body: JobCreate, actor=Depends(require("connections:use", "jobs:c
 
 
 @router.get("/jobs/{job_id}", response_model=JobOut)
-def get_job(job_id: uuid.UUID, actor=Depends(require("jobs:view")), db=Depends(get_session)):
+def get_job(job_id: uuid.UUID, actor: Principal = Depends(require("jobs:view")), db: Session = Depends(get_session)):
     return svc.get_job(db, actor, job_id)
 
 
 @router.patch("/jobs/{job_id}", response_model=JobOut)
-def update_job(job_id: uuid.UUID, body: JobUpdate, actor=Depends(require("jobs:update")), db=Depends(get_session)):
+def update_job(
+    job_id: uuid.UUID,
+    body: JobUpdate,
+    actor: Principal = Depends(require("jobs:update")),
+    db: Session = Depends(get_session),
+):
     svc.lock_job(db, actor.tenant_id, job_id)
     _require_use(db, actor, svc.connections_of(db, actor.tenant_id, job_id))
     if body.steps is not None:
@@ -77,7 +88,9 @@ def update_job(job_id: uuid.UUID, body: JobUpdate, actor=Depends(require("jobs:u
 
 
 @router.post("/jobs/{job_id}/pause", response_model=JobOut)
-def pause_job(job_id: uuid.UUID, actor=Depends(require("jobs:operate")), db=Depends(get_session)):
+def pause_job(
+    job_id: uuid.UUID, actor: Principal = Depends(require("jobs:operate")), db: Session = Depends(get_session)
+):
     svc.lock_job(db, actor.tenant_id, job_id)
     _require_use(db, actor, svc.connections_of(db, actor.tenant_id, job_id))
     out = svc.set_status(db, actor, job_id, "pause")
@@ -86,7 +99,9 @@ def pause_job(job_id: uuid.UUID, actor=Depends(require("jobs:operate")), db=Depe
 
 
 @router.post("/jobs/{job_id}/resume", response_model=JobOut)
-def resume_job(job_id: uuid.UUID, actor=Depends(require("jobs:operate")), db=Depends(get_session)):
+def resume_job(
+    job_id: uuid.UUID, actor: Principal = Depends(require("jobs:operate")), db: Session = Depends(get_session)
+):
     svc.lock_job(db, actor.tenant_id, job_id)
     _require_use(db, actor, svc.connections_of(db, actor.tenant_id, job_id))
     out = svc.set_status(db, actor, job_id, "resume")
@@ -95,7 +110,9 @@ def resume_job(job_id: uuid.UUID, actor=Depends(require("jobs:operate")), db=Dep
 
 
 @router.delete("/jobs/{job_id}", status_code=204)
-def delete_job(job_id: uuid.UUID, actor=Depends(require("jobs:delete")), db=Depends(get_session)):
+def delete_job(
+    job_id: uuid.UUID, actor: Principal = Depends(require("jobs:delete")), db: Session = Depends(get_session)
+):
     svc.lock_job(db, actor.tenant_id, job_id)
     before = svc.get_job(db, actor, job_id)
     _require_use(db, actor, svc.connections_of(db, actor.tenant_id, job_id))
@@ -109,8 +126,8 @@ def list_job_runs(
     job_id: uuid.UUID,
     limit: int = DEFAULT_LIMIT,
     offset: int = 0,
-    actor=Depends(require("jobs:view")),
-    db=Depends(get_session),
+    actor: Principal = Depends(require("jobs:view")),
+    db: Session = Depends(get_session),
 ):
     return svc.list_runs(db, actor, job_id, limit, offset)
 
@@ -119,8 +136,8 @@ def list_job_runs(
 def trigger_job_run(
     job_id: uuid.UUID,
     body: JobRunStart | None = None,
-    actor=Depends(require("jobs:operate")),
-    db=Depends(get_session),
+    actor: Principal = Depends(require("jobs:operate")),
+    db: Session = Depends(get_session),
 ):
     svc.lock_job(db, actor.tenant_id, job_id)
     _require_use(db, actor, svc.connections_of(db, actor.tenant_id, job_id))
@@ -132,12 +149,16 @@ def trigger_job_run(
 
 
 @router.get("/job-runs/{run_id}", response_model=JobRunOut)
-def get_job_run(run_id: uuid.UUID, actor=Depends(require("jobs:view")), db=Depends(get_session)):
+def get_job_run(
+    run_id: uuid.UUID, actor: Principal = Depends(require("jobs:view")), db: Session = Depends(get_session)
+):
     return svc.get_run(db, actor, run_id)
 
 
 @router.post("/job-runs/{run_id}/retry", response_model=JobRunOut, status_code=201)
-def retry_job_run(run_id: uuid.UUID, actor=Depends(require("jobs:operate")), db=Depends(get_session)):
+def retry_job_run(
+    run_id: uuid.UUID, actor: Principal = Depends(require("jobs:operate")), db: Session = Depends(get_session)
+):
     # A new run of the job as it is now, so by the job's steps now, as Run now asks. An unknown
     # run is the service's 404.
     job_id = svc.job_of_run(db, actor.tenant_id, run_id)
@@ -150,7 +171,9 @@ def retry_job_run(run_id: uuid.UUID, actor=Depends(require("jobs:operate")), db=
 
 
 @router.post("/job-runs/{run_id}/cancel", response_model=JobRunOut)
-def cancel_job_run(run_id: uuid.UUID, actor=Depends(require("jobs:operate")), db=Depends(get_session)):
+def cancel_job_run(
+    run_id: uuid.UUID, actor: Principal = Depends(require("jobs:operate")), db: Session = Depends(get_session)
+):
     # By the steps the run was queued with, whatever its job's are now. An unknown run is the
     # service's 404.
     _require_use(db, actor, svc.connections_of_run(db, actor.tenant_id, run_id))

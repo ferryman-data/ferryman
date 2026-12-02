@@ -1,6 +1,8 @@
+import uuid
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import exists, func, select
+from sqlalchemy.orm import Session
 
 from ferryman import jobs
 from ferryman.api.pipelines import _latest_runs, _places, _run_summary, holding_connections
@@ -13,7 +15,7 @@ from ferryman.utc import aware
 WINDOWS = {"24h": timedelta(hours=24), "7d": timedelta(days=7), "30d": timedelta(days=30)}
 
 
-def _history_from(db, tenant_id):
+def _history_from(db: Session, tenant_id: uuid.UUID):
     # Where the run history still kept starts. Retention keeps each pipeline's latest run and its
     # latest checkpoint run whatever their age (retention._protected_runs), so an idle pipeline's
     # can be far older than what was purged; the oldest of the other runs is where purging
@@ -26,7 +28,7 @@ def _history_from(db, tenant_id):
     return oldest(~exists().where(protected.c.id == PipelineRun.id)) or oldest()
 
 
-def data_flow(db, tenant_id, window: str) -> dict:
+def data_flow(db: Session, tenant_id: uuid.UUID, window: str) -> dict:
     since = datetime.now(timezone.utc) - WINDOWS[window]
     pipelines = db.scalars(select(Pipeline).where(Pipeline.tenant_id == tenant_id)).all()
     # Each pipeline's latest run is read before its totals: a run that finishes between the two

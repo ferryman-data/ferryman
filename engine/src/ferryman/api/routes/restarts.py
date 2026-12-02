@@ -1,18 +1,22 @@
 import uuid
 
 from fastapi import APIRouter, Depends
+from sqlalchemy.orm import Session
 
 from ferryman.api import audit
 from ferryman.api import connection_access as access
 from ferryman.api import restarts as svc
 from ferryman.api.deps import get_session, require
+from ferryman.api.principal import Principal
 from ferryman.api.schemas import PipelineOut, RestartPointOut, RestartRequest
 
 router = APIRouter()
 
 
 @router.get("/pipelines/{pipeline_id}/restart-points", response_model=list[RestartPointOut])
-def restart_points(pipeline_id: uuid.UUID, actor=Depends(require("pipelines:update")), db=Depends(get_session)):
+def restart_points(
+    pipeline_id: uuid.UUID, actor: Principal = Depends(require("pipelines:update")), db: Session = Depends(get_session)
+):
     return svc.restart_points(db, actor.tenant_id, pipeline_id)
 
 
@@ -20,8 +24,8 @@ def restart_points(pipeline_id: uuid.UUID, actor=Depends(require("pipelines:upda
 def set_restart(
     pipeline_id: uuid.UUID,
     body: RestartRequest,
-    actor=Depends(require("pipelines:update")),
-    db=Depends(get_session),
+    actor: Principal = Depends(require("pipelines:update")),
+    db: Session = Depends(get_session),
 ):
     access.require_pipeline_use(db, actor, pipeline_id)
     out = svc.set_restart(db, actor.tenant_id, pipeline_id, body)
@@ -32,7 +36,9 @@ def set_restart(
 
 
 @router.delete("/pipelines/{pipeline_id}/restart", response_model=PipelineOut)
-def cancel_restart(pipeline_id: uuid.UUID, actor=Depends(require("pipelines:update")), db=Depends(get_session)):
+def cancel_restart(
+    pipeline_id: uuid.UUID, actor: Principal = Depends(require("pipelines:update")), db: Session = Depends(get_session)
+):
     access.require_pipeline_use(db, actor, pipeline_id)
     out = svc.cancel_restart(db, actor.tenant_id, pipeline_id)
     audit.record(db, actor, "pipeline.restart_cancel", "pipeline", out["id"], out["name"])

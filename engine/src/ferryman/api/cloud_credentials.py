@@ -1,18 +1,24 @@
+import uuid
+from typing import cast
+
 from cryptography.fernet import InvalidToken
 from fastapi import HTTPException
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from ferryman import cloud
 from ferryman.api.connection_access import check_access_teams, in_a_team, team_options
 from ferryman.api.lookup import conflict, get_in_tenant
 from ferryman.api.principal import API_KEY, Principal
+from ferryman.api.schemas import CloudCredentialCreate, CloudCredentialUpdate
 from ferryman.db.models.cloud_credential import CloudCredential
 from ferryman.db.models.connection import Connection
 from ferryman.db.models.secret import Secret
 from ferryman.errors import CloudError
+from ferryman.secrets import Keys
 
 
-def _credential(db, tenant_id, credential_id) -> CloudCredential:
+def _credential(db: Session, tenant_id: uuid.UUID, credential_id: uuid.UUID) -> CloudCredential:
     return get_in_tenant(db, CloudCredential, credential_id, tenant_id, "Cloud credential")
 
 
@@ -23,14 +29,14 @@ def _checked_settings(provider: str, settings: dict) -> dict:
         raise HTTPException(status_code=400, detail=str(exc))
 
 
-def _store_secret(db, fernet, tenant_id, name: str, value: str) -> Secret:
+def _store_secret(db: Session, fernet: Keys, tenant_id: uuid.UUID, name: str, value: str) -> Secret:
     secret = Secret(tenant_id=tenant_id, name=f"cloud:{name}", ciphertext=fernet.encrypt(value.encode()))
     db.add(secret)
     db.flush()
     return secret
 
 
-def _commit_unique(db) -> None:
+def _commit_unique(db: Session) -> None:
     with conflict(db, "A cloud credential with that name already exists"):
         db.commit()
 
@@ -46,29 +52,29 @@ def can_attach(actor: Principal, access_teams: list | None) -> bool:
     return in_a_team(actor, access_teams)
 
 
-def usable_credentials(db, actor: Principal) -> list[CloudCredential]:
+def usable_credentials(db: Session, actor: Principal) -> list[CloudCredential]:
     return [c for c in list_credentials(db, actor.tenant_id) if can_attach(actor, c.access_teams)]
 
 
-def _connections_using(db, credential_id) -> list[str]:
+def _connections_using(db: Session, credential_id: uuid.UUID) -> list[str]:
     return sorted(db.scalars(select(Connection.name).where(Connection.cloud_credential_id == credential_id)))
 
 
-def list_credentials(db, tenant_id) -> list[CloudCredential]:
-    return db.scalars(
-        select(CloudCredential).where(CloudCredential.tenant_id == tenant_id).order_by(CloudCredential.name)
-    ).all()
+def list_credentials(db: Session, tenant_id: uuid.UUID) -> list[CloudCredential]:
+    return list(
+        db.scalars(select(CloudCredential).where(CloudCredential.tenant_id == tenant_id).order_by(CloudCredential.name))
+    )
 
 
-def get_credential(db, tenant_id, credential_id) -> CloudCredential:
+def get_credential(db: Session, tenant_id: uuid.UUID, credential_id: uuid.UUID) -> CloudCredential:
     return _credential(db, tenant_id, credential_id)
 
 
-def access_team_options(db, tenant_id) -> list[dict]:
+def access_team_options(db: Session, tenant_id: uuid.UUID) -> list[dict]:
     return team_options(db, tenant_id)
 
 
-def create_credential(db, fernet, tenant_id, body) -> CloudCredential:
+def create_credential(db: Session, fernet: Keys, tenant_id: uuid.UUID, body: CloudCredentialCreate) -> CloudCredential:
     name = body.name
     settings = _checked_settings(body.provider, body.settings)
     access_teams = check_access_teams(db, tenant_id, body.access_teams)
@@ -86,7 +92,9 @@ def create_credential(db, fernet, tenant_id, body) -> CloudCredential:
     return row
 
 
-def update_credential(db, fernet, tenant_id, credential_id, body) -> CloudCredential:
+def update_credential(
+    db: Session, fernet: Keys, tenant_id: uuid.UUID, credential_id: uuid.UUID, body: CloudCredentialUpdate
+) -> CloudCredential:
     row = _credential(db, tenant_id, credential_id)
     patch = body.model_dump(exclude_unset=True)
     if patch.get("name") is not None:
@@ -112,7 +120,7 @@ def update_credential(db, fernet, tenant_id, credential_id, body) -> CloudCreden
     return row
 
 
-def delete_credential(db, tenant_id, credential_id) -> str:
+def delete_credential(db: Session, tenant_id: uuid.UUID, credential_id: uuid.UUID) -> str:
     row = _credential(db, tenant_id, credential_id)
     in_use = _connections_using(db, row.id)
     if in_use:
@@ -129,11 +137,11 @@ def delete_credential(db, tenant_id, credential_id) -> str:
     return name
 
 
-def test_credential(db, fernet, tenant_id, credential_id) -> dict:
+def test_credential(db: Session, fernet: Keys, tenant_id: uuid.UUID, credential_id: uuid.UUID) -> dict:
     # Signs in now, from the API, so the answer is on screen. Nothing is stored.
     row = _credential(db, tenant_id, credential_id)
     try:
-        secret = fernet.decrypt(db.get(Secret, row.secret_id).ciphertext).decode()
+        secret = fernet.decrypt(cast(Secret, db.get(Secret, row.secret_id)).ciphertext).decode()
     except InvalidToken:
         # FERRYMAN_SECRET_KEY changed since the secret was stored: it has to be entered again.
         return {

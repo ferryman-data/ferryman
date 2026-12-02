@@ -1,11 +1,15 @@
+import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 
 from fastapi import HTTPException
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
 
 
-def get_in_tenant(db, model, row_id, tenant_id, what: str, *, lock: bool = False, afresh: bool | None = None):
+def get_in_tenant(
+    db: Session, model, row_id, tenant_id: uuid.UUID, what: str, *, lock: bool = False, afresh: bool | None = None
+):
     # A row by its id, for its own tenant alone: another tenant's reads as missing, in the same
     # words. lock: under its row lock. afresh: read past the session's copy, as a locked read is
     # unless told otherwise.
@@ -16,7 +20,7 @@ def get_in_tenant(db, model, row_id, tenant_id, what: str, *, lock: bool = False
 
 
 @contextmanager
-def conflict(db, detail: str) -> Iterator[None]:
+def conflict(db: Session, detail: str) -> Iterator[None]:
     # What the database's constraints refuse in the block is a 409 in these words, and nothing
     # of the request is kept. A unique index decides whether a name is taken, whatever a check
     # read before it, and any flush in the block, not only the commit, can be the first to meet it.

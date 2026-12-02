@@ -8,6 +8,7 @@ from ferryman.api import audit, principal, sso
 from ferryman.api import auth as svc
 from ferryman.api.deps import current_user, get_session
 from ferryman.api.schemas import LoginRequest, MeOut, MeUpdate, OwnPasswordChange, SignInMethods
+from ferryman.db.models.user import User
 from ferryman.errors import SsoRefused
 
 router = APIRouter()
@@ -21,7 +22,7 @@ def login(body: LoginRequest, request: Request, db: Session = Depends(get_sessio
     return svc.me(db, user)
 
 
-def _sign_in(request: Request, db: Session, user, method: str) -> None:
+def _sign_in(request: Request, db: Session, user: User, method: str) -> None:
     request.session.clear()
     request.session["user_id"] = str(user.id)
     request.session["session_version"] = user.session_version
@@ -81,12 +82,12 @@ def logout(request: Request, db: Session = Depends(get_session)) -> Response:
 
 
 @router.get("/me", response_model=MeOut)
-def me(user=Depends(current_user), db: Session = Depends(get_session)):
+def me(user: User = Depends(current_user), db: Session = Depends(get_session)):
     return svc.me(db, user)
 
 
 @router.patch("/me", response_model=MeOut)
-def update_me(body: MeUpdate, user=Depends(current_user), db: Session = Depends(get_session)):
+def update_me(body: MeUpdate, user: User = Depends(current_user), db: Session = Depends(get_session)):
     # A display preference of the account's own: not audited.
     if body.account_id is not None and body.account_id != user.id:
         raise HTTPException(status_code=409, detail="This session is now another account's. Reload the page.")
@@ -96,7 +97,7 @@ def update_me(body: MeUpdate, user=Depends(current_user), db: Session = Depends(
 
 @router.put("/me/password", status_code=204)
 def change_password(
-    body: OwnPasswordChange, request: Request, user=Depends(current_user), db: Session = Depends(get_session)
+    body: OwnPasswordChange, request: Request, user: User = Depends(current_user), db: Session = Depends(get_session)
 ) -> Response:
     client_host = request.client.host if request.client else ""
     svc.change_password(db, request.app.state.login_throttle, client_host, user, body)

@@ -1,16 +1,18 @@
 import uuid
+from collections.abc import Sequence
 from datetime import datetime, timezone
 from typing import cast
 
 from fastapi import HTTPException
 from sqlalchemy import DateTime, Integer, Uuid, delete, func, insert, literal, select, update
-from sqlalchemy.orm import aliased
+from sqlalchemy.orm import Session, aliased
 
 from ferryman import jobs
 from ferryman.alerts import record_run_finished
 from ferryman.api.lookup import conflict, get_in_tenant
 from ferryman.api.paging import DEFAULT_LIMIT, page
 from ferryman.api.pipelines import _pipeline
+from ferryman.api.principal import Principal
 from ferryman.api.queued import cancel_queued
 from ferryman.config import Settings
 from ferryman.connection_state import held_reason, holders, pipeline_is_held
@@ -44,7 +46,9 @@ def _checkpoint_view(checkpoint: dict | None, connector: str | None) -> dict | N
     return {**rest, "discovery": summary}
 
 
-def _serialize(r, pipeline, retry=None, next_attempt_at=None, connector=None, waiting_on=None, job=None) -> dict:
+def _serialize(
+    r, pipeline: Pipeline, retry=None, next_attempt_at=None, connector=None, waiting_on=None, job=None
+) -> dict:
     return {
         "id": str(r.id),
         "pipeline_id": str(r.pipeline_id),
@@ -79,7 +83,9 @@ def _serialize(r, pipeline, retry=None, next_attempt_at=None, connector=None, wa
     }
 
 
-def _retry_state(run, pipeline, following, held: bool = False) -> tuple[str | None, datetime | None]:
+def _retry_state(
+    run: PipelineRun, pipeline: Pipeline, following, held: bool = False
+) -> tuple[str | None, datetime | None]:
     # Mirrors the retry branch of scheduler.evaluator.upcoming_run: only the latest run of an ACTIVE pipeline is
     # retried, while attempt <= max_retries, and the retry is the very next run, at attempt + 1. A retry that
     # exists is told first: lowering max_retries leaves one already queued, or run, in place. And the
@@ -100,7 +106,7 @@ def _retry_state(run, pipeline, following, held: bool = False) -> tuple[str | No
     return "pending", None
 
 
-def _following_runs(db, runs) -> dict:
+def _following_runs(db: Session, runs: Sequence[PipelineRun]) -> dict:
     # The run right after each failed run, for the whole page in two queries: asked one run at
     # a time, a page of 200 runs made up to 200 more.
     failed = [r.id for r in runs if r.status == RunStatus.FAILED]
@@ -121,7 +127,7 @@ def _following_runs(db, runs) -> dict:
     return {run_id: loaded.get(following) for run_id, following in pairs}
 
 
-def _waiting(db, runs, names: bool) -> dict:
+def _waiting(db: Session, runs: Sequence[PipelineRun], names: bool) -> dict:
     # What each queued run of the page waits on, by run id, and why (`reason`):
     # - `paused` or `disabled`: a connection of its pipeline is held (#484), due or not;
     # - `limit`: the first of its connections (the source's first) already holding its limit, only
@@ -132,7 +138,7 @@ def _waiting(db, runs, names: bool) -> dict:
     if not queued:
         return {}
 
-    def on(connection, reason, limit=None) -> dict:
+    def on(connection, reason, limit: int | None = None) -> dict:
         return {
             "connection_id": str(connection.id) if names else None,
             "connection_name": connection.name if names else None,
@@ -161,7 +167,7 @@ def _waiting(db, runs, names: bool) -> dict:
     return waiting
 
 
-def _serialize_page(db, runs, names: bool) -> list[dict]:
+def _serialize_page(db: Session, runs: Sequence[PipelineRun], names: bool) -> list[dict]:
     pipelines = {p.id: p for p in db.scalars(select(Pipeline).where(Pipeline.id.in_({r.pipeline_id for r in runs})))}
     following = _following_runs(db, runs)
     connectors = dict(
@@ -169,7 +175,9 @@ def _serialize_page(db, runs, names: bool) -> list[dict]:
             select(Connection.id, Connection.connector).where(
                 Connection.id.in_({p.source_config_id for p in pipelines.values()})
             )
-        ).all()
+        )
+        .tuples()
+        .all()
     )
     waiting = _waiting(db, runs, names)
     # The pipelines a connection holds, among those with a failed run on the page: their retry waits.
@@ -208,12 +216,12 @@ def _serialize_page(db, runs, names: bool) -> list[dict]:
 
 
 def list_runs(
-    db,
-    tenant_id,
-    pipeline_id=None,
-    status=None,
-    limit=DEFAULT_LIMIT,
-    offset=0,
+    db: Session,
+    tenant_id: uuid.UUID,
+    pipeline_id: uuid.UUID | None = None,
+    status: list[str] | None = None,
+    limit: int = DEFAULT_LIMIT,
+    offset: int = 0,
     queued_after: datetime | None = None,
     queued_before: datetime | None = None,
     names: bool = False,
@@ -246,12 +254,12 @@ def list_runs(
 
 
 def list_pipeline_runs(
-    db,
-    tenant_id,
-    pipeline_id,
-    status=None,
-    limit=DEFAULT_LIMIT,
-    offset=0,
+    db: Session,
+    tenant_id: uuid.UUID,
+    pipeline_id: uuid.UUID,
+    status: list[str] | None = None,
+    limit: int = DEFAULT_LIMIT,
+    offset: int = 0,
     queued_after: datetime | None = None,
     queued_before: datetime | None = None,
     names: bool = False,
@@ -270,14 +278,14 @@ def list_pipeline_runs(
     )
 
 
-def get_run(db, tenant_id, run_id, names: bool = False) -> dict:
+def get_run(db: Session, tenant_id: uuid.UUID, run_id: uuid.UUID, names: bool = False) -> dict:
     # As a list shows it, retry state and checkpoint view included: a script that queued a run
     # reads it by the id it was given, where it had to page a list and search (#272).
     run = get_in_tenant(db, PipelineRun, run_id, tenant_id, "Run")
     return _serialize_page(db, [run], names)[0]
 
 
-def _stats(db, *scope) -> dict:
+def _stats(db: Session, *scope) -> dict:
     # Successful runs only: a failed run's extract count is partial and its retry reads the same
     # rows again, and the change counts are only ever recorded on success.
     succeeded = (*scope, PipelineRun.status == RunStatus.SUCCEEDED)
@@ -307,16 +315,16 @@ def _stats(db, *scope) -> dict:
     }
 
 
-def pipeline_stats(db, tenant_id, pipeline_id) -> dict:
+def pipeline_stats(db: Session, tenant_id: uuid.UUID, pipeline_id: uuid.UUID) -> dict:
     _pipeline(db, tenant_id, pipeline_id)
     return _stats(db, PipelineRun.pipeline_id == pipeline_id)
 
 
-def run_stats(db, tenant_id) -> dict:
+def run_stats(db: Session, tenant_id: uuid.UUID) -> dict:
     return _stats(db, PipelineRun.tenant_id == tenant_id)
 
 
-def trigger_run(db, tenant_id, pipeline_id, names: bool = False) -> dict:
+def trigger_run(db: Session, tenant_id: uuid.UUID, pipeline_id: uuid.UUID, names: bool = False) -> dict:
     # Row-lock the pipeline so two simultaneous triggers serialize: without it both
     # requests read "no active run" before either commits and both queue a run.
     # (No-op on SQLite, which the API tests use; real on Postgres.)
@@ -388,12 +396,12 @@ def trigger_run(db, tenant_id, pipeline_id, names: bool = False) -> dict:
             detail = held_reason(holder) if holder is not None else "The pipeline's connection is paused or disabled"
             raise HTTPException(status_code=409, detail=detail)
         db.commit()
-    run = db.get(PipelineRun, run_id)
+    run = cast(PipelineRun, db.get(PipelineRun, run_id))
     # As a list shows it: Run now on a connection at its limit says what the run waits on.
     return _serialize_page(db, [run], names)[0]
 
 
-def cancel_run(db, tenant_id, run_id, actor) -> dict:
+def cancel_run(db: Session, tenant_id: uuid.UUID, run_id: uuid.UUID, actor: Principal) -> dict:
     run = get_in_tenant(db, PipelineRun, run_id, tenant_id, "Run")
     # Revoking the claim token is what stops a worker that is executing the run: its next
     # fenced write (or heartbeat) no longer matches, so it stops without writing. Best
@@ -415,11 +423,11 @@ def cancel_run(db, tenant_id, run_id, actor) -> dict:
         )
         .execution_options(synchronize_session=False)
     )
-    if canceled.rowcount != 1:
+    if rows_changed(canceled) != 1:
         db.rollback()
         raise HTTPException(status_code=409, detail="The run has already finished")
     db.execute(delete(RunClaim).where(RunClaim.run_id == run_id))
     record_run_finished(db, run_id)
     db.commit()
     db.refresh(run)
-    return _serialize(run, db.get(Pipeline, run.pipeline_id))
+    return _serialize(run, cast(Pipeline, db.get(Pipeline, run.pipeline_id)))
