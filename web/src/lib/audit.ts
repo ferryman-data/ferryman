@@ -142,6 +142,7 @@ const FIELD_WORDS: Record<string, string> = {
   read_config: 'read settings',
   target_config: 'destination table',
   primary_key_columns: 'primary key',
+  accept_unverified_key: 'unverified key acceptance',
   max_retries: 'retries',
   retry_delay_seconds: 'retry delay',
   run_timeout_seconds: 'time limit',
@@ -202,11 +203,23 @@ const DETAIL_WORDS: Record<string, (value: unknown) => string> = {
     v === 'start' ? 'from the beginning' : v === 'run' ? 'from a past watermark' : `from ${String(v)}`,
   // The audit's own word for it (`routes/connections.py`), not the pipeline's `restart_from.because`.
   because: (v) => (v === 'connection.update' ? 'its connection moved' : `because: ${String(v)}`),
+  unverified_key: keyText,
+}
+
+// A key accepted though the source can't prove it unique (#580): which columns, and whether they
+// stand in for a key the table declares.
+function keyText(value: unknown): string {
+  const key = value as { kind?: unknown; columns?: unknown }
+  const columns = Array.isArray(key?.columns) ? key.columns.join(', ') : ''
+  return `Unverified key accepted (${columns})${
+    key?.kind === 'REPLACES_SOURCE_KEY' ? ", in place of the table's declared key" : ''
+  }`
 }
 
 export function detailText(event: AuditEvent): string {
   const detail = event.detail
   if (!detail) return ''
+  const key = detail.unverified_key ? [keyText(detail.unverified_key)] : []
   if (Array.isArray(detail.fields)) {
     const words = detail.fields.map((f) => FIELD_WORDS[String(f)] ?? String(f).replaceAll('_', ' '))
     // A team's edit also says who joined and who left: that is who gained and lost its connections.
@@ -216,11 +229,11 @@ export function detailText(event: AuditEvent): string {
     })
     // A job's edit that changed its steps says what they are now.
     const steps = Array.isArray(detail.steps) ? [stepsText(detail.steps)] : []
-    return [`Changed ${[...new Set(words)].join(', ')}`, ...moved, ...steps].join('; ')
+    return [`Changed ${[...new Set(words)].join(', ')}`, ...moved, ...steps, ...key].join('; ')
   }
   // The columns whose data loss was accepted (#264): a create's, or an acknowledgement's.
   if (Array.isArray(detail.data_loss))
-    return `Data loss accepted: ${detail.data_loss.map(lossText).join(', ')}`
+    return [`Data loss accepted: ${detail.data_loss.map(lossText).join(', ')}`, ...key].join('; ')
   return Object.entries(detail)
     .map(([k, v]) => DETAIL_WORDS[k]?.(v) ?? `${k.replaceAll('_', ' ')}: ${shortId(String(v))}`)
     .join(', ')

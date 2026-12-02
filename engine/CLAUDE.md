@@ -54,7 +54,7 @@ SNOWFLAKE_TEST_ACCOUNT=orgname-accountname SNOWFLAKE_TEST_PRIVATE_KEY_B64=... \
 - Every new model is imported in `db/models/__init__.py`, which alembic and the tests' `create_all` import; `tests/test_models_registry.py` fails on one that isn't.
 - Timestamps take both `default=lambda: datetime.now(timezone.utc)` and `server_default=sa.func.now()`.
 - Types are dialect-agnostic (`sa.JSON`, `sa.Uuid`), never `JSONB` or `UUID(as_uuid=True)`.
-- Migrations are hand-written and sequential (`0055` next). `tests/connectors/test_migrations.py` fails on any model the migrations don't match.
+- Migrations are hand-written and sequential (`0056` next). `tests/connectors/test_migrations.py` fails on any model the migrations don't match.
 - `sa.JSON` stores `None` as JSON `null`, which `IS NOT NULL`. Either never write `None` to a JSON column whose nullness is tested (`checkpoint_data`), or declare it `sa.JSON(none_as_null=True)` (`restart_from`).
 - SQLite returns naive datetimes from `DateTime(timezone=True)`: normalize before comparing.
 - `pipelines.active_run_id` has no FK (circular), and nothing sets, clears or reads it: the one-active-run index is the guard.
@@ -207,6 +207,12 @@ SNOWFLAKE_TEST_ACCOUNT=orgname-accountname SNOWFLAKE_TEST_PRIVATE_KEY_B64=... \
   - MERGE and CDC upsert;
   - APPEND and REPLACE use `DO NOTHING`.
 - No mode may produce a duplicate on a retry. A primary key is required and must be unique and NOT NULL at the source (`validate_source_primary_key`).
+- **Unverified keys** (#580, #581, why: `docs/decisions/engine-data.md`): a source that `declares_keys` (PostgreSQL, SQL Server, MySQL) answers `unique_keys(stream)`, each key in its own column order, the primary key first, None for a view; `has_unique_key` is derived from it, never written beside it.
+  - On such a source, a key the source can't prove (`has_unique_key` not True, or a nullable key column) runs only with the pipeline's `unverified_key` record for those very columns (`validation.accepted_key`, compared sorted), checked at create, edit, pre-flight and every run. Never taken silently, a view's key included.
+  - The record's kind is `enums.UnverifiedKey`. `REPLACES_SOURCE_KEY` is needed whenever the table has a declared key (`validation.declared_keys`: unique keys with every column NOT NULL) and is given only with `pipelines:override_key` (`pipelines.require_key_override`). The API records the kind without reading the source, so the run enforces it too.
+  - An edit keeps the record, with who and when, while the key's columns stand and drops it when they change (`pipelines._kept_acceptance`); the stored kind sent back gives nothing new and asks for no permission.
+  - `CDC` and `CHANGE_TRACKING` never take one, and a source that declares no keys refuses one (`validate_key_acceptance`).
+  - A run with an accepted key checks every row it stages (`worker/seen_keys.SeenKeys`): two rows with one key, or a NULL in a key column, is `CONFIG_ERROR` before the load, its message naming columns, never values. Digests go to a temporary file of the run's own, never the control plane or memory alone.
 - **Staging:**
   - The staging table is `staging_table_name(pipeline_id)`: business columns plus `_dr_extracted_at`, `_dr_operation`, `_dr_absent` and `_dr_seq`.
   - A column is data if and only if it doesn't start with `_dr_`.

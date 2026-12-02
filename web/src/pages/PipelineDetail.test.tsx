@@ -1013,4 +1013,30 @@ describe('PipelineDetail data loss', () => {
     expect(screen.getByText(/The latest run found 1 column/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Accept data loss' })).not.toBeInTheDocument()
   })
+
+  // #580: the page says the key is one nobody could check, and who took that on.
+  it('says a key was accepted unverified, by whom, and nothing for a key that needed no one', async () => {
+    stub({
+      pipeline: {
+        ...pipeline,
+        unverified_key: {
+          kind: 'REPLACES_SOURCE_KEY',
+          columns: ['id'],
+          by: 'ada@example.com',
+          at: '2026-12-01T10:00:00Z',
+        },
+      },
+    })
+    const { unmount } = renderPage()
+    expect(await screen.findByText('Key not verified')).toBeInTheDocument()
+    expect(
+      screen.getByText(/Used in place of the table's declared key: rows that share it are merged/),
+    ).toHaveTextContent('Accepted by ada@example.com')
+    unmount()
+
+    stub({ pipeline })
+    renderPage()
+    expect(await screen.findByText('Primary key')).toBeInTheDocument()
+    expect(screen.queryByText('Key not verified')).not.toBeInTheDocument()
+  })
 })

@@ -682,3 +682,12 @@ Reverses "Several organizations in a deployment (2026-11-26)", decided by the ma
   - the downgrade rebuilds `memberships` from `users`, one row each.
 - **Checked:** `test_0049_keeps_each_account_in_the_organization_it_joined_first` runs the migration on PostgreSQL over two organizations; the API tests on SQLite; the SPA's unit tests.
 
+
+## `pipelines:override_key`, and where an accepted key is asked for (2026-12-02)
+
+- **A permission of its own** (#580), like `jobs:sql`: using other columns in place of a key the source table declares can merge rows silently, which a Member's `pipelines:edit` was never meant to allow. It implies `pipelines:view`.
+- **Key-grantable**, unlike `jobs:sql`: an API key that applies a deployment's files has to be able to recreate a pipeline that carries the acceptance.
+- **Asked where the acceptance is newly given**: create, pre-flight and an edit that gives one the pipeline doesn't already hold for those columns. Not on every edit of such a pipeline, or a Member could no longer rename it.
+- **`accept_unverified_key` in, `unverified_key` out.** The request names only the kind; the server writes who and when. An explicit null withdraws it.
+- **The schema answer** gains `unique_keys` (null where the source declares none) and `view`, so the wizard needs no second request.
+- **Audit:** create and the edit that gives an acceptance carry `unverified_key` with its kind and columns.

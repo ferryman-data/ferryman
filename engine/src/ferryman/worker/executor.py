@@ -19,6 +19,7 @@ from ferryman.checkpoints import latest_checkpoint
 from ferryman.connectors.base import ChangeRead, IncrementalRead, Read, SchemaChanges, ServerText, WriteResult
 from ferryman.connectors.registry import ConnectorRegistry
 from ferryman.connectors.validation import (
+    accepted_key,
     apply_namespace,
     check_column_names,
     checked_read_options,
@@ -28,6 +29,7 @@ from ferryman.connectors.validation import (
     validate_capabilities,
     validate_chosen_columns,
     validate_connector_config,
+    validate_key_acceptance,
     validate_row_cap,
     validate_source_stream,
 )
@@ -56,6 +58,7 @@ from ferryman.run_limits import let_go
 from ferryman.secrets import EnvSecretResolver, SecretResolver, resolve_connection
 from ferryman.slots import unused_slots
 from ferryman.worker.heartbeat import ClaimHeartbeat, ClaimLost, owns_run, time_limit
+from ferryman.worker.seen_keys import SeenKeys
 from ferryman.worker.signals import ShutdownFlag
 
 
@@ -376,6 +379,7 @@ class RunExecutor:
         destination_type = self._registry.destination_type(dest_cfg.connector)
         validate_capabilities(pipeline, source_type, destination_type)
         validate_row_cap(pipeline, source_type)
+        validate_key_acceptance(pipeline, source_type)
         validate_chosen_columns(pipeline.read_config, pipeline.read_strategy, pipeline.primary_key_columns)
         work.destination = make_destination(
             self._registry, dest_cfg.connector, pipeline.target_config, pipeline, work.run_id
@@ -509,45 +513,22 @@ class RunExecutor:
     def _extract(self, work: _Work, pipeline: Pipeline) -> None:
         # The source's rows into staging, never the final table, then the watermark the run will
         # save if it succeeds.
-        source, destination, read = work.source, work.destination, work.read
-        run_id, token, heartbeat = work.run_id, work.token, work.heartbeat
+        source, read = work.source, work.read
+        run_id, token = work.run_id, work.token
         cursor_column = work.cursor_column
-        records_extracted = 0
-        batch: list[Record] = []
-        max_cursor = None
 
         kept = set(work.keep) if work.keep is not None else None
-        for raw_record in source.extract(pipeline.stream, read):
-            if kept is not None:
-                raw_record = dataclasses.replace(
-                    raw_record, data={k: v for k, v in raw_record.data.items() if k in kept}
-                )
-            # Per record, not per batch: both are flag reads, and a source that trickles
-            # rows would otherwise keep a revoked or stopping run going until a batch fills.
-            if heartbeat is not None and heartbeat.lost:
-                raise ClaimLost(run_id)
-            self._stop_if_shutting_down()
-            if cursor_column is not None:
-                value = raw_record.data.get(cursor_column)
-                # ServerText (e.g. an infinite timestamp) would freeze the watermark past
-                # every later row; it compares past any finite one, so the row is simply
-                # re-read each run.
-                if (
-                    value is not None
-                    and not isinstance(value, ServerText)
-                    and (max_cursor is None or value > max_cursor)
-                ):
-                    max_cursor = value
-            batch.append(raw_record)
-            records_extracted += 1
-
-            if len(batch) >= self._batch_size:
-                destination.write_staging(work.staging_table, iter(batch))
-                batch = []
-                self._set_run(run_id, token, records_extracted=records_extracted)
-
-        if batch:
-            destination.write_staging(work.staging_table, iter(batch))
+        # A key nobody could prove unique (#580): the run stops on two rows with one key.
+        seen = (
+            SeenKeys(pipeline.stream, pipeline.primary_key_columns)
+            if source.declares_keys and accepted_key(pipeline) is not None
+            else None
+        )
+        try:
+            records_extracted, max_cursor = self._stage(work, pipeline, kept, seen)
+        finally:
+            if seen is not None:
+                seen.close()
         # A capped read that stopped at its cap, or a source that ended its read early by a
         # rule of its own, says where; the next run carries on there.
         in_parts = isinstance(read, IncrementalRead) and bool(read.row_limit or read.parts)
@@ -590,6 +571,51 @@ class RunExecutor:
                 f"numeric, uuid or text column"
             )
         work.watermark = watermark
+
+    def _stage(self, work: _Work, pipeline: Pipeline, kept: set[str] | None, seen: SeenKeys | None) -> tuple[int, Any]:
+        # Every record the read gives, into staging: how many, and the highest cursor value.
+        source, destination, read = work.source, work.destination, work.read
+        run_id, token, heartbeat = work.run_id, work.token, work.heartbeat
+        cursor_column = work.cursor_column
+        records_extracted = 0
+        batch: list[Record] = []
+        max_cursor = None
+        for raw_record in source.extract(pipeline.stream, read):
+            if kept is not None:
+                raw_record = dataclasses.replace(
+                    raw_record, data={k: v for k, v in raw_record.data.items() if k in kept}
+                )
+            # Per record, not per batch: both are flag reads, and a source that trickles
+            # rows would otherwise keep a revoked or stopping run going until a batch fills.
+            if heartbeat is not None and heartbeat.lost:
+                raise ClaimLost(run_id)
+            self._stop_if_shutting_down()
+            if cursor_column is not None:
+                value = raw_record.data.get(cursor_column)
+                # ServerText (e.g. an infinite timestamp) would freeze the watermark past
+                # every later row; it compares past any finite one, so the row is simply
+                # re-read each run.
+                if (
+                    value is not None
+                    and not isinstance(value, ServerText)
+                    and (max_cursor is None or value > max_cursor)
+                ):
+                    max_cursor = value
+            if seen is not None:
+                seen.add(raw_record.data)
+            batch.append(raw_record)
+            records_extracted += 1
+
+            if len(batch) >= self._batch_size:
+                destination.write_staging(work.staging_table, iter(batch))
+                batch = []
+                self._set_run(run_id, token, records_extracted=records_extracted)
+
+        if batch:
+            destination.write_staging(work.staging_table, iter(batch))
+        if seen is not None:
+            seen.flush()
+        return records_extracted, max_cursor
 
     def _merge(self, work: _Work, pipeline: Pipeline) -> WriteResult:
         # The last point a stop can hand the run back; a merge already under way is

@@ -45,7 +45,7 @@ const dest = {
   supported_delete_strategies: ['HARD_DELETE', 'SOFT_DELETE', 'IGNORE'],
 } as ConnectorCatalogEntry
 
-const anyTable = { noCdc: false, noIncremental: false }
+const anyTable = { noCdc: false, noIncremental: false, unverifiedKey: false }
 
 describe('readReasonOf', () => {
   const supported = ['FULL_LOAD', 'INCREMENTAL', 'CDC']
@@ -69,6 +69,16 @@ describe('readReasonOf', () => {
       "this table can't be read incrementally",
     )
     expect(readReasonOf(supported, { ...anyTable, noIncremental: true }, 'FULL_LOAD')).toBeNull()
+  })
+
+  // #580: a delete event carries only the key the table declares.
+  it('offers no change read with a key the source cannot prove unique', () => {
+    const limits = { ...anyTable, unverifiedKey: true }
+    const all = [...supported, 'CHANGE_TRACKING']
+    expect(readReasonOf(all, limits, 'CDC')).toBe('it needs a key the source table declares')
+    expect(readReasonOf(all, limits, 'CHANGE_TRACKING')).toBe('it needs a key the source table declares')
+    expect(readReasonOf(all, limits, 'FULL_LOAD')).toBeNull()
+    expect(readReasonOf(all, limits, 'INCREMENTAL')).toBeNull()
   })
 })
 
@@ -189,7 +199,21 @@ describe('useBehaviorCorrection', () => {
       useBehaviorCorrection({
         ...base,
         readStrategy: 'INCREMENTAL',
-        limits: { noCdc: false, noIncremental: true },
+        limits: { noCdc: false, noIncremental: true, unverifiedKey: false },
+        ...s,
+      }),
+    )
+    expect(s.onRead).toHaveBeenCalledWith('FULL_LOAD')
+  })
+
+  it('moves the read strategy off a change read once the key is one the source cannot prove', () => {
+    const s = spies()
+    renderHook(() =>
+      useBehaviorCorrection({
+        ...base,
+        readStrategy: 'CDC',
+        supportedRead: ['CDC', 'FULL_LOAD', 'INCREMENTAL'],
+        limits: { noCdc: false, noIncremental: false, unverifiedKey: true },
         ...s,
       }),
     )

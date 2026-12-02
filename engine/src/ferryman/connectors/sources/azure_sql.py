@@ -1013,9 +1013,10 @@ class AzureSqlSource(BaseSource):
                 break
         self._resume = {"cursor": last[0], "key": last[1:]} if count >= limit and last is not None else None
 
-    def has_unique_key(self, stream: str, columns: list[str]) -> bool | None:
+    declares_keys = True
+
+    def unique_keys(self, stream: str) -> list[list[str]] | None:
         schema_name, table = self._locate(stream)
-        target = set(columns)
         cur = self._cursor()
         cur.execute(
             "SELECT TABLE_TYPE FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?",
@@ -1035,15 +1036,16 @@ class AzureSqlSource(BaseSource):
             "JOIN sys.columns c ON c.object_id = i.object_id AND c.column_id = ic.column_id "
             "WHERE i.object_id = OBJECT_ID(QUOTENAME(?) + '.' + QUOTENAME(?)) "
             "AND i.is_unique = 1 AND i.has_filter = 0 AND i.is_disabled = 0 "
-            "AND ic.is_included_column = 0",
+            "AND ic.is_included_column = 0 "
+            "ORDER BY i.is_primary_key DESC, i.name, ic.key_ordinal",
             schema_name,
             table,
         )
         by_index: dict = {}
         for index_id, col in cur.fetchall():
-            by_index.setdefault(index_id, set()).add(col)
+            by_index.setdefault(index_id, []).append(col)
         cur.close()
-        return any(cols <= target for cols in by_index.values())
+        return list(by_index.values())
 
     def _cursor(self):
         # Every statement runs on the newest cursor, which is the one cancel() interrupts.

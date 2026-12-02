@@ -50,6 +50,33 @@ describe('detailText', () => {
     expect(actionLabel('pipeline.acknowledge_data_loss')).toBe('Accepted data loss')
   })
 
+  // #580: who set a key the source can't prove unique is on record.
+  it('says which key was accepted unverified, on a create and on an edit', () => {
+    const unverified_key = { kind: 'REPLACES_SOURCE_KEY', columns: ['region', 'sku'] }
+    expect(detailText(event({ detail: { unverified_key } }))).toBe(
+      "Unverified key accepted (region, sku), in place of the table's declared key",
+    )
+    expect(
+      detailText(event({ detail: { unverified_key: { kind: 'NO_SOURCE_KEY', columns: ['id'] } } })),
+    ).toBe('Unverified key accepted (id)')
+    expect(
+      detailText(
+        event({ detail: { fields: ['primary_key_columns', 'accept_unverified_key'], unverified_key } }),
+      ),
+    ).toBe(
+      "Changed primary key, unverified key acceptance; Unverified key accepted (region, sku), in place of the table's declared key",
+    )
+    expect(
+      detailText(
+        event({
+          detail: { data_loss: [{ column: 'n', kind: 'NUMERIC_ROUNDED', key: false }], unverified_key },
+        }),
+      ),
+    ).toBe(
+      "Data loss accepted: n (rounded); Unverified key accepted (region, sku), in place of the table's declared key",
+    )
+  })
+
   it("says what it knows in words, never the API's key", () => {
     expect(detailText(event({ detail: { role: 'ADMIN' } }))).toBe('role Admin')
     expect(detailText(event({ detail: { members: ['a@b.com', 'c@d.com'] } }))).toBe('2 members')

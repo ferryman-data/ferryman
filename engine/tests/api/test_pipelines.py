@@ -1366,7 +1366,7 @@ def test_preflight_checks_the_source_key_against_the_live_table(client, user, li
     assert _validate(client, src, dst) == {"valid": True, "errors": [], "data_loss": []}
     bad = _validate(client, src, dst, primary_key_columns=["name"])
     assert bad["valid"] is False
-    assert "no unique key" in bad["errors"][0]
+    assert "no PRIMARY KEY or UNIQUE constraint covers them" in bad["errors"][0]
 
 
 def test_preflight_reports_a_missing_table_and_cursor(client, user, live_pg):
@@ -2736,6 +2736,7 @@ def test_the_schema_is_sampled_to_set_up_and_saved_to_edit(client, user, api_eng
 
     seen = []
     fake_src = mocker.Mock()
+    fake_src.declares_keys = False
 
     def discover(stream):
         seen.append((fake_src.discovery_mode, fake_src.discovery_position))
@@ -2789,6 +2790,7 @@ def test_the_edit_form_gets_no_saved_columns_from_before_a_move(client, user, ap
 
     seen = []
     fake_src = mocker.Mock()
+    fake_src.declares_keys = False
 
     def discover(stream):
         seen.append(fake_src.discovery_position)
@@ -2837,6 +2839,7 @@ def test_the_create_check_reads_the_source_from_a_sample_as_the_wizard_did(clien
 
     seen = []
     fake_src = mocker.Mock()
+    fake_src.declares_keys = False
 
     def connected(*args, discovery_mode=None, **settings):
         seen.append(discovery_mode)
@@ -2946,6 +2949,7 @@ def test_pre_flight_refuses_a_copied_column_longer_than_the_destination_allows(c
 
     long = "customer_shipping_address_line_two_as_entered_by_the_customer_at_checkout"
     fake_src = mocker.Mock()
+    fake_src.declares_keys = False
     fake_src.discover.return_value = SourceSchema(
         stream="orders",
         columns={"id": "integer", "updated_at": "timestamptz", long: "text"},
@@ -2968,6 +2972,7 @@ def test_pre_flight_refuses_a_column_the_source_does_not_have(client, user, mock
     from ferryman.connectors.base import SourceSchema
 
     fake_src = mocker.Mock()
+    fake_src.declares_keys = False
     fake_src.discover.return_value = SourceSchema(
         stream="orders",
         columns={"id": "integer", "updated_at": "timestamptz"},
@@ -3092,6 +3097,7 @@ def _lossy_source(mocker, columns):
     from ferryman.connectors.base import SourceSchema
 
     fake = mocker.Mock()
+    fake.declares_keys = False
     fake.discover.return_value = SourceSchema(stream="orders", columns=columns, primary_key=["id"], not_null={"id"})
     fake.has_unique_key.return_value = True
     fake.cdc_prerequisite_problems.return_value = []

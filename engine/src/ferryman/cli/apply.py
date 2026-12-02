@@ -394,6 +394,9 @@ def _pipeline(
     for setting in sorted(settings - _NOT_SENT):
         default = PipelineCreate.model_fields[setting].get_default(call_default_factory=True)
         body[setting] = document.spec.get(setting, default)
+    if "primary_key_columns" in body and document.spec.get("accept_unverified_key"):
+        # An acceptance covers the columns it was given for: with another key it is given again.
+        body["accept_unverified_key"] = document.spec["accept_unverified_key"]
     if "read_config" in body:
         # With the fixed read settings the document leaves out, which the API keeps.
         read = plan.kept_read(document.spec.get("read_config"), stored.spec.get("read_config"), work.editable)

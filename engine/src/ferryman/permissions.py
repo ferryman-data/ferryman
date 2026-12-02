@@ -10,6 +10,10 @@ PIPELINES_UPDATE = "pipelines:update"
 # delete strategy or the key and destroy destination data; keeping a pipeline running cannot.
 PIPELINES_OPERATE = "pipelines:operate"
 PIPELINES_DELETE = "pipelines:delete"
+# Accept, as a pipeline's key, columns the source can't prove unique in place of a key its table
+# declares (#580). Apart from create and update: the declared key is the source's word that rows
+# are told apart, and setting it aside can merge rows with nothing failing.
+PIPELINES_OVERRIDE_KEY = "pipelines:override_key"
 # Jobs (#213): pipelines and SQL steps run in a set order. Kept apart as the pipeline ones are.
 JOBS_VIEW = "jobs:view"
 JOBS_CREATE = "jobs:create"
@@ -73,6 +77,7 @@ ALL_PERMISSIONS = frozenset(
         PIPELINES_UPDATE,
         PIPELINES_OPERATE,
         PIPELINES_DELETE,
+        PIPELINES_OVERRIDE_KEY,
         JOBS_VIEW,
         JOBS_CREATE,
         JOBS_UPDATE,
@@ -155,6 +160,7 @@ IMPLIES: dict[str, frozenset[str]] = {
     PIPELINES_UPDATE: frozenset({PIPELINES_VIEW}),
     PIPELINES_OPERATE: frozenset({PIPELINES_VIEW}),
     PIPELINES_DELETE: frozenset({PIPELINES_VIEW}),
+    PIPELINES_OVERRIDE_KEY: frozenset({PIPELINES_VIEW}),
     PIPELINES_VIEW: frozenset({RUNS_VIEW}),
     JOBS_VIEW: frozenset({PIPELINES_VIEW, RUNS_VIEW}),
     JOBS_CREATE: frozenset({JOBS_VIEW, CONNECTIONS_USE}),
@@ -193,6 +199,7 @@ DESCRIPTIONS: dict[str, str] = {
     PIPELINES_UPDATE: "Edit a pipeline's name, behavior and schedule",
     PIPELINES_OPERATE: "Run, pause, resume, disable and enable pipelines, and cancel runs",
     PIPELINES_DELETE: "Delete pipelines, optionally with their destination table",
+    PIPELINES_OVERRIDE_KEY: "Use other columns as a pipeline's key in place of a key its source table declares",
     JOBS_VIEW: "See jobs, their steps and their runs",
     JOBS_CREATE: "Create jobs",
     JOBS_UPDATE: "Edit a job's name, steps and schedule",

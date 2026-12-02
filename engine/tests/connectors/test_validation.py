@@ -12,13 +12,15 @@ from ferryman.connectors.validation import (
     checked_target_options,
     curated_columns,
     database_of,
+    declared_keys,
     effective_namespace,
     effective_source,
     effective_target,
     validate_capabilities,
+    validate_key_acceptance,
     validate_target_config,
 )
-from ferryman.enums import DeleteStrategy, ReadStrategy, WriteMode
+from ferryman.enums import DeleteStrategy, ReadStrategy, UnverifiedKey, WriteMode
 from ferryman.errors import PipelineConfigError
 
 
@@ -219,7 +221,7 @@ _SRC_SCHEMA = SourceSchema(
 
 
 def _src_pk(unique):
-    return SimpleNamespace(has_unique_key=lambda stream, cols: unique)
+    return SimpleNamespace(has_unique_key=lambda stream, cols: unique, declares_keys=False)
 
 
 def _pk_pipeline(pk, read_strategy=ReadStrategy.FULL_LOAD):
@@ -264,6 +266,7 @@ def _cdc_src(identity):
     return SimpleNamespace(
         has_unique_key=lambda stream, cols: True,
         replica_identity_columns=lambda stream: identity,
+        declares_keys=False,
     )
 
 
@@ -314,6 +317,111 @@ def test_change_tracking_key_within_the_primary_key_passes(key):
 def test_change_tracking_leaves_a_table_without_a_primary_key_to_its_prerequisites():
     schema = SourceSchema(stream="orders", columns={"id": "integer"}, not_null={"id"})
     validate_source_primary_key(_pk_pipeline(["id"], ReadStrategy.CHANGE_TRACKING), _src_pk(True), schema)
+
+
+# --- a key the source can't prove unique (#580, #581) ---
+
+
+def _declaring(keys):
+    # A source whose tables declare keys: `keys` as unique_keys gives them, None for a view.
+    def has_unique_key(stream, cols):
+        return None if keys is None else any(set(key) <= set(cols) for key in keys)
+
+    return SimpleNamespace(
+        name="fake",
+        display_name="Fake",
+        declares_keys=True,
+        unique_keys=lambda stream: keys,
+        has_unique_key=has_unique_key,
+        replica_identity_columns=lambda stream: None,
+    )
+
+
+def _accepting(pk, kind=None, columns=None, read_strategy=ReadStrategy.FULL_LOAD):
+    pipeline = _pk_pipeline(pk, read_strategy)
+    pipeline.unverified_key = (
+        {"kind": kind.value, "columns": list(columns or pk), "by": "a@b.c", "at": "2026-12-02T00:00:00+00:00"}
+        if kind
+        else None
+    )
+    return pipeline
+
+
+def test_a_key_no_unique_key_covers_needs_someone_to_accept_it():
+    with pytest.raises(PipelineConfigError, match="Accept the unverified key") as refused:
+        validate_source_primary_key(_accepting(["region"]), _declaring([]), _SRC_SCHEMA)
+    assert "merged into one" in str(refused.value)
+    validate_source_primary_key(_accepting(["region"], UnverifiedKey.NO_SOURCE_KEY), _declaring([]), _SRC_SCHEMA)
+
+
+def test_a_view_key_is_never_trusted_unaccepted():
+    # #581: a key ticked on a view was trusted without a word, and one that wasn't unique lost rows.
+    with pytest.raises(PipelineConfigError, match="it is a view"):
+        validate_source_primary_key(_accepting(["id"]), _declaring(None), _SRC_SCHEMA)
+    validate_source_primary_key(_accepting(["id"], UnverifiedKey.NO_SOURCE_KEY), _declaring(None), _SRC_SCHEMA)
+
+
+def test_an_acceptance_covers_only_the_columns_it_was_given_for():
+    pipeline = _accepting(["region"], UnverifiedKey.NO_SOURCE_KEY, columns=["id", "region"])
+    with pytest.raises(PipelineConfigError, match="Accept the unverified key"):
+        validate_source_primary_key(pipeline, _declaring([]), _SRC_SCHEMA)
+    reordered = _accepting(["region", "id"], UnverifiedKey.NO_SOURCE_KEY, columns=["id", "region"])
+    validate_source_primary_key(reordered, _declaring([]), _SRC_SCHEMA)
+
+
+def test_columns_in_place_of_a_declared_key_need_the_override():
+    source = _declaring([["id"]])
+    with pytest.raises(PipelineConfigError, match=r"declares a key \(id\).*pipelines:override_key"):
+        validate_source_primary_key(_accepting(["region"], UnverifiedKey.NO_SOURCE_KEY), source, _SRC_SCHEMA)
+    validate_source_primary_key(_accepting(["region"], UnverifiedKey.REPLACES_SOURCE_KEY), source, _SRC_SCHEMA)
+
+
+def test_a_declared_key_needs_nobodys_acceptance():
+    source = _declaring([["id"], ["region"]])
+    validate_source_primary_key(_accepting(["region"]), source, _SRC_SCHEMA)
+    validate_source_primary_key(_accepting(["id", "region"]), source, _SRC_SCHEMA)
+
+
+def test_a_unique_index_over_a_nullable_column_is_no_declared_key():
+    schema = SourceSchema(stream="public.users", columns={"id": "integer", "code": "text"}, not_null={"id"})
+    source = _declaring([["id"], ["code"]])
+    assert declared_keys(source, schema, "users") == [["id"]]
+    with pytest.raises(PipelineConfigError, match="allow NULL"):
+        validate_source_primary_key(_accepting(["code"], UnverifiedKey.NO_SOURCE_KEY), source, schema)
+    validate_source_primary_key(_accepting(["code"], UnverifiedKey.REPLACES_SOURCE_KEY), source, schema)
+
+
+def test_a_view_declares_no_keys():
+    assert declared_keys(_declaring(None), _SRC_SCHEMA, "users") is None
+
+
+@pytest.mark.parametrize("read_strategy", [ReadStrategy.CDC, ReadStrategy.CHANGE_TRACKING])
+def test_no_change_read_takes_an_unverified_key(read_strategy):
+    # A delete event carries only the key the table declares: whatever was accepted.
+    pipeline = _accepting(["region"], UnverifiedKey.REPLACES_SOURCE_KEY, read_strategy=read_strategy)
+    with pytest.raises(PipelineConfigError, match=f"{read_strategy.value} needs a key"):
+        validate_source_primary_key(pipeline, _declaring([["id"]]), _SRC_SCHEMA)
+    with pytest.raises(PipelineConfigError, match=f"{read_strategy.value} needs a key"):
+        validate_key_acceptance(pipeline, _declaring([["id"]]))
+
+
+def test_an_acceptance_is_refused_where_no_key_is_declared_to_check():
+    with pytest.raises(PipelineConfigError, match="declares no keys"):
+        validate_key_acceptance(
+            _accepting(["id"], UnverifiedKey.NO_SOURCE_KEY),
+            SimpleNamespace(name="files", display_name="Files", declares_keys=False),
+        )
+    validate_key_acceptance(
+        _accepting(["id"]), SimpleNamespace(name="files", display_name="Files", declares_keys=False)
+    )
+    validate_key_acceptance(_accepting(["id"], UnverifiedKey.NO_SOURCE_KEY), _declaring([]))
+
+
+def test_a_source_that_declares_no_keys_is_judged_as_before():
+    # A folder of files, Cosmos DB: nothing to accept, and a key it disproves is still refused.
+    with pytest.raises(PipelineConfigError, match="no unique key covering"):
+        validate_source_primary_key(_pk_pipeline(["id"]), _src_pk(False), _SRC_SCHEMA)
+    validate_source_primary_key(_pk_pipeline(["id"]), _src_pk(None), _SRC_SCHEMA)
 
 
 # --- connector config-schema validation ---
@@ -558,6 +666,7 @@ def _stream_source(unique=True, cdc_problems=()):
         has_unique_key=lambda stream, cols: unique,
         replica_identity_columns=lambda stream: {"id"},
         cdc_prerequisite_problems=lambda stream: list(cdc_problems),
+        declares_keys=False,
     )
 
 

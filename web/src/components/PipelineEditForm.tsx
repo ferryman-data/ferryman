@@ -5,8 +5,14 @@ import {
   type ConnectorCatalogEntry,
   type Pipeline,
   type ReadOptions,
+  type UniqueKey,
 } from '../api/client'
-import { deleteStrategyInvalidReason, noDeletesReason, writeModeInvalidReason } from '../wizard/matrix'
+import {
+  CHANGE_READS,
+  deleteStrategyInvalidReason,
+  noDeletesReason,
+  writeModeInvalidReason,
+} from '../wizard/matrix'
 import BehaviorStep from '../wizard/BehaviorStep'
 import KeyStep from '../wizard/KeyStep'
 import ReadOptionFields from '../wizard/ReadOptionFields'
@@ -25,6 +31,15 @@ import { loadFailed } from '../lib/errors'
 import { useCan } from '../auth/permissions'
 import { columnsChoice, copiedColumns, toggled } from '../lib/columns'
 import { fromBeginningText } from '../lib/restart'
+import {
+  CHANGE_READ_NEEDS_KEY,
+  MERGE_WARNING,
+  OVERRIDE_KEY,
+  sameKey,
+  unverifiedKey,
+  unverifiedTitle,
+} from '../lib/key'
+import { shortWhen } from '../lib/runs'
 import ErrorText from './ErrorText'
 import BusyLabel from './BusyLabel'
 
@@ -43,12 +58,17 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   const toast = useToast()
   // Reading the table's columns needs connections:use, which pipelines:update doesn't imply
   // (#177). Without it the read strategy, key and cursor stay as saved; the rest can change.
-  const canReadColumns = useCan()('connections:use')
+  const can = useCan()
+  const canReadColumns = can('connections:use')
   const [options, setOptions] = useState<CatalogOptions | null>(null)
   const [connectors, setConnectors] = useState<ConnectorCatalogEntry[]>([])
   const [columns, setColumns] = useState<Record<string, string>>({})
   const [schemaNotices, setSchemaNotices] = useState<string[]>([])
   const [sourceKey, setSourceKey] = useState<string[]>([])
+  // The keys the source vouches for (#580); null until the schema answers and for a source that
+  // declares none. And whether the table is a view, of which no key can be checked.
+  const [uniqueKeys, setUniqueKeys] = useState<UniqueKey[] | null>(null)
+  const [isView, setIsView] = useState(false)
   // As in the wizard: the only columns the source can follow, null for any; with one, it is the cursor.
   const [cursorColumns, setCursorColumns] = useState<string[] | null>(null)
   // The table can't be read by CDC though its source can (a folder that isn't a Delta table).
@@ -118,6 +138,8 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
       .then((s) => {
         setColumns(s.columns)
         setSourceKey(s.primary_key)
+        setUniqueKeys(s.unique_keys ?? null)
+        setIsView(s.view ?? false)
         setCursorColumns(s.cursor_columns ?? null)
         setNoCdc(s.cdc === false)
         setSchemaKnown(true)
@@ -184,6 +206,7 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
       return canReadColumns ? "the table's schema hasn't loaded" : "your role can't read this table"
     if (supportedRead.length && !supportedRead.includes(rs)) return `source doesn't support ${rs}`
     if (rs === 'CDC' && noCdc) return 'this table has no change feed to read'
+    if (CHANGE_READS.includes(rs) && keyKind !== null) return CHANGE_READ_NEEDS_KEY
     return rs === 'INCREMENTAL' && noIncremental ? "this table can't be read incrementally" : null
   }
   const writeReason = (m: string) => {
@@ -224,13 +247,33 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   const togglePk = (col: string) =>
     setPrimaryKey((pk) => (pk.includes(col) ? pk.filter((c) => c !== col) : [...pk, col]))
 
-  const sameKey = (a: string[], b: string[]) => [...a].sort().join(',') === [...b].sort().join(',')
   const pkChanged = !sameKey(primaryKey, pipeline.primary_key_columns)
-  // Locked only when the pipeline already uses the source's own key, so locking changes
-  // nothing. A pipeline on a different key stays editable: locking it would rewrite its key on
-  // the next save of anything, a rename included, so it is told instead.
-  const keyLocked = sourceKey.length > 0 && sameKey(sourceKey, pipeline.primary_key_columns)
-  const keyDiffers = sourceKey.length > 0 && !keyLocked
+  // A source that declares keys (#580) offers them to choose from, and columns ticked by hand in
+  // their place only to someone who may override one. The form starts on whichever the saved key
+  // is: a pipeline on columns of its own stays editable, since locking it would rewrite its key on
+  // the next save of anything, a rename included.
+  const declared = uniqueKeys ?? []
+  const mayOverride = can(OVERRIDE_KEY)
+  const [ownEdit, setOwnEdit] = useState<boolean | null>(null)
+  const ownKey = ownEdit ?? !declared.some((k) => sameKey(k.columns, pipeline.primary_key_columns))
+  const chosenKey = declared.findIndex((k) => sameKey(k.columns, primaryKey))
+  // Any other source: locked only when the pipeline already uses the source's own key, so locking
+  // changes nothing.
+  const keyLocked =
+    uniqueKeys !== null
+      ? declared.length > 0 && !ownKey
+      : sourceKey.length > 0 && sameKey(sourceKey, pipeline.primary_key_columns)
+  const keyDiffers = uniqueKeys === null && sourceKey.length > 0 && !keyLocked
+  // A key the source can't prove unique is saved only once accepted: the pipeline's own record
+  // covers the key it was given for, and any other is accepted here.
+  const keyKind = schemaKnown ? unverifiedKey(primaryKey, uniqueKeys) : null
+  const stored = pipeline.unverified_key ?? null
+  const keyStands =
+    stored !== null && keyKind !== null && stored.kind === keyKind && sameKey(stored.columns, primaryKey)
+  const keyMark = `${keyKind}:${JSON.stringify([...primaryKey].sort())}`
+  const [keyAcceptedFor, setKeyAcceptedFor] = useState<string | null>(null)
+  const keyAccepted = keyKind !== null && keyAcceptedFor === keyMark
+  const keyNeedsRole = keyKind === 'REPLACES_SOURCE_KEY' && !keyStands && !mayOverride
 
   const cursorChoices = canReadColumns
     ? (cursorColumns ?? Object.keys(columns))
@@ -281,6 +324,9 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
     const del = deleteReason(deleteStrategy)
     if (del) return `Pick another delete handling: ${del}.`
     if (primaryKey.length === 0) return 'Pick at least one primary-key column.'
+    if (keyNeedsRole)
+      return "Using these columns in place of the table's declared key needs the permission to override a key."
+    if (keyKind !== null && !keyStands && !keyAccepted) return 'Accept the unverified key to save.'
     const readSetting = editableRead ? readOptionProblem(editableRead, readValues) : null
     if (readSetting) return readSetting
     if (scheduleType === 'TIME_OF_DAY' && timedProblem(timed)) return timedProblem(timed)
@@ -315,6 +361,8 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
         type_change: typeChange,
         lineage_columns: lineage,
         primary_key_columns: primaryKey,
+        // Only an acceptance given here: the pipeline's own stays with its key, and goes with it.
+        ...(keyKind !== null && !keyStands && { accept_unverified_key: keyKind }),
         schedule_type: scheduleType,
         schedule_config: buildScheduleConfig(scheduleType, {
           intervalSeconds,
@@ -435,6 +483,29 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
               primaryKey={primaryKey}
               primaryKeyLocked={keyLocked}
               onTogglePk={togglePk}
+              keyChoice={
+                declared.length > 0 && (declared.length > 1 || mayOverride || ownKey)
+                  ? {
+                      declared,
+                      chosen: ownKey || chosenKey < 0 ? 'own' : chosenKey,
+                      ownOffered: mayOverride || ownKey,
+                      onChoose: (c) => {
+                        setOwnEdit(c === 'own')
+                        if (c !== 'own') setPrimaryKey(declared[c].columns)
+                      },
+                    }
+                  : undefined
+              }
+              keyWarning={
+                keyKind !== null && !keyStands && !keyNeedsRole
+                  ? {
+                      kind: keyKind,
+                      view: isView,
+                      accepted: keyAccepted,
+                      onAccept: (yes) => setKeyAcceptedFor(yes ? keyMark : null),
+                    }
+                  : undefined
+              }
               copied={wholeJson ? undefined : copied}
               copyLocked={alwaysCopied}
               onToggleCopy={(col) => setLeftOutEdit(toggled(leftOut, col))}
@@ -475,6 +546,18 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
               {n}
             </p>
           ))}
+          {keyStands && stored && (
+            <p className="muted small" role="status">
+              {unverifiedTitle(stored.kind, isView)}. {MERGE_WARNING} Accepted by {stored.by},{' '}
+              {shortWhen(stored.at)}.
+            </p>
+          )}
+          {keyNeedsRole && (
+            <p className="error small" role="status">
+              These columns stand in for a key the table declares, which Ferryman can't check. Saving them
+              needs the permission to override a declared key (pipelines:override_key).
+            </p>
+          )}
           {keyDiffers && (
             <p className="muted small" role="status">
               This pipeline's key ({pipeline.primary_key_columns.join(', ')}) differs from the source's

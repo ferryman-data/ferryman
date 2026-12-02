@@ -34,13 +34,19 @@ def create(
     svc.lock_connections(db, [body.source_connection_id, body.destination_connection_id])
     access.require_use(db, actor, body.source_connection_id, referenced=True)
     access.require_use(db, actor, body.destination_connection_id, referenced=True)
+    svc.require_key_override(actor, body.accept_unverified_key)
     out = svc.create_pipeline(db, actor.tenant_id, body, actor.name)
     # The losses accepted with it, by column and kind: names, never values.
     accepted = _losses_named(out["data_loss_acknowledged"])
-    audit.record(
-        db, actor, "pipeline.create", "pipeline", out["id"], out["name"], {"data_loss": accepted} if accepted else None
-    )
+    detail = {**({"data_loss": accepted} if accepted else {}), **_key_named(out)}
+    audit.record(db, actor, "pipeline.create", "pipeline", out["id"], out["name"], detail or None)
     return out
+
+
+def _key_named(out: dict) -> dict:
+    # A key accepted unproved (#580), by its kind and columns: the event says who and when.
+    key = out["unverified_key"]
+    return {"unverified_key": {"kind": key["kind"], "columns": key["columns"]}} if key else {}
 
 
 def _losses_named(losses) -> list[dict]:
@@ -56,7 +62,8 @@ def validate(
 ):
     access.require_use(db, actor, body.source_connection_id, referenced=True)
     access.require_use(db, actor, body.destination_connection_id, referenced=True)
-    return svc.validate_pipeline(db, fernet, actor.tenant_id, body)
+    svc.require_key_override(actor, body.accept_unverified_key)
+    return svc.validate_pipeline(db, fernet, actor.tenant_id, body, actor.name)
 
 
 @router.get("/pipelines", response_model=list[PipelineOut])
@@ -101,7 +108,8 @@ def update_pipeline(
 ):
     access.require_pipeline_use(db, actor, pipeline_id)
     out = svc.update_pipeline(db, actor, pipeline_id, body)
-    audit.record(db, actor, "pipeline.update", "pipeline", out["id"], out["name"], audit.changed_fields(body))
+    detail = {**audit.changed_fields(body), **(_key_named(out) if body.accept_unverified_key else {})}
+    audit.record(db, actor, "pipeline.update", "pipeline", out["id"], out["name"], detail)
     return out
 
 

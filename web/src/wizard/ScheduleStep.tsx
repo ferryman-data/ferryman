@@ -7,6 +7,8 @@ import type { RouteEnd } from '../lib/target'
 import { buildScheduleConfig, retryText, rowCapText, runTimeoutText, scheduleText } from '../lib/schedule'
 import type { TimedSchedule } from '../lib/schedule'
 import { behaviorTagClass } from '../lib/behaviorTags'
+import { unverifiedReason } from '../lib/key'
+import type { UnverifiedKey } from '../lib/key'
 import { lineageColumns } from '../lib/lineage'
 
 interface Props {
@@ -31,6 +33,8 @@ interface Props {
   typeChange: string
   lineage: string[]
   primaryKey: string[]
+  // The kind of unverified key the user accepted on the key step (lib/key.ts); null: proved.
+  unverifiedKey?: UnverifiedKey | null
   // The columns copied when some are left out; null: every column, any added later too.
   copiedColumns: string[] | null
   // The destination's other choices in words (Snowflake's names: "Upper snake case").
@@ -128,6 +132,12 @@ export default function ScheduleStep(p: Props) {
             <dt className="muted">Primary key</dt>
             <dd className="mono">{p.primaryKey.join(', ')}</dd>
           </div>
+          {p.unverifiedKey && (
+            <div>
+              <dt className="muted">Key not verified</dt>
+              <dd>{unverifiedReason(p.unverifiedKey)}: accepted by you</dd>
+            </div>
+          )}
           <div>
             <dt className="muted">Columns</dt>
             <dd className={p.copiedColumns ? 'mono' : undefined}>

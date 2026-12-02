@@ -56,6 +56,14 @@ class DataLossKind(str, enum.Enum):
     NUMERIC_ROUNDED = "NUMERIC_ROUNDED"
 
 
+class UnverifiedKey(str, enum.Enum):
+    # A pipeline key the source can't prove unique, as the person who accepted it said (#580): on a
+    # table or view that declares no key, or in place of a key the table declares, which needs
+    # pipelines:override_key.
+    NO_SOURCE_KEY = "NO_SOURCE_KEY"
+    REPLACES_SOURCE_KEY = "REPLACES_SOURCE_KEY"
+
+
 class SchemaChangeKind(str, enum.Enum):
     # What preparing a destination did to one column of its table (SchemaChanges.changes), as a
     # run keeps it and the SPA words it (lib/schemaChanges.ts); NO_LONGER_IN_SOURCE is the

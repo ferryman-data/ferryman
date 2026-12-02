@@ -2367,6 +2367,141 @@ describe('Wizard source primary key', () => {
     expect(vi.mocked(api.validatePipeline).mock.calls[0][0].primary_key_columns).toEqual(['id', 'region'])
   })
 
+  describe('on a source that declares its keys (#580, #581)', () => {
+    const declaring = (unique_keys: { columns: string[]; primary: boolean }[], view = false) => ({
+      ...sch(unique_keys.find((k) => k.primary)?.columns ?? []),
+      unique_keys,
+      view,
+    })
+    const pk = { columns: ['id'], primary: true }
+    const byRegion = { columns: ['region', 'name'], primary: false }
+    const accept = () => screen.getByRole('switch', { name: 'Accept the unverified key' })
+
+    async function create() {
+      const sent = vi.spyOn(api, 'createPipeline').mockResolvedValue({} as never)
+      fireEvent.click(next())
+      await screen.findByRole('heading', { name: 'Behavior' })
+      await waitFor(() => expect(next().disabled).toBe(false))
+      fireEvent.click(next())
+      fireEvent.click(await screen.findByText('Create pipeline'))
+      await waitFor(() => expect(sent).toHaveBeenCalled())
+      return sent.mock.calls[0][0]
+    }
+
+    it('offers the primary key and each unique key, and sends the one chosen with nothing to accept', async () => {
+      vi.mocked(api.streamSchema).mockResolvedValue(declaring([pk, byRegion]))
+      await toKey()
+
+      expect(await screen.findByRole('radio', { name: 'Primary key (id)' })).toBeChecked()
+      expect(boxes().map((b) => b.checked)).toEqual([true, false, false])
+      fireEvent.click(screen.getByRole('radio', { name: 'Unique key (region, name)' }))
+      expect(boxes().map((b) => b.checked)).toEqual([false, true, true])
+      expect(boxes().every((b) => b.disabled)).toBe(true)
+      expect(screen.queryByRole('note')).toBeNull()
+
+      const body = await create()
+      expect(body.primary_key_columns).toEqual(['region', 'name'])
+      expect(body).not.toHaveProperty('accept_unverified_key')
+      expect(vi.mocked(api.validatePipeline).mock.calls[0][0]).not.toHaveProperty('accept_unverified_key')
+    })
+
+    it('warns before moving on from other columns, and sends the acceptance as replacing a key', async () => {
+      vi.mocked(api.streamSchema).mockResolvedValue(declaring([pk]))
+      await toKey()
+
+      fireEvent.click(await screen.findByRole('radio', { name: 'Other columns' }))
+      expect(next().disabled).toBe(true)
+      fireEvent.click(boxes()[1])
+      expect(screen.getByRole('note')).toHaveTextContent('it replaces the key the table declares')
+      expect(screen.getByRole('note')).toHaveTextContent('the destination keeps only one of them')
+      expect(next().disabled).toBe(true)
+      expect(screen.getByText('Accept the unverified key to go on.')).toBeInTheDocument()
+      fireEvent.click(accept())
+      expect(next().disabled).toBe(false)
+
+      const body = await create()
+      // The summary said so before Create.
+      expect(
+        screen.getByText("Used in place of the table's declared key: accepted by you"),
+      ).toBeInTheDocument()
+      expect(body.primary_key_columns).toEqual(['region'])
+      expect(body.accept_unverified_key).toBe('REPLACES_SOURCE_KEY')
+      expect(vi.mocked(api.validatePipeline).mock.calls[0][0].accept_unverified_key).toBe(
+        'REPLACES_SOURCE_KEY',
+      )
+    })
+
+    it('asks again when the accepted key changes', async () => {
+      vi.mocked(api.streamSchema).mockResolvedValue(declaring([]))
+      await toKey()
+      await waitFor(() => expect(boxes().length).toBe(3))
+      fireEvent.click(boxes()[1])
+      fireEvent.click(accept())
+      expect(next().disabled).toBe(false)
+      fireEvent.click(boxes()[2])
+      expect(accept()).not.toBeChecked()
+      expect(next().disabled).toBe(true)
+    })
+
+    it('needs no acceptance for columns that hold a declared key whole', async () => {
+      vi.mocked(api.streamSchema).mockResolvedValue(declaring([pk]))
+      await toKey()
+      fireEvent.click(await screen.findByRole('radio', { name: 'Other columns' }))
+      fireEvent.click(boxes()[0])
+      fireEvent.click(boxes()[1])
+      expect(screen.queryByRole('note')).toBeNull()
+      expect(next().disabled).toBe(false)
+    })
+
+    it('keeps a declared key locked for someone who may not override one', async () => {
+      signInAs('MEMBER')
+      vi.mocked(api.streamSchema).mockResolvedValue(declaring([pk]))
+      await toKey()
+      await waitFor(() => expect(boxes().map((b) => b.checked)).toEqual([true, false, false]))
+      expect(boxes().every((b) => b.disabled)).toBe(true)
+      expect(screen.queryByRole('radio', { name: 'Other columns' })).toBeNull()
+      expect(screen.getByText(/taken from the source/i)).toBeInTheDocument()
+    })
+
+    it('lets anyone set the key of a view, once they accept that it cannot be checked', async () => {
+      signInAs('MEMBER')
+      vi.mocked(api.streamSchema).mockResolvedValue(declaring([], true))
+      await toKey()
+      await waitFor(() => expect(boxes().length).toBe(3))
+      fireEvent.click(boxes()[0])
+      expect(screen.getByRole('note')).toHaveTextContent('a view declares no key')
+      fireEvent.click(accept())
+
+      fireEvent.click(next())
+      await screen.findByRole('heading', { name: 'Behavior' })
+      // No change read takes such a key, and the step says why.
+      expect(offered('read')).toEqual(['FULL_LOAD', 'INCREMENTAL'])
+      expect(screen.getByText('CDC: it needs a key the source table declares.')).toBeInTheDocument()
+      await waitFor(() => expect(next().disabled).toBe(false))
+      const sent = vi.spyOn(api, 'createPipeline').mockResolvedValue({} as never)
+      fireEvent.click(next())
+      fireEvent.click(await screen.findByText('Create pipeline'))
+      await waitFor(() => expect(sent).toHaveBeenCalled())
+      expect(sent.mock.calls[0][0].accept_unverified_key).toBe('NO_SOURCE_KEY')
+    })
+
+    it('does not keep an acceptance across a reload', async () => {
+      vi.mocked(api.streamSchema).mockResolvedValue(declaring([pk]))
+      seedDraft({
+        sourceConnId: 's1',
+        stream: 'orders',
+        destConnId: 'd1',
+        primaryKey: ['region'],
+        keyOwn: true,
+      })
+      renderWizard('/pipelines/new?step=3')
+      await screen.findByRole('heading', { name: 'Columns & key' })
+      expect(await screen.findByRole('radio', { name: 'Other columns' })).toBeChecked()
+      expect(boxes().map((b) => b.checked)).toEqual([false, true, false])
+      expect(accept()).not.toBeChecked()
+    })
+  })
+
   it('leaves the choice to the user when the source has no key', async () => {
     vi.mocked(api.streamSchema).mockResolvedValue(sch([]))
     await toKey()

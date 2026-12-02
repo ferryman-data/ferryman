@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 from pydantic import AfterValidator, BaseModel, Field, StringConstraints, TypeAdapter, model_validator
 
 from ferryman.db.models.pipeline import DEFAULT_MAX_RETRIES, DEFAULT_RETRY_DELAY_SECONDS
-from ferryman.enums import DataLossKind, Theme
+from ferryman.enums import DataLossKind, Theme, UnverifiedKey
 
 # An email is stored and looked up trimmed and lowercase, so Bob@Example.com and
 # bob@example.com are one user (users.email is unique only exactly).
@@ -300,6 +300,10 @@ class _PipelineSpec(BaseModel):
     write_mode: str
     delete_strategy: str
     primary_key_columns: list[ColumnName]
+    # The caller accepts a key the source can't prove unique (#580): rows that share it are merged
+    # into one. NO_SOURCE_KEY on a table or view that declares none; REPLACES_SOURCE_KEY in place
+    # of a key the table declares, which needs pipelines:override_key. Saved with who and when.
+    accept_unverified_key: UnverifiedKey | None = None
     read_config: dict | None = None
     target_config: dict | None = None
     # What a run does when a source column's type changes incompatibly: STOP or REBUILD.
@@ -345,6 +349,14 @@ class DataLossAcknowledgedOut(DataLoss):
     at: datetime
 
 
+class UnverifiedKeyOut(BaseModel):
+    # A key somebody accepted though the source can't prove it unique (#580).
+    kind: UnverifiedKey
+    columns: list[str]
+    by: str  # the user's email or the key's name
+    at: datetime
+
+
 class PipelineCreate(_PipelineSpec):
     name: Name
     description: Description | None = None
@@ -377,6 +389,9 @@ class PipelineUpdate(BaseModel):
     write_mode: str | None = None
     delete_strategy: str | None = None
     primary_key_columns: list[ColumnName] | None = None
+    # Accepts the key as create does; explicit null takes the acceptance back. Not sent, a stored
+    # acceptance stays while the key's columns do.
+    accept_unverified_key: UnverifiedKey | None = None
     read_config: dict | None = None
     type_change: str | None = None
     lineage_columns: list[LineageColumn] | None = Field(default=None, max_length=2)
@@ -501,6 +516,8 @@ class PipelineOut(BaseModel):
     write_mode: str
     delete_strategy: str
     primary_key_columns: list[str]
+    # Set while the key is one somebody accepted unproved; null for a key nobody had to accept.
+    unverified_key: UnverifiedKeyOut | None = None
     read_config: dict | None
     target_config: dict | None = None
     schedule_type: str
@@ -783,11 +800,24 @@ class DestinationTableInfoOut(BaseModel):
     pipeline: TakenStreamOut
 
 
+class UniqueKeyOut(BaseModel):
+    columns: list[str]
+    primary: bool
+
+
 class StreamSchemaOut(BaseModel):
     stream: str
     columns: dict[str, str]
     not_null: list[str]
     primary_key: list[str] = []
+    # The keys the source vouches for (validation.declared_keys), the primary key first: a
+    # pipeline key that includes one of them whole needs nobody's acceptance (#580). Empty for a
+    # table with none and for a view; null for a source that declares no keys (a folder of files),
+    # where a key is the user's choice and nothing is checked.
+    unique_keys: list[UniqueKeyOut] | None = None
+    # A view (or anything else that isn't a table) of a source that declares keys: no key of it
+    # can be proved (#581).
+    view: bool = False
     cursor_columns: list[str] | None = None
     read_options: dict | None = None
     # The columns came from a sample of the stream: the first run may find more.

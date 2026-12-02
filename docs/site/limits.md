@@ -17,6 +17,12 @@
   - A folder of files (Blob Storage, S3) stops at the end of the file that reaches the cap, so a run reads past the cap by up to one file. Its own **Files per run** caps a run by files instead, or as well. A Delta table can't be read in parts.
   - If the rows left to read are an exact multiple of the cap, the backfill's last run reads nothing.
   - A run that must fill a rebuilt column ([when the source's columns change](./connectors.md#when-source-columns-change)) reads the whole table, uncapped.
+- **Unverified keys and views:**
+  - The check for two rows with one key covers the rows one run reads. An incremental run doesn't compare its rows with the ones earlier runs copied.
+  - The check runs for PostgreSQL, SQL Server and MySQL sources. Files, Cosmos DB and Delta tables declare no key for Ferryman to compare yours with, so their keys are taken as you pick them.
+  - A unique key with a column that allows `NULL` isn't offered as a declared key, because the database lets two rows with `NULL` in it stand side by side.
+  - PostgreSQL's materialized views aren't listed. A SQL Server indexed view is read as any view, and its unique index isn't offered as a key.
+  - The many-tables wizard leaves out views and tables with no primary key, and takes each table's primary key, never another unique key.
 - **Jobs:**
   - Steps run in order, and only neighboring steps can run side by side. A job has no step that waits for two separate branches, and no step that runs only when another fails.
   - Steps that run side by side are not limited in number by the job. A connection's limit on runs at once still holds for the pipelines among them, which then wait their turn; a SQL step doesn't count against it.

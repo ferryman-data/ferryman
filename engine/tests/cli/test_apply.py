@@ -174,6 +174,22 @@ def test_an_edit_is_saved_and_nothing_is_left(api, deployment):  # noqa: F811
     )
 
 
+def test_an_accepted_key_follows_the_document(api, deployment):  # noqa: F811
+    # The acceptance covers the columns it was given for, so a new key is sent with it again;
+    # a document that drops it withdraws it.
+    accepted = _row(api, "pipelines", "refunds")["unverified_key"]
+    assert accepted["columns"] == ["id"]
+    found = _edit(documents(api), "Pipeline", "refunds", primary_key_columns=["id", "line"])
+    assert _said(_apply(api, found)) == [("done", "updated", "Pipeline refunds")]
+    assert _left(api, found) == {}
+    assert _row(api, "pipelines", "refunds")["unverified_key"]["columns"] == ["id", "line"]
+
+    found = _edit(found, "Pipeline", "refunds", drop=("accept_unverified_key",))
+    assert _said(_apply(api, found)) == [("done", "updated", "Pipeline refunds")]
+    assert _left(api, found) == {}
+    assert _row(api, "pipelines", "refunds")["unverified_key"] is None
+
+
 def test_a_rename_keeps_the_object(api, deployment):  # noqa: F811
     found = _edit(documents(api), "Connection", "crm", top={"name": "crm2", "previously": "crm"})
     found = _edit(_edit(found, "Pipeline", "orders", source="crm2"), "Pipeline", "refunds", source="crm2")
