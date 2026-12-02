@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom'
 import type { JobRun, JobRunStep } from '../api/client'
 import { useCan } from '../auth/permissions'
-import { besideText, stepName, stepPill, stepStatusLabel } from '../lib/jobs'
+import { besideText, shownValue, stepName, stepPill, stepStatusLabel } from '../lib/jobs'
 import { exactWhen, formatBetween, relativeTime } from '../lib/runs'
 import { placeText } from '../lib/target'
 
@@ -103,6 +103,17 @@ function RunStep({
               ) : (
                 <p className="err-headline">{a.error_message}</p>
               ))}
+            {/* What this attempt handed its database for each value its text names. */}
+            {a.parameters && a.parameters.length > 0 && (
+              <details className="err-more">
+                <summary>
+                  {step.attempts.length > 1 ? `Values of attempt ${a.attempt}` : 'Values it ran with'}
+                </summary>
+                <pre className="err-detail">
+                  {a.parameters.map((p) => `{{ ${p.name} }} = ${shownValue(p.value)}`).join('\n')}
+                </pre>
+              </details>
+            )}
             {a.error_hidden && (
               <p className="muted small">
                 Its error is shown only to someone who may use {step.connection_name ?? 'its connection'}.

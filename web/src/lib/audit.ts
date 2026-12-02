@@ -150,6 +150,7 @@ const FIELD_WORDS: Record<string, string> = {
   access_teams: 'who can use it',
   member_ids: 'its members',
   steps: 'steps',
+  parameters: 'parameters',
 }
 // A job's steps as saved, in order. A SQL step's text is given whole: what ran with a connection's
 // sign-in is what this log is for.
@@ -169,6 +170,20 @@ function stepsText(steps: unknown[]): string {
   return `Steps: ${said.join('; ')}`
 }
 
+// A job's parameters as saved (name, type and default: configuration), or the names of those a
+// run was given a value for, never the values.
+function parametersText(parameters: unknown[]): string {
+  if (parameters.length === 0) return 'Parameters: none'
+  const said = parameters.map((parameter) => {
+    if (typeof parameter === 'string') return parameter
+    const p = parameter as { name?: unknown; type?: unknown; default?: unknown }
+    return `${String(p.name)} (${String(p.type).toLowerCase()}, default ${p.default == null ? 'NULL' : String(p.default)})`
+  })
+  return typeof parameters[0] === 'string'
+    ? `values given for ${said.join(', ')}`
+    : `Parameters: ${said.join('; ')}`
+}
+
 const ROLE_WORDS: Record<string, string> = { ADMIN: 'Admin', MEMBER: 'Member' }
 const PROVIDER_WORDS: Record<string, string> = { azure: 'Microsoft Azure', aws: 'Amazon Web Services' }
 const METHOD_WORDS: Record<string, string> = {
@@ -186,6 +201,7 @@ const DETAIL_WORDS: Record<string, (value: unknown) => string> = {
   from_step: (v) => `from step ${String(v)}`,
   retry_of: (v) => `retry of job run ${shortId(String(v))}`,
   steps: (v) => (Array.isArray(v) ? stepsText(v) : String(v)),
+  parameters: (v) => (Array.isArray(v) ? parametersText(v) : String(v)),
   connection_id: (v) => `connection ${shortId(String(v))}`,
   method: (v) => `with ${METHOD_WORDS[String(v)] ?? String(v)}`,
   provider: (v) => PROVIDER_WORDS[String(v)] ?? String(v),
@@ -229,7 +245,8 @@ export function detailText(event: AuditEvent): string {
     })
     // A job's edit that changed its steps says what they are now.
     const steps = Array.isArray(detail.steps) ? [stepsText(detail.steps)] : []
-    return [`Changed ${[...new Set(words)].join(', ')}`, ...moved, ...steps, ...key].join('; ')
+    const parameters = Array.isArray(detail.parameters) ? [parametersText(detail.parameters)] : []
+    return [`Changed ${[...new Set(words)].join(', ')}`, ...moved, ...steps, ...parameters, ...key].join('; ')
   }
   // The columns whose data loss was accepted (#264): a create's, or an acknowledgement's.
   if (Array.isArray(detail.data_loss))

@@ -53,11 +53,14 @@ def create_job(
     actor: Principal = Depends(require("connections:use", "jobs:create")),
     db: Session = Depends(get_session),
 ):
-    if svc.writes_sql(db, actor.tenant_id, None, body.steps):
+    if svc.writes_sql(db, actor.tenant_id, None, body.steps) or svc.changes_parameters(
+        db, actor.tenant_id, None, body.parameters
+    ):
         _require_sql(actor)
     _require_use(db, actor, svc.connections_named(db, actor.tenant_id, body.steps), referenced=True)
     out = svc.create_job(db, actor, body)
-    audit.record(db, actor, "job.create", "job", out["id"], out["name"], {"steps": _steps_named(out)})
+    detail = {"steps": _steps_named(out)} | ({"parameters": out["parameters"]} if out["parameters"] else {})
+    audit.record(db, actor, "job.create", "job", out["id"], out["name"], detail)
     return out
 
 
@@ -79,10 +82,15 @@ def update_job(
         if svc.writes_sql(db, actor.tenant_id, job_id, body.steps):
             _require_sql(actor)
         _require_use(db, actor, svc.connections_named(db, actor.tenant_id, body.steps), referenced=True)
+    if body.parameters is not None and svc.changes_parameters(db, actor.tenant_id, job_id, body.parameters):
+        _require_sql(actor)
     out = svc.update_job(db, actor, job_id, body)
     detail = audit.changed_fields(body)
     if body.steps is not None:
         detail = {**detail, "steps": _steps_named(out)}
+    if body.parameters is not None:
+        # As a SQL step's text: a parameter's default is configuration, never a row's value.
+        detail = {**detail, "parameters": out["parameters"]}
     audit.record(db, actor, "job.update", "job", out["id"], out["name"], detail)
     return out
 
@@ -142,8 +150,12 @@ def trigger_job_run(
     svc.lock_job(db, actor.tenant_id, job_id)
     _require_use(db, actor, svc.connections_of(db, actor.tenant_id, job_id))
     from_step = body.from_step if body is not None else None
-    out = svc.trigger_run(db, actor, job_id, from_step)
-    detail = {"job_id": str(job_id)} | ({"from_step": from_step} if from_step is not None else {})
+    given = body.parameters if body is not None else None
+    out = svc.trigger_run(db, actor, job_id, from_step, given)
+    detail: dict = {"job_id": str(job_id)} | ({"from_step": from_step} if from_step is not None else {})
+    if given:
+        # Which parameters the run was given, never their values: those are on the run.
+        detail["parameters"] = sorted(given)
     audit.record(db, actor, "job_run.trigger", "job_run", out["id"], None, detail)
     return out
 

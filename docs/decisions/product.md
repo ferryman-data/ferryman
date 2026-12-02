@@ -59,3 +59,12 @@
 - **Decided by the maintainer** (#213, #431): a job of ordered steps, and SQL on a destination connection as a step. The reasons and what was considered are in `engine-execution.md` under the same date.
 - **Why SQL and not dbt:** the user this is built for loads a warehouse and then rebuilds a few tables from what landed. That is a statement or five, and the connection that wrote the tables can run them. dbt is the right tool past that size, and a team that has it already has something to run it.
 - **Left out:** parallel steps (added 2026-11-29: `engine-execution.md`, "A job's steps can run side by side"), a step that runs on failure, dbt, a webhook step, parameters in SQL (the run's date, an earlier step's counts), resuming a failed job run from the step that failed, and jobs in the `ferryman` command's files.
+
+## A job's SQL steps take parameters (2026-12-02)
+
+- **Decided by the maintainer** (#582), reversing "parameters in SQL" in the left-out list above. The user loads a day and rebuilds that day's summary: without a value from the run, the SQL has to work the day out again from the tables, or be edited by hand.
+- **What a step can name:** the run's id, scheduled time and start; an earlier pipeline step's row counts, times and watermarks; an earlier SQL step's rows affected and times; and parameters the job defines, each a name, a type (text, whole number, number, date, date and time, true or false) and a default.
+- **Defining a parameter needs `jobs:sql`; giving a run a value needs `jobs:operate`.** Accepted on purpose: whoever may run a job chooses which rows its `WHERE` matches, never what the SQL is. An author who wants a value fixed writes it into the SQL.
+- **A retry reuses the retried run's values,** and a run from a step is refused when a step it would run needs a value from one it skips. Guessing a value, or sending NULL for it, would run SQL its author did not write.
+- **Left out:** a destination table's name as a parameter (a parameter is a value, never a name); a SQL step's result row as a parameter; secret parameters (a value shows on the run's page); parameters a pipeline takes; any templating beyond a value.
+- **How a value reaches the database** is in `engine-execution.md` under the same date.

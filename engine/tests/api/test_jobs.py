@@ -1252,3 +1252,223 @@ def test_a_step_keeps_how_it_ended_when_only_its_failed_attempt_is_purged(client
         s.execute(sa.delete(PipelineRun).where(PipelineRun.id == failed))
         s.commit()
     assert statuses() == ["FAILED", "SUCCEEDED", "NOT_RUN"]
+
+
+_DAY = {"name": "day", "type": "DATE", "default": None}
+_LIMIT = {"name": "limit", "type": "INTEGER", "default": 100}
+_PARAMETERS_SQL = (
+    'DELETE FROM daily WHERE day = {{ params.day }} AND n < {{ params.limit }} + {{ steps["orders"].rows_written }}'
+)
+
+
+def _with_parameters(seeded, **more):
+    return {
+        "name": "nightly",
+        "steps": [{"kind": "PIPELINE", "pipeline_id": seeded["orders"]}, _sql(seeded, _PARAMETERS_SQL)],
+        "parameters": [_DAY, _LIMIT],
+        **more,
+    }
+
+
+def test_a_job_keeps_its_parameters_and_a_run_is_given_values_for_them(client, user, seeded, api_engine):
+    login(client, user)
+    r = client.post("/jobs", json=_with_parameters(seeded))
+    assert r.status_code == 201, r.text
+    job = r.json()
+    assert job["parameters"] == [_DAY, {"name": "limit", "type": "INTEGER", "default": "100"}]
+    assert client.get("/jobs").json()[0]["parameters"] == job["parameters"]
+
+    run = client.post(f"/jobs/{job['id']}/runs", json={"parameters": {"day": "2026-11-30"}})
+    assert run.status_code == 201, run.text
+    assert run.json()["parameters"] == [
+        {"name": "day", "type": "DATE", "value": "2026-11-30"},
+        {"name": "limit", "type": "INTEGER", "value": "100"},
+    ]
+    with Session(api_engine) as s:
+        made = s.scalars(sa.select(AuditEvent).where(AuditEvent.action == "job.create")).one()
+        assert made.detail["parameters"] == job["parameters"]
+        # Which parameters a run was given, never what they were.
+        event = s.scalars(sa.select(AuditEvent).where(AuditEvent.action == "job_run.trigger")).one()
+        assert event.detail == {"job_id": job["id"], "parameters": ["day"]}
+
+
+@pytest.mark.parametrize(
+    ("given", "said"),
+    [
+        ({"day": "tomorrow"}, "Parameter day must be a date"),
+        ({"limit": "many"}, "Parameter limit must be a whole number"),
+        ({"other": 1}, "The job has no parameter named other."),
+    ],
+)
+def test_a_run_is_refused_a_value_that_is_not_one_of_its_parameters(client, user, seeded, given, said):
+    login(client, user)
+    job = client.post("/jobs", json=_with_parameters(seeded)).json()
+    r = client.post(f"/jobs/{job['id']}/runs", json={"parameters": given})
+    assert r.status_code == 400
+    assert said in r.json()["detail"]
+    assert client.get(f"/jobs/{job['id']}/runs").json()["total"] == 0
+
+
+@pytest.mark.parametrize(
+    ("parameters_sent", "statement", "said"),
+    [
+        ([], "SELECT {{ params.day }}", "the job has no parameter named day"),
+        ([_DAY], 'SELECT {{ steps["customers"].rows_read }}', 'no step named "customers"'),
+        ([_DAY], 'SELECT {{ steps["refresh"].rows_affected }}', "has not finished when this step starts"),
+        ([_DAY], "SELECT {{ params.day.year }}", "is not a parameter"),
+    ],
+)
+def test_a_job_whose_sql_names_a_parameter_it_has_not_got_is_not_saved(
+    client, user, seeded, parameters_sent, statement, said
+):
+    login(client, user)
+    body = _with_parameters(seeded, parameters=parameters_sent)
+    body["steps"][1] = _sql(seeded, statement)
+    r = client.post("/jobs", json=body)
+    assert r.status_code == 400
+    assert said in r.json()["detail"]
+    assert r.json()["detail"].startswith("Step 2 (refresh): ")
+
+
+@pytest.mark.parametrize(
+    "parameters_sent",
+    [
+        [{"name": "Day", "type": "DATE"}],
+        [{"name": "day", "type": "DAY"}],
+        [{"name": "day", "type": "DATE", "default": "tomorrow"}],
+        [_DAY, _DAY],
+        [{"name": f"p{n}", "type": "TEXT"} for n in range(21)],
+    ],
+)
+def test_a_malformed_parameter_is_a_422(client, user, seeded, parameters_sent):
+    login(client, user)
+    assert client.post("/jobs", json=_with_parameters(seeded, parameters=parameters_sent)).status_code == 422
+
+
+def test_a_parameter_a_step_names_is_not_taken_away_under_it(client, user, seeded):
+    login(client, user)
+    job = client.post("/jobs", json=_with_parameters(seeded)).json()
+    r = client.patch(f"/jobs/{job['id']}", json={"parameters": [_DAY]})
+    assert r.status_code == 400
+    assert "no parameter named limit" in r.json()["detail"]
+    kept = client.patch(f"/jobs/{job['id']}", json={"parameters": [_LIMIT, _DAY, {"name": "more", "type": "TEXT"}]})
+    assert kept.status_code == 200, kept.text
+    assert [p["name"] for p in kept.json()["parameters"]] == ["limit", "day", "more"]
+
+
+def test_a_member_runs_with_a_value_of_their_own_but_defines_no_parameter(new_client, user, member, seeded):
+    admin = new_client()
+    login(admin, user)
+    job = admin.post("/jobs", json=_with_parameters(seeded)).json()
+
+    theirs = new_client()
+    login(theirs, member)
+    # The list as it is stored changes nothing, so it asks for nothing.
+    same = theirs.patch(f"/jobs/{job['id']}", json={"description": "x", "parameters": job["parameters"]})
+    assert same.status_code == 200, same.text
+    for changed in (
+        [_DAY, {**_LIMIT, "default": 5}],
+        [_DAY, {**_LIMIT, "type": "NUMBER"}],
+        [_DAY, _LIMIT, _DAY | {"name": "x"}],
+    ):
+        refused = theirs.patch(f"/jobs/{job['id']}", json={"parameters": changed})
+        assert refused.status_code == 403, changed
+        assert "jobs:sql" in refused.json()["detail"]
+    made = theirs.post(
+        "/jobs",
+        json={
+            "name": "theirs",
+            "steps": [{"kind": "PIPELINE", "pipeline_id": seeded["customers"]}],
+            "parameters": [_DAY],
+        },
+    )
+    assert made.status_code == 403
+
+    run = theirs.post(f"/jobs/{job['id']}/runs", json={"parameters": {"limit": 5}})
+    assert run.status_code == 201, run.text
+    assert run.json()["parameters"][1] == {"name": "limit", "type": "INTEGER", "value": "5"}
+
+
+def test_a_run_from_a_step_is_refused_when_it_would_skip_a_step_whose_value_it_needs(client, user, seeded):
+    login(client, user)
+    job = client.post("/jobs", json=_with_parameters(seeded)).json()
+    r = client.post(f"/jobs/{job['id']}/runs", json={"from_step": 2})
+    assert r.status_code == 409
+    assert r.json()["detail"] == (
+        'Step 2 (refresh) uses {{ steps["orders"].rows_written }}, a value of step 1 (orders), '
+        "which this run would not run. Start at step 1 or before it."
+    )
+    assert client.post(f"/jobs/{job['id']}/runs", json={"from_step": 1}).status_code == 201
+
+
+def test_a_run_is_refused_once_a_pipeline_a_step_names_has_another_name(client, user, seeded, api_engine):
+    login(client, user)
+    job = client.post("/jobs", json=_with_parameters(seeded)).json()
+    with Session(api_engine) as s:
+        s.get(Pipeline, uuid.UUID(seeded["orders"])).name = "orders v2"
+        s.commit()
+    r = client.post(f"/jobs/{job['id']}/runs")
+    assert r.status_code == 409
+    assert 'the job has no step named "orders"' in r.json()["detail"]
+
+
+def test_a_retry_has_the_values_of_the_run_it_retries(client, user, seeded, api_engine):
+    login(client, user)
+    job = client.post("/jobs", json=_with_parameters(seeded)).json()
+    run = client.post(f"/jobs/{job['id']}/runs", json={"parameters": {"day": "2026-11-30", "limit": 7}}).json()
+    produced = {"rows_read": 3, "rows_written": 3}
+    with Session(api_engine) as s:
+        row = s.get(JobRun, uuid.UUID(run["id"]))
+        for attempt in s.scalars(sa.select(PipelineRun).where(PipelineRun.job_run_id == row.id)):
+            attempt.status = RunStatus.SUCCEEDED
+        row.position, row.outputs = 1, {"0": produced}
+        s.add(
+            SqlStepRun(
+                tenant_id=row.tenant_id,
+                job_run_id=row.id,
+                position=1,
+                connection_id=uuid.UUID(seeded["warehouse"]),
+                status=RunStatus.CONFIG_ERROR,
+                parameters={"params.day": {"type": "DATE", "value": "2026-11-30"}},
+            )
+        )
+        row.status = JobRunStatus.FAILED
+        s.commit()
+    failed = client.get(f"/job-runs/{run['id']}").json()
+    assert failed["steps"][1]["attempts"][0]["parameters"] == [
+        {"name": "params.day", "type": "DATE", "value": "2026-11-30"}
+    ]
+    assert failed["steps"][0]["attempts"][0]["parameters"] is None
+
+    # The job's own default has changed since, and a parameter has another type: the retry takes
+    # the first run's value only where the parameter is still the one it was.
+    edited = client.patch(
+        f"/jobs/{job['id']}",
+        json={"parameters": [{**_DAY, "default": "2026-01-01"}, {"name": "limit", "type": "NUMBER", "default": 1.5}]},
+    )
+    assert edited.status_code == 200, edited.text
+    again = client.post(f"/job-runs/{run['id']}/retry")
+    assert again.status_code == 201, again.text
+    assert again.json()["parameters"] == [
+        {"name": "day", "type": "DATE", "value": "2026-11-30"},
+        {"name": "limit", "type": "NUMBER", "value": "1.5"},
+    ]
+    with Session(api_engine) as s:
+        assert s.get(JobRun, uuid.UUID(again.json()["id"])).outputs == {"0": produced}
+
+
+def test_a_run_from_before_values_were_kept_is_not_retried_past_a_step_whose_value_it_needs(
+    client, user, seeded, api_engine
+):
+    login(client, user)
+    job = client.post("/jobs", json=_with_parameters(seeded)).json()
+    run = client.post(f"/jobs/{job['id']}/runs").json()
+    with Session(api_engine) as s:
+        row = s.get(JobRun, uuid.UUID(run["id"]))
+        for attempt in s.scalars(sa.select(PipelineRun).where(PipelineRun.job_run_id == row.id)):
+            attempt.status = RunStatus.SUCCEEDED
+        row.position, row.status = 1, JobRunStatus.FAILED
+        s.commit()
+    r = client.post(f"/job-runs/{run['id']}/retry")
+    assert r.status_code == 409
+    assert "which this run would not run" in r.json()["detail"]

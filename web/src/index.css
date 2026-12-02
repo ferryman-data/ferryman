@@ -4258,6 +4258,31 @@ td.empty .empty-action {
   flex: 1 1 0;
   max-width: var(--w-form);
 }
+/* A job's parameters in the form: a row each of name, type and default, then Remove. */
+.job-params {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.job-params > li {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--gap-actions);
+}
+.job-param {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3) var(--space-4);
+  min-width: 0;
+  max-width: var(--w-form-wide);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
 /* Narrow: a step's number and controls on one line, its fields below at the panel's width. */
 @media (width < 640px) {
   .job-steps.editing > li {
@@ -4269,6 +4294,15 @@ td.empty .empty-action {
     flex-basis: 100%;
   }
   .job-steps.editing .job-step-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .job-params > li {
+    align-items: flex-start;
+    padding: var(--space-3);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+  }
+  .job-param {
     grid-template-columns: minmax(0, 1fr);
   }
 }

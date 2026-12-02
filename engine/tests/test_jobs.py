@@ -1088,3 +1088,71 @@ def test_a_step_a_paused_connection_holds_counts_as_waiting_on_a_person(session,
     dest_config.status = ConnectionStatus.PAUSED
     session.commit()
     assert advance(session, held).waiting_since is not None
+
+
+def test_a_job_run_keeps_what_each_finished_step_produced(session, tenant, two, dest_config):
+    orders, _ = two
+    job = make_job(session, tenant, [orders, sql_step(dest_config), sql_step(dest_config, name="audit")])
+    run = advance(session, start(session, job))
+    assert run.outputs is None
+
+    # Two parts of a capped read: their rows together, from the first's watermark to the last's.
+    first = runs_of(session, orders)[0]
+    first.records_extracted, first.records_written, first.records_inserted = 10, 10, 10
+    first.read_from = "2026-11-01"
+    first.started_at = datetime(2026, 11, 30, 6, 0, tzinfo=timezone.utc)
+    first.checkpoint_data = {"cursor_column": "at", "cursor_value": "2026-11-15", "resume": {"cursor": "x", "key": []}}
+    end(session, first, RunStatus.SUCCEEDED)
+    advance(session, run)
+    assert run.outputs is None
+    second = [r for r in session.scalars(sa.select(PipelineRun).where(PipelineRun.pipeline_id == orders.id))][-1]
+    second.records_extracted, second.records_written, second.records_inserted = 5, 4, 4
+    second.read_from = "2026-11-15"
+    second.checkpoint_data = {"cursor_column": "at", "cursor_value": "2026-11-30"}
+    end(session, second, RunStatus.SUCCEEDED, at=datetime(2026, 11, 30, 6, 5, tzinfo=timezone.utc))
+    advance(session, run)
+
+    assert run.outputs == {
+        "0": {
+            "rows_read": 15,
+            "rows_written": 14,
+            "rows_inserted": 14,
+            # A count one of the runs doesn't know is not a sum of the others.
+            "rows_updated": None,
+            "rows_deleted": None,
+            "started_at": "2026-11-30T06:00:00+00:00",
+            "completed_at": "2026-11-30T06:05:00+00:00",
+            "watermark_before": "2026-11-01",
+            "watermark_after": "2026-11-30",
+        }
+    }
+    # The SQL step after it is queued in the transaction that kept them.
+    [queued] = sql_runs(session, run)
+    queued.rows_affected = 3
+    queued.started_at = datetime(2026, 11, 30, 6, 6, tzinfo=timezone.utc)
+    end(session, queued, RunStatus.SUCCEEDED, at=datetime(2026, 11, 30, 6, 7, tzinfo=timezone.utc))
+    advance(session, run)
+    assert run.outputs["1"] == {
+        "rows_affected": 3,
+        "started_at": "2026-11-30T06:06:00+00:00",
+        "completed_at": "2026-11-30T06:07:00+00:00",
+    }
+
+
+def test_a_run_is_queued_with_the_jobs_parameters_at_their_defaults(session, tenant, dest_config):
+    job = make_job(session, tenant, [sql_step(dest_config)])
+    job.parameters = [
+        {"name": "day", "type": "DATE", "default": None},
+        {"name": "limit", "type": "INTEGER", "default": "100"},
+    ]
+    session.commit()
+    run = start(session, job)
+    assert run.parameters == {
+        "day": {"type": "DATE", "value": None},
+        "limit": {"type": "INTEGER", "value": "100"},
+    }
+    # An edit of the job changes the next run, never this one.
+    job.parameters = None
+    session.commit()
+    session.refresh(run)
+    assert run.parameters["limit"]["value"] == "100"

@@ -13,8 +13,9 @@ from ferryman.db.base import Base
 from ferryman.db.models.connection import Connection
 from ferryman.db.models.job import Job, JobRun, SqlStepRun
 from ferryman.db.models.tenant import Tenant
-from ferryman.enums import ConnectionStatus, JobRunStatus, RunStatus, ScheduleType
+from ferryman.enums import ConnectionStatus, JobRunStatus, ParameterType, RunStatus, ScheduleType
 from ferryman.errors import PipelineConfigError
+from ferryman.parameters import Value
 from ferryman.worker.service import BatchWorker
 from ferryman.worker.signals import ShutdownFlag
 from ferryman.worker.sql_steps import SqlStepExecutor, SqlStepHeartbeat, claim_next
@@ -109,9 +110,86 @@ def test_a_step_runs_its_sql_on_its_connection_and_records_the_rows(session, ten
     assert (run.status, run.rows_affected, run.claim_token) == (RunStatus.SUCCEEDED, 7, None)
     assert run.completed_at is not None and run.error_message is None
     destination.connect.assert_called_once_with({"host": "h"})
-    destination.run_sql.assert_called_once_with(SQL)
+    destination.run_sql.assert_called_once_with(SQL, {})
     destination.close.assert_called_once()
     assert _finished("succeeded") - before == 1
+
+
+def _with_parameters(session, run, statement, *, parameters=None, outputs=None, before=()) -> JobRun:
+    # The queued step's job run, given steps before it and the values it was queued with.
+    job_run = session.get(JobRun, run.job_run_id)
+    step = {**job_run.steps[0], "statement": statement}
+    job_run.steps = [*before, step]
+    job_run.position = run.position = len(before)
+    job_run.parameters = parameters
+    job_run.outputs = outputs
+    job_run.scheduled_for = datetime(2026, 11, 30, 6, 0, tzinfo=timezone.utc)
+    session.commit()
+    return job_run
+
+
+def test_a_step_is_sent_with_the_values_its_text_names_and_keeps_them(session, tenant, dest_config):
+    statement = (
+        "DELETE FROM report WHERE day = {{ params.day }}; "
+        'INSERT INTO audit VALUES ({{ run.id }}, {{ run.scheduled_for }}, {{ steps["orders"].rows_written }}, '
+        '{{ steps["orders"].watermark_after }}, {{ steps["orders"].rows_deleted }})'
+    )
+    run = _queued(session, tenant, dest_config)
+    job_run = _with_parameters(
+        session,
+        run,
+        statement,
+        parameters={"day": {"type": "DATE", "value": "2026-11-30"}},
+        outputs={"0": {"rows_written": 12, "watermark_after": 1700, "rows_deleted": None}},
+        before=[{"kind": "PIPELINE", "pipeline_id": str(uuid.uuid4()), "pipeline_name": "orders"}],
+    )
+    destination = _destination()
+
+    _run_claimed(session, destination)
+
+    expected = {
+        "params.day": Value(ParameterType.DATE, "2026-11-30"),
+        "run.id": Value(ParameterType.TEXT, str(job_run.id)),
+        "run.scheduled_for": Value(ParameterType.TIMESTAMP, "2026-11-30T06:00:00+00:00"),
+        'steps["orders"].rows_written': Value(ParameterType.INTEGER, "12"),
+        # A watermark is its checkpoint's value as text, whatever it is; a count nobody knows is NULL.
+        'steps["orders"].watermark_after': Value(ParameterType.TEXT, "1700"),
+        'steps["orders"].rows_deleted': Value(ParameterType.INTEGER, None),
+    }
+    destination.run_sql.assert_called_once_with(statement, expected)
+    session.refresh(run)
+    assert run.status == RunStatus.SUCCEEDED
+    assert run.parameters == {key: value.stored() for key, value in expected.items()}
+
+
+@pytest.mark.parametrize(
+    ("statement", "said"),
+    [
+        ("SELECT {{ params.missing }}", "no parameter named missing"),
+        ('SELECT {{ steps["orders"].rows_written }}', "did not run in this job run"),
+        ('SELECT {{ steps["nobody"].rows_written }}', 'no step named "nobody"'),
+        ("SELECT {{ run.nothing }}", "no value named nothing"),
+        ("SELECT {{ params.day.more }}", "is not a parameter"),
+    ],
+)
+def test_a_step_naming_a_value_it_has_none_for_sends_nothing(session, tenant, dest_config, statement, said):
+    run = _queued(session, tenant, dest_config)
+    _with_parameters(
+        session,
+        run,
+        statement,
+        parameters={"day": {"type": "DATE", "value": None}},
+        before=[{"kind": "PIPELINE", "pipeline_id": str(uuid.uuid4()), "pipeline_name": "orders"}],
+    )
+    destination = _destination()
+
+    _run_claimed(session, destination)
+
+    session.refresh(run)
+    assert run.status == RunStatus.CONFIG_ERROR
+    assert said in run.error_message
+    destination.connect.assert_not_called()
+    destination.run_sql.assert_not_called()
 
 
 def test_an_error_a_retry_would_repeat_is_a_configuration_error_with_the_databases_words(session, tenant, dest_config):
@@ -186,7 +264,7 @@ def test_a_step_canceled_while_its_sql_runs_is_left_as_canceled(session, tenant,
     run = _queued(session, tenant, dest_config)
     destination = _destination()
 
-    def canceled_meanwhile(_sql):
+    def canceled_meanwhile(_sql, _values):
         with Session(session.get_bind()) as other:
             other.execute(sa.update(SqlStepRun).values(status=RunStatus.CANCELED, claim_token=None))
             other.commit()
@@ -263,7 +341,7 @@ def test_a_step_past_its_time_limit_is_failed_and_its_statement_canceled(file_en
         released = threading.Event()
         destination.cancel.side_effect = released.set
 
-        def blocked(_sql):
+        def blocked(_sql, _values):
             assert released.wait(10), "the statement was never canceled"
             raise RuntimeError("canceling statement due to user request")
 

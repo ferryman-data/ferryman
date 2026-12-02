@@ -1,12 +1,13 @@
 import re
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Collection, Iterator
+from collections.abc import Callable, Collection, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timezone
 from typing import TYPE_CHECKING, Any
 
 from ferryman.enums import DataLossKind, DeleteStrategy, DiscoveryMode, TypeChangePolicy, WriteMode
 from ferryman.errors import PipelineConfigError
+from ferryman.parameters import Value
 from ferryman.records import Record
 
 if TYPE_CHECKING:
@@ -625,12 +626,14 @@ class BaseDestination(ABC):
     # A job's SQL step (#431), on an instance connected with connect(): whether this destination
     # has an engine to run SQL, and the run itself. The text is sent as it is, in one transaction
     # where the database has them for what it holds, committed at its end; the answer is the rows
-    # the last statement reports, or None. An error the same SQL would meet again (its syntax, a
+    # the last statement reports, or None. `values` are the parameters the text names (#582): the
+    # destination holds each on its session, in a statement of its own that binds it, and the text
+    # gets only the fixed expression that reads it (parameters.render), never a value. An error the same SQL would meet again (its syntax, a
     # missing object, a refused permission, a constraint) is a PipelineConfigError carrying the
     # database's own words, which never leave Ferryman (jobs._sql_step); any other is raised as it is.
     runs_sql: bool = False
 
-    def run_sql(self, sql: str) -> int | None:
+    def run_sql(self, sql: str, values: Mapping[str, Value] | None = None) -> int | None:
         raise PipelineConfigError(f"{self.display_name or self.name} can't run SQL")
 
     @abstractmethod

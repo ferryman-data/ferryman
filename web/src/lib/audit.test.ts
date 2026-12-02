@@ -160,6 +160,22 @@ describe('ids', () => {
     expect(targetText(event({ target_id: null, target_name: null }))).toBe('—')
   })
 
+  it("says a job's parameters as saved, and only the names of those a run was given", () => {
+    const parameters = [
+      { name: 'day', type: 'DATE', default: '2026-01-31' },
+      { name: 'limit', type: 'INTEGER', default: null },
+    ]
+    expect(detailText(event({ detail: { fields: ['parameters'], parameters } }))).toBe(
+      'Changed parameters; Parameters: day (date, default 2026-01-31); limit (integer, default NULL)',
+    )
+    expect(detailText(event({ detail: { fields: ['parameters'], parameters: [] } }))).toBe(
+      'Changed parameters; Parameters: none',
+    )
+    expect(detailText(event({ detail: { from_step: 2, parameters: ['day', 'limit'] } }))).toBe(
+      'from step 2, values given for day, limit',
+    )
+  })
+
   it('shortens ids in the details', () => {
     expect(detailText(event({ detail: { pipeline_id: id } }))).toBe('pipeline b7cdff3c')
   })

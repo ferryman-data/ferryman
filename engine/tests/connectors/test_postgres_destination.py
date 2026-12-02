@@ -1,12 +1,14 @@
 from datetime import datetime, timezone
+from decimal import Decimal
 
 import psycopg2
 import pytest
 
 from ferryman.connectors.base import SourceSchema
 from ferryman.connectors.destinations.postgres import PostgresDestination
-from ferryman.enums import DeleteStrategy, Operation, TypeChangePolicy, WriteMode
+from ferryman.enums import DeleteStrategy, Operation, ParameterType, TypeChangePolicy, WriteMode
 from ferryman.errors import PipelineConfigError
+from ferryman.parameters import Value
 from ferryman.records import Record
 from tests.made import made_with
 
@@ -3044,6 +3046,70 @@ def test_run_sql_runs_every_statement_and_commits(pg_config):
     assert rows == 3
     assert _rows(pg_config, "SELECT total FROM report") == [(12,)]
     assert _rows(pg_config, "SELECT total FROM orders WHERE id = 3") == [(3,)]
+
+
+def test_run_sql_reads_each_parameter_as_a_value_of_its_type(pg_config):
+    _exec(
+        pg_config,
+        "CREATE TABLE seen (n bigint, amount numeric, day date, at timestamptz, ok boolean, note text, none bigint)",
+    )
+    values = {
+        "params.n": Value(ParameterType.INTEGER, "42"),
+        "params.amount": Value(ParameterType.NUMBER, "12.5000000001"),
+        "params.day": Value(ParameterType.DATE, "2026-11-30"),
+        "run.started_at": Value(ParameterType.TIMESTAMP, "2026-12-02T21:33:57+00:00"),
+        "params.ok": Value(ParameterType.BOOLEAN, "true"),
+        'steps["Load orders"].watermark_after': Value(ParameterType.TEXT, "it's 100% text; DROP TABLE seen; --"),
+        "params.none": Value(ParameterType.INTEGER, None),
+    }
+    dest = _sql_dest(pg_config)
+    try:
+        rows = dest.run_sql(
+            "INSERT INTO seen VALUES ({{ params.n }}, {{params.amount}}, {{ params.day }}, {{ run.started_at }}, "
+            '{{ params.ok }}, {{ steps["Load orders"].watermark_after }}, {{ params.none }}); '
+            "INSERT INTO seen (n) SELECT {{ params.n }} + 100 % 7",
+            values,
+        )
+    finally:
+        dest.close()
+    assert rows == 1
+    assert _rows(pg_config, "SELECT n, amount, day::text, ok, note, none FROM seen WHERE note IS NOT NULL") == [
+        (42, Decimal("12.5000000001"), "2026-11-30", True, "it's 100% text; DROP TABLE seen; --", None)
+    ]
+    assert _rows(pg_config, "SELECT at = '2026-12-02T21:33:57Z'::timestamptz FROM seen WHERE note IS NOT NULL") == [
+        (True,)
+    ]
+    assert _rows(pg_config, "SELECT n FROM seen WHERE note IS NULL") == [(44,)]
+
+
+def test_a_parameter_inside_a_quoted_string_is_that_strings_characters_never_sql(pg_config):
+    # The mistake a step's author can make: quotes around a parameter. Whatever the value holds,
+    # the text the server gets is the same, so the value can end no string and start no statement.
+    _exec(pg_config, "CREATE TABLE seen (note text)")
+    hostile = Value(ParameterType.TEXT, "'); DROP TABLE seen; --")
+    dest = _sql_dest(pg_config)
+    try:
+        dest.run_sql("INSERT INTO seen VALUES ('{{ params.note }}')", {"params.note": hostile})
+        dest.run_sql("INSERT INTO seen VALUES ({{ params.note }})", {"params.note": hostile})
+    finally:
+        dest.close()
+    assert _rows(pg_config, "SELECT note FROM seen ORDER BY 1") == [
+        ("'); DROP TABLE seen; --",),
+        ("(current_setting($fm$ferryman.p0$fm$)::text)",),
+    ]
+
+
+def test_run_sql_refuses_a_parameter_it_was_given_no_value_for(pg_config):
+    _exec(pg_config, "CREATE TABLE seen (n int)")
+    dest = _sql_dest(pg_config)
+    try:
+        with pytest.raises(PipelineConfigError, match="params.n"):
+            dest.run_sql("INSERT INTO seen VALUES ({{ params.n }})")
+        # Braces that name no parameter are the text's own.
+        dest.run_sql("INSERT INTO seen SELECT length('{{ not one }}')")
+    finally:
+        dest.close()
+    assert _rows(pg_config, "SELECT n FROM seen") == [(13,)]
 
 
 def test_run_sql_that_fails_part_way_leaves_nothing_and_says_why_in_the_servers_words(pg_config):

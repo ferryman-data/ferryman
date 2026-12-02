@@ -6,7 +6,7 @@ import os
 import re
 import threading
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from datetime import date, datetime, time, timezone
 from decimal import Decimal
 from typing import Any
@@ -33,8 +33,9 @@ from ferryman.connectors.base import (
 )
 from ferryman.connectors.endpoints import CONNECT_TIMEOUT_SECONDS, check_endpoint
 from ferryman.connectors.names import upper_snake
-from ferryman.enums import DataLossKind, DeleteStrategy, SchemaChangeKind, TypeChangePolicy, WriteMode
+from ferryman.enums import DataLossKind, DeleteStrategy, ParameterType, SchemaChangeKind, TypeChangePolicy, WriteMode
 from ferryman.errors import PipelineConfigError
+from ferryman.parameters import Value, render
 from ferryman.records import Record
 
 log = logging.getLogger(__name__)
@@ -445,6 +446,25 @@ def _kept_name(column: str, taken: set[str], upper: bool) -> str:
     return kept_name(column, taken, lambda column, tail: column[: MAX_NAME_CHARS - _KEPT_TAIL], upper=upper)
 
 
+# How a SQL step's text reads a parameter (#582): the session variable run_sql set, as its type.
+_PARAMETER_TYPES = {
+    ParameterType.TEXT: "VARCHAR",
+    ParameterType.INTEGER: "BIGINT",
+    ParameterType.NUMBER: "NUMBER(38, 10)",
+    ParameterType.DATE: "DATE",
+    ParameterType.TIMESTAMP: "TIMESTAMP_TZ",
+    ParameterType.BOOLEAN: "BOOLEAN",
+}
+
+
+def _read_parameter(number: int, kind: ParameterType) -> str:
+    return f"($FERRYMAN_P{number}::{_PARAMETER_TYPES[kind]})"
+
+
+def _null_parameter(kind: ParameterType) -> str:
+    return f"(NULL::{_PARAMETER_TYPES[kind]})"
+
+
 class SnowflakeDestination(BaseDestination):
     name = "snowflake"
     display_name = "Snowflake"
@@ -750,7 +770,7 @@ class SnowflakeDestination(BaseDestination):
 
     runs_sql = True
 
-    def run_sql(self, sql: str) -> int | None:
+    def run_sql(self, sql: str, values: Mapping[str, Value] | None = None) -> int | None:
         # The driver splits the text into statements and sends them one after another, inside one
         # BEGIN … COMMIT. DDL commits by itself in Snowflake, whatever transaction it is in, so a
         # step canceled between two statements sends no more of them, as _ddl sends none.
@@ -763,10 +783,15 @@ class SnowflakeDestination(BaseDestination):
             self._run(f"USE SCHEMA {_qi(self._database)}.{_qi(self._schema)}")
         except snowflake.connector.errors.ProgrammingError:
             pass
+        # A parameter is a variable of this session, read where the text named it: its value is
+        # bound to a SET of its own, never put into the text.
+        text, held = render(sql, values, _read_parameter, _null_parameter)
         rows: int | None = None
         self._run("BEGIN")
         try:
-            statements = self._conn.execute_stream(io.StringIO(sql))
+            for number, value in enumerate(held):
+                self._run(f"SET FERRYMAN_P{number} = %s", (value,))
+            statements = self._conn.execute_stream(io.StringIO(text))
             while True:
                 if self._canceled:
                     raise RuntimeError("The Snowflake SQL was canceled")

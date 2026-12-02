@@ -479,6 +479,22 @@ export interface JobStep {
   retry_delay_seconds?: number | null
 }
 
+// A value a job's SQL steps name as {{ params.name }}: its type and what a run has when it is
+// given no other. `default` is the value's text; null is SQL's NULL.
+export interface JobParameter {
+  name: string
+  type: string
+  default: string | null
+}
+
+// A parameter at the value a run, or one attempt at a SQL step, had. An attempt's `name` is the
+// parameter as the step's text spells it (params.day, steps["Load orders"].rows_written).
+export interface JobParameterValue {
+  name: string
+  type: string
+  value: string | null
+}
+
 export interface Job {
   id: string
   name: string
@@ -490,6 +506,7 @@ export interface Job {
   // of it starts. Its own status is untouched.
   held_by?: HeldBy | null
   steps: JobStep[]
+  parameters?: JobParameter[]
   last_run?: {
     id: string
     status: string
@@ -534,6 +551,8 @@ export interface JobBody {
   schedule_type: string
   schedule_config: Record<string, unknown> | null
   steps: JobStepBody[]
+  // The whole list when sent; left out, a job's stay as they are.
+  parameters?: JobParameter[]
 }
 
 // One attempt at a step: a run of its pipeline (`run_id`) or of its SQL.
@@ -552,6 +571,8 @@ export interface JobStepAttempt {
   rows_affected: number | null
   rows_read?: number | null
   rows_written?: number | null
+  // A SQL step's: the values this attempt handed its database, null before it ran.
+  parameters?: JobParameterValue[] | null
 }
 
 export interface JobRunStep extends JobStep {
@@ -587,6 +608,8 @@ export interface JobRun {
   usable?: boolean
   // Since when it has waited on something only a person can end; a step's waiting_on says what.
   waiting_since?: string | null
+  // The job's parameters at the values this run was queued with.
+  parameters?: JobParameterValue[]
   steps: JobRunStep[]
 }
 
@@ -1185,8 +1208,15 @@ export const api = {
   deleteJob: (id: string) => request<void>('DELETE', `/jobs/${id}`),
   pauseJob: (id: string) => request<Job>('POST', `/jobs/${id}/pause`),
   resumeJob: (id: string) => request<Job>('POST', `/jobs/${id}/resume`),
-  triggerJobRun: (id: string, fromStep?: number) =>
-    request<JobRun>('POST', `/jobs/${id}/runs`, fromStep ? { from_step: fromStep } : undefined),
+  // `parameters`: values for this run alone, by name, in place of the job's defaults.
+  triggerJobRun: (id: string, fromStep?: number, parameters?: Record<string, string | null>) =>
+    request<JobRun>(
+      'POST',
+      `/jobs/${id}/runs`,
+      fromStep || parameters
+        ? { ...(fromStep ? { from_step: fromStep } : {}), ...(parameters ? { parameters } : {}) }
+        : undefined,
+    ),
   listJobRuns: (id: string, params?: { limit?: number; offset?: number }) => {
     const q = new URLSearchParams()
     if (params?.limit) q.set('limit', String(params.limit))

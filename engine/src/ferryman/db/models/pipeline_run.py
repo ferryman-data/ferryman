@@ -53,6 +53,10 @@ class PipelineRun(Base):
     records_deleted: Mapped[int | None] = mapped_column(sa.BigInteger, nullable=True)
     error_message: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
     checkpoint_data: Mapped[dict | None] = mapped_column(sa.JSON, nullable=True)
+    # The watermark an INCREMENTAL run read from, as its checkpoint would hold it: what a job's
+    # later step names as watermark_before (#582). NULL: it read from the beginning, or is no
+    # INCREMENTAL run, or has not read yet.
+    read_from: Mapped[object | None] = mapped_column(sa.JSON(none_as_null=True), nullable=True)
     # What preparing the destination changed in its table, as {column, change, from, to} items
     # (connectors.base.SchemaChanges); NULL when it changed nothing.
     schema_changes: Mapped[list | None] = mapped_column(sa.JSON(none_as_null=True), nullable=True)

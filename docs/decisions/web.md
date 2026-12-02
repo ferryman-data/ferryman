@@ -1249,3 +1249,11 @@ From the maintainer's review of Jobs at 0.52.0: no picture of a job's flow, litt
   - **`unverifiedKey` takes the schema's `not_null`.** A declared key with a nullable column ticked beside it passed in the forms and was refused by pre-flight, with no switch to accept it.
   - **The edit form withdraws a stored acceptance the table now proves** (`keyProven` sends an explicit null). Kept, it went on refusing the change reads the form had begun to offer.
   - **Rows per run is hidden with its reason** while the key is unverified, as change reads are, and a cap typed before the key was chosen is not sent (the engine's rule and why: `engine-data.md`). Until the schema is read, or when it can't be, the edit form goes by the pipeline's stored acceptance (the second review: it offered a cap the server then refused).
+
+## A job's parameters: defined on the form, asked for at Run now, shown on the run (2026-12-02)
+
+- **The form** has a Parameters part between Steps and Schedule: a row each of name, type and default, editable only with `jobs:sql`. Without it the list is shown and not sent, so the job's stay as they are; the API would refuse a changed list.
+- **An empty box is NULL,** in the form and at Run now. An empty text can't be given: nobody asked for one, and a third state per box would need a control of its own.
+- **Run now opens a dialog only for a job with parameters,** each box starting at its default, and sends only the values that differ. A job without them still starts at once.
+- **Whether text is a value of its type is the server's to say** (`parameters.canonical`): the SPA checks only names and the 256-byte limit, which are paired constants. A second copy of the date and number rules would drift.
+- **The run's page** lists the values the run was queued with, and under each SQL attempt the values it ran with, as lines of `{{ name }} = value`.

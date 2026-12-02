@@ -10,13 +10,24 @@ import {
 } from '../api/client'
 import { useCan } from '../auth/permissions'
 import { loadFailed } from '../lib/errors'
-import { MAX_JOB_STEPS, MAX_SQL_LENGTH, jobProblem, stepBody } from '../lib/jobs'
+import {
+  MAX_JOB_PARAMETERS,
+  MAX_JOB_STEPS,
+  MAX_SQL_LENGTH,
+  PARAMETER_TYPES,
+  jobProblem,
+  parameterTypeName,
+  parameterValue,
+  shownValue,
+  stepBody,
+} from '../lib/jobs'
 import { MAX_RETRIES, buildScheduleConfig, timedFromConfig, timedProblem } from '../lib/schedule'
 import { useToast } from '../toast/ToastContext'
 import { CloseIcon, PlusIcon } from './ActionIcons'
 import BusyLabel from './BusyLabel'
 import ErrorText from './ErrorText'
 import FieldHelp from './FieldHelp'
+import { ParameterValueInput } from './JobParameterFields'
 import ScheduleFields from './ScheduleFields'
 import Select from './Select'
 import { SkeletonBlock } from './Skeleton'
@@ -35,6 +46,14 @@ interface StepDraft extends JobStepBody {
   key: number
   label?: string | null
   connectionName?: string | null
+}
+
+// A parameter in the form: its default as the box holds it, empty for NULL.
+interface ParameterDraft {
+  key: number
+  name: string
+  type: string
+  text: string
 }
 
 const MoveIcon = ({ up }: { up: boolean }) => (
@@ -59,6 +78,15 @@ export default function JobForm({ existing, onSaved, onCancel }: Props) {
       key: i,
       label: s.pipeline_name,
       connectionName: s.connection_name,
+    })),
+  )
+  const nextParameterKey = useRef(existing?.parameters?.length ?? 0)
+  const [parameters, setParameters] = useState<ParameterDraft[]>(() =>
+    (existing?.parameters ?? []).map((p, i) => ({
+      key: i,
+      name: p.name,
+      type: p.type,
+      text: p.default ?? '',
     })),
   )
   const [scheduleType, setScheduleType] = useState(existing?.schedule_type ?? 'MANUAL')
@@ -149,7 +177,17 @@ export default function JobForm({ existing, onSaved, onCancel }: Props) {
     // Never to an SLA: a job has no one read whose age an SLA could measure.
     schedule_types: options.schedule_types.filter((o) => o.value !== 'SLA_DRIVEN'),
   }
-  const why = jobProblem(name, steps) ?? (scheduleType === 'TIME_OF_DAY' ? timedProblem(timed) : null) ?? null
+  const changeParameter = (key: number, patch: Partial<ParameterDraft>) =>
+    setParameters((current) => current.map((p) => (p.key === key ? { ...p, ...patch } : p)))
+  const sentParameters = parameters.map((p) => ({
+    name: p.name.trim(),
+    type: p.type,
+    default: parameterValue(p.text),
+  }))
+  const why =
+    jobProblem(name, steps, canSql ? sentParameters : []) ??
+    (scheduleType === 'TIME_OF_DAY' ? timedProblem(timed) : null) ??
+    null
 
   const save = async () => {
     setBusy(true)
@@ -177,6 +215,9 @@ export default function JobForm({ existing, onSaved, onCancel }: Props) {
               retry_delay_seconds: s.retry_delay_seconds,
             },
       ),
+      // Defining a job's parameters is for whoever may write its SQL; from anyone else the list
+      // is left out, and the job's stay as they are.
+      ...(canSql ? { parameters: sentParameters } : {}),
     }
     try {
       const saved = existing ? await api.updateJob(existing.id, body) : await api.createJob(body)
@@ -345,6 +386,120 @@ export default function JobForm({ existing, onSaved, onCancel }: Props) {
         }
       />
 
+      {(canSql || parameters.length > 0) && (
+        <>
+          <h2 className="form-part">Parameters</h2>
+          <p className="muted small">
+            A SQL step names a value in double braces, and the value is handed to the database apart from the
+            text: it is only ever a value, never a table's or a column's name, and never SQL. A parameter
+            defined here is {'{{ params.name }}'}, and whoever runs the job may give it another value for that
+            run. A step can also name the run's own values, as {'{{ run.started_at }}'}, and what an earlier
+            step produced, by that step's name: {'{{ steps["Load orders"].rows_written }}'}.
+          </p>
+          {canSql ? (
+            <>
+              <ul className="job-params">
+                {parameters.map((p, i) => (
+                  <li key={p.key}>
+                    <fieldset className="job-param" aria-label={`Parameter ${i + 1}`}>
+                      <label>
+                        <span>
+                          Name<span aria-hidden="true"> *</span>
+                        </span>
+                        <input
+                          className="mono"
+                          value={p.name}
+                          onChange={(e) => changeParameter(p.key, { name: e.target.value })}
+                          maxLength={63}
+                          spellCheck={false}
+                          autoCapitalize="none"
+                          required
+                        />
+                      </label>
+                      <div className="field">
+                        <label htmlFor={`${id}-type-${p.key}`}>Type</label>
+                        <Select
+                          id={`${id}-type-${p.key}`}
+                          value={p.type}
+                          options={PARAMETER_TYPES}
+                          // A default written for one type is rarely one of another.
+                          onChange={(type) => changeParameter(p.key, { type, text: '' })}
+                        />
+                      </div>
+                      <div className="field">
+                        {p.type === 'BOOLEAN' ? (
+                          <span className="field-name">Default</span>
+                        ) : (
+                          <label htmlFor={`${id}-default-${p.key}`}>Default</label>
+                        )}
+                        <ParameterValueInput
+                          id={`${id}-default-${p.key}`}
+                          type={p.type}
+                          value={p.text}
+                          onChange={(text) => changeParameter(p.key, { text })}
+                          label={`Default of parameter ${i + 1}`}
+                          describedBy={`${id}-parameters-help`}
+                        />
+                      </div>
+                    </fieldset>
+                    <Tooltip text="Remove parameter">
+                      <button
+                        type="button"
+                        className="btn-icon danger"
+                        aria-label={`Remove parameter ${p.name.trim() || i + 1}`}
+                        onClick={() => setParameters((current) => current.filter((x) => x.key !== p.key))}
+                      >
+                        <CloseIcon />
+                      </button>
+                    </Tooltip>
+                  </li>
+                ))}
+              </ul>
+              {parameters.length < MAX_JOB_PARAMETERS && (
+                <div className="job-step-add">
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    onClick={() =>
+                      setParameters((current) => [
+                        ...current,
+                        { key: nextParameterKey.current++, name: '', type: 'TEXT', text: '' },
+                      ])
+                    }
+                  >
+                    <PlusIcon />
+                    Add parameter
+                  </button>
+                </div>
+              )}
+              <FieldHelp
+                id={`${id}-parameters-help`}
+                text={
+                  parameters.length >= MAX_JOB_PARAMETERS
+                    ? `A job holds up to ${MAX_JOB_PARAMETERS} parameters. An empty default is NULL.`
+                    : 'An empty default is NULL. A date and time says its zone, as in 2026-01-31T08:00:00Z.'
+                }
+              />
+            </>
+          ) : (
+            <>
+              <dl className="kv">
+                {parameters.map((p) => (
+                  <div key={p.key}>
+                    <dt className="mono">{p.name}</dt>
+                    <dd>
+                      {parameterTypeName(p.type)}, default{' '}
+                      <span className="mono">{shownValue(parameterValue(p.text))}</span>
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+              <p className="muted small">Changing a job's parameters needs the permission jobs:sql.</p>
+            </>
+          )}
+        </>
+      )}
+
       <h2 className="form-part">Schedule</h2>
       <ScheduleFields
         options={scheduleOptions}
@@ -469,7 +624,7 @@ function SqlStepFields({
           />
           <FieldHelp
             id={`${id}-sql-help`}
-            text="One statement or several, ended with semicolons. They run in one transaction where the database allows it, and the text is kept in the audit log."
+            text="One statement or several, ended with semicolons. They run in one transaction where the database allows it, and the text is kept in the audit log. A value is named in double braces, as {{ params.name }}: see Parameters below."
           />
         </div>
         <div className="field">

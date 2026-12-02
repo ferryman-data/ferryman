@@ -6,6 +6,8 @@ import {
   heldSteps,
   jobProblem,
   firstRunStep,
+  givenValues,
+  parametersProblem,
   progressText,
   retryText,
   stepBody,
@@ -228,5 +230,37 @@ describe('heldSteps', () => {
     expect(heldSteps({ steps })).toEqual(['a', 'c'])
     // Disabled, a step still fails the run.
     expect(stoppedSteps({ steps })).toEqual(['d'])
+  })
+})
+
+describe("a job's parameters", () => {
+  const day = { name: 'day', type: 'DATE', default: '2026-01-31' }
+
+  it('asks for a name the API would take, once', () => {
+    expect(parametersProblem([day])).toBeNull()
+    expect(parametersProblem([{ ...day, name: '' }])).toBe('Give parameter 1 a name.')
+    expect(parametersProblem([day, { ...day, name: 'Day' }])).toMatch(/^Name parameter 2 in lowercase/)
+    expect(parametersProblem([day, { ...day, name: 'a'.repeat(64) }])).toMatch(/^Name parameter 2/)
+    expect(parametersProblem([day, day])).toBe('Two parameters are named day.')
+  })
+
+  it('refuses a default past the limit, counted in bytes', () => {
+    expect(parametersProblem([{ name: 'note', type: 'TEXT', default: 'a'.repeat(256) }])).toBeNull()
+    expect(parametersProblem([{ name: 'note', type: 'TEXT', default: 'é'.repeat(129) }])).toBe(
+      'Give note a value of at most 256 bytes.',
+    )
+  })
+
+  it("is part of the form's one check, after the steps", () => {
+    const steps = [{ kind: 'PIPELINE' as const, pipeline_id: 'p1' }]
+    expect(jobProblem('nightly', steps, [{ ...day, name: '' }])).toBe('Give parameter 1 a name.')
+    expect(jobProblem('nightly', [], [{ ...day, name: '' }])).toBe('Add at least one step.')
+  })
+
+  it('gives a run only the values that differ from the defaults, an empty box as NULL', () => {
+    const limit = { name: 'limit', type: 'INTEGER', default: null }
+    expect(givenValues([day, limit], { day: '2026-01-31', limit: '' })).toBeUndefined()
+    expect(givenValues([day, limit], { day: '2026-02-01', limit: ' ' })).toEqual({ day: '2026-02-01' })
+    expect(givenValues([day, limit], { day: '', limit: '5' })).toEqual({ day: null, limit: '5' })
   })
 })

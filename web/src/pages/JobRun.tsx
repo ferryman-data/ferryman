@@ -14,7 +14,15 @@ import Notice from '../components/Notice'
 import PageState from '../components/PageState'
 import { loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
-import { firstRunStep, jobRunActive, jobRunStatus, progressText, retryText, stepName } from '../lib/jobs'
+import {
+  firstRunStep,
+  jobRunActive,
+  jobRunStatus,
+  progressText,
+  retryText,
+  shownValue,
+  stepName,
+} from '../lib/jobs'
 import { useLatestRequest } from '../lib/latest'
 import { exactWhen, formatBetween, relativeTime, shortWhen } from '../lib/runs'
 import { usePolling } from '../lib/usePolling'
@@ -208,6 +216,21 @@ function JobRunPage({ jobId, runId }: { jobId: string | undefined; runId: string
           Steps
         </h2>
         <JobRunSteps run={run} labelledBy={headingId} />
+        {run.parameters && run.parameters.length > 0 && (
+          <>
+            <h2 id={`${headingId}-parameters`} className="label">
+              Parameters
+            </h2>
+            <dl className="kv" aria-labelledby={`${headingId}-parameters`}>
+              {run.parameters.map((p) => (
+                <div key={p.name}>
+                  <dt className="mono">{p.name}</dt>
+                  <dd className="mono">{shownValue(p.value)}</dd>
+                </div>
+              ))}
+            </dl>
+          </>
+        )}
         <div className="meta muted small">
           job run {run.id} · queued {exactWhen(run.queued_at)}
           {run.completed_at && ` · ended ${exactWhen(run.completed_at)}`}

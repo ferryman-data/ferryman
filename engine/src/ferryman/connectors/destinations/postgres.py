@@ -4,7 +4,7 @@ import itertools
 import json
 import logging
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from datetime import date, datetime, time
 from decimal import Decimal
 from typing import Any, cast
@@ -36,8 +36,9 @@ from ferryman.connectors.base import (
 from ferryman.connectors.endpoints import CONNECT_TIMEOUT_SECONDS, check_endpoint
 from ferryman.connectors.pg_schemas import MAX_IDENTIFIER_BYTES, create_schema, list_schemas, schema_access
 from ferryman.connectors.pg_server import check_server, connection_schema
-from ferryman.enums import DataLossKind, DeleteStrategy, SchemaChangeKind, TypeChangePolicy, WriteMode
+from ferryman.enums import DataLossKind, DeleteStrategy, ParameterType, SchemaChangeKind, TypeChangePolicy, WriteMode
 from ferryman.errors import PipelineConfigError
+from ferryman.parameters import Value, render
 from ferryman.records import Record
 
 log = logging.getLogger(__name__)
@@ -391,6 +392,27 @@ def _sql_error(exc: psycopg2.Error) -> str:
         f"{label}: {text}" for label, text in (("Detail", diag.message_detail), ("Hint", diag.message_hint)) if text
     ]
     return "\n".join([first, *more])
+
+
+# How a SQL step's text reads a parameter (#582): the session setting run_sql set, as its type.
+# The setting's name is dollar-quoted, so the expression holds no quote of either kind: inside a
+# string an author wrongly put around it, it is that string's characters.
+_PARAMETER_TYPES = {
+    ParameterType.TEXT: "text",
+    ParameterType.INTEGER: "bigint",
+    ParameterType.NUMBER: "numeric",
+    ParameterType.DATE: "date",
+    ParameterType.TIMESTAMP: "timestamptz",
+    ParameterType.BOOLEAN: "boolean",
+}
+
+
+def _read_parameter(number: int, kind: ParameterType) -> str:
+    return f"(current_setting($fm$ferryman.p{number}$fm$)::{_PARAMETER_TYPES[kind]})"
+
+
+def _null_parameter(kind: ParameterType) -> str:
+    return f"(NULL::{_PARAMETER_TYPES[kind]})"
 
 
 class PostgresDestination(BaseDestination):
@@ -1860,18 +1882,23 @@ class PostgresDestination(BaseDestination):
 
     runs_sql = True
 
-    def run_sql(self, sql: str) -> int | None:
+    def run_sql(self, sql: str, values: Mapping[str, Value] | None = None) -> int | None:
         # Never on the control plane's own server, whatever schema the connection names: free SQL
         # reaches every schema its login can, Ferryman's users and secrets among them.
         if self._control_plane:
             raise PipelineConfigError(
                 "A SQL step can't run on the server that holds Ferryman's own tables. Use a connection to another server."
             )
+        # A parameter is a setting of this session, read where the text named it: its value goes
+        # to the server as a value of set_config, never into the text.
+        text, held = render(sql, values, _read_parameter, _null_parameter)
         try:
             with self._conn.cursor() as cur:
+                for number, value in enumerate(held):
+                    cur.execute("SELECT set_config(%s, %s, false)", (f"ferryman.p{number}", value))
                 # No parameters, so a % in the text is itself, and several statements go as one
                 # simple query: one transaction, committed below.
-                cur.execute(sql)
+                cur.execute(text)
                 rows = cur.rowcount
             self._conn.commit()
         except psycopg2.OperationalError:

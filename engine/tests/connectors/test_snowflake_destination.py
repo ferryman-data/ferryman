@@ -15,8 +15,9 @@ from ferryman.connectors.destinations.snowflake import (
     _text,
     _widening,
 )
-from ferryman.enums import DeleteStrategy, Operation, TypeChangePolicy, WriteMode
+from ferryman.enums import DeleteStrategy, Operation, ParameterType, TypeChangePolicy, WriteMode
 from ferryman.errors import PipelineConfigError
+from ferryman.parameters import Value
 from ferryman.records import Record
 from tests.made import made_with
 
@@ -864,6 +865,37 @@ def test_sql_runs_without_a_schema_when_the_connection_s_is_not_there_yet():
     assert ran[:2] == ['USE SCHEMA "DB"."NEW"', "BEGIN"]
 
 
+def test_sql_sets_each_parameter_on_the_session_and_sends_only_what_reads_it():
+    dest = SnowflakeDestination()
+    dest._conn = MagicMock()
+    dest._conn.session_id = None
+    dest._database = "DB"
+    dest._conn.execute_stream.return_value = iter([MagicMock(rowcount=2)])
+    values = {
+        "params.day": Value(ParameterType.DATE, "2026-11-30"),
+        "params.note": Value(ParameterType.TEXT, "'; DROP TABLE t; --"),
+        "params.none": Value(ParameterType.INTEGER, None),
+    }
+
+    rows = dest.run_sql(
+        "DELETE FROM t WHERE day = {{ params.day }} AND note = {{ params.note }} AND n = {{ params.none }}", values
+    )
+
+    assert rows == 2
+    # A value goes only as a bound value of a SET of Ferryman's own.
+    ran = [call.args for call in dest._conn.cursor.return_value.execute.call_args_list]
+    assert ran[1:] == [
+        ("BEGIN", None),
+        ("SET FERRYMAN_P0 = %s", ("2026-11-30",)),
+        ("SET FERRYMAN_P1 = %s", ("'; DROP TABLE t; --",)),
+        ("COMMIT", None),
+    ]
+    sent = dest._conn.execute_stream.call_args.args[0].read()
+    assert sent == (
+        "DELETE FROM t WHERE day = ($FERRYMAN_P0::DATE) AND note = ($FERRYMAN_P1::VARCHAR) AND n = (NULL::BIGINT)"
+    )
+
+
 def test_a_canceled_run_makes_no_schema_change():
     dest = SnowflakeDestination()
     dest.cancel()
@@ -889,4 +921,38 @@ def test_run_sql_runs_each_statement_and_commits(snowflake_config):
     assert sorted(_query(snowflake_config, f'SELECT "id", "note" FROM {snowflake_config["schema"]}."sql_step"')) == [
         (1, "a;b"),
         (2, "x"),
+    ]
+
+
+def test_run_sql_reads_each_parameter_as_a_value_of_its_type(snowflake_config):
+    values = {
+        "params.n": Value(ParameterType.INTEGER, "42"),
+        "params.amount": Value(ParameterType.NUMBER, "12.5000000001"),
+        "params.day": Value(ParameterType.DATE, "2026-11-30"),
+        "run.started_at": Value(ParameterType.TIMESTAMP, "2026-12-02T21:33:57.123456+00:00"),
+        "params.ok": Value(ParameterType.BOOLEAN, "true"),
+        "params.note": Value(ParameterType.TEXT, "it's 100% text; DROP TABLE seen; -- \\ \u00e9"),
+        "params.nothing": Value(ParameterType.INTEGER, None),
+    }
+    dest = _connect(snowflake_config)
+    try:
+        dest.create_namespace(snowflake_config["schema"])
+        dest.run_sql(
+            'CREATE TABLE "seen" ("n" NUMBER, "amount" NUMBER(38, 10), "day" DATE, "at" TIMESTAMP_TZ, "ok" BOOLEAN, '
+            '"note" VARCHAR, "nothing" NUMBER)'
+        )
+        rows = dest.run_sql(
+            'INSERT INTO "seen" SELECT {{ params.n }}, {{ params.amount }}, {{ params.day }}, {{ run.started_at }}, '
+            "{{ params.ok }}, {{ params.note }}, {{ params.nothing }}",
+            values,
+        )
+    finally:
+        dest.close()
+    assert rows == 1
+    assert _query(
+        snowflake_config,
+        'SELECT "n", "amount", "day"::VARCHAR, "at" = \'2026-12-02T21:33:57.123456Z\'::TIMESTAMP_TZ, "ok", "note", '
+        f'"nothing" FROM {snowflake_config["schema"]}."seen"',
+    ) == [
+        (42, Decimal("12.5000000001"), "2026-11-30", True, True, "it's 100% text; DROP TABLE seen; -- \\ \u00e9", None)
     ]

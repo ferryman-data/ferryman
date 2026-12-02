@@ -1,4 +1,4 @@
-import type { Job, JobRecentRun, JobRun, JobStep, JobStepBody } from '../api/client'
+import type { Job, JobParameter, JobRecentRun, JobRun, JobStep, JobStepBody } from '../api/client'
 import { statusClass } from './runs'
 import { MAX_RETRIES } from './schedule'
 
@@ -176,8 +176,78 @@ export function stepBody(step: JobStep): JobStepBody {
 export const MAX_JOB_STEPS = 50
 export const MAX_SQL_LENGTH = 100_000
 
+// parameters.py: MAX_PARAMETERS, NAME_PATTERN and MAX_VALUE_BYTES; enums.ParameterType.
+export const MAX_JOB_PARAMETERS = 20
+export const PARAMETER_NAME = /^[a-z_][a-z0-9_]{0,62}$/
+export const MAX_PARAMETER_BYTES = 256
+export const PARAMETER_TYPES = [
+  { value: 'TEXT', label: 'Text' },
+  { value: 'INTEGER', label: 'Whole number' },
+  { value: 'NUMBER', label: 'Number' },
+  { value: 'DATE', label: 'Date' },
+  { value: 'TIMESTAMP', label: 'Date and time' },
+  { value: 'BOOLEAN', label: 'True or false' },
+]
+
+export const parameterTypeName = (type: string): string =>
+  PARAMETER_TYPES.find((t) => t.value === type)?.label ?? type
+
+// How a value of each type is written, shown in its empty box.
+export function parameterExample(type: string): string {
+  if (type === 'INTEGER') return '30'
+  if (type === 'NUMBER') return '0.25'
+  if (type === 'DATE') return '2026-01-31'
+  if (type === 'TIMESTAMP') return '2026-01-31T08:00:00Z'
+  return ''
+}
+
+// A box's text as the value sent: an empty box is NULL. Only the length is checked here; whether
+// the text is a value of its type is the server's to say (parameters.canonical).
+export const parameterValue = (text: string): string | null => (text.trim() === '' ? null : text)
+
+export function valueProblem(name: string, text: string): string | null {
+  return new TextEncoder().encode(text).length > MAX_PARAMETER_BYTES
+    ? `Give ${name || 'the parameter'} a value of at most ${MAX_PARAMETER_BYTES} bytes.`
+    : null
+}
+
+// A value as a page shows it: NULL in words, never an empty space.
+export const shownValue = (value: string | null | undefined): string => value ?? 'NULL'
+
+export function parametersProblem(parameters: JobParameter[]): string | null {
+  const seen = new Set<string>()
+  for (const [i, parameter] of parameters.entries()) {
+    if (!parameter.name) return `Give parameter ${i + 1} a name.`
+    if (!PARAMETER_NAME.test(parameter.name))
+      return `Name parameter ${i + 1} in lowercase letters, digits and underscores, starting with a letter or an underscore, at most 63 characters.`
+    if (seen.has(parameter.name)) return `Two parameters are named ${parameter.name}.`
+    seen.add(parameter.name)
+    const problem = valueProblem(parameter.name, parameter.default ?? '')
+    if (problem) return problem
+  }
+  return null
+}
+
+// The values a run is given: only those that differ from the job's defaults.
+export function givenValues(
+  parameters: JobParameter[],
+  texts: Record<string, string>,
+): Record<string, string | null> | undefined {
+  const given: Record<string, string | null> = {}
+  for (const parameter of parameters) {
+    if (!Object.hasOwn(texts, parameter.name)) continue
+    const value = parameterValue(texts[parameter.name])
+    if (value !== parameter.default) given[parameter.name] = value
+  }
+  return Object.keys(given).length > 0 ? given : undefined
+}
+
 // Why a job can't be saved as it stands, in the order the form shows its fields; null when it can.
-export function jobProblem(name: string, steps: JobStepBody[]): string | null {
+export function jobProblem(
+  name: string,
+  steps: JobStepBody[],
+  parameters: JobParameter[] = [],
+): string | null {
   if (!name.trim()) return 'Give the job a name.'
   if (steps.length === 0) return 'Add at least one step.'
   for (const [i, step] of steps.entries()) {
@@ -189,7 +259,7 @@ export function jobProblem(name: string, steps: JobStepBody[]): string | null {
     if (!Number.isInteger(retries) || retries < 0 || retries > MAX_RETRIES)
       return `Give step ${i + 1} a whole number of retries from 0 to ${MAX_RETRIES}.`
   }
-  return null
+  return parametersProblem(parameters)
 }
 
 // A step whose pipeline is paused: a run waits there until it is resumed (jobs._pipeline_step),

@@ -30,9 +30,10 @@ from ferryman.enums import (
     ScheduleType,
 )
 from ferryman.latest import latest
+from ferryman.parameters import for_run, step_label
 from ferryman.run_limits import hold
 from ferryman.scheduler.evaluator import left_more, next_run_time, retry_after, upcoming_run
-from ferryman.utc import aware
+from ferryman.utc import aware, iso
 
 # A job (#213) is an ordered list of steps. A job run works through the copy of them it was queued
 # with, a group at a time: a step alone, or the steps marked to run beside it (group_at). A
@@ -42,10 +43,6 @@ from ferryman.utc import aware
 # schedulers, or a scheduler and a cancel, never act on one job run at once.
 
 log = logging.getLogger(__name__)
-
-
-def step_label(step: dict) -> str:
-    return step.get("pipeline_name") or step.get("name") or ""
 
 
 def group_at(steps: list, position: int) -> range:
@@ -121,11 +118,18 @@ def queue_run(
     start: int = 0,
     skipped: Collection[int] = (),
     retry_of: uuid.UUID | None = None,
+    parameters: dict | None = None,
+    outputs: dict | None = None,
 ) -> uuid.UUID | None:
     # In the caller's transaction, inside a savepoint: None when the job already has a run going,
     # or another scheduler took the slot (the two unique indexes on job_runs decide, never a read).
     # `start` is the first step of the group it begins at, and `skipped` the steps of that group
     # it leaves out: a run a person starts from a step, or a retry of the run `retry_of`.
+    # `parameters` are the job's parameters at the values this run has (parameters.for_run), its
+    # defaults when none are given; `outputs` what the steps a retry leaves out produced in the
+    # run it retries.
+    if parameters is None:
+        parameters = for_run(job.parameters)
     run_id = uuid.uuid4()
     try:
         with session.begin_nested():
@@ -140,6 +144,8 @@ def queue_run(
                     start_position=start,
                     skipped=sorted(skipped) or None,
                     retry_of=retry_of,
+                    parameters=parameters,
+                    outputs=outputs or None,
                     scheduled_for=scheduled_for,
                     queued_at=database_now(session),
                 )
@@ -256,6 +262,7 @@ def advance(session: Session, run_id: uuid.UUID, waiting_alert_seconds: int = 0)
     position = run.position
     steps = list(run.steps)
     left_out = set(run.skipped or ())
+    produced: dict[str, dict] = {}
     while position < len(steps):
         # Every step of the group is asked, each tick: that is what starts them together, and
         # what queues each one's retries. The group is done when none is still going: all
@@ -300,19 +307,78 @@ def advance(session: Session, run_id: uuid.UUID, waiting_alert_seconds: int = 0)
                 for index, outcome in outcomes
                 if index not in left_out
             }
-            _finish(session, run, together, position, step=(failed or [ended[0][0]])[0], came_to=came_to)
+            _finish(
+                session,
+                run,
+                together,
+                position,
+                step=(failed or [ended[0][0]])[0],
+                came_to=came_to,
+                outputs=_with(run, produced),
+            )
             return
+        # What the group's steps produced, kept before the next group's SQL steps are queued in
+        # this same transaction: a worker that takes one finds the values it names.
+        for index in group:
+            if index not in left_out:
+                produced[str(index)] = _produced(session, run, index, steps[index])
         position = group.stop
     if position >= len(steps):
-        _finish(session, run, _Ended(JobRunStatus.SUCCEEDED, ""), position)
+        _finish(session, run, _Ended(JobRunStatus.SUCCEEDED, ""), position, outputs=_with(run, produced))
         return
     if position != run.position:
         session.execute(
             sa.update(JobRun)
             .where(JobRun.id == run.id, JobRun.status == JobRunStatus.RUNNING)
-            .values(position=position)
+            .values(position=position, outputs=_with(run, produced))
             .execution_options(synchronize_session=False)
         )
+
+
+def _with(run: JobRun, produced: dict[str, dict]) -> dict | None:
+    return {**(run.outputs or {}), **produced} or None
+
+
+def _sum(values: list) -> int | None:
+    return None if any(value is None for value in values) else sum(values)
+
+
+def _produced(session: Session, run: JobRun, index: int, step: dict) -> dict:
+    # What a step that succeeded hands to the SQL steps after it (#582), read once, as its group
+    # ends. A pipeline step may be several runs, the parts of a capped read: their rows together,
+    # from the first one's start and watermark to the last one's end and watermark. Only the runs
+    # that succeeded: a failed attempt's rows were written again by its retry.
+    if step["kind"] == JobStepKind.SQL.value:
+        last = _latest_sql_run(session, run.id, index)
+        return {
+            "rows_affected": last.rows_affected if last is not None else None,
+            "started_at": iso(aware(last.started_at)) if last is not None else None,
+            "completed_at": iso(aware(last.completed_at)) if last is not None else None,
+        }
+    runs = session.scalars(
+        sa.select(PipelineRun)
+        .where(
+            PipelineRun.job_run_id == run.id,
+            PipelineRun.pipeline_id == uuid.UUID(step["pipeline_id"]),
+            PipelineRun.status == RunStatus.SUCCEEDED,
+        )
+        .order_by(PipelineRun.queued_at, PipelineRun.id)
+        .execution_options(populate_existing=True)
+    ).all()
+    if not runs:
+        return {}
+    first, final = runs[0], runs[-1]
+    return {
+        "rows_read": _sum([r.records_extracted for r in runs]),
+        "rows_written": _sum([r.records_written for r in runs]),
+        "rows_inserted": _sum([r.records_inserted for r in runs]),
+        "rows_updated": _sum([r.records_updated for r in runs]),
+        "rows_deleted": _sum([r.records_deleted for r in runs]),
+        "started_at": iso(aware(first.started_at)),
+        "completed_at": iso(aware(final.completed_at)),
+        "watermark_before": first.read_from,
+        "watermark_after": (final.checkpoint_data or {}).get("cursor_value"),
+    }
 
 
 def _came_to(session: Session, run: JobRun, index: int, step: dict, outcome) -> str:
@@ -643,6 +709,7 @@ def _finish(
     position: int,
     step: int | None = None,
     came_to: dict[str, str] | None = None,
+    outputs: dict | None = None,
 ) -> bool:
     # `position` is where the job run stops, its group's first step; `step` the step that ended
     # it, for the alert, when that is another of the group; `came_to` how each step of that group
@@ -657,6 +724,7 @@ def _finish(
             completed_at=now,
             error_message=ended.message or None,
             ended_steps=came_to,
+            **({"outputs": outputs} if outputs is not None else {}),
         )
         .execution_options(synchronize_session=False)
     )
