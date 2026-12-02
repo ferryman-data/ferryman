@@ -955,8 +955,9 @@ class _Pipeline:
         dst.write_staging.side_effect = lambda staging, batch: records.extend(batch)
         dst.apply_changes.return_value = dst.merge_to_final.return_value
         registry = MagicMock()
-        registry.get_source.side_effect = lambda name: self.source.kind()
-        registry.get_destination.return_value = dst
+        registry.source_type.return_value = self.source.kind
+        registry.get_source.side_effect = lambda name, **settings: self.source.kind(**settings)
+        registry.destination_type.return_value = registry.get_destination.return_value = dst
         run = PipelineRun(
             id=uuid.uuid4(),
             tenant_id=self.pipeline.tenant_id,
@@ -1187,12 +1188,12 @@ def test_a_value_the_read_fails_on_stays_out_of_the_headline(source, session, te
 def test_cancel_from_another_thread_stops_a_read(source):
     # What the heartbeat does to a run past its time limit or whose claim is gone (on_lost): the
     # read fails rather than finishing, and the connector closes after it.
-    from ferryman.connectors.validation import apply_read_options
+    from ferryman.connectors.validation import checked_read_options
 
     rows: Rows = [(i, f"n{i}", i) for i in range(1, 6)]
     stream = source.table(rows)
-    connector = source.kind()
-    apply_read_options(connector, {"options": source.options} if source.options else None)
+    options = checked_read_options(source.kind, {"options": source.options} if source.options else None)
+    connector = source.kind(read_options=options)
     connector.connect(source.config)
     try:
         connector.discover(stream)

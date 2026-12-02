@@ -4,6 +4,7 @@ from fastapi import HTTPException
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 
+from ferryman.api.lookup import get_in_tenant
 from ferryman.api.principal import Principal
 from ferryman.db.models.cloud_credential import CloudCredential
 from ferryman.db.models.connection import Connection
@@ -40,10 +41,7 @@ def list_teams(db, tenant_id) -> list[dict]:
 def _row(db, tenant_id, team_id: uuid.UUID, *, lock: bool = False) -> Team:
     # lock: for a change to its members, so two at once can't each add to what the other read
     # and leave a list neither asked for.
-    row = db.get(Team, team_id, with_for_update=lock, populate_existing=lock)
-    if row is None or row.tenant_id != tenant_id:
-        raise HTTPException(status_code=404, detail="Team not found")
-    return row
+    return get_in_tenant(db, Team, team_id, tenant_id, "Team", lock=lock)
 
 
 def get_team(db, tenant_id, team_id: uuid.UUID) -> dict:

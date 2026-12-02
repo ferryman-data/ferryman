@@ -42,6 +42,7 @@ SNOWFLAKE_TEST_ACCOUNT=orgname-accountname SNOWFLAKE_TEST_PRIVATE_KEY_B64=... \
 - ruff lints and formats everything under `engine/` (`[tool.ruff]` in `pyproject.toml`, 120 columns); CI fails on either. A `# noqa` names its rule. What ruff has no rule for (docstrings, `session.query`) is in `tests/test_code_conventions.py`.
 - Enums: all in `enums.py`, as `str, enum.Enum`. `TERMINAL_RUN_STATUSES` and `ACTIVE_RUN_STATUSES` live there too. A new `RunStatus` needs no migration.
 - Cross-cutting exceptions go in `errors.py` (`PipelineConfigError`), not in a connector module.
+- A pipeline's or a job's latest run is read through `latest.py` (`latest`, `latest_of_each`, `newest_first`), and a checkpoint through `checkpoints.latest_checkpoint`: never a hand-written `ORDER BY queued_at DESC, id DESC LIMIT 1`.
 - `batch = []` to start a new batch, never `batch.clear()` after `iter(batch)`.
 - Config is `Settings` (`config.py`, `FERRYMAN_` prefix). A new field gets a row in `docs/site/configuration.md`. A `DATAROUTE_*` variable is never read, and stops the process (`refuse_old_names`).
 
@@ -83,8 +84,9 @@ SNOWFLAKE_TEST_ACCOUNT=orgname-accountname SNOWFLAKE_TEST_PRIVATE_KEY_B64=... \
   - One that is both is validated against `validation.connection_schema`, and each connector gets only its own role's settings (`settings_for`, in `resolve_connection`).
   - A connector's source and destination may differ only in a property's wording (`_ROLE_WORDING`) and `cloud_needs`.
   - A role pipelines use can't be taken away (409); a pipeline never writes the table it reads, through one connection or two to one database (`api/places.assert_not_its_source`).
+- **A connector's settings are given when it is made** (`read_options`, `discovery_mode`, `discovery_position`; `target_options`, `curated_columns`, `run_id`), each instance holding its own: never a mutable class attribute, never set on an instance afterwards except what is only known later (`copied_columns`, the cloud sign-in, a refill's cleared `discovery_position`). What is asked before one is made (`capabilities`, the schemas, `row_cap_problem`, `part_problem`) is asked of the class, which `registry.source_type` and `destination_type` return.
 - **Source contract:**
-  - `connect(config)`, `discover(stream) -> SourceSchema`, `extract(stream, state)`, `close()`;
+  - `connect(config)`, `discover(stream) -> SourceSchema`, `extract(stream, state)`, `close()`. `state` is a `base.Read` (`ChangeRead` under CDC, `IncrementalRead` under INCREMENTAL) or None for a full read, never a dict; only `executor._build_read` builds one;
   - optional: `list_streams`, `list_stream_level` (with `browsable_streams`: a source whose streams are folders gives them a level at a time, `GET /connections/{id}/stream-folders`, one delimiter listing per level, never the whole container; the wizard then never asks for `list_streams`), `list_namespaces`, `has_unique_key`, `replica_identity_columns`, `extracted_full_snapshot`, `checkpoint`, `drop_slots`, `stream_place` (the table a stream names as a read finds it: Blob Storage's folder without its slashes), `copied_columns` (set by the executor before `extract()`: the chosen columns the source still has, or None; Postgres, SQL Server and MySQL select only them, Blob Storage types only them), `source_stats` (what the source said of the stream's size as the run read it, kept on the run and returned with it: only from a request the read makes anyway), `discovery_summary` (what a run's checkpoint shows of its `discovery` through the API: Blob Storage's files read as `seen_files`, a count; `api/runs._checkpoint_view` shows none for a connector no longer installed), `cdc_prerequisites`/`cdc_prerequisite_problems`, `cancel`.
 - **Destination contract:**
   - `prepare_staging_table(..., type_change=) -> SchemaChanges`, `write_staging`, `merge_to_final(..., refill=)`, `apply_changes(..., full_snapshot=, refill=)`, `drop_staging_table`, `cleanup_stale_staging_tables`, `close()`;
@@ -99,12 +101,12 @@ SNOWFLAKE_TEST_ACCOUNT=orgname-accountname SNOWFLAKE_TEST_PRIVATE_KEY_B64=... \
   - a `description` says what the title doesn't, or is left out;
   - `tests/connectors/test_validation.py` enforces all of this.
 - **`read_schema`:** how a source reads a stream, when that is the pipeline's choice (a folder's file format), is its `read_schema`, never its `config_schema`:
-  - stored as `read_config.options`, checked and set on the instance (`read_options`) by `validation.apply_read_options` before `connect()`, by the executor, the schema endpoint, create and pre-flight;
+  - stored as `read_config.options`, checked by `validation.checked_read_options` and given to the source as it is made (`read_options`, `validation.make_source`), by the executor, the schema endpoint, create and pre-flight;
   - fixed once the pipeline exists, like its namespace (`api/pipelines.py:_kept_namespace`), except a property marked `x-editable`, which must decide no columns;
   - `x-when` shows a field only while another has that value (or one of a list of them), `x-enum-titles` names each choice;
   - `discover` returns the settings it read with, defaults filled in (`SourceSchema.read_options`).
 - **Target options:** a destination's per-pipeline choice beyond where it writes (Snowflake's `names`) is a property of its `target_schema` other than `namespace` and `table`:
-  - stored in `target_config` beside them, checked and set on the instance (`target_options`, defaults filled in) by `validation.apply_target_options` before `connect()`, by the executor, create and pre-flight;
+  - stored in `target_config` beside them, checked, defaults filled in, by `validation.checked_target_options` and given to the destination as it is made (`target_options`, `validation.make_destination`), by the executor, create and pre-flight;
   - fixed once the pipeline exists, as its target is;
   - `x-names` marks the naming choice, whose `upper_snake` rule (`connectors/names.py`) the SPA repeats (`web/src/lib/names.ts`), tied by `names.contract.json`, which `tests/connectors/test_names.py` writes.
 - `connect()` calls `endpoints.check_endpoint` first. It refuses link-local and unspecified (`0.0.0.0`, `::`) addresses, the cloud platform addresses in `_METADATA`, any of those carried inside an IPv6 address (`_reaches`), and the control-plane server, whose addresses it reads from `FERRYMAN_DB_URL` as the driver does (`_database_hosts`) and never takes as "none" when they don't resolve; destinations may use the control-plane server only under `FERRYMAN_ALLOW_CONTROL_PLANE_DESTINATION`, and never its schema. Every connect is bounded by `CONNECT_TIMEOUT_SECONDS`.
@@ -207,7 +209,7 @@ SNOWFLAKE_TEST_ACCOUNT=orgname-accountname SNOWFLAKE_TEST_PRIVATE_KEY_B64=... \
   - The staging table is `staging_table_name(pipeline_id)`: business columns plus `_dr_extracted_at`, `_dr_operation`, `_dr_absent` and `_dr_seq`.
   - A column is data if and only if it doesn't start with `_dr_`.
   - Staging is always nullable.
-- **The final table** holds business columns, `_extracted_at`, and the curated columns its pipeline writes (`curated_columns`, with the run's `run_id`, set by `validation.apply_curated_columns` before `prepare_staging_table`): `_deleted_at` only under `SOFT_DELETE`, and the lineage columns it chose (`lineage_columns`: `_run_id`, `_first_seen_at`). Their names are `base.CURATED`, in the table by `curated_name` (Snowflake's upper case keeps the underscore). One the table already has and the pipeline doesn't write is kept, never written, never in `not_in_source`, and reported in `not_written` (the pipeline's `columns_not_written`). `_run_id` is written wherever `_extracted_at` is; `_first_seen_at` only on insert. A run id goes into a statement only as `uuid.UUID(...)`. Source columns named `_extracted_at` or `_deleted_at`, or starting with `_dr_`, are a `CONFIG_ERROR` whatever the pipeline writes; a lineage name only while it is written (`reserved_columns`). A lineage column the pipeline writes that the table already has as another type (a source's own, copied while it was off) is a `CONFIG_ERROR` from `prepare_staging_table` (`base.refuse_lineage_type`), never altered, dropped or written (#455).
+- **The final table** holds business columns, `_extracted_at`, and the curated columns its pipeline writes (`curated_columns`, with the run's `run_id`, given to the destination as it is made, by `validation.make_destination`): `_deleted_at` only under `SOFT_DELETE`, and the lineage columns it chose (`lineage_columns`: `_run_id`, `_first_seen_at`). Their names are `base.CURATED`, in the table by `curated_name` (Snowflake's upper case keeps the underscore). One the table already has and the pipeline doesn't write is kept, never written, never in `not_in_source`, and reported in `not_written` (the pipeline's `columns_not_written`). `_run_id` is written wherever `_extracted_at` is; `_first_seen_at` only on insert. A run id goes into a statement only as `uuid.UUID(...)`. Source columns named `_extracted_at` or `_deleted_at`, or starting with `_dr_`, are a `CONFIG_ERROR` whatever the pipeline writes; a lineage name only while it is written (`reserved_columns`). A lineage column the pipeline writes that the table already has as another type (a source's own, copied while it was off) is a `CONFIG_ERROR` from `prepare_staging_table` (`base.refuse_lineage_type`), never altered, dropped or written (#455).
 - `write_staging` uses COPY with the hand serializer `_copy_field`; a value COPY refuses is a `PipelineConfigError` naming its column (`_copy_failed_column`), raised `from None`, never Postgres's message, which carries the value:
   - `JsonText` and `ServerText` are written verbatim;
   - a value Python's type can't hold exactly (an infinite or BC date, an interval, a built-in range, a time of `24:00:00`) leaves the Postgres source as `ServerText` (`_register_lossless_types`), never as psycopg2's object;
@@ -271,7 +273,7 @@ SNOWFLAKE_TEST_ACCOUNT=orgname-accountname SNOWFLAKE_TEST_PRIVATE_KEY_B64=... \
 ## CDC and incremental reads (why: `docs/decisions/engine-cdc-incremental.md`)
 
 - CDC is wal2json format-version 2 with `numeric-data-types-as-string` and a server-side `add-tables` filter (`_wal2json_name` escaping). One slot per pipeline: `dr_slot_<id.hex>`.
-- **Delta CDC** (`AzureBlobSource`) reads `load_cdf(since + 1, version)`, its checkpoint `{"version": …}`; the executor passes the whole checkpoint in the CDC state (`checkpoint`).
+- **Delta CDC** (`AzureBlobSource`) reads `load_cdf(since + 1, version)`, its checkpoint `{"version": …}`; the executor passes the whole checkpoint in the CDC read (`ChangeRead.checkpoint`).
   - Never on a table with deletion vectors or column mapping, or without its feed on (`_change_feed_problems`): checked at pre-flight (`cdc_prerequisite_problems(stream)`) and on every run.
   - Read the whole range before yielding a row, by version with deletes first, preimages dropped except a key an update moved a row off, which becomes a delete of it (`_left_keys`); changes that can't be read (a DeltaError, a vacuumed file) mean a full read, as a re-snapshot.
 - **MySQL and MariaDB CDC** (`MySqlSource._extract_cdc`) reads the binary log by file and position, its checkpoint `{"file", "pos", "server"}`. No slot, and no GTID.
@@ -296,7 +298,7 @@ SNOWFLAKE_TEST_ACCOUNT=orgname-accountname SNOWFLAKE_TEST_PRIVATE_KEY_B64=... \
   - Before it reads the slot's position, a drain waits a bounded time for the slot to read inactive (`_wait_for_slot`, `_CDC_SLOT_WAIT`), then carries on regardless: a held slot fails `START_REPLICATION` with the server's `ObjectInUse`, retried, never `CONFIG_ERROR`. Never read `confirmed_flush_lsn` before that wait, and never wait or retry for the slot in a test.
 - Re-snapshot whenever the slot can't replay from the checkpoint: no LSN, a missing slot, or `confirmed_flush_lsn` past the checkpoint. Never key this on `lsn is None` alone.
 - **Event handling:**
-  - A key-changing UPDATE emits a DELETE of the old key first. The key is the pipeline's, passed in the CDC state (`key_columns`), never every column of `identity`, which under `REPLICA IDENTITY FULL` is the whole row.
+  - A key-changing UPDATE emits a DELETE of the old key first. The key is the pipeline's, passed in the CDC read (`ChangeRead.key_columns`), never every column of `identity`, which under `REPLICA IDENTITY FULL` is the whole row.
   - TRUNCATE is a keyless record.
   - Unchanged TOASTed columns are filled at parse time.
 - **INCREMENTAL:**
@@ -306,8 +308,8 @@ SNOWFLAKE_TEST_ACCOUNT=orgname-accountname SNOWFLAKE_TEST_PRIVATE_KEY_B64=... \
   - A watermark the cursor column can't take (its type changed) is a `CONFIG_ERROR` naming its kind (`json_values._kind`), never the value: Postgres `_check_marks` (cast alone to the column's `format_type` before the read, a capped run's position too; a kind the column can't be compared with at the cursor's `DECLARE`, so a view's own failure there stays `_unreadable`), SQL Server `_check_fits` (cast to the column's declared type, `_declared_type`; a capped run's position too), MySQL `_Column.mark` (a capped run's position too), Blob Storage `_watermark_time`, Cosmos DB `_since`, Delta `_cursor_predicate`.
 - **Capped runs** (`Pipeline.max_rows_per_run`, INCREMENTAL only, `validate_row_cap`):
   - every capped read is in (cursor, key) order, first run included, and resumes strictly after the last row's (cursor, key), never at the watermark alone;
-  - the source gets `row_limit`, `key_columns` and `resume` in its state and returns `resume_position()`; a source that can't stop at a row count says so in `row_cap_problem`;
-  - a source that may end a read early by a rule of its own (`reads_in_parts`: a folder's `files_per_run`, a file that doesn't fit its columns) gets `parts`, `rewrites` (false under `APPEND`), `key_columns` and `resume` whatever the row cap, and stops early only while its state has `parts`; what its own cap can't be used with is `part_problem`, checked by `validate_row_cap`;
+  - the source gets `row_limit`, `key_columns` and `resume` in its `IncrementalRead` and returns `resume_position()`; a source that can't stop at a row count says so in `row_cap_problem`;
+  - a source that may end a read early by a rule of its own (`reads_in_parts`: a folder's `files_per_run`, a file that doesn't fit its columns) gets `parts`, `rewrites` (false under `APPEND`), `key_columns` and `resume` whatever the row cap, and stops early only while its read has `parts`; what its own cap can't be used with is `part_problem`, checked by `validate_row_cap`;
   - `resume` is used only on the same cursor and key and with no restart pending; a refill read (`_full_read`) is uncapped;
   - a read that doesn't carry on from a checkpoint's `resume`, or restarts from a run that had one (`restart_from.partial_watermark`), reads at the watermark again whatever the write mode (`inclusive`, `partial_watermark`);
   - `Pipeline.backfill` commits with the run's SUCCEEDED, and the run that reads to the end clears it.
@@ -322,6 +324,7 @@ SNOWFLAKE_TEST_ACCOUNT=orgname-accountname SNOWFLAKE_TEST_PRIVATE_KEY_B64=... \
 - **Stages:** QUEUED → CLAIMED → RUNNING → STAGED → MERGING → SUCCEEDED.
   - Terminal states: SUCCEEDED, FAILED, CANCELED, CONFIG_ERROR.
   - Extract into staging first; never touch the final table while extracting.
+  - `RunExecutor._execute` holds the claim checks and every failure's handling; the stages are one method each (`_run_stages`), sharing the run's `_Work`. A new stage is a method there, never more lines in `_execute`.
 - **Claim and fencing:**
   - A claim is a status-guarded `UPDATE` plus a `RunClaim` insert and a fresh `claim_token`.
   - A connection's `max_concurrent_runs` is enforced in the claim: `run_limits.has_room` locks the run's limited connections in id order, then reads their limits again and counts the runs held through each (`HELD_RUN_STATUSES`), before the `UPDATE`. Never decide a claim on a count or a limit read before that lock. An edit that changes a limit takes the same lock (`api/connections.update_connection`), before it touches a run: a claim holds the lock and then updates its run. The worker's candidates and the scheduler's queue-age gauge take `run_limits.may_start()`, and a run's `waiting_on` reads the same counts (`api/runs._waiting`).
@@ -422,7 +425,7 @@ SNOWFLAKE_TEST_ACCOUNT=orgname-accountname SNOWFLAKE_TEST_PRIVATE_KEY_B64=... \
 
 - **Route/service split:**
   - `routes/<resource>.py` does injection, request and response handling, and status codes, and declares a Pydantic `response_model` on every route.
-  - Queries, checks and writes live in `api/<resource>.py`, which raises `HTTPException`.
+  - Queries, checks and writes live in `api/<resource>.py`, which raises `HTTPException`. A row read by id for the caller's tenant is `api/lookup.get_in_tenant`, which answers 404 for another tenant's as for none.
   - `tests/api/test_route_conventions.py` enforces this.
 - **Auth:**
   - Routes act on a `Principal` (parameter `actor`) from `deps.require("resource:action", ...)`. They never check a role.

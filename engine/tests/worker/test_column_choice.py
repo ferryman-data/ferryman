@@ -22,7 +22,6 @@ class _Source(BaseSource):
     supported_strategies = [ReadStrategy.INCREMENTAL, ReadStrategy.FULL_LOAD]
     namespace_key = None
     read_schema = {}
-    read_options = {}
     config_schema = {"type": "object", "properties": {}}
 
     def __init__(self, columns=COLUMNS):
@@ -90,8 +89,8 @@ def _run(session, tenant, read_config, source=None, dst=None, read_strategy=Read
     session.add(RunClaim(run_id=run.id, worker_id="w0"))
     session.commit()
     registry = MagicMock()
-    registry.get_source.return_value = source or _Source()
-    registry.get_destination.return_value = dst
+    registry.source_type.return_value = registry.get_source.return_value = source or _Source()
+    registry.destination_type.return_value = registry.get_destination.return_value = dst
     RunExecutor(session=session, registry=registry, worker_id="w0", batch_size=3).execute(run.id)
     session.refresh(run)
     session.refresh(pipeline)

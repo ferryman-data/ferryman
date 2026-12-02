@@ -17,6 +17,7 @@ from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.run_claim import RunClaim
 from ferryman.db.session import database_now, rows_changed
 from ferryman.enums import ACTIVE_RUN_STATUSES, PipelineStatus, RunStatus
+from ferryman.latest import latest
 from ferryman.ops import Progress
 from ferryman.retention import PURGE_BATCH, purge_audit, purge_deliveries, purge_job_runs, purge_runs
 from ferryman.run_limits import may_start
@@ -357,12 +358,7 @@ class SchedulerService:
         return False
 
     def _latest_run(self, pipeline_id) -> PipelineRun | None:
-        return self._session.scalar(
-            sa.select(PipelineRun)
-            .where(PipelineRun.pipeline_id == pipeline_id)
-            .order_by(PipelineRun.queued_at.desc(), PipelineRun.id.desc())
-            .limit(1)
-        )
+        return self._session.scalar(latest(PipelineRun, PipelineRun.pipeline_id == pipeline_id))
 
     def _try_insert_run(self, pipeline: Pipeline, scheduled_for: datetime, attempt: int) -> str:
         # "queued"; "taken" when another scheduler has the slot or a run is active; "held" when the

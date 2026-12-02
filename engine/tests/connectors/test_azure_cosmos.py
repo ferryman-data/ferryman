@@ -15,9 +15,10 @@ from ferryman.connectors.base import JsonText
 from ferryman.connectors.endpoints import Endpoint
 from ferryman.connectors.sources import azure_cosmos
 from ferryman.connectors.sources.azure_cosmos import AzureCosmosSource
-from ferryman.connectors.validation import apply_read_options, validate_row_cap, validate_source_stream
+from ferryman.connectors.validation import checked_read_options, validate_row_cap, validate_source_stream
 from ferryman.enums import DiscoveryMode, Operation, ReadStrategy, WriteMode
 from ferryman.errors import PipelineConfigError
+from tests.reads import read_of
 
 KEY = base64.b64encode(b"account key").decode()
 HOST = "contoso-orders.documents.azure.com"
@@ -260,16 +261,17 @@ def cosmos(mocker):
 
 
 def _source(config=None, token=None, renew=None, options=None) -> AzureCosmosSource:
-    source = AzureCosmosSource()
+    source = AzureCosmosSource(
+        read_options=checked_read_options(AzureCosmosSource, {"options": options} if options is not None else None)
+    )
     source.cloud_token = token
     source.renew_cloud_token = renew
-    apply_read_options(source, {"options": options} if options is not None else None)
     source.connect({"account": "contoso-orders", "database": "sales", "key": KEY, **(config or {})})
     return source
 
 
 def _rows(source, stream="orders", state=None):
-    return [r.data for r in source.extract(stream, state)]
+    return [r.data for r in source.extract(stream, read_of(state))]
 
 
 def _jwt(expires: datetime) -> str:
@@ -678,7 +680,7 @@ def _feed_state(checkpoint=None):
 
 def _changes(checkpoint=None, options=None, stream="orders"):
     source = _source(options=options)
-    records = list(source.extract(stream, _feed_state(checkpoint)))
+    records = list(source.extract(stream, read_of(_feed_state(checkpoint))))
     return records, source.checkpoint(), source.extracted_full_snapshot()
 
 
@@ -879,7 +881,7 @@ def test_a_range_that_fails_fails_the_run_and_saves_no_place(cosmos, mocker):
     source = _source(options={"page_size": 2})
 
     with pytest.raises(ConnectionError, match="HTTP 429"):
-        list(source.extract("orders", _feed_state()))
+        list(source.extract("orders", read_of(_feed_state())))
     assert source.checkpoint() is None
     assert not [t for t in threading.enumerate() if t.name.startswith("cosmos-feed")]
 
@@ -926,7 +928,7 @@ def test_a_canceled_change_read_saves_no_place(cosmos):
     orders = cosmos.containers["orders"]
     orders.documents.extend(_document(str(n), 1_790_000_000 + n) for n in range(3))
     source = _source()
-    reading = source.extract("orders", _feed_state())
+    reading = source.extract("orders", read_of(_feed_state()))
     next(reading)
     source.cancel()
 
@@ -1030,7 +1032,7 @@ def test_every_read_asks_for_the_pipelines_documents_per_request(cosmos, options
     source = _source(options=options)
     source.discover("orders")
     _rows(source)
-    list(source.extract("orders", _feed_state(None)))
+    list(source.extract("orders", read_of(_feed_state(None))))
 
     assert orders.page_sizes == [asked, asked, asked]
 
@@ -1042,7 +1044,7 @@ def test_a_run_keeps_the_request_units_its_reads_were_charged(cosmos):
 
     source = _source(options={"page_size": 2})
     source.discovery_mode = DiscoveryMode.RUN
-    records = list(source.extract("orders", _feed_state(None)))
+    records = list(source.extract("orders", read_of(_feed_state(None))))
 
     assert len(records) == 5
     stats = source.source_stats()

@@ -13,24 +13,26 @@ import pytest
 from ferryman import cloud
 from ferryman.connectors import s3 as s3_client
 from ferryman.connectors.sources.s3 import S3Source
-from ferryman.connectors.validation import apply_read_options
+from ferryman.connectors.validation import checked_read_options
 from ferryman.errors import PipelineConfigError
 from tests.connectors.s3_fake import HOST, KEY_ID, KEY_SECRET, NOW, REGION
+from tests.reads import read_of
 
 CONFIG = {"region": REGION, "bucket": "data", "access_key_id": KEY_ID, "secret_access_key": KEY_SECRET}
 
 
 def _source(config=None, options=None, keys=None, renew=None) -> S3Source:
-    source = S3Source()
+    source = S3Source(
+        read_options=checked_read_options(S3Source, {"options": options} if options is not None else None)
+    )
     source.cloud_keys = keys
     source.renew_cloud_keys = renew
-    apply_read_options(source, {"options": options} if options is not None else None)
     source.connect(CONFIG if config is None else config)
     return source
 
 
 def _rows(source, stream="sales", state=None):
-    return [r.data for r in source.extract(stream, state)]
+    return [r.data for r in source.extract(stream, read_of(state))]
 
 
 def test_a_folders_files_are_read_with_every_request_signed(s3):
@@ -345,7 +347,7 @@ def test_a_delta_tables_changes_are_read_from_its_checkpoint(s3, served, tmp_pat
     served.upload(tmp_path / "t", "lake/orders")
     source = _source(options={"file_format": "delta"})
     assert source.cdc_prerequisite_problems("lake/orders") == []
-    first = list(source.extract("lake/orders", {"checkpoint": None, "key_columns": ["id"]}))
+    first = list(source.extract("lake/orders", read_of({"checkpoint": None, "key_columns": ["id"]})))
     assert sorted(r.data["id"] for r in first) == [1, 2] and source.extracted_full_snapshot()
     assert source.checkpoint() == {"version": 0}
 
@@ -353,7 +355,7 @@ def test_a_delta_tables_changes_are_read_from_its_checkpoint(s3, served, tmp_pat
     DeltaTable(path).delete("id = 1")
     served.upload(tmp_path / "t", "lake/orders")
     source = _source(options={"file_format": "delta"})
-    changes = list(source.extract("lake/orders", {"checkpoint": {"version": 0}, "key_columns": ["id"]}))
+    changes = list(source.extract("lake/orders", read_of({"checkpoint": {"version": 0}, "key_columns": ["id"]})))
     assert sorted((r.operation.value, r.data["id"]) for r in changes) == [("DELETE", 1), ("INSERT", 3)]
     assert not source.extracted_full_snapshot() and source.checkpoint() == {"version": 2}
 

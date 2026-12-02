@@ -6,6 +6,7 @@ from psycopg2.extras import REPLICATION_LOGICAL, LogicalReplicationConnection
 
 from ferryman.connectors.sources.postgres import PostgresSource
 from ferryman.enums import Operation, ReadStrategy
+from tests.reads import read_of
 
 SLOT = "dr_slot_cdctest"
 
@@ -28,7 +29,7 @@ def _drain(config, state, stream="users"):
     src = PostgresSource()
     src.connect(config)
     try:
-        records = list(src.extract(stream, state))
+        records = list(src.extract(stream, read_of(state)))
         cp = src.checkpoint()
     finally:
         src.close()
@@ -132,7 +133,7 @@ def test_cdc_passes_add_tables_to_wal2json(monkeypatch):
     monkeypatch.setattr(pgmod.psycopg2, "connect", lambda **kw: repl)
 
     # prior lsn set => streaming path only (no bootstrap snapshot, which needs a real cursor)
-    list(src.extract("orders", {"slot": "dr_slot_x", "lsn": 12345}))
+    list(src.extract("orders", read_of({"slot": "dr_slot_x", "lsn": 12345})))
 
     _, kwargs = rcur.start_replication.call_args
     assert kwargs["options"]["add-tables"] == "public.orders"
@@ -178,7 +179,7 @@ def _mocked_drain(monkeypatch, active, start_error=None):
 def test_cdc_waits_for_a_slot_the_last_drain_has_not_released(monkeypatch):
     src, rcur, asked = _mocked_drain(monkeypatch, [True, True, False])
 
-    list(src.extract("orders", {"slot": "dr_slot_x", "lsn": 12345}))
+    list(src.extract("orders", read_of({"slot": "dr_slot_x", "lsn": 12345})))
 
     # The slot's position is read only once it is free: its holder can still move it.
     assert asked == ["active", "active", "active", "position"]
@@ -194,7 +195,7 @@ def test_cdc_stops_waiting_for_a_slot_another_reader_holds(monkeypatch):
     monkeypatch.setattr(pgmod, "_CDC_SLOT_WAIT", 0.05)
 
     with pytest.raises(psycopg2.errors.ObjectInUse) as raised:
-        list(src.extract("orders", {"slot": "dr_slot_x", "lsn": 12345}))
+        list(src.extract("orders", read_of({"slot": "dr_slot_x", "lsn": 12345})))
 
     assert not isinstance(raised.value, PipelineConfigError)
     rcur.start_replication.assert_called_once()
@@ -368,7 +369,7 @@ def _drain_full(config, state, stream="users"):
     src = PostgresSource()
     src.connect(config)
     try:
-        records = list(src.extract(stream, state))
+        records = list(src.extract(stream, read_of(state)))
         return records, src.checkpoint(), src.extracted_full_snapshot()
     finally:
         src.close()

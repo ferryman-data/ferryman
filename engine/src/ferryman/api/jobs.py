@@ -8,6 +8,7 @@ from sqlalchemy.exc import IntegrityError
 
 from ferryman import alerts, jobs
 from ferryman.api.connection_access import usable_connections
+from ferryman.api.lookup import get_in_tenant
 from ferryman.api.paging import DEFAULT_LIMIT, page
 from ferryman.api.pipelines import _check_schedule_config, _places
 from ferryman.config import Settings
@@ -29,6 +30,7 @@ from ferryman.enums import (
     RunStatus,
     ScheduleType,
 )
+from ferryman.latest import latest_of_each, newest_first
 from ferryman.scheduler.times import same_schedule
 
 # Jobs (#213) and their SQL steps (#431) for the API: what a job may hold is checked here, and
@@ -46,10 +48,7 @@ def _iso(moment):
 
 
 def _job(session, tenant_id, job_id, lock: bool = False) -> Job:
-    row = session.get(Job, job_id, with_for_update=lock, populate_existing=lock)
-    if row is None or row.tenant_id != tenant_id:
-        raise HTTPException(status_code=404, detail="Job not found")
-    return row
+    return get_in_tenant(session, Job, job_id, tenant_id, "Job", lock=lock)
 
 
 def _schedule_type(value: str) -> ScheduleType:
@@ -128,24 +127,14 @@ def _acts_through(steps) -> set[uuid.UUID]:
 
 def _latest_runs(session, job_ids) -> dict:
     # One index probe per job (ix_job_runs_job_queued), as a pipeline's latest run is read.
-    newest = (
-        sa.select(JobRun.id)
-        .where(JobRun.job_id == Job.id)
-        .order_by(JobRun.queued_at.desc(), JobRun.id.desc())
-        .limit(1)
-        .correlate(Job)
-        .scalar_subquery()
-    )
+    newest = latest_of_each(JobRun, JobRun.job_id, Job)
     rows = session.scalars(sa.select(JobRun).where(JobRun.id.in_(sa.select(newest).where(Job.id.in_(list(job_ids))))))
     return {r.job_id: r for r in rows}
 
 
 def _recent_runs(session, job_id) -> list[dict]:
     rows = session.scalars(
-        sa.select(JobRun)
-        .where(JobRun.job_id == job_id)
-        .order_by(JobRun.queued_at.desc(), JobRun.id.desc())
-        .limit(RECENT_RUNS)
+        sa.select(JobRun).where(JobRun.job_id == job_id).order_by(*newest_first(JobRun)).limit(RECENT_RUNS)
     )
     return [
         {
@@ -739,20 +728,13 @@ def list_runs(session, actor, job_id, limit=DEFAULT_LIMIT, offset=0) -> dict:
     limit, offset = page(limit, offset)
     total = session.scalar(sa.select(sa.func.count()).select_from(JobRun).where(JobRun.job_id == job_id))
     runs = session.scalars(
-        sa.select(JobRun)
-        .where(JobRun.job_id == job_id)
-        .order_by(JobRun.queued_at.desc(), JobRun.id.desc())
-        .limit(limit)
-        .offset(offset)
+        sa.select(JobRun).where(JobRun.job_id == job_id).order_by(*newest_first(JobRun)).limit(limit).offset(offset)
     ).all()
     return {"items": _serialize_runs(session, actor, runs), "total": total or 0}
 
 
 def _run(session, tenant_id, run_id) -> JobRun:
-    run = session.get(JobRun, run_id, populate_existing=True)
-    if run is None or run.tenant_id != tenant_id:
-        raise HTTPException(status_code=404, detail="Job run not found")
-    return run
+    return get_in_tenant(session, JobRun, run_id, tenant_id, "Job run", afresh=True)
 
 
 def get_run(session, actor, run_id) -> dict:

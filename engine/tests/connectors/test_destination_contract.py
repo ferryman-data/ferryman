@@ -19,7 +19,7 @@ import pytest
 
 from ferryman.alerts import headline
 from ferryman.connectors.base import BaseDestination, JsonText, SourceSchema
-from ferryman.connectors.validation import apply_curated_columns
+from ferryman.connectors.validation import curated_columns
 from ferryman.enums import DeleteStrategy, WriteMode
 from ferryman.errors import PipelineConfigError
 from ferryman.records import Record
@@ -120,9 +120,11 @@ def _load(
     lineage=(),
     run_id=None,
 ):
-    dest = target.connect()
-    # As the executor sets it: which of Ferryman's columns this pipeline writes, and the run.
-    apply_curated_columns(dest, SimpleNamespace(delete_strategy=delete, lineage_columns=list(lineage)), run_id)
+    # As the executor makes it: with which of Ferryman's columns this pipeline writes, and the run.
+    dest = target.connect(
+        curated_columns=curated_columns(SimpleNamespace(delete_strategy=delete, lineage_columns=list(lineage))),
+        run_id=str(run_id) if run_id is not None else None,
+    )
     try:
         changes = dest.prepare_staging_table(STAGING, table, schema, PK)
         dest.write_staging(STAGING, iter(records))
@@ -162,8 +164,8 @@ def _postgres(request) -> Target:
         finally:
             conn.close()
 
-    def connect():
-        dest = PostgresDestination()
+    def connect(**settings):
+        dest = PostgresDestination(**settings)
         dest.connect(config)
         return dest
 
@@ -256,8 +258,8 @@ def _azuresql(request) -> Target:
     query(f"CREATE SCHEMA {schema}")
     config = {**base, "schema": schema}
 
-    def connect():
-        dest = AzureSqlDestination()
+    def connect(**settings):
+        dest = AzureSqlDestination(**settings)
         dest.connect(config)
         return dest
 
@@ -324,8 +326,8 @@ def _delta(request) -> Target:
 
     lake = request.getfixturevalue("lake")
 
-    def connect():
-        dest = AzureBlobDestination()
+    def connect(**settings):
+        dest = AzureBlobDestination(**settings)
         dest._account, dest._sas, dest._container = "acct", lake.sas, "data"
         dest._service = lake.storage
         return dest
@@ -376,9 +378,8 @@ def _snowflake(request) -> Target:
 
     schema = config["schema"]
 
-    def connect():
-        dest = SnowflakeDestination()
-        dest.target_options = {"names": "as_source"}
+    def connect(**settings):
+        dest = SnowflakeDestination(target_options={"names": "as_source"}, **settings)
         dest.connect(config)
         return dest
 

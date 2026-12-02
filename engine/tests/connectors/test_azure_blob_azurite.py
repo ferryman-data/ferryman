@@ -10,8 +10,9 @@ from ferryman.connectors import object_store
 from ferryman.connectors.endpoints import Endpoint
 from ferryman.connectors.sources import azure_blob
 from ferryman.connectors.sources.azure_blob import AzureBlobSource
-from ferryman.connectors.validation import apply_read_options
+from ferryman.connectors.validation import checked_read_options
 from ferryman.errors import PipelineConfigError
+from tests.reads import read_of
 
 # The Blob Storage connector's own requests against Azurite, Microsoft's emulator (the `azurite`
 # fixture): its SAS checked, its listings, errors and conditional reads as Microsoft's code
@@ -89,10 +90,13 @@ def container(azurite, mocker):
 
 
 def _source(container, config=None, options=None) -> AzureBlobSource:
-    source = AzureBlobSource()
+    source = AzureBlobSource(
+        read_options=checked_read_options(
+            AzureBlobSource, {"options": options if options is not None else {"file_format": "csv"}}
+        )
+    )
     source.cloud_token = None
     source.renew_cloud_token = None
-    apply_read_options(source, {"options": options if options is not None else {"file_format": "csv"}})
     source.connect(
         {"account": container.account, "container": container.name, "sas_token": container.sas(), **(config or {})}
     )
@@ -100,7 +104,7 @@ def _source(container, config=None, options=None) -> AzureBlobSource:
 
 
 def _rows(source, stream="sales", state=None):
-    return [r.data for r in source.extract(stream, state)]
+    return [r.data for r in source.extract(stream, read_of(state))]
 
 
 def test_a_folder_is_listed_and_read_with_a_sas_azurite_accepts(container):

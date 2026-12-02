@@ -125,13 +125,13 @@ def apply_namespace(source, config: dict, namespace: str | None) -> dict:
     return config
 
 
-def apply_read_options(source, read_config: dict | None) -> None:
+def checked_read_options(source, read_config: dict | None) -> dict:
     # The pipeline's settings on how to read its stream (read_config.options), checked against
-    # what the source declares it takes and set on the source for connect() and the reads.
+    # what the source declares it takes: what a source is made with (make_source). `source` is
+    # the connector's class, or an instance of it.
     options = (read_config or {}).get("options")
-    source.read_options = {}
     if options is None:
-        return
+        return {}
     schema = getattr(source, "read_schema", None)
     if not isinstance(schema, dict) or not schema:
         raise PipelineConfigError(f"{source.name} takes no read options")
@@ -140,7 +140,14 @@ def apply_read_options(source, read_config: dict | None) -> None:
     except jsonschema.ValidationError as exc:
         where = ".".join(str(p) for p in exc.absolute_path) or "<root>"
         raise PipelineConfigError(f"{source.name} read options invalid: {exc.message} (at {where})") from exc
-    source.read_options = dict(options)
+    return dict(options)
+
+
+def make_source(registry, connector: str, read_config: dict | None = None, **settings):
+    # The source a pipeline reads with: made with its read settings, checked first, and whatever
+    # else its caller knows (BaseSource.__init__).
+    options = checked_read_options(registry.source_type(connector), read_config)
+    return registry.get_source(connector, read_options=options, **settings)
 
 
 def validate_target_config(destination, target_config: dict | None) -> None:
@@ -169,10 +176,11 @@ def target_options(destination, target_config: dict | None) -> dict:
     }
 
 
-def apply_target_options(destination, target_config: dict | None) -> None:
-    # Checked, then set on the instance before connect(), as apply_read_options does a source's.
+def checked_target_options(destination, target_config: dict | None) -> dict:
+    # Checked, then worked out: what a destination is made with (make_destination), as
+    # checked_read_options is a source's.
     validate_target_config(destination, target_config)
-    destination.target_options = target_options(destination, target_config)
+    return target_options(destination, target_config)
 
 
 def curated_columns(pipeline) -> frozenset[str]:
@@ -182,9 +190,17 @@ def curated_columns(pipeline) -> frozenset[str]:
     return frozenset(soft | {LINEAGE_COLUMNS[c] for c in getattr(pipeline, "lineage_columns", None) or []})
 
 
-def apply_curated_columns(destination, pipeline, run_id=None) -> None:
-    destination.curated_columns = curated_columns(pipeline)
-    destination.run_id = str(run_id) if run_id is not None else None
+def make_destination(registry, connector: str, target_config: dict | None = None, pipeline=None, run_id=None):
+    # The destination a pipeline writes with: made with its target settings, checked first, the
+    # columns of Ferryman's own it writes, and the run writing them. pipeline: anything with its
+    # delete_strategy and lineage_columns; None for a destination that writes nothing (a check).
+    options = checked_target_options(registry.destination_type(connector), target_config)
+    return registry.get_destination(
+        connector,
+        target_options=options,
+        curated_columns=curated_columns(pipeline) if pipeline is not None else frozenset(),
+        run_id=str(run_id) if run_id is not None else None,
+    )
 
 
 def effective_namespace(connector, config: dict, override: str | None = None) -> str | None:
@@ -278,12 +294,12 @@ def effective_source(source, config: dict, read_config: dict | None, stream: str
     return effective_namespace(source, config, (read_config or {}).get("namespace")), source.stream_place(stream)
 
 
-def validate_row_cap(pipeline, source: BaseSource) -> None:
+def validate_row_cap(pipeline, source: BaseSource | type[BaseSource]) -> None:
     # A cap on the rows one run reads is a pass that spans runs, each carrying on from where the
     # last stopped: only an INCREMENTAL read has a position to carry on from, and only a source
     # that reads in (cursor, key) order can stop at a row count and resume.
     # A source's own cap (a folder's files_per_run) is a read setting, held to the same rule.
-    # Settings that aren't a mapping are apply_read_options' to refuse.
+    # Settings that aren't a mapping are checked_read_options' to refuse.
     options = (pipeline.read_config or {}).get("options") or {}
     problem = source.part_problem(pipeline.read_strategy, options) if isinstance(options, dict) else None
     if problem:
@@ -303,7 +319,9 @@ def validate_row_cap(pipeline, source: BaseSource) -> None:
         raise PipelineConfigError(problem)
 
 
-def validate_capabilities(pipeline, source: BaseSource, destination: BaseDestination) -> None:
+def validate_capabilities(
+    pipeline, source: BaseSource | type[BaseSource], destination: BaseDestination | type[BaseDestination]
+) -> None:
     if pipeline.read_strategy not in source.supported_strategies:
         raise PipelineConfigError(
             f"Source does not support read_strategy {pipeline.read_strategy.value}; "

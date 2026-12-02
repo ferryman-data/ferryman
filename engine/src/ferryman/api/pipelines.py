@@ -14,6 +14,7 @@ from sqlalchemy import update as sa_update
 from sqlalchemy.exc import IntegrityError
 
 from ferryman import data_loss, jobs
+from ferryman.api.lookup import get_in_tenant
 from ferryman.api.places import assert_not_its_source, lock_database, others_writing, target_label
 from ferryman.api.queued import cancel_queued
 from ferryman.api.schemas import COLUMN_NAME
@@ -21,17 +22,17 @@ from ferryman.connection_state import disabled_reason, holders
 from ferryman.connectors.base import close_quietly
 from ferryman.connectors.registry import get_registry
 from ferryman.connectors.validation import (
-    apply_curated_columns,
     apply_namespace,
-    apply_read_options,
-    apply_target_options,
     check_column_names,
     check_name_lengths,
     check_target_table,
+    checked_read_options,
     chosen_columns,
     chosen_columns_problem,
     effective_source,
     effective_target,
+    make_destination,
+    make_source,
     validate_capabilities,
     validate_chosen_columns,
     validate_row_cap,
@@ -57,6 +58,7 @@ from ferryman.enums import (
     WriteMode,
 )
 from ferryman.errors import PipelineConfigError
+from ferryman.latest import latest_of_each
 from ferryman.run_limits import holding
 from ferryman.scheduler.evaluator import upcoming_run
 from ferryman.scheduler.times import same_schedule
@@ -85,12 +87,14 @@ def _connectors(session, tenant_id, source_id, dest_id):
     sc = _config_row(session, tenant_id, source_id, "source")
     dc = _config_row(session, tenant_id, dest_id, "destination")
     registry = get_registry()
+    # Their classes, for what each declares: a connector is made once its settings are checked
+    # (_check_target, _connected_source).
     try:
-        src = registry.get_source(sc.connector)
+        src = registry.source_type(sc.connector)
     except KeyError:
         raise HTTPException(status_code=400, detail=f"Unknown source connector: {sc.connector}")
     try:
-        dst = registry.get_destination(dc.connector)
+        dst = registry.destination_type(dc.connector)
     except KeyError:
         raise HTTPException(status_code=400, detail=f"Unknown destination connector: {dc.connector}")
     return src, dst
@@ -229,17 +233,20 @@ def _check_namespace(src, src_row, read_config: dict | None) -> None:
 
 def _check_read_options(src, read_config: dict | None) -> None:
     try:
-        apply_read_options(src, read_config)
+        checked_read_options(src, read_config)
     except PipelineConfigError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
 
-def _check_target(dst, dst_row, target_config: dict | None) -> None:
+def _check_target(dst_row, target_config: dict | None, writes=None):
+    # The destination as the pipeline would write with it, made with its target settings once
+    # they are checked. writes: what says which of Ferryman's own columns it writes (#451).
     try:
-        apply_target_options(dst, target_config)
+        dst = make_destination(get_registry(), dst_row.connector, target_config, writes)
         apply_namespace(dst, dst_row.config, (target_config or {}).get("namespace"))
     except PipelineConfigError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    return dst
 
 
 def _check_target_names(dst, dst_row, target_config: dict | None, stream: str) -> None:
@@ -392,14 +399,7 @@ def _latest_runs(session, pipeline_ids) -> dict:
     # One index probe per pipeline (ix_pipeline_runs_pipeline_queued), as the scheduler and
     # retention read it. Ranking every run of every pipeline read the whole run history on each
     # call, and the Pipelines page polls this (#273).
-    newest = (
-        select(PipelineRun.id)
-        .where(PipelineRun.pipeline_id == Pipeline.id)
-        .order_by(PipelineRun.queued_at.desc(), PipelineRun.id.desc())
-        .limit(1)
-        .correlate(Pipeline)
-        .scalar_subquery()
-    )
+    newest = latest_of_each(PipelineRun, PipelineRun.pipeline_id, Pipeline)
     rows = session.scalars(
         select(PipelineRun).where(PipelineRun.id.in_(select(newest).where(Pipeline.id.in_(list(pipeline_ids)))))
     )
@@ -561,9 +561,7 @@ def validate_pipeline(session, fernet, tenant_id, payload) -> dict:
     except PipelineConfigError as exc:
         return {"valid": False, "errors": [str(exc)]}
     # What the run would write beside the source's columns, for the name checks below (#451).
-    apply_curated_columns(
-        dst, SimpleNamespace(delete_strategy=delete_strategy, lineage_columns=payload.lineage_columns)
-    )
+    writes = SimpleNamespace(delete_strategy=delete_strategy, lineage_columns=payload.lineage_columns)
     src_row = _config_row(session, tenant_id, payload.source_connection_id, "source")
     try:
         # Every check create makes on what was sent, so pre-flight never passes a body create refuses.
@@ -584,7 +582,7 @@ def validate_pipeline(session, fernet, tenant_id, payload) -> dict:
     target_config = payload.target_config or None
     try:
         _refuse_disabled(src_row, dst_row)
-        _check_target(dst, dst_row, target_config)
+        dst = _check_target(dst_row, target_config, writes)
         if payload.stream:
             _check_target_names(dst, dst_row, target_config, payload.stream)
             assert_not_its_source(src, src_row, dst, dst_row, payload.read_config, target_config, payload.stream)
@@ -630,9 +628,15 @@ def _source_stream_problem(session, fernet, tenant_id, payload, spec, dst) -> tu
     pipeline = SimpleNamespace(**{**vars(spec), "stream": payload.stream, "read_config": payload.read_config})
     src = None
     try:
-        src = _connected_source(session, fernet, row, (payload.read_config or {}).get("namespace"), payload.read_config)
         # The wizard's check, against the same sample its columns came from.
-        src.discovery_mode = DiscoveryMode.SAMPLE
+        src = _connected_source(
+            session,
+            fernet,
+            row,
+            (payload.read_config or {}).get("namespace"),
+            payload.read_config,
+            discovery_mode=DiscoveryMode.SAMPLE,
+        )
         schema = src.discover(payload.stream)
         validate_source_stream(pipeline, src, schema)
         missing = chosen_columns_problem(pipeline, schema)
@@ -696,7 +700,7 @@ def create_pipeline(session, tenant_id, payload, acknowledged_by: str) -> dict:
     # Read under the lock the route took on both rows, so a disable can't commit in between.
     _refuse_disabled(src_row, dst_row)
     target_config = payload.target_config or None
-    _check_target(dst, dst_row, target_config)
+    dst = _check_target(dst_row, target_config)
     _check_target_names(dst, dst_row, target_config, payload.stream)
     assert_not_its_source(src, src_row, dst, dst_row, payload.read_config, target_config, payload.stream)
     lock_database(session, dst, dst_row)
@@ -763,10 +767,7 @@ def list_pipelines(session, tenant_id, status=None, name=None) -> list[dict]:
 
 
 def _pipeline(session, tenant_id, pipeline_id, lock=False) -> Pipeline:
-    row = session.get(Pipeline, pipeline_id, with_for_update=lock)
-    if row is None or row.tenant_id != tenant_id:
-        raise HTTPException(status_code=404, detail="Pipeline not found")
-    return row
+    return get_in_tenant(session, Pipeline, pipeline_id, tenant_id, "Pipeline", lock=lock, afresh=False)
 
 
 def get_pipeline(session, tenant_id, pipeline_id) -> dict:
@@ -1004,9 +1005,8 @@ def _connected_destination(session, fernet, dest_row, namespace=None):
     return dest
 
 
-def _connected_source(session, fernet, src_row, namespace=None, read_config=None):
-    src = get_registry().get_source(src_row.connector)
-    apply_read_options(src, read_config)
+def _connected_source(session, fernet, src_row, namespace=None, read_config=None, **settings):
+    src = make_source(get_registry(), src_row.connector, read_config, **settings)
     resolved = resolve_stored(
         session, fernet, src_row.config, src_row.cloud_credential_id, connector=src, tenant_id=src_row.tenant_id
     )

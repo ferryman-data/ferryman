@@ -33,10 +33,8 @@ def test_only_a_store_with_a_change_feed_offers_finding_files_by_it():
 
 def test_a_stores_read_settings_hold_only_what_its_schema_offers():
     source = _Store()
-    source.read_options = {}
     assert source._settings("jsonl") == {"file_format": "jsonl", "json_columns": "fields"}
     azure = AzureBlobSource()
-    azure.read_options = {}
     assert azure._settings("jsonl") == {"file_format": "jsonl", "file_discovery": "listing", "json_columns": "fields"}
 
 

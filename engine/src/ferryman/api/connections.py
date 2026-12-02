@@ -13,6 +13,7 @@ from sqlalchemy.exc import IntegrityError
 from ferryman import cloud, jobs, run_limits
 from ferryman.api.cloud_credentials import can_attach
 from ferryman.api.connection_access import check_access_teams, require_use, usable_connections
+from ferryman.api.lookup import get_in_tenant
 from ferryman.api.places import (
     assert_not_its_source,
     lock_database,
@@ -24,16 +25,16 @@ from ferryman.api.places import (
 )
 from ferryman.api.principal import API_KEY, Principal
 from ferryman.api.queued import cancel_queued
-from ferryman.checkpoints import since_move
+from ferryman.checkpoints import latest_checkpoint
 from ferryman.connection_state import pipeline_is_held
 from ferryman.connectors.base import FAILED, PASSED, BaseSource, close_quietly
 from ferryman.connectors.registry import get_registry
 from ferryman.connectors.validation import (
     CONNECTION_ROLES,
     apply_namespace,
-    apply_read_options,
     check_name_lengths,
     check_target_table,
+    checked_read_options,
     connection_schema,
     database_of,
     effective_namespace,
@@ -62,13 +63,14 @@ from ferryman.secrets import check_sign_in, resolve_stored, secret_fields
 from ferryman.slots import unused_slots
 
 
-def _connector_for(role: str, connector: str):
+def _connector_for(role: str, connector: str, **settings):
+    # settings: what the connector is made with (a source's read settings and how it discovers).
     registry = get_registry()
     getter = {"source": registry.get_source, "destination": registry.get_destination}.get(role)
     if getter is None:
         raise HTTPException(status_code=400, detail=f"Invalid role: {role}")
     try:
-        return getter(connector)
+        return getter(connector, **settings)
     except KeyError:
         raise HTTPException(status_code=400, detail=f"Unknown {role} connector: {connector}")
 
@@ -299,10 +301,7 @@ def list_connections(session, tenant_id) -> list[dict]:
 def _find_row(session, tenant_id, conn_id, lock: bool = False) -> Connection:
     # Locked, and read again past the identity map (the route's access check loaded it): an edit
     # works out what it moves from settings no other edit or pipeline create can change meanwhile.
-    row = session.get(Connection, conn_id, with_for_update=lock, populate_existing=lock)
-    if row is None or row.tenant_id != tenant_id:
-        raise HTTPException(status_code=404, detail="Connection not found")
-    return row
+    return get_in_tenant(session, Connection, conn_id, tenant_id, "Connection", lock=lock)
 
 
 _ACTIVE, _PAUSED, _DISABLED = ConnectionStatus.ACTIVE, ConnectionStatus.PAUSED, ConnectionStatus.DISABLED
@@ -844,13 +843,17 @@ def _credential_id(info: dict):
     return uuid.UUID(credential["id"]) if credential else None
 
 
-def _connect(session, fernet, tenant_id, info, role, namespace=None, namespaces_only=False, read_options=None):
-    connector = _connector_for(role, info["connector"])
+def _connect(
+    session, fernet, tenant_id, info, role, namespace=None, namespaces_only=False, read_options=None, **settings
+):
+    # read_options: a pipeline's, checked here against what the connector declares it takes.
     if read_options is not None:
+        declared = _connector_for(role, info["connector"])
         try:
-            apply_read_options(connector, {"options": read_options})
+            settings["read_options"] = checked_read_options(declared, {"options": read_options})
         except PipelineConfigError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
+    connector = _connector_for(role, info["connector"], **settings)
     resolved = resolve_stored(
         session, fernet, info["config"], _credential_id(info), connector=connector, tenant_id=tenant_id
     )
@@ -865,10 +868,10 @@ def _connect(session, fernet, tenant_id, info, role, namespace=None, namespaces_
     return connector
 
 
-def _connected_source(session, fernet, tenant_id, info, namespace=None, read_options=None):
+def _connected_source(session, fernet, tenant_id, info, namespace=None, read_options=None, **settings):
     if "source" not in info["roles"]:
         raise HTTPException(status_code=400, detail="Only source connections support this")
-    return _connect(session, fernet, tenant_id, info, "source", namespace, read_options=read_options)
+    return _connect(session, fernet, tenant_id, info, "source", namespace, read_options=read_options, **settings)
 
 
 def _role_for(info, role: str | None) -> str:
@@ -1073,9 +1076,16 @@ def get_stream_schema(
             raise HTTPException(status_code=400, detail="options must be a JSON object")
     src = None
     try:
-        src = _connected_source(session, fernet, tenant_id, info, namespace, read_options)
-        src.discovery_mode = DiscoveryMode.SAVED if pipeline_id else DiscoveryMode.SAMPLE
-        src.discovery_position = saved
+        src = _connected_source(
+            session,
+            fernet,
+            tenant_id,
+            info,
+            namespace,
+            read_options,
+            discovery_mode=DiscoveryMode.SAVED if pipeline_id else DiscoveryMode.SAMPLE,
+            discovery_position=saved,
+        )
         schema = src.discover(stream)
     except HTTPException:
         raise
@@ -1101,14 +1111,5 @@ def _saved_discovery(session, tenant_id, conn_id, stream, pipeline_id) -> dict |
     pipeline = session.scalar(select(Pipeline).where(Pipeline.id == pipeline_id, Pipeline.tenant_id == tenant_id))
     if pipeline is None or pipeline.source_config_id != conn_id or pipeline.stream != stream:
         raise HTTPException(status_code=400, detail="That pipeline doesn't read this stream")
-    checkpoint = session.scalar(
-        select(PipelineRun.checkpoint_data)
-        .where(
-            PipelineRun.pipeline_id == pipeline_id,
-            PipelineRun.checkpoint_data.is_not(None),
-            since_move(pipeline.moved_at),
-        )
-        .order_by(PipelineRun.queued_at.desc(), PipelineRun.id.desc())
-        .limit(1)
-    )
+    checkpoint = session.scalar(latest_checkpoint(pipeline_id, pipeline.moved_at))
     return (checkpoint or {}).get("discovery")

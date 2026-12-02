@@ -80,8 +80,8 @@ class S3Source(FolderSource):
     }
     read_schema = folder_read_schema()
 
-    def __init__(self) -> None:
-        super().__init__()
+    def __init__(self, **settings) -> None:
+        super().__init__(**settings)
         self._region: str = ""
 
     def connect(self, config: dict) -> None:

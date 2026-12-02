@@ -3,13 +3,14 @@ from datetime import datetime
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
-from ferryman.checkpoints import since_move
+from ferryman.checkpoints import holds_checkpoint
 from ferryman.db.models.alert import AlertDelivery
 from ferryman.db.models.audit import AuditEvent
 from ferryman.db.models.job import Job, JobRun, SqlStepRun
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.enums import TERMINAL_JOB_RUN_STATUSES, TERMINAL_RUN_STATUSES, JobRunStatus
+from ferryman.latest import latest_of_each
 from ferryman.run_limits import holding
 
 PURGE_BATCH = 1000
@@ -25,20 +26,11 @@ def _protected_runs():
     # every old run whether a newer one existed hashed the whole table per batch (25 s and
     # more a batch at 3 million runs).
     def newest(*also):
-        return (
-            sa.select(PipelineRun.id)
-            .where(PipelineRun.pipeline_id == Pipeline.id, *also)
-            .order_by(PipelineRun.queued_at.desc(), PipelineRun.id.desc())
-            .limit(1)
-            .correlate(Pipeline)
-            .scalar_subquery()
-        )
+        return latest_of_each(PipelineRun, PipelineRun.pipeline_id, Pipeline, *also)
 
     return sa.union_all(
         sa.select(newest().label("id")).select_from(Pipeline),
-        sa.select(
-            newest(PipelineRun.checkpoint_data.is_not(None), since_move(Pipeline.moved_at)).label("id")
-        ).select_from(Pipeline),
+        sa.select(newest(*holds_checkpoint(Pipeline.moved_at)).label("id")).select_from(Pipeline),
     ).subquery()
 
 
@@ -71,14 +63,7 @@ def purge_job_runs(session: Session, cutoff: datetime, limit: int = PURGE_BATCH)
     # A job's old runs, with the attempts at their SQL steps. Kept whatever their age: each job's
     # latest run, which its schedule and "Last run" read, and one a pipeline's run still names as
     # the job run it was a step of, which goes once purge_runs has taken that run.
-    newest = (
-        sa.select(JobRun.id)
-        .where(JobRun.job_id == Job.id)
-        .order_by(JobRun.queued_at.desc(), JobRun.id.desc())
-        .limit(1)
-        .correlate(Job)
-        .scalar_subquery()
-    )
+    newest = latest_of_each(JobRun, JobRun.job_id, Job)
     latest = sa.select(newest.label("id")).select_from(Job).subquery()
     ids = session.scalars(
         sa.select(JobRun.id)

@@ -286,7 +286,8 @@ class DeltaDestination(BaseDestination):
     namespace_separator = "/"
     store_name: str
 
-    def __init__(self) -> None:
+    def __init__(self, **settings) -> None:
+        super().__init__(**settings)
         self._service: FileStore = cast(FileStore, None)  # set by connect()
         self._container: str | None = None
         self._stages: dict[str, _Stage] = {}

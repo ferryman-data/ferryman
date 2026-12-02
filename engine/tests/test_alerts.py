@@ -293,8 +293,8 @@ def test_the_executor_raises_the_alert_with_the_failed_status(session, tenant, m
     fake_dst = fake_destination()
     fake_dst.merge_to_final.side_effect = RuntimeError("merge blew up")
     registry = MagicMock()
-    registry.get_source.return_value = _make_fake_source()
-    registry.get_destination.return_value = fake_dst
+    registry.source_type.return_value = registry.get_source.return_value = _make_fake_source()
+    registry.destination_type.return_value = registry.get_destination.return_value = fake_dst
     mocker.patch("ferryman.worker.executor.log")
 
     RunExecutor(session=session, registry=registry, worker_id="batch-worker-0").execute(run.id)

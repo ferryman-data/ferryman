@@ -5,6 +5,7 @@ from sqlalchemy.exc import IntegrityError
 
 from ferryman import cloud
 from ferryman.api.connection_access import check_access_teams, in_a_team, team_options
+from ferryman.api.lookup import get_in_tenant
 from ferryman.api.principal import API_KEY, Principal
 from ferryman.db.models.cloud_credential import CloudCredential
 from ferryman.db.models.connection import Connection
@@ -13,10 +14,7 @@ from ferryman.errors import CloudError
 
 
 def _credential(db, tenant_id, credential_id) -> CloudCredential:
-    row = db.get(CloudCredential, credential_id)
-    if row is None or row.tenant_id != tenant_id:
-        raise HTTPException(status_code=404, detail="Cloud credential not found")
-    return row
+    return get_in_tenant(db, CloudCredential, credential_id, tenant_id, "Cloud credential")
 
 
 def _checked_settings(provider: str, settings: dict) -> dict:

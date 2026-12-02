@@ -15,17 +15,16 @@ from sqlalchemy.orm import Session
 
 from ferryman import data_loss
 from ferryman.alerts import record_run_finished
-from ferryman.checkpoints import since_move
-from ferryman.connectors.base import ServerText
+from ferryman.checkpoints import latest_checkpoint
+from ferryman.connectors.base import ChangeRead, IncrementalRead, Read, SchemaChanges, ServerText, WriteResult
 from ferryman.connectors.registry import ConnectorRegistry
 from ferryman.connectors.validation import (
-    apply_curated_columns,
     apply_namespace,
-    apply_read_options,
-    apply_target_options,
     check_column_names,
+    checked_read_options,
     chosen_columns,
     effective_target,
+    make_destination,
     validate_capabilities,
     validate_chosen_columns,
     validate_connector_config,
@@ -48,6 +47,7 @@ from ferryman.enums import (
     WriteMode,
 )
 from ferryman.errors import PipelineConfigError
+from ferryman.latest import latest
 from ferryman.logs import bind_log_context, log_context
 from ferryman.ops import Progress
 from ferryman.records import Record
@@ -144,34 +144,66 @@ def _copied(schema, columns: list[str] | None):
     )
 
 
-def _full_read(pipeline: Pipeline, state: dict | None) -> dict | None:
-    # The read state of a restart from the beginning: no watermark, no change position (a new
-    # snapshot). A full load reads in full already. Uncapped: the refill it serves is cleared by
-    # the merge, which must have every row.
-    if pipeline.read_strategy in CHANGE_READS:
-        return {**cast(dict, state), "lsn": None, "checkpoint": None}
-    if pipeline.read_strategy == ReadStrategy.INCREMENTAL:
-        kept = {k: v for k, v in cast(dict, state).items() if k not in _CAPPED and k != "discovery"}
-        return kept | {"cursor_value": None}
-    return state
+def _full_read(pipeline: Pipeline, read: Read | None) -> Read | None:
+    # The read of a restart from the beginning: no watermark, no change position (a new
+    # snapshot). A full load reads in full already. Uncapped, and without the source's own early
+    # end or the place it found its files at: the refill it serves is cleared by the merge, which
+    # must have every row.
+    if isinstance(read, ChangeRead):
+        return dataclasses.replace(read, lsn=None, checkpoint=None)
+    if isinstance(read, IncrementalRead):
+        return IncrementalRead(cursor_column=read.cursor_column, cursor_value=None, inclusive=read.inclusive)
+    return read
 
 
-def _backfill(pipeline: Pipeline, run, state: dict | None, resume, rows: int) -> dict | None:
+def _backfill(pipeline: Pipeline, run, read: Read | None, resume, rows: int) -> dict | None:
     # The pass a capped run is part of, as the pipeline shows it: rows read so far and when it
     # began. A run that carried on adds to it; one that didn't (a first run, a restart, a new
     # cursor or key) starts it; one that read to the end ends it.
     if resume is None:
         return None
-    prior = pipeline.backfill if state and "resume" in state else None
+    prior = pipeline.backfill if isinstance(read, IncrementalRead) and read.resume is not None else None
     if prior:
         return {"rows": prior.get("rows", 0) + rows, "since": prior.get("since")}
     started = run.queued_at or datetime.now(timezone.utc)
     return {"rows": rows, "since": started.isoformat()}
 
 
-# The read state of a capped run (Pipeline.max_rows_per_run): the cap, the key the read is
-# ordered by after the cursor, and where the last run stopped.
-_CAPPED = ("row_limit", "key_columns", "resume", "partial_watermark", "parts", "rewrites")
+@dataclasses.dataclass
+class _Work:
+    # One execution of a run, as its stages hand it on: what the worker claimed, then what each
+    # stage made for the ones after it.
+    run_id: uuid.UUID
+    token: uuid.UUID
+    run: PipelineRun
+    # The detached copy the whole run reads; None when the pipeline is gone.
+    pipeline: Pipeline | None
+    started: float
+    # The connectors a timed-out run's calls are canceled on, once they exist: the heartbeat
+    # holds this list.
+    connectors: list
+    heartbeat: ClaimHeartbeat | None = None
+    source: Any = None
+    destination: Any = None
+    read: Read | None = None
+    staging_table: str = ""
+    target_table: str = ""
+    # The columns the pipeline chose to copy (#210), None for every one, and what the
+    # destination made of its table for them.
+    keep: list[str] | None = None
+    prepared: SchemaChanges = dataclasses.field(default_factory=SchemaChanges)
+    records_extracted: int = 0
+    # Where a capped read, or one its source ended early, stopped; None when it read to the end.
+    resume: dict | None = None
+    watermark: dict | None = None
+    # Whether this execution recorded the run's terminal status, and how it ended, for the
+    # metrics and the log; None while it has not ended.
+    finished: bool = False
+    outcome: str | None = None
+
+    @property
+    def cursor_column(self) -> str | None:
+        return self.read.cursor_column if isinstance(self.read, IncrementalRead) else None
 
 
 class RunExecutor:
@@ -238,363 +270,28 @@ class RunExecutor:
             # A copy outside the session, so the commits below can't expire it: the run
             # validates, stages and applies under one config even if an edit commits mid-run.
             pipeline = Pipeline(**{c.key: getattr(pipeline, c.key) for c in sa.inspect(Pipeline).column_attrs})
-        source = None
-        destination = None
-        finished = False
-        outcome = None
-        started = time_module.monotonic()
-        heartbeat = None
-        # The connectors a timed-out run's calls are canceled on, once they exist.
-        connectors: list = []
-        limit = (pipeline.run_timeout_seconds if pipeline is not None else None) or self._run_timeout
-        if self._heartbeat_interval:
-            # The worker's loop is blocked in this call for the whole run, so the heartbeat
-            # thread is what tells the liveness probe the worker is still going, and what
-            # enforces the time limit.
-            heartbeat = ClaimHeartbeat(
-                cast(sa.Engine, self._session.get_bind()),
-                run_id,
-                token,
-                self._heartbeat_interval,
-                on_beat=self._progress.beat if self._progress else None,
-                deadline=started + limit if limit else None,
-                timeout_message=(
-                    f"The run exceeded its time limit of {_duration(limit)} and was stopped." if limit else ""
-                ),
-                on_timeout=lambda: _cancel_calls(connectors),
-                on_lost=lambda: _cancel_calls(connectors),
-                release_hold_seconds=self._release_hold,
-            )
-            heartbeat.start()
+        work = _Work(run_id, token, run, pipeline, started=time_module.monotonic(), connectors=[])
+        work.heartbeat = self._start_heartbeat(work)
 
         try:
-            if pipeline is None:
-                raise PipelineConfigError(f"Pipeline {run.pipeline_id} not found for run {run_id}")
-            # DISABLED is a hard stop (a delete relies on it to keep new work out), but a run
-            # queued before the disable is still claimed. Paused stops the schedule: a run the
-            # scheduler queued is canceled, as the pause cancels those already queued (#127), and
-            # this one was queued by a scheduler that read the pipeline before the pause
-            # committed. A manual run still runs while paused.
-            if pipeline.status == PipelineStatus.DISABLED:
-                raise _PipelineDisabled("The pipeline was disabled before this run started.")
-            if pipeline.status == PipelineStatus.PAUSED and (
-                run.scheduled_for is not None or run.job_run_id is not None
-            ):
-                raise _PipelineDisabled("The pipeline was paused before this run started.", CancelCause.PAUSE)
-            source_cfg = self._session.get(Connection, pipeline.source_config_id)
-            dest_cfg = self._session.get(Connection, pipeline.destination_config_id)
-            if source_cfg is None or dest_cfg is None:
-                raise PipelineConfigError(f"Source or destination config missing for pipeline {pipeline.id}")
-            for cfg, role in ((source_cfg, "source"), (dest_cfg, "destination")):
-                if role not in cfg.roles:
-                    raise PipelineConfigError(f"Connection '{cfg.name}' is no longer a {role}")
-
-            source = self._registry.get_source(source_cfg.connector)
-            destination = self._registry.get_destination(dest_cfg.connector)
-            connectors.extend([source, destination])
-            validate_capabilities(pipeline, source, destination)
-            validate_row_cap(pipeline, source)
-            validate_chosen_columns(pipeline.read_config, pipeline.read_strategy, pipeline.primary_key_columns)
-            apply_target_options(destination, pipeline.target_config)
-            apply_curated_columns(destination, pipeline, run_id)
-            apply_read_options(source, pipeline.read_config)
-            target = pipeline.target_config or {}
-            # Resolve all config-level state before touching external systems, so a
-            # misconfiguration fails fast without opening connections or creating tables.
-            state, cursor_column, prior_cursor_value = self._build_extract_state(pipeline, run_id, source)
-            staging_table = staging_table_name(pipeline.id)
-
-            resolved_source = resolve_connection(
-                source_cfg.config,
-                source_cfg.cloud_credential_id,
-                self._secret_resolver,
-                self._session,
-                connector=source,
-                tenant_id=source_cfg.tenant_id,
-            )
-            resolved_dest = resolve_connection(
-                dest_cfg.config,
-                dest_cfg.cloud_credential_id,
-                self._secret_resolver,
-                self._session,
-                connector=destination,
-                tenant_id=dest_cfg.tenant_id,
-            )
-            resolved_source = apply_namespace(source, resolved_source, (pipeline.read_config or {}).get("namespace"))
-            resolved_dest = apply_namespace(destination, resolved_dest, target.get("namespace"))
-            _, target_table = effective_target(destination, resolved_dest, pipeline.target_config, pipeline.stream)
-            validate_connector_config(source, resolved_source)
-            validate_connector_config(destination, resolved_dest)
-            source.connect(resolved_source)
-            destination.connect(resolved_dest)
-            self._require_namespace(destination, resolved_dest)
-
-            # Where the last run found what changed (a folder's place in the change feed), which
-            # discover already needs.
-            source.discovery_position = (state or {}).get("discovery")
-            schema = source.discover(pipeline.stream)
-            validate_source_stream(pipeline, source, schema)
-            # Only the chosen columns are staged, so the destination writes no other (#210): a
-            # column left out keeps the values it has, and a row inserted from now on has none.
-            keep = chosen_columns(pipeline.read_config)
-            copied = _copied(schema, keep)
-            source.copied_columns = list(copied.columns) if keep is not None else None
-            check_column_names(destination, copied.columns)
-            prepared = destination.prepare_staging_table(
-                staging_table,
-                target_table,
-                copied,
-                pipeline.primary_key_columns,
-                type_change=pipeline.type_change,
-            )
-            # A column left out is still the source's: not one it no longer has.
-            # The destination's names: under Snowflake's upper snake case, unitPrice is UNIT_PRICE there.
-            written_as = {destination.column_name(c) for c in schema.columns}
-            gone = [c for c in prepared.not_in_source if c not in written_as]
-            if prepared.refill:
-                # A rebuilt column is NULL in the rows that existed before its type changed:
-                # this run reads the source in full, as a restart from the beginning would,
-                # and the merge fills it. Nothing has been read yet.
-                state, prior_cursor_value = _full_read(pipeline, state), None
-                source.discovery_position = None
-            # What the destination holds less of (#264) that nobody accepted: kept on the pipeline,
-            # whose page asks for it to be acknowledged. The run writes as it always has. Read from
-            # the row, locked until the RUNNING commit below, never from the run's copy: an
-            # acknowledgement saved since the run began (which locks the row too) would otherwise
-            # be written back as unacknowledged.
-            accepted, waiting = self._session.execute(
-                sa.select(Pipeline.data_loss_acknowledged, Pipeline.data_loss_unacknowledged)
-                .where(Pipeline.id == pipeline.id)
-                .with_for_update()
-            ).one()
-            losses = data_loss.unacknowledged(
-                data_loss.found(destination, copied.columns, pipeline.primary_key_columns, prepared.data_loss),
-                accepted,
-            )
-            if not data_loss.same(losses, waiting):
-                self._session.execute(
-                    sa.update(Pipeline)
-                    .where(Pipeline.id == pipeline.id)
-                    .values(data_loss_unacknowledged=losses or None)
-                    .execution_options(synchronize_session=False)
-                )
-            known_missing = set(pipeline.columns_not_in_source or [])
-            schema_changes = list(prepared.changes) + [
-                {"column": c, "change": "no_longer_in_source"} for c in gone if c not in known_missing
-            ]
-            if set(gone) != known_missing:
-                # Committed with the run's RUNNING status below, and rolled back with it if the
-                # claim was lost.
-                self._session.execute(
-                    sa.update(Pipeline)
-                    .where(Pipeline.id == pipeline.id)
-                    .values(columns_not_in_source=gone or None)
-                    .execution_options(synchronize_session=False)
-                )
-            # Ferryman's own columns the table keeps and the pipeline no longer writes (#451), for its
-            # page: committed the same way.
-            if set(prepared.not_written) != set(pipeline.columns_not_written or []):
-                self._session.execute(
-                    sa.update(Pipeline)
-                    .where(Pipeline.id == pipeline.id)
-                    .values(columns_not_written=sorted(prepared.not_written) or None)
-                    .execution_options(synchronize_session=False)
-                )
-            self._housekeep(
-                "stale staging tables",
-                lambda: destination.cleanup_stale_staging_tables(self._get_active_pipeline_ids()),
-            )
-            self._housekeep(
-                "stale replication slots",
-                lambda: source.drop_slots(unused_slots(self._session)),
-            )
-
-            self._set_run(
-                run_id,
-                token,
-                status=RunStatus.RUNNING,
-                started_at=datetime.now(timezone.utc),
-                records_extracted=0,
-                schema_changes=schema_changes or None,
-            )
-
-            records_extracted = 0
-            batch: list[Record] = []
-            pk_cols = pipeline.primary_key_columns
-            max_cursor = None
-
-            kept = set(keep) if keep is not None else None
-            for raw_record in source.extract(pipeline.stream, state):
-                if kept is not None:
-                    raw_record = dataclasses.replace(
-                        raw_record, data={k: v for k, v in raw_record.data.items() if k in kept}
-                    )
-                # Per record, not per batch: both are flag reads, and a source that trickles
-                # rows would otherwise keep a revoked or stopping run going until a batch fills.
-                if heartbeat is not None and heartbeat.lost:
-                    raise _ClaimLost(run_id)
-                self._stop_if_shutting_down()
-                if cursor_column is not None:
-                    value = raw_record.data.get(cursor_column)
-                    # ServerText (e.g. an infinite timestamp) would freeze the watermark past
-                    # every later row; it compares past any finite one, so the row is simply
-                    # re-read each run.
-                    if (
-                        value is not None
-                        and not isinstance(value, ServerText)
-                        and (max_cursor is None or value > max_cursor)
-                    ):
-                        max_cursor = value
-                batch.append(raw_record)
-                records_extracted += 1
-
-                if len(batch) >= self._batch_size:
-                    destination.write_staging(staging_table, iter(batch))
-                    batch = []
-                    self._set_run(run_id, token, records_extracted=records_extracted)
-
-            if batch:
-                destination.write_staging(staging_table, iter(batch))
-            # A capped read that stopped at its cap, or a source that ended its read early by a
-            # rule of its own, says where; the next run carries on there.
-            resume = source.resume_position() if state and (state.get("row_limit") or state.get("parts")) else None
-
-            stats = source.source_stats()
-            self._set_run(
-                run_id,
-                token,
-                status=RunStatus.STAGED,
-                staged_at=datetime.now(timezone.utc),
-                records_extracted=records_extracted,
-                source_stats=stats if isinstance(stats, dict) and stats else None,
-            )
-            watermark = None
-            if pipeline.read_strategy not in CHANGE_READS and cursor_column is not None:
-                watermark = {
-                    "cursor_column": cursor_column,
-                    "cursor_value": (_serialize_cursor(max_cursor) if max_cursor is not None else prior_cursor_value),
-                }
-                if resume is not None:
-                    watermark["resume"] = {
-                        "cursor": _serialize_cursor(resume["cursor"]),
-                        "key": [_serialize_cursor(v) for v in resume["key"]],
-                    }
-                    watermark["key_columns"] = state["key_columns"]
-                discovery = source.discovery_checkpoint()
-                if discovery is not None:
-                    watermark["discovery"] = discovery
-                # Checked before the merge: failing at the SUCCEEDED commit left the data
-                # written but no watermark, so every retry reloaded the table and failed.
-                try:
-                    json.dumps(watermark)
-                except TypeError:
-                    raise PipelineConfigError(
-                        f"cursor column {cursor_column!r} holds {type(max_cursor).__name__} "
-                        f"values, which can't be stored as a watermark; use a date/time, "
-                        f"numeric, uuid or text column"
-                    )
-
-            # The last point a stop can hand the run back; a merge already under way is
-            # left to finish within the container's stop grace period.
-            self._stop_if_shutting_down()
-            self._set_run(run_id, token, status=RunStatus.MERGING)
-
-            if pipeline.read_strategy in CHANGE_READS:
-                result = destination.apply_changes(
-                    staging_table,
-                    target_table,
-                    pk_cols,
-                    pipeline.delete_strategy,
-                    full_snapshot=source.extracted_full_snapshot(),
-                    refill=prepared.refill,
-                )
-            else:
-                result = destination.merge_to_final(
-                    staging_table=staging_table,
-                    stream=target_table,
-                    primary_key_columns=pk_cols,
-                    write_mode=pipeline.write_mode,
-                    delete_strategy=pipeline.delete_strategy,
-                    refill=prepared.refill,
-                )
-
-            # A count a driver reports as negative is "unknown" (-1), which is None here: stored
-            # as it came, it was subtracted from the totals the API sums.
-            changed = {
-                kind: count if count is None or count >= 0 else None
-                for kind in ("inserted", "updated", "deleted")
-                for count in (getattr(result, f"records_{kind}"),)
-            }
-            succeeded: dict[str, Any] = {
-                "status": RunStatus.SUCCEEDED,
-                "completed_at": datetime.now(timezone.utc),
-                "records_written": result.records_written,
-                "records_skipped": result.records_skipped,
-                **{f"records_{kind}": changed[kind] for kind in changed},
-            }
-            if pipeline.read_strategy in CHANGE_READS:
-                cp = source.checkpoint()
-                if cp is not None:
-                    succeeded["checkpoint_data"] = cp
-            elif watermark is not None:
-                succeeded["checkpoint_data"] = watermark
-            if "checkpoint_data" in succeeded:
-                succeeded["checkpoint_data"] = self._keep_one_discovery(
-                    pipeline.id, run_id, run.queued_at, succeeded["checkpoint_data"]
-                )
-            backfill = _backfill(pipeline, run, state, resume, records_extracted)
-            if backfill != pipeline.backfill:
-                # Committed with SUCCEEDED, as the checkpoint holding the position is.
-                self._session.execute(
-                    sa.update(Pipeline)
-                    .where(Pipeline.id == pipeline.id)
-                    .values(backfill=backfill)
-                    .execution_options(synchronize_session=False)
-                )
-            if pipeline.restart_id is not None:
-                # Committed with SUCCEEDED by _set_run, and rolled back with it if the claim was
-                # lost; guarded on the id, so a restart set again during this run stays.
-                self._session.execute(
-                    sa.update(Pipeline)
-                    .where(Pipeline.id == pipeline.id, Pipeline.restart_id == pipeline.restart_id)
-                    .values(restart_from=None, restart_id=None)
-                    .execution_options(synchronize_session=False)
-                )
-            self._set_run(run_id, token, **succeeded)
-            finished = True
-            outcome = "succeeded"
-            # The run is recorded: nothing from here on may fail it.
-            try:
-                ROWS.labels("extracted").inc(records_extracted)
-                for kind, count in changed.items():
-                    if count is not None:
-                        ROWS.labels(kind).inc(count)
-            except Exception:
-                log.warning("Run %s: could not count its rows", run_id, exc_info=True)
-            # Nothing reads staging once the apply has committed (a retry re-extracts into a
-            # new one). Left until another pipeline's run in the schema dropped it, a pipeline
-            # alone in its schema kept a second copy of its last load there for good.
-            self._housekeep(
-                "this run's staging table",
-                lambda: destination.drop_staging_table(staging_table),
-            )
+            self._run_stages(work)
 
         except _ClaimLost:
-            outcome = "timed_out" if heartbeat is not None and heartbeat.timed_out else "claim_lost"
+            work.outcome = "timed_out" if work.heartbeat is not None and work.heartbeat.timed_out else "claim_lost"
             self._session.rollback()
 
         except _ShuttingDown:
-            outcome = "handed_back"
+            work.outcome = "handed_back"
             self._hand_back(run_id, token)
 
         except _PipelineDisabled as exc:
-            outcome = "canceled"
-            finished = self._finish(run_id, token, RunStatus.CANCELED, str(exc), cancel_cause=exc.cause)
+            work.outcome = "canceled"
+            work.finished = self._finish(run_id, token, RunStatus.CANCELED, str(exc), cancel_cause=exc.cause)
 
         except PipelineConfigError as exc:
-            outcome = "config_error"
+            work.outcome = "config_error"
             log.warning("Run stopped on a configuration error: %s", exc)
-            finished = self._finish(run_id, token, RunStatus.CONFIG_ERROR, traceback.format_exc())
+            work.finished = self._finish(run_id, token, RunStatus.CONFIG_ERROR, traceback.format_exc())
 
         except (KeyboardInterrupt, SystemExit):
             raise
@@ -602,62 +299,434 @@ class RunExecutor:
         # Not only Exception: a Rust panic inside a connector's library (delta-rs) arrives as a
         # BaseException, and one that went by left the run active and ended the worker.
         except BaseException:
-            if heartbeat is not None and heartbeat.timed_out:
+            if work.heartbeat is not None and work.heartbeat.timed_out:
                 # The canceled call raising: the run is already recorded FAILED, and this
                 # finish only finds its claim revoked.
-                outcome = "timed_out"
+                work.outcome = "timed_out"
                 self._session.rollback()
-            elif heartbeat is not None and heartbeat.lost:
+            elif work.heartbeat is not None and work.heartbeat.lost:
                 # The same, for a run canceled or reclaimed while a call was blocked: whoever
                 # took the claim recorded what became of the run.
-                outcome = "claim_lost"
+                work.outcome = "claim_lost"
                 self._session.rollback()
             else:
-                outcome = "failed"
+                work.outcome = "failed"
                 log.exception("Run failed")
-                finished = self._finish(run_id, token, RunStatus.FAILED, traceback.format_exc())
+                work.finished = self._finish(run_id, token, RunStatus.FAILED, traceback.format_exc())
 
         finally:
-            if outcome is not None:
-                elapsed = time_module.monotonic() - started
-                RUNS_FINISHED.labels(outcome).inc()
-                RUN_SECONDS.labels(outcome).observe(elapsed)
-                log.info("Run finished: %s after %.1fs", outcome, elapsed)
-            if heartbeat is not None:
-                heartbeat.stop()
-            closed = True
-            if source is not None:
-                try:
-                    source.close()
-                except Exception:
-                    closed = False
-                    log.warning("Run %s: could not close the source connection", run_id, exc_info=True)
-            if destination is not None:
-                try:
-                    destination.close()
-                except Exception:
-                    closed = False
-                    log.warning("Run %s: could not close the destination connection", run_id, exc_info=True)
-            try:
-                self._session.rollback()
-                # Only a recorded terminal status releases the claim. Without one the claim
-                # is what lets the sweep find the run; with a lost claim it is someone else's.
-                if finished:
-                    self._delete_claim(run_id, token)
-            except Exception:
-                log.warning(
-                    "Run %s: could not release the claim; it stays until the stale-claim sweep",
-                    run_id,
-                    exc_info=True,
+            self._wind_up(work)
+
+    def _run_stages(self, work: _Work) -> None:
+        # A run's stages, in order (QUEUED and CLAIMED are the scheduler's and the worker's): each
+        # takes what the ones before it left on `work`. Whatever one raises is _execute's to
+        # record.
+        pipeline = self._check_it_may_start(work)
+        source_cfg, dest_cfg = self._make_connectors(work, pipeline)
+        self._connect(work, pipeline, source_cfg, dest_cfg)
+        self._prepare(work, pipeline)
+        self._extract(work, pipeline)
+        result = self._merge(work, pipeline)
+        changed = self._succeed(work, pipeline, result)
+        self._after_success(work, changed)
+
+    def _start_heartbeat(self, work: _Work) -> ClaimHeartbeat | None:
+        if not self._heartbeat_interval:
+            return None
+        limit = (work.pipeline.run_timeout_seconds if work.pipeline is not None else None) or self._run_timeout
+        connectors = work.connectors
+        # The worker's loop is blocked in this call for the whole run, so the heartbeat
+        # thread is what tells the liveness probe the worker is still going, and what
+        # enforces the time limit.
+        heartbeat = ClaimHeartbeat(
+            cast(sa.Engine, self._session.get_bind()),
+            work.run_id,
+            work.token,
+            self._heartbeat_interval,
+            on_beat=self._progress.beat if self._progress else None,
+            deadline=work.started + limit if limit else None,
+            timeout_message=(
+                f"The run exceeded its time limit of {_duration(limit)} and was stopped." if limit else ""
+            ),
+            on_timeout=lambda: _cancel_calls(connectors),
+            on_lost=lambda: _cancel_calls(connectors),
+            release_hold_seconds=self._release_hold,
+        )
+        heartbeat.start()
+        return heartbeat
+
+    def _check_it_may_start(self, work: _Work) -> Pipeline:
+        pipeline, run = work.pipeline, work.run
+        if pipeline is None:
+            raise PipelineConfigError(f"Pipeline {run.pipeline_id} not found for run {work.run_id}")
+        # DISABLED is a hard stop (a delete relies on it to keep new work out), but a run
+        # queued before the disable is still claimed. Paused stops the schedule: a run the
+        # scheduler queued is canceled, as the pause cancels those already queued (#127), and
+        # this one was queued by a scheduler that read the pipeline before the pause
+        # committed. A manual run still runs while paused.
+        if pipeline.status == PipelineStatus.DISABLED:
+            raise _PipelineDisabled("The pipeline was disabled before this run started.")
+        if pipeline.status == PipelineStatus.PAUSED and (run.scheduled_for is not None or run.job_run_id is not None):
+            raise _PipelineDisabled("The pipeline was paused before this run started.", CancelCause.PAUSE)
+        return pipeline
+
+    def _make_connectors(self, work: _Work, pipeline: Pipeline) -> tuple[Connection, Connection]:
+        # Every check of the pipeline's own settings, then the two connectors, each made with the
+        # settings it is given: all of it before anything is connected to, so a misconfiguration
+        # fails fast without opening connections or creating tables.
+        source_cfg = self._session.get(Connection, pipeline.source_config_id)
+        dest_cfg = self._session.get(Connection, pipeline.destination_config_id)
+        if source_cfg is None or dest_cfg is None:
+            raise PipelineConfigError(f"Source or destination config missing for pipeline {pipeline.id}")
+        for cfg, role in ((source_cfg, "source"), (dest_cfg, "destination")):
+            if role not in cfg.roles:
+                raise PipelineConfigError(f"Connection '{cfg.name}' is no longer a {role}")
+
+        source_type = self._registry.source_type(source_cfg.connector)
+        destination_type = self._registry.destination_type(dest_cfg.connector)
+        validate_capabilities(pipeline, source_type, destination_type)
+        validate_row_cap(pipeline, source_type)
+        validate_chosen_columns(pipeline.read_config, pipeline.read_strategy, pipeline.primary_key_columns)
+        work.destination = make_destination(
+            self._registry, dest_cfg.connector, pipeline.target_config, pipeline, work.run_id
+        )
+        read_options = checked_read_options(source_type, pipeline.read_config)
+        work.read = self._build_read(pipeline, work.run_id, source_type)
+        work.source = self._registry.get_source(
+            source_cfg.connector,
+            read_options=read_options,
+            # Where the last run found what changed (a folder's place in the change feed), which
+            # discover already needs.
+            discovery_position=work.read.discovery if isinstance(work.read, IncrementalRead) else None,
+        )
+        work.connectors.extend([work.source, work.destination])
+        work.staging_table = staging_table_name(pipeline.id)
+        return source_cfg, dest_cfg
+
+    def _connect(self, work: _Work, pipeline: Pipeline, source_cfg: Connection, dest_cfg: Connection) -> None:
+        source, destination = work.source, work.destination
+        target = pipeline.target_config or {}
+        resolved_source = resolve_connection(
+            source_cfg.config,
+            source_cfg.cloud_credential_id,
+            self._secret_resolver,
+            self._session,
+            connector=source,
+            tenant_id=source_cfg.tenant_id,
+        )
+        resolved_dest = resolve_connection(
+            dest_cfg.config,
+            dest_cfg.cloud_credential_id,
+            self._secret_resolver,
+            self._session,
+            connector=destination,
+            tenant_id=dest_cfg.tenant_id,
+        )
+        resolved_source = apply_namespace(source, resolved_source, (pipeline.read_config or {}).get("namespace"))
+        resolved_dest = apply_namespace(destination, resolved_dest, target.get("namespace"))
+        _, work.target_table = effective_target(destination, resolved_dest, pipeline.target_config, pipeline.stream)
+        validate_connector_config(source, resolved_source)
+        validate_connector_config(destination, resolved_dest)
+        source.connect(resolved_source)
+        destination.connect(resolved_dest)
+        self._require_namespace(destination, resolved_dest)
+
+    def _prepare(self, work: _Work, pipeline: Pipeline) -> None:
+        # The source's columns, the destination's table made ready for them, and what that changed,
+        # committed with the run's RUNNING status.
+        source, destination = work.source, work.destination
+        schema = source.discover(pipeline.stream)
+        validate_source_stream(pipeline, source, schema)
+        # Only the chosen columns are staged, so the destination writes no other (#210): a
+        # column left out keeps the values it has, and a row inserted from now on has none.
+        work.keep = keep = chosen_columns(pipeline.read_config)
+        copied = _copied(schema, keep)
+        source.copied_columns = list(copied.columns) if keep is not None else None
+        check_column_names(destination, copied.columns)
+        work.prepared = prepared = destination.prepare_staging_table(
+            work.staging_table,
+            work.target_table,
+            copied,
+            pipeline.primary_key_columns,
+            type_change=pipeline.type_change,
+        )
+        # A column left out is still the source's: not one it no longer has.
+        # The destination's names: under Snowflake's upper snake case, unitPrice is UNIT_PRICE there.
+        written_as = {destination.column_name(c) for c in schema.columns}
+        gone = [c for c in prepared.not_in_source if c not in written_as]
+        if prepared.refill:
+            # A rebuilt column is NULL in the rows that existed before its type changed:
+            # this run reads the source in full, as a restart from the beginning would,
+            # and the merge fills it. Nothing has been read yet.
+            work.read = _full_read(pipeline, work.read)
+            source.discovery_position = None
+        # What the destination holds less of (#264) that nobody accepted: kept on the pipeline,
+        # whose page asks for it to be acknowledged. The run writes as it always has. Read from
+        # the row, locked until the RUNNING commit below, never from the run's copy: an
+        # acknowledgement saved since the run began (which locks the row too) would otherwise
+        # be written back as unacknowledged.
+        accepted, waiting = self._session.execute(
+            sa.select(Pipeline.data_loss_acknowledged, Pipeline.data_loss_unacknowledged)
+            .where(Pipeline.id == pipeline.id)
+            .with_for_update()
+        ).one()
+        losses = data_loss.unacknowledged(
+            data_loss.found(destination, copied.columns, pipeline.primary_key_columns, prepared.data_loss),
+            accepted,
+        )
+        if not data_loss.same(losses, waiting):
+            self._set_pipeline(pipeline, data_loss_unacknowledged=losses or None)
+        known_missing = set(pipeline.columns_not_in_source or [])
+        schema_changes = list(prepared.changes) + [
+            {"column": c, "change": "no_longer_in_source"} for c in gone if c not in known_missing
+        ]
+        if set(gone) != known_missing:
+            # Committed with the run's RUNNING status below, and rolled back with it if the
+            # claim was lost.
+            self._set_pipeline(pipeline, columns_not_in_source=gone or None)
+        # Ferryman's own columns the table keeps and the pipeline no longer writes (#451), for its
+        # page: committed the same way.
+        if set(prepared.not_written) != set(pipeline.columns_not_written or []):
+            self._set_pipeline(pipeline, columns_not_written=sorted(prepared.not_written) or None)
+        self._housekeep(
+            "stale staging tables",
+            lambda: destination.cleanup_stale_staging_tables(self._get_active_pipeline_ids()),
+        )
+        self._housekeep(
+            "stale replication slots",
+            lambda: source.drop_slots(unused_slots(self._session)),
+        )
+
+        self._set_run(
+            work.run_id,
+            work.token,
+            status=RunStatus.RUNNING,
+            started_at=datetime.now(timezone.utc),
+            records_extracted=0,
+            schema_changes=schema_changes or None,
+        )
+
+    def _set_pipeline(self, pipeline: Pipeline, *where, **values) -> None:
+        # A write to the pipeline's row from inside a run: pending until the run's next fenced
+        # write commits it (_set_run), and rolled back with that write if the claim was lost.
+        self._session.execute(
+            sa.update(Pipeline)
+            .where(Pipeline.id == pipeline.id, *where)
+            .values(**values)
+            .execution_options(synchronize_session=False)
+        )
+
+    def _extract(self, work: _Work, pipeline: Pipeline) -> None:
+        # The source's rows into staging, never the final table, then the watermark the run will
+        # save if it succeeds.
+        source, destination, read = work.source, work.destination, work.read
+        run_id, token, heartbeat = work.run_id, work.token, work.heartbeat
+        cursor_column = work.cursor_column
+        records_extracted = 0
+        batch: list[Record] = []
+        max_cursor = None
+
+        kept = set(work.keep) if work.keep is not None else None
+        for raw_record in source.extract(pipeline.stream, read):
+            if kept is not None:
+                raw_record = dataclasses.replace(
+                    raw_record, data={k: v for k, v in raw_record.data.items() if k in kept}
                 )
-            # A run ended from outside this thread (canceled, or expired at its time limit) kept
-            # its place under its connections' limits: only here, with both connectors closed, is
-            # the database let go of. Not for a run this thread ended itself, which was never held
-            # so (a hand-back that found the claim revoked was, and matching the claim's token
-            # makes it nothing for one that wasn't); and not after a close that failed, which may
-            # have left a session open.
-            if not finished and closed:
-                self._give_up_place(run_id, token)
+            # Per record, not per batch: both are flag reads, and a source that trickles
+            # rows would otherwise keep a revoked or stopping run going until a batch fills.
+            if heartbeat is not None and heartbeat.lost:
+                raise _ClaimLost(run_id)
+            self._stop_if_shutting_down()
+            if cursor_column is not None:
+                value = raw_record.data.get(cursor_column)
+                # ServerText (e.g. an infinite timestamp) would freeze the watermark past
+                # every later row; it compares past any finite one, so the row is simply
+                # re-read each run.
+                if (
+                    value is not None
+                    and not isinstance(value, ServerText)
+                    and (max_cursor is None or value > max_cursor)
+                ):
+                    max_cursor = value
+            batch.append(raw_record)
+            records_extracted += 1
+
+            if len(batch) >= self._batch_size:
+                destination.write_staging(work.staging_table, iter(batch))
+                batch = []
+                self._set_run(run_id, token, records_extracted=records_extracted)
+
+        if batch:
+            destination.write_staging(work.staging_table, iter(batch))
+        # A capped read that stopped at its cap, or a source that ended its read early by a
+        # rule of its own, says where; the next run carries on there.
+        in_parts = isinstance(read, IncrementalRead) and bool(read.row_limit or read.parts)
+        work.resume = resume = source.resume_position() if in_parts else None
+        work.records_extracted = records_extracted
+
+        stats = source.source_stats()
+        self._set_run(
+            run_id,
+            token,
+            status=RunStatus.STAGED,
+            staged_at=datetime.now(timezone.utc),
+            records_extracted=records_extracted,
+            source_stats=stats if isinstance(stats, dict) and stats else None,
+        )
+        if pipeline.read_strategy in CHANGE_READS or not isinstance(read, IncrementalRead):
+            return
+        watermark: dict[str, Any] = {
+            "cursor_column": cursor_column,
+            # The read's own watermark when it found no later one: None after a refill.
+            "cursor_value": (_serialize_cursor(max_cursor) if max_cursor is not None else read.cursor_value),
+        }
+        if resume is not None:
+            watermark["resume"] = {
+                "cursor": _serialize_cursor(resume["cursor"]),
+                "key": [_serialize_cursor(v) for v in resume["key"]],
+            }
+            watermark["key_columns"] = read.key_columns
+        discovery = source.discovery_checkpoint()
+        if discovery is not None:
+            watermark["discovery"] = discovery
+        # Checked before the merge: failing at the SUCCEEDED commit left the data
+        # written but no watermark, so every retry reloaded the table and failed.
+        try:
+            json.dumps(watermark)
+        except TypeError:
+            raise PipelineConfigError(
+                f"cursor column {cursor_column!r} holds {type(max_cursor).__name__} "
+                f"values, which can't be stored as a watermark; use a date/time, "
+                f"numeric, uuid or text column"
+            )
+        work.watermark = watermark
+
+    def _merge(self, work: _Work, pipeline: Pipeline) -> WriteResult:
+        # The last point a stop can hand the run back; a merge already under way is
+        # left to finish within the container's stop grace period.
+        self._stop_if_shutting_down()
+        self._set_run(work.run_id, work.token, status=RunStatus.MERGING)
+
+        if pipeline.read_strategy in CHANGE_READS:
+            return work.destination.apply_changes(
+                work.staging_table,
+                work.target_table,
+                pipeline.primary_key_columns,
+                pipeline.delete_strategy,
+                full_snapshot=work.source.extracted_full_snapshot(),
+                refill=work.prepared.refill,
+            )
+        return work.destination.merge_to_final(
+            staging_table=work.staging_table,
+            stream=work.target_table,
+            primary_key_columns=pipeline.primary_key_columns,
+            write_mode=pipeline.write_mode,
+            delete_strategy=pipeline.delete_strategy,
+            refill=work.prepared.refill,
+        )
+
+    def _succeed(self, work: _Work, pipeline: Pipeline, result: WriteResult) -> dict:
+        # The run's SUCCEEDED status and everything that commits with it: its counts, its
+        # checkpoint, the pass it is part of and the restart it clears.
+        run_id = work.run_id
+        # A count a driver reports as negative is "unknown" (-1), which is None here: stored
+        # as it came, it was subtracted from the totals the API sums.
+        changed = {
+            kind: count if count is None or count >= 0 else None
+            for kind in ("inserted", "updated", "deleted")
+            for count in (getattr(result, f"records_{kind}"),)
+        }
+        succeeded: dict[str, Any] = {
+            "status": RunStatus.SUCCEEDED,
+            "completed_at": datetime.now(timezone.utc),
+            "records_written": result.records_written,
+            "records_skipped": result.records_skipped,
+            **{f"records_{kind}": changed[kind] for kind in changed},
+        }
+        if pipeline.read_strategy in CHANGE_READS:
+            cp = work.source.checkpoint()
+            if cp is not None:
+                succeeded["checkpoint_data"] = cp
+        elif work.watermark is not None:
+            succeeded["checkpoint_data"] = work.watermark
+        if "checkpoint_data" in succeeded:
+            succeeded["checkpoint_data"] = self._keep_one_discovery(
+                pipeline.id, run_id, work.run.queued_at, succeeded["checkpoint_data"]
+            )
+        backfill = _backfill(pipeline, work.run, work.read, work.resume, work.records_extracted)
+        if backfill != pipeline.backfill:
+            # Committed with SUCCEEDED, as the checkpoint holding the position is.
+            self._set_pipeline(pipeline, backfill=backfill)
+        if pipeline.restart_id is not None:
+            # Committed with SUCCEEDED by _set_run, and rolled back with it if the claim was
+            # lost; guarded on the id, so a restart set again during this run stays.
+            self._set_pipeline(pipeline, Pipeline.restart_id == pipeline.restart_id, restart_from=None, restart_id=None)
+        self._set_run(run_id, work.token, **succeeded)
+        work.finished = True
+        work.outcome = "succeeded"
+        return changed
+
+    def _after_success(self, work: _Work, changed: dict) -> None:
+        # The run is recorded: nothing from here on may fail it.
+        try:
+            ROWS.labels("extracted").inc(work.records_extracted)
+            for kind, count in changed.items():
+                if count is not None:
+                    ROWS.labels(kind).inc(count)
+        except Exception:
+            log.warning("Run %s: could not count its rows", work.run_id, exc_info=True)
+        # Nothing reads staging once the apply has committed (a retry re-extracts into a
+        # new one). Left until another pipeline's run in the schema dropped it, a pipeline
+        # alone in its schema kept a second copy of its last load there for good.
+        self._housekeep(
+            "this run's staging table",
+            lambda: work.destination.drop_staging_table(work.staging_table),
+        )
+
+    def _wind_up(self, work: _Work) -> None:
+        # However the run ended: count it, stop the heartbeat, close both connectors, and let go
+        # of the claim or of the run's place.
+        run_id, token = work.run_id, work.token
+        if work.outcome is not None:
+            elapsed = time_module.monotonic() - work.started
+            RUNS_FINISHED.labels(work.outcome).inc()
+            RUN_SECONDS.labels(work.outcome).observe(elapsed)
+            log.info("Run finished: %s after %.1fs", work.outcome, elapsed)
+        if work.heartbeat is not None:
+            work.heartbeat.stop()
+        closed = True
+        if work.source is not None:
+            try:
+                work.source.close()
+            except Exception:
+                closed = False
+                log.warning("Run %s: could not close the source connection", run_id, exc_info=True)
+        if work.destination is not None:
+            try:
+                work.destination.close()
+            except Exception:
+                closed = False
+                log.warning("Run %s: could not close the destination connection", run_id, exc_info=True)
+        try:
+            self._session.rollback()
+            # Only a recorded terminal status releases the claim. Without one the claim
+            # is what lets the sweep find the run; with a lost claim it is someone else's.
+            if work.finished:
+                self._delete_claim(run_id, token)
+        except Exception:
+            log.warning(
+                "Run %s: could not release the claim; it stays until the stale-claim sweep",
+                run_id,
+                exc_info=True,
+            )
+        # A run ended from outside this thread (canceled, or expired at its time limit) kept
+        # its place under its connections' limits: only here, with both connectors closed, is
+        # the database let go of. Not for a run this thread ended itself, which was never held
+        # so (a hand-back that found the claim revoked was, and matching the claim's token
+        # makes it nothing for one that wasn't); and not after a close that failed, which may
+        # have left a session open.
+        if not work.finished and closed:
+            self._give_up_place(run_id, token)
 
     def _give_up_place(self, run_id: uuid.UUID, token: uuid.UUID | None) -> None:
         if token is None:
@@ -773,7 +842,9 @@ class RunExecutor:
         )
         return False
 
-    def _build_extract_state(self, pipeline: Pipeline, run_id: uuid.UUID, source):
+    def _build_read(self, pipeline: Pipeline, run_id: uuid.UUID, source) -> Read | None:
+        # How this run reads its source: a change read from the last position, an INCREMENTAL read
+        # from the last watermark, or None, a full read. source: the connector's class.
         # A restart set from the UI takes the place of the stored checkpoint until a run succeeds.
         restart = pipeline.restart_from
         rewind = restart is not None and restart.get("from") == "run"
@@ -787,17 +858,16 @@ class RunExecutor:
             # whole checkpoint goes too, for a source whose position isn't an LSN (a Delta table's
             # version, SQL Server's change tracking version).
             prior = None if restart is not None else self._load_checkpoint(pipeline, run_id)
-            state = {
-                "slot": f"dr_slot_{pipeline.id.hex}",
-                "lsn": prior.get("lsn") if prior else None,
-                "table": pipeline.stream,
-                "checkpoint": prior,
-                "key_columns": list(pipeline.primary_key_columns),
-            }
-            return state, None, None
+            return ChangeRead(
+                slot=f"dr_slot_{pipeline.id.hex}",
+                lsn=prior.get("lsn") if prior else None,
+                table=pipeline.stream,
+                checkpoint=prior,
+                key_columns=list(pipeline.primary_key_columns),
+            )
 
         if pipeline.read_strategy != ReadStrategy.INCREMENTAL:
-            return None, None, None
+            return None
 
         cursor_column = (pipeline.read_config or {}).get("cursor_column")
         if not cursor_column:
@@ -822,31 +892,21 @@ class RunExecutor:
             )
         else:
             prior_value = restart.get("cursor_value")
-        state = {
-            "cursor_column": cursor_column,
-            "cursor_value": prior_value,
-            "inclusive": pipeline.write_mode != WriteMode.APPEND,
-        }
+        # The source may end the read early by a rule of its own (BaseSource.reads_in_parts).
         parts = bool(source.reads_in_parts)
-        if pipeline.max_rows_per_run:
-            state["row_limit"] = pipeline.max_rows_per_run
-        if parts:
-            # The source may end the read early by a rule of its own (BaseSource.reads_in_parts).
-            state["parts"] = True
-            # Whether a row read again replaces the one written: a source that ends a read inside
-            # something it reads again whole (a folder's file) may only then.
-            state["rewrites"] = pipeline.write_mode != WriteMode.APPEND
+        key_columns = None
+        resume = None
         if pipeline.max_rows_per_run or parts:
-            state["key_columns"] = list(pipeline.primary_key_columns)
+            key_columns = list(pipeline.primary_key_columns)
             # Carries on only where the last run stopped on this cursor and key: a position on
             # another is no position at all. A restart starts a new pass.
             if (
                 checkpoint
                 and checkpoint.get("resume") is not None
                 and checkpoint.get("cursor_column") == cursor_column
-                and checkpoint.get("key_columns") == state["key_columns"]
+                and checkpoint.get("key_columns") == key_columns
             ):
-                state["resume"] = checkpoint["resume"]
+                resume = checkpoint["resume"]
         # A capped pass that stopped inside a tie left rows at its watermark unread. A read that
         # doesn't carry on from its position (the cap gone, a new key, a restart from that part)
         # reads at the watermark again, whatever the write mode: APPEND's DO NOTHING absorbs the
@@ -857,14 +917,26 @@ class RunExecutor:
             partial = bool(
                 checkpoint and checkpoint.get("resume") is not None and checkpoint.get("cursor_column") == cursor_column
             )
-        if partial and "resume" not in state:
-            state["inclusive"] = True
-            state["partial_watermark"] = True
+        partial_watermark = partial and resume is None
         # Kept only with the watermark it was measured with; a restart starts without one, and the
         # source finds its files as on a first run (a folder is listed).
+        discovery = None
         if checkpoint and checkpoint.get("discovery") is not None and checkpoint.get("cursor_column") == cursor_column:
-            state["discovery"] = checkpoint["discovery"]
-        return state, cursor_column, prior_value
+            discovery = checkpoint["discovery"]
+        return IncrementalRead(
+            cursor_column=cursor_column,
+            cursor_value=prior_value,
+            inclusive=pipeline.write_mode != WriteMode.APPEND or partial_watermark,
+            row_limit=pipeline.max_rows_per_run or None,
+            key_columns=key_columns,
+            resume=resume,
+            partial_watermark=partial_watermark,
+            parts=parts,
+            # Whether a row read again replaces the one written: a source that ends a read inside
+            # something it reads again whole (a folder's file) may only then.
+            rewrites=parts and pipeline.write_mode != WriteMode.APPEND,
+            discovery=discovery,
+        )
 
     def _keep_one_discovery(
         self, pipeline_id: uuid.UUID, run_id: uuid.UUID, queued_at: datetime, checkpoint: dict
@@ -884,10 +956,7 @@ class RunExecutor:
         if self._session.scalar(sa.select(sa.exists().where(*mine, later))):
             return {k: v for k, v in checkpoint.items() if k != "discovery"}
         prior = self._session.execute(
-            sa.select(PipelineRun.id, PipelineRun.checkpoint_data)
-            .where(*mine, PipelineRun.id != run_id)
-            .order_by(PipelineRun.queued_at.desc(), PipelineRun.id.desc())
-            .limit(1)
+            latest(PipelineRun, *mine, PipelineRun.id != run_id, columns=(PipelineRun.id, PipelineRun.checkpoint_data))
         ).first()
         if prior is not None and "discovery" in prior.checkpoint_data:
             self._session.execute(
@@ -899,17 +968,7 @@ class RunExecutor:
         return checkpoint
 
     def _load_checkpoint(self, pipeline: Pipeline, run_id: uuid.UUID) -> dict | None:
-        return self._session.scalar(
-            sa.select(PipelineRun.checkpoint_data)
-            .where(
-                PipelineRun.pipeline_id == pipeline.id,
-                PipelineRun.id != run_id,
-                PipelineRun.checkpoint_data.is_not(None),
-                since_move(pipeline.moved_at),
-            )
-            .order_by(PipelineRun.queued_at.desc(), PipelineRun.id.desc())
-            .limit(1)
-        )
+        return self._session.scalar(latest_checkpoint(pipeline.id, pipeline.moved_at, PipelineRun.id != run_id))
 
     def _delete_claim(self, run_id: uuid.UUID, token: uuid.UUID | None) -> None:
         self._session.execute(

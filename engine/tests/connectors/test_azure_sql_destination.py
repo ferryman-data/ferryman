@@ -17,6 +17,7 @@ from ferryman.connectors.destinations.azure_sql import (
 from ferryman.enums import DeleteStrategy, Operation, TypeChangePolicy, WriteMode
 from ferryman.errors import PipelineConfigError
 from ferryman.records import Record
+from tests.made import made_with
 
 
 @pytest.fixture(autouse=True)
@@ -24,7 +25,7 @@ def _soft_deleting(monkeypatch):
     # These tests were written against tables that have _deleted_at, which a destination now adds
     # only for a pipeline that soft-deletes (#450): every instance here writes it, unless a test
     # sets curated_columns itself. The rule per strategy is in test_destination_contract.py.
-    monkeypatch.setattr(AzureSqlDestination, "curated_columns", frozenset({"_deleted_at"}))
+    made_with(monkeypatch, AzureSqlDestination, curated_columns=frozenset({"_deleted_at"}))
 
 
 STAGING = "_dr_staging_testpipeline"

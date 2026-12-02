@@ -3,6 +3,7 @@ import pytest
 
 from ferryman.connectors.sources.postgres import PostgresSource
 from ferryman.enums import ReadStrategy
+from tests.reads import read_of
 
 
 def _exec(config, sql):
@@ -70,7 +71,7 @@ def _extract_vs(pg_config, state):
     src = PostgresSource()
     src.connect(pg_config)
     try:
-        rows = list(src.extract("events", state))
+        rows = list(src.extract("events", read_of(state)))
     finally:
         src.close()
     return sorted(r.data["v"] for r in rows)
@@ -376,7 +377,7 @@ def _read_capped(pg_config, state):
     src = PostgresSource()
     src.connect(pg_config)
     try:
-        rows = [r.data["id"] for r in src.extract("events", state)]
+        rows = [r.data["id"] for r in src.extract("events", read_of(state))]
         resume = src.resume_position()
     finally:
         src.close()
@@ -461,9 +462,9 @@ def test_a_capped_read_orders_a_composite_key_after_the_cursor(pg_config):
     src.connect(pg_config)
     try:
         state = {**_capped_state(limit=2), "key_columns": ["a", "id"]}
-        first = [(r.data["a"], r.data["id"]) for r in src.extract("events", state)]
+        first = [(r.data["a"], r.data["id"]) for r in src.extract("events", read_of(state))]
         resume = src.resume_position()
-        second = [(r.data["a"], r.data["id"]) for r in src.extract("events", {**state, "resume": resume})]
+        second = [(r.data["a"], r.data["id"]) for r in src.extract("events", read_of({**state, "resume": resume}))]
     finally:
         src.close()
     assert (first, resume, second) == ([(1, 1), (1, 2)], {"cursor": 10, "key": [1, 2]}, [(2, 1), (1, 3)])
@@ -554,12 +555,12 @@ def test_a_run_reads_only_the_columns_it_copies(pg_config):
     src.copied_columns = ["id", "name", "updated_at"]
     try:
         full = [r.data for r in src.extract("people", None)]
-        since = [r.data for r in src.extract("people", {"cursor_column": "updated_at", "cursor_value": 15})]
+        since = [r.data for r in src.extract("people", read_of({"cursor_column": "updated_at", "cursor_value": 15}))]
         capped = [
             r.data
             for r in src.extract(
                 "people",
-                {"cursor_column": "updated_at", "cursor_value": None, "row_limit": 1, "key_columns": ["id"]},
+                read_of({"cursor_column": "updated_at", "cursor_value": None, "row_limit": 1, "key_columns": ["id"]}),
             )
         ]
     finally:
@@ -600,7 +601,7 @@ def test_a_read_that_has_ended_holds_no_lock_on_the_source_table(pg_config, stat
     src = PostgresSource()
     src.connect(pg_config)
     try:
-        assert len(list(src.extract("users", state))) == (2 if state and "row_limit" in state else 3)
+        assert len(list(src.extract("users", read_of(state)))) == (2 if state and "row_limit" in state else 3)
 
         assert src._conn.get_transaction_status() == psycopg2.extensions.TRANSACTION_STATUS_IDLE
         _exec(pg_config, "SET lock_timeout = '2s'; ALTER TABLE users ADD COLUMN note text")
@@ -727,7 +728,7 @@ def test_a_watermark_whose_kind_the_column_cant_compare_with_names_no_value(pg_c
     src.connect(pg_config)
     try:
         with pytest.raises(PipelineConfigError, match="The watermark, a whole number, isn't a value of") as failed:
-            list(src.extract("retyped", state))
+            list(src.extract("retyped", read_of(state)))
     finally:
         src.close()
     assert "987654321" not in "".join(traceback.format_exception(failed.value))
@@ -751,7 +752,7 @@ def test_a_view_that_fails_while_planning_isnt_blamed_on_a_good_watermark(pg_con
     src.connect(pg_config)
     try:
         with pytest.raises(PipelineConfigError, match="failed on a value it holds: invalid text representation"):
-            list(src.extract("folded2", state))
+            list(src.extract("folded2", read_of(state)))
     finally:
         src.close()
 
@@ -796,7 +797,7 @@ def test_a_cancel_while_the_watermark_is_checked_stops_the_read(pg_config, mocke
     read = mocker.spy(src, "_yield_rows")
     try:
         with pytest.raises(psycopg2.extensions.QueryCanceledError):
-            list(src.extract("checked", {"cursor_column": "seq", "cursor_value": 0, "inclusive": True}))
+            list(src.extract("checked", read_of({"cursor_column": "seq", "cursor_value": 0, "inclusive": True})))
     finally:
         src._conn = real
         src.close()

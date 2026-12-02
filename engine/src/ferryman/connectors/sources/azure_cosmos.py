@@ -12,7 +12,7 @@ from decimal import Decimal
 from typing import Any, cast
 
 from ferryman import cloud
-from ferryman.connectors.base import BaseSource, JsonText, SourceSchema
+from ferryman.connectors.base import BaseSource, ChangeRead, JsonText, Read, SourceSchema
 from ferryman.connectors.endpoints import CONNECT_TIMEOUT_SECONDS, check_endpoint
 from ferryman.connectors.json_values import _fit, _json_text, _json_type, _kind, _wider
 from ferryman.enums import DiscoveryMode, Operation, ReadStrategy
@@ -235,7 +235,8 @@ class AzureCosmosSource(BaseSource):
         "additionalProperties": False,
     }
 
-    def __init__(self) -> None:
+    def __init__(self, **settings) -> None:
+        super().__init__(**settings)
         self._client: Any = None
         self._url: str = cast(str, None)
         self._credential: Any = None
@@ -374,17 +375,17 @@ class AzureCosmosSource(BaseSource):
             return True
         return {PARTITION_KEY_COLUMN, ID_COLUMN} <= set(columns)
 
-    def extract(self, stream: str, state: dict | None) -> Iterator[Record]:
+    def extract(self, stream: str, state: Read | None) -> Iterator[Record]:
         container = self._container(stream)
         schema = self._schemas.get(stream) or self.discover(stream)
-        if state is not None and "slot" in state:
+        if isinstance(state, ChangeRead):
             yield from self._extract_changes(container, stream, schema, state)
             return
         query, parameters = "SELECT * FROM c", None
         if state is not None:
-            if state.get("cursor_column") != MODIFIED_COLUMN:
+            if state.cursor_column != MODIFIED_COLUMN:
                 raise PipelineConfigError(
-                    f"A container is read incrementally only by {MODIFIED_COLUMN}, not {state.get('cursor_column')!r}"
+                    f"A container is read incrementally only by {MODIFIED_COLUMN}, not {state.cursor_column!r}"
                 )
             # A query has no snapshot: it reads each page as the container is then, so a document
             # read on an early page and changed before a later one would be stamped below the
@@ -393,12 +394,12 @@ class AzureCosmosSource(BaseSource):
             # that disagree; anything changed since is past this run's watermark, for the next.
             conditions = ["c._ts < @until"]
             parameters = [{"name": "@until", "value": self._server_second(container, stream) - _SETTLE_SECONDS}]
-            if state.get("cursor_value") is not None:
+            if state.cursor_value is not None:
                 # At the watermark again whatever the write mode: _ts counts whole seconds, so a
                 # document written later in the second of the newest one read has the same _ts.
                 # Writes dedup on the key, so the documents read twice are written once.
                 conditions.insert(0, "c._ts >= @since")
-                parameters.insert(0, {"name": "@since", "value": _since(state["cursor_value"], stream)})
+                parameters.insert(0, {"name": "@since", "value": _since(state.cursor_value, stream)})
             query += " WHERE " + " AND ".join(conditions)
         row = self._reader(stream, schema)
         with _requests(f"reading {self._database}/{stream}"):
@@ -425,7 +426,7 @@ class AzureCosmosSource(BaseSource):
         )
         return lambda document: self._row(stream, document, paths, data_columns, typed, payload)
 
-    def _extract_changes(self, container, stream: str, schema: SourceSchema, state: dict) -> Iterator[Record]:
+    def _extract_changes(self, container, stream: str, schema: SourceSchema, state: ChangeRead) -> Iterator[Record]:
         # The feed from the places the last run saved, or from the container's beginning: every
         # document it holds, each once, as it now is. A range's place is only ever a whole page's,
         # moved once the page's documents are handed on, so a run that stops between pages has
@@ -433,7 +434,7 @@ class AzureCosmosSource(BaseSource):
         # _rid, and is read from its beginning.
         self._place = None
         rid = self._rids[stream]
-        prior = state.get("checkpoint") or {}
+        prior = state.checkpoint or {}
         places = _places(prior) if prior.get("container") == rid else None
         self._full_snapshot = places is None
         row = self._reader(stream, schema)

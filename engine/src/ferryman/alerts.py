@@ -30,6 +30,7 @@ from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.session import rows_changed
 from ferryman.enums import PipelineStatus, RunStatus, ScheduleType
 from ferryman.errors import PipelineConfigError, SendError
+from ferryman.latest import latest
 from ferryman.scheduler.evaluator import sla_seconds
 
 log = logging.getLogger(__name__)
@@ -340,10 +341,12 @@ def check_key_expiry(session: Session, now: datetime | None = None) -> None:
 def _check_one_sla(session: Session, p, now: datetime) -> None:
     # The data is as fresh as the last successful run's read, which starts when it does.
     last = session.execute(
-        sa.select(PipelineRun.started_at, PipelineRun.queued_at)
-        .where(PipelineRun.pipeline_id == p.id, PipelineRun.status == RunStatus.SUCCEEDED)
-        .order_by(PipelineRun.queued_at.desc(), PipelineRun.id.desc())
-        .limit(1)
+        latest(
+            PipelineRun,
+            PipelineRun.pipeline_id == p.id,
+            PipelineRun.status == RunStatus.SUCCEEDED,
+            columns=(PipelineRun.started_at, PipelineRun.queued_at),
+        )
     ).one_or_none()
     as_of = _utc(last.started_at or last.queued_at) if last else None
     # Measured from when the pipeline last began to be ACTIVE and SLA_DRIVEN when that is later:

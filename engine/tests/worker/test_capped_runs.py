@@ -1,3 +1,4 @@
+import dataclasses
 import uuid
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -24,6 +25,7 @@ from ferryman.errors import PipelineConfigError
 from ferryman.records import Record
 from ferryman.scheduler.evaluator import upcoming_run
 from ferryman.worker.executor import RunExecutor
+from tests.reads import state_of
 from tests.worker.conftest import fake_destination
 
 T0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -38,7 +40,6 @@ class _OrderedSource(BaseSource):
     supported_strategies = [ReadStrategy.INCREMENTAL, ReadStrategy.FULL_LOAD]
     namespace_key = None
     read_schema = {}
-    read_options = {}
     config_schema = {"type": "object", "properties": {}}
 
     def __init__(self, rows):
@@ -47,7 +48,8 @@ class _OrderedSource(BaseSource):
         self.states = []
         self._resume = None
 
-    def row_cap_problem(self, read_options):
+    @classmethod
+    def row_cap_problem(cls, read_options):
         return None
 
     def connect(self, config):
@@ -61,6 +63,7 @@ class _OrderedSource(BaseSource):
         )
 
     def extract(self, stream, state):
+        state = state_of(state)
         self.states.append(dict(state or {}))
         rows = sorted(self.rows, key=lambda r: (r["updated_at"], r["id"]))
         resume = (state or {}).get("resume")
@@ -139,8 +142,8 @@ def _run_once(session, pipeline, source, dst=None):
     session.add(RunClaim(run_id=run.id, worker_id="w0"))
     session.commit()
     registry = MagicMock()
-    registry.get_source.return_value = source
-    registry.get_destination.return_value = dst or fake_destination()
+    registry.source_type.return_value = registry.get_source.return_value = source
+    registry.destination_type.return_value = registry.get_destination.return_value = dst or fake_destination()
     RunExecutor(session=session, registry=registry, worker_id="w0", batch_size=3).execute(run.id)
     session.refresh(run)
     session.refresh(pipeline)
@@ -422,8 +425,8 @@ def test_a_run_refuses_a_cap_its_source_cant_honor(session, tenant):
     session.add(RunClaim(run_id=run.id, worker_id="w0"))
     session.commit()
     registry = MagicMock()
-    registry.get_source.return_value = source
-    registry.get_destination.return_value = fake_destination()
+    registry.source_type.return_value = registry.get_source.return_value = source
+    registry.destination_type.return_value = registry.get_destination.return_value = fake_destination()
     RunExecutor(session=session, registry=registry, worker_id="w0").execute(run.id)
     session.refresh(run)
     assert run.status == RunStatus.CONFIG_ERROR and "can't stop a read" in run.error_message
@@ -436,8 +439,8 @@ class _PartsSource(_OrderedSource):
     reads_in_parts = True
 
     def extract(self, stream, state):
-        if (state or {}).get("parts"):
-            state = {**state, "row_limit": 2}
+        if state is not None and state.parts:
+            state = dataclasses.replace(state, row_limit=2)
         yield from super().extract(stream, state)
         self.states[-1].pop("row_limit", None)
 
@@ -472,7 +475,8 @@ def test_a_refill_of_a_source_that_reads_in_parts_reads_to_the_end(session, tena
 
 def test_a_sources_own_cap_is_checked_with_the_row_cap():
     class Refusing(_OrderedSource):
-        def part_problem(self, read_strategy, read_options):
+        @classmethod
+        def part_problem(cls, read_strategy, read_options):
             return f"no parts under {read_strategy.value} with {read_options}"
 
     spec = SimpleNamespace(

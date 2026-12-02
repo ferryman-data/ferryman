@@ -11,6 +11,7 @@ from sqlalchemy.exc import IntegrityError
 
 from ferryman.api import roles
 from ferryman.api.connection_access import can_use, connection_exists, require_use
+from ferryman.api.lookup import get_in_tenant
 from ferryman.api.principal import API_KEY, Principal
 from ferryman.api.throttle import KeyRateLimit
 from ferryman.db.models.api_key import ApiKey
@@ -239,10 +240,7 @@ def create_key(db, actor: Principal, payload) -> dict:
 def _key_in_tenant(db, tenant_id, key_id, lock: bool = False) -> ApiKey:
     # lock: read afresh under its row lock, by whoever rewrites its list of connections, which a
     # connection's save or delete may be changing at that moment.
-    key = db.get(ApiKey, key_id, with_for_update=lock, populate_existing=lock)
-    if key is None or key.tenant_id != tenant_id:
-        raise HTTPException(status_code=404, detail="API key not found")
-    return key
+    return get_in_tenant(db, ApiKey, key_id, tenant_id, "API key", lock=lock)
 
 
 def rotate_key(db, actor: Principal, key_id, payload) -> dict:

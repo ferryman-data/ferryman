@@ -6,6 +6,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from ferryman import alerts as engine
+from ferryman.api.lookup import get_in_tenant
 from ferryman.api.paging import DEFAULT_LIMIT, page
 from ferryman.db.models.alert import AlertChannel, AlertDelivery
 from ferryman.db.models.pipeline import Pipeline
@@ -14,10 +15,7 @@ from ferryman.errors import SendError
 
 
 def _channel(db, tenant_id, channel_id) -> AlertChannel:
-    channel = db.get(AlertChannel, channel_id)
-    if channel is None or channel.tenant_id != tenant_id:
-        raise HTTPException(status_code=404, detail="Alert channel not found")
-    return channel
+    return get_in_tenant(db, AlertChannel, channel_id, tenant_id, "Alert channel")
 
 
 def _checked_host(url: str) -> str:

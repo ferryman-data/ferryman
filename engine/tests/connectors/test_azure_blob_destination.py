@@ -16,6 +16,7 @@ from ferryman.connectors.destinations.azure_blob import AzureBlobDestination
 from ferryman.enums import DeleteStrategy, Operation, TypeChangePolicy, WriteMode
 from ferryman.errors import PipelineConfigError
 from ferryman.records import Record
+from tests.made import made_with
 
 
 @pytest.fixture(autouse=True)
@@ -23,7 +24,7 @@ def _soft_deleting(monkeypatch):
     # These tests were written against tables that have _deleted_at, which a destination now adds
     # only for a pipeline that soft-deletes (#450): every instance here writes it, unless a test
     # sets curated_columns itself. The rule per strategy is in test_destination_contract.py.
-    monkeypatch.setattr(AzureBlobDestination, "curated_columns", frozenset({"_deleted_at"}))
+    made_with(monkeypatch, AzureBlobDestination, curated_columns=frozenset({"_deleted_at"}))
 
 
 STAGING = "_dr_staging_testpipeline"
@@ -1094,7 +1095,7 @@ def test_a_table_something_else_made_gets_the_curated_columns(lake, write_mode, 
     # _extracted_at from the merge without a word, and SOFT_DELETE failed on
     # "No field named t._deleted_at". _deleted_at only for a pipeline that soft-deletes (#450).
     soft = delete == DeleteStrategy.SOFT_DELETE
-    monkeypatch.setattr(AzureBlobDestination, "curated_columns", frozenset({"_deleted_at"} if soft else ()))
+    made_with(monkeypatch, AzureBlobDestination, curated_columns=frozenset({"_deleted_at"} if soft else ()))
     write_deltalake(
         lake.uri("users"),
         pa.table({"id": pa.array([1, 2], pa.int32()), "name": ["Ada", "Bob"]}),

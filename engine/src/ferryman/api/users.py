@@ -5,6 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from ferryman.api import roles, teams
+from ferryman.api.lookup import get_in_tenant
 from ferryman.api.principal import team_ids_of
 from ferryman.api.security import hash_password
 from ferryman.db.models.user import User
@@ -22,10 +23,7 @@ def _serialize(db, u: User) -> dict:
 
 
 def _get_in_tenant(session, tenant_id, user_id) -> User:
-    row = session.get(User, user_id)
-    if row is None or row.tenant_id != tenant_id:
-        raise HTTPException(status_code=404, detail="User not found")
-    return row
+    return get_in_tenant(session, User, user_id, tenant_id, "User")
 
 
 def _not_more_powerful(session, actor: User, target: User) -> None:
@@ -108,9 +106,7 @@ def set_role(session, actor: User, user_id, payload) -> dict:
 def delete_user(session, tenant_id, user_id, actor: User) -> None:
     # Locked first: a team taking this user in holds the same lock (teams._member_ids), so
     # by the time it is ours that team's row is there for leave_all to remove.
-    row = session.get(User, user_id, with_for_update=True, populate_existing=True)
-    if row is None or row.tenant_id != tenant_id:
-        raise HTTPException(status_code=404, detail="User not found")
+    row = get_in_tenant(session, User, user_id, tenant_id, "User", lock=True)
     if row.id == actor.id:
         raise HTTPException(status_code=409, detail="You cannot delete yourself")
     _not_more_powerful(session, actor, row)
