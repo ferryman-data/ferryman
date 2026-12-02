@@ -7,7 +7,7 @@ import urllib.error
 import urllib.request
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import cast, overload
+from typing import cast
 from urllib.parse import urlsplit
 
 import sqlalchemy as sa
@@ -17,11 +17,9 @@ from sqlalchemy.orm import Session, aliased
 from ferryman.connection_state import pipeline_is_held
 from ferryman.connectors.endpoints import (
     Endpoint,
-    NoRedirects,
-    PinnedHTTPS,
     UnresolvedHost,
     check_endpoint,
-    proxied,
+    pinned_opener,
 )
 from ferryman.db.models.alert import AlertChannel, AlertDelivery
 from ferryman.db.models.api_key import ApiKey
@@ -32,6 +30,7 @@ from ferryman.enums import PipelineStatus, RunStatus, ScheduleType
 from ferryman.errors import PipelineConfigError, SendError
 from ferryman.latest import latest
 from ferryman.scheduler.evaluator import sla_seconds
+from ferryman.utc import aware
 
 log = logging.getLogger(__name__)
 
@@ -63,16 +62,6 @@ LEASE_SECONDS = 120
 _HEADLINE_MAX = 300
 _TRACEBACK = "Traceback (most recent call last):"
 _EXCEPTION_LINE = re.compile(r"^(?:[A-Za-z_]\w*\.)*([A-Za-z_]\w*): (.*)$")
-
-
-@overload
-def _utc(value: datetime) -> datetime: ...
-@overload
-def _utc(value: None) -> None: ...
-def _utc(value: datetime | None) -> datetime | None:
-    if value is not None and value.tzinfo is None:
-        return value.replace(tzinfo=timezone.utc)
-    return value
 
 
 def headline(message: str | None) -> str:
@@ -308,8 +297,8 @@ def check_key_expiry(session: Session, now: datetime | None = None) -> None:
     ).all()
     for key in keys:
         # Compared here: SQLite can't subtract an interval from a column.
-        expires = cast(datetime, _utc(key.expires_at))
-        if expires - _utc(key.created_at) <= KEY_EXPIRY_WARNING:
+        expires = cast(datetime, aware(key.expires_at))
+        if expires - aware(key.created_at) <= KEY_EXPIRY_WARNING:
             continue
         try:
             changed = session.execute(
@@ -348,13 +337,13 @@ def _check_one_sla(session: Session, p, now: datetime) -> None:
             columns=(PipelineRun.started_at, PipelineRun.queued_at),
         )
     ).one_or_none()
-    as_of = _utc(last.started_at or last.queued_at) if last else None
+    as_of = aware(last.started_at or last.queued_at) if last else None
     # Measured from when the pipeline last began to be ACTIVE and SLA_DRIVEN when that is later:
     # a pause, a stop or another schedule isn't lateness.
-    measured_from = as_of or _utc(p.created_at)
+    measured_from = as_of or aware(p.created_at)
     resumed = False
-    if p.sla_since is not None and (as_of is None or _utc(p.sla_since) > as_of):
-        measured_from, resumed = _utc(p.sla_since), True
+    if p.sla_since is not None and (as_of is None or aware(p.sla_since) > as_of):
+        measured_from, resumed = aware(p.sla_since), True
     age = (now - measured_from).total_seconds()
     # The pipeline as it was read for this check, required of the row the alert changes: a pause, a
     # resume or another schedule committed since makes this measure stale, and the next check
@@ -465,8 +454,7 @@ def post(url: str, body: dict) -> None:
         method="POST",
         headers={"Content-Type": "application/json", "User-Agent": "Ferryman-alerts"},
     )
-    handlers = [NoRedirects] if proxied(host) else [NoRedirects, PinnedHTTPS(endpoint.address)]
-    opener = urllib.request.build_opener(*handlers)
+    opener = pinned_opener(host, endpoint)
     try:
         with opener.open(request, timeout=SEND_TIMEOUT_SECONDS) as response:
             response.read(1024)

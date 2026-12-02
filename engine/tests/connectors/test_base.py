@@ -157,3 +157,17 @@ def test_close_quietly_swallows_a_failed_close_and_takes_none():
     close_quietly(connector)
     connector.close.assert_called_once()
     close_quietly(None)
+
+
+def test_a_kept_name_is_dated_numbered_and_cut_by_its_destination():
+    from datetime import date
+
+    from ferryman.connectors.base import kept_name
+
+    day = date(2026, 10, 28)
+    assert kept_name("price", set(), day=day) == "price_before_20261028"
+    assert kept_name("price", {"price_before_20261028"}, day=day) == "price_before_20261028_2"
+    assert kept_name("PRICE", set(), day=day, upper=True) == "PRICE_BEFORE_20261028"
+    assert (
+        kept_name("abcdefgh", set(), lambda column, tail: column[: 20 - len(tail)], day=day) == "abcd_before_20261028"
+    )

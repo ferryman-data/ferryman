@@ -7,6 +7,7 @@ from ferryman.api import audit
 from ferryman.api import connection_access as access
 from ferryman.api import runs as svc
 from ferryman.api.deps import get_session, require
+from ferryman.api.paging import DEFAULT_LIMIT
 from ferryman.api.schemas import RunOut, RunPage, RunStatsOut
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.enums import RunStatus
@@ -26,7 +27,7 @@ def _names(actor) -> bool:
 def list_runs(
     pipeline_id: uuid.UUID | None = None,
     status: list[str] | None = Query(default=None, max_length=_STATUSES),
-    limit: int = 50,
+    limit: int = DEFAULT_LIMIT,
     offset: int = 0,
     queued_after: datetime | None = None,
     queued_before: datetime | None = None,
@@ -63,7 +64,7 @@ def get_run(run_id: uuid.UUID, actor=Depends(require("runs:view")), db=Depends(g
 def list_pipeline_runs(
     pipeline_id: uuid.UUID,
     status: list[str] | None = Query(default=None, max_length=_STATUSES),
-    limit: int = 50,
+    limit: int = DEFAULT_LIMIT,
     offset: int = 0,
     queued_after: datetime | None = None,
     queued_before: datetime | None = None,

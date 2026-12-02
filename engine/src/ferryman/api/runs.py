@@ -25,10 +25,7 @@ from ferryman.db.session import database_now, rows_changed
 from ferryman.enums import ACTIVE_RUN_STATUSES, CancelCause, JobRunStatus, PipelineStatus, RunStatus
 from ferryman.latest import newest_first
 from ferryman.run_limits import held, hold, limited
-
-
-def _iso(dt):
-    return dt.isoformat() if dt is not None else None
+from ferryman.utc import in_utc, iso
 
 
 def _checkpoint_view(checkpoint: dict | None, connector: str | None) -> dict | None:
@@ -62,14 +59,14 @@ def _serialize(r, pipeline, retry=None, next_attempt_at=None, connector=None, wa
         # "attempt 4 of 1" describes nothing.
         "max_attempts": pipeline.max_retries + 1 if r.attempt <= pipeline.max_retries + 1 else None,
         "retry": retry,
-        "next_attempt_at": _iso(next_attempt_at),
+        "next_attempt_at": iso(next_attempt_at),
         "waiting_on": waiting_on,
-        "scheduled_for": _iso(r.scheduled_for),
+        "scheduled_for": iso(r.scheduled_for),
         "worker_id": r.worker_id,
-        "queued_at": _iso(r.queued_at),
-        "started_at": _iso(r.started_at),
-        "staged_at": _iso(r.staged_at),
-        "completed_at": _iso(r.completed_at),
+        "queued_at": iso(r.queued_at),
+        "started_at": iso(r.started_at),
+        "staged_at": iso(r.staged_at),
+        "completed_at": iso(r.completed_at),
         "records_extracted": r.records_extracted,
         "records_written": r.records_written,
         "records_skipped": r.records_skipped,
@@ -151,7 +148,7 @@ def _waiting(session, runs, names: bool) -> dict:
         if r.pipeline_id in holding_now
     }
     now = datetime.now(timezone.utc)
-    due = [r for r in queued if r.id not in waiting and (r.scheduled_for is None or _utc(r.scheduled_for) <= now)]
+    due = [r for r in queued if r.id not in waiting and (r.scheduled_for is None or in_utc(r.scheduled_for) <= now)]
     connections = limited(session, {r.pipeline_id for r in due}) if due else {}
     if not connections:
         return waiting
@@ -213,11 +210,6 @@ def _serialize_page(session, runs, names: bool) -> list[dict]:
     ]
 
 
-def _utc(moment: datetime) -> datetime:
-    # A time sent without an offset is UTC, as every time the API returns is.
-    return moment.replace(tzinfo=timezone.utc) if moment.tzinfo is None else moment.astimezone(timezone.utc)
-
-
 def list_runs(
     session,
     tenant_id,
@@ -246,9 +238,9 @@ def list_runs(
     # From queued_after up to, not including, queued_before: windows laid end to end miss no run
     # and count none twice.
     if queued_after is not None:
-        filters.append(PipelineRun.queued_at >= _utc(queued_after))
+        filters.append(PipelineRun.queued_at >= in_utc(queued_after))
     if queued_before is not None:
-        filters.append(PipelineRun.queued_at < _utc(queued_before))
+        filters.append(PipelineRun.queued_at < in_utc(queued_before))
 
     # total is the size of the whole filtered set, so the pager can show "x-y of N".
     total = session.scalar(select(func.count()).select_from(PipelineRun).where(*filters))
@@ -313,8 +305,8 @@ def _stats(session, *scope) -> dict:
         "records_inserted": int(inserted),
         "records_updated": int(updated),
         "records_deleted": int(deleted),
-        "counted_since": _iso(since),
-        "changes_counted_since": _iso(counted_since),
+        "counted_since": iso(since),
+        "changes_counted_since": iso(counted_since),
     }
 
 

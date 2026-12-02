@@ -1,8 +1,8 @@
 import re
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass, field
-from datetime import datetime, time
+from datetime import date, datetime, time, timezone
 from typing import TYPE_CHECKING, Any
 
 from ferryman.enums import DataLossKind, DeleteStrategy, DiscoveryMode, TypeChangePolicy, WriteMode
@@ -96,6 +96,29 @@ def fraction_digits(type_str: str) -> int | None:
         return None
     m = _PRECISION.search(t)
     return int(m.group(1)) if m else 6
+
+
+def kept_name(
+    column: str,
+    taken: Collection[str],
+    cut: Callable[[str, str], str] = lambda column, tail: column,
+    *,
+    day: date | None = None,
+    upper: bool = False,
+) -> str:
+    # The name a rebuilt column's old values are kept under: "<column>_before_<yyyymmdd>" by
+    # the UTC day, numbered if a rebuild that day already took the name. `cut` shortens the
+    # column to leave room for the tail, by its destination's own limit.
+    suffix = f"_before_{(day or datetime.now(timezone.utc).date()).strftime('%Y%m%d')}"
+    if upper:
+        suffix = suffix.upper()
+    n = 0
+    while True:
+        n += 1
+        tail = suffix if n == 1 else f"{suffix}_{n}"
+        name = cut(column, tail) + tail
+        if name not in taken:
+            return name
 
 
 def data_loss(column: str, kind: DataLossKind, source_type: str, target_type: str, key: bool) -> dict:

@@ -17,6 +17,7 @@ from ferryman.api.throttle import KeyRateLimit
 from ferryman.db.models.api_key import ApiKey
 from ferryman.db.models.connection import Connection
 from ferryman.permissions import KEY_GRANTABLE, check_permission_set
+from ferryman.utc import aware
 
 # Recognisable to secret scanners (GitHub custom patterns, gitleaks) wherever a key leaks.
 TOKEN_PREFIX = "drk_"
@@ -37,10 +38,6 @@ def generate() -> str:
 
 def hash_token(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
-
-
-def _aware(when: datetime) -> datetime:
-    return when if when.tzinfo else when.replace(tzinfo=timezone.utc)
 
 
 def _refused(detail: str) -> HTTPException:
@@ -86,7 +83,7 @@ def authenticate(
     if key is None:
         API_KEY_AUTH.labels("unknown").inc()
         raise _refused("Invalid API key")
-    if _aware(key.expires_at) <= now:
+    if aware(key.expires_at) <= now:
         API_KEY_AUTH.labels("expired").inc()
         raise _refused("This API key has expired")
     # Before the rate limit, so requests from a refused address don't spend the key's budget.
@@ -105,7 +102,7 @@ def authenticate(
             headers={"Retry-After": str(wait)},
         )
     API_KEY_AUTH.labels("ok").inc()
-    if key.last_used_at is None or _aware(key.last_used_at) < now - LAST_USED_RESOLUTION:
+    if key.last_used_at is None or aware(key.last_used_at) < now - LAST_USED_RESOLUTION:
         db.execute(
             update(ApiKey)
             .where(
@@ -139,7 +136,7 @@ def _serialize(key: ApiKey, now: datetime) -> dict:
         "created_at": key.created_at,
         "expires_at": key.expires_at,
         "last_used_at": key.last_used_at,
-        "expired": _aware(key.expires_at) <= now,
+        "expired": aware(key.expires_at) <= now,
     }
 
 

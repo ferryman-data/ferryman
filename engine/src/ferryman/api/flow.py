@@ -8,6 +8,7 @@ from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.enums import RunStatus
 from ferryman.retention import _protected_runs
+from ferryman.utc import aware
 
 WINDOWS = {"24h": timedelta(hours=24), "7d": timedelta(days=7), "30d": timedelta(days=30)}
 
@@ -19,7 +20,7 @@ def _history_from(session, tenant_id):
     # stopped. With only those runs left, the oldest of them (a young deployment's first run).
     def oldest(*also):
         found = session.scalar(select(func.min(PipelineRun.queued_at)).where(PipelineRun.tenant_id == tenant_id, *also))
-        return found.replace(tzinfo=timezone.utc) if found is not None and found.tzinfo is None else found
+        return aware(found)
 
     protected = _protected_runs()
     return oldest(~exists().where(protected.c.id == PipelineRun.id)) or oldest()

@@ -5,7 +5,7 @@ import json
 import logging
 import re
 from collections.abc import Iterator
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time
 from decimal import Decimal
 from typing import Any, cast
 
@@ -30,6 +30,7 @@ from ferryman.connectors.base import (
     WriteResult,
     data_loss,
     fraction_digits,
+    kept_name,
     refuse_lineage_type,
 )
 from ferryman.connectors.endpoints import CONNECT_TIMEOUT_SECONDS, check_endpoint
@@ -129,17 +130,11 @@ def _unique_index_name(table: str) -> str:
 
 
 def _kept_name(column: str, taken: set[str], day: date | None = None) -> str:
-    # "<column>_before_<yyyymmdd>", the column cut (on a character) to fit Postgres's 63 bytes,
-    # numbered if a rebuild that day already took the name.
-    suffix = f"_before_{(day or datetime.now(timezone.utc).date()).strftime('%Y%m%d')}"
-    n = 0
-    while True:
-        n += 1
-        tail = suffix if n == 1 else f"{suffix}_{n}"
-        room = MAX_IDENTIFIER_BYTES - len(tail.encode())
-        name = column.encode()[:room].decode("utf-8", "ignore") + tail
-        if name not in taken:
-            return name
+    # The column cut (on a character) to fit Postgres's 63 bytes.
+    def cut(column: str, tail: str) -> str:
+        return column.encode()[: MAX_IDENTIFIER_BYTES - len(tail.encode())].decode("utf-8", "ignore")
+
+    return kept_name(column, taken, cut, day=day)
 
 
 # A type as format_type writes a built-in one: a name, a length or precision and scale, a time

@@ -64,6 +64,7 @@ from ferryman.scheduler.evaluator import upcoming_run
 from ferryman.scheduler.times import same_schedule
 from ferryman.secrets import resolve_stored
 from ferryman.slots import unused_slots
+from ferryman.utc import iso
 from ferryman.worker.executor import staging_table_name
 
 
@@ -412,8 +413,8 @@ def _run_summary(r) -> dict | None:
     return {
         "id": str(r.id),
         "status": r.status.value,
-        "queued_at": r.queued_at.isoformat() if r.queued_at else None,
-        "completed_at": r.completed_at.isoformat() if r.completed_at else None,
+        "queued_at": iso(r.queued_at),
+        "completed_at": iso(r.completed_at),
     }
 
 

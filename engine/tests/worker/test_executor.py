@@ -2497,9 +2497,9 @@ def test_a_run_inside_its_limit_is_not_touched(file_session):
 
 @pytest.mark.parametrize("seconds, text", [(86_400, "24h"), (5_400, "1h 30m"), (90, "1m 30s"), (1, "1s")])
 def test_a_time_limit_reads_in_hours_minutes_and_seconds(seconds, text):
-    from ferryman.worker.executor import _duration
+    from ferryman.worker.heartbeat import time_limit
 
-    assert _duration(seconds) == text
+    assert time_limit(seconds) == text
 
 
 # Restart from the beginning or a past run --------------------------------------------------

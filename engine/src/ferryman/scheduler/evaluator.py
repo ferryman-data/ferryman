@@ -1,26 +1,14 @@
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
-from typing import overload
+from datetime import datetime, timedelta
 
 from ferryman.enums import ACTIVE_RUN_STATUSES, PipelineStatus, RunStatus, ScheduleType
 from ferryman.scheduler.times import next_time
+from ferryman.utc import in_utc
 
 
 def sla_seconds(schedule_config: dict | None) -> int:
     # How stale an SLA_DRIVEN pipeline's data may get; the SLA alert reads the same default.
     return (schedule_config or {}).get("sla_seconds", 3600)
-
-
-@overload
-def _as_utc(value: datetime) -> datetime: ...
-@overload
-def _as_utc(value: None) -> None: ...
-def _as_utc(value: datetime | None) -> datetime | None:
-    if value is None:
-        return None
-    if value.tzinfo is None:
-        return value.replace(tzinfo=timezone.utc)
-    return value.astimezone(timezone.utc)
 
 
 def next_run_time(
@@ -37,9 +25,9 @@ def next_run_time(
     # The slot must be computed from state every scheduler instance sees alike, never from
     # "now": it is the scheduled_for that the dedup index (pipeline_id, scheduled_for)
     # compares, so a slot of now never matched and two schedulers queued two runs.
-    first_run_at = _as_utc(first_run_at)
-    last_run_queued_at = _as_utc(last_run_queued_at)
-    last_run_completed_at = _as_utc(last_run_completed_at)
+    first_run_at = in_utc(first_run_at)
+    last_run_queued_at = in_utc(last_run_queued_at)
+    last_run_completed_at = in_utc(last_run_completed_at)
 
     if schedule_type == ScheduleType.MANUAL:
         return None
@@ -74,7 +62,7 @@ def next_run_time(
         # queued_at, and the slot after queued_at alone would be that slot again, refused by the
         # dedup index on every tick. A time missed (the scheduler down, the pipeline paused, a
         # run still going) is therefore due at once, and several missed are one run.
-        anchors = [first_run_at, _as_utc(schedule_since), last_run_queued_at, _as_utc(last_run_scheduled_for)]
+        anchors = [first_run_at, in_utc(schedule_since), last_run_queued_at, in_utc(last_run_scheduled_for)]
         return next_time(schedule_config or {}, max(at for at in anchors if at is not None))
 
     return None
@@ -96,7 +84,7 @@ def retry_after(pipeline, last_run) -> UpcomingRun | None:
     # backoff is counted from the failure, never from now.
     if not retries_left(pipeline, last_run):
         return None
-    failed_at = _as_utc(last_run.completed_at or last_run.queued_at)
+    failed_at = in_utc(last_run.completed_at or last_run.queued_at)
     delay = pipeline.retry_delay_seconds * (2 ** (last_run.attempt - 1))
     return UpcomingRun(at=failed_at + timedelta(seconds=delay), attempt=last_run.attempt + 1, kind="retry")
 
@@ -111,11 +99,11 @@ def stopped_at_cap(pipeline, last_run) -> bool:
     # from there. Not with a restart pending: that run reads from elsewhere, and was asked for at
     # once or on the schedule. Nor from a run before the pipeline last moved: the next run won't
     # read its checkpoint (checkpoints.since_move).
-    moved_at = _as_utc(pipeline.moved_at)
+    moved_at = in_utc(pipeline.moved_at)
     return (
         pipeline.restart_id is None
         and left_more(last_run)
-        and (moved_at is None or _as_utc(last_run.queued_at) >= moved_at)
+        and (moved_at is None or in_utc(last_run.queued_at) >= moved_at)
     )
 
 
@@ -138,7 +126,7 @@ def upcoming_run(pipeline, last_run) -> UpcomingRun | None:
     # computes the same slot. Not after a job's step (#213): its job run queues what follows
     # (jobs._pipeline_step), so that none is queued for a job run that has ended.
     if last_run is not None and last_run.job_run_id is None and stopped_at_cap(pipeline, last_run):
-        return UpcomingRun(at=_as_utc(last_run.completed_at or last_run.queued_at), attempt=1, kind="continue")
+        return UpcomingRun(at=in_utc(last_run.completed_at or last_run.queued_at), attempt=1, kind="continue")
 
     if pipeline.schedule_type == ScheduleType.MANUAL:
         return None

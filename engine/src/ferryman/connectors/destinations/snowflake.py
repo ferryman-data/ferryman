@@ -28,6 +28,7 @@ from ferryman.connectors.base import (
     WriteResult,
     data_loss,
     exact_text,
+    kept_name,
     refuse_lineage_type,
 )
 from ferryman.connectors.endpoints import CONNECT_TIMEOUT_SECONDS, check_endpoint
@@ -433,14 +434,13 @@ def _private_key(text: str, passphrase: str | None) -> bytes:
 _LINEAGE_TYPES = {RUN_ID: "VARCHAR(36)", FIRST_SEEN_AT: "TIMESTAMP_TZ(9)"}
 
 
+# "_before_yyyymmdd" and "_nnn".
+_KEPT_TAIL = 20
+
+
 def _kept_name(column: str, taken: set[str], upper: bool) -> str:
-    suffix = f"{'_BEFORE_' if upper else '_before_'}{date.today().strftime('%Y%m%d')}"
-    n = 0
-    while True:
-        n += 1
-        name = column[: MAX_NAME_CHARS - len(suffix) - 4] + (suffix if n == 1 else f"{suffix}_{n}")
-        if name not in taken:
-            return name
+    # The column cut to leave room for the date and a number after it, whatever the number.
+    return kept_name(column, taken, lambda column, tail: column[: MAX_NAME_CHARS - _KEPT_TAIL], upper=upper)
 
 
 class SnowflakeDestination(BaseDestination):

@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Response
 from ferryman.api import alerts as svc
 from ferryman.api import audit
 from ferryman.api.deps import get_fernet, get_session, require
+from ferryman.api.paging import DEFAULT_LIMIT
 from ferryman.api.schemas import (
     AlertChannelCreate,
     AlertChannelOut,
@@ -68,7 +69,7 @@ def send_test(
 
 @router.get("/alerts/deliveries", response_model=AlertDeliveryPage)
 def list_deliveries(
-    limit: int = 50,
+    limit: int = DEFAULT_LIMIT,
     offset: int = 0,
     status: Literal["pending", "sent", "failed"] | None = None,
     actor=Depends(require("alerts:view")),

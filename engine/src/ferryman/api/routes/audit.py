@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, Query
 
 from ferryman.api import audit as svc
 from ferryman.api.deps import get_session, require
+from ferryman.api.paging import DEFAULT_LIMIT
 from ferryman.api.schemas import AuditPage, FilterText
 
 router = APIRouter()
@@ -12,7 +13,7 @@ router = APIRouter()
 
 @router.get("/audit", response_model=AuditPage)
 def list_audit(
-    limit: int = 50,
+    limit: int = DEFAULT_LIMIT,
     offset: int = 0,
     action: Annotated[str | None, Query(max_length=100), FilterText] = None,
     who: Annotated[str | None, Query(max_length=320), FilterText] = None,

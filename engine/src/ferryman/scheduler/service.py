@@ -22,6 +22,7 @@ from ferryman.ops import Progress
 from ferryman.retention import PURGE_BATCH, purge_audit, purge_deliveries, purge_job_runs, purge_runs
 from ferryman.run_limits import may_start
 from ferryman.scheduler.evaluator import upcoming_run
+from ferryman.utc import aware
 from ferryman.worker.cleanup import reclaim_run
 from ferryman.worker.signals import ShutdownFlag, sleep_unless_stopping
 
@@ -200,14 +201,12 @@ class SchedulerService:
                 may_start(),
             )
         )
-        if oldest is not None and oldest.tzinfo is None:
-            oldest = oldest.replace(tzinfo=timezone.utc)
+        oldest = aware(oldest)
         OLDEST_QUEUED_SECONDS.set(max((now - oldest).total_seconds(), 0) if oldest else 0)
         pending, oldest_alert = self._session.execute(
             sa.select(sa.func.count(), sa.func.min(AlertDelivery.created_at)).where(AlertDelivery.status == "pending")
         ).one()
-        if oldest_alert is not None and oldest_alert.tzinfo is None:
-            oldest_alert = oldest_alert.replace(tzinfo=timezone.utc)
+        oldest_alert = aware(oldest_alert)
         ALERTS_PENDING.set(pending)
         OLDEST_PENDING_ALERT_SECONDS.set(max((now - oldest_alert).total_seconds(), 0) if oldest_alert else 0)
         self._session.rollback()

@@ -32,6 +32,7 @@ from ferryman.enums import (
 )
 from ferryman.latest import latest_of_each, newest_first
 from ferryman.scheduler.times import same_schedule
+from ferryman.utc import iso
 
 # Jobs (#213) and their SQL steps (#431) for the API: what a job may hold is checked here, and
 # what a job run does next is ferryman.jobs', which the scheduler shares.
@@ -41,10 +42,6 @@ log = logging.getLogger(__name__)
 _PIPELINE, _SQL = JobStepKind.PIPELINE.value, JobStepKind.SQL.value
 # How many of a job's latest runs its own page gets with it (JobOut.recent_runs).
 RECENT_RUNS = 10
-
-
-def _iso(moment):
-    return moment.isoformat() if moment is not None else None
 
 
 def _job(session, tenant_id, job_id, lock: bool = False) -> Job:
@@ -140,8 +137,8 @@ def _recent_runs(session, job_id) -> list[dict]:
         {
             "id": str(r.id),
             "status": r.status.value,
-            "queued_at": _iso(r.queued_at),
-            "completed_at": _iso(r.completed_at),
+            "queued_at": iso(r.queued_at),
+            "completed_at": iso(r.completed_at),
         }
         for r in rows
     ]
@@ -173,25 +170,25 @@ def _serialize(session, actor, rows, *, whole: bool = False) -> list[dict]:
                     {
                         "id": str(last.id),
                         "status": last.status.value,
-                        "queued_at": _iso(last.queued_at),
-                        "completed_at": _iso(last.completed_at),
+                        "queued_at": iso(last.queued_at),
+                        "completed_at": iso(last.completed_at),
                         "error_message": last.error_message,
-                        "waiting_since": _iso(last.waiting_since) if last.status == JobRunStatus.RUNNING else None,
+                        "waiting_since": iso(last.waiting_since) if last.status == JobRunStatus.RUNNING else None,
                     }
                     if last is not None
                     else None
                 ),
-                "next_run_at": _iso(at),
+                "next_run_at": iso(at),
                 "held_by": (
                     {"connection_id": str(holder.id), "connection_name": holder.name, "state": holder.status.value}
                     if holder is not None
                     else None
                 ),
-                "failing_since": _iso(row.alert_failure_at),
+                "failing_since": iso(row.alert_failure_at),
                 "recent_runs": _recent_runs(session, row.id) if whole else None,
                 "usable": all(usable.get(str(c), True) for c in _acts_through(steps[row.id])),
-                "created_at": _iso(row.created_at),
-                "updated_at": _iso(row.updated_at),
+                "created_at": iso(row.created_at),
+                "updated_at": iso(row.updated_at),
             }
         )
     return out
@@ -502,10 +499,10 @@ def _attempts(session, runs) -> tuple[dict, dict, dict]:
                 "run_id": str(r.id),
                 "attempt": r.attempt,
                 "status": r.status.value,
-                "scheduled_for": _iso(r.scheduled_for),
-                "queued_at": _iso(r.queued_at),
-                "started_at": _iso(r.started_at),
-                "completed_at": _iso(r.completed_at),
+                "scheduled_for": iso(r.scheduled_for),
+                "queued_at": iso(r.queued_at),
+                "started_at": iso(r.started_at),
+                "completed_at": iso(r.completed_at),
                 # Its first line: the whole of it is on the run's own page.
                 "error_message": alerts.headline(r.error_message) if r.error_message else None,
                 "rows_affected": None,
@@ -521,10 +518,10 @@ def _attempts(session, runs) -> tuple[dict, dict, dict]:
                 "run_id": None,
                 "attempt": s.attempt,
                 "status": s.status.value,
-                "scheduled_for": _iso(s.scheduled_for),
-                "queued_at": _iso(s.queued_at),
-                "started_at": _iso(s.started_at),
-                "completed_at": _iso(s.completed_at),
+                "scheduled_for": iso(s.scheduled_for),
+                "queued_at": iso(s.queued_at),
+                "started_at": iso(s.started_at),
+                "completed_at": iso(s.completed_at),
                 "error_message": s.error_message,
                 "rows_affected": s.rows_affected,
             }
@@ -711,12 +708,12 @@ def _serialize_runs(session, actor, runs) -> list[dict]:
                 # Where retry_run would begin, which the page says: never worked out from the
                 # steps' statuses, which don't show a capped step that still owes a part.
                 "retry_step": run.position + 1 if run.id in retryable else None,
-                "scheduled_for": _iso(run.scheduled_for),
-                "queued_at": _iso(run.queued_at),
-                "completed_at": _iso(run.completed_at),
+                "scheduled_for": iso(run.scheduled_for),
+                "queued_at": iso(run.queued_at),
+                "completed_at": iso(run.completed_at),
                 "error_message": run.error_message,
                 "usable": all(usable.get(str(c), True) for c in through[run.id]),
-                "waiting_since": _iso(run.waiting_since) if run.status == JobRunStatus.RUNNING else None,
+                "waiting_since": iso(run.waiting_since) if run.status == JobRunStatus.RUNNING else None,
                 "steps": steps,
             }
         )

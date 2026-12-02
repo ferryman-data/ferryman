@@ -16,7 +16,7 @@ import jwt
 from sqlalchemy import select
 
 from ferryman.config import Settings
-from ferryman.connectors.endpoints import NoRedirects, PinnedHTTPS, UnresolvedHost, check_endpoint, proxied
+from ferryman.connectors.endpoints import UnresolvedHost, check_endpoint, pinned_opener
 from ferryman.db.models.user import User
 from ferryman.errors import PipelineConfigError, SsoRefused
 
@@ -88,8 +88,7 @@ def fetch_json(url: str, *, form: dict[str, str] | None = None, headers: dict[st
         method="POST" if form is not None else "GET",
         headers={"Accept": "application/json", "User-Agent": "Ferryman-sso", **(headers or {})},
     )
-    handlers: list[Any] = [NoRedirects] if proxied(parts.hostname) else [NoRedirects, PinnedHTTPS(endpoint.address)]
-    opener = urllib.request.build_opener(*handlers)
+    opener = pinned_opener(parts.hostname, endpoint)
     try:
         with opener.open(request, timeout=_TIMEOUT_SECONDS) as response:
             body = response.read(_MAX_ANSWER_BYTES + 1)

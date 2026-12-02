@@ -6,7 +6,7 @@ from abc import abstractmethod
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time
 from decimal import ROUND_HALF_UP, Context, Decimal
 from pathlib import Path
 from typing import cast
@@ -25,6 +25,7 @@ from ferryman.connectors.base import (
     WriteResult,
     data_loss,
     fraction_digits,
+    kept_name,
     refuse_lineage_type,
 )
 from ferryman.connectors.object_store import _DELTA_LOG, FileStore, _delta_reason
@@ -205,14 +206,7 @@ def _value(value, t):
 
 
 def _kept_name(column: str, taken: set[str], day: date | None = None) -> str:
-    # "<column>_before_<yyyymmdd>", numbered if a rebuild that day already took the name.
-    suffix = f"_before_{(day or datetime.now(timezone.utc).date()).strftime('%Y%m%d')}"
-    n = 0
-    while True:
-        n += 1
-        name = column + (suffix if n == 1 else f"{suffix}_{n}")
-        if name not in taken:
-            return name
+    return kept_name(column, taken, day=day)
 
 
 @contextmanager

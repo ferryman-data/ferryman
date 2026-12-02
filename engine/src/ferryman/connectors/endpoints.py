@@ -4,6 +4,7 @@ import ipaddress
 import socket
 import urllib.request
 from dataclasses import dataclass
+from typing import Any
 
 from sqlalchemy.engine import make_url
 
@@ -193,6 +194,13 @@ class PinnedHTTPS(urllib.request.HTTPSHandler):
     def https_open(self, req):
         connection = functools.partial(PinnedHTTPSConnection, address=self._address)
         return self.do_open(connection, req, context=self._context)
+
+
+def pinned_opener(host: str, endpoint: Endpoint) -> urllib.request.OpenerDirector:
+    # For one HTTPS request to a host that was checked: no redirect is followed, and the
+    # connection is made to the address checked, unless a proxy makes it for us.
+    handlers: list[Any] = [NoRedirects] if proxied(host) else [NoRedirects, PinnedHTTPS(endpoint.address)]
+    return urllib.request.build_opener(*handlers)
 
 
 def pinned_pool(host: str, address: str, *, port: int = 443, **pool_kw):

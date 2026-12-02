@@ -54,7 +54,7 @@ from ferryman.records import Record
 from ferryman.run_limits import let_go
 from ferryman.secrets import EnvSecretResolver, SecretResolver, resolve_connection
 from ferryman.slots import unused_slots
-from ferryman.worker.heartbeat import ClaimHeartbeat, owns_run
+from ferryman.worker.heartbeat import ClaimHeartbeat, ClaimLost, owns_run, time_limit
 from ferryman.worker.signals import ShutdownFlag
 
 
@@ -88,17 +88,6 @@ ROWS = Counter(
     "deleted at the destination where it can tell.",
     ["kind"],
 )
-
-
-class _ClaimLost(Exception):
-    pass
-
-
-def _duration(seconds: float) -> str:
-    hours, rest = divmod(int(seconds), 3600)
-    minutes, secs = divmod(rest, 60)
-    parts = [f"{hours}h" if hours else "", f"{minutes}m" if minutes else "", f"{secs}s" if secs else ""]
-    return " ".join(p for p in parts if p) or "0s"
 
 
 def _cancel_calls(connectors: list) -> None:
@@ -276,7 +265,7 @@ class RunExecutor:
         try:
             self._run_stages(work)
 
-        except _ClaimLost:
+        except ClaimLost:
             work.outcome = "timed_out" if work.heartbeat is not None and work.heartbeat.timed_out else "claim_lost"
             self._session.rollback()
 
@@ -346,7 +335,7 @@ class RunExecutor:
             on_beat=self._progress.beat if self._progress else None,
             deadline=work.started + limit if limit else None,
             timeout_message=(
-                f"The run exceeded its time limit of {_duration(limit)} and was stopped." if limit else ""
+                f"The run exceeded its time limit of {time_limit(limit)} and was stopped." if limit else ""
             ),
             on_timeout=lambda: _cancel_calls(connectors),
             on_lost=lambda: _cancel_calls(connectors),
@@ -535,7 +524,7 @@ class RunExecutor:
             # Per record, not per batch: both are flag reads, and a source that trickles
             # rows would otherwise keep a revoked or stopping run going until a batch fills.
             if heartbeat is not None and heartbeat.lost:
-                raise _ClaimLost(run_id)
+                raise ClaimLost(run_id)
             self._stop_if_shutting_down()
             if cursor_column is not None:
                 value = raw_record.data.get(cursor_column)
@@ -811,7 +800,7 @@ class RunExecutor:
         )
         if rows_changed(result) != 1:
             self._session.rollback()
-            raise _ClaimLost(run_id)
+            raise ClaimLost(run_id)
         if values.get("status") in TERMINAL_RUN_STATUSES:
             record_run_finished(self._session, run_id)
         self._session.commit()
@@ -829,7 +818,7 @@ class RunExecutor:
                     **more,
                 )
                 return True
-            except _ClaimLost:
+            except ClaimLost:
                 return False
             except SQLAlchemyError:
                 log.warning("Run %s: recording %s failed (attempt %d)", run_id, status.value, attempt)

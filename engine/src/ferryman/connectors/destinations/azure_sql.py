@@ -6,7 +6,7 @@ import re
 import threading
 import uuid
 from collections.abc import Iterator
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time
 from decimal import Decimal
 from typing import Any
 
@@ -26,6 +26,7 @@ from ferryman.connectors.base import (
     data_loss,
     exact_text,
     fraction_digits,
+    kept_name,
     refuse_lineage_type,
 )
 from ferryman.connectors.endpoints import check_endpoint
@@ -263,16 +264,8 @@ def _text(value, digits: int = 6) -> str | None:
 
 
 def _kept_name(column: str, taken: set[str], day: date | None = None) -> str:
-    # "<column>_before_<yyyymmdd>", the column cut to SQL Server's 128 characters, numbered if a
-    # rebuild that day already took the name.
-    suffix = f"_before_{(day or datetime.now(timezone.utc).date()).strftime('%Y%m%d')}"
-    n = 0
-    while True:
-        n += 1
-        tail = suffix if n == 1 else f"{suffix}_{n}"
-        name = column[: MAX_NAME_CHARS - len(tail)] + tail
-        if name not in taken:
-            return name
+    # The column cut to SQL Server's 128 characters.
+    return kept_name(column, taken, lambda column, tail: column[: MAX_NAME_CHARS - len(tail)], day=day)
 
 
 def _unique_index_name(table: str) -> str:

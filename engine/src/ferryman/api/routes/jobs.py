@@ -6,6 +6,7 @@ from ferryman.api import audit
 from ferryman.api import connection_access as access
 from ferryman.api import jobs as svc
 from ferryman.api.deps import get_session, require
+from ferryman.api.paging import DEFAULT_LIMIT
 from ferryman.api.schemas import JobCreate, JobOut, JobRunOut, JobRunPage, JobRunStart, JobUpdate
 
 router = APIRouter()
@@ -106,7 +107,7 @@ def delete_job(job_id: uuid.UUID, actor=Depends(require("jobs:delete")), db=Depe
 @router.get("/jobs/{job_id}/runs", response_model=JobRunPage)
 def list_job_runs(
     job_id: uuid.UUID,
-    limit: int = 50,
+    limit: int = DEFAULT_LIMIT,
     offset: int = 0,
     actor=Depends(require("jobs:view")),
     db=Depends(get_session),

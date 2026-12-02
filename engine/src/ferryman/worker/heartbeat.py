@@ -32,6 +32,20 @@ def owns_run(run_id: uuid.UUID, claim_token: uuid.UUID | None):
     return sa.exists().where(PipelineRun.id == run_id, PipelineRun.claim_token == claim_token)
 
 
+class ClaimLost(Exception):
+    # A fenced write matched no row: the run or the step is no longer this worker's, and it
+    # writes nothing more.
+    pass
+
+
+def time_limit(seconds: float) -> str:
+    # A time limit as its message says it, to the second: "1h 30m", "1m 30s".
+    hours, rest = divmod(int(seconds), 3600)
+    minutes, secs = divmod(rest, 60)
+    parts = [f"{hours}h" if hours else "", f"{minutes}m" if minutes else "", f"{secs}s" if secs else ""]
+    return " ".join(p for p in parts if p) or "0s"
+
+
 class ClaimHeartbeat:
     # Refreshes run_claims.claimed_at on its own thread and connection, so a run stays
     # visibly alive through phases with no natural checkpoint: a merge is one statement

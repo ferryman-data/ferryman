@@ -11,6 +11,7 @@ from ferryman.checkpoints import latest_checkpoint, since_move
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.enums import CancelCause, ReadStrategy, RunStatus
+from ferryman.utc import iso
 
 _POINTS = 20
 # How far back the points are looked for: runs, not points, since many runs share one.
@@ -148,7 +149,7 @@ def set_restart(db, tenant_id, pipeline_id, payload) -> dict:
             "cursor_value": value,
             # A capped part that stopped inside a tie: the restart reads at its watermark again.
             "partial_watermark": (run.checkpoint_data or {}).get("resume") is not None,
-            "completed_at": run.completed_at.isoformat() if run.completed_at else None,
+            "completed_at": iso(run.completed_at),
             "set_at": now,
         }
     row.restart_from = restart
