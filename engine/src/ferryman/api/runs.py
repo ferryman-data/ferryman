@@ -9,6 +9,7 @@ from sqlalchemy.orm import aliased
 
 from ferryman import jobs
 from ferryman.alerts import record_run_finished
+from ferryman.api.lookup import get_in_tenant
 from ferryman.api.paging import DEFAULT_LIMIT, page
 from ferryman.api.pipelines import _pipeline
 from ferryman.api.queued import cancel_queued
@@ -283,9 +284,7 @@ def list_pipeline_runs(
 def get_run(session, tenant_id, run_id, names: bool = False) -> dict:
     # As a list shows it, retry state and checkpoint view included: a script that queued a run
     # reads it by the id it was given, where it had to page a list and search (#272).
-    run = session.get(PipelineRun, run_id)
-    if run is None or run.tenant_id != tenant_id:
-        raise HTTPException(status_code=404, detail="Run not found")
+    run = get_in_tenant(session, PipelineRun, run_id, tenant_id, "Run")
     return _serialize_page(session, [run], names)[0]
 
 
@@ -409,9 +408,7 @@ def trigger_run(session, tenant_id, pipeline_id, names: bool = False) -> dict:
 
 
 def cancel_run(session, tenant_id, run_id, actor) -> dict:
-    run = session.get(PipelineRun, run_id)
-    if run is None or run.tenant_id != tenant_id:
-        raise HTTPException(status_code=404, detail="Run not found")
+    run = get_in_tenant(session, PipelineRun, run_id, tenant_id, "Run")
     # Revoking the claim token is what stops a worker that is executing the run: its next
     # fenced write (or heartbeat) no longer matches, so it stops without writing. Best
     # effort: a merge already in flight on the destination still commits.

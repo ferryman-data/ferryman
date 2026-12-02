@@ -8,6 +8,7 @@ from sqlalchemy.exc import IntegrityError
 
 from ferryman import alerts, jobs
 from ferryman.api.connection_access import usable_connections
+from ferryman.api.lookup import get_in_tenant
 from ferryman.api.paging import DEFAULT_LIMIT, page
 from ferryman.api.pipelines import _check_schedule_config, _places
 from ferryman.config import Settings
@@ -47,10 +48,7 @@ def _iso(moment):
 
 
 def _job(session, tenant_id, job_id, lock: bool = False) -> Job:
-    row = session.get(Job, job_id, with_for_update=lock, populate_existing=lock)
-    if row is None or row.tenant_id != tenant_id:
-        raise HTTPException(status_code=404, detail="Job not found")
-    return row
+    return get_in_tenant(session, Job, job_id, tenant_id, "Job", lock=lock)
 
 
 def _schedule_type(value: str) -> ScheduleType:
@@ -736,10 +734,7 @@ def list_runs(session, actor, job_id, limit=DEFAULT_LIMIT, offset=0) -> dict:
 
 
 def _run(session, tenant_id, run_id) -> JobRun:
-    run = session.get(JobRun, run_id, populate_existing=True)
-    if run is None or run.tenant_id != tenant_id:
-        raise HTTPException(status_code=404, detail="Job run not found")
-    return run
+    return get_in_tenant(session, JobRun, run_id, tenant_id, "Job run", afresh=True)
 
 
 def get_run(session, actor, run_id) -> dict:

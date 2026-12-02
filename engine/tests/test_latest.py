@@ -47,9 +47,7 @@ def _run(session, pipeline, minutes, *, id=None, status=RunStatus.SUCCEEDED, che
     return run
 
 
-def test_the_latest_run_is_the_last_queued_and_a_tie_goes_to_the_higher_id(
-    session, tenant, source_config, dest_config
-):
+def test_the_latest_run_is_the_last_queued_and_a_tie_goes_to_the_higher_id(session, tenant, source_config, dest_config):
     pipeline = _pipeline(session, tenant, source_config, dest_config, "p")
     _run(session, pipeline, 1)
     low = _run(session, pipeline, 2, id=uuid.UUID(int=1))

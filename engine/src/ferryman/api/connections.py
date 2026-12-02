@@ -13,6 +13,7 @@ from sqlalchemy.exc import IntegrityError
 from ferryman import cloud, jobs, run_limits
 from ferryman.api.cloud_credentials import can_attach
 from ferryman.api.connection_access import check_access_teams, require_use, usable_connections
+from ferryman.api.lookup import get_in_tenant
 from ferryman.api.places import (
     assert_not_its_source,
     lock_database,
@@ -299,10 +300,7 @@ def list_connections(session, tenant_id) -> list[dict]:
 def _find_row(session, tenant_id, conn_id, lock: bool = False) -> Connection:
     # Locked, and read again past the identity map (the route's access check loaded it): an edit
     # works out what it moves from settings no other edit or pipeline create can change meanwhile.
-    row = session.get(Connection, conn_id, with_for_update=lock, populate_existing=lock)
-    if row is None or row.tenant_id != tenant_id:
-        raise HTTPException(status_code=404, detail="Connection not found")
-    return row
+    return get_in_tenant(session, Connection, conn_id, tenant_id, "Connection", lock=lock)
 
 
 _ACTIVE, _PAUSED, _DISABLED = ConnectionStatus.ACTIVE, ConnectionStatus.PAUSED, ConnectionStatus.DISABLED

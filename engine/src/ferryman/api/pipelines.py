@@ -14,6 +14,7 @@ from sqlalchemy import update as sa_update
 from sqlalchemy.exc import IntegrityError
 
 from ferryman import data_loss, jobs
+from ferryman.api.lookup import get_in_tenant
 from ferryman.api.places import assert_not_its_source, lock_database, others_writing, target_label
 from ferryman.api.queued import cancel_queued
 from ferryman.api.schemas import COLUMN_NAME
@@ -757,10 +758,7 @@ def list_pipelines(session, tenant_id, status=None, name=None) -> list[dict]:
 
 
 def _pipeline(session, tenant_id, pipeline_id, lock=False) -> Pipeline:
-    row = session.get(Pipeline, pipeline_id, with_for_update=lock)
-    if row is None or row.tenant_id != tenant_id:
-        raise HTTPException(status_code=404, detail="Pipeline not found")
-    return row
+    return get_in_tenant(session, Pipeline, pipeline_id, tenant_id, "Pipeline", lock=lock, afresh=False)
 
 
 def get_pipeline(session, tenant_id, pipeline_id) -> dict:
