@@ -57,6 +57,8 @@ interface ParameterDraft {
   name: string
   type: string
   text: string
+  // The default it was saved with, until its type changes.
+  saved?: string | null
 }
 
 const MoveIcon = ({ up }: { up: boolean }) => (
@@ -90,6 +92,7 @@ export default function JobForm({ existing, onSaved, onCancel }: Props) {
       name: p.name,
       type: p.type,
       text: p.default ?? '',
+      saved: p.default,
     })),
   )
   const [scheduleType, setScheduleType] = useState(existing?.schedule_type ?? 'MANUAL')
@@ -185,7 +188,7 @@ export default function JobForm({ existing, onSaved, onCancel }: Props) {
   const sentParameters = parameters.map((p) => ({
     name: p.name.trim(),
     type: p.type,
-    default: parameterValue(p.text),
+    default: parameterValue(p.text, p.saved),
   }))
   const why =
     jobProblem(name, steps, canSql ? sentParameters : []) ??
@@ -294,7 +297,7 @@ export default function JobForm({ existing, onSaved, onCancel }: Props) {
                           value={p.type}
                           options={PARAMETER_TYPES}
                           // A default written for one type is rarely one of another.
-                          onChange={(type) => changeParameter(p.key, { type, text: '' })}
+                          onChange={(type) => changeParameter(p.key, { type, text: '', saved: undefined })}
                         />
                       </div>
                       <div className="field">
@@ -360,7 +363,7 @@ export default function JobForm({ existing, onSaved, onCancel }: Props) {
                     <dt className="mono">{p.name}</dt>
                     <dd>
                       {parameterTypeName(p.type)}, default{' '}
-                      <span className="mono">{shownValue(parameterValue(p.text))}</span>
+                      <span className="mono">{shownValue(parameterValue(p.text, p.saved))}</span>
                     </dd>
                   </div>
                 ))}

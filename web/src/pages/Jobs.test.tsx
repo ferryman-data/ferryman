@@ -610,6 +610,28 @@ describe('The job form', () => {
     ])
   })
 
+  it('saves a blank text default as it was while its box is untouched', async () => {
+    stubForm()
+    const update = vi.spyOn(api, 'updateJob').mockResolvedValue(job())
+    vi.spyOn(api, 'getJob').mockResolvedValue(
+      job({
+        parameters: [
+          { name: 'tag', type: 'TEXT', default: '' },
+          { name: 'pad', type: 'TEXT', default: ' ' },
+        ],
+      }),
+    )
+    wrap(<JobEdit />)
+    const second = await screen.findByRole('group', { name: 'Parameter 2' })
+    fireEvent.change(within(second).getByRole('textbox', { name: 'Default' }), { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    await waitFor(() => expect(update).toHaveBeenCalled())
+    expect(update.mock.calls[0][1].parameters).toEqual([
+      { name: 'tag', type: 'TEXT', default: '' },
+      { name: 'pad', type: 'TEXT', default: null },
+    ])
+  })
+
   it('lists what a SQL step can name in a dialog opened from under its SQL', async () => {
     stubForm()
     vi.spyOn(api, 'getJob').mockResolvedValue(

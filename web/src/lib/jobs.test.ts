@@ -9,6 +9,7 @@ import {
   firstRunStep,
   givenValues,
   parametersProblem,
+  parameterValue,
   progressText,
   retryText,
   stepBody,
@@ -263,6 +264,14 @@ describe("a job's parameters", () => {
     expect(givenValues([day, limit], { day: '2026-01-31', limit: '' })).toBeUndefined()
     expect(givenValues([day, limit], { day: '2026-02-01', limit: ' ' })).toEqual({ day: '2026-02-01' })
     expect(givenValues([day, limit], { day: '', limit: '5' })).toEqual({ day: null, limit: '5' })
+  })
+
+  it('leaves a blank text default as it is while its box is untouched', () => {
+    const blank = { name: 'tag', type: 'TEXT', default: ' ' }
+    expect(givenValues([blank], { tag: ' ' })).toBeUndefined()
+    expect(givenValues([blank], { tag: '' })).toEqual({ tag: null })
+    expect(parameterValue('', '')).toBe('')
+    expect(parameterValue('', null)).toBeNull()
   })
 
   it('gives a run the value of a parameter named __proto__', () => {

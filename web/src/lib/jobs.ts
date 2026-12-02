@@ -203,7 +203,10 @@ export function parameterExample(type: string): string {
 
 // A box's text as the value sent: an empty box is NULL. Only the length is checked here; whether
 // the text is a value of its type is the server's to say (parameters.canonical).
-export const parameterValue = (text: string): string | null => (text.trim() === '' ? null : text)
+// `saved`: the value the box was filled from. Text left as it was is that value still: a blank
+// text default set through the API stays blank, never NULL, until someone changes it.
+export const parameterValue = (text: string, saved?: string | null): string | null =>
+  saved != null && text === saved ? saved : text.trim() === '' ? null : text
 
 export function valueProblem(name: string, text: string): string | null {
   return new TextEncoder().encode(text).length > MAX_PARAMETER_BYTES
@@ -237,7 +240,7 @@ export function givenValues(
   // an object sets nothing.
   const given = parameters
     .filter((parameter) => Object.hasOwn(texts, parameter.name))
-    .map((parameter) => [parameter.name, parameterValue(texts[parameter.name])] as const)
+    .map((parameter) => [parameter.name, parameterValue(texts[parameter.name], parameter.default)] as const)
     .filter(([name, value]) => value !== parameters.find((p) => p.name === name)?.default)
   return given.length > 0 ? Object.fromEntries(given) : undefined
 }
