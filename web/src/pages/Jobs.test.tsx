@@ -610,6 +610,26 @@ describe('The job form', () => {
     ])
   })
 
+  it("keeps a parameter's default when the type it already has is picked again", async () => {
+    stubForm()
+    const update = vi.spyOn(api, 'updateJob').mockResolvedValue(job())
+    vi.spyOn(api, 'getJob').mockResolvedValue(
+      job({ parameters: [{ name: 'day', type: 'DATE', default: '2026-01-31' }] }),
+    )
+    wrap(<JobEdit />)
+    const first = await screen.findByRole('group', { name: 'Parameter 1' })
+    fireEvent.click(within(first).getByRole('combobox', { name: 'Type' }))
+    fireEvent.click(within(screen.getByRole('listbox')).getByRole('option', { name: 'Date' }))
+    expect(within(first).getByRole('textbox', { name: 'Default' })).toHaveValue('2026-01-31')
+    // Another type still clears it.
+    fireEvent.click(within(first).getByRole('combobox', { name: 'Type' }))
+    fireEvent.click(within(screen.getByRole('listbox')).getByRole('option', { name: 'Text' }))
+    expect(within(first).getByRole('textbox', { name: 'Default' })).toHaveValue('')
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    await waitFor(() => expect(update).toHaveBeenCalled())
+    expect(update.mock.calls[0][1].parameters).toEqual([{ name: 'day', type: 'TEXT', default: null }])
+  })
+
   it('saves a blank text default as it was while its box is untouched', async () => {
     stubForm()
     const update = vi.spyOn(api, 'updateJob').mockResolvedValue(job())

@@ -296,8 +296,11 @@ export default function JobForm({ existing, onSaved, onCancel }: Props) {
                           id={`${id}-type-${p.key}`}
                           value={p.type}
                           options={PARAMETER_TYPES}
-                          // A default written for one type is rarely one of another.
-                          onChange={(type) => changeParameter(p.key, { type, text: '', saved: undefined })}
+                          // A default written for one type is rarely one of another. The list reports
+                          // a pick of the type it already shows too, which changes nothing.
+                          onChange={(type) => {
+                            if (type !== p.type) changeParameter(p.key, { type, text: '', saved: undefined })
+                          }}
                         />
                       </div>
                       <div className="field">
