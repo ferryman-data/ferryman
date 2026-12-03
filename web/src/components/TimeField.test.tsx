@@ -1,7 +1,15 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { useState } from 'react'
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import TimeField from './TimeField'
+
+// The picker follows the viewer's clock, which is the machine's own: named here, so the tests
+// read the same on a 24-hour machine.
+const clock = vi.hoisted(() => ({ hour12: true }))
+vi.mock('../lib/clock', () => ({ VIEWER_CLOCK: clock }))
+beforeEach(() => {
+  clock.hour12 = true
+})
 
 function Field({ start = '' }: { start?: string }) {
   const [value, setValue] = useState(start)
@@ -64,5 +72,14 @@ describe('TimeField', () => {
     fireEvent.pointerDown(box(), { pointerType: 'mouse' })
     fireEvent.blur(box())
     expect(document.querySelector('.time-pop')).toBeNull()
+  })
+
+  it('shows 24 hours and no AM or PM to a 24-hour reader', () => {
+    clock.hour12 = false
+    render(<Field start="09:30" />)
+    fireEvent.pointerDown(box(), { pointerType: 'mouse' })
+    expect(document.querySelector('.time-pop [data-part="half"]')).toBeNull()
+    pick('hour', '17')
+    expect(box().value).toBe('17:30')
   })
 })

@@ -5899,6 +5899,19 @@ input[type='time']::-webkit-calendar-picker-indicator {
   details::details-content {
     transition: none !important;
   }
+  /* A tick and a radio's dot are backgrounds, which a print without backgrounds drops: the
+     browser's own boxes print either way. */
+  input[type='checkbox'],
+  input[type='radio'] {
+    appearance: auto;
+    display: inline-block;
+    border: 0;
+    box-shadow: none;
+  }
+  input[type='checkbox']::before,
+  input[type='radio']::before {
+    display: none;
+  }
   .sidebar-shell,
   .sidebar,
   .topbar,
