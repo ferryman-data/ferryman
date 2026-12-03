@@ -85,20 +85,6 @@ def exact_text(value: datetime | time, digits: int) -> str:
     return text[: m.start()] + (f".{kept}" if kept else "") + text[m.end() :]
 
 
-_FRACTION_TYPES = ("timestamp", "time")
-_PRECISION = re.compile(r"\((\d+)\)")
-
-
-def fraction_digits(type_str: str) -> int | None:
-    # The fractional-second digits a canonical time or timestamp type declares (6 when it names
-    # none, as Postgres's default), or None for any other type.
-    t = type_str.strip().lower()
-    if not t.startswith(_FRACTION_TYPES) or t.startswith(("timestamp[", "time[")) or t.endswith("[]"):
-        return None
-    m = _PRECISION.search(t)
-    return int(m.group(1)) if m else 6
-
-
 def kept_name(
     column: str,
     taken: Collection[str],

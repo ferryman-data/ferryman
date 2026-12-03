@@ -29,10 +29,10 @@ from ferryman.connectors.base import (
     TableDescription,
     WriteResult,
     data_loss,
-    fraction_digits,
     kept_name,
     refuse_lineage_type,
 )
+from ferryman.connectors.column_type import INTEGERS, parse
 from ferryman.connectors.endpoints import CONNECT_TIMEOUT_SECONDS, check_endpoint
 from ferryman.connectors.pg_schemas import MAX_IDENTIFIER_BYTES, create_schema, list_schemas, schema_access
 from ferryman.connectors.pg_server import check_server, connection_schema
@@ -109,16 +109,6 @@ def _staging_lock_key(schema: str, staging_table: str) -> int:
     return int.from_bytes(digest, "big", signed=True)
 
 
-def _base_type(type_str: str) -> str:
-    base = type_str.strip()
-    if base.endswith("[]"):
-        base = base[:-2].strip()
-    paren = base.find("(")
-    if paren != -1:
-        base = base[:paren]
-    return base.strip().lower()
-
-
 def _unique_index_name(table: str) -> str:
     # Postgres cuts identifiers to 63 bytes: for a long table `<table>_dr_uk` became the
     # table's own name (or another table's), so it is shortened with a hash of the table.
@@ -138,60 +128,20 @@ def _kept_name(column: str, taken: set[str], day: date | None = None) -> str:
     return kept_name(column, taken, cut, day=day)
 
 
-# A type as format_type writes a built-in one: a name, a length or precision and scale, a time
-# zone clause, an array's brackets. Nothing else.
-# Matched with runs of spaces already made one: a pattern that takes any number of them between
-# its parts took seconds to refuse a long run of spaces before a character it doesn't allow.
-_TYPE_SHAPE = re.compile(
-    r"([a-z]+(?: [a-z]+)*?) ?(\( ?[0-9]+ ?(?:, ?-?[0-9]+ ?)?\))? ?((?:with|without) time zone)? ?(\[\])?",
-    re.ASCII | re.IGNORECASE,
-)
-_SPACES = re.compile(" +")
-# Longer than any built-in type's name with its precision.
-_MAX_TYPE_LENGTH = 100
-
-
 def _ddl_type(type_str: str) -> str:
     # Built-in types (and arrays of them) are emitted verbatim, preserving
     # length/precision. Anything else (enum/domain/composite/custom) is stored as text.
     # The string comes from the source and goes into DDL as SQL, so the whole of it has to be
-    # a type and nothing more: a check of the name alone let the rest carry statements.
-    if len(type_str) > _MAX_TYPE_LENGTH:
-        return "text"
-    m = _TYPE_SHAPE.fullmatch(_SPACES.sub(" ", type_str).strip(" "))
-    if not m:
-        return "text"
-    name = m.group(1).lower()
-    base = f"{name} {m.group(3).lower()}" if m.group(3) else name
-    return type_str if base in _BUILTIN_BASE else "text"
-
-
-def _params(type_str: str):
-    m = re.search(r"\(([^)]*)\)", type_str)
-    if not m:
-        return ()
-    return tuple(int(x) for x in m.group(1).split(","))
-
-
-_FRACTIONAL_SECOND_TYPES = frozenset(
-    {
-        "timestamp without time zone",
-        "timestamp with time zone",
-        "time without time zone",
-        "time with time zone",
-    }
-)
-
-
-def _without_precision(type_str: str) -> str:
-    return re.sub(r"\(\d+\)", "", type_str).strip().lower()
+    # a type and nothing more (column_type.parse names only text in a built-in type's shape): a
+    # check of the name alone let the rest carry statements.
+    return type_str if parse(type_str).spelled in _BUILTIN_BASE else "text"
 
 
 def _held(type_str: str) -> str:
     # A source type as Postgres holds it: a time or timestamp with more fractional digits than
     # its 6 (SQL Server's 7) is the type with its default, 6. Declared as written, Postgres cut
     # the precision with a warning and every run found it narrower and altered it again.
-    digits = fraction_digits(type_str)
+    digits = parse(type_str).fraction
     if digits is None or digits <= 6:
         return type_str
     return re.sub(r" ?\(\d+\)", "", type_str, count=1)
@@ -204,53 +154,47 @@ def _widening_alter_keeps_values(current: str, target: str) -> bool:
     # A widening that is safe to leave alone isn't always safe to ALTER: converting into
     # character(n) space-pads every existing value, so only a char source may become one.
     padded = ("character", "bpchar")
-    return not (_base_type(target) in padded and _base_type(current) not in padded)
+    return not (parse(target).name in padded and parse(current).name not in padded)
 
 
 def _is_widening(current: str, target: str) -> bool:
     # Array type changes aren't auto-widened (no implicit element cast); an unchanged
     # array type is already handled by the equality check before this is called.
-    if current.strip().endswith("[]") or target.strip().endswith("[]"):
+    c, t = parse(current), parse(target)
+    if c.array or t.array:
         return False
-    cb, tb = _base_type(current), _base_type(target)
     char = ("character", "bpchar", "character varying")
-    if tb == "text" and cb in char:
+    if t.named("text") and c.kind(*char):
         return True
-    if cb in char and tb in char:
-        cl = (_params(current) or [None])[0]
-        tl = (_params(target) or [None])[0]
-        if tl is None:
+    if c.kind(*char) and t.kind(*char):
+        if t.length is None:
             return True
-        if cl is None:
+        if c.length is None:
             return False
-        return tl >= cl
-    int_rank = {"smallint": 1, "integer": 2, "bigint": 3}
-    if cb in int_rank and tb in int_rank:
-        return int_rank[tb] > int_rank[cb]
-    if cb in int_rank and tb in ("numeric", "decimal"):
+        return t.length >= c.length
+    if c.integer and t.integer:
+        return INTEGERS.index(t.name) > INTEGERS.index(c.name)
+    if c.integer and t.numeric:
         # numeric(p,s) holds p-s integer digits; a bounded target must hold the integer
         # type's full range (bigint into numeric(10,2) overflowed on values past 99,999,999).
-        tp = _params(target)
-        if not tp:
+        declared = t.decimal
+        if declared is None:
             return True
-        return (tp[0] - (tp[1] if len(tp) > 1 else 0)) >= _INT_DIGITS[cb]
-    if cb in ("numeric", "decimal") and tb in ("numeric", "decimal"):
-        cp, tp = _params(current), _params(target)
-        if not tp:
+        return declared[0] - declared[1] >= _INT_DIGITS[c.name]
+    if c.numeric and t.numeric:
+        held, declared = c.decimal, t.decimal
+        if declared is None:
             return True  # unbounded target holds anything
-        if not cp:
+        if held is None:
             return False  # bounded target can't be guaranteed to hold an unbounded source
-        cp_s = cp[1] if len(cp) > 1 else 0
-        tp_s = tp[1] if len(tp) > 1 else 0
         # Safe iff neither integer-digit capacity (p - s) nor scale shrinks.
-        return (tp[0] - tp_s) >= (cp[0] - cp_s) and tp_s >= cp_s
-    if cb == "real" and tb == "double precision":
+        return declared[0] - declared[1] >= held[0] - held[1] and declared[1] >= held[1]
+    if c.named("real") and t.named("double precision"):
         return True
-    # timestamp(p)/time(p), with or without time zone: _base_type cuts these at the "(",
-    # so compare the type with the precision removed. No precision means 6.
-    cf, tf = _without_precision(current), _without_precision(target)
-    if cf == tf and cf in _FRACTIONAL_SECOND_TYPES:
-        return ((_params(target) or (6,))[0]) >= ((_params(current) or (6,))[0])
+    # timestamp(p)/time(p), each only with its time zone clause spelled out, as format_type
+    # writes them. No precision means 6.
+    if (c.timestamp or c.time) and c.zone is not None and (c.name, c.zone) == (t.name, t.zone):
+        return (t.fraction or 0) >= (c.fraction or 0)
     return False
 
 

@@ -31,6 +31,7 @@ from ferryman.connectors.base import (
     kept_name,
     refuse_lineage_type,
 )
+from ferryman.connectors.column_type import SourceType, parse
 from ferryman.connectors.endpoints import CONNECT_TIMEOUT_SECONDS, check_endpoint
 from ferryman.connectors.names import upper_snake
 from ferryman.enums import DataLossKind, DeleteStrategy, ParameterType, SchemaChangeKind, TypeChangePolicy, WriteMode
@@ -72,7 +73,6 @@ _EXPONENT = re.compile(r"[0-9][eE][+-]?[0-9]")
 # How far from the point a JSON number's digits may reach and still be written out in full: past
 # Snowflake's 38 digits a decimal can't hold it anyway.
 _PLAIN_DIGITS = 64
-_INTEGER_TYPES = ("smallint", "integer", "bigint")
 
 
 def _qi(name: str) -> str:
@@ -87,13 +87,13 @@ def _target_type(pg_type: str) -> str:
     # The Snowflake type a source column (named in canonical Postgres types, SourceSchema) is
     # written as (#423). Text has no length (Snowflake stores it the same whatever it declares,
     # so nothing ever widens), and every time keeps nine digits, Snowflake's most, so none is cut.
-    t = pg_type.strip().lower()
-    if t.endswith("[]") or t in ("json", "jsonb"):
+    t = parse(pg_type)
+    if t.array or t.json:
         return "VARIANT"
-    if t in _INTEGER_TYPES:
+    if t.integer:
         return "NUMBER(38,0)"
-    if t.startswith(("numeric", "decimal")):
-        declared = _numeric(t)
+    if t.numeric:
+        declared = t.decimal
         if declared is None:
             return "NUMBER(38,18)"
         p, s = declared
@@ -103,30 +103,21 @@ def _target_type(pg_type: str) -> str:
         # A scale past the precision (Postgres allows numeric(3,5)) needs that many digits.
         precision = min(max(p, s), _MAX_PRECISION)
         return f"NUMBER({precision},{min(s, _MAX_SCALE, precision)})"
-    if t in ("real", "double precision"):
+    if t.named("real", "double precision"):
         return "FLOAT"
-    if t == "boolean":
+    if t.named("boolean"):
         return "BOOLEAN"
-    if t == "date":
+    if t.named("date"):
         return "DATE"
-    if t.startswith("timestamp"):
-        return "TIMESTAMP_TZ(9)" if "with time zone" in t and "without" not in t else "TIMESTAMP_NTZ(9)"
-    if t.startswith("time") and "with time zone" not in t.replace("without time zone", ""):
+    if t.timestamp:
+        return "TIMESTAMP_TZ(9)" if t.zoned else "TIMESTAMP_NTZ(9)"
+    if t.time and not t.zoned:
         return "TIME(9)"
-    if t == "uuid":
+    if t.named("uuid"):
         return "VARCHAR(36)"
-    if t == "bytea":
+    if t.named("bytea"):
         return "BINARY"
     return "VARCHAR"
-
-
-def _numeric(pg_type: str) -> tuple[int, int] | None:
-    # A numeric's declared (precision, scale), the scale signed (Postgres allows numeric(5,-2)),
-    # or None when it declares neither.
-    found = [int(x) for x in re.findall(r"-?\d+", pg_type)]
-    if not found:
-        return None
-    return found[0], found[1] if len(found) > 1 else 0
 
 
 def _base(sftype: str) -> str:
@@ -280,47 +271,47 @@ def _unique_keys(pairs: list) -> dict:
     return dict(pairs)
 
 
-def _element(raw: str, element_type: str):
+def _element(raw: str, element_type: SourceType):
     # One element of a Postgres array literal, as the Python value a snapshot reads.
-    if element_type in _INTEGER_TYPES:
+    if element_type.integer:
         return int(raw)
-    if element_type.startswith(("numeric", "decimal")):
+    if element_type.numeric:
         return Decimal(raw)
-    if element_type in ("real", "double precision"):
+    if element_type.named("real", "double precision"):
         return float(raw)
-    if element_type == "boolean":
+    if element_type.named("boolean"):
         return raw in ("t", "true")
-    if element_type in ("json", "jsonb"):
+    if element_type.json:
         return JsonText(raw)
-    if element_type == "bytea":
+    if element_type.named("bytea"):
         # \x and its hex, where a snapshot reads bytes.
         return bytes.fromhex(raw[2:]) if raw.startswith("\\x") else raw
     return _clock(raw, element_type)
 
 
-def _clock(raw: str, pg_type: str):
+def _clock(raw: str, pg_type: SourceType):
     # Postgres's text of a date or time (2024-01-02 03:04:05+00, 09:30:00+02), which CDC carries,
     # as the value a snapshot reads; any other text (infinity) as it is.
     try:
-        if pg_type.startswith("timestamp"):
+        if pg_type.timestamp:
             return datetime.fromisoformat(raw)
-        if pg_type.startswith("time"):
+        if pg_type.time:
             return time.fromisoformat(raw)
-        if pg_type == "date":
+        if pg_type.named("date"):
             return date.fromisoformat(raw)
     except ValueError:
         pass
     return raw
 
 
-def _pg_array(text: str, element_type: str) -> list:
+def _pg_array(text: str, element_type: SourceType) -> list:
     # A Postgres array literal ({1,2}, {{"a b",NULL}}), which CDC carries where a snapshot reads a
     # list. ValueError when it isn't one.
     s = text.strip()
     if s.startswith("["):  # explicit bounds: [0:1]={1,2}, which a snapshot's list drops too
         s = s[s.index("=") + 1 :]
     # Each element type names its delimiter; of the built-in ones, only box's isn't a comma.
-    delimiter = ";" if element_type == "box" else ","
+    delimiter = ";" if element_type.named("box") else ","
     stops = delimiter + "}"
     pos = 0
 
@@ -373,28 +364,29 @@ def _staged(column: str, value, pg_type: str) -> str | None:
     # A source value as the text its staging column holds, by the source column's type. CDC carries
     # some values as Postgres's text where a snapshot reads Python's: an array as its literal, a
     # bytea as \x and its hex.
-    t = pg_type.strip().lower()
+    t = parse(pg_type)
     if value is None:
         text = None
-    elif t in ("json", "jsonb"):
+    elif t.json:
         text = _plain_numbers(value) if isinstance(value, str) else _json(value)
-    elif t.endswith("[]"):
+    elif t.array:
         if isinstance(value, str) and not isinstance(value, JsonText):
             try:
-                value = _pg_array(value, t[:-2])
+                value = _pg_array(value, t.element)
             except (ValueError, ArithmeticError):
                 raise PipelineConfigError(f"A value of column {column} isn't a {pg_type} array") from None
         text = _json(value)
-    elif t.startswith("time") and "with time zone" in t and isinstance(value, str):
-        # Kept as text (VARCHAR), so CDC's 09:30:00+02 is written as a snapshot's 09:30:00+02:00.
+    elif (t.time or t.timestamp) and t.zoned and isinstance(value, str):
+        # A zoned time is kept as text (VARCHAR), so CDC's 09:30:00+02 is written as a snapshot's
+        # 09:30:00+02:00; a zoned timestamp CDC carries as text is written as a snapshot's too.
         text = _text(_clock(value, t))
-    elif t == "bytea" and isinstance(value, str) and value.startswith("\\x"):
+    elif t.named("bytea") and isinstance(value, str) and value.startswith("\\x"):
         text = value[2:]
     else:
         text = _text(value)
     if text is not None:
         # Checked here: a COPY that fails on one names no column, and is retried.
-        if t == "bytea" and len(text) // 2 > _MAX_BINARY:
+        if t.named("bytea") and len(text) // 2 > _MAX_BINARY:
             raise PipelineConfigError(f"A value of column {column} is larger than Snowflake's {_MAX_BINARY} bytes")
         if len(text) > _MAX_VARCHAR // 4 and len(text.encode()) > _MAX_VARCHAR:
             raise PipelineConfigError(f"A value of column {column} is larger than Snowflake's {_MAX_VARCHAR} bytes")
@@ -679,8 +671,8 @@ class SnowflakeDestination(BaseDestination):
         out = []
         for name, src_type in columns.items():
             target = _target_type(src_type)
-            if _base(target) == "NUMBER" and src_type.strip().lower().startswith(("numeric", "decimal")):
-                declared = _numeric(src_type.strip().lower())
+            if parse(src_type).numeric:
+                declared = parse(src_type).decimal
                 if declared is None or declared[1] > _params(target)[1]:
                     out.append(data_loss(name, DataLossKind.NUMERIC_ROUNDED, src_type, target, name in key))
         return out

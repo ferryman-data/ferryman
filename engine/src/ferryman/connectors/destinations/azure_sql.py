@@ -25,10 +25,10 @@ from ferryman.connectors.base import (
     WriteResult,
     data_loss,
     exact_text,
-    fraction_digits,
     kept_name,
     refuse_lineage_type,
 )
+from ferryman.connectors.column_type import parse
 from ferryman.connectors.endpoints import check_endpoint
 from ferryman.connectors.sqlserver import (
     GuardedCursor,
@@ -99,49 +99,47 @@ def _length(sqltype: str):
     return int(params[0])
 
 
-def _fraction(pg_type: str) -> int:
-    # A time or timestamp's fractional seconds: Postgres keeps 6 by default, SQL Server at most 7.
-    m = re.search(r"\((\d+)\)", pg_type)
-    return min(int(m.group(1)), 7) if m else 6
-
-
 def _target_type(pg_type: str, key: bool = False) -> str:
     # The SQL Server type a source column (named in canonical Postgres types, SourceSchema) is
     # written as. Anything without an equivalent is text.
-    t = pg_type.strip().lower()
-    if t.endswith("[]") or t in ("json", "jsonb"):
+    t = parse(pg_type)
+    # A time or timestamp's fractional seconds: Postgres keeps 6 by default, SQL Server at most 7.
+    fraction = min(t.fraction or 0, 7)
+    if t.array or t.json:
         out = "nvarchar(max)"
-    elif t in ("smallint", "integer", "bigint"):
-        out = {"smallint": "smallint", "integer": "int", "bigint": "bigint"}[t]
-    elif t.startswith(("numeric", "decimal")):
-        p = [int(x) for x in re.findall(r"\d+", t)]
-        if not p:
+    elif t.integer:
+        out = {"smallint": "smallint", "integer": "int", "bigint": "bigint"}[t.name]
+    elif t.numeric:
+        declared = t.decimal
+        if declared is None:
             out = "decimal(38,18)"
+        elif declared[1] < 0:
+            # Postgres rounds to tens or hundreds before the point: p - s digits, all whole.
+            out = f"decimal({min(declared[0] - declared[1], 38)},0)"
         else:
-            precision, scale = min(p[0], 38), p[1] if len(p) > 1 else 0
-            out = f"decimal({precision},{min(scale, precision)})"
-    elif t == "real":
+            precision = min(declared[0], 38)
+            out = f"decimal({precision},{min(declared[1], precision)})"
+    elif t.named("real"):
         out = "real"
-    elif t == "double precision":
+    elif t.named("double precision"):
         out = "float"
-    elif t == "boolean":
+    elif t.named("boolean"):
         out = "bit"
-    elif t.startswith("character varying"):
-        n = _length(t)
+    elif t.kind("character varying"):
+        n = t.length
         out = f"nvarchar({n})" if n is not None and n <= 4000 else "nvarchar(max)"
-    elif t.startswith(("character", "bpchar")):
-        n = _length(t) or 1
+    elif t.kind("character", "bpchar"):
+        n = t.length or 1
         out = f"nchar({n})" if n <= 4000 else "nvarchar(max)"
-    elif t == "date":
+    elif t.named("date"):
         out = "date"
-    elif t.startswith("timestamp"):
-        kind = "datetimeoffset" if "with time zone" in t and "without" not in t else "datetime2"
-        out = f"{kind}({_fraction(t)})"
-    elif t.startswith("time") and "with time zone" not in t.replace("without time zone", ""):
-        out = f"time({_fraction(t)})"
-    elif t == "uuid":
+    elif t.timestamp:
+        out = f"{'datetimeoffset' if t.zoned else 'datetime2'}({fraction})"
+    elif t.time and not t.zoned:
+        out = f"time({fraction})"
+    elif t.named("uuid"):
         out = "uniqueidentifier"
-    elif t == "bytea":
+    elif t.named("bytea"):
         out = "varbinary(max)"
     else:
         out = "nvarchar(max)"
@@ -364,12 +362,13 @@ class AzureSqlDestination(BaseDestination):
         out = []
         for name, src_type in columns.items():
             target = _target_type(src_type, key=name in key)
-            if _base(target) == "decimal" and src_type.strip().lower().startswith(("numeric", "decimal")):
-                digits = [int(x) for x in re.findall(r"\d+", src_type)]
-                if not digits or (len(digits) > 1 and digits[1] > int(_params(target)[1])):
+            source = parse(src_type)
+            if source.numeric:
+                declared = source.decimal
+                if declared is None or declared[1] > int(_params(target)[1]):
                     out.append(data_loss(name, DataLossKind.NUMERIC_ROUNDED, src_type, target, name in key))
             elif _base(target) in _FRACTIONAL:
-                given = fraction_digits(src_type)
+                given = source.fraction
                 if given is not None and given > int(_params(target)[0]):
                     out.append(data_loss(name, DataLossKind.FRACTION_CUT, src_type, target, name in key))
         return out

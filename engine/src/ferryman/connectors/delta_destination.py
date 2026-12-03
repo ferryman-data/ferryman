@@ -24,10 +24,10 @@ from ferryman.connectors.base import (
     TableDescription,
     WriteResult,
     data_loss,
-    fraction_digits,
     kept_name,
     refuse_lineage_type,
 )
+from ferryman.connectors.column_type import parse
 from ferryman.connectors.object_store import _DELTA_LOG, FileStore, _delta_reason
 from ferryman.enums import DataLossKind, DeleteStrategy, SchemaChangeKind, TypeChangePolicy, WriteMode
 from ferryman.errors import PipelineConfigError
@@ -80,29 +80,31 @@ def _delta_type(pg_type: str):
     # Anything without an equivalent is a string, and Delta strings have no length.
     import pyarrow as pa
 
-    t = pg_type.strip().lower()
-    if t.endswith("[]") or t in ("json", "jsonb"):
+    t = parse(pg_type)
+    if t.array or t.json:
         return pa.string()
-    if t in ("smallint", "integer", "bigint"):
-        return {"smallint": pa.int16(), "integer": pa.int32(), "bigint": pa.int64()}[t]
-    if t.startswith(("numeric", "decimal")):
-        p = [int(x) for x in re.findall(r"\d+", t)]
-        if not p:
+    if t.integer:
+        return {"smallint": pa.int16(), "integer": pa.int32(), "bigint": pa.int64()}[t.name]
+    if t.numeric:
+        declared = t.decimal
+        if declared is None:
             return pa.decimal128(38, 18)
-        precision, scale = max(1, min(p[0], 38)), p[1] if len(p) > 1 else 0
-        return pa.decimal128(precision, min(scale, precision))
-    if t == "real":
+        if declared[1] < 0:
+            # Postgres rounds to tens or hundreds before the point: p - s digits, all whole.
+            return pa.decimal128(min(declared[0] - declared[1], 38), 0)
+        precision = max(1, min(declared[0], 38))
+        return pa.decimal128(precision, min(declared[1], precision))
+    if t.named("real"):
         return pa.float32()
-    if t == "double precision":
+    if t.named("double precision"):
         return pa.float64()
-    if t == "boolean":
+    if t.named("boolean"):
         return pa.bool_()
-    if t == "date":
+    if t.named("date"):
         return pa.date32()
-    if t.startswith("timestamp"):
-        zoned = "with time zone" in t and "without" not in t
-        return pa.timestamp("us", "UTC") if zoned else pa.timestamp("us")
-    if t == "bytea":
+    if t.timestamp:
+        return pa.timestamp("us", "UTC") if t.zoned else pa.timestamp("us")
+    if t.named("bytea"):
         return pa.binary()
     return pa.string()
 
@@ -298,11 +300,11 @@ class DeltaDestination(BaseDestination):
         for name, src_type in columns.items():
             t = _delta_type(src_type)
             if pa.types.is_decimal(t):
-                digits = [int(x) for x in re.findall(r"\d+", src_type)]
-                if not digits or (len(digits) > 1 and digits[1] > t.scale):
+                declared = parse(src_type).decimal
+                if declared is None or declared[1] > t.scale:
                     out.append(data_loss(name, DataLossKind.NUMERIC_ROUNDED, src_type, _type_name(t), name in key))
             elif pa.types.is_timestamp(t) or pa.types.is_string(t):
-                given = fraction_digits(src_type)
+                given = parse(src_type).fraction
                 if given is not None and given > 6:
                     out.append(data_loss(name, DataLossKind.FRACTION_CUT, src_type, _type_name(t), name in key))
         return out
