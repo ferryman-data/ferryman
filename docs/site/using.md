@@ -321,7 +321,7 @@ The scheduler sends alerts in order for each pipeline (a recovery waits behind i
 
 **Processes**, under Monitoring, lists each scheduler and worker the deployment is running, so you can see that Ferryman itself is alive and keeping up without opening another tool. It needs the permission `processes:view`, which Admin has and a custom role or an API key can be given.
 
-- **Each process** reports itself to the database every few seconds, and the page reads those reports. A row shows the process's name (a worker's is its `FERRYMAN_WORKER_ID`, a scheduler's its host name), whether it is running (a green up arrow) or not responding (a red down arrow), when it was last seen, how long it has been running, and its version.
+- **Each process** reports itself to the database every few seconds, and the page reads those reports. A row shows the process's name (a worker's is its `FERRYMAN_WORKER_ID`, a scheduler's its host name), with a badge before it that is a green up arrow while the process is running and a red down arrow once it is not responding, when it was last seen, how long it has been running, and its version.
 - **Memory and CPU** are each process's own, as of its last heartbeat: the memory it holds, and the CPU it used since the heartbeat before as a share of one core, so a process busy on several threads can show more than 100%. They are not the container's: the page doesn't know the pod's limit, and shows no history.
 - **A scheduler's row** says when its last tick finished and how long it took, and counts the ticks that have failed since it started. With several schedulers, each has a row of its own.
 - **A worker's row** names the run or the job's SQL step it holds, or says it is idle.

@@ -33,8 +33,8 @@ import { usePolling } from '../lib/usePolling'
 // A heartbeat is seconds apart, so asking more often than this shows nothing new.
 const POLL_MS = 5000
 
-// Whether a process responds: an arrow in a round well, up in --ok or down in --danger, told apart
-// by its direction as much as its color. Its words are its name for assistive tech, and its tooltip on hover.
+// Whether a process responds: an arrow up in --ok or down in --danger, in a round well before its
+// name, told apart by its direction as much as its color. Its words are its name for assistive tech, and its tooltip on hover.
 function UpDown({ up }: { up: boolean }) {
   const words = up ? 'Running' : 'Not responding'
   return (
@@ -197,7 +197,6 @@ export default function Processes() {
               <tr>
                 <th>Process</th>
                 <th>Role</th>
-                <th>Status</th>
                 <th className="grow">Activity</th>
                 <th>Last seen</th>
                 <th className="num">Memory</th>
@@ -211,15 +210,15 @@ export default function Processes() {
                 answer.processes.map((p) => (
                   <tr key={p.id}>
                     <td>
-                      <FullText text={p.name}>
-                        <span className="cap">{p.name}</span>
-                      </FullText>
+                      <span className="updown-name">
+                        <UpDown up={p.responding} />
+                        <FullText text={p.name}>
+                          <span className="cap">{p.name}</span>
+                        </FullText>
+                      </span>
                     </td>
                     <td data-label="Role">
                       <span className={`tag word ${ROLE_TONE[p.role]}`}>{ROLE_LABEL[p.role]}</span>
-                    </td>
-                    <td data-label="Status">
-                      <UpDown up={p.responding} />
                     </td>
                     <td className="grow" data-label="Activity">
                       {doing(p, answer.checked_at)}
@@ -245,7 +244,7 @@ export default function Processes() {
                 ))}
               {listStatus(rows, error) === 'loading' && <SkeletonRows />}
               {listStatus(rows, error) === 'empty' && (
-                <EmptyRow colSpan={9} title="No scheduler or worker has reported">
+                <EmptyRow colSpan={8} title="No scheduler or worker has reported">
                   Each one lists itself here within a minute of starting.
                 </EmptyRow>
               )}
