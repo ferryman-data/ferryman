@@ -133,6 +133,7 @@ The install waits for the migration before it starts anything else. To see which
 | `existingSecret` | none | Required. The name of the Secret above. |
 | `seed.existingSecret` | none | The name of the Secret with the first users. Leave it empty to create them yourself, as [step 4](#steps) describes. |
 | `config` | `{}` | Every [setting](./configuration.md) that isn't a secret, as `FERRYMAN_*` names. The chart gives them to the API, the workers and the scheduler alike, so a setting that two processes must agree on is written once. Quote numbers and booleans. |
+| `api.config` | `{}` | Settings for the API alone, in the same form. [Single sign-on](#single-sign-on) goes here: `FERRYMAN_OIDC_ISSUER`, `FERRYMAN_OIDC_CLIENT_ID`, `FERRYMAN_OIDC_NAME` and `FERRYMAN_PASSWORD_SIGN_IN_EMAILS`. Its client secret reaches the API alone, and a worker or scheduler given the issuer without it refuses to start. `FERRYMAN_PUBLIC_URL` stays in `config`, because the scheduler reads it too. |
 | `extraEnv` | `[]` | More environment variables for every engine process, in the form of a container's `env`. Use it for a value that comes from another Secret. |
 | `image.tag` | the chart's version | The release to run. Leave it empty, so the chart and the images stay one version. |
 | `image.registry` | `ghcr.io/ferryman-data` | Where the four images are pulled from, for a cluster that pulls through a mirror. |
@@ -149,7 +150,7 @@ You still need to take care of the following yourself:
 - **TLS and the way in.** The chart makes one Service, for the web container on port 80. The session cookie is `Secure`, so whatever reaches that Service has to terminate TLS: the chart's optional Ingress with your controller and certificate, or a gateway or load balancer of your own.
 - **Trusted proxies.** The web container runs in the API's pod and reaches the API on `127.0.0.1`, which the API always trusts. Your ingress controller is one more proxy in front. List its pods' addresses, or the range they come from, in `api.trustedProxies`. Without it, the API sees every client as the ingress controller, and they all share one sign-in limit. Never list the whole pod range of the cluster: any pod could then claim to speak for any client.
 - **Backups.** The chart keeps nothing in the cluster. Back up the database and keep a copy of `FERRYMAN_SECRET_KEY`, as [Backup and restore](./backup.md) describes.
-- **Metrics.** Every engine container serves [metrics](#metrics) on the port named `ops` (9110). No Service exposes it. Scrape the pods directly.
+- **Metrics.** Every engine container serves [metrics](#metrics) on the port named `ops` (9110, or `FERRYMAN_OPS_PORT` when `config` sets it). No Service exposes it. Scrape the pods directly.
 - **Upgrading.** Read the release's **⚠ BREAKING CHANGES**, then run `helm upgrade ferryman oci://ghcr.io/ferryman-data/charts/ferryman --version X.Y.Z -f values.yaml` with the new version. The migration runs first, while the old processes keep running, and the new ones start only when it has finished. If the migration fails, the upgrade stops and `kubectl logs job/ferryman-migrate` says why.
 
 The probes are the ones under [Health probes](#health-probes). A changed `config` value restarts the processes on the next `helm upgrade`. A changed Secret doesn't: restart them with `kubectl rollout restart deployment -l app.kubernetes.io/instance=ferryman`.
@@ -196,7 +197,7 @@ If you serve the built files from your own server instead of this image, send th
 People can sign in through an OpenID Connect provider (Microsoft Entra ID, Okta, Google, Keycloak and others) as well as, or instead of, with a password. SAML is not supported.
 
 1. **Register Ferryman with the provider** as a web application that uses the authorization code flow and has a client secret. Its redirect URI is your public URL followed by `/api/auth/sso/callback`, for example `https://ferryman.example.com/api/auth/sso/callback`. It asks for the `openid` and `email` scopes.
-2. **Set these on the API** ([Configuration](./configuration.md)): `FERRYMAN_OIDC_ISSUER`, `FERRYMAN_OIDC_CLIENT_ID`, `FERRYMAN_OIDC_CLIENT_SECRET`, and `FERRYMAN_PUBLIC_URL` if it isn't set there already. `FERRYMAN_OIDC_NAME` names the provider on the sign-in button. With `docker-compose.release.yml`, put them in `.env`.
+2. **Set these on the API** ([Configuration](./configuration.md)): `FERRYMAN_OIDC_ISSUER`, `FERRYMAN_OIDC_CLIENT_ID`, `FERRYMAN_OIDC_CLIENT_SECRET`, and `FERRYMAN_PUBLIC_URL` if it isn't set there already. `FERRYMAN_OIDC_NAME` names the provider on the sign-in button. With `docker-compose.release.yml`, put them in `.env`. With the Helm chart, put the client secret in the Secret and the rest in `api.config`, as [Kubernetes, with Helm](#kubernetes-with-helm) describes.
 3. **Restart the API.** The sign-in page now offers **Sign in with** the provider beside the password form.
 
 The issuer is the address that the provider's discovery document sits under, `<issuer>/.well-known/openid-configuration`. Write it exactly as that document's `issuer` names it:

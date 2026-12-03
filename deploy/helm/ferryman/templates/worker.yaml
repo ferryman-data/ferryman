@@ -33,7 +33,7 @@ spec:
             {{- include "ferryman.engineEnv" . | nindent 12 }}
           ports:
             - name: ops
-              containerPort: 9110
+              containerPort: {{ include "ferryman.opsPort" . }}
           {{- include "ferryman.probes" (dict "port" "ops") | nindent 10 }}
           securityContext:
             {{- include "ferryman.containerSecurity" 10001 | nindent 12 }}

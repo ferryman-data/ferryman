@@ -21,7 +21,8 @@ image:
 # workers, the scheduler), so the ones two processes must agree on are written once:
 # FERRYMAN_RUN_TIMEOUT_SECONDS, FERRYMAN_WORKER_HEARTBEAT_SECONDS and
 # FERRYMAN_STALE_CLAIM_THRESHOLD_SECONDS, FERRYMAN_PUBLIC_URL and the rest of the guide's
-# Configuration page. Values are strings: quote numbers and booleans.
+# Configuration page, except single sign-on, which is api.config's. Values are strings: quote
+# numbers and booleans.
 config: {}
   # FERRYMAN_PUBLIC_URL: https://ferryman.example.com
   # FERRYMAN_RUN_TIMEOUT_SECONDS: "43200"
@@ -32,6 +33,11 @@ extraEnv: []
 
 api:
   replicas: 1
+  # Settings for the API alone, as `config` is for every process. Single sign-on goes here
+  # (FERRYMAN_OIDC_ISSUER, FERRYMAN_OIDC_CLIENT_ID, FERRYMAN_OIDC_NAME,
+  # FERRYMAN_PASSWORD_SIGN_IN_EMAILS): its client secret reaches the API alone, and a worker
+  # given the issuer without the secret refuses to start.
+  config: {}
   # The proxies in front of the web port whose X-Forwarded-For the API believes: your ingress
   # controller's pod addresses, or the range they come from. The web container shares the
   # API's pod and is always trusted. Never list a range a client can send from.

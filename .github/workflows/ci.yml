@@ -103,7 +103,8 @@ jobs:
           helm template check "$chart" --set existingSecret=check --set seed.existingSecret=seed \
             --set ingress.enabled=true --set ingress.host=ferryman.example.com \
             --set ingress.tlsSecretName=tls --set 'api.trustedProxies={10.0.0.0/24}' \
-            --set-string config.FERRYMAN_RUN_TIMEOUT_SECONDS=3600 > /dev/null
+            --set-string config.FERRYMAN_RUN_TIMEOUT_SECONDS=3600 --set-string config.FERRYMAN_OPS_PORT=9120 \
+            --set-string api.config.FERRYMAN_OIDC_NAME=Okta > /dev/null
           if helm template check "$chart" > /dev/null 2>&1; then
             echo "::error::The chart rendered without existingSecret"
             exit 1

@@ -42,13 +42,20 @@ spec:
                   name: {{ include "ferryman.secretName" . }}
                   key: FERRYMAN_OIDC_CLIENT_SECRET
                   optional: true
+            {{- range $name, $value := .Values.api.config }}
+            {{- if not (kindIs "string" $value) }}
+            {{- fail (printf "api.config.%s must be a string: quote it" $name) }}
+            {{- end }}
+            - name: {{ $name }}
+              value: {{ $value | quote }}
+            {{- end }}
             - name: FERRYMAN_TRUSTED_PROXIES
               value: {{ prepend .Values.api.trustedProxies "127.0.0.1" | join "," | quote }}
           ports:
             - name: api
               containerPort: 8000
             - name: ops
-              containerPort: 9110
+              containerPort: {{ include "ferryman.opsPort" . }}
           {{- include "ferryman.probes" (dict "port" "api") | nindent 10 }}
           securityContext:
             {{- include "ferryman.containerSecurity" 10001 | nindent 12 }}

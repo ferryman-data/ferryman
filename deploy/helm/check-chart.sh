@@ -85,6 +85,9 @@ values=(
   --set worker.replicas=2
   # The check signs in over plain http, through a port-forward.
   --set-string config.FERRYMAN_API_SESSION_HTTPS_ONLY=false
+  # Moved, so the probes are seen to follow it.
+  --set-string config.FERRYMAN_OPS_PORT=9120
+  --set-string api.config.FERRYMAN_OIDC_NAME=check
 )
 
 h install ferryman "$chart" "${values[@]}" --wait --timeout 5m
@@ -107,6 +110,8 @@ check "the seeded admin signs in" "200" "$(curl -sS -o /dev/null -w '%{http_code
   -H 'X-Requested-With: XMLHttpRequest' -H 'Content-Type: application/json' \
   -d "{\"email\": \"admin@example.com\", \"password\": \"$password\"}" http://127.0.0.1:18080/api/auth/login)"
 check "the API trusts its own pod's proxy" "127.0.0.1" "$(k exec deployment/ferryman-api -c api -- printenv FERRYMAN_TRUSTED_PROXIES)"
+check "the API reads its own settings" "check" "$(k exec deployment/ferryman-api -c api -- printenv FERRYMAN_OIDC_NAME)"
+check "the workers are not given them" "none" "$(k exec deployment/ferryman-worker -- printenv FERRYMAN_OIDC_NAME || echo none)"
 check "the session holds" "admin@example.com" "$(curl -sS -b "$jar" http://127.0.0.1:18080/api/me)"
 
 # An upgrade: the migration runs again, a changed setting restarts the processes that read it,

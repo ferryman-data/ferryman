@@ -66,6 +66,11 @@ checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sh
 {{- end }}
 {{- end -}}
 
+{{/* Where each engine process serves its probes and metrics: FERRYMAN_OPS_PORT, when config moves it. */}}
+{{- define "ferryman.opsPort" -}}
+{{- .Values.config.FERRYMAN_OPS_PORT | default "9110" -}}
+{{- end -}}
+
 {{/* The probes of the guide's Health probes section: (dict "port" "ops"). */}}
 {{- define "ferryman.probes" -}}
 livenessProbe:
