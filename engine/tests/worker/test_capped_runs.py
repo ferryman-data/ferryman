@@ -443,6 +443,69 @@ def test_a_refill_of_a_source_that_reads_in_parts_reads_to_the_end(session, tena
     assert run.records_extracted == 5 and "resume" not in run.checkpoint_data
 
 
+class _FeedSource(_OrderedSource):
+    # A source whose change read ends early by a rule of its own (a container's documents_per_run):
+    # two rows a run while its read says it may, its place and "resume" in its own checkpoint.
+    supported_strategies = [ReadStrategy.CDC]
+    reads_in_parts = True
+    change_read_deletes = False
+
+    def extract(self, stream, state):
+        self.states.append(dataclasses.asdict(state))
+        at = (state.checkpoint or {}).get("at", 0)
+        rows = self.rows[at : at + 2] if state.parts else self.rows[at:]
+        self._place = {"at": at + len(rows)}
+        self._resume = {"range": 0} if at + len(rows) < len(self.rows) else None
+        if self._resume:
+            self._place["resume"] = self._resume
+        for r in rows:
+            yield Record(stream=stream, data=dict(r), extracted_at=datetime.now(timezone.utc))
+
+    def checkpoint(self):
+        return self._place
+
+
+def _feed_pipeline(session, tenant):
+    pipeline = _pipeline(session, tenant, cap=None)
+    pipeline.read_strategy = ReadStrategy.CDC
+    pipeline.read_config = {}
+    session.commit()
+    return pipeline
+
+
+def _feed_destination(changes=None):
+    dst = fake_destination(changes)
+    dst.apply_changes.return_value = dst.merge_to_final.return_value
+    return dst
+
+
+def test_a_change_read_that_ends_early_is_followed_at_once_from_its_place(session, tenant):
+    pipeline = _feed_pipeline(session, tenant)
+    source = _FeedSource(_rows(5))
+    first = _run_once(session, pipeline, source, dst=_feed_destination())
+    assert source.states[0]["parts"] is True and source.states[0]["checkpoint"] is None
+    assert first.records_extracted == 2
+    assert first.checkpoint_data == {"at": 2, "resume": {"range": 0}}
+    assert pipeline.backfill["rows"] == 2
+    assert upcoming_run(pipeline, first).kind == "continue"
+    _run_once(session, pipeline, source, dst=_feed_destination())
+    assert source.states[1]["checkpoint"] == first.checkpoint_data
+    assert pipeline.backfill["rows"] == 4
+    third = _run_once(session, pipeline, source, dst=_feed_destination())
+    assert third.records_extracted == 1 and third.checkpoint_data == {"at": 5}
+    assert pipeline.backfill is None and upcoming_run(pipeline, third) is None
+
+
+def test_a_refill_of_a_change_read_in_parts_reads_to_the_end(session, tenant):
+    pipeline = _feed_pipeline(session, tenant)
+    source = _FeedSource(_rows(5))
+    _run_once(session, pipeline, source, dst=_feed_destination())
+    run = _run_once(session, pipeline, source, dst=_feed_destination(SchemaChanges(refill=["updated_at"])))
+    assert source.states[1]["parts"] is False and source.states[1]["checkpoint"] is None
+    assert run.records_extracted == 5 and run.checkpoint_data == {"at": 5}
+    assert pipeline.backfill is None
+
+
 def test_a_sources_own_cap_is_checked_with_the_row_cap():
     class Refusing(_OrderedSource):
         @classmethod

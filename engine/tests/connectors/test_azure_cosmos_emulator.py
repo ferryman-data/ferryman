@@ -1,3 +1,4 @@
+import json
 import uuid
 
 import pytest
@@ -50,10 +51,17 @@ def _source(account, **options) -> AzureCosmosSource:
     return source
 
 
-def _changes(account, checkpoint=None, stream="orders", **options):
+def _changes(account, checkpoint=None, stream="orders", parts=False, **options):
     source = _source(account, **options)
     try:
-        state = {"slot": "dr_slot_x", "lsn": None, "table": stream, "checkpoint": checkpoint, "key_columns": ["id"]}
+        state = {
+            "slot": "dr_slot_x",
+            "lsn": None,
+            "table": stream,
+            "checkpoint": checkpoint,
+            "key_columns": ["id"],
+            "parts": parts,
+        }
         records = list(source.extract(stream, read_of(state)))
         return records, source.checkpoint(), source.extracted_full_snapshot()
     finally:
@@ -241,3 +249,41 @@ def test_readers_at_once_each_keep_their_own_place_on_the_sdks_clients(account):
     assert len(later["ranges"]) == 2
     for token in later["ranges"]:
         assert _changes(account, {**later, "ranges": [token]})[0] == []
+
+
+def test_a_capped_pass_reads_every_document_once_a_part_at_a_time(account):
+    orders = _orders(account)
+    for number in range(11):
+        orders.upsert_item({"id": str(number), "region": "eu" if number % 2 else "us", "total": number})
+
+    read, place, parts = [], None, 0
+    while place is None or "resume" in place:
+        # Stored and read back as a run's checkpoint is.
+        saved = json.loads(json.dumps(place))
+        records, place, full = _changes(account, saved, parts=True, page_size=2, documents_per_run=4)
+        assert len(records) <= 4 + 1
+        assert full is False or "resume" not in place
+        read += [r.data["id"] for r in records]
+        parts += 1
+        assert parts < 12
+
+    assert sorted(read, key=int) == [str(number) for number in range(11)]
+    assert parts >= 3
+    assert _changes(account, place, parts=True, documents_per_run=4)[0] == []
+
+
+def test_a_range_a_capped_part_never_got_to_is_read_from_the_feed_range_it_saved(account):
+    # What a capped part saves for a range it asked nothing of: the feed range as the service
+    # gave it, through JSON, and the feed read from its beginning.
+    orders = _orders(account)
+    for number in range(5):
+        orders.upsert_item({"id": str(number), "region": "eu", "total": number})
+    ranges = list(orders.read_feed_ranges())
+    place = {"ranges": ranges, "container": orders.read()["_rid"], "resume": {"range": 0}}
+
+    records, later, full = _changes(account, json.loads(json.dumps(place)), parts=True)
+
+    assert _ids(records) == ["0", "1", "2", "3", "4"]
+    assert full is False and "resume" not in later
+    assert all(isinstance(token, str) for token in later["ranges"])
+    assert _changes(account, later)[0] == []

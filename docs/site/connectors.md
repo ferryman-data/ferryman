@@ -129,7 +129,11 @@ A bucket's folders are read as Blob Storage's are: the same file formats and set
 - The change feed never reports a delete. A document deleted in Cosmos DB stays in the destination, so a `CDC` pipeline takes only the delete handling `IGNORE`. To carry deletes, use `FULL_LOAD`, or have the application mark a document deleted instead of removing it.
 - A `CDC` run stops when the feed has nothing more. In a container written faster than it can be read, each partition's reader stops once it has read up to the moment the run began, and the next run carries on from there.
 - If the container is deleted and made again under the same name, the next `CDC` run reads the new one from its beginning. Rows the old container put in the destination stay.
-- There is no **Rows per run** cap.
+- **Documents per run** (a pipeline setting, off by default) caps a `CDC` run. A run stops asking for documents once it has read that many, and the next run is queued at once and starts where it stopped, as with **Rows per run** ([backfilling in parts](./using.md#backfilling-a-large-table-in-parts)). Use it for a large container's first run, so that a lost connection costs one part and not the whole read.
+  - A request already made is kept whole, so a run reads past the cap by less than one request for each of the **Ranges read at once**: with 1,000 documents a request and 4 ranges, up to 3,999 more.
+  - The cap is one total for the run, shared by the ranges read at once, not a number for each partition. Each part begins with the partition after the ones the last part got to, so no partition waits behind the same busy ones run after run.
+  - You can change it on an existing pipeline. To take the cap off, set it to 0: a box left blank keeps the cap the pipeline has.
+  - It caps `CDC` only. A `FULL_LOAD` or `INCREMENTAL` pipeline is refused with it, and there is no **Rows per run** cap for a container.
 
 **The container's size, with each run**
 

@@ -674,13 +674,20 @@ def test_a_read_cant_be_capped_at_a_number_of_documents():
 # The change feed (CDC) ---------------------------------------------------------------------------
 
 
-def _feed_state(checkpoint=None):
-    return {"slot": "dr_slot_x", "lsn": None, "table": "orders", "checkpoint": checkpoint, "key_columns": ["id"]}
+def _feed_state(checkpoint=None, parts=False):
+    return {
+        "slot": "dr_slot_x",
+        "lsn": None,
+        "table": "orders",
+        "checkpoint": checkpoint,
+        "key_columns": ["id"],
+        "parts": parts,
+    }
 
 
-def _changes(checkpoint=None, options=None, stream="orders"):
+def _changes(checkpoint=None, options=None, stream="orders", parts=False):
     source = _source(options=options)
-    records = list(source.extract(stream, read_of(_feed_state(checkpoint))))
+    records = list(source.extract(stream, read_of(_feed_state(checkpoint, parts))))
     return records, source.checkpoint(), source.extracted_full_snapshot()
 
 
@@ -922,6 +929,140 @@ def test_the_ranges_read_at_once_are_a_pipelines_setting_it_can_change_later():
     for wrong in (0, 17, "2"):
         with pytest.raises(PipelineConfigError, match="read options invalid"):
             _source(options={"feed_readers": wrong})
+
+
+def test_documents_per_run_is_a_pipelines_setting_for_a_cdc_read_it_can_change_later():
+    prop = AzureCosmosSource.read_schema["properties"]["documents_per_run"]
+    assert (prop["type"], prop["minimum"], prop["maximum"]) == ("integer", 0, 2**31 - 1)
+    assert prop["x-editable"] is True and "default" not in prop
+    assert AzureCosmosSource.reads_in_parts is True
+    for wrong in (-1, 2**31, "2"):
+        with pytest.raises(PipelineConfigError, match="read options invalid"):
+            _source(options={"documents_per_run": wrong})
+
+    def spec(strategy, cap):
+        return SimpleNamespace(
+            max_rows_per_run=None, read_strategy=strategy, read_config={"options": {"documents_per_run": cap}}
+        )
+
+    validate_row_cap(spec(ReadStrategy.CDC, 500), AzureCosmosSource())
+    for strategy in (ReadStrategy.FULL_LOAD, ReadStrategy.INCREMENTAL):
+        validate_row_cap(spec(strategy, 0), AzureCosmosSource())
+        with pytest.raises(
+            PipelineConfigError, match=f"Documents per run caps a CDC read; a {strategy.value} pipeline"
+        ):
+            validate_row_cap(spec(strategy, 500), AzureCosmosSource())
+
+
+def _capped(orders, options, checkpoint=None):
+    # A capped pass, part after part, as the scheduler follows one: each part's ids, its place
+    # and whether it said it was a snapshot.
+    parts = []
+    while True:
+        records, checkpoint, full = _changes(checkpoint, options, parts=True)
+        parts.append(([r.data["id"] for r in records], checkpoint, full))
+        if "resume" not in checkpoint:
+            return parts
+        assert len(parts) < 100
+
+
+def test_a_capped_change_read_stops_at_the_page_that_reaches_its_cap_and_the_next_carries_on(cosmos):
+    orders = cosmos.containers["orders"]
+    orders.ranges = 4
+    orders.documents.extend(_document(str(n), 1_790_000_000 + n, pk=f"r{n}") for n in range(60))
+    held = {r: sum(1 for _, at, _ in orders._feed() if at == r) for r in range(4)}
+    assert all(count > 5 for count in held.values())
+
+    parts = _capped(orders, {"page_size": 2, "feed_readers": 1, "documents_per_run": 5})
+
+    ids, place, full = parts[0]
+    # Three pages of two: the cap is reached inside the third, which is handed on whole.
+    assert len(ids) == 6 and full is False
+    # A place for every range: the one read from has the SDK's token, and the three never asked
+    # keep the feed range they are read from the beginning of.
+    assert place["container"] == "rid-orders" and len(place["ranges"]) == 4
+    assert isinstance(place["ranges"][0], str)
+    assert place["ranges"][1:] == [{"Range": {"min": str(n), "max": str(n + 1)}} for n in (1, 2, 3)]
+    assert place["resume"] == {"range": 1}
+    json.dumps(place)
+    # Every document once, over the parts, and only the last reads to the feed's end.
+    read = [id for ids, _, _ in parts for id in ids]
+    assert sorted(read) == sorted(str(n) for n in range(60))
+    assert all(5 <= len(ids) <= 6 for ids, _, _ in parts[:-1])
+    assert all("resume" in place and full is False for _, place, full in parts[:-1])
+    assert all(isinstance(token, str) for token in parts[-1][1]["ranges"])
+    assert _changes(parts[-1][1], parts=True)[0] == []
+
+
+def test_a_capped_part_begins_with_the_range_the_last_one_never_got_to(cosmos):
+    orders = cosmos.containers["orders"]
+    orders.ranges = 3
+    orders.documents.extend(_document(str(n), 1_790_000_000 + n, pk=f"r{n}") for n in range(30))
+    options = {"page_size": 2, "feed_readers": 1, "documents_per_run": 2}
+
+    _, place, _ = _changes(options=options, parts=True)
+    assert place["resume"] == {"range": 1}
+    del orders.feed_calls[:]
+    _, later, _ = _changes(place, options, parts=True)
+
+    # Range 1 from its beginning, and neither of the others asked: range 0 waits its turn again.
+    assert orders.feed_calls == [{"start_time": "Beginning", "continuation": None, "feed_range": place["ranges"][1]}]
+    assert later["ranges"][0] == place["ranges"][0] and isinstance(later["ranges"][1], str)
+    assert later["resume"] == {"range": 2}
+
+
+def test_readers_at_once_share_one_cap_and_pass_it_by_less_than_a_page_each(cosmos):
+    orders = cosmos.containers["orders"]
+    orders.ranges = 6
+    orders.documents.extend(_document(str(n), 1_790_000_000 + n, pk=f"r{n}") for n in range(120))
+
+    parts = _capped(orders, {"page_size": 3, "feed_readers": 3, "documents_per_run": 20})
+
+    read = [id for ids, _, _ in parts for id in ids]
+    assert sorted(read) == sorted(str(n) for n in range(120))
+    assert all(20 <= len(ids) < 20 + 3 * 3 for ids, _, _ in parts[:-2])
+    assert not [t for t in threading.enumerate() if t.name.startswith("cosmos-feed")]
+
+
+def test_a_cap_that_the_feeds_end_meets_exactly_is_followed_by_a_part_that_reads_nothing(cosmos):
+    orders = cosmos.containers["orders"]
+    orders.documents.extend(_document(str(n), 1_790_000_000 + n) for n in range(4))
+
+    parts = _capped(orders, {"page_size": 2, "documents_per_run": 4})
+
+    assert [len(ids) for ids, _, _ in parts] == [4, 0]
+
+
+def test_a_first_capped_read_that_reaches_the_end_is_a_snapshot(cosmos):
+    orders = cosmos.containers["orders"]
+    orders.documents.extend(_document(str(n), 1_790_000_000 + n) for n in range(3))
+
+    records, place, full = _changes(options={"documents_per_run": 10}, parts=True)
+
+    assert len(records) == 3 and full is True and "resume" not in place
+
+
+def test_a_read_that_must_reach_the_end_ignores_the_cap(cosmos):
+    # A refill's read has no parts: the merge that clears it needs every document.
+    orders = cosmos.containers["orders"]
+    orders.ranges = 3
+    orders.documents.extend(_document(str(n), 1_790_000_000 + n, pk=f"r{n}") for n in range(30))
+
+    records, place, full = _changes(options={"page_size": 2, "documents_per_run": 2})
+
+    assert len(records) == 30 and full is True and "resume" not in place
+
+
+def test_a_cap_taken_off_mid_pass_reads_the_rest_from_the_places_saved(cosmos):
+    orders = cosmos.containers["orders"]
+    orders.ranges = 3
+    orders.documents.extend(_document(str(n), 1_790_000_000 + n, pk=f"r{n}") for n in range(30))
+    first, place, _ = _changes(options={"page_size": 2, "feed_readers": 1, "documents_per_run": 2}, parts=True)
+
+    rest, later, full = _changes(place, {"documents_per_run": 0}, parts=True)
+
+    assert sorted([r.data["id"] for r in first + rest]) == sorted(str(n) for n in range(30))
+    assert full is False and "resume" not in later and all(isinstance(t, str) for t in later["ranges"])
 
 
 def test_a_canceled_change_read_saves_no_place(cosmos):
