@@ -21,6 +21,12 @@ describe('behaviorTagClass', () => {
     expect(behaviorTagClass('HARD_DELETE')).toBe('tag tone-magenta')
   })
 
+  it('gives the plain choice of each setting one quiet look', () => {
+    for (const value of ['FULL_LOAD', 'MERGE', 'IGNORE', 'STOP']) {
+      expect(behaviorTagClass(value)).toBe('tag tone-sand')
+    }
+  })
+
   it('leaves an unknown value, or an inherited name, as a plain tag', () => {
     expect(behaviorTagClass('SOMETHING_NEW')).toBe('tag')
     expect(behaviorTagClass('constructor')).toBe('tag')

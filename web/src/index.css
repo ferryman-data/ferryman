@@ -27,6 +27,9 @@
   --lh-xl: 24px;
   --fs-2xl: 24px;
   --lh-2xl: 28px;
+  /* The sign-in page's headline, the one display size. */
+  --fs-3xl: 32px;
+  --lh-3xl: 40px;
   --fw-regular: 400;
   --fw-medium: 500;
   --fw-semibold: 600;
@@ -46,7 +49,7 @@
   /* A file icon with its format written in it: 16px left the label unreadable. */
   --icon-lg: 24px;
   /* The one focus ring: every :focus-visible outline is this wide and this far out. */
-  --focus-ring: 1px;
+  --focus-ring: 2px;
   --focus-offset: 2px;
   /* Layout widths: a page takes the whole width; forms are one of two widths, single-column or
      wide. */
@@ -60,154 +63,121 @@
   --cap-grow: max(0px, (100cqi - 1440px) / 4);
   /* The one gap between buttons in a group (form actions, row actions, pager, dialogs). */
   --gap-actions: var(--space-3);
-  /* Surfaces: slate-navy, the water at night, in steps a card can be told from the page by
-     (--surface 1.11:1 on --bg, where the near-black pair before it was 1.08:1). */
-  --bg: #0b0f14;
-  --surface: #151b23;
-  --surface-2: #1b222c;
-  --surface-3: #242d39;
+  /* One material: the page, a card and the sidebar are nearly the same fill (--surface is
+     1.05:1 on --bg), and a card is told from the page by its pair of shadows (--shadow-sm), not
+     by its fill or an outline. Lifted off near-black: a shadow has to be darker than the page
+     to show. */
+  --bg: #1a1f27;
+  --surface: #1d232c;
+  --surface-2: #242b36;
+  --surface-3: #2c3542;
   /* A segmented control's chosen segment (components/Segmented), raised off its track. */
-  --segment-on: #2b3542;
-  --border: #212934;
-  --border-strong: #323c4a;
-  /* The outline of a surface that stands on the page or floats over it (card, table, metric
-     strip, dialog, menu, toast): 1.86:1 on --bg and 1.68:1 on --surface, where --border's 1.31:1 left a card on
-     the near-black page with no visible edge. --border stays for dividers inside them. */
-  --border-container: #364152;
+  --segment-on: #2a323e;
+  --border: #2a323d;
+  --border-strong: #3d4858;
+  /* The edge of a surface that stands on the page or floats over it: a rim that catches light,
+     not an outline. The shadows are what show where it is. */
+  --border-container: #2b333f;
   /* A text field's or a Select's outline, which is what shows where the control is: at least
-     3:1 on --bg, --surface and --surface-2 (WCAG 1.4.11). On --border an empty field was 1.1:1,
-     invisible. */
-  --border-control: #667284;
+     3:1 on every surface (WCAG 1.4.11), the lowest 3.59:1 on --surface-3. */
+  --border-control: #7f8b9e;
   --hairline: rgba(255, 255, 255, 0.05);
 
+  /* Text: on --bg, --surface, --surface-2, --field-bg and --highlight, --text is at least
+     12.60:1, --text-2 8.24:1 and --muted 6.43:1. */
   --text: #f3f4f6;
-  /* Both greys a step lighter than the approved mockups': --muted was 5.43:1 on --surface, which
-     passes WCAG and reads weakly at 11 and 12px (APCA Lc 41, under its Lc 60 for content text;
-     --text-2 was Lc 58). They are now Lc 58 and Lc 72 there, 8.02:1 and 10.29:1. */
   --text-2: #c2c8d1;
   --muted: #aab1bd;
 
-  /* Chart series, from the data-viz reference palette, validated on --surface in each theme,
-     every pair within a chart (lines cross, so any two can meet) and >= 3:1: 1-4 the row
-     counts (blue, green, yellow, magenta), 5-7 the run timing (orange, aqua, violet), so no
-     color means two things on one page. Green and yellow are the closest pair for protan
-     vision (ΔE ~7), so Updated also has square markers. Never text colors. */
-  --chart-1: #3987e5;
-  --chart-2: #008300;
-  --chart-3: #c98500;
-  --chart-4: #d55181;
-  --chart-5: #d95926;
-  --chart-6: #199e70;
-  --chart-7: #9085e9;
+  /* Chart series: 1-4 the row counts (blue, green, yellow, magenta), 5-7 the run timing
+     (orange, aqua, violet), so no color means two things on one page. Each at least 4.79:1 on
+     --surface and on the tray a chart sits in (--field-bg). Never text colors. */
+  --chart-1: #5a94dc;
+  --chart-2: #4f9d6c;
+  --chart-3: #c9973a;
+  --chart-4: #d27a9d;
+  --chart-5: #d9794f;
+  --chart-6: #3fae93;
+  --chart-7: #9388e0;
 
-  /* Signal lime — the route is live */
-  --accent: #b6f53d;
-  --accent-2: #c8ff5e;
+  /* The accent, a blue: the ink of a link, a main action's words, the Key tag and the brand's
+     arc (at least 6.48:1 on the surfaces text sits on). */
+  --accent: #8fb0ff;
   --accent-contrast: #0a0b0d;
-  --accent-soft: rgba(182, 245, 61, 0.12);
-  --accent-line: rgba(182, 245, 61, 0.28);
-  /* A switch that is on: its track and its knob. Here the accent's wash under a lime knob. On
-     the light theme the track is the brand's lime itself, which no text can be there (1.30:1 on
-     white), under a dark knob (15.11:1 on it) and inside the --accent outline, which is what
-     tells the track from the card (6.11:1 on white, 4.69:1 against the lime). */
-  --switch-on: var(--accent-soft);
-  --switch-on-knob: var(--accent);
-  /* A text field's fill: the second surface on the dark theme; white on the light one, where a
-     grey field on a white card read as disabled. */
-  --field-bg: var(--surface-2);
-  /* The night: the sidebar and the top bar in both themes (the .sidebar, .topbar rule sets the
-     surface, text and accent tokens to these inside them), and so the same on a light page as
-     on a dark one. Darker than the dark page, so the sidebar sits behind it. */
-  --night-bg: #090d12;
-  --night-raised: #151c25;
-  --night-border: #1c2530;
-  --night-border-strong: #2b3644;
-  --night-border-control: #667284;
-  --night-text: #f3f4f6;
-  --night-text-2: #c2c8d1;
-  --night-muted: #aab1bd;
-  --night-accent: #b6f53d;
-  --night-accent-soft: rgba(182, 245, 61, 0.12);
-  --night-accent-line: rgba(182, 245, 61, 0.28);
-  --night-switch-on: var(--night-accent-soft);
-  --night-switch-on-knob: var(--night-accent);
-  /* The status and tag inks on the night: the dark theme's own, since the night is dark in
-     both. On --night-bg each is at least 7:1; the light theme's are 2.9 to 3.6:1 there. */
-  --night-ok: #5fd6a0;
-  --night-warn: #fcc34a;
-  --night-danger: #ff6b6b;
-  --night-info: #54c7ec;
-  --night-tag-blue: #7eaef0;
-  --night-tag-violet: #b0a6f3;
-  --night-tag-magenta: #ec8db5;
-  /* The sidebar as a panel on the page. On the dark page the night itself (#090d12 on #0b0f14,
-     1.02:1) is no panel: it takes a fill a step above it, an edge that shows, and a shadow. */
-  --sidebar-bg: #10161e;
-  --sidebar-edge: #3a4657;
-  --sidebar-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
-  /* The water (components/Waves), back to front, each a step off the page: navy on the sign-in
-     page, which only the card covers, and the same navy at 65% of its saturation behind the
-     app's pages, where it sits beside cards, charts and status colors (.app-waves sets --wave-1…3
-     to these). Text sits straight on the app's, so every text token keeps 4.5:1 on each layer,
-     its glint and the crest (--danger, the lowest, 5.17:1 on the crest). */
-  --wave-1: #07162d;
-  --wave-2: #0d1c34;
-  --wave-3: #13233b;
-  --wave-app-1: #0d1725;
-  --wave-app-2: #131d2c;
-  --wave-app-3: #192433;
-  /* Light catching each crest but the nearest: --text at 6% (--danger, the lowest on it, 5.22:1). */
-  --wave-glint: rgba(243, 244, 246, 0.06);
-  /* The nearest crest behind pages: the accent's green (--danger, the lowest on it, 5.17:1). */
-  --wave-crest: #222e0b;
-  /* The sign-in page's, which only the card covers: a sage, the accent half greyed and sunk in the
-     water, so it is not the lime of the focused field above it. */
-  --wave-crest-bright: #66835a;
+  --accent-soft: rgba(143, 176, 255, 0.14);
+  --accent-line: rgba(143, 176, 255, 0.32);
+  /* The accent as a mark (a switch's knob, a tick, a radio's dot, the focus ring): 3:1 is its
+     bar, not 4.5:1. And the soft light it throws on the well around it, and around a main
+     action's words. */
+  --accent-mark: #8fb0ff;
+  --accent-glow: rgba(120, 160, 255, 0.5);
+  --accent-text-glow: 0 0 14px rgba(120, 160, 255, 0.32);
+  /* A well's fill: where something is typed or chosen, a table's tray, the page's link in the
+     menu. A step below the card, as a card is a step above the page. */
+  --field-bg: #161a21;
+  /* The sidebar is a card on the page. */
+  --sidebar-bg: var(--surface);
+  --sidebar-edge: var(--border-container);
+  --sidebar-shadow: var(--shadow-sm);
   /* The Ferryman mark (components/BrandMark), recolored from the delivered logo (docs/brand): the
      figure in the text color, the arc in the accent, the water in the muted text. Set from the
      theme's own tokens, so the light theme needs none of its own. */
   --brand-ink: var(--text);
   --brand-arc: var(--accent);
   --brand-water: var(--text-2);
-  /* The highlighted row or option (a table row under the pointer, the Select's active option):
-     opaque, so a sticky cell matches its row, and light enough that every text token keeps
-     4.5:1 on it (--danger, the lowest, 5.33:1). --accent-soft (12%) leaves --danger at 4.24:1
-     over --surface-2. */
+  /* The Select's active option: opaque, and light enough that every text token keeps 4.5:1 on
+     it (--danger, the lowest, 5.00:1). */
   --highlight: color-mix(in srgb, var(--accent) 7%, var(--surface));
-  /* Primary actions are the highest-contrast neutral, not the accent: lime is reserved for
-     signal — focus, the active nav item, selection, the brand mark. */
-  --primary-bg: var(--text);
-  --primary-fg: var(--bg);
-  --primary-bg-hover: color-mix(in srgb, var(--text) 86%, var(--bg));
+  /* A main action is the material itself, domed (--neu-convex), its words in the accent. */
+  --primary-bg: var(--surface);
+  --primary-fg: var(--accent);
+  --primary-bg-hover: var(--surface);
 
-  /* Behavior tag inks (.tag.tone-*): not status hues and not the lime, and not the chart
-     series (those are never text). */
+  /* Tag inks (.tag.tone-*), a hue per kind of thing: not status hues, not the accent, and not
+     the chart series (those are never text). Each at least 5.97:1 on the surfaces text sits on
+     and 5.51:1 on its own 12% wash over --surface. */
   --tag-blue: #7eaef0;
   --tag-violet: #b0a6f3;
   --tag-magenta: #ec8db5;
+  --tag-sand: #cdc78e;
 
-  /* Status — kept distinct from the lime accent */
+  /* Status: each at least 4.5:1 on the surfaces text sits on (--danger, the lowest, 5.00:1) and
+     on its own 12% wash over --surface (--danger 4.81:1). */
   --ok: #5fd6a0;
   --warn: #fcc34a;
   --danger: #ff6b6b;
   --info: #54c7ec;
-  --code-bg: #090c10;
-  /* The Data flow diagram's canvas: below the cards on it, as the page is below a card. */
-  --canvas: var(--bg);
+  --code-bg: #14181e;
+  /* A diagram's canvas: a tray below the cards on it. */
+  --canvas: #171b22;
 
-  /* Radii: tags 4, controls 6, containers and overlays 8, dots and switches full. */
-  --radius-sm: 4px;
-  --radius-md: 6px;
-  --radius-lg: 8px;
+  /* Radii: tags and small controls 6, controls and trays 10, cards and overlays 16, dots and
+     switches full. */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 16px;
+  /* The sign-in page's slab, which holds a tray with --radius-lg corners inside its edge. */
+  --radius-xl: 28px;
   --radius-full: 999px;
-  /* Elevation: in-page surfaces get a soft --shadow-sm; things that float above the page —
-     dialogs, popovers, toasts — use --shadow-overlay. */
-  /* Dark surfaces also catch a faint light along their top edge; a shadow alone barely shows on
-     the near-black page. The light theme's white surfaces need neither. */
-  --shadow-sm: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 1px 2px rgba(0, 0, 0, 0.25);
-  --shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
-  --shadow-overlay: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 8px 24px rgba(0, 0, 0, 0.45);
-  --dur-fast: 100ms;
+  /* Depth. Light falls from the top left: what is raised throws a dark shadow down and to the
+     right and catches light up and to the left; what is pressed in does the reverse, inside its
+     edge. Raised a little (a button, a hovered row) is --shadow-xs, a main action --shadow-md, a
+     card --shadow-sm; a well is --shadow-in, a chosen one --shadow-in-deep, a tag's --tag-well.
+     Things that float above the page (dialogs, menus, toasts) take --shadow-overlay. */
+  --neu-light: rgba(255, 255, 255, 0.07);
+  --neu-dark: rgba(0, 0, 0, 0.55);
+  --shadow-xs: -2px -2px 5px var(--neu-light), 2px 2px 6px var(--neu-dark);
+  --shadow-sm: -5px -5px 12px var(--neu-light), 6px 6px 14px var(--neu-dark);
+  --shadow-md: -3px -3px 8px var(--neu-light), 4px 4px 10px var(--neu-dark);
+  --shadow-in: inset 2px 2px 5px var(--neu-dark), inset -2px -2px 4px var(--neu-light);
+  --shadow-in-deep: inset 3px 3px 7px var(--neu-dark), inset -3px -3px 6px var(--neu-light);
+  --tag-well: inset 1px 1px 2px var(--neu-dark), inset -1px -1px 1px var(--neu-light);
+  /* A deep tray as large as a card (the sign-in page's picture). */
+  --shadow-in-tray: inset 8px 8px 20px var(--neu-dark), inset -6px -6px 16px var(--neu-light);
+  --shadow-overlay: -4px -4px 12px var(--neu-light), 0 14px 34px rgba(0, 0, 0, 0.6);
+  /* A main action's dome: the material lit from the top left. */
+  --neu-convex: linear-gradient(145deg, #27303b, #181d25);
+  --dur-fast: 160ms;
   /* The two that run on: a status in flight, and a busy icon. */
   --dur-pulse: 1.4s;
   --dur-spin: 800ms;
@@ -215,7 +185,9 @@
   --dur-wait: 150ms;
   /* How long something takes to arrive: a dialog, a page, an opened row. A list or a tooltip,
      opened many times a session, takes --dur-fast. Nothing animates away: leaving is instant. */
-  --dur-enter: 180ms;
+  --dur-enter: 320ms;
+  /* A chart drawing itself in when it arrives: its lines from the left, its bars from the axis. */
+  --dur-chart: 650ms;
   /* A panel sliding (the drawer, and the sidebar folding from its handle): it crosses part of the
      screen, so it is given time to be seen moving. It starts gently and settles in; it goes faster
      than it came, speeding up. */
@@ -223,8 +195,8 @@
   --dur-slide-out: 220ms;
   --ease-slide-in: cubic-bezier(0.3, 0, 0, 1);
   --ease-slide-out: cubic-bezier(0.4, 0, 1, 1);
-  --dur: 160ms;
-  --ease: cubic-bezier(0.2, 0, 0, 1);
+  --dur: 220ms;
+  --ease: cubic-bezier(0.22, 0.8, 0.22, 1);
   --t: var(--dur) var(--ease);
 
   /* Inter for interface and headings, Geist Mono for identifiers and code (#452). */
@@ -242,84 +214,68 @@
 
 :root[data-theme='light'] {
   color-scheme: light;
-  /* A cool grey page under white cards (1.13:1; the near-white page before it was 1.05:1). */
-  --bg: #eef1f5;
-  --surface: #ffffff;
-  --surface-2: #f4f6f9;
-  --surface-3: #e6eaf0;
-  --segment-on: #fff;
-  --border: #e2e6ec;
-  --border-strong: #c3cad5;
-  --border-container: #cdd4de;
-  --border-control: #7d8796;
+  /* A cool grey material (--surface 1.05:1 on --bg): cards are told by their shadows. */
+  --bg: #e4e8ee;
+  --surface: #e9edf2;
+  --surface-2: #dfe4eb;
+  --surface-3: #d5dbe4;
+  --segment-on: #eef1f5;
+  --border: #d2d8e1;
+  --border-strong: #b4bdca;
+  /* A rim lighter than the card: its lit edge. */
+  --border-container: #f3f5f8;
+  /* At least 3:1 on every surface, the lowest 3.50:1 on --surface-3. */
+  --border-control: #677282;
   --hairline: rgba(15, 23, 34, 0.05);
-  --field-bg: var(--surface);
+  --field-bg: #dfe4eb;
 
+  /* On --bg, --surface, --surface-2, --field-bg and --highlight, --text is at least 13.66:1,
+     --text-2 7.85:1 and --muted 5.31:1. */
   --text: #0f1722;
-  --text-2: #3a4553;
-  --muted: #586373; /* ≥4.5:1 on --wave-app-3, the darkest thing text sits on */
-  /* Each a step darker than the page. The app's, at 65% of the sign-in page's saturation, keep
-     every text token at 4.5:1: --warn has 4.52:1 on the nearest, and every other token more. */
-  --wave-1: #ddebfe;
-  --wave-2: #d4e1f5;
-  --wave-3: #d2dff2;
-  --wave-app-1: #e2eaf7;
-  --wave-app-2: #d8e1ee;
-  --wave-app-3: #d6dfeb;
-  /* Lighter than the water on this theme, so text keeps more contrast on it, not less. */
-  --wave-glint: rgba(255, 255, 255, 0.6);
-  /* The brand's lime, told from the blue by its color; lighter than the nearest wave. */
-  --wave-crest: #b6f53d;
-  --wave-crest-bright: var(--wave-crest);
+  --text-2: #364150;
+  --muted: #4f5a69;
 
-  /* Yellow, magenta and aqua are the reference palette's light steps darkened (same hue and
-     chroma, lower OKLCH L) to reach 3:1 on white: #c68609 (was #eda100), #dc709a (was #e87ba4),
-     #05a873 (was #1baf7a). */
-  --chart-1: #2a78d6;
-  --chart-2: #008300;
-  --chart-3: #c68609;
-  --chart-4: #dc709a;
-  --chart-5: #eb6834;
-  --chart-6: #05a873;
-  --chart-7: #6250d6;
+  /* Each at least 4.06:1 on --surface and 3.74:1 on a chart's tray. */
+  --chart-1: #2f6db5;
+  --chart-2: #2f7a4d;
+  --chart-3: #946410;
+  --chart-4: #b24f78;
+  --chart-5: #b9552c;
+  --chart-6: #1b7f68;
+  --chart-7: #6557bd;
 
-  --accent: #446d0e; /* ≥4.5:1 on --surface-2, and on the --accent-soft wash over every surface (4.88:1 on --surface-3) */
-  --accent-2: #3f6212;
+  /* At least 4.99:1 on the surfaces text sits on, and 4.71:1 on its own 12% wash. */
+  --accent: #2b4fd6;
   --accent-contrast: #ffffff;
-  /* The wash of a chosen card, a chosen preset, the accent tag and selected text: the brand's
-     lime, which the olive ink can't carry. Every text token keeps 4.5:1 on it over --bg,
-     --surface, --surface-2, --surface-3 and --highlight (the lowest --warn on --surface-3,
-     4.86:1; the accent tag's --accent-2 at least 5.66:1). The olive's own 10% wash read as grey. */
-  --accent-soft: rgba(182, 245, 61, 0.28);
-  --accent-line: rgba(68, 109, 14, 0.3);
-  --switch-on: #b6f53d;
-  --switch-on-knob: #0a0b0d;
-  /* Every text token keeps 4.5:1 on it; at --accent-soft's 10% --ok and --warn fell short. */
+  --accent-soft: rgba(43, 79, 214, 0.12);
+  --accent-line: rgba(43, 79, 214, 0.3);
+  /* A brighter blue for marks: at least 3.48:1 on every surface. */
+  --accent-mark: #3a66f0;
+  --accent-glow: rgba(58, 102, 240, 0.4);
+  --accent-text-glow: none;
   --highlight: color-mix(in srgb, var(--accent) 8%, var(--surface));
 
+  /* Each at least 4.83:1 on the surfaces text sits on and 4.54:1 on its own wash. Sand and
+     --warn are one color to red-green color blindness: a tag is squared and a status round with
+     a dot, which is what tells them apart. */
   --tag-blue: #1d5ba8;
   --tag-violet: #5240c0;
   --tag-magenta: #a8306a;
+  --tag-sand: #665800;
 
-  /* Each ≥4.5:1 on the page's waves, where a status stands under a page's title. --ok is a teal,
-     told from the olive --accent (the green before it was not), and --danger a deep red, told
-     from --warn by its lightness, which red-green color blindness leaves. A red between this
-     one and --warn's lightness matches --accent for deuteranopia. */
+  /* Each at least 4.5:1 on the surfaces text sits on and on its own 12% wash over --surface
+     (--ok, the lowest, 4.63:1 on its wash). --ok is a teal, told from a green, and --danger a
+     deep red, told from --warn by its lightness, which red-green color blindness leaves. */
   --ok: #0a6b58;
-  --warn: #9f4a08;
+  --warn: #8f4207;
   --danger: #8c1420;
-  --info: #03679e;
-  --code-bg: #f1f4f8;
-  /* Below the white cards on it, as the page is. */
-  --canvas: var(--bg);
-
-  --shadow-sm: 0 1px 2px rgba(15, 23, 34, 0.06), 0 2px 8px rgba(15, 23, 34, 0.06);
-  --shadow: 0 1px 3px rgba(15, 23, 34, 0.1);
-  --shadow-overlay: 0 8px 24px rgba(15, 23, 34, 0.14);
-  /* The night already stands out from a light page: the sidebar keeps its own fill and edge. */
-  --sidebar-bg: var(--night-bg);
-  --sidebar-edge: var(--night-border);
-  --sidebar-shadow: none;
+  --info: #036396;
+  --code-bg: #dfe4eb;
+  --canvas: #dfe4eb;
+  --neu-light: rgba(255, 255, 255, 0.95);
+  --neu-dark: rgba(152, 164, 184, 0.55);
+  --shadow-overlay: -4px -4px 12px var(--neu-light), 0 14px 34px rgba(88, 100, 122, 0.35);
+  --neu-convex: linear-gradient(145deg, #f7f9fb, #d9dee6);
 }
 /* stylelint-enable color-no-hex, function-disallowed-list */
 
@@ -602,6 +558,7 @@ textarea:disabled {
   border-color: var(--border);
   color: var(--text-2);
   cursor: not-allowed;
+  box-shadow: none;
 }
 /* ---------- Login ---------- */
 .login {
@@ -613,23 +570,8 @@ textarea:disabled {
   overflow: hidden;
   background: var(--bg);
 }
-/* The water under the sign-in card (components/Waves; its colors are .waves's, below), still,
-   across the foot of the page. */
-.login-waves {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  width: 100%;
-  height: 44vh;
-  pointer-events: none;
-}
-.waves.login-waves .crest {
-  stroke: var(--wave-crest-bright);
-}
 .login-card {
   position: relative;
-  /* Above the waves. */
   z-index: 1;
   display: flex;
   flex-direction: column;
@@ -639,7 +581,7 @@ textarea:disabled {
   background: var(--surface);
   border: 1px solid var(--border-container);
   border-radius: var(--radius-lg);
-  box-shadow: var(--shadow);
+  box-shadow: var(--shadow-overlay);
 }
 /* The logo across the card's width, centered by filling it; the name it draws is the heading's
    visually hidden text. */
@@ -692,57 +634,9 @@ textarea:disabled {
 }
 
 /* ---------- App shell ---------- */
-/* The sidebar is the night beside the page (below). */
 .app {
   display: flex;
   min-height: 100vh;
-}
-/* The water behind the app's pages (Layout), the sign-in page's drawing in its own quieter
-   colors, fixed to the foot of the window while pages scroll over them. Behind everything, the
-   page's own color showing above. */
-.app-waves {
-  --wave-1: var(--wave-app-1);
-  --wave-2: var(--wave-app-2);
-  --wave-3: var(--wave-app-3);
-
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: -1;
-  width: 100%;
-  height: 44vh;
-  pointer-events: none;
-}
-/* Five layers back to front (components/Waves): the furthest halfway between the page and
-   --wave-1, the next between --wave-1 and --wave-2. */
-.waves .wave-1 {
-  fill: color-mix(in srgb, var(--wave-1) 50%, var(--bg));
-}
-.waves .wave-2 {
-  fill: var(--wave-1);
-}
-.waves .wave-3 {
-  fill: color-mix(in srgb, var(--wave-1) 50%, var(--wave-2));
-}
-.waves .wave-4 {
-  fill: var(--wave-2);
-}
-.waves .wave-5 {
-  fill: var(--wave-3);
-}
-.waves .glint,
-.waves .crest {
-  fill: none;
-  vector-effect: non-scaling-stroke;
-}
-.waves .glint {
-  stroke: var(--wave-glint);
-  stroke-width: 1.25;
-}
-.waves .crest {
-  stroke: var(--wave-crest);
-  stroke-width: 3;
 }
 /* A panel of its own, rounded, a step in from the window's left, top and bottom. The drawer
    below 1024px is flush again: it slides over the page from the window's edge. */
@@ -769,9 +663,8 @@ textarea:disabled {
   padding: var(--space-5) 0 var(--space-4);
 }
 /* The handle that folds the sidebar into its rail and back, on its right edge, over the page's
-   padding: a round outlined button, as the night's controls are. Outside the sidebar's own box,
-   which cuts what overflows it, so the night's tokens are set on it too (below). Only from
-   1280px: lower, the sidebar is a rail or a drawer already. */
+   padding: a round raised button. Outside the sidebar's own box, which cuts what overflows it.
+   Only from 1280px: lower, the sidebar is a rail or a drawer already. */
 .sidebar-shell > .has-tip {
   position: absolute;
   top: var(--space-5);
@@ -802,54 +695,6 @@ textarea:disabled {
   stroke-width: 1.5;
   stroke-linecap: round;
   stroke-linejoin: round;
-}
-/* The night scope: inside the sidebar and the top bar every surface, text and accent token is
-   the night's, whatever the theme, so their links, buttons, tooltips and the brand mark need no
-   rules of their own. The brand tokens are set again because a token holding var() is worked
-   out where it is declared. The account menu is portaled to <body>, outside the sidebar it opens
-   from, and is named here so it is the sidebar's color too. */
-.sidebar,
-.sidebar-handle,
-.account-menu,
-.topbar {
-  color-scheme: dark;
-  --bg: var(--night-bg);
-  --surface: var(--night-bg);
-  --surface-2: var(--night-raised);
-  --surface-3: var(--night-border-strong);
-  --segment-on: var(--night-border-strong);
-  --border: var(--night-border);
-  --border-strong: var(--night-border-strong);
-  --border-container: var(--night-border-strong);
-  --border-control: var(--night-border-control);
-  --text: var(--night-text);
-  --text-2: var(--night-text-2);
-  --muted: var(--night-muted);
-  --accent: var(--night-accent);
-  --accent-contrast: var(--night-bg);
-  --accent-soft: var(--night-accent-soft);
-  --accent-line: var(--night-accent-line);
-  --switch-on: var(--night-switch-on);
-  --switch-on-knob: var(--night-switch-on-knob);
-  --highlight: color-mix(in srgb, var(--night-accent) 7%, var(--night-bg));
-  --brand-ink: var(--night-text);
-  --brand-arc: var(--night-accent);
-  --brand-water: var(--night-text-2);
-  /* Set here again, though nothing in the night uses them yet: each is resolved on :root, so
-     inside the night a field was the light theme's white on its near-white outline (1.10:1), a
-     primary button dark on dark (1.08:1), and a status ink the light theme's. */
-  --field-bg: var(--night-raised);
-  --primary-bg: var(--night-text);
-  --primary-fg: var(--night-bg);
-  --primary-bg-hover: color-mix(in srgb, var(--night-text) 86%, var(--night-bg));
-  --ok: var(--night-ok);
-  --warn: var(--night-warn);
-  --danger: var(--night-danger);
-  --info: var(--night-info);
-  --tag-blue: var(--night-tag-blue);
-  --tag-violet: var(--night-tag-violet);
-  --tag-magenta: var(--night-tag-magenta);
-  color: var(--text);
 }
 .brand {
   display: flex;
@@ -927,9 +772,9 @@ textarea:disabled {
   transition: color var(--t);
 }
 /* Hover fills, as an icon button's does. The page's link is marked by the menu's one marker
-   (.nav-mark: the --highlight fill a chosen row has, and a bar at the sidebar's edge) under it, the
-   accent icon and semibold text. lib/useMarkSlide places the marker on the link; its transition
-   moves it there, from wherever it is drawn when a page is chosen mid-slide. */
+   (.nav-mark: a well pressed into the sidebar) under it, and semibold text. lib/useMarkSlide
+   places the marker on the link; its transition moves it there, from wherever it is drawn when a
+   page is chosen mid-slide. */
 .nav-item:not(.active):hover {
   color: var(--text);
   background: var(--surface-2);
@@ -946,20 +791,13 @@ textarea:disabled {
   height: var(--h-md);
   z-index: -1;
   border-radius: var(--radius-md);
-  background: var(--highlight);
   pointer-events: none;
   transition: transform var(--dur-enter) var(--ease);
-}
-.nav-mark::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: calc(-1 * var(--space-3));
-  border-left: 2px solid var(--accent);
+  background: var(--field-bg);
+  box-shadow: var(--shadow-in);
 }
 .nav-item.active .nav-icon {
-  color: var(--accent);
+  color: var(--text);
 }
 .sidebar-footer {
   margin-top: auto;
@@ -1212,7 +1050,7 @@ table.grid th {
 table.grid td {
   height: var(--row-h);
   padding: 0 var(--space-3);
-  border-bottom: 1px solid var(--hairline);
+  border-bottom: 0;
 }
 table.grid:has(.row-actions) td:not([colspan]) {
   height: var(--row-h-actions);
@@ -1501,8 +1339,9 @@ table.grid.col-table input[type='checkbox'] {
   text-overflow: ellipsis;
 }
 .select-option.active {
-  background: var(--highlight);
   color: var(--text);
+  background: var(--surface);
+  box-shadow: var(--shadow-xs);
 }
 .select-option.selected {
   color: var(--accent);
@@ -1744,15 +1583,6 @@ table.grid td.last-run {
 .form.picker-page {
   max-width: var(--w-form-wide);
 }
-/* Standing on the page, the cards take the card surface and shadow like any other on the page;
-   the chosen one's tint is laid over that surface, not over the backdrop. */
-.picker-page .option-card {
-  background: var(--surface);
-  box-shadow: var(--shadow-sm);
-}
-.picker-page .option-card.on {
-  background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--surface);
-}
 .picker-step {
   min-width: 0;
   margin: 0;
@@ -1918,8 +1748,8 @@ table.grid td.last-run {
 
 /* A status is a tinted pill: its color as the words and the dot, on a 12% wash of it. The wash is
    mixed into --surface, not laid over what is behind, so a pill is one color on a card, a
-   hovered row, the page and the water, and its words keep what they measured: at least 5.09:1
-   in the light theme (--warn) and 5.30:1 in the dark (--danger). A dot beside grey words left
+   hovered row and the page, and its words keep what they measured: at least 4.63:1 in the light
+   theme (--ok) and 4.81:1 in the dark (--danger). A dot beside grey words left
    a list with no color in it.
    Aligned on the text's baseline, the dot centered on its own: aligned on center, the line's
    baseline fell on the dot and the label sat 2px below the words beside it. */
@@ -1934,8 +1764,8 @@ table.grid td.last-run {
   line-height: inherit;
   font-weight: var(--fw-regular);
   color: var(--pill-tone);
-  background: color-mix(in srgb, var(--pill-tone) 12%, var(--surface));
   white-space: nowrap;
+  background: color-mix(in srgb, var(--pill-tone) 12%, var(--surface));
 }
 .pill::before {
   content: '';
@@ -1977,11 +1807,13 @@ table.grid td.last-run {
   margin-left: var(--space-2);
   vertical-align: middle;
 }
+/* A run's stages: a groove that fills. */
 .stage-seg {
   width: var(--space-3);
   height: var(--space-1);
   border-radius: var(--radius-full);
-  background: var(--border-strong);
+  background: var(--field-bg);
+  box-shadow: var(--shadow-in);
 }
 .stage-seg.done {
   background: var(--info);
@@ -2264,9 +2096,10 @@ table.grid td.last-run {
   flex-direction: column;
   gap: var(--space-4);
   padding: var(--space-4);
-  margin: 0;
-  background: var(--surface-2);
   border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-xs);
+  margin: var(--space-1) 0 var(--space-2);
 }
 .row-detail .phases {
   display: flex;
@@ -2383,12 +2216,12 @@ table.grid td.last-run {
    least 12.17:1, --text-2 6.20:1, the mark 5.09:1 (light --warn), and the Key tag's --accent-2 on
    its own wash over this one 5.19:1. */
 .notice.warn {
-  border-color: color-mix(in srgb, var(--warn) 40%, var(--border));
-  background: color-mix(in srgb, var(--warn) 12%, var(--surface));
+  background: color-mix(in srgb, var(--warn) 6%, var(--surface));
+  border-color: color-mix(in srgb, var(--warn) 30%, var(--border-container));
 }
 .notice.info {
-  border-color: color-mix(in srgb, var(--info) 40%, var(--border));
-  background: color-mix(in srgb, var(--info) 12%, var(--surface));
+  background: color-mix(in srgb, var(--info) 6%, var(--surface));
+  border-color: color-mix(in srgb, var(--info) 30%, var(--border-container));
 }
 .notice.warn .notice-icon {
   color: var(--warn);
@@ -2774,9 +2607,26 @@ table.grid td.last-run {
 }
 /* Every checkbox and radio is ticked in the accent, the role and key permission boxes included,
    which showed the browser's own blue. */
+/* Ticks and radios: a small well, pressed deeper when chosen, its tick or dot in the accent. */
 input[type='checkbox'],
 input[type='radio'] {
   accent-color: var(--accent);
+  appearance: none;
+  flex: none;
+  display: inline-grid;
+  place-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+  background: var(--field-bg);
+  box-shadow: var(--shadow-in);
+  cursor: pointer;
+  transition:
+    background var(--t),
+    border-color var(--t),
+    box-shadow var(--t);
 }
 .option-card .t {
   display: block;
@@ -2829,10 +2679,14 @@ input[type='radio'] {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+/* What the wizard is about to create: a tray. */
 .summary {
   padding: var(--space-4);
   border-radius: var(--radius-md);
   border: 1px solid var(--border);
+  background: var(--field-bg);
+  border-color: transparent;
+  box-shadow: var(--shadow-in);
 }
 .kv {
   margin: var(--space-3) 0 0;
@@ -2889,14 +2743,16 @@ input[aria-invalid='true'] {
 /* Two or three short choices (components/Segmented): radios under segments, the chosen one
    raised; the focus ring is drawn on the segment, as the switch draws it on its track. */
 .segmented {
+  position: relative;
   display: inline-flex;
   align-items: center;
   align-self: flex-start;
   gap: calc(var(--space-1) / 2);
   padding: calc(var(--space-1) / 2);
-  background: var(--surface-2);
-  border: 1px solid var(--border-container);
+  border: 1px solid transparent;
   border-radius: var(--radius-md);
+  background: var(--field-bg);
+  box-shadow: var(--shadow-in);
 }
 /* A segmented control in a field pair, under its word like the labels beside it. */
 .seg-field {
@@ -2931,7 +2787,25 @@ input[aria-invalid='true'] {
 .seg-option.on {
   background: var(--segment-on);
   color: var(--text);
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--shadow-xs);
+}
+/* A segmented control's chosen segment is one thumb that slides to the new choice
+   (lib/useThumbSlide places it); the segment itself is then only its words. Until the thumb is
+   placed, the segment keeps its own fill. */
+.seg-thumb {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border-radius: var(--radius-sm);
+  background: var(--segment-on);
+  box-shadow: var(--shadow-xs);
+  transition:
+    transform var(--dur-enter) var(--ease),
+    width var(--dur-enter) var(--ease);
+}
+.seg-thumb:not([hidden]) ~ .seg-option.on {
+  background: transparent;
+  box-shadow: none;
 }
 .seg-option input {
   position: absolute;
@@ -2941,6 +2815,9 @@ input[aria-invalid='true'] {
   margin: 0;
   opacity: 0;
   cursor: pointer;
+  appearance: auto;
+  border: 0;
+  box-shadow: none;
 }
 .seg-option:has(input:focus-visible) {
   outline: var(--focus-ring) solid var(--accent);
@@ -3176,12 +3053,15 @@ table.grid td.reason {
 .switch input {
   position: absolute;
   inset: 0;
-  width: 100%;
-  height: 100%;
   margin: 0;
   padding: 0;
   opacity: 0;
   cursor: pointer;
+  appearance: auto;
+  border: 0;
+  box-shadow: none;
+  width: 100%;
+  height: 100%;
 }
 .switch .track {
   display: inline-flex;
@@ -3190,11 +3070,12 @@ table.grid td.reason {
   height: 20px;
   padding: 0 var(--space-1);
   border-radius: var(--radius-full);
-  background: var(--surface-3);
   border: 1px solid var(--border-strong);
   transition:
     background var(--t),
     border-color var(--t);
+  background: var(--field-bg);
+  box-shadow: var(--shadow-in);
 }
 .switch .knob {
   width: 12px;
@@ -3204,14 +3085,17 @@ table.grid td.reason {
   transition:
     transform var(--t),
     background var(--t);
+  box-shadow: 1px 1px 2px var(--neu-dark);
 }
 .switch input:checked + .track {
-  background: var(--switch-on);
-  border-color: var(--accent);
+  background: var(--field-bg);
+  border-color: var(--border-control);
+  box-shadow: var(--shadow-in-deep);
 }
 .switch input:checked + .track .knob {
   transform: translateX(var(--space-4));
-  background: var(--switch-on-knob);
+  background: var(--accent-mark);
+  box-shadow: 0 0 8px 1px var(--accent-glow);
 }
 .switch input:focus-visible + .track {
   outline: var(--focus-ring) solid var(--accent);
@@ -3236,14 +3120,15 @@ table.grid td.reason {
   align-items: center;
   height: 20px;
   padding: 0 var(--space-2);
-  border-radius: var(--radius-md);
   font-family: var(--font-mono);
   font-size: var(--fs-sm);
   line-height: var(--lh-sm);
   font-weight: var(--fw-regular);
-  color: var(--text-2);
-  background: var(--surface-2);
   white-space: nowrap;
+  --tag-tone: var(--text-2);
+  color: var(--tag-tone);
+  background: color-mix(in srgb, var(--tag-tone) 7%, var(--surface));
+  border-radius: var(--radius-sm);
 }
 /* A connection's roles, side by side: source, destination or both. */
 .role-tags {
@@ -3264,17 +3149,10 @@ table.grid td.reason {
 .name-cell .restricted-tag {
   margin-left: 0;
 }
-/* The darker accent ink: --accent on this wash fell to 4.05:1 over --bg and 4.13:1 on a
-   highlighted row in the light theme. --accent-2 is at least 5.19:1 on the wash over every
-   surface there, --surface-3 included, and 10:1 in the dark theme. */
 /* A tag holding a word (Destination, Built in), not an identifier: mono is for identifiers and
    figures. */
 .tag.word {
   font-family: var(--font-ui);
-}
-.tag.accent {
-  color: var(--accent-2);
-  background: var(--accent-soft);
 }
 /* Behavior tags (lib/behaviorTags.ts): the tone's ink on a 14% wash of it, mixed with
    transparent so it sits on whatever is behind (a hovered row too). Text >= 4.5:1 on the wash
@@ -3295,6 +3173,7 @@ table.grid td.reason {
 /* Secondary / ghost button */
 /* `.page-head button` is the primary-CTA rule and outranks a bare `.btn-ghost`,
    so ghost buttons in a page header need the matching specificity. */
+/* Small buttons (a pager's, Copy, Add parameter) are raised like their larger kin. */
 .btn-ghost,
 .page-head .btn-ghost {
   display: inline-flex;
@@ -3303,7 +3182,6 @@ table.grid td.reason {
   gap: var(--space-2);
   height: var(--h-sm);
   padding: 0 var(--space-3);
-  background: var(--surface-2);
   color: var(--text);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
@@ -3311,6 +3189,9 @@ table.grid td.reason {
   font-size: var(--fs-sm);
   line-height: var(--lh-sm);
   white-space: nowrap;
+  background: var(--surface);
+  border-color: var(--border-container);
+  box-shadow: var(--shadow-xs);
 }
 .btn-ghost:hover,
 .page-head .btn-ghost:hover {
@@ -3341,11 +3222,16 @@ table.grid tbody tr:hover td.actions-cell {
 /* A wide table pans inside its own box, not the whole content pane (UX-17). The wrapper
    clips the corners and carries the shadow: left on the table, overflow: hidden made the
    table its own scroll container, so a sticky column inside it never stuck. */
+/* A table is a tray pressed into its card. Nothing in it is ruled: a row is told by the
+     space around it, and the row under the pointer lifts out of the tray. The header is a
+     quiet flat band, never raised. */
 .table-scroll {
   container-type: inline-size;
   overflow-x: auto;
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-sm);
+  padding: var(--space-1) var(--space-2) var(--space-2);
+  background: var(--field-bg);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-in);
 }
 .table-scroll > table.grid {
   overflow: visible;
@@ -3367,7 +3253,8 @@ table.grid tbody tr:hover td.actions-cell {
   gap: var(--space-3);
   margin: 0;
   padding: var(--space-3) var(--space-4);
-  border-bottom: 1px solid var(--border);
+  border-bottom: 0;
+  padding-bottom: 0;
 }
 .list-card > .table-scroll {
   border-radius: 0;
@@ -3477,6 +3364,7 @@ table.grid td.actions-cell .row-actions {
 }
 /* Square icon button. `.page-head button` is the primary-CTA rule and outranks a
    bare class, so header instances need the matching specificity. */
+/* Every icon button is a raised stud, in a table's tray too. */
 .btn-icon,
 .page-head .btn-icon {
   display: inline-flex;
@@ -3487,17 +3375,18 @@ table.grid td.actions-cell .row-actions {
   height: var(--h-sm);
   padding: 0;
   /* Outlined, not filled: a --surface-2 fill matched the table header band. */
-  background: transparent;
   color: var(--text-2);
   /* --border vanished on the page background (the detail page's header actions). */
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-md);
-  box-shadow: none;
   transition:
     background var(--t),
     border-color var(--t),
     color var(--t),
     box-shadow var(--t);
+  background: var(--surface);
+  border-color: var(--border-container);
+  box-shadow: var(--shadow-xs);
 }
 /* On hover an icon button takes the color of what it does: run, resume and enable the state
    they lead to (--ok), pause the paused amber, disable a hard-stop magenta kept apart from
@@ -3530,9 +3419,9 @@ table.grid td.actions-cell .row-actions {
 }
 .btn-icon:hover:not(:disabled):not([aria-disabled='true']),
 .page-head .btn-icon:hover:not(:disabled):not([aria-disabled='true']) {
-  border-color: color-mix(in srgb, var(--act) 55%, var(--border));
-  background: var(--surface-3);
   color: var(--act);
+  background: var(--surface);
+  border-color: color-mix(in srgb, var(--act) 45%, var(--border-container));
 }
 .btn-icon:active:not(:disabled):not([aria-disabled='true']),
 .page-head .btn-icon:active:not(:disabled):not([aria-disabled='true']) {
@@ -3821,9 +3710,15 @@ td.empty .empty-action {
 /* Clipped: while the sidebar folds a chart keeps its old width (RunCharts' RESIZE_THROTTLE_MS),
    and one wider than its card spilled past the card's edge until it drew again. `clip`, not
    `hidden`, so it is no scroll container. The tooltip stays inside the chart's own box. */
+/* A chart is drawn in a tray: no grid lines, bars cut out of the tray's own color, lines
+     lifted off it by a soft shadow. */
 .chart-plot {
   min-width: 0;
   overflow: clip;
+  padding: var(--space-3) var(--space-3) var(--space-1) 0;
+  background: var(--field-bg);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-in);
 }
 .chart-plot .recharts-text {
   font-family: var(--font-mono);
@@ -3877,13 +3772,15 @@ td.empty .empty-action {
    worked-out layout. Wider than its card, it scrolls sideways. A failing card is outlined in
    --danger, its lines dashed, its status said in words; a paused or disabled one in dashes; one
    running in --info, the lines into it moving. */
+/* A diagram's canvas is a tray; its cards stand in it. */
 .flow {
   min-width: 0;
   padding: var(--space-5) var(--space-6) var(--space-6);
   overflow-x: auto;
-  background-color: var(--bg);
   background-image: radial-gradient(var(--border-strong) 1px, transparent 1px);
   background-size: var(--space-4) var(--space-4);
+  background-color: var(--canvas);
+  box-shadow: var(--shadow-in);
 }
 .list-help + .flow {
   padding-top: var(--space-3);
@@ -3891,7 +3788,8 @@ td.empty .empty-action {
 /* In a card of its own parts (a job's page), the canvas is a panel. */
 .job-card > .flow {
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  border-color: transparent;
+  border-radius: var(--radius-lg);
 }
 .flow-canvas {
   position: relative;
@@ -3932,6 +3830,7 @@ td.empty .empty-action {
    canvas. Two lines of one height each, so every card is one size: what it is and how it stands,
    then what it joins and its figures. A name too long for its line is cut, and shown whole when
    pointed at. */
+/* A card keeps its 3:1 outline: some of them are buttons. */
 .flow-card {
   display: flex;
   flex-direction: column;
@@ -3944,7 +3843,6 @@ td.empty .empty-action {
   color: var(--text);
   border: 1px solid var(--border-control);
   border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-sm);
   font: inherit;
   font-size: var(--fs-base);
   line-height: var(--lh-base);
@@ -3952,6 +3850,7 @@ td.empty .empty-action {
   transition:
     background var(--t),
     border-color var(--t);
+  box-shadow: var(--shadow-xs);
 }
 .flow-card.action {
   cursor: pointer;
@@ -4235,6 +4134,9 @@ td.empty .empty-action {
   padding: var(--space-3);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
+  background: var(--surface);
+  border-color: var(--border-container);
+  box-shadow: var(--shadow-xs);
 }
 .job-steps.editing .job-step-fields {
   display: grid;
@@ -4420,9 +4322,6 @@ td.empty .empty-action {
 .sidebar.rail .nav-mark {
   left: var(--space-2);
   right: var(--space-2);
-}
-.sidebar.rail .nav-mark::before {
-  left: calc(-1 * var(--space-2));
 }
 .sidebar.rail .sidebar-footer {
   margin-left: var(--space-2);
@@ -4935,7 +4834,7 @@ td.empty .empty-action {
   padding-left: var(--space-5);
 }
 /* A row hovers and is chosen as a menu link is: a --surface-2 fill under the pointer; the chosen
-   one --highlight with an accent bar at its start, its name semibold. */
+   one a well pressed into the card, its name semibold. */
 .tree-row {
   position: relative;
   display: flex;
@@ -4949,15 +4848,8 @@ td.empty .empty-action {
   background: var(--surface-2);
 }
 .tree-row.selected {
-  background: var(--highlight);
-}
-.tree-row.selected::before {
-  content: '';
-  position: absolute;
-  top: var(--space-1);
-  bottom: var(--space-1);
-  left: 0;
-  border-left: 2px solid var(--accent);
+  background: var(--field-bg);
+  box-shadow: var(--shadow-in);
 }
 .tree-row.selected .tree-name {
   font-weight: var(--fw-semibold);
@@ -5031,10 +4923,13 @@ td.empty .empty-action {
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
   border-bottom: 1px solid var(--border);
 }
+/* Every strip of figures (a job's, a job run's, the Catalog pane's) holds phrases more often
+   than numbers, so its values are the size of a fact on a pipeline's page (label over a 12px
+   value), never a heading's. Only a count (the metric strip) is large. */
 .figure-strip > div {
   min-width: 0;
-  padding: var(--space-3) var(--space-5);
   border-left: 1px solid var(--hairline);
+  padding: var(--space-3) var(--space-5);
 }
 .figure-strip > div:first-child {
   border-left: 0;
@@ -5043,14 +4938,15 @@ td.empty .empty-action {
   font-size: var(--fs-sm);
   line-height: var(--lh-sm);
   color: var(--muted);
+  font-weight: var(--fw-medium);
 }
 .figure-strip .v {
-  margin-top: var(--space-1);
-  font-size: var(--fs-md);
-  line-height: var(--lh-md);
-  font-weight: var(--fw-semibold);
   /* Breaks a long name only where it must, never mid-word at every column's edge. */
   overflow-wrap: break-word;
+  margin-top: var(--space-1);
+  font-size: var(--fs-base);
+  line-height: var(--lh-md);
+  font-weight: var(--fw-medium);
 }
 .figure-strip .v .mono {
   font-size: var(--fs-base);
@@ -5139,8 +5035,9 @@ td.empty .empty-action {
   animation: fade-in var(--dur-fast) var(--ease);
 }
 /* A page fades in as its path is shown (Layout keys it by the path). */
+/* A page arrives: it fades in as it rises a few pixels into place. */
 .page-enter {
-  animation: fade-in var(--dur-enter) var(--ease);
+  animation: page-in var(--dur-enter) var(--ease);
 }
 /* A row's details grow open and the rows below move down to make room. The panel is clipped
    while it grows; its padding keeps a focus ring inside it clear of the clip. */
@@ -5149,7 +5046,8 @@ td.empty .empty-action {
     grid-template-rows: 0fr;
   }
 }
-.row-open {
+.row-open,
+.tree-open {
   display: grid;
   grid-template-rows: 1fr;
   animation: row-open var(--dur-enter) var(--ease);
@@ -5157,9 +5055,23 @@ td.empty .empty-action {
 /* Clipped, never scrollable: under `hidden` a control still out of sight could be scrolled into
    view while the row grew (focus, or a test's click), and what it showed then slid back under the
    pointer frame by frame, so a press and its release landed on different things (#448). */
+/* An opened row grows open while what it holds fades in behind the growth. */
 .row-open > .row-detail {
   min-height: 0;
   overflow: clip;
+  animation: detail-in var(--dur-enter) var(--ease);
+}
+/* The Catalog's tree: an opened connection or namespace grows its list open the same way. The
+   list is clipped only while it grows, so a row's shadow and focus ring are whole afterwards. */
+.tree-open > .tree {
+  min-height: 0;
+  animation: clipped var(--dur-enter);
+}
+@keyframes clipped {
+  from,
+  to {
+    overflow: clip;
+  }
 }
 /* The drawer's backdrop fades in as the drawer slides, in step with it. */
 .sidebar-backdrop {
@@ -5347,6 +5259,560 @@ td.empty .empty-action {
   color: var(--muted);
 }
 
+/* ---------- Depth (docs/decisions/design-system.md) ---------- */
+/* One material: the page, the cards and the sidebar are the same surface, and what stands on it
+   is told by a pair of soft shadows (light from the top left) instead of a fill and an outline.
+   Raised: cards, buttons, option cards, a row under the pointer. Pressed in: where something is
+   typed or chosen, a table's tray, the page's link in the menu. Text, status colors and control
+   outlines keep their contrast. */
+/* Raised: buttons someone presses. Pressed in while held. The main action is domed and stands
+     higher than the buttons beside it; a destructive one says so in its words' color. */
+.page-head .btn,
+.btn,
+.form .actions button[type='submit'],
+.wizard .actions button:not(.link),
+.modal-actions button:not(.btn-ghost),
+.login-card button:not(.login-switch) {
+  background-image: var(--neu-convex);
+  border-color: var(--border-container);
+  font-weight: var(--fw-semibold);
+  box-shadow: var(--shadow-md);
+}
+.modal-actions .btn-danger,
+.modal-actions .btn-danger:hover:not(:disabled) {
+  background-color: var(--surface);
+  color: var(--danger);
+}
+:is(
+    .page-head .btn,
+    .btn,
+    .form .actions button[type='submit'],
+    .wizard .actions button:not(.link),
+    .modal-actions button:not(.btn-ghost)
+  ):active:not(:disabled) {
+  background-image: none;
+  background-color: var(--field-bg);
+}
+.btn-secondary,
+.page-head button.btn-secondary,
+.modal-actions .btn-ghost,
+.form .actions button.link,
+.wizard .actions button.link,
+.list-card > .table-filters .btn-icon,
+.sidebar-handle {
+  background: var(--surface);
+  border-color: var(--border-container);
+  box-shadow: var(--shadow-xs);
+}
+.btn-secondary:hover,
+.page-head button.btn-secondary:hover:not(:disabled),
+.modal-actions .btn-ghost:hover,
+.form .actions button.link:hover,
+.wizard .actions button.link:hover {
+  background: var(--surface);
+  border-color: var(--border-strong);
+}
+.list-card > .table-filters .btn-icon:hover:not(:disabled):not([aria-disabled='true']) {
+  background: var(--surface);
+}
+button:active:not(:disabled):not([role='radio']):not(.link):not(.nav-item),
+.btn:active {
+  box-shadow: var(--shadow-in);
+}
+/* Pressed in: where something is typed or chosen. The outline stays, at 3:1. */
+input:not([type='checkbox']):not([type='radio']),
+textarea,
+select,
+.select-trigger {
+  box-shadow: var(--shadow-in);
+}
+:focus-visible,
+.switch input:focus-visible + .track {
+  outline-color: var(--accent-mark);
+}
+:is(
+    .page-head .btn,
+    .btn,
+    .form .actions button[type='submit'],
+    .wizard .actions button:not(.link),
+    .modal-actions button:not(.btn-ghost),
+    .login-card button:not(.login-switch)
+  ):not(:disabled):not(.btn-secondary):not(.btn-ghost):not(.btn-danger):not(.btn-icon) {
+  text-shadow: var(--accent-text-glow);
+}
+.list-card > .table-scroll,
+.list-card > .table-scroll:first-child,
+.list-card > .table-scroll:last-child {
+  margin: var(--space-3);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-in);
+}
+.table-scroll > table.grid,
+.list-card table.grid {
+  background: transparent;
+  border: 0;
+  border-spacing: 0 2px;
+}
+table.grid th,
+table.grid th.actions-cell {
+  background: transparent;
+  border-bottom: 0;
+}
+table.grid td.actions-cell {
+  background: linear-gradient(to right, transparent, var(--field-bg) var(--space-4));
+}
+@media (width > 640px) {
+  table.grid > tbody > tr > td:first-child {
+    border-top-left-radius: var(--radius-sm);
+    border-bottom-left-radius: var(--radius-sm);
+  }
+  table.grid > tbody > tr > td:last-child {
+    border-top-right-radius: var(--radius-sm);
+    border-bottom-right-radius: var(--radius-sm);
+  }
+  table.grid > tbody > tr:hover {
+    background: var(--surface);
+    border-radius: var(--radius-sm);
+    box-shadow: var(--shadow-xs);
+  }
+  table.grid > tbody > tr:hover > td.actions-cell {
+    background: linear-gradient(to right, transparent, var(--surface) var(--space-4));
+  }
+}
+/* A choice among cards (the wizard's strategies, a schedule type) and among chips (a preset):
+     each stands raised, and the chosen one is pressed deep into the card. Its radio or its tick,
+     and its bolder name, say it is chosen: no accent fill and no accent outline. */
+.option-card,
+.chip-presets .preset {
+  background: var(--surface);
+  border-color: var(--border-container);
+  box-shadow: var(--shadow-xs);
+}
+.option-card:hover,
+.chip-presets .preset:hover {
+  border-color: var(--border-strong);
+}
+.option-card.on,
+.chip-presets .preset.on {
+  background: var(--field-bg);
+  border-color: transparent;
+  box-shadow: var(--shadow-in-deep);
+}
+.option-card.on .t {
+  font-weight: var(--fw-semibold);
+}
+.chart-plot .recharts-cartesian-grid {
+  display: none;
+}
+.chart-plot .recharts-bar-rectangle path {
+  stroke: var(--field-bg);
+}
+.chart-plot .recharts-line-curve {
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  filter: drop-shadow(0 2px 2px var(--neu-dark));
+}
+.chart-plot .recharts-bar-rectangles {
+  filter: drop-shadow(1px 2px 2px var(--neu-dark));
+}
+/* ---- Second pass: everything that still read as the old flat look ---- */
+.btn-ghost:hover:not(:disabled) {
+  background: var(--surface);
+  border-color: var(--border-strong);
+}
+.btn-icon:disabled,
+.has-tip.blocked > .btn-icon[aria-disabled='true'] {
+  background: transparent;
+  box-shadow: none;
+}
+input[type='radio'] {
+  border-radius: var(--radius-full);
+}
+input[type='checkbox']::before,
+input[type='radio']::before {
+  content: '';
+  width: 10px;
+  height: 10px;
+  background: var(--accent-mark);
+  transform: scale(0);
+  transition: transform var(--t);
+}
+input[type='checkbox']::before {
+  clip-path: polygon(14% 52%, 0 66%, 38% 100%, 100% 22%, 86% 8%, 38% 70%);
+}
+input[type='radio']::before {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+}
+input[type='checkbox']:checked,
+input[type='radio']:checked {
+  box-shadow: var(--shadow-in-deep);
+}
+input[type='checkbox']:checked::before,
+input[type='radio']:checked::before {
+  transform: scale(1);
+}
+input[type='radio']:checked::before {
+  box-shadow: 0 0 6px 1px var(--accent-glow);
+}
+input[type='checkbox']:disabled,
+input[type='radio']:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+/* Panels inside a card: groups of permissions are trays; an opened row's panel and a job's step,
+   which holds fields of its own, are raised. */
+.form fieldset.perm-group,
+pre,
+.err-detail {
+  background: var(--field-bg);
+  border-color: transparent;
+  box-shadow: var(--shadow-in);
+}
+/* A notice stands on the card as a raised strip; its tone is its mark, its outline and a faint wash. */
+.notice.warn,
+.notice.info {
+  box-shadow: var(--shadow-xs);
+}
+.stage-seg.done,
+.stage-seg.on {
+  background: var(--info);
+  box-shadow: none;
+}
+/* Menus and lists that float: the option under the pointer lifts, as a table's row does. */
+.select-list,
+.account-menu {
+  background: var(--surface);
+}
+/* ---- Motion ---- */
+/* What can be pressed or chosen eases between raised and pressed. */
+.option-card,
+.chip-presets .preset,
+.seg-option,
+.btn-icon,
+.btn-ghost,
+.nav-item,
+.tree-row,
+.select-option,
+.flow-card,
+table.grid > tbody > tr {
+  transition:
+    background-color var(--t),
+    border-color var(--t),
+    color var(--t),
+    box-shadow var(--t),
+    transform var(--t);
+}
+/* A raised thing lifts a little under the pointer and settles when pressed. */
+:is(
+    .btn,
+    .btn-secondary,
+    .btn-ghost,
+    .btn-icon,
+    .option-card:not(.on),
+    .chip-presets .preset:not(.on),
+    button.flow-card
+  ):hover:not(:disabled):not([aria-disabled='true']) {
+  transform: translateY(-1px);
+}
+:is(
+    .btn,
+    .btn-secondary,
+    .btn-ghost,
+    .btn-icon,
+    .option-card,
+    .chip-presets .preset,
+    button.flow-card
+  ):active:not(:disabled) {
+  transform: translateY(0);
+}
+/* A chart draws itself once: lines from the left, bars up from the axis. */
+.chart-plot .recharts-line {
+  animation: draw-x var(--dur-chart) var(--ease);
+}
+.chart-plot .recharts-bar {
+  animation: grow-y var(--dur-chart) var(--ease);
+}
+/* "View as table" and an error's details open smoothly where the browser can grow a box to its
+   content's height. */
+details {
+  interpolate-size: allow-keywords;
+}
+details::details-content {
+  block-size: 0;
+  overflow: clip;
+  opacity: 0;
+  transition:
+    block-size var(--dur-enter) var(--ease),
+    opacity var(--dur-enter) var(--ease),
+    content-visibility var(--dur-enter) allow-discrete;
+}
+details[open]::details-content {
+  block-size: auto;
+  opacity: 1;
+}
+/* A step of the wizard, and a pane of the Catalog, arrive as a page does. */
+.wizard > form,
+.catalog-pane > * {
+  animation: page-in var(--dur-enter) var(--ease);
+}
+@keyframes page-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+@keyframes detail-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+@keyframes draw-x {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+  to {
+    clip-path: inset(0 0 0 0);
+  }
+}
+@keyframes grow-y {
+  from {
+    clip-path: inset(100% 0 0 0);
+  }
+  to {
+    clip-path: inset(-10% -10% 0 -10%);
+  }
+}
+/* Tags and status pills: shallow wells, never raised (a table holds dozens). A tag keeps its
+   squared corners and a status its round ends and dot, so the two are told apart by shape as well
+   as by color. Each kind of tag has a hue; none is a status color or the accent. */
+.tag,
+.pill {
+  box-shadow: var(--tag-well);
+}
+.tag.tone-blue {
+  --tag-tone: var(--tag-blue);
+}
+.tag.tone-violet {
+  --tag-tone: var(--tag-violet);
+}
+.tag:is(.tone-magenta, .restricted-tag) {
+  --tag-tone: var(--tag-magenta);
+}
+/* A connector's name, and the behavior that is the plain choice of its setting. */
+.tag.tone-sand {
+  --tag-tone: var(--tag-sand);
+}
+.tag.accent {
+  --tag-tone: var(--accent);
+}
+.tag:is(.tone-blue, .tone-violet, .tone-magenta, .tone-sand, .restricted-tag, .accent) {
+  background: color-mix(in srgb, var(--tag-tone) 12%, var(--surface));
+}
+/* A number box's stepper: the app's own arrows behind a hairline, always shown. They are drawn
+   as gradients, since the content security policy lets a stylesheet load no image but a file of
+   the app's own (a data: URL is refused). Firefox keeps its own stepper. */
+input[type='number']::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  appearance: none;
+  opacity: 1;
+  align-self: stretch;
+  width: 20px;
+  height: auto;
+  /* stylelint-disable-next-line declaration-property-unit-allowed-list -- pulls the stepper out to the box's own edge, through its 1px border and its padding, which no spacing token is */
+  margin: -1px -6px -1px 4px;
+  border-left: 1px solid var(--border-strong);
+  background:
+    conic-gradient(from 135deg at 50% 0, var(--muted) 90deg, transparent 0) 50% calc(50% - 4px) / 8px 4px
+      no-repeat,
+    conic-gradient(from -45deg at 50% 100%, var(--muted) 90deg, transparent 0) 50% calc(50% + 4px) / 8px 4px
+      no-repeat;
+  cursor: pointer;
+}
+/* A time box (components/TimeField): the browser's own picker can't be styled, so its button
+   is hidden and, with a mouse, the app's picker opens under the box. */
+input[type='time']::-webkit-calendar-picker-indicator {
+  display: none;
+}
+.time-pop {
+  position: fixed;
+  /* A Select list's layer. */
+  z-index: 200;
+  display: flex;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border: 1px solid var(--border-container);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-overlay);
+  animation: list-in var(--dur-fast) var(--ease);
+}
+.time-col {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--space-1) / 2);
+  max-height: 216px;
+  padding: var(--space-1);
+  overflow-y: auto;
+  scrollbar-width: none;
+  border-radius: var(--radius-md);
+  background: var(--field-bg);
+  box-shadow: var(--shadow-in);
+}
+.time-col button {
+  flex: none;
+  min-width: 40px;
+  height: var(--h-md);
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-base);
+  line-height: var(--lh-base);
+  cursor: pointer;
+}
+.time-col button:hover {
+  color: var(--text);
+  background: var(--surface-2);
+}
+.time-col button.on {
+  color: var(--accent);
+  font-weight: var(--fw-semibold);
+  background: var(--surface);
+  box-shadow: var(--shadow-xs);
+}
+/* The sign-in page: one raised slab in two halves. The left half (auth/LoginArt) is a tray
+   pressed into it, holding the product's promise in large type and a small picture of what it
+   does: sources carried along moving lines to a warehouse. The right half is the form.
+   Narrower than 1024px there is only the card, with the promise in it. */
+.login-art {
+  display: none;
+}
+.login-slab {
+  display: contents;
+}
+@media (width >= 1024px) {
+  .login-slab {
+    display: flex;
+    align-items: stretch;
+    border: 1px solid var(--border-container);
+    border-radius: var(--radius-xl);
+    background: var(--surface);
+    box-shadow: var(--shadow-overlay);
+  }
+  .login-art {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: var(--space-8);
+    width: 568px;
+    margin: var(--space-4) 0 var(--space-4) var(--space-4);
+    padding: var(--space-10);
+    border-radius: var(--radius-lg);
+    background: radial-gradient(110% 80% at 0% 0%, var(--accent-glow), transparent 62%), var(--field-bg);
+    box-shadow: var(--shadow-in-tray);
+  }
+  .login-headline {
+    margin: 0;
+    color: var(--text);
+    font-size: var(--fs-3xl);
+    line-height: var(--lh-3xl);
+    font-weight: var(--fw-semibold);
+    letter-spacing: -0.02em;
+    text-wrap: balance;
+  }
+  .login-slab > .login-card {
+    align-self: center;
+    width: 400px;
+    padding: var(--space-12);
+    background: transparent;
+    border-color: transparent;
+    box-shadow: none;
+  }
+  /* Said by the headline beside the card: kept for assistive tech, as .visually-hidden is. */
+  .login-slab .login-tag {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+.login-stage {
+  position: relative;
+  height: 232px;
+}
+.login-stage svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+/* The lines move toward the warehouse, as a diagram's line into a running step does. */
+.login-stage path {
+  fill: none;
+  stroke: var(--accent-mark);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-dasharray: 3 9;
+  animation: ferry var(--dur-pulse) linear infinite;
+}
+/* Each at its own pace, so the three never march in step. */
+.login-stage path:nth-child(2) {
+  animation-duration: calc(var(--dur-pulse) * 1.5);
+}
+.login-stage path:nth-child(3) {
+  animation-duration: calc(var(--dur-pulse) * 1.25);
+}
+@keyframes ferry {
+  to {
+    stroke-dashoffset: -24;
+  }
+}
+/* Four cards in the stage's box, where the lines (LoginArt's LINES) start and end. */
+.login-node {
+  position: absolute;
+  left: 0;
+  width: 172px;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border-container);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  color: var(--text);
+  font-size: var(--fs-base);
+  line-height: var(--lh-base);
+  font-weight: var(--fw-medium);
+}
+.login-node:nth-of-type(2) {
+  top: 86px;
+}
+.login-node:nth-of-type(3) {
+  top: 172px;
+}
+.login-node.end {
+  top: 68px;
+  left: 316px;
+}
+.login-node small {
+  display: block;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
+  font-weight: var(--fw-regular);
+}
+.login-node .pill {
+  margin-top: var(--space-2);
+}
+
 /* ---------- Forced colors (Windows high contrast) ---------- */
 /* The browser replaces every color with the system's and drops backgrounds and shadows, so a
    state shown by a fill alone is gone: a switch looked the same on and off, and the active
@@ -5363,10 +5829,6 @@ td.empty .empty-action {
   .seg-option.on {
     outline: 2px solid Highlight;
   }
-  /* Decoration only, and its fills are not system colors. */
-  .app-waves {
-    display: none;
-  }
   .switch .track {
     border-color: ButtonText;
   }
@@ -5382,6 +5844,9 @@ td.empty .empty-action {
   .switch input:checked + .track .knob {
     background: HighlightText;
   }
+  /* The menu's marker and a time picker's chosen cell are fills alone. */
+  .nav-mark,
+  .time-col button.on,
   .select-option.active,
   .tree-row.selected,
   .flow-node.on .flow-card,
@@ -5408,7 +5873,6 @@ td.empty .empty-action {
     transition: none !important;
     animation: none !important;
   }
-  .app-waves,
   .sidebar-shell,
   .sidebar,
   .topbar,

@@ -15,6 +15,7 @@ import {
   MAX_JOB_STEPS,
   MAX_SQL_LENGTH,
   PARAMETER_TYPES,
+  STEP_KIND_TAG,
   jobProblem,
   namedValues,
   parameterTypeName,
@@ -392,7 +393,7 @@ export default function JobForm({ existing, onSaved, onCancel }: Props) {
             <div className="job-step-body">
               {s.kind === 'PIPELINE' ? (
                 <div className="job-step-head">
-                  <span className="tag word">Pipeline</span>
+                  <span className={STEP_KIND_TAG.PIPELINE}>Pipeline</span>
                   <span>{pipelines.find((p) => p.id === s.pipeline_id)?.name ?? s.label}</span>
                 </div>
               ) : (
@@ -589,7 +590,7 @@ function SqlStepFields({
   return (
     <>
       <div className="job-step-head">
-        <span className="tag word">SQL</span>
+        <span className={STEP_KIND_TAG.SQL}>SQL</span>
         {!editable && (
           <span className="muted small">
             {step.name} on {step.connectionName}

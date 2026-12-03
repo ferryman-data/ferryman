@@ -38,7 +38,10 @@ describe('Login', () => {
     setup()
     const heading = screen.getByRole('heading', { level: 1, name: 'Ferryman' })
     expect(heading.querySelector('svg.brand-logo')).toHaveAttribute('aria-hidden', 'true')
-    expect(screen.getByText('Ferry data between systems, on a schedule you trust.')).toBeInTheDocument()
+    // Said once: the picture beside the card, which repeats it, is hidden from assistive tech.
+    expect(
+      screen.getByText('Ferry data between systems, on a schedule you trust.', { ignore: '[aria-hidden] *' }),
+    ).toBeInTheDocument()
   })
 
   it('explains why the user was signed out', () => {
@@ -93,14 +96,17 @@ describe('Login', () => {
     await waitFor(() => expect(screen.queryByText('Invalid credentials')).toBeNull())
   })
 
-  it('draws the water behind the card, hidden from assistive tech', () => {
+  it('says its promise once to assistive tech, beside a picture hidden from it', () => {
     setup()
-    const waves = document.querySelector('svg.login-waves')!
-    expect(waves).toHaveAttribute('aria-hidden', 'true')
-    // Five layers, each with the line along its top: four glints and the crest.
-    expect(waves.querySelectorAll('path[class^="wave-"]').length).toBe(5)
-    expect(waves.querySelectorAll('path.glint').length).toBe(4)
-    expect(waves.querySelectorAll('path.crest').length).toBe(1)
+    const art = document.querySelector('.login-art')!
+    expect(art).toHaveAttribute('aria-hidden', 'true')
+    // The headline in the picture repeats the card's line, which is the one that is read.
+    const line = 'Ferry data between systems, on a schedule you trust.'
+    expect(art.querySelector('.login-headline')).toHaveTextContent(line)
+    expect(document.querySelector('.login-card .login-tag')).toHaveTextContent(line)
+    // Three sources, each with its line to the warehouse.
+    expect(art.querySelectorAll('.login-node:not(.end)').length).toBe(3)
+    expect(art.querySelectorAll('.login-stage path').length).toBe(3)
   })
 
   describe('with single sign-on', () => {

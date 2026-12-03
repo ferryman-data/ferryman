@@ -4,6 +4,7 @@ import Segmented from './Segmented'
 import FieldHelp from './FieldHelp'
 import { ChosenMark, CloseIcon, PlusIcon } from './ActionIcons'
 import Select from './Select'
+import TimeField from './TimeField'
 import Tooltip from './Tooltip'
 import {
   DAYS,
@@ -211,15 +212,14 @@ function TimedFields({ timed, onChange }: { timed: TimedSchedule; onChange: (t: 
           {timed.times.map((at, i) => (
             // Keyed by place: a time has no identity but where it stands in the list.
             <div className="time-row" key={i}>
-              <input
-                type="time"
+              <TimeField
                 className="time-input"
                 aria-label={`Time ${i + 1}`}
                 aria-describedby={`${id}-times`}
                 ref={i === timed.times.length - 1 ? last : undefined}
                 value={at}
                 required
-                onChange={(e) => setTime(i, e.target.value)}
+                onValue={(to) => setTime(i, to)}
               />
               {timed.times.length > 1 && (
                 <Tooltip text="Remove">

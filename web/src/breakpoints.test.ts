@@ -37,9 +37,11 @@ describe('breakpoints agree between the components and the stylesheet', () => {
     expect(css).toContain('@media print {')
   })
 
-  it('colors the browser s own bar as the top bar, the night', () => {
-    const night = /--night-bg: (#[0-9a-f]{6});/.exec(css)![1]
-    expect(html).toContain(`<meta name="theme-color" content="${night}" />`)
+  it('colors the browser s own bar as the top bar, a card of the theme it loads in', () => {
+    // The first --surface is the dark theme's, the one a page with no choice loads in;
+    // theme.ts:showTheme sets it again for the theme shown.
+    const surface = /--surface: (#[0-9a-f]{6});/.exec(css)![1]
+    expect(html).toContain(`<meta name="theme-color" content="${surface}" />`)
   })
 })
 
