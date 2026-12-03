@@ -25,7 +25,15 @@ import Pagination from '../components/Pagination'
 import RouteLabel from '../components/RouteLabel'
 import RunFilters from '../components/RunFilters'
 import { useListParams } from '../lib/listParams'
-import { isActive, pipelineStatusClass, relativeTime, shortWhen, statusClass, statusLabel } from '../lib/runs'
+import {
+  filterStatuses,
+  isActive,
+  pipelineStatusClass,
+  relativeTime,
+  shortWhen,
+  statusClass,
+  statusLabel,
+} from '../lib/runs'
 import { nextRunText, retryText, rowCapText, runTimeoutText, scheduleText } from '../lib/schedule'
 import { loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
@@ -110,7 +118,7 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
     // Successful runs only: a failed run has no merge, and its counts stop part way.
     const chartCurrent = beginChartRequest()
     api
-      .pipelineRuns(id, { status: 'SUCCEEDED', limit: CHART_WINDOW })
+      .pipelineRuns(id, { status: ['SUCCEEDED'], limit: CHART_WINDOW })
       .then((p) => {
         if (!chartCurrent()) return
         setChartRuns(p.items)
@@ -139,7 +147,7 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
       .pipelineRuns(id, {
         limit: pageSize,
         offset: (page - 1) * pageSize,
-        status: status || undefined,
+        status: filterStatuses(status),
       })
       .then((p) => {
         if (!isCurrent()) return
@@ -645,7 +653,6 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
       <h2 className="label">Run history</h2>
       <div className="list-card">
         <RunFilters
-          statuses={options?.run_statuses ?? []}
           status={status}
           onStatus={(v) => url.set({ status: v, page: null })}
           onRefresh={loadRuns}

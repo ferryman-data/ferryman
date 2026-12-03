@@ -20,6 +20,7 @@ import { loadFailed } from '../lib/errors'
 import { listStatus } from '../lib/listState'
 import { useLatestRequest } from '../lib/latest'
 import { useListParams } from '../lib/listParams'
+import { leaving } from '../lib/useLeave'
 import { exactWhen, shortWhen } from '../lib/runs'
 import { FullText } from '../components/Tooltip'
 import EmptyRow from '../components/EmptyRow'
@@ -277,7 +278,7 @@ export default function AuditLog() {
                       </td>
                     </tr>
                     {isOpen && (
-                      <tr id={`audit-${e.id}`}>
+                      <tr id={`audit-${e.id}`} ref={leaving}>
                         <td colSpan={5}>
                           <div className="row-open">
                             <div className="row-detail">

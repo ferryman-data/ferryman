@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Run } from '../api/client'
 import {
   errorHeadline,
+  filterStatuses,
   formatBetween,
   formatDuration,
   isRetryable,
@@ -60,6 +61,17 @@ describe('statusLabel', () => {
     expect(statusLabel('CONFIG_ERROR')).toBe('Config error')
     expect(statusLabel('QUEUED')).toBe('Queued')
     expect(statusLabel('ACTIVE')).toBe('Active')
+  })
+})
+
+describe('filterStatuses', () => {
+  it('asks for every stage of a run under way as Running, and both kinds of failure as Failed', () => {
+    expect(filterStatuses('running')).toEqual(['QUEUED', 'CLAIMED', 'RUNNING', 'STAGED', 'MERGING'])
+    expect(filterStatuses('failed')).toEqual(['FAILED', 'CONFIG_ERROR'])
+  })
+  it('asks for nothing with no filter, or one it does not know', () => {
+    expect(filterStatuses('')).toBeUndefined()
+    expect(filterStatuses('FAILED')).toBeUndefined()
   })
 })
 

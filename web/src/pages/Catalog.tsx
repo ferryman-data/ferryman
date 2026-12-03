@@ -23,6 +23,7 @@ import { errorMessage, loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
 import { shortWhen, statusClass, statusLabel } from '../lib/runs'
 import { placeText, writesToText } from '../lib/target'
+import { leaving } from '../lib/useLeave'
 import ErrorText from '../components/ErrorText'
 import { RefreshIcon, SearchIcon } from '../components/ActionIcons'
 import Tooltip from '../components/Tooltip'
@@ -327,9 +328,12 @@ function nsWord(catalog: ConnectorCatalogEntry[], groups: { connector: string }[
 }
 
 // Up and Down move between the tree's buttons, as in a file tree; Tab still reaches them all.
+// A level that is closing is only a picture (lib/useLeave): its buttons take no focus.
 function moveFocus(e: KeyboardEvent<HTMLDivElement>) {
   if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
-  const buttons = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('button.tree-name')]
+  const buttons = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('button.tree-name')].filter(
+    (button) => !button.closest('.leaving'),
+  )
   const at = buttons.indexOf(document.activeElement as HTMLButtonElement)
   if (at === -1) return
   e.preventDefault()
@@ -390,9 +394,9 @@ function TreeNode({
           {meta}
         </button>
       </div>
-      {/* Grows open as an opened row does (index.css .tree-open). */}
+      {/* Grows open as an opened row does (index.css .tree-open), and closes as one does. */}
       {expanded && (
-        <div className="tree-open">
+        <div className="tree-open" ref={leaving}>
           <ul className="tree">{children}</ul>
         </div>
       )}

@@ -10,7 +10,7 @@ import { placeText } from '../lib/target'
 // Runs page's, narrowed to this job run.
 export default function JobRunSteps({ run, labelledBy }: { run: JobRun; labelledBy: string }) {
   return (
-    <ol className="job-steps" aria-labelledby={labelledBy}>
+    <ol className="job-steps run" aria-labelledby={labelledBy}>
       {run.steps.map((step, i) => (
         <RunStep
           key={i}
@@ -42,14 +42,28 @@ function RunStep({
   finishedBefore: boolean
 }) {
   const can = useCan()
+  const pill = stepPill(step)
+  // One attempt is the step's own line; more than one each get a line under it.
+  const only = step.attempts.length === 1 ? step.attempts[0] : null
+  const notes = [
+    step.kind === 'SQL' && `on ${step.connection_name}`,
+    step.kind === 'PIPELINE' &&
+      step.reads_from &&
+      step.writes_to &&
+      `${placeText(step.reads_from.namespace, step.reads_from.table, step.reads_from.separator)} to ${placeText(
+        step.writes_to.namespace,
+        step.writes_to.table,
+        step.writes_to.separator,
+      )}`,
+    beside,
+  ].filter(Boolean)
   return (
     <li>
       <span className="job-step-n mono" aria-hidden="true">
         {n}
       </span>
-      <div className="job-step-body">
+      <div className="job-step-name">
         <div className="job-step-head">
-          <span className={stepPill(step).className}>{stepPill(step).label}</span>
           <span className={STEP_KIND_TAG[step.kind]}>{step.kind === 'PIPELINE' ? 'Pipeline' : 'SQL'}</span>
           {step.kind === 'PIPELINE' && step.writes_to ? (
             <Link to={`/pipelines/${step.pipeline_id}`} className="link">
@@ -58,21 +72,20 @@ function RunStep({
           ) : (
             <span>{stepName(step)}</span>
           )}
-          {step.kind === 'SQL' && <span className="muted small">on {step.connection_name}</span>}
-          {step.kind === 'PIPELINE' && step.reads_from && step.writes_to && (
-            <span className="muted small">
-              {placeText(step.reads_from.namespace, step.reads_from.table, step.reads_from.separator)} to{' '}
-              {placeText(step.writes_to.namespace, step.writes_to.table, step.writes_to.separator)}
-            </span>
-          )}
-          {beside && <span className="muted small">{beside}</span>}
-          {step.waiting_on && <span className="muted small">Waiting: {step.waiting_on}</span>}
-          {step.kind === 'PIPELINE' && step.attempts.length > 0 && can('runs:view') && (
-            <Link to={`/runs?job_run=${runId}&pipeline=${step.pipeline_id}`} className="link small">
-              {step.attempts.length === 1 ? 'Its run' : `Its ${step.attempts.length} runs`}
-            </Link>
-          )}
         </div>
+        {notes.length > 0 && <span className="muted small">{notes.join(' · ')}</span>}
+      </div>
+      <span className="job-step-status">
+        <span className={pill.className}>{pill.label}</span>
+      </span>
+      {only && <AttemptFigures a={only} />}
+      {step.kind === 'PIPELINE' && step.attempts.length > 0 && can('runs:view') && (
+        <Link to={`/runs?job_run=${runId}&pipeline=${step.pipeline_id}`} className="link small job-step-runs">
+          {step.attempts.length === 1 ? 'View run' : `View ${step.attempts.length} runs`}
+        </Link>
+      )}
+      <div className="job-step-body">
+        {step.waiting_on && <span className="muted small">Waiting: {step.waiting_on}</span>}
         {step.status === 'SKIPPED' && (
           <span className="muted small">
             {finishedBefore
@@ -83,19 +96,17 @@ function RunStep({
         {step.attempts.map((a) => (
           // A capped step's parts are each attempt 1, so its run is what tells them apart.
           <div key={a.run_id ?? a.attempt} className="job-attempt">
-            <span className="muted small">
-              {step.attempts.length > 1 &&
-                `Attempt ${a.attempt}: ${stepStatusLabel(a.status).toLowerCase()} · `}
-              {a.started_at
-                ? `started ${exactWhen(a.started_at)}`
-                : a.scheduled_for && a.status === 'QUEUED'
-                  ? `waits until ${exactWhen(a.scheduled_for)}`
-                  : `queued ${relativeTime(a.queued_at)}`}
-              {a.started_at && a.completed_at && ` · took ${formatBetween(a.started_at, a.completed_at)}`}
-              {a.started_at && a.rows_read != null && ` · ${rows(a.rows_read, 'read')}`}
-              {a.started_at && a.rows_written != null && `, ${rows(a.rows_written, 'written')}`}
-              {a.rows_affected != null && ` · ${rows(a.rows_affected, 'affected')}`}
-            </span>
+            {!only && (
+              <>
+                <span className="job-attempt-n small">Attempt {a.attempt}</span>
+                <span className="job-step-status">
+                  <span className={stepPill({ status: a.status }).className}>
+                    {stepStatusLabel(a.status)}
+                  </span>
+                </span>
+                <AttemptFigures a={a} />
+              </>
+            )}
             {/* A database's own words keep their lines: a SQL error points at its place with them. */}
             {a.error_message &&
               (step.kind === 'SQL' ? (
@@ -107,7 +118,7 @@ function RunStep({
             {a.parameters && a.parameters.length > 0 && (
               <details className="err-more">
                 <summary>
-                  {step.attempts.length > 1 ? `Values of attempt ${a.attempt}` : 'Values it ran with'}
+                  {step.attempts.length > 1 ? `Parameters of attempt ${a.attempt}` : 'Parameters'}
                 </summary>
                 <pre className="err-detail">
                   {a.parameters.map((p) => `{{ ${p.name} }} = ${shownValue(p.value)}`).join('\n')}
@@ -129,5 +140,28 @@ function RunStep({
         )}
       </div>
     </li>
+  )
+}
+
+// When an attempt started, how long it took and the rows it moved: three columns of a step's line.
+function AttemptFigures({ a }: { a: JobRunStep['attempts'][number] }) {
+  return (
+    <>
+      <span className="muted small job-step-when">
+        {a.started_at
+          ? `started ${exactWhen(a.started_at)}`
+          : a.scheduled_for && a.status === 'QUEUED'
+            ? `waits until ${exactWhen(a.scheduled_for)}`
+            : `queued ${relativeTime(a.queued_at)}`}
+      </span>
+      <span className="muted small job-step-took">
+        {a.started_at && a.completed_at && `took ${formatBetween(a.started_at, a.completed_at)}`}
+      </span>
+      <span className="muted small job-step-rows">
+        {a.started_at && a.rows_read != null && rows(a.rows_read, 'read')}
+        {a.started_at && a.rows_written != null && `, ${rows(a.rows_written, 'written')}`}
+        {a.rows_affected != null && rows(a.rows_affected, 'affected')}
+      </span>
+    </>
   )
 }

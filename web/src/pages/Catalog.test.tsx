@@ -358,6 +358,20 @@ describe('Catalog', () => {
     await waitFor(() => expect(within(tree()).queryByRole('button', { name: 'analytics' })).toBeNull())
   })
 
+  it('moves focus past a level that is closing, which is only a picture of it', async () => {
+    setup([conn({}), conn({ id: 'z', name: 'zeta' })])
+    const first = await within(tree()).findByRole('button', { name: 'warehouse' })
+    // What lib/useLeave leaves where a closed level was, for as long as it eases away.
+    const picture = document.createElement('div')
+    picture.className = 'tree-open leaving'
+    picture.inert = true
+    picture.innerHTML = '<button type="button" class="tree-name">analytics</button>'
+    first.closest('li')!.append(picture)
+    first.focus()
+    fireEvent.keyDown(first, { key: 'ArrowDown' })
+    expect(within(tree()).getByRole('button', { name: 'zeta' })).toHaveFocus()
+  })
+
   it('says so when there is no destination yet', async () => {
     setup([conn({ id: 'src', name: 'crm', roles: ['source'] })])
     expect(await screen.findByText('No destination connections yet')).toBeInTheDocument()

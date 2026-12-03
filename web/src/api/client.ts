@@ -1231,14 +1231,14 @@ export const api = {
   listRuns: (params?: {
     pipeline_id?: string
     job_run_id?: string
-    status?: string
+    status?: string[]
     limit?: number
     offset?: number
   }) => {
     const q = new URLSearchParams()
     if (params?.pipeline_id) q.set('pipeline_id', params.pipeline_id)
     if (params?.job_run_id) q.set('job_run_id', params.job_run_id)
-    if (params?.status) q.set('status', params.status)
+    for (const s of params?.status ?? []) q.append('status', s)
     if (params?.limit) q.set('limit', String(params.limit))
     if (params?.offset) q.set('offset', String(params.offset))
     const qs = q.toString()
@@ -1247,9 +1247,9 @@ export const api = {
   pipelineStats: (id: string) => request<RunStats>('GET', `/pipelines/${id}/stats`),
   runStats: () => request<RunStats>('GET', '/runs/stats'),
   dataFlow: (window: FlowWindow) => request<DataFlow>('GET', `/flow?window=${window}`),
-  pipelineRuns: (id: string, params?: { status?: string; limit?: number; offset?: number }) => {
+  pipelineRuns: (id: string, params?: { status?: string[]; limit?: number; offset?: number }) => {
     const q = new URLSearchParams()
-    if (params?.status) q.set('status', params.status)
+    for (const s of params?.status ?? []) q.append('status', s)
     if (params?.limit) q.set('limit', String(params.limit))
     if (params?.offset) q.set('offset', String(params.offset))
     const qs = q.toString()

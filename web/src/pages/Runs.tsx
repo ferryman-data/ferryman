@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useCan } from '../auth/permissions'
 import { Link } from 'react-router-dom'
-import { api, type CatalogOptions, type Pipeline, type Run } from '../api/client'
+import { api, type Pipeline, type Run } from '../api/client'
 import RunsTable from '../components/RunsTable'
 import Pagination from '../components/Pagination'
 import { useListParams } from '../lib/listParams'
@@ -9,7 +9,7 @@ import RunFilters from '../components/RunFilters'
 import { loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
 import { useLatestRequest } from '../lib/latest'
-import { isActive } from '../lib/runs'
+import { filterStatuses, isActive } from '../lib/runs'
 import { usePolling } from '../lib/usePolling'
 import ErrorText from '../components/ErrorText'
 
@@ -30,7 +30,6 @@ export default function Runs() {
   // The runs that were steps of one job run: where a job run's step links to (JobRunSteps).
   const jobRunId = url.get('job_run')
   const [pipelines, setPipelines] = useState<Pipeline[]>([])
-  const [options, setOptions] = useState<CatalogOptions | null>(null)
   const [error, setErrorFor, errors] = useErrorSlots()
   const beginRequest = useLatestRequest()
 
@@ -41,7 +40,7 @@ export default function Runs() {
       .listRuns({
         limit: pageSize,
         offset: (page - 1) * pageSize,
-        status: status || undefined,
+        status: filterStatuses(status),
         pipeline_id: pipelineId || undefined,
         job_run_id: jobRunId || undefined,
       })
@@ -68,10 +67,6 @@ export default function Runs() {
         .listPipelines()
         .then(setPipelines)
         .catch((e) => setErrorFor('pipelines', loadFailed('pipelines', e)))
-    api
-      .catalogOptions()
-      .then(setOptions)
-      .catch((e) => setErrorFor('options', loadFailed('filter options', e)))
   }, [canPipelines, setErrorFor])
 
   // Follow a queued or running run without a reload; stops once none is in flight.
@@ -93,7 +88,6 @@ export default function Runs() {
       {error && <ErrorText>{error}</ErrorText>}
       <div className="list-card">
         <RunFilters
-          statuses={options?.run_statuses ?? []}
           status={status}
           onStatus={(v) => url.set({ status: v, page: null })}
           pipelines={canPipelines ? pipelines : undefined}

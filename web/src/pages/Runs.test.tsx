@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { signInAs } from '../test/signIn'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import Runs from './Runs'
-import { api, type CatalogOptions, type Pipeline, type Run } from '../api/client'
+import { api, type Pipeline, type Run } from '../api/client'
 
 afterEach(() => vi.restoreAllMocks())
 beforeEach(() => {
@@ -33,20 +33,9 @@ const run = (over: Partial<Run> = {}): Run =>
     ...over,
   }) as Run
 
-const options = {
-  read_strategies: [],
-  write_modes: [],
-  delete_strategies: [],
-  type_change_policies: [],
-  schedule_types: [],
-  run_statuses: [{ value: 'FAILED', description: 'broke' }],
-  constraints: {},
-} as unknown as CatalogOptions
-
 function stub(total = 1, items = [run()]) {
   const listRuns = vi.spyOn(api, 'listRuns').mockResolvedValue({ items, total })
   vi.spyOn(api, 'listPipelines').mockResolvedValue([{ id: 'p1', name: 'Demo' } as Pipeline])
-  vi.spyOn(api, 'catalogOptions').mockResolvedValue(options)
   return listRuns
 }
 
@@ -55,7 +44,6 @@ it('keeps a pipelines load failure when the runs request succeeds afterwards', a
   let resolveRuns: (v: { items: Run[]; total: number }) => void = () => {}
   vi.spyOn(api, 'listRuns').mockImplementation(() => new Promise((r) => (resolveRuns = r)))
   vi.spyOn(api, 'listPipelines').mockRejectedValue(new Error('boom'))
-  vi.spyOn(api, 'catalogOptions').mockResolvedValue(options)
   const { container } = render(<Runs />, { wrapper: MemoryRouter })
   await waitFor(() => expect(container.querySelector('p.error')?.textContent).toMatch(/pipelines/))
   await act(async () => resolveRuns({ items: [run()], total: 1 }))
@@ -92,7 +80,9 @@ describe('Runs page', () => {
     fireEvent.click(failed as HTMLElement)
 
     await waitFor(() =>
-      expect(listRuns).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'FAILED' })),
+      expect(listRuns).toHaveBeenLastCalledWith(
+        expect.objectContaining({ status: ['FAILED', 'CONFIG_ERROR'] }),
+      ),
     )
   })
 
@@ -123,7 +113,9 @@ describe('Runs page', () => {
     listRuns.mockResolvedValue({ items: [], total: 0 })
     chooseOption('Filter by status', 'Failed')
     await waitFor(() =>
-      expect(listRuns).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'FAILED', offset: 0 })),
+      expect(listRuns).toHaveBeenLastCalledWith(
+        expect.objectContaining({ status: ['FAILED', 'CONFIG_ERROR'], offset: 0 }),
+      ),
     )
     fireEvent.click(await screen.findByRole('button', { name: 'Clear filters' }))
     await waitFor(() => expect(listRuns.mock.lastCall?.[0]?.status).toBeFalsy())
@@ -144,7 +136,6 @@ describe('Runs page', () => {
   it('surfaces a load failure', async () => {
     vi.spyOn(api, 'listRuns').mockRejectedValue(new Error('gateway timeout'))
     vi.spyOn(api, 'listPipelines').mockResolvedValue([])
-    vi.spyOn(api, 'catalogOptions').mockResolvedValue(options)
     render(<Runs />, { wrapper: MemoryRouter })
     await waitFor(() => expect(screen.getByText(/gateway timeout/)).toBeInTheDocument())
   })
@@ -152,7 +143,6 @@ describe('Runs page', () => {
   it('ignores a slow response for a page the user has already left', async () => {
     // M-22: page 2 resolving after page 3 replaced page 3's rows while the pager said 3.
     vi.spyOn(api, 'listPipelines').mockResolvedValue([])
-    vi.spyOn(api, 'catalogOptions').mockResolvedValue(options)
     let releasePage2: (v: { items: Run[]; total: number }) => void = () => {}
     vi.spyOn(api, 'listRuns').mockImplementation((p) => {
       const page = (p?.offset ?? 0) / 10 + 1
@@ -176,7 +166,6 @@ describe('Runs empty state', () => {
     // "Loading…" and left bare headers.
     vi.spyOn(api, 'listRuns').mockReturnValue(new Promise<never>(() => {}))
     vi.spyOn(api, 'listPipelines').mockRejectedValue(new Error('boom'))
-    vi.spyOn(api, 'catalogOptions').mockResolvedValue(options)
     render(<Runs />, { wrapper: MemoryRouter })
     expect(await screen.findByText(/boom/)).toBeInTheDocument()
     expect(screen.getByText('Loading…')).toBeInTheDocument()
@@ -191,7 +180,7 @@ describe('Runs empty state', () => {
       return null
     }
     render(
-      <MemoryRouter initialEntries={['/runs?status=FAILED&pipeline=p1&page=2&size=25']}>
+      <MemoryRouter initialEntries={['/runs?status=failed&pipeline=p1&page=2&size=25']}>
         <Runs />
         <Where />
       </MemoryRouter>,
@@ -200,7 +189,7 @@ describe('Runs empty state', () => {
       expect(listRuns).toHaveBeenLastCalledWith({
         limit: 25,
         offset: 25,
-        status: 'FAILED',
+        status: ['FAILED', 'CONFIG_ERROR'],
         pipeline_id: 'p1',
       }),
     )
@@ -221,7 +210,6 @@ describe('Runs empty state', () => {
   it('says loading, not empty, before the runs arrive', () => {
     vi.spyOn(api, 'listRuns').mockReturnValue(new Promise<never>(() => {}))
     vi.spyOn(api, 'listPipelines').mockResolvedValue([])
-    vi.spyOn(api, 'catalogOptions').mockResolvedValue(options)
     render(<Runs />, { wrapper: MemoryRouter })
     expect(screen.getByText('Loading…')).toBeInTheDocument()
     expect(screen.queryByText('No runs yet')).toBeNull()
@@ -230,7 +218,6 @@ describe('Runs empty state', () => {
   it('does not claim there are no runs when the load failed', async () => {
     vi.spyOn(api, 'listRuns').mockRejectedValue(new Error('gateway timeout'))
     vi.spyOn(api, 'listPipelines').mockResolvedValue([])
-    vi.spyOn(api, 'catalogOptions').mockResolvedValue(options)
     render(<Runs />, { wrapper: MemoryRouter })
     await waitFor(() => expect(screen.getByText(/gateway timeout/)).toBeInTheDocument())
     expect(screen.queryByText('No runs yet')).toBeNull()
@@ -255,7 +242,6 @@ describe('Runs page follows a run in flight', () => {
       .mockResolvedValueOnce({ items: [run({ status: 'STAGED', completed_at: null })], total: 1 })
       .mockResolvedValue({ items: [run({ status: 'SUCCEEDED' })], total: 1 })
     vi.spyOn(api, 'listPipelines').mockResolvedValue([{ id: 'p1', name: 'Demo' } as Pipeline])
-    vi.spyOn(api, 'catalogOptions').mockResolvedValue(options)
     render(<Runs />, { wrapper: MemoryRouter })
     await waitFor(() =>
       expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuetext', 'Staged, step 4 of 5'),

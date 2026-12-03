@@ -788,7 +788,7 @@ describe("A job run's page", () => {
     expect(steps[0]).toHaveTextContent('Succeeded')
     expect(steps[0]).toHaveTextContent('src.orders to dst.orders')
     expect(steps[0]).toHaveTextContent('1,200 rows read, 1,180 rows written')
-    expect(within(steps[0]).getByRole('link', { name: 'Its run' })).toHaveAttribute(
+    expect(within(steps[0]).getByRole('link', { name: 'View run' })).toHaveAttribute(
       'href',
       '/runs?job_run=r1&pipeline=p1',
     )
@@ -814,10 +814,10 @@ describe("A job run's page", () => {
     wrap(<JobRunPage />)
     expect(await screen.findByRole('heading', { name: 'Parameters' })).toBeInTheDocument()
     const steps = within(screen.getByRole('list', { name: 'Steps' })).getAllByRole('listitem')
-    expect(steps[1]).toHaveTextContent('Values it ran with')
+    expect(steps[1]).toHaveTextContent('Parameters')
     expect(steps[1]).toHaveTextContent('{{ params.day }} = 2026-01-31')
     expect(steps[1]).toHaveTextContent('{{ steps["orders"].watermark_after }} = NULL')
-    expect(steps[0]).not.toHaveTextContent('Values it ran with')
+    expect(steps[0]).not.toHaveTextContent('Parameters')
   })
 
   it("sums a capped step's parts on its flow card, each part still listed with its own rows", async () => {

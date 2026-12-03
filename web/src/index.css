@@ -131,7 +131,6 @@
   /* A main action is the material itself, domed (--neu-convex), its words in the accent. */
   --primary-bg: var(--surface);
   --primary-fg: var(--accent);
-  --primary-bg-hover: var(--surface);
 
   /* Tag inks (.tag.tone-*), a hue per kind of thing: not status hues, not the accent, and not
      the chart series (those are never text). Each at least 5.97:1 on the surfaces text sits on
@@ -184,7 +183,8 @@
   /* How long a load may take before anything says so: a faster answer shows no skeleton. */
   --dur-wait: 150ms;
   /* How long something takes to arrive: a dialog, a page, an opened row. A list or a tooltip,
-     opened many times a session, takes --dur-fast. Nothing animates away: leaving is instant. */
+     opened many times a session, takes --dur-fast, and so does anything leaving: what is dismissed
+     is gone at once, and only a picture of it eases away (lib/useLeave). */
   --dur-enter: 320ms;
   /* A chart drawing itself in when it arrives: its lines from the left, its bars from the axis. */
   --dur-chart: 650ms;
@@ -198,6 +198,9 @@
   --dur: 220ms;
   --ease: cubic-bezier(0.22, 0.8, 0.22, 1);
   --t: var(--dur) var(--ease);
+  /* What can be pressed or chosen eases between raised and pressed. */
+  --t-press:
+    background-color var(--t), border-color var(--t), color var(--t), box-shadow var(--t), transform var(--t);
 
   /* Inter for interface and headings, Geist Mono for identifiers and code (#452). */
   --font-ui: 'Inter', system-ui, -apple-system, sans-serif;
@@ -326,6 +329,12 @@ code,
 .mono {
   font-family: var(--font-mono);
 }
+/* Code is a tray. */
+pre {
+  background: var(--field-bg);
+  border-color: transparent;
+  box-shadow: var(--shadow-in);
+}
 /* The browser's bold is 700, a weight this scale doesn't have. */
 strong,
 b {
@@ -366,12 +375,20 @@ button {
     transform var(--t),
     box-shadow var(--t);
 }
+/* Dimmed and flat. Before the buttons' own rules: a main action in a form or a dialog keeps its
+   shadow while it waits for its fields. */
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+  transform: none;
+  box-shadow: none;
+}
 /* One focus indicator for everything focusable. A solid accent outline clears 3:1 against
    every surface in both themes (WCAG 1.4.11); the old accent-soft/accent-line halo measured
    1.1-2.2:1, and links, which it didn't cover, fell back to the browser's blue ring. Nothing
    else draws an accent ring, so no control's focus looks heavier than another's. */
 :focus-visible {
-  outline: var(--focus-ring) solid var(--accent);
+  outline: var(--focus-ring) solid var(--accent-mark);
   outline-offset: var(--focus-offset);
 }
 /* Programmatic focus from the skip link; the content area itself isn't a control. */
@@ -399,7 +416,9 @@ button {
 }
 /* Buttons — one shape. The height comes from --h-*, and inline-flex centers the label and
    icon; vertical padding never sizes a control (that is how 41px, 30px and 21px controls
-   ended up side by side). */
+   ended up side by side). Every button is raised and presses in while held. A main action is
+   the material itself, domed, and stands higher than the buttons beside it, its words in the
+   accent; a destructive one says so in its words' color. */
 .page-head button,
 .page-head .btn,
 .btn,
@@ -413,15 +432,39 @@ button {
   gap: var(--space-2);
   height: var(--h-md);
   padding: 0 var(--space-3);
-  background: var(--primary-bg);
+  background: var(--primary-bg) var(--neu-convex);
   color: var(--primary-fg);
-  border: 1px solid transparent;
+  border: 1px solid var(--border-container);
   border-radius: var(--radius-md);
   font-size: var(--fs-base);
   line-height: var(--lh-base);
-  font-weight: var(--fw-medium);
+  font-weight: var(--fw-semibold);
   white-space: nowrap;
   text-decoration: none;
+  box-shadow: var(--shadow-md);
+}
+:is(
+    .page-head .btn,
+    .btn,
+    .form .actions button[type='submit'],
+    .wizard .actions button:not(.link),
+    .modal-actions button:not(.btn-ghost),
+    .login-card button:not(.login-switch)
+  ):not(:disabled):not(.btn-secondary):not(.btn-ghost):not(.btn-danger):not(.btn-icon) {
+  text-shadow: var(--accent-text-glow);
+}
+:is(
+    .page-head .btn,
+    .btn,
+    .form .actions button[type='submit'],
+    .wizard .actions button:not(.link),
+    .modal-actions button:not(.btn-ghost)
+  ):active:not(:disabled) {
+  background: var(--field-bg);
+}
+button:active:not(:disabled):not([role='radio']):not(.link):not(.nav-item),
+.btn:active {
+  box-shadow: var(--shadow-in);
 }
 .btn svg,
 .btn-secondary svg,
@@ -438,26 +481,11 @@ button {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.page-head button:hover,
-.page-head .btn:hover,
-.btn:hover,
-.form .actions button[type='submit']:hover,
-.wizard .actions button:not(.link):hover,
-.login-card button:hover {
-  background: var(--primary-bg-hover);
-}
-/* Same treatment as the accent CTA — solid fill, contrast text — only the hue differs,
-   so a destructive confirm still reads as this app's primary button. */
 .modal-actions .btn-danger {
-  background: var(--danger);
-  color: var(--primary-fg);
+  color: var(--danger);
 }
-.modal-actions .btn-danger:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--danger) 82%, var(--text));
-}
-/* Secondary: outlined, same height as the primary it sits beside. */
-/* The secondary button (the Harbor board's): a second action beside a primary one, or on its own
-   in a list card's toolbar (Download CSV), at a control's height. .btn-ghost is its small form. */
+/* The secondary button: a second action beside a main one, or on its own in a list card's
+   toolbar (Download CSV), at a control's height and a step lower. .btn-ghost is its small form. */
 .btn-secondary,
 .page-head button.btn-secondary,
 .login-card .login-switch,
@@ -469,7 +497,7 @@ button {
   gap: var(--space-2);
   height: var(--h-md);
   padding: 0 var(--space-3);
-  background: var(--surface-2);
+  background: var(--surface);
   color: var(--text);
   border: 1px solid var(--border-container);
   border-radius: var(--radius-md);
@@ -479,6 +507,7 @@ button {
   white-space: nowrap;
   /* A link can be one (a pipeline page's Edit), as a primary button can. */
   text-decoration: none;
+  box-shadow: var(--shadow-xs);
 }
 .btn-secondary:hover,
 .page-head button.btn-secondary:hover:not(:disabled),
@@ -486,15 +515,8 @@ button {
 .modal-actions .btn-ghost:hover,
 .form .actions button.link:hover,
 .wizard .actions button.link:hover {
-  background: var(--surface-3);
   border-color: var(--border-strong);
   color: var(--text);
-}
-button:disabled {
-  opacity: 0.45;
-  cursor: default;
-  transform: none;
-  box-shadow: none;
 }
 /* A name that opens its details (an API key) cuts like the cell's text would. */
 table.grid td > button.link {
@@ -540,6 +562,13 @@ select {
 }
 textarea {
   padding: var(--space-2) var(--space-3);
+}
+/* Pressed in: where something is typed or chosen. The outline stays, at 3:1. */
+input:not([type='checkbox']):not([type='radio']),
+textarea,
+select,
+.select-trigger {
+  box-shadow: var(--shadow-in);
 }
 input:hover:not(:disabled),
 select:hover:not(:disabled) {
@@ -632,6 +661,131 @@ textarea:disabled {
   font-size: var(--fs-sm);
   line-height: var(--lh-sm);
 }
+/* The sign-in page: one raised slab in two halves. The left half (auth/LoginArt) is a tray
+   pressed into it, holding the product's promise in large type and a small picture of what it
+   does: sources carried along moving lines to a warehouse. The right half is the form.
+   Narrower than 1024px there is only the card, with the promise in it. */
+.login-art {
+  display: none;
+}
+.login-slab {
+  display: contents;
+}
+@media (width >= 1024px) {
+  .login-slab {
+    display: flex;
+    align-items: stretch;
+    border: 1px solid var(--border-container);
+    border-radius: var(--radius-xl);
+    background: var(--surface);
+    box-shadow: var(--shadow-overlay);
+  }
+  .login-art {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: var(--space-8);
+    width: 568px;
+    margin: var(--space-4) 0 var(--space-4) var(--space-4);
+    padding: var(--space-10);
+    border-radius: var(--radius-lg);
+    background: radial-gradient(110% 80% at 0% 0%, var(--accent-glow), transparent 62%), var(--field-bg);
+    box-shadow: var(--shadow-in-tray);
+  }
+  .login-headline {
+    margin: 0;
+    color: var(--text);
+    font-size: var(--fs-3xl);
+    line-height: var(--lh-3xl);
+    font-weight: var(--fw-semibold);
+    letter-spacing: -0.02em;
+    text-wrap: balance;
+  }
+  .login-slab > .login-card {
+    align-self: center;
+    width: 400px;
+    padding: var(--space-12);
+    background: transparent;
+    border-color: transparent;
+    box-shadow: none;
+  }
+  /* Said by the headline beside the card: kept for assistive tech, as .visually-hidden is. */
+  .login-slab .login-tag {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+.login-stage {
+  position: relative;
+  height: 232px;
+}
+.login-stage svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+/* The lines move toward the warehouse, as a diagram's line into a running step does. */
+.login-stage path {
+  fill: none;
+  stroke: var(--accent-mark);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-dasharray: 3 9;
+  animation: ferry var(--dur-pulse) linear infinite;
+}
+/* Each at its own pace, so the three never march in step. */
+.login-stage path:nth-child(2) {
+  animation-duration: calc(var(--dur-pulse) * 1.5);
+}
+.login-stage path:nth-child(3) {
+  animation-duration: calc(var(--dur-pulse) * 1.25);
+}
+@keyframes ferry {
+  to {
+    stroke-dashoffset: -24;
+  }
+}
+/* Four cards in the stage's box, where the lines (LoginArt's LINES) start and end. */
+.login-node {
+  position: absolute;
+  left: 0;
+  width: 172px;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border-container);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  color: var(--text);
+  font-size: var(--fs-base);
+  line-height: var(--lh-base);
+  font-weight: var(--fw-medium);
+}
+.login-node:nth-of-type(2) {
+  top: 86px;
+}
+.login-node:nth-of-type(3) {
+  top: 172px;
+}
+.login-node.end {
+  top: 68px;
+  left: 316px;
+}
+.login-node small {
+  display: block;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
+  font-weight: var(--fw-regular);
+}
+.login-node .pill {
+  margin-top: var(--space-2);
+}
 
 /* ---------- App shell ---------- */
 .app {
@@ -677,11 +831,12 @@ textarea:disabled {
   width: var(--h-xs);
   height: var(--h-xs);
   padding: 0;
-  border: 1px solid var(--border-control);
+  border: 1px solid var(--border-container);
   border-radius: var(--radius-full);
   background: var(--sidebar-bg);
   color: var(--text-2);
   cursor: pointer;
+  box-shadow: var(--shadow-xs);
 }
 .sidebar-handle:hover {
   background: var(--surface-2);
@@ -755,9 +910,7 @@ textarea:disabled {
   font-size: var(--fs-base);
   line-height: var(--lh-base);
   font-weight: var(--fw-medium);
-  transition:
-    color var(--t),
-    background var(--t);
+  transition: var(--t-press);
 }
 .nav-icon {
   width: var(--icon-md);
@@ -772,15 +925,15 @@ textarea:disabled {
   transition: color var(--t);
 }
 /* Hover fills, as an icon button's does. The page's link is marked by the menu's one marker
-   (.nav-mark: a well pressed into the sidebar) under it, and semibold text. lib/useMarkSlide
-   places the marker on the link; its transition moves it there, from wherever it is drawn when a
-   page is chosen mid-slide. */
+   (.nav-mark: a well pressed into the sidebar) under it, and by its name and icon in the accent,
+   the name semibold. lib/useMarkSlide places the marker on the link; its transition moves it
+   there, from wherever it is drawn when a page is chosen mid-slide. */
 .nav-item:not(.active):hover {
   color: var(--text);
   background: var(--surface-2);
 }
 .nav-item.active {
-  color: var(--text);
+  color: var(--accent);
   font-weight: var(--fw-semibold);
 }
 .nav-mark {
@@ -797,7 +950,7 @@ textarea:disabled {
   box-shadow: var(--shadow-in);
 }
 .nav-item.active .nav-icon {
-  color: var(--text);
+  color: var(--accent);
 }
 .sidebar-footer {
   margin-top: auto;
@@ -982,13 +1135,9 @@ textarea:disabled {
 table.grid {
   width: 100%;
   border-collapse: separate;
-  border-spacing: 0;
-  background: var(--surface);
-  border: 1px solid var(--border-container);
-  border-radius: var(--radius-lg);
+  border-spacing: 0 2px;
   font-size: var(--fs-base);
   line-height: var(--lh-base);
-  box-shadow: var(--shadow-sm);
 }
 table.grid th,
 table.grid td {
@@ -1001,12 +1150,10 @@ table.grid th {
   height: var(--row-h-actions);
   padding: 0 var(--space-3);
   text-align: left;
-  background: var(--surface-2);
   color: var(--muted);
   font-weight: var(--fw-medium);
   font-size: var(--fs-sm);
   line-height: var(--lh-sm);
-  border-bottom: 1px solid var(--border);
 }
 /* A heading that sorts its table: the heading's own text as a button, with an arrow that shows
    only on the column in use and on the one under the pointer or the keyboard. */
@@ -1168,8 +1315,30 @@ table.grid td[colspan] {
 table.grid tbody tr:last-child td {
   border-bottom: 0;
 }
-table.grid tbody tr:hover {
-  background: var(--highlight);
+/* The row under the pointer lifts out of the tray. On a phone a row is a card already, and
+   only tints. */
+table.grid > tbody > tr {
+  transition: var(--t-press);
+}
+@media (width > 640px) {
+  table.grid > tbody > tr > td:first-child {
+    border-top-left-radius: var(--radius-sm);
+    border-bottom-left-radius: var(--radius-sm);
+  }
+  table.grid > tbody > tr > td:last-child {
+    border-top-right-radius: var(--radius-sm);
+    border-bottom-right-radius: var(--radius-sm);
+  }
+  table.grid > tbody > tr:hover {
+    background: var(--surface);
+    border-radius: var(--radius-sm);
+    box-shadow: var(--shadow-xs);
+  }
+}
+@media (width <= 640px) {
+  table.grid tbody tr:hover {
+    background: var(--highlight);
+  }
 }
 .num {
   font-family: var(--font-mono);
@@ -1319,7 +1488,7 @@ table.grid.col-table input[type='checkbox'] {
   width: max-content; /* grow to the longest label; min-width pins it to the trigger */
   max-height: 260px;
   overflow-y: auto;
-  background: var(--surface-2);
+  background: var(--surface);
   border: 1px solid var(--border-container);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-overlay);
@@ -1337,6 +1506,7 @@ table.grid.col-table input[type='checkbox'] {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  transition: var(--t-press);
 }
 .select-option.active {
   color: var(--text);
@@ -1766,6 +1936,7 @@ table.grid td.last-run {
   color: var(--pill-tone);
   white-space: nowrap;
   background: color-mix(in srgb, var(--pill-tone) 12%, var(--surface));
+  box-shadow: var(--tag-well);
 }
 .pill::before {
   content: '';
@@ -1815,11 +1986,12 @@ table.grid td.last-run {
   background: var(--field-bg);
   box-shadow: var(--shadow-in);
 }
-.stage-seg.done {
-  background: var(--info);
-}
+.stage-seg.done,
 .stage-seg.on {
   background: var(--info);
+  box-shadow: none;
+}
+.stage-seg.on {
   animation: pulse var(--dur-pulse) ease-in-out infinite;
 }
 /* Paused is a deliberate state, not an absent one — warn-colored like the other
@@ -1834,9 +2006,10 @@ table.grid td.last-run {
 .err-detail {
   margin: 0;
   padding: var(--space-3);
-  background: var(--code-bg);
-  border: 1px solid var(--border);
+  background: var(--field-bg);
+  border: 1px solid transparent;
   border-radius: var(--radius-md);
+  box-shadow: var(--shadow-in);
   font-size: var(--fs-sm);
   line-height: var(--lh-sm);
   font-family: var(--font-mono);
@@ -1866,9 +2039,10 @@ table.grid td.last-run {
   align-items: flex-start;
   gap: var(--space-3);
   padding: var(--space-3) var(--space-4);
-  background: var(--surface-2);
+  /* The material itself, standing over the page as a menu or a list does. */
+  background: var(--surface);
   border: 1px solid var(--border-container);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   box-shadow: var(--shadow-overlay);
   font-size: var(--fs-base);
   line-height: var(--lh-base);
@@ -1886,9 +2060,14 @@ table.grid td.last-run {
   min-height: 0;
 }
 /* Open and taller than the window, the column scrolls on its own, newest at its top; its
-   button stays above it. Stacked, nothing is clipped: the edges show above the newest. */
+   button stays above it. Stacked, nothing is clipped: the edges show above the newest. A box
+   that scrolls cuts what it holds at its edge, shadows too: so its padding reaches the window's
+   edge and up to the button, room for each toast's shadow, and its margin takes that back. */
 .toasts:not(.stacked) .toast-stack {
   overflow-y: auto;
+  padding: var(--space-2) var(--space-5) var(--space-5) var(--space-10);
+  margin: calc(var(--space-2) * -1) calc(var(--space-5) * -1) calc(var(--space-5) * -1)
+    calc(var(--space-10) * -1);
 }
 .toasts-toggle {
   flex: none;
@@ -1942,7 +2121,7 @@ table.grid td.last-run {
   line-height: var(--lh-sm);
   font-weight: var(--fw-medium);
   color: var(--text-2);
-  background: var(--surface-2);
+  background: var(--surface);
   border: 1px solid var(--border-container);
   border-radius: var(--radius-full);
   box-shadow: var(--shadow-overlay);
@@ -1963,8 +2142,8 @@ table.grid td.last-run {
   /* Clear of the edges showing above the newest toast. */
   margin-bottom: var(--space-4);
 }
-/* Flat like every other surface (toast spec; no glows): the status icon carries the color, a check
-   in a ring or a mark in one (the Harbor board's), on the first line of text. */
+/* The status icon carries the color: a check in a ring or a mark in one, on the first line of
+   text. */
 .toast-icon {
   display: inline-flex;
   align-items: center;
@@ -1991,15 +2170,26 @@ table.grid td.last-run {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+/* Dismiss: a glyph on the first line of text, in a round target a control's smallest height
+   across (its margin keeps the line where it was). Under the pointer it is a shallow well. */
 .toast .x {
   display: inline-flex;
   align-items: center;
-  height: var(--lh-base);
+  justify-content: center;
+  flex: none;
+  width: var(--h-xs);
+  height: var(--h-xs);
+  margin: calc(var(--space-1) / -2) calc(var(--space-1) * -1) calc(var(--space-1) / -2) 0;
+  padding: 0;
   background: none;
   border: 0;
-  padding: 0;
+  border-radius: var(--radius-full);
   color: var(--muted);
-  flex-shrink: 0;
+}
+.toast .x:hover {
+  color: var(--text);
+  background: var(--field-bg);
+  box-shadow: var(--tag-well);
 }
 .toast .x svg,
 .preflight svg {
@@ -2222,6 +2412,11 @@ table.grid td.last-run {
 .notice.info {
   background: color-mix(in srgb, var(--info) 6%, var(--surface));
   border-color: color-mix(in srgb, var(--info) 30%, var(--border-container));
+}
+/* It stands on the card as a raised strip. */
+.notice.warn,
+.notice.info {
+  box-shadow: var(--shadow-xs);
 }
 .notice.warn .notice-icon {
   color: var(--warn);
@@ -2559,13 +2754,12 @@ table.grid td.last-run {
   align-items: flex-start;
   padding: var(--space-3);
   margin: var(--space-2) 0;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-container);
   border-radius: var(--radius-md);
-  background: var(--surface-2);
+  background: var(--surface);
+  box-shadow: var(--shadow-xs);
   cursor: pointer;
-  transition:
-    border-color var(--t),
-    background var(--t);
+  transition: var(--t-press);
 }
 /* A set of option cards under its question (the wizard's Behavior step): a fieldset, so the
    question names the radios. Spaced as the cards and their label were when they sat directly
@@ -2598,15 +2792,14 @@ table.grid td.last-run {
   border-color: var(--border-strong);
 }
 .option-card.on {
-  border-color: var(--accent);
-  background: var(--accent-soft);
+  border-color: transparent;
+  background: var(--field-bg);
+  box-shadow: var(--shadow-in-deep);
 }
 .option-card input {
   margin: var(--space-1) 0 0;
   accent-color: var(--accent);
 }
-/* Every checkbox and radio is ticked in the accent, the role and key permission boxes included,
-   which showed the browser's own blue. */
 /* Ticks and radios: a small well, pressed deeper when chosen, its tick or dot in the accent. */
 input[type='checkbox'],
 input[type='radio'] {
@@ -2628,11 +2821,56 @@ input[type='radio'] {
     border-color var(--t),
     box-shadow var(--t);
 }
+input[type='radio'] {
+  border-radius: var(--radius-full);
+}
+input[type='checkbox']::before,
+input[type='radio']::before {
+  content: '';
+  width: 10px;
+  height: 10px;
+  background: var(--accent-mark);
+  transform: scale(0);
+  transition: transform var(--t);
+}
+input[type='checkbox']::before {
+  clip-path: polygon(14% 52%, 0 66%, 38% 100%, 100% 22%, 86% 8%, 38% 70%);
+}
+input[type='radio']::before {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+}
+input[type='checkbox']:checked,
+input[type='radio']:checked {
+  box-shadow: var(--shadow-in-deep);
+}
+input[type='checkbox']:checked::before,
+input[type='radio']:checked::before {
+  transform: scale(1);
+}
+input[type='radio']:checked::before {
+  box-shadow: 0 0 6px 1px var(--accent-glow);
+}
+/* Some of a list ticked ("Select all" in the table picker): a bar in place of the tick. */
+input[type='checkbox']:indeterminate::before {
+  clip-path: inset(40% 5%);
+  transform: scale(1);
+}
+input[type='checkbox']:disabled,
+input[type='radio']:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
 .option-card .t {
   display: block;
   font-weight: var(--fw-medium);
   font-size: var(--fs-base);
   line-height: var(--lh-base);
+}
+.option-card.on .t {
+  color: var(--accent);
+  font-weight: var(--fw-semibold);
 }
 .option-card .d {
   display: block;
@@ -2655,18 +2893,25 @@ input[type='radio'] {
   align-items: center;
   height: var(--h-sm);
   padding: 0 var(--space-3);
-  background: var(--surface-2);
-  border: 1px solid var(--border);
+  background: var(--surface);
+  border: 1px solid var(--border-container);
   border-radius: var(--radius-full);
   color: var(--text-2);
   font-weight: var(--fw-medium);
   font-size: var(--fs-sm);
   line-height: var(--lh-sm);
+  box-shadow: var(--shadow-xs);
+  transition: var(--t-press);
+}
+.chip-presets .preset:hover {
+  border-color: var(--border-strong);
 }
 .chip-presets .preset.on {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-  color: var(--text);
+  border-color: transparent;
+  background: var(--field-bg);
+  color: var(--accent);
+  font-weight: var(--fw-semibold);
+  box-shadow: var(--shadow-in-deep);
 }
 /* The chosen one carries a check too: never color alone. */
 .chip-presets .preset svg {
@@ -2683,9 +2928,8 @@ input[type='radio'] {
 .summary {
   padding: var(--space-4);
   border-radius: var(--radius-md);
-  border: 1px solid var(--border);
+  border: 1px solid transparent;
   background: var(--field-bg);
-  border-color: transparent;
   box-shadow: var(--shadow-in);
 }
 .kv {
@@ -2777,16 +3021,14 @@ input[aria-invalid='true'] {
   font-weight: var(--fw-medium);
   white-space: nowrap;
   cursor: pointer;
-  transition:
-    background var(--t),
-    color var(--t);
+  transition: var(--t-press);
 }
 .seg-option:hover {
   color: var(--text);
 }
 .seg-option.on {
   background: var(--segment-on);
-  color: var(--text);
+  color: var(--accent);
   box-shadow: var(--shadow-xs);
 }
 /* A segmented control's chosen segment is one thumb that slides to the new choice
@@ -2865,9 +3107,10 @@ input[aria-invalid='true'] {
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
-  background: var(--surface-2);
-  border: 1px solid var(--border);
+  background: var(--field-bg);
+  border: 1px solid transparent;
   border-radius: var(--radius-md);
+  box-shadow: var(--shadow-in);
 }
 .form fieldset.perm-group legend {
   /* A fieldset draws its first legend across its top border, so on a filled tile the title
@@ -3098,7 +3341,7 @@ table.grid td.reason {
   box-shadow: 0 0 8px 1px var(--accent-glow);
 }
 .switch input:focus-visible + .track {
-  outline: var(--focus-ring) solid var(--accent);
+  outline: var(--focus-ring) solid var(--accent-mark);
   outline-offset: var(--focus-offset);
 }
 
@@ -3112,6 +3355,12 @@ table.grid td.reason {
   color: var(--muted);
   font-size: var(--fs-base);
   line-height: var(--lh-base);
+}
+/* A detail page's subtitle is its status and what there is to say of it: a badge stands a space
+   off what is beside it, which the markup's adjacent spans don't give it. */
+.subtitle > :is(.pill, .tag) + *,
+.subtitle > * + :is(.pill, .tag) {
+  margin-left: var(--space-2);
 }
 
 /* Inline badge for enum-ish values (read strategy, write mode, role, connector) */
@@ -3129,6 +3378,7 @@ table.grid td.reason {
   color: var(--tag-tone);
   background: color-mix(in srgb, var(--tag-tone) 7%, var(--surface));
   border-radius: var(--radius-sm);
+  box-shadow: var(--tag-well);
 }
 /* A connection's roles, side by side: source, destination or both. */
 .role-tags {
@@ -3141,10 +3391,6 @@ table.grid td.reason {
 .restricted-tag {
   margin-left: var(--space-2);
 }
-.tag.restricted-tag {
-  color: var(--tag-magenta);
-  background: color-mix(in srgb, var(--tag-magenta) 14%, transparent);
-}
 /* In a name cell the cell's own gap spaces it. */
 .name-cell .restricted-tag {
   margin-left: 0;
@@ -3154,20 +3400,28 @@ table.grid td.reason {
 .tag.word {
   font-family: var(--font-ui);
 }
-/* Behavior tags (lib/behaviorTags.ts): the tone's ink on a 14% wash of it, mixed with
-   transparent so it sits on whatever is behind (a hovered row too). Text >= 4.5:1 on the wash
-   over --surface and --surface-2 in both themes. */
+/* Tags and status pills are shallow wells, never raised (a table holds dozens). A tag keeps its
+   squared corners and a status its round ends and dot, so the two are told apart by shape as well
+   as by color. Each kind of tag has a hue (lib/behaviorTags.ts, lib/jobs.ts), its ink on a 12%
+   wash of it; none is a status color. */
 .tag.tone-blue {
-  color: var(--tag-blue);
-  background: color-mix(in srgb, var(--tag-blue) 14%, transparent);
+  --tag-tone: var(--tag-blue);
 }
 .tag.tone-violet {
-  color: var(--tag-violet);
-  background: color-mix(in srgb, var(--tag-violet) 14%, transparent);
+  --tag-tone: var(--tag-violet);
 }
-.tag.tone-magenta {
-  color: var(--tag-magenta);
-  background: color-mix(in srgb, var(--tag-magenta) 14%, transparent);
+.tag:is(.tone-magenta, .restricted-tag) {
+  --tag-tone: var(--tag-magenta);
+}
+/* A connector's name, and the behavior that is the plain choice of its setting. */
+.tag.tone-sand {
+  --tag-tone: var(--tag-sand);
+}
+.tag.accent {
+  --tag-tone: var(--accent);
+}
+.tag:is(.tone-blue, .tone-violet, .tone-magenta, .tone-sand, .restricted-tag, .accent) {
+  background: color-mix(in srgb, var(--tag-tone) 12%, var(--surface));
 }
 
 /* Secondary / ghost button */
@@ -3183,20 +3437,19 @@ table.grid td.reason {
   height: var(--h-sm);
   padding: 0 var(--space-3);
   color: var(--text);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-container);
   border-radius: var(--radius-md);
   font-weight: var(--fw-medium);
   font-size: var(--fs-sm);
   line-height: var(--lh-sm);
   white-space: nowrap;
   background: var(--surface);
-  border-color: var(--border-container);
   box-shadow: var(--shadow-xs);
+  transition: var(--t-press);
 }
 .btn-ghost:hover,
 .page-head .btn-ghost:hover {
   border-color: var(--border-strong);
-  background: var(--surface-3);
 }
 /* Actions pinned to the right edge of a row, at every width: whenever a table is wider than
    its box (a phone, a tablet, a long value) the row pans under them instead of carrying them
@@ -3209,14 +3462,19 @@ table.grid td.actions-cell {
   right: 0;
   text-align: right;
   padding-left: var(--space-4);
-  background: linear-gradient(to right, transparent, var(--surface) var(--space-4));
 }
-/* The header cell is empty: solid, a fade showed the table through the header band. */
-table.grid th.actions-cell {
-  background: var(--surface-2);
+table.grid td.actions-cell {
+  background: linear-gradient(to right, transparent, var(--field-bg) var(--space-4));
 }
-table.grid tbody tr:hover td.actions-cell {
-  background: linear-gradient(to right, transparent, var(--highlight) var(--space-4));
+@media (width > 640px) {
+  table.grid > tbody > tr:hover > td.actions-cell {
+    background: linear-gradient(to right, transparent, var(--surface) var(--space-4));
+  }
+}
+@media (width <= 640px) {
+  table.grid tbody tr:hover td.actions-cell {
+    background: linear-gradient(to right, transparent, var(--highlight) var(--space-4));
+  }
 }
 
 /* A wide table pans inside its own box, not the whole content pane (UX-17). The wrapper
@@ -3235,7 +3493,6 @@ table.grid tbody tr:hover td.actions-cell {
 }
 .table-scroll > table.grid {
   overflow: visible;
-  box-shadow: none;
 }
 /* A list in a card (the Harbor style): its filter row along the top, its table, and its pager
    along the foot, one surface. The table and its frame give their outline, corners and shadow to
@@ -3257,21 +3514,7 @@ table.grid tbody tr:hover td.actions-cell {
   padding-bottom: 0;
 }
 .list-card > .table-scroll {
-  border-radius: 0;
-  box-shadow: none;
-}
-.list-card > .table-scroll:first-child {
-  border-top-left-radius: var(--radius-md);
-  border-top-right-radius: var(--radius-md);
-}
-.list-card > .table-scroll:last-child {
-  border-bottom-left-radius: var(--radius-md);
-  border-bottom-right-radius: var(--radius-md);
-}
-.list-card table.grid {
-  border: 0;
-  border-radius: 0;
-  box-shadow: none;
+  margin: var(--space-3);
 }
 /* The card's edge or the pager's line ends the table: no second line under the last row. */
 .list-card table.grid > tbody > tr:last-child > td {
@@ -3374,19 +3617,18 @@ table.grid td.actions-cell .row-actions {
   width: var(--h-sm);
   height: var(--h-sm);
   padding: 0;
-  /* Outlined, not filled: a --surface-2 fill matched the table header band. */
   color: var(--text-2);
-  /* --border vanished on the page background (the detail page's header actions). */
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border-container);
   border-radius: var(--radius-md);
-  transition:
-    background var(--t),
-    border-color var(--t),
-    color var(--t),
-    box-shadow var(--t);
   background: var(--surface);
-  border-color: var(--border-container);
   box-shadow: var(--shadow-xs);
+  transition: var(--t-press);
+}
+/* One that can't be used lies flat. */
+.btn-icon:disabled,
+.has-tip.blocked > .btn-icon[aria-disabled='true'] {
+  background: transparent;
+  box-shadow: none;
 }
 /* On hover an icon button takes the color of what it does: run, resume and enable the state
    they lead to (--ok), pause the paused amber, disable a hard-stop magenta kept apart from
@@ -3723,6 +3965,21 @@ td.empty .empty-action {
 .chart-plot .recharts-text {
   font-family: var(--font-mono);
 }
+.chart-plot .recharts-cartesian-grid {
+  display: none;
+}
+.chart-plot .recharts-bar-rectangle path {
+  stroke: var(--field-bg);
+}
+.chart-plot .recharts-line-curve {
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  filter: drop-shadow(0 2px 2px var(--neu-dark));
+}
+.chart-plot .recharts-bar-rectangles {
+  filter: drop-shadow(1px 2px 2px var(--neu-dark));
+}
 .chart-note {
   margin: 0;
   font-size: var(--fs-sm);
@@ -3787,8 +4044,7 @@ td.empty .empty-action {
 }
 /* In a card of its own parts (a job's page), the canvas is a panel. */
 .job-card > .flow {
-  border: 1px solid var(--border);
-  border-color: transparent;
+  border: 1px solid transparent;
   border-radius: var(--radius-lg);
 }
 .flow-canvas {
@@ -3847,10 +4103,8 @@ td.empty .empty-action {
   font-size: var(--fs-base);
   line-height: var(--lh-base);
   text-align: left;
-  transition:
-    background var(--t),
-    border-color var(--t);
   box-shadow: var(--shadow-xs);
+  transition: var(--t-press);
 }
 .flow-card.action {
   cursor: pointer;
@@ -4133,13 +4387,111 @@ td.empty .empty-action {
   flex-direction: column;
   gap: var(--space-1);
 }
+/* A run's steps are a tray, as a table is, and each step a line across it in the same columns:
+   its number, what it is, how it ended, when it started, how long it took, the rows it moved and
+   the way to its runs. An attempt of several is a line of its own under the step, in those
+   columns; an error, the values and the SQL span them. */
+.job-steps.run {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) repeat(5, auto);
+  gap: var(--space-1) var(--space-5);
+  padding: var(--space-2);
+  background: var(--field-bg);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-in);
+}
+.job-steps.run > li {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: subgrid;
+  align-items: center;
+  gap: var(--space-2) var(--space-5);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+}
+.job-steps.run .job-step-n {
+  align-self: start;
+}
+.job-step-name {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-wrap: anywhere;
+}
+.job-steps.run .job-step-when {
+  grid-column: 4;
+}
+.job-steps.run .job-step-took {
+  grid-column: 5;
+}
+.job-steps.run .job-step-rows {
+  grid-column: 6;
+}
+.job-steps.run .job-step-runs {
+  grid-column: 7;
+  justify-self: end;
+}
+.job-steps.run .job-step-body,
+.job-steps.run .job-attempt {
+  grid-column: 2 / -1;
+  display: grid;
+  grid-template-columns: subgrid;
+  align-items: center;
+  column-gap: var(--space-5);
+}
+.job-steps.run .job-step-body:empty {
+  display: none;
+}
+.job-steps.run .job-step-body > *,
+.job-steps.run .job-attempt > * {
+  grid-column: 1 / -1;
+}
+.job-steps.run .job-attempt > .job-attempt-n {
+  grid-column: 1;
+  color: var(--text-2);
+}
+.job-steps.run .job-attempt > .job-step-status {
+  grid-column: 2;
+}
+.job-steps.run .job-attempt > .job-step-when {
+  grid-column: 3;
+}
+.job-steps.run .job-attempt > .job-step-took {
+  grid-column: 4;
+}
+.job-steps.run .job-attempt > .job-step-rows {
+  grid-column: 5;
+}
+/* Narrow: a step's lines one under another, beside its number. */
+@media (width <= 900px) {
+  .job-steps.run {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .job-steps.run > li > :not(.job-step-n),
+  .job-steps.run .job-attempt > * {
+    grid-column: 2;
+  }
+  .job-steps.run .job-step-body,
+  .job-steps.run .job-attempt {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-1);
+  }
+  .job-steps.run .job-step-runs {
+    justify-self: start;
+  }
+  .job-steps.run > li > span:empty,
+  .job-steps.run .job-attempt > span:empty {
+    display: none;
+  }
+}
 /* In the form a step is a panel: its fields, then Move up, Move down and Remove. */
 .job-steps.editing > li {
   padding: var(--space-3);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-container);
   border-radius: var(--radius-md);
   background: var(--surface);
-  border-color: var(--border-container);
   box-shadow: var(--shadow-xs);
 }
 .job-steps.editing .job-step-fields {
@@ -4519,9 +4871,6 @@ td.empty .empty-action {
   table.grid:not(.col-table),
   table.grid:not(.col-table) > tbody {
     display: block;
-    background: none;
-    border: 0;
-    box-shadow: none;
   }
   table.grid:not(.col-table) > thead {
     display: none;
@@ -4838,7 +5187,7 @@ td.empty .empty-action {
   padding-left: var(--space-5);
 }
 /* A row hovers and is chosen as a menu link is: a --surface-2 fill under the pointer; the chosen
-   one a well pressed into the card, its name semibold. */
+   one a well pressed into the card, its name semibold and in the accent. */
 .tree-row {
   position: relative;
   display: flex;
@@ -4846,7 +5195,7 @@ td.empty .empty-action {
   gap: var(--space-1);
   min-height: var(--h-md);
   border-radius: var(--radius-md);
-  transition: background var(--t);
+  transition: var(--t-press);
 }
 .tree-row:not(.selected):hover {
   background: var(--surface-2);
@@ -4856,6 +5205,7 @@ td.empty .empty-action {
   box-shadow: var(--shadow-in);
 }
 .tree-row.selected .tree-name {
+  color: var(--accent);
   font-weight: var(--fw-semibold);
 }
 .tree-toggle {
@@ -5082,6 +5432,89 @@ td.empty .empty-action {
   animation: fade-in var(--dur-slide-in) var(--ease-slide-in);
 }
 
+/* ---------- Leaving (lib/useLeave; docs/decisions/design-system.md) ---------- */
+/* What is dismissed is gone at once. What eases away is a picture of it, left where it was for
+   one animation: inert, hidden from assistive tech, and never in the pointer's way. Each goes
+   back the way it came, a little quicker than it arrived (--dur-fast), and holds its last frame
+   until the picture is removed. An animation here is named *-out: that is how useLeave knows
+   which ones to wait for. Reduced motion draws no picture at all. */
+.leaving,
+.leaving * {
+  pointer-events: none;
+}
+@keyframes fade-out {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes dialog-out {
+  to {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+@keyframes list-out {
+  to {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+@keyframes toast-out {
+  to {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+@keyframes row-out {
+  to {
+    grid-template-rows: 0fr;
+  }
+}
+@keyframes pad-out {
+  to {
+    padding-top: 0;
+    padding-bottom: 0;
+  }
+}
+.modal-backdrop.leaving {
+  animation: fade-out var(--dur-fast) var(--ease-slide-out) forwards;
+}
+.modal-backdrop.leaving > .modal {
+  animation: dialog-out var(--dur-fast) var(--ease-slide-out) forwards;
+}
+.select-list.leaving,
+.time-pop.leaving {
+  animation: list-out var(--dur-fast) var(--ease-slide-out) forwards;
+}
+/* Lifted out of its stack, which may go with it: fixed where it was (useLeave sets the place),
+   in the toasts' layer. */
+.toast.leaving {
+  position: fixed;
+  z-index: 300;
+  animation: toast-out var(--dur-fast) var(--ease-slide-out) forwards;
+}
+/* An opened row, and an opened level of the Catalog's tree, close as they opened: the panel
+   shrinks shut while what it holds fades, and what is below moves up with it. */
+tr.leaving > td {
+  animation: pad-out var(--dur) var(--ease) forwards;
+}
+tr.leaving .row-open,
+.tree-open.leaving {
+  animation: row-out var(--dur) var(--ease) forwards;
+}
+tr.leaving .row-open > .row-detail,
+.tree-open.leaving > .tree {
+  overflow: clip;
+  animation: fade-out var(--dur) var(--ease) forwards;
+}
+/* On a phone a row is a card with its own padding and edge, which can't shrink shut: it goes
+   at once. */
+@media (width <= 640px) {
+  table.grid > tbody > tr.leaving {
+    display: none;
+  }
+}
+
 /* ---------- Skeletons (components/Skeleton) ---------- */
 /* A bar where content will be. It pulses, in the rhythm of a status in flight, so a load reads
    as working and not as stuck; that is the one motion a skeleton has. Before it, the wait: an
@@ -5263,257 +5696,7 @@ td.empty .empty-action {
   color: var(--muted);
 }
 
-/* ---------- Depth (docs/decisions/design-system.md) ---------- */
-/* One material: the page, the cards and the sidebar are the same surface, and what stands on it
-   is told by a pair of soft shadows (light from the top left) instead of a fill and an outline.
-   Raised: cards, buttons, option cards, a row under the pointer. Pressed in: where something is
-   typed or chosen, a table's tray, the page's link in the menu. Text, status colors and control
-   outlines keep their contrast. */
-/* Raised: buttons someone presses. Pressed in while held. The main action is domed and stands
-     higher than the buttons beside it; a destructive one says so in its words' color. */
-.page-head .btn,
-.btn,
-.form .actions button[type='submit'],
-.wizard .actions button:not(.link),
-.modal-actions button:not(.btn-ghost),
-.login-card button:not(.login-switch) {
-  background-image: var(--neu-convex);
-  border-color: var(--border-container);
-  font-weight: var(--fw-semibold);
-  box-shadow: var(--shadow-md);
-}
-.modal-actions .btn-danger,
-.modal-actions .btn-danger:hover:not(:disabled) {
-  background-color: var(--surface);
-  color: var(--danger);
-}
-:is(
-    .page-head .btn,
-    .btn,
-    .form .actions button[type='submit'],
-    .wizard .actions button:not(.link),
-    .modal-actions button:not(.btn-ghost)
-  ):active:not(:disabled) {
-  background-image: none;
-  background-color: var(--field-bg);
-}
-.btn-secondary,
-.page-head button.btn-secondary,
-.modal-actions .btn-ghost,
-.form .actions button.link,
-.wizard .actions button.link,
-.list-card > .table-filters .btn-icon,
-.sidebar-handle {
-  background: var(--surface);
-  border-color: var(--border-container);
-  box-shadow: var(--shadow-xs);
-}
-.btn-secondary:hover,
-.page-head button.btn-secondary:hover:not(:disabled),
-.modal-actions .btn-ghost:hover,
-.form .actions button.link:hover,
-.wizard .actions button.link:hover {
-  background: var(--surface);
-  border-color: var(--border-strong);
-}
-.list-card > .table-filters .btn-icon:hover:not(:disabled):not([aria-disabled='true']) {
-  background: var(--surface);
-}
-button:active:not(:disabled):not([role='radio']):not(.link):not(.nav-item),
-.btn:active {
-  box-shadow: var(--shadow-in);
-}
-/* Pressed in: where something is typed or chosen. The outline stays, at 3:1. */
-input:not([type='checkbox']):not([type='radio']),
-textarea,
-select,
-.select-trigger {
-  box-shadow: var(--shadow-in);
-}
-:focus-visible,
-.switch input:focus-visible + .track {
-  outline-color: var(--accent-mark);
-}
-:is(
-    .page-head .btn,
-    .btn,
-    .form .actions button[type='submit'],
-    .wizard .actions button:not(.link),
-    .modal-actions button:not(.btn-ghost),
-    .login-card button:not(.login-switch)
-  ):not(:disabled):not(.btn-secondary):not(.btn-ghost):not(.btn-danger):not(.btn-icon) {
-  text-shadow: var(--accent-text-glow);
-}
-.list-card > .table-scroll,
-.list-card > .table-scroll:first-child,
-.list-card > .table-scroll:last-child {
-  margin: var(--space-3);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-in);
-}
-.table-scroll > table.grid,
-.list-card table.grid {
-  background: transparent;
-  border: 0;
-  border-spacing: 0 2px;
-}
-table.grid th,
-table.grid th.actions-cell {
-  background: transparent;
-  border-bottom: 0;
-}
-table.grid td.actions-cell {
-  background: linear-gradient(to right, transparent, var(--field-bg) var(--space-4));
-}
-@media (width > 640px) {
-  table.grid > tbody > tr > td:first-child {
-    border-top-left-radius: var(--radius-sm);
-    border-bottom-left-radius: var(--radius-sm);
-  }
-  table.grid > tbody > tr > td:last-child {
-    border-top-right-radius: var(--radius-sm);
-    border-bottom-right-radius: var(--radius-sm);
-  }
-  table.grid > tbody > tr:hover {
-    background: var(--surface);
-    border-radius: var(--radius-sm);
-    box-shadow: var(--shadow-xs);
-  }
-  table.grid > tbody > tr:hover > td.actions-cell {
-    background: linear-gradient(to right, transparent, var(--surface) var(--space-4));
-  }
-}
-/* A choice among cards (the wizard's strategies, a schedule type) and among chips (a preset):
-     each stands raised, and the chosen one is pressed deep into the card. Its radio or its tick,
-     and its bolder name, say it is chosen: no accent fill and no accent outline. */
-.option-card,
-.chip-presets .preset {
-  background: var(--surface);
-  border-color: var(--border-container);
-  box-shadow: var(--shadow-xs);
-}
-.option-card:hover,
-.chip-presets .preset:hover {
-  border-color: var(--border-strong);
-}
-.option-card.on,
-.chip-presets .preset.on {
-  background: var(--field-bg);
-  border-color: transparent;
-  box-shadow: var(--shadow-in-deep);
-}
-.option-card.on .t {
-  font-weight: var(--fw-semibold);
-}
-.chart-plot .recharts-cartesian-grid {
-  display: none;
-}
-.chart-plot .recharts-bar-rectangle path {
-  stroke: var(--field-bg);
-}
-.chart-plot .recharts-line-curve {
-  stroke-width: 2.5;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  filter: drop-shadow(0 2px 2px var(--neu-dark));
-}
-.chart-plot .recharts-bar-rectangles {
-  filter: drop-shadow(1px 2px 2px var(--neu-dark));
-}
-/* ---- Second pass: everything that still read as the old flat look ---- */
-.btn-ghost:hover:not(:disabled) {
-  background: var(--surface);
-  border-color: var(--border-strong);
-}
-.btn-icon:disabled,
-.has-tip.blocked > .btn-icon[aria-disabled='true'] {
-  background: transparent;
-  box-shadow: none;
-}
-input[type='radio'] {
-  border-radius: var(--radius-full);
-}
-input[type='checkbox']::before,
-input[type='radio']::before {
-  content: '';
-  width: 10px;
-  height: 10px;
-  background: var(--accent-mark);
-  transform: scale(0);
-  transition: transform var(--t);
-}
-input[type='checkbox']::before {
-  clip-path: polygon(14% 52%, 0 66%, 38% 100%, 100% 22%, 86% 8%, 38% 70%);
-}
-input[type='radio']::before {
-  width: 6px;
-  height: 6px;
-  border-radius: var(--radius-full);
-}
-input[type='checkbox']:checked,
-input[type='radio']:checked {
-  box-shadow: var(--shadow-in-deep);
-}
-input[type='checkbox']:checked::before,
-input[type='radio']:checked::before {
-  transform: scale(1);
-}
-input[type='radio']:checked::before {
-  box-shadow: 0 0 6px 1px var(--accent-glow);
-}
-/* Some of a list ticked ("Select all" in the table picker): a bar in place of the tick. */
-input[type='checkbox']:indeterminate::before {
-  clip-path: inset(40% 5%);
-  transform: scale(1);
-}
-input[type='checkbox']:disabled,
-input[type='radio']:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-/* Panels inside a card: groups of permissions are trays; an opened row's panel and a job's step,
-   which holds fields of its own, are raised. */
-.form fieldset.perm-group,
-pre,
-.err-detail {
-  background: var(--field-bg);
-  border-color: transparent;
-  box-shadow: var(--shadow-in);
-}
-/* A notice stands on the card as a raised strip; its tone is its mark, its outline and a faint wash. */
-.notice.warn,
-.notice.info {
-  box-shadow: var(--shadow-xs);
-}
-.stage-seg.done,
-.stage-seg.on {
-  background: var(--info);
-  box-shadow: none;
-}
-/* Menus and lists that float: the option under the pointer lifts, as a table's row does. */
-.select-list,
-.account-menu {
-  background: var(--surface);
-}
-/* ---- Motion ---- */
-/* What can be pressed or chosen eases between raised and pressed. */
-.option-card,
-.chip-presets .preset,
-.seg-option,
-.btn-icon,
-.btn-ghost,
-.nav-item,
-.tree-row,
-.select-option,
-.flow-card,
-table.grid > tbody > tr {
-  transition:
-    background-color var(--t),
-    border-color var(--t),
-    color var(--t),
-    box-shadow var(--t),
-    transform var(--t);
-}
+/* ---------- Motion (docs/decisions/design-system.md) ---------- */
 /* A raised thing lifts a little under the pointer and settles when pressed. */
 :is(
     .btn,
@@ -5595,32 +5778,7 @@ details[open]::details-content {
     clip-path: inset(-10% -10% 0 -10%);
   }
 }
-/* Tags and status pills: shallow wells, never raised (a table holds dozens). A tag keeps its
-   squared corners and a status its round ends and dot, so the two are told apart by shape as well
-   as by color. Each kind of tag has a hue; none is a status color or the accent. */
-.tag,
-.pill {
-  box-shadow: var(--tag-well);
-}
-.tag.tone-blue {
-  --tag-tone: var(--tag-blue);
-}
-.tag.tone-violet {
-  --tag-tone: var(--tag-violet);
-}
-.tag:is(.tone-magenta, .restricted-tag) {
-  --tag-tone: var(--tag-magenta);
-}
-/* A connector's name, and the behavior that is the plain choice of its setting. */
-.tag.tone-sand {
-  --tag-tone: var(--tag-sand);
-}
-.tag.accent {
-  --tag-tone: var(--accent);
-}
-.tag:is(.tone-blue, .tone-violet, .tone-magenta, .tone-sand, .restricted-tag, .accent) {
-  background: color-mix(in srgb, var(--tag-tone) 12%, var(--surface));
-}
+/* ---------- Number and time boxes ---------- */
 /* A number box's stepper: the app's own arrows behind a hairline, always shown. They are drawn
    as gradients, since the content security policy lets a stylesheet load no image but a file of
    the app's own (a data: URL is refused). Firefox keeps its own stepper. */
@@ -5699,131 +5857,6 @@ input[type='time']::-webkit-calendar-picker-indicator {
   font-weight: var(--fw-semibold);
   background: var(--surface);
   box-shadow: var(--shadow-xs);
-}
-/* The sign-in page: one raised slab in two halves. The left half (auth/LoginArt) is a tray
-   pressed into it, holding the product's promise in large type and a small picture of what it
-   does: sources carried along moving lines to a warehouse. The right half is the form.
-   Narrower than 1024px there is only the card, with the promise in it. */
-.login-art {
-  display: none;
-}
-.login-slab {
-  display: contents;
-}
-@media (width >= 1024px) {
-  .login-slab {
-    display: flex;
-    align-items: stretch;
-    border: 1px solid var(--border-container);
-    border-radius: var(--radius-xl);
-    background: var(--surface);
-    box-shadow: var(--shadow-overlay);
-  }
-  .login-art {
-    display: flex;
-    flex-direction: column;
-    justify-content: space-between;
-    gap: var(--space-8);
-    width: 568px;
-    margin: var(--space-4) 0 var(--space-4) var(--space-4);
-    padding: var(--space-10);
-    border-radius: var(--radius-lg);
-    background: radial-gradient(110% 80% at 0% 0%, var(--accent-glow), transparent 62%), var(--field-bg);
-    box-shadow: var(--shadow-in-tray);
-  }
-  .login-headline {
-    margin: 0;
-    color: var(--text);
-    font-size: var(--fs-3xl);
-    line-height: var(--lh-3xl);
-    font-weight: var(--fw-semibold);
-    letter-spacing: -0.02em;
-    text-wrap: balance;
-  }
-  .login-slab > .login-card {
-    align-self: center;
-    width: 400px;
-    padding: var(--space-12);
-    background: transparent;
-    border-color: transparent;
-    box-shadow: none;
-  }
-  /* Said by the headline beside the card: kept for assistive tech, as .visually-hidden is. */
-  .login-slab .login-tag {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-}
-.login-stage {
-  position: relative;
-  height: 232px;
-}
-.login-stage svg {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-}
-/* The lines move toward the warehouse, as a diagram's line into a running step does. */
-.login-stage path {
-  fill: none;
-  stroke: var(--accent-mark);
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-dasharray: 3 9;
-  animation: ferry var(--dur-pulse) linear infinite;
-}
-/* Each at its own pace, so the three never march in step. */
-.login-stage path:nth-child(2) {
-  animation-duration: calc(var(--dur-pulse) * 1.5);
-}
-.login-stage path:nth-child(3) {
-  animation-duration: calc(var(--dur-pulse) * 1.25);
-}
-@keyframes ferry {
-  to {
-    stroke-dashoffset: -24;
-  }
-}
-/* Four cards in the stage's box, where the lines (LoginArt's LINES) start and end. */
-.login-node {
-  position: absolute;
-  left: 0;
-  width: 172px;
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--border-container);
-  border-radius: var(--radius-md);
-  background: var(--surface);
-  box-shadow: var(--shadow-sm);
-  color: var(--text);
-  font-size: var(--fs-base);
-  line-height: var(--lh-base);
-  font-weight: var(--fw-medium);
-}
-.login-node:nth-of-type(2) {
-  top: 86px;
-}
-.login-node:nth-of-type(3) {
-  top: 172px;
-}
-.login-node.end {
-  top: 68px;
-  left: 316px;
-}
-.login-node small {
-  display: block;
-  color: var(--muted);
-  font-size: var(--fs-sm);
-  line-height: var(--lh-sm);
-  font-weight: var(--fw-regular);
-}
-.login-node .pill {
-  margin-top: var(--space-2);
 }
 
 /* ---------- Forced colors (Windows high contrast) ---------- */

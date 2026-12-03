@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { FullText } from './Tooltip'
+import { useLeave } from '../lib/useLeave'
 import { useAnchoredList } from './useAnchoredList'
 
 export interface SelectOption {
@@ -87,6 +88,7 @@ export default function Select({
 
   const dismiss = useCallback(() => setOpen(false), [])
   const listStyle = useAnchoredList(open, triggerRef, listRef, options.length, dismiss)
+  useLeave(open, listRef)
 
   // Keep the active option in view when arrowing through a long list.
   useEffect(() => {

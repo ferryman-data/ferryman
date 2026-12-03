@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { leavingLifted } from '../lib/useLeave'
 import { CloseIcon } from './ActionIcons'
 
 export type ToastKind = 'success' | 'error'
@@ -84,6 +85,8 @@ export default function Toaster({ toasts, onDismiss, onHold }: Props) {
               className={t.kind === 'error' ? 'toast err' : 'toast ok'}
               role={t.kind === 'error' ? 'alert' : 'status'}
               data-depth={behind ? Math.min(depth, EDGES + 1) : undefined}
+              // One in sight sinks away as it goes (lib/useLeave); one behind the newest just goes.
+              ref={behind ? undefined : leavingLifted}
             >
               <span className="toast-icon">{t.kind === 'error' ? <FailedIcon /> : <DoneIcon />}</span>
               <span className="msg">{t.message}</span>
