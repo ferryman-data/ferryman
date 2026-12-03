@@ -10,7 +10,7 @@ from ferryman import VERSION, processes
 from ferryman.db.base import Base
 from ferryman.db.models.process import Process
 from ferryman.enums import ProcessRole
-from ferryman.processes import ProcessBeat, purge_silent
+from ferryman.processes import ProcessBeat, Usage, purge_silent
 from ferryman.utc import aware
 
 
@@ -24,7 +24,29 @@ def test_a_beat_writes_the_process_its_row(db_engine, session):
     beat.beat()
 
     (row,) = _rows(session)
-    assert (row.id, row.role, row.name, row.version, row.state) == (beat.id, ProcessRole.WORKER, "w0", VERSION, {})
+    assert (row.id, row.role, row.name, row.version) == (beat.id, ProcessRole.WORKER, "w0", VERSION)
+    assert set(row.state) == {"memory_bytes", "cpu_percent"}
+
+
+def test_usage_is_the_cpu_used_since_the_last_reading_as_a_share_of_one_core():
+    clock = iter([100.0, 130.0, 160.0])
+    cpu = iter([5.0, 8.0, 68.0])
+    usage = Usage(clock=lambda: next(clock), cpu=lambda: next(cpu), memory=lambda: 1024)
+
+    assert usage.read() == {"memory_bytes": 1024, "cpu_percent": 10.0}
+    assert usage.read() == {"memory_bytes": 1024, "cpu_percent": 200.0}
+
+
+def test_usage_has_no_cpu_figure_over_no_time_and_no_memory_where_it_cannot_be_read():
+    usage = Usage(clock=lambda: 100.0, cpu=lambda: 5.0, memory=lambda: None)
+
+    assert usage.read() == {"memory_bytes": None, "cpu_percent": None}
+
+
+def test_resident_memory_is_read_on_linux_and_none_where_proc_is_missing():
+    assert processes._resident_bytes() > 0
+    with patch("builtins.open", side_effect=FileNotFoundError):
+        assert processes._resident_bytes() is None
 
 
 def test_a_later_beat_moves_last_seen_and_the_state_but_never_started(db_engine, session):
@@ -39,7 +61,7 @@ def test_a_later_beat_moves_last_seen_and_the_state_but_never_started(db_engine,
     (row,) = _rows(session)
     assert aware(row.started_at) == first
     assert aware(row.last_seen_at) == first + timedelta(seconds=30)
-    assert row.state == {"tick_errors": 2}
+    assert row.state["tick_errors"] == 2
 
 
 def test_a_process_whose_row_was_taken_for_silent_writes_it_again_with_its_start(db_engine, session):

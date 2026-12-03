@@ -37,8 +37,9 @@ class Process(Base):
         default=lambda: datetime.now(timezone.utc),
         server_default=sa.func.now(),
     )
-    # What the process says of its own loop, as of that beat: a scheduler's `last_tick_at`,
-    # `tick_seconds` and `tick_errors`. Never None: an empty object for a process that says nothing.
+    # What the process says of itself, as of that beat: `memory_bytes` and `cpu_percent`
+    # (`processes.Usage`), and a scheduler's `last_tick_at`, `tick_seconds` and `tick_errors`.
+    # Never None: an object always.
     state: Mapped[dict] = mapped_column(sa.JSON, nullable=False, default=dict)
 
     __table_args__ = (sa.Index("ix_processes_last_seen_at", "last_seen_at"),)

@@ -1,6 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import type { Process, Processes } from '../api/client'
-import { span, stoppages, summary, tickErrorsText, tickText, tickTook, workLink, workName } from './processes'
+import {
+  cpuText,
+  memoryText,
+  span,
+  stoppages,
+  summary,
+  tickErrorsText,
+  tickText,
+  tickTook,
+  workLink,
+  workName,
+} from './processes'
 
 const at = '2026-12-03T12:00:00Z'
 
@@ -11,6 +22,8 @@ const proc = (over: Partial<Process> & { id: string }): Process => ({
   started_at: '2026-12-03T09:00:00Z',
   last_seen_at: '2026-12-03T11:59:50Z',
   responding: true,
+  memory_bytes: 91226112,
+  cpu_percent: 1.5,
   last_tick_at: null,
   tick_seconds: null,
   tick_errors: null,
@@ -45,6 +58,21 @@ describe('span', () => {
   it('is never negative, and a dash for no time', () => {
     expect(span('2026-12-03T12:00:05Z', at)).toBe('0s')
     expect(span(null, at)).toBe('—')
+  })
+})
+
+describe('memory and CPU', () => {
+  it('are said in units, CPU to a tenth under ten percent', () => {
+    expect(memoryText(proc({ id: 'w' }))).toBe('87 MB')
+    expect(cpuText(proc({ id: 'w' }))).toBe('1.5%')
+    expect(cpuText(proc({ id: 'w', cpu_percent: 187.4 }))).toBe('187%')
+  })
+
+  it('are a dash for a process that could not read them, or that stopped responding', () => {
+    expect(memoryText(proc({ id: 'w', memory_bytes: null }))).toBe('—')
+    expect(cpuText(proc({ id: 'w', cpu_percent: null }))).toBe('—')
+    expect(memoryText(proc({ id: 'w', responding: false }))).toBe('—')
+    expect(cpuText(proc({ id: 'w', responding: false }))).toBe('—')
   })
 })
 

@@ -66,7 +66,13 @@ def test_it_lists_each_process_with_the_scheduler_s_own_account_of_its_loop(clie
         api_engine,
         ProcessRole.SCHEDULER,
         "scheduler-0",
-        state={"last_tick_at": tick, "tick_seconds": 0.042, "tick_errors": 1},
+        state={
+            "last_tick_at": tick,
+            "tick_seconds": 0.042,
+            "tick_errors": 1,
+            "memory_bytes": 91_226_112,
+            "cpu_percent": 1.5,
+        },
     )
     worker = _process(api_engine, ProcessRole.WORKER, "worker-0")
     login(client, user)
@@ -79,6 +85,8 @@ def test_it_lists_each_process_with_the_scheduler_s_own_account_of_its_loop(clie
         (worker, "WORKER", "worker-0", VERSION, True),
     ]
     first, second = body["processes"]
+    assert (first["memory_bytes"], first["cpu_percent"]) == (91_226_112, 1.5)
+    assert (second["memory_bytes"], second["cpu_percent"]) == (None, None)
     assert (first["last_tick_at"], first["tick_seconds"], first["tick_errors"], first["work"]) == (tick, 0.042, 1, [])
     assert (second["last_tick_at"], second["tick_seconds"], second["tick_errors"], second["work"]) == (
         None,

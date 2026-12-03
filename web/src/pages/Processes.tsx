@@ -15,6 +15,8 @@ import { useLatestRequest } from '../lib/latest'
 import { listStatus } from '../lib/listState'
 import {
   count,
+  cpuText,
+  memoryText,
   ROLE_LABEL,
   ROLE_TONE,
   span,
@@ -183,6 +185,8 @@ export default function Processes() {
                 <th>Status</th>
                 <th className="grow">Doing</th>
                 <th>Last seen</th>
+                <th className="num">Memory</th>
+                <th className="num">CPU</th>
                 <th className="opt-col">Running for</th>
                 <th className="wide-col">Version</th>
               </tr>
@@ -208,6 +212,12 @@ export default function Processes() {
                       {doing(p, answer.checked_at)}
                     </td>
                     <td data-label="Last seen">{span(p.last_seen_at, answer.checked_at)} ago</td>
+                    <td className="num" data-label="Memory">
+                      {memoryText(p)}
+                    </td>
+                    <td className="num" data-label="CPU">
+                      {cpuText(p)}
+                    </td>
                     <td className="opt-col" data-label="Running for">
                       {p.responding ? (
                         span(p.started_at, answer.checked_at)
@@ -222,7 +232,7 @@ export default function Processes() {
                 ))}
               {listStatus(rows, error) === 'loading' && <SkeletonRows />}
               {listStatus(rows, error) === 'empty' && (
-                <EmptyRow colSpan={7} title="No scheduler or worker has reported">
+                <EmptyRow colSpan={9} title="No scheduler or worker has reported">
                   Each one lists itself here within a minute of starting.
                 </EmptyRow>
               )}
@@ -238,8 +248,9 @@ export default function Processes() {
           {answer && (
             <span>
               A process shows as not responding after {answer.silent_after_seconds.toLocaleString('en-US')}{' '}
-              seconds without a heartbeat, and leaves the list a day later. This page is read from the
-              database: it can't show that the API or the database is down.
+              seconds without a heartbeat, and leaves the list a day later. Memory and CPU are the process's
+              own, as of its last heartbeat: CPU is a share of one core, so several threads can pass 100%.
+              This page is read from the database: it can't show that the API or the database is down.
             </span>
           )}
         </div>

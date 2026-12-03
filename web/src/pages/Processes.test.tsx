@@ -18,6 +18,8 @@ const proc = (over: Partial<Process> & { id: string }): Process => ({
   started_at: '2026-12-03T09:00:00Z',
   last_seen_at: '2026-12-03T11:59:50Z',
   responding: true,
+  memory_bytes: 91226112,
+  cpu_percent: 1.5,
   last_tick_at: null,
   tick_seconds: null,
   tick_errors: null,
@@ -95,6 +97,8 @@ describe('Processes', () => {
     )
     expect(row('worker-0')).toHaveTextContent('orders · Merging for 2m 0s')
     expect(within(row('worker-1')).getByText('Idle')).toBeInTheDocument()
+    expect(within(row('worker-1')).getByText('87 MB')).toBeInTheDocument()
+    expect(within(row('worker-1')).getByText('1.5%')).toBeInTheDocument()
     expect(within(row('worker-2')).getByText('Not responding')).toBeInTheDocument()
     expect(row('worker-2')).toHaveTextContent('20m 0s ago')
   })

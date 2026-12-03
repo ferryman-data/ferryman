@@ -1,4 +1,5 @@
 import type { Process, ProcessWork, Processes } from '../api/client'
+import { sizeText } from './destinationCatalog'
 
 export const ROLE_LABEL: Record<Process['role'], string> = { SCHEDULER: 'Scheduler', WORKER: 'Worker' }
 
@@ -16,6 +17,17 @@ export function span(fromIso: string | null, toIso: string): string {
   if (s < 3600) return `${Math.floor(s / 60)}m ${s % 60}s`
   if (s < 86400) return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`
   return `${Math.floor(s / 86400)}d ${Math.floor((s % 86400) / 3600)}h`
+}
+
+// A process's memory and CPU as of its last heartbeat. One that stopped responding has none: the
+// last figures it sent say nothing of now.
+export function memoryText(p: Process): string {
+  return p.responding ? sizeText(p.memory_bytes) : '—'
+}
+
+export function cpuText(p: Process): string {
+  if (!p.responding || p.cpu_percent === null) return '—'
+  return `${p.cpu_percent.toLocaleString('en-US', { maximumFractionDigits: p.cpu_percent < 10 ? 1 : 0 })}%`
 }
 
 export function tickTook(seconds: number | null): string | null {

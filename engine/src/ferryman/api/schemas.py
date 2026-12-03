@@ -680,6 +680,10 @@ class ProcessOut(BaseModel):
     last_seen_at: str
     # False once it has missed its heartbeats (ProcessesOut.silent_after_seconds).
     responding: bool
+    # The process's own resident memory and the CPU it used since its last heartbeat, as a share
+    # of one core, as of last_seen_at; null where the process could not read one.
+    memory_bytes: int | None
+    cpu_percent: float | None
     # A scheduler's own account of its loop, as of last_seen_at; null for a worker.
     last_tick_at: str | None
     tick_seconds: float | None

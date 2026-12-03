@@ -1,6 +1,8 @@
 import contextvars
 import logging
+import os
 import threading
+import time
 import uuid
 from collections.abc import Callable
 from datetime import datetime, timedelta
@@ -24,6 +26,41 @@ _STOP_TIMEOUT_SECONDS = 5
 State = Callable[[], dict]
 
 
+def _resident_bytes() -> int | None:
+    # The memory this process holds now, as Linux counts it. Elsewhere (a laptop's macOS) there is
+    # no such file and no figure, never a guess: getrusage gives only the peak.
+    try:
+        with open("/proc/self/statm") as f:
+            return int(f.read().split()[1]) * os.sysconf("SC_PAGE_SIZE")
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+class Usage:
+    # What the process itself can say of its memory and CPU, with no dependency: its resident
+    # memory, and the CPU time it used since the last reading as a share of one core over that
+    # time (a run on four threads can pass 100). The process's, never its container's: the limit,
+    # throttling, restarts and OOM kills are the platform's to report.
+    def __init__(
+        self,
+        clock: Callable[[], float] = time.monotonic,
+        cpu: Callable[[], float] = time.process_time,
+        memory: Callable[[], int | None] = _resident_bytes,
+    ) -> None:
+        self._clock = clock
+        self._cpu = cpu
+        self._memory = memory
+        self._at = clock()
+        self._used = cpu()
+
+    def read(self) -> dict:
+        at, used = self._clock(), self._cpu()
+        elapsed = at - self._at
+        percent = round(100 * (used - self._used) / elapsed, 1) if elapsed > 0 else None
+        self._at, self._used = at, used
+        return {"memory_bytes": self._memory(), "cpu_percent": percent}
+
+
 class ProcessBeat:
     # Says that this process is running, in its row of `processes`, from a thread and a connection
     # of its own: a worker's loop is inside one run for hours, and the row must not wait for it.
@@ -43,6 +80,7 @@ class ProcessBeat:
         self._name = name
         self._interval = interval_seconds
         self._state = state
+        self._usage = Usage()
         self._started: datetime | None = None
         self._stop = threading.Event()
         self._thread = threading.Thread(
@@ -76,7 +114,7 @@ class ProcessBeat:
             log.warning("Could not remove this process's row; it will show as not responding", exc_info=True)
 
     def beat(self) -> None:
-        state = self._state() if self._state is not None else {}
+        state = {**(self._state() if self._state is not None else {}), **self._usage.read()}
         with Session(self._engine) as session:
             now = database_now(session)
             result = session.execute(

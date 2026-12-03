@@ -834,6 +834,10 @@ export interface Process {
   started_at: string
   last_seen_at: string
   responding: boolean
+  // The process's own resident memory, and the CPU it used since its last heartbeat as a share of
+  // one core; null where it could not read one.
+  memory_bytes: number | null
+  cpu_percent: number | null
   // A scheduler's own account of its loop; null for a worker.
   last_tick_at: string | null
   tick_seconds: number | null

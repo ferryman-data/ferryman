@@ -155,6 +155,8 @@ def list_processes(db: Session, tenant_id: uuid.UUID) -> dict:
                 "started_at": iso(aware(process.started_at)),
                 "last_seen_at": iso(aware(process.last_seen_at)),
                 "responding": aware(process.last_seen_at) >= cutoff,
+                "memory_bytes": state.get("memory_bytes"),
+                "cpu_percent": state.get("cpu_percent"),
                 "last_tick_at": None if is_worker else state.get("last_tick_at"),
                 "tick_seconds": None if is_worker else state.get("tick_seconds"),
                 "tick_errors": None if is_worker else state.get("tick_errors"),
