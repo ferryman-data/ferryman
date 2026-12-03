@@ -107,6 +107,16 @@ const NAV: NavItem[] = [
     section: 'Monitoring',
     d: 'M6.5 3.5h8l3 3v14h-11zM9.5 11h5M9.5 14.5h5',
   },
+  // The scheduler and the workers themselves (#583): last under Monitoring, the page for when
+  // the others look wrong.
+  {
+    to: '/admin/processes',
+    label: 'Processes',
+    end: false,
+    needs: 'processes:view',
+    section: 'Monitoring',
+    d: 'M4.5 4.5h15v6h-15zM4.5 13.5h15v6h-15zM7.5 7.5v.01M7.5 16.5v.01M11 7.5h5.5M11 16.5h5.5',
+  },
   {
     to: '/admin/users',
     label: 'Users',

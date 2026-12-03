@@ -317,6 +317,21 @@ The scheduler sends alerts in order for each pipeline (a recovery waits behind i
 
 ![The Alerts page: a Slack webhook channel](./screenshots/alerts.png)
 
+## Processes
+
+**Processes**, under Monitoring, lists each scheduler and worker the deployment is running, so you can see that Ferryman itself is alive and keeping up without opening another tool. It needs the permission `processes:view`, which Admin has and a custom role or an API key can be given.
+
+- **Each process** reports itself to the database every few seconds, and the page reads those reports. A row shows the process's name (a worker's is its `FERRYMAN_WORKER_ID`, a scheduler's its host name), whether it is running, when it was last seen, how long it has been running, and its version.
+- **A scheduler's row** says when its last tick finished and how long it took, and counts the ticks that have failed since it started. With several schedulers, each has a row of its own.
+- **A worker's row** names the run or the job's SQL step it holds, or says it is idle.
+- **Not responding** means the process has missed three heartbeats in a row (90 seconds with the default `FERRYMAN_WORKER_HEARTBEAT_SECONDS`). A worker that went silent still holds its run until the scheduler takes the run back, after `FERRYMAN_STALE_CLAIM_THRESHOLD_SECONDS`, and its row says so. A process that stops cleanly leaves the list at once. One that went silent stays for a day.
+- **The figures above the list** count the schedulers and workers that respond, the runs waiting for a worker with how long the oldest has waited, and the alerts not yet sent. A run waiting out a retry's delay, or held back by a connection's limit or pause, is not waiting for a worker and is not counted.
+- **When no scheduler responds**, the page says so above everything else: nothing is scheduled or retried and no alert is sent until one is back. It says the same when no worker responds.
+
+The page asks again every five seconds while it is open.
+
+It has limits. It is read from the database through the API, so it can't tell you that the API or the database is down: the page just fails to load. It doesn't show memory, CPU, restarts or OOM kills, which only the platform running the containers can see. And nothing here sends an alert when a process dies. Keep the platform's own monitoring, or the [Prometheus alerts](./deployment#metrics), for that.
+
 ## Organization
 
 A deployment is one organization. Everyone who signs in works in it, and every connection, pipeline, job, role, team, alert channel and API key belongs to it. Its name shows in the sidebar, and whoever holds the permission renames it under **Organization**. There is nothing to create or switch between. Inside it, [teams](#teams) decide who can use which connections. Groups that must not see each other's work at all run separate deployments.

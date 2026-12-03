@@ -237,6 +237,8 @@ On Kubernetes, point `livenessProbe` and `readinessProbe` at these paths. The [H
 
 Every engine process serves Prometheus metrics at `GET /metrics` on `FERRYMAN_OPS_PORT` (9110), as text or OpenMetrics, whichever the scraper asks for. Scrape all of them. The API's metrics are deliberately kept off port 8000, which the web image exposes.
 
+You don't need Prometheus to see whether the scheduler and the workers are alive: the [Processes page](./using#processes) shows each one, what it is doing and what is waiting, from the database. Use the metrics for what that page can't do: history, alerting when a process dies, and anything while the API or the database is down.
+
 No metric carries a pipeline or organization label. With one, the number of series would grow with every customer. Which pipeline is failing is a question for the product, and the UI and alerts answer it. It is not a question for the metrics backend.
 
 The database is the record of every run and its row counts. The counters below add up the same events for operators, and they lose increments when a process restarts. For per-pipeline charts in Grafana, query `pipeline_runs` through a Postgres data source.

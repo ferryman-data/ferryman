@@ -89,6 +89,7 @@ describe('navItemsFor', () => {
       'Data flow',
       'Alerts',
       'Audit log',
+      'Processes',
       'Users',
       'Roles',
       'Teams',
@@ -106,7 +107,7 @@ describe('navSectionsFor', () => {
     expect(sections(ROLE.ADMIN)).toEqual([
       [null, ['Overview']],
       ['Data', ['Pipelines', 'Jobs', 'Connections', 'Runs', 'Catalog']],
-      ['Monitoring', ['Data flow', 'Alerts', 'Audit log']],
+      ['Monitoring', ['Data flow', 'Alerts', 'Audit log', 'Processes']],
       ['Access', ['Users', 'Roles', 'Teams', 'API keys']],
       ['Settings', ['Organization']],
     ])

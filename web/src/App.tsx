@@ -29,6 +29,7 @@ import TeamEdit from './pages/TeamEdit'
 import RequirePermission from './components/RequirePermission'
 import type { PermissionNeed } from './auth/permissions'
 import AuditLog from './pages/AuditLog'
+import Processes from './pages/Processes'
 import Alerts from './pages/Alerts'
 import ApiKeys from './pages/ApiKeys'
 import ApiKeyNew from './pages/ApiKeyNew'
@@ -80,6 +81,7 @@ export default function App() {
         <Route path="/admin/teams/new" element={guard('teams:create', <TeamNew />)} />
         <Route path="/admin/teams/:id" element={guard('teams:view', <TeamEdit />)} />
         <Route path="/admin/audit" element={guard('audit:view', <AuditLog />)} />
+        <Route path="/admin/processes" element={guard('processes:view', <Processes />)} />
         <Route path="/admin/alerts" element={guard('alerts:view', <Alerts />)} />
         <Route path="/admin/api-keys" element={guard('api_keys:view', <ApiKeys />)} />
         <Route path="/admin/api-keys/new" element={guard('api_keys:create', <ApiKeyNew />)} />

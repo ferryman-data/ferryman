@@ -19,10 +19,11 @@ from ferryman.db.session import database_now, is_unique_violation, rows_changed
 from ferryman.enums import ACTIVE_RUN_STATUSES, PipelineStatus, RunStatus
 from ferryman.latest import latest
 from ferryman.ops import Progress
+from ferryman.processes import purge_silent
 from ferryman.retention import PURGE_BATCH, purge_audit, purge_deliveries, purge_job_runs, purge_runs
 from ferryman.run_limits import may_start
 from ferryman.scheduler.evaluator import upcoming_run
-from ferryman.utc import aware
+from ferryman.utc import aware, iso
 from ferryman.worker.cleanup import reclaim_run
 from ferryman.worker.signals import ShutdownFlag, sleep_unless_stopping
 
@@ -112,6 +113,18 @@ class SchedulerService:
         self._next_purge = {table: 0.0 for table in self._retention}
         self._next_sla_check = 0.0
         self._next_key_check = 0.0
+        self._next_process_purge = 0.0
+        # What this scheduler says of its loop in its row of `processes`, read from another thread.
+        self._last_tick_at: datetime | None = None
+        self._tick_seconds: float | None = None
+        self._tick_errors = 0
+
+    def state(self) -> dict:
+        return {
+            "last_tick_at": iso(self._last_tick_at),
+            "tick_seconds": self._tick_seconds,
+            "tick_errors": self._tick_errors,
+        }
 
     def run(
         self,
@@ -124,12 +137,16 @@ class SchedulerService:
             if progress is not None:
                 progress.beat()
             # One process schedules every tenant: an error must cost one tick, not the loop.
+            began = time.monotonic()
             try:
                 with TICK_SECONDS.time():
                     self.tick()
                 LAST_TICK.set_to_current_time()
+                self._last_tick_at = datetime.now(timezone.utc)
+                self._tick_seconds = round(time.monotonic() - began, 3)
             except Exception:
                 TICK_ERRORS.inc()
+                self._tick_errors += 1
                 log.exception("Scheduler tick failed")
                 self._session.rollback()
             try:
@@ -140,6 +157,7 @@ class SchedulerService:
             self.check_slas()
             self.check_key_expiry()
             self.purge_history()
+            self.purge_processes()
             self._session.expire_all()
             if shutdown is None:
                 time.sleep(interval_seconds)
@@ -229,6 +247,18 @@ class SchedulerService:
             check_key_expiry(self._session)
         except Exception:
             log.exception("Could not check API key expiry")
+            self._session.rollback()
+
+    def purge_processes(self, now: float | None = None) -> None:
+        # Hourly: a silent process's row is kept a day.
+        now = time.monotonic() if now is None else now
+        if now < self._next_process_purge:
+            return
+        self._next_process_purge = now + 3600
+        try:
+            purge_silent(self._session)
+        except Exception:
+            log.exception("Could not remove silent processes")
             self._session.rollback()
 
     def purge_history(self, now: float | None = None) -> None:

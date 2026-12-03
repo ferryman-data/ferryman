@@ -1,0 +1,207 @@
+import uuid
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy.orm import Session
+from tests.api.conftest import login
+from tests.api.test_flow import _pipeline
+
+from ferryman import VERSION
+from ferryman.config import Settings
+from ferryman.db.models.alert import AlertDelivery
+from ferryman.db.models.job import Job, JobRun, SqlStepRun
+from ferryman.db.models.pipeline_run import PipelineRun
+from ferryman.db.models.process import Process
+from ferryman.db.models.tenant import Tenant
+from ferryman.enums import JobRunStatus, ProcessRole, RunStatus, ScheduleType
+
+
+def _process(api_engine, role, name, *, seen_ago=0.0, state=None):
+    now = datetime.now(timezone.utc)
+    with Session(api_engine) as s:
+        p = Process(
+            id=uuid.uuid4(),
+            role=role,
+            name=name,
+            version=VERSION,
+            started_at=now - timedelta(hours=1),
+            last_seen_at=now - timedelta(seconds=seen_ago),
+            state=state or {},
+        )
+        s.add(p)
+        s.commit()
+        return str(p.id)
+
+
+def _run(api_engine, tenant_id, pipeline_id, status, *, worker_id=None, scheduled_for=None, minutes_ago=5):
+    now = datetime.now(timezone.utc)
+    with Session(api_engine) as s:
+        run = PipelineRun(
+            id=uuid.uuid4(),
+            tenant_id=tenant_id,
+            pipeline_id=pipeline_id,
+            status=status,
+            queued_at=now - timedelta(minutes=minutes_ago),
+            started_at=None if status == RunStatus.QUEUED else now - timedelta(minutes=minutes_ago),
+            scheduled_for=scheduled_for,
+            worker_id=worker_id,
+        )
+        s.add(run)
+        s.commit()
+        return str(run.id)
+
+
+def test_it_needs_a_sign_in(client):
+    assert client.get("/processes").status_code == 401
+
+
+def test_a_member_is_refused(client, member):
+    login(client, member)
+
+    assert client.get("/processes").status_code == 403
+
+
+def test_it_lists_each_process_with_the_scheduler_s_own_account_of_its_loop(client, user, api_engine):
+    tick = datetime.now(timezone.utc).isoformat()
+    scheduler = _process(
+        api_engine,
+        ProcessRole.SCHEDULER,
+        "scheduler-0",
+        state={"last_tick_at": tick, "tick_seconds": 0.042, "tick_errors": 1},
+    )
+    worker = _process(api_engine, ProcessRole.WORKER, "worker-0")
+    login(client, user)
+
+    body = client.get("/processes").json()
+
+    assert body["silent_after_seconds"] == 3 * Settings().worker_heartbeat_seconds
+    assert [(p["id"], p["role"], p["name"], p["version"], p["responding"]) for p in body["processes"]] == [
+        (scheduler, "SCHEDULER", "scheduler-0", VERSION, True),
+        (worker, "WORKER", "worker-0", VERSION, True),
+    ]
+    first, second = body["processes"]
+    assert (first["last_tick_at"], first["tick_seconds"], first["tick_errors"], first["work"]) == (tick, 0.042, 1, [])
+    assert (second["last_tick_at"], second["tick_seconds"], second["tick_errors"], second["work"]) == (
+        None,
+        None,
+        None,
+        [],
+    )
+
+
+def test_a_process_that_missed_three_heartbeats_is_not_responding(client, user, api_engine):
+    late = 3 * Settings().worker_heartbeat_seconds
+    _process(api_engine, ProcessRole.WORKER, "quiet", seen_ago=late + 5)
+    _process(api_engine, ProcessRole.WORKER, "there", seen_ago=late - 5)
+    login(client, user)
+
+    body = client.get("/processes").json()
+
+    assert {p["name"]: p["responding"] for p in body["processes"]} == {"quiet": False, "there": True}
+
+
+def test_a_worker_shows_the_run_it_holds_and_no_other_worker_s(client, user, api_engine, tenant):
+    pipeline_id = _pipeline(api_engine, tenant.id)
+    other = _pipeline(api_engine, tenant.id, name="events")
+    _process(api_engine, ProcessRole.WORKER, "worker-0")
+    _process(api_engine, ProcessRole.WORKER, "worker-1")
+    run_id = _run(api_engine, tenant.id, pipeline_id, RunStatus.MERGING, worker_id="worker-0")
+    _run(api_engine, tenant.id, other, RunStatus.SUCCEEDED, worker_id="worker-1")
+    login(client, user)
+
+    body = client.get("/processes").json()
+
+    busy, idle = body["processes"]
+    assert [(w["kind"], w["run_id"], w["status"], w["pipeline_id"], w["pipeline_name"]) for w in busy["work"]] == [
+        ("pipeline", run_id, "MERGING", str(pipeline_id), "orders")
+    ]
+    assert busy["work"][0]["since"] is not None
+    assert idle["work"] == []
+
+
+def test_a_worker_shows_the_sql_step_it_runs(client, user, api_engine, tenant):
+    _process(api_engine, ProcessRole.WORKER, "worker-0")
+    with Session(api_engine) as s:
+        job = Job(id=uuid.uuid4(), tenant_id=tenant.id, name="nightly", schedule_type=ScheduleType.MANUAL)
+        s.add(job)
+        s.flush()
+        job_run = JobRun(
+            id=uuid.uuid4(),
+            tenant_id=tenant.id,
+            job_id=job.id,
+            status=JobRunStatus.RUNNING,
+            steps=[{"kind": "SQL", "name": "Refresh totals"}],
+        )
+        s.add(job_run)
+        s.flush()
+        step = SqlStepRun(
+            id=uuid.uuid4(),
+            tenant_id=tenant.id,
+            job_run_id=job_run.id,
+            position=0,
+            connection_id=uuid.uuid4(),
+            status=RunStatus.RUNNING,
+            worker_id="worker-0",
+            started_at=datetime.now(timezone.utc),
+        )
+        s.add(step)
+        s.commit()
+        expected = ("sql_step", str(step.id), "RUNNING", str(job.id), "nightly", str(job_run.id), "Refresh totals")
+    login(client, user)
+
+    (worker,) = client.get("/processes").json()["processes"]
+
+    assert [
+        (w["kind"], w["run_id"], w["status"], w["job_id"], w["job_name"], w["job_run_id"], w["step_name"])
+        for w in worker["work"]
+    ] == [expected]
+
+
+def test_the_queue_counts_what_a_worker_could_claim_now(client, user, api_engine, tenant):
+    now = datetime.now(timezone.utc)
+    first = _pipeline(api_engine, tenant.id)
+    second = _pipeline(api_engine, tenant.id, name="events")
+    third = _pipeline(api_engine, tenant.id, name="users")
+    _run(api_engine, tenant.id, first, RunStatus.QUEUED, minutes_ago=7)
+    _run(api_engine, tenant.id, second, RunStatus.QUEUED, scheduled_for=now + timedelta(hours=1))
+    _run(api_engine, tenant.id, third, RunStatus.RUNNING, worker_id="gone")
+    with Session(api_engine) as s:
+        s.add(
+            AlertDelivery(
+                id=uuid.uuid4(),
+                tenant_id=tenant.id,
+                channel_name="ops",
+                event="run_failed",
+                payload={},
+                status="pending",
+                next_attempt_at=now,
+            )
+        )
+        s.commit()
+    login(client, user)
+
+    queue = client.get("/processes").json()["queue"]
+
+    assert (queue["waiting"], queue["running"], queue["sql_steps_waiting"], queue["sql_steps_running"]) == (1, 1, 0, 0)
+    waited = now - datetime.fromisoformat(queue["oldest_waiting_since"])
+    assert timedelta(minutes=6) < waited < timedelta(minutes=8)
+    assert queue["alerts_pending"] == 1
+    assert queue["oldest_pending_alert_since"] is not None
+
+
+def test_another_organization_s_runs_are_neither_work_nor_queue(client, user, api_engine):
+    with Session(api_engine) as s:
+        other = Tenant(id=uuid.uuid4(), name="other")
+        s.add(other)
+        s.commit()
+        other_id = other.id
+    theirs = _pipeline(api_engine, other_id)
+    queued = _pipeline(api_engine, other_id, name="events")
+    _process(api_engine, ProcessRole.WORKER, "worker-0")
+    _run(api_engine, other_id, theirs, RunStatus.RUNNING, worker_id="worker-0")
+    _run(api_engine, other_id, queued, RunStatus.QUEUED)
+    login(client, user)
+
+    body = client.get("/processes").json()
+
+    assert body["processes"][0]["work"] == []
+    assert (body["queue"]["waiting"], body["queue"]["running"]) == (0, 0)
