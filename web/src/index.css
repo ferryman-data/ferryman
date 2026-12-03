@@ -925,15 +925,15 @@ textarea:disabled {
   transition: color var(--t);
 }
 /* Hover fills, as an icon button's does. The page's link is marked by the menu's one marker
-   (.nav-mark: a well pressed into the sidebar) under it, and semibold text. lib/useMarkSlide
-   places the marker on the link; its transition moves it there, from wherever it is drawn when a
-   page is chosen mid-slide. */
+   (.nav-mark: a well pressed into the sidebar) under it, and by its name and icon in the accent,
+   the name semibold. lib/useMarkSlide places the marker on the link; its transition moves it
+   there, from wherever it is drawn when a page is chosen mid-slide. */
 .nav-item:not(.active):hover {
   color: var(--text);
   background: var(--surface-2);
 }
 .nav-item.active {
-  color: var(--text);
+  color: var(--accent);
   font-weight: var(--fw-semibold);
 }
 .nav-mark {
@@ -950,7 +950,7 @@ textarea:disabled {
   box-shadow: var(--shadow-in);
 }
 .nav-item.active .nav-icon {
-  color: var(--text);
+  color: var(--accent);
 }
 .sidebar-footer {
   margin-top: auto;
@@ -2869,6 +2869,7 @@ input[type='radio']:disabled {
   line-height: var(--lh-base);
 }
 .option-card.on .t {
+  color: var(--accent);
   font-weight: var(--fw-semibold);
 }
 .option-card .d {
@@ -2908,7 +2909,8 @@ input[type='radio']:disabled {
 .chip-presets .preset.on {
   border-color: transparent;
   background: var(--field-bg);
-  color: var(--text);
+  color: var(--accent);
+  font-weight: var(--fw-semibold);
   box-shadow: var(--shadow-in-deep);
 }
 /* The chosen one carries a check too: never color alone. */
@@ -3026,7 +3028,7 @@ input[aria-invalid='true'] {
 }
 .seg-option.on {
   background: var(--segment-on);
-  color: var(--text);
+  color: var(--accent);
   box-shadow: var(--shadow-xs);
 }
 /* A segmented control's chosen segment is one thumb that slides to the new choice
@@ -5080,7 +5082,7 @@ td.empty .empty-action {
   padding-left: var(--space-5);
 }
 /* A row hovers and is chosen as a menu link is: a --surface-2 fill under the pointer; the chosen
-   one a well pressed into the card, its name semibold. */
+   one a well pressed into the card, its name semibold and in the accent. */
 .tree-row {
   position: relative;
   display: flex;
@@ -5098,6 +5100,7 @@ td.empty .empty-action {
   box-shadow: var(--shadow-in);
 }
 .tree-row.selected .tree-name {
+  color: var(--accent);
   font-weight: var(--fw-semibold);
 }
 .tree-toggle {
