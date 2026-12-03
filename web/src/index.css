@@ -4047,6 +4047,10 @@ td.empty .empty-action {
     animation: none !important;
     transition: none !important;
   }
+  /* Its own rule: a browser that doesn't know the pseudo-element would drop the whole list. */
+  details::details-content {
+    transition: none !important;
+  }
 }
 
 /* ---------- Jobs ---------- */
@@ -5457,6 +5461,11 @@ input[type='radio']:checked::before {
 input[type='radio']:checked::before {
   box-shadow: 0 0 6px 1px var(--accent-glow);
 }
+/* Some of a list ticked ("Select all" in the table picker): a bar in place of the tick. */
+input[type='checkbox']:indeterminate::before {
+  clip-path: inset(40% 5%);
+  transform: scale(1);
+}
 input[type='checkbox']:disabled,
 input[type='radio']:disabled {
   opacity: 0.5;
@@ -5641,8 +5650,12 @@ input[type='time']::-webkit-calendar-picker-indicator {
   position: fixed;
   /* A Select list's layer. */
   z-index: 200;
-  display: flex;
+  /* One row that gives way, so a column scrolls inside the height the window leaves the list. */
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-rows: minmax(0, 1fr);
   gap: var(--space-2);
+  box-sizing: border-box;
   padding: var(--space-2);
   border: 1px solid var(--border-container);
   border-radius: var(--radius-lg);
@@ -5858,6 +5871,16 @@ input[type='time']::-webkit-calendar-picker-indicator {
   .pill::before {
     forced-color-adjust: none;
   }
+  /* A tick, a radio's dot and the bar of a part-ticked list are fills, which forced colors drop. */
+  input[type='checkbox'],
+  input[type='radio'] {
+    border-color: ButtonText;
+  }
+  input[type='checkbox']::before,
+  input[type='radio']::before {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
 }
 
 /* ---------- Print ---------- */
@@ -5872,6 +5895,9 @@ input[type='time']::-webkit-calendar-picker-indicator {
   *::after {
     transition: none !important;
     animation: none !important;
+  }
+  details::details-content {
+    transition: none !important;
   }
   .sidebar-shell,
   .sidebar,

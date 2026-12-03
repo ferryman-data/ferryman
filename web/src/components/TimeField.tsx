@@ -82,7 +82,12 @@ export default function TimeField({
             ref={pop}
             className="time-pop"
             aria-hidden="true"
-            style={{ left: style.left, top: style.top, bottom: style.bottom }}
+            style={{
+              left: style.left,
+              top: style.top,
+              bottom: style.bottom,
+              maxHeight: style.maxHeight,
+            }}
           >
             {twelve
               ? column(
