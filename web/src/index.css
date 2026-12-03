@@ -2039,9 +2039,10 @@ table.grid td.last-run {
   align-items: flex-start;
   gap: var(--space-3);
   padding: var(--space-3) var(--space-4);
-  background: var(--surface-2);
+  /* The material itself, standing over the page as a menu or a list does. */
+  background: var(--surface);
   border: 1px solid var(--border-container);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   box-shadow: var(--shadow-overlay);
   font-size: var(--fs-base);
   line-height: var(--lh-base);
@@ -2059,9 +2060,14 @@ table.grid td.last-run {
   min-height: 0;
 }
 /* Open and taller than the window, the column scrolls on its own, newest at its top; its
-   button stays above it. Stacked, nothing is clipped: the edges show above the newest. */
+   button stays above it. Stacked, nothing is clipped: the edges show above the newest. A box
+   that scrolls cuts what it holds at its edge, shadows too: so its padding reaches the window's
+   edge and up to the button, room for each toast's shadow, and its margin takes that back. */
 .toasts:not(.stacked) .toast-stack {
   overflow-y: auto;
+  padding: var(--space-2) var(--space-5) var(--space-5) var(--space-10);
+  margin: calc(var(--space-2) * -1) calc(var(--space-5) * -1) calc(var(--space-5) * -1)
+    calc(var(--space-10) * -1);
 }
 .toasts-toggle {
   flex: none;
@@ -2115,7 +2121,7 @@ table.grid td.last-run {
   line-height: var(--lh-sm);
   font-weight: var(--fw-medium);
   color: var(--text-2);
-  background: var(--surface-2);
+  background: var(--surface);
   border: 1px solid var(--border-container);
   border-radius: var(--radius-full);
   box-shadow: var(--shadow-overlay);
@@ -2136,8 +2142,8 @@ table.grid td.last-run {
   /* Clear of the edges showing above the newest toast. */
   margin-bottom: var(--space-4);
 }
-/* Flat like every other surface (toast spec; no glows): the status icon carries the color, a check
-   in a ring or a mark in one (the Harbor board's), on the first line of text. */
+/* The status icon carries the color: a check in a ring or a mark in one, on the first line of
+   text. */
 .toast-icon {
   display: inline-flex;
   align-items: center;
@@ -2164,15 +2170,26 @@ table.grid td.last-run {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+/* Dismiss: a glyph on the first line of text, in a round target a control's smallest height
+   across (its margin keeps the line where it was). Under the pointer it is a shallow well. */
 .toast .x {
   display: inline-flex;
   align-items: center;
-  height: var(--lh-base);
+  justify-content: center;
+  flex: none;
+  width: var(--h-xs);
+  height: var(--h-xs);
+  margin: calc(var(--space-1) / -2) calc(var(--space-1) * -1) calc(var(--space-1) / -2) 0;
+  padding: 0;
   background: none;
   border: 0;
-  padding: 0;
+  border-radius: var(--radius-full);
   color: var(--muted);
-  flex-shrink: 0;
+}
+.toast .x:hover {
+  color: var(--text);
+  background: var(--field-bg);
+  box-shadow: var(--tag-well);
 }
 .toast .x svg,
 .preflight svg {
