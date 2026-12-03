@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
+import { useLeave } from '../lib/useLeave'
 import { THEME_CHOICES, type ThemeChoice } from '../theme'
 import Tooltip, { FullText } from './Tooltip'
 import { useAnchoredList } from './useAnchoredList'
@@ -33,7 +34,7 @@ interface Props {
 
 // Who is signed in, at the foot of the sidebar, and the menu it opens: everything the account can
 // do that is not a page. The menu is portaled to <body>, as a Select's list is, so the sidebar's
-// own box doesn't cut it; index.css names it in the night scope, so it is the sidebar's color.
+// own box doesn't cut it.
 export default function AccountMenu({ organization, email, rail, theme, onTheme, actions }: Props) {
   const menuId = useId()
   const triggerRef = useRef<HTMLButtonElement>(null)
@@ -55,6 +56,7 @@ export default function AccountMenu({ organization, email, rail, theme, onTheme,
   }
   const rows = THEME_CHOICES.length + 1 + actions.length + 2
   const style = useAnchoredList(open, triggerRef, menuRef, rows, dismiss, MENU_MAX_HEIGHT)
+  useLeave(open, menuRef)
 
   const items = () => [
     ...(menuRef.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]:not([aria-disabled="true"])') ??

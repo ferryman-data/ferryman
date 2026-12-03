@@ -183,7 +183,8 @@
   /* How long a load may take before anything says so: a faster answer shows no skeleton. */
   --dur-wait: 150ms;
   /* How long something takes to arrive: a dialog, a page, an opened row. A list or a tooltip,
-     opened many times a session, takes --dur-fast. Nothing animates away: leaving is instant. */
+     opened many times a session, takes --dur-fast, and so does anything leaving: what is dismissed
+     is gone at once, and only a picture of it eases away (lib/useLeave). */
   --dur-enter: 320ms;
   /* A chart drawing itself in when it arrives: its lines from the left, its bars from the axis. */
   --dur-chart: 650ms;
@@ -5304,6 +5305,89 @@ td.empty .empty-action {
 /* The drawer's backdrop fades in as the drawer slides, in step with it. */
 .sidebar-backdrop {
   animation: fade-in var(--dur-slide-in) var(--ease-slide-in);
+}
+
+/* ---------- Leaving (lib/useLeave; docs/decisions/design-system.md) ---------- */
+/* What is dismissed is gone at once. What eases away is a picture of it, left where it was for
+   one animation: inert, hidden from assistive tech, and never in the pointer's way. Each goes
+   back the way it came, a little quicker than it arrived (--dur-fast), and holds its last frame
+   until the picture is removed. An animation here is named *-out: that is how useLeave knows
+   which ones to wait for. Reduced motion draws no picture at all. */
+.leaving,
+.leaving * {
+  pointer-events: none;
+}
+@keyframes fade-out {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes dialog-out {
+  to {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+@keyframes list-out {
+  to {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+@keyframes toast-out {
+  to {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+@keyframes row-out {
+  to {
+    grid-template-rows: 0fr;
+  }
+}
+@keyframes pad-out {
+  to {
+    padding-top: 0;
+    padding-bottom: 0;
+  }
+}
+.modal-backdrop.leaving {
+  animation: fade-out var(--dur-fast) var(--ease-slide-out) forwards;
+}
+.modal-backdrop.leaving > .modal {
+  animation: dialog-out var(--dur-fast) var(--ease-slide-out) forwards;
+}
+.select-list.leaving,
+.time-pop.leaving {
+  animation: list-out var(--dur-fast) var(--ease-slide-out) forwards;
+}
+/* Lifted out of its stack, which may go with it: fixed where it was (useLeave sets the place),
+   in the toasts' layer. */
+.toast.leaving {
+  position: fixed;
+  z-index: 300;
+  animation: toast-out var(--dur-fast) var(--ease-slide-out) forwards;
+}
+/* An opened row, and an opened level of the Catalog's tree, close as they opened: the panel
+   shrinks shut while what it holds fades, and what is below moves up with it. */
+tr.leaving > td {
+  animation: pad-out var(--dur) var(--ease) forwards;
+}
+tr.leaving .row-open,
+.tree-open.leaving {
+  animation: row-out var(--dur) var(--ease) forwards;
+}
+tr.leaving .row-open > .row-detail,
+.tree-open.leaving > .tree {
+  overflow: clip;
+  animation: fade-out var(--dur) var(--ease) forwards;
+}
+/* On a phone a row is a card with its own padding and edge, which can't shrink shut: it goes
+   at once. */
+@media (width <= 640px) {
+  table.grid > tbody > tr.leaving {
+    display: none;
+  }
 }
 
 /* ---------- Skeletons (components/Skeleton) ---------- */

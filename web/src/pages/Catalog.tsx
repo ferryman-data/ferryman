@@ -23,6 +23,7 @@ import { errorMessage, loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
 import { shortWhen, statusClass, statusLabel } from '../lib/runs'
 import { placeText, writesToText } from '../lib/target'
+import { leaving } from '../lib/useLeave'
 import ErrorText from '../components/ErrorText'
 import { RefreshIcon, SearchIcon } from '../components/ActionIcons'
 import Tooltip from '../components/Tooltip'
@@ -390,9 +391,9 @@ function TreeNode({
           {meta}
         </button>
       </div>
-      {/* Grows open as an opened row does (index.css .tree-open). */}
+      {/* Grows open as an opened row does (index.css .tree-open), and closes as one does. */}
       {expanded && (
-        <div className="tree-open">
+        <div className="tree-open" ref={leaving}>
           <ul className="tree">{children}</ul>
         </div>
       )}

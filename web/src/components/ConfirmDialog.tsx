@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import { useLeave } from '../lib/useLeave'
 
 interface BaseProps {
   title: string
@@ -46,6 +47,9 @@ export default function ConfirmDialog({
 }: Props) {
   const [typed, setTyped] = useState('')
   const dialogRef = useRef<HTMLDivElement>(null)
+  // Closed, it is gone at once; a picture of it fades away (lib/useLeave).
+  const backdropRef = useRef<HTMLDivElement>(null)
+  useLeave(true, backdropRef)
   // Callers pass onCancel inline, a new function every render. Depending on it re-ran the
   // effect below on each parent render, and its cleanup threw focus back to the opener
   // behind the modal; read it through a ref so the trap is set up once.
@@ -166,6 +170,7 @@ export default function ConfirmDialog({
   // table cell) doesn't take that container's button and text styles.
   return createPortal(
     <div
+      ref={backdropRef}
       className="modal-backdrop"
       data-testid="modal-backdrop"
       onMouseDown={(e) => {

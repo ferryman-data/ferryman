@@ -20,6 +20,7 @@ import ConfirmDialog from './ConfirmDialog'
 import { listStatus } from '../lib/listState'
 import { schemaChangeText } from '../lib/schemaChanges'
 import { sourceStatsLines } from '../lib/sourceStats'
+import { leaving } from '../lib/useLeave'
 import StageProgress from './StageProgress'
 import { FullText } from './Tooltip'
 import EmptyRow from './EmptyRow'
@@ -244,7 +245,7 @@ function RunRows({
         <td className="num opt-col card-hide">{count(r.records_skipped) ?? '—'}</td>
       </tr>
       {isOpen && (
-        <tr id={`run-${r.id}`}>
+        <tr id={`run-${r.id}`} ref={leaving}>
           <td colSpan={cols}>
             <div className="row-open">
               <div className="row-detail">

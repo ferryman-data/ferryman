@@ -6,6 +6,7 @@ import { useLatestRequest } from '../lib/latest'
 import { FullText } from './Tooltip'
 import { useAnchoredList } from './useAnchoredList'
 import { isComposing } from '../lib/keys'
+import { useLeave } from '../lib/useLeave'
 
 interface Props {
   // The folder chosen: what was last picked, or typed and left.
@@ -162,6 +163,7 @@ export default function FolderPicker({ value, onChange, load, taken, placeholder
   }
 
   const listStyle = useAnchoredList(open, anchorRef, listRef, rows.length + 1, close)
+  useLeave(open, listRef)
 
   useEffect(() => {
     if (open && active >= 0)

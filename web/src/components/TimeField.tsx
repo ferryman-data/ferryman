@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState, type ComponentProps, type Ref } from 'react'
 import { createPortal } from 'react-dom'
 import { VIEWER_CLOCK } from '../lib/clock'
+import { useLeave } from '../lib/useLeave'
 import { useAnchoredList } from './useAnchoredList'
 
 // A time box. The box is the browser's own `<input type="time">`, which the keyboard, a screen
@@ -28,6 +29,7 @@ export default function TimeField({
   const [open, setOpen] = useState(false)
   const dismiss = useCallback(() => setOpen(false), [])
   const style = useAnchoredList(open, box, pop, 7, dismiss)
+  useLeave(open, pop)
 
   const [h, m] = /^\d\d:\d\d/.test(value)
     ? [Number(value.slice(0, 2)), Number(value.slice(3, 5))]
