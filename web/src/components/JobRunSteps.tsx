@@ -118,7 +118,7 @@ function RunStep({
             {a.parameters && a.parameters.length > 0 && (
               <details className="err-more">
                 <summary>
-                  {step.attempts.length > 1 ? `Values of attempt ${a.attempt}` : 'Values it ran with'}
+                  {step.attempts.length > 1 ? `Parameters of attempt ${a.attempt}` : 'Parameters'}
                 </summary>
                 <pre className="err-detail">
                   {a.parameters.map((p) => `{{ ${p.name} }} = ${shownValue(p.value)}`).join('\n')}
