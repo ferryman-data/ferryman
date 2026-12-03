@@ -328,6 +328,8 @@ class ChangeRead:
     table: str | None = None
     # The pipeline's key: what a key-changing update deletes the old row by.
     key_columns: list[str] | None = None
+    # The source may end the read early by a rule of its own (reads_in_parts): never a refill's.
+    parts: bool = False
 
 
 @dataclass(frozen=True)
@@ -468,10 +470,14 @@ class BaseSource(ABC):
     def resume_position(self) -> dict | None:
         # Where the last capped extract() stopped ({"cursor": value, "key": [values]}, raw: the
         # executor serializes them as it does a watermark), or None when it read to the end.
+        # After a change read that ended early by the source's own rule, it says only whether the
+        # read began where a part before it stopped ({"carried_on": bool}): the place itself is in
+        # the source's checkpoint(), which carries "resume" too.
         return None
 
-    # A source that may end an INCREMENTAL read before its end by a rule of its own (a folder's
-    # files_per_run, a file whose columns the run doesn't have yet). Its read then has parts
+    # A source that may end an INCREMENTAL or change read before its end by a rule of its own (a
+    # folder's files_per_run, a file whose columns the run doesn't have yet, a container's
+    # documents_per_run). Its read then has parts
     # set, with key_columns and resume as a capped read's, whatever the pipeline's row cap, and
     # it says where it stopped (resume_position). A read without parts (a refill) must reach
     # the end.

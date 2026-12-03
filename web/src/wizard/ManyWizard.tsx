@@ -35,7 +35,7 @@ import type { TimedSchedule } from '../lib/schedule'
 import { placeText } from '../lib/target'
 import { shownTargetOptions, type TargetOptions } from '../lib/targetOptions'
 import BehaviorStep from './BehaviorStep'
-import { deleteReasonOf, readReasonOf, useBehaviorCorrection, writeReasonOf } from './behavior'
+import { deleteReasonOf, noRowCapOf, readReasonOf, useBehaviorCorrection, writeReasonOf } from './behavior'
 import {
   cursorChoices,
   cursorLabel,
@@ -325,7 +325,8 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
   // where each can be read again from its row, is past the cursor's choice.
   const unread = tables.filter((t) => Object.hasOwn(schemas, t) && !schemas[t].ok)
   const unreadWhy = unread.length > 0 ? schemas[unread[0]] : undefined
-  const rowCap = readStrategy === 'INCREMENTAL' ? maxRowsPerRun : null
+  const noRowCap = noRowCapOf(sourceConnector)
+  const rowCap = readStrategy === 'INCREMENTAL' && !noRowCap ? maxRowsPerRun : null
 
   // The first unmet requirement of each step, in the order the step shows its fields.
   const routeBlocker = (): string | null => {
@@ -342,7 +343,7 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
     if (readStrategy === 'INCREMENTAL') {
       if (reading) return "Reading the tables' columns…"
       if (!cursors.some((c) => c.column === cursorColumn)) return 'Pick a cursor column for INCREMENTAL.'
-      if (rowCapInvalid)
+      if (!noRowCap && rowCapInvalid)
         return `Rows per run takes a whole number from 1 to ${MAX_ROWS_PER_RUN.toLocaleString('en-US')}, or nothing.`
     }
     const write = writeReason(writeMode)
@@ -1051,6 +1052,7 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
           maxRowsPerRun={maxRowsPerRun}
           onMaxRowsPerRun={setMaxRowsPerRun}
           onRowCapInvalid={setRowCapInvalid}
+          noRowCap={noRowCap}
           cdcPrerequisites={sourceConnector?.cdc_prerequisites}
           lineage={lineage}
           onLineage={setLineage}

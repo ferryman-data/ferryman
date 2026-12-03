@@ -7,6 +7,7 @@ import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, cast
@@ -39,6 +40,8 @@ _CHARGE_HEADER = "x-ms-request-charge"
 # feed_readers): the request units drawn each second grow with it, the total doesn't.
 _DEFAULT_FEED_READERS = 4
 _MAX_FEED_READERS = 16
+# The most documents a pipeline can ask one CDC run to read (read_schema's documents_per_run).
+_MAX_DOCUMENTS_PER_RUN = 2**31 - 1
 # A partition key path a document doesn't have, in _partition_key: a key's value is never an object.
 _ABSENT: dict = {}
 # An INCREMENTAL run reads only documents changed this long before the server's time when it starts
@@ -50,6 +53,8 @@ _SETTLE_SECONDS = 60
 # the SDK's continuation tokens, one for each of the feed ranges the first read found, each taken
 # at the end of a page. A token names the keys it covers and is never taken apart or built: a
 # range split since is the SDK's to follow inside its token, so the list always covers the container.
+# A range a capped run never got to has no token yet: its place is the feed range itself, as
+# read_feed_ranges gave it, which is read from the beginning.
 _FEED_START = "Beginning"
 # What the feed adds to each document it gives, which a query's doesn't have.
 _FEED_ONLY = "_lsn"
@@ -231,9 +236,26 @@ class AzureCosmosSource(BaseSource):
                 ),
                 "x-editable": True,
             },
+            "documents_per_run": {
+                "type": "integer",
+                "title": "Documents per run",
+                # 0 is no limit: an edit keeps a setting it leaves out, so a limit is taken off by
+                # writing 0, never by clearing the box.
+                "minimum": 0,
+                "maximum": _MAX_DOCUMENTS_PER_RUN,
+                "description": (
+                    "The most documents one CDC run reads. A run stops at the end of the requests "
+                    "that reach it, so it can read a little more. The next run starts at once where "
+                    "it stopped, until one reaches the feed's end. Blank is no limit on a new pipeline; "
+                    "on one that has a limit, blank keeps it and 0 takes it off."
+                ),
+                "x-editable": True,
+            },
         },
         "additionalProperties": False,
     }
+    # A CDC read may stop at documents_per_run, and the next run carries on from its places.
+    reads_in_parts = True
 
     def __init__(self, **settings) -> None:
         super().__init__(**settings)
@@ -247,6 +269,7 @@ class AzureCosmosSource(BaseSource):
         self._stats: dict | None = None
         self._charge = 0.0
         self._place: dict | None = None
+        self._resume: dict | None = None
         self._full_snapshot = False
         self._schemas: dict[str, SourceSchema] = {}
         self._canceled = False
@@ -378,6 +401,7 @@ class AzureCosmosSource(BaseSource):
     def extract(self, stream: str, state: Read | None) -> Iterator[Record]:
         container = self._container(stream)
         schema = self._schemas.get(stream) or self.discover(stream)
+        self._resume = None
         if isinstance(state, ChangeRead):
             yield from self._extract_changes(container, stream, schema, state)
             return
@@ -432,21 +456,27 @@ class AzureCosmosSource(BaseSource):
         # moved once the page's documents are handed on, so a run that stops between pages has
         # read exactly what its places say. A container made again under the name has another
         # _rid, and is read from its beginning.
+        # A capped read (documents_per_run, while the read has parts) stops asking once its
+        # readers have been given that many documents: each page asked for is handed on whole, so
+        # nothing read is thrown away and the run passes the cap by less than a page a reader.
+        # It begins with the range the last part named, so that no range waits behind the same
+        # busy ones run after run; a part that stopped early is no snapshot of the container.
         self._place = None
         rid = self._rids[stream]
         prior = state.checkpoint or {}
-        places = _places(prior) if prior.get("container") == rid else None
-        self._full_snapshot = places is None
+        saved = _places(prior) if prior.get("container") == rid else None
+        self._full_snapshot = fresh = saved is None
         row = self._reader(stream, schema)
         what = f"reading the changes of {self._database}/{stream}"
-        if places is None:
+        if saved is None:
             with _requests(what):
-                found = list(container.read_feed_ranges())
-            starts: list[dict] = [{"feed_range": r, "start_time": _FEED_START} for r in found]
-            starts = starts or [{"start_time": _FEED_START}]
+                places = list(container.read_feed_ranges()) or [None]
         else:
-            starts = [{"continuation": place} for place in places]
-        tokens: list[str | None] = [start.get("continuation") for start in starts]
+            places = saved
+        starts = [_start(place) for place in places]
+        tokens: list = list(places)
+        budget = _Budget((self.read_options.get("documents_per_run") or None) if state.parts else None)
+        order = _from(len(starts), None if fresh else prior.get("resume"))
         readers = min(self._feed_readers(), len(starts))
         # The SDK leaves a page's token on its client, where a second thread's request would
         # replace it: readers working at once each get a client of their own.
@@ -460,17 +490,17 @@ class AzureCosmosSource(BaseSource):
         pages: queue.Queue = queue.Queue(maxsize=1)
         stop = threading.Event()
         started = _clock()
+        ended: dict[int, _End] = {}
         pool = ThreadPoolExecutor(readers, thread_name_prefix="cosmos-feed")
         try:
-            for index, start in enumerate(starts):
-                pool.submit(self._read_range, stream, index, start, opened, started, pages, stop)
-            reading = len(starts)
-            while reading:
+            for index in order:
+                pool.submit(self._read_range, stream, index, starts[index], opened, started, pages, stop, budget)
+            while len(ended) < len(starts):
                 index, documents, token = pages.get()
                 if isinstance(documents, BaseException):
                     raise documents
-                if documents is None:
-                    reading -= 1
+                if isinstance(documents, _End):
+                    ended[index] = documents
                 else:
                     for document in documents:
                         if self._canceled:
@@ -492,8 +522,17 @@ class AzureCosmosSource(BaseSource):
             for client in clients:
                 client.close()
         # Every range's place or none: a list short of one would leave its keys unread for good.
-        if all(token is not None for token in tokens):
-            self._place = {"ranges": tokens, "container": rid}
+        if any(token is None for token in tokens):
+            return
+        self._place = {"ranges": tokens, "container": rid}
+        # The next part begins with the first range this one never got to, else the first it left
+        # unfinished.
+        left = [i for i in order if not ended[i].begun] or [i for i in order if ended[i].more]
+        if left:
+            self._place["resume"] = {"range": left[0]}
+            # A place this read didn't take (a container made again) begins a new pass.
+            self._resume = {"carried_on": not fresh and prior.get("resume") is not None}
+            self._full_snapshot = False
 
     def _own_container(self, stream: str, clients: list, mine):
         # The calling thread's own client, made for its first range and kept for its later ones.
@@ -503,11 +542,16 @@ class AzureCosmosSource(BaseSource):
             mine.container = client.get_database_client(self._database).get_container_client(stream)
         return mine.container
 
-    def _read_range(self, stream: str, index: int, start: dict, opened, started: int, pages, stop) -> None:
+    def _read_range(self, stream: str, index: int, start: dict, opened, started: int, pages, stop, budget) -> None:
         # One of the feed's ranges, on a thread of its own: each page whole, with the token the
-        # SDK left at its end, then None with the range's last token.
+        # SDK left at its end, then how it ended with the range's last token.
         try:
             token = start.get("continuation")
+            if not budget.left():
+                # Nothing asked for: the range keeps the place it was given.
+                _hand(pages, stop, (index, _End(begun=False, more=True), None))
+                return
+            requested = more = False
             with _requests(f"reading the changes of {self._database}/{stream}"):
                 container = opened()
                 asked = {"max_item_count": self._page_size(), "response_hook": self._charged}
@@ -515,6 +559,9 @@ class AzureCosmosSource(BaseSource):
                 seen = False
                 caught_up = 0
                 while not stop.is_set():
+                    if not budget.left():
+                        more = True
+                        break
                     try:
                         page = next(feed, None)
                     except ValueError:
@@ -523,11 +570,13 @@ class AzureCosmosSource(BaseSource):
                             f"The saved place in the changes of {self._database}/{stream} can't be read: "
                             f"restart the pipeline from the beginning"
                         ) from None
+                    requested = True
                     if page is None:
                         break
                     seen = True
                     documents = list(page)
                     token = container.client_connection.last_response_headers.get("etag") or token
+                    budget.take(len(documents))
                     stamps = [d.get(MODIFIED_COLUMN) for d in documents]
                     newest = max((s for s in stamps if isinstance(s, int)), default=None)
                     if not _hand(pages, stop, (index, documents, token)):
@@ -540,14 +589,30 @@ class AzureCosmosSource(BaseSource):
                     caught_up = caught_up + 1 if newest is not None and newest > started else 0
                     if caught_up and caught_up >= _spans(token):
                         break
-                if not seen:
+                if requested and not seen:
                     token = container.client_connection.last_response_headers.get("etag") or token
-            _hand(pages, stop, (index, None, token))
+            # A reader the cap ended before its first request has no token of this range's: the
+            # client's last headers are another range's.
+            _hand(pages, stop, (index, _End(begun=requested, more=more), token if requested else None))
         except BaseException as exc:  # noqa: BLE001
             _hand(pages, stop, (index, exc, None))
 
     def checkpoint(self) -> dict | None:
         return self._place
+
+    def resume_position(self) -> dict | None:
+        return self._resume
+
+    @classmethod
+    def part_problem(cls, read_strategy, read_options: dict) -> str | None:
+        if not read_options.get("documents_per_run"):
+            return None
+        if read_strategy != ReadStrategy.CDC:
+            return (
+                f"Documents per run caps a CDC read; a {read_strategy.value} pipeline reads every document it "
+                f"needs in one run: set Documents per run to 0"
+            )
+        return None
 
     def _page_size(self) -> int:
         return self.read_options.get("page_size", _DEFAULT_PAGE_SIZE)
@@ -681,8 +746,51 @@ def _container_stats(headers: dict, properties: dict) -> dict | None:
     return stats or None
 
 
-def _places(checkpoint: dict) -> list[str] | None:
-    # A checkpoint's tokens. One saved before ranges were read at once holds a single token for
+@dataclass(frozen=True)
+class _End:
+    # How a range's reader ended: whether it asked for anything, and whether the cap ended it
+    # before the feed did.
+    begun: bool
+    more: bool
+
+
+class _Budget:
+    # The documents a capped read's readers may still ask for, between them; None, any number.
+    def __init__(self, limit: int | None) -> None:
+        self._left = limit
+        self._lock = threading.Lock()
+
+    def left(self) -> bool:
+        with self._lock:
+            return self._left is None or self._left > 0
+
+    def take(self, documents: int) -> None:
+        with self._lock:
+            if self._left is not None:
+                self._left -= documents
+
+
+def _start(place) -> dict:
+    # What the feed is asked for at a place: the SDK's token, a feed range not read yet, or
+    # (None) a container that gave no ranges.
+    if isinstance(place, str):
+        return {"continuation": place}
+    if place is None:
+        return {"start_time": _FEED_START}
+    return {"feed_range": place, "start_time": _FEED_START}
+
+
+def _from(count: int, resume) -> list[int]:
+    # The ranges in the order a read takes them up: from the one the last part named, round
+    # again to the one before it. A place that names none, or one that isn't there, is the first.
+    first = resume.get("range") if isinstance(resume, dict) else 0
+    if isinstance(first, bool) or not isinstance(first, int) or not 0 <= first < count:
+        first = 0
+    return [(first + n) % count for n in range(count)]
+
+
+def _places(checkpoint: dict) -> list | None:
+    # A checkpoint's places. One saved before ranges were read at once holds a single token for
     # the whole container, which stays one reader's.
     ranges = checkpoint.get("ranges")
     if isinstance(ranges, list) and ranges:

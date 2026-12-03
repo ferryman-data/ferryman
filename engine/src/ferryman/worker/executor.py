@@ -143,10 +143,18 @@ def _full_read(pipeline: Pipeline, read: Read | None) -> Read | None:
     # end or the place it found its files at: the refill it serves is cleared by the merge, which
     # must have every row.
     if isinstance(read, ChangeRead):
-        return dataclasses.replace(read, lsn=None, checkpoint=None)
+        return dataclasses.replace(read, lsn=None, checkpoint=None, parts=False)
     if isinstance(read, IncrementalRead):
         return IncrementalRead(cursor_column=read.cursor_column, cursor_value=None, inclusive=read.inclusive)
     return read
+
+
+def _carried_on(read: Read | None, resume: dict) -> bool:
+    # Whether a read that stopped early began where a part before it stopped. A change read's
+    # source says so itself: it may not take the place it was given (a container made again).
+    if isinstance(read, IncrementalRead):
+        return read.resume is not None
+    return isinstance(read, ChangeRead) and bool(resume.get("carried_on"))
 
 
 def _backfill(pipeline: Pipeline, run, read: Read | None, resume, rows: int) -> dict | None:
@@ -155,7 +163,7 @@ def _backfill(pipeline: Pipeline, run, read: Read | None, resume, rows: int) -> 
     # cursor or key) starts it; one that read to the end ends it.
     if resume is None:
         return None
-    prior = pipeline.backfill if isinstance(read, IncrementalRead) and read.resume is not None else None
+    prior = pipeline.backfill if _carried_on(read, resume) else None
     if prior:
         return {"rows": prior.get("rows", 0) + rows, "since": prior.get("since")}
     started = run.queued_at or datetime.now(timezone.utc)
@@ -531,7 +539,8 @@ class RunExecutor:
                 seen.close()
         # A capped read that stopped at its cap, or a source that ended its read early by a
         # rule of its own, says where; the next run carries on there.
-        in_parts = isinstance(read, IncrementalRead) and bool(read.row_limit or read.parts)
+        capped = isinstance(read, IncrementalRead) and bool(read.row_limit)
+        in_parts = capped or (read is not None and read.parts)
         work.resume = resume = source.resume_position() if in_parts else None
         work.records_extracted = records_extracted
 
@@ -881,6 +890,8 @@ class RunExecutor:
                 table=pipeline.stream,
                 checkpoint=prior,
                 key_columns=list(pipeline.primary_key_columns),
+                # The source may end the read early by a rule of its own (BaseSource.reads_in_parts).
+                parts=bool(source.reads_in_parts),
             )
 
         if pipeline.read_strategy != ReadStrategy.INCREMENTAL:

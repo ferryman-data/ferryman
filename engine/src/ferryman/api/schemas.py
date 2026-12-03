@@ -715,6 +715,9 @@ class CatalogConnectorOut(BaseModel):
     # A source whose change read never carries a delete (Cosmos DB): reading its changes, a
     # pipeline takes only the delete strategy IGNORE.
     change_read_deletes: bool = True
+    # A source whose INCREMENTAL read can stop at a pipeline's max_rows_per_run, whatever its read
+    # settings (row_cap_problem): the wizard offers Rows per run only then.
+    row_cap: bool = True
     supported_write_modes: list[str] | None = None
     supported_delete_strategies: list[str] | None = None
     target_schema: dict | None = None

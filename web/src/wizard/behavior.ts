@@ -16,6 +16,14 @@ export interface TableLimits {
   unverifiedKey: boolean
 }
 
+// Why Rows per run isn't offered for a source (the catalog's row_cap, the engine's
+// row_cap_problem), or undefined when it is: pre-flight refuses a cap on such a source.
+export function noRowCapOf(source: ConnectorCatalogEntry | undefined): string | undefined {
+  return source?.row_cap === false
+    ? `Rows per run is not offered here: ${source.display_name} can't stop a read at a number of rows.`
+    : undefined
+}
+
 export function readReasonOf(supported: string[], limits: TableLimits, strategy: string): string | null {
   if (!supported.includes(strategy)) return `source doesn't support ${strategy}`
   if (strategy === 'CDC' && limits.noCdc) return 'this table has no change feed to read'

@@ -14,7 +14,7 @@ What Ferryman doesn't do, and where it behaves in a way you might not expect. Ea
 - Each part reads in cursor order and then key order, from where the last one stopped. Without an index on the cursor column and then the key, each part scans and sorts the rest of the table: a 100-million-row backfill in parts of one million reads the table about 50 times in all. For a SQL Server source, the worker logs a warning when it finds no such index.
 - Rows with a NULL cursor come last on PostgreSQL and first on SQL Server and MySQL. Every run reads them, so a table with many of them backfills those rows on every run.
 - A folder of files stops at the end of the file that reaches the cap, so a run reads past the cap by up to one file. **Files per run** caps a run by files instead, or as well.
-- A Delta table and a Cosmos DB container can't be read in parts. Neither can a view, or a table read with an [unverified key](./connectors.md#keys-and-views).
+- A Delta table and a Cosmos DB container can't be read in parts by **Rows per run**. Neither can a view, or a table read with an [unverified key](./connectors.md#keys-and-views). A Cosmos DB container's `CDC` read has a cap of its own, **Documents per run** ([Reading Azure Cosmos DB](./connectors.md#reading-azure-cosmos-db)); its `INCREMENTAL` read has none.
 - If the rows left to read are an exact multiple of the cap, the backfill's last run reads nothing.
 - A run that fills a rebuilt column ([when the source's columns change](./connectors.md#when-source-columns-change)) reads the whole table, uncapped.
 

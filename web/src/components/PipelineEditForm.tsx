@@ -7,6 +7,7 @@ import {
   type ReadOptions,
   type UniqueKey,
 } from '../api/client'
+import { noRowCapOf } from '../wizard/behavior'
 import {
   CHANGE_READS,
   deleteStrategyInvalidReason,
@@ -278,6 +279,9 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
     : stored !== null && sameKey(stored.columns, primaryKey)
       ? stored.kind
       : null
+  // Rows per run is not offered with a key nobody could prove, nor for a source that can't stop
+  // at a row count.
+  const noRowCap = keyKind !== null ? ROW_CAP_NEEDS_KEY : noRowCapOf(sourceConnector)
   const keyStands =
     stored !== null && keyKind !== null && stored.kind === keyKind && sameKey(stored.columns, primaryKey)
   // The table has since declared the key the pipeline's acceptance was given for: the record is
@@ -387,7 +391,7 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
         // null puts the pipeline back on the deployment's default.
         run_timeout_seconds: runTimeoutSeconds,
         // Cleared with a change to a strategy it doesn't apply to, which the server refuses it on.
-        max_rows_per_run: readStrategy === 'INCREMENTAL' && keyKind === null ? maxRowsPerRun : null,
+        max_rows_per_run: readStrategy === 'INCREMENTAL' && !noRowCap ? maxRowsPerRun : null,
         max_retries: maxRetries,
         retry_delay_seconds: retryDelaySeconds,
       })
@@ -485,7 +489,7 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
             onCursor={setCursorColumn}
             maxRowsPerRun={maxRowsPerRun}
             onMaxRowsPerRun={setMaxRowsPerRun}
-            noRowCap={keyKind !== null ? ROW_CAP_NEEDS_KEY : undefined}
+            noRowCap={noRowCap}
             cdcPrerequisites={sourceConnector?.cdc_prerequisites}
             lineage={lineage}
             onLineage={setLineage}

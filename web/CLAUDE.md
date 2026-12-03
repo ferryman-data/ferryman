@@ -97,6 +97,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
 - **Behavior step** (read strategy → write mode → delete):
   - It narrows downward only, and invalid options are hidden, not disabled; under each group, a line per hidden option says why, naming it once (`matrix.ts:withheldText`).
   - Each set of options is a `fieldset` named by its `legend` (`option-group`).
+  - **Rows per run** is offered only for a source whose catalog entry doesn't say `row_cap: false` (`behavior.ts:noRowCapOf`, Cosmos DB): otherwise its reason shows in its place and no cap is sent, in both wizards and the edit form.
   - A row cap that isn't one blocks Next (`onRowCapInvalid`): the cap in state is then an earlier value. The field clears that when it unmounts.
   - Write mode is not narrowed by the delete strategy; the delete strategy auto-corrects instead.
   - Last, the lineage columns (#451): a switch row each, off by default, words in `lib/lineage.ts`, sent as `lineage_columns` in its order; the edit form says what turning one on or off does to the rows already there (`existing`). The pipeline's page names them in Behavior, and `columns_not_written` in a note.

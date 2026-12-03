@@ -275,7 +275,8 @@ def folder_read_schema(file_discovery: dict | None = None) -> dict:
             "x-editable": True,
             "description": (
                 "The most files one run of an incremental read takes, oldest first. The next run starts "
-                "at once where it stopped, until one reaches the newest file. Leave blank, or 0, for no limit."
+                "at once where it stopped, until one reaches the newest file. Blank is no limit on a new "
+                "pipeline; on one that has a limit, blank keeps it and 0 takes it off."
             ),
         },
         "json_columns": {
@@ -1224,10 +1225,11 @@ class FolderSource(BaseSource):
         if not read_options.get("files_per_run"):
             return None
         if read_options.get("file_format") == "delta":
-            return "A Delta table isn't read a number of files at a time: leave Files per run empty"
+            return "A Delta table isn't read a number of files at a time: set Files per run to 0"
         if read_strategy != ReadStrategy.INCREMENTAL:
             return (
-                f"Files per run caps an INCREMENTAL read; a {read_strategy.value} pipeline reads every file in one run"
+                f"Files per run caps an INCREMENTAL read; a {read_strategy.value} pipeline reads every file in "
+                f"one run: set Files per run to 0"
             )
         return None
 
