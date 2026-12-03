@@ -163,7 +163,11 @@ delta-rs, which reads and writes Delta tables, takes credentials from the enviro
 ### SQL steps
 
 - PostgreSQL, SQL Server and Snowflake only. A Delta destination has no engine to run SQL.
-- The text is sent as written, with no parameters or templating: a step can't name the run's date or what an earlier step read.
+- A [parameter](./using.md#parameters) is a value: it can't stand for a table, a column or a piece of SQL, and there is no other templating (no loops, no conditions).
+- A parameter's value holds at most 256 bytes, on every destination: it is Snowflake's limit for a session variable.
+- A SQL step's result can't be a parameter: a later step can name the rows it affected and its times, not a row it selected.
+- A parameter can't be a secret: its value shows on the job run's page.
+- On SQL Server a parameter inside a quoted string is a syntax error, and on PostgreSQL and Snowflake the string holds the expression Ferryman put there, not the value. Write it bare.
 - A step returns no result set. It reports the rows its last statement changed, when the database says.
 - On PostgreSQL, a statement that can't run inside a transaction (`VACUUM`, `CREATE INDEX CONCURRENTLY`, `CREATE DATABASE`) fails.
 - On SQL Server, the text is one batch: `GO` is a client tool's word and fails.
@@ -223,7 +227,8 @@ These work against the stand-ins named, and haven't been run against the service
 - **Amazon S3 and Blob Storage requests:** tested against MinIO and Azurite. Regions, storage classes and the Blob Storage change feed follow the services' references.
 - **Blob Storage with a hierarchical namespace (ADLS Gen2):** neither the folder picker nor the Delta destination.
 - **Single sign-on:** tested against Keycloak. Microsoft Entra ID, Okta and Google weren't tried.
-- **Cosmos DB `CDC`:** tested against Microsoft's emulator, which has one partition range per container. Several ranges read at once ran only against a stand-in, and a range splitting or merging was never tested: Ferryman relies on the Cosmos DB client library to follow it.
+- **Cosmos DB:** `FULL_LOAD` and `CDC` have run against a real account. A range splitting or merging was never tested: Ferryman relies on the Cosmos DB client library to follow it.
 - **MySQL and MariaDB:** MySQL 8.4 and MariaDB 11.4 only. A zero `timestamp` under `CDC`, and a `TIME` outside one day on destinations other than PostgreSQL, weren't tried.
 - **Snowflake:** not on an account behind PrivateLink.
+- **Job parameters:** run against PostgreSQL and SQL Server. On Snowflake they were never run against an account: how a value is held there (a session variable, at most 256 bytes) is from Snowflake's reference.
 - **Not measured:** how much faster a Blob Storage listing in parts or several Cosmos DB ranges at once are against a real account, and how far apart Cosmos DB partitions' clocks can be.

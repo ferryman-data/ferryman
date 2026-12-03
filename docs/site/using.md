@@ -186,7 +186,7 @@ A step that is waiting this way says what it waits on, and the run shows as **Wa
 
 ### SQL steps
 
-A SQL step sends its text to the database as written, with the connection's own sign-in, so it may do whatever that sign-in may. Treat the permission to write one as the permission to run anything on those databases.
+A SQL step sends its text to the database as written, apart from the [parameters](#parameters) it names, with the connection's own sign-in, so it may do whatever that sign-in may. Treat the permission to write one as the permission to run anything on those databases.
 
 - **Who may write one.** Adding a SQL step, or changing its SQL or its connection, needs the permission `jobs:sql` and the use of the connection. Only Admin has it among the built-in roles, and an API key can't be given it. Without it you can still reorder, remove and run SQL steps that exist, and lower their retries. Raising a step's retries needs it, since that runs someone else's SQL more often than its author allowed.
 - **Who can read it.** Anyone who may view jobs can read a step's SQL. The audit log keeps the text each time a job is created or changed.
@@ -197,6 +197,52 @@ A SQL step sends its text to the database as written, with the connection's own 
 - **Not on Ferryman's own database server.** A SQL step is refused on the server that holds Ferryman's tables.
 
 A connection with SQL steps can't be deleted, or stop being a destination, until the steps are gone.
+
+### Parameters
+
+::: v-pre
+
+A SQL step's text can name a value in double braces, and the run fills it in:
+
+```sql
+DELETE FROM marts.sales_summary WHERE day = {{ params.day }};
+
+INSERT INTO marts.load_log (job_run, rows_loaded, loaded_until)
+VALUES ({{ run.id }}, {{ steps["daily_sales"].rows_written }}, {{ steps["daily_sales"].watermark_after }});
+```
+
+A value never becomes part of the text. Ferryman hands it to the database apart from your SQL, held on the session, and puts in its place an expression that reads it, typed. So a parameter is only ever a value. It can't be a table's or a column's name or a piece of SQL, and nothing a value holds, a quote included, changes what the statement does. Write a parameter bare, never inside quotes: inside a string it is not replaced by its value.
+
+There are three kinds.
+
+- **The run's own:** `{{ run.id }}` (text), `{{ run.scheduled_for }}` (the time the schedule set for it; NULL for a run started by hand) and `{{ run.started_at }}` (when the run was queued). Both times are a date and time.
+- **The job's parameters:** `{{ params.name }}`, defined on the job's form under **Parameters**, each with a name, a type and a default. A job holds up to 20.
+- **What an earlier step produced:** `{{ steps["Step name"].value }}`, by the step's name: a pipeline's name, or the name you gave a SQL step. A step whose name is shared with another step, or has a `"` or `}}` in it, can't be named this way: rename it first.
+  - A pipeline step has `rows_read`, `rows_written`, `rows_inserted`, `rows_updated` and `rows_deleted` (whole numbers), `started_at` and `completed_at` (date and time), and `watermark_before` and `watermark_after` (text): where an `INCREMENTAL` read began and ended. A count the destination didn't report, and a watermark of a pipeline that has none, is NULL. A watermark is text whatever its column's type: cast it in your SQL. When a step took several runs, as a pipeline with **Rows per run** does, the counts are their sum and the times and watermarks span them all.
+  - A SQL step has `rows_affected`, `started_at` and `completed_at`.
+  - The step must have finished before yours starts: one above it, never one it runs beside. Two steps with one name can't be told apart, so neither can be named.
+
+| Type | Written as | PostgreSQL | SQL Server | Snowflake |
+| --- | --- | --- | --- | --- |
+| Text | anything | `text` | `nvarchar(4000)` | `VARCHAR` |
+| Whole number | `30` | `bigint` | `bigint` | `BIGINT` |
+| Number | `0.25` | `numeric` | `decimal(38, 10)` | `NUMBER(38, 10)` |
+| Date | `2026-01-31` | `date` | `date` | `DATE` |
+| Date and time | `2026-01-31T08:00:00Z` | `timestamptz` | `datetimeoffset` | `TIMESTAMP_TZ` |
+| True or false | `true`, `false` | `boolean` | `bit` | `BOOLEAN` |
+
+A date and time must say its zone and is kept in UTC. A number holds up to 28 digits before the decimal point and 10 after. An empty default is NULL.
+
+- **What a step can use is listed on the form.** Under a SQL step's text, **Available parameters** opens every value that step can use, each written as you would type it.
+- **Checked when the job is saved.** A name that isn't there (a parameter the job doesn't define, a step it doesn't have, a value that step doesn't produce) is refused with the step and the name. Only braces that begin with `run`, `params` or `steps` are read as a parameter; any others in your SQL are sent as they are.
+- **A value for one run.** **Run now** and **Run from step** ask for the job's parameters, each starting at its default, and the API's `POST /jobs/{id}/runs` takes them as `parameters`. A scheduled run has the defaults. A value that isn't one of its type is refused before the run starts.
+- **Who may do what.** Defining a job's parameters, or changing one's name, type or default, needs `jobs:sql`, as writing the SQL does. Giving a run other values needs only `jobs:operate`: whoever may run the job chooses which rows its SQL acts on, never what the SQL is. If that is too much for a parameter, write the value into the SQL instead.
+- **Where values show.** A job run's page lists the values it was queued with, and each SQL step's attempt the values it ran with, to anyone who may view jobs. Don't put a secret in one. The audit log keeps a job's parameter definitions, and for a run only which parameters were given a value, never the values.
+- **A retry keeps the run's values.** **Retry from failed step** runs with the values the failed run had, and with what the steps it leaves out produced in that run. **Run from step** is refused when a step it would run names a value of a step it would leave out.
+- **A renamed step.** A step is named by its name. Renaming a SQL step that another names is refused at the save. Renaming a pipeline is not checked against jobs: **Run now** is then refused with the reason, and a scheduled run stops at the SQL step with a config error. Put the new name in the SQL.
+- **SQL that builds SQL.** A value is safe as a value. If your own SQL builds a statement from it (`EXECUTE format(...)`, `sp_executesql`, `EXECUTE IMMEDIATE`), what that statement does with it is yours to guard.
+
+:::
 
 See [known limits](./limits.md) for what a SQL step can't do.
 
@@ -293,7 +339,7 @@ A deployment is one organization. Everyone who signs in works in it, and every c
 
 ## Users, roles and the audit log
 
-Two roles are built in. **Admin** may do everything. **Member** may view, create, edit and operate pipelines and jobs, view and use connections, and view runs, but not write a job's SQL steps or use other columns in place of a key a source table declares. Admins can define **custom roles** from individual permissions (the role editor shows each in plain words) and give them to users. You can delete a custom role once no user has it. You can't grant a permission you don't hold, and only an Admin can make someone an Admin or reset the password of, change the role of or delete one. You also can't reset the password of, change the role of or delete a user whose role allows more than yours. A password belongs to the account in every organization it is in, so you can reset the password of someone who belongs to other organizations only when you are in each of them too, with a role there that allows at least as much as theirs.
+Two roles are built in. **Admin** may do everything. **Member** may view, create, edit and operate pipelines and jobs, view and use connections, and view runs, but not write a job's SQL steps or use other columns in place of a key a source table declares. Admins can define **custom roles** from individual permissions (the role editor shows each in plain words) and give them to users. You can delete a custom role once no user has it. You can't grant a permission you don't hold, and only an Admin can make someone an Admin or reset the password of, change the role of or delete one. You also can't reset the password of, change the role of or delete a user whose role allows more than yours.
 
 ### Teams
 

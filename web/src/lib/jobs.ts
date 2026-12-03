@@ -1,4 +1,4 @@
-import type { Job, JobRecentRun, JobRun, JobStep, JobStepBody } from '../api/client'
+import type { Job, JobParameter, JobRecentRun, JobRun, JobStep, JobStepBody } from '../api/client'
 import { statusClass } from './runs'
 import { MAX_RETRIES } from './schedule'
 
@@ -176,8 +176,169 @@ export function stepBody(step: JobStep): JobStepBody {
 export const MAX_JOB_STEPS = 50
 export const MAX_SQL_LENGTH = 100_000
 
+// parameters.py: MAX_PARAMETERS, NAME_PATTERN and MAX_VALUE_BYTES; enums.ParameterType.
+export const MAX_JOB_PARAMETERS = 20
+export const PARAMETER_NAME = /^[a-z_][a-z0-9_]{0,62}$/
+export const MAX_PARAMETER_BYTES = 256
+export const PARAMETER_TYPES = [
+  { value: 'TEXT', label: 'Text' },
+  { value: 'INTEGER', label: 'Whole number' },
+  { value: 'NUMBER', label: 'Number' },
+  { value: 'DATE', label: 'Date' },
+  { value: 'TIMESTAMP', label: 'Date and time' },
+  { value: 'BOOLEAN', label: 'True or false' },
+]
+
+export const parameterTypeName = (type: string): string =>
+  PARAMETER_TYPES.find((t) => t.value === type)?.label ?? type
+
+// How a value of each type is written, shown in its empty box.
+export function parameterExample(type: string): string {
+  if (type === 'INTEGER') return '30'
+  if (type === 'NUMBER') return '0.25'
+  if (type === 'DATE') return '2026-01-31'
+  if (type === 'TIMESTAMP') return '2026-01-31T08:00:00Z'
+  return ''
+}
+
+// A box's text as the value sent: an empty box is NULL. Only the length is checked here; whether
+// the text is a value of its type is the server's to say (parameters.canonical).
+// `saved`: the value the box was filled from. Text left as it was is that value still: a blank
+// text default set through the API stays blank, never NULL, until someone changes it.
+export const parameterValue = (text: string, saved?: string | null): string | null =>
+  saved != null && text === saved ? saved : text.trim() === '' ? null : text
+
+export function valueProblem(name: string, text: string): string | null {
+  return new TextEncoder().encode(text).length > MAX_PARAMETER_BYTES
+    ? `Give ${name || 'the parameter'} a value of at most ${MAX_PARAMETER_BYTES} bytes.`
+    : null
+}
+
+// A value as a page shows it: NULL in words, never an empty space.
+export const shownValue = (value: string | null | undefined): string => value ?? 'NULL'
+
+export function parametersProblem(parameters: JobParameter[]): string | null {
+  const seen = new Set<string>()
+  for (const [i, parameter] of parameters.entries()) {
+    if (!parameter.name) return `Give parameter ${i + 1} a name.`
+    if (!PARAMETER_NAME.test(parameter.name))
+      return `Name parameter ${i + 1} in lowercase letters, digits and underscores, starting with a letter or an underscore, at most 63 characters.`
+    if (seen.has(parameter.name)) return `Two parameters are named ${parameter.name}.`
+    seen.add(parameter.name)
+    const problem = valueProblem(parameter.name, parameter.default ?? '')
+    if (problem) return problem
+  }
+  return null
+}
+
+// The values a run is given: only those that differ from the job's defaults.
+export function givenValues(
+  parameters: JobParameter[],
+  texts: Record<string, string>,
+): Record<string, string | null> | undefined {
+  // From entries, never by assignment: a parameter may be named __proto__, which assigned to
+  // an object sets nothing.
+  const given = parameters
+    .filter((parameter) => Object.hasOwn(texts, parameter.name))
+    .map((parameter) => [parameter.name, parameterValue(texts[parameter.name], parameter.default)] as const)
+    .filter(([name, value]) => value !== parameters.find((p) => p.name === name)?.default)
+  return given.length > 0 ? Object.fromEntries(given) : undefined
+}
+
+// What a SQL step's text can name, by where it comes from (parameters.py: RUN_FIELDS,
+// PIPELINE_FIELDS, SQL_FIELDS): each value's name, its type and what it is.
+type ValueField = [name: string, type: string, what: string]
+const RUN_VALUES: ValueField[] = [
+  ['id', 'TEXT', "the job run's id"],
+  ['scheduled_for', 'TIMESTAMP', 'the time its schedule set for it; NULL for a run started by hand'],
+  ['started_at', 'TIMESTAMP', 'when the run was queued'],
+]
+const PIPELINE_VALUES: ValueField[] = [
+  ['rows_read', 'INTEGER', 'rows read from the source'],
+  ['rows_written', 'INTEGER', 'rows written to the destination'],
+  ['rows_inserted', 'INTEGER', 'rows inserted'],
+  ['rows_updated', 'INTEGER', 'rows changed'],
+  ['rows_deleted', 'INTEGER', 'rows deleted'],
+  ['started_at', 'TIMESTAMP', 'when its run started'],
+  ['completed_at', 'TIMESTAMP', 'when its run ended'],
+  ['watermark_before', 'TEXT', 'where an incremental read began; cast it in your SQL'],
+  ['watermark_after', 'TEXT', 'where an incremental read ended; cast it in your SQL'],
+]
+const SQL_VALUES: ValueField[] = [
+  ['rows_affected', 'INTEGER', 'rows its last statement changed'],
+  ['started_at', 'TIMESTAMP', 'when it started'],
+  ['completed_at', 'TIMESTAMP', 'when it ended'],
+]
+
+export interface NamedValues {
+  heading: string
+  // Said in place of the values when there are none to name.
+  none?: string
+  values: { reference: string; type: string; what: string }[]
+}
+
+// Everything the SQL step at `index` can name, each as it is written in the text: the run's own
+// values, the job's parameters, and what each step that finishes before it produced. A step is
+// named by its name, so one that shares its name with another can't be, nor one whose name holds
+// what ends the name (") or the reference (}}), as the engine reads them (parameters.py: _STEP).
+export function namedValues(
+  steps: { kind: string; name: string; with_previous?: boolean }[],
+  index: number,
+  parameters: { name: string; type: string }[],
+): NamedValues[] {
+  const of = (fields: ValueField[], reference: (name: string) => string) =>
+    fields.map(([name, type, what]) => ({ reference: `{{ ${reference(name)} }}`, type, what }))
+  const defined = parameters.filter((p) => p.name)
+  const groups: NamedValues[] = [
+    { heading: 'This run', values: of(RUN_VALUES, (name) => `run.${name}`) },
+    {
+      heading: "The job's parameters",
+      none: defined.length === 0 ? 'None yet. Add them under Parameters.' : undefined,
+      values: defined.map((p) => ({
+        reference: `{{ params.${p.name} }}`,
+        type: p.type,
+        what: 'can be changed for a single run',
+      })),
+    },
+  ]
+  const [first] = groupOf(steps, index)
+  for (const [i, step] of steps.slice(0, first).entries()) {
+    const pipeline = step.kind === 'PIPELINE'
+    const heading = `Step ${i + 1}: ${step.name || 'not named yet'} (${pipeline ? 'pipeline' : 'SQL'})`
+    if (!step.name) groups.push({ heading, none: 'Give it a name first.', values: [] })
+    else if (steps.filter((s) => s.name === step.name).length > 1)
+      groups.push({
+        heading,
+        none: "Another step has the same name, so this one's values can't be used.",
+        values: [],
+      })
+    else if (step.name.includes('"') || step.name.includes('}}'))
+      groups.push({
+        heading,
+        none: `Its name has a " or }} in it, so its values can't be used. ${pipeline ? 'Rename the pipeline' : 'Rename the step'} to use them.`,
+        values: [],
+      })
+    else
+      groups.push({
+        heading,
+        values: of(pipeline ? PIPELINE_VALUES : SQL_VALUES, (name) => `steps["${step.name}"].${name}`),
+      })
+  }
+  if (first === 0)
+    groups.push({
+      heading: 'Earlier steps',
+      none: 'No steps finish before this one starts. A step can use values only from steps that run before it.',
+      values: [],
+    })
+  return groups
+}
+
 // Why a job can't be saved as it stands, in the order the form shows its fields; null when it can.
-export function jobProblem(name: string, steps: JobStepBody[]): string | null {
+export function jobProblem(
+  name: string,
+  steps: JobStepBody[],
+  parameters: JobParameter[] = [],
+): string | null {
   if (!name.trim()) return 'Give the job a name.'
   if (steps.length === 0) return 'Add at least one step.'
   for (const [i, step] of steps.entries()) {
@@ -189,7 +350,7 @@ export function jobProblem(name: string, steps: JobStepBody[]): string | null {
     if (!Number.isInteger(retries) || retries < 0 || retries > MAX_RETRIES)
       return `Give step ${i + 1} a whole number of retries from 0 to ${MAX_RETRIES}.`
   }
-  return null
+  return parametersProblem(parameters)
 }
 
 // A step whose pipeline is paused: a run waits there until it is resumed (jobs._pipeline_step),

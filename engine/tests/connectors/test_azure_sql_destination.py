@@ -14,8 +14,9 @@ from ferryman.connectors.destinations.azure_sql import (
     _text,
     _unique_index_name,
 )
-from ferryman.enums import DeleteStrategy, Operation, TypeChangePolicy, WriteMode
+from ferryman.enums import DeleteStrategy, Operation, ParameterType, TypeChangePolicy, WriteMode
 from ferryman.errors import PipelineConfigError
+from ferryman.parameters import Value
 from ferryman.records import Record
 from tests.made import claimed_run, made_with
 
@@ -1555,6 +1556,60 @@ def test_run_sql_runs_a_batch_and_commits(cfg):
     assert rows == 2
     assert _sql(cfg, "SELECT total FROM {s}.report") == [(12,)]
     assert _sql(cfg, "SELECT total FROM {s}.orders ORDER BY id") == [(6,), (8,)]
+
+
+def test_run_sql_reads_each_parameter_as_a_value_of_its_type(cfg):
+    _sql(
+        cfg,
+        "CREATE TABLE {s}.seen (n bigint, amount decimal(38, 10), day date, at datetimeoffset, ok bit, "
+        "note nvarchar(200), nothing bigint)",
+    )
+    values = {
+        "params.n": Value(ParameterType.INTEGER, "42"),
+        "params.amount": Value(ParameterType.NUMBER, "12.5000000001"),
+        "params.day": Value(ParameterType.DATE, "2026-11-30"),
+        "run.started_at": Value(ParameterType.TIMESTAMP, "2026-12-02T21:33:57.123456+00:00"),
+        "params.ok": Value(ParameterType.BOOLEAN, "true"),
+        "params.note": Value(ParameterType.TEXT, "it's ? text; DROP TABLE seen; -- \u00e9"),
+        "params.nothing": Value(ParameterType.INTEGER, None),
+    }
+    dest = _sql_dest(cfg)
+    try:
+        rows = dest.run_sql(
+            "INSERT INTO {s}.seen VALUES ({{ params.n }}, {{ params.amount }}, {{ params.day }}, {{ run.started_at }}, "
+            "{{ params.ok }}, {{ params.note }}, {{ params.nothing }}); "
+            "INSERT INTO {s}.seen (n) SELECT {{ params.n }} + 1".replace("{s}", cfg["schema"]),
+            values,
+        )
+    finally:
+        dest.close()
+    assert rows == 1
+    assert _sql(
+        cfg,
+        "SELECT n, amount, CONVERT(varchar(10), day, 23), "
+        "CASE WHEN at = CAST('2026-12-02T21:33:57.123456+00:00' AS datetimeoffset) THEN 1 ELSE 0 END, ok, note, nothing "
+        "FROM {s}.seen WHERE note IS NOT NULL",
+    ) == [
+        (
+            42,
+            Decimal("12.5000000001"),
+            "2026-11-30",
+            1,
+            True,
+            "it's ? text; DROP TABLE seen; -- \u00e9",
+            None,
+        )
+    ]
+    assert _sql(cfg, "SELECT n FROM {s}.seen WHERE note IS NULL") == [(43,)]
+
+
+def test_run_sql_refuses_a_parameter_it_was_given_no_value_for(cfg):
+    dest = _sql_dest(cfg)
+    try:
+        with pytest.raises(PipelineConfigError, match="params.n"):
+            dest.run_sql("SELECT {{ params.n }}")
+    finally:
+        dest.close()
 
 
 def test_run_sql_whose_later_statement_fails_leaves_nothing(cfg):

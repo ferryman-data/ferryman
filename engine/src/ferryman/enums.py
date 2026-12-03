@@ -172,6 +172,16 @@ class JobStepKind(str, enum.Enum):
     SQL = "SQL"
 
 
+class ParameterType(str, enum.Enum):
+    # What a job's parameter holds (#582), and so what a SQL step's database reads it as.
+    TEXT = "TEXT"
+    INTEGER = "INTEGER"
+    NUMBER = "NUMBER"
+    DATE = "DATE"
+    TIMESTAMP = "TIMESTAMP"
+    BOOLEAN = "BOOLEAN"
+
+
 class JobRunStatus(str, enum.Enum):
     # A job run is RUNNING from the moment it is queued: its steps are what wait and run.
     RUNNING = "RUNNING"

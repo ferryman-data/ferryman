@@ -226,6 +226,37 @@ describe('Jobs list', () => {
     await waitFor(() => expect(listJobs).toHaveBeenCalledTimes(2))
   })
 
+  it("asks for a run's values when the job has parameters, and sends only those changed", async () => {
+    vi.spyOn(api, 'listJobs').mockResolvedValue([
+      job({
+        parameters: [
+          { name: 'day', type: 'DATE', default: '2026-01-31' },
+          { name: 'limit', type: 'INTEGER', default: null },
+        ],
+      }),
+    ])
+    const trigger = vi
+      .spyOn(api, 'triggerJobRun')
+      .mockRejectedValueOnce(new Error('Parameter day must be a date'))
+    wrap(<Jobs />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Run nightly now' }))
+    const dialog = screen.getByRole('dialog', { name: 'Run nightly' })
+    expect(trigger).not.toHaveBeenCalled()
+    const day = within(dialog).getByRole('textbox', { name: 'day (date)' })
+    expect(day).toHaveValue('2026-01-31')
+    expect(within(dialog).getByRole('textbox', { name: 'limit (whole number)' })).toHaveValue('')
+    fireEvent.change(day, { target: { value: 'tomorrow' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Run now' }))
+    // A refusal stays in the dialog, with what was typed.
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Parameter day must be a date')
+    expect(day).toHaveValue('tomorrow')
+    trigger.mockResolvedValue(jobRun({ status: 'RUNNING' }))
+    fireEvent.change(day, { target: { value: '2026-02-01' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Run now' }))
+    await waitFor(() => expect(trigger).toHaveBeenLastCalledWith('j1', undefined, { day: '2026-02-01' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
   it("keeps a refused run's reason on screen", async () => {
     vi.spyOn(api, 'listJobs').mockResolvedValue([job()])
     vi.spyOn(api, 'triggerJobRun').mockRejectedValue(new Error('A run of this job is already in progress'))
@@ -438,7 +469,7 @@ describe("A job's page", () => {
     const dialog = screen.getByRole('dialog')
     expect(within(dialog).getByRole('combobox', { name: 'Start at' })).toHaveTextContent('Step 2: refresh')
     fireEvent.click(within(dialog).getByRole('button', { name: 'Run from this step' }))
-    await waitFor(() => expect(trigger).toHaveBeenCalledWith('j1', 2))
+    await waitFor(() => expect(trigger).toHaveBeenCalledWith('j1', 2, undefined))
   })
 
   it('offers no step to run from when every step runs together', async () => {
@@ -535,9 +566,86 @@ describe('The job form', () => {
           },
           { kind: 'PIPELINE', with_previous: false, pipeline_id: 'p1' },
         ],
+        parameters: [],
       }),
     )
     await waitFor(() => expect(navigate).toHaveBeenCalledWith('/jobs/j2'))
+  })
+
+  it('defines parameters, each a name, a type and a default, an empty default sent as NULL', async () => {
+    stubForm()
+    const update = vi.spyOn(api, 'updateJob').mockResolvedValue(job())
+    vi.spyOn(api, 'getJob').mockResolvedValue(
+      job({ parameters: [{ name: 'day', type: 'DATE', default: '2026-01-31' }] }),
+    )
+    wrap(<JobEdit />)
+    const first = await screen.findByRole('group', { name: 'Parameter 1' })
+    expect(within(first).getByRole('textbox', { name: /^Name/ })).toHaveValue('day')
+    expect(within(first).getByRole('combobox', { name: 'Type' })).toHaveTextContent('Date')
+    expect(within(first).getByRole('textbox', { name: 'Default' })).toHaveValue('2026-01-31')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add parameter' }))
+    const second = screen.getByRole('group', { name: 'Parameter 2' })
+    // Unnamed, it blocks the save and says why.
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled()
+    expect(screen.getByText('Give parameter 2 a name.')).toBeInTheDocument()
+    fireEvent.change(within(second).getByRole('textbox', { name: /^Name/ }), { target: { value: 'full' } })
+    fireEvent.click(within(second).getByRole('combobox', { name: 'Type' }))
+    fireEvent.click(within(screen.getByRole('listbox')).getByRole('option', { name: 'True or false' }))
+    fireEvent.click(within(second).getByRole('radio', { name: 'False' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add parameter' }))
+    fireEvent.change(
+      within(screen.getByRole('group', { name: 'Parameter 3' })).getByRole('textbox', { name: /^Name/ }),
+      {
+        target: { value: 'note' },
+      },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Remove parameter day' }))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    await waitFor(() => expect(update).toHaveBeenCalled())
+    expect(update.mock.calls[0][1].parameters).toEqual([
+      { name: 'full', type: 'BOOLEAN', default: 'false' },
+      { name: 'note', type: 'TEXT', default: null },
+    ])
+  })
+
+  it('saves a blank text default as it was while its box is untouched', async () => {
+    stubForm()
+    const update = vi.spyOn(api, 'updateJob').mockResolvedValue(job())
+    vi.spyOn(api, 'getJob').mockResolvedValue(
+      job({
+        parameters: [
+          { name: 'tag', type: 'TEXT', default: '' },
+          { name: 'pad', type: 'TEXT', default: ' ' },
+        ],
+      }),
+    )
+    wrap(<JobEdit />)
+    const second = await screen.findByRole('group', { name: 'Parameter 2' })
+    fireEvent.change(within(second).getByRole('textbox', { name: 'Default' }), { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    await waitFor(() => expect(update).toHaveBeenCalled())
+    expect(update.mock.calls[0][1].parameters).toEqual([
+      { name: 'tag', type: 'TEXT', default: '' },
+      { name: 'pad', type: 'TEXT', default: null },
+    ])
+  })
+
+  it('lists what a SQL step can name in a dialog opened from under its SQL', async () => {
+    stubForm()
+    vi.spyOn(api, 'getJob').mockResolvedValue(
+      job({ parameters: [{ name: 'day', type: 'DATE', default: null }] }),
+    )
+    wrap(<JobEdit />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Available parameters for step 2' }))
+    const dialog = screen.getByRole('dialog', { name: 'Available parameters for step 2' })
+    expect(within(dialog).getByText('{{ run.id }}')).toBeInTheDocument()
+    expect(within(dialog).getByText('{{ params.day }}')).toBeInTheDocument()
+    expect(within(dialog).getByRole('heading', { name: 'Step 1: orders (pipeline)' })).toBeInTheDocument()
+    expect(within(dialog).getByText('{{ steps["orders"].watermark_after }}')).toBeInTheDocument()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   it("keeps the server's refusal on the form", async () => {
@@ -618,6 +726,25 @@ describe('The job form', () => {
     // Nothing its permissions don't imply is asked for.
     expect(connections).not.toHaveBeenCalled()
   })
+
+  it("shows someone without jobs:sql a job's parameters, and sends none back", async () => {
+    signInAs('MEMBER')
+    stubForm()
+    const update = vi.spyOn(api, 'updateJob').mockResolvedValue(job())
+    vi.spyOn(api, 'getJob').mockResolvedValue(
+      job({ parameters: [{ name: 'day', type: 'DATE', default: null }] }),
+    )
+    wrap(<JobEdit />)
+    expect(
+      await screen.findByText(/Changing a job's parameters needs the permission jobs:sql/),
+    ).toBeInTheDocument()
+    expect(screen.getByText('day')).toBeInTheDocument()
+    expect(screen.getByText('NULL')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Add parameter' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    await waitFor(() => expect(update).toHaveBeenCalled())
+    expect(update.mock.calls[0][1]).not.toHaveProperty('parameters')
+  })
 })
 
 describe("A job run's page", () => {
@@ -652,6 +779,25 @@ describe("A job run's page", () => {
     expect(screen.queryByRole('button', { name: /^Retry/ })).toBeNull()
     const flow = screen.getByRole('group', { name: "This run's steps, in the order they run" })
     expect(flow).toHaveTextContent('1,200 rows ·')
+  })
+
+  it('shows the values the run was queued with, and those each SQL attempt ran with', async () => {
+    const run = jobRun({ parameters: [{ name: 'day', type: 'DATE', value: '2026-01-31' }] })
+    run.steps[1].attempts[0] = {
+      ...run.steps[1].attempts[0],
+      parameters: [
+        { name: 'params.day', type: 'DATE', value: '2026-01-31' },
+        { name: 'steps["orders"].watermark_after', type: 'TEXT', value: null },
+      ],
+    }
+    stub(run)
+    wrap(<JobRunPage />)
+    expect(await screen.findByRole('heading', { name: 'Parameters' })).toBeInTheDocument()
+    const steps = within(screen.getByRole('list', { name: 'Steps' })).getAllByRole('listitem')
+    expect(steps[1]).toHaveTextContent('Values it ran with')
+    expect(steps[1]).toHaveTextContent('{{ params.day }} = 2026-01-31')
+    expect(steps[1]).toHaveTextContent('{{ steps["orders"].watermark_after }} = NULL')
+    expect(steps[0]).not.toHaveTextContent('Values it ran with')
   })
 
   it("sums a capped step's parts on its flow card, each part still listed with its own rows", async () => {

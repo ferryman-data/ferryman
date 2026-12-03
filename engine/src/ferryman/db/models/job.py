@@ -35,6 +35,10 @@ class Job(Base):
         default=JobStatus.ACTIVE,
         server_default=JobStatus.ACTIVE.value,
     )
+    # The parameters its SQL steps may name as {{ params.name }} (#582), in the order its author
+    # gave them: each {"name", "type" (enums.ParameterType), "default"}, the default as its one
+    # text (parameters.canonical) or null. NULL: none.
+    parameters: Mapped[list | None] = mapped_column(sa.JSON(none_as_null=True), nullable=True)
     # When its open failure alert was raised: set once per incident, cleared with a recovery
     # alert by the next run that succeeds (jobs._finish). NULL is "no open alert".
     alert_failure_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
@@ -142,6 +146,15 @@ class JobRun(Base):
     # The job run it retries from the step that one stopped at. No FK: retention takes the two
     # apart. NULL on every other run.
     retry_of: Mapped[uuid.UUID | None] = mapped_column(sa.Uuid, nullable=True)
+    # The job's parameters as this run was queued with them (#582): {name: {"type", "value"}},
+    # each at its default or at what the run was given, so an edit of the job changes the next
+    # run. NULL: the job had none.
+    parameters: Mapped[dict | None] = mapped_column(sa.JSON(none_as_null=True), nullable=True)
+    # What each step that has finished produced, by its index in `steps` as text, for the SQL
+    # steps after it to name (parameters.PIPELINE_FIELDS, SQL_FIELDS). Written by jobs.advance as
+    # a group ends, and never read from the steps' own runs afterwards, which retention may take.
+    # A retry begins with those of the steps it leaves out, copied from the run it retries.
+    outputs: Mapped[dict | None] = mapped_column(sa.JSON(none_as_null=True), nullable=True)
     scheduled_for: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
     queued_at: Mapped[datetime] = mapped_column(
         sa.DateTime(timezone=True),
@@ -210,3 +223,7 @@ class SqlStepRun(Base):
     # What the database reported for the last statement; NULL when it reports none.
     rows_affected: Mapped[int | None] = mapped_column(sa.BigInteger, nullable=True)
     error_message: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
+    # The value of each parameter its text names, as this attempt sent it (#582): {key: {"type",
+    # "value"}}, by the parameter's spelling (parameters.Reference.key). NULL: its text named none,
+    # or it ended before it had them.
+    parameters: Mapped[dict | None] = mapped_column(sa.JSON(none_as_null=True), nullable=True)

@@ -5,7 +5,7 @@ import logging
 import re
 import threading
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from datetime import date, datetime, time
 from decimal import Decimal
 from typing import Any
@@ -37,8 +37,9 @@ from ferryman.connectors.sqlserver import (
     open_connection,
     schema_access,
 )
-from ferryman.enums import DataLossKind, DeleteStrategy, SchemaChangeKind, TypeChangePolicy, WriteMode
+from ferryman.enums import DataLossKind, DeleteStrategy, ParameterType, SchemaChangeKind, TypeChangePolicy, WriteMode
 from ferryman.errors import PipelineConfigError
+from ferryman.parameters import Value, render
 from ferryman.records import Record
 
 log = logging.getLogger(__name__)
@@ -270,6 +271,27 @@ def _kept_name(column: str, taken: set[str], day: date | None = None) -> str:
 
 def _unique_index_name(table: str) -> str:
     return "dr_uk_" + hashlib.sha1(table.encode()).hexdigest()[:16]
+
+
+# How a SQL step's text reads a parameter (#582): the session context key run_sql set, as its
+# type. SESSION_CONTEXT answers a sql_variant, which converts only through its own type first.
+_PARAMETER_TYPES = {
+    ParameterType.TEXT: "nvarchar(4000)",
+    ParameterType.INTEGER: "bigint",
+    ParameterType.NUMBER: "decimal(38, 10)",
+    ParameterType.DATE: "date",
+    ParameterType.TIMESTAMP: "datetimeoffset",
+    ParameterType.BOOLEAN: "bit",
+}
+
+
+def _read_parameter(number: int, kind: ParameterType) -> str:
+    text = f"CAST(SESSION_CONTEXT(N'ferryman_p{number}') AS nvarchar(4000))"
+    return text if kind == ParameterType.TEXT else f"CAST({text} AS {_PARAMETER_TYPES[kind]})"
+
+
+def _null_parameter(kind: ParameterType) -> str:
+    return f"CAST(NULL AS {_PARAMETER_TYPES[kind]})"
 
 
 class AzureSqlDestination(BaseDestination):
@@ -1557,14 +1579,19 @@ class AzureSqlDestination(BaseDestination):
 
     runs_sql = True
 
-    def run_sql(self, sql: str) -> int | None:
+    def run_sql(self, sql: str, values: Mapping[str, Value] | None = None) -> int | None:
         # One batch, as the driver sends it (`GO` is a client's word, not T-SQL), in the
         # connection's transaction. Every result is read to its end: SQL Server reports an error
         # in a later statement only when its result is reached.
+        # A parameter is a key of this session's context, read where the text named it: its value
+        # is bound to sp_set_session_context, never put into the text.
+        text, held = render(sql, values, _read_parameter, _null_parameter)
         pyodbc = self._pyodbc()
         cur = self._cursor()
         try:
-            cur.execute(sql)
+            for number, value in enumerate(held):
+                cur.execute("EXEC sp_set_session_context @key = ?, @value = ?", f"ferryman_p{number}", value)
+            cur.execute(text)
             rows = cur.rowcount
             while cur.nextset():
                 rows = cur.rowcount

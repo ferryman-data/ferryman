@@ -23,8 +23,10 @@ import {
   heldSteps,
   jobRunActive,
   jobRunStatus,
+  parameterTypeName,
   progressText,
   recentText,
+  shownValue,
   stoppedSteps,
   usualDuration,
 } from '../lib/jobs'
@@ -234,6 +236,23 @@ function JobPage({ id }: { id: string | undefined }) {
               </li>
             ))}
           </ol>
+        )}
+        {job.parameters && job.parameters.length > 0 && (
+          <>
+            <h2 id={`${groupId}-parameters`} className="label">
+              Parameters
+            </h2>
+            <dl className="kv" aria-labelledby={`${groupId}-parameters`}>
+              {job.parameters.map((p) => (
+                <div key={p.name}>
+                  <dt className="mono">{p.name}</dt>
+                  <dd>
+                    {parameterTypeName(p.type)}, default <span className="mono">{shownValue(p.default)}</span>
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </>
         )}
         <h2 id={`${groupId}-schedule`} className="label">
           Schedule

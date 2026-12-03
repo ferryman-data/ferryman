@@ -9,6 +9,7 @@ from prometheus_client import Counter
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from ferryman import parameters
 from ferryman.connectors.base import close_quietly
 from ferryman.connectors.registry import ConnectorRegistry
 from ferryman.connectors.validation import validate_connector_config
@@ -20,6 +21,7 @@ from ferryman.errors import PipelineConfigError
 from ferryman.logs import log_context
 from ferryman.ops import Progress
 from ferryman.secrets import EnvSecretResolver, SecretResolver, resolve_connection
+from ferryman.utc import aware
 from ferryman.worker.heartbeat import ClaimHeartbeat, ClaimLost, time_limit
 from ferryman.worker.signals import ShutdownFlag
 
@@ -140,7 +142,22 @@ class SqlStepExecutor:
             return
         job_run = self._session.get(JobRun, run.job_run_id)
         # Copied out of the session: nothing below reads the control plane for what to run.
-        step = dict(job_run.steps[run.position]) if job_run is not None else {}
+        steps = [dict(s) for s in job_run.steps] if job_run is not None else []
+        position = run.position
+        step = steps[position] if job_run is not None else {}
+        named = (
+            {
+                "run": {
+                    "id": str(job_run.id),
+                    "scheduled_for": aware(job_run.scheduled_for),
+                    "started_at": aware(job_run.queued_at),
+                },
+                "custom": dict(job_run.parameters or {}),
+                "outputs": dict(job_run.outputs or {}),
+            }
+            if job_run is not None
+            else None
+        )
         tenant_id, connection_id = run.tenant_id, run.connection_id
         started = time_module.monotonic()
         if self._shutdown is not None and self._shutdown.is_set():
@@ -190,6 +207,11 @@ class SqlStepExecutor:
                 tenant_id=tenant_id,
             )
             validate_connector_config(destination, resolved)
+            # The parameters its text names (#582), worked out before anything is opened and kept
+            # on the attempt: what it ran with is what its page shows.
+            values = parameters.resolve(steps, position, **named) if named is not None else {}
+            if values:
+                self._keep(run_id, token, {key: value.stored() for key, value in values.items()})
             # Nothing of the control plane stays open while the statement runs, however long.
             self._session.rollback()
             destination.connect(resolved)
@@ -197,7 +219,7 @@ class SqlStepExecutor:
             # statement to stop, so none is sent.
             if heartbeat is not None and (heartbeat.lost or heartbeat.timed_out):
                 raise ClaimLost(run_id)
-            rows = destination.run_sql(statement)
+            rows = destination.run_sql(statement, values)
             self._record(run_id, token, status=RunStatus.SUCCEEDED, rows_affected=rows)
             outcome = "succeeded"
         except ClaimLost:
@@ -229,6 +251,17 @@ class SqlStepExecutor:
         except ClaimLost:
             return "claim_lost"
         return outcome
+
+    def _keep(self, run_id: uuid.UUID, token: uuid.UUID, values: dict) -> None:
+        kept = self._session.execute(
+            sa.update(SqlStepRun)
+            .where(*_owned(run_id, token))
+            .values(parameters=values)
+            .execution_options(synchronize_session=False)
+        )
+        self._session.commit()
+        if rows_changed(kept) != 1:
+            raise ClaimLost(run_id)
 
     def _record(self, run_id: uuid.UUID, token: uuid.UUID, **values) -> None:
         # Fenced on the token and RUNNING. A control plane that can't be reached is tried again:

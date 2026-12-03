@@ -7,7 +7,7 @@ from fastapi import HTTPException
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from ferryman import alerts, jobs
+from ferryman import alerts, jobs, parameters
 from ferryman.api.connection_access import usable_connections
 from ferryman.api.lookup import conflict, get_in_tenant
 from ferryman.api.paging import DEFAULT_LIMIT, page
@@ -169,6 +169,7 @@ def _serialize(db: Session, actor: Principal, rows, *, whole: bool = False) -> l
                 "schedule_config": row.schedule_config,
                 "status": row.status.value,
                 "steps": [_step(step, pipeline, name, places) for step, pipeline, name in steps[row.id]],
+                "parameters": row.parameters or [],
                 "last_run": (
                     {
                         "id": str(last.id),
@@ -297,7 +298,44 @@ def writes_sql(db: Session, tenant_id: uuid.UUID, job_id: uuid.UUID | None, step
     return False
 
 
-def _check_steps(db: Session, tenant_id: uuid.UUID, steps, job_id: uuid.UUID | None = None) -> None:
+def changes_parameters(db: Session, tenant_id: uuid.UUID, job_id: uuid.UUID | None, sent) -> bool:
+    # Whether a save defines the job's parameters anew (jobs:sql): a default is what every
+    # scheduled run sends, and a type how a step's database reads it. The list sent back as it is
+    # stored changes nothing. Read under the job's lock, as writes_sql.
+    stored: list = []
+    if job_id is not None:
+        row = db.get(Job, job_id)
+        stored = (row.parameters or []) if row is not None and row.tenant_id == tenant_id else []
+    return _stored_parameters(sent) != stored
+
+
+def _stored_parameters(sent) -> list[dict]:
+    return [{"name": p.name, "type": p.type.value, "default": p.default} for p in sent]
+
+
+def _check_parameters(steps: list[dict], stored: list | None, status_code: int = 400) -> None:
+    # Every parameter a SQL step names is one it can have: checked on a save, and again when a
+    # run is asked for, since a pipeline renamed since is a step of another name.
+    try:
+        parameters.check(steps, parameters.definitions(stored))
+    except parameters.ParameterProblem as exc:
+        raise HTTPException(status_code=status_code, detail=str(exc))
+
+
+def _as_kept(steps, pipelines: dict) -> list[dict]:
+    # The steps a request sends in the shape a job run keeps them (jobs.snapshot), as far as a
+    # parameter's check reads them.
+    return [
+        {"kind": _PIPELINE, "pipeline_name": pipelines[step.pipeline_id].name, "with_previous": step.with_previous}
+        if step.kind == _PIPELINE
+        else {"kind": _SQL, "name": step.name, "statement": step.statement, "with_previous": step.with_previous}
+        for step in steps
+    ]
+
+
+def _check_steps(
+    db: Session, tenant_id: uuid.UUID, steps, job_id: uuid.UUID | None = None, defined: list | None = None
+) -> None:
     if steps and steps[0].with_previous:
         raise HTTPException(status_code=400, detail="The first step has no step before it to run beside")
     pipeline_ids = [step.pipeline_id for step in steps if step.kind == _PIPELINE]
@@ -357,6 +395,7 @@ def _check_steps(db: Session, tenant_id: uuid.UUID, steps, job_id: uuid.UUID | N
                 detail=f"A SQL step can't run on '{connection.name}': "
                 f"{destination.display_name or destination.name} doesn't run SQL",
             )
+    _check_parameters(_as_kept(steps, pipelines), defined)
 
 
 def _write_steps(db: Session, job_id: uuid.UUID, steps) -> None:
@@ -403,7 +442,8 @@ def _commit(db: Session) -> None:
 def create_job(db: Session, actor: Principal, payload: JobCreate) -> dict:
     schedule_type = _schedule_type(payload.schedule_type)
     _check_schedule_config(schedule_type, payload.schedule_config)
-    _check_steps(db, actor.tenant_id, payload.steps)
+    defined = _stored_parameters(payload.parameters)
+    _check_steps(db, actor.tenant_id, payload.steps, defined=defined)
     row = Job(
         tenant_id=actor.tenant_id,
         name=payload.name,
@@ -411,6 +451,7 @@ def create_job(db: Session, actor: Principal, payload: JobCreate) -> dict:
         schedule_type=schedule_type,
         schedule_config=payload.schedule_config,
         status=JobStatus.ACTIVE,
+        parameters=defined or None,
     )
     db.add(row)
     with conflict(db, "A job with this name already exists"):
@@ -427,9 +468,14 @@ def update_job(db: Session, actor: Principal, job_id: uuid.UUID, payload: JobUpd
     schedule_type = _schedule_type(patch["schedule_type"]) if "schedule_type" in patch else row.schedule_type
     schedule_config = patch.get("schedule_config", row.schedule_config)
     _check_schedule_config(schedule_type, schedule_config, row.schedule_config)
+    defined = _stored_parameters(payload.parameters) if payload.parameters is not None else row.parameters
     if "steps" in patch:
-        _check_steps(db, actor.tenant_id, payload.steps, job_id=row.id)
+        _check_steps(db, actor.tenant_id, payload.steps, job_id=row.id, defined=defined)
         _write_steps(db, row.id, payload.steps)
+    elif "parameters" in patch:
+        # The steps stay: a parameter one of them names can't be taken away under it.
+        _check_parameters(jobs.snapshot(db, row.id), defined)
+    row.parameters = defined or None
     if schedule_type == ScheduleType.TIME_OF_DAY and (
         row.schedule_type != schedule_type or not same_schedule(schedule_config, row.schedule_config)
     ):
@@ -524,6 +570,7 @@ def _attempts(db: Session, runs: Sequence[JobRun]) -> tuple[dict, dict, dict]:
                 "completed_at": iso(s.completed_at),
                 "error_message": s.error_message,
                 "rows_affected": s.rows_affected,
+                "parameters": _values(s.parameters),
             }
         )
     return by_pipeline, by_position, latest
@@ -625,9 +672,30 @@ def _retry_problem(db: Session, run: JobRun, latest: dict | None = None) -> str 
     newest = (latest if latest is not None else _latest_runs(db, [run.job_id])).get(run.job_id)
     if newest is None or newest.id != run.id:
         return "The job has run since. Run it from a step instead."
-    if not _same_shape(run.steps, jobs.snapshot(db, run.job_id)):
+    steps = jobs.snapshot(db, run.job_id)
+    if not _same_shape(run.steps, steps):
         return "The job's steps have changed since this run. Run it from a step instead."
-    return None
+    # What its SQL steps name must still be there to give (#582): the same checks as a run asked
+    # for from a step, so a run said to be retryable is one a retry takes.
+    job = db.get(Job, run.job_id)
+    try:
+        parameters.check(steps, parameters.definitions(job.parameters if job is not None else None))
+    except parameters.ParameterProblem as exc:
+        return str(exc)
+    skipped, outputs = _taken_over(db, run)
+    return _skipped_source(steps, run.position, skipped, outputs)
+
+
+def _taken_over(db: Session, run: JobRun) -> tuple[set[int], dict]:
+    # What a retry takes from the run it retries: the steps it leaves out, and what they and the
+    # steps before them produced there.
+    skipped = _finished_beside(db, run.tenant_id, run)
+    outputs = {
+        index: produced
+        for index, produced in (run.outputs or {}).items()
+        if int(index) < run.position or int(index) in skipped
+    }
+    return skipped, outputs
 
 
 def _run_places(db: Session, tenant_id: uuid.UUID, runs: Sequence[JobRun]) -> dict:
@@ -647,6 +715,12 @@ def _retryable(db: Session, runs: Sequence[JobRun]) -> set[uuid.UUID]:
         return set()
     latest = _latest_runs(db, list({run.job_id for run in ended}))
     return {run.id for run in ended if _retry_problem(db, run, latest) is None}
+
+
+def _values(held: dict | None) -> list[dict] | None:
+    if held is None:
+        return None
+    return [{"name": name, "type": value["type"], "value": value["value"]} for name, value in held.items()]
 
 
 def _serialize_runs(db: Session, actor: Principal, runs: Sequence[JobRun]) -> list[dict]:
@@ -716,6 +790,7 @@ def _serialize_runs(db: Session, actor: Principal, runs: Sequence[JobRun]) -> li
                 "error_message": run.error_message,
                 "usable": all(usable.get(str(c), True) for c in through[run.id]),
                 "waiting_since": iso(run.waiting_since) if run.status == JobRunStatus.RUNNING else None,
+                "parameters": _values(run.parameters) or [],
                 "steps": steps,
             }
         )
@@ -768,15 +843,43 @@ def _start(db: Session, job: Job, **how) -> uuid.UUID:
     return run_id
 
 
-def trigger_run(db: Session, actor: Principal, job_id: uuid.UUID, from_step: int | None = None) -> dict:
+def _skipped_source(steps: list[dict], start: int, skipped: set[int], outputs: dict) -> str | None:
+    # Why a run that begins at `start` and leaves out `skipped` can't run: a SQL step it would run
+    # names a value of a step it would not, which has none to give (`outputs`: what a retry takes
+    # over from the run it retries). None when every value has a step to come from.
+    for index in range(start, len(steps)):
+        if index in skipped or steps[index]["kind"] != _SQL:
+            continue
+        for key, source in parameters.sources(steps, index).items():
+            if (source < start or source in skipped) and str(source) not in outputs:
+                return (
+                    f"Step {index + 1} ({parameters.step_label(steps[index])}) uses {{{{ {key} }}}}, a value of "
+                    f"step {source + 1} ({parameters.step_label(steps[source])}), which this run would not run. "
+                    f"Start at step {source + 1} or before it."
+                )
+    return None
+
+
+def _run_values(row: Job, given: dict | None) -> dict | None:
+    try:
+        return parameters.for_run(row.parameters, given)
+    except parameters.ParameterProblem as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+def trigger_run(
+    db: Session, actor: Principal, job_id: uuid.UUID, from_step: int | None = None, given: dict | None = None
+) -> dict:
     # Locked so two requests serialize; the one-running-run index is what holds against the
     # scheduler. A paused job still runs when asked, as a paused pipeline does.
     # from_step, from 1: the run begins there and the steps before it are not its own. Only a
     # step that starts a group: one beside another has no start of its own.
     row = _job(db, actor.tenant_id, job_id, lock=True)
     start = 0
+    steps = jobs.snapshot(db, row.id)
+    values = _run_values(row, given)
+    _check_parameters(steps, row.parameters, status_code=409)
     if from_step is not None:
-        steps = jobs.snapshot(db, row.id)
         start = from_step - 1
         if start >= len(steps):
             raise HTTPException(status_code=400, detail=f"The job has no step {from_step}")
@@ -785,7 +888,11 @@ def trigger_run(db: Session, actor: Principal, job_id: uuid.UUID, from_step: int
                 status_code=400,
                 detail=f"Step {from_step} runs beside the step before it. Start from the first of them.",
             )
-    return get_run(db, actor, _start(db, row, start=start))
+        # The steps before it produce nothing in this run, so nothing after may name their values.
+        problem = _skipped_source(steps, start, set(), {})
+        if problem is not None:
+            raise HTTPException(status_code=409, detail=problem)
+    return get_run(db, actor, _start(db, row, start=start, parameters=values))
 
 
 def job_of_run(db: Session, tenant_id: uuid.UUID, run_id: uuid.UUID) -> uuid.UUID:
@@ -801,10 +908,27 @@ def retry_run(db: Session, actor: Principal, run_id: uuid.UUID) -> dict:
     problem = _retry_problem(db, run)
     if problem is not None:
         raise HTTPException(status_code=409, detail=problem)
+    # The retry has the values the run it retries had (#582): what the steps it leaves out
+    # produced there, and each parameter the job still defines with that type, at that run's value.
+    skipped, outputs = _taken_over(db, run)
+    defined = parameters.definitions(row.parameters)
+    had = {
+        name: value["value"]
+        for name, value in (run.parameters or {}).items()
+        if name in defined and defined[name].value == value["type"]
+    }
     return get_run(
         db,
         actor,
-        _start(db, row, start=run.position, skipped=_finished_beside(db, actor.tenant_id, run), retry_of=run.id),
+        _start(
+            db,
+            row,
+            start=run.position,
+            skipped=skipped,
+            retry_of=run.id,
+            parameters=_run_values(row, had),
+            outputs=outputs,
+        ),
     )
 
 

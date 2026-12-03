@@ -5,7 +5,11 @@ import {
   groupOf,
   heldSteps,
   jobProblem,
+  namedValues,
   firstRunStep,
+  givenValues,
+  parametersProblem,
+  parameterValue,
   progressText,
   retryText,
   stepBody,
@@ -228,5 +232,123 @@ describe('heldSteps', () => {
     expect(heldSteps({ steps })).toEqual(['a', 'c'])
     // Disabled, a step still fails the run.
     expect(stoppedSteps({ steps })).toEqual(['d'])
+  })
+})
+
+describe("a job's parameters", () => {
+  const day = { name: 'day', type: 'DATE', default: '2026-01-31' }
+
+  it('asks for a name the API would take, once', () => {
+    expect(parametersProblem([day])).toBeNull()
+    expect(parametersProblem([{ ...day, name: '' }])).toBe('Give parameter 1 a name.')
+    expect(parametersProblem([day, { ...day, name: 'Day' }])).toMatch(/^Name parameter 2 in lowercase/)
+    expect(parametersProblem([day, { ...day, name: 'a'.repeat(64) }])).toMatch(/^Name parameter 2/)
+    expect(parametersProblem([day, day])).toBe('Two parameters are named day.')
+  })
+
+  it('refuses a default past the limit, counted in bytes', () => {
+    expect(parametersProblem([{ name: 'note', type: 'TEXT', default: 'a'.repeat(256) }])).toBeNull()
+    expect(parametersProblem([{ name: 'note', type: 'TEXT', default: 'é'.repeat(129) }])).toBe(
+      'Give note a value of at most 256 bytes.',
+    )
+  })
+
+  it("is part of the form's one check, after the steps", () => {
+    const steps = [{ kind: 'PIPELINE' as const, pipeline_id: 'p1' }]
+    expect(jobProblem('nightly', steps, [{ ...day, name: '' }])).toBe('Give parameter 1 a name.')
+    expect(jobProblem('nightly', [], [{ ...day, name: '' }])).toBe('Add at least one step.')
+  })
+
+  it('gives a run only the values that differ from the defaults, an empty box as NULL', () => {
+    const limit = { name: 'limit', type: 'INTEGER', default: null }
+    expect(givenValues([day, limit], { day: '2026-01-31', limit: '' })).toBeUndefined()
+    expect(givenValues([day, limit], { day: '2026-02-01', limit: ' ' })).toEqual({ day: '2026-02-01' })
+    expect(givenValues([day, limit], { day: '', limit: '5' })).toEqual({ day: null, limit: '5' })
+  })
+
+  it('leaves a blank text default as it is while its box is untouched', () => {
+    const blank = { name: 'tag', type: 'TEXT', default: ' ' }
+    expect(givenValues([blank], { tag: ' ' })).toBeUndefined()
+    expect(givenValues([blank], { tag: '' })).toEqual({ tag: null })
+    expect(parameterValue('', '')).toBe('')
+    expect(parameterValue('', null)).toBeNull()
+  })
+
+  it('gives a run the value of a parameter named __proto__', () => {
+    const proto = { name: '__proto__', type: 'TEXT', default: null }
+    const texts = Object.fromEntries([['__proto__', 'x']])
+    const given = givenValues([proto], texts)
+    expect(JSON.stringify(given)).toBe('{"__proto__":"x"}')
+  })
+})
+
+describe('what a SQL step can name', () => {
+  const steps = [
+    { kind: 'PIPELINE', name: 'orders' },
+    { kind: 'SQL', name: 'refresh' },
+    { kind: 'SQL', name: 'report', with_previous: true },
+    { kind: 'SQL', name: 'log' },
+  ]
+
+  it("lists the run's values, the job's parameters and each step that finishes first, as typed", () => {
+    const groups = namedValues(steps, 3, [{ name: 'day', type: 'DATE' }])
+    expect(groups.map((g) => g.heading)).toEqual([
+      'This run',
+      "The job's parameters",
+      'Step 1: orders (pipeline)',
+      'Step 2: refresh (SQL)',
+      'Step 3: report (SQL)',
+    ])
+    expect(groups[0].values.map((v) => v.reference)).toEqual([
+      '{{ run.id }}',
+      '{{ run.scheduled_for }}',
+      '{{ run.started_at }}',
+    ])
+    expect(groups[1].values).toEqual([
+      { reference: '{{ params.day }}', type: 'DATE', what: expect.any(String) },
+    ])
+    expect(groups[2].values).toHaveLength(9)
+    expect(groups[2].values[1]).toMatchObject({
+      reference: '{{ steps["orders"].rows_written }}',
+      type: 'INTEGER',
+    })
+    expect(groups[3].values.map((v) => v.reference)).toContain('{{ steps["refresh"].rows_affected }}')
+  })
+
+  it('never offers a step it runs beside, and says so of a first step', () => {
+    expect(namedValues(steps, 2, []).map((g) => g.heading)).toEqual([
+      'This run',
+      "The job's parameters",
+      'Step 1: orders (pipeline)',
+    ])
+    const first = namedValues([{ kind: 'SQL', name: 'only' }], 0, [])
+    expect(first[1].none).toMatch(/None yet/)
+    expect(first[2]).toMatchObject({ heading: 'Earlier steps', values: [] })
+  })
+
+  it('offers no value of a step whose name a reference could not hold', () => {
+    const named = [
+      { kind: 'PIPELINE', name: 'say "hi"' },
+      { kind: 'SQL', name: 'a }} b' },
+      { kind: 'SQL', name: 'last' },
+    ]
+    const groups = namedValues(named, 2, [])
+    expect(groups[2]).toMatchObject({ values: [], none: expect.stringMatching(/Rename the pipeline/) })
+    expect(groups[3]).toMatchObject({ values: [], none: expect.stringMatching(/Rename the step/) })
+  })
+
+  it('offers no value of a step that shares its name, or has none yet', () => {
+    const twice = [
+      { kind: 'SQL', name: 'a' },
+      { kind: 'SQL', name: 'a' },
+      { kind: 'SQL', name: '' },
+      { kind: 'SQL', name: 'z' },
+    ]
+    const groups = namedValues(twice, 3, [])
+    expect(groups[2]).toMatchObject({
+      values: [],
+      none: expect.stringMatching(/Another step has the same name/),
+    })
+    expect(groups[4]).toMatchObject({ heading: 'Step 3: not named yet (SQL)', values: [] })
   })
 })

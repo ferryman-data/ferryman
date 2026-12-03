@@ -543,6 +543,7 @@ class RunExecutor:
             staged_at=datetime.now(timezone.utc),
             records_extracted=records_extracted,
             source_stats=stats if isinstance(stats, dict) and stats else None,
+            read_from=read.cursor_value if isinstance(read, IncrementalRead) else None,
         )
         if pipeline.read_strategy in CHANGE_READS or not isinstance(read, IncrementalRead):
             return

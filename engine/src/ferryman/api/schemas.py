@@ -3,10 +3,22 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, Field, StringConstraints, TypeAdapter, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    Field,
+    StrictBool,
+    StrictFloat,
+    StrictInt,
+    StrictStr,
+    StringConstraints,
+    TypeAdapter,
+    model_validator,
+)
 
 from ferryman.db.models.pipeline import DEFAULT_MAX_RETRIES, DEFAULT_RETRY_DELAY_SECONDS
-from ferryman.enums import DataLossKind, Theme, UnverifiedKey
+from ferryman.enums import DataLossKind, ParameterType, Theme, UnverifiedKey
+from ferryman.parameters import MAX_PARAMETERS, NAME_PATTERN, canonical
 
 # An email is stored and looked up trimmed and lowercase, so Bob@Example.com and
 # bob@example.com are one user (users.email is unique only exactly).
@@ -1092,6 +1104,36 @@ class JobStepIn(BaseModel):
 
 JobSteps = Annotated[list[JobStepIn], Field(min_length=1, max_length=MAX_JOB_STEPS)]
 
+# A job's parameters (#582). A value is sent as JSON's own or as its text, and kept as its one
+# text (parameters.canonical).
+ParameterName = Annotated[str, Field(pattern=NAME_PATTERN)]
+ParameterValue = StrictBool | StrictInt | StrictFloat | Annotated[StrictStr, Field(max_length=1000)] | None
+
+
+class JobParameterIn(BaseModel):
+    name: ParameterName
+    type: ParameterType
+    # What a run has when it is given no other value; null is SQL's NULL.
+    default: ParameterValue = None
+
+    @model_validator(mode="after")
+    def _of_its_type(self):
+        try:
+            self.default = canonical(self.type, self.default)
+        except ValueError as exc:
+            raise ValueError(f"the default of {self.name} {exc}") from None
+        return self
+
+
+def _distinct_names(given: list[JobParameterIn]) -> list[JobParameterIn]:
+    names = [p.name for p in given]
+    if len(set(names)) != len(names):
+        raise ValueError("two parameters have one name")
+    return given
+
+
+JobParameters = Annotated[list[JobParameterIn], Field(max_length=MAX_PARAMETERS), AfterValidator(_distinct_names)]
+
 
 class JobCreate(BaseModel):
     name: Name
@@ -1099,20 +1141,25 @@ class JobCreate(BaseModel):
     schedule_type: str = "MANUAL"
     schedule_config: dict | None = None
     steps: JobSteps
+    parameters: JobParameters = []
 
 
 class JobUpdate(BaseModel):
-    # Every field optional, as PipelineUpdate. `steps`, when sent, is the whole new list.
+    # Every field optional, as PipelineUpdate. `steps` and `parameters`, when sent, are each the
+    # whole new list.
     name: Name | None = None
     description: Description | None = None
     schedule_type: str | None = None
     schedule_config: dict | None = None
     steps: JobSteps | None = None
+    parameters: JobParameters | None = None
 
     @model_validator(mode="after")
     def _no_null_for_required_fields(self):
         nulled = sorted(
-            f for f in self.model_fields_set & {"name", "schedule_type", "steps"} if getattr(self, f) is None
+            f
+            for f in self.model_fields_set & {"name", "schedule_type", "steps", "parameters"}
+            if getattr(self, f) is None
         )
         if nulled:
             raise ValueError(f"cannot be null: {', '.join(nulled)}")
@@ -1142,6 +1189,21 @@ class JobStepOut(BaseModel):
     retry_delay_seconds: int | None = None
 
 
+class JobParameterOut(BaseModel):
+    name: str
+    type: str
+    default: str | None = None
+
+
+class JobParameterValueOut(BaseModel):
+    # A parameter at the value a run, or one attempt at a SQL step, had: `name` is the job's own
+    # name for a run's, and the parameter as the step's text spells it for an attempt's
+    # (params.day, steps["Load orders"].rows_written). `value` is its text; null is NULL.
+    name: str
+    type: str
+    value: str | None = None
+
+
 class JobLastRunOut(BaseModel):
     id: str
     status: str
@@ -1167,6 +1229,8 @@ class JobOut(BaseModel):
     schedule_config: dict | None
     status: str
     steps: list[JobStepOut]
+    # The parameters its SQL steps may name as {{ params.name }}, each with its default.
+    parameters: list[JobParameterOut] = []
     last_run: JobLastRunOut | None = None
     # When its schedule next queues a run; null for a manual, paused or held job, and while one is
     # going.
@@ -1201,6 +1265,9 @@ class JobStepAttemptOut(BaseModel):
     rows_affected: int | None = None
     rows_read: int | None = None
     rows_written: int | None = None
+    # A SQL step's: the value of each parameter its text names, as this attempt sent it; null when
+    # it names none, or ended before it had them.
+    parameters: list[JobParameterValueOut] | None = None
 
 
 class JobRunStepOut(JobStepOut):
@@ -1242,12 +1309,16 @@ class JobRunOut(BaseModel):
     # Since when it has waited on something only a person can end (a step's waiting_on says
     # what); null when it waits on nothing.
     waiting_since: str | None = None
+    # The job's parameters at the values this run was queued with.
+    parameters: list[JobParameterValueOut] = []
     steps: list[JobRunStepOut]
 
 
 class JobRunStart(BaseModel):
     # The step to begin at, from 1; the first step when left out.
     from_step: int | None = Field(default=None, ge=1, le=MAX_JOB_STEPS)
+    # Values for the job's parameters, by name, in place of their defaults for this run alone.
+    parameters: dict[ParameterName, ParameterValue] | None = Field(default=None, max_length=MAX_PARAMETERS)
 
 
 class JobRunPage(BaseModel):

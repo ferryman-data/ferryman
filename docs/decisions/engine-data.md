@@ -680,6 +680,11 @@ The design is `docs/superpowers/specs/2026-10-28-delta-destination-design.md`; w
 - **Not measured:** that it is faster. Rows are still staged by one thread, so the gain is whatever share of a run is waiting on Cosmos DB, which needs a real container to measure.
 - **Verified:** on the emulator, with the SDK's own clients: a first read by feed range and its token, a token saved for the whole container read on, and two readers at once on clients of their own each keeping its place (given the same place, since the emulator has one range). On the fake: several ranges, the reader limit, a key's order, one failing range, the catch-up count. `_spans` is tested against a token the SDK's own classes build. **Not run:** a real account, a container with several ranges on the service, a split or a merge (the SDK's handling was read, in 4.17.1, never run), throttling with several readers.
 
+## Cosmos DB has run against a real account (2026-12-02)
+
+- **What ran:** the maintainer ran `FULL_LOAD` and `CDC` (the change feed) against an Azure Cosmos DB account, from a local stack, and reported both working. This ends "Not run: a real Azure account" in the three sections above.
+- **Not reported, so still open:** how many physical partitions the container had, a split or a merge, throttling (429) on a feed page, a cloud credential's token on the feed, a multi-region account, `INCREMENTAL`, and the request-unit and speed measurements those sections list as not measured.
+
 ## Blob Storage folders are listed a level at a time (2026-11-10)
 
 - **Why:** the user, with large containers on Blob Storage and ADLS Gen2 accounts: the wizard's folder list was cut off. `list_streams` read the container's first 50,000 blob names, flat, and derived the folders from them, so a container with more files showed only the folders its first 50,000 names reached, and took that many names to show anything.
