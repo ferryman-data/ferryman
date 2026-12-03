@@ -1,0 +1,36 @@
+{{- if .Values.seed.existingSecret }}
+# The first users, once, after the install's migration. The script never changes an account
+# that exists, so it can't reset a password.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "ferryman.fullname" . }}-seed
+  labels:
+    {{- include "ferryman.labels" . | nindent 4 }}
+    app.kubernetes.io/component: seed
+  annotations:
+    helm.sh/hook: post-install
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  backoffLimit: 2
+  template:
+    metadata:
+      labels:
+        {{- include "ferryman.labels" . | nindent 8 }}
+        app.kubernetes.io/component: seed
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      containers:
+        - name: seed
+          image: {{ include "ferryman.image" (dict "root" . "image" "api") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: [python, scripts/seed.py]
+          envFrom:
+            - secretRef:
+                name: {{ .Values.seed.existingSecret }}
+          env:
+            {{- include "ferryman.engineEnv" . | nindent 12 }}
+          securityContext:
+            {{- include "ferryman.containerSecurity" 10001 | nindent 12 }}
+{{- end }}

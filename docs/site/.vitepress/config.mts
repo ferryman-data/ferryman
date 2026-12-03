@@ -33,7 +33,7 @@ export default defineConfig({
       // A copied example names the release this guide was built from. The pages say X.Y.Z, as
       // .env.example does, so they read right on GitHub and the version is still written nowhere.
       md.core.ruler.before('normalize', 'release-version', (state) => {
-        state.src = state.src.replace(/(FERRYMAN_VERSION=|ferryman-api:)X\.Y\.Z/g, `$1${version}`)
+        state.src = state.src.replace(/(FERRYMAN_VERSION=|ferryman-api:|charts\/ferryman --version )X\.Y\.Z/g, `$1${version}`)
       })
       for (const rule of ['html_inline', 'html_block'] as const) {
         const render = md.renderer.rules[rule]!

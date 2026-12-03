@@ -1,0 +1,41 @@
+# More than one is safe: the database prevents duplicate runs and duplicate alerts.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "ferryman.fullname" . }}-scheduler
+  labels:
+    {{- include "ferryman.labels" . | nindent 4 }}
+    app.kubernetes.io/component: scheduler
+spec:
+  replicas: {{ .Values.scheduler.replicas }}
+  selector:
+    matchLabels:
+      {{- include "ferryman.selector" (dict "root" . "component" "scheduler") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "ferryman.labels" . | nindent 8 }}
+        app.kubernetes.io/component: scheduler
+      annotations:
+        {{- include "ferryman.podAnnotations" . | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: scheduler
+          image: {{ include "ferryman.image" (dict "root" . "image" "scheduler") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          envFrom:
+            - configMapRef:
+                name: {{ include "ferryman.fullname" . }}
+          env:
+            {{- include "ferryman.engineEnv" . | nindent 12 }}
+          ports:
+            - name: ops
+              containerPort: 9110
+          {{- include "ferryman.probes" (dict "port" "ops") | nindent 10 }}
+          securityContext:
+            {{- include "ferryman.containerSecurity" 10001 | nindent 12 }}
+          {{- with .Values.scheduler.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}

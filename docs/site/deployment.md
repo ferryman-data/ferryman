@@ -1,6 +1,6 @@
 # Deployment
 
-Ferryman ships as four images, published for each release: three engine images and the web image. This page covers how to run them. On one machine, you can use the ready compose file, [`docker-compose.release.yml`](#one-machine-with-docker-compose), which runs them with a Postgres of its own. Anywhere else, you put the pieces together yourself. `docker-compose.yml` is a development stack with public credentials. Never deploy it.
+Ferryman ships as four images, published for each release: three engine images and the web image. This page covers how to run them. On one machine, you can use the ready compose file, [`docker-compose.release.yml`](#one-machine-with-docker-compose), which runs them with a Postgres of its own. On Kubernetes, you can use the [Helm chart](#kubernetes-with-helm), which runs them on a Postgres you provide. Anywhere else, you put the pieces together yourself. `docker-compose.yml` is a development stack with public credentials. Never deploy it.
 
 ## What to run
 
@@ -79,14 +79,90 @@ You still need to take care of the following yourself:
 - **More workers.** Run `docker compose -f docker-compose.release.yml up -d --scale worker=3`.
 - **Upgrading.** Read the release's **⚠ BREAKING CHANGES**, change `FERRYMAN_VERSION`, and run `up -d` again. The migration runs first, and the rest start only when it has finished.
 
+## Kubernetes, with Helm
+
+Each release publishes a Helm chart beside the images, as `oci://ghcr.io/ferryman-data/charts/ferryman`. The chart's version is the release's, and it runs the four images of that release. It follows the [steps](#steps) above: it runs the migration, then the API with the web image, the scheduler and the workers. It needs Helm 3.8 or later.
+
+The chart doesn't include Postgres and never creates a secret. Before you install it, you need two things:
+
+- **A Postgres 16** that the cluster can reach, with an empty database for Ferryman.
+- **A Secret** in the namespace you install into, holding the values below. [The compose section](#one-machine-with-docker-compose) says how to generate the two keys.
+
+```bash
+kubectl create secret generic ferryman \
+  --from-literal=FERRYMAN_DB_URL='postgresql://user:password@host:5432/ferryman' \
+  --from-literal=FERRYMAN_SECRET_KEY='...' \
+  --from-literal=FERRYMAN_API_SESSION_SECRET='...'
+```
+
+| Key | Read by | What it is |
+|---|---|---|
+| `FERRYMAN_DB_URL` | Every process | The control-plane database. |
+| `FERRYMAN_SECRET_KEY` | Every process | The Fernet key that encrypts stored connection passwords. Keep a copy somewhere else. |
+| `FERRYMAN_API_SESSION_SECRET` | The API | Signs sessions. |
+| `FERRYMAN_OIDC_CLIENT_SECRET` | The API | Optional. The client secret for [single sign-on](#single-sign-on). |
+
+For the first start, put the sign-in of the first admin in a second Secret. After the migration, the chart uses it once to create one organization and its admin. To create a member as well, add `FERRYMAN_SEED_MEMBER_EMAIL` and `FERRYMAN_SEED_MEMBER_PASSWORD`, both or neither.
+
+```bash
+kubectl create secret generic ferryman-seed \
+  --from-literal=FERRYMAN_SEED_EMAIL='admin@example.com' \
+  --from-literal=FERRYMAN_SEED_PASSWORD='...'
+```
+
+Then write a `values.yaml` and install the chart:
+
+```yaml
+existingSecret: ferryman
+seed:
+  existingSecret: ferryman-seed
+config:
+  FERRYMAN_PUBLIC_URL: https://ferryman.example.com
+worker:
+  replicas: 2
+```
+
+```bash
+helm install ferryman oci://ghcr.io/ferryman-data/charts/ferryman --version X.Y.Z -f values.yaml
+```
+
+The install waits for the migration before it starts anything else. To see which accounts the seed created, run `kubectl logs job/ferryman-seed`. Once you can sign in, delete the `ferryman-seed` Secret and take `seed` out of your values. The seed runs only on the install and never changes an account that already exists.
+
+| Value | Default | What to set |
+|---|---|---|
+| `existingSecret` | none | Required. The name of the Secret above. |
+| `seed.existingSecret` | none | The name of the Secret with the first users. Leave it empty to create them yourself, as [step 4](#steps) describes. |
+| `config` | `{}` | Every [setting](./configuration.md) that isn't a secret, as `FERRYMAN_*` names. The chart gives them to the API, the workers and the scheduler alike, so a setting that two processes must agree on is written once. Quote numbers and booleans. |
+| `extraEnv` | `[]` | More environment variables for every engine process, in the form of a container's `env`. Use it for a value that comes from another Secret. |
+| `image.tag` | the chart's version | The release to run. Leave it empty, so the chart and the images stay one version. |
+| `image.registry` | `ghcr.io/ferryman-data` | Where the four images are pulled from, for a cluster that pulls through a mirror. |
+| `api.replicas`, `worker.replicas`, `scheduler.replicas` | `1` | How many of each to run. |
+| `api.trustedProxies` | `[]` | The addresses or ranges of the proxies in front of the web port. See below. |
+| `worker.terminationGracePeriodSeconds` | `120` | How long a stopping worker has to finish a merge before it is killed. |
+| `api.resources`, `api.web.resources`, `worker.resources`, `scheduler.resources`, `migrate.resources` | none | Each container's requests and limits. |
+| `service.type`, `service.port` | `ClusterIP`, `80` | The Service in front of the web container. |
+| `ingress.enabled`, `ingress.host`, `ingress.className`, `ingress.annotations`, `ingress.tlsSecretName` | off | An Ingress for the Service. |
+| `podAnnotations` | `{}` | Annotations for every pod, such as the ones your metrics scraper reads. |
+
+You still need to take care of the following yourself:
+
+- **TLS and the way in.** The chart makes one Service, for the web container on port 80. The session cookie is `Secure`, so whatever reaches that Service has to terminate TLS: the chart's optional Ingress with your controller and certificate, or a gateway or load balancer of your own.
+- **Trusted proxies.** The web container runs in the API's pod and reaches the API on `127.0.0.1`, which the API always trusts. Your ingress controller is one more proxy in front. List its pods' addresses, or the range they come from, in `api.trustedProxies`. Without it, the API sees every client as the ingress controller, and they all share one sign-in limit. Never list the whole pod range of the cluster: any pod could then claim to speak for any client.
+- **Backups.** The chart keeps nothing in the cluster. Back up the database and keep a copy of `FERRYMAN_SECRET_KEY`, as [Backup and restore](./backup.md) describes.
+- **Metrics.** Every engine container serves [metrics](#metrics) on the port named `ops` (9110). No Service exposes it. Scrape the pods directly.
+- **Upgrading.** Read the release's **⚠ BREAKING CHANGES**, then run `helm upgrade ferryman oci://ghcr.io/ferryman-data/charts/ferryman --version X.Y.Z -f values.yaml` with the new version. The migration runs first, while the old processes keep running, and the new ones start only when it has finished. If the migration fails, the upgrade stops and `kubectl logs job/ferryman-migrate` says why.
+
+The probes are the ones under [Health probes](#health-probes). A changed `config` value restarts the processes on the next `helm upgrade`. A changed Secret doesn't: restart them with `kubectl rollout restart deployment -l app.kubernetes.io/instance=ferryman`.
+
 ## Releases and versions
 
 Ferryman has one version for everything: the engine, the API, the web app and the images. It follows [semantic versioning](https://semver.org), tagged `vX.Y.Z`. Before 1.0, a minor release (the middle number, as in 0.**2**.0) may need you to act when you upgrade.
 
 - **Images.** Each release publishes `ghcr.io/ferryman-data/ferryman-api`, `-worker`, `-scheduler` and `-web`. Each is tagged `X.Y.Z`, `X.Y` (which follows the latest patch) and `latest` (the newest release). `X.Y` and `latest` move only once all four images of a release are published, so they always name one version. Each image is built for `linux/amd64` and `linux/arm64` (AWS Graviton, Apple Silicon) under one name, and Docker pulls the one for its machine. Pin `X.Y.Z` or `X.Y` in a deployment. Each release's page on GitHub lists its four images with their digests and the commands that pull them. Run the same version of all four. The API reports its version in `/api/openapi.json` (`info.version`).
+- **Helm chart.** Each release publishes `oci://ghcr.io/ferryman-data/charts/ferryman` with the release's version, once its four images are published. See [Kubernetes, with Helm](#kubernetes-with-helm).
 - **Release notes.** You can read them in the [GitHub Releases](https://github.com/ferryman-data/ferryman/releases) and the [changelog](./changelog.md). They are written from the commits since the last release. Read **⚠ BREAKING CHANGES** before upgrading. It lists the migrations, the new or changed `FERRYMAN_*` settings and the pipeline behavior changes that need you to act.
 - **Upgrading.** Run `alembic upgrade head` from the new API image first (see [What to run](#what-to-run)). Then replace the API, scheduler, workers and web.
-- **Cutting a release** (maintainers). Every merge to `master` updates one open release pull request with the next version and its notes. Merge it when you want to release. That tags the release and publishes the images. Commits must follow [conventional commits](https://www.conventionalcommits.org), because `feat` and `fix` decide the next version. Pull request titles must not follow them. A merge commit carries the pull request's title, so a typed title would list the change twice.
+- **Cutting a release** (maintainers). Every merge to `master` updates one open release pull request with the next version and its notes. Merge it when you want to release. That tags the release and publishes the images and the chart. Commits must follow [conventional commits](https://www.conventionalcommits.org), because `feat` and `fix` decide the next version. Pull request titles must not follow them. A merge commit carries the pull request's title, so a typed title would list the change twice.
 
 ## Serving the web app
 
@@ -97,7 +173,7 @@ Build the production image from `web/` with `docker build --target web -t ferrym
 
 The SPA and the API share one origin through this proxy, and no CORS is configured, so people must reach the UI through it. Terminate TLS in front of the image, because the session cookie is `Secure` by default. If you use your own proxy instead, give it the same two rules. Never proxy bare paths such as `/pipelines` to the API, because that would shadow the SPA's own pages.
 
-The image sends `X-Forwarded-For`, so set `FERRYMAN_TRUSTED_PROXIES` on the API to the web container's address (and to every proxy in front of it). Otherwise the API sees every client as the web container. The development compose stack (`docker-compose.yml`) gives the web container a fixed address (`10.211.88.10`) for this, and the release one `10.211.89.10`.
+The image sends `X-Forwarded-For`, so set `FERRYMAN_TRUSTED_PROXIES` on the API to the web container's address (and to every proxy in front of it). Otherwise the API sees every client as the web container. The development compose stack (`docker-compose.yml`) gives the web container a fixed address (`10.211.88.10`) for this, and the release one `10.211.89.10`. The Helm chart runs the web container in the API's pod, where its address is `127.0.0.1`.
 
 You can put a login proxy in front (HTTP Basic auth, or an SSO proxy that forwards its own `Authorization` header). The API reads only `Bearer drk_…` as an API key and ignores any other `Authorization` header. The header carries API keys, so redact `Authorization` in any proxy or APM that logs request headers. Ferryman never logs it.
 
@@ -154,7 +230,7 @@ Every engine process answers two probes. Both return `200` or `503`, and neither
 - Liveness can't see a stuck run. A run that hangs inside a source or destination call keeps its heartbeat beating. The run's time limit is what ends it.
 - The API's probes are on its public port, so you can reach `/api/livez` and `/api/readyz` through the web image. They reveal only whether the API can reach its database. Don't expose the ops port.
 
-On Kubernetes, point `livenessProbe` and `readinessProbe` at these paths. The liveness window is already ten minutes (the stale-claim threshold), so a short probe period with a `failureThreshold` of 3 is enough. Give the readiness probe a `timeoutSeconds` of at least 5, because the database check waits up to 3 seconds to connect before it answers 503. The images also define a Docker `HEALTHCHECK` on `/livez`.
+On Kubernetes, point `livenessProbe` and `readinessProbe` at these paths. The [Helm chart](#kubernetes-with-helm) already does. The liveness window is already ten minutes (the stale-claim threshold), so a short probe period with a `failureThreshold` of 3 is enough. Give the readiness probe a `timeoutSeconds` of at least 5, because the database check waits up to 3 seconds to connect before it answers 503. The images also define a Docker `HEALTHCHECK` on `/livez`.
 
 ## Metrics
 

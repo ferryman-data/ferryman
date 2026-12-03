@@ -32,7 +32,7 @@ Only the newest release gets security fixes. Ferryman is pre-1.0 and releases of
 
 ## What counts
 
-In scope: the code in this repository and the four published images (`ghcr.io/ferryman-data/ferryman-api`, `-worker`, `-scheduler` and `-web`). For example:
+In scope: the code in this repository and the four published images (`ghcr.io/ferryman-data/ferryman-api`, `-worker`, `-scheduler` and `-web`) and the Helm chart (`ghcr.io/ferryman-data/charts/ferryman`). For example:
 
 - using a connection your teams may not use;
 - doing what your role or API key has no permission for;

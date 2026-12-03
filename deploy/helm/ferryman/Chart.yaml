@@ -1,0 +1,12 @@
+apiVersion: v2
+name: ferryman
+description: Ferryman moves tables between databases on a schedule.
+type: application
+home: https://docs.ferrymandata.dev/
+sources:
+  - https://github.com/ferryman-data/ferryman
+# Placeholders. The product has one version, in engine/pyproject.toml: the release workflow
+# stamps it on both lines when it packages the chart, so a chart pulled from the registry
+# runs the images of its own release. Never write a version here.
+version: 0.0.0
+appVersion: "0.0.0"
