@@ -390,7 +390,12 @@ function TreeNode({
           {meta}
         </button>
       </div>
-      {expanded && <ul className="tree">{children}</ul>}
+      {/* Grows open as an opened row does (index.css .tree-open). */}
+      {expanded && (
+        <div className="tree-open">
+          <ul className="tree">{children}</ul>
+        </div>
+      )}
     </li>
   )
 }

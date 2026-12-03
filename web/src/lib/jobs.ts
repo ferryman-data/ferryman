@@ -32,6 +32,10 @@ export function stepStatusLabel(status: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1)
 }
 
+// The tag naming a step's kind, wherever a step is listed: a hue per kind, neither a status
+// color nor the accent.
+export const STEP_KIND_TAG = { PIPELINE: 'tag word tone-blue', SQL: 'tag word tone-violet' } as const
+
 // A step's badge, in a job run's flow and its list of steps alike: Waiting while only a person
 // can start it (`waiting_on`), whatever its status says, else its status.
 export function stepPill(step: { status: string; waiting_on?: string | null }): {

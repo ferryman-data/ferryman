@@ -67,6 +67,9 @@ export function themeChoice(): ThemeChoice | null {
 // made, and storing it at load would have kept it after the system's setting changed.
 export function showTheme(theme: Theme): void {
   document.documentElement.setAttribute('data-theme', theme)
+  // The browser's own bar is the top bar's color, which is the theme's card (--surface).
+  const surface = getComputedStyle(document.documentElement).getPropertyValue('--surface').trim()
+  if (surface) document.querySelector('meta[name="theme-color"]')?.setAttribute('content', surface)
 }
 
 const listeners = new Set<() => void>()

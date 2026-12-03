@@ -19,6 +19,7 @@ import { loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
 import {
   besideText,
+  STEP_KIND_TAG,
   firstRunStep,
   heldSteps,
   jobRunActive,
@@ -204,7 +205,7 @@ function JobPage({ id }: { id: string | undefined }) {
                   <div className="job-step-head">
                     {step.kind === 'PIPELINE' ? (
                       <>
-                        <span className="tag word">Pipeline</span>
+                        <span className={STEP_KIND_TAG.PIPELINE}>Pipeline</span>
                         <Link to={`/pipelines/${step.pipeline_id}`} className="link">
                           {step.pipeline_name}
                         </Link>
@@ -219,7 +220,7 @@ function JobPage({ id }: { id: string | undefined }) {
                       </>
                     ) : (
                       <>
-                        <span className="tag word">SQL</span>
+                        <span className={STEP_KIND_TAG.SQL}>SQL</span>
                         <span>{step.name}</span>
                         <span className="muted small">
                           on {step.connection_name} ·{' '}

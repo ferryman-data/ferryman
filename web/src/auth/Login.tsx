@@ -3,13 +3,15 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { api, ssoStartUrl, type SignInMethods } from '../api/client'
 import { BrandLogo } from '../components/BrandMark'
 import { useAuth } from './AuthContext'
+import LoginArt from './LoginArt'
 import ErrorText from '../components/ErrorText'
 import FieldHelp from '../components/FieldHelp'
-import Waves from '../components/Waves'
 import { SSO_ERROR_PARAM, ssoErrorText, withoutSsoError } from '../lib/sso'
 
 // Until the API says otherwise the page is what it was before single sign-on: a password form.
 const PASSWORD_ONLY: SignInMethods = { password: 'all', sso: null }
+// Said once to assistive tech, in the card; from 1024px it is the headline beside it (LoginArt).
+const TAGLINE = 'Ferry data between systems, on a schedule you trust.'
 
 export default function Login() {
   const { login, signedOutReason } = useAuth()
@@ -55,51 +57,53 @@ export default function Login() {
 
   return (
     <div className="login">
-      <Waves className="login-waves" />
-      <form className="login-card" onSubmit={submit}>
-        <h1 className="login-logo">
-          <BrandLogo />
-          <span className="visually-hidden">Ferryman</span>
-        </h1>
-        <p className="login-tag">Ferry data between systems, on a schedule you trust.</p>
-        {signedOutReason && <Notice tone="warn" role="status" title={signedOutReason} />}
-        {methods.sso !== null && limited && (
-          <a className={showPassword ? 'btn-secondary' : 'btn'} href={ssoStartUrl(here)}>
-            Sign in with {methods.sso}
-          </a>
-        )}
-        {limited && !showPassword && (
-          <>
-            {error && <ErrorText>{error}</ErrorText>}
-            <button type="button" className="login-switch" onClick={() => setPasswordAsked(true)}>
-              Sign in with a password
-            </button>
-          </>
-        )}
-        {showPassword && (
-          <PasswordFields
-            email={email}
-            password={password}
-            setEmail={setEmail}
-            setPassword={setPassword}
-            limitedTo={limited ? methods.sso : null}
-          />
-        )}
-        {showPassword && error && <ErrorText>{error}</ErrorText>}
-        {showPassword && (
-          <button type="submit" disabled={busy}>
-            {busy ? 'Signing in…' : 'Sign in'}
-          </button>
-        )}
-        {methods.sso !== null && !limited && (
-          <>
-            <p className="login-or">or</p>
-            <a className="btn-secondary" href={ssoStartUrl(here)}>
+      <div className="login-slab">
+        <LoginArt tagline={TAGLINE} />
+        <form className="login-card" onSubmit={submit}>
+          <h1 className="login-logo">
+            <BrandLogo />
+            <span className="visually-hidden">Ferryman</span>
+          </h1>
+          <p className="login-tag">{TAGLINE}</p>
+          {signedOutReason && <Notice tone="warn" role="status" title={signedOutReason} />}
+          {methods.sso !== null && limited && (
+            <a className={showPassword ? 'btn-secondary' : 'btn'} href={ssoStartUrl(here)}>
               Sign in with {methods.sso}
             </a>
-          </>
-        )}
-      </form>
+          )}
+          {limited && !showPassword && (
+            <>
+              {error && <ErrorText>{error}</ErrorText>}
+              <button type="button" className="login-switch" onClick={() => setPasswordAsked(true)}>
+                Sign in with a password
+              </button>
+            </>
+          )}
+          {showPassword && (
+            <PasswordFields
+              email={email}
+              password={password}
+              setEmail={setEmail}
+              setPassword={setPassword}
+              limitedTo={limited ? methods.sso : null}
+            />
+          )}
+          {showPassword && error && <ErrorText>{error}</ErrorText>}
+          {showPassword && (
+            <button type="submit" disabled={busy}>
+              {busy ? 'Signing in…' : 'Sign in'}
+            </button>
+          )}
+          {methods.sso !== null && !limited && (
+            <>
+              <p className="login-or">or</p>
+              <a className="btn-secondary" href={ssoStartUrl(here)}>
+                Sign in with {methods.sso}
+              </a>
+            </>
+          )}
+        </form>
+      </div>
     </div>
   )
 }

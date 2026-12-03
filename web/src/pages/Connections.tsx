@@ -25,6 +25,7 @@ import ConnectionStateActions from '../components/ConnectionStateActions'
 import { pipelineStatusClass, statusLabel } from '../lib/runs'
 
 const ROLE_WORDS = { source: 'Source', destination: 'Destination' } as const
+const ROLE_TONES = { source: 'tone-blue', destination: 'tone-violet' } as const
 
 // The level above the tables, in each listed connector's own word ("Schema", "Container"), joined
 // when they differ; a namespace left unset shows a dash, not the connector's default (#139).
@@ -182,16 +183,16 @@ export default function Connections() {
                     </td>
                     <td data-label="Role">
                       <span className="role-tags">
-                        {/* One neutral style: the two roles are equal, and lime is for signal only. */}
+                        {/* A hue per role, neither a status color nor the accent. */}
                         {c.roles.map((r) => (
-                          <span key={r} className="tag word">
+                          <span key={r} className={`tag word ${ROLE_TONES[r]}`}>
                             {ROLE_WORDS[r]}
                           </span>
                         ))}
                       </span>
                     </td>
                     <td data-label="Connector">
-                      <span className="tag word">{connectorName(catalog, c.connector)}</span>
+                      <span className="tag word tone-sand">{connectorName(catalog, c.connector)}</span>
                     </td>
                     <td className="mono" data-label="Server">
                       <FullText text={c.server ?? '—'}>

@@ -11,7 +11,6 @@ import AccountMenu from './AccountMenu'
 import BrandMark from './BrandMark'
 import ChangePasswordDialog from './ChangePasswordDialog'
 import Tooltip from './Tooltip'
-import Waves from './Waves'
 
 // The headings the menu groups its links under, in order. Overview stands above them, under none.
 const SECTIONS = ['Data', 'Monitoring', 'Access', 'Settings'] as const
@@ -355,8 +354,6 @@ export default function Layout() {
     logout().catch((e) => toast.error(`Sign out failed: ${e instanceof Error ? e.message : e}`))
   return (
     <div className="app">
-      {/* The water behind the pages (components/Waves, index.css .app-waves): fixed to the window's foot. */}
-      <Waves className="app-waves" />
       <a className="skip-link" href="#main" inert={open}>
         Skip to content
       </a>
