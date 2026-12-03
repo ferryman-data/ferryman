@@ -87,7 +87,7 @@ describe('Processes', () => {
 
     await screen.findByText('scheduler-0')
     expect(within(row('scheduler-0')).getByText('Scheduler')).toBeInTheDocument()
-    expect(within(row('scheduler-0')).getByText('Running')).toBeInTheDocument()
+    expect(within(row('scheduler-0')).getByRole('img', { name: 'Running' })).toBeInTheDocument()
     expect(
       within(row('scheduler-0')).getByText('Last tick 3s ago, took 42 ms · 2 failed ticks since it started'),
     ).toBeInTheDocument()
@@ -99,7 +99,7 @@ describe('Processes', () => {
     expect(within(row('worker-1')).getByText('Idle')).toBeInTheDocument()
     expect(within(row('worker-1')).getByText('87 MB')).toBeInTheDocument()
     expect(within(row('worker-1')).getByText('1.5%')).toBeInTheDocument()
-    expect(within(row('worker-2')).getByText('Not responding')).toBeInTheDocument()
+    expect(within(row('worker-2')).getByRole('img', { name: 'Not responding' })).toBeInTheDocument()
     expect(row('worker-2')).toHaveTextContent('20m 0s ago')
   })
 

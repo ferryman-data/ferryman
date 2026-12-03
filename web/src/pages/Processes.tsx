@@ -8,7 +8,7 @@ import MetricCell from '../components/MetricCell'
 import Notice from '../components/Notice'
 import RefreshButton from '../components/RefreshButton'
 import { SkeletonRows } from '../components/Skeleton'
-import { FullText } from '../components/Tooltip'
+import Tooltip, { FullText } from '../components/Tooltip'
 import { loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
 import { useLatestRequest } from '../lib/latest'
@@ -32,6 +32,21 @@ import { usePolling } from '../lib/usePolling'
 
 // A heartbeat is seconds apart, so asking more often than this shows nothing new.
 const POLL_MS = 5000
+
+// Whether a process responds: an arrow in a round well, up in --ok or down in --danger, told apart
+// by its direction as much as its color. Its words are its name for assistive tech, and its tooltip on hover.
+function UpDown({ up }: { up: boolean }) {
+  const words = up ? 'Running' : 'Not responding'
+  return (
+    <Tooltip text={words}>
+      <span className={up ? 'updown' : 'updown down'} role="img" aria-label={words}>
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d={up ? 'M12 19V5M6 11l6-6 6 6' : 'M12 5v14M6 13l6 6 6-6'} />
+        </svg>
+      </span>
+    </Tooltip>
+  )
+}
 
 // Processes (#583): each scheduler and worker of the deployment as its own heartbeat reports it,
 // what each worker holds now, and what is waiting for one. Read from the database, so it can't
@@ -183,7 +198,7 @@ export default function Processes() {
                 <th>Process</th>
                 <th>Role</th>
                 <th>Status</th>
-                <th className="grow">Doing</th>
+                <th className="grow">Activity</th>
                 <th>Last seen</th>
                 <th className="num">Memory</th>
                 <th className="num">CPU</th>
@@ -204,11 +219,9 @@ export default function Processes() {
                       <span className={`tag word ${ROLE_TONE[p.role]}`}>{ROLE_LABEL[p.role]}</span>
                     </td>
                     <td data-label="Status">
-                      <span className={p.responding ? 'pill ok' : 'pill fail'}>
-                        {p.responding ? 'Running' : 'Not responding'}
-                      </span>
+                      <UpDown up={p.responding} />
                     </td>
-                    <td className="grow" data-label="Doing">
+                    <td className="grow" data-label="Activity">
                       {doing(p, answer.checked_at)}
                     </td>
                     <td data-label="Last seen">{span(p.last_seen_at, answer.checked_at)} ago</td>

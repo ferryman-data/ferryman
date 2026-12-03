@@ -10,6 +10,6 @@ test("the Processes page lists the stack's scheduler and worker as running", asy
       .getByRole('row')
       .filter({ has: page.getByRole('cell', { name: role, exact: true }) })
       .first()
-    await expect(row.getByText('Running', { exact: true })).toBeVisible()
+    await expect(row.getByRole('img', { name: 'Running' })).toBeVisible()
   }
 })
