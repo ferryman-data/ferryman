@@ -16,6 +16,9 @@ from ferryman.connectors.base import (
     ALWAYS_CURATED,
     CURATED,
     FIRST_SEEN_AT,
+    KEPT,
+    REFILLING,
+    REFILLING_MARK,
     RUN_ID,
     BaseDestination,
     CatalogColumn,
@@ -23,9 +26,16 @@ from ferryman.connectors.base import (
     SourceSchema,
     TableDescription,
     WriteResult,
+    changes_applied,
     data_loss,
+    kept_mark,
     kept_name,
+    marks_rows,
+    merged,
+    refuse_empty_snapshot,
     refuse_lineage_type,
+    refuse_rebuild,
+    removes_rows,
 )
 from ferryman.connectors.column_type import parse
 from ferryman.connectors.object_store import _DELTA_LOG, FileStore, _delta_reason
@@ -33,7 +43,6 @@ from ferryman.enums import DataLossKind, DeleteStrategy, SchemaChangeKind, TypeC
 from ferryman.errors import PipelineConfigError
 from ferryman.records import Record
 
-_STAGING_PREFIX = "_dr_staging_"
 # Where each run stages its rows: a local Delta table of its own, under the worker's temp
 # directory (TMPDIR).
 _STAGING_ROOT = "ferryman-staging"
@@ -45,11 +54,7 @@ _CURATED_DELETED = "_deleted_at"
 
 # A rebuild's markers, in the column's Delta metadata: committed with the rewrite that makes the
 # column, so a run that dies after it still finds them. An empty value is no marker.
-# The product's old name: these values are stored on users' tables, so renaming them would hide
-# a rebuild in progress.
 _MARK = "dataroute"
-_REFILLING = "DataRoute: refilling"
-_KEPT = "DataRoute: kept"
 
 # A table is a folder: segments of letters, digits, '.', '_' and '-', none starting with '.'
 # or '_' (which the Blob Storage source skips as hidden, and _delta_log among them). Anything
@@ -501,13 +506,13 @@ class DeltaDestination(BaseDestination):
 
         fields = [f for f, _ in plan] + added
         marks = {f.name: (f.metadata or {}).get(_MARK.encode(), b"").decode() for f in fields}
-        refill = [c for c in source_schema.columns if marks.get(c, "").startswith(_REFILLING)]
+        refill = [c for c in source_schema.columns if marks.get(c, "").startswith(REFILLING)]
         not_in_source = [
             f.name
             for f in fields
             if f.name not in source_schema.columns
             and f.name not in CURATED
-            and not marks.get(f.name, "").startswith(_KEPT)
+            and not marks.get(f.name, "").startswith(KEPT)
         ]
         not_written = self.not_written({f.name for f in fields}, source_schema.columns)
         return SchemaChanges(changes=changes, refill=refill, not_in_source=not_in_source, not_written=not_written), {
@@ -518,29 +523,14 @@ class DeltaDestination(BaseDestination):
         import pyarrow as pa
 
         cur, new = _type_name(current.type), _type_name(target)
-        if type_change != TypeChangePolicy.REBUILD:
-            raise PipelineConfigError(
-                f"Incompatible type change for {folder}.{name}: {cur} -> {new} (not a safe widening). Change the "
-                f"destination column yourself, or set the pipeline to rebuild the column when its type changes."
-            )
-        if name in pk:
-            raise PipelineConfigError(
-                f"Incompatible type change for {folder}.{name}: {cur} -> {new}. It is part of the primary key, "
-                f"which a rebuild never changes: change the destination column yourself."
-            )
+        refuse_rebuild(f"{folder}.{name}", cur, new, type_change, name in pk)
         if self._converts(table, name, current.type, target):
             plan = [(f.with_type(target), src) if f.name == name else (f, src) for f, src in plan]
             return {"column": name, "change": SchemaChangeKind.CONVERTED.value, "from": cur, "to": new}, plan, []
         kept = _kept_name(name, set(by_name) | {f.name for f, _ in plan} | set(CURATED))
-        meta = {_MARK: f"{_KEPT}: the values of {name} before its type changed from {cur} to {new}."}
+        meta = {_MARK: kept_mark(name, cur, new)}
         plan = [(f.with_name(kept).with_metadata(meta), src) if f.name == name else (f, src) for f, src in plan]
-        refilling = pa.field(
-            name,
-            target,
-            metadata={
-                _MARK: f"{_REFILLING} from the source after its type changed; cleared by the next run that fills it.",
-            },
-        )
+        refilling = pa.field(name, target, metadata={_MARK: REFILLING_MARK})
         return (
             {"column": name, "change": SchemaChangeKind.KEPT_AS.value, "from": cur, "to": new, "kept_as": kept},
             plan,
@@ -753,19 +743,10 @@ class DeltaDestination(BaseDestination):
             self._refuse_null_keys(staging_table, folder, pk)
             table = self._table(folder)
             staged = self._scalar(staging_table, "SELECT COUNT(*) AS n FROM stg")
-            # An empty snapshot is far likelier a source problem than a genuinely emptied table,
-            # and these modes would remove every row: refused, as on Postgres.
-            removes_rows = write_mode == WriteMode.REPLACE or delete_strategy in (
-                DeleteStrategy.HARD_DELETE,
-                DeleteStrategy.SOFT_DELETE,
-            )
             if staged == 0:
-                if removes_rows:
+                if removes_rows(write_mode, delete_strategy):
                     self._refuse_an_empty_snapshot(
-                        staging_table,
-                        table,
-                        folder,
-                        soft=write_mode != WriteMode.REPLACE and delete_strategy == DeleteStrategy.SOFT_DELETE,
+                        staging_table, table, folder, soft=marks_rows(write_mode, delete_strategy)
                     )
                 return WriteResult(0, 0, 0, 0, 0)
 
@@ -823,24 +804,13 @@ class DeltaDestination(BaseDestination):
                     # Delta counts a row marked deleted as updated.
                     updated, deleted = updated - marked, marked
             self._clear_marks(folder, refill)
-        written = inserted + updated
-        return WriteResult(
-            records_written=written,
-            records_skipped=staged - written,
-            records_inserted=inserted,
-            records_updated=updated,
-            records_deleted=deleted,
-        )
+        return merged(staged, inserted, updated, deleted)
 
     def _refuse_an_empty_snapshot(self, staging_table: str, table, folder: str, soft: bool) -> None:
         # As on Postgres: only live rows count under SOFT_DELETE.
         live = f" WHERE {_q(_CURATED_DELETED)} IS NULL" if soft else ""
         existing = self._scalar(staging_table, f"SELECT COUNT(*) AS n FROM final{live}", table)
-        if existing:
-            raise RuntimeError(
-                f"The source returned no rows; refusing to remove the {existing} rows in {folder}. "
-                f"If the source really is empty, clear the destination table yourself."
-            )
+        refuse_empty_snapshot(existing, folder)
 
     def _overwrite(self, table, latest, data_cols) -> int:
         # REPLACE: the table's rows become the deduped stage, in one commit; its schema, and the
@@ -1031,18 +1001,7 @@ class DeltaDestination(BaseDestination):
         if soft:
             # Delta counts a row marked deleted as updated.
             updated, deleted = updated - marked, marked
-        # What a change batch skipped: the events it staged that wrote nothing, as merge_to_final
-        # counts them (staged - written). An unchanged row, a delete of a row the table doesn't have
-        # or under IGNORE, an event a later one for its key replaced, an event before a TRUNCATE,
-        # the TRUNCATE itself. Rows a delete event removed are taken off, never the rows a TRUNCATE
-        # or a snapshot's absent keys removed: one event removes many of those (#245).
-        return WriteResult(
-            records_written=inserted + updated,
-            records_skipped=max(0, staged - inserted - updated - removed),
-            records_inserted=inserted,
-            records_updated=updated,
-            records_deleted=deleted,
-        )
+        return changes_applied(staged, inserted, updated, removed, deleted)
 
     def cleanup_stale_staging_tables(self, active_pipeline_ids: list[str]) -> int:
         # Another run's staging left on this host by a crash (local_staging.remove_stale).

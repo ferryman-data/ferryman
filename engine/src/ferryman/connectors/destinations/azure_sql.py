@@ -15,18 +15,28 @@ from ferryman.connectors.base import (
     ALWAYS_CURATED,
     CURATED,
     FIRST_SEEN_AT,
+    KEPT,
+    REFILLING,
+    REFILLING_MARK,
     RUN_ID,
+    STAGING_PREFIX,
     AccessCheck,
-    BaseDestination,
     CatalogColumn,
     SchemaChanges,
     SourceSchema,
     TableDescription,
     WriteResult,
+    changes_applied,
     data_loss,
     exact_text,
+    kept_mark,
     kept_name,
+    marks_rows,
+    merged,
+    refuse_empty_snapshot,
     refuse_lineage_type,
+    refuse_rebuild,
+    removes_rows,
 )
 from ferryman.connectors.column_type import parse
 from ferryman.connectors.endpoints import check_endpoint
@@ -37,6 +47,7 @@ from ferryman.connectors.sqlserver import (
     open_connection,
     schema_access,
 )
+from ferryman.connectors.warehouse import WarehouseDestination
 from ferryman.enums import DataLossKind, DeleteStrategy, ParameterType, SchemaChangeKind, TypeChangePolicy, WriteMode
 from ferryman.errors import PipelineConfigError
 from ferryman.parameters import Value, render
@@ -44,7 +55,6 @@ from ferryman.records import Record
 
 log = logging.getLogger(__name__)
 
-_STAGING_PREFIX = "_dr_staging_"
 # The final table's curated columns, as on Postgres: when Ferryman wrote the row, and when it
 # saw the row missing from a snapshot (NULL while live).
 _CURATED_TS = "_extracted_at"
@@ -60,13 +70,11 @@ _KEY_COLLATION = "Latin1_General_100_BIN2"
 # clustered key holds.
 _KEY_TEXT = "nvarchar(450)"
 _KEY_BINARY = "varbinary(900)"
-# A rebuild's markers, kept on the columns as an extended property of this name, as Postgres
-# keeps them in column comments: see PostgresDestination._rebuild_column.
+# A rebuild's markers (base.REFILLING, KEPT), kept on the columns as an extended property of
+# this name, as Postgres keeps them in column comments: see PostgresDestination._rebuild_column.
 # The product's old name: these values are stored on users' tables, so renaming them would hide
 # a rebuild in progress.
 _MARK = "DataRoute"
-_REFILLING = "DataRoute: refilling"
-_KEPT = "DataRoute: kept"
 
 _INT_RANK = {"tinyint": 0, "smallint": 1, "int": 2, "bigint": 3}
 _INT_DIGITS = {"tinyint": 3, "smallint": 5, "int": 10, "bigint": 19}
@@ -292,7 +300,7 @@ def _null_parameter(kind: ParameterType) -> str:
     return f"CAST(NULL AS {_PARAMETER_TYPES[kind]})"
 
 
-class AzureSqlDestination(BaseDestination):
+class AzureSqlDestination(WarehouseDestination):
     name = "azuresql"
     display_name = "SQL Server / Azure SQL"
     supported_write_modes = [WriteMode.APPEND, WriteMode.MERGE, WriteMode.REPLACE]
@@ -353,6 +361,11 @@ class AzureSqlDestination(BaseDestination):
         # Per staging table, the final table's time columns and the fractional digits each keeps
         # (prepare_staging_table): write_staging cuts a value to them, as CONVERT would round it.
         self._digits: dict[str, dict[str, int]] = {}
+
+    _quote = staticmethod(_qi)
+
+    def _run_literal(self, run_id: uuid.UUID) -> str:
+        return f"CONVERT(uniqueidentifier, '{run_id}')"
 
     @classmethod
     def lossy_columns(cls, columns: dict[str, str], key: list[str]) -> list[dict]:
@@ -759,12 +772,12 @@ class AzureSqlDestination(BaseDestination):
             )
 
         marks = self._marks(schema, table)
-        refill = [c for c in source_schema.columns if (marks.get(c) or "").startswith(_REFILLING)]
+        refill = [c for c in source_schema.columns if (marks.get(c) or "").startswith(REFILLING)]
         columns_now = self._columns(schema, table)
         not_in_source = [
             c
             for c in columns_now
-            if c not in source_schema.columns and c not in CURATED and not (marks.get(c) or "").startswith(_KEPT)
+            if c not in source_schema.columns and c not in CURATED and not (marks.get(c) or "").startswith(KEPT)
         ]
         return SchemaChanges(
             changes=changes,
@@ -970,18 +983,7 @@ class AzureSqlDestination(BaseDestination):
 
     def _rebuild(self, schema, table, name, existing, target, pk, type_change, incoming) -> dict:
         current = existing[name]["type"]
-        if type_change != TypeChangePolicy.REBUILD:
-            raise PipelineConfigError(
-                f"Incompatible type change for {schema}.{table}.{name}: {current} -> {target} "
-                f"(not a safe widening). Change the destination column yourself, or set the "
-                f"pipeline to rebuild the column when its type changes."
-            )
-        if name in pk:
-            raise PipelineConfigError(
-                f"Incompatible type change for {schema}.{table}.{name}: {current} -> {target}. "
-                f"It is part of the primary key, which a rebuild never changes: change the "
-                f"destination column yourself."
-            )
+        refuse_rebuild(f"{schema}.{table}.{name}", current, target, type_change, name in pk)
         pyodbc = self._pyodbc()
         final = self._ident(schema, table)
         col = _qi(name)
@@ -1023,21 +1025,9 @@ class AzureSqlDestination(BaseDestination):
             ) from None
         if name in marks:
             marks[kept] = marks.pop(name)
-        self._set_mark(
-            schema,
-            table,
-            kept,
-            f"{_KEPT}: the values of {name} before its type changed from {current} to {target}.",
-            marks,
-        )
+        self._set_mark(schema, table, kept, kept_mark(name, current, target), marks)
         self._run(f"ALTER TABLE {final} ADD {self._column_def(name, target, True)}")
-        self._set_mark(
-            schema,
-            table,
-            name,
-            f"{_REFILLING} from the source after its type changed; cleared by the next run that fills it.",
-            marks,
-        )
+        self._set_mark(schema, table, name, REFILLING_MARK, marks)
         return {
             "column": name,
             "change": SchemaChangeKind.KEPT_AS.value,
@@ -1176,9 +1166,6 @@ class AzureSqlDestination(BaseDestination):
                     f"it, alter the column, add the key again, then run the pipeline again."
                 )
 
-    def _match(self, pk, left: str = "f", right: str = "l") -> str:
-        return " AND ".join(f"{left}.{_qi(c)} = {right}.{_qi(c)}" for c in pk)
-
     def _differs(self, final_cols: dict, values: dict, revives: bool) -> str | None:
         # When a matched row is rewritten: a value staged for it differs from the table's, or
         # (`revives`) the row is marked deleted and the write brings it back. A row read again
@@ -1209,25 +1196,11 @@ class AzureSqlDestination(BaseDestination):
         return " OR ".join(differs) or None
 
     def _refill(self, final: str, refill, data_cols, pk) -> int:
-        fill = [c for c in refill if c in data_cols and c not in pk]
-        if not fill:
+        clauses = self._refill_clauses(refill, data_cols, pk)
+        if clauses is None:
             return 0
-        sets = ", ".join(f"{_qi(c)} = COALESCE(f.{_qi(c)}, l.{_qi(c)})" for c in fill)
-        gaps = " OR ".join(f"(f.{_qi(c)} IS NULL AND l.{_qi(c)} IS NOT NULL)" for c in fill)
+        sets, gaps = clauses
         return self._run(f"UPDATE f SET {sets} FROM {final} f JOIN #dr_latest l ON {self._match(pk)} WHERE {gaps}")
-
-    def _lineage(self) -> list[tuple[str, str, bool]]:
-        # The lineage columns this pipeline writes (#451), each with what an insert gives it (from
-        # #dr_latest's `l`) and whether an update rewrites it: `_run_id` wherever `_extracted_at` is
-        # written; `_first_seen_at` once, on insert, never again. The run id is the control plane's
-        # uuid, checked as one before it is put in the statement.
-        out = []
-        if RUN_ID in self.curated_columns:
-            run = "NULL" if self.run_id is None else f"CONVERT(uniqueidentifier, '{uuid.UUID(self.run_id)}')"
-            out.append((RUN_ID, run, True))
-        if FIRST_SEEN_AT in self.curated_columns:
-            out.append((FIRST_SEEN_AT, "l._dr_ts", False))
-        return out
 
     def merge_to_final(
         self,
@@ -1247,16 +1220,8 @@ class AzureSqlDestination(BaseDestination):
             data_cols = [c for c in self._columns(self._schema, staging_table) if not c.startswith("_dr_")]
             (staged,) = self._rows(f"SELECT COUNT_BIG(*) FROM {staging}")[0]
             # The empty-snapshot guard, as on Postgres.
-            removes_rows = write_mode == WriteMode.REPLACE or delete_strategy in (
-                DeleteStrategy.HARD_DELETE,
-                DeleteStrategy.SOFT_DELETE,
-            )
-            if staged == 0 and removes_rows:
-                self._refuse_an_empty_snapshot(
-                    final,
-                    f"{schema}.{table}",
-                    soft=write_mode != WriteMode.REPLACE and delete_strategy == DeleteStrategy.SOFT_DELETE,
-                )
+            if staged == 0 and removes_rows(write_mode, delete_strategy):
+                self._refuse_an_empty_snapshot(final, f"{schema}.{table}", soft=marks_rows(write_mode, delete_strategy))
 
             self._latest(staging_table, final_cols, data_cols, pk)
             deleted = 0
@@ -1282,9 +1247,7 @@ class AzureSqlDestination(BaseDestination):
                     )
             cols = ", ".join(_qi(c) for c in data_cols)
             # APPEND and REPLACE insert only keys the table lacks; MERGE updated the rest above.
-            lineage = self._lineage()
-            extra_cols = "".join(f", {_qi(n)}" for n, _, _ in lineage)
-            extra_values = "".join(f", {v}" for _, v, _ in lineage)
+            extra_cols, extra_values = self._lineage_insert()
             inserted = self._run(
                 f"INSERT INTO {final} ({cols}, {_qi(_CURATED_TS)}{extra_cols}) "
                 f"SELECT {', '.join(f'l.{_qi(c)}' for c in data_cols)}, l._dr_ts{extra_values} FROM #dr_latest l "
@@ -1293,7 +1256,6 @@ class AzureSqlDestination(BaseDestination):
             if refill:
                 updated += self._refill(final, refill, data_cols, pk)
                 self._clear_marks(schema, table, refill)
-            written = inserted + updated
             if delete_strategy == DeleteStrategy.HARD_DELETE:
                 deleted += self._run(
                     f"DELETE f FROM {final} f WHERE NOT EXISTS (SELECT 1 FROM #dr_latest l WHERE {self._match(pk)})"
@@ -1310,13 +1272,7 @@ class AzureSqlDestination(BaseDestination):
         except BaseException:
             self._conn.rollback()
             raise
-        return WriteResult(
-            records_written=written,
-            records_skipped=staged - written,
-            records_inserted=inserted,
-            records_updated=updated,
-            records_deleted=deleted,
-        )
+        return merged(staged, inserted, updated, deleted)
 
     def apply_changes(
         self,
@@ -1349,7 +1305,6 @@ class AzureSqlDestination(BaseDestination):
             # The rows a delete event removed or marked, of `deleted`.
             removed = 0
             deleted = 0
-            conditions = ["(_dr_operation IS NULL OR _dr_operation <> 'TRUNCATE')"]
             truncated_at = None
             if delete_strategy in (DeleteStrategy.HARD_DELETE, DeleteStrategy.SOFT_DELETE):
                 # A source TRUNCATE empties the table at that point in the stream: clear the final
@@ -1358,11 +1313,7 @@ class AzureSqlDestination(BaseDestination):
                 (truncated_at,) = self._rows(f"SELECT MAX(_dr_seq) FROM {staging} WHERE _dr_operation = 'TRUNCATE'")[0]
                 if truncated_at is not None and not soft:
                     deleted += self._truncate_counted(final)
-                if truncated_at is not None:
-                    conditions.append(f"_dr_seq > {int(truncated_at)}")
-            else:
-                conditions.append("(_dr_operation IS NULL OR _dr_operation <> 'DELETE')")
-            where = " AND ".join(conditions)
+            where = self._change_filter(delete_strategy, truncated_at)
 
             # A column some event left out takes the newest value an event in the batch sent for
             # that key, else the table's current value, as on Postgres.
@@ -1418,8 +1369,7 @@ class AzureSqlDestination(BaseDestination):
             live = "(l._dr_operation IS NULL OR l._dr_operation <> 'DELETE')"
             sets = [f"{_qi(c)} = {value(c, f'f.{_qi(c)}')}" for c in update_cols]
             sets.append(f"{_qi(_CURATED_TS)} = l._dr_ts")
-            lineage = self._lineage()
-            sets += [f"{_qi(n)} = {v}" for n, v, rewritten in lineage if rewritten]
+            sets += [f"{_qi(n)} = {v}" for n, v, rewritten in self._lineage() if rewritten]
             if soft:
                 # A key inserted or updated after its delete is live again.
                 sets.append(f"{deleted_col} = NULL")
@@ -1439,8 +1389,7 @@ class AzureSqlDestination(BaseDestination):
                 else 0
             )
             cols = ", ".join(_qi(c) for c in data_cols)
-            extra_cols = "".join(f", {_qi(n)}" for n, _, _ in lineage)
-            extra_values = "".join(f", {v}" for _, v, _ in lineage)
+            extra_cols, extra_values = self._lineage_insert()
             inserted = self._run(
                 f"INSERT INTO {final} ({cols}, {_qi(_CURATED_TS)}{extra_cols}) "
                 f"SELECT {', '.join(value(c, 'NULL') for c in data_cols)}, l._dr_ts{extra_values} FROM #dr_latest l "
@@ -1479,28 +1428,13 @@ class AzureSqlDestination(BaseDestination):
         except BaseException:
             self._conn.rollback()
             raise
-        # What a change batch skipped: the events it staged that wrote nothing, as merge_to_final
-        # counts them (staged - written). An unchanged row, a delete of a row the table doesn't have
-        # or under IGNORE, an event a later one for its key replaced, an event before a TRUNCATE,
-        # the TRUNCATE itself. Rows a delete event removed are taken off, never the rows a TRUNCATE
-        # or a snapshot's absent keys removed: one event removes many of those (#245).
-        return WriteResult(
-            records_written=inserted + updated,
-            records_skipped=max(0, int(staged) - inserted - updated - removed),
-            records_inserted=inserted,
-            records_updated=updated,
-            records_deleted=deleted,
-        )
+        return changes_applied(int(staged), inserted, updated, removed, deleted)
 
     def _refuse_an_empty_snapshot(self, final: str, place: str, soft: bool) -> None:
         # As on Postgres: only live rows count under SOFT_DELETE. The caller's except rolls back.
         live = f" WHERE {_qi(_CURATED_DELETED)} IS NULL" if soft else ""
         (existing,) = self._rows(f"SELECT COUNT_BIG(*) FROM {final}{live}")[0]
-        if existing:
-            raise RuntimeError(
-                f"The source returned no rows; refusing to remove the {existing} rows "
-                f"in {place}. If the source really is empty, clear the destination table yourself."
-            )
+        refuse_empty_snapshot(existing, place)
 
     def _truncate_counted(self, final: str) -> int:
         (removed,) = self._rows(f"SELECT COUNT_BIG(*) FROM {final}")[0]
@@ -1515,7 +1449,7 @@ class AzureSqlDestination(BaseDestination):
                 for (name,) in self._rows(
                     "SELECT t.name FROM sys.tables t WHERE t.schema_id = SCHEMA_ID(?)", self._schema
                 )
-                if name.startswith(_STAGING_PREFIX)
+                if name.startswith(STAGING_PREFIX)
             ]
             # A live run holds its staging table's app lock until close; a DROP behind someone
             # else's lock gives up after 5s rather than hang this run.
@@ -1523,7 +1457,7 @@ class AzureSqlDestination(BaseDestination):
             dropped = 0
             try:
                 for name in names:
-                    if name[len(_STAGING_PREFIX) :] in active:
+                    if name[len(STAGING_PREFIX) :] in active:
                         continue
                     resource = self._lock_resource(name)
                     if resource in self._locks or not self._try_lock(resource):

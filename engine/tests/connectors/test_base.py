@@ -4,8 +4,9 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from ferryman.connectors import base
 from ferryman.connectors.base import BaseDestination, BaseSource, SourceSchema, WriteResult, close_quietly
-from ferryman.enums import DeleteStrategy, ReadStrategy, WriteMode
+from ferryman.enums import DeleteStrategy, ReadStrategy, TypeChangePolicy, WriteMode
 from ferryman.errors import PipelineConfigError
 from ferryman.records import Record
 
@@ -171,3 +172,45 @@ def test_a_kept_name_is_dated_numbered_and_cut_by_its_destination():
     assert (
         kept_name("abcdefgh", set(), lambda column, tail: column[: 20 - len(tail)], day=day) == "abcd_before_20261028"
     )
+
+
+def test_a_write_removes_rows_under_replace_or_a_delete_strategy_and_marks_them_only_under_soft_delete():
+    assert base.removes_rows(WriteMode.REPLACE, DeleteStrategy.IGNORE)
+    assert base.removes_rows(WriteMode.MERGE, DeleteStrategy.HARD_DELETE)
+    assert base.removes_rows(WriteMode.MERGE, DeleteStrategy.SOFT_DELETE)
+    assert not base.removes_rows(WriteMode.MERGE, DeleteStrategy.IGNORE)
+    assert not base.removes_rows(WriteMode.APPEND, DeleteStrategy.IGNORE)
+    assert base.marks_rows(WriteMode.MERGE, DeleteStrategy.SOFT_DELETE)
+    assert not base.marks_rows(WriteMode.REPLACE, DeleteStrategy.SOFT_DELETE)
+    assert not base.marks_rows(WriteMode.MERGE, DeleteStrategy.HARD_DELETE)
+
+
+def test_an_empty_snapshot_is_refused_only_onto_a_table_with_rows_and_is_retried():
+    base.refuse_empty_snapshot(0, "public.orders")
+    with pytest.raises(RuntimeError, match="refusing to remove the 3 rows in public.orders") as refused:
+        base.refuse_empty_snapshot(3, "public.orders")
+    assert not isinstance(refused.value, PipelineConfigError)
+
+
+def test_a_rebuild_is_refused_unless_asked_for_and_always_for_a_key_column():
+    base.refuse_rebuild("s.t.c", "integer", "text", TypeChangePolicy.REBUILD, in_key=False)
+    with pytest.raises(PipelineConfigError, match=r"s\.t\.c: integer -> text \(not a safe widening\)"):
+        base.refuse_rebuild("s.t.c", "integer", "text", TypeChangePolicy.STOP, in_key=False)
+    with pytest.raises(PipelineConfigError, match="part of the primary key"):
+        base.refuse_rebuild("s.t.c", "integer", "text", TypeChangePolicy.REBUILD, in_key=True)
+
+
+def test_a_rebuild_s_marks_keep_the_words_stored_on_tables():
+    assert base.REFILLING_MARK.startswith(base.REFILLING) and base.REFILLING == "DataRoute: refilling"
+    mark = base.kept_mark("amount", "integer", "text")
+    assert mark == "DataRoute: kept: the values of amount before its type changed from integer to text."
+    assert mark.startswith(base.kept_mark_of("amount")) and mark.startswith(base.KEPT)
+
+
+def test_a_merge_skips_what_it_staged_and_did_not_write():
+    assert base.merged(staged=10, inserted=3, updated=2, deleted=4) == WriteResult(5, 5, 3, 2, 4)
+
+
+def test_a_change_batch_takes_off_the_rows_its_delete_events_removed_and_never_goes_below_zero():
+    assert base.changes_applied(staged=10, inserted=3, updated=2, removed=1, deleted=9) == WriteResult(5, 4, 3, 2, 9)
+    assert base.changes_applied(staged=1, inserted=1, updated=1, removed=0, deleted=0).records_skipped == 0

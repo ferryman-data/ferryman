@@ -5,11 +5,12 @@ import tempfile
 import time
 from pathlib import Path
 
+from ferryman.connectors.base import STAGING_PREFIX
+
 # A run's staging on the worker's own disk (Delta's local table, Snowflake's files waiting to be
 # uploaded): a directory of its own under the temp directory, held by an flock the kernel releases
 # when the process dies, so another worker on the host can tell a crashed run's from a live one's.
 
-STAGING_PREFIX = "_dr_staging_"
 LOCK_FILE = ".lock"
 # A directory being made: locked under this name first, then renamed into place, so no cleanup
 # ever sees a run's directory without its lock held.

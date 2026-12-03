@@ -16,24 +16,36 @@ from ferryman.connectors.base import (
     CURATED,
     DELETED_AT,
     FIRST_SEEN_AT,
+    KEPT,
     NOT_CHECKED,
+    REFILLING,
+    REFILLING_MARK,
     RUN_ID,
+    STAGING_PREFIX,
     AccessCheck,
-    BaseDestination,
     CatalogColumn,
     JsonText,
     SchemaChanges,
     SourceSchema,
     TableDescription,
     WriteResult,
+    changes_applied,
     data_loss,
     exact_text,
+    kept_mark,
+    kept_mark_of,
     kept_name,
+    marks_rows,
+    merged,
+    refuse_empty_snapshot,
     refuse_lineage_type,
+    refuse_rebuild,
+    removes_rows,
 )
 from ferryman.connectors.column_type import SourceType, parse
 from ferryman.connectors.endpoints import CONNECT_TIMEOUT_SECONDS, check_endpoint
 from ferryman.connectors.names import upper_snake
+from ferryman.connectors.warehouse import WarehouseDestination
 from ferryman.enums import DataLossKind, DeleteStrategy, ParameterType, SchemaChangeKind, TypeChangePolicy, WriteMode
 from ferryman.errors import PipelineConfigError
 from ferryman.parameters import Value, render
@@ -41,7 +53,6 @@ from ferryman.records import Record
 
 log = logging.getLogger(__name__)
 
-_STAGING_PREFIX = "_dr_staging_"
 # Snowflake refuses a name past 255 characters, quoted or not (measured).
 MAX_NAME_CHARS = 255
 # An account identifier: orgname-accountname, or a locator with its region and cloud. It becomes
@@ -50,10 +61,6 @@ _ACCOUNT = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9_-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9
 # The naming choice a pipeline makes (#423), fixed at creation as its table is.
 UPPER_SNAKE = "upper_snake"
 AS_SOURCE = "as_source"
-# A rebuild's markers, kept in the columns' comments as Postgres keeps them, under the product's
-# old name: they are stored on users' tables.
-_REFILLING = "DataRoute: refilling"
-_KEPT = "DataRoute: kept"
 # DESC TABLE names an unbounded VARCHAR or BINARY by Snowflake's largest length; both are one
 # type here, whatever an account's largest is.
 _MAX_VARCHAR = 16_777_216
@@ -457,7 +464,7 @@ def _null_parameter(kind: ParameterType) -> str:
     return f"(NULL::{_PARAMETER_TYPES[kind]})"
 
 
-class SnowflakeDestination(BaseDestination):
+class SnowflakeDestination(WarehouseDestination):
     name = "snowflake"
     display_name = "Snowflake"
     supported_write_modes = [WriteMode.APPEND, WriteMode.MERGE, WriteMode.REPLACE]
@@ -582,6 +589,11 @@ class SnowflakeDestination(BaseDestination):
 
     # Names -------------------------------------------------------------------------------------
 
+    _quote = staticmethod(_qi)
+
+    def _run_literal(self, run_id: uuid.UUID) -> str:
+        return f"'{run_id}'"
+
     def _upper(self) -> bool:
         return (self.target_options or {}).get("names", UPPER_SNAKE) == UPPER_SNAKE
 
@@ -642,25 +654,6 @@ class SnowflakeDestination(BaseDestination):
 
     def _curated(self) -> tuple[str, str]:
         return self.curated_name("_extracted_at"), self.curated_name(DELETED_AT)
-
-    def _lineage(self) -> list[tuple[str, str, bool]]:
-        # The lineage columns this pipeline writes (#451), by their names in the table, each with
-        # what an insert gives it (from the latest rows' `l`) and whether an update rewrites it:
-        # `_run_id` wherever `_extracted_at` is written; `_first_seen_at` once, on insert, never
-        # again. The run id is the control plane's uuid, checked as one before it is put in the
-        # statement.
-        out = []
-        if RUN_ID in self.curated_columns:
-            run = "NULL" if self.run_id is None else f"'{uuid.UUID(self.run_id)}'"
-            out.append((self.curated_name(RUN_ID), run, True))
-        if FIRST_SEEN_AT in self.curated_columns:
-            out.append((self.curated_name(FIRST_SEEN_AT), "l._dr_ts", False))
-        return out
-
-    def _lineage_insert(self) -> tuple[str, str]:
-        # The lineage columns an insert names, and their values: each starting with a comma.
-        lineage = self._lineage()
-        return "".join(f", {_qi(n)}" for n, _, _ in lineage), "".join(f", {v}" for _, v, _ in lineage)
 
     # Connection --------------------------------------------------------------------------------
 
@@ -921,7 +914,7 @@ class SnowflakeDestination(BaseDestination):
 
         # Temporary: they last as long as this session, so no other run sees them, nothing has to
         # lock them, and a run that dies leaves none behind.
-        stage = f"_dr_stage_{staging_table.removeprefix(_STAGING_PREFIX)}"
+        stage = f"_dr_stage_{staging_table.removeprefix(STAGING_PREFIX)}"
         staging = self._ident(self._schema, staging_table)
         defs = [f"{_qi(c)} VARCHAR" for c in current_schema.columns] + [
             "_dr_extracted_at VARCHAR",
@@ -1004,7 +997,7 @@ class SnowflakeDestination(BaseDestination):
             if current == target or _widening(target, current):
                 # The same type, or one that already holds every value of the source's. A rebuild that
                 # marked the column and stopped before renaming it leaves its mark: cleared.
-                if existing[name]["comment"].startswith(_KEPT):
+                if existing[name]["comment"].startswith(KEPT):
                     self._ddl(f"ALTER TABLE {final} ALTER COLUMN {_qi(name)} UNSET COMMENT")
                 continue
             if _widening(current, target):
@@ -1024,10 +1017,10 @@ class SnowflakeDestination(BaseDestination):
             if not info["nullable"] and c not in pk and c != ts:
                 self._ddl(f"ALTER TABLE {final} ALTER COLUMN {_qi(c)} DROP NOT NULL")
         mapped = set(names.values())
-        refill = [n for n in mapped if now.get(n, {}).get("comment", "").startswith(_REFILLING)]
+        refill = [n for n in mapped if now.get(n, {}).get("comment", "").startswith(REFILLING)]
         own = {self.curated_name(c) for c in CURATED}
         not_in_source = [
-            c for c, info in now.items() if c not in mapped and c not in own and not info["comment"].startswith(_KEPT)
+            c for c, info in now.items() if c not in mapped and c not in own and not info["comment"].startswith(KEPT)
         ]
         return SchemaChanges(
             changes=changes, refill=refill, not_in_source=not_in_source, not_written=self.not_written(now, mapped)
@@ -1068,13 +1061,13 @@ class SnowflakeDestination(BaseDestination):
     @staticmethod
     def _kept_for(columns, name: str) -> str | None:
         # The column a rebuild of `name` renamed, found by the mark it put on it first.
-        mark = f"{_KEPT}: the values of {name} before its type changed from "
-        return next((c for c, info in columns.items() if info["comment"].startswith(mark)), None)
+        return next((c for c, info in columns.items() if info["comment"].startswith(kept_mark_of(name))), None)
 
     def _add_refilling(self, final: str, name: str, target: str) -> None:
         # Added with its mark in one statement, so no state has the column without it.
-        refilling = f"{_REFILLING} from the source after its type changed; cleared by the next run that fills it."
-        self._ddl(f"ALTER TABLE {final} ADD COLUMN IF NOT EXISTS {_qi(name)} {target} COMMENT {_literal(refilling)}")
+        self._ddl(
+            f"ALTER TABLE {final} ADD COLUMN IF NOT EXISTS {_qi(name)} {target} COMMENT {_literal(REFILLING_MARK)}"
+        )
 
     def _rebuild(self, schema, table, name, current, target, pk, type_change, incoming) -> dict:
         # Snowflake converts a column in place only to a wider type of the same kind (above), so a
@@ -1082,21 +1075,10 @@ class SnowflakeDestination(BaseDestination):
         # be refilled from a full read. Each DDL statement commits alone, so each step leaves a
         # state the next run finishes from: the old column is marked before it is renamed, and the
         # new one is added with its mark (_reconcile, _kept_for).
-        if type_change != TypeChangePolicy.REBUILD:
-            raise PipelineConfigError(
-                f"Incompatible type change for {schema}.{table}.{name}: {current} -> {target} "
-                f"(not a safe widening). Change the destination column yourself, or set the "
-                f"pipeline to rebuild the column when its type changes."
-            )
-        if name in pk:
-            raise PipelineConfigError(
-                f"Incompatible type change for {schema}.{table}.{name}: {current} -> {target}. "
-                f"It is part of the primary key, which a rebuild never changes: change the "
-                f"destination column yourself."
-            )
+        refuse_rebuild(f"{schema}.{table}.{name}", current, target, type_change, name in pk)
         final = self._ident(schema, table)
         kept = _kept_name(name, set(self._columns(schema, table)) | incoming, self._upper())
-        why = f"{_KEPT}: the values of {name} before its type changed from {current} to {target}."
+        why = kept_mark(name, current, target)
         self._ddl(f"ALTER TABLE {final} ALTER COLUMN {_qi(name)} COMMENT {_literal(why)}")
         self._ddl(f"ALTER TABLE {final} RENAME COLUMN {_qi(name)} TO {_qi(kept)}")
         self._add_refilling(final, name, target)
@@ -1193,7 +1175,7 @@ class SnowflakeDestination(BaseDestination):
 
         staging = self._ident(self._schema, staging_table)
         # A name of the run's own: one shared by every run would shadow a table a pipeline names so.
-        self._latest_ident = self._ident(self._schema, f"_dr_latest_{staging_table.removeprefix(_STAGING_PREFIX)}")
+        self._latest_ident = self._ident(self._schema, f"_dr_latest_{staging_table.removeprefix(STAGING_PREFIX)}")
         by_name = {name: (src, sftype) for src, name, sftype in pairs}
         for name in pk:
             src, _ = by_name[name]
@@ -1234,9 +1216,6 @@ class SnowflakeDestination(BaseDestination):
         # has no current schema to make it in otherwise. Named by _latest.
         return self._latest_ident
 
-    def _match(self, pk, left: str = "f", right: str = "l") -> str:
-        return " AND ".join(f"{left}.{_qi(c)} = {right}.{_qi(c)}" for c in pk)
-
     def _differs(self, values: dict[str, str], revives: bool) -> str | None:
         # When a matched row is rewritten: a value staged for it differs from the table's, or
         # (`revives`) the row is marked deleted and the write brings it back. IS DISTINCT FROM
@@ -1251,11 +1230,10 @@ class SnowflakeDestination(BaseDestination):
         return " OR ".join(differs) or None
 
     def _refill(self, final: str, refill, names, pk) -> int:
-        fill = [c for c in refill if c in names and c not in pk]
-        if not fill:
+        clauses = self._refill_clauses(refill, names, pk)
+        if clauses is None:
             return 0
-        sets = ", ".join(f"{_qi(c)} = COALESCE(f.{_qi(c)}, l.{_qi(c)})" for c in fill)
-        gaps = " OR ".join(f"(f.{_qi(c)} IS NULL AND l.{_qi(c)} IS NOT NULL)" for c in fill)
+        sets, gaps = clauses
         return self._run(
             f"UPDATE {final} f SET {sets} FROM {self._latest_table} l WHERE {self._match(pk)} AND ({gaps})"
         )
@@ -1264,7 +1242,7 @@ class SnowflakeDestination(BaseDestination):
         final = self._ident(schema, table)
         now = self._columns(schema, table)
         for c in columns:
-            if now.get(c, {}).get("comment", "").startswith(_REFILLING):
+            if now.get(c, {}).get("comment", "").startswith(REFILLING):
                 self._run(f"ALTER TABLE {final} ALTER COLUMN {_qi(c)} UNSET COMMENT")
 
     def _count(self, sql: str) -> int:
@@ -1273,12 +1251,7 @@ class SnowflakeDestination(BaseDestination):
     def _refuse_an_empty_snapshot(self, final: str, place: str, soft: bool) -> None:
         _, deleted = self._curated()
         live = f" WHERE {_qi(deleted)} IS NULL" if soft else ""
-        existing = self._count(f"SELECT COUNT(*) FROM {final}{live}")
-        if existing:
-            raise RuntimeError(
-                f"The source returned no rows; refusing to remove the {existing} rows "
-                f"in {place}. If the source really is empty, clear the destination table yourself."
-            )
+        refuse_empty_snapshot(self._count(f"SELECT COUNT(*) FROM {final}{live}"), place)
 
     def _remove_all(self, final: str) -> int:
         return self._run(f"DELETE FROM {final}")
@@ -1302,16 +1275,8 @@ class SnowflakeDestination(BaseDestination):
         pairs = self._pairs(staging_table, self._columns(schema, table))
         data = [name for _, name, _ in pairs]
         staged = self._count(f"SELECT COUNT(*) FROM {staging}")
-        removes_rows = write_mode == WriteMode.REPLACE or delete_strategy in (
-            DeleteStrategy.HARD_DELETE,
-            DeleteStrategy.SOFT_DELETE,
-        )
-        if staged == 0 and removes_rows:
-            self._refuse_an_empty_snapshot(
-                final,
-                f"{schema}.{table}",
-                soft=write_mode != WriteMode.REPLACE and delete_strategy == DeleteStrategy.SOFT_DELETE,
-            )
+        if staged == 0 and removes_rows(write_mode, delete_strategy):
+            self._refuse_an_empty_snapshot(final, f"{schema}.{table}", soft=marks_rows(write_mode, delete_strategy))
         # DDL commits whatever transaction is open, so _dr_latest is made before the one below.
         self._latest(staging_table, pairs, pk)
         cols = ", ".join(_qi(c) for c in data)
@@ -1364,14 +1329,7 @@ class SnowflakeDestination(BaseDestination):
             raise
         if refill:
             self._clear_marks(schema, table, refill)
-        written = inserted + updated
-        return WriteResult(
-            records_written=written,
-            records_skipped=staged - written,
-            records_inserted=inserted,
-            records_updated=updated,
-            records_deleted=deleted_rows,
-        )
+        return merged(staged, inserted, updated, deleted_rows)
 
     def apply_changes(
         self,
@@ -1401,17 +1359,12 @@ class SnowflakeDestination(BaseDestination):
             if snapshot == 0:
                 self._refuse_an_empty_snapshot(final, f"{schema}.{table}", soft=soft)
         staged = self._count(f"SELECT COUNT(*) FROM {staging}")
-        conditions = ["(_dr_operation IS NULL OR _dr_operation <> 'TRUNCATE')"]
         truncated_at = None
         if delete_strategy in (DeleteStrategy.HARD_DELETE, DeleteStrategy.SOFT_DELETE):
-            # A source TRUNCATE empties the table at that point in the stream: what came after the
-            # last one is applied (SOFT_DELETE marks the rest instead, below).
+            # The last source TRUNCATE the batch holds, if any (SOFT_DELETE marks the rows before
+            # it instead of removing them, below).
             truncated_at = self._rows(f"SELECT MAX(_dr_seq) FROM {staging} WHERE _dr_operation = 'TRUNCATE'")[0][0]
-            if truncated_at is not None:
-                conditions.append(f"_dr_seq > {int(truncated_at)}")
-        else:
-            conditions.append("(_dr_operation IS NULL OR _dr_operation <> 'DELETE')")
-        where = " AND ".join(conditions)
+        where = self._change_filter(delete_strategy, truncated_at)
 
         # A column some event left out takes the newest value an event of the batch sent for its
         # key, else the table's current value, as on Postgres.
@@ -1516,13 +1469,7 @@ class SnowflakeDestination(BaseDestination):
             raise
         if full_snapshot and refill:
             self._clear_marks(schema, table, refill)
-        return WriteResult(
-            records_written=inserted + updated,
-            records_skipped=max(0, staged - inserted - updated - removed),
-            records_inserted=inserted,
-            records_updated=updated,
-            records_deleted=deleted,
-        )
+        return changes_applied(staged, inserted, updated, removed, deleted)
 
     # Cleanup -----------------------------------------------------------------------------------
 
