@@ -1,12 +1,8 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import RunFilters from './RunFilters'
-import type { EnumOption, Pipeline } from '../api/client'
+import type { Pipeline } from '../api/client'
 
-const statuses: EnumOption[] = [
-  { value: 'SUCCEEDED', description: 'ok' },
-  { value: 'FAILED', description: 'broke' },
-]
 const pipelines = [
   { id: 'p1', name: 'Demo' },
   { id: 'p2', name: 'Other' },
@@ -32,7 +28,7 @@ const refresh = () => Promise.resolve()
 
 describe('RunFilters', () => {
   it('omits the pipeline filter when no pipelines are supplied', () => {
-    render(<RunFilters onRefresh={refresh} statuses={statuses} status="" onStatus={() => {}} />)
+    render(<RunFilters onRefresh={refresh} status="" onStatus={() => {}} />)
     expect(screen.queryByLabelText('Filter by pipeline')).toBeNull()
     expect(screen.getByLabelText('Filter by status')).toBeInTheDocument()
   })
@@ -41,7 +37,7 @@ describe('RunFilters', () => {
     render(
       <RunFilters
         onRefresh={refresh}
-        statuses={statuses}
+
         status=""
         onStatus={() => {}}
         pipelines={pipelines}
@@ -53,19 +49,20 @@ describe('RunFilters', () => {
   })
 
   it('offers an all-statuses escape hatch alongside each status', async () => {
-    render(<RunFilters onRefresh={refresh} statuses={statuses} status="" onStatus={() => {}} />)
+    render(<RunFilters onRefresh={refresh} status="" onStatus={() => {}} />)
     await open('Filter by status')
-    // UX-25: options were raw enums while the table says "Failed".
-    expect(optionText()).toEqual(['All statuses', 'Succeeded', 'Failed'])
+    // UX-25: options were raw enums while the table says "Failed". One Running for every stage of a
+    // run under way, as the Pipelines page has it.
+    expect(optionText()).toEqual(['All statuses', 'Running', 'Succeeded', 'Failed', 'Canceled'])
   })
 
   it('reports the chosen status, and empty string for all', async () => {
     const onStatus = vi.fn()
-    render(<RunFilters onRefresh={refresh} statuses={statuses} status="" onStatus={onStatus} />)
+    render(<RunFilters onRefresh={refresh} status="" onStatus={onStatus} />)
 
     await open('Filter by status')
     clickOption('Failed')
-    expect(onStatus).toHaveBeenCalledWith('FAILED')
+    expect(onStatus).toHaveBeenCalledWith('failed')
 
     await open('Filter by status')
     clickOption('All statuses')
@@ -77,7 +74,7 @@ describe('RunFilters', () => {
     render(
       <RunFilters
         onRefresh={refresh}
-        statuses={statuses}
+
         status=""
         onStatus={() => {}}
         pipelines={pipelines}

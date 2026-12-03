@@ -31,10 +31,10 @@ test('runs filter by pipeline and status, a run opens to its detail, and a waiti
   await expect(rows).toHaveCount(2)
   await expect(page.getByRole('link', { name: /^e2e-/ })).toHaveCount(2)
 
-  // And to a status (each option is its word, then what it means): the failed run alone.
+  // And to a status: the failed run alone.
   await page.getByRole('combobox', { name: 'Filter by status' }).click()
-  await page.getByRole('option', { name: /^Failed / }).click()
-  await expect(page).toHaveURL(/[?&]status=FAILED/)
+  await page.getByRole('option', { name: 'Failed', exact: true }).click()
+  await expect(page).toHaveURL(/[?&]status=failed/)
   await expect(rows).toHaveCount(1)
 
   // Opened, a run says why it failed, in the source's own words, and names itself.
@@ -49,7 +49,8 @@ test('runs filter by pipeline and status, a run opens to its detail, and a waiti
 
   // The waiting retry is still active, so it offers Cancel; canceled, it says so.
   await page.getByRole('combobox', { name: 'Filter by status' }).click()
-  await page.getByRole('option', { name: /^Queued / }).click()
+  // Running is a run under way at any stage, a queued one included.
+  await page.getByRole('option', { name: 'Running', exact: true }).click()
   await expect(rows).toHaveCount(1)
   await rows.getByRole('button', { name: 'Queued' }).click()
   await page.getByRole('button', { name: 'Cancel run' }).click()
@@ -62,7 +63,7 @@ test('runs filter by pipeline and status, a run opens to its detail, and a waiti
     .poll(async () => (await (await api.get(`pipelines/${id}/runs`)).json()).items[0].status)
     .toBe('CANCELED')
   await page.getByRole('combobox', { name: 'Filter by status' }).click()
-  await page.getByRole('option', { name: /^Canceled / }).click()
+  await page.getByRole('option', { name: 'Canceled', exact: true }).click()
   await expect(rows).toHaveCount(1)
   await expect(rows.getByRole('button', { name: 'Canceled' })).toBeVisible()
 })

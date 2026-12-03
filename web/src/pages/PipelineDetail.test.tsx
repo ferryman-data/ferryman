@@ -98,8 +98,8 @@ const noStats: RunStats = {
 
 // The charts ask for the successful runs only; a test that is about the run table gets none
 // there unless it says otherwise.
-const isChartRequest = (p?: { status?: string; limit?: number }) =>
-  p?.status === 'SUCCEEDED' && p.limit === 30
+const isChartRequest = (p?: { status?: string[]; limit?: number }) =>
+  p?.status?.join() === 'SUCCEEDED' && p.limit === 30
 
 function stub(
   over: {
@@ -882,7 +882,7 @@ describe('PipelineDetail totals and charts', () => {
     // Loaded on demand, so it arrives after the label.
     expect(await screen.findByRole('heading', { level: 2, name: 'Rows per run' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { level: 2, name: 'Run timing' })).toBeInTheDocument()
-    expect(api.pipelineRuns).toHaveBeenCalledWith('p1', { status: 'SUCCEEDED', limit: 30 })
+    expect(api.pipelineRuns).toHaveBeenCalledWith('p1', { status: ['SUCCEEDED'], limit: 30 })
   })
 
   it('holds the charts place, heading and both cards, until their runs answer', async () => {

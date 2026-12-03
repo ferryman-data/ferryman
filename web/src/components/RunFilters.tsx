@@ -1,10 +1,10 @@
-import type { EnumOption, Pipeline } from '../api/client'
-import { statusLabel } from '../lib/runs'
+import type { Pipeline } from '../api/client'
+import { RUN_FILTERS } from '../lib/runs'
 import Select from './Select'
 import RefreshButton from './RefreshButton'
 
 interface Props {
-  statuses: EnumOption[]
+  // One of RUN_FILTERS' values, or '' for every run.
   status: string
   onStatus: (v: string) => void
   // Omitted on the pipeline detail page, where the pipeline is already fixed.
@@ -16,7 +16,6 @@ interface Props {
 }
 
 export default function RunFilters({
-  statuses,
   status,
   onStatus,
   pipelines,
@@ -49,11 +48,7 @@ export default function RunFilters({
           placeholder="All statuses"
           options={[
             { value: '', label: 'All statuses' },
-            ...statuses.map((s) => ({
-              value: s.value,
-              label: statusLabel(s.value),
-              description: s.description,
-            })),
+            ...RUN_FILTERS.map((f) => ({ value: f.value, label: f.label })),
           ]}
           onChange={onStatus}
         />

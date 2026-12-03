@@ -31,6 +31,19 @@ export function isActive(status: string): boolean {
   return ACTIVE.has(status)
 }
 
+// What a list of runs is narrowed to, as the Pipelines page narrows its own: a run under way is
+// Running whatever its stage, and a run that stopped on an error is Failed whichever kind.
+export const RUN_FILTERS: { value: string; label: string; statuses: string[] }[] = [
+  { value: 'running', label: 'Running', statuses: STAGES },
+  { value: 'succeeded', label: 'Succeeded', statuses: ['SUCCEEDED'] },
+  { value: 'failed', label: 'Failed', statuses: ['FAILED', 'CONFIG_ERROR'] },
+  { value: 'canceled', label: 'Canceled', statuses: ['CANCELED'] },
+]
+
+// The statuses a filter's value asks the API for; none for no filter, or a value it doesn't know.
+export const filterStatuses = (value: string): string[] | undefined =>
+  RUN_FILTERS.find((f) => f.value === value)?.statuses
+
 export function isRetryable(status: string): boolean {
   return status === 'FAILED'
 }
