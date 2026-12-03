@@ -948,9 +948,7 @@ def test_documents_per_run_is_a_pipelines_setting_for_a_cdc_read_it_can_change_l
     validate_row_cap(spec(ReadStrategy.CDC, 500), AzureCosmosSource())
     for strategy in (ReadStrategy.FULL_LOAD, ReadStrategy.INCREMENTAL):
         validate_row_cap(spec(strategy, 0), AzureCosmosSource())
-        with pytest.raises(
-            PipelineConfigError, match=f"Documents per run caps a CDC read; a {strategy.value} pipeline"
-        ):
+        with pytest.raises(PipelineConfigError, match=f"a {strategy.value} pipeline .* set Documents per run to 0"):
             validate_row_cap(spec(strategy, 500), AzureCosmosSource())
 
 
@@ -1038,7 +1036,10 @@ def test_readers_at_once_share_one_cap_and_pass_it_by_less_than_a_page_each(cosm
 
     read = [id for ids, _, _ in parts for id in ids]
     assert sorted(read) == sorted(str(n) for n in range(120))
-    assert all(20 <= len(ids) < 20 + 3 * 3 for ids, _, _ in parts[:-2])
+    # One cap between the readers, not one each: every part that stopped early read at least
+    # the cap and less than a page a reader past it.
+    assert len(parts) >= 5
+    assert all(20 <= len(ids) < 20 + 3 * 3 for ids, _, _ in parts[:-1])
     assert not [t for t in threading.enumerate() if t.name.startswith("cosmos-feed")]
 
 

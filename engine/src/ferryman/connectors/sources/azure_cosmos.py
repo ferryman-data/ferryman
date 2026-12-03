@@ -246,7 +246,8 @@ class AzureCosmosSource(BaseSource):
                 "description": (
                     "The most documents one CDC run reads. A run stops at the end of the requests "
                     "that reach it, so it can read a little more. The next run starts at once where "
-                    "it stopped, until one reaches the feed's end. Leave blank, or 0, for no limit."
+                    "it stopped, until one reaches the feed's end. Blank is no limit on a new pipeline; "
+                    "on one that has a limit, blank keeps it and 0 takes it off."
                 ),
                 "x-editable": True,
             },
@@ -609,7 +610,7 @@ class AzureCosmosSource(BaseSource):
         if read_strategy != ReadStrategy.CDC:
             return (
                 f"Documents per run caps a CDC read; a {read_strategy.value} pipeline reads every document it "
-                f"needs in one run: leave Documents per run empty"
+                f"needs in one run: set Documents per run to 0"
             )
         return None
 
