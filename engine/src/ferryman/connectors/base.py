@@ -470,8 +470,9 @@ class BaseSource(ABC):
     def resume_position(self) -> dict | None:
         # Where the last capped extract() stopped ({"cursor": value, "key": [values]}, raw: the
         # executor serializes them as it does a watermark), or None when it read to the end.
-        # After a change read that ended early by the source's own rule, only whether it is None
-        # is read: the place itself is in the source's checkpoint(), under "resume" too.
+        # After a change read that ended early by the source's own rule, it says only whether the
+        # read began where a part before it stopped ({"carried_on": bool}): the place itself is in
+        # the source's checkpoint(), which carries "resume" too.
         return None
 
     # A source that may end an INCREMENTAL or change read before its end by a rule of its own (a

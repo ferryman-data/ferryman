@@ -449,15 +449,18 @@ class _FeedSource(_OrderedSource):
     supported_strategies = [ReadStrategy.CDC]
     reads_in_parts = True
     change_read_deletes = False
+    remade = False
 
     def extract(self, stream, state):
         self.states.append(dataclasses.asdict(state))
         at = (state.checkpoint or {}).get("at", 0)
         rows = self.rows[at : at + 2] if state.parts else self.rows[at:]
         self._place = {"at": at + len(rows)}
-        self._resume = {"range": 0} if at + len(rows) < len(self.rows) else None
-        if self._resume:
-            self._place["resume"] = self._resume
+        self._resume = None
+        if at + len(rows) < len(self.rows):
+            self._place["resume"] = {"range": 0}
+            # A source may not take the place it was given: self.remade, a container made again.
+            self._resume = {"carried_on": at > 0 and not self.remade}
         for r in rows:
             yield Record(stream=stream, data=dict(r), extracted_at=datetime.now(timezone.utc))
 
@@ -494,6 +497,17 @@ def test_a_change_read_that_ends_early_is_followed_at_once_from_its_place(sessio
     third = _run_once(session, pipeline, source, dst=_feed_destination())
     assert third.records_extracted == 1 and third.checkpoint_data == {"at": 5}
     assert pipeline.backfill is None and upcoming_run(pipeline, third) is None
+
+
+def test_a_change_read_that_didnt_take_its_place_begins_a_new_pass(session, tenant):
+    pipeline = _feed_pipeline(session, tenant)
+    source = _FeedSource(_rows(9))
+    _run_once(session, pipeline, source, dst=_feed_destination())
+    _run_once(session, pipeline, source, dst=_feed_destination())
+    assert pipeline.backfill["rows"] == 4
+    source.remade = True
+    run = _run_once(session, pipeline, source, dst=_feed_destination())
+    assert pipeline.backfill == {"rows": 2, "since": run.queued_at.isoformat()}
 
 
 def test_a_refill_of_a_change_read_in_parts_reads_to_the_end(session, tenant):

@@ -149,11 +149,12 @@ def _full_read(pipeline: Pipeline, read: Read | None) -> Read | None:
     return read
 
 
-def _carried_on(read: Read | None) -> bool:
-    # Whether a read began where a part before it stopped.
+def _carried_on(read: Read | None, resume: dict) -> bool:
+    # Whether a read that stopped early began where a part before it stopped. A change read's
+    # source says so itself: it may not take the place it was given (a container made again).
     if isinstance(read, IncrementalRead):
         return read.resume is not None
-    return isinstance(read, ChangeRead) and read.parts and (read.checkpoint or {}).get("resume") is not None
+    return isinstance(read, ChangeRead) and bool(resume.get("carried_on"))
 
 
 def _backfill(pipeline: Pipeline, run, read: Read | None, resume, rows: int) -> dict | None:
@@ -162,7 +163,7 @@ def _backfill(pipeline: Pipeline, run, read: Read | None, resume, rows: int) -> 
     # cursor or key) starts it; one that read to the end ends it.
     if resume is None:
         return None
-    prior = pipeline.backfill if _carried_on(read) else None
+    prior = pipeline.backfill if _carried_on(read, resume) else None
     if prior:
         return {"rows": prior.get("rows", 0) + rows, "since": prior.get("since")}
     started = run.queued_at or datetime.now(timezone.utc)

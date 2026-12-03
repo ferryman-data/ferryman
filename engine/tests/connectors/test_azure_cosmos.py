@@ -1011,6 +1011,24 @@ def test_a_capped_part_begins_with_the_range_the_last_one_never_got_to(cosmos):
     assert later["resume"] == {"range": 2}
 
 
+def test_a_capped_part_says_whether_it_began_where_the_last_stopped(cosmos):
+    orders = cosmos.containers["orders"]
+    orders.documents.extend(_document(str(n), 1_790_000_000 + n) for n in range(9))
+    options = {"page_size": 2, "documents_per_run": 2}
+
+    def part(checkpoint):
+        source = _source(options=options)
+        list(source.extract("orders", read_of(_feed_state(checkpoint, parts=True))))
+        return source.checkpoint(), source.resume_position()
+
+    place, first = part(None)
+    assert first == {"carried_on": False}
+    assert part(place)[1] == {"carried_on": True}
+    # A container made again under the name: its place isn't taken, and a new pass begins.
+    orders.rid = "rid-again"
+    assert part(place)[1] == {"carried_on": False}
+
+
 def test_readers_at_once_share_one_cap_and_pass_it_by_less_than_a_page_each(cosmos):
     orders = cosmos.containers["orders"]
     orders.ranges = 6

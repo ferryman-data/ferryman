@@ -528,8 +528,9 @@ class AzureCosmosSource(BaseSource):
         # unfinished.
         left = [i for i in order if not ended[i].begun] or [i for i in order if ended[i].more]
         if left:
-            self._resume = {"range": left[0]}
-            self._place["resume"] = self._resume
+            self._place["resume"] = {"range": left[0]}
+            # A place this read didn't take (a container made again) begins a new pass.
+            self._resume = {"carried_on": not fresh and prior.get("resume") is not None}
             self._full_snapshot = False
 
     def _own_container(self, stream: str, clients: list, mine):
