@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.62.0](https://github.com/ferryman-data/ferryman/compare/v0.61.1...v0.62.0) (2026-12-03)
+
+
+### Features
+
+* runs are filtered by Running, Succeeded, Failed or Canceled ([c5f0f74](https://github.com/ferryman-data/ferryman/commit/c5f0f74ba2af9fd440243a5561d083dcc32147a0))
+
+
+### Bug fixes
+
+* a status badge in a page's subtitle stands off the words beside it ([eb8fe88](https://github.com/ferryman-data/ferryman/commit/eb8fe8883e779ba8d864b85d2f81b21f86ea8ad2))
+
+
+### Design
+
+* a job run's steps are lines across a tray, in columns ([c9842c5](https://github.com/ferryman-data/ferryman/commit/c9842c5a9f83e4d0281b2ca36e92847add0bca52))
+* a SQL step's values on a job run's page are its Parameters ([23cd74a](https://github.com/ferryman-data/ferryman/commit/23cd74afa832297f6db5c19e3a7c3c7933328489))
+* a toast is the material, and its shadow is whole ([a941b05](https://github.com/ferryman-data/ferryman/commit/a941b05e5ae8f497fc3b60dc9897986fbda53685))
+* what is chosen is named in the accent ([028b0be](https://github.com/ferryman-data/ferryman/commit/028b0bee607c5883568e85d5763fb6d5571732eb))
+* what is dismissed eases away ([f8f148f](https://github.com/ferryman-data/ferryman/commit/f8f148fefb62d09dd053f8667f1a2a8cc050ac4f))
+
 ## [0.61.1](https://github.com/ferryman-data/ferryman/compare/v0.61.0...v0.61.1) (2026-12-03)
 
 
