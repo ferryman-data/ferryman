@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.60.0](https://github.com/ferryman-data/ferryman/compare/v0.59.0...v0.60.0) (2026-12-03)
+
+
+### ⚠ BREAKING CHANGES
+
+* migration 0056 adds columns to jobs, job_runs, sql_step_runs and pipeline_runs: run `alembic upgrade head`. A SQL step whose text already holds double braces that begin with run, params or steps (`{{ run… }}`) is now read as a parameter, and a job with one that names nothing Ferryman knows is refused when it is next saved and fails at that step when it runs.
+
+### Features
+
+* a job's SQL steps take parameters ([03b9ee5](https://github.com/ferryman-data/ferryman/commit/03b9ee58d1de34ac57e845aba8e76136c7acbafc))
+* a SQL step's form lists the values it can name ([f69b0be](https://github.com/ferryman-data/ferryman/commit/f69b0be2ab62825df74a5922ad6927ef9750e693))
+
+
+### Bug fixes
+
+* a blank text default stays as saved until its box is changed ([7949b36](https://github.com/ferryman-data/ferryman/commit/7949b36245ea640e8ee3ce4ffb3adf25166d39bf))
+* a job run keeps its finished steps' values, and says truly whether it can be retried ([c64fd91](https://github.com/ferryman-data/ferryman/commit/c64fd910b31bf96cb4b4bf7e53cf7a042c4734d9))
+* a timestamp parameter with no UTC time is refused, not an error ([678eb14](https://github.com/ferryman-data/ferryman/commit/678eb1412ce76c165b2f6a5375d58c2f208ba52c))
+
 ## [0.59.0](https://github.com/ferryman-data/ferryman/compare/v0.58.1...v0.59.0) (2026-12-02)
 
 
