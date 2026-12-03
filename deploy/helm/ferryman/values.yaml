@@ -1,0 +1,85 @@
+# Ferryman on Kubernetes. The guide's Deployment page explains each value:
+# https://docs.ferrymandata.dev/deployment#kubernetes-with-helm
+
+# The Secret you create before installing, in the release's namespace. The chart never
+# creates, generates or defaults a secret. Its keys:
+#   FERRYMAN_DB_URL              the control-plane Postgres, read by every process
+#   FERRYMAN_SECRET_KEY          encrypts stored connection passwords, read by every process
+#   FERRYMAN_API_SESSION_SECRET  signs sessions, read by the API alone
+#   FERRYMAN_OIDC_CLIENT_SECRET  optional, for single sign-on, read by the API alone
+existingSecret: ""
+
+image:
+  # The four images are <registry>/ferryman-api, -worker, -scheduler and -web.
+  registry: ghcr.io/ferryman-data
+  # The release to run, as X.Y.Z. Empty runs the chart's own release, which is what a chart
+  # pulled from the registry should run: all four images and the chart are one version.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+# FERRYMAN_* settings that are not secrets, given to every engine process (the API, the
+# workers, the scheduler), so the ones two processes must agree on are written once:
+# FERRYMAN_RUN_TIMEOUT_SECONDS, FERRYMAN_WORKER_HEARTBEAT_SECONDS and
+# FERRYMAN_STALE_CLAIM_THRESHOLD_SECONDS, FERRYMAN_PUBLIC_URL and the rest of the guide's
+# Configuration page, except single sign-on, which is api.config's. Values are strings: quote
+# numbers and booleans.
+config: {}
+  # FERRYMAN_PUBLIC_URL: https://ferryman.example.com
+  # FERRYMAN_RUN_TIMEOUT_SECONDS: "43200"
+
+# More environment for every engine process, in a container's own `env` form: for a value
+# that comes from another Secret, such as the sign-in a `kv:` reference needs.
+extraEnv: []
+
+api:
+  replicas: 1
+  # Settings for the API alone, as `config` is for every process. Single sign-on goes here
+  # (FERRYMAN_OIDC_ISSUER, FERRYMAN_OIDC_CLIENT_ID, FERRYMAN_OIDC_NAME,
+  # FERRYMAN_PASSWORD_SIGN_IN_EMAILS): its client secret reaches the API alone, and a worker
+  # given the issuer without the secret refuses to start.
+  config: {}
+  # The proxies in front of the web port whose X-Forwarded-For the API believes: your ingress
+  # controller's pod addresses, or the range they come from. The web container shares the
+  # API's pod and is always trusted. Never list a range a client can send from.
+  trustedProxies: []
+  resources: {}
+  # The web container, nginx, in the API's pod.
+  web:
+    resources: {}
+
+worker:
+  replicas: 1
+  # How long a stopping worker has to finish a merge it can't interrupt before it is killed.
+  terminationGracePeriodSeconds: 120
+  resources: {}
+
+scheduler:
+  replicas: 1
+  resources: {}
+
+# Run before every install and upgrade: `alembic upgrade head` from the API image.
+migrate:
+  resources: {}
+
+# The first users, created once, after the install: one organization, its admin and, when the
+# Secret names one, a member. Off while existingSecret is empty. Its keys are
+# FERRYMAN_SEED_EMAIL and FERRYMAN_SEED_PASSWORD, and optionally FERRYMAN_SEED_MEMBER_EMAIL
+# with FERRYMAN_SEED_MEMBER_PASSWORD. Delete the Secret once you can sign in.
+seed:
+  existingSecret: ""
+
+service:
+  type: ClusterIP
+  port: 80
+
+# Off by default: TLS and the way in are yours. The session cookie is Secure, so whatever
+# reaches the Service must terminate TLS.
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  host: ""
+  # The Secret holding the host's certificate. Empty leaves TLS to the controller's default.
+  tlsSecretName: ""
+
+podAnnotations: {}

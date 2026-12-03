@@ -28,6 +28,7 @@ The rules are in `CLAUDE.md` (everywhere), `engine/CLAUDE.md` and `web/CLAUDE.md
 
 - Code changed on one side of a pair in `CLAUDE.md`'s "Change one, change the other" without the other (the strategy matrix, permissions, the naming rule, the paired functions).
 - A second way of doing something the project already does one way.
+- A new service, or a setting every deployment needs, in the compose files without the Helm chart (`deploy/helm/ferryman`), or the reverse; a secret the chart creates or defaults.
 - Behavior changed without `docs/site/` changing with it; a new `Settings` field without its row in `docs/site/configuration.md`.
 - A test skipped, retried or loosened to pass.
 

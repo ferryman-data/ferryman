@@ -1,0 +1,43 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "ferryman.fullname" . }}-worker
+  labels:
+    {{- include "ferryman.labels" . | nindent 4 }}
+    app.kubernetes.io/component: worker
+spec:
+  replicas: {{ .Values.worker.replicas }}
+  selector:
+    matchLabels:
+      {{- include "ferryman.selector" (dict "root" . "component" "worker") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "ferryman.labels" . | nindent 8 }}
+        app.kubernetes.io/component: worker
+      annotations:
+        {{- include "ferryman.podAnnotations" . | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      # SIGTERM hands an extracting run back to the queue at the next batch; a merge already
+      # under way can't be interrupted, so it gets time to finish before SIGKILL.
+      terminationGracePeriodSeconds: {{ .Values.worker.terminationGracePeriodSeconds }}
+      containers:
+        - name: worker
+          image: {{ include "ferryman.image" (dict "root" . "image" "worker") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          envFrom:
+            - configMapRef:
+                name: {{ include "ferryman.fullname" . }}
+          env:
+            {{- include "ferryman.engineEnv" . | nindent 12 }}
+          ports:
+            - name: ops
+              containerPort: {{ include "ferryman.opsPort" . }}
+          {{- include "ferryman.probes" (dict "port" "ops") | nindent 10 }}
+          securityContext:
+            {{- include "ferryman.containerSecurity" 10001 | nindent 12 }}
+          {{- with .Values.worker.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}

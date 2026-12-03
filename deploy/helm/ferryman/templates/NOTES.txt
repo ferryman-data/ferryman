@@ -1,0 +1,11 @@
+Ferryman {{ .Values.image.tag | default .Chart.AppVersion }} is installed. The migration ran before anything started.
+
+The web app is the Service {{ include "ferryman.fullname" . }}, port {{ .Values.service.port }}. To open it from this machine:
+
+  kubectl --namespace {{ .Release.Namespace }} port-forward service/{{ include "ferryman.fullname" . }} 8080:{{ .Values.service.port }}
+
+A sign-in holds only over https, unless config.FERRYMAN_API_SESSION_HTTPS_ONLY is "false".
+{{- if .Values.seed.existingSecret }}
+
+The first users came from the Secret {{ .Values.seed.existingSecret }}. Delete it once you can sign in.
+{{- end }}

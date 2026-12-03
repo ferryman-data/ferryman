@@ -1,0 +1,105 @@
+# The API and the web image in one pod. nginx reaches the API on 127.0.0.1, which the API
+# trusts as its proxy by default: a pod has no fixed address to trust instead, and trusting
+# the cluster's pod range would let any pod name the client it claims to speak for.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "ferryman.fullname" . }}-api
+  labels:
+    {{- include "ferryman.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+spec:
+  replicas: {{ .Values.api.replicas }}
+  selector:
+    matchLabels:
+      {{- include "ferryman.selector" (dict "root" . "component" "api") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "ferryman.labels" . | nindent 8 }}
+        app.kubernetes.io/component: api
+      annotations:
+        {{- include "ferryman.podAnnotations" . | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: api
+          image: {{ include "ferryman.image" (dict "root" . "image" "api") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          envFrom:
+            - configMapRef:
+                name: {{ include "ferryman.fullname" . }}
+          env:
+            {{- include "ferryman.engineEnv" . | nindent 12 }}
+            - name: FERRYMAN_API_SESSION_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "ferryman.secretName" . }}
+                  key: FERRYMAN_API_SESSION_SECRET
+            - name: FERRYMAN_OIDC_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "ferryman.secretName" . }}
+                  key: FERRYMAN_OIDC_CLIENT_SECRET
+                  optional: true
+            {{- range $name, $value := .Values.api.config }}
+            {{- if not (kindIs "string" $value) }}
+            {{- fail (printf "api.config.%s must be a string: quote it" $name) }}
+            {{- end }}
+            - name: {{ $name }}
+              value: {{ $value | quote }}
+            {{- end }}
+            - name: FERRYMAN_TRUSTED_PROXIES
+              value: {{ prepend .Values.api.trustedProxies "127.0.0.1" | join "," | quote }}
+          ports:
+            - name: api
+              containerPort: 8000
+            - name: ops
+              containerPort: {{ include "ferryman.opsPort" . }}
+          {{- include "ferryman.probes" (dict "port" "api") | nindent 10 }}
+          securityContext:
+            {{- include "ferryman.containerSecurity" 10001 | nindent 12 }}
+          {{- with .Values.api.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+        - name: web
+          image: {{ include "ferryman.image" (dict "root" . "image" "web") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            - name: API_UPSTREAM
+              value: http://127.0.0.1:8000
+          ports:
+            - name: http
+              containerPort: 8080
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+          securityContext:
+            {{- include "ferryman.containerSecurity" 101 | nindent 12 }}
+          {{- with .Values.api.web.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "ferryman.fullname" . }}
+  labels:
+    {{- include "ferryman.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+spec:
+  type: {{ .Values.service.type }}
+  selector:
+    {{- include "ferryman.selector" (dict "root" . "component" "api") | nindent 4 }}
+  ports:
+    # The web container alone: the API's own port and the ops port stay inside the cluster.
+    - name: http
+      port: {{ .Values.service.port }}
+      targetPort: http

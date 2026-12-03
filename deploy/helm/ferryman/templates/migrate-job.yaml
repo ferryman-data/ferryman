@@ -1,0 +1,38 @@
+# The migration, to completion before anything of the new release starts: on an upgrade the
+# running processes stay as they are until it has finished, as the guide's upgrade order asks.
+# A hook is made before the chart's ConfigMap, so it reads the Secret alone, which is all
+# alembic needs. The last Job stays until the next one, so a failed migration's log can be read.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "ferryman.fullname" . }}-migrate
+  labels:
+    {{- include "ferryman.labels" . | nindent 4 }}
+    app.kubernetes.io/component: migrate
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "0"
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  backoffLimit: 2
+  template:
+    metadata:
+      labels:
+        {{- include "ferryman.labels" . | nindent 8 }}
+        app.kubernetes.io/component: migrate
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      containers:
+        - name: migrate
+          image: {{ include "ferryman.image" (dict "root" . "image" "api") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: [alembic, upgrade, head]
+          env:
+            {{- include "ferryman.engineEnv" . | nindent 12 }}
+          securityContext:
+            {{- include "ferryman.containerSecurity" 10001 | nindent 12 }}
+          {{- with .Values.migrate.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}

@@ -1,0 +1,33 @@
+# A throwaway control-plane Postgres for check-chart.sh. Not part of the chart: a deployment's
+# Postgres is the operator's.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: postgres
+  labels:
+    app: postgres
+spec:
+  containers:
+    - name: postgres
+      image: postgres:16-alpine
+      env:
+        - name: POSTGRES_PASSWORD
+          value: check
+        - name: POSTGRES_DB
+          value: ferryman
+      ports:
+        - containerPort: 5432
+      readinessProbe:
+        exec:
+          command: [pg_isready, -U, postgres]
+        periodSeconds: 2
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+spec:
+  selector:
+    app: postgres
+  ports:
+    - port: 5432

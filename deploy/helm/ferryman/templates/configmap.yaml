@@ -1,0 +1,13 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "ferryman.fullname" . }}
+  labels:
+    {{- include "ferryman.labels" . | nindent 4 }}
+data:
+  {{- range $name, $value := .Values.config }}
+  {{- if not (kindIs "string" $value) }}
+  {{- fail (printf "config.%s must be a string: quote it" $name) }}
+  {{- end }}
+  {{ $name }}: {{ $value | quote }}
+  {{- end }}

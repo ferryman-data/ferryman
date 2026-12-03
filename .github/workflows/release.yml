@@ -2,8 +2,8 @@ name: Release
 
 # On every push to master, release-please keeps one release PR up to date: the next version,
 # worked out from the conventional commits since the last release, and its CHANGELOG.md section.
-# Merging that PR tags vX.Y.Z, creates the GitHub Release, publishes the images and lists them in
-# the release's notes, all in this workflow: a release made with the workflow's own token starts no other workflow.
+# Merging that PR tags vX.Y.Z, creates the GitHub Release, publishes the images and the Helm
+# chart and lists them in the release's notes, all in this workflow: a release made with the workflow's own token starts no other workflow.
 # The images, the notes and the guide wait for CI to pass on the released commit, and only when all
 # four images are pushed do `X.Y` and `latest` move to them.
 # Run by hand with a release's tag, it publishes that release's images and notes again (and the
@@ -327,6 +327,34 @@ jobs:
             docker buildx imagetools create -t "$name:${VERSION%.*}" -t "$name:latest" "$name:$VERSION"
           done
 
+  chart:
+    # The Helm chart (deploy/helm/ferryman), pushed beside the images as an OCI chart once all
+    # four exist. Its version and its appVersion are the release's, stamped here: Chart.yaml
+    # holds placeholders, so the product's one version is written nowhere else, and a chart
+    # pulled by version runs the images of the same release.
+    needs: [release, images]
+    if: ${{ !cancelled() && needs.images.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    env:
+      OWNER: ${{ github.repository_owner }}
+      VERSION: ${{ needs.release.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.release.outputs.tag }}
+      - name: Package and push the chart
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          helm package deploy/helm/ferryman --version "$VERSION" --app-version "$VERSION"
+          helm registry login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$TOKEN"
+          helm push "ferryman-$VERSION.tgz" "oci://ghcr.io/${OWNER,,}/charts"
+
   docs:
     # The guide for this release, built from its tag and published to GitHub Pages (docs.yml),
     # after the images it tells people to pull exist. There is one site, so only the newest
@@ -344,9 +372,10 @@ jobs:
   release-notes:
     # The release's page lists what it published: each image by its version tag and digest, with
     # the command that pulls it. GitHub attaches only the source archives, and the images live in
-    # the registry, which the page otherwise never mentions. Runs only when all four were pushed.
-    needs: [release, images]
-    if: ${{ !cancelled() && needs.images.result == 'success' }}
+    # the registry, which the page otherwise never mentions. Runs only when all four were pushed,
+    # and the chart it names with them.
+    needs: [release, images, chart]
+    if: ${{ !cancelled() && needs.images.result == 'success' && needs.chart.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -391,6 +420,12 @@ jobs:
             for image in api worker scheduler web; do
               echo "docker pull ghcr.io/${OWNER,,}/ferryman-$image:$VERSION"
             done
+            echo '```'
+            echo
+            echo 'On Kubernetes, the Helm chart of this release runs them:'
+            echo
+            echo '```bash'
+            echo "helm install ferryman oci://ghcr.io/${OWNER,,}/charts/ferryman --version $VERSION --set existingSecret=ferryman"
             echo '```'
           } >> notes.md
           gh release edit "$TAG" --notes-file notes.md
