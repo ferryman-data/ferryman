@@ -29,13 +29,14 @@ jobs:
       web: ${{ steps.paths.outputs.web }}
       docs: ${{ steps.paths.outputs.docs }}
       e2e: ${{ steps.paths.outputs.e2e }}
+      chart: ${{ steps.paths.outputs.chart }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
       - id: paths
         run: |
-          jobs="engine azure_sql images web docs e2e"
+          jobs="engine azure_sql images web docs e2e chart"
           if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
             for job in $jobs; do echo "$job=true" >> "$GITHUB_OUTPUT"; done
             exit 0
@@ -56,6 +57,9 @@ jobs:
             echo "web=$(matches '^web/')"
             echo "docs=$(matches '^docs/site/|^CHANGELOG\.md$|^engine/pyproject\.toml$')"
             echo "e2e=$(matches '^engine/|^web/')"
+            # The chart, and what it takes from the images: their users, ports and commands, the
+            # web image's proxy rules, and the two commands its Jobs run.
+            echo "chart=$(matches '^deploy/helm/|^engine/Dockerfile\.|^web/Dockerfile$|^web/nginx\.conf\.template$|^engine/scripts/seed\.py$|^engine/alembic\.ini$')"
           } | tee -a "$GITHUB_OUTPUT"
 
   # Every workflow and the scripts beside them, on every run: a change to release.yml, docs.yml or
@@ -72,7 +76,7 @@ jobs:
       - run: >-
           uvx --from actionlint-py==1.7.12.25 actionlint
           -shellcheck "$(uvx --from shellcheck-py==0.11.0.1 which shellcheck)"
-      - run: uvx --from shellcheck-py==0.11.0.1 shellcheck --severity=warning web/check-image.sh engine/check-files-command.sh .githooks/pre-push
+      - run: uvx --from shellcheck-py==0.11.0.1 shellcheck --severity=warning web/check-image.sh engine/check-files-command.sh deploy/helm/check-chart.sh .githooks/pre-push
       # Every action is named by a full commit, with its version in a comment for Dependabot to
       # keep: a tag can be moved to other code, and the release job holds a write token.
       - name: Every action is pinned to a commit
@@ -89,6 +93,21 @@ jobs:
           POSTGRES_PASSWORD: check
           FERRYMAN_SECRET_KEY: check
           FERRYMAN_API_SESSION_SECRET: check
+      # The chart renders, with and without its optional parts, and refuses to without the
+      # Secret's name. The chart job installs it; this runs on every pull request.
+      - name: The chart renders
+        run: |
+          chart=deploy/helm/ferryman
+          helm lint --strict "$chart" --set existingSecret=check
+          helm template check "$chart" --set existingSecret=check > /dev/null
+          helm template check "$chart" --set existingSecret=check --set seed.existingSecret=seed \
+            --set ingress.enabled=true --set ingress.host=ferryman.example.com \
+            --set ingress.tlsSecretName=tls --set 'api.trustedProxies={10.0.0.0/24}' \
+            --set-string config.FERRYMAN_RUN_TIMEOUT_SECONDS=3600 > /dev/null
+          if helm template check "$chart" > /dev/null 2>&1; then
+            echo "::error::The chart rendered without existingSecret"
+            exit 1
+          fi
 
   engine:
     needs: changes
@@ -289,3 +308,46 @@ jobs:
             web/playwright-report
             web/test-results
             web/compose.log
+
+  # The chart, installed on a kind cluster from this tree's images (deploy/helm/check-chart.sh):
+  # the only place it is ever run before a release publishes it.
+  chart:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.chart != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # The engine's three from the layers the azure-sql and images jobs keep, read and never
+      # written here; the web image has no cache of its own.
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: engine
+          file: engine/Dockerfile.api
+          tags: check.invalid/ferryman-api:check
+          load: true
+          cache-from: type=gha,scope=api
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: engine
+          file: engine/Dockerfile.worker
+          tags: check.invalid/ferryman-worker:check
+          load: true
+          cache-from: type=gha,scope=worker
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: engine
+          file: engine/Dockerfile.scheduler
+          tags: check.invalid/ferryman-scheduler:check
+          load: true
+          cache-from: type=gha,scope=scheduler
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: web
+          target: web
+          tags: check.invalid/ferryman-web:check
+          load: true
+      - run: deploy/helm/check-chart.sh
+        env:
+          CHART_CHECK_IMAGES_BUILT: "1"

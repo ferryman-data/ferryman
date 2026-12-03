@@ -65,6 +65,7 @@ Run these before you push. CI runs the same ones.
 (cd web && npm run lint && npm run format:check && npm run build)
 (cd web && E2E_BASE_URL=http://localhost:5180 npm run e2e)   # Playwright, against a running stack
 (cd docs/site && npm ci && npm run build)  # for a change to the guide: a dead link fails it
+deploy/helm/check-chart.sh                 # for a change to the chart: needs Docker, kind, kubectl and helm
 ```
 
 The end-to-end specs (`web/e2e/`) drive the SPA in Chromium against a running stack:

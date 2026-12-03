@@ -53,6 +53,9 @@
           },
           {
             "context": "e2e"
+          },
+          {
+            "context": "chart"
           }
         ]
       }
