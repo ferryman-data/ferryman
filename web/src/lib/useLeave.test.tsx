@@ -1,7 +1,7 @@
 import { act, render } from '@testing-library/react'
 import { useRef, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { leaving, useLeave } from './useLeave'
+import { leaving, leavingLifted, useLeave } from './useLeave'
 
 // jsdom runs no animations, so here the browser's part is stood in for: one `*-out` animation on
 // whatever is asked, which ends when the test says.
@@ -46,6 +46,22 @@ function Rows() {
   )
 }
 
+function Toast() {
+  const [open, setOpen] = useState(true)
+  return (
+    <div className="stack">
+      {open && (
+        <div
+          className="toast"
+          ref={leavingLifted}
+          style={{ overflowY: 'auto' }}
+          onClick={() => setOpen(false)}
+        />
+      )}
+    </div>
+  )
+}
+
 const settle = () => act(async () => void (await Promise.resolve()))
 
 describe('useLeave', () => {
@@ -81,6 +97,24 @@ describe('useLeave', () => {
     await settle()
     const rows = [...container.querySelectorAll('tr')].map((r) => r.className || r.dataset.row)
     expect(rows).toEqual(['1', 'detail leaving', '2'])
+  })
+
+  it('lifts the picture of a toast onto the page as it was drawn: its place, its size and its scroll', async () => {
+    const { container } = render(<Toast />)
+    const toast = container.querySelector('.toast') as HTMLElement
+    toast.getBoundingClientRect = () => ({ left: 10, top: 20, width: 300, height: 120 }) as DOMRect
+    act(() => toast.click())
+    await settle()
+    const picture = document.body.querySelector(':scope > .toast.leaving') as HTMLElement
+    expect(picture.style.cssText).toContain('left: 10px')
+    expect(picture.style.top).toBe('20px')
+    expect(picture.style.width).toBe('300px')
+    // Out of the stack that limited it, it keeps the height it had and still scrolls inside it.
+    expect(picture.style.height).toBe('120px')
+    expect(picture.style.overflowY).toBe('auto')
+    end()
+    await settle()
+    expect(document.body.querySelector('.leaving')).toBeNull()
   })
 
   it('leaves nothing with reduced motion', async () => {

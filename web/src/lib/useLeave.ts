@@ -47,8 +47,10 @@ interface Place {
   parent: Node
   // The node it stood before, or null for the end.
   next: Node | null
-  // Out of its place, fixed where it was drawn: for what leaves a box that may go with it.
-  lifted?: DOMRect
+  // Out of its place, fixed where it was drawn: for what leaves a box that may go with it. Its
+  // height and how it scrolled go with it too: its box may be what limited them (a long toast in
+  // a stack scrolls inside itself).
+  lifted?: { box: DOMRect; overflowY: string }
 }
 
 function leave(node: HTMLElement, place: Place) {
@@ -61,9 +63,11 @@ function leave(node: HTMLElement, place: Place) {
     const { parent, lifted } = place
     if (node.isConnected || !parent.isConnected) return
     if (lifted) {
-      copy.style.left = `${lifted.left}px`
-      copy.style.top = `${lifted.top}px`
-      copy.style.width = `${lifted.width}px`
+      copy.style.left = `${lifted.box.left}px`
+      copy.style.top = `${lifted.box.top}px`
+      copy.style.width = `${lifted.box.width}px`
+      copy.style.height = `${lifted.box.height}px`
+      copy.style.overflowY = lifted.overflowY
     }
     parent.insertBefore(copy, place.next?.parentNode === parent ? place.next : null)
     ;[copy, ...copy.querySelectorAll('*')].forEach((el, i) => {
@@ -114,6 +118,10 @@ export function leavingLifted(node: HTMLElement | null) {
   if (!node) return
   return () => {
     if (node.isConnected)
-      leave(node, { parent: document.body, next: null, lifted: node.getBoundingClientRect() })
+      leave(node, {
+        parent: document.body,
+        next: null,
+        lifted: { box: node.getBoundingClientRect(), overflowY: getComputedStyle(node).overflowY },
+      })
   }
 }
