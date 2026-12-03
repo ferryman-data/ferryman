@@ -4387,6 +4387,105 @@ td.empty .empty-action {
   flex-direction: column;
   gap: var(--space-1);
 }
+/* A run's steps are a tray, as a table is, and each step a line across it in the same columns:
+   its number, what it is, how it ended, when it started, how long it took, the rows it moved and
+   the way to its runs. An attempt of several is a line of its own under the step, in those
+   columns; an error, the values and the SQL span them. */
+.job-steps.run {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) repeat(5, auto);
+  gap: var(--space-1) var(--space-5);
+  padding: var(--space-2);
+  background: var(--field-bg);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-in);
+}
+.job-steps.run > li {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: subgrid;
+  align-items: center;
+  gap: var(--space-2) var(--space-5);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+}
+.job-steps.run .job-step-n {
+  align-self: start;
+}
+.job-step-name {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-wrap: anywhere;
+}
+.job-steps.run .job-step-when {
+  grid-column: 4;
+}
+.job-steps.run .job-step-took {
+  grid-column: 5;
+}
+.job-steps.run .job-step-rows {
+  grid-column: 6;
+}
+.job-steps.run .job-step-runs {
+  grid-column: 7;
+  justify-self: end;
+}
+.job-steps.run .job-step-body,
+.job-steps.run .job-attempt {
+  grid-column: 2 / -1;
+  display: grid;
+  grid-template-columns: subgrid;
+  align-items: center;
+  column-gap: var(--space-5);
+}
+.job-steps.run .job-step-body:empty {
+  display: none;
+}
+.job-steps.run .job-step-body > *,
+.job-steps.run .job-attempt > * {
+  grid-column: 1 / -1;
+}
+.job-steps.run .job-attempt > .job-attempt-n {
+  grid-column: 1;
+  color: var(--text-2);
+}
+.job-steps.run .job-attempt > .job-step-status {
+  grid-column: 2;
+}
+.job-steps.run .job-attempt > .job-step-when {
+  grid-column: 3;
+}
+.job-steps.run .job-attempt > .job-step-took {
+  grid-column: 4;
+}
+.job-steps.run .job-attempt > .job-step-rows {
+  grid-column: 5;
+}
+/* Narrow: a step's lines one under another, beside its number. */
+@media (width <= 900px) {
+  .job-steps.run {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .job-steps.run > li > :not(.job-step-n),
+  .job-steps.run .job-attempt > * {
+    grid-column: 2;
+  }
+  .job-steps.run .job-step-body,
+  .job-steps.run .job-attempt {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-1);
+  }
+  .job-steps.run .job-step-runs {
+    justify-self: start;
+  }
+  .job-steps.run > li > span:empty,
+  .job-steps.run .job-attempt > span:empty {
+    display: none;
+  }
+}
 /* In the form a step is a panel: its fields, then Move up, Move down and Remove. */
 .job-steps.editing > li {
   padding: var(--space-3);
