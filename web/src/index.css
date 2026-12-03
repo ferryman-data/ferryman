@@ -2011,8 +2011,8 @@ table.grid td.last-run {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: var(--h-xs);
-  height: var(--h-xs);
+  width: var(--h-sm);
+  height: var(--h-sm);
   border-radius: var(--radius-full);
   vertical-align: middle;
   color: var(--pill-tone);
@@ -2023,8 +2023,8 @@ table.grid td.last-run {
   --pill-tone: var(--danger);
 }
 .updown svg {
-  width: var(--icon-sm);
-  height: var(--icon-sm);
+  width: var(--icon-md);
+  height: var(--icon-md);
   fill: none;
   stroke: currentColor;
   stroke-width: 1.5;
