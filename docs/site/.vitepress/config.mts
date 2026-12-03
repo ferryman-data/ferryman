@@ -27,7 +27,8 @@ export default defineConfig({
   markdown: {
     // CHANGELOG.md is written from commit messages, which are text: an angle-bracketed word in
     // one (FERRYMAN_SECRET_<NAME>) is shown as written, never read as HTML, which Vue then fails
-    // to compile.
+    // to compile. Double braces in one (a job's parameter) are kept from Vue by the page itself,
+    // which includes the changelog in a v-pre block.
     config(md) {
       // A copied example names the release this guide was built from. The pages say X.Y.Z, as
       // .env.example does, so they read right on GitHub and the version is still written nowhere.
