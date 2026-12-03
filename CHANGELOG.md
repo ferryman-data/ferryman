@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.61.0](https://github.com/ferryman-data/ferryman/compare/v0.60.0...v0.61.0) (2026-12-03)
+
+
+### ⚠ BREAKING CHANGES
+
+* a table on SQL Server or in Delta that holds a source numeric with a negative scale (numeric(5,-2)) as decimal(5,2) now meets decimal(7,0). Its pipeline stops with a type change unless it is set to rebuild the column, and a key column is never rebuilt: change that column yourself. A column made on Snowflake, SQL Server or Delta for a source type that only begins like a built-in one (an enum named numeric_kind) meets text the same way.
+
+### Bug fixes
+
+* a parameter's default stays when its own type is picked again ([15dd547](https://github.com/ferryman-data/ferryman/commit/15dd547bef74bb87d8b1dc9daa034ce000d77dc2))
+* a source type is read whole, never by how its name begins ([d73ede9](https://github.com/ferryman-data/ferryman/commit/d73ede953f4c0299366442abdbd400c61a4edad2))
+
+
+### Documentation
+
+* record what the type fix means for a table made before it ([b44ea9a](https://github.com/ferryman-data/ferryman/commit/b44ea9ae239f9570555e3885f2f86ede0eeff290))
+
 ## [0.60.0](https://github.com/ferryman-data/ferryman/compare/v0.59.0...v0.60.0) (2026-12-03)
 
 
