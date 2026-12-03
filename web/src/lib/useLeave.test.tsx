@@ -91,6 +91,25 @@ describe('useLeave', () => {
     expect(container.querySelector('.leaving')).toBeNull()
   })
 
+  it('keeps the picture scrolled as the list was, though the list is out of the page by then', async () => {
+    const { getByText, container } = render(<List />)
+    const list = container.querySelector('ul') as HTMLElement
+    // jsdom lays nothing out: an element's scroll is what the test says, and nothing once it is out.
+    const set = vi.fn()
+    Object.defineProperty(list, 'scrollTop', { get: () => (list.isConnected ? 64 : 0) })
+    const scrollTop = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop')!
+    Object.defineProperty(Element.prototype, 'scrollTop', { ...scrollTop, set })
+    try {
+      list.dispatchEvent(new Event('scroll'))
+      act(() => getByText('close').click())
+      await settle()
+      expect(container.querySelector('ul.leaving')).not.toBeNull()
+      expect(set).toHaveBeenCalledWith(64)
+    } finally {
+      Object.defineProperty(Element.prototype, 'scrollTop', scrollTop)
+    }
+  })
+
   it('puts the picture of a row where the row was', async () => {
     const { container } = render(<Rows />)
     act(() => (container.querySelector('[data-row="2"]') as HTMLElement).click())

@@ -51,12 +51,15 @@ interface Place {
   // height and how it scrolled go with it too: its box may be what limited them (a long toast in
   // a stack scrolls inside itself).
   lifted?: { box: DOMRect; overflowY: string }
+  // How far each part of it was scrolled, for what is already out of the page when it leaves and
+  // can no longer say.
+  scrolled?: Map<Element, number>
 }
 
 function leave(node: HTMLElement, place: Place) {
   if (still()) return
   const copy = picture(node)
-  const scrolled = [node, ...node.querySelectorAll('*')].map((el) => el.scrollTop)
+  const scrolled = [node, ...node.querySelectorAll('*')].map((el) => place.scrolled?.get(el) ?? el.scrollTop)
   // After the commit that takes the node away: until then it may only be a rehearsal (React's
   // strict mode runs every cleanup once at mount), which leaves the node where it is.
   queueMicrotask(() => {
@@ -91,13 +94,23 @@ function leave(node: HTMLElement, place: Place) {
 
 // For something a component shows and hides itself (`shown && <ul ref={ref}>`): a Select's list,
 // a menu, a picker; and for a dialog, shown for as long as it is mounted (pass `true`). Its place
-// is taken when it is shown: by the time it is hidden, React has already taken it out.
+// is taken when it is shown: by the time it is hidden, React has already taken it out, and out of
+// the page nothing is scrolled, so how far each part was is noted as it scrolls.
 export function useLeave(shown: boolean, ref: RefObject<HTMLElement | null>): void {
   useLayoutEffect(() => {
     const node = ref.current
     const parent = node?.parentNode
     if (!shown || !node || !parent) return
-    return () => leave(node, { parent, next: null })
+    const scrolled = new Map<Element, number>()
+    const note = (e: Event) => {
+      if (e.target instanceof Element) scrolled.set(e.target, e.target.scrollTop)
+    }
+    // A scroll doesn't bubble: caught on its way down, a part's is seen from the element itself.
+    node.addEventListener('scroll', note, true)
+    return () => {
+      node.removeEventListener('scroll', note, true)
+      leave(node, { parent, next: null, scrolled })
+    }
   }, [shown, ref])
 }
 
