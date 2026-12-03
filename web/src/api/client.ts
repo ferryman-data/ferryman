@@ -153,6 +153,9 @@ export interface ConnectorCatalogEntry {
   cdc_prerequisites?: string[]
   // False for a source whose change read never carries a delete (Cosmos DB's change feed).
   change_read_deletes?: boolean
+  // False for a source whose INCREMENTAL read can't stop at a number of rows (Cosmos DB): Rows per
+  // run is not offered for it.
+  row_cap?: boolean
   supported_strategies?: string[]
   // Sources with a level above their streams (a schema, a database) that a connection may
   // leave unset: the config key it lives under, the connector's word for it, its default.

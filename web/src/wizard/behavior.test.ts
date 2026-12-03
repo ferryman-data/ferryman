@@ -1,7 +1,7 @@
 import { renderHook } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import type { CatalogOptions, ConnectorCatalogEntry } from '../api/client'
-import { deleteReasonOf, readReasonOf, useBehaviorCorrection, writeReasonOf } from './behavior'
+import { deleteReasonOf, noRowCapOf, readReasonOf, useBehaviorCorrection, writeReasonOf } from './behavior'
 import { deleteStrategyInvalidReason, writeModeInvalidReason } from './matrix'
 
 const options: CatalogOptions = {
@@ -232,5 +232,27 @@ describe('useBehaviorCorrection', () => {
       }),
     )
     expect(s.onWrite).not.toHaveBeenCalled()
+  })
+})
+
+describe('noRowCapOf', () => {
+  const source = (row_cap?: boolean): ConnectorCatalogEntry => ({
+    name: 'azurecosmos',
+    display_name: 'Azure Cosmos DB',
+    role: 'source',
+    config_schema: {},
+    ...(row_cap === undefined ? {} : { row_cap }),
+  })
+
+  it("says why Rows per run isn't offered for a source that can't stop at a row count", () => {
+    expect(noRowCapOf(source(false))).toBe(
+      "Rows per run is not offered here: Azure Cosmos DB can't stop a read at a number of rows.",
+    )
+  })
+
+  it('offers it for any other source, and before the catalog has loaded', () => {
+    expect(noRowCapOf(source(true))).toBeUndefined()
+    expect(noRowCapOf(source())).toBeUndefined()
+    expect(noRowCapOf(undefined)).toBeUndefined()
   })
 })

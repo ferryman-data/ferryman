@@ -11,7 +11,7 @@ import {
   type ReadOptions,
   type UniqueKey,
 } from '../api/client'
-import { deleteReasonOf, readReasonOf, useBehaviorCorrection, writeReasonOf } from './behavior'
+import { deleteReasonOf, noRowCapOf, readReasonOf, useBehaviorCorrection, writeReasonOf } from './behavior'
 import { nameLimit } from '../lib/bytes'
 import { placeText, routeEndText } from '../lib/target'
 import { suggestName } from '../lib/schedule'
@@ -178,10 +178,6 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   const [retryDelaySeconds, setRetryDelaySeconds] = useState(
     draft.retryDelaySeconds ?? DEFAULT_RETRY_DELAY_SECONDS,
   )
-  // Only an INCREMENTAL read is capped; a cap left from before a change of strategy isn't sent.
-  // Not with a key the source can't prove (validation.validate_key_acceptance): the field is
-  // then not shown, and a cap typed before the key was chosen is not sent.
-  const rowCap = readStrategy === 'INCREMENTAL' && keyKind === null ? maxRowsPerRun : null
   // The cap's field holds text that isn't a cap; `maxRowsPerRun` is then what it held before.
   const [rowCapInvalid, setRowCapInvalid] = useState(false)
   // What the user typed. The suggestion below is derived from the route, so it follows it.
@@ -263,6 +259,12 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   // page was an empty card.
   const sourceConn = connections.find((c) => c.id === sourceConnId)
   const sourceConnector = connectors.find((c) => c.role === 'source' && c.name === sourceConn?.connector)
+  // Only an INCREMENTAL read is capped; a cap left from before a change of strategy isn't sent.
+  // Not with a key the source can't prove (validation.validate_key_acceptance): the field is
+  // then not shown, and a cap typed before the key was chosen is not sent.
+  // Nor for a source that can't stop at a row count (noRowCapOf).
+  const noRowCap = keyKind !== null ? ROW_CAP_NEEDS_KEY : noRowCapOf(sourceConnector)
+  const rowCap = readStrategy === 'INCREMENTAL' && !noRowCap ? maxRowsPerRun : null
   const namespaceInfo = sourceConnector?.namespace
   const configuredNamespace = namespaceInfo ? fixedNamespace(sourceConn) : ''
   const needsNamespace = Boolean(namespaceInfo) && !configuredNamespace
@@ -861,7 +863,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
         !(Object.hasOwn(columns, cursor) && cursorChoices.includes(cursor))
       )
         return 'Pick a cursor column for INCREMENTAL.'
-      if (readStrategy === 'INCREMENTAL' && keyKind === null && rowCapInvalid)
+      if (readStrategy === 'INCREMENTAL' && !noRowCap && rowCapInvalid)
         return `Rows per run takes a whole number from 1 to ${MAX_ROWS_PER_RUN.toLocaleString('en-US')}, or nothing.`
       const write = writeReason(writeMode)
       if (write) return `Pick another write mode: ${write}.`
@@ -1096,7 +1098,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           maxRowsPerRun={maxRowsPerRun}
           onMaxRowsPerRun={setMaxRowsPerRun}
           onRowCapInvalid={setRowCapInvalid}
-          noRowCap={keyKind !== null ? ROW_CAP_NEEDS_KEY : undefined}
+          noRowCap={noRowCap}
           cdcPrerequisites={sourceConnector?.cdc_prerequisites}
           lineage={lineage}
           onLineage={setLineage}

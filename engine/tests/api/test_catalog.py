@@ -301,6 +301,15 @@ def test_a_connector_that_is_both_has_an_entry_for_a_connection_that_is_both(cli
         assert ((name, "both") in by) == has_both_roles
 
 
+def test_catalog_says_which_sources_can_stop_a_read_at_a_row_count(client, user):
+    # The wizard showed Rows per run for a Cosmos DB container, which pre-flight then refused.
+    login(client, user)
+    by = {(c["name"], c["role"]): c for c in client.get("/catalog/connectors").json()}
+    assert by[("postgres", "source")]["row_cap"] is True
+    assert by[("azureblob", "source")]["row_cap"] is True
+    assert by[("azurecosmos", "source")]["row_cap"] is False
+
+
 def test_catalog_says_which_databases_take_names_in_any_case(client, user):
     # #158: the wizard compares a typed table with the ones taken, and with the one it reads, as
     # the database does; SQL Server's default collation folds case.

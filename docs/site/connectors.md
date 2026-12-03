@@ -133,7 +133,7 @@ A bucket's folders are read as Blob Storage's are: the same file formats and set
   - A request already made is kept whole, so a run reads past the cap by less than one request for each of the **Ranges read at once**: with 1,000 documents a request and 4 ranges, up to 3,999 more.
   - The cap is one total for the run, shared by the ranges read at once, not a number for each partition. Each part begins with the partition after the ones the last part got to, so no partition waits behind the same busy ones run after run.
   - You can change it on an existing pipeline. To take the cap off, set it to 0: a box left blank keeps the cap the pipeline has.
-  - It caps `CDC` only. A `FULL_LOAD` or `INCREMENTAL` pipeline is refused with it, and there is no **Rows per run** cap for a container.
+  - It caps `CDC` only. A `FULL_LOAD` or `INCREMENTAL` pipeline is refused with it, and there is no **Rows per run** cap for a container: the wizard doesn't offer it.
 
 **The container's size, with each run**
 
