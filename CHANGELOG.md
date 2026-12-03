@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.61.1](https://github.com/ferryman-data/ferryman/compare/v0.61.0...v0.61.1) (2026-12-03)
+
+
+### Design
+
+* one material, depth in place of fills and outlines ([c3d9deb](https://github.com/ferryman-data/ferryman/commit/c3d9deb4174d6022fa85ec5a18e377ce6be6642b))
+
 ## [0.61.0](https://github.com/ferryman-data/ferryman/compare/v0.60.0...v0.61.0) (2026-12-03)
 
 
