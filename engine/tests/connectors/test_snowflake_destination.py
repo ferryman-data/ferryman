@@ -5,6 +5,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from ferryman.connectors.base import JsonText, SourceSchema
+from ferryman.connectors.column_type import parse
 from ferryman.connectors.destinations.snowflake import (
     SnowflakeDestination,
     _normalized,
@@ -130,7 +131,7 @@ def test_an_array_cdc_carries_as_postgres_text_is_read_as_a_snapshot_reads_it():
         _staged("xs", "{1,x}", "integer[]")
     assert "{1,x}" not in str(failed.value)
     with pytest.raises(ValueError):
-        _pg_array("{1,2", "integer")
+        _pg_array("{1,2", parse("integer"))
 
 
 def test_a_bytea_cdc_carries_as_hex_text_is_staged_as_hex():
@@ -788,7 +789,7 @@ def test_a_json_object_with_a_key_twice_is_left_for_snowflake_to_refuse():
 
 
 def test_a_box_array_is_split_at_its_own_delimiter():
-    assert _pg_array("{(1,1),(0,0);(2,2),(1,1)}", "box") == ["(1,1),(0,0)", "(2,2),(1,1)"]
+    assert _pg_array("{(1,1),(0,0);(2,2),(1,1)}", parse("box")) == ["(1,1),(0,0)", "(2,2),(1,1)"]
 
 
 def test_a_staging_directory_is_never_in_place_without_its_lock(tmp_path, monkeypatch):

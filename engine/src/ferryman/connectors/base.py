@@ -85,20 +85,6 @@ def exact_text(value: datetime | time, digits: int) -> str:
     return text[: m.start()] + (f".{kept}" if kept else "") + text[m.end() :]
 
 
-_FRACTION_TYPES = ("timestamp", "time")
-_PRECISION = re.compile(r"\((\d+)\)")
-
-
-def fraction_digits(type_str: str) -> int | None:
-    # The fractional-second digits a canonical time or timestamp type declares (6 when it names
-    # none, as Postgres's default), or None for any other type.
-    t = type_str.strip().lower()
-    if not t.startswith(_FRACTION_TYPES) or t.startswith(("timestamp[", "time[")) or t.endswith("[]"):
-        return None
-    m = _PRECISION.search(t)
-    return int(m.group(1)) if m else 6
-
-
 def kept_name(
     column: str,
     taken: Collection[str],
@@ -120,6 +106,73 @@ def kept_name(
         name = cut(column, tail) + tail
         if name not in taken:
             return name
+
+
+# A staging table's name begins with this (staging_table_name), in every destination.
+STAGING_PREFIX = "_dr_staging_"
+
+# A rebuild's markers, kept with the table (a column's comment, an extended property, a field's
+# metadata), so the change and what is still owed for it commit together. A column marked
+# refilling is NULL in the rows that existed before its type changed, until a run that read the
+# source in full fills it; a kept column holds those rows' old values, under a name the source
+# never had.
+# The product's old name: these values are stored on users' tables, so renaming them would hide
+# a rebuild in progress.
+REFILLING = "DataRoute: refilling"
+KEPT = "DataRoute: kept"
+REFILLING_MARK = f"{REFILLING} from the source after its type changed; cleared by the next run that fills it."
+
+
+def kept_mark_of(name: str) -> str:
+    # How the mark on the column kept for `name` begins, whatever the two types were.
+    return f"{KEPT}: the values of {name} before its type changed from "
+
+
+def kept_mark(name: str, current: str, target: str) -> str:
+    return f"{kept_mark_of(name)}{current} to {target}."
+
+
+def refuse_rebuild(column: str, current: str, target: str, type_change: TypeChangePolicy, in_key: bool) -> None:
+    # The two type changes no destination rebuilds a column for: one its pipeline didn't ask to
+    # have rebuilt, and one to a column of the key. `column` is the column with its place.
+    if type_change != TypeChangePolicy.REBUILD:
+        raise PipelineConfigError(
+            f"Incompatible type change for {column}: {current} -> {target} "
+            f"(not a safe widening). Change the destination column yourself, or set the "
+            f"pipeline to rebuild the column when its type changes."
+        )
+    if in_key:
+        raise PipelineConfigError(
+            f"Incompatible type change for {column}: {current} -> {target}. "
+            f"It is part of the primary key, which a rebuild never changes: change the "
+            f"destination column yourself."
+        )
+
+
+def removes_rows(write_mode: WriteMode, delete_strategy: DeleteStrategy) -> bool:
+    # Whether a snapshot written this way removes (or marks) the table's rows it doesn't hold:
+    # an empty one would take every row.
+    return write_mode == WriteMode.REPLACE or delete_strategy in (
+        DeleteStrategy.HARD_DELETE,
+        DeleteStrategy.SOFT_DELETE,
+    )
+
+
+def marks_rows(write_mode: WriteMode, delete_strategy: DeleteStrategy) -> bool:
+    # Whether it marks them rather than removes them, so only live rows count as there to lose.
+    return write_mode != WriteMode.REPLACE and delete_strategy == DeleteStrategy.SOFT_DELETE
+
+
+def refuse_empty_snapshot(existing: int, place: str) -> None:
+    # An empty snapshot is far likelier a source problem (a revoked grant, an RLS policy, a
+    # transiently empty view) than a genuinely emptied table, and removing (or marking) every
+    # row on it is refused before anything is touched; a user whose source really is empty
+    # clears the destination table themselves. `existing`: the rows it would take.
+    if existing:
+        raise RuntimeError(
+            f"The source returned no rows; refusing to remove the {existing} rows "
+            f"in {place}. If the source really is empty, clear the destination table yourself."
+        )
 
 
 def data_loss(column: str, kind: DataLossKind, source_type: str, target_type: str, key: bool) -> dict:
@@ -194,6 +247,34 @@ class WriteResult:
     records_inserted: int | None = None
     records_updated: int | None = None
     records_deleted: int | None = None
+
+
+def merged(staged: int, inserted: int, updated: int, deleted: int) -> WriteResult:
+    # What a snapshot's merge wrote: skipped is what it staged less what it wrote.
+    written = inserted + updated
+    return WriteResult(
+        records_written=written,
+        records_skipped=staged - written,
+        records_inserted=inserted,
+        records_updated=updated,
+        records_deleted=deleted,
+    )
+
+
+def changes_applied(staged: int, inserted: int, updated: int, removed: int, deleted: int) -> WriteResult:
+    # What a change batch skipped: the events it staged that wrote nothing, as a merge counts
+    # them (staged - written). An unchanged row, a delete of a row the table doesn't have or
+    # under IGNORE, an event a later one for its key replaced, an event before a TRUNCATE, the
+    # TRUNCATE itself. Rows a delete event removed (`removed`, of `deleted`) are taken off, never
+    # the rows a TRUNCATE or a snapshot's absent keys removed: one event removes many of those
+    # (#245).
+    return WriteResult(
+        records_written=inserted + updated,
+        records_skipped=max(0, staged - inserted - updated - removed),
+        records_inserted=inserted,
+        records_updated=updated,
+        records_deleted=deleted,
+    )
 
 
 @dataclass

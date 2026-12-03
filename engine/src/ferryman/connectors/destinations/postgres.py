@@ -19,7 +19,11 @@ from ferryman.connectors.base import (
     ALWAYS_CURATED,
     CURATED,
     FIRST_SEEN_AT,
+    KEPT,
+    REFILLING,
+    REFILLING_MARK,
     RUN_ID,
+    STAGING_PREFIX,
     AccessCheck,
     BaseDestination,
     CatalogColumn,
@@ -28,11 +32,18 @@ from ferryman.connectors.base import (
     SourceSchema,
     TableDescription,
     WriteResult,
+    changes_applied,
     data_loss,
-    fraction_digits,
+    kept_mark,
     kept_name,
+    marks_rows,
+    merged,
+    refuse_empty_snapshot,
     refuse_lineage_type,
+    refuse_rebuild,
+    removes_rows,
 )
+from ferryman.connectors.column_type import INTEGERS, parse
 from ferryman.connectors.endpoints import CONNECT_TIMEOUT_SECONDS, check_endpoint
 from ferryman.connectors.pg_schemas import MAX_IDENTIFIER_BYTES, create_schema, list_schemas, schema_access
 from ferryman.connectors.pg_server import check_server, connection_schema
@@ -44,7 +55,6 @@ from ferryman.records import Record
 log = logging.getLogger(__name__)
 
 _STAGING_META = ("_dr_extracted_at",)
-_STAGING_PREFIX = "_dr_staging_"
 # Curated metadata column propagated into the final table (the extraction timestamp,
 # sourced from staging's _dr_extracted_at). Exposed to downstream consumers, so it does
 # NOT use the _dr_ prefix — which is why a source column of this name is rejected.
@@ -61,14 +71,6 @@ _LINEAGE_TYPES = {RUN_ID: "uuid", FIRST_SEEN_AT: "timestamptz"}
 # The same types as format_type names them, which is how a table's columns are read.
 _LINEAGE_HELD = {RUN_ID: "uuid", FIRST_SEEN_AT: "timestamp with time zone"}
 
-# A rebuild's markers, as comments on the columns it made: kept with the table, so the change and
-# what is still owed for it commit together. A column marked refilling is NULL in the rows that
-# existed before its type changed, until a run that read the source in full fills it; a kept
-# column holds those rows' old values, under a name the source never had.
-# The product's old name: these values are stored on users' tables, so renaming them would hide
-# a rebuild in progress.
-_REFILLING = "DataRoute: refilling"
-_KEPT = "DataRoute: kept"
 # What converting a column in place may fail with, the table left as it was: a value that doesn't
 # convert, or no cast between the two types.
 _NOT_CONVERTIBLE = (errors.DataError, errors.CannotCoerce, errors.DatatypeMismatch, errors.UndefinedFunction)
@@ -109,16 +111,6 @@ def _staging_lock_key(schema: str, staging_table: str) -> int:
     return int.from_bytes(digest, "big", signed=True)
 
 
-def _base_type(type_str: str) -> str:
-    base = type_str.strip()
-    if base.endswith("[]"):
-        base = base[:-2].strip()
-    paren = base.find("(")
-    if paren != -1:
-        base = base[:paren]
-    return base.strip().lower()
-
-
 def _unique_index_name(table: str) -> str:
     # Postgres cuts identifiers to 63 bytes: for a long table `<table>_dr_uk` became the
     # table's own name (or another table's), so it is shortened with a hash of the table.
@@ -138,60 +130,20 @@ def _kept_name(column: str, taken: set[str], day: date | None = None) -> str:
     return kept_name(column, taken, cut, day=day)
 
 
-# A type as format_type writes a built-in one: a name, a length or precision and scale, a time
-# zone clause, an array's brackets. Nothing else.
-# Matched with runs of spaces already made one: a pattern that takes any number of them between
-# its parts took seconds to refuse a long run of spaces before a character it doesn't allow.
-_TYPE_SHAPE = re.compile(
-    r"([a-z]+(?: [a-z]+)*?) ?(\( ?[0-9]+ ?(?:, ?-?[0-9]+ ?)?\))? ?((?:with|without) time zone)? ?(\[\])?",
-    re.ASCII | re.IGNORECASE,
-)
-_SPACES = re.compile(" +")
-# Longer than any built-in type's name with its precision.
-_MAX_TYPE_LENGTH = 100
-
-
 def _ddl_type(type_str: str) -> str:
     # Built-in types (and arrays of them) are emitted verbatim, preserving
     # length/precision. Anything else (enum/domain/composite/custom) is stored as text.
     # The string comes from the source and goes into DDL as SQL, so the whole of it has to be
-    # a type and nothing more: a check of the name alone let the rest carry statements.
-    if len(type_str) > _MAX_TYPE_LENGTH:
-        return "text"
-    m = _TYPE_SHAPE.fullmatch(_SPACES.sub(" ", type_str).strip(" "))
-    if not m:
-        return "text"
-    name = m.group(1).lower()
-    base = f"{name} {m.group(3).lower()}" if m.group(3) else name
-    return type_str if base in _BUILTIN_BASE else "text"
-
-
-def _params(type_str: str):
-    m = re.search(r"\(([^)]*)\)", type_str)
-    if not m:
-        return ()
-    return tuple(int(x) for x in m.group(1).split(","))
-
-
-_FRACTIONAL_SECOND_TYPES = frozenset(
-    {
-        "timestamp without time zone",
-        "timestamp with time zone",
-        "time without time zone",
-        "time with time zone",
-    }
-)
-
-
-def _without_precision(type_str: str) -> str:
-    return re.sub(r"\(\d+\)", "", type_str).strip().lower()
+    # a type and nothing more (column_type.parse names only text in a built-in type's shape): a
+    # check of the name alone let the rest carry statements.
+    return type_str if parse(type_str).spelled in _BUILTIN_BASE else "text"
 
 
 def _held(type_str: str) -> str:
     # A source type as Postgres holds it: a time or timestamp with more fractional digits than
     # its 6 (SQL Server's 7) is the type with its default, 6. Declared as written, Postgres cut
     # the precision with a warning and every run found it narrower and altered it again.
-    digits = fraction_digits(type_str)
+    digits = parse(type_str).fraction
     if digits is None or digits <= 6:
         return type_str
     return re.sub(r" ?\(\d+\)", "", type_str, count=1)
@@ -204,53 +156,47 @@ def _widening_alter_keeps_values(current: str, target: str) -> bool:
     # A widening that is safe to leave alone isn't always safe to ALTER: converting into
     # character(n) space-pads every existing value, so only a char source may become one.
     padded = ("character", "bpchar")
-    return not (_base_type(target) in padded and _base_type(current) not in padded)
+    return not (parse(target).name in padded and parse(current).name not in padded)
 
 
 def _is_widening(current: str, target: str) -> bool:
     # Array type changes aren't auto-widened (no implicit element cast); an unchanged
     # array type is already handled by the equality check before this is called.
-    if current.strip().endswith("[]") or target.strip().endswith("[]"):
+    c, t = parse(current), parse(target)
+    if c.array or t.array:
         return False
-    cb, tb = _base_type(current), _base_type(target)
     char = ("character", "bpchar", "character varying")
-    if tb == "text" and cb in char:
+    if t.named("text") and c.kind(*char):
         return True
-    if cb in char and tb in char:
-        cl = (_params(current) or [None])[0]
-        tl = (_params(target) or [None])[0]
-        if tl is None:
+    if c.kind(*char) and t.kind(*char):
+        if t.length is None:
             return True
-        if cl is None:
+        if c.length is None:
             return False
-        return tl >= cl
-    int_rank = {"smallint": 1, "integer": 2, "bigint": 3}
-    if cb in int_rank and tb in int_rank:
-        return int_rank[tb] > int_rank[cb]
-    if cb in int_rank and tb in ("numeric", "decimal"):
+        return t.length >= c.length
+    if c.integer and t.integer:
+        return INTEGERS.index(t.name) > INTEGERS.index(c.name)
+    if c.integer and t.numeric:
         # numeric(p,s) holds p-s integer digits; a bounded target must hold the integer
         # type's full range (bigint into numeric(10,2) overflowed on values past 99,999,999).
-        tp = _params(target)
-        if not tp:
+        declared = t.decimal
+        if declared is None:
             return True
-        return (tp[0] - (tp[1] if len(tp) > 1 else 0)) >= _INT_DIGITS[cb]
-    if cb in ("numeric", "decimal") and tb in ("numeric", "decimal"):
-        cp, tp = _params(current), _params(target)
-        if not tp:
+        return declared[0] - declared[1] >= _INT_DIGITS[c.name]
+    if c.numeric and t.numeric:
+        held, declared = c.decimal, t.decimal
+        if declared is None:
             return True  # unbounded target holds anything
-        if not cp:
+        if held is None:
             return False  # bounded target can't be guaranteed to hold an unbounded source
-        cp_s = cp[1] if len(cp) > 1 else 0
-        tp_s = tp[1] if len(tp) > 1 else 0
         # Safe iff neither integer-digit capacity (p - s) nor scale shrinks.
-        return (tp[0] - tp_s) >= (cp[0] - cp_s) and tp_s >= cp_s
-    if cb == "real" and tb == "double precision":
+        return declared[0] - declared[1] >= held[0] - held[1] and declared[1] >= held[1]
+    if c.named("real") and t.named("double precision"):
         return True
-    # timestamp(p)/time(p), with or without time zone: _base_type cuts these at the "(",
-    # so compare the type with the precision removed. No precision means 6.
-    cf, tf = _without_precision(current), _without_precision(target)
-    if cf == tf and cf in _FRACTIONAL_SECOND_TYPES:
-        return ((_params(target) or (6,))[0]) >= ((_params(current) or (6,))[0])
+    # timestamp(p)/time(p), each only with its time zone clause spelled out, as format_type
+    # writes them. No precision means 6.
+    if (c.timestamp or c.time) and c.zone is not None and (c.name, c.zone) == (t.name, t.zone):
+        return (t.fraction or 0) >= (c.fraction or 0)
     return False
 
 
@@ -926,12 +872,12 @@ class PostgresDestination(BaseDestination):
             )
 
         marks = self._marks(cur, schema, table)
-        refill = [c for c in source_schema.columns if (marks.get(c) or "").startswith(_REFILLING)]
+        refill = [c for c in source_schema.columns if (marks.get(c) or "").startswith(REFILLING)]
         columns_now = self._final_columns(cur, schema, table)
         not_in_source = [
             c
             for c in columns_now
-            if c not in source_schema.columns and c not in CURATED and not (marks.get(c) or "").startswith(_KEPT)
+            if c not in source_schema.columns and c not in CURATED and not (marks.get(c) or "").startswith(KEPT)
         ]
         self._refuse_deferrable_key(cur, schema, table, pk_cols)
         if pk_cols and not self._has_unique_on(cur, schema, table, pk_cols):
@@ -1078,18 +1024,7 @@ class PostgresDestination(BaseDestination):
 
     def _rebuild_column(self, cur, schema, table, name, existing, target, pk_cols, type_change, taken):
         current = existing[name]
-        if type_change != TypeChangePolicy.REBUILD:
-            raise PipelineConfigError(
-                f"Incompatible type change for {schema}.{table}.{name}: {current} -> {target} "
-                f"(not a safe widening). Change the destination column yourself, or set the "
-                f"pipeline to rebuild the column when its type changes."
-            )
-        if name in pk_cols:
-            raise PipelineConfigError(
-                f"Incompatible type change for {schema}.{table}.{name}: {current} -> {target}. "
-                f"It is part of the primary key, which a rebuild never changes: change the "
-                f"destination column yourself."
-            )
+        refuse_rebuild(f"{schema}.{table}.{name}", current, target, type_change, name in pk_cols)
         dependent = self._dependent(cur, schema, table, name)
         if dependent:
             # Postgres refuses to retype a column a view, a generated column, a trigger or a
@@ -1150,7 +1085,7 @@ class PostgresDestination(BaseDestination):
             sql.SQL("COMMENT ON COLUMN {}.{} IS {}").format(
                 final_ident,
                 sql.Identifier(kept),
-                sql.Literal(f"{_KEPT}: the values of {name} before its type changed from {current} to {target}."),
+                sql.Literal(kept_mark(name, current, target)),
             )
         )
         cur.execute(
@@ -1160,9 +1095,7 @@ class PostgresDestination(BaseDestination):
             sql.SQL("COMMENT ON COLUMN {}.{} IS {}").format(
                 final_ident,
                 sql.Identifier(name),
-                sql.Literal(
-                    f"{_REFILLING} from the source after its type changed; cleared by the next run that fills it."
-                ),
+                sql.Literal(REFILLING_MARK),
             )
         )
         return {
@@ -1403,16 +1336,12 @@ class PostgresDestination(BaseDestination):
             staged = cur.fetchone()[0]
 
             # These modes would remove every row on an empty snapshot: refused first.
-            removes_rows = write_mode == WriteMode.REPLACE or delete_strategy in (
-                DeleteStrategy.HARD_DELETE,
-                DeleteStrategy.SOFT_DELETE,
-            )
-            if staged == 0 and removes_rows:
+            if staged == 0 and removes_rows(write_mode, delete_strategy):
                 self._refuse_an_empty_snapshot(
                     cur,
                     final_ident,
                     f"{final_schema}.{final_table}",
-                    soft=write_mode != WriteMode.REPLACE and delete_strategy == DeleteStrategy.SOFT_DELETE,
+                    soft=marks_rows(write_mode, delete_strategy),
                 )
 
             deleted = 0
@@ -1481,7 +1410,6 @@ class PostgresDestination(BaseDestination):
                 # The upsert leaves an existing row alone under APPEND and REPLACE's DO NOTHING;
                 # a rebuilt column is filled in those rows too, and only where it is NULL.
                 updated += self._refill(cur, final_ident, staging_ident, col_list, pk, refill, data_cols)
-            written = inserted + updated
 
             if delete_strategy == DeleteStrategy.HARD_DELETE:
                 deleted += self._delete_absent_from_staging(cur, final_ident, staging_ident, pk)
@@ -1489,13 +1417,7 @@ class PostgresDestination(BaseDestination):
                 deleted += self._mark_absent_from_staging(cur, final_ident, staging_ident, pk)
 
         self._conn.commit()
-        return WriteResult(
-            records_written=written,
-            records_skipped=staged - written,
-            records_inserted=inserted,
-            records_updated=updated,
-            records_deleted=deleted,
-        )
+        return merged(staged, inserted, updated, deleted)
 
     def apply_changes(
         self,
@@ -1698,18 +1620,7 @@ class PostgresDestination(BaseDestination):
                 updated += self._refill(cur, final_ident, staging_ident, col_list, pk, refill, data_cols)
 
         self._conn.commit()
-        # What a change batch skipped: the events it staged that wrote nothing, as merge_to_final
-        # counts them (staged - written). An unchanged row, a delete of a row the table doesn't have
-        # or under IGNORE, an event a later one for its key replaced, an event before a TRUNCATE,
-        # the TRUNCATE itself. Rows a delete event removed are taken off, never the rows a TRUNCATE
-        # or a snapshot's absent keys removed: one event removes many of those (#245).
-        return WriteResult(
-            records_written=inserted + updated,
-            records_skipped=max(0, staged - inserted - updated - removed),
-            records_inserted=inserted,
-            records_updated=updated,
-            records_deleted=deleted,
-        )
+        return changes_applied(staged, inserted, updated, removed, deleted)
 
     def _refill(self, cur, final_ident, staging_ident, col_list, pk, refill, data_cols) -> int:
         # Fills the rebuilt columns where NULL from the newest staged row per key, then clears
@@ -1757,19 +1668,13 @@ class PostgresDestination(BaseDestination):
         return cur.rowcount
 
     def _refuse_an_empty_snapshot(self, cur, final_ident, place: str, soft: bool) -> None:
-        # An empty snapshot is far likelier a source problem (a revoked grant, an RLS policy, a
-        # transiently empty view) than a genuinely emptied table, and removing (or marking) every
-        # row on it is refused before anything is touched; a user whose source really is empty
-        # clears the destination table themselves. Only live rows count under SOFT_DELETE.
+        # Only live rows count under SOFT_DELETE. The transaction is rolled back before the refusal.
         live = sql.SQL(" WHERE {} IS NULL").format(sql.Identifier(_CURATED_DELETED)) if soft else sql.SQL("")
         cur.execute(sql.SQL("SELECT count(*) FROM {}{}").format(final_ident, live))
         existing = cur.fetchone()[0]
         if existing:
             self._conn.rollback()
-            raise RuntimeError(
-                f"The source returned no rows; refusing to remove the {existing} rows "
-                f"in {place}. If the source really is empty, clear the destination table yourself."
-            )
+        refuse_empty_snapshot(existing, place)
 
     def _mark_absent_from_staging(self, cur, final_ident, staging_ident, pk) -> int:
         # SOFT_DELETE's mark on every live key staging doesn't have. The IS NULL guard keeps it
@@ -1819,7 +1724,7 @@ class PostgresDestination(BaseDestination):
                     "SELECT table_name FROM information_schema.tables WHERE table_schema = %s",
                     (self._schema,),
                 )
-                staging_tables = [name for (name,) in cur.fetchall() if name.startswith(_STAGING_PREFIX)]
+                staging_tables = [name for (name,) in cur.fetchall() if name.startswith(STAGING_PREFIX)]
                 # The active-pipeline list was read before this listing, so a run claimed
                 # in between isn't in it. A live run holds its staging table's advisory lock
                 # (prepare_staging_table, until close): the precise in-use test. A DROP
@@ -1827,7 +1732,7 @@ class PostgresDestination(BaseDestination):
                 cur.execute("SET LOCAL lock_timeout = '5s'")
                 dropped = 0
                 for name in staging_tables:
-                    suffix = name[len(_STAGING_PREFIX) :]
+                    suffix = name[len(STAGING_PREFIX) :]
                     if suffix in active:
                         continue
                     key = _staging_lock_key(self._schema, name)

@@ -230,5 +230,4 @@ These work against the stand-ins named, and haven't been run against the service
 - **Cosmos DB:** `FULL_LOAD` and `CDC` have run against a real account. A range splitting or merging was never tested: Ferryman relies on the Cosmos DB client library to follow it.
 - **MySQL and MariaDB:** MySQL 8.4 and MariaDB 11.4 only. A zero `timestamp` under `CDC`, and a `TIME` outside one day on destinations other than PostgreSQL, weren't tried.
 - **Snowflake:** not on an account behind PrivateLink.
-- **Job parameters:** run against PostgreSQL and SQL Server. On Snowflake they were never run against an account: how a value is held there (a session variable, at most 256 bytes) is from Snowflake's reference.
 - **Not measured:** how much faster a Blob Storage listing in parts or several Cosmos DB ranges at once are against a real account, and how far apart Cosmos DB partitions' clocks can be.
