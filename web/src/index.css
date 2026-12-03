@@ -3356,6 +3356,12 @@ table.grid td.reason {
   font-size: var(--fs-base);
   line-height: var(--lh-base);
 }
+/* A detail page's subtitle is its status and what there is to say of it: a badge stands a space
+   off what is beside it, which the markup's adjacent spans don't give it. */
+.subtitle > :is(.pill, .tag) + *,
+.subtitle > * + :is(.pill, .tag) {
+  margin-left: var(--space-2);
+}
 
 /* Inline badge for enum-ish values (read strategy, write mode, role, connector) */
 .tag {
