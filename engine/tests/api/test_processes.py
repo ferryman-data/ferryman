@@ -164,6 +164,75 @@ def test_a_worker_shows_the_sql_step_it_runs(client, user, api_engine, tenant):
     ] == [expected]
 
 
+def _sql_step(api_engine, tenant_id, status, *, worker_id=None, minutes_ago=5):
+    now = datetime.now(timezone.utc)
+    with Session(api_engine) as s:
+        job = Job(
+            id=uuid.uuid4(), tenant_id=tenant_id, name=f"job-{uuid.uuid4().hex[:6]}", schedule_type=ScheduleType.MANUAL
+        )
+        s.add(job)
+        s.flush()
+        job_run = JobRun(
+            id=uuid.uuid4(),
+            tenant_id=tenant_id,
+            job_id=job.id,
+            status=JobRunStatus.RUNNING,
+            steps=[{"kind": "SQL", "name": "Refresh totals"}],
+        )
+        s.add(job_run)
+        s.flush()
+        s.add(
+            SqlStepRun(
+                id=uuid.uuid4(),
+                tenant_id=tenant_id,
+                job_run_id=job_run.id,
+                position=0,
+                connection_id=uuid.uuid4(),
+                status=status,
+                worker_id=worker_id,
+                queued_at=now - timedelta(minutes=minutes_ago),
+            )
+        )
+        s.commit()
+
+
+def test_the_oldest_wait_is_a_sql_step_s_when_that_is_what_has_waited_longest(client, user, api_engine, tenant):
+    now = datetime.now(timezone.utc)
+    _run(api_engine, tenant.id, _pipeline(api_engine, tenant.id), RunStatus.QUEUED, minutes_ago=3)
+    _sql_step(api_engine, tenant.id, RunStatus.QUEUED, minutes_ago=9)
+    login(client, user)
+
+    queue = client.get("/processes").json()["queue"]
+
+    assert (queue["waiting"], queue["sql_steps_waiting"]) == (1, 1)
+    waited = now - datetime.fromisoformat(queue["oldest_waiting_since"])
+    assert timedelta(minutes=8) < waited < timedelta(minutes=10)
+
+
+def test_a_restarted_worker_s_old_row_does_not_show_the_run_its_successor_holds(client, user, api_engine, tenant):
+    pipeline_id = _pipeline(api_engine, tenant.id)
+    old = _process(api_engine, ProcessRole.WORKER, "worker-0", seen_ago=600)
+    new = _process(api_engine, ProcessRole.WORKER, "worker-0")
+    _run(api_engine, tenant.id, pipeline_id, RunStatus.RUNNING, worker_id="worker-0")
+    login(client, user)
+
+    work = {p["id"]: len(p["work"]) for p in client.get("/processes").json()["processes"]}
+
+    assert work == {old: 0, new: 1}
+
+
+def test_with_no_row_of_its_name_responding_a_run_shows_on_the_one_seen_last(client, user, api_engine, tenant):
+    pipeline_id = _pipeline(api_engine, tenant.id)
+    older = _process(api_engine, ProcessRole.WORKER, "worker-0", seen_ago=900)
+    last = _process(api_engine, ProcessRole.WORKER, "worker-0", seen_ago=600)
+    _run(api_engine, tenant.id, pipeline_id, RunStatus.RUNNING, worker_id="worker-0")
+    login(client, user)
+
+    work = {p["id"]: len(p["work"]) for p in client.get("/processes").json()["processes"]}
+
+    assert work == {older: 0, last: 1}
+
+
 def test_the_queue_counts_what_a_worker_could_claim_now(client, user, api_engine, tenant):
     now = datetime.now(timezone.utc)
     first = _pipeline(api_engine, tenant.id)

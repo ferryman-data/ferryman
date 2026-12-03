@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, type Process, type Processes as Answer } from '../api/client'
 import { useCan } from '../auth/permissions'
@@ -57,8 +57,14 @@ export default function Processes() {
   const [error, setErrorFor] = useErrorSlots()
   const beginRequest = useLatestRequest()
 
+  // The requests not yet answered. A poll waits for them: each request supersedes the one before
+  // it, so polls sent faster than the API answers would each discard the last, and the page
+  // would go on showing a process as running long after it stopped.
+  const unanswered = useRef(0)
+
   const load = useCallback(() => {
     const isCurrent = beginRequest()
+    unanswered.current += 1
     return api
       .processes()
       .then((a) => {
@@ -69,12 +75,18 @@ export default function Processes() {
       .catch((e) => {
         if (isCurrent()) setErrorFor('processes', loadFailed('the processes', e))
       })
+      .finally(() => {
+        unanswered.current -= 1
+      })
   }, [beginRequest, setErrorFor])
   useEffect(() => {
     void load()
   }, [load])
   // Always in flight: a process that stops is exactly what the page is open to see.
-  usePolling(load, answer !== null, POLL_MS)
+  const poll = useCallback(() => {
+    if (unanswered.current === 0) void load()
+  }, [load])
+  usePolling(poll, answer !== null, POLL_MS)
 
   const rows = answer?.processes ?? null
   const s = answer ? summary(answer) : null
@@ -97,10 +109,13 @@ export default function Processes() {
     const name = workName(first)
     const others = rest.length ? ` · and ${count(rest.length, 'other', 'others')}` : ''
     // A worker that went silent still holds its run until the scheduler takes it back: how long
-    // it has "run" says nothing by then.
+    // it has "run" says nothing by then. `since` is when the run started, not when it reached
+    // this status: a run that extracted for an hour has not been merging for one.
     const before = p.responding ? '' : 'Still holds '
     const after =
-      (p.responding ? ` · ${statusLabel(first.status)} for ${span(first.since, checkedAt)}` : '') + others
+      (p.responding
+        ? ` · ${statusLabel(first.status)}${first.since ? `, started ${span(first.since, checkedAt)} ago` : ''}`
+        : '') + others
     return (
       <FullText text={before + name + after}>
         <span className="cap">
@@ -166,7 +181,7 @@ export default function Processes() {
           sub={
             answer && queue && s
               ? queue.oldest_waiting_since
-                ? `oldest run for ${span(queue.oldest_waiting_since, answer.checked_at)} · ${figure(s.running)} running`
+                ? `oldest for ${span(queue.oldest_waiting_since, answer.checked_at)} · ${figure(s.running)} running`
                 : `${figure(s.running)} running`
               : 'not loaded'
           }

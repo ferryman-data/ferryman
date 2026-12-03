@@ -95,7 +95,7 @@ describe('Processes', () => {
       'href',
       '/pipelines/p1',
     )
-    expect(row('worker-0')).toHaveTextContent('orders · Merging for 2m 0s')
+    expect(row('worker-0')).toHaveTextContent('orders · Merging, started 2m 0s ago')
     expect(within(row('worker-1')).getByText('Idle')).toBeInTheDocument()
     expect(within(row('worker-1')).getByText('87 MB')).toBeInTheDocument()
     expect(within(row('worker-1')).getByText('1.5%')).toBeInTheDocument()
@@ -108,7 +108,40 @@ describe('Processes', () => {
 
     await screen.findByText('worker-0')
     expect(row('worker-0')).toHaveTextContent('Still holds orders')
-    expect(row('worker-0')).not.toHaveTextContent('Merging for')
+    expect(row('worker-0')).not.toHaveTextContent('started')
+  })
+
+  it('says only the status of a run that has not started', async () => {
+    open(
+      answer({
+        processes: [proc({ id: 'worker-0', work: [{ ...run, status: 'CLAIMED', since: null }] })],
+      }),
+    )
+
+    await screen.findByText('worker-0')
+    expect(row('worker-0')).toHaveTextContent('orders · Claimed10s ago')
+  })
+
+  it('sends no poll while a request is still unanswered', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const call = open()
+      await screen.findByText('scheduler-0')
+      let settle: (a: Answer) => void = () => {}
+      call.mockReturnValue(new Promise<Answer>((resolve) => (settle = resolve)))
+
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(call).toHaveBeenCalledTimes(2)
+      await vi.advanceTimersByTimeAsync(15000)
+      expect(call).toHaveBeenCalledTimes(2)
+
+      settle(answer({ processes: [proc({ id: 'worker-9' })] }))
+      await screen.findByText('worker-9')
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(call).toHaveBeenCalledTimes(3)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('counts what responds and what waits, in the figures over the list', async () => {
@@ -118,7 +151,7 @@ describe('Processes', () => {
     const card = (label: string) => screen.getByText(label).closest('.cell') as HTMLElement
     expect(card('Schedulers')).toHaveTextContent('1responding')
     expect(card('Workers')).toHaveTextContent('21 busy · 1 not responding')
-    expect(card('Waiting for a worker')).toHaveTextContent('4oldest run for 5m 0s · 1 running')
+    expect(card('Waiting for a worker')).toHaveTextContent('4oldest for 5m 0s · 1 running')
     expect(card('Alerts to send')).toHaveTextContent('0none waiting')
   })
 
@@ -142,7 +175,7 @@ describe('Processes', () => {
     open()
 
     await screen.findByText('worker-0')
-    expect(row('worker-0')).toHaveTextContent('orders · Merging for 2m 0s')
+    expect(row('worker-0')).toHaveTextContent('orders · Merging, started 2m 0s ago')
     expect(within(row('worker-0')).queryByRole('link')).not.toBeInTheDocument()
   })
 

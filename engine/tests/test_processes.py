@@ -104,12 +104,18 @@ def test_the_thread_beats_and_a_clean_stop_takes_the_row(tmp_path):
     beat.start()
     try:
         with Session(engine) as session:
-            started = session.scalars(sa.select(Process.last_seen_at)).one()
             deadline = time.monotonic() + 5
-            while session.scalars(sa.select(Process.last_seen_at)).one() == started:
+
+            def seen():
                 assert time.monotonic() < deadline, "the thread never beat"
                 time.sleep(0.02)
                 session.rollback()
+                return session.scalars(sa.select(Process.last_seen_at)).one_or_none()
+
+            while (started := seen()) is None:
+                pass
+            while seen() == started:
+                pass
     finally:
         beat.stop()
 

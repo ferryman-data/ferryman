@@ -107,11 +107,11 @@ def _queue(db: Session, tenant_id: uuid.UUID, now: datetime) -> dict:
         )
     )
     sql_due = sa.or_(SqlStepRun.scheduled_for.is_(None), SqlStepRun.scheduled_for <= now)
-    sql_waiting = db.scalar(
-        sa.select(sa.func.count()).where(
+    sql_waiting, sql_oldest = db.execute(
+        sa.select(sa.func.count(), sa.func.min(SqlStepRun.queued_at)).where(
             SqlStepRun.tenant_id == tenant_id, SqlStepRun.status == RunStatus.QUEUED, sql_due, ~sql_step_is_held()
         )
-    )
+    ).one()
     sql_running = db.scalar(
         sa.select(sa.func.count()).where(SqlStepRun.tenant_id == tenant_id, SqlStepRun.status == RunStatus.RUNNING)
     )
@@ -122,13 +122,29 @@ def _queue(db: Session, tenant_id: uuid.UUID, now: datetime) -> dict:
     ).one()
     return {
         "waiting": waiting,
-        "oldest_waiting_since": iso(aware(oldest)),
+        "oldest_waiting_since": iso(min((aware(at) for at in (oldest, sql_oldest) if at is not None), default=None)),
         "running": running or 0,
         "sql_steps_waiting": sql_waiting or 0,
         "sql_steps_running": sql_running or 0,
         "alerts_pending": pending,
         "oldest_pending_alert_since": iso(aware(oldest_alert)),
     }
+
+
+def _holders(processes: list[Process], cutoff: datetime) -> set[uuid.UUID]:
+    # A run names its worker by `worker_id`, which a restarted worker keeps and two workers on one
+    # host share, so a name can have several rows. Its work is shown on the rows that respond, or
+    # with none on the row seen last: never on the row a restart left behind beside its successor.
+    # Two live workers under one name both show it: which of them holds a run isn't recorded.
+    by_name: dict[str, list[Process]] = {}
+    for process in processes:
+        if process.role == ProcessRole.WORKER:
+            by_name.setdefault(process.name, []).append(process)
+    holders: set[uuid.UUID] = set()
+    for rows in by_name.values():
+        live = [p for p in rows if aware(p.last_seen_at) >= cutoff]
+        holders.update(p.id for p in live or [max(rows, key=lambda p: aware(p.last_seen_at))])
+    return holders
 
 
 def list_processes(db: Session, tenant_id: uuid.UUID) -> dict:
@@ -142,6 +158,7 @@ def list_processes(db: Session, tenant_id: uuid.UUID) -> dict:
     workers = sorted({p.name for p in processes if p.role == ProcessRole.WORKER})
     pipeline_work = _pipeline_work(db, tenant_id, workers)
     sql_work = _sql_work(db, tenant_id, workers)
+    holders = _holders(processes, cutoff)
     out = []
     for process in processes:
         is_worker = process.role == ProcessRole.WORKER
@@ -160,7 +177,9 @@ def list_processes(db: Session, tenant_id: uuid.UUID) -> dict:
                 "last_tick_at": None if is_worker else state.get("last_tick_at"),
                 "tick_seconds": None if is_worker else state.get("tick_seconds"),
                 "tick_errors": None if is_worker else state.get("tick_errors"),
-                "work": pipeline_work.get(process.name, []) + sql_work.get(process.name, []) if is_worker else [],
+                "work": pipeline_work.get(process.name, []) + sql_work.get(process.name, [])
+                if process.id in holders
+                else [],
             }
         )
     return {

@@ -95,17 +95,18 @@ class ProcessBeat:
         return self._id
 
     def start(self) -> None:
-        self._attempt()
         self._thread.start()
 
     def stop(self) -> None:
         # A clean stop takes its row with it, so the page lists a silent row only for a process
-        # that never said it was going.
+        # that never said it was going. The thread removes it: a statement the database holds up
+        # then costs the stop no more than this wait, and the row shows as not responding.
         self._stop.set()
         self._thread.join(timeout=_STOP_TIMEOUT_SECONDS)
         if self._thread.is_alive():
             log.warning("The process's heartbeat did not stop within %ss; leaving its row", _STOP_TIMEOUT_SECONDS)
-            return
+
+    def _remove(self) -> None:
         try:
             with Session(self._engine) as session:
                 session.execute(sa.delete(Process).where(Process.id == self._id))
@@ -146,8 +147,12 @@ class ProcessBeat:
             log.warning("Could not record this process's heartbeat; retrying", exc_info=True)
 
     def _loop(self) -> None:
+        # Every statement is the thread's, the first beat too: the process's own work never waits
+        # for this table.
+        self._attempt()
         while not self._stop.wait(self._interval):
             self._attempt()
+        self._remove()
 
 
 def purge_silent(session: Session, now: datetime | None = None) -> int:
