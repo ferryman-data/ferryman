@@ -1448,8 +1448,7 @@ class PostgresDestination(BaseDestination):
                 conflict=conflict,
                 action=action,
             )
-            cur.execute(sql.SQL("SELECT NOT EXISTS (SELECT 1 FROM {})").format(final_ident))
-            if cur.fetchone()[0]:
+            if self._takes_a_plain_insert(cur, final_schema, final_table):
                 inserted, updated = self._insert_into_empty(
                     cur,
                     sql.SQL("INSERT INTO {final} ({cols}) SELECT {cols} FROM ({latest}) s").format(
@@ -1759,6 +1758,21 @@ class PostgresDestination(BaseDestination):
         )
         inserted, updated = cur.fetchone()
         return inserted, updated
+
+    def _takes_a_plain_insert(self, cur, schema: str, table: str) -> bool:
+        # ON CONFLICT DO UPDATE fires a table's statement-level UPDATE triggers even when it
+        # updates no row, and a plain INSERT never does: a table with one keeps the upsert.
+        cur.execute(
+            sql.SQL(
+                "SELECT NOT EXISTS (SELECT 1 FROM {}) AND NOT EXISTS ("
+                "SELECT 1 FROM pg_trigger t "
+                "WHERE t.tgrelid = to_regclass(format('%%I.%%I', %s::text, %s::text)) "
+                "AND NOT t.tgisinternal AND t.tgenabled <> 'D' "
+                "AND t.tgtype & 1 = 0 AND t.tgtype & 16 <> 0)"
+            ).format(sql.Identifier(schema, table)),
+            (schema, table),
+        )
+        return bool(cur.fetchone()[0])
 
     def _insert_into_empty(self, cur, insert, upsert) -> tuple[int, int]:
         # A table with no rows (a first load, a REPLACE) takes one row per key with a plain

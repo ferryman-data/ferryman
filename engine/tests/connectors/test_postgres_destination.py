@@ -3193,6 +3193,47 @@ def test_a_replace_inserts_plainly_into_the_table_it_emptied(pg_config):
     assert dict(_rows(pg_config, "SELECT id, name FROM users")) == {2: "Bob", 3: "Cara"}
 
 
+def test_a_first_load_still_fires_a_statement_trigger_on_update(pg_config):
+    # The upsert fires a statement-level UPDATE trigger even when it updates no row, and a
+    # plain INSERT never would: a table with one is loaded by the upsert, as it always was.
+    dest = _prepared_dest(pg_config, [_rec(1, "Alice")])
+    _exec(
+        pg_config,
+        "CREATE TABLE fired (at timestamptz)",
+        "CREATE FUNCTION note_update() RETURNS trigger LANGUAGE plpgsql AS "
+        "$$ BEGIN INSERT INTO fired VALUES (now()); RETURN NULL; END $$",
+        "CREATE TRIGGER noted AFTER UPDATE ON users FOR EACH STATEMENT EXECUTE FUNCTION note_update()",
+    )
+    try:
+        result = dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.IGNORE)
+    finally:
+        dest.close()
+
+    assert result.records_inserted == 1
+    assert _rows(pg_config, "SELECT count(*) FROM fired") == [(1,)]
+
+
+def test_a_disabled_or_row_level_update_trigger_leaves_a_first_load_a_plain_insert(pg_config):
+    dest = _prepared_dest(pg_config, [_rec(1, "Alice")])
+    _exec(
+        pg_config,
+        "CREATE FUNCTION nothing() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$",
+        "CREATE TRIGGER by_row BEFORE UPDATE ON users FOR EACH ROW EXECUTE FUNCTION nothing()",
+        "CREATE TRIGGER off AFTER UPDATE ON users FOR EACH STATEMENT EXECUTE FUNCTION nothing()",
+        "ALTER TABLE users DISABLE TRIGGER off",
+    )
+    sent = []
+    real = dest._upsert_counted
+    dest._upsert_counted = lambda cur, upsert: sent.append(upsert) or real(cur, upsert)
+    try:
+        dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.IGNORE)
+    finally:
+        dest.close()
+
+    assert sent == []
+    assert dict(_rows(pg_config, "SELECT id, name FROM users")) == {1: "Alice"}
+
+
 @pytest.mark.parametrize("mode, landed", [(WriteMode.MERGE, "Alice"), (WriteMode.APPEND, "theirs")])
 def test_a_row_another_writer_adds_to_an_empty_table_sends_the_load_to_the_upsert(pg_config, mode, landed):
     # The table read empty, and a row for a staged key is there by the time the insert reaches
