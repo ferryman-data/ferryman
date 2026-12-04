@@ -3157,3 +3157,58 @@ def test_run_sql_is_refused_on_the_control_planes_own_server(pg_config, monkeypa
             dest.run_sql("SELECT 1")
     finally:
         dest.close()
+
+
+def test_a_first_load_inserts_plainly_and_counts_every_row(pg_config):
+    dest = _prepared_dest(pg_config, [_rec(1, "Alice"), _rec(2, "Bob"), _rec(1, "Alicia")])
+    sent = []
+    real = dest._upsert_counted
+    dest._upsert_counted = lambda cur, upsert: sent.append(upsert) or real(cur, upsert)
+    try:
+        result = dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.IGNORE)
+    finally:
+        dest.close()
+
+    # One row a key, the last one staged, with no upsert sent: the table had no rows.
+    assert sent == []
+    assert (result.records_written, result.records_skipped) == (2, 1)
+    assert dict(_rows(pg_config, "SELECT id, name FROM users")) == {1: "Alicia", 2: "Bob"}
+
+
+def test_a_replace_inserts_plainly_into_the_table_it_emptied(pg_config):
+    dest = _prepared_dest(pg_config, [_rec(1, "Alice")])
+    dest.merge_to_final(STAGING, "users", PK, WriteMode.REPLACE, DeleteStrategy.IGNORE)
+    dest.prepare_staging_table(STAGING, "users", SCHEMA, PK)
+    dest.write_staging(STAGING, iter([_rec(2, "Bob"), _rec(3, "Cara")]))
+    sent = []
+    real = dest._upsert_counted
+    dest._upsert_counted = lambda cur, upsert: sent.append(upsert) or real(cur, upsert)
+    try:
+        result = dest.merge_to_final(STAGING, "users", PK, WriteMode.REPLACE, DeleteStrategy.IGNORE)
+    finally:
+        dest.close()
+
+    assert sent == []
+    assert (result.records_inserted, result.records_deleted) == (2, 1)
+    assert dict(_rows(pg_config, "SELECT id, name FROM users")) == {2: "Bob", 3: "Cara"}
+
+
+@pytest.mark.parametrize("mode, landed", [(WriteMode.MERGE, "Alice"), (WriteMode.APPEND, "theirs")])
+def test_a_row_another_writer_adds_to_an_empty_table_sends_the_load_to_the_upsert(pg_config, mode, landed):
+    # The table read empty, and a row for a staged key is there by the time the insert reaches
+    # it: the key's index refuses the plain insert, and the upsert decides as it always did.
+    dest = _prepared_dest(pg_config, [_rec(1, "Alice"), _rec(2, "Bob")])
+    real = dest._insert_into_empty
+
+    def with_theirs(cur, insert, upsert):
+        _exec(pg_config, "INSERT INTO users (id, name) VALUES (1, 'theirs')")
+        return real(cur, insert, upsert)
+
+    dest._insert_into_empty = with_theirs
+    try:
+        result = dest.merge_to_final(STAGING, "users", PK, mode, DeleteStrategy.IGNORE)
+    finally:
+        dest.close()
+
+    assert dict(_rows(pg_config, "SELECT id, name FROM users")) == {1: landed, 2: "Bob"}
+    assert result.records_written == (2 if mode == WriteMode.MERGE else 1)
