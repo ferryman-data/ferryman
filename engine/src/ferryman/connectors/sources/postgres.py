@@ -194,6 +194,17 @@ def _copied_out(conn, statement: str) -> Iterator[bytes]:
             thread.join()
 
 
+def _as_a_record_reads(column: str) -> sql.Composed:
+    # An array of one dimension that doesn't begin at 1 ([0:1]={1,2}) reaches a record as a list,
+    # which is written {1,2}: the rows a pipeline loaded before hold that, a key among them. A
+    # slice of the whole array is the same elements from 1. One of more dimensions with bounds
+    # of its own never reached a record (psycopg2 refuses it), so it is left as it is.
+    name = sql.Identifier(column)
+    return sql.SQL(
+        "CASE WHEN array_ndims({c}) = 1 THEN {c}[array_lower({c}, 1):array_upper({c}, 1)] ELSE {c} END"
+    ).format(c=name)
+
+
 def _unescaped(column):
     # A column of COPY's text as the values it stands for. Only a column with a backslash in it
     # has anything to undo. U+0000 holds each doubled backslash's place meanwhile: no value of a
@@ -449,15 +460,23 @@ class PostgresSource(BaseSource):
         # parsed here and written out again. The columns are named, never `*`: the batch is read
         # by position.
         schema_name, table = self._locate(stream)
-        statement = sql.SQL("COPY (SELECT {} FROM {}.{}) TO STDOUT").format(
-            sql.SQL(", ").join(sql.Identifier(c) for c in columns), sql.Identifier(schema_name), sql.Identifier(table)
-        )
         try:
             # COPY writes in the client's encoding, which is the database's unless set.
             if self._conn.encoding != "UTF8":
                 self._conn.set_client_encoding("UTF8")
             with self._conn.cursor() as cur:
                 cur.execute(_SERVER_TEXT)
+                cur.execute(
+                    "SELECT a.attname FROM pg_attribute a JOIN pg_type t ON t.oid = a.atttypid "
+                    "WHERE a.attrelid = %s::regclass AND a.attnum > 0 AND NOT a.attisdropped AND t.typcategory = 'A'",
+                    (sql.SQL("{}.{}").format(sql.Identifier(schema_name), sql.Identifier(table)).as_string(cur),),
+                )
+                arrays = {name for (name,) in cur.fetchall()}
+            statement = sql.SQL("COPY (SELECT {} FROM {}.{}) TO STDOUT").format(
+                sql.SQL(", ").join(_as_a_record_reads(c) if c in arrays else sql.Identifier(c) for c in columns),
+                sql.Identifier(schema_name),
+                sql.Identifier(table),
+            )
             for lines in _copied_out(self._conn, statement.as_string(self._conn)):
                 yield Batch(stream=stream, rows=_text_table(lines, columns), extracted_at=datetime.now(timezone.utc))
         except psycopg2.errors.DataError as exc:

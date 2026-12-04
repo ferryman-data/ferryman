@@ -278,6 +278,46 @@ def test_each_column_held_as_text_alone_keeps_a_read_on_records(pg_config, sessi
     assert set(Counted.ways) == {"records"}
 
 
+def test_an_array_that_doesnt_begin_at_1_lands_as_a_record_lands_it(pg_config, session, tenant):
+    # psycopg2 hands [0:1]={1,2} on as a list, which was always written {1,2}: PostgreSQL holds
+    # the two as different values, so the rows loaded before, keyed by one, would not match.
+    conn = _connect(pg_config)
+    with conn.cursor() as cur:
+        cur.execute("CREATE SCHEMA src; CREATE SCHEMA by_records; CREATE SCHEMA by_batches")
+        cur.execute("CREATE TABLE src.things (path integer[] PRIMARY KEY, words text[], grid integer[])")
+        cur.execute(
+            "INSERT INTO src.things VALUES ('[0:1]={1,2}', '[5:6]={a,NULL}', '{{1,2},{3,4}}'), "
+            "('{3}', '{}', NULL), ('[-1:-1]={7}', NULL, '{}')"
+        )
+    conn.close()
+    _both_ways(session, tenant, pg_config, key=("path",))
+
+    assert _differing(pg_config, "things", ["path", "words", "grid"], key="path") == []
+    conn = _connect(pg_config)
+    with conn.cursor() as cur:
+        cur.execute("SELECT path::text, words::text FROM by_batches.things ORDER BY path")
+        landed = cur.fetchall()
+    conn.close()
+    assert landed == [("{1,2}", "{a,NULL}"), ("{3}", "{}"), ("{7}", None)]
+
+
+def test_rows_keyed_by_such_an_array_are_matched_when_loaded_again_by_batches(pg_config, session, tenant):
+    conn = _connect(pg_config)
+    with conn.cursor() as cur:
+        cur.execute("CREATE SCHEMA src; CREATE SCHEMA by_batches")
+        cur.execute("CREATE TABLE src.things (path integer[] PRIMARY KEY, n integer)")
+        cur.execute("INSERT INTO src.things VALUES ('[0:1]={1,2}', 1), ('{3}', 2)")
+    conn.close()
+    pipeline = _pipeline(session, tenant, pg_config, "by_batches", key=("path",))
+    Counted.ways = []
+    first = _run(session, pipeline, RecordsOnly)
+    again = _run(session, pipeline)
+
+    assert first.status == again.status == RunStatus.SUCCEEDED, again.error_message
+    assert Counted.ways == ["records", "batches"]
+    assert (first.records_written, again.records_written) == (2, 0)
+
+
 def test_the_comparison_finds_a_value_that_differs(pg_config, session, tenant):
     # The measure itself: one value changed after the load is found, and so is a row that is missing.
     _make_source(pg_config)
