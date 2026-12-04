@@ -137,5 +137,5 @@ files = ["src/ferryman"]
 
 # Drivers and libraries that ship no types: what comes from them is `Any`.
 [[tool.mypy.overrides]]
-module = ["psycopg2.*", "pyodbc", "botocore.*", "pyarrow.*", "jsonschema.*", "yaml", "pymysql", "pymysql.*", "pymysqlreplication", "pymysqlreplication.*"]
+module = ["psycopg2.*", "pyodbc", "mssql_python", "botocore.*", "pyarrow.*", "jsonschema.*", "yaml", "pymysql", "pymysql.*", "pymysqlreplication", "pymysqlreplication.*"]
 ignore_missing_imports = true
