@@ -46,12 +46,12 @@ _BATCH_BYTES = 8 * 1024 * 1024
 # which goes first and comes back last (_unescaped).
 _COPY_ESCAPES = (("\\b", "\b"), ("\\f", "\f"), ("\\n", "\n"), ("\\r", "\r"), ("\\t", "\t"), ("\\v", "\v"))
 # How a server writes a value as text is its session's choice, which a database or a role may
-# have set. A read by batches sets, for its transaction, the two forms a record never sees: a
-# date's (psycopg2 asks for ISO as it connects, so a session it didn't open is the only other)
-# and a bytea's, which psycopg2 reads either way into the same bytes. Not extra_float_digits or
-# IntervalStyle: a record carries a float and an interval as that session wrote them, a float
-# short of its digits where the setting is lowered, and rows loaded before hold that.
-_SERVER_TEXT = "SET LOCAL DateStyle = 'ISO, YMD'; SET LOCAL bytea_output = 'hex'"
+# have set. A read by batches sets, for its transaction, only the form a record never sees: a
+# date's, which psycopg2 asks for as ISO when it connects, so a session it didn't open is the
+# only other. Not extra_float_digits, IntervalStyle or bytea_output: a record carries a float,
+# an interval and a bytea inside a composite as that session wrote them, and rows loaded before
+# hold that. A bytea column itself reads back from either form as the same bytes.
+_SERVER_TEXT = "SET LOCAL DateStyle = 'ISO, YMD'"
 _CDC_POLL_TIMEOUT = 1.0
 # A batch CDC run streams until it reads back the marker it wrote when it started. The
 # deadline only bounds a run whose decoding has stalled (e.g. a huge transaction on another

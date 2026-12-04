@@ -351,6 +351,40 @@ def test_the_source_says_which_columns_a_record_carries_as_text(pg_config):
     assert not carried & {"id", "whole", "day", "moment", "numbers", "words", "doc", "spans", "no_such_column"}
 
 
+def test_bytes_land_as_a_record_lands_them_where_the_source_writes_them_escaped(pg_config, session, tenant):
+    # With bytea_output = escape a record carries a composite's bytea as \\000\\377, and a column
+    # held as text keeps those characters, a key among them. A bytea column itself is the same
+    # bytes from either form.
+    conn = _connect(pg_config)
+    with conn.cursor() as cur:
+        cur.execute("CREATE SCHEMA src; CREATE SCHEMA by_batches; CREATE TYPE src.batch_blob AS (n integer, raw bytea)")
+        cur.execute("CREATE TABLE src.things (blob src.batch_blob PRIMARY KEY, raw bytea, raws bytea[])")
+        cur.execute(
+            "INSERT INTO src.things VALUES (ROW(1, '\\x00ff5c'), '\\x00ff5c', ARRAY['\\x00ff5c'::bytea]), "
+            "(ROW(2, 'plain'), 'plain', NULL)"
+        )
+        cur.execute("SELECT current_database()")
+        database = cur.fetchone()[0]
+        cur.execute(f"ALTER DATABASE \"{database}\" SET bytea_output = 'escape'")
+    conn.close()
+    try:
+        pipeline = _pipeline(session, tenant, pg_config, "by_batches", key=("blob",))
+        first, again, ways = _loaded_by_records_then_again(session, pipeline)
+    finally:
+        conn = _connect(pg_config)
+        with conn.cursor() as cur:
+            cur.execute(f'ALTER DATABASE "{database}" RESET bytea_output')
+        conn.close()
+
+    assert ways == {"batches"}
+    assert (first.records_written, again.records_written) == (2, 0)
+    conn = _connect(pg_config)
+    with conn.cursor() as cur:
+        cur.execute("SELECT count(*), count(*) FILTER (WHERE raw IN ('\\x00ff5c', 'plain')) FROM by_batches.things")
+        assert cur.fetchone() == (2, 2)
+    conn.close()
+
+
 def test_an_interval_lands_as_a_record_lands_it_whatever_the_sessions_style(pg_config, session, tenant):
     # A record carries an interval as its session wrote it, and a column held as text keeps
     # those very characters: the read by batches leaves IntervalStyle as it finds it.
@@ -855,7 +889,7 @@ def test_the_text_read_is_the_same_whatever_the_sessions_settings(pg_config):
             # As the session writes it, which is what a record carries.
             "s": "-0-1 +2 +0:00:00",
             "f": "0.30000000000000004",
-            "b": "\\x00ff",
+            "b": "\\000\\377",
             "t": "2024-02-01 10:00:00+00",
         }
     ]
