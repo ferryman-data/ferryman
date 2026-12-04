@@ -1,3 +1,4 @@
+import dataclasses
 import uuid
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
@@ -2929,7 +2930,7 @@ def test_a_full_read_goes_by_batches_when_the_destination_reads_the_sources_text
 
     assert run.status == RunStatus.SUCCEEDED, run.error_message
     assert run.records_extracted == 3
-    src.extract_batches.assert_called_once_with("users", ["id", "name"])
+    src.extract_batches.assert_called_once_with("users", ["id", "name"], None)
     src.extract.assert_not_called()
     dst.write_staging.assert_not_called()
     assert [c.args[1].count for c in dst.write_batch.call_args_list] == [2, 1]
@@ -2951,21 +2952,74 @@ def test_a_full_read_goes_by_records_when_the_two_share_no_text(session, tenant,
     dst.write_staging.assert_called_once()
 
 
-def test_only_a_read_that_follows_nothing_and_checks_no_key_goes_by_batches():
+def test_a_read_that_stops_early_follows_changes_or_checks_a_key_stays_on_records():
     src, dst = _batch_connectors([])
-    following = IncrementalRead(cursor_column="updated_at")
+    types = {"id": "integer"}
+    following = IncrementalRead(cursor_column="updated_at", cursor_value="2024-01-01")
 
-    assert _by_batches(src, dst, None, None, ["integer"])
-    assert not _by_batches(src, dst, following, None, ["integer"])
-    assert not _by_batches(src, dst, None, MagicMock(), ["integer"])
+    assert _by_batches(src, dst, None, None, "users", types)
+    assert _by_batches(src, dst, following, None, "users", types)
+    assert _by_batches(src, dst, IncrementalRead(cursor_column="updated_at"), None, "users", types)
+    assert not _by_batches(src, dst, dataclasses.replace(following, row_limit=10), None, "users", types)
+    assert not _by_batches(src, dst, dataclasses.replace(following, parts=True), None, "users", types)
+    assert not _by_batches(src, dst, ChangeRead(slot="s", key_columns=["id"]), None, "users", types)
+    assert not _by_batches(src, dst, None, MagicMock(), "users", types)
 
 
-def test_one_column_the_destination_holds_as_text_keeps_the_whole_read_on_records():
+def test_a_column_held_as_text_goes_by_batches_only_when_a_record_carries_that_text():
     src, dst = _batch_connectors([])
-    dst.reads_column.side_effect = lambda kind: kind != "mood"
+    dst.reads_column.side_effect = lambda kind: kind == "integer"
+    dst.holds_as_text.side_effect = lambda kind: kind in ("mood", "stamp")
+    src.carried_as_text.side_effect = lambda stream, columns: {"m"} & set(columns)
 
-    assert _by_batches(src, dst, None, None, ["integer", "text"])
-    assert not _by_batches(src, dst, None, None, ["integer", "mood"])
+    assert _by_batches(src, dst, None, None, "users", {"id": "integer"})
+    src.carried_as_text.assert_not_called()
+    assert _by_batches(src, dst, None, None, "users", {"id": "integer", "m": "mood"})
+    src.carried_as_text.assert_called_once_with("users", ["m"])
+    # A record carries it as something Python made, which is what the rows loaded before hold.
+    assert not _by_batches(src, dst, None, None, "users", {"id": "integer", "m": "mood", "s": "stamp"})
+    # Neither declared as its type nor held as text: nothing says the two paths land it alike.
+    assert not _by_batches(src, dst, None, None, "users", {"id": "integer", "x": "another"})
+
+
+def _run_incremental_by_batches(session, tenant, batches, highest, watermark=None):
+    pipeline, run, _, _ = _make_incremental_pipeline(session, tenant)
+    if watermark is not None:
+        _with_prior_watermark(session, tenant, pipeline, watermark)
+    registry, src, dst = _inc_registry([], WriteResult(1, 0))
+    src.batch_text = "postgres"
+    src.extract_batches.return_value = iter(batches)
+    src.highest_cursor.return_value = highest
+    dst.reads_text = frozenset({"postgres"})
+    dst.reads_column.return_value = True
+    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=100).execute(run.id)
+    session.refresh(run)
+    return run, src
+
+
+def test_an_incremental_read_by_batches_saves_the_highest_cursor_the_source_found(session, tenant):
+    run, src = _run_incremental_by_batches(
+        session,
+        tenant,
+        [_batch(1, 2), _batch(3)],
+        datetime(2026, 1, 9, tzinfo=timezone.utc),
+        "2026-01-05T00:00:00+00:00",
+    )
+
+    assert run.status == RunStatus.SUCCEEDED, run.error_message
+    read = src.extract_batches.call_args.args[2]
+    assert (read.cursor_column, read.cursor_value, read.inclusive) == ("updated_at", "2026-01-05T00:00:00+00:00", True)
+    src.extract.assert_not_called()
+    assert run.records_extracted == 3
+    assert run.read_from == "2026-01-05T00:00:00+00:00"
+    assert run.checkpoint_data["cursor_value"] == "2026-01-09T00:00:00+00:00"
+
+
+def test_an_incremental_read_by_batches_that_found_no_cursor_keeps_its_watermark(session, tenant):
+    run, _ = _run_incremental_by_batches(session, tenant, [], None, "2026-01-05T00:00:00+00:00")
+
+    assert run.status == RunStatus.SUCCEEDED, run.error_message
+    assert run.checkpoint_data["cursor_value"] == "2026-01-05T00:00:00+00:00"
 
 
 def test_a_stop_between_batches_hands_the_run_back_with_nothing_merged(session, tenant):

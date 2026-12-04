@@ -46,11 +46,12 @@ _BATCH_BYTES = 8 * 1024 * 1024
 # which goes first and comes back last (_unescaped).
 _COPY_ESCAPES = (("\\b", "\b"), ("\\f", "\f"), ("\\n", "\n"), ("\\r", "\r"), ("\\t", "\t"), ("\\v", "\v"))
 # How a server writes a value as text is its session's choice, which a database or a role may
-# have set: a date as 01/02/2024, an interval as -0-1 +2. A read by batches sets, for its
-# transaction, the forms another server reads back as the value a record carries whatever its
-# own settings. Not extra_float_digits: a record carries a float as that session wrote it, short
-# of its digits where the setting is lowered, and rows loaded before hold that.
-_SERVER_TEXT = "SET LOCAL DateStyle = 'ISO, YMD'; SET LOCAL IntervalStyle = 'postgres'; SET LOCAL bytea_output = 'hex'"
+# have set. A read by batches sets, for its transaction, the two forms a record never sees: a
+# date's (psycopg2 asks for ISO as it connects, so a session it didn't open is the only other)
+# and a bytea's, which psycopg2 reads either way into the same bytes. Not extra_float_digits or
+# IntervalStyle: a record carries a float and an interval as that session wrote them, a float
+# short of its digits where the setting is lowered, and rows loaded before hold that.
+_SERVER_TEXT = "SET LOCAL DateStyle = 'ISO, YMD'; SET LOCAL bytea_output = 'hex'"
 _CDC_POLL_TIMEOUT = 1.0
 # A batch CDC run streams until it reads back the marker it wrote when it started. The
 # deadline only bounds a run whose decoding has stalled (e.g. a huge transaction on another
@@ -193,6 +194,31 @@ def _copied_out(conn, statement: str) -> Iterator[bytes]:
             thread.join()
 
 
+# "char", name, text, character and character varying: a str as the server wrote it. And the
+# types _register_lossless_types hands on as ServerText whatever the value: an interval, and the
+# built-in ranges and their arrays.
+_TEXT_OIDS = frozenset({18, 19, 25, 1042, 1043, 1186, *_RANGE_OIDS, *_RANGE_ARRAY_OIDS})
+
+
+def _read_as_text(cur, kind: int) -> bool:
+    # Whether a record carries a value of this type as the server's own text: a type psycopg2
+    # has no caster for (an enum, a composite, uuid, money, xml), which it hands on as a str,
+    # or one of _TEXT_OIDS. Any other is parsed, and written out again as Python renders it.
+    if kind in _TEXT_OIDS:
+        return True
+    return cur.connection.string_types.get(kind) is None and extensions.string_types.get(kind) is None
+
+
+def _where(conditions: list[sql.Composable]) -> sql.Composable:
+    return sql.SQL(" WHERE ") + sql.SQL(" AND ").join(conditions) if conditions else sql.SQL("")
+
+
+def _can_be_a_watermark(value) -> bool:
+    if isinstance(value, ServerText):
+        return False
+    return not (isinstance(value, (float, Decimal)) and value != value)
+
+
 def _read_as_a_list(cur, kind: int) -> bool:
     # Whether psycopg2 hands an array of this type to a record as a list, asked of the caster it
     # would use: an array type it has none for (uuid[]) reaches a record as the server's text,
@@ -303,6 +329,7 @@ class PostgresSource(BaseSource):
     def __init__(self, **settings) -> None:
         super().__init__(**settings)
         self._conn: Any = None
+        self._highest: Any = None
         self._schema = "public"
         self._config: Any = None
         self._address: str | None = None
@@ -462,16 +489,36 @@ class PostgresSource(BaseSource):
 
     batch_text = "postgres"
 
-    def extract_batches(self, stream: str, columns: list[str]) -> Iterator[Batch]:
-        # A full read as the server's own COPY text: no value becomes a Python object, so none is
+    def extract_batches(self, stream: str, columns: list[str], read: IncrementalRead | None = None) -> Iterator[Batch]:
+        # A read as the server's own COPY text: no value becomes a Python object, so none is
         # parsed here and written out again. The columns are named, never `*`: the batch is read
-        # by position.
+        # by position. An incremental read's rows are those extract() would give for it.
         schema_name, table = self._locate(stream)
+        self._highest = None
+        conditions: list[sql.Composable] = []
+        refused = None
+        if read is not None and read.cursor_value is not None:
+            refused = _not_a_watermark(read.cursor_value, f"{schema_name}.{table}'s {read.cursor_column}")
+            self._check_marks(schema_name, table, [(read.cursor_column, read.cursor_value)], refused)
+            self._conn.rollback()
+            # As _extract_query: NULL never compares past a watermark, and is read again.
+            conditions.append(
+                sql.SQL("({col} {op} {mark} OR {col} IS NULL)").format(
+                    col=sql.Identifier(read.cursor_column),
+                    op=sql.SQL(">=") if read.inclusive else sql.SQL(">"),
+                    mark=sql.Literal(read.cursor_value),
+                )
+            )
+        rows = sql.SQL("FROM {}.{}").format(sql.Identifier(schema_name), sql.Identifier(table))
         try:
             # COPY writes in the client's encoding, which is the database's unless set.
             if self._conn.encoding != "UTF8":
                 self._conn.set_client_encoding("UTF8")
             with self._conn.cursor() as cur:
+                if read is not None:
+                    # One snapshot for the highest cursor value and the rows: a row committed
+                    # between the two would be below a watermark it was never read under.
+                    cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
                 cur.execute(_SERVER_TEXT)
                 cur.execute(
                     "SELECT a.attname, a.atttypid FROM pg_attribute a JOIN pg_type t ON t.oid = a.atttypid "
@@ -479,21 +526,86 @@ class PostgresSource(BaseSource):
                     (sql.SQL("{}.{}").format(sql.Identifier(schema_name), sql.Identifier(table)).as_string(cur),),
                 )
                 arrays = {name for name, kind in cur.fetchall() if _read_as_a_list(cur, kind)}
-            statement = sql.SQL("COPY (SELECT {} FROM {}.{}) TO STDOUT").format(
+            if read is not None:
+                try:
+                    self._highest = self._highest_cursor(read.cursor_column, rows, conditions)
+                except psycopg2.errors.UndefinedFunction:
+                    if refused is not None:
+                        raise
+                    # A type with no order (json, xml, point). By records its first read passed
+                    # and every later one was refused at its watermark.
+                    raise PipelineConfigError(
+                        f"{schema_name}.{table}'s {read.cursor_column} can't be a cursor column: "
+                        "its type has no order, so no read can start after a value of it"
+                    ) from None
+            statement = sql.SQL("COPY (SELECT {} {}{}) TO STDOUT").format(
                 sql.SQL(", ").join(_as_a_record_reads(c) if c in arrays else sql.Identifier(c) for c in columns),
-                sql.Identifier(schema_name),
-                sql.Identifier(table),
+                rows,
+                _where(conditions),
             )
             for lines in _copied_out(self._conn, statement.as_string(self._conn)):
                 yield Batch(stream=stream, rows=_text_table(lines, columns), extracted_at=datetime.now(timezone.utc))
         except psycopg2.errors.DataError as exc:
             raise _unreadable(stream, exc) from None
+        except (psycopg2.errors.UndefinedFunction, psycopg2.errors.DatatypeMismatch):
+            # A watermark that cast to its column alone but can't be compared with it.
+            if refused is None:
+                raise
+            raise refused from None
         finally:
             # As _yield_rows: the read's transaction never outlasts the read (#259).
             try:
                 self._conn.rollback()
             except psycopg2.Error:
                 pass
+
+    def _highest_cursor(self, column: str, rows: sql.Composable, conditions: list[sql.Composable]):
+        # The highest cursor value among the rows a read by batches hands over, as a record
+        # would carry it, by the column's own order. Never a value that can't be a watermark: a
+        # ServerText (an infinite time), which would be past every later value, nor a NaN, which
+        # a column orders past every number.
+        name = sql.Identifier(column)
+        query = sql.SQL("SELECT {c} {rows}{where} ORDER BY {c} DESC").format(
+            c=name, rows=rows, where=_where([*conditions, sql.SQL("{} IS NOT NULL").format(name)])
+        )
+        with self._conn.cursor() as cur:
+            cur.execute(query + sql.SQL(" LIMIT 1"))
+            row = cur.fetchone()
+        if row is None:
+            return None
+        if _can_be_a_watermark(row[0]):
+            return row[0]
+        # Rare: the highest is such a value. The next ones, in order, until one that can.
+        with self._conn.cursor(name="dr_highest") as cur:
+            cur.itersize = _EXTRACT_ITERSIZE
+            cur.execute(query)
+            for (value,) in cur:
+                if _can_be_a_watermark(value):
+                    return value
+        return None
+
+    def highest_cursor(self):
+        return self._highest
+
+    def carried_as_text(self, stream: str, columns: list[str]) -> set[str]:
+        schema_name, table = self._locate(stream)
+        try:
+            with self._conn.cursor() as cur:
+                # Each column's type, a domain's taken back to the type it is over, which is the
+                # type psycopg2 is told a value has.
+                cur.execute(
+                    "WITH RECURSIVE kinds AS ("
+                    "SELECT a.attname, a.atttypid AS kind FROM pg_attribute a "
+                    "WHERE a.attrelid = %s::regclass AND a.attnum > 0 AND NOT a.attisdropped "
+                    "UNION ALL SELECT k.attname, t.typbasetype FROM kinds k JOIN pg_type t ON t.oid = k.kind "
+                    "WHERE t.typtype = 'd') "
+                    "SELECT k.attname, k.kind FROM kinds k JOIN pg_type t ON t.oid = k.kind WHERE t.typtype <> 'd'",
+                    (sql.SQL("{}.{}").format(sql.Identifier(schema_name), sql.Identifier(table)).as_string(cur),),
+                )
+                kinds = dict(cur.fetchall())
+                return {c for c in columns if c in kinds and _read_as_text(cur, kinds[c])}
+        finally:
+            self._conn.rollback()
 
     @classmethod
     def row_cap_problem(cls, read_options: dict) -> str | None:

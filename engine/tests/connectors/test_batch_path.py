@@ -7,6 +7,7 @@ import psycopg2
 import pyarrow as pa
 import pytest
 
+from ferryman.connectors.base import IncrementalRead
 from ferryman.connectors.destinations.postgres import PostgresDestination
 from ferryman.connectors.registry import ConnectorRegistry
 from ferryman.connectors.sources import postgres as source_module
@@ -93,22 +94,33 @@ _TYPES = {
     "centis": ("time(2) without time zone", ["'10:00:00.126'"]),
 }
 
-# Types the destination holds as plain text. A record's value is written there as Python made
-# it, which is not always the server's text (a list as JSON, a domain's time in ISO 8601), and
-# rows loaded before hold that form: a table with one of these stays on records.
-_HELD_AS_TEXT = {
+# Types the destination holds as plain text, which a record carries as the server's own text
+# (psycopg2 has no reader for them, or the source keeps the text on purpose): the batch's text is
+# that same text, so a table with these goes by batches.
+_CARRIED_AS_TEXT = {
     "money_": ("money", ["'$1,234.56'", "'-$0.01'"]),
     "whole_range": ("int4range", ["'[1,5)'", "'empty'", "'(,)'"]),
+    "ranges": ("int4range[]", ["'{\"[1,5)\",empty}'"]),
     "mood": ("src.batch_mood", ["'ok'", "'so so'"]),
     "markup": ("xml", ["'<a b=\"1\">t</a>'"]),
     "bits": ("bit(4)", ["'1010'"]),
     "more_bits": ("bit varying(8)", ["'101'", "''"]),
     "search": ("tsvector", ["'a:1 b:2'"]),
+    "moods": ("src.batch_mood[]", ["'{ok,\"so so\"}'", "'[0:1]={ok,ok}'"]),
+    "pair": ("src.batch_pair", ["'(1,\"a b\")'", "E'(,\"back\\\\slash\\ttab\")'"]),
+    "spot": ("point", ["'(1.5,2)'"]),
+    "months": ("interval year to month", ["'1 year 2 mons'", "'-3 mons'"]),
+    "graded": ("src.batch_grade", ["'so so'"]),
+    "labeled": ("src.batch_label", ["''", "'NULL'", "E'a\\tb\\\\N'"]),
+}
+
+# Types it holds as plain text that a record carries as something Python made, written out as
+# Python renders it (a list as JSON, a domain's time in ISO 8601). Rows loaded before hold that
+# form: a table with one of these stays on records.
+_CARRIED_AS_A_VALUE = {
     "names": ("name[]", ["'{a,b}'", "'{\"a b\",NULL}'"]),
     "stamped": ("src.batch_stamp", ["'2024-02-29 12:00:00.123456+02'", "'infinity'"]),
-    "moods": ("src.batch_mood[]", ["'{ok,\"so so\"}'"]),
-    "pair": ("src.batch_pair", ["'(1,\"a b\")'"]),
-    "spot": ("point", ["'(1.5,2)'"]),
+    "counted": ("src.batch_count", ["'7'"]),
 }
 
 
@@ -118,13 +130,19 @@ def _connect(pg_config):
     return conn
 
 
+def _make_types(cur):
+    cur.execute("CREATE SCHEMA src; CREATE SCHEMA by_records; CREATE SCHEMA by_batches")
+    cur.execute("CREATE TYPE src.batch_mood AS ENUM ('ok', 'so so')")
+    cur.execute("CREATE TYPE src.batch_pair AS (a integer, b text); CREATE DOMAIN src.batch_stamp AS timestamptz")
+    cur.execute("CREATE DOMAIN src.batch_grade AS src.batch_mood; CREATE DOMAIN src.batch_label AS text")
+    cur.execute("CREATE DOMAIN src.batch_count AS integer")
+
+
 def _make_source(pg_config, types=None):
     types = types or _TYPES
     conn = _connect(pg_config)
     with conn.cursor() as cur:
-        cur.execute("CREATE SCHEMA src; CREATE SCHEMA by_records; CREATE SCHEMA by_batches")
-        cur.execute("CREATE TYPE src.batch_mood AS ENUM ('ok', 'so so')")
-        cur.execute("CREATE TYPE src.batch_pair AS (a integer, b text); CREATE DOMAIN src.batch_stamp AS timestamptz")
+        _make_types(cur)
         columns = ", ".join(f"{name} {kind}" for name, (kind, _) in types.items())
         cur.execute(f"CREATE TABLE src.things (id integer PRIMARY KEY, {columns})")
         row = 0
@@ -163,13 +181,11 @@ def _pipeline(session, tenant, pg_config, target: str, stream: str = "things", k
         source_config_id=made[0].id,
         destination_config_id=made[1].id,
         stream=stream,
-        read_strategy=ReadStrategy.FULL_LOAD,
         primary_key_columns=list(key),
-        write_mode=WriteMode.MERGE,
         delete_strategy=DeleteStrategy.IGNORE,
         schedule_type=ScheduleType.MANUAL,
         status=PipelineStatus.ACTIVE,
-        **more,
+        **{"read_strategy": ReadStrategy.FULL_LOAD, "write_mode": WriteMode.MERGE, **more},
     )
     session.add(pipeline)
     session.flush()
@@ -253,29 +269,118 @@ def test_every_value_lands_as_the_record_path_lands_it(pg_config, session, tenan
     assert _differing(pg_config, "things", ["id", *_TYPES]) == []
 
 
-def test_a_table_with_a_column_held_as_text_stays_on_records(pg_config, session, tenant):
-    # Rows a run loaded as records hold a list as JSON and a domain's time in ISO 8601, where
-    # the server's text is {a,b} and a space: loaded again by batches, every such row would
-    # change, and one keyed by such a column would be inserted a second time.
-    rows = _make_source(pg_config, _HELD_AS_TEXT)
-    pipeline = _pipeline(session, tenant, pg_config, "by_batches")
+def test_text_a_record_carries_as_the_server_wrote_it_lands_the_same_by_batches(pg_config, session, tenant):
+    rows = _make_source(pg_config, _CARRIED_AS_TEXT)
+    by_records, by_batches = _both_ways(session, tenant, pg_config)
+
+    assert by_records.records_written == by_batches.records_written == rows
+    types = _column_types(pg_config, "by_batches", "things")
+    assert {types[name] for name in _CARRIED_AS_TEXT} == {"text"}
+    assert types == _column_types(pg_config, "by_records", "things")
+    assert _differing(pg_config, "things", ["id", *_CARRIED_AS_TEXT]) == []
+
+
+def _loaded_by_records_then_again(session, pipeline):
     Counted.ways = []
     first = _run(session, pipeline, RecordsOnly)
-    again = _run(session, pipeline)
-
-    assert first.status == again.status == RunStatus.SUCCEEDED, again.error_message
     assert set(Counted.ways) == {"records"}
+    Counted.ways = []
+    again = _run(session, pipeline)
+    assert first.status == again.status == RunStatus.SUCCEEDED, again.error_message
+    return first, again, set(Counted.ways)
+
+
+def test_rows_with_such_text_loaded_by_records_are_matched_when_loaded_again_by_batches(pg_config, session, tenant):
+    rows = _make_source(pg_config, _CARRIED_AS_TEXT)
+    first, again, ways = _loaded_by_records_then_again(session, _pipeline(session, tenant, pg_config, "by_batches"))
+
+    assert ways == {"batches"}
     assert (first.records_written, again.records_written) == (rows, 0)
 
 
-@pytest.mark.parametrize("held", sorted(_HELD_AS_TEXT))
-def test_each_column_held_as_text_alone_keeps_a_read_on_records(pg_config, session, tenant, held):
-    _make_source(pg_config, {held: _HELD_AS_TEXT[held]})
+def test_rows_keyed_by_such_text_are_matched_when_loaded_again_by_batches(pg_config, session, tenant):
+    conn = _connect(pg_config)
+    with conn.cursor() as cur:
+        _make_types(cur)
+        cur.execute(
+            "CREATE TABLE src.things (mood src.batch_mood, span int4range, n integer, PRIMARY KEY (mood, span))"
+        )
+        cur.execute("INSERT INTO src.things VALUES ('ok', '[1,5)', 1), ('so so', 'empty', 2), ('ok', '(,)', 3)")
+    conn.close()
+    pipeline = _pipeline(session, tenant, pg_config, "by_batches", key=("mood", "span"))
+    first, again, ways = _loaded_by_records_then_again(session, pipeline)
+
+    assert ways == {"batches"}
+    assert (first.records_written, again.records_written) == (3, 0)
+
+
+def test_a_table_with_a_column_a_record_carries_as_a_value_stays_on_records(pg_config, session, tenant):
+    # Rows a run loaded as records hold a list as JSON and a domain's time in ISO 8601, where
+    # the server's text is {a,b} and a space: loaded again by batches, every such row would
+    # change, and one keyed by such a column would be inserted a second time.
+    rows = _make_source(pg_config, {**_CARRIED_AS_TEXT, **_CARRIED_AS_A_VALUE})
+    first, again, ways = _loaded_by_records_then_again(session, _pipeline(session, tenant, pg_config, "by_batches"))
+
+    assert ways == {"records"}
+    assert (first.records_written, again.records_written) == (rows, 0)
+
+
+@pytest.mark.parametrize("held", sorted(_CARRIED_AS_A_VALUE))
+def test_each_column_carried_as_a_value_alone_keeps_a_read_on_records(pg_config, session, tenant, held):
+    _make_source(pg_config, {held: _CARRIED_AS_A_VALUE[held]})
     Counted.ways = []
     run = _run(session, _pipeline(session, tenant, pg_config, "by_batches"))
 
     assert run.status == RunStatus.SUCCEEDED, run.error_message
     assert set(Counted.ways) == {"records"}
+
+
+def test_the_source_says_which_columns_a_record_carries_as_text(pg_config):
+    _make_source(pg_config, {**_TYPES, **_CARRIED_AS_TEXT, **_CARRIED_AS_A_VALUE})
+    source = _source(pg_config)
+    try:
+        every = ["id", *_TYPES, *_CARRIED_AS_TEXT, *_CARRIED_AS_A_VALUE, "no_such_column"]
+        carried = source.carried_as_text("things", every)
+        assert source.discover("things").columns["id"] == "integer"
+    finally:
+        source.close()
+
+    assert set(_CARRIED_AS_TEXT) <= carried
+    assert not carried & set(_CARRIED_AS_A_VALUE)
+    assert {"body", "short", "padded", "span", "id_", "ids", "address"} <= carried
+    assert not carried & {"id", "whole", "day", "moment", "numbers", "words", "doc", "spans", "no_such_column"}
+
+
+def test_an_interval_lands_as_a_record_lands_it_whatever_the_sessions_style(pg_config, session, tenant):
+    # A record carries an interval as its session wrote it, and a column held as text keeps
+    # those very characters: the read by batches leaves IntervalStyle as it finds it.
+    conn = _connect(pg_config)
+    with conn.cursor() as cur:
+        cur.execute("CREATE SCHEMA src; CREATE SCHEMA by_batches")
+        cur.execute("CREATE TABLE src.things (id integer PRIMARY KEY, span interval, months interval year to month)")
+        cur.execute(
+            "INSERT INTO src.things VALUES (1, '1 year 2 mons 3 days 04:05:06', '1 year 2 mons'), (2, '5 days', NULL)"
+        )
+        cur.execute("SELECT current_database()")
+        database = cur.fetchone()[0]
+        cur.execute(f"ALTER DATABASE \"{database}\" SET IntervalStyle = 'sql_standard'")
+    conn.close()
+    try:
+        pipeline = _pipeline(session, tenant, pg_config, "by_batches")
+        first, again, ways = _loaded_by_records_then_again(session, pipeline)
+    finally:
+        conn = _connect(pg_config)
+        with conn.cursor() as cur:
+            cur.execute(f'ALTER DATABASE "{database}" RESET IntervalStyle')
+        conn.close()
+
+    assert ways == {"batches"}
+    assert (first.records_written, again.records_written) == (2, 0)
+    conn = _connect(pg_config)
+    with conn.cursor() as cur:
+        cur.execute("SELECT months FROM by_batches.things WHERE id = 1")
+        assert cur.fetchone()[0] == "1-2"
+    conn.close()
 
 
 def test_an_array_that_doesnt_begin_at_1_lands_as_a_record_lands_it(pg_config, session, tenant):
@@ -447,6 +552,244 @@ def test_only_the_chosen_columns_are_read_and_written(pg_config, session, tenant
     assert _differing(pg_config, "things", ["id", "Kept Col", "n"]) == []
 
 
+# An incremental read goes both ways too. The same pipeline settings are run twice over, once by
+# records and once by batches, with the same changes at the source between runs: each pair of
+# runs must read the same rows, save the same watermark and leave the same table.
+
+
+class _TwoWays:
+    def __init__(self, session, tenant, pg_config, cursor="c", **settings):
+        settings = {"read_strategy": ReadStrategy.INCREMENTAL, "read_config": {"cursor_column": cursor}, **settings}
+        self.session = session
+        self.by_records = _pipeline(session, tenant, pg_config, "by_records", **settings)
+        self.by_batches = _pipeline(session, tenant, pg_config, "by_batches", **settings)
+
+    def run(self):
+        Counted.ways = []
+        records = _run(self.session, self.by_records, RecordsOnly)
+        assert set(Counted.ways) <= {"records"}
+        Counted.ways = []
+        batches = _run(self.session, self.by_batches)
+        assert set(Counted.ways) <= {"batches"}
+        return records, batches
+
+
+def _same(records, batches) -> bool:
+    assert records.status == batches.status == RunStatus.SUCCEEDED, (records.error_message, batches.error_message)
+    return (
+        records.records_extracted == batches.records_extracted
+        and records.records_written == batches.records_written
+        and records.read_from == batches.read_from
+        and records.checkpoint_data == batches.checkpoint_data
+    )
+
+
+def _cursor_table(pg_config, kind: str, values: list[str]):
+    conn = _connect(pg_config)
+    with conn.cursor() as cur:
+        cur.execute("CREATE SCHEMA src; CREATE SCHEMA by_records; CREATE SCHEMA by_batches")
+        cur.execute(f"CREATE TABLE src.things (id integer PRIMARY KEY, c {kind}, body text)")
+        for n, value in enumerate(values, start=1):
+            cur.execute(f"INSERT INTO src.things VALUES ({n}, {value}, 'first')")
+    return conn
+
+
+# A cursor column's type with three values in rising order, then a fourth above them.
+_CURSORS = {
+    "timestamptz": [
+        "'2024-01-01 10:00:00+00'",
+        "'2024-01-02 10:00:00.123456+02'",
+        "'2024-01-03 00:00:00+00'",
+        "'2024-02-01 00:00:00-08'",
+    ],
+    "timestamp": [
+        "'2024-01-01 10:00:00'",
+        "'2024-01-02 10:00:00.123456'",
+        "'2024-01-03 00:00:00'",
+        "'2024-02-01 00:00:00'",
+    ],
+    "date": ["'2024-01-01'", "'2024-01-02'", "'2024-01-03'", "'2024-02-01'"],
+    "integer": ["-5", "0", "7", "2147483647"],
+    "bigint": ["1", "2", "9007199254740993", "9223372036854775807"],
+    "numeric(20,4)": ["1.5000", "2.2500", "1234567890123456.7891", "1234567890123456.7892"],
+    "uuid": [f"'0000000{n}-9c0b-4ef8-bb6d-6bb9bd380a11'" for n in (1, 2, 3, 4)],
+    "text": ["'a'", "'b'", "'c'", "'d'"],
+}
+
+
+@pytest.mark.parametrize("kind", sorted(_CURSORS))
+@pytest.mark.parametrize("mode", [WriteMode.MERGE, WriteMode.APPEND])
+def test_an_incremental_read_reads_and_saves_the_same_both_ways(pg_config, session, tenant, kind, mode):
+    low, middle, high, higher = _CURSORS[kind]
+    conn = _cursor_table(pg_config, kind, [low, middle, high, "NULL"])
+    two = _TwoWays(session, tenant, pg_config, write_mode=mode)
+    first = two.run()
+
+    assert _same(*first)
+    assert first[1].records_extracted == 4
+    assert first[1].checkpoint_data["cursor_value"] is not None
+    with conn.cursor() as cur:
+        # A change below the watermark (never read), one at it (read again only under MERGE's >=),
+        # a new row at it, one above it, and the row with no cursor value, which is always read.
+        cur.execute("UPDATE src.things SET body = 'below' WHERE id = 1")
+        cur.execute("UPDATE src.things SET body = 'at' WHERE id = 3")
+        cur.execute(f"INSERT INTO src.things VALUES (5, {high}, 'new at'), (6, {higher}, 'above')")
+        cur.execute("UPDATE src.things SET body = 'no cursor' WHERE id = 4")
+    second = two.run()
+
+    assert _same(*second)
+    assert second[1].records_extracted == (4 if mode == WriteMode.MERGE else 2)
+    assert second[1].read_from == first[1].checkpoint_data["cursor_value"]
+    assert second[1].checkpoint_data["cursor_value"] != first[1].checkpoint_data["cursor_value"]
+    third = two.run()
+    conn.close()
+
+    # Nothing new: the watermark stays, and only the rows at it or without one are read.
+    assert _same(*third)
+    assert third[1].checkpoint_data == second[1].checkpoint_data
+    assert third[1].records_extracted == (2 if mode == WriteMode.MERGE else 1)
+    assert _differing(pg_config, "things", ["id", "c", "body"]) == []
+
+
+def test_a_time_with_no_end_never_becomes_the_watermark(pg_config, session, tenant):
+    # It would be past every later row. Both paths save the highest time that has an end.
+    conn = _cursor_table(
+        pg_config, "timestamptz", ["'2024-01-01 10:00:00+00'", "'infinity'", "'2024-01-03 00:00:00+00'"]
+    )
+    conn.close()
+    two = _TwoWays(session, tenant, pg_config)
+    first = two.run()
+    again = two.run()
+
+    assert _same(*first) and _same(*again)
+    assert first[1].checkpoint_data["cursor_value"] == "2024-01-03T00:00:00+00:00"
+    # The row at the watermark and the one with no end, again.
+    assert again[1].records_extracted == 2
+    assert _differing(pg_config, "things", ["id", "c", "body"]) == []
+
+
+def test_a_cursor_of_nothing_but_such_times_saves_no_watermark(pg_config, session, tenant):
+    conn = _cursor_table(pg_config, "timestamptz", ["'infinity'", "'infinity'", "NULL"])
+    conn.close()
+    first = _TwoWays(session, tenant, pg_config).run()
+
+    assert _same(*first)
+    assert first[1].checkpoint_data["cursor_value"] is None
+
+
+def test_not_a_number_never_becomes_the_watermark(pg_config, session, tenant):
+    # PostgreSQL orders NaN past every number, so as a watermark it would end the pipeline's
+    # reads. A record's highest value depends on where the NaN came in the read; a batch's is
+    # always the highest number.
+    conn = _cursor_table(pg_config, "numeric", ["1.5", "'NaN'", "7.25"])
+    conn.close()
+    pipeline = _pipeline(
+        session,
+        tenant,
+        pg_config,
+        "by_batches",
+        read_strategy=ReadStrategy.INCREMENTAL,
+        read_config={"cursor_column": "c"},
+    )
+    Counted.ways = []
+    run = _run(session, pipeline)
+
+    assert run.status == RunStatus.SUCCEEDED, run.error_message
+    assert set(Counted.ways) == {"batches"}
+    assert run.checkpoint_data["cursor_value"] == "7.25"
+
+
+@pytest.mark.parametrize("kind, mark", [("integer", "secret-value"), ("point", "(1,2)"), ("date", 7)])
+def test_a_watermark_the_column_cant_take_is_refused_the_same_both_ways(pg_config, kind, mark):
+    # One that doesn't cast to the column, and one that casts but can't be compared with it.
+    conn = _connect(pg_config)
+    with conn.cursor() as cur:
+        cur.execute(f"CREATE SCHEMA src; CREATE TABLE src.things (id integer PRIMARY KEY, c {kind})")
+        cur.execute("INSERT INTO src.things (id) VALUES (1)")
+    conn.close()
+    read = IncrementalRead(cursor_column="c", cursor_value=mark)
+    source = _source(pg_config)
+    try:
+        with pytest.raises(PipelineConfigError) as by_records:
+            list(source.extract("things", read))
+        with pytest.raises(PipelineConfigError) as by_batches:
+            list(source.extract_batches("things", ["id", "c"], read))
+        assert source.discover("things").columns["id"] == "integer"
+    finally:
+        source.close()
+
+    assert str(by_batches.value) == str(by_records.value)
+    assert "secret-value" not in str(by_batches.value)
+    assert by_batches.value.__cause__ is None
+
+
+def test_a_cursor_column_whose_type_has_no_order_is_refused_at_the_first_read(pg_config):
+    conn = _connect(pg_config)
+    with conn.cursor() as cur:
+        cur.execute("CREATE SCHEMA src; CREATE TABLE src.things (id integer PRIMARY KEY, c json)")
+        cur.execute("INSERT INTO src.things VALUES (1, '{\"secret\": 1}')")
+    conn.close()
+    source = _source(pg_config)
+    try:
+        with pytest.raises(PipelineConfigError) as refused:
+            list(source.extract_batches("things", ["id", "c"], IncrementalRead(cursor_column="c")))
+        assert source.discover("things").columns["id"] == "integer"
+    finally:
+        source.close()
+
+    assert str(refused.value) == (
+        "src.things's c can't be a cursor column: its type has no order, so no read can start after a value of it"
+    )
+    assert refused.value.__cause__ is None
+
+
+def test_a_capped_incremental_read_stays_on_records(pg_config, session, tenant):
+    conn = _cursor_table(pg_config, "integer", ["1", "2", "3"])
+    conn.close()
+    pipeline = _pipeline(
+        session,
+        tenant,
+        pg_config,
+        "by_batches",
+        read_strategy=ReadStrategy.INCREMENTAL,
+        read_config={"cursor_column": "c"},
+        max_rows_per_run=2,
+    )
+    Counted.ways = []
+    run = _run(session, pipeline)
+
+    assert run.status == RunStatus.SUCCEEDED, run.error_message
+    assert set(Counted.ways) == {"records"}
+    assert run.records_extracted == 2
+
+
+def test_an_incremental_read_and_its_highest_cursor_are_one_snapshot(pg_config):
+    # A row committed between the two statements would be below a watermark it was never read under.
+    conn = _connect(pg_config)
+    with conn.cursor() as cur:
+        cur.execute("CREATE SCHEMA src; CREATE TABLE src.raw (id integer PRIMARY KEY, c integer)")
+        cur.execute("INSERT INTO src.raw VALUES (1, 5), (2, 9), (3, NULL)")
+        cur.execute(
+            "CREATE VIEW src.things AS SELECT id, c, current_setting('transaction_isolation') AS held FROM src.raw"
+        )
+    conn.close()
+    source = _source(pg_config)
+    try:
+        (following,) = source.extract_batches(
+            "things", ["id", "held"], IncrementalRead(cursor_column="c", cursor_value=6)
+        )
+        highest = source.highest_cursor()
+        (full,) = source.extract_batches("things", ["id", "held"])
+        after_a_full_read = source.highest_cursor()
+    finally:
+        source.close()
+
+    assert following.rows.to_pydict() == {"id": ["2", "3"], "held": ["repeatable read"] * 2}
+    assert highest == 9
+    assert set(full.rows.to_pydict()["held"]) == {"read committed"}
+    assert after_a_full_read is None
+
+
 def _source(pg_config, schema="src"):
     source = PostgresSource()
     source.connect({**pg_config, "schema": schema})
@@ -509,7 +852,8 @@ def test_the_text_read_is_the_same_whatever_the_sessions_settings(pg_config):
         {
             "id": "1",
             "d": "2024-02-01",
-            "s": "-1 mons +2 days",
+            # As the session writes it, which is what a record carries.
+            "s": "-0-1 +2 +0:00:00",
             "f": "0.30000000000000004",
             "b": "\\x00ff",
             "t": "2024-02-01 10:00:00+00",
