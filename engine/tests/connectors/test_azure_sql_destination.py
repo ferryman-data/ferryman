@@ -453,6 +453,23 @@ def test_a_value_that_fills_its_bounded_staging_column_is_still_measured_against
     assert _sql(cfg, "SELECT id, LEN(name) FROM {s}.users") == [(1, 3999)]
 
 
+def test_a_record_with_a_column_staging_lacks_still_says_which_of_its_own_it_left_out(cfg):
+    # Counted by size, a record of as many fields as staging has columns passed for complete,
+    # and a change's omitted column was then written as NULL.
+    dest = _dest(cfg)
+    try:
+        dest.prepare_staging_table(STAGING, "users", SCHEMA, PK)
+        dest.write_staging(
+            STAGING, iter([_rec({"id": 1, "added_mid_run": "x"}), _rec({"id": 2, "name": "n", "added_mid_run": "x"})])
+        )
+        assert _sql(cfg, f"SELECT id, name, _dr_absent FROM {{s}}.{STAGING} ORDER BY _dr_seq") == [
+            ("1", None, '["name"]'),
+            ("2", "n", None),
+        ]
+    finally:
+        dest.close()
+
+
 def test_a_batch_ends_by_its_rows_too_when_their_values_are_empty(cfg, monkeypatch):
     from ferryman.connectors.destinations import azure_sql
 

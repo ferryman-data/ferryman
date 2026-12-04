@@ -1195,6 +1195,7 @@ class AzureSqlDestination(WarehouseDestination):
         data_cols = cast(list[str], stage.columns)
         places = [(i, c, digits.get(c, 6), stage.bounded.get(i)) for i, c in enumerate(data_cols)]
         width = len(data_cols)
+        wanted = set(data_cols)
         types = [pa.string() if i in stage.bounded else pa.large_string() for i in range(width)]
         types += [pa.string(), pa.string(), pa.large_string(), pa.int64()]
         names = [f"c{i}" for i in range(width + 4)]
@@ -1220,9 +1221,8 @@ class AzureSqlDestination(WarehouseDestination):
                     ):
                         raise PipelineConfigError(refusal)
                 columns[i].append(value)
-            absent = json.dumps([c for c in data_cols if c not in data]) if len(data) < width else None
-            if absent == "[]":
-                absent = None
+            # By membership, never by the record's size: it may carry a column staging doesn't have.
+            absent = None if data.keys() >= wanted else json.dumps([c for c in data_cols if c not in data])
             columns[width].append(_text(r.extracted_at))
             columns[width + 1].append(r.operation.value if r.operation is not None else None)
             columns[width + 2].append(absent)
