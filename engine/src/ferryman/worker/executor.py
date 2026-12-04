@@ -213,7 +213,7 @@ class RunExecutor:
         session: Session,
         registry: ConnectorRegistry,
         worker_id: str,
-        batch_size: int = 1000,
+        batch_size: int = 20_000,
         secret_resolver: SecretResolver | None = None,
         heartbeat_interval_seconds: float | None = None,
         shutdown: ShutdownFlag | None = None,

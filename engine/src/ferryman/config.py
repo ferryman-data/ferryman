@@ -43,7 +43,9 @@ class Settings(BaseSettings):
     # Positive, each of them: a negative scheduler interval ended the scheduler after one tick
     # (time.sleep refuses it, outside the loop's handler), and a poll interval of 0 had an idle
     # worker query the queue without pause.
-    batch_size: int = Field(default=1000, gt=0)
+    # Rows staged at a time, and held in the worker's memory until they are: each batch is a
+    # round trip or more to the destination, so a small one is slow to a distant server.
+    batch_size: int = Field(default=20_000, gt=0)
     worker_poll_interval_seconds: int = Field(default=5, gt=0)
     scheduler_interval_seconds: int = Field(default=10, gt=0)
     stale_claim_threshold_seconds: int = Field(default=600, gt=0)  # 10 minutes
