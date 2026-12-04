@@ -331,6 +331,8 @@ The scheduler sends alerts in order for each pipeline (a recovery waits behind i
 
 The page asks again every five seconds while it is open.
 
+![The Processes page: a scheduler and a worker, both responding](./screenshots/processes.png)
+
 It has limits. It is read from the database through the API, so it can't tell you that the API or the database is down: the page just fails to load. It shows each process's memory and CPU now, but not against the container's limit and not over time, and it doesn't show CPU throttling, restarts or OOM kills, which only the platform running the containers can see. And nothing here sends an alert when a process dies. Keep the platform's own monitoring, or the [Prometheus alerts](./deployment#metrics), for that.
 
 ## Organization
