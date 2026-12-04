@@ -79,6 +79,53 @@ def test_each_tick_marks_progress_even_when_it_fails(session):
     progress.beat.assert_called_once()
 
 
+def test_its_state_says_when_it_last_ticked_and_how_many_ticks_failed(session):
+    svc = SchedulerService(session=session, stale_claim_threshold_seconds=600)
+    assert svc.state() == {"last_tick_ago_seconds": None, "tick_seconds": None, "tick_errors": 0}
+
+    svc.run(interval_seconds=0, shutdown=_OneShotFlag())
+    ticked = svc.state()
+    with (
+        patch.object(svc, "tick", side_effect=RuntimeError("database is down")),
+        patch("ferryman.scheduler.service.log"),
+    ):
+        svc.run(interval_seconds=0, shutdown=_OneShotFlag())
+
+    assert 0 <= ticked["last_tick_ago_seconds"] < 5
+    assert ticked["tick_seconds"] >= 0 and ticked["tick_errors"] == 0
+    after = svc.state()
+    assert (after["tick_seconds"], after["tick_errors"]) == (ticked["tick_seconds"], 1)
+    assert after["last_tick_ago_seconds"] >= ticked["last_tick_ago_seconds"]
+
+
+def test_it_removes_a_process_silent_for_a_day_and_only_hourly(session):
+    from ferryman.db.models.process import Process
+    from ferryman.enums import ProcessRole
+
+    def gone():
+        session.add(
+            Process(
+                role=ProcessRole.WORKER,
+                name="gone",
+                version="0",
+                last_seen_at=datetime.now(timezone.utc) - timedelta(days=2),
+                state={},
+            )
+        )
+        session.commit()
+
+    svc = SchedulerService(session=session, stale_claim_threshold_seconds=600)
+    gone()
+    svc.purge_processes(now=1000.0)
+    assert session.scalar(sa.select(sa.func.count()).select_from(Process)) == 0
+
+    gone()
+    svc.purge_processes(now=1000.0 + 3599)
+    assert session.scalar(sa.select(sa.func.count()).select_from(Process)) == 1
+    svc.purge_processes(now=1000.0 + 3600)
+    assert session.scalar(sa.select(sa.func.count()).select_from(Process)) == 0
+
+
 def test_scheduler_run_loop_ticks_once(session, tenant):
     pipeline = _make_pipeline(session, tenant, name="run-loop")
     svc = SchedulerService(session=session, stale_claim_threshold_seconds=600)

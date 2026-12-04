@@ -811,6 +811,58 @@ export interface DataFlow {
   pipelines: FlowPipeline[]
 }
 
+// A run or a job's SQL step a worker holds now.
+export interface ProcessWork {
+  kind: 'pipeline' | 'sql_step'
+  run_id: string
+  status: string
+  since: string | null
+  pipeline_id: string | null
+  pipeline_name: string | null
+  job_id: string | null
+  job_name: string | null
+  job_run_id: string | null
+  step_name: string | null
+}
+
+// A scheduler or worker process, as its own heartbeat reports it (#583).
+export interface Process {
+  id: string
+  role: 'SCHEDULER' | 'WORKER'
+  name: string
+  version: string
+  started_at: string
+  last_seen_at: string
+  responding: boolean
+  // The process's own resident memory, and the CPU it used since its last heartbeat as a share of
+  // one core; null where it could not read one.
+  memory_bytes: number | null
+  cpu_percent: number | null
+  // A scheduler's own account of its loop; null for a worker.
+  last_tick_at: string | null
+  tick_seconds: number | null
+  tick_errors: number | null
+  work: ProcessWork[]
+}
+
+export interface ProcessQueue {
+  waiting: number
+  oldest_waiting_since: string | null
+  running: number
+  sql_steps_waiting: number
+  sql_steps_running: number
+  alerts_pending: number
+  oldest_pending_alert_since: string | null
+}
+
+export interface Processes {
+  // The database's clock when this was read: every age on the page is measured from it.
+  checked_at: string
+  silent_after_seconds: number
+  processes: Process[]
+  queue: ProcessQueue
+}
+
 export type CloudProvider = 'azure' | 'aws'
 
 // An organization's sign-in to a cloud, which connections can use. Its secret (Azure's client
@@ -1250,6 +1302,7 @@ export const api = {
   pipelineStats: (id: string) => request<RunStats>('GET', `/pipelines/${id}/stats`),
   runStats: () => request<RunStats>('GET', '/runs/stats'),
   dataFlow: (window: FlowWindow) => request<DataFlow>('GET', `/flow?window=${window}`),
+  processes: () => request<Processes>('GET', '/processes'),
   pipelineRuns: (id: string, params?: { status?: string[]; limit?: number; offset?: number }) => {
     const q = new URLSearchParams()
     for (const s of params?.status ?? []) q.append('status', s)

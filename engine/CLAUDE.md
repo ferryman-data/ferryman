@@ -54,7 +54,7 @@ SNOWFLAKE_TEST_ACCOUNT=orgname-accountname SNOWFLAKE_TEST_PRIVATE_KEY_B64=... \
 - Every new model is imported in `db/models/__init__.py`, which alembic and the tests' `create_all` import; `tests/test_models_registry.py` fails on one that isn't.
 - Timestamps take both `default=lambda: datetime.now(timezone.utc)` and `server_default=sa.func.now()`.
 - Types are dialect-agnostic (`sa.JSON`, `sa.Uuid`), never `JSONB` or `UUID(as_uuid=True)`.
-- Migrations are hand-written and sequential (`0057` next). `tests/connectors/test_migrations.py` fails on any model the migrations don't match.
+- Migrations are hand-written and sequential (`0058` next). `tests/connectors/test_migrations.py` fails on any model the migrations don't match.
 - `sa.JSON` stores `None` as JSON `null`, which `IS NOT NULL`. Either never write `None` to a JSON column whose nullness is tested (`checkpoint_data`), or declare it `sa.JSON(none_as_null=True)` (`restart_from`).
 - SQLite returns naive datetimes from `DateTime(timezone=True)`: normalize before comparing.
 - `pipelines.active_run_id` has no FK (circular), and nothing sets, clears or reads it: the one-active-run index is the guard.
@@ -420,6 +420,7 @@ SNOWFLAKE_TEST_ACCOUNT=orgname-accountname SNOWFLAKE_TEST_PRIVATE_KEY_B64=... \
   - Prometheus, `ferryman_*`, declared at the top of the module that updates them, each with a row in the Metrics table in `docs/site/deployment.md`.
   - Never a pipeline or tenant label. API routes are labeled by route template.
   - Never build product UI on Prometheus.
+- **Processes** (#583): the scheduler and each worker write their own row of `processes` from `processes.ProcessBeat`, a thread and connection of its own, and delete it on a clean stop. A beat that fails is logged and never raised. The row holds nothing of a run or a tenant: what a worker is doing is read from the runs carrying its `worker_id` (`api/processes.py`), tenant-scoped, and the queue figures by the workers' own claim filters. Its times are the database's clock, and `responding` is the API's to say (`MISSED_BEATS`). The API writes no row. Each beat carries the process's own memory and CPU (`processes.Usage`: no dependency, None where it can't be read), never the container's.
 - **Logs:**
   - Every entry point calls `configure_logging(Settings.log_format)`, and nothing else calls `basicConfig`.
   - Bind ids with `log_context` / `bind_log_context`.

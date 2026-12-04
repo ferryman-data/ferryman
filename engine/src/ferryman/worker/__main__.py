@@ -3,8 +3,10 @@ import logging
 from ferryman.config import Settings
 from ferryman.connectors.registry import get_registry
 from ferryman.db.session import build_engine, build_session_factory
+from ferryman.enums import ProcessRole
 from ferryman.logs import configure_logging, log_context
 from ferryman.ops import OpsServer, Progress, database_reachable
+from ferryman.processes import ProcessBeat
 from ferryman.secrets import build_secret_resolver
 from ferryman.worker.cleanup import startup_cleanup
 from ferryman.worker.executor import RunExecutor
@@ -78,8 +80,11 @@ def _run(settings: Settings) -> None:
             progress=progress,
             sql_executor=sql_executor,
         )
+        beat = ProcessBeat(engine, ProcessRole.WORKER, settings.worker_id, settings.worker_heartbeat_seconds)
+        beat.start()
         log.info("Worker started. worker_id=%s", settings.worker_id)
         worker.run()
+        beat.stop()
 
     ops.stop()
     log.info("Worker shut down cleanly.")

@@ -47,6 +47,7 @@ CATALOG = {
     "teams:update",
     "teams:delete",
     "audit:view",
+    "processes:view",
     "alerts:view",
     "alerts:create",
     "alerts:update",

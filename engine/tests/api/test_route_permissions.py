@@ -82,6 +82,7 @@ EXPECTED = {
     ("PATCH", "/teams/{team_id}"): {"teams:update"},
     ("DELETE", "/teams/{team_id}"): {"teams:delete"},
     ("GET", "/audit"): {"audit:view"},
+    ("GET", "/processes"): {"processes:view"},
     ("GET", "/alerts/channels"): {"alerts:view"},
     ("POST", "/alerts/channels"): {"alerts:create"},
     ("PATCH", "/alerts/channels/{channel_id}"): {"alerts:update"},

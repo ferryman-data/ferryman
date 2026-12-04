@@ -2003,6 +2003,39 @@ table.grid td.last-run {
 .pill.disabled {
   --pill-tone: var(--danger);
 }
+/* Whether a process responds (Processes): an arrow up or down in a round well, a status's wash
+   and ink, before the process's name. The arrow's direction says it without the color; its words are
+   its accessible name and its tooltip. */
+.updown-name {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.updown {
+  --pill-tone: var(--ok);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--h-sm);
+  height: var(--h-sm);
+  flex-shrink: 0;
+  border-radius: var(--radius-full);
+  color: var(--pill-tone);
+  background: color-mix(in srgb, var(--pill-tone) 12%, var(--surface));
+  box-shadow: var(--tag-well);
+}
+.updown.down {
+  --pill-tone: var(--danger);
+}
+.updown svg {
+  width: var(--icon-md);
+  height: var(--icon-md);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
 .err-detail {
   margin: 0;
   padding: var(--space-3);

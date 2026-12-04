@@ -1,10 +1,13 @@
 import logging
+import socket
 
 from ferryman.alerts import AlertDispatcher, channel_url_resolver
 from ferryman.config import Settings
 from ferryman.db.session import build_engine, build_session_factory
+from ferryman.enums import ProcessRole
 from ferryman.logs import configure_logging
 from ferryman.ops import OpsServer, Progress, database_reachable
+from ferryman.processes import ProcessBeat
 from ferryman.scheduler.service import SchedulerService
 from ferryman.secrets import build_fernet
 from ferryman.worker.signals import ShutdownFlag, install_signal_handler
@@ -50,12 +53,22 @@ def main() -> None:
             # once in this time.
             sweep_grace_seconds=settings.stale_claim_threshold_seconds / 2,
         )
+        # At the scheduler's own pace, so the row's last tick is never older than a tick or two.
+        beat = ProcessBeat(
+            engine,
+            ProcessRole.SCHEDULER,
+            socket.gethostname(),
+            min(settings.scheduler_interval_seconds, settings.worker_heartbeat_seconds),
+            state=svc.state,
+        )
+        beat.start()
         log.info("Scheduler started. interval=%ds", settings.scheduler_interval_seconds)
         svc.run(
             interval_seconds=settings.scheduler_interval_seconds,
             shutdown=shutdown,
             progress=progress,
         )
+        beat.stop()
 
     dispatcher.stop()
     ops.stop()

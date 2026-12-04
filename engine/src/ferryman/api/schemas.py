@@ -657,6 +657,60 @@ class DataFlowOut(BaseModel):
     pipelines: list[FlowPipelineOut]
 
 
+class ProcessWorkOut(BaseModel):
+    kind: Literal["pipeline", "sql_step"]
+    # The pipeline run's id, or the SQL step attempt's.
+    run_id: str
+    status: str
+    since: str | None
+    pipeline_id: str | None
+    pipeline_name: str | None
+    job_id: str | None
+    job_name: str | None
+    job_run_id: str | None
+    step_name: str | None
+
+
+class ProcessOut(BaseModel):
+    id: str
+    role: Literal["SCHEDULER", "WORKER"]
+    name: str
+    version: str
+    started_at: str
+    last_seen_at: str
+    # False once it has missed its heartbeats (ProcessesOut.silent_after_seconds).
+    responding: bool
+    # The process's own resident memory and the CPU it used since its last heartbeat, as a share
+    # of one core, as of last_seen_at; null where the process could not read one.
+    memory_bytes: int | None
+    cpu_percent: float | None
+    # A scheduler's own account of its loop, as of last_seen_at; null for a worker.
+    last_tick_at: str | None
+    tick_seconds: float | None
+    tick_errors: int | None
+    # What a worker holds now, read from the runs it claimed; empty for a scheduler.
+    work: list[ProcessWorkOut]
+
+
+class ProcessQueueOut(BaseModel):
+    # Runs a worker could claim now: due, and not held back by a connection's limit or pause.
+    waiting: int
+    oldest_waiting_since: str | None
+    running: int
+    sql_steps_waiting: int
+    sql_steps_running: int
+    alerts_pending: int
+    oldest_pending_alert_since: str | None
+
+
+class ProcessesOut(BaseModel):
+    # The database's clock when this was read: ages on the page are measured from it.
+    checked_at: str
+    silent_after_seconds: int
+    processes: list[ProcessOut]
+    queue: ProcessQueueOut
+
+
 class RunStatsOut(BaseModel):
     succeeded_runs: int
     records_read: int

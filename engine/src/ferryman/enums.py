@@ -194,3 +194,10 @@ TERMINAL_JOB_RUN_STATUSES = frozenset({JobRunStatus.SUCCEEDED, JobRunStatus.FAIL
 
 # A SQL step's run takes these of RunStatus only: it has no stages between claimed and done.
 SQL_STEP_ACTIVE_STATUSES = frozenset({RunStatus.QUEUED, RunStatus.RUNNING})
+
+
+class ProcessRole(str, enum.Enum):
+    # The engine processes that report themselves in `processes`. The API serves the page that
+    # reads them, so it has no row: a page can't say that the server drawing it is down.
+    SCHEDULER = "SCHEDULER"
+    WORKER = "WORKER"

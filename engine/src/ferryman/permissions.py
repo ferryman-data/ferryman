@@ -52,6 +52,8 @@ TEAMS_CREATE = "teams:create"
 TEAMS_UPDATE = "teams:update"
 TEAMS_DELETE = "teams:delete"
 AUDIT_VIEW = "audit:view"
+# The Processes page (#583): each scheduler and worker, what it is doing and the queue.
+PROCESSES_VIEW = "processes:view"
 ALERTS_VIEW = "alerts:view"
 ALERTS_CREATE = "alerts:create"
 # Edit a channel (its URL included) and send it a test alert.
@@ -105,6 +107,7 @@ ALL_PERMISSIONS = frozenset(
         TEAMS_UPDATE,
         TEAMS_DELETE,
         AUDIT_VIEW,
+        PROCESSES_VIEW,
         ALERTS_VIEW,
         ALERTS_CREATE,
         ALERTS_UPDATE,
@@ -183,6 +186,7 @@ IMPLIES: dict[str, frozenset[str]] = {
     TEAMS_CREATE: frozenset({TEAMS_VIEW, USERS_VIEW}),
     TEAMS_UPDATE: frozenset({TEAMS_VIEW, USERS_VIEW}),
     TEAMS_DELETE: frozenset({TEAMS_VIEW}),
+    PROCESSES_VIEW: frozenset({RUNS_VIEW}),
     ALERTS_CREATE: frozenset({ALERTS_VIEW}),
     ALERTS_UPDATE: frozenset({ALERTS_VIEW}),
     ALERTS_DELETE: frozenset({ALERTS_VIEW}),
@@ -227,6 +231,7 @@ DESCRIPTIONS: dict[str, str] = {
     TEAMS_UPDATE: "Rename a team and change who is in it",
     TEAMS_DELETE: "Delete teams",
     AUDIT_VIEW: "Read the audit log",
+    PROCESSES_VIEW: "See the scheduler and the workers, what each is running and the queue",
     ALERTS_VIEW: "See alert channels and the alerts sent",
     ALERTS_CREATE: "Add alert channels",
     ALERTS_UPDATE: "Edit alert channels and send a test alert",

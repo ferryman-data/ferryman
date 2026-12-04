@@ -10,6 +10,7 @@ from ferryman.db.models.job import Job, JobRun, JobStep, SqlStepRun
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.pipeline_slot import PipelineSlot
+from ferryman.db.models.process import Process
 from ferryman.db.models.role import Role
 from ferryman.db.models.run_claim import RunClaim
 from ferryman.db.models.secret import Secret
@@ -32,6 +33,7 @@ __all__ = [
     "Pipeline",
     "PipelineRun",
     "PipelineSlot",
+    "Process",
     "RunClaim",
     "Secret",
     "SqlStepRun",
