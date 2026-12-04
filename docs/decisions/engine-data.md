@@ -1211,3 +1211,28 @@ The design is `docs/superpowers/specs/2026-10-28-delta-destination-design.md`; w
 
   The second statement costs one more pass over the rows past the watermark, which is inside the 1.1 s. The merge is still untouched.
 - **Not in yet:** a capped read and a change read's snapshot by batches, any destination but PostgreSQL. **Not run:** a cursor column with an index (the server may then answer the highest value from it at once), a read under REPEATABLE READ that runs for hours against a busy source (it holds back vacuum there for as long as it runs, as any long read does), a server far from the worker.
+
+## A first load into PostgreSQL is a plain insert (2026-12-04)
+
+- **Asked for** after the two pieces above left the merge as the largest part of a load: 11 s of a 16 s first load of 1,000,000 rows.
+- **Measured statement by statement** (`log_min_duration_statement`, then `EXPLAIN (ANALYZE, BUFFERS, WAL)` of the upsert inside a savepoint). The merge is one statement. Of its 12.1 s on a first load, finding the rows took 1.3 s (the sort that keeps one row a key, 0.6 s of it) and inserting them 10.8 s, with 3,002,742 WAL records for 1,000,000 rows.
+- **Why:** `INSERT … ON CONFLICT` inserts every row speculatively: the row, its index entry and a third record confirming it, with the index visited twice. By hand on the same rows into an empty table with its primary key:
+
+  | | |
+  |---|---|
+  | `ON CONFLICT DO UPDATE` (as it was) | 10.8 s |
+  | `ON CONFLICT DO NOTHING` | 10.8 s |
+  | plain `INSERT` of the deduped rows | 2.3 s |
+  | plain `INSERT`, no sort | 2.0 s |
+  | plain `INSERT`, key dropped and added after | 1.2 s |
+
+- **The change:** when the final table has no rows (a first load, a `REPLACE` after its truncate), the merge sends the deduped rows as a plain `INSERT` (`_insert_into_empty`). The dedup stays, so the statement holds one row a key, and the key's unique index still refuses a second row: if another session commits one between the check and the insert, the insert fails with a unique violation, is rolled back to a savepoint and the upsert runs as before. Nothing can land that the upsert would not have landed.
+- **Measured through the executor,** the same 1,000,000 rows by batches: the merge 11.0 s to 2.7 s, the whole first load 15.6 s to 7.1 s (29.7 s before the Arrow work began).
+- **Tried and dropped:**
+  - `ANALYZE` of the staging table before a merge onto rows. By hand it took a reload of unchanged rows from 1.8 s to 1.4 s (the planner expects 200 keys from a table it knows nothing of, and looks a million up one at a time). Through real runs, seven in a row each way, it was slower every time by 0.3 to 0.9 s. Not kept.
+  - Dropping the key for the load and adding it after: twice as fast again, and a table with no key while it loads. Not worth it.
+  - More `work_mem` for the sort: 10.8 s to 10.3 s by hand. The sort is not the cost.
+- **Not done, with what it would give:**
+  - A merge onto rows still upserts. By hand, an update of the rows that exist and a plain insert of the rest was 2.6 s to 2.0 s for 200,000 new rows onto 1,000,000, the same for a reload with changes, and slower (1.8 s to 3.6 s) for a reload with none. It would also turn a concurrent writer's row into a failed run where the upsert absorbs it. Left as it is.
+  - An `UNLOGGED` staging table writes about half the WAL of a load. It did not shorten a run here, since staging keeps pace with the read, and it is empty after a crash or on a replica after a failover, where the merge would see no rows. Not taken without being asked.
+- **Not run:** a destination with replicas or WAL archiving, where the WAL saved matters more than here; a table with triggers or other unique indexes beyond a test of the fallback.

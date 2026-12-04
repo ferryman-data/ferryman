@@ -207,7 +207,8 @@ SNOWFLAKE_TEST_ACCOUNT=orgname-accountname SNOWFLAKE_TEST_PRIVATE_KEY_B64=... \
 
 - Every write dedups on the pipeline's primary key with `ON CONFLICT (pk)` (SQL Server and Delta: below):
   - MERGE and CDC upsert;
-  - APPEND and REPLACE use `DO NOTHING`.
+  - APPEND and REPLACE use `DO NOTHING`;
+  - into a Postgres table with no rows, one row a key goes as a plain `INSERT` (`_insert_into_empty`), a fifth of the upsert's time: the key's unique index still refuses a second row, and a unique violation there sends the write back to the upsert from a savepoint. Never a plain insert onto rows, and never without the dedup.
 - No mode may produce a duplicate on a retry. A primary key is required and must be unique and NOT NULL at the source (`validate_source_primary_key`).
 - **Unverified keys** (#580, #581, why: `docs/decisions/engine-data.md`): a source that `declares_keys` (PostgreSQL, SQL Server, MySQL) answers `unique_keys(stream)`, each key in its own column order, the primary key first, None for a view; `has_unique_key` is derived from it, never written beside it.
   - On such a source, a key the source can't prove (`has_unique_key` not True, or a nullable key column) runs only with the pipeline's `unverified_key` record for those very columns (`validation.accepted_key`, compared sorted), checked at create, edit, pre-flight and every run. Never taken silently, a view's key included.
