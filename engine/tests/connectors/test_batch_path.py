@@ -385,35 +385,46 @@ def test_bytes_land_as_a_record_lands_them_where_the_source_writes_them_escaped(
     conn.close()
 
 
-def test_an_interval_lands_as_a_record_lands_it_whatever_the_sessions_style(pg_config, session, tenant):
-    # A record carries an interval as its session wrote it, and a column held as text keeps
-    # those very characters: the read by batches leaves IntervalStyle as it finds it.
+def test_an_interval_lands_as_its_value_whatever_style_the_source_database_sets(pg_config, session, tenant):
+    # sql_standard writes -1 day -2 hours as "-1 2:00:00", which a server on the default style
+    # reads back as -1 day +2 hours. The source asks for the default style as it connects, so
+    # both paths carry the same text and it is the right value.
     conn = _connect(pg_config)
     with conn.cursor() as cur:
-        cur.execute("CREATE SCHEMA src; CREATE SCHEMA by_batches")
-        cur.execute("CREATE TABLE src.things (id integer PRIMARY KEY, span interval, months interval year to month)")
+        cur.execute("CREATE SCHEMA src; CREATE SCHEMA by_records; CREATE SCHEMA by_batches")
         cur.execute(
-            "INSERT INTO src.things VALUES (1, '1 year 2 mons 3 days 04:05:06', '1 year 2 mons'), (2, '5 days', NULL)"
+            "CREATE TABLE src.things (span interval PRIMARY KEY, months interval year to month, spans interval[])"
+        )
+        cur.execute(
+            "INSERT INTO src.things VALUES ('-1 day -2 hours', '-1 year -2 mons', '{\"-1 day -2 hours\"}'), "
+            "('1 year 2 mons 3 days 04:05:06', '1 year 2 mons', NULL), ('-1 mons +2 days', NULL, '{}')"
         )
         cur.execute("SELECT current_database()")
         database = cur.fetchone()[0]
         cur.execute(f"ALTER DATABASE \"{database}\" SET IntervalStyle = 'sql_standard'")
     conn.close()
     try:
-        pipeline = _pipeline(session, tenant, pg_config, "by_batches")
-        first, again, ways = _loaded_by_records_then_again(session, pipeline)
+        _both_ways(session, tenant, pg_config, key=("span",))
+        again = _run(session, _pipeline(session, tenant, pg_config, "by_records", key=("span",)))
     finally:
         conn = _connect(pg_config)
         with conn.cursor() as cur:
             cur.execute(f'ALTER DATABASE "{database}" RESET IntervalStyle')
         conn.close()
 
-    assert ways == {"batches"}
-    assert (first.records_written, again.records_written) == (2, 0)
+    # Loaded by records, then again by batches into the same table: every row is matched.
+    assert again.status == RunStatus.SUCCEEDED, again.error_message
+    assert again.records_written == 0
+    assert _differing(pg_config, "things", ["span", "months", "spans"], key="span") == []
     conn = _connect(pg_config)
     with conn.cursor() as cur:
-        cur.execute("SELECT months FROM by_batches.things WHERE id = 1")
-        assert cur.fetchone()[0] == "1-2"
+        cur.execute(
+            "SELECT count(*) FROM by_batches.things b JOIN src.things s ON s.span = b.span "
+            "AND s.months::text IS NOT DISTINCT FROM b.months AND s.spans IS NOT DISTINCT FROM b.spans"
+        )
+        assert cur.fetchone()[0] == 3
+        cur.execute("SELECT months FROM by_batches.things WHERE span = '-1 day -2 hours'")
+        assert cur.fetchone()[0] == "-1 years -2 mons"
     conn.close()
 
 
@@ -870,10 +881,7 @@ def test_the_text_read_is_the_same_whatever_the_sessions_settings(pg_config):
     source = _source(pg_config)
     try:
         with source._conn.cursor() as cur:
-            cur.execute(
-                "SET DateStyle = 'SQL, DMY'; SET IntervalStyle = 'sql_standard'; "
-                "SET bytea_output = 'escape'; SET TimeZone = 'UTC'"
-            )
+            cur.execute("SET DateStyle = 'SQL, DMY'; SET bytea_output = 'escape'; SET TimeZone = 'UTC'")
         source._conn.commit()
         (batch,) = source.extract_batches("things", ["id", "d", "s", "f", "b", "t"])
         with source._conn.cursor() as cur:
@@ -886,8 +894,7 @@ def test_the_text_read_is_the_same_whatever_the_sessions_settings(pg_config):
         {
             "id": "1",
             "d": "2024-02-01",
-            # As the session writes it, which is what a record carries.
-            "s": "-0-1 +2 +0:00:00",
+            "s": "-1 mons +2 days",
             "f": "0.30000000000000004",
             "b": "\\000\\377",
             "t": "2024-02-01 10:00:00+00",

@@ -48,9 +48,10 @@ _COPY_ESCAPES = (("\\b", "\b"), ("\\f", "\f"), ("\\n", "\n"), ("\\r", "\r"), ("\
 # How a server writes a value as text is its session's choice, which a database or a role may
 # have set. A read by batches sets, for its transaction, only the form a record never sees: a
 # date's, which psycopg2 asks for as ISO when it connects, so a session it didn't open is the
-# only other. Not extra_float_digits, IntervalStyle or bytea_output: a record carries a float,
-# an interval and a bytea inside a composite as that session wrote them, and rows loaded before
-# hold that. A bytea column itself reads back from either form as the same bytes.
+# only other. An interval's is set for the session as it connects, for records too. Not
+# extra_float_digits or bytea_output: a record carries a float, and a bytea inside a composite,
+# as that session wrote them, and rows loaded before hold that. A bytea column itself reads
+# back from either form as the same bytes.
 _SERVER_TEXT = "SET LOCAL DateStyle = 'ISO, YMD'"
 _CDC_POLL_TIMEOUT = 1.0
 # A batch CDC run streams until it reads back the marker it wrote when it started. The
@@ -362,6 +363,13 @@ class PostgresSource(BaseSource):
         self._schema = config.get("schema") or "public"
         self._conn = psycopg2.connect(**self._connect_kwargs())
         check_server(self._conn, self._endpoint)
+        # An interval leaves this source as text on every path, and a database or a role may
+        # have set sql_standard, which writes -1 day -2 hours as "-1 2:00:00": a server on the
+        # default style reads that back as -1 day +2 hours. Committed: a SET rolls back with
+        # its transaction.
+        with self._conn.cursor() as cur:
+            cur.execute("SET IntervalStyle = 'postgres'")
+        self._conn.commit()
         # json/jsonb (and their arrays) come back as the server's JSON text, the same shape
         # the CDC path gets from wal2json, rather than decoded Python objects.
         register_default_json(self._conn, loads=JsonText)
