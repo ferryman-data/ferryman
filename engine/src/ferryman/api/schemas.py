@@ -913,8 +913,9 @@ class AuditEventOut(BaseModel):
     target_name: str | None
     detail: dict | None
     created_at: datetime
-    # Whether what the event was about is still there, for the kinds of target that have a page
-    # (a pipeline, a connection, a role, a team); None for the rest.
+    # Whether the page the event's target opens is still there: its own for the kinds that have one
+    # (a pipeline, a connection, a role, a team, a job, a job run), its pipeline's for a run; None
+    # for the rest.
     target_exists: bool | None = None
     # For a connection that still exists: whether the caller may use it (connection_access).
     # One restricted to other teams is named, never linked. None for every other target.

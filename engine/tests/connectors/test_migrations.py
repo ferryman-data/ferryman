@@ -1,3 +1,4 @@
+import json
 import uuid
 from pathlib import Path
 
@@ -754,5 +755,72 @@ def test_0050_takes_the_databases_words_out_of_job_runs_a_sql_step_ended(pg_conf
         "after": "Step 2 (build (daily)) failed after 1 attempt. Its error is on the step.",
         "before": "Step 1 (build (daily)) failed after 1 attempt. Its error is on the step.",
         "quoted": "Step 1 (build (daily)) failed after 1 attempt. Its error is on the step.",
+    }
+    conn.close()
+
+
+def test_0058_names_the_run_events_recorded_with_only_an_id(pg_config, monkeypatch):
+    cfg = _alembic(pg_config, monkeypatch)
+    command.upgrade(cfg, "0057")
+    conn = psycopg2.connect(**pg_config)
+    conn.autocommit = True
+    with conn.cursor() as cur:
+        cur.execute("SELECT id FROM tenants WHERE name = 'default'")
+        (tenant,) = cur.fetchone()
+        cur.execute(
+            "INSERT INTO connections (id, tenant_id, name, connector, config, is_source, is_destination) "
+            "VALUES (gen_random_uuid(), %s, 'warehouse', 'postgres', '{}', true, true) RETURNING id",
+            (tenant,),
+        )
+        connection = str(cur.fetchone()[0])
+        cur.execute(
+            "INSERT INTO pipelines (id, tenant_id, name, source_config_id, destination_config_id, stream, "
+            "primary_key_columns, read_strategy, write_mode, delete_strategy, schedule_type, schedule_config, status) "
+            "VALUES (gen_random_uuid(), %s, 'orders', %s, %s, 'orders', '[\"id\"]', 'FULL_LOAD', 'MERGE', 'IGNORE', "
+            "'MANUAL', '{}', 'ACTIVE') RETURNING id",
+            (tenant, connection, connection),
+        )
+        pipeline = str(cur.fetchone()[0])
+        cur.execute(
+            "INSERT INTO jobs (id, tenant_id, name, schedule_type, status) "
+            "VALUES (gen_random_uuid(), %s, 'nightly', 'MANUAL', 'ACTIVE') RETURNING id",
+            (tenant,),
+        )
+        job = str(cur.fetchone()[0])
+        gone = "00000000-0000-0000-0000-000000000001"
+        moved = {"from": "start", "because": "connection.update"}
+        events = {
+            "run": ("run.trigger", "run", gone, None, {"pipeline_id": pipeline}),
+            "run of a deleted pipeline": ("run.cancel", "run", gone, None, {"pipeline_id": gone}),
+            "job run": ("job_run.retry", "job_run", gone, None, {"job_id": job, "from_step": 2}),
+            "schema": ("connection.create_namespace", "connection", connection, None, {"namespace": "sales"}),
+            "restart": ("pipeline.restart", "pipeline", pipeline, "orders", moved | {"connection_id": connection}),
+            "restart asked for": ("pipeline.restart", "pipeline", pipeline, "orders", {"from": "start"}),
+            "already named": ("run.trigger", "run", gone, "as it was", {"pipeline_id": pipeline}),
+            "no detail": ("auth.login", "user", gone, "a@b.c", None),
+        }
+        ids = {}
+        for key, (action, kind, target, name, detail) in events.items():
+            cur.execute(
+                "INSERT INTO audit_events (id, tenant_id, actor_name, action, target_type, target_id, target_name, "
+                "detail) VALUES (gen_random_uuid(), %s, 'a@b.c', %s, %s, %s, %s, %s) RETURNING id",
+                (tenant, action, kind, target, name, json.dumps(detail)),
+            )
+            ids[cur.fetchone()[0]] = key
+
+    command.upgrade(cfg, "0058")
+
+    with conn.cursor() as cur:
+        cur.execute("SELECT id, target_name, detail FROM audit_events")
+        after = {ids[event]: (name, detail) for event, name, detail in cur.fetchall() if event in ids}
+    assert after == {
+        "run": ("orders", {"pipeline_id": pipeline}),
+        "run of a deleted pipeline": (None, {"pipeline_id": gone}),
+        "job run": ("nightly", {"job_id": job, "from_step": 2}),
+        "schema": ("warehouse", {"namespace": "sales"}),
+        "restart": ("orders", moved | {"connection_id": connection, "connection_name": "warehouse"}),
+        "restart asked for": ("orders", {"from": "start"}),
+        "already named": ("as it was", {"pipeline_id": pipeline}),
+        "no detail": ("a@b.c", None),
     }
     conn.close()

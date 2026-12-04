@@ -237,6 +237,68 @@ def test_an_event_says_whether_its_target_is_still_there(client, user, mocker):
     assert [e["target_exists"] for e in _events(client, action="auth.")] == [None]
 
 
+def test_a_runs_event_is_named_for_its_pipeline_and_found_by_that_name(client, user, mocker):
+    # A run has no name, and its id means nothing on screen: the event keeps its pipeline's.
+    login(client, user)
+    s, d = _connections(client)
+    kept = client.post("/pipelines", json=_payload(s, d, name="orders_daily")).json()
+    gone = client.post("/pipelines", json=_payload(s, d, name="Refunds_100%", stream="other")).json()
+    for p in (kept, gone):
+        run = client.post(f"/pipelines/{p['id']}/runs")
+        assert run.status_code == 201, run.text
+        assert client.post(f"/runs/{run.json()['id']}/cancel").status_code == 200
+    mocker.patch("ferryman.api.pipelines.get_registry", create=True)
+    assert client.delete(f"/pipelines/{gone['id']}").status_code in (200, 204)
+
+    runs = {(e["action"], e["target_name"]): e for e in _events(client, action="run.")}
+
+    assert set(runs) == {
+        ("run.trigger", "orders_daily"),
+        ("run.cancel", "orders_daily"),
+        ("run.trigger", "Refunds_100%"),
+        ("run.cancel", "Refunds_100%"),
+    }
+    # The link a run's event gets is its pipeline's page, so that is what must still be there.
+    assert runs[("run.cancel", "orders_daily")]["target_exists"] is True
+    assert runs[("run.cancel", "orders_daily")]["detail"] == {"pipeline_id": kept["id"]}
+    assert runs[("run.trigger", "Refunds_100%")]["target_exists"] is False
+
+    assert sorted(_actions(client, target="ORDERS_d")) == ["pipeline.create", "run.cancel", "run.trigger"]
+    # A deleted pipeline's events are still found by the name they kept, and a wildcard typed is itself.
+    assert sorted(_actions(client, target="100%")) == [
+        "pipeline.create",
+        "pipeline.delete",
+        "run.cancel",
+        "run.trigger",
+    ]
+    assert _actions(client, target="orders_d", action="run.cancel") == ["run.cancel"]
+    assert _actions(client, target="o_ders") == []
+    assert client.get("/audit", params={"target": "x" * 321}).status_code == 422
+
+
+def test_an_event_with_no_page_to_open_says_nothing_of_one(client, user, api_engine):
+    # A run's event recorded with no pipeline id, or one that is no id, asks the database nothing.
+    login(client, user)
+    with Session(api_engine) as db:
+        tenant_id = db.scalars(select(AuditEvent.tenant_id)).first()
+        for detail in (None, {"pipeline_id": "not-an-id"}, {"pipeline_id": 7}):
+            db.add(
+                AuditEvent(
+                    tenant_id=tenant_id,
+                    actor_name="a@b.c",
+                    action="run.trigger",
+                    target_type="run",
+                    target_id=str(uuid.uuid4()),
+                    detail=detail,
+                )
+            )
+        db.commit()
+
+    said = sorted(str(e["target_exists"]) for e in _events(client, action="run."))
+
+    assert said == ["False", "None", "None"]
+
+
 def test_an_event_says_whether_the_caller_may_use_its_connection(client, user, new_client, api_engine):
     # Review of #364: someone who may edit connections but not use a restricted one was given a
     # link to its edit page.

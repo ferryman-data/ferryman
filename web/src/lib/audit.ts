@@ -83,19 +83,34 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 // An id reads as its first block; whole, a column of them was mostly truncated hex.
 export const shortId = (value: string) => (UUID.test(value) ? value.slice(0, 8) : value)
 
-// A run has no name, so its target is the kind of thing and its short id.
+// What an event was about, by the name it kept: a run's is its pipeline's and a job run's its
+// job's. One recorded with no name, whose pipeline is gone, is the kind of thing and its short id.
 export function targetText(event: AuditEvent): string {
   if (event.target_name) return event.target_name
-  if (event.target_id) return `${event.target_type} ${shortId(event.target_id)}`
+  if (event.target_id) return `${event.target_type.replaceAll('_', ' ')} ${shortId(event.target_id)}`
   return '—'
+}
+
+const idIn = (event: AuditEvent, key: string) => {
+  const value = event.detail?.[key]
+  return typeof value === 'string' ? value : null
 }
 
 // The page of what an event was about, when it has one and is still there (the server's
 // `target_exists`), and the permission that page needs. A deleted pipeline keeps its name as text.
+// A run has no page: its event opens its pipeline's. A job run's opens that run.
 export function targetPage(event: AuditEvent): { to: string; needs: string } | null {
   if (!event.target_id || event.target_exists !== true) return null
   if (event.target_type === 'pipeline')
     return { to: `/pipelines/${event.target_id}`, needs: 'pipelines:view' }
+  if (event.target_type === 'run') {
+    const pipeline = idIn(event, 'pipeline_id')
+    return pipeline ? { to: `/pipelines/${pipeline}`, needs: 'pipelines:view' } : null
+  }
+  if (event.target_type === 'job_run') {
+    const job = idIn(event, 'job_id')
+    return job ? { to: `/jobs/${job}/runs/${event.target_id}`, needs: 'jobs:view' } : null
+  }
   // A connection restricted to other teams has no edit page for this viewer, whatever their
   // permissions: the server says so per connection (`target_usable`).
   if (event.target_type === 'connection')
@@ -203,6 +218,7 @@ const DETAIL_WORDS: Record<string, (value: unknown) => string> = {
   steps: (v) => (Array.isArray(v) ? stepsText(v) : String(v)),
   parameters: (v) => (Array.isArray(v) ? parametersText(v) : String(v)),
   connection_id: (v) => `connection ${shortId(String(v))}`,
+  connection_name: (v) => `connection ${String(v)}`,
   method: (v) => `with ${METHOD_WORDS[String(v)] ?? String(v)}`,
   provider: (v) => PROVIDER_WORDS[String(v)] ?? String(v),
   role: (v) => `role ${ROLE_WORDS[String(v)] ?? String(v)}`,
@@ -232,6 +248,12 @@ function keyText(value: unknown): string {
   }`
 }
 
+// An id the event already names: a run's pipeline and a job run's job are its target's name, and
+// a connection's name is kept beside its id. The id itself stays in the opened row.
+const named = (event: AuditEvent, key: string) =>
+  ((key === 'pipeline_id' || key === 'job_id') && Boolean(event.target_name)) ||
+  (key === 'connection_id' && Boolean(event.detail?.connection_name))
+
 export function detailText(event: AuditEvent): string {
   const detail = event.detail
   if (!detail) return ''
@@ -252,6 +274,7 @@ export function detailText(event: AuditEvent): string {
   if (Array.isArray(detail.data_loss))
     return [`Data loss accepted: ${detail.data_loss.map(lossText).join(', ')}`, ...key].join('; ')
   return Object.entries(detail)
+    .filter(([k]) => !named(event, k))
     .map(([k, v]) => DETAIL_WORDS[k]?.(v) ?? `${k.replaceAll('_', ' ')}: ${shortId(String(v))}`)
     .join(', ')
 }

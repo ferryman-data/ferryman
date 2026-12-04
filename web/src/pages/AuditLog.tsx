@@ -44,6 +44,7 @@ export default function AuditLog() {
   const { page, pageSize } = url
   const area = url.get('area')
   const who = url.get('who')
+  const target = url.get('target')
   const from = url.get('from')
   const to = url.get('to')
   const can = useCan()
@@ -52,12 +53,13 @@ export default function AuditLog() {
     () => ({
       action: area || undefined,
       who: who.trim() || undefined,
+      target: target.trim() || undefined,
       since: from ? dayStart(from) : undefined,
       until: to ? dayStart(to, 1) : undefined,
     }),
-    [area, who, from, to],
+    [area, who, target, from, to],
   )
-  const filtered = Boolean(area || who.trim() || from || to)
+  const filtered = Boolean(area || who.trim() || target.trim() || from || to)
   const [download, setDownload] = useState<{ busy: boolean; said: string; failed?: boolean }>({
     busy: false,
     said: '',
@@ -172,6 +174,12 @@ export default function AuditLog() {
             value={who}
             onChange={(v) => url.set({ who: v, page: null })}
           />
+          <NameFilter
+            word="Target"
+            ariaLabel="Filter by target name"
+            value={target}
+            onChange={(v) => url.set({ target: v, page: null })}
+          />
           <label className="pager-filter">
             <span>From</span>
             <input
@@ -226,7 +234,8 @@ export default function AuditLog() {
                     title="No events match these filters"
                     clear={{
                       label: 'Clear filters',
-                      onClick: () => url.set({ area: null, who: null, from: null, to: null, page: null }),
+                      onClick: () =>
+                        url.set({ area: null, who: null, target: null, from: null, to: null, page: null }),
                     }}
                   />
                 ) : (

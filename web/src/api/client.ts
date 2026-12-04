@@ -63,8 +63,9 @@ export interface AuditEvent {
   target_name: string | null
   detail: Record<string, unknown> | null
   created_at: string
-  // Whether the target is still there, for the kinds that have a page (a pipeline, a
-  // connection, a role); null or absent for the rest. Link only on true.
+  // Whether the page the target opens is still there: its own for the kinds that have one (a
+  // pipeline, a connection, a role, a team, a job, a job run), its pipeline's for a run; null or
+  // absent for the rest. Link only on true.
   target_exists?: boolean | null
   // For a connection that still exists: whether the viewer may use it. One restricted to other
   // roles is named, never linked. Null or absent for every other target.
@@ -1052,10 +1053,12 @@ export const api = {
   renameOrganization: (name: string) =>
     request<{ id: string; name: string }>('PATCH', '/organization', { name }),
 
-  // `who`: part of the name of whoever acted. `since` is inclusive, `until` exclusive (ISO times).
+  // `who`: part of the name of whoever acted. `target`: part of the name the event kept for what
+  // it was about. `since` is inclusive, `until` exclusive (ISO times).
   listAudit: (params?: {
     action?: string
     who?: string
+    target?: string
     since?: string
     until?: string
     limit?: number
@@ -1064,6 +1067,7 @@ export const api = {
     const q = new URLSearchParams()
     if (params?.action) q.set('action', params.action)
     if (params?.who) q.set('who', params.who)
+    if (params?.target) q.set('target', params.target)
     if (params?.since) q.set('since', params.since)
     if (params?.until) q.set('until', params.until)
     if (params?.limit) q.set('limit', String(params.limit))

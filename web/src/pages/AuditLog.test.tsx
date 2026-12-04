@@ -188,6 +188,35 @@ describe('Audit log', () => {
     expect(screen.queryByText('Updating…')).not.toBeInTheDocument()
   })
 
+  it("filters by the target's name, and names a run by its pipeline, linked to it", async () => {
+    // An id means nothing on screen and could not be searched: "what happened to orders" can.
+    const run = event({
+      id: 'e2',
+      action: 'run.trigger',
+      target_type: 'run',
+      target_id: 'b7cdff3c-adde-4d8a-92ab-0123456789ab',
+      target_name: 'orders',
+      detail: { pipeline_id: 'p7' },
+      target_exists: true,
+    })
+    const list = vi.spyOn(api, 'listAudit').mockResolvedValue({ items: [run], total: 1 })
+    render(
+      <MemoryRouter initialEntries={['/audit?target=ord']}>
+        <AuditLog />
+      </MemoryRouter>,
+    )
+    expect(await screen.findByRole('link', { name: 'orders' })).toHaveAttribute('href', '/pipelines/p7')
+    expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ target: 'ord' }))
+    expect(screen.queryByText(/b7cdff3c/)).not.toBeInTheDocument()
+
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Filter by target name' }), {
+      target: { value: 'customers' },
+    })
+    await waitFor(() =>
+      expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ target: 'customers' })),
+    )
+  })
+
   it('filters by who acted and by a range of days, sent as the instants those days start and end', async () => {
     // #290: "what did this person change last week" could not be asked.
     const list = vi.spyOn(api, 'listAudit').mockResolvedValue({ items: [event()], total: 1 })
@@ -202,6 +231,7 @@ describe('Audit log', () => {
       offset: 0,
       action: undefined,
       who: 'robot',
+      target: undefined,
       since: new Date(2026, 9, 12).toISOString(),
       // The last day is included: the range ends where the next one starts.
       until: new Date(2026, 9, 19).toISOString(),
@@ -303,6 +333,7 @@ describe('Audit log', () => {
     expect(list).toHaveBeenCalledWith({
       action: 'pipeline.',
       who: undefined,
+      target: undefined,
       since: undefined,
       until: '2026-10-18T10:00:00.000001Z',
       limit: 200,

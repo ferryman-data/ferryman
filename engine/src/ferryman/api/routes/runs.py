@@ -91,7 +91,8 @@ def trigger_run(
 ):
     access.require_pipeline_use(db, actor, pipeline_id)
     out = svc.trigger_run(db, actor.tenant_id, pipeline_id, names=_names(actor))
-    audit.record(db, actor, "run.trigger", "run", out["id"], None, {"pipeline_id": str(pipeline_id)})
+    name = audit.name_of(db, actor.tenant_id, "pipeline", pipeline_id)
+    audit.record(db, actor, "run.trigger", "run", out["id"], name, {"pipeline_id": str(pipeline_id)})
     return out
 
 
@@ -104,5 +105,6 @@ def cancel_run(
     if run is not None and run.tenant_id == actor.tenant_id:
         access.require_pipeline_use(db, actor, run.pipeline_id)
     out = svc.cancel_run(db, actor.tenant_id, run_id, actor)
-    audit.record(db, actor, "run.cancel", "run", run_id, None, {"pipeline_id": str(out["pipeline_id"])})
+    name = audit.name_of(db, actor.tenant_id, "pipeline", uuid.UUID(str(out["pipeline_id"])))
+    audit.record(db, actor, "run.cancel", "run", run_id, name, {"pipeline_id": str(out["pipeline_id"])})
     return out
