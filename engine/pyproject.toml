@@ -21,8 +21,13 @@ dependencies = [
 [project.optional-dependencies]
 # pyodbc needs a system ODBC driver (msodbcsql18 + unixODBC); installed in the worker
 # and API images, not the base/dev env. The azure_sql connector imports pyodbc lazily so the
-# module (and registry autodiscovery) loads fine without it.
-azuresql = ["pyodbc>=5.0"]
+# module (and registry autodiscovery) loads fine without it. mssql-python is Microsoft's driver,
+# used only for the destination's bulk copy, which takes its rows as Arrow batches (pyarrow).
+azuresql = [
+    "mssql-python>=1.19",
+    "pyarrow>=17",
+    "pyodbc>=5.0",
+]
 api = [
     "argon2-cffi>=25.1.0",
     "fastapi>=0.136.3,<0.137",
@@ -132,5 +137,5 @@ files = ["src/ferryman"]
 
 # Drivers and libraries that ship no types: what comes from them is `Any`.
 [[tool.mypy.overrides]]
-module = ["psycopg2.*", "pyodbc", "botocore.*", "pyarrow.*", "jsonschema.*", "yaml", "pymysql", "pymysql.*", "pymysqlreplication", "pymysqlreplication.*"]
+module = ["psycopg2.*", "pyodbc", "mssql_python", "botocore.*", "pyarrow.*", "jsonschema.*", "yaml", "pymysql", "pymysql.*", "pymysqlreplication", "pymysqlreplication.*"]
 ignore_missing_imports = true

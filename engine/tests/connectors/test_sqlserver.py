@@ -8,6 +8,7 @@ from ferryman.connectors.sqlserver import (
     _build_connection_string,
     _datetimeoffset,
     _qi,
+    _Token,
 )
 from ferryman.errors import PipelineConfigError
 
@@ -101,6 +102,49 @@ def test_signing_in_with_a_token_leaves_uid_and_pwd_out():
     cs = _build_connection_string({"server": "prod.database.windows.net", "database": "app"}, by_token=True)
     assert "UID=" not in cs and "PWD=" not in cs
     assert "Encrypt=yes;" in cs and "TrustServerCertificate=no;" in cs
+
+
+def test_the_bulk_copy_connection_names_no_driver_and_checks_it_all_the_same():
+    # mssql-python carries its own driver and refuses a DRIVER keyword.
+    config = {"server": "h", "database": "d;b", "user": "u=x", "password": "p;Encrypt=no"}
+    pairs = _keywords(_build_connection_string(config, driver=False))
+    assert [k for k, _ in pairs] == ["SERVER", "DATABASE", "UID", "PWD", "Encrypt", "TrustServerCertificate"]
+    assert dict(pairs)["PWD"] == "p;Encrypt=no" and dict(pairs)["Encrypt"] == "yes"
+    with pytest.raises(PipelineConfigError, match="odbc_driver must be one of"):
+        _build_connection_string({**config, "odbc_driver": "/tmp/evil.so"}, driver=False)
+
+
+def _jwt(expires: datetime) -> str:
+    import base64
+    import json
+
+    claims = base64.urlsafe_b64encode(json.dumps({"exp": int(expires.timestamp())}).encode()).decode().rstrip("=")
+    return f"e30.{claims}.sig"
+
+
+def test_a_bulk_copy_signs_in_with_the_token_it_was_given_until_it_nears_its_end():
+    now = datetime.now(timezone.utc)
+    fresh, later = _jwt(now + timedelta(minutes=30)), _jwt(now + timedelta(minutes=90))
+    made = []
+    provider = _Token(fresh, lambda: (made.append(1), later)[1])
+    given = provider.get_token("https://database.windows.net/.default")
+    assert (given.token, given.expires_on, made) == (fresh, int((now + timedelta(minutes=30)).timestamp()), [])
+
+
+def test_a_bulk_copy_gets_a_new_token_five_minutes_before_the_old_one_ends():
+    # A copy signs in again each time, so a run longer than a token lasts needs the next one.
+    now = datetime.now(timezone.utc)
+    ending, later = _jwt(now + timedelta(minutes=4)), _jwt(now + timedelta(minutes=64))
+    made = []
+    provider = _Token(ending, lambda: (made.append(1), later)[1])
+    assert [provider.get_token("scope").token, provider.get_token("scope").token] == [later, later]
+    assert made == [1]
+
+
+def test_a_token_that_cannot_be_renewed_or_read_is_given_as_it_is():
+    assert _Token(_jwt(datetime.now(timezone.utc) - timedelta(minutes=1)), None).get_token("s").expires_on is not None
+    opaque = _Token("not-a-jwt", lambda: "never")
+    assert (opaque.get_token("s").token, opaque.get_token("s").expires_on) == ("not-a-jwt", None)
 
 
 def test_the_access_token_is_its_length_then_utf16le():

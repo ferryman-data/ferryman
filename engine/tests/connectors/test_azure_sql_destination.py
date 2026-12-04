@@ -284,7 +284,7 @@ def _stamp(cfg, rid=1):
     )[0][0]
 
 
-# What a JSON document, a statement's one parameter, could change on the way: each lands as it was.
+# What a bulk copy, or the JSON document rows once went as, could change on the way: each lands as it was.
 _AWKWARD = [
     "",
     " ",
@@ -315,16 +315,29 @@ def test_text_is_staged_exactly_as_given(cfg):
     assert [(i, bytes(raw)) for i, raw in stored] == [(i, v.encode("utf-16-le")) for i, v in enumerate(_AWKWARD)]
 
 
-def test_a_batch_of_several_statements_keeps_its_rows_in_order(cfg, monkeypatch):
+def _counting_batches(dest, monkeypatch):
+    # The rows of each Arrow batch a write hands the driver, one list per write_staging.
+    writes = []
+    batches = dest._batches
+
+    def counted(*a):
+        writes.append([])
+        for batch in batches(*a):
+            writes[-1].append(batch.num_rows)
+            yield batch
+
+    monkeypatch.setattr(dest, "_batches", counted)
+    return writes
+
+
+def test_a_copy_of_several_batches_keeps_its_rows_in_order(cfg, monkeypatch):
     # The newest row of a key is the one staged last, by the count each row carries: across
-    # statements and across batches.
+    # Arrow batches and across writes.
     from ferryman.connectors.destinations import azure_sql
 
     monkeypatch.setattr(azure_sql, "_STAGE_CHARS", 200)
     dest = _dest(cfg)
-    statements = []
-    staged = dest._stage_rows
-    monkeypatch.setattr(dest, "_stage_rows", lambda *a: (statements.append(len(a[2])), staged(*a))[1])
+    writes = _counting_batches(dest, monkeypatch)
     try:
         dest.prepare_staging_table(STAGING, "users", SCHEMA, PK)
         dest.write_staging(STAGING, iter(_rec({"id": i % 7, "name": f"first {i}"}) for i in range(50)))
@@ -333,7 +346,7 @@ def test_a_batch_of_several_statements_keeps_its_rows_in_order(cfg, monkeypatch)
         result = dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.IGNORE)
     finally:
         dest.close()
-    assert len(statements) > 2 and sum(statements) == 100
+    assert all(len(batches) > 2 and sum(batches) == 50 for batches in writes) and len(writes) == 2
     assert order == [
         (f"{part} {i}", n) for n, (part, i) in enumerate(((p, i) for p in ("first", "second") for i in range(50)), 1)
     ]
@@ -341,18 +354,211 @@ def test_a_batch_of_several_statements_keeps_its_rows_in_order(cfg, monkeypatch)
     assert _users(cfg) == [(k, f"second {max(i for i in range(50) if i % 7 == k)}") for k in range(7)]
 
 
-def test_a_batch_is_one_statement(cfg, monkeypatch):
+def test_a_batch_is_one_bulk_copy_and_an_empty_one_is_none(cfg, monkeypatch):
+    from ferryman.connectors.destinations import azure_sql
+
+    opened = []
+    open_bulk = azure_sql.open_bulk_connection
+
+    class Counted:
+        def __init__(self, conn):
+            self._conn = conn
+            self.copies = 0
+
+        def cursor(self):
+            cur = self._conn.cursor()
+            copy = cur.bulkcopy_arrow
+
+            def counted(*a, **kw):
+                self.copies += 1
+                return copy(*a, **kw)
+
+            cur.bulkcopy_arrow = counted
+            return cur
+
+        def close(self):
+            self._conn.close()
+
+    monkeypatch.setattr(
+        azure_sql, "open_bulk_connection", lambda *a: (opened.append(Counted(open_bulk(*a))), opened[-1])[1]
+    )
     dest = _dest(cfg)
-    statements = []
-    staged = dest._stage_rows
-    monkeypatch.setattr(dest, "_stage_rows", lambda *a: (statements.append(len(a[2])), staged(*a))[1])
     try:
         dest.prepare_staging_table(STAGING, "users", SCHEMA, PK)
-        dest.write_staging(STAGING, iter(_rec({"id": i, "name": "n"}) for i in range(5000)))
         dest.write_staging(STAGING, iter([]))
+        assert opened == []
+        dest.write_staging(STAGING, iter(_rec({"id": i, "name": "n"}) for i in range(5000)))
+        dest.write_staging(STAGING, iter(_rec({"id": i, "name": "n"}) for i in range(5000, 5010)))
+        assert _sql(cfg, f"SELECT COUNT(*), MAX(_dr_seq) FROM {{s}}.{STAGING}") == [(5010, 5010)]
     finally:
         dest.close()
-    assert statements == [5000]
+    assert [bulk.copies for bulk in opened] == [2]
+
+
+_TYPED = SourceSchema(
+    stream="users",
+    columns={
+        "id": "integer",
+        "name": "text",
+        "code": "character varying(4000)",
+        "amount": "numeric(12,2)",
+        "seen": "timestamp with time zone",
+        "ref": "uuid",
+        "raw": "bytea",
+        "doc": "jsonb",
+    },
+)
+
+
+def test_staging_is_bounded_text_where_the_final_column_is_and_unbounded_elsewhere(cfg):
+    dest = _dest(cfg)
+    try:
+        dest.prepare_staging_table(STAGING, "users", _TYPED, PK)
+        staged = {c: info["type"] for c, info in dest._columns(cfg["schema"], STAGING).items()}
+    finally:
+        dest.close()
+    assert staged == {
+        "id": "nvarchar(4000)",
+        "name": "nvarchar(max)",
+        "code": "nvarchar(4000)",
+        "amount": "nvarchar(4000)",
+        "seen": "nvarchar(4000)",
+        "ref": "nvarchar(4000)",
+        "raw": "nvarchar(max)",
+        "doc": "nvarchar(max)",
+        "_dr_extracted_at": "nvarchar(40)",
+        "_dr_operation": "nvarchar(10)",
+        "_dr_absent": "nvarchar(max)",
+        "_dr_seq": "bigint",
+    }
+
+
+def test_a_bounded_staging_column_holds_all_its_final_column_can(cfg):
+    # 4,000 UTF-16 units: 2,000 characters outside the BMP.
+    full = ["x" * 4000, "😀" * 2000, "é" * 4000]
+    _load(cfg, [_rec({"id": i, "code": v}) for i, v in enumerate(full)], _TYPED)
+    stored = _sql(cfg, "SELECT id, CONVERT(varbinary(max), code) FROM {s}.users ORDER BY id")
+    assert [bytes(raw) for _, raw in stored] == [v.encode("utf-16-le") for v in full]
+
+
+@pytest.mark.parametrize("value", ["x" * 4000, "x" * 3999 + " ", "x" * 3990 + " " * 10, "\U0001f600" * 2000])
+def test_a_value_that_fills_its_bounded_staging_column_is_still_measured_against_a_shorter_final_one(cfg, value):
+    # The length check marks the value's end before it counts, and a bounded column's
+    # concatenation would cut the mark off: the value then passed, and CONVERT cut it.
+    schema = SourceSchema(stream="users", columns={"id": "integer", "name": "character varying(3999)"})
+    _load(cfg, [_rec({"id": 1, "name": "y" * 3999})], schema)
+    with pytest.raises(PipelineConfigError) as refused:
+        _load(cfg, [_rec({"id": 2, "name": value})], schema)
+    assert str(refused.value) == "A value of column name is longer than the destination column's 3999 characters."
+    assert _sql(cfg, "SELECT id, LEN(name) FROM {s}.users") == [(1, 3999)]
+
+
+def test_a_record_with_a_column_staging_lacks_still_says_which_of_its_own_it_left_out(cfg):
+    # Counted by size, a record of as many fields as staging has columns passed for complete,
+    # and a change's omitted column was then written as NULL.
+    dest = _dest(cfg)
+    try:
+        dest.prepare_staging_table(STAGING, "users", SCHEMA, PK)
+        dest.write_staging(
+            STAGING, iter([_rec({"id": 1, "added_mid_run": "x"}), _rec({"id": 2, "name": "n", "added_mid_run": "x"})])
+        )
+        assert _sql(cfg, f"SELECT id, name, _dr_absent FROM {{s}}.{STAGING} ORDER BY _dr_seq") == [
+            ("1", None, '["name"]'),
+            ("2", "n", None),
+        ]
+    finally:
+        dest.close()
+
+
+def test_a_batch_ends_by_its_rows_too_when_their_values_are_empty(cfg, monkeypatch):
+    from ferryman.connectors.destinations import azure_sql
+
+    monkeypatch.setattr(azure_sql, "_STAGE_CHARS", 2000)
+    dest = _dest(cfg)
+    writes = _counting_batches(dest, monkeypatch)
+    try:
+        dest.prepare_staging_table(STAGING, "users", _TYPED, PK)
+        dest.write_staging(STAGING, iter(_rec({"id": i}) for i in range(200)))
+        assert _sql(cfg, f"SELECT COUNT(*), MIN(_dr_absent) FROM {{s}}.{STAGING}") == [
+            (200, json.dumps([c for c in _TYPED.columns if c != "id"]))
+        ]
+    finally:
+        dest.close()
+    assert len(writes[0]) > 5 and sum(writes[0]) == 200
+
+
+@pytest.mark.parametrize(
+    "column, value, said",
+    [
+        ("code", "x" * 4001, "A value of column code is longer than the destination column's 4000 characters."),
+        ("code", "😀" * 2001, "A value of column code is longer than the destination column's 4000 characters."),
+        ("amount", "1" * 4001, "A value of column amount doesn't fit the destination column's type, decimal(12,2)."),
+        ("ref", "SECRET" * 1000, "A value of column ref doesn't fit the destination column's type, uniqueidentifier."),
+    ],
+)
+def test_a_value_past_a_bounded_staging_column_is_refused_by_column_never_by_value(cfg, column, value, said):
+    # The driver would refuse it too, as its own error, retried: refused first, in the words the
+    # merge has for a value its final column can't take.
+    with pytest.raises(PipelineConfigError) as refused:
+        _load(cfg, [_rec({"id": 1, column: "1"}), _rec({"id": 2, column: value})], _TYPED)
+    assert str(refused.value) == said
+    assert refused.value.__context__ is None or refused.value.__suppress_context__
+
+
+def test_a_write_by_a_connection_that_did_not_prepare_the_table_bounds_its_columns_the_same(cfg):
+    first = _dest(cfg)
+    second = _dest(cfg)
+    try:
+        first.prepare_staging_table(STAGING, "users", _TYPED, PK)
+        first.close()
+        second.write_staging(STAGING, iter([_rec({"id": 1, "name": "y" * 9000, "code": "ok"})]))
+        assert _sql(cfg, f"SELECT id, LEN(name), code, _dr_seq FROM {{s}}.{STAGING}") == [("1", 9000, "ok", 1)]
+        with pytest.raises(PipelineConfigError, match="^A value of column code is longer than the destination"):
+            second.write_staging(STAGING, iter([_rec({"id": 2, "code": "x" * 4001})]))
+    finally:
+        second.close()
+
+
+def test_a_failed_copy_stages_none_of_its_rows(cfg, monkeypatch):
+    # The refused value is in a batch the driver asks for after it has sent others.
+    from ferryman.connectors.destinations import azure_sql
+
+    monkeypatch.setattr(azure_sql, "_STAGE_CHARS", 20)
+    dest = _dest(cfg)
+    try:
+        dest.prepare_staging_table(STAGING, "users", _TYPED, PK)
+        dest.write_staging(STAGING, iter([_rec({"id": 1, "code": "kept"})]))
+        writes = _counting_batches(dest, monkeypatch)
+        gone = [_rec({"id": i, "code": "gone"}) for i in range(2, 40)]
+        with pytest.raises(PipelineConfigError) as refused:
+            dest.write_staging(STAGING, iter([*gone, _rec({"id": 40, "code": "x" * 4001})]))
+        assert str(refused.value) == "A value of column code is longer than the destination column's 4000 characters."
+        assert refused.value.__suppress_context__ and len(writes[0]) == 38
+        assert _sql(cfg, f"SELECT id, code, _dr_seq FROM {{s}}.{STAGING}") == [("1", "kept", 1)]
+        # And the next write counts on from the rows that are there.
+        dest.write_staging(STAGING, iter([_rec({"id": 2, "code": "next"})]))
+        assert _sql(cfg, f"SELECT id, _dr_seq FROM {{s}}.{STAGING} ORDER BY _dr_seq") == [("1", 1), ("2", 2)]
+    finally:
+        dest.close()
+
+
+def test_a_bulk_copy_signs_in_with_a_password_and_a_schema_that_need_quoting(mssql_config):
+    # The copy's connection is made from the same settings by another parser (mssql-python's,
+    # then its bulk copy's own): neither may read a password's or a name's tail as its own words.
+    password = "Aa1!p;Encrypt=no}x{=y"
+    login = f"l_{uuid.uuid4().hex[:12]}"
+    schema = f"odd ]. {uuid.uuid4().hex[:8]}"
+    quoted = schema.replace("]", "]]")
+    admin = _connect(mssql_config)
+    admin.cursor().execute(
+        f"CREATE LOGIN {login} WITH PASSWORD = '{password}', CHECK_POLICY = OFF; "
+        f"CREATE USER {login} FOR LOGIN {login}; ALTER ROLE db_owner ADD MEMBER {login}"
+    )
+    admin.cursor().execute(f"CREATE SCHEMA [{quoted}]")
+    admin.close()
+    cfg = {**mssql_config, "user": login, "password": password, "schema": schema}
+    _load(cfg, [_rec({"id": 1, "name": "Ada"})])
+    assert _sql({**mssql_config, "schema": "dbo"}, f"SELECT id, name FROM [{quoted}].users") == [(1, "Ada")]
 
 
 def test_merge_writes_nothing_for_a_row_read_again_unchanged(cfg):
