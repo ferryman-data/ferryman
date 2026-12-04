@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any
 from ferryman.enums import DataLossKind, DeleteStrategy, DiscoveryMode, TypeChangePolicy, WriteMode
 from ferryman.errors import PipelineConfigError
 from ferryman.parameters import Value
-from ferryman.records import Record
+from ferryman.records import Batch, Record
 
 if TYPE_CHECKING:
     from ferryman import cloud
@@ -443,6 +443,17 @@ class BaseSource(ABC):
     @abstractmethod
     def extract(self, stream: str, state: Read | None) -> Iterator[Record]: ...
 
+    # Whose text a full read's batches hold (extract_batches), for a source that can hand a full
+    # read over as batches: "postgres" for values as a PostgreSQL server writes them. None: it
+    # reads only by records. A run goes by batches only when its destination reads that text
+    # (BaseDestination.reads_text) and nothing has to look at a value on the way: every other
+    # read (INCREMENTAL, a change read, an unverified key) stays extract()'s.
+    batch_text: str | None = None
+
+    def extract_batches(self, stream: str, columns: list[str]) -> Iterator[Batch]:
+        # Every row of the stream, these columns only and in this order, as batches (records.Batch).
+        raise NotImplementedError
+
     def checkpoint(self) -> dict | None:
         return None
 
@@ -738,6 +749,15 @@ class BaseDestination(ABC):
 
     @abstractmethod
     def write_staging(self, staging_table: str, records: Iterator[Record]) -> None: ...
+
+    # The sources' texts this destination stages as they are (BaseSource.batch_text): each a text
+    # its database reads back as the value the source held. Empty: it takes only records.
+    reads_text: frozenset[str] = frozenset()
+
+    def write_batch(self, staging_table: str, batch: Batch) -> None:
+        # What write_staging does for records, for a batch of a text in reads_text: its rows are a
+        # full read's, so none carries an operation and none leaves a column out.
+        raise NotImplementedError
 
     @abstractmethod
     def merge_to_final(

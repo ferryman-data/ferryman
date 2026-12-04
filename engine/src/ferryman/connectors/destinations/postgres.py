@@ -1,5 +1,6 @@
 import dataclasses
 import hashlib
+import io
 import itertools
 import json
 import logging
@@ -50,7 +51,7 @@ from ferryman.connectors.pg_server import check_server, connection_schema
 from ferryman.enums import DataLossKind, DeleteStrategy, ParameterType, SchemaChangeKind, TypeChangePolicy, WriteMode
 from ferryman.errors import PipelineConfigError
 from ferryman.parameters import Value, render
-from ferryman.records import Record
+from ferryman.records import Batch, Record
 
 log = logging.getLogger(__name__)
 
@@ -1186,17 +1187,54 @@ class PostgresDestination(BaseDestination):
             try:
                 cur.copy_expert(copy_sql.as_string(cur), _CopyLineReader(_lines()))
             except psycopg2.errors.DataError as exc:
-                # Postgres names the value in the message and in its CONTEXT ("invalid input syntax
-                # for type integer: ..."), which would become the run's error and its alert: named
-                # by column, never by value, as the other destinations do (#434).
-                self._conn.rollback()
-                column = _copy_failed_column(exc, staging_table, all_cols)
-                raise PipelineConfigError(
-                    f"A value of column {column} doesn't fit the destination column's type, "
-                    f"{self._column_type(staging_table, column)}."
-                    if column
-                    else "A value doesn't fit its destination column's type; its value isn't shown."
-                ) from None
+                raise self._refused(exc, staging_table, all_cols) from None
+        self._conn.commit()
+
+    def _refused(self, exc, staging_table: str, columns: list[str]) -> PipelineConfigError:
+        # Postgres names the value in the message and in its CONTEXT ("invalid input syntax
+        # for type integer: ..."), which would become the run's error and its alert: named
+        # by column, never by value, as the other destinations do (#434).
+        self._conn.rollback()
+        column = _copy_failed_column(exc, staging_table, columns)
+        return PipelineConfigError(
+            f"A value of column {column} doesn't fit the destination column's type, "
+            f"{self._column_type(staging_table, column)}."
+            if column
+            else "A value doesn't fit its destination column's type; its value isn't shown."
+        )
+
+    reads_text = frozenset({"postgres"})
+
+    def write_batch(self, staging_table: str, batch: Batch) -> None:
+        # A batch of a PostgreSQL server's own text, which this one reads back as the values that
+        # server held: written as CSV by Arrow, every value quoted, so that an empty value is
+        # never taken for a NULL, which is the one field left bare.
+        import pyarrow as pa
+        import pyarrow.csv as pcsv
+
+        if not batch.count:
+            return
+        columns = list(batch.rows.column_names)
+        stamped = batch.rows.append_column(
+            _STAGING_META[0], pa.array([batch.extracted_at.isoformat()] * batch.count, pa.string())
+        )
+        all_cols = columns + list(_STAGING_META)
+        written = io.BytesIO()
+        pcsv.write_csv(stamped, written, pcsv.WriteOptions(include_header=False, quoting_style="all_valid"))
+        written.seek(0)
+        # COPY reads in the client's encoding, which is the database's unless set. Setting it ends
+        # the transaction, and none is open: every write before this one committed.
+        if self._conn.encoding != "UTF8":
+            self._conn.set_client_encoding("UTF8")
+        with self._conn.cursor() as cur:
+            copy_sql = sql.SQL("COPY {} ({}) FROM STDIN (FORMAT csv)").format(
+                self._staging_ident(staging_table),
+                sql.SQL(", ").join(sql.Identifier(c) for c in all_cols),
+            )
+            try:
+                cur.copy_expert(copy_sql.as_string(cur), written)
+            except psycopg2.errors.DataError as exc:
+                raise self._refused(exc, staging_table, all_cols) from None
         self._conn.commit()
 
     def _column_type(self, table: str, column: str) -> str:

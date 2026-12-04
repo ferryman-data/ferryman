@@ -11,6 +11,8 @@ dependencies = [
     "sqlalchemy>=2.0,<2.1",
     "alembic>=1.13",
     "psycopg2-binary>=2.9",
+    # A full read handed over as batches (records.Batch) is an Arrow table, whatever the connector.
+    "pyarrow>=17",
     "pydantic-settings>=2.4",
     "jsonschema>=4.26.0",
     "cryptography>=48.0.0",
@@ -25,7 +27,6 @@ dependencies = [
 # used only for the destination's bulk copy, which takes its rows as Arrow batches (pyarrow).
 azuresql = [
     "mssql-python>=1.19",
-    "pyarrow>=17",
     "pyodbc>=5.0",
 ]
 api = [
@@ -43,7 +44,6 @@ aws = [
 azureblob = [
     "deltalake>=1.6",
     "fastavro>=1.9",
-    "pyarrow>=17",
     "urllib3>=2.2",
 ]
 # The Azure Cosmos DB source's SDK, imported when a connection is made.
@@ -92,7 +92,6 @@ dev = [
     "itsdangerous>=2.2.0",
     "mypy>=2.4.1",
     "mysql-replication>=1.0",
-    "pyarrow>=17",
     "pyjwt>=2.10",
     "pymysql>=1.2",
     "pytest>=8.0",
