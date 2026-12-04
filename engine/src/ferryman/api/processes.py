@@ -108,7 +108,7 @@ def _queue(db: Session, tenant_id: uuid.UUID, now: datetime) -> dict:
     due = sa.or_(PipelineRun.scheduled_for.is_(None), PipelineRun.scheduled_for <= now)
     waiting, oldest = db.execute(
         sa.select(sa.func.count(), sa.func.min(PipelineRun.queued_at)).where(
-            PipelineRun.tenant_id == tenant_id, PipelineRun.status == RunStatus.QUEUED, due, may_start()
+            PipelineRun.tenant_id == tenant_id, PipelineRun.status == RunStatus.QUEUED, due, may_start(now)
         )
     ).one()
     running = db.scalar(

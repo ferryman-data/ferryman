@@ -83,19 +83,20 @@ export function summary(answer: Processes) {
   }
 }
 
-// What stops work altogether, said above the list: nothing else on the page is as urgent.
+// What stops work altogether, said above the list: nothing else on the page is as urgent. Said
+// of none running, which the page can't know: a process that can't write its report may still work.
 export function stoppages(answer: Processes): { title: string; body: string }[] {
   const s = summary(answer)
   const found = []
   if (s.schedulers === 0)
     found.push({
       title: 'No scheduler is responding',
-      body: 'Nothing is being scheduled or retried, no job moves to its next step and no alert is sent until one is back.',
+      body: 'With none running, nothing is scheduled or retried, no job moves to its next step and no alert is sent until one is back.',
     })
   if (s.workers === 0)
     found.push({
       title: 'No worker is responding',
-      body: 'Runs stay queued until one is back.',
+      body: 'With none running, runs stay queued until one is back.',
     })
   return found
 }
