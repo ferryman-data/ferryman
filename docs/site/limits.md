@@ -131,6 +131,7 @@ What Ferryman doesn't do, and where it behaves in a way you might not expect. Ea
 - The limit is per connection, not per server. Several connections to one server each need their own, and their limits don't add up.
 - It bounds load. A hard cap on sessions belongs on the database server.
 - A canceled run, or one past its time limit, keeps its place until its worker releases the database connection, for at most `FERRYMAN_STALE_CLAIM_THRESHOLD_SECONDS` (10 minutes by default). A database call that outlasts the threshold overlaps the run that takes its place. With the defaults, that is a PostgreSQL CDC read, which ends by its own deadline of 15 minutes: raise the threshold to cover it.
+- A cancel or a time limit doesn't interrupt a bulk copy into SQL Server that is under way: the run stops when that batch has been copied, or after five minutes if the connection has died.
 - Newer runs that need only one of two limited connections can pass a run that needs both ([operating notes](./operations.md)).
 - A pipeline's page, the Catalog and Data flow show a held-back run as queued. The run, in a runs list, says what it is waiting on.
 - A job's SQL step doesn't count toward the limit.

@@ -1,7 +1,9 @@
 import struct
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
-from typing import cast
+from typing import Any, cast
 
+from ferryman import cloud
 from ferryman.connectors.base import FAILED, NOT_CHECKED, PASSED, WARNING, AccessCheck
 from ferryman.connectors.endpoints import CONNECT_TIMEOUT_SECONDS
 from ferryman.errors import PipelineConfigError
@@ -111,12 +113,12 @@ def _access_token(token: str) -> bytes:
     return struct.pack(f"<I{len(data)}s", len(data), data)
 
 
-def _build_connection_string(config: dict, *, by_token: bool = False) -> str:
+def _build_connection_string(config: dict, *, by_token: bool = False, driver: bool = True) -> str:
     # Checked here as well as in config_schema: /test connects a stored config without
     # re-validating it.
-    driver = config.get("odbc_driver", _DEFAULT_DRIVER)
-    if driver not in _ALLOWED_DRIVERS:
-        raise PipelineConfigError(f"odbc_driver must be one of {list(_ALLOWED_DRIVERS)}, not {driver!r}")
+    chosen = config.get("odbc_driver", _DEFAULT_DRIVER)
+    if chosen not in _ALLOWED_DRIVERS:
+        raise PipelineConfigError(f"odbc_driver must be one of {list(_ALLOWED_DRIVERS)}, not {chosen!r}")
     flags = {}
     for key, default in (("encrypt", "yes"), ("trust_server_certificate", "no")):
         value = config.get(key, default)
@@ -125,7 +127,7 @@ def _build_connection_string(config: dict, *, by_token: bool = False) -> str:
         flags[key] = value
     server = f"{config['server']},{config.get('port', 1433)}"
     parts = [
-        f"DRIVER={{{driver}}}",
+        *([f"DRIVER={{{chosen}}}"] if driver else []),
         f"SERVER={_braced(server)}",
         f"DATABASE={_braced(config['database'])}",
     ]
@@ -192,6 +194,57 @@ def open_connection(config: dict, cloud_token: str | None):
     conn = pyodbc.connect(_build_connection_string(config, by_token=by_token), timeout=CONNECT_TIMEOUT_SECONDS, **token)
     conn.add_output_converter(_SQL_SS_TIMESTAMPOFFSET, _datetimeoffset)
     return conn
+
+
+# A token is replaced this long before it expires, or this long after it was made when its
+# expiry can't be read: as Blob Storage's.
+_RENEW_BEFORE = timedelta(minutes=5)
+_RENEW_UNREADABLE_AFTER = timedelta(minutes=45)
+
+
+class _AccessToken:
+    __slots__ = ("token", "expires_on")
+
+    def __init__(self, token: str, expires_on: int | None) -> None:
+        self.token = token
+        self.expires_on = expires_on
+
+
+class _Token:
+    # mssql-python's token_provider. A bulk copy signs in again each time it is called, so a
+    # run longer than a token lasts needs a new one: made by cloud.py (renew), never by the
+    # driver's own sign-in, and whatever scope the driver names.
+    def __init__(self, token: str, renew: Callable[[], str] | None) -> None:
+        self._token = token
+        self._renew = renew
+        self._renew_at = self._next_renewal()
+
+    def _next_renewal(self) -> datetime:
+        expires = cloud.token_expiry(self._token)
+        return expires - _RENEW_BEFORE if expires else datetime.now(timezone.utc) + _RENEW_UNREADABLE_AFTER
+
+    def get_token(self, scope: str) -> _AccessToken:
+        if self._renew is not None and datetime.now(timezone.utc) >= self._renew_at:
+            self._token = self._renew()
+            self._renew_at = self._next_renewal()
+        expires = cloud.token_expiry(self._token)
+        return _AccessToken(self._token, int(expires.timestamp()) if expires else None)
+
+
+def open_bulk_connection(config: dict, cloud_token: str | None, renew: Callable[[], str] | None) -> Any:
+    # Microsoft's mssql-python, for the one thing pyodbc can't do: a TDS bulk copy
+    # (cursor.bulkcopy_arrow), which the driver sends on a connection of its own, signed in as
+    # this one is. It carries its own ODBC driver, so `odbc_driver` names nothing here.
+    import mssql_python  # lazy, as pyodbc
+
+    # As pyodbc's pool: off, so no connection signed in with one token serves another.
+    mssql_python.pooling(enabled=False)
+    by_token = cloud_token is not None
+    return mssql_python.connect(
+        _build_connection_string(config, by_token=by_token, driver=False),
+        timeout=CONNECT_TIMEOUT_SECONDS,
+        token_provider=_Token(cast(str, cloud_token), renew) if by_token else None,
+    )
 
 
 def schema_access(cursor, schema: str | None, *, create: bool) -> list[AccessCheck]:

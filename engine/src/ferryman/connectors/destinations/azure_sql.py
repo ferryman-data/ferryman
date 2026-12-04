@@ -6,10 +6,10 @@ import threading
 import uuid
 from collections import defaultdict
 from collections.abc import Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, time
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
 
 from ferryman import cloud
 from ferryman.connectors.base import (
@@ -45,6 +45,7 @@ from ferryman.connectors.sqlserver import (
     GuardedCursor,
     _qi,
     connection_schema,
+    open_bulk_connection,
     open_connection,
     schema_access,
 )
@@ -280,20 +281,48 @@ def _unique_index_name(table: str) -> str:
     return "dr_uk_" + hashlib.sha1(table.encode()).hexdigest()[:16]
 
 
-# How a SQL step's text reads a parameter (#582): the session context key run_sql set, as its
-# type. SESSION_CONTEXT answers a sql_variant, which converts only through its own type first.
-# A staging statement's rows, as JSON text, end at about this many characters: one parameter of
-# a few megabytes whatever the batch holds, so a batch of wide rows is several statements.
+# A staging column that isn't unbounded text is this: a bulk copy sends an nvarchar(max) column
+# a third as fast as a bounded one, whatever its values hold.
+_STAGE_BOUNDED = "nvarchar(4000)"
+_STAGE_UNITS = 4000
+# The final column types whose staged text is bounded: nothing longer converts into one.
+_SHORT_TEXT = (*_INT_RANK, "decimal", "numeric", "real", "float", "bit", "uniqueidentifier", "money", *_TEMPORAL)
+# A bulk copy is one Arrow batch after another, each ending at about this many characters, so
+# the copy of a batch of wide rows that Arrow holds stays a few megabytes.
 _STAGE_CHARS = 4 * 1024 * 1024
+# A bulk copy can't be canceled (cancel() reaches only a statement), so it is bounded: a batch
+# takes seconds, and one still going after this long is a connection that died.
+_BULK_TIMEOUT_SECONDS = 300
+
+
+def _staging_type(final_type: str) -> str:
+    # The staging column for a final column of this type: text either way, which the merge
+    # converts. Bounded when no value longer than _STAGE_UNITS could be written to the final
+    # column anyway (write_staging refuses one, in the merge's own words).
+    base = _base(final_type)
+    if base in _SHORT_TEXT or (base in ("nvarchar", "nchar") and _length(final_type) is not None):
+        return _STAGE_BOUNDED
+    return "nvarchar(max)"
+
+
+def _too_long(column: str, final_type: str) -> str:
+    n = _length(final_type)
+    if _base(final_type) in ("nvarchar", "nchar") and n is not None:
+        return f"A value of column {column} is longer than the destination column's {n} characters."
+    return f"A value of column {column} doesn't fit the destination column's type, {final_type}."
 
 
 @dataclass
 class _Stage:
     # None until read from the table: an instance that didn't make it (prepare_staging_table).
     columns: list[str] | None = None
+    # A bounded column's refusal of a value past _STAGE_UNITS, by its place in `columns`.
+    bounded: dict[int, str] = field(default_factory=dict)
     seq: int = 0
 
 
+# How a SQL step's text reads a parameter (#582): the session context key run_sql set, as its
+# type. SESSION_CONTEXT answers a sql_variant, which converts only through its own type first.
 _PARAMETER_TYPES = {
     ParameterType.TEXT: "nvarchar(4000)",
     ParameterType.INTEGER: "bigint",
@@ -311,6 +340,30 @@ def _read_parameter(number: int, kind: ParameterType) -> str:
 
 def _null_parameter(kind: ParameterType) -> str:
     return f"CAST(NULL AS {_PARAMETER_TYPES[kind]})"
+
+
+class _Feed:
+    # The batches a bulk copy takes, which the driver asks for from its own code: an error
+    # raised while making one comes back as the driver's, so the one raised is kept here.
+    def __init__(self, batches: Iterator[Any]) -> None:
+        self._batches = batches
+        self.failed: BaseException | None = None
+
+    def __iter__(self) -> "_Feed":
+        return self
+
+    def __next__(self) -> Any:
+        try:
+            return next(self._batches)
+        except StopIteration:
+            raise
+        except BaseException as exc:
+            self.failed = exc
+            raise
+
+    def after(self, first: Any) -> Iterator[Any]:
+        yield first
+        yield from self
 
 
 class AzureSqlDestination(WarehouseDestination):
@@ -365,6 +418,9 @@ class AzureSqlDestination(WarehouseDestination):
     def __init__(self, **settings) -> None:
         super().__init__(**settings)
         self._conn: Any = None
+        # mssql-python's connection, opened by the first write_staging: only bulk copies use it.
+        self._bulk: Any = None
+        self._config: dict = {}
         self._last_cursor: GuardedCursor | None = None
         # Held by a cursor's close or cancel and by close(): see GuardedCursor.
         self._cursor_lock = threading.Lock()
@@ -407,6 +463,7 @@ class AzureSqlDestination(WarehouseDestination):
         check_endpoint(config["server"], config.get("port", 1433), destination=True)
         self._schema = config.get("schema") or "dbo"
         self._named_schema = config.get("schema")
+        self._config = config
         self._conn = open_connection(config, self.cloud_token)
 
     def access_checks(self) -> list[AccessCheck]:
@@ -624,19 +681,7 @@ class AzureSqlDestination(WarehouseDestination):
                     self._conn.rollback()
                     raise RuntimeError(f"{self._schema}.{staging_table} is held by another run of this pipeline")
                 self._locks.add(resource)
-            # Every business column is text in staging; the merge converts each to its type.
-            staging_defs = [f"{_qi(c)} nvarchar(max) NULL" for c in current_schema.columns] + [
-                "_dr_extracted_at nvarchar(40) NULL",
-                "_dr_operation nvarchar(10) NULL",
-                # The columns an event did not carry, as a JSON array; NULL when it is complete.
-                "_dr_absent nvarchar(max) NULL",
-                # The order the rows were staged in, counted here (write_staging): the newest row of
-                # a key is the one staged last.
-                "_dr_seq bigint NOT NULL",
-            ]
             self._run(f"DROP TABLE IF EXISTS {self._staging(staging_table)}")
-            self._run(f"CREATE TABLE {self._staging(staging_table)} ({', '.join(staging_defs)})")
-            self._stages[staging_table] = _Stage(columns=list(current_schema.columns))
 
             existing = self._columns(schema, table)
             if not existing:
@@ -661,10 +706,24 @@ class AzureSqlDestination(WarehouseDestination):
                 changes = SchemaChanges()
             else:
                 changes = self._reconcile(schema, table, current_schema, existing, pk, type_change)
+            final_cols = self._columns(schema, table)
+            # Every business column is text in staging; the merge converts each to its type. Made
+            # after the final table, whose column types say which staging columns are bounded.
+            staging_defs = [f"{_qi(c)} {_staging_type(final_cols[c]['type'])} NULL" for c in current_schema.columns] + [
+                "_dr_extracted_at nvarchar(40) NULL",
+                "_dr_operation nvarchar(10) NULL",
+                # The columns an event did not carry, as a JSON array; NULL when it is complete.
+                "_dr_absent nvarchar(max) NULL",
+                # The order the rows were staged in, counted here (write_staging): the newest row of
+                # a key is the one staged last.
+                "_dr_seq bigint NOT NULL",
+            ]
+            self._run(f"CREATE TABLE {self._staging(staging_table)} ({', '.join(staging_defs)})")
             self._conn.commit()
+            self._stages[staging_table] = self._stage_of(list(current_schema.columns), final_cols)
             self._digits[staging_table] = {
                 name: int(_params(info["type"])[0])
-                for name, info in self._columns(schema, table).items()
+                for name, info in final_cols.items()
                 if _base(info["type"]) in _FRACTIONAL
             }
             return changes
@@ -1054,57 +1113,110 @@ class AzureSqlDestination(WarehouseDestination):
             "kept_as": kept,
         }
 
+    @staticmethod
+    def _stage_of(columns: list[str], final_cols: dict) -> _Stage:
+        return _Stage(
+            columns=columns,
+            bounded={
+                i: _too_long(c, final_cols[c]["type"])
+                for i, c in enumerate(columns)
+                if _staging_type(final_cols[c]["type"]) == _STAGE_BOUNDED
+            },
+        )
+
     def write_staging(self, staging_table: str, records: Iterator[Record]) -> None:
-        # Rows go as one JSON document a statement, which the server reads into the staging
-        # table (OPENJSON): one round trip for as many rows as _STAGE_CHARS holds, where a
-        # parameter array got slower the more rows it held. Every value is text or null, as the
-        # staging columns are, and each row carries its own _dr_seq.
+        # Rows go as a TDS bulk copy (mssql-python's bulkcopy_arrow), one for the batch, into the
+        # same all-text staging table: every value is text or null, as the staging columns are,
+        # and each row carries its own _dr_seq. The copy runs on a connection of the driver's own,
+        # which commits it whole or not at all.
         stage = self._stages[staging_table]
-        if stage.columns is None:
-            stage.columns = [c for c in self._columns(self._schema, staging_table) if not c.startswith("_dr_")]
-        data_cols = stage.columns
-        digits = self._digits.get(staging_table, {})
-        rows: list[str] = []
-        held = 0
         try:
-            for r in records:
-                stage.seq += 1
-                row: list[str | int | None] = [_text(r.data.get(c), digits.get(c, 6)) for c in data_cols]
-                row.append(_text(r.extracted_at))
-                row.append(r.operation.value if r.operation is not None else None)
-                absent = [c for c in data_cols if c not in r.data]
-                row.append(json.dumps(absent) if absent else None)
-                row.append(stage.seq)
-                line = json.dumps(row, ensure_ascii=False, separators=(",", ":"))
-                rows.append(line)
-                held += len(line)
-                if held >= _STAGE_CHARS:
-                    self._stage_rows(staging_table, data_cols, rows)
-                    rows, held = [], 0
-            if rows:
-                self._stage_rows(staging_table, data_cols, rows)
+            if stage.columns is None:
+                # Its bounded columns are told from the staging table, and refused without the
+                # final column's type, which only prepare_staging_table knew.
+                made = {
+                    c: info["type"]
+                    for c, info in self._columns(self._schema, staging_table).items()
+                    if not c.startswith("_dr_")
+                }
+                stage.columns = list(made)
+                stage.bounded = {
+                    i: f"A value of column {c} is longer than the destination column holds."
+                    for i, c in enumerate(made)
+                    if made[c] == _STAGE_BOUNDED
+                }
+            # Nothing of this session's may hold the staging table while the copy locks it.
             self._conn.commit()
+            feed = _Feed(self._batches(stage, self._digits.get(staging_table, {}), records))
+            first = next(feed, None)
+            if first is None:
+                return
+            if self._bulk is None:
+                self._bulk = open_bulk_connection(self._config, self.cloud_token, self.renew_cloud_token)
+            cur = self._bulk.cursor()
+            try:
+                cur.bulkcopy_arrow(
+                    self._staging(staging_table),
+                    feed.after(first),
+                    timeout=_BULK_TIMEOUT_SECONDS,
+                    # With no index on it, the lock that lets SQL Server log the copy minimally
+                    # where the database's recovery model allows it.
+                    table_lock=True,
+                    keep_nulls=True,
+                )
+            except BaseException:
+                if feed.failed is not None:
+                    raise feed.failed from None
+                raise
+            finally:
+                cur.close()
         except BaseException:
             self._conn.rollback()
             raise
 
-    def _stage_rows(self, staging_table: str, data_cols: list[str], rows: list[str]) -> None:
-        pyodbc = self._pyodbc()
-        columns = [*data_cols, "_dr_extracted_at", "_dr_operation", "_dr_absent"]
-        names = ", ".join(_qi(c) for c in columns)
-        # By position, never by name: a column's name is the source's, and a path would have to quote it.
-        shape = ", ".join(f"{_qi(c)} nvarchar(max) '$[{i}]'" for i, c in enumerate(columns))
-        cur = self._cursor()
-        try:
-            # Unbounded text, said outright: pyodbc would size the parameter from its value.
-            cur.setinputsizes([(pyodbc.SQL_WVARCHAR, 0, 0)])
-            cur.execute(
-                f"INSERT INTO {self._staging(staging_table)} ({names}, _dr_seq) SELECT {names}, _dr_seq "
-                f"FROM OPENJSON(?) WITH ({shape}, _dr_seq bigint '$[{len(columns)}]')",
-                "[" + ",".join(rows) + "]",
-            )
-        finally:
-            cur.close()
+    def _batches(self, stage: _Stage, digits: dict[str, int], records: Iterator[Record]) -> Iterator[Any]:
+        # The records as Arrow batches in the staging table's column order, which the copy maps
+        # by position, never by name: a column's name is the source's.
+        import pyarrow as pa
+
+        data_cols = cast(list[str], stage.columns)
+        places = [(i, c, digits.get(c, 6), stage.bounded.get(i)) for i, c in enumerate(data_cols)]
+        width = len(data_cols)
+        types = [pa.string() if i in stage.bounded else pa.large_string() for i in range(width)]
+        types += [pa.string(), pa.string(), pa.large_string(), pa.int64()]
+        names = [f"c{i}" for i in range(width + 4)]
+
+        def batch(columns: list[list]) -> Any:
+            return pa.record_batch([pa.array(v, t) for v, t in zip(columns, types, strict=True)], names=names)
+
+        columns: list[list] = [[] for _ in types]
+        held = 0
+        for r in records:
+            stage.seq += 1
+            data = r.data
+            for i, c, places_kept, refusal in places:
+                value = _text(data.get(c), places_kept)
+                if value is not None:
+                    size = len(value)
+                    held += size
+                    # Counted in UTF-16 units, as the column counts: a character outside the BMP is two.
+                    if (
+                        refusal is not None
+                        and size * 2 > _STAGE_UNITS
+                        and len(value.encode("utf-16-le")) > 2 * _STAGE_UNITS
+                    ):
+                        raise PipelineConfigError(refusal)
+                columns[i].append(value)
+            absent = [c for c in data_cols if c not in data]
+            columns[width].append(_text(r.extracted_at))
+            columns[width + 1].append(r.operation.value if r.operation is not None else None)
+            columns[width + 2].append(json.dumps(absent) if absent else None)
+            columns[width + 3].append(stage.seq)
+            if held >= _STAGE_CHARS:
+                yield batch(columns)
+                columns, held = [[] for _ in types], 0
+        if columns[width + 3]:
+            yield batch(columns)
 
     def _convert(self, expr: str, info: dict) -> str:
         # Into a varchar or char, the collation goes on the value before it is converted: the
@@ -1597,3 +1709,10 @@ class AzureSqlDestination(WarehouseDestination):
                 with self._cursor_lock:
                     self._conn.close()
                 self._conn = None
+        if self._bulk is not None:
+            try:
+                self._bulk.close()
+            except Exception:
+                log.warning("Could not close the bulk copy connection", exc_info=True)
+            finally:
+                self._bulk = None
