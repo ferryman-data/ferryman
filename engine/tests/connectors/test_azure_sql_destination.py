@@ -441,6 +441,35 @@ def test_a_bounded_staging_column_holds_all_its_final_column_can(cfg):
     assert [bytes(raw) for _, raw in stored] == [v.encode("utf-16-le") for v in full]
 
 
+@pytest.mark.parametrize("value", ["x" * 4000, "x" * 3999 + " ", "x" * 3990 + " " * 10, "\U0001f600" * 2000])
+def test_a_value_that_fills_its_bounded_staging_column_is_still_measured_against_a_shorter_final_one(cfg, value):
+    # The length check marks the value's end before it counts, and a bounded column's
+    # concatenation would cut the mark off: the value then passed, and CONVERT cut it.
+    schema = SourceSchema(stream="users", columns={"id": "integer", "name": "character varying(3999)"})
+    _load(cfg, [_rec({"id": 1, "name": "y" * 3999})], schema)
+    with pytest.raises(PipelineConfigError) as refused:
+        _load(cfg, [_rec({"id": 2, "name": value})], schema)
+    assert str(refused.value) == "A value of column name is longer than the destination column's 3999 characters."
+    assert _sql(cfg, "SELECT id, LEN(name) FROM {s}.users") == [(1, 3999)]
+
+
+def test_a_batch_ends_by_its_rows_too_when_their_values_are_empty(cfg, monkeypatch):
+    from ferryman.connectors.destinations import azure_sql
+
+    monkeypatch.setattr(azure_sql, "_STAGE_CHARS", 2000)
+    dest = _dest(cfg)
+    writes = _counting_batches(dest, monkeypatch)
+    try:
+        dest.prepare_staging_table(STAGING, "users", _TYPED, PK)
+        dest.write_staging(STAGING, iter(_rec({"id": i}) for i in range(200)))
+        assert _sql(cfg, f"SELECT COUNT(*), MIN(_dr_absent) FROM {{s}}.{STAGING}") == [
+            (200, json.dumps([c for c in _TYPED.columns if c != "id"]))
+        ]
+    finally:
+        dest.close()
+    assert len(writes[0]) > 5 and sum(writes[0]) == 200
+
+
 @pytest.mark.parametrize(
     "column, value, said",
     [
@@ -482,9 +511,16 @@ def test_a_failed_copy_stages_none_of_its_rows(cfg, monkeypatch):
     try:
         dest.prepare_staging_table(STAGING, "users", _TYPED, PK)
         dest.write_staging(STAGING, iter([_rec({"id": 1, "code": "kept"})]))
-        with pytest.raises(PipelineConfigError):
-            dest.write_staging(STAGING, iter([_rec({"id": 2, "code": "gone"}), _rec({"id": 3, "code": "x" * 4001})]))
-        assert _sql(cfg, f"SELECT id, code FROM {{s}}.{STAGING}") == [("1", "kept")]
+        writes = _counting_batches(dest, monkeypatch)
+        gone = [_rec({"id": i, "code": "gone"}) for i in range(2, 40)]
+        with pytest.raises(PipelineConfigError) as refused:
+            dest.write_staging(STAGING, iter([*gone, _rec({"id": 40, "code": "x" * 4001})]))
+        assert str(refused.value) == "A value of column code is longer than the destination column's 4000 characters."
+        assert refused.value.__suppress_context__ and len(writes[0]) == 38
+        assert _sql(cfg, f"SELECT id, code, _dr_seq FROM {{s}}.{STAGING}") == [("1", "kept", 1)]
+        # And the next write counts on from the rows that are there.
+        dest.write_staging(STAGING, iter([_rec({"id": 2, "code": "next"})]))
+        assert _sql(cfg, f"SELECT id, _dr_seq FROM {{s}}.{STAGING} ORDER BY _dr_seq") == [("1", 1), ("2", 2)]
     finally:
         dest.close()
 

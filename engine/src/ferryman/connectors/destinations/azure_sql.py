@@ -1128,8 +1128,9 @@ class AzureSqlDestination(WarehouseDestination):
         # Rows go as a TDS bulk copy (mssql-python's bulkcopy_arrow), one for the batch, into the
         # same all-text staging table: every value is text or null, as the staging columns are,
         # and each row carries its own _dr_seq. The copy runs on a connection of the driver's own,
-        # which commits it whole or not at all.
+        # which commits it. A write that fails leaves none of its rows (_unstage).
         stage = self._stages[staging_table]
+        before = stage.seq
         try:
             if stage.columns is None:
                 # Its bounded columns are told from the staging table, and refused without the
@@ -1172,7 +1173,19 @@ class AzureSqlDestination(WarehouseDestination):
                 cur.close()
         except BaseException:
             self._conn.rollback()
+            self._unstage(staging_table, stage, before)
             raise
+
+    def _unstage(self, staging_table: str, stage: _Stage, before: int) -> None:
+        # The driver commits the batches it was given before a later one failed to be made, and
+        # this session's rollback doesn't reach them: taken out by the count they carry. Best
+        # effort, on the way to raising the write's own error.
+        try:
+            self._run(f"DELETE FROM {self._staging(staging_table)} WHERE _dr_seq > {int(before)}")
+            self._conn.commit()
+            stage.seq = before
+        except Exception:
+            log.warning("Could not remove the rows of a failed write from %s", staging_table, exc_info=True)
 
     def _batches(self, stage: _Stage, digits: dict[str, int], records: Iterator[Record]) -> Iterator[Any]:
         # The records as Arrow batches in the staging table's column order, which the copy maps
@@ -1207,11 +1220,15 @@ class AzureSqlDestination(WarehouseDestination):
                     ):
                         raise PipelineConfigError(refusal)
                 columns[i].append(value)
-            absent = [c for c in data_cols if c not in data]
+            absent = json.dumps([c for c in data_cols if c not in data]) if len(data) < width else None
+            if absent == "[]":
+                absent = None
             columns[width].append(_text(r.extracted_at))
             columns[width + 1].append(r.operation.value if r.operation is not None else None)
-            columns[width + 2].append(json.dumps(absent) if absent else None)
+            columns[width + 2].append(absent)
             columns[width + 3].append(stage.seq)
+            # A row of empty values still takes a slot in every column, and its absent list its length.
+            held += width + 40 + (len(absent) if absent else 0)
             if held >= _STAGE_CHARS:
                 yield batch(columns)
                 columns, held = [[] for _ in types], 0
@@ -1275,7 +1292,9 @@ class AzureSqlDestination(WarehouseDestination):
             if n is None:
                 continue
             if _base(sqltype) in ("nvarchar", "nchar"):
-                checks.append((c, n, f"LEN({_qi(c)} + N'x') - 1 > {n}"))
+                # Unbounded before the mark is added: a bounded staging column's own 4,000 would
+                # cut the mark off a value that fills it, and LEN would then pass it.
+                checks.append((c, n, f"LEN(CONVERT(nvarchar(max), {_qi(c)}) + N'x') - 1 > {n}"))
             elif _base(sqltype) in _TEXT:
                 # A varchar's length is bytes in its collation's code page: under a double-byte
                 # or UTF-8 one, a value of n characters can be longer, and CONVERT would cut it.
