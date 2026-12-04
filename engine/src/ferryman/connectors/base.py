@@ -443,16 +443,28 @@ class BaseSource(ABC):
     @abstractmethod
     def extract(self, stream: str, state: Read | None) -> Iterator[Record]: ...
 
-    # Whose text a full read's batches hold (extract_batches), for a source that can hand a full
-    # read over as batches: "postgres" for values as a PostgreSQL server writes them. None: it
-    # reads only by records. A run goes by batches only when its destination reads that text
-    # (BaseDestination.reads_text) and nothing has to look at a value on the way: every other
-    # read (INCREMENTAL, a change read, an unverified key) stays extract()'s.
+    # Whose text a read's batches hold (extract_batches), for a source that can hand a read over
+    # as batches: "postgres" for values as a PostgreSQL server writes them. None: it reads only
+    # by records. A run goes by batches only when its destination reads that text
+    # (BaseDestination.reads_text) and nothing has to look at a value on the way: a change read,
+    # a capped read and one with an unverified key stay extract()'s.
     batch_text: str | None = None
 
-    def extract_batches(self, stream: str, columns: list[str]) -> Iterator[Batch]:
-        # Every row of the stream, these columns only and in this order, as batches (records.Batch).
+    def extract_batches(self, stream: str, columns: list[str], read: IncrementalRead | None = None) -> Iterator[Batch]:
+        # The rows extract() would give for a full read (None) or this incremental one, these
+        # columns only and in this order, as batches (records.Batch).
         raise NotImplementedError
+
+    def highest_cursor(self) -> Any:
+        # After an incremental extract_batches: the highest value of its cursor column among the
+        # rows handed over, as a record would carry it, never one that can't be a watermark (a
+        # ServerText); None when there is none.
+        return None
+
+    def carried_as_text(self, stream: str, columns: list[str]) -> set[str]:
+        # Which of these columns a record carries as the very text a batch holds. Such a column
+        # lands the same either way in a destination that holds it as plain text.
+        return set()
 
     def checkpoint(self) -> dict | None:
         return None
@@ -753,6 +765,12 @@ class BaseDestination(ABC):
     # The sources' texts this destination stages as they are (BaseSource.batch_text): each a text
     # its database reads back as the value the source held. Empty: it takes only records.
     reads_text: frozenset[str] = frozenset()
+
+    def holds_as_text(self, source_type: str) -> bool:
+        # Whether a column of this source type is held as plain text, whatever was written: it
+        # lands from a batch as from a record when the record carried the batch's very text
+        # (BaseSource.carried_as_text).
+        return False
 
     def reads_column(self, source_type: str) -> bool:
         # Whether a column of this source type lands from a batch's text as it lands from a

@@ -1205,6 +1205,9 @@ class PostgresDestination(BaseDestination):
 
     reads_text = frozenset({"postgres"})
 
+    def holds_as_text(self, source_type: str) -> bool:
+        return _ddl_type(source_type) == "text"
+
     def reads_column(self, source_type: str) -> bool:
         # Only a type the column is declared as: the server then reads either path's text into
         # the one value. Anything held as text (an enum, a domain, name[]) stays a record's.
