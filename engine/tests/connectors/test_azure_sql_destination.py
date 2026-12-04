@@ -284,6 +284,77 @@ def _stamp(cfg, rid=1):
     )[0][0]
 
 
+# What a JSON document, a statement's one parameter, could change on the way: each lands as it was.
+_AWKWARD = [
+    "",
+    " ",
+    "a ",
+    'quo"te',
+    "back\\slash",
+    "\\u0041 as written",
+    "line\nfeed\r\nand\ttab",
+    "nul\x00inside",
+    "\x01\x1f\x7f\x9f",
+    "null",
+    "[1,2]",
+    '{"a": 1}',
+    "é ü ñ 日本語",
+    "😀 𝒳",
+    "\u2028\u2029\ufeff\uffff",
+    "x" * 4001,
+    "é" * 9000,
+    "😀" * 5000,
+    "y" * 100_000,
+]
+
+
+def test_text_is_staged_exactly_as_given(cfg):
+    schema = SourceSchema(stream="users", columns={"id": "integer", "name": "text"})
+    _load(cfg, [_rec({"id": i, "name": value}) for i, value in enumerate(_AWKWARD)], schema)
+    stored = _sql(cfg, "SELECT id, CONVERT(varbinary(max), name) FROM {s}.users ORDER BY id")
+    assert [(i, bytes(raw)) for i, raw in stored] == [(i, v.encode("utf-16-le")) for i, v in enumerate(_AWKWARD)]
+
+
+def test_a_batch_of_several_statements_keeps_its_rows_in_order(cfg, monkeypatch):
+    # The newest row of a key is the one staged last, by the count each row carries: across
+    # statements and across batches.
+    from ferryman.connectors.destinations import azure_sql
+
+    monkeypatch.setattr(azure_sql, "_STAGE_CHARS", 200)
+    dest = _dest(cfg)
+    statements = []
+    staged = dest._stage_rows
+    monkeypatch.setattr(dest, "_stage_rows", lambda *a: (statements.append(len(a[2])), staged(*a))[1])
+    try:
+        dest.prepare_staging_table(STAGING, "users", SCHEMA, PK)
+        dest.write_staging(STAGING, iter(_rec({"id": i % 7, "name": f"first {i}"}) for i in range(50)))
+        dest.write_staging(STAGING, iter(_rec({"id": i % 7, "name": f"second {i}"}) for i in range(50)))
+        order = _sql(cfg, f"SELECT name, _dr_seq FROM {{s}}.{STAGING} ORDER BY _dr_seq")
+        result = dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.IGNORE)
+    finally:
+        dest.close()
+    assert len(statements) > 2 and sum(statements) == 100
+    assert order == [
+        (f"{part} {i}", n) for n, (part, i) in enumerate(((p, i) for p in ("first", "second") for i in range(50)), 1)
+    ]
+    assert result.records_inserted == 7
+    assert _users(cfg) == [(k, f"second {max(i for i in range(50) if i % 7 == k)}") for k in range(7)]
+
+
+def test_a_batch_is_one_statement(cfg, monkeypatch):
+    dest = _dest(cfg)
+    statements = []
+    staged = dest._stage_rows
+    monkeypatch.setattr(dest, "_stage_rows", lambda *a: (statements.append(len(a[2])), staged(*a))[1])
+    try:
+        dest.prepare_staging_table(STAGING, "users", SCHEMA, PK)
+        dest.write_staging(STAGING, iter(_rec({"id": i, "name": "n"}) for i in range(5000)))
+        dest.write_staging(STAGING, iter([]))
+    finally:
+        dest.close()
+    assert statements == [5000]
+
+
 def test_merge_writes_nothing_for_a_row_read_again_unchanged(cfg):
     # A run reads at its watermark again, so its last row comes back every time: it was
     # rewritten, and counted updated, whether or not anything in it had changed.
