@@ -79,8 +79,15 @@ _PAGED_TARGETS: dict[str, Any] = {
 def name_of(db: Session, tenant_id: uuid.UUID, kind: str, target_id: uuid.UUID) -> str | None:
     # The name an event keeps for something the route was given only the id of. A run has no name
     # of its own: its event is named for its pipeline, and a job run's for its job.
+    # Read after the action succeeded, like `record`: a failure here is logged and the event is
+    # recorded without the name, never raised.
     model = _PAGED_TARGETS[kind]
-    return db.scalar(select(model.name).where(model.tenant_id == tenant_id, model.id == target_id))
+    try:
+        return db.scalar(select(model.name).where(model.tenant_id == tenant_id, model.id == target_id))
+    except Exception:
+        db.rollback()
+        log.exception("the name of %s %s could not be read for its audit event", kind, target_id)
+        return None
 
 
 def _page_of(event: AuditEvent) -> tuple[str, str] | None:

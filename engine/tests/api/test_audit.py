@@ -276,6 +276,23 @@ def test_a_runs_event_is_named_for_its_pipeline_and_found_by_that_name(client, u
     assert client.get("/audit", params={"target": "x" * 321}).status_code == 422
 
 
+def test_a_name_that_cannot_be_read_never_fails_the_action_it_follows(client, user, mocker):
+    # Review of #601: the name is read after the run was queued, outside `record`'s own guard.
+    login(client, user)
+    s, d = _connections(client)
+    p = client.post("/pipelines", json=_payload(s, d)).json()
+    log = mocker.patch("ferryman.api.audit.log")
+    mocker.patch("ferryman.api.audit.select", side_effect=RuntimeError("the database went away"))
+
+    run = client.post(f"/pipelines/{p['id']}/runs")
+
+    assert run.status_code == 201, run.text
+    log.exception.assert_called_once()
+    mocker.stopall()
+    [event] = _events(client, action="run.trigger")
+    assert (event["target_id"], event["target_name"]) == (run.json()["id"], None)
+
+
 def test_an_event_with_no_page_to_open_says_nothing_of_one(client, user, api_engine):
     # A run's event recorded with no pipeline id, or one that is no id, asks the database nothing.
     login(client, user)
