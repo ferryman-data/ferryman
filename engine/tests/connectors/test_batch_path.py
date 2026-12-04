@@ -47,7 +47,6 @@ _TYPES = {
     "any_number": ("numeric", ["'NaN'", "'Infinity'", "'-Infinity'", "1e-30", "1.10", "1.1", "0.00"]),
     "single": ("real", ["'NaN'", "1.1", "-0.0", "3.4028235e38"]),
     "double": ("double precision", ["'Infinity'", "'-Infinity'", "0.1", "1e-320", "-0.0"]),
-    "money_": ("money", ["'$1,234.56'", "'-$0.01'"]),
     "truth": ("boolean", ["true", "false"]),
     "body": (
         "text",
@@ -73,17 +72,43 @@ _TYPES = {
     "id_": ("uuid", ["'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11'"]),
     "doc": ("jsonb", ['\'{"a": 1.10, "b": 1e400}\'', "'null'", "'\"txt\"'", '\'[1, {"k": "\\\\u0041\\\\n"}]\'']),
     "raw_doc": ("json", ["'{\"a\" : 1.0 }'", "'[1,  2]'", '\'{"dup": 1, "dup": 2}\'']),
-    "whole_range": ("int4range", ["'[1,5)'", "'empty'", "'(,)'"]),
-    "mood": ("batch_mood", ["'ok'", "'so so'"]),
     "numbers": ("integer[]", ["'{1,NULL,3}'", "'{}'", "'{{1,2},{3,4}}'"]),
     "exact_numbers": ("numeric[]", ["'{1.10,2.000,NaN}'"]),
     "words": ("text[]", [r"""'{"a b","",NULL,"NULL","q\"uote","back\\slash"}'"""]),
     "moments": ("timestamptz[]", ["'{\"2024-02-29 12:00:00+02\",infinity}'"]),
-    "markup": ("xml", ["'<a b=\"1\">t</a>'"]),
     "address": ("inet", ["'10.0.0.1/24'", "'::1'"]),
+    "hardware": ("macaddr", ["'08:00:2b:01:02:03'"]),
+    "network": ("cidr", ["'10.0.0.0/8'"]),
+    "zoned_clocks": ("time with time zone[]", ["'{12:00:00+02}'"]),
+    "spans": ("interval[]", ['\'{"1 day","-1 mons +2 days"}\'']),
+    "byte_lists": ("bytea[]", [r"""'{"\\x00ff"}'"""]),
+    "ids": ("uuid[]", ["'{a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11}'"]),
+    "docs": ("jsonb[]", ["ARRAY['{\"a\": 1.10}'::jsonb, 'null'::jsonb]"]),
+    "days": ("date[]", ["'{2024-02-01,infinity}'"]),
+    "truths": ("boolean[]", ["'{t,f,NULL}'"]),
+    "doubles": ("double precision[]", ["'{0.1,NaN,Infinity}'"]),
+    "padded_list": ("character(3)[]", ["'{ab,c}'"]),
+    "whole_seconds": ("timestamp(0) without time zone", ["'2024-02-01 10:00:00.6'"]),
+    "millis": ("timestamp(3) with time zone", ["'2024-02-01 10:00:00.1236+00'"]),
+    "centis": ("time(2) without time zone", ["'10:00:00.126'"]),
+}
+
+# Types the destination holds as plain text. A record's value is written there as Python made
+# it, which is not always the server's text (a list as JSON, a domain's time in ISO 8601), and
+# rows loaded before hold that form: a table with one of these stays on records.
+_HELD_AS_TEXT = {
+    "money_": ("money", ["'$1,234.56'", "'-$0.01'"]),
+    "whole_range": ("int4range", ["'[1,5)'", "'empty'", "'(,)'"]),
+    "mood": ("src.batch_mood", ["'ok'", "'so so'"]),
+    "markup": ("xml", ["'<a b=\"1\">t</a>'"]),
     "bits": ("bit(4)", ["'1010'"]),
     "more_bits": ("bit varying(8)", ["'101'", "''"]),
     "search": ("tsvector", ["'a:1 b:2'"]),
+    "names": ("name[]", ["'{a,b}'", "'{\"a b\",NULL}'"]),
+    "stamped": ("src.batch_stamp", ["'2024-02-29 12:00:00.123456+02'", "'infinity'"]),
+    "moods": ("src.batch_mood[]", ["'{ok,\"so so\"}'"]),
+    "pair": ("src.batch_pair", ["'(1,\"a b\")'"]),
+    "spot": ("point", ["'(1.5,2)'"]),
 }
 
 
@@ -93,22 +118,22 @@ def _connect(pg_config):
     return conn
 
 
-def _make_source(pg_config):
+def _make_source(pg_config, types=None):
+    types = types or _TYPES
     conn = _connect(pg_config)
     with conn.cursor() as cur:
         cur.execute("CREATE SCHEMA src; CREATE SCHEMA by_records; CREATE SCHEMA by_batches")
         cur.execute("CREATE TYPE src.batch_mood AS ENUM ('ok', 'so so')")
-        columns = ", ".join(
-            f"{name} {kind if kind != 'batch_mood' else 'src.batch_mood'}" for name, (kind, _) in _TYPES.items()
-        )
+        cur.execute("CREATE TYPE src.batch_pair AS (a integer, b text); CREATE DOMAIN src.batch_stamp AS timestamptz")
+        columns = ", ".join(f"{name} {kind}" for name, (kind, _) in types.items())
         cur.execute(f"CREATE TABLE src.things (id integer PRIMARY KEY, {columns})")
         row = 0
-        for name, (_, values) in _TYPES.items():
+        for name, (_, values) in types.items():
             for value in values:
                 row += 1
                 cur.execute(f"INSERT INTO src.things (id, {name}) VALUES ({row}, {value})")
         # One row with a value in every column, and one of nothing but its key.
-        every = ", ".join(values[-1] for _, values in _TYPES.values())
+        every = ", ".join(values[-1] for _, values in types.values())
         cur.execute(f"INSERT INTO src.things VALUES ({row + 1}, {every})")
         cur.execute(f"INSERT INTO src.things (id) VALUES ({row + 2})")
     conn.close()
@@ -226,6 +251,31 @@ def test_every_value_lands_as_the_record_path_lands_it(pg_config, session, tenan
     assert by_records.records_written == by_batches.records_written == rows
     assert _column_types(pg_config, "by_records", "things") == _column_types(pg_config, "by_batches", "things")
     assert _differing(pg_config, "things", ["id", *_TYPES]) == []
+
+
+def test_a_table_with_a_column_held_as_text_stays_on_records(pg_config, session, tenant):
+    # Rows a run loaded as records hold a list as JSON and a domain's time in ISO 8601, where
+    # the server's text is {a,b} and a space: loaded again by batches, every such row would
+    # change, and one keyed by such a column would be inserted a second time.
+    rows = _make_source(pg_config, _HELD_AS_TEXT)
+    pipeline = _pipeline(session, tenant, pg_config, "by_batches")
+    Counted.ways = []
+    first = _run(session, pipeline, RecordsOnly)
+    again = _run(session, pipeline)
+
+    assert first.status == again.status == RunStatus.SUCCEEDED, again.error_message
+    assert set(Counted.ways) == {"records"}
+    assert (first.records_written, again.records_written) == (rows, 0)
+
+
+@pytest.mark.parametrize("held", sorted(_HELD_AS_TEXT))
+def test_each_column_held_as_text_alone_keeps_a_read_on_records(pg_config, session, tenant, held):
+    _make_source(pg_config, {held: _HELD_AS_TEXT[held]})
+    Counted.ways = []
+    run = _run(session, _pipeline(session, tenant, pg_config, "by_batches"))
+
+    assert run.status == RunStatus.SUCCEEDED, run.error_message
+    assert set(Counted.ways) == {"records"}
 
 
 def test_the_comparison_finds_a_value_that_differs(pg_config, session, tenant):

@@ -754,6 +754,13 @@ class BaseDestination(ABC):
     # its database reads back as the value the source held. Empty: it takes only records.
     reads_text: frozenset[str] = frozenset()
 
+    def reads_column(self, source_type: str) -> bool:
+        # Whether a column of this source type lands from a batch's text as it lands from a
+        # record. Not so where the destination holds the type as plain text: there a record's
+        # value is written as Python made it (a list as JSON, a time in ISO 8601), which rows
+        # loaded before hold, a key among them.
+        return False
+
     def write_batch(self, staging_table: str, batch: Batch) -> None:
         # What write_staging does for records, for a batch of a text in reads_text: its rows are a
         # full read's, so none carries an operation and none leaves a column out.

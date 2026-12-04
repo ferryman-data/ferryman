@@ -1205,6 +1205,11 @@ class PostgresDestination(BaseDestination):
 
     reads_text = frozenset({"postgres"})
 
+    def reads_column(self, source_type: str) -> bool:
+        # Only a type the column is declared as: the server then reads either path's text into
+        # the one value. Anything held as text (an enum, a domain, name[]) stays a record's.
+        return _ddl_type(source_type) == source_type
+
     def write_batch(self, staging_table: str, batch: Batch) -> None:
         # A batch of a PostgreSQL server's own text, which this one reads back as the values that
         # server held: written as CSV by Arrow, every value quoted, so that an empty value is

@@ -2919,6 +2919,7 @@ def _batch_connectors(batches):
     src.extract_batches.return_value = iter(batches)
     dst = fake_destination(written=WriteResult(records_written=3, records_skipped=0))
     dst.reads_text = frozenset({"postgres"})
+    dst.reads_column.return_value = True
     return src, dst
 
 
@@ -2954,9 +2955,17 @@ def test_only_a_read_that_follows_nothing_and_checks_no_key_goes_by_batches():
     src, dst = _batch_connectors([])
     following = IncrementalRead(cursor_column="updated_at")
 
-    assert _by_batches(src, dst, None, None)
-    assert not _by_batches(src, dst, following, None)
-    assert not _by_batches(src, dst, None, MagicMock())
+    assert _by_batches(src, dst, None, None, ["integer"])
+    assert not _by_batches(src, dst, following, None, ["integer"])
+    assert not _by_batches(src, dst, None, MagicMock(), ["integer"])
+
+
+def test_one_column_the_destination_holds_as_text_keeps_the_whole_read_on_records():
+    src, dst = _batch_connectors([])
+    dst.reads_column.side_effect = lambda kind: kind != "mood"
+
+    assert _by_batches(src, dst, None, None, ["integer", "text"])
+    assert not _by_batches(src, dst, None, None, ["integer", "mood"])
 
 
 def test_a_stop_between_batches_hands_the_run_back_with_nothing_merged(session, tenant):
