@@ -1105,3 +1105,26 @@ The design is `docs/superpowers/specs/2026-10-28-delta-destination-design.md`; w
   - **No Rows per run with an accepted key** (`validate_key_acceptance`). A capped read resumes strictly after the last (cursor, key) it read. Two rows that share both and fall either side of a run's end are never in one run, so the per-run check doesn't see them, and the second is never read at all: a row lost with nothing said, which is worse than the merge the acceptance warns of. Refused, not worked around: resuming at `>=` re-reads the boundary row on every run and still needs the destination's keys to tell a duplicate from a re-read.
   - **An instant is one key whatever its offset, with every digit it has** (`seen_keys._text`). SQL Server's `datetimeoffset(7)` arrives as an aware `ExactDatetime` whose text keeps its own offset; the text alone made one instant at two offsets two keys. The key is now the UTC instant plus the digits past the microsecond.
   - **A number is told by all its digits.** `Decimal.normalize()` rounds to the context's 28 digits, so two `numeric(38)` keys differing past them read as one and stopped a run that had no duplicate. Normalized under a context as wide as the number. The second review added the float's signed zero: `0.0` and `-0.0` are one key. The third, arrays: a `numeric[]` key is told element by element, each framed by its length.
+
+## Larger batches, and SQL Server staged as JSON (2026-12-04)
+
+- **Asked for** after a first look at how fast loads are: a 150,000-row load into SQL Server and one into a Delta table had both been slow on real accounts. Nothing had been measured before.
+- **Measured** in a cloud session (4 cores, the servers in containers beside the worker), 150,000 rows of 10 columns, each destination driven directly, first load unless said:
+
+  | | staging, batch 1,000 | staging, batch 20,000 | merge |
+  |---|---|---|---|
+  | Delta | 6.2 s | 1.7 s | 1.0 s |
+  | SQL Server, parameter array | 6.1 s | 8.9 s | 6.8 s |
+  | SQL Server, JSON | 5.8 s | 5.7 s | 7.3 s |
+
+  A whole Postgres to Postgres run of 1 million rows went from 24,500 to 27,700 rows a second into an empty table, and from 34,800 to 45,700 with nothing changed.
+- **The cost is per batch.** Every batch is a commit and several round trips to the destination, and on Delta a file and a commit in the local stage. Behind a proxy that adds 20 ms each way, SQL Server's staging took 16.5 s for 50,000 rows at 1,000 a batch (about eight round trips a batch) and 8.1 s for 150,000 at 20,000 with the JSON statement. Servers in containers hide this, which is why it had not been seen.
+- **`FERRYMAN_BATCH_SIZE` is 20,000 by default**, from 1,000. A worker holds a batch in memory: 131 MB at its peak here against 118 MB. Very wide rows are the case for lowering it. The live Extract count of a run moves once a batch, so now every 20,000 rows.
+- **pyodbc has no bulk copy.** Its `fast_executemany` with every parameter unbounded got slower as the batch grew (the table above), so the larger batch alone would have slowed SQL Server on a near server. Rows now go as JSON text in one `nvarchar(max)` parameter, read by `OPENJSON … WITH` by position into the same all-text staging table. `bcp` needs a tool in the image and a file; another driver is a change to every SQL Server connection, cancel and sign-in included. Neither was taken.
+- **`_dr_seq` is counted by the destination**, as Snowflake's and Delta's are. It was an `IDENTITY`, which follows the order of an `INSERT … SELECT` only with an `ORDER BY`, and the sort cost as much as the insert (577 ms against 308 ms for 20,000 rows).
+- **A statement ends at about 4 million characters** (`_STAGE_CHARS`), so a batch of wide rows is several statements and no parameter grows with the batch.
+- **Checked for sameness:** 40 awkward values (empty, spaces, quotes, backslashes, a NUL, control characters, text that is itself JSON, characters outside the BMP, 100,000 characters) were staged by the old write and the new and read back as bytes: identical, `_dr_seq` included. A lone surrogate raises `UnicodeEncodeError` in the driver under both. The case stays as `test_text_is_staged_exactly_as_given`.
+- **`OPENJSON` needs compatibility level 130**, which `apply_changes` already did; now every write does.
+- **Not changed:** the merge. On SQL Server it is now the larger half of a load (the `INSERT` into the final table took 5.4 s of the 7.3 s, and a table lock hint moved it to 4.9 s, not worth a lock on a user's table). Delta's staging still commits once a batch, so a deployment that lowers the batch size gets its old speed there.
+- **Not explained:** 150,000 rows into a Delta table in almost five minutes, as reported, is far slower than anything measured here at any batch size (8 s at 1,000). The source, the rows' width or the worker's disk may be the cause; it needs that run's stage times.
+- **Not run:** a real Azure SQL database, a real storage account, Snowflake.
