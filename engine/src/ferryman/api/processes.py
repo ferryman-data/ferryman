@@ -16,14 +16,24 @@ from ferryman.run_limits import may_start
 from ferryman.utc import aware, iso
 from ferryman.worker.sql_steps import _held as sql_step_is_held
 
-# A process is shown as not responding once it has missed this many heartbeats in a row. Sooner
-# than the stale-claim threshold, which decides when a run is taken from its worker: saying so on
-# a page costs nothing, taking a run back does.
+# A process is shown as not responding once it has missed this many heartbeats in a row, and never
+# later than the stale-claim threshold, which decides when a run is taken from its worker: saying
+# so on a page costs nothing, taking a run back does, and a worker whose run was taken back must
+# not still read as running.
 MISSED_BEATS = 3
 
 
 def silent_after_seconds(settings: Settings) -> int:
-    return MISSED_BEATS * settings.worker_heartbeat_seconds
+    return min(MISSED_BEATS * settings.worker_heartbeat_seconds, settings.stale_claim_threshold_seconds)
+
+
+def _last_tick_at(process: Process, state: dict) -> str | None:
+    # The scheduler says how long before its beat the tick ended; the beat's time is the
+    # database's, so the answer's times are all one clock's.
+    ago = state.get("last_tick_ago_seconds")
+    if not isinstance(ago, int | float):
+        return None
+    return iso(aware(process.last_seen_at) - timedelta(seconds=ago))
 
 
 def _pipeline_work(db: Session, tenant_id: uuid.UUID, workers: list[str]) -> dict[str, list[dict]]:
@@ -174,7 +184,7 @@ def list_processes(db: Session, tenant_id: uuid.UUID) -> dict:
                 "responding": aware(process.last_seen_at) >= cutoff,
                 "memory_bytes": state.get("memory_bytes"),
                 "cpu_percent": state.get("cpu_percent"),
-                "last_tick_at": None if is_worker else state.get("last_tick_at"),
+                "last_tick_at": None if is_worker else _last_tick_at(process, state),
                 "tick_seconds": None if is_worker else state.get("tick_seconds"),
                 "tick_errors": None if is_worker else state.get("tick_errors"),
                 "work": pipeline_work.get(process.name, []) + sql_work.get(process.name, [])

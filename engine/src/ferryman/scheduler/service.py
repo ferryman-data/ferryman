@@ -23,7 +23,7 @@ from ferryman.processes import purge_silent
 from ferryman.retention import PURGE_BATCH, purge_audit, purge_deliveries, purge_job_runs, purge_runs
 from ferryman.run_limits import may_start
 from ferryman.scheduler.evaluator import upcoming_run
-from ferryman.utc import aware, iso
+from ferryman.utc import aware
 from ferryman.worker.cleanup import reclaim_run
 from ferryman.worker.signals import ShutdownFlag, sleep_unless_stopping
 
@@ -115,13 +115,15 @@ class SchedulerService:
         self._next_key_check = 0.0
         self._next_process_purge = 0.0
         # What this scheduler says of its loop in its row of `processes`, read from another thread.
-        self._last_tick_at: datetime | None = None
+        self._last_tick: float | None = None
         self._tick_seconds: float | None = None
         self._tick_errors = 0
 
     def state(self) -> dict:
         return {
-            "last_tick_at": iso(self._last_tick_at),
+            # How long ago, by a clock that only measures: the heartbeat that carries it is timed
+            # by the database, and the page counts back from that, never from this host's clock.
+            "last_tick_ago_seconds": None if self._last_tick is None else round(time.monotonic() - self._last_tick, 3),
             "tick_seconds": self._tick_seconds,
             "tick_errors": self._tick_errors,
         }
@@ -142,8 +144,8 @@ class SchedulerService:
                 with TICK_SECONDS.time():
                     self.tick()
                 LAST_TICK.set_to_current_time()
-                self._last_tick_at = datetime.now(timezone.utc)
-                self._tick_seconds = round(time.monotonic() - began, 3)
+                self._last_tick = time.monotonic()
+                self._tick_seconds = round(self._last_tick - began, 3)
             except Exception:
                 TICK_ERRORS.inc()
                 self._tick_errors += 1

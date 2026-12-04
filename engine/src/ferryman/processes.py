@@ -157,8 +157,11 @@ class ProcessBeat:
 
 def purge_silent(session: Session, now: datetime | None = None) -> int:
     now = database_now(session) if now is None else now
+    # Never waits for a row: one a stopped process still holds locked, mid-beat, is left for the
+    # next pass. The scheduler calls this from its loop, which monitoring must never hold up.
+    silent = sa.select(Process.id).where(Process.last_seen_at < now - SILENT_KEPT).with_for_update(skip_locked=True)
     result = session.execute(
-        sa.delete(Process).where(Process.last_seen_at < now - SILENT_KEPT).execution_options(synchronize_session=False)
+        sa.delete(Process).where(Process.id.in_(silent)).execution_options(synchronize_session=False)
     )
     session.commit()
     return rows_changed(result)

@@ -81,9 +81,8 @@ def test_each_tick_marks_progress_even_when_it_fails(session):
 
 def test_its_state_says_when_it_last_ticked_and_how_many_ticks_failed(session):
     svc = SchedulerService(session=session, stale_claim_threshold_seconds=600)
-    assert svc.state() == {"last_tick_at": None, "tick_seconds": None, "tick_errors": 0}
+    assert svc.state() == {"last_tick_ago_seconds": None, "tick_seconds": None, "tick_errors": 0}
 
-    before = datetime.now(timezone.utc)
     svc.run(interval_seconds=0, shutdown=_OneShotFlag())
     ticked = svc.state()
     with (
@@ -92,9 +91,11 @@ def test_its_state_says_when_it_last_ticked_and_how_many_ticks_failed(session):
     ):
         svc.run(interval_seconds=0, shutdown=_OneShotFlag())
 
-    assert before <= datetime.fromisoformat(ticked["last_tick_at"]) <= datetime.now(timezone.utc)
+    assert 0 <= ticked["last_tick_ago_seconds"] < 5
     assert ticked["tick_seconds"] >= 0 and ticked["tick_errors"] == 0
-    assert svc.state() == {**ticked, "tick_errors": 1}
+    after = svc.state()
+    assert (after["tick_seconds"], after["tick_errors"]) == (ticked["tick_seconds"], 1)
+    assert after["last_tick_ago_seconds"] >= ticked["last_tick_ago_seconds"]
 
 
 def test_it_removes_a_process_silent_for_a_day_and_only_hourly(session):

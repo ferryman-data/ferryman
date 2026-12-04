@@ -61,13 +61,12 @@ def test_a_member_is_refused(client, member):
 
 
 def test_it_lists_each_process_with_the_scheduler_s_own_account_of_its_loop(client, user, api_engine):
-    tick = datetime.now(timezone.utc).isoformat()
     scheduler = _process(
         api_engine,
         ProcessRole.SCHEDULER,
         "scheduler-0",
         state={
-            "last_tick_at": tick,
+            "last_tick_ago_seconds": 4.5,
             "tick_seconds": 0.042,
             "tick_errors": 1,
             "memory_bytes": 91_226_112,
@@ -80,6 +79,9 @@ def test_it_lists_each_process_with_the_scheduler_s_own_account_of_its_loop(clie
     body = client.get("/processes").json()
 
     assert body["silent_after_seconds"] == 3 * Settings().worker_heartbeat_seconds
+    seen = datetime.fromisoformat(body["processes"][0]["last_seen_at"])
+    tick = body["processes"][0]["last_tick_at"]
+    assert seen - datetime.fromisoformat(tick) == timedelta(seconds=4.5)
     assert [(p["id"], p["role"], p["name"], p["version"], p["responding"]) for p in body["processes"]] == [
         (scheduler, "SCHEDULER", "scheduler-0", VERSION, True),
         (worker, "WORKER", "worker-0", VERSION, True),
@@ -94,6 +96,18 @@ def test_it_lists_each_process_with_the_scheduler_s_own_account_of_its_loop(clie
         None,
         [],
     )
+
+
+def test_not_responding_is_never_later_than_the_stale_claim_threshold(client, user, api_engine, monkeypatch):
+    monkeypatch.setenv("FERRYMAN_WORKER_HEARTBEAT_SECONDS", "30")
+    monkeypatch.setenv("FERRYMAN_STALE_CLAIM_THRESHOLD_SECONDS", "60")
+    _process(api_engine, ProcessRole.WORKER, "quiet", seen_ago=75)
+    login(client, user)
+
+    body = client.get("/processes").json()
+
+    assert body["silent_after_seconds"] == 60
+    assert [p["responding"] for p in body["processes"]] == [False]
 
 
 def test_a_process_that_missed_three_heartbeats_is_not_responding(client, user, api_engine):

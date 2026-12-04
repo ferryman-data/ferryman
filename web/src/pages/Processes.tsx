@@ -57,14 +57,15 @@ export default function Processes() {
   const [error, setErrorFor] = useErrorSlots()
   const beginRequest = useLatestRequest()
 
-  // The requests not yet answered. A poll waits for them: each request supersedes the one before
-  // it, so polls sent faster than the API answers would each discard the last, and the page
-  // would go on showing a process as running long after it stopped.
-  const unanswered = useRef(0)
+  // Whether the newest request is still unanswered. A poll waits for it: each request supersedes
+  // the one before it, so polls sent faster than the API answers would each discard the last,
+  // and the page would go on showing a process as running long after it stopped. Only the newest
+  // counts: a request Refresh superseded may never answer, and must not stop the polls for good.
+  const waiting = useRef(false)
 
   const load = useCallback(() => {
     const isCurrent = beginRequest()
-    unanswered.current += 1
+    waiting.current = true
     return api
       .processes()
       .then((a) => {
@@ -76,17 +77,18 @@ export default function Processes() {
         if (isCurrent()) setErrorFor('processes', loadFailed('the processes', e))
       })
       .finally(() => {
-        unanswered.current -= 1
+        if (isCurrent()) waiting.current = false
       })
   }, [beginRequest, setErrorFor])
   useEffect(() => {
     void load()
   }, [load])
-  // Always in flight: a process that stops is exactly what the page is open to see.
+  // Always in flight, before a first answer too: a process that stops is exactly what the page is
+  // open to see, and a first request that failed is asked again.
   const poll = useCallback(() => {
-    if (unanswered.current === 0) void load()
+    if (!waiting.current) void load()
   }, [load])
-  usePolling(poll, answer !== null, POLL_MS)
+  usePolling(poll, true, POLL_MS)
 
   const rows = answer?.processes ?? null
   const s = answer ? summary(answer) : null

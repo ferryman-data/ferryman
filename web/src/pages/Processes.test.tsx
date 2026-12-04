@@ -144,6 +144,40 @@ describe('Processes', () => {
     }
   })
 
+  it('polls on after Refresh superseded a request that never answers', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const call = open()
+      await screen.findByText('scheduler-0')
+      call.mockReturnValueOnce(new Promise<Answer>(() => {}))
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(call).toHaveBeenCalledTimes(2)
+
+      call.mockResolvedValue(answer({ processes: [proc({ id: 'worker-9' })] }))
+      screen.getByRole('button', { name: /Refresh/ }).click()
+      await screen.findByText('worker-9')
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(call).toHaveBeenCalledTimes(4)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('asks again after a first request that failed', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const call = open(new ApiError(503, 'unavailable'))
+      await screen.findByRole('alert')
+      call.mockResolvedValue(answer())
+
+      await vi.advanceTimersByTimeAsync(5000)
+      await screen.findByText('scheduler-0')
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('counts what responds and what waits, in the figures over the list', async () => {
     open()
 
