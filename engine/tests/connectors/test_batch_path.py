@@ -318,6 +318,63 @@ def test_rows_keyed_by_such_an_array_are_matched_when_loaded_again_by_batches(pg
     assert (first.records_written, again.records_written) == (2, 0)
 
 
+def test_an_array_a_record_carries_as_text_keeps_its_bounds(pg_config, session, tenant):
+    # psycopg2 has no list for uuid[]: a record carries the server's text, lower bound and all.
+    one, two = "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11", "b0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"
+    conn = _connect(pg_config)
+    with conn.cursor() as cur:
+        cur.execute("CREATE SCHEMA src; CREATE SCHEMA by_batches")
+        cur.execute("CREATE TABLE src.things (path uuid[] PRIMARY KEY, n integer)")
+        cur.execute(f"INSERT INTO src.things VALUES ('[0:1]={{{one},{two}}}', 1), ('{{{one}}}', 2)")
+    conn.close()
+    pipeline = _pipeline(session, tenant, pg_config, "by_batches", key=("path",))
+    Counted.ways = []
+    first = _run(session, pipeline, RecordsOnly)
+    again = _run(session, pipeline)
+
+    assert first.status == again.status == RunStatus.SUCCEEDED, again.error_message
+    assert Counted.ways == ["records", "batches"]
+    assert (first.records_written, again.records_written) == (2, 0)
+    conn = _connect(pg_config)
+    with conn.cursor() as cur:
+        cur.execute("SELECT path::text FROM by_batches.things WHERE n = 1")
+        assert cur.fetchone()[0] == f"[0:1]={{{one},{two}}}"
+    conn.close()
+
+
+def test_a_float_key_is_matched_where_the_source_writes_floats_short(pg_config, session, tenant):
+    # With extra_float_digits lowered a record carries 0.1 * 3 as 0.3, and rows loaded before are
+    # keyed by that: a read by batches takes the float as the same session writes it.
+    conn = _connect(pg_config)
+    with conn.cursor() as cur:
+        cur.execute("CREATE SCHEMA src; CREATE SCHEMA by_batches")
+        cur.execute("CREATE TABLE src.things (ratio float8 PRIMARY KEY, n integer)")
+        cur.execute("INSERT INTO src.things VALUES (0.1::float8 * 3, 1), (0.5, 2)")
+        cur.execute("SELECT current_database()")
+        database = cur.fetchone()[0]
+        cur.execute(f'ALTER DATABASE "{database}" SET extra_float_digits = -3')
+    conn.close()
+    try:
+        pipeline = _pipeline(session, tenant, pg_config, "by_batches", key=("ratio",))
+        Counted.ways = []
+        first = _run(session, pipeline, RecordsOnly)
+        again = _run(session, pipeline)
+    finally:
+        conn = _connect(pg_config)
+        with conn.cursor() as cur:
+            cur.execute(f'ALTER DATABASE "{database}" RESET extra_float_digits')
+        conn.close()
+
+    assert first.status == again.status == RunStatus.SUCCEEDED, again.error_message
+    assert Counted.ways == ["records", "batches"]
+    assert (first.records_written, again.records_written) == (2, 0)
+    conn = _connect(pg_config)
+    with conn.cursor() as cur:
+        cur.execute("SELECT count(*), count(*) FILTER (WHERE ratio = 0.3::float8) FROM by_batches.things")
+        assert cur.fetchone() == (2, 1)
+    conn.close()
+
+
 def test_the_comparison_finds_a_value_that_differs(pg_config, session, tenant):
     # The measure itself: one value changed after the load is found, and so is a row that is missing.
     _make_source(pg_config)
@@ -421,7 +478,7 @@ def test_a_view_whose_cast_fails_is_named_without_its_value(pg_config):
 
 def test_the_text_read_is_the_same_whatever_the_sessions_settings(pg_config):
     # A database or a role may set these for every session: left alone, a date came over as
-    # 01/02/2024, which the destination reads as it pleases, and a float short of its digits.
+    # 01/02/2024, which the destination reads as it pleases.
     conn = _connect(pg_config)
     with conn.cursor() as cur:
         cur.execute("CREATE SCHEMA src")
@@ -437,7 +494,7 @@ def test_the_text_read_is_the_same_whatever_the_sessions_settings(pg_config):
     try:
         with source._conn.cursor() as cur:
             cur.execute(
-                "SET DateStyle = 'SQL, DMY'; SET IntervalStyle = 'sql_standard'; SET extra_float_digits = -3; "
+                "SET DateStyle = 'SQL, DMY'; SET IntervalStyle = 'sql_standard'; "
                 "SET bytea_output = 'escape'; SET TimeZone = 'UTC'"
             )
         source._conn.commit()

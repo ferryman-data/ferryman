@@ -46,12 +46,11 @@ _BATCH_BYTES = 8 * 1024 * 1024
 # which goes first and comes back last (_unescaped).
 _COPY_ESCAPES = (("\\b", "\b"), ("\\f", "\f"), ("\\n", "\n"), ("\\r", "\r"), ("\\t", "\t"), ("\\v", "\v"))
 # How a server writes a value as text is its session's choice, which a database or a role may
-# have set: a date as 01/02/2024, a float short of its digits. A read by batches sets, for its
-# transaction, the forms another server reads back as the one value whatever its own settings.
-_SERVER_TEXT = (
-    "SET LOCAL DateStyle = 'ISO, YMD'; SET LOCAL IntervalStyle = 'postgres'; "
-    "SET LOCAL extra_float_digits = 3; SET LOCAL bytea_output = 'hex'"
-)
+# have set: a date as 01/02/2024, an interval as -0-1 +2. A read by batches sets, for its
+# transaction, the forms another server reads back as the value a record carries whatever its
+# own settings. Not extra_float_digits: a record carries a float as that session wrote it, short
+# of its digits where the setting is lowered, and rows loaded before hold that.
+_SERVER_TEXT = "SET LOCAL DateStyle = 'ISO, YMD'; SET LOCAL IntervalStyle = 'postgres'; SET LOCAL bytea_output = 'hex'"
 _CDC_POLL_TIMEOUT = 1.0
 # A batch CDC run streams until it reads back the marker it wrote when it started. The
 # deadline only bounds a run whose decoding has stalled (e.g. a huge transaction on another
@@ -194,9 +193,17 @@ def _copied_out(conn, statement: str) -> Iterator[bytes]:
             thread.join()
 
 
+def _read_as_a_list(cur, kind: int) -> bool:
+    # Whether psycopg2 hands an array of this type to a record as a list, asked of the caster it
+    # would use: an array type it has none for (uuid[]) reaches a record as the server's text,
+    # bounds and all.
+    caster = cur.connection.string_types.get(kind) or extensions.string_types.get(kind)
+    return caster is not None and isinstance(caster("{}", cur), list)
+
+
 def _as_a_record_reads(column: str) -> sql.Composed:
-    # An array of one dimension that doesn't begin at 1 ([0:1]={1,2}) reaches a record as a list,
-    # which is written {1,2}: the rows a pipeline loaded before hold that, a key among them. A
+    # An array of one dimension that doesn't begin at 1 ([0:1]={1,2}) reaches a record as a list
+    # (_read_as_a_list), which is written {1,2}: the rows a pipeline loaded before hold that, a key among them. A
     # slice of the whole array is the same elements from 1. One of more dimensions with bounds
     # of its own never reached a record (psycopg2 refuses it), so it is left as it is.
     name = sql.Identifier(column)
@@ -467,11 +474,11 @@ class PostgresSource(BaseSource):
             with self._conn.cursor() as cur:
                 cur.execute(_SERVER_TEXT)
                 cur.execute(
-                    "SELECT a.attname FROM pg_attribute a JOIN pg_type t ON t.oid = a.atttypid "
+                    "SELECT a.attname, a.atttypid FROM pg_attribute a JOIN pg_type t ON t.oid = a.atttypid "
                     "WHERE a.attrelid = %s::regclass AND a.attnum > 0 AND NOT a.attisdropped AND t.typcategory = 'A'",
                     (sql.SQL("{}.{}").format(sql.Identifier(schema_name), sql.Identifier(table)).as_string(cur),),
                 )
-                arrays = {name for (name,) in cur.fetchall()}
+                arrays = {name for name, kind in cur.fetchall() if _read_as_a_list(cur, kind)}
             statement = sql.SQL("COPY (SELECT {} FROM {}.{}) TO STDOUT").format(
                 sql.SQL(", ").join(_as_a_record_reads(c) if c in arrays else sql.Identifier(c) for c in columns),
                 sql.Identifier(schema_name),
