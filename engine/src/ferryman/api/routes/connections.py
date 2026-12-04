@@ -113,7 +113,12 @@ def update_connection(
     changed["fields"] = [f for f in changed["fields"] if f != "confirmed_restarts"]
     audit.record(db, actor, "connection.update", "connection", out["id"], out["name"], changed)
     for p in out["restarted"]:
-        detail = {"from": "start", "because": "connection.update", "connection_id": out["id"]}
+        detail = {
+            "from": "start",
+            "because": "connection.update",
+            "connection_id": out["id"],
+            "connection_name": out["name"],
+        }
         audit.record(db, actor, "pipeline.restart", "pipeline", p["id"], p["name"], detail)
     return _out(actor, db, out)
 
@@ -266,7 +271,8 @@ def create_namespace(
 ):
     access.require_use(db, actor, conn_id)
     namespaces = svc.create_namespace_for(db, fernet, actor.tenant_id, conn_id, payload.name)
-    audit.record(db, actor, "connection.create_namespace", "connection", conn_id, None, {"namespace": payload.name})
+    name = audit.name_of(db, actor.tenant_id, "connection", conn_id)
+    audit.record(db, actor, "connection.create_namespace", "connection", conn_id, name, {"namespace": payload.name})
     return {"namespaces": namespaces}
 
 

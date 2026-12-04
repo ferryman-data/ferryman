@@ -1392,7 +1392,7 @@ def test_moving_a_destination_restarts_its_pipelines_from_the_beginning(client, 
         event = s.scalars(select(AuditEvent).where(AuditEvent.action == "pipeline.restart")).one()
     assert (event.target_name, event.detail) == (
         "inc",
-        {"from": "start", "because": "connection.update", "connection_id": wh["id"]},
+        {"from": "start", "because": "connection.update", "connection_id": wh["id"], "connection_name": "wh"},
     )
 
 

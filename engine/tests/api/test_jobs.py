@@ -1007,6 +1007,8 @@ def test_a_run_from_a_step_leaves_out_the_steps_before_it(client, user, seeded, 
         assert [str(p) for p in s.scalars(sa.select(PipelineRun.pipeline_id))] == [seeded["customers"]]
         event = s.scalars(sa.select(AuditEvent).where(AuditEvent.action == "job_run.trigger")).one()
         assert event.detail == {"job_id": job["id"], "from_step": 2}
+        # A job run has no name of its own: the log names its job.
+        assert event.target_name == job["name"]
 
 
 def test_a_run_starts_only_from_a_step_the_job_has_that_starts_its_group(client, user, seeded):
@@ -1057,6 +1059,7 @@ def test_a_failed_run_is_retried_from_the_step_it_stopped_at(client, user, seede
     with Session(api_engine) as s:
         event = s.scalars(sa.select(AuditEvent).where(AuditEvent.action == "job_run.retry")).one()
         assert event.detail == {"job_id": job["id"], "retry_of": run["id"], "from_step": 2}
+        assert event.target_name == job["name"]
 
 
 def test_a_retry_leaves_out_the_steps_beside_the_failed_one_that_had_finished(client, user, seeded, api_engine):

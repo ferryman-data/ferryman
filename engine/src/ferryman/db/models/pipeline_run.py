@@ -22,6 +22,10 @@ class PipelineRun(Base):
         nullable=False,
     )
     worker_id: Mapped[str | None] = mapped_column(sa.String(255), nullable=True)
+    # The `processes` row of the worker that made the claim, written with every claim and never
+    # cleared: it is read only for a run a worker holds (the Processes page), to tell two workers
+    # sharing one worker_id apart. No foreign key: the row goes when its process stops.
+    process_id: Mapped[uuid.UUID | None] = mapped_column(sa.Uuid, nullable=True)
     # Fresh per claim; every executor write is conditioned on it. worker_id can't fence: it
     # defaults to the hostname, which two workers on one host share.
     claim_token: Mapped[uuid.UUID | None] = mapped_column(sa.Uuid, nullable=True)

@@ -42,6 +42,10 @@ def _steps_named(job: dict) -> list[dict]:
     ]
 
 
+def _job_name(db: Session, actor: Principal, job_id: uuid.UUID) -> str | None:
+    return audit.name_of(db, actor.tenant_id, "job", job_id)
+
+
 @router.get("/jobs", response_model=list[JobOut])
 def list_jobs(actor: Principal = Depends(require("jobs:view")), db: Session = Depends(get_session)):
     return svc.list_jobs(db, actor)
@@ -156,7 +160,7 @@ def trigger_job_run(
     if given:
         # Which parameters the run was given, never their values: those are on the run.
         detail["parameters"] = sorted(given)
-    audit.record(db, actor, "job_run.trigger", "job_run", out["id"], None, detail)
+    audit.record(db, actor, "job_run.trigger", "job_run", out["id"], _job_name(db, actor, job_id), detail)
     return out
 
 
@@ -178,7 +182,7 @@ def retry_job_run(
     _require_use(db, actor, svc.connections_of(db, actor.tenant_id, job_id))
     out = svc.retry_run(db, actor, run_id)
     detail = {"job_id": str(job_id), "retry_of": str(run_id), "from_step": out["start_step"]}
-    audit.record(db, actor, "job_run.retry", "job_run", out["id"], None, detail)
+    audit.record(db, actor, "job_run.retry", "job_run", out["id"], _job_name(db, actor, job_id), detail)
     return out
 
 
@@ -190,5 +194,6 @@ def cancel_job_run(
     # service's 404.
     _require_use(db, actor, svc.connections_of_run(db, actor.tenant_id, run_id))
     out = svc.cancel_run(db, actor, run_id)
-    audit.record(db, actor, "job_run.cancel", "job_run", run_id, None, {"job_id": out["job_id"]})
+    name = _job_name(db, actor, uuid.UUID(str(out["job_id"])))
+    audit.record(db, actor, "job_run.cancel", "job_run", run_id, name, {"job_id": str(out["job_id"])})
     return out

@@ -32,7 +32,9 @@ def _process(api_engine, role, name, *, seen_ago=0.0, state=None):
         return str(p.id)
 
 
-def _run(api_engine, tenant_id, pipeline_id, status, *, worker_id=None, scheduled_for=None, minutes_ago=5):
+def _run(
+    api_engine, tenant_id, pipeline_id, status, *, worker_id=None, scheduled_for=None, minutes_ago=5, process_id=None
+):
     now = datetime.now(timezone.utc)
     with Session(api_engine) as s:
         run = PipelineRun(
@@ -44,6 +46,7 @@ def _run(api_engine, tenant_id, pipeline_id, status, *, worker_id=None, schedule
             started_at=None if status == RunStatus.QUEUED else now - timedelta(minutes=minutes_ago),
             scheduled_for=scheduled_for,
             worker_id=worker_id,
+            process_id=uuid.UUID(process_id) if process_id else None,
         )
         s.add(run)
         s.commit()
@@ -233,6 +236,38 @@ def test_a_restarted_worker_s_old_row_does_not_show_the_run_its_successor_holds(
     work = {p["id"]: len(p["work"]) for p in client.get("/processes").json()["processes"]}
 
     assert work == {old: 0, new: 1}
+
+
+def test_two_workers_sharing_a_worker_id_each_show_only_the_run_they_claimed(client, user, api_engine, tenant):
+    # Two live workers started with one FERRYMAN_WORKER_ID each showed the other's runs: a claim
+    # now keeps the claiming process's row.
+    pipeline_id = _pipeline(api_engine, tenant.id)
+    other = _pipeline(api_engine, tenant.id, name="events")
+    first = _process(api_engine, ProcessRole.WORKER, "worker-0")
+    second = _process(api_engine, ProcessRole.WORKER, "worker-0")
+    idle = _process(api_engine, ProcessRole.WORKER, "worker-0")
+    mine = _run(api_engine, tenant.id, pipeline_id, RunStatus.RUNNING, worker_id="worker-0", process_id=first)
+    yours = _run(api_engine, tenant.id, other, RunStatus.RUNNING, worker_id="worker-0", process_id=second)
+    login(client, user)
+
+    work = {p["id"]: [w["run_id"] for w in p["work"]] for p in client.get("/processes").json()["processes"]}
+
+    assert work == {first: [mine], second: [yours], idle: []}
+
+
+def test_a_run_whose_claiming_process_has_no_row_shows_by_its_worker_s_name(client, user, api_engine, tenant):
+    # Its worker's row was never written, or is gone: the run is still shown, as before claims
+    # kept a row.
+    pipeline_id = _pipeline(api_engine, tenant.id)
+    worker = _process(api_engine, ProcessRole.WORKER, "worker-0")
+    run_id = _run(
+        api_engine, tenant.id, pipeline_id, RunStatus.RUNNING, worker_id="worker-0", process_id=str(uuid.uuid4())
+    )
+    login(client, user)
+
+    [process] = client.get("/processes").json()["processes"]
+
+    assert (process["id"], [w["run_id"] for w in process["work"]]) == (worker, [run_id])
 
 
 def test_with_no_row_of_its_name_responding_a_run_shows_on_the_one_seen_last(client, user, api_engine, tenant):

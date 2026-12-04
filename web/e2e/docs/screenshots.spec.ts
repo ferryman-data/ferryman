@@ -245,6 +245,7 @@ test('the guide screenshots', async ({ page, baseURL }) => {
     ['/admin/roles', 'Roles', 'roles'],
     ['/admin/api-keys', 'API keys', 'api-keys'],
     ['/admin/audit', 'Audit log', 'audit'],
+    ['/admin/processes', 'Processes', 'processes'],
     ['/admin/organization', 'Organization', 'organization'],
   ]) {
     await page.goto(path)

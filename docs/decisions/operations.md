@@ -285,3 +285,14 @@ The reproduction was `DATAROUTE_WORKER_HEARTBEAT_SECONDS=9999 DATAROUTE_SECRET_K
 - **Its limits are said on the page and in the guide:** it can't show the API or the database being down, or what only the platform sees (memory against the limit, CPU throttling, restarts, OOM kills), and it alerts on nothing. It sits beside `/metrics`, which is unchanged.
 - **Several schedulers** each have a row. The maintainer has run three side by side locally without trouble (2026-12-03). With one scheduler nothing inside Ferryman can alert that it died, since it sends the alerts; with several a survivor could, which is how the later alert would work.
 - **Not run:** two real processes writing their rows against PostgreSQL. The tests run the beat on SQLite, in one process. The migration was written by hand and checked by `tests/connectors/test_migrations.py`, which needs Docker.
+
+
+## A claim keeps the process that made it (2026-12-04)
+
+- **The limit it removes:** the Processes page (#583) found a worker's runs by `worker_id`, which two live workers started with one `FERRYMAN_WORKER_ID` share, so each showed the other's runs. Left as a known limit in PR 600; the maintainer asked for it fixed.
+- **`process_id` on `pipeline_runs` and `sql_step_runs`** (migration `0059`): the id of the claiming worker's row in `processes`, written by the claim's own `UPDATE` beside `worker_id` (`BatchWorker`, `sql_steps.claim_next`). No foreign key: the row goes when its process stops, and a run outlives it.
+- **Never cleared**, unlike `worker_id`: nothing reads it but the page, and only for a run in a held status, which always came from a claim that wrote it afresh. Clearing it in each of the places a claim is given up would be ten more writes for a value nobody reads there.
+- **It fences nothing.** `claim_token` still decides whose writes count; `worker_id` still decides what `startup_cleanup` takes back.
+- **The name is the fallback:** a run whose claim names no row the page lists (claimed before this version, or by a worker whose row was never written) is shown by `worker_id` under the rule PR 600 set (`_holders`).
+- **Checked:** `tests/api/test_processes.py` (two rows of one name, each with its own run; a claim naming no row), `test_service.py` and `test_sql_steps.py` (the claim writes it), `test_migrations_match_the_models` on PostgreSQL. Not run: two real workers under one id against PostgreSQL.
+

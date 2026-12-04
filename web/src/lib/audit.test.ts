@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { AUDIT_AREAS, actionLabel, actorText, detailText, shortId, targetText } from './audit'
+import { AUDIT_AREAS, actionLabel, actorText, detailText, shortId, targetPage, targetText } from './audit'
 import type { AuditEvent } from '../api/client'
 
 const event = (over: Partial<AuditEvent>): AuditEvent => ({
@@ -157,7 +157,53 @@ describe('ids', () => {
   it('names a target by its name, else by its kind and short id', () => {
     expect(targetText(event({ target_name: 'orders' }))).toBe('orders')
     expect(targetText(event({ target_type: 'run', target_id: id, target_name: null }))).toBe('run b7cdff3c')
+    expect(targetText(event({ target_type: 'job_run', target_id: id, target_name: null }))).toBe(
+      'job run b7cdff3c',
+    )
     expect(targetText(event({ target_id: null, target_name: null }))).toBe('—')
+  })
+
+  it("names a run by its pipeline and opens that pipeline's page, and a job run opens itself", () => {
+    const run = event({
+      action: 'run.trigger',
+      target_type: 'run',
+      target_id: id,
+      target_name: 'orders',
+      detail: { pipeline_id: 'p1' },
+      target_exists: true,
+    })
+    expect(targetText(run)).toBe('orders')
+    expect(targetPage(run)).toEqual({ to: '/pipelines/p1', needs: 'pipelines:view' })
+    // The pipeline's name is the target: its id is not said again beside it.
+    expect(detailText(run)).toBe('')
+    // A deleted pipeline keeps its name as text.
+    expect(targetPage({ ...run, target_exists: false })).toBeNull()
+    expect(targetPage({ ...run, detail: null })).toBeNull()
+
+    const jobRun = event({
+      action: 'job_run.retry',
+      target_type: 'job_run',
+      target_id: id,
+      target_name: 'nightly',
+      detail: { job_id: 'j1', retry_of: id, from_step: 2 },
+      target_exists: true,
+    })
+    expect(targetPage(jobRun)).toEqual({ to: `/jobs/j1/runs/${id}`, needs: 'jobs:view' })
+    expect(detailText(jobRun)).toBe('retry of job run b7cdff3c, from step 2')
+    // One recorded before names were kept, whose job is gone, still says which job by its id.
+    expect(detailText({ ...jobRun, target_name: null })).toBe(
+      'job j1, retry of job run b7cdff3c, from step 2',
+    )
+  })
+
+  it('names the connection whose move restarted a pipeline, by the name the event kept', () => {
+    const detail = { from: 'start', because: 'connection.update', connection_id: id }
+    expect(detailText(event({ action: 'pipeline.restart', detail }))).toBe(
+      'from the beginning, its connection moved, connection b7cdff3c',
+    )
+    expect(
+      detailText(event({ action: 'pipeline.restart', detail: { ...detail, connection_name: 'warehouse' } })),
+    ).toBe('from the beginning, its connection moved, connection warehouse')
   })
 
   it("says a job's parameters as saved, and only the names of those a run was given", () => {
@@ -176,8 +222,8 @@ describe('ids', () => {
     )
   })
 
-  it('shortens ids in the details', () => {
-    expect(detailText(event({ detail: { pipeline_id: id } }))).toBe('pipeline b7cdff3c')
+  it('shortens an id in the details of an event that kept no name for it', () => {
+    expect(detailText(event({ target_name: null, detail: { pipeline_id: id } }))).toBe('pipeline b7cdff3c')
   })
 })
 

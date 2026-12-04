@@ -205,6 +205,8 @@ class SqlStepRun(Base):
         nullable=False,
     )
     worker_id: Mapped[str | None] = mapped_column(sa.String(255), nullable=True)
+    # The `processes` row of the worker that made the claim, as a pipeline run's.
+    process_id: Mapped[uuid.UUID | None] = mapped_column(sa.Uuid, nullable=True)
     # Fresh per claim; every write of its worker is conditioned on it, as a pipeline run's.
     claim_token: Mapped[uuid.UUID | None] = mapped_column(sa.Uuid, nullable=True)
     # Refreshed by its worker while RUNNING: one silent past the stale-claim threshold has lost
