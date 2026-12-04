@@ -710,6 +710,7 @@ dependencies = [
     { name = "jsonschema" },
     { name = "prometheus-client" },
     { name = "psycopg2-binary" },
+    { name = "pyarrow" },
     { name = "pydantic-settings" },
     { name = "sqlalchemy" },
     { name = "tzdata" },
@@ -729,7 +730,6 @@ aws = [
 azureblob = [
     { name = "deltalake" },
     { name = "fastavro" },
-    { name = "pyarrow" },
     { name = "urllib3" },
 ]
 azurecosmos = [
@@ -737,7 +737,6 @@ azurecosmos = [
 ]
 azuresql = [
     { name = "mssql-python" },
-    { name = "pyarrow" },
     { name = "pyodbc" },
 ]
 cli = [
@@ -766,7 +765,6 @@ dev = [
     { name = "itsdangerous" },
     { name = "mypy" },
     { name = "mysql-replication" },
-    { name = "pyarrow" },
     { name = "pyjwt" },
     { name = "pymysql" },
     { name = "pytest" },
@@ -796,8 +794,7 @@ requires-dist = [
     { name = "mysql-replication", marker = "extra == 'mysql'", specifier = ">=1.0" },
     { name = "prometheus-client", specifier = ">=0.21" },
     { name = "psycopg2-binary", specifier = ">=2.9" },
-    { name = "pyarrow", marker = "extra == 'azureblob'", specifier = ">=17" },
-    { name = "pyarrow", marker = "extra == 'azuresql'", specifier = ">=17" },
+    { name = "pyarrow", specifier = ">=17" },
     { name = "pydantic-settings", specifier = ">=2.4" },
     { name = "pyjwt", marker = "extra == 'api'", specifier = ">=2.10" },
     { name = "pymysql", marker = "extra == 'mysql'", specifier = ">=1.2" },
@@ -825,7 +822,6 @@ dev = [
     { name = "itsdangerous", specifier = ">=2.2.0" },
     { name = "mypy", specifier = ">=2.4.1" },
     { name = "mysql-replication", specifier = ">=1.0" },
-    { name = "pyarrow", specifier = ">=17" },
     { name = "pyjwt", specifier = ">=2.10" },
     { name = "pymysql", specifier = ">=1.2" },
     { name = "pytest", specifier = ">=8.0" },

@@ -1281,6 +1281,10 @@ class AzureSqlDestination(WarehouseDestination):
                         f"A value of column {c} doesn't fit the destination column's type, {final_cols[c]['type']}."
                     ) from None
             raise
+        # A heap with no statistics on its key: against a final table just made, the insert that
+        # follows took ten times as long for the plan SQL Server chose without one. Not clustered,
+        # whose 900 bytes are fewer than the unique index a final table may be keyed by takes.
+        self._run(f"CREATE UNIQUE INDEX dr_latest_key ON #dr_latest ({', '.join(_qi(c) for c in pk)})")
 
     def _check_lengths(self, staging: str, final_cols: dict, data_cols) -> None:
         # CONVERT cuts text or binary longer than the column without a word: a key over 450

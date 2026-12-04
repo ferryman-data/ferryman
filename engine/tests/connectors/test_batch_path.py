@@ -1,0 +1,611 @@
+import threading
+import uuid
+from datetime import datetime, timezone
+from unittest.mock import MagicMock
+
+import psycopg2
+import pyarrow as pa
+import pytest
+
+from ferryman.connectors.destinations.postgres import PostgresDestination
+from ferryman.connectors.registry import ConnectorRegistry
+from ferryman.connectors.sources import postgres as source_module
+from ferryman.connectors.sources.postgres import PostgresSource, _copied_out, _text_table
+from ferryman.db.models.connection import Connection
+from ferryman.db.models.pipeline import Pipeline
+from ferryman.enums import (
+    DeleteStrategy,
+    PipelineStatus,
+    ReadStrategy,
+    RunStatus,
+    ScheduleType,
+    TypeChangePolicy,
+    WriteMode,
+)
+from ferryman.errors import PipelineConfigError
+from ferryman.records import Batch
+from ferryman.worker.executor import RunExecutor
+from tests.made import claimed_run
+
+# A full read goes from PostgreSQL to PostgreSQL two ways: as records, each value a Python object
+# written out again, and as batches of the server's own text. The record path is the one every
+# rule was learned on, so it is the measure: the same source table is loaded both ways, and the
+# two final tables must hold the same thing, column by column, as text.
+
+
+class RecordsOnly(PostgresSource):
+    # The source as it reads when it hands nothing over as batches.
+    batch_text = None
+
+
+# Every type a column can travel as, each with the values that have gone wrong somewhere before.
+_TYPES = {
+    "small": ("smallint", ["-32768", "32767", "0"]),
+    "whole": ("integer", ["-2147483648", "2147483647"]),
+    "big": ("bigint", ["-9223372036854775808", "9223372036854775807"]),
+    "exact": ("numeric(38,10)", ["12345678901234567890.1234567890", "-0.0000000001", "0"]),
+    "any_number": ("numeric", ["'NaN'", "'Infinity'", "'-Infinity'", "1e-30", "1.10", "1.1", "0.00"]),
+    "single": ("real", ["'NaN'", "1.1", "-0.0", "3.4028235e38"]),
+    "double": ("double precision", ["'Infinity'", "'-Infinity'", "0.1", "1e-320", "-0.0"]),
+    "truth": ("boolean", ["true", "false"]),
+    "body": (
+        "text",
+        ["''", "' '", "'NULL'", "'NaN'", "E'\\\\N'", "E'\\\\\\\\N'", "E'a\\tb'", "E'a\\nb'", "E'a\\r\\nb'"],
+    ),
+    "more_text": (
+        "text",
+        ["E'back\\\\slash'", "E'\\\\n as written'", "E'\\\\\\\\n'", "'quo\"te'", "'com,ma'", "E'\\b\\f\\v'"],
+    ),
+    "wide_text": ("text", ["'Zoë 中文 😀'", "E'\\\\.'", "'\"\"'", "E'trailing\\\\'", "repeat('x', 100000)"]),
+    "short": ("character varying(20)", ["''", "'twenty characters ok'"]),
+    "padded": ("character(5)", ["'ab'", "''"]),
+    "bytes_": ("bytea", ["'\\x'", "'\\x00ff5c'", "decode(repeat('00', 5000), 'hex')"]),
+    "day": ("date", ["'infinity'", "'-infinity'", "'4713-01-01 BC'", "'9999-12-31'", "'0001-01-01'"]),
+    "moment": (
+        "timestamp",
+        ["'infinity'", "'0044-03-15 BC'", "'294276-12-31 23:59:59.999999'", "'2024-02-29 12:00:00.123456'"],
+    ),
+    "instant": ("timestamptz", ["'-infinity'", "'2024-02-29 12:00:00.123456+02'", "'0001-01-01 00:00:00+00'"]),
+    "clock": ("time", ["'24:00:00'", "'00:00:00'", "'12:34:56.123456'"]),
+    "zoned_clock": ("timetz", ["'23:59:59.999999+05:30'", "'12:00:00-08'"]),
+    "span": ("interval", ["'1 year 2 mons 3 days 04:05:06.789'", "'-1 mons +2 days'", "'00:00:00'"]),
+    "id_": ("uuid", ["'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11'"]),
+    "doc": ("jsonb", ['\'{"a": 1.10, "b": 1e400}\'', "'null'", "'\"txt\"'", '\'[1, {"k": "\\\\u0041\\\\n"}]\'']),
+    "raw_doc": ("json", ["'{\"a\" : 1.0 }'", "'[1,  2]'", '\'{"dup": 1, "dup": 2}\'']),
+    "numbers": ("integer[]", ["'{1,NULL,3}'", "'{}'", "'{{1,2},{3,4}}'"]),
+    "exact_numbers": ("numeric[]", ["'{1.10,2.000,NaN}'"]),
+    "words": ("text[]", [r"""'{"a b","",NULL,"NULL","q\"uote","back\\slash"}'"""]),
+    "moments": ("timestamptz[]", ["'{\"2024-02-29 12:00:00+02\",infinity}'"]),
+    "address": ("inet", ["'10.0.0.1/24'", "'::1'"]),
+    "hardware": ("macaddr", ["'08:00:2b:01:02:03'"]),
+    "network": ("cidr", ["'10.0.0.0/8'"]),
+    "zoned_clocks": ("time with time zone[]", ["'{12:00:00+02}'"]),
+    "spans": ("interval[]", ['\'{"1 day","-1 mons +2 days"}\'']),
+    "byte_lists": ("bytea[]", [r"""'{"\\x00ff"}'"""]),
+    "ids": ("uuid[]", ["'{a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11}'"]),
+    "docs": ("jsonb[]", ["ARRAY['{\"a\": 1.10}'::jsonb, 'null'::jsonb]"]),
+    "days": ("date[]", ["'{2024-02-01,infinity}'"]),
+    "truths": ("boolean[]", ["'{t,f,NULL}'"]),
+    "doubles": ("double precision[]", ["'{0.1,NaN,Infinity}'"]),
+    "padded_list": ("character(3)[]", ["'{ab,c}'"]),
+    "whole_seconds": ("timestamp(0) without time zone", ["'2024-02-01 10:00:00.6'"]),
+    "millis": ("timestamp(3) with time zone", ["'2024-02-01 10:00:00.1236+00'"]),
+    "centis": ("time(2) without time zone", ["'10:00:00.126'"]),
+}
+
+# Types the destination holds as plain text. A record's value is written there as Python made
+# it, which is not always the server's text (a list as JSON, a domain's time in ISO 8601), and
+# rows loaded before hold that form: a table with one of these stays on records.
+_HELD_AS_TEXT = {
+    "money_": ("money", ["'$1,234.56'", "'-$0.01'"]),
+    "whole_range": ("int4range", ["'[1,5)'", "'empty'", "'(,)'"]),
+    "mood": ("src.batch_mood", ["'ok'", "'so so'"]),
+    "markup": ("xml", ["'<a b=\"1\">t</a>'"]),
+    "bits": ("bit(4)", ["'1010'"]),
+    "more_bits": ("bit varying(8)", ["'101'", "''"]),
+    "search": ("tsvector", ["'a:1 b:2'"]),
+    "names": ("name[]", ["'{a,b}'", "'{\"a b\",NULL}'"]),
+    "stamped": ("src.batch_stamp", ["'2024-02-29 12:00:00.123456+02'", "'infinity'"]),
+    "moods": ("src.batch_mood[]", ["'{ok,\"so so\"}'"]),
+    "pair": ("src.batch_pair", ["'(1,\"a b\")'"]),
+    "spot": ("point", ["'(1.5,2)'"]),
+}
+
+
+def _connect(pg_config):
+    conn = psycopg2.connect(**pg_config)
+    conn.autocommit = True
+    return conn
+
+
+def _make_source(pg_config, types=None):
+    types = types or _TYPES
+    conn = _connect(pg_config)
+    with conn.cursor() as cur:
+        cur.execute("CREATE SCHEMA src; CREATE SCHEMA by_records; CREATE SCHEMA by_batches")
+        cur.execute("CREATE TYPE src.batch_mood AS ENUM ('ok', 'so so')")
+        cur.execute("CREATE TYPE src.batch_pair AS (a integer, b text); CREATE DOMAIN src.batch_stamp AS timestamptz")
+        columns = ", ".join(f"{name} {kind}" for name, (kind, _) in types.items())
+        cur.execute(f"CREATE TABLE src.things (id integer PRIMARY KEY, {columns})")
+        row = 0
+        for name, (_, values) in types.items():
+            for value in values:
+                row += 1
+                cur.execute(f"INSERT INTO src.things (id, {name}) VALUES ({row}, {value})")
+        # One row with a value in every column, and one of nothing but its key.
+        every = ", ".join(values[-1] for _, values in types.values())
+        cur.execute(f"INSERT INTO src.things VALUES ({row + 1}, {every})")
+        cur.execute(f"INSERT INTO src.things (id) VALUES ({row + 2})")
+    conn.close()
+    return row + 2
+
+
+def _pipeline(session, tenant, pg_config, target: str, stream: str = "things", key=("id",), **more):
+    made = []
+    for role, schema in (("source", "src"), ("destination", target)):
+        made.append(
+            Connection(
+                is_source=role == "source",
+                is_destination=role == "destination",
+                id=uuid.uuid4(),
+                tenant_id=tenant.id,
+                name=f"{role} {target} {uuid.uuid4().hex[:6]}",
+                connector="postgres",
+                config={**pg_config, "schema": schema},
+            )
+        )
+    session.add_all(made)
+    session.flush()
+    pipeline = Pipeline(
+        id=uuid.uuid4(),
+        tenant_id=tenant.id,
+        name=f"to {target} {uuid.uuid4().hex[:6]}",
+        source_config_id=made[0].id,
+        destination_config_id=made[1].id,
+        stream=stream,
+        read_strategy=ReadStrategy.FULL_LOAD,
+        primary_key_columns=list(key),
+        write_mode=WriteMode.MERGE,
+        delete_strategy=DeleteStrategy.IGNORE,
+        schedule_type=ScheduleType.MANUAL,
+        status=PipelineStatus.ACTIVE,
+        **more,
+    )
+    session.add(pipeline)
+    session.flush()
+    return pipeline
+
+
+class Counted(PostgresDestination):
+    # The destination, saying which way its rows came.
+    ways: list[str] = []
+
+    def write_staging(self, staging_table, records):
+        Counted.ways.append("records")
+        return super().write_staging(staging_table, records)
+
+    def write_batch(self, staging_table, batch):
+        Counted.ways.append("batches")
+        return super().write_batch(staging_table, batch)
+
+
+def _run(session, pipeline, source=PostgresSource):
+    registry = ConnectorRegistry()
+    registry.register_source(source)
+    registry.register_destination(Counted)
+    run = claimed_run(session, pipeline)
+    RunExecutor(session=session, registry=registry, worker_id="w0", batch_size=7).execute(run.id)
+    session.refresh(run)
+    return run
+
+
+def _both_ways(session, tenant, pg_config, **settings):
+    Counted.ways = []
+    by_records = _run(session, _pipeline(session, tenant, pg_config, "by_records", **settings), RecordsOnly)
+    assert set(Counted.ways) == {"records"}
+    Counted.ways = []
+    by_batches = _run(session, _pipeline(session, tenant, pg_config, "by_batches", **settings))
+    assert set(Counted.ways) == {"batches"}
+    assert by_records.status == RunStatus.SUCCEEDED, by_records.error_message
+    assert by_batches.status == RunStatus.SUCCEEDED, by_batches.error_message
+    return by_records, by_batches
+
+
+def _differing(pg_config, table: str, columns, key: str = "id") -> list:
+    # The key and column of every value the two final tables don't both hold as one text, a NULL
+    # against a value included. By text: several of these types have no equality of their own.
+    conn = _connect(pg_config)
+    found = []
+    with conn.cursor() as cur:
+        for column in columns:
+            cur.execute(
+                f'SELECT COALESCE(r."{key}", b."{key}")::text FROM by_records."{table}" r '
+                f'FULL JOIN by_batches."{table}" b ON r."{key}" = b."{key}" '
+                f'WHERE r."{column}"::text IS DISTINCT FROM b."{column}"::text '
+                f'OR r."{key}" IS NULL OR b."{key}" IS NULL'
+            )
+            found += [(k, column) for (k,) in cur.fetchall()]
+    conn.close()
+    return found
+
+
+def _column_types(pg_config, schema: str, table: str) -> dict:
+    conn = _connect(pg_config)
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT a.attname, format_type(a.atttypid, a.atttypmod) FROM pg_attribute a "
+            "JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace "
+            "WHERE n.nspname = %s AND c.relname = %s AND a.attnum > 0 AND NOT a.attisdropped",
+            (schema, table),
+        )
+        types = dict(cur.fetchall())
+    conn.close()
+    return types
+
+
+def test_every_value_lands_as_the_record_path_lands_it(pg_config, session, tenant):
+    rows = _make_source(pg_config)
+    by_records, by_batches = _both_ways(session, tenant, pg_config)
+
+    assert by_records.records_extracted == by_batches.records_extracted == rows
+    assert by_records.records_written == by_batches.records_written == rows
+    assert _column_types(pg_config, "by_records", "things") == _column_types(pg_config, "by_batches", "things")
+    assert _differing(pg_config, "things", ["id", *_TYPES]) == []
+
+
+def test_a_table_with_a_column_held_as_text_stays_on_records(pg_config, session, tenant):
+    # Rows a run loaded as records hold a list as JSON and a domain's time in ISO 8601, where
+    # the server's text is {a,b} and a space: loaded again by batches, every such row would
+    # change, and one keyed by such a column would be inserted a second time.
+    rows = _make_source(pg_config, _HELD_AS_TEXT)
+    pipeline = _pipeline(session, tenant, pg_config, "by_batches")
+    Counted.ways = []
+    first = _run(session, pipeline, RecordsOnly)
+    again = _run(session, pipeline)
+
+    assert first.status == again.status == RunStatus.SUCCEEDED, again.error_message
+    assert set(Counted.ways) == {"records"}
+    assert (first.records_written, again.records_written) == (rows, 0)
+
+
+@pytest.mark.parametrize("held", sorted(_HELD_AS_TEXT))
+def test_each_column_held_as_text_alone_keeps_a_read_on_records(pg_config, session, tenant, held):
+    _make_source(pg_config, {held: _HELD_AS_TEXT[held]})
+    Counted.ways = []
+    run = _run(session, _pipeline(session, tenant, pg_config, "by_batches"))
+
+    assert run.status == RunStatus.SUCCEEDED, run.error_message
+    assert set(Counted.ways) == {"records"}
+
+
+def test_an_array_that_doesnt_begin_at_1_lands_as_a_record_lands_it(pg_config, session, tenant):
+    # psycopg2 hands [0:1]={1,2} on as a list, which was always written {1,2}: PostgreSQL holds
+    # the two as different values, so the rows loaded before, keyed by one, would not match.
+    conn = _connect(pg_config)
+    with conn.cursor() as cur:
+        cur.execute("CREATE SCHEMA src; CREATE SCHEMA by_records; CREATE SCHEMA by_batches")
+        cur.execute("CREATE TABLE src.things (path integer[] PRIMARY KEY, words text[], grid integer[])")
+        cur.execute(
+            "INSERT INTO src.things VALUES ('[0:1]={1,2}', '[5:6]={a,NULL}', '{{1,2},{3,4}}'), "
+            "('{3}', '{}', NULL), ('[-1:-1]={7}', NULL, '{}')"
+        )
+    conn.close()
+    _both_ways(session, tenant, pg_config, key=("path",))
+
+    assert _differing(pg_config, "things", ["path", "words", "grid"], key="path") == []
+    conn = _connect(pg_config)
+    with conn.cursor() as cur:
+        cur.execute("SELECT path::text, words::text FROM by_batches.things ORDER BY path")
+        landed = cur.fetchall()
+    conn.close()
+    assert landed == [("{1,2}", "{a,NULL}"), ("{3}", "{}"), ("{7}", None)]
+
+
+def test_rows_keyed_by_such_an_array_are_matched_when_loaded_again_by_batches(pg_config, session, tenant):
+    conn = _connect(pg_config)
+    with conn.cursor() as cur:
+        cur.execute("CREATE SCHEMA src; CREATE SCHEMA by_batches")
+        cur.execute("CREATE TABLE src.things (path integer[] PRIMARY KEY, n integer)")
+        cur.execute("INSERT INTO src.things VALUES ('[0:1]={1,2}', 1), ('{3}', 2)")
+    conn.close()
+    pipeline = _pipeline(session, tenant, pg_config, "by_batches", key=("path",))
+    Counted.ways = []
+    first = _run(session, pipeline, RecordsOnly)
+    again = _run(session, pipeline)
+
+    assert first.status == again.status == RunStatus.SUCCEEDED, again.error_message
+    assert Counted.ways == ["records", "batches"]
+    assert (first.records_written, again.records_written) == (2, 0)
+
+
+def test_an_array_a_record_carries_as_text_keeps_its_bounds(pg_config, session, tenant):
+    # psycopg2 has no list for uuid[]: a record carries the server's text, lower bound and all.
+    one, two = "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11", "b0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"
+    conn = _connect(pg_config)
+    with conn.cursor() as cur:
+        cur.execute("CREATE SCHEMA src; CREATE SCHEMA by_batches")
+        cur.execute("CREATE TABLE src.things (path uuid[] PRIMARY KEY, n integer)")
+        cur.execute(f"INSERT INTO src.things VALUES ('[0:1]={{{one},{two}}}', 1), ('{{{one}}}', 2)")
+    conn.close()
+    pipeline = _pipeline(session, tenant, pg_config, "by_batches", key=("path",))
+    Counted.ways = []
+    first = _run(session, pipeline, RecordsOnly)
+    again = _run(session, pipeline)
+
+    assert first.status == again.status == RunStatus.SUCCEEDED, again.error_message
+    assert Counted.ways == ["records", "batches"]
+    assert (first.records_written, again.records_written) == (2, 0)
+    conn = _connect(pg_config)
+    with conn.cursor() as cur:
+        cur.execute("SELECT path::text FROM by_batches.things WHERE n = 1")
+        assert cur.fetchone()[0] == f"[0:1]={{{one},{two}}}"
+    conn.close()
+
+
+def test_a_float_key_is_matched_where_the_source_writes_floats_short(pg_config, session, tenant):
+    # With extra_float_digits lowered a record carries 0.1 * 3 as 0.3, and rows loaded before are
+    # keyed by that: a read by batches takes the float as the same session writes it.
+    conn = _connect(pg_config)
+    with conn.cursor() as cur:
+        cur.execute("CREATE SCHEMA src; CREATE SCHEMA by_batches")
+        cur.execute("CREATE TABLE src.things (ratio float8 PRIMARY KEY, n integer)")
+        cur.execute("INSERT INTO src.things VALUES (0.1::float8 * 3, 1), (0.5, 2)")
+        cur.execute("SELECT current_database()")
+        database = cur.fetchone()[0]
+        cur.execute(f'ALTER DATABASE "{database}" SET extra_float_digits = -3')
+    conn.close()
+    try:
+        pipeline = _pipeline(session, tenant, pg_config, "by_batches", key=("ratio",))
+        Counted.ways = []
+        first = _run(session, pipeline, RecordsOnly)
+        again = _run(session, pipeline)
+    finally:
+        conn = _connect(pg_config)
+        with conn.cursor() as cur:
+            cur.execute(f'ALTER DATABASE "{database}" RESET extra_float_digits')
+        conn.close()
+
+    assert first.status == again.status == RunStatus.SUCCEEDED, again.error_message
+    assert Counted.ways == ["records", "batches"]
+    assert (first.records_written, again.records_written) == (2, 0)
+    conn = _connect(pg_config)
+    with conn.cursor() as cur:
+        cur.execute("SELECT count(*), count(*) FILTER (WHERE ratio = 0.3::float8) FROM by_batches.things")
+        assert cur.fetchone() == (2, 1)
+    conn.close()
+
+
+def test_the_comparison_finds_a_value_that_differs(pg_config, session, tenant):
+    # The measure itself: one value changed after the load is found, and so is a row that is missing.
+    _make_source(pg_config)
+    _both_ways(session, tenant, pg_config)
+    conn = _connect(pg_config)
+    with conn.cursor() as cur:
+        cur.execute("UPDATE by_batches.things SET any_number = NULL WHERE any_number::text = 'NaN'")
+        cur.execute("DELETE FROM by_batches.things WHERE id = 2")
+    conn.close()
+
+    found = _differing(pg_config, "things", ["any_number"])
+    assert ("2", "any_number") in found
+    assert len(found) == 2
+
+
+def test_a_second_load_of_the_same_rows_changes_nothing(pg_config, session, tenant):
+    # What the batch path staged compares equal to what it wrote before, whatever its text.
+    rows = _make_source(pg_config)
+    pipeline = _pipeline(session, tenant, pg_config, "by_batches")
+    first = _run(session, pipeline)
+    again = _run(session, pipeline)
+
+    assert first.status == again.status == RunStatus.SUCCEEDED, again.error_message
+    assert (first.records_written, again.records_written) == (rows, 0)
+
+
+def test_rows_split_over_many_batches_land_whole_and_in_order(pg_config, session, tenant, monkeypatch):
+    # A row never straddles two batches, however small a batch is against its rows.
+    monkeypatch.setattr(source_module, "_BATCH_BYTES", 512)
+    conn = _connect(pg_config)
+    with conn.cursor() as cur:
+        cur.execute("CREATE SCHEMA src; CREATE SCHEMA by_records; CREATE SCHEMA by_batches")
+        cur.execute("CREATE TABLE src.things (id integer PRIMARY KEY, body text, n numeric)")
+        cur.execute(
+            "INSERT INTO src.things SELECT g, CASE WHEN g % 7 = 0 THEN NULL WHEN g % 5 = 0 THEN '' "
+            "ELSE repeat(E'line\\n\\ttab\\\\', (g % 40)::int) END, g / 7.0 FROM generate_series(1, 5000) g"
+        )
+        cur.execute("INSERT INTO src.things VALUES (5001, repeat('y', 20000), 1)")
+    conn.close()
+    by_records, by_batches = _both_ways(session, tenant, pg_config)
+
+    assert by_batches.records_extracted == 5001
+    assert _differing(pg_config, "things", ["id", "body", "n"]) == []
+
+
+def test_a_table_of_one_text_column_keeps_its_empty_value(pg_config, session, tenant):
+    # Its row is an empty line of COPY's text, which a reader of lines may take for no row at all.
+    conn = _connect(pg_config)
+    with conn.cursor() as cur:
+        cur.execute("CREATE SCHEMA src; CREATE SCHEMA by_records; CREATE SCHEMA by_batches")
+        cur.execute("CREATE TABLE src.words (word text PRIMARY KEY)")
+        cur.execute("INSERT INTO src.words VALUES (''), ('a'), (E'\\\\N'), ('NULL')")
+    conn.close()
+    by_records, by_batches = _both_ways(session, tenant, pg_config, stream="words", key=("word",))
+
+    assert by_batches.records_written == 4
+    assert _differing(pg_config, "words", ["word"], key="word") == []
+
+
+def test_only_the_chosen_columns_are_read_and_written(pg_config, session, tenant):
+    conn = _connect(pg_config)
+    with conn.cursor() as cur:
+        cur.execute("CREATE SCHEMA src; CREATE SCHEMA by_records; CREATE SCHEMA by_batches")
+        cur.execute('CREATE TABLE src.things (id integer PRIMARY KEY, left_out text, "Kept Col" text, n integer)')
+        cur.execute("INSERT INTO src.things VALUES (1, 'never', 'kept', 5), (2, NULL, NULL, NULL)")
+    conn.close()
+    _both_ways(session, tenant, pg_config, read_config={"columns": ["n", "id", "Kept Col"]})
+
+    assert "left_out" not in _column_types(pg_config, "by_batches", "things")
+    assert _differing(pg_config, "things", ["id", "Kept Col", "n"]) == []
+
+
+def _source(pg_config, schema="src"):
+    source = PostgresSource()
+    source.connect({**pg_config, "schema": schema})
+    return source
+
+
+def test_a_view_whose_cast_fails_is_named_without_its_value(pg_config):
+    # A view has no key the source can prove, so its runs check their keys row by row and go by
+    # records: the read by batches is asked of the source itself.
+    conn = _connect(pg_config)
+    with conn.cursor() as cur:
+        cur.execute("CREATE SCHEMA src; CREATE TABLE src.raw (id integer PRIMARY KEY, n text)")
+        cur.execute("INSERT INTO src.raw SELECT g, g::text FROM generate_series(1, 2000) g")
+        cur.execute("UPDATE src.raw SET n = 'secret-value' WHERE id = 1500")
+        cur.execute("CREATE VIEW src.things AS SELECT id, n::integer AS n FROM src.raw")
+    conn.close()
+    source = _source(pg_config)
+    try:
+        with pytest.raises(PipelineConfigError) as refused:
+            list(source.extract_batches("things", ["id", "n"]))
+        assert source.discover("things").columns == {"id": "integer", "n": "integer"}
+    finally:
+        source.close()
+
+    assert "invalid text representation" in str(refused.value)
+    assert "secret-value" not in str(refused.value)
+    assert refused.value.__cause__ is None
+
+
+def test_the_text_read_is_the_same_whatever_the_sessions_settings(pg_config):
+    # A database or a role may set these for every session: left alone, a date came over as
+    # 01/02/2024, which the destination reads as it pleases.
+    conn = _connect(pg_config)
+    with conn.cursor() as cur:
+        cur.execute("CREATE SCHEMA src")
+        cur.execute(
+            "CREATE TABLE src.things (id integer PRIMARY KEY, d date, s interval, f float8, b bytea, t timestamptz)"
+        )
+        cur.execute(
+            "INSERT INTO src.things VALUES (1, '2024-02-01', '-1 mons +2 days', 0.1::float8 * 3, '\\x00ff', "
+            "'2024-02-01 10:00:00+00')"
+        )
+    conn.close()
+    source = _source(pg_config)
+    try:
+        with source._conn.cursor() as cur:
+            cur.execute(
+                "SET DateStyle = 'SQL, DMY'; SET IntervalStyle = 'sql_standard'; "
+                "SET bytea_output = 'escape'; SET TimeZone = 'UTC'"
+            )
+        source._conn.commit()
+        (batch,) = source.extract_batches("things", ["id", "d", "s", "f", "b", "t"])
+        with source._conn.cursor() as cur:
+            cur.execute("SHOW DateStyle")
+            after = cur.fetchone()[0]
+    finally:
+        source.close()
+
+    assert batch.rows.to_pylist() == [
+        {
+            "id": "1",
+            "d": "2024-02-01",
+            "s": "-1 mons +2 days",
+            "f": "0.30000000000000004",
+            "b": "\\x00ff",
+            "t": "2024-02-01 10:00:00+00",
+        }
+    ]
+    # Only for the read's own transaction: the session is as it was.
+    assert after == "SQL, DMY"
+
+
+def test_a_read_left_early_ends_its_statement_and_its_thread(pg_config):
+    conn = _connect(pg_config)
+    with conn.cursor() as cur:
+        cur.execute("CREATE SCHEMA src; CREATE TABLE src.things (id integer PRIMARY KEY, body text)")
+        cur.execute("INSERT INTO src.things SELECT g, repeat('x', 2000) FROM generate_series(1, 20000) g")
+    conn.close()
+    source = _source(pg_config)
+    before = threading.active_count()
+    try:
+        batches = source.extract_batches("things", ["id", "body"])
+        first = next(batches)
+        batches.close()
+
+        assert first.count > 0
+        assert threading.active_count() == before
+        # The connection is the source's to use again: nothing of the read is left on it.
+        assert source.discover("things").columns == {"id": "integer", "body": "text"}
+    finally:
+        source.close()
+
+
+def test_a_cancel_from_another_thread_ends_the_read(pg_config):
+    conn = _connect(pg_config)
+    with conn.cursor() as cur:
+        cur.execute("CREATE SCHEMA src; CREATE TABLE src.things (id integer PRIMARY KEY)")
+        cur.execute("INSERT INTO src.things VALUES (1)")
+        cur.execute("CREATE VIEW src.slow AS SELECT id, pg_sleep(30)::text AS waited FROM src.things")
+    conn.close()
+    source = _source(pg_config)
+    try:
+        threading.Timer(0.5, source.cancel).start()
+        started = datetime.now(timezone.utc)
+        with pytest.raises(psycopg2.errors.QueryCanceled):
+            list(source.extract_batches("slow", ["id", "waited"]))
+        assert (datetime.now(timezone.utc) - started).total_seconds() < 10
+    finally:
+        source.close()
+
+
+def test_what_the_statement_raises_is_raised_where_the_rows_are_read(pg_config):
+    conn = psycopg2.connect(**pg_config)
+    try:
+        with pytest.raises(psycopg2.errors.UndefinedTable):
+            list(_copied_out(conn, "COPY (SELECT 1 FROM no_such_table) TO STDOUT"))
+    finally:
+        conn.close()
+
+
+def test_copy_text_is_read_as_the_values_it_stands_for():
+    lines = b"1\\t\\\\N\\ta\\\\tb\\n2\\t\\\\\\\\N\\t\\n3\\tNULL\\tback\\\\\\\\slash\\\\nline\\\\\\\\n\\n"
+    table = _text_table(lines.decode("unicode_escape").encode(), ["id", "a", "b"])
+
+    assert table.schema.types == [pa.string()] * 3
+    assert table.to_pydict() == {
+        "id": ["1", "2", "3"],
+        "a": [None, "\\N", "NULL"],
+        "b": ["a\tb", "", "back\\slash\nline\\n"],
+    }
+
+
+def test_a_value_the_staging_column_refuses_is_named_by_column(pg_config):
+    conn = _connect(pg_config)
+    with conn.cursor() as cur:
+        cur.execute("CREATE SCHEMA dst")
+    conn.close()
+    from ferryman.connectors.base import SourceSchema
+
+    destination = PostgresDestination()
+    destination.connect({**pg_config, "schema": "dst"})
+    try:
+        schema = SourceSchema(stream="things", columns={"id": "integer", "n": "integer"}, not_null={"id"})
+        destination.prepare_staging_table("_dr_staging_x", "things", schema, ["id"], type_change=TypeChangePolicy.STOP)
+        batch = Batch("things", pa.table({"id": ["1", "2"], "n": ["5", "secret-value"]}), datetime.now(timezone.utc))
+        with pytest.raises(PipelineConfigError) as refused:
+            destination.write_batch("_dr_staging_x", batch)
+    finally:
+        destination.close()
+
+    assert str(refused.value) == "A value of column n doesn't fit the destination column's type, integer."
+    assert refused.value.__cause__ is None
+
+
+def test_an_empty_batch_writes_nothing():
+    destination = PostgresDestination()
+    destination._conn = MagicMock()
+    destination.write_batch(
+        "_dr_staging_x", Batch("things", pa.table({"id": pa.array([], pa.string())}), datetime.now(timezone.utc))
+    )
+
+    destination._conn.cursor.assert_not_called()

@@ -3,6 +3,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from unittest.mock import MagicMock
 
+import pyarrow as pa
 import pytest
 import sqlalchemy as sa
 
@@ -23,8 +24,8 @@ from ferryman.enums import (
     WriteMode,
 )
 from ferryman.errors import CloudError
-from ferryman.records import Record
-from ferryman.worker.executor import RunExecutor, staging_table_name
+from ferryman.records import Batch, Record
+from ferryman.worker.executor import RunExecutor, _by_batches, staging_table_name
 from tests.worker.conftest import fake_destination, fake_registry
 
 
@@ -2904,3 +2905,81 @@ def test_a_source_that_says_nothing_of_its_size_leaves_the_run_without(session, 
 
     assert run.status == RunStatus.SUCCEEDED
     assert run.source_stats is None
+
+
+def _batch(*ids):
+    return Batch(
+        "users", pa.table({"id": [str(i) for i in ids], "name": [None] * len(ids)}), datetime.now(timezone.utc)
+    )
+
+
+def _batch_connectors(batches):
+    src = _make_fake_source()
+    src.batch_text = "postgres"
+    src.extract_batches.return_value = iter(batches)
+    dst = fake_destination(written=WriteResult(records_written=3, records_skipped=0))
+    dst.reads_text = frozenset({"postgres"})
+    dst.reads_column.return_value = True
+    return src, dst
+
+
+def test_a_full_read_goes_by_batches_when_the_destination_reads_the_sources_text(session, tenant, mocker):
+    src, dst = _batch_connectors([_batch(1, 2), _batch(3)])
+    run, _ = _run_to_success(session, tenant, mocker, src, dst)
+
+    assert run.status == RunStatus.SUCCEEDED, run.error_message
+    assert run.records_extracted == 3
+    src.extract_batches.assert_called_once_with("users", ["id", "name"])
+    src.extract.assert_not_called()
+    dst.write_staging.assert_not_called()
+    assert [c.args[1].count for c in dst.write_batch.call_args_list] == [2, 1]
+    assert {c.args[0] for c in dst.write_batch.call_args_list} == {staging_table_name(run.pipeline_id)}
+
+
+@pytest.mark.parametrize(
+    "text, reads",
+    [(None, frozenset({"postgres"})), ("postgres", frozenset()), ("postgres", frozenset({"another server's"}))],
+)
+def test_a_full_read_goes_by_records_when_the_two_share_no_text(session, tenant, mocker, text, reads):
+    src, dst = _batch_connectors([_batch(1)])
+    src.batch_text, dst.reads_text = text, reads
+    run, _ = _run_to_success(session, tenant, mocker, src, dst)
+
+    assert run.status == RunStatus.SUCCEEDED, run.error_message
+    src.extract_batches.assert_not_called()
+    dst.write_batch.assert_not_called()
+    dst.write_staging.assert_called_once()
+
+
+def test_only_a_read_that_follows_nothing_and_checks_no_key_goes_by_batches():
+    src, dst = _batch_connectors([])
+    following = IncrementalRead(cursor_column="updated_at")
+
+    assert _by_batches(src, dst, None, None, ["integer"])
+    assert not _by_batches(src, dst, following, None, ["integer"])
+    assert not _by_batches(src, dst, None, MagicMock(), ["integer"])
+
+
+def test_one_column_the_destination_holds_as_text_keeps_the_whole_read_on_records():
+    src, dst = _batch_connectors([])
+    dst.reads_column.side_effect = lambda kind: kind != "mood"
+
+    assert _by_batches(src, dst, None, None, ["integer", "text"])
+    assert not _by_batches(src, dst, None, None, ["integer", "mood"])
+
+
+def test_a_stop_between_batches_hands_the_run_back_with_nothing_merged(session, tenant):
+    from ferryman.worker.signals import ShutdownFlag
+
+    stop = ShutdownFlag()
+    src, dst = _batch_connectors([])
+    src.extract_batches.return_value = (stop.set() or batch for batch in [_batch(1), _batch(2)])
+    pipeline, run, _, _ = _make_full_pipeline(session, tenant)
+    RunExecutor(session=session, registry=fake_registry(src, dst), worker_id="batch-worker-0", shutdown=stop).execute(
+        run.id
+    )
+    session.refresh(run)
+
+    assert run.status == RunStatus.QUEUED
+    dst.write_batch.assert_not_called()
+    dst.merge_to_final.assert_not_called()

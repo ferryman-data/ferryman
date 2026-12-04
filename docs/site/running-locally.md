@@ -81,7 +81,7 @@ To build a pipeline you also need databases to read from and write to. `demo-db`
 
 Some features need extra packages:
 
-- **SQL Server** needs `pyodbc` and a system ODBC driver, which a plain `uv sync` does not install. To use it locally, add `--extra azuresql` and the Microsoft driver. The extra also brings `mssql-python` and pyarrow, which the destination's bulk copy uses and which need nothing installed beside them. The Docker images have them all.
+- **SQL Server** needs `pyodbc` and a system ODBC driver, which a plain `uv sync` does not install. To use it locally, add `--extra azuresql` and the Microsoft driver. The extra also brings `mssql-python`, which the destination's bulk copy uses and which needs nothing installed beside it. The Docker images have them all.
 - **AWS cloud credentials** need botocore. Add `--extra aws`. The API and worker images have it.
-- Reading **Parquet or Delta tables in Blob Storage** needs pyarrow and deltalake. Add `--extra azureblob`. The API and worker images have them, and the dev dependencies include them for the tests.
+- Reading **Delta tables in Blob Storage** needs deltalake. Add `--extra azureblob`. The API and worker images have it, and the dev dependencies include it for the tests.
 - **Snowflake** needs its driver. Add `--extra snowflake`. The API and worker images have it, and so do the dev dependencies.

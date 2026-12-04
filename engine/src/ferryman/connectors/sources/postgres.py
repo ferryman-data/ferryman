@@ -1,5 +1,7 @@
 import json
+import os
 import select
+import threading
 import time
 import uuid
 from collections.abc import Iterator
@@ -34,9 +36,21 @@ from ferryman.connectors.pg_schemas import list_schemas, schema_access
 from ferryman.connectors.pg_server import check_server, connection_schema
 from ferryman.enums import Operation, ReadStrategy
 from ferryman.errors import PipelineConfigError
-from ferryman.records import Record
+from ferryman.records import Batch, Record
 
 _EXTRACT_ITERSIZE = 1000
+# A full read by batches hands over about this much of COPY's text at a time, always whole rows:
+# what a worker holds of the read, twice over while Arrow splits it into columns.
+_BATCH_BYTES = 8 * 1024 * 1024
+# What COPY's text format writes for a character it can't write as itself, less the backslash,
+# which goes first and comes back last (_unescaped).
+_COPY_ESCAPES = (("\\b", "\b"), ("\\f", "\f"), ("\\n", "\n"), ("\\r", "\r"), ("\\t", "\t"), ("\\v", "\v"))
+# How a server writes a value as text is its session's choice, which a database or a role may
+# have set: a date as 01/02/2024, an interval as -0-1 +2. A read by batches sets, for its
+# transaction, the forms another server reads back as the value a record carries whatever its
+# own settings. Not extra_float_digits: a record carries a float as that session wrote it, short
+# of its digits where the setting is lowered, and rows loaded before hold that.
+_SERVER_TEXT = "SET LOCAL DateStyle = 'ISO, YMD'; SET LOCAL IntervalStyle = 'postgres'; SET LOCAL bytea_output = 'hex'"
 _CDC_POLL_TIMEOUT = 1.0
 # A batch CDC run streams until it reads back the marker it wrote when it started. The
 # deadline only bounds a run whose decoding has stalled (e.g. a huge transaction on another
@@ -129,6 +143,119 @@ def _register_lossless_types(conn) -> None:
         _RANGE_OIDS + _RANGE_ARRAY_OIDS, "DR_RANGE", lambda v, cur: None if v is None else ServerText(v)
     )
     extensions.register_type(ranges, conn)
+
+
+def _copied_out(conn, statement: str) -> Iterator[bytes]:
+    # What a COPY ... TO STDOUT in text format writes, about _BATCH_BYTES at a time and always
+    # whole rows: the format writes a row's own line breaks as escapes, so a row ends at each
+    # newline and nowhere else. psycopg2 only pushes a COPY's output, so the statement runs on a
+    # thread of its own that writes into a pipe, which holds it back while the run is busy with
+    # the rows it has. Whatever the statement raised is raised here, in the reading thread, once
+    # the rows before it are handed on; the thread never outlives the read.
+    read_end, write_end = os.pipe()
+    failed: list[BaseException] = []
+
+    def run() -> None:
+        try:
+            with os.fdopen(write_end, "wb", buffering=1024 * 1024) as out, conn.cursor() as cur:
+                cur.copy_expert(statement, out)
+        except BaseException as exc:
+            failed.append(exc)
+
+    thread = threading.Thread(target=run, name="dr-copy-out", daemon=True)
+    thread.start()
+    finished = False
+    try:
+        with os.fdopen(read_end, "rb") as lines:
+            held = b""
+            while True:
+                more = lines.read(_BATCH_BYTES)
+                if not more:
+                    break
+                held += more
+                end = held.rfind(b"\n") + 1
+                if end:
+                    whole, held = held[:end], held[end:]
+                    yield whole
+        thread.join()
+        finished = True
+        if failed:
+            raise failed[0]
+        if held:
+            raise RuntimeError("the source's COPY ended inside a row")
+    finally:
+        if not finished:
+            # The read was left early (the run stopped or failed): the pipe is closed, so the
+            # statement's next write fails, and a statement still working on rows it has yet to
+            # write is canceled.
+            if thread.is_alive():
+                conn.cancel()
+            thread.join()
+
+
+def _read_as_a_list(cur, kind: int) -> bool:
+    # Whether psycopg2 hands an array of this type to a record as a list, asked of the caster it
+    # would use: an array type it has none for (uuid[]) reaches a record as the server's text,
+    # bounds and all.
+    caster = cur.connection.string_types.get(kind) or extensions.string_types.get(kind)
+    return caster is not None and isinstance(caster("{}", cur), list)
+
+
+def _as_a_record_reads(column: str) -> sql.Composed:
+    # An array of one dimension that doesn't begin at 1 ([0:1]={1,2}) reaches a record as a list
+    # (_read_as_a_list), which is written {1,2}: the rows a pipeline loaded before hold that, a key among them. A
+    # slice of the whole array is the same elements from 1. One of more dimensions with bounds
+    # of its own never reached a record (psycopg2 refuses it), so it is left as it is.
+    name = sql.Identifier(column)
+    return sql.SQL(
+        "CASE WHEN array_ndims({c}) = 1 THEN {c}[array_lower({c}, 1):array_upper({c}, 1)] ELSE {c} END"
+    ).format(c=name)
+
+
+def _unescaped(column):
+    # A column of COPY's text as the values it stands for. Only a column with a backslash in it
+    # has anything to undo. U+0000 holds each doubled backslash's place meanwhile: no value of a
+    # PostgreSQL server holds one.
+    import pyarrow.compute as pc
+
+    if not pc.any(pc.match_substring(column, "\\"), min_count=0).as_py():
+        return column
+    column = pc.replace_substring(column, "\\\\", "\x00")
+    for written, meant in _COPY_ESCAPES:
+        column = pc.replace_substring(column, written, meant)
+    return pc.replace_substring(column, "\x00", "\\")
+
+
+def _text_table(lines: bytes, columns: list[str]):
+    # Whole rows of COPY's text as a table of string columns: split at tabs, \N alone a NULL (a
+    # value that is those two characters is written \\N), and nothing else read into anything.
+    # Every option is set: left to themselves, Arrow's reader takes the words NULL and NaN for
+    # NULLs and drops an empty line, which is a row of one empty value.
+    import pyarrow as pa
+    import pyarrow.csv as pcsv
+
+    table = pcsv.read_csv(
+        pa.BufferReader(lines),
+        read_options=pcsv.ReadOptions(column_names=columns, block_size=max(len(lines), 1024) + 1),
+        parse_options=pcsv.ParseOptions(
+            delimiter="\t",
+            quote_char=False,
+            double_quote=False,
+            escape_char=False,
+            newlines_in_values=False,
+            ignore_empty_lines=False,
+        ),
+        convert_options=pcsv.ConvertOptions(
+            column_types={c: pa.string() for c in columns},
+            null_values=["\\N"],
+            strings_can_be_null=True,
+            quoted_strings_can_be_null=False,
+            true_values=[],
+            false_values=[],
+            timestamp_parsers=[],
+        ),
+    )
+    return pa.table([_unescaped(table.column(c)) for c in columns], names=columns)
 
 
 def _change_value(column: dict):
@@ -328,6 +455,41 @@ class PostgresSource(BaseSource):
             # Ended here, not at close(): left open, the read's transaction held ACCESS SHARE on
             # the source table through the whole destination merge, and an ALTER TABLE waiting
             # behind it queued every query on the table (#259).
+            try:
+                self._conn.rollback()
+            except psycopg2.Error:
+                pass
+
+    batch_text = "postgres"
+
+    def extract_batches(self, stream: str, columns: list[str]) -> Iterator[Batch]:
+        # A full read as the server's own COPY text: no value becomes a Python object, so none is
+        # parsed here and written out again. The columns are named, never `*`: the batch is read
+        # by position.
+        schema_name, table = self._locate(stream)
+        try:
+            # COPY writes in the client's encoding, which is the database's unless set.
+            if self._conn.encoding != "UTF8":
+                self._conn.set_client_encoding("UTF8")
+            with self._conn.cursor() as cur:
+                cur.execute(_SERVER_TEXT)
+                cur.execute(
+                    "SELECT a.attname, a.atttypid FROM pg_attribute a JOIN pg_type t ON t.oid = a.atttypid "
+                    "WHERE a.attrelid = %s::regclass AND a.attnum > 0 AND NOT a.attisdropped AND t.typcategory = 'A'",
+                    (sql.SQL("{}.{}").format(sql.Identifier(schema_name), sql.Identifier(table)).as_string(cur),),
+                )
+                arrays = {name for name, kind in cur.fetchall() if _read_as_a_list(cur, kind)}
+            statement = sql.SQL("COPY (SELECT {} FROM {}.{}) TO STDOUT").format(
+                sql.SQL(", ").join(_as_a_record_reads(c) if c in arrays else sql.Identifier(c) for c in columns),
+                sql.Identifier(schema_name),
+                sql.Identifier(table),
+            )
+            for lines in _copied_out(self._conn, statement.as_string(self._conn)):
+                yield Batch(stream=stream, rows=_text_table(lines, columns), extracted_at=datetime.now(timezone.utc))
+        except psycopg2.errors.DataError as exc:
+            raise _unreadable(stream, exc) from None
+        finally:
+            # As _yield_rows: the read's transaction never outlasts the read (#259).
             try:
                 self._conn.rollback()
             except psycopg2.Error:

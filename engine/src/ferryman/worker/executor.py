@@ -4,6 +4,7 @@ import logging
 import time as time_module
 import traceback
 import uuid
+from collections.abc import Iterable
 from datetime import date, datetime, time, timezone
 from decimal import Decimal
 from typing import Any, cast
@@ -137,6 +138,21 @@ def _copied(schema, columns: list[str] | None):
     )
 
 
+def _by_batches(source, destination, read: Read | None, seen: SeenKeys | None, types: Iterable[str]) -> bool:
+    # Whether a run's rows go over as batches of the source's own text (records.Batch) rather
+    # than as records: only a full read, which follows no cursor, of a source that hands its
+    # text over, into a destination that reads that text, with no key to check on the way, and
+    # only when every column lands from that text as it lands from a record (reads_column).
+    text = source.batch_text
+    return (
+        read is None
+        and seen is None
+        and isinstance(text, str)
+        and text in destination.reads_text
+        and all(destination.reads_column(kind) for kind in types)
+    )
+
+
 def _full_read(pipeline: Pipeline, read: Read | None) -> Read | None:
     # The read of a restart from the beginning: no watermark, no change position (a new
     # snapshot). A full load reads in full already. Uncapped, and without the source's own early
@@ -192,6 +208,8 @@ class _Work:
     # The columns the pipeline chose to copy (#210), None for every one, and what the
     # destination made of its table for them.
     keep: list[str] | None = None
+    # The source's columns the run stages, each with its type, in the source's order.
+    columns: dict[str, str] = dataclasses.field(default_factory=dict)
     prepared: SchemaChanges = dataclasses.field(default_factory=SchemaChanges)
     records_extracted: int = 0
     # Where a capped read, or one its source ended early, stopped; None when it read to the end.
@@ -443,6 +461,7 @@ class RunExecutor:
         # column left out keeps the values it has, and a row inserted from now on has none.
         work.keep = keep = chosen_columns(pipeline.read_config)
         copied = _copied(schema, keep)
+        work.columns = dict(copied.columns)
         source.copied_columns = list(copied.columns) if keep is not None else None
         check_column_names(destination, copied.columns)
         work.prepared = prepared = destination.prepare_staging_table(
@@ -587,6 +606,8 @@ class RunExecutor:
         source, destination, read = work.source, work.destination, work.read
         run_id, token, heartbeat = work.run_id, work.token, work.heartbeat
         cursor_column = work.cursor_column
+        if _by_batches(source, destination, read, seen, work.columns.values()):
+            return self._stage_batches(work, pipeline), None
         records_extracted = 0
         batch: list[Record] = []
         max_cursor = None
@@ -626,6 +647,20 @@ class RunExecutor:
         if seen is not None:
             seen.flush()
         return records_extracted, max_cursor
+
+    def _stage_batches(self, work: _Work, pipeline: Pipeline) -> int:
+        # A full read handed over as batches of the source's own text (_by_batches): how many rows.
+        # The claim and a stop are looked at once a batch, which a source that reads this way
+        # hands over as fast as its server writes rows.
+        rows = 0
+        for batch in work.source.extract_batches(pipeline.stream, list(work.columns)):
+            if work.heartbeat is not None and work.heartbeat.lost:
+                raise ClaimLost(work.run_id)
+            self._stop_if_shutting_down()
+            work.destination.write_batch(work.staging_table, batch)
+            rows += batch.count
+            self._set_run(work.run_id, work.token, records_extracted=rows)
+        return rows
 
     def _merge(self, work: _Work, pipeline: Pipeline) -> WriteResult:
         # The last point a stop can hand the run back; a merge already under way is

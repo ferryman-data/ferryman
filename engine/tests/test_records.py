@@ -17,3 +17,13 @@ def test_record_carries_operation():
         operation=Operation.DELETE,
     )
     assert r.operation is Operation.DELETE
+
+
+def test_a_batch_counts_its_rows():
+    import pyarrow as pa
+
+    from ferryman.records import Batch
+
+    batch = Batch("users", pa.table({"id": ["1", "2", None]}), datetime.now(timezone.utc))
+
+    assert batch.count == 3

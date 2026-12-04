@@ -276,6 +276,23 @@ def test_merge_inserts_updates_and_keeps_the_newest_row_of_a_batch(cfg):
     assert (result.records_inserted, result.records_updated, result.records_skipped) == (1, 1, 1)
 
 
+def test_the_latest_rows_are_indexed_by_the_key_before_the_final_table_is_written(cfg, monkeypatch):
+    # Without it a first load's insert was planned against a heap with no statistics on its key.
+    ran = []
+    run = AzureSqlDestination._run
+
+    def recording(self, sql, *params):
+        ran.append(sql)
+        return run(self, sql, *params)
+
+    monkeypatch.setattr(AzureSqlDestination, "_run", recording)
+    _load(cfg, [_rec({"id": 1, "name": "Ada"})])
+    index = next(i for i, sql in enumerate(ran) if sql.startswith("CREATE UNIQUE INDEX dr_latest_key ON #dr_latest"))
+    assert ran[index].endswith("([id])")
+    assert all("#dr_latest" not in sql or sql.startswith(("DROP TABLE IF EXISTS", "SELECT")) for sql in ran[:index])
+    assert any(sql.startswith("INSERT INTO") for sql in ran[index:])
+
+
 def _stamp(cfg, rid=1):
     # As text, in UTC: pyodbc has no type for datetimeoffset, and ISO text sorts as its time does.
     return _sql(
