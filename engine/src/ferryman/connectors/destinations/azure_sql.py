@@ -1,11 +1,12 @@
 import hashlib
-import itertools
 import json
 import logging
 import re
 import threading
 import uuid
+from collections import defaultdict
 from collections.abc import Iterator, Mapping
+from dataclasses import dataclass
 from datetime import date, datetime, time
 from decimal import Decimal
 from typing import Any
@@ -281,6 +282,18 @@ def _unique_index_name(table: str) -> str:
 
 # How a SQL step's text reads a parameter (#582): the session context key run_sql set, as its
 # type. SESSION_CONTEXT answers a sql_variant, which converts only through its own type first.
+# A staging statement's rows, as JSON text, end at about this many characters: one parameter of
+# a few megabytes whatever the batch holds, so a batch of wide rows is several statements.
+_STAGE_CHARS = 4 * 1024 * 1024
+
+
+@dataclass
+class _Stage:
+    # None until read from the table: an instance that didn't make it (prepare_staging_table).
+    columns: list[str] | None = None
+    seq: int = 0
+
+
 _PARAMETER_TYPES = {
     ParameterType.TEXT: "nvarchar(4000)",
     ParameterType.INTEGER: "bigint",
@@ -361,6 +374,8 @@ class AzureSqlDestination(WarehouseDestination):
         # Per staging table, the final table's time columns and the fractional digits each keeps
         # (prepare_staging_table): write_staging cuts a value to them, as CONVERT would round it.
         self._digits: dict[str, dict[str, int]] = {}
+        # Per staging table, its business columns and how many rows this run has staged in it.
+        self._stages: defaultdict[str, _Stage] = defaultdict(_Stage)
 
     _quote = staticmethod(_qi)
 
@@ -615,10 +630,13 @@ class AzureSqlDestination(WarehouseDestination):
                 "_dr_operation nvarchar(10) NULL",
                 # The columns an event did not carry, as a JSON array; NULL when it is complete.
                 "_dr_absent nvarchar(max) NULL",
-                "_dr_seq bigint IDENTITY(1,1) NOT NULL",
+                # The order the rows were staged in, counted here (write_staging): the newest row of
+                # a key is the one staged last.
+                "_dr_seq bigint NOT NULL",
             ]
             self._run(f"DROP TABLE IF EXISTS {self._staging(staging_table)}")
             self._run(f"CREATE TABLE {self._staging(staging_table)} ({', '.join(staging_defs)})")
+            self._stages[staging_table] = _Stage(columns=list(current_schema.columns))
 
             existing = self._columns(schema, table)
             if not existing:
@@ -1037,37 +1055,54 @@ class AzureSqlDestination(WarehouseDestination):
         }
 
     def write_staging(self, staging_table: str, records: Iterator[Record]) -> None:
-        records = iter(records)
-        first = next(records, None)
-        if first is None:
-            return
-        pyodbc = self._pyodbc()
-        data_cols = [c for c in self._columns(self._schema, staging_table) if not c.startswith("_dr_")]
-        all_cols = data_cols + ["_dr_extracted_at", "_dr_operation", "_dr_absent"]
-        rows = []
+        # Rows go as one JSON document a statement, which the server reads into the staging
+        # table (OPENJSON): one round trip for as many rows as _STAGE_CHARS holds, where a
+        # parameter array got slower the more rows it held. Every value is text or null, as the
+        # staging columns are, and each row carries its own _dr_seq.
+        stage = self._stages[staging_table]
+        if stage.columns is None:
+            stage.columns = [c for c in self._columns(self._schema, staging_table) if not c.startswith("_dr_")]
+        data_cols = stage.columns
         digits = self._digits.get(staging_table, {})
-        for r in itertools.chain([first], records):
-            row = [_text(r.data.get(c), digits.get(c, 6)) for c in data_cols]
-            row.append(_text(r.extracted_at))
-            row.append(r.operation.value if r.operation is not None else None)
-            absent = [c for c in data_cols if c not in r.data]
-            row.append(json.dumps(absent) if absent else None)
-            rows.append(row)
-        cur = self._cursor()
+        rows: list[str] = []
+        held = 0
         try:
-            cur.fast_executemany = True
-            # Every parameter is unbounded text: pyodbc would otherwise size each from the first
-            # row, and cut or refuse a longer value later.
-            cur.setinputsizes([(pyodbc.SQL_WVARCHAR, 0, 0)] * len(all_cols))
-            cur.executemany(
-                f"INSERT INTO {self._staging(staging_table)} ({', '.join(_qi(c) for c in all_cols)}) "
-                f"VALUES ({', '.join('?' * len(all_cols))})",
-                rows,
-            )
+            for r in records:
+                stage.seq += 1
+                row: list[str | int | None] = [_text(r.data.get(c), digits.get(c, 6)) for c in data_cols]
+                row.append(_text(r.extracted_at))
+                row.append(r.operation.value if r.operation is not None else None)
+                absent = [c for c in data_cols if c not in r.data]
+                row.append(json.dumps(absent) if absent else None)
+                row.append(stage.seq)
+                line = json.dumps(row, ensure_ascii=False, separators=(",", ":"))
+                rows.append(line)
+                held += len(line)
+                if held >= _STAGE_CHARS:
+                    self._stage_rows(staging_table, data_cols, rows)
+                    rows, held = [], 0
+            if rows:
+                self._stage_rows(staging_table, data_cols, rows)
             self._conn.commit()
         except BaseException:
             self._conn.rollback()
             raise
+
+    def _stage_rows(self, staging_table: str, data_cols: list[str], rows: list[str]) -> None:
+        pyodbc = self._pyodbc()
+        columns = [*data_cols, "_dr_extracted_at", "_dr_operation", "_dr_absent"]
+        names = ", ".join(_qi(c) for c in columns)
+        # By position, never by name: a column's name is the source's, and a path would have to quote it.
+        shape = ", ".join(f"{_qi(c)} nvarchar(max) '$[{i}]'" for i, c in enumerate(columns))
+        cur = self._cursor()
+        try:
+            # Unbounded text, said outright: pyodbc would size the parameter from its value.
+            cur.setinputsizes([(pyodbc.SQL_WVARCHAR, 0, 0)])
+            cur.execute(
+                f"INSERT INTO {self._staging(staging_table)} ({names}, _dr_seq) SELECT {names}, _dr_seq "
+                f"FROM OPENJSON(?) WITH ({shape}, _dr_seq bigint '$[{len(columns)}]')",
+                "[" + ",".join(rows) + "]",
+            )
         finally:
             cur.close()
 
