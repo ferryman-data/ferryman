@@ -36,8 +36,13 @@ def _last_tick_at(process: Process, state: dict) -> str | None:
     return iso(aware(process.last_seen_at) - timedelta(seconds=ago))
 
 
-def _pipeline_work(db: Session, tenant_id: uuid.UUID, workers: list[str]) -> dict[str, list[dict]]:
-    work: dict[str, list[dict]] = {}
+# A run a worker holds, with who holds it: the claiming process's row when the claim kept one, and
+# the worker's name.
+Held = tuple[uuid.UUID | None, str, dict]
+
+
+def _pipeline_work(db: Session, tenant_id: uuid.UUID, workers: list[str]) -> list[Held]:
+    work: list[Held] = []
     if not workers:
         return work
     rows = db.execute(
@@ -51,25 +56,29 @@ def _pipeline_work(db: Session, tenant_id: uuid.UUID, workers: list[str]) -> dic
         .order_by(PipelineRun.queued_at.asc())
     )
     for run, name in rows:
-        work.setdefault(run.worker_id, []).append(
-            {
-                "kind": "pipeline",
-                "run_id": str(run.id),
-                "status": run.status.value,
-                "since": iso(aware(run.started_at)),
-                "pipeline_id": str(run.pipeline_id),
-                "pipeline_name": name,
-                "job_id": None,
-                "job_name": None,
-                "job_run_id": str(run.job_run_id) if run.job_run_id else None,
-                "step_name": None,
-            }
+        work.append(
+            (
+                run.process_id,
+                run.worker_id,
+                {
+                    "kind": "pipeline",
+                    "run_id": str(run.id),
+                    "status": run.status.value,
+                    "since": iso(aware(run.started_at)),
+                    "pipeline_id": str(run.pipeline_id),
+                    "pipeline_name": name,
+                    "job_id": None,
+                    "job_name": None,
+                    "job_run_id": str(run.job_run_id) if run.job_run_id else None,
+                    "step_name": None,
+                },
+            )
         )
     return work
 
 
-def _sql_work(db: Session, tenant_id: uuid.UUID, workers: list[str]) -> dict[str, list[dict]]:
-    work: dict[str, list[dict]] = {}
+def _sql_work(db: Session, tenant_id: uuid.UUID, workers: list[str]) -> list[Held]:
+    work: list[Held] = []
     if not workers:
         return work
     rows = db.execute(
@@ -85,19 +94,23 @@ def _sql_work(db: Session, tenant_id: uuid.UUID, workers: list[str]) -> dict[str
     )
     for run, steps, job_id, job_name in rows:
         step = steps[run.position] if steps and run.position < len(steps) else {}
-        work.setdefault(run.worker_id, []).append(
-            {
-                "kind": "sql_step",
-                "run_id": str(run.id),
-                "status": run.status.value,
-                "since": iso(aware(run.started_at)),
-                "pipeline_id": None,
-                "pipeline_name": None,
-                "job_id": str(job_id),
-                "job_name": job_name,
-                "job_run_id": str(run.job_run_id),
-                "step_name": step.get("name"),
-            }
+        work.append(
+            (
+                run.process_id,
+                run.worker_id,
+                {
+                    "kind": "sql_step",
+                    "run_id": str(run.id),
+                    "status": run.status.value,
+                    "since": iso(aware(run.started_at)),
+                    "pipeline_id": None,
+                    "pipeline_name": None,
+                    "job_id": str(job_id),
+                    "job_name": job_name,
+                    "job_run_id": str(run.job_run_id),
+                    "step_name": step.get("name"),
+                },
+            )
         )
     return work
 
@@ -142,10 +155,11 @@ def _queue(db: Session, tenant_id: uuid.UUID, now: datetime) -> dict:
 
 
 def _holders(processes: list[Process], cutoff: datetime) -> set[uuid.UUID]:
-    # A run names its worker by `worker_id`, which a restarted worker keeps and two workers on one
-    # host share, so a name can have several rows. Its work is shown on the rows that respond, or
-    # with none on the row seen last: never on the row a restart left behind beside its successor.
-    # Two live workers under one name both show it: which of them holds a run isn't recorded.
+    # For a run whose claim names no row here (made before claims kept one, or by a worker whose
+    # row is gone): it names its worker by `worker_id`, which a restarted worker keeps and two
+    # workers on one host share, so a name can have several rows. Its work is shown on the rows
+    # that respond, or with none on the row seen last: never on the row a restart left behind
+    # beside its successor.
     by_name: dict[str, list[Process]] = {}
     for process in processes:
         if process.role == ProcessRole.WORKER:
@@ -166,9 +180,17 @@ def list_processes(db: Session, tenant_id: uuid.UUID) -> dict:
     found = db.scalars(sa.select(Process).order_by(Process.role.asc(), Process.name.asc(), Process.started_at.asc()))
     processes = list(found)
     workers = sorted({p.name for p in processes if p.role == ProcessRole.WORKER})
-    pipeline_work = _pipeline_work(db, tenant_id, workers)
-    sql_work = _sql_work(db, tenant_id, workers)
     holders = _holders(processes, cutoff)
+    # A run is its claiming process's, which two workers under one name don't share; only one
+    # whose claim names no row listed here falls back to the name.
+    rows = {p.id for p in processes}
+    by_process: dict[uuid.UUID, list[dict]] = {}
+    by_name: dict[str, list[dict]] = {}
+    for process_id, name, item in _pipeline_work(db, tenant_id, workers) + _sql_work(db, tenant_id, workers):
+        if process_id is not None and process_id in rows:
+            by_process.setdefault(process_id, []).append(item)
+        else:
+            by_name.setdefault(name, []).append(item)
     out = []
     for process in processes:
         is_worker = process.role == ProcessRole.WORKER
@@ -187,9 +209,8 @@ def list_processes(db: Session, tenant_id: uuid.UUID) -> dict:
                 "last_tick_at": None if is_worker else _last_tick_at(process, state),
                 "tick_seconds": None if is_worker else state.get("tick_seconds"),
                 "tick_errors": None if is_worker else state.get("tick_errors"),
-                "work": pipeline_work.get(process.name, []) + sql_work.get(process.name, [])
-                if process.id in holders
-                else [],
+                "work": by_process.get(process.id, [])
+                + (by_name.get(process.name, []) if process.id in holders else []),
             }
         )
     return {

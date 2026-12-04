@@ -71,6 +71,7 @@ def _run(settings: Settings) -> None:
             progress=progress,
             run_timeout_seconds=settings.run_timeout_seconds,
         )
+        beat = ProcessBeat(engine, ProcessRole.WORKER, settings.worker_id, settings.worker_heartbeat_seconds)
         worker = BatchWorker(
             session=session,
             executor=executor,
@@ -79,8 +80,8 @@ def _run(settings: Settings) -> None:
             shutdown_flag=shutdown,
             progress=progress,
             sql_executor=sql_executor,
+            process_id=beat.id,
         )
-        beat = ProcessBeat(engine, ProcessRole.WORKER, settings.worker_id, settings.worker_heartbeat_seconds)
         beat.start()
         log.info("Worker started. worker_id=%s", settings.worker_id)
         worker.run()

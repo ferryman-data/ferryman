@@ -49,7 +49,9 @@ def _held() -> sa.ColumnElement[bool]:
     return sa.exists().where(Connection.id == SqlStepRun.connection_id, Connection.status != ConnectionStatus.ACTIVE)
 
 
-def claim_next(session: Session, worker_id: str) -> tuple[uuid.UUID, uuid.UUID] | None:
+def claim_next(
+    session: Session, worker_id: str, process_id: uuid.UUID | None = None
+) -> tuple[uuid.UUID, uuid.UUID] | None:
     # The oldest queued step that is due, in a transaction of its own: its id and the token it
     # runs under. A status-guarded UPDATE, so two workers never take one step.
     now = datetime.now(timezone.utc)
@@ -65,7 +67,14 @@ def claim_next(session: Session, worker_id: str) -> tuple[uuid.UUID, uuid.UUID] 
         claimed = session.execute(
             sa.update(SqlStepRun)
             .where(SqlStepRun.id == run_id, SqlStepRun.status == RunStatus.QUEUED, ~_held())
-            .values(status=RunStatus.RUNNING, worker_id=worker_id, claim_token=token, heartbeat_at=now, started_at=now)
+            .values(
+                status=RunStatus.RUNNING,
+                worker_id=worker_id,
+                process_id=process_id,
+                claim_token=token,
+                heartbeat_at=now,
+                started_at=now,
+            )
             .execution_options(synchronize_session=False)
         )
         session.commit()

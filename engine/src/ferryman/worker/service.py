@@ -38,6 +38,7 @@ class BatchWorker:
         shutdown_flag: ShutdownFlag,
         progress: Progress | None = None,
         sql_executor: SqlStepExecutor | None = None,
+        process_id: uuid.UUID | None = None,
     ) -> None:
         self._session = session
         self._executor = executor
@@ -45,6 +46,8 @@ class BatchWorker:
         self._sql_executor = sql_executor
         self._sql_first = False
         self._worker_id = worker_id
+        # This worker's row in `processes`, kept on each claim. None: it reports no row.
+        self._process_id = process_id
         self._poll_interval = poll_interval_seconds
         self._shutdown = shutdown_flag
         self._progress = progress
@@ -80,7 +83,7 @@ class BatchWorker:
     def _run_sql_step(self) -> bool:
         if self._sql_executor is None:
             return False
-        claimed = claim_next(self._session, self._worker_id)
+        claimed = claim_next(self._session, self._worker_id, self._process_id)
         if claimed is None:
             return False
         with BUSY.track_inprogress():
@@ -124,7 +127,12 @@ class BatchWorker:
                 # Its connections active as this statement sees them: a pause that commits after
                 # it finds a run that started just before, and that run finishes.
                 .where(PipelineRun.id == run_id, PipelineRun.status == RunStatus.QUEUED, ~run_is_held())
-                .values(status=RunStatus.CLAIMED, worker_id=self._worker_id, claim_token=token)
+                .values(
+                    status=RunStatus.CLAIMED,
+                    worker_id=self._worker_id,
+                    process_id=self._process_id,
+                    claim_token=token,
+                )
             )
             if rows_changed(result) != 1:
                 self._session.rollback()

@@ -75,11 +75,15 @@ def test_a_claim_takes_the_oldest_due_step_under_a_fresh_token(session, tenant, 
     waiting = _queued(session, tenant, dest_config, scheduled_for=datetime.now(timezone.utc) + timedelta(hours=1))
     due = _queued(session, tenant, dest_config)
 
-    run_id, token = claim_next(session, "w1")
+    process_id = uuid.uuid4()
+
+    run_id, token = claim_next(session, "w1", process_id)
 
     session.refresh(due)
     assert run_id == due.id
     assert (due.status, due.claim_token, due.worker_id) == (RunStatus.RUNNING, token, "w1")
+    # The claiming worker's own row, which tells it from another started under the same name.
+    assert due.process_id == process_id
     assert due.heartbeat_at is not None and due.started_at is not None
     # The retry still waiting out its backoff is nobody's yet.
     assert claim_next(session, "w2") is None

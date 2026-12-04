@@ -80,6 +80,19 @@ def test_worker_claims_queued_run(session, tenant):
     assert claim.worker_id == "batch-worker-0"
     executor.execute.assert_called_once()
     assert executor.execute.call_args.args[0] == run.id
+
+
+def test_a_claim_keeps_the_row_of_the_process_that_made_it(session, tenant):
+    # Two workers started with one worker id are told apart by it on the Processes page.
+    pipeline, run = _seed_queued_run(session, tenant)
+    process_id = uuid.uuid4()
+    worker = BatchWorker(session, MagicMock(), "batch-worker-0", 0, ShutdownFlag(), process_id=process_id)
+
+    worker.run_once()
+
+    session.expire_all()
+    held = session.get(PipelineRun, run.id)
+    assert (held.worker_id, held.process_id) == ("batch-worker-0", process_id)
     session.refresh(run)
     assert run.status == RunStatus.CLAIMED
     assert run.worker_id == "batch-worker-0"
