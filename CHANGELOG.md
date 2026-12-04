@@ -1,5 +1,43 @@
 # Changelog
 
+## [0.63.0](https://github.com/ferryman-data/ferryman/compare/v0.62.0...v0.63.0) (2026-12-04)
+
+
+### ⚠ BREAKING CHANGES
+
+* migration 0059 adds `process_id` to pipeline_runs and sql_step_runs. Run `alembic upgrade head` before starting this version.
+* migration 0058 rewrites existing audit events (data only). Run `alembic upgrade head` before starting this version.
+* migration 0057 adds the processes table: run `alembic upgrade head`. A custom role sees the Processes page only once it is given processes:view.
+
+### Features
+
+* a Helm chart for Kubernetes, published with each release ([fadcdd7](https://github.com/ferryman-data/ferryman/commit/fadcdd7e55317736bb7e8e9e2bda42d0e8475e61)), closes [#427](https://github.com/ferryman-data/ferryman/issues/427)
+* a Processes page for the scheduler and the workers ([83d26b3](https://github.com/ferryman-data/ferryman/commit/83d26b3ea6ce8812bec957639772d816358193b1))
+* cap a Cosmos DB change feed read by documents per run ([24269ab](https://github.com/ferryman-data/ferryman/commit/24269abb323d3415d5177abc755961c047fa6edf))
+* name runs in the audit log and filter it by a target's name ([e089ccd](https://github.com/ferryman-data/ferryman/commit/e089ccd063e0fce1e9ae68c604e41712ed897ff1))
+* the Processes page shows each process's memory and CPU ([d56f2de](https://github.com/ferryman-data/ferryman/commit/d56f2deb2b68a44dce3c2b9aefc5e164a3e2cff8))
+
+
+### Bug fixes
+
+* don't offer Rows per run for a source that can't be capped ([37ceb6a](https://github.com/ferryman-data/ferryman/commit/37ceb6a90aca4d96ffa33f2e8eb9dc566f98c4bc))
+* say that a file limit is taken off by setting 0 ([397f793](https://github.com/ferryman-data/ferryman/commit/397f793e027765f8c6fa11d4e71d0153611fc4e2))
+* show a run only on the worker that claimed it when two share a worker id ([cb3be7e](https://github.com/ferryman-data/ferryman/commit/cb3be7e7080e3dd4d458cb7243fcc4acc02007c6))
+
+
+### Performance
+
+* stage 20,000 rows a batch by default ([695ffb6](https://github.com/ferryman-data/ferryman/commit/695ffb6fd36a3f94513db0ac582246231f26576d))
+* stage SQL Server rows as one JSON statement a batch ([a24de19](https://github.com/ferryman-data/ferryman/commit/a24de19dd456322960174f2496f50144673a0120))
+* stage SQL Server rows by bulk copy ([dd350e2](https://github.com/ferryman-data/ferryman/commit/dd350e28c28404aae34da4db49c3a085d59f4b67))
+
+
+### Design
+
+* a larger up or down badge on the Processes page ([2f059a3](https://github.com/ferryman-data/ferryman/commit/2f059a37496c9650ea5b99abd0c7146b699a2df5))
+* the Processes page says up or down with an arrow ([f991a3c](https://github.com/ferryman-data/ferryman/commit/f991a3c9fd599bf6035a1838f5d2ce35659f044a))
+* the Processes page's up or down badge sits before the name ([290903b](https://github.com/ferryman-data/ferryman/commit/290903b75c0575db2a20964771f3e84337b9c9a7))
+
 ## [0.62.0](https://github.com/ferryman-data/ferryman/compare/v0.61.1...v0.62.0) (2026-12-03)
 
 
