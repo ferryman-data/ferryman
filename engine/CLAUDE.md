@@ -455,6 +455,7 @@ SNOWFLAKE_TEST_ACCOUNT=orgname-accountname SNOWFLAKE_TEST_PRIVATE_KEY_B64=... \
 - Record totals (`api/runs.py:_stats`) count successful runs only, summed by the server.
 - `GET /runs/{run_id}` returns a run as the lists do (`api/runs._serialize_page`): change one shape, change both.
 - `scripts/seed.py` has no default credentials and passes `role` explicitly. The member is optional: both of its variables or neither.
+- `scripts/benchmark.py` (why: `docs/decisions/testing-ci-branching.md`) times real runs and compares what landed with the source, read with the drivers, never a connector. Its table (`row`, `COLUMNS`) is the one `docs/site/benchmark.md`'s results were measured on: change it only with new results there. It works only in its own two namespaces, and drops only its own three tables there, never with `CASCADE`, and stops when either holds any other table.
 
 ## API (why: `docs/decisions/api.md`)
 

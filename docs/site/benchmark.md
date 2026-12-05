@@ -1,0 +1,129 @@
+# Benchmark
+
+How fast Ferryman copies a table, and whether what lands is what the source holds. One script in the repository makes a fixed table, copies it through Ferryman, times each run, and then compares every row and every value in the destination with the source. You can run it yourself, on containers it starts or on servers of your own.
+
+The numbers on this page come from that script. They say how one machine did, so read them next to [the machine](#the-machine-and-versions) they were measured on.
+
+## What it measures
+
+Each benchmark copies one table, `orders`, from a source to a destination five times:
+
+| Run | Pipeline | What it reads |
+|---|---|---|
+| Full load into an empty table | `FULL_LOAD`, `MERGE` | Every row. The destination table doesn't exist yet. |
+| Full load again, nothing changed | the same | Every row again. Every one is already in the destination, so the merge writes none. |
+| Incremental, first run | `INCREMENTAL` on `updated_at`, `MERGE`, into a second table | Every row, since it has no watermark yet. |
+| Incremental, 2% changed | the same | Only the rows past its watermark, after 1% of the source's rows were updated and another 1% added. |
+| Full load, 2% changed | the first pipeline | Every row, of which 2% are new or changed. |
+
+A run's time is the whole run, as a worker executes it: connect to both databases, read the source's columns, prepare the destination table, read, stage, merge and record the result. Rows a second is the rows the run read over that time.
+
+The runs go through the engine's own run code and the same connectors a deployment uses, one run at a time. The script doesn't start the API, the scheduler or a worker process, and it keeps the run records in a SQLite file where a deployment has its control-plane PostgreSQL. A run's time therefore leaves out the wait in the queue, which is up to a worker's poll interval (five seconds unless you change it), and the worker's heartbeat.
+
+## The table
+
+`orders` has 14 columns, the kinds a business table usually holds:
+
+| Column | PostgreSQL | SQL Server | MySQL |
+|---|---|---|---|
+| `id` (the key) | `bigint` | `bigint` | `bigint` |
+| `customer_id` | `integer` | `int` | `int` |
+| `status` | `varchar(16)` | `nvarchar(16)` | `varchar(16)` |
+| `email` | `varchar(120)` | `nvarchar(120)` | `varchar(120)` |
+| `customer_name` | `text` | `nvarchar(200)` | `varchar(200)` |
+| `amount` | `numeric(12,2)` | `decimal(12,2)` | `decimal(12,2)` |
+| `quantity` | `integer` | `int` | `int` |
+| `discount` | `double precision` | `float` | `double` |
+| `is_gift` | `boolean` | `bit` | `tinyint(1)` |
+| `created_at` | `timestamptz` | `datetimeoffset(6)` | `timestamp(6)` |
+| `updated_at` (indexed) | `timestamp` | `datetime2(6)` | `datetime(6)` |
+| `ship_date` | `date` | `date` | `date` |
+| `reference` | `uuid` | `uniqueidentifier` | `char(36)` |
+| `note` | `text` | `nvarchar(max)` | `text` |
+
+Every value is worked out from the row's `id` by arithmetic, with nothing random, so the table is the same on every machine and on every source. A row is about 250 characters as text.
+
+The values are chosen to catch a careless copy. A quarter of the notes are `NULL`, and so are some discounts and ship dates. Other notes are an empty text, the text `NULL`, text with quotes, commas, tabs, line breaks and backslashes, and text with a space at each end. Names and notes hold accented letters, Chinese characters and an emoji. Amounts are negative in places, discounts are floating-point numbers with 16 or 17 significant digits, and both times carry microseconds.
+
+## The check
+
+After the five runs, the script reads the source table and each of the two destination tables in key order and compares them row by row and value by value. It reads them with the databases' own drivers (psycopg2, pyodbc and PyMySQL), not with Ferryman's connectors, so a mistake in how Ferryman reads a value can't hide itself.
+
+Values are compared as what they are, whatever type each database holds them in. A time with a zone is compared as an instant, a number by its value, text character for character, and `NULL` only equals `NULL`. A float must be the same float to the last bit.
+
+The check counts rows the destination lacks, rows it has that the source doesn't, and rows with any value different. It names the first few and the columns that differ. The script exits with an error unless all three counts are zero for both tables. It also prints a fingerprint of the source's rows (a SHA-256 over them), so two people can tell that they measured the same data.
+
+## Results
+
+Each cell is the rows a second and, under it, the run's whole time. The incremental run that reads 2% of the table shows only its time, since most of it is the run's fixed cost. Peak memory is the most memory the script's process held during the runs.
+
+**In every benchmark below, both destination tables matched the source: no row missing, none unexpected, none different.**
+
+### 1,000,000 rows
+
+| Source and<br>destination | Full load,<br>empty table | Full load,<br>nothing changed | Incremental,<br>first run | Incremental,<br>2% changed | Full load,<br>2% changed | Peak<br>memory |
+|---|---:|---:|---:|---:|---:|---:|
+| PostgreSQL to<br>PostgreSQL | 89,270<br>11.2&nbsp;s | 98,405<br>10.2&nbsp;s | 89,563<br>11.2&nbsp;s | 0.8&nbsp;s | 92,656<br>10.9&nbsp;s | 371&nbsp;MB |
+| PostgreSQL to<br>SQL Server | 31,063<br>32.2&nbsp;s | 27,536<br>36.3&nbsp;s | 31,672<br>31.6&nbsp;s | 3.0&nbsp;s | 26,930<br>37.5&nbsp;s | 235&nbsp;MB |
+| SQL Server to<br>PostgreSQL | 35,532<br>28.1&nbsp;s | 39,839<br>25.1&nbsp;s | 35,484<br>28.2&nbsp;s | 1.0&nbsp;s | 36,733<br>27.5&nbsp;s | 134&nbsp;MB |
+| SQL Server to<br>SQL Server | 29,197<br>34.2&nbsp;s | 26,741<br>37.4&nbsp;s | 30,379<br>32.9&nbsp;s | 2.8&nbsp;s | 27,096<br>37.3&nbsp;s | 235&nbsp;MB |
+| MySQL to<br>PostgreSQL | 29,586<br>33.8&nbsp;s | 29,316<br>34.1&nbsp;s | 28,459<br>35.1&nbsp;s | 1.5&nbsp;s | 30,394<br>33.2&nbsp;s | 131&nbsp;MB |
+| MySQL to<br>SQL Server | 24,060<br>41.6&nbsp;s | 22,130<br>45.2&nbsp;s | 25,872<br>38.6&nbsp;s | 3.3&nbsp;s | 23,053<br>43.8&nbsp;s | 229&nbsp;MB |
+
+### 10,000,000 rows
+
+| Source and<br>destination | Full load,<br>empty table | Full load,<br>nothing changed | Incremental,<br>first run | Incremental,<br>2% changed | Full load,<br>2% changed | Peak<br>memory |
+|---|---:|---:|---:|---:|---:|---:|
+| PostgreSQL to<br>PostgreSQL | 90,208<br>110.9&nbsp;s | 96,166<br>104.0&nbsp;s | 90,565<br>110.4&nbsp;s | 8.0&nbsp;s | 87,665<br>115.2&nbsp;s | 372&nbsp;MB |
+| PostgreSQL to<br>SQL Server | 32,538<br>307.3&nbsp;s | 30,328<br>329.7&nbsp;s | 35,964<br>278.1&nbsp;s | 31.5&nbsp;s | 29,682<br>340.3&nbsp;s | 276&nbsp;MB |
+| SQL Server to<br>PostgreSQL | 38,831<br>257.5&nbsp;s | 41,816<br>239.1&nbsp;s | 39,705<br>251.8&nbsp;s | 12.2&nbsp;s | 40,750<br>247.8&nbsp;s | 136&nbsp;MB |
+
+In these full loads, reading the source and staging its rows took between 64% and 93% of the time, and the merge took the rest. The result file the script writes has both times for every run.
+
+## The machine and versions
+
+Measured on 2026-12-05 at commit `e7e385b`, with Python 3.12.3.
+
+- One virtual machine: 4 cores of an Intel Xeon at 2.3 GHz, 16 GB of memory, Linux 6.18.
+- The script, the source server and the destination server all ran on that machine and shared its cores and its disk. Each server ran in a Docker container with its image's default settings, with nothing tuned.
+- PostgreSQL 16.16 (`postgres:16-alpine`), SQL Server 2022 CU27 (`mcr.microsoft.com/mssql/server:2022-latest`), MySQL 8.4.13 (`mysql:8.4`).
+- Ferryman's settings were its defaults, with a batch of 20,000 rows.
+
+What this leaves out matters as much as the numbers:
+
+- **No network.** Every connection was on one machine. Against a server in another network, round trips and bandwidth decide more of the time than anything measured here.
+- **Shared cores.** Ferryman and both databases competed for four cores. On servers of their own, each has more.
+- **One run at a time.** A deployment with several workers runs several pipelines at once. These are the times of one.
+- **One table shape.** Wider rows, large text or binary values, and tables with many indexes on the destination all load slower by the row.
+- **Not measured:** change data capture, SQL Server's change tracking, files and Delta tables, Cosmos DB, and the Snowflake and Delta destinations.
+
+## Run it yourself
+
+You need the repository, [uv](https://docs.astral.sh/uv/) and Docker. A SQL Server source or destination also needs Microsoft's ODBC Driver 18 on the machine.
+
+```bash
+cd engine
+uv sync --all-extras
+uv run python scripts/benchmark.py --source postgres --destination postgres --rows 1000000
+```
+
+`--source` is `postgres`, `sqlserver` or `mysql`, and `--destination` is `postgres` or `sqlserver`. `--rows` defaults to one million. `--output results.json` also writes everything it measured to a file: every run's times and counts, the check's counts, the machine and the servers' versions.
+
+The script starts a container for each side, makes the table, runs the five loads, compares, prints its results and removes the containers. On the machine above, one million rows from PostgreSQL to PostgreSQL took about two minutes in all and ten million about eighteen. Ten million rows need several gigabytes of free disk: the source table and two copies of it.
+
+### On servers of your own
+
+To measure your own servers, with your network between them, give the script their connection settings in place of a container:
+
+```bash
+uv run python scripts/benchmark.py --source postgres --destination sqlserver \
+  --source-settings source.json --destination-settings destination.json
+```
+
+Each file holds the settings its connection takes in Ferryman, the ones [Connectors](./connectors.md) lists. For PostgreSQL:
+
+```json
+{ "host": "db.example.com", "port": 5432, "dbname": "analytics", "user": "ferryman", "password": "…", "sslmode": "require" }
+```
+
+The script works only in a namespace of its own on each side: the schema `ferryman_bench_src` on the source (on MySQL, a database of that name) and the schema `ferryman_bench_dst` on the destination. It makes them where they are missing, and each time it runs it drops its own three tables there (`orders`, `orders_full` and `orders_incremental`), and nothing that depends on them: a view of yours over one of them stops the script. It stops before it runs anything if either namespace holds any other table, and touches nothing else. The user needs the right to create them. Don't point it at a server where those names hold something of yours.
