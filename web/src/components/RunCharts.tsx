@@ -385,10 +385,11 @@ function rateDot(r: number, runs: Runs) {
 }
 
 // `history` reaches further back than the runs charted, so the oldest run charted has runs before
-// it to be compared with.
+// it to be compared with. The points are the runs charted, by id: `history` may hold a newer run
+// that finished after `runs` was asked for.
 export function ThroughputChart({ runs, history }: { runs: Run[]; history: Run[] }) {
-  const all = rated(history)
-  const shown = all.slice(-runs.length)
+  const charted = new Set(runs.map((r) => r.id))
+  const shown = rated(history).filter((p) => charted.has(p.id))
   const byId: Runs = new Map(shown.map((p) => [p.id, p]))
   const of = (p: Point) => byId.get(p.id) as Rated
   const points: Point[] = shown.map((p) => ({
