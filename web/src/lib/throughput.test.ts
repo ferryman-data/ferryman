@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Run } from '../api/client'
-import { comparedText, rated, slowdown, slowdownText, throughputNote } from './throughput'
+import { comparedText, rated, slowdown, slowdownText, throughputNote, withRated } from './throughput'
 
 // A successful run that started `hour` hours into a day, read `rows` rows and worked for
 // `extract` then `merge` seconds.
@@ -73,6 +73,34 @@ describe('rated', () => {
     expect(at(12)).toBe(false)
     expect(at(13)).toBe(true)
     expect(at(1)).toBe(false)
+  })
+})
+
+describe('withRated', () => {
+  it('gives a run among empty ones the trend of rated runs from before the runs shown', () => {
+    // Six runs that read nothing since the last rated one, and five rated runs before any shown.
+    const empty = [7, 8, 9, 10, 11, 12].map((h) => run(h, 0, 6, 4))
+    const shown = newestFirst([run(6, 100_000, 6, 4), ...empty, run(13, 100_000, 6, 4)])
+    const earlier = newestFirst(steady(5))
+    expect(rated(shown).at(-1)?.typical).toBeNull()
+
+    const all = withRated(shown, [shown[0], shown.at(-1) as Run, ...earlier])
+
+    expect(all.map((r) => r.id)).toEqual([13, 12, 11, 10, 9, 8, 7, 6, 4, 3, 2, 1, 0].map((h) => `r${h}`))
+    const points = rated(all)
+    expect(points.at(-1)).toMatchObject({ id: 'r13', typical: 10_000, baseline: 6 })
+    // The newest of the answer are the runs shown, which a chart cuts it back to.
+    expect(points.slice(-shown.length).map((p) => p.id)).toEqual(newestFirst(shown).map((r) => r.id))
+  })
+
+  it('is the runs shown when no rated run answered', () => {
+    const shown = newestFirst(steady(3))
+    expect(withRated(shown, [])).toEqual(shown)
+  })
+
+  it('orders two runs queued at one moment as the API does, by id', () => {
+    const twin = { ...run(1, 100_000, 6, 4), id: 'r1b' }
+    expect(withRated([run(1, 100_000, 6, 4)], [twin]).map((r) => r.id)).toEqual(['r1b', 'r1'])
   })
 })
 

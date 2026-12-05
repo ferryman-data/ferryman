@@ -1270,3 +1270,27 @@ The design is `docs/superpowers/specs/2026-10-28-delta-destination-design.md`; w
 - **A wrong value fails in `write_staging`**, as a configuration error naming the column and its type, never the value: checked in Python before Arrow sees it, since Arrow's and the driver's refusals quote the value. A value carried as text for a typed column (a change read's date, a file's number) is read in one strict form each (digits, a plain decimal, ISO 8601 dates and times, a hyphenated GUID, `0x` hex), never by a looser parser.
 - **What lands differently, on purpose.** A float is stored as the float it is: `CONVERT` from its text made `5e-324` zero. A float into a `decimal` is accepted whatever its text (`1e-07` was refused). Text that only SQL Server's parser took for a typed column is refused: an empty string or padded digits for a number, a date not in ISO form, a GUID without hyphens. A time written as text with more digits than its column keeps is cut, as a time value always was, where `CONVERT` rounded it. Every case in `test_a_value_of_its_columns_type_lands_as_that_value_however_it_was_carried` marked so is compared with `CONVERT` of the old text, and a second load of the same value updates nothing.
 - **Not run:** Azure SQL (always full recovery, so no minimally logged copy), a distant server, more than 2,000,000 rows, a wide key, full recovery, and Snowflake's workflow, which this doesn't touch.
+
+## A SQL Server merge of few rows into many finds them by the key (2026-12-05)
+
+- **Found** by the benchmark: an incremental run of 200,000 new or changed rows into a table of 10,000,000 took 31 s, 25 of them in the merge. The owner asked for the cause and a fix that loosens nothing.
+- **The cause** (SQL Server 2022 in a container, the benchmark's table of 14 columns, full recovery; reproduced twice at 28.1 s and 27.6 s of merge). Neither statement used the final table's key index. The `UPDATE` was a merge join over a scan of all 10,000,000 rows (11 to 13 s). The `INSERT … WHERE NOT EXISTS` scanned them again and copied every one to a spool first, which SQL Server does when a statement reads the table it inserts into: 30.9 million page reads and 16 s of processor for 100,000 inserted rows. The optimizer's own estimates put the two plans close and chose the scan.
+- **The fix** is `WITH (FORCESEEK)` on the final table in the statements that look the staged keys up (`_seeking`): the merge's update and insert, and a change batch's delete, update and insert. Every keyed table has a unique index on exactly the key (`_take_key`), and the staged key is of the key's own type and collation, so there is always an index to seek. It changes which rows are read to find a match, never which rows match.
+- **Measured through the product,** the same incremental run twice more: merge 6.6 s and 5.7 s (insert 1.2 to 1.8 s, 2.0 million page reads; update 3.8 to 5.2 s). The benchmark's figures are on its page in the guide.
+- **Where it stops:** when the stage holds more than half of the table's rows (`_SEEK_SHARE`), by the catalog's row count (`sys.partitions`), and never for a `REPLACE` or after a change batch's truncate, which empty the table. By hand statements, half the staged rows existing and half new, scan against seek:
+
+  | staged, of the table | update | insert | SQL Server CPU, both |
+  |---|---|---|---|
+  | 2% | 12.9 s to 7.2 s | 15.9 s to 1.6 s | 27.3 s to 12.6 s |
+  | 10% | 18.3 s to 12.7 s | 17.8 s to 5.7 s | 36.3 s to 25.7 s |
+  | 20% | 24.3 s to 19.6 s | 21.1 s to 10.4 s | 59.8 s to 50.7 s |
+  | 50% | 56.1 s to 45.0 s | 30.8 s to 27.7 s | 118.8 s to 121.7 s |
+
+  At half the table the seek is still faster by the clock and level by the processor. The line was first drawn at a fifth, where it wins on both; the owner, shown this table the same day, chose half, the furthest it was measured. Above half nothing was measured, and SQL Server chooses.
+- **A hint, not a different statement.** `OPTION (LOOP JOIN)` gave the same plans and times; `FORCESEEK` says what is wanted of the one table and leaves the rest to the optimizer. The statements that look for rows the stage lacks (`HARD_DELETE` and `SOFT_DELETE` of a full read) read the whole table whatever is hinted, and are left alone.
+- **A change batch** of 10,000 and of 100,000 events into the same table was already planned as seeks by SQL Server, hint or none (0.5 s and about 3 s). It carries the hint so that it never depends on that choice.
+- **Seen, and left:**
+  - About 3 s of the remaining update is not the update: SQL Server refreshes its statistics on every column of the final table the comparison reads, before planning, whenever enough rows have changed since the last time (about 100,000 at this size). Turning that off is a setting of the owner's database, not Ferryman's to change.
+  - The update writes 100,000 pages for 100,000 rows spread evenly over the table. That is the work asked for.
+  - A column whose `NOT NULL` changes is one `ALTER COLUMN` each, 17 to 43 s a column on this table. Seen when a probe prepared the table with other nullability; not looked into.
+- **Not run:** Azure SQL, a table over 10,000,000 rows, a wide or text key at volume (the tests cover them for correctness only), a heap keyed by a nonclustered index at volume, and Snowflake's workflow, which this doesn't touch.

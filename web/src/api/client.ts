@@ -1330,11 +1330,16 @@ export const api = {
   dataFlow: (window: FlowWindow) => request<DataFlow>('GET', `/flow?window=${window}`),
   processes: () => request<Processes>('GET', '/processes'),
   queueWait: () => request<QueueWait>('GET', '/processes/queue-wait'),
-  pipelineRuns: (id: string, params?: { status?: string[]; limit?: number; offset?: number }) => {
+  pipelineRuns: (
+    id: string,
+    params?: { status?: string[]; limit?: number; offset?: number; minRows?: number; minSeconds?: number },
+  ) => {
     const q = new URLSearchParams()
     for (const s of params?.status ?? []) q.append('status', s)
     if (params?.limit) q.set('limit', String(params.limit))
     if (params?.offset) q.set('offset', String(params.offset))
+    if (params?.minRows !== undefined) q.set('min_rows', String(params.minRows))
+    if (params?.minSeconds !== undefined) q.set('min_seconds', String(params.minSeconds))
     const qs = q.toString()
     return request<RunPage>('GET', `/pipelines/${id}/runs${qs ? `?${qs}` : ''}`)
   },

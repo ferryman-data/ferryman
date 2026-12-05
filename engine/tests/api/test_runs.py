@@ -785,6 +785,56 @@ def test_runs_are_filtered_by_when_they_were_queued_and_by_several_statuses(clie
         assert client.get(path, params={"queued_after": "yesterday"}).status_code == 422
 
 
+def test_runs_are_filtered_by_the_rows_they_read_and_the_time_they_worked(client, user, api_engine):
+    # The pipeline page's trend is of rated runs: on a pipeline whose runs mostly read nothing,
+    # the latest successful runs held too few of them, and it showed no trend.
+    pid, old_id, _ = _seed(api_engine, user.tenant_id)
+    login(client, user)
+    # A time of day whose Julian days, subtracted, come to 4.99997 s for a run of 5 s exactly.
+    now = datetime.now(timezone.utc).replace(hour=12, minute=34, second=56, microsecond=123456)
+
+    def run(minutes_ago, rows, worked, status=RunStatus.SUCCEEDED):
+        started = now - timedelta(minutes=minutes_ago)
+        with Session(api_engine) as s:
+            added = PipelineRun(
+                id=uuid.uuid4(),
+                tenant_id=user.tenant_id,
+                pipeline_id=uuid.UUID(pid),
+                status=status,
+                queued_at=started,
+                started_at=started,
+                completed_at=None if worked is None else started + timedelta(seconds=worked),
+                records_extracted=rows,
+            )
+            s.add(added)
+            s.commit()
+            return str(added.id)
+
+    exact = run(0, 500, 5)
+    long_and_empty = run(9, 0, 60)
+    short = run(8, 500, 4.5)
+    rated = run(7, 500, 5.5)
+    never_ended = run(6, 500, None, status=RunStatus.FAILED)
+    newest = run(5, 1, 3600)
+
+    def ids(path, **params):
+        r = client.get(path, params=params)
+        assert r.status_code == 200, r.text
+        return [item["id"] for item in r.json()["items"]], r.json()["total"]
+
+    for path in ("/runs", f"/pipelines/{pid}/runs"):
+        assert ids(path, min_rows=1, min_seconds=5) == ([exact, newest, rated], 3)
+        assert ids(path, min_rows=2, min_seconds=5) == ([exact, rated], 2)
+        # A run with no start or no end worked no time anyone can count: the seeded two, and the
+        # one that never ended.
+        assert ids(path, min_seconds=0) == ([exact, newest, rated, short, long_and_empty], 5)
+        assert ids(path, min_seconds=5) == ([exact, newest, rated, long_and_empty], 4)
+        assert set(ids(path, min_rows=1)[0]) == {exact, newest, never_ended, rated, short, old_id}
+        assert ids(path, min_rows=1, min_seconds=5, status=["FAILED"]) == ([], 0)
+        for bad in ({"min_rows": -1}, {"min_seconds": -1}, {"min_rows": 2**31}, {"min_seconds": "soon"}):
+            assert client.get(path, params=bad).status_code == 422
+
+
 def _limited(api_engine, tenant_id, *, source_limit=None, destination_limit=None):
     # One source and one destination, each with its limit, and a way to add a pipeline's run on them.
     with Session(api_engine) as s:

@@ -295,6 +295,9 @@ _STAGE_CHARS = 4 * 1024 * 1024
 # A bulk copy can't be canceled (cancel() reaches only a statement), so it is bounded: a batch
 # takes seconds, and one still going after this long is a connection that died.
 _BULK_TIMEOUT_SECONDS = 300
+# A merge finds the staged keys in the final table by its key's index while the stage holds at
+# most this share of the table's rows, one in two (_seeking).
+_SEEK_SHARE = 2
 
 _INT_BOUNDS = {
     "tinyint": (0, 255),
@@ -1594,6 +1597,21 @@ class AzureSqlDestination(WarehouseDestination):
         values = ", ".join(f"{self._convert(f's.{_qi(c)}', final_cols[c])} AS {_qi(c)}" for c in data_cols)
         return f"(SELECT {values}, s._dr_extracted_at AS _dr_ts FROM {staging} s)"
 
+    def _seeking(self, schema: str, table: str, staged: int) -> str:
+        # The hint a statement puts on the final table where it looks up the staged keys. Left to
+        # itself, SQL Server reads the whole table for each statement of a merge once the stage
+        # passes a few thousand rows, and for the insert copies every row aside first: 200,000
+        # rows into 10,000,000 spent 26 of 33 seconds so. Through the key's unique index, which
+        # prepare_staging_table left on every keyed table, the insert took a ninth of the time;
+        # measured faster up to half the table staged, by less each step. The table's rows are
+        # its catalog's count, never a COUNT(*). Only for a statement that reads the table for
+        # the staged keys: one that looks for the rows the stage lacks reads it all anyway.
+        (rows,) = self._rows(
+            "SELECT SUM(p.rows) FROM sys.partitions p WHERE p.object_id = OBJECT_ID(?) AND p.index_id IN (0, 1)",
+            self._ident(schema, table),
+        )[0]
+        return " WITH (FORCESEEK)" if rows and staged * _SEEK_SHARE <= rows else ""
+
     def _check_lengths(self, staging: str, final_cols: dict, data_cols) -> None:
         # CONVERT cuts text or binary longer than the column without a word: a key over 450
         # characters would become another row's key. Refused instead, naming the column.
@@ -1707,6 +1725,8 @@ class AzureSqlDestination(WarehouseDestination):
                 # made in a temporary table, as every merge once made them.
                 self._latest(staging_table, final_cols, data_cols, pk)
                 latest = "#dr_latest"
+            # A REPLACE empties the table first: nothing is left to look up.
+            seek = "" if write_mode == WriteMode.REPLACE else self._seeking(schema, table, staged)
             # The temporary table's rows are converted already.
             with nullcontext() if latest == "#dr_latest" else self._converting(staging, final_cols, data_cols):
                 deleted = 0
@@ -1727,8 +1747,8 @@ class AzureSqlDestination(WarehouseDestination):
                     )
                     if differs:
                         updated = self._run(
-                            f"UPDATE f SET {', '.join(sets)} FROM {final} f JOIN {latest} l ON {self._match(pk)} "
-                            f"WHERE {differs}"
+                            f"UPDATE f SET {', '.join(sets)} FROM {final} f{seek} JOIN {latest} l "
+                            f"ON {self._match(pk)} WHERE {differs}"
                         )
                 cols = ", ".join(_qi(c) for c in data_cols)
                 # APPEND and REPLACE insert only keys the table lacks; MERGE updated the rest above.
@@ -1736,7 +1756,7 @@ class AzureSqlDestination(WarehouseDestination):
                 inserted = self._run(
                     f"INSERT INTO {final} ({cols}, {_qi(_CURATED_TS)}{extra_cols}) "
                     f"SELECT {', '.join(f'l.{_qi(c)}' for c in data_cols)}, l._dr_ts{extra_values} FROM {latest} l "
-                    f"WHERE NOT EXISTS (SELECT 1 FROM {final} f WHERE {self._match(pk)})"
+                    f"WHERE NOT EXISTS (SELECT 1 FROM {final} f{seek} WHERE {self._match(pk)})"
                 )
                 if refill:
                     updated += self._refill(final, refill, data_cols, pk, latest)
@@ -1798,6 +1818,8 @@ class AzureSqlDestination(WarehouseDestination):
                 if truncated_at is not None and not soft:
                     deleted += self._truncate_counted(final)
             where = self._change_filter(delete_strategy, truncated_at)
+            # A truncate that emptied the table left nothing to look up.
+            seek = "" if truncated_at is not None and not soft else self._seeking(schema, table, staged)
 
             # A column some event left out takes the newest value an event in the batch sent for
             # that key, else the table's current value, as on Postgres.
@@ -1832,13 +1854,13 @@ class AzureSqlDestination(WarehouseDestination):
 
             if delete_strategy == DeleteStrategy.HARD_DELETE:
                 removed = self._run(
-                    f"DELETE f FROM {final} f WHERE EXISTS (SELECT 1 FROM #dr_latest l "
+                    f"DELETE f FROM {final} f{seek} WHERE EXISTS (SELECT 1 FROM #dr_latest l "
                     f"WHERE l._dr_operation = 'DELETE' AND {self._match(pk)})"
                 )
             elif soft:
                 # A key the table doesn't have is left alone, as on Postgres.
                 removed = self._run(
-                    f"UPDATE f SET {deleted_col} = SYSDATETIMEOFFSET() FROM {final} f "
+                    f"UPDATE f SET {deleted_col} = SYSDATETIMEOFFSET() FROM {final} f{seek} "
                     f"WHERE f.{deleted_col} IS NULL AND EXISTS (SELECT 1 FROM #dr_latest l "
                     f"WHERE l._dr_operation = 'DELETE' AND {self._match(pk)})"
                 )
@@ -1866,7 +1888,7 @@ class AzureSqlDestination(WarehouseDestination):
             )
             updated = (
                 self._run(
-                    f"UPDATE f SET {', '.join(sets)} FROM {final} f JOIN #dr_latest l "
+                    f"UPDATE f SET {', '.join(sets)} FROM {final} f{seek} JOIN #dr_latest l "
                     f"ON {self._match(pk)} WHERE {live} AND ({differs})"
                 )
                 if differs
@@ -1877,7 +1899,7 @@ class AzureSqlDestination(WarehouseDestination):
             inserted = self._run(
                 f"INSERT INTO {final} ({cols}, {_qi(_CURATED_TS)}{extra_cols}) "
                 f"SELECT {', '.join(value(c, 'NULL') for c in data_cols)}, l._dr_ts{extra_values} FROM #dr_latest l "
-                f"WHERE {live} AND NOT EXISTS (SELECT 1 FROM {final} f WHERE {self._match(pk)})"
+                f"WHERE {live} AND NOT EXISTS (SELECT 1 FROM {final} f{seek} WHERE {self._match(pk)})"
             )
             if soft and truncated_at is not None:
                 # SOFT_DELETE's truncate: every live row no change after it touched. Marked after

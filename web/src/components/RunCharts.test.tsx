@@ -212,6 +212,14 @@ describe('ThroughputChart', () => {
     expect(rows[0]).toHaveTextContent('90% slower (anomaly)')
   })
 
+  it('charts the runs it was given when the history holds a newer one', () => {
+    // The 15-minute run finished after the runs to chart were asked for.
+    render(<ThroughputChart runs={history.slice(1, 3)} history={history} />)
+    const rows = tableOf('Throughput').querySelectorAll('tbody tr')
+    expect(rows).toHaveLength(2)
+    for (const row of rows) expect(row).not.toHaveTextContent('15m 0s')
+  })
+
   it('says so in place of a plot when no run was long enough to rate', () => {
     const quick = [run({})].map((r) => ({
       ...r,

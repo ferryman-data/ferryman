@@ -104,9 +104,11 @@ A pipeline's page shows:
 
 The charts:
 
-- **Throughput** is the rows each run moved per second: the rows it read over the time it worked, from when a worker started it to when it finished. The wait for a worker is left out. **Trend** is the median of the 20 rated runs before each run, and shows once five runs have been rated. A run under 60% of its trend is marked as an **Anomaly**. A run that worked for less than five seconds is not rated: it is mostly connecting and preparing, whatever its rows. Nor is a run that read no rows. The trend is worked out from the last 50 successful runs, so a pipeline whose runs are mostly unrated may show none.
+- **Throughput** is the rows each run moved per second: the rows it read over the time it worked, from when a worker started it to when it finished. The wait for a worker is left out. **Trend** is the median of the 20 rated runs before each run, and shows once five runs have been rated. A run under 60% of its trend is marked as an **Anomaly**. A run that worked for less than five seconds is not rated: it is mostly connecting and preparing, whatever its rows. Nor is a run that read no rows. The rated runs a trend is made of are found however far back they are, so a pipeline whose runs mostly read nothing still shows one.
 - **Timing** is where each run's time went: **Queued** (waiting for a worker, from when the run was due), **Read** (getting rows from the source), **Staging** (writing them to the destination's staging) and **Merge**. Connecting and preparing the destination's table are in none of them. The bar above the chart is each one's average share over those runs. Snowflake uploads staged rows as files and loads them into its table as the merge begins, so that load shows under Merge.
 - **Rows per run** is the rows each run read, inserted, updated and deleted.
+
+![A pipeline's charts: Throughput with its trend, Timing with each stage's share, and Rows per run](./screenshots/pipeline-charts.png)
 
 When the latest rated run is an anomaly, the page says so above its settings, with how far under the trend it was and the stage most of the extra time went to. A pipeline is compared only with its own earlier runs, so a table that grows slowly moves its trend with it.
 
@@ -121,7 +123,7 @@ Its actions:
 | Edit | Changes the name, description, behavior (read strategy, write mode, delete handling, what happens if a column's type changes, and the lineage columns), key, cursor, the columns copied, rows per run, schedule, time limit and retries. A retry already queued keeps the wait it was given. If the latest run failed for good, raising the retries retries it. You can't change the source table or the destination. You can't change behavior, the key, the cursor or the columns copied while a run is in progress (a retry waiting out its backoff is canceled instead). You can't change the read strategy or cursor column while a restart from a past watermark is pending. Changing the read strategy, key or cursor needs the table's columns. Those three stay as saved until the columns have loaded (or if they couldn't be), and for a role without "Browse tables and schemas through a connection's credentials, and create schemas". Everything else can still change. `CDC` is offered only for a table that has a change feed, which for Blob Storage means a Delta table. |
 | Delete | Removes the pipeline and its history, and optionally drops the destination table too. If it couldn't clean something up (its CDC replication slot, its staging table), a message names it and stays until you close it. |
 
-![A pipeline's page: its route and settings, row totals, next run, charts of recent runs and its run history](./screenshots/pipeline-detail.png)
+![A pipeline's page: its route and settings, row totals, next run and its run history](./screenshots/pipeline-detail.png)
 
 ### Choosing the columns to copy
 
@@ -339,7 +341,7 @@ The scheduler sends alerts in order for each pipeline (a recovery waits behind i
 
 The page asks again every five seconds while it is open, and for the queue wait once a minute.
 
-![The Processes page: a scheduler and a worker, both responding](./screenshots/processes.png)
+![The Processes page: a scheduler and a worker, both responding, under the queue wait of the last day](./screenshots/processes.png)
 
 It has limits. It is read from the database through the API, so it can't tell you that the API or the database is down: the page just fails to load. It shows each process's memory and CPU now, but not against the container's limit and not over time (only the queue wait has a history), and it doesn't show CPU throttling, restarts or OOM kills, which only the platform running the containers can see. And nothing here sends an alert when a process dies. Keep the platform's own monitoring, or the [Prometheus alerts](./deployment#metrics), for that.
 
@@ -418,7 +420,7 @@ curl -H "Authorization: Bearer drk_…" https://ferryman.example.com/api/pipelin
 curl -X POST -H "Authorization: Bearer drk_…" https://ferryman.example.com/api/pipelines/<pipeline id>/runs
 ```
 
-Starting a run answers with the run, including its `id`. Read it again at `/api/runs/<run id>` until its `status` is `SUCCEEDED`, `FAILED`, `CANCELED` or `CONFIG_ERROR`. The run lists (`/api/runs`, `/api/pipelines/<pipeline id>/runs`) take `queued_after`, `queued_before` and `status`. The two times are ISO 8601, UTC when no offset is given, and cover from the first up to, but not including, the second. `status` may be repeated.
+Starting a run answers with the run, including its `id`. Read it again at `/api/runs/<run id>` until its `status` is `SUCCEEDED`, `FAILED`, `CANCELED` or `CONFIG_ERROR`. The run lists (`/api/runs`, `/api/pipelines/<pipeline id>/runs`) take `queued_after`, `queued_before` and `status`. The two times are ISO 8601, UTC when no offset is given, and cover from the first up to, but not including, the second. `status` may be repeated. They also take `min_rows`, for runs that read at least that many rows, and `min_seconds`, for runs that worked at least that long from start to finish.
 
 Ferryman reads only `Authorization: Bearer drk_…` as a key. It judges such a request by the key alone and ignores a session cookie. The request needs no `X-Requested-With` header, which every other state-changing request must carry. Any other `Authorization` header, such as one a login proxy adds, is ignored and the session decides. Keys start with `drk_`, so you can give a secret scanner that pattern.
 

@@ -17,6 +17,8 @@ from ferryman.enums import RunStatus
 router = APIRouter()
 
 _STATUSES = len(RunStatus)
+# The most a floor on a run's rows or seconds may ask for: what a 32-bit integer holds.
+_MAX_FLOOR = 2**31 - 1
 
 
 def _names(actor: Principal) -> bool:
@@ -34,6 +36,8 @@ def list_runs(
     queued_after: datetime | None = None,
     queued_before: datetime | None = None,
     job_run_id: uuid.UUID | None = None,
+    min_rows: int | None = Query(default=None, ge=0, le=_MAX_FLOOR),
+    min_seconds: int | None = Query(default=None, ge=0, le=_MAX_FLOOR),
     actor: Principal = Depends(require("runs:view")),
     db: Session = Depends(get_session),
 ):
@@ -48,6 +52,8 @@ def list_runs(
         queued_before,
         names=_names(actor),
         job_run_id=job_run_id,
+        min_rows=min_rows,
+        min_seconds=min_seconds,
     )
 
 
@@ -70,11 +76,23 @@ def list_pipeline_runs(
     offset: int = 0,
     queued_after: datetime | None = None,
     queued_before: datetime | None = None,
+    min_rows: int | None = Query(default=None, ge=0, le=_MAX_FLOOR),
+    min_seconds: int | None = Query(default=None, ge=0, le=_MAX_FLOOR),
     actor: Principal = Depends(require("runs:view")),
     db: Session = Depends(get_session),
 ):
     return svc.list_pipeline_runs(
-        db, actor.tenant_id, pipeline_id, status, limit, offset, queued_after, queued_before, names=_names(actor)
+        db,
+        actor.tenant_id,
+        pipeline_id,
+        status,
+        limit,
+        offset,
+        queued_after,
+        queued_before,
+        names=_names(actor),
+        min_rows=min_rows,
+        min_seconds=min_seconds,
     )
 
 

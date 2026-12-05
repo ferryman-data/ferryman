@@ -6,6 +6,9 @@ import { apiAs, DEMO_DB, expect, signIn, test } from '../fixtures'
 // real runs. Its names are fixed, so it needs a fresh stack (docker compose down -v first).
 const OUT = fileURLToPath(new URL('../../../docs/site/screenshots/', import.meta.url))
 
+// Rows in the table made for the charts: a full load of them takes the stack over five seconds.
+const SHIPMENTS = 1_500_000
+
 async function shoot(page: Page, name: string, whole = false) {
   // Nothing mid-animation or still loading in the picture.
   await expect(page.getByText(/^Loading/)).toHaveCount(0)
@@ -141,7 +144,44 @@ test('the guide screenshots', async ({ page, baseURL }) => {
       archive.id,
     ),
   )
-  // A history for the charts, a paused pipeline, and a run that fails.
+  // A table large enough that a full load of it works for longer than the five seconds a run
+  // needs to be rated: the demo's own tables are read in well under one. Made by a job's SQL
+  // step, since the API is the only way in; the job is deleted once it has run.
+  const maker = await created(
+    await api.post('jobs', {
+      data: {
+        name: 'Make shipments',
+        steps: [
+          {
+            kind: 'SQL',
+            name: 'Make the table',
+            connection_id: warehouse.id,
+            statement:
+              'CREATE TABLE src.demo_shipments AS ' +
+              "SELECT n AS id, mod(n, 5000) + 1 AS order_id, 'Carrier ' || mod(n, 7) AS carrier, " +
+              'md5(n::text) AS tracking_code, round((mod(n * 37, 9000) / 100.0 + 1)::numeric, 2) AS weight_kg, ' +
+              "timestamptz '2026-01-01' + n * interval '1 second' AS shipped_at " +
+              `FROM generate_series(1, ${SHIPMENTS}) n; ` +
+              'ALTER TABLE src.demo_shipments ADD PRIMARY KEY (id)',
+          },
+        ],
+      },
+    }),
+  )
+  const making = await created(await api.post(`jobs/${maker.id}/runs`))
+  await expect
+    .poll(async () => (await (await api.get(`job-runs/${making.id}`)).json()).status, { timeout: 120_000 })
+    .toBe('SUCCEEDED')
+  expect((await api.delete(`jobs/${maker.id}`)).ok()).toBe(true)
+  const shipments = await created(
+    await pipeline('Shipments to warehouse', 'demo_shipments', {
+      read_strategy: 'FULL_LOAD',
+      write_mode: 'MERGE',
+    }),
+  )
+  // A history for the charts (enough rated runs for a trend), a paused pipeline, and a run that
+  // fails.
+  for (let i = 0; i < 7; i++) await run(api, shipments.id)
   for (let i = 0; i < 6; i++) await run(api, orders.id)
   // Scheduled only now, so the scheduler's first run doesn't race the ones above.
   const scheduled = await api.patch(`pipelines/${orders.id}`, {
@@ -194,8 +234,12 @@ test('the guide screenshots', async ({ page, baseURL }) => {
   await page.goto(`/pipelines/${orders.id}`)
   await expect(page.getByRole('heading', { level: 1, name: /Orders to warehouse/ })).toBeVisible()
   await expect(page.getByRole('row').filter({ hasText: 'Succeeded' })).toHaveCount(6)
-  await expect(page.getByText('View as table').first()).toBeVisible()
   await shoot(page, 'pipeline-detail', true)
+  await page.goto(`/pipelines/${shipments.id}?view=charts`)
+  await expect(page.getByRole('heading', { level: 2, name: 'Last 7 successful runs' })).toBeVisible()
+  await expect(page.getByRole('heading', { level: 2, name: 'Rows per run' })).toBeVisible()
+  await expect(page.getByText(/^Latest: .* Trend: /)).toBeVisible()
+  await shoot(page, 'pipeline-charts', true)
 
   await page.goto('/connections')
   await expect(page.getByRole('link', { name: 'Archive', exact: true })).toBeVisible()
@@ -250,7 +294,10 @@ test('the guide screenshots', async ({ page, baseURL }) => {
   ]) {
     await page.goto(path)
     await expect(page.getByRole('heading', { level: 1, name: heading })).toBeVisible()
-    await shoot(page, name)
+    // Asked for apart from the page's own answer, and drawn once it arrives.
+    if (name === 'processes')
+      await expect(page.getByRole('heading', { level: 2, name: 'Queue wait' })).toBeVisible()
+    await shoot(page, name, name === 'processes')
   }
   await page.goto('/admin/roles')
   await page.getByRole('link', { name: 'Analyst' }).click()

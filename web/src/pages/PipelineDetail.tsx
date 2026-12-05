@@ -48,7 +48,7 @@ import { unverifiedReason } from '../lib/key'
 import { lineageNames } from '../lib/lineage'
 import ErrorText from '../components/ErrorText'
 import { describeTargetOptions } from '../lib/targetOptions'
-import { BASELINE_RUNS, rated, slowdown, slowdownText } from '../lib/throughput'
+import { BASELINE_RUNS, MIN_SECONDS, rated, slowdown, slowdownText, withRated } from '../lib/throughput'
 import Notice from '../components/Notice'
 import Segmented from '../components/Segmented'
 
@@ -57,7 +57,8 @@ const RunCharts = lazy(() => import('../components/RunCharts'))
 const HEALTH_WINDOW = 20
 // The charts' window: enough runs to show a trend, few enough that each stays readable.
 const CHART_WINDOW = 30
-// The throughput chart's oldest run is compared with the runs before it: those are asked for too.
+// The throughput chart's oldest run is compared with the rated runs before it: the latest rated
+// runs are asked for apart, enough for that run's trend when every run charted is rated.
 const RATED_WINDOW = CHART_WINDOW + BASELINE_RUNS
 const FAILURES = new Set(['FAILED', 'CONFIG_ERROR'])
 const CLOCK_MS = 15000
@@ -89,12 +90,14 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
   // The health line's own window: the last runs, whatever the table below is filtered to.
   const [recent, setRecent] = useState<Run[] | null>(null)
   const [chartRuns, setChartRuns] = useState<Run[] | null>(null)
+  const [ratedRuns, setRatedRuns] = useState<Run[] | null>(null)
   const [stats, setStats] = useState<RunStats | null>(null)
   const [error, setErrorFor, errors] = useErrorSlots()
   const beginRequest = useLatestRequest()
   const beginPipelineRequest = useLatestRequest()
   const beginHealthRequest = useLatestRequest()
   const beginChartRequest = useLatestRequest()
+  const beginRatedRequest = useLatestRequest()
   const beginStatsRequest = useLatestRequest()
 
   // Latest wins for each: polling overlaps with the reloads an action triggers.
@@ -125,7 +128,7 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
     // Successful runs only: a failed run has no merge, and its counts stop part way.
     const chartCurrent = beginChartRequest()
     api
-      .pipelineRuns(id, { status: ['SUCCEEDED'], limit: RATED_WINDOW })
+      .pipelineRuns(id, { status: ['SUCCEEDED'], limit: CHART_WINDOW })
       .then((p) => {
         if (!chartCurrent()) return
         setChartRuns(p.items)
@@ -133,6 +136,19 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
       })
       .catch((e) => {
         if (chartCurrent()) setErrorFor('charts', loadFailed('the charts', e))
+      })
+    // The runs a trend is made of, however far back they are: a run that read rows and worked
+    // long enough to be rated.
+    const ratedCurrent = beginRatedRequest()
+    api
+      .pipelineRuns(id, { status: ['SUCCEEDED'], limit: RATED_WINDOW, minRows: 1, minSeconds: MIN_SECONDS })
+      .then((p) => {
+        if (!ratedCurrent()) return
+        setRatedRuns(p.items)
+        setErrorFor('trend', null)
+      })
+      .catch((e) => {
+        if (ratedCurrent()) setErrorFor('trend', loadFailed('the throughput trend', e))
       })
     const statsCurrent = beginStatsRequest()
     api
@@ -145,7 +161,15 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
       .catch((e) => {
         if (statsCurrent()) setErrorFor('stats', loadFailed('the totals', e))
       })
-  }, [id, beginPipelineRequest, beginHealthRequest, beginChartRequest, beginStatsRequest, setErrorFor])
+  }, [
+    id,
+    beginPipelineRequest,
+    beginHealthRequest,
+    beginChartRequest,
+    beginRatedRequest,
+    beginStatsRequest,
+    setErrorFor,
+  ])
 
   const loadRuns = useCallback(() => {
     if (!id) return Promise.resolve()
@@ -291,7 +315,12 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
   )
 
   const groupId = useId()
-  const slow = useMemo(() => (chartRuns ? slowdown(rated(chartRuns)) : null), [chartRuns])
+  // Until the rated runs answer, or if they fail to, the trend is of the runs charted alone.
+  const history = useMemo(
+    () => (chartRuns ? withRated(chartRuns, ratedRuns ?? []) : null),
+    [chartRuns, ratedRuns],
+  )
+  const slow = useMemo(() => (history ? slowdown(rated(history)) : null), [history])
   const editable = useMemo(() => new Set(connections.filter((c) => c.usable).map((c) => c.id)), [connections])
 
   // Without the error branch a failed fetch left this loading forever.
@@ -662,7 +691,7 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
           ) : chartRuns.length === 1 ? (
             'Last successful run'
           ) : (
-            `Last ${Math.min(chartRuns.length, CHART_WINDOW)} successful runs`
+            `Last ${chartRuns.length} successful runs`
           )}
         </h2>
         <div className="pager-filter">
@@ -684,7 +713,7 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
           !errors.charts && <ChartsSkeleton />
         ) : chartRuns.length > 0 ? (
           <Suspense fallback={<ChartsSkeleton />}>
-            <RunCharts runs={chartRuns.slice(0, CHART_WINDOW)} history={chartRuns} />
+            <RunCharts runs={chartRuns} history={history ?? chartRuns} />
           </Suspense>
         ) : (
           <p className="muted">No successful run yet: the charts draw successful runs only.</p>

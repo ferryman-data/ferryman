@@ -75,14 +75,14 @@ Each cell is the rows a second and, under it, the run's whole time. The incremen
 | Source and<br>destination | Full load,<br>empty table | Full load,<br>nothing changed | Incremental,<br>first run | Incremental,<br>2% changed | Full load,<br>2% changed | Peak<br>memory |
 |---|---:|---:|---:|---:|---:|---:|
 | PostgreSQL to<br>PostgreSQL | 90,208<br>110.9&nbsp;s | 96,166<br>104.0&nbsp;s | 90,565<br>110.4&nbsp;s | 8.0&nbsp;s | 87,665<br>115.2&nbsp;s | 372&nbsp;MB |
-| PostgreSQL to<br>SQL Server | 32,538<br>307.3&nbsp;s | 30,328<br>329.7&nbsp;s | 35,964<br>278.1&nbsp;s | 31.5&nbsp;s | 29,682<br>340.3&nbsp;s | 276&nbsp;MB |
+| PostgreSQL to<br>SQL Server | 32,692<br>305.9&nbsp;s | 28,769<br>347.6&nbsp;s | 34,634<br>288.7&nbsp;s | 12.3&nbsp;s | 28,867<br>349.9&nbsp;s | 277&nbsp;MB |
 | SQL Server to<br>PostgreSQL | 38,831<br>257.5&nbsp;s | 41,816<br>239.1&nbsp;s | 39,705<br>251.8&nbsp;s | 12.2&nbsp;s | 40,750<br>247.8&nbsp;s | 136&nbsp;MB |
 
 In these full loads, reading the source and staging its rows took between 64% and 93% of the time, and the merge took the rest. The result file the script writes has both times for every run.
 
 ## The machine and versions
 
-Measured on 2026-12-05 at commit `e7e385b`, with Python 3.12.3.
+Measured on 2026-12-05 at commit `e7e385b`, with Python 3.12.3. PostgreSQL to SQL Server at 10,000,000 rows was measured the same day at commit `03187fd`.
 
 - One virtual machine: 4 cores of an Intel Xeon at 2.3 GHz, 16 GB of memory, Linux 6.18.
 - The script, the source server and the destination server all ran on that machine and shared its cores and its disk. Each server ran in a Docker container with its image's default settings, with nothing tuned.
