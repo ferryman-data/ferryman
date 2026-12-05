@@ -53,6 +53,8 @@ TABLE = "orders"
 FULL = "orders_full"
 INCREMENTAL = "orders_incremental"
 _PASSWORD = "Ferryman!Bench123"
+# getrusage counts in kilobytes on Linux and in bytes on macOS.
+_MAXRSS_PER_MB = 1024 * 1024 if sys.platform == "darwin" else 1024
 _LOAD_ROWS = 20_000
 _FETCH_ROWS = 20_000
 
@@ -219,6 +221,16 @@ def make_namespace(db: str, settings: dict, namespace: str, tables: tuple[str, .
                 _run(conn, f"CREATE DATABASE IF NOT EXISTS `{namespace}` CHARACTER SET utf8mb4", *drops)
             case _:
                 raise ValueError(db)
+        # A run's housekeeping drops staging tables no pipeline of its control plane owns, and this
+        # control plane knows only the benchmark's: so nothing else may be here before one starts.
+        with closing(conn.cursor()) as cur:
+            cur.execute(f"SELECT table_name FROM information_schema.tables WHERE table_schema = '{namespace}'")
+            others = sorted(str(name) for (name,) in cur.fetchall())
+    if others:
+        raise SystemExit(
+            f"{namespace} holds tables that are not the benchmark's ({', '.join(others[:5])}): "
+            "it runs only in a namespace of its own. Move or drop them first."
+        )
 
 
 def create_source_table(db: str, settings: dict) -> None:
@@ -507,7 +519,7 @@ class Runs:
             read_and_stage_seconds=None if staged is None else round(staged, 2),
             merge_seconds=None if merged is None else round(merged, 2),
             rows_per_second=round(run.records_extracted / seconds),
-            peak_memory_mb=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024,
+            peak_memory_mb=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // _MAXRSS_PER_MB,
         )
 
     def close(self) -> None:

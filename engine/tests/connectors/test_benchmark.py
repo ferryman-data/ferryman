@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 
 import psycopg2
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 import benchmark  # noqa: E402
@@ -102,3 +103,19 @@ def test_a_mismatch_fails_the_command(pg_config, tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(benchmark, "read", one_short)
     assert benchmark.main(arguments) == 1
     assert "DOES NOT MATCH THE SOURCE" in capsys.readouterr().out
+
+
+def test_a_namespace_holding_anything_else_stops_it_before_a_run(pg_config):
+    conn = psycopg2.connect(**pg_config)
+    with conn, conn.cursor() as cur:
+        cur.execute(f'CREATE SCHEMA "{benchmark.DESTINATION_NAMESPACE}"')
+        cur.execute(f'CREATE TABLE "{benchmark.DESTINATION_NAMESPACE}"."_dr_staging_someone_elses" (id int)')
+
+    with pytest.raises(SystemExit, match="_dr_staging_someone_elses"):
+        benchmark.benchmark(("postgres", pg_config), ("postgres", pg_config), 10, say=_quiet)
+
+    with conn, conn.cursor() as cur:
+        cur.execute(f'SELECT count(*) FROM "{benchmark.DESTINATION_NAMESPACE}"."_dr_staging_someone_elses"')
+        cur.execute("SELECT to_regclass(%s)", (f"{benchmark.SOURCE_NAMESPACE}.{benchmark.TABLE}",))
+        assert cur.fetchone()[0] is None
+    conn.close()
