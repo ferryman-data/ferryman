@@ -1285,3 +1285,10 @@ From the maintainer's review of Jobs at 0.52.0: no picture of a job's flow, litt
 - **A run's seconds are counted in SQL** (`api/runs._worked_seconds`), by one expression on PostgreSQL and another on SQLite, which the API's tests run on; `tests/connectors/test_run_list_filters.py` holds PostgreSQL to the same answer. A run with no start or no end has no seconds and passes no floor, zero included.
 - **When the rated runs fail to load,** the charts draw with the trend of the runs charted alone, and the failure is said in its own error slot.
 - **Cost:** one more request with each read of the page. It reads the pipeline's successful runs newest first until 50 pass, so on a pipeline with very few rated runs it reads the whole of what retention keeps; so does the list's own `total`, as for every filter.
+
+## The guide's screenshots get a charts picture (2026-12-05)
+
+- **All 25 were retaken** on a stack run from the working tree, as on 2026-11-30: the pipeline's page (its charts became a view of their own), Processes (the queue wait) and the wizard's schedule step were out of date.
+- **The script had stopped working:** it waited for "View as table" on the pipeline's page, which is in the Charts view now. It shoots the run history there, and the charts apart (`pipeline-charts.png`).
+- **The charts are of a table the script makes,** `src.demo_shipments`, 1,500,000 rows: the demo's own tables load in under a second, so none of their runs is rated and Throughput would be an empty card. It is made by a job's SQL step, since the script reaches the stack only through the API, and the job is deleted once it has run. Seven full loads of it give the last two a trend.
+- **Processes** is taken whole and waits for the queue wait, which is asked for apart.

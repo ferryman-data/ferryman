@@ -108,6 +108,8 @@ The charts:
 - **Timing** is where each run's time went: **Queued** (waiting for a worker, from when the run was due), **Read** (getting rows from the source), **Staging** (writing them to the destination's staging) and **Merge**. Connecting and preparing the destination's table are in none of them. The bar above the chart is each one's average share over those runs. Snowflake uploads staged rows as files and loads them into its table as the merge begins, so that load shows under Merge.
 - **Rows per run** is the rows each run read, inserted, updated and deleted.
 
+![A pipeline's charts: Throughput with its trend, Timing with each stage's share, and Rows per run](./screenshots/pipeline-charts.png)
+
 When the latest rated run is an anomaly, the page says so above its settings, with how far under the trend it was and the stage most of the extra time went to. A pipeline is compared only with its own earlier runs, so a table that grows slowly moves its trend with it.
 
 Its actions:
@@ -121,7 +123,7 @@ Its actions:
 | Edit | Changes the name, description, behavior (read strategy, write mode, delete handling, what happens if a column's type changes, and the lineage columns), key, cursor, the columns copied, rows per run, schedule, time limit and retries. A retry already queued keeps the wait it was given. If the latest run failed for good, raising the retries retries it. You can't change the source table or the destination. You can't change behavior, the key, the cursor or the columns copied while a run is in progress (a retry waiting out its backoff is canceled instead). You can't change the read strategy or cursor column while a restart from a past watermark is pending. Changing the read strategy, key or cursor needs the table's columns. Those three stay as saved until the columns have loaded (or if they couldn't be), and for a role without "Browse tables and schemas through a connection's credentials, and create schemas". Everything else can still change. `CDC` is offered only for a table that has a change feed, which for Blob Storage means a Delta table. |
 | Delete | Removes the pipeline and its history, and optionally drops the destination table too. If it couldn't clean something up (its CDC replication slot, its staging table), a message names it and stays until you close it. |
 
-![A pipeline's page: its route and settings, row totals, next run, charts of recent runs and its run history](./screenshots/pipeline-detail.png)
+![A pipeline's page: its route and settings, row totals, next run and its run history](./screenshots/pipeline-detail.png)
 
 ### Choosing the columns to copy
 
@@ -339,7 +341,7 @@ The scheduler sends alerts in order for each pipeline (a recovery waits behind i
 
 The page asks again every five seconds while it is open, and for the queue wait once a minute.
 
-![The Processes page: a scheduler and a worker, both responding](./screenshots/processes.png)
+![The Processes page: a scheduler and a worker, both responding, under the queue wait of the last day](./screenshots/processes.png)
 
 It has limits. It is read from the database through the API, so it can't tell you that the API or the database is down: the page just fails to load. It shows each process's memory and CPU now, but not against the container's limit and not over time (only the queue wait has a history), and it doesn't show CPU throttling, restarts or OOM kills, which only the platform running the containers can see. And nothing here sends an alert when a process dies. Keep the platform's own monitoring, or the [Prometheus alerts](./deployment#metrics), for that.
 
