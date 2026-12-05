@@ -818,6 +818,102 @@ def test_a_bulk_copy_signs_in_with_a_password_and_a_schema_that_need_quoting(mss
     assert _sql({**mssql_config, "schema": "dbo"}, f"SELECT id, name FROM [{quoted}].users") == [(1, "Ada")]
 
 
+def _seeking(ran):
+    # The statements that looked the staged keys up through the final table's index, by their verb.
+    return [sql.split(" ", 1)[0] for sql in ran if "WITH (FORCESEEK)" in sql]
+
+
+def _fifty():
+    return [_rec({"id": i, "name": f"n{i}"}) for i in range(1, 51)]
+
+
+def test_a_merge_of_few_rows_into_many_looks_them_up_by_the_key(cfg, monkeypatch):
+    # Left to choose, SQL Server read the whole final table for the update and again for the
+    # insert, copying every row aside for the second: 200,000 rows into 10,000,000 spent 26 of 33
+    # seconds on it. While the stage is at most a fifth of the table's rows, both statements go
+    # through the key's index.
+    _load(cfg, _fifty())
+    ran = _recorded(monkeypatch)
+    result, _ = _load(cfg, [_rec({"id": 50, "name": "changed"}), _rec({"id": 51, "name": "new"})])
+    assert _seeking(ran) == ["UPDATE", "INSERT"]
+    assert (result.records_inserted, result.records_updated, result.records_skipped) == (1, 1, 0)
+    assert _users(cfg)[-2:] == [(50, "changed"), (51, "new")] and len(_users(cfg)) == 51
+
+    # Ten rows are a fifth of 51 and eleven are more.
+    ran.clear()
+    _load(cfg, [_rec({"id": i, "name": "ten"}) for i in range(1, 11)])
+    assert _seeking(ran) == ["UPDATE", "INSERT"]
+    ran.clear()
+    result, _ = _load(cfg, [_rec({"id": i, "name": "eleven"}) for i in range(1, 12)])
+    assert _seeking(ran) == []
+    assert (result.records_updated, len(_users(cfg))) == (11, 51)
+
+
+def test_a_first_load_and_a_replace_look_nothing_up(cfg, monkeypatch):
+    ran = _recorded(monkeypatch)
+    _load(cfg, _fifty())
+    _load(cfg, [_rec({"id": 1, "name": "only"})], write_mode=WriteMode.REPLACE)
+    assert _seeking(ran) == []
+    assert _users(cfg) == [(1, "only")]
+
+
+def test_the_lookup_goes_through_a_key_of_several_columns_staged_as_text(cfg, monkeypatch):
+    # A varchar key column is staged as text and converted into #dr_latest; the table is keyed by
+    # a unique index of Ferryman's own, on a heap, since it was made without a primary key.
+    schema = SourceSchema(stream="users", columns={"code": "character varying(20)", "id": "integer", "name": "text"})
+    pk = ["code", "id"]
+    _sql(cfg, "CREATE TABLE {s}.users (code varchar(20) NOT NULL, id int NOT NULL, name nvarchar(max))")
+    _load(cfg, [_rec({"code": f"c{i % 5}", "id": i, "name": f"n{i}"}) for i in range(50)], schema=schema, pk=pk)
+    ran = _recorded(monkeypatch)
+    result, _ = _load(
+        cfg,
+        [_rec({"code": "c4", "id": 49, "name": "changed"}), _rec({"code": "c0", "id": 49, "name": "new"})],
+        schema=schema,
+        pk=pk,
+    )
+    assert _seeking(ran) == ["UPDATE", "INSERT"]
+    assert (result.records_inserted, result.records_updated) == (1, 1)
+    assert _sql(cfg, "SELECT code, name FROM {s}.users WHERE id = 49 ORDER BY code") == [
+        ("c0", "new"),
+        ("c4", "changed"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "delete, verbs, left",
+    [
+        (DeleteStrategy.HARD_DELETE, ["DELETE", "UPDATE", "INSERT"], 50),
+        (DeleteStrategy.SOFT_DELETE, ["UPDATE", "UPDATE", "INSERT"], 50),
+        (DeleteStrategy.IGNORE, ["UPDATE", "INSERT"], 51),
+    ],
+)
+def test_a_change_batch_of_few_rows_into_many_looks_them_up_by_the_key(cfg, monkeypatch, delete, verbs, left):
+    _load(cfg, _fifty())
+    ran = _recorded(monkeypatch)
+    result = _apply(
+        cfg,
+        [
+            _rec({"id": 50, "name": "changed"}, Operation.UPDATE),
+            _rec({"id": 51, "name": "new"}, Operation.INSERT),
+            _rec({"id": 49}, Operation.DELETE),
+        ],
+        delete=delete,
+    )
+    assert _seeking(ran) == verbs
+    assert (result.records_inserted, result.records_updated) == (1, 1)
+    live = _sql(cfg, "SELECT id, name FROM {s}.users WHERE _deleted_at IS NULL AND id >= 49 ORDER BY id")
+    assert live[-2:] == [(50, "changed"), (51, "new")]
+    assert _sql(cfg, "SELECT COUNT(*) FROM {s}.users WHERE _deleted_at IS NULL") == [(left,)]
+
+
+def test_a_change_batch_that_truncates_looks_nothing_up(cfg, monkeypatch):
+    _load(cfg, _fifty())
+    ran = _recorded(monkeypatch)
+    _apply(cfg, [_rec({}, Operation.TRUNCATE), _rec({"id": 60, "name": "after"}, Operation.INSERT)])
+    assert _seeking(ran) == []
+    assert _users(cfg) == [(60, "after")]
+
+
 def test_merge_writes_nothing_for_a_row_read_again_unchanged(cfg):
     # A run reads at its watermark again, so its last row comes back every time: it was
     # rewritten, and counted updated, whether or not anything in it had changed.
