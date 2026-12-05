@@ -607,6 +607,10 @@ class RunOut(BaseModel):
     started_at: str | None
     staged_at: str | None
     completed_at: str | None
+    # Of the time before staged_at: getting rows from the source, and writing them to staging.
+    # None on a run that has not staged, or that ran before these were recorded.
+    read_seconds: float | None = None
+    stage_seconds: float | None = None
     records_extracted: int
     records_written: int
     records_skipped: int

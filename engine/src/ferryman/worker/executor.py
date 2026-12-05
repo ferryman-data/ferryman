@@ -214,6 +214,8 @@ class _Work:
     columns: dict[str, str] = dataclasses.field(default_factory=dict)
     prepared: SchemaChanges = dataclasses.field(default_factory=SchemaChanges)
     records_extracted: int = 0
+    # Of the extract: the seconds spent inside the destination's staging writes.
+    stage_seconds: float = 0.0
     # Where a capped read, or one its source ended early, stopped; None when it read to the end.
     resume: dict | None = None
     watermark: dict | None = None
@@ -553,11 +555,14 @@ class RunExecutor:
             if source.declares_keys and accepted_key(pipeline) is not None
             else None
         )
+        began = time_module.monotonic()
         try:
             records_extracted, max_cursor = self._stage(work, pipeline, kept, seen)
         finally:
             if seen is not None:
                 seen.close()
+        # What was not spent writing to staging was spent getting rows from the source.
+        read_seconds = max(0.0, time_module.monotonic() - began - work.stage_seconds)
         # A capped read that stopped at its cap, or a source that ended its read early by a
         # rule of its own, says where; the next run carries on there.
         capped = isinstance(read, IncrementalRead) and bool(read.row_limit)
@@ -571,6 +576,8 @@ class RunExecutor:
             token,
             status=RunStatus.STAGED,
             staged_at=datetime.now(timezone.utc),
+            read_seconds=read_seconds,
+            stage_seconds=work.stage_seconds,
             records_extracted=records_extracted,
             source_stats=stats if isinstance(stats, dict) and stats else None,
             read_from=read.cursor_value if isinstance(read, IncrementalRead) else None,
@@ -641,15 +648,22 @@ class RunExecutor:
             records_extracted += 1
 
             if len(batch) >= self._batch_size:
-                destination.write_staging(work.staging_table, iter(batch))
+                self._write_staging(work, batch)
                 batch = []
                 self._set_run(run_id, token, records_extracted=records_extracted)
 
         if batch:
-            destination.write_staging(work.staging_table, iter(batch))
+            self._write_staging(work, batch)
         if seen is not None:
             seen.flush()
         return records_extracted, max_cursor
+
+    def _write_staging(self, work: _Work, batch: list[Record]) -> None:
+        began = time_module.monotonic()
+        try:
+            work.destination.write_staging(work.staging_table, iter(batch))
+        finally:
+            work.stage_seconds += time_module.monotonic() - began
 
     def _stage_batches(self, work: _Work, pipeline: Pipeline) -> int:
         # A read handed over as batches of the source's own text (_by_batches): how many rows.
@@ -661,7 +675,11 @@ class RunExecutor:
             if work.heartbeat is not None and work.heartbeat.lost:
                 raise ClaimLost(work.run_id)
             self._stop_if_shutting_down()
-            work.destination.write_batch(work.staging_table, batch)
+            began = time_module.monotonic()
+            try:
+                work.destination.write_batch(work.staging_table, batch)
+            finally:
+                work.stage_seconds += time_module.monotonic() - began
             rows += batch.count
             self._set_run(work.run_id, work.token, records_extracted=rows)
         return rows

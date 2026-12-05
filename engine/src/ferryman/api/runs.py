@@ -70,6 +70,8 @@ def _serialize(
         "started_at": iso(r.started_at),
         "staged_at": iso(r.staged_at),
         "completed_at": iso(r.completed_at),
+        "read_seconds": r.read_seconds,
+        "stage_seconds": r.stage_seconds,
         "records_extracted": r.records_extracted,
         "records_written": r.records_written,
         "records_skipped": r.records_skipped,
