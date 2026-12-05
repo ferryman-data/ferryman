@@ -296,8 +296,8 @@ _STAGE_CHARS = 4 * 1024 * 1024
 # takes seconds, and one still going after this long is a connection that died.
 _BULK_TIMEOUT_SECONDS = 300
 # A merge finds the staged keys in the final table by its key's index while the stage holds at
-# most this share of the table's rows, one in five (_seeking).
-_SEEK_SHARE = 5
+# most this share of the table's rows, one in two (_seeking).
+_SEEK_SHARE = 2
 
 _INT_BOUNDS = {
     "tinyint": (0, 255),

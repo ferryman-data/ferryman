@@ -830,7 +830,7 @@ def _fifty():
 def test_a_merge_of_few_rows_into_many_looks_them_up_by_the_key(cfg, monkeypatch):
     # Left to choose, SQL Server read the whole final table for the update and again for the
     # insert, copying every row aside for the second: 200,000 rows into 10,000,000 spent 26 of 33
-    # seconds on it. While the stage is at most a fifth of the table's rows, both statements go
+    # seconds on it. While the stage is at most half of the table's rows, both statements go
     # through the key's index.
     _load(cfg, _fifty())
     ran = _recorded(monkeypatch)
@@ -839,14 +839,14 @@ def test_a_merge_of_few_rows_into_many_looks_them_up_by_the_key(cfg, monkeypatch
     assert (result.records_inserted, result.records_updated, result.records_skipped) == (1, 1, 0)
     assert _users(cfg)[-2:] == [(50, "changed"), (51, "new")] and len(_users(cfg)) == 51
 
-    # Ten rows are a fifth of 51 and eleven are more.
+    # Twenty-five rows are under half of 51 and twenty-six are over.
     ran.clear()
-    _load(cfg, [_rec({"id": i, "name": "ten"}) for i in range(1, 11)])
+    _load(cfg, [_rec({"id": i, "name": "under"}) for i in range(1, 26)])
     assert _seeking(ran) == ["UPDATE", "INSERT"]
     ran.clear()
-    result, _ = _load(cfg, [_rec({"id": i, "name": "eleven"}) for i in range(1, 12)])
+    result, _ = _load(cfg, [_rec({"id": i, "name": "over"}) for i in range(1, 27)])
     assert _seeking(ran) == []
-    assert (result.records_updated, len(_users(cfg))) == (11, 51)
+    assert (result.records_updated, len(_users(cfg))) == (26, 51)
 
 
 def test_a_first_load_and_a_replace_look_nothing_up(cfg, monkeypatch):
