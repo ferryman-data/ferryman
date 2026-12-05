@@ -1,8 +1,9 @@
+import { useSearchParams } from 'react-router-dom'
 import { useCan } from '../auth/permissions'
 import Breadcrumb from './Breadcrumb'
 import RunsTable from './RunsTable'
 
-// The two chart cards before their runs have answered (and while the charts' code loads): each
+// The chart cards before their runs have answered (and while the charts' code loads): each
 // holds its title, legend, plot and "View as table" line at the size the loaded card has, so the
 // page doesn't grow under the reader. With `heading`, the section's heading is a bar too, for
 // when the count it names isn't known yet.
@@ -20,7 +21,7 @@ export function ChartsSkeleton({ heading = false }: { heading?: boolean }) {
         <span className="visually-hidden">Loading charts…</span>
       )}
       <div className="chart-grid">
-        {[0, 1].map((i) => (
+        {[0, 1, 2].map((i) => (
           <section key={i} className="card chart-card">
             {/* Each bar sits in a line as tall as the one it stands for (the title's 24px, the
                 legend's and the summary's 16px), so the card is the loaded card's height. */}
@@ -49,6 +50,8 @@ export function ChartsSkeleton({ heading = false }: { heading?: boolean }) {
 // loaded page shows in the same place.
 export default function PipelineDetailSkeleton() {
   const can = useCan()
+  const [params] = useSearchParams()
+  const view = params.get('view') === 'charts' ? 'charts' : 'runs'
   // As many buttons as this viewer will get: edit and restart, run, pause and disable, delete.
   const buttons =
     (can('pipelines:update') ? 2 : 0) + (can('pipelines:operate') ? 3 : 0) + (can('pipelines:delete') ? 1 : 0)
@@ -94,9 +97,15 @@ export default function PipelineDetailSkeleton() {
           ))}
         </div>
       </div>
-      <ChartsSkeleton heading />
-      <h2 className="label">Run history</h2>
-      <RunsTable runs={null} />
+      {/* The view the address asks for, as the page will show it. */}
+      {view === 'charts' ? (
+        <ChartsSkeleton heading />
+      ) : (
+        <>
+          <h2 className="label">Run history</h2>
+          <RunsTable runs={null} />
+        </>
+      )}
     </div>
   )
 }

@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { api, ApiError, type Process, type Processes as Answer } from '../api/client'
+import { api, ApiError, type Process, type Processes as Answer, type QueueWait } from '../api/client'
 import { expectCardLabels } from '../test/cards'
 import { signInAs } from '../test/signIn'
 import Processes from './Processes'
@@ -67,7 +67,12 @@ const answer = (over: Partial<Answer> = {}): Answer => ({
   ...over,
 })
 
-function open(result: Answer | Error = answer()) {
+const noWait: QueueWait = { checked_at: '2026-12-03T12:00:00Z', hours: [] }
+
+function open(result: Answer | Error = answer(), wait: QueueWait | Error = noWait) {
+  const asked = vi.spyOn(api, 'queueWait')
+  if (wait instanceof Error) asked.mockRejectedValue(wait)
+  else asked.mockResolvedValue(wait)
   const call = vi.spyOn(api, 'processes')
   if (result instanceof Error) call.mockRejectedValue(result)
   else call.mockResolvedValue(result)
@@ -232,5 +237,34 @@ describe('Processes', () => {
 
     await screen.findByText('scheduler-0')
     expectCardLabels(screen.getByRole('table'))
+  })
+
+  it('charts how long runs waited for a worker, once any started in the day', async () => {
+    open(answer(), {
+      checked_at: '2026-12-03T12:00:00Z',
+      hours: [
+        { at: '2026-12-03T10:00:00Z', runs: 0, median_seconds: null, max_seconds: null },
+        { at: '2026-12-03T11:00:00Z', runs: 4, median_seconds: 3, max_seconds: 61 },
+      ],
+    })
+
+    expect(await screen.findByRole('heading', { level: 2, name: 'Queue wait' })).toBeInTheDocument()
+  })
+
+  it('draws no queue wait chart when no run started in the day', async () => {
+    open(answer(), {
+      checked_at: '2026-12-03T12:00:00Z',
+      hours: [{ at: '2026-12-03T11:00:00Z', runs: 0, median_seconds: null, max_seconds: null }],
+    })
+
+    await screen.findByText('scheduler-0')
+    expect(screen.queryByRole('heading', { name: 'Queue wait' })).toBeNull()
+  })
+
+  it('says the queue wait failed to load, and still lists the processes', async () => {
+    open(answer(), new Error('boom'))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/the queue wait/)
+    expect(screen.getByText('scheduler-0')).toBeInTheDocument()
   })
 })
