@@ -1237,3 +1237,36 @@ The design is `docs/superpowers/specs/2026-10-28-delta-destination-design.md`; w
   - A merge onto rows still upserts. By hand, an update of the rows that exist and a plain insert of the rest was 2.6 s to 2.0 s for 200,000 new rows onto 1,000,000, the same for a reload with changes, and slower (1.8 s to 3.6 s) for a reload with none. It would also turn a concurrent writer's row into a failed run where the upsert absorbs it. Left as it is.
   - An `UNLOGGED` staging table writes about half the WAL of a load. It did not shorten a run here, since staging keeps pace with the read, and it is empty after a crash or on a replica after a failover, where the merge would see no rows. Not taken without being asked.
 - **Not run:** a destination with replicas or WAL archiving, where the WAL saved matters more than here; a table with triggers or other unique indexes beyond a test of the fallback.
+
+
+## SQL Server staging holds each column as its own type (2026-12-05)
+
+- **Asked** as the last step of the Arrow plan, and settled by a measurement at volume. At 150,000 rows typed staging looked not worth its cost and was first recommended against; the owner's concern was millions of rows and what `CONVERT` on every one costs SQL Server in CPU and memory, and that a value wrong for its column should fail as it is staged.
+- **What the bulk copy does** (`mssql-python` 1.19.0, SQL Server 2022 in a container). `bulkcopy_arrow` converts no text: an Arrow string column into `int`, `decimal`, `float`, `bit`, a date or time type or `varbinary` is refused ("Cannot map Arrow column (Utf8) to SQL column (Int)"); only text columns and `uniqueidentifier` take strings. So typed staging means Ferryman makes typed Arrow itself, in place of SQL Server's `CONVERT`. What it carries exactly: `int64` into the four integer types (range checked), `decimal128` of the column's precision and scale, `float64` into `float` (a NaN refused), `float32` into `real` (`float64` refused), `bool`, `date32`, `timestamp[us]` into `datetime2` of up to six digits, `time64[us]` into `time` of up to six, binary into `varbinary` and strings into `nvarchar`, `nchar` and `uniqueidentifier`. What it doesn't: a `timestamp[us, tz]` lands in a `datetimeoffset` as the right instant but always at `+00:00`, and a seventh fractional digit needs nanosecond timestamps, which reach only from 1677 to 2262.
+- **Measured** at 2,000,000 rows of 10 columns (an integer key, two `nvarchar(max)`), simple recovery, by hand statements that mirror the destination's:
+
+  | | text staging | typed, temporary table | typed, staging indexed, no temporary table |
+  |---|---|---|---|
+  | bulk copy | 13.4 s | 11.6 s | 11.5 s |
+  | first-load merge | 26.6 s | 15.4 s | 10.7 s |
+  | re-load merge, every row changed | 35.9 s | 25.8 s | 18.0 s |
+  | SQL Server CPU, first load and re-load | 59 s, 66 s | 24 s, 34 s | 9 s, 16 s |
+  | largest memory grant | 1.8 GB | 1.0 GB | 1.2 GB granted, 88 MB used |
+
+  At 150,000 rows the same change was 2.8 s to 1.0 s on a first load and nothing on a re-load, which is what the first recommendation read.
+- **Then through the destination itself**, before and after, the same 2,000,000 rows as records in batches of 20,000 (the staging time includes making them), one column a `timestamp with time zone`, which stays text:
+
+  | | before | after |
+  |---|---|---|
+  | staging | 39.9 s | 29.4 s |
+  | first-load merge | 24.1 s | 11.1 s |
+  | re-load merge, every row changed | 32.7 s | 21.3 s |
+  | re-load merge, nothing changed | 32.3 s | 20.2 s |
+  | the merge session's CPU, in that order | 45 s, 55 s, 57 s | 12 s, 23 s, 22 s |
+
+  With that column a `timestamp` instead, so nothing is converted, the three merges took 9.7 s, 18.8 s and 16.4 s (before: 20.6 s, 31.7 s, 29.1 s). A re-load that changes nothing still costs most of one that changes everything: the update compares every row.
+- **Staging is the latest rows, once indexed.** With every key column staged as its type, the merge creates a unique nonclustered index on staging's key after the copy (0.5 s at 2,000,000 rows), never before it, which would only slow the copy; when the index can't be unique (error 1505) a key was staged twice, its older rows are deleted and the index is made again. The update and the insert then read staging itself. Other forms measured: no index, no temporary table, 245 s (the insert alone 236 s); a non-unique index with the latest row picked by `ROW_NUMBER`, 10 to 11 s on a first load but 31 to 34 s on a re-load, since the update can't know a key is one row; the index and the temporary table both, 83 to 90 s; a unique clustered index, 11.3 s and 19.9 s with 3 s to build it, and its key is held to 900 bytes.
+- **What stays text**, converted by the merge as before (`_is_typed`): a `datetimeoffset` (its offset would be lost), a `datetime2` or `time` of seven digits, a `varchar` or `char` (a kept key column: its code page is the server's to apply), and any type Ferryman never makes. A key column among them is one key only once converted (two texts of one instant), so that merge still builds `#dr_latest`; so does a change batch (`apply_changes`), whose rows are folded per key, not picked.
+- **A wrong value fails in `write_staging`**, as a configuration error naming the column and its type, never the value: checked in Python before Arrow sees it, since Arrow's and the driver's refusals quote the value. A value carried as text for a typed column (a change read's date, a file's number) is read in one strict form each (digits, a plain decimal, ISO 8601 dates and times, a hyphenated GUID, `0x` hex), never by a looser parser.
+- **What lands differently, on purpose.** A float is stored as the float it is: `CONVERT` from its text made `5e-324` zero. A float into a `decimal` is accepted whatever its text (`1e-07` was refused). Text that only SQL Server's parser took for a typed column is refused: an empty string or padded digits for a number, a date not in ISO form, a GUID without hyphens. A time written as text with more digits than its column keeps is cut, as a time value always was, where `CONVERT` rounded it. Every case in `test_a_value_of_its_columns_type_lands_as_that_value_however_it_was_carried` marked so is compared with `CONVERT` of the old text, and a second load of the same value updates nothing.
+- **Not run:** Azure SQL (always full recovery, so no minimally logged copy), a distant server, more than 2,000,000 rows, a wide key, full recovery, and Snowflake's workflow, which this doesn't touch.
