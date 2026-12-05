@@ -10,6 +10,7 @@ import multiprocessing
 import os
 import platform
 import resource
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -149,6 +150,23 @@ def _place(db: str, namespace: str, table: str) -> str:
     return f"{_quoted(db, namespace)}.{_quoted(db, table)}"
 
 
+def _mysql_tls(mode: str) -> dict:
+    # The connection's own `sslmode`, as the MySQL source reads it: these connections carry the
+    # same rows and the same password.
+    match mode:
+        case "disabled":
+            return {"ssl_disabled": True}
+        case "preferred":
+            return {}
+        case "required" | "verify-ca" | "verify-identity":
+            context = ssl.create_default_context()
+            context.check_hostname = mode == "verify-identity"
+            context.verify_mode = ssl.CERT_NONE if mode == "required" else ssl.CERT_REQUIRED
+            return {"ssl": context}
+        case _:
+            raise ValueError(mode)
+
+
 def _connect(db: str, settings: dict) -> Any:
     match db:
         case "postgres":
@@ -172,6 +190,7 @@ def _connect(db: str, settings: dict) -> Any:
                 password=settings.get("password", ""),
                 charset="utf8mb4",
                 init_command="SET time_zone = '+00:00'",
+                **_mysql_tls(settings.get("sslmode") or "preferred"),
             )
         case _:
             raise ValueError(db)
@@ -187,16 +206,17 @@ def _run(conn: Any, *statements: str) -> None:
 
 
 def make_namespace(db: str, settings: dict, namespace: str, tables: tuple[str, ...]) -> None:
-    # Only ever these names: a server someone points the benchmark at loses nothing else.
+    # Only ever these tables, dropped with no CASCADE: a server someone points the benchmark at
+    # loses nothing else, and a view or a key of theirs that reads one stops the drop.
+    drops = [f"DROP TABLE IF EXISTS {_place(db, namespace, t)}" for t in tables]
     with closing(_connect(db, settings)) as conn:
         match db:
             case "postgres":
-                _run(conn, f'DROP SCHEMA IF EXISTS "{namespace}" CASCADE', f'CREATE SCHEMA "{namespace}"')
+                _run(conn, f'CREATE SCHEMA IF NOT EXISTS "{namespace}"', *drops)
             case "sqlserver":
-                drops = [f"DROP TABLE IF EXISTS {_place(db, namespace, t)}" for t in tables]
                 _run(conn, f"IF SCHEMA_ID('{namespace}') IS NULL EXEC('CREATE SCHEMA [{namespace}]')", *drops)
             case "mysql":
-                _run(conn, f"DROP DATABASE IF EXISTS `{namespace}`", f"CREATE DATABASE `{namespace}`")
+                _run(conn, f"CREATE DATABASE IF NOT EXISTS `{namespace}` CHARACTER SET utf8mb4", *drops)
             case _:
                 raise ValueError(db)
 
@@ -206,7 +226,9 @@ def create_source_table(db: str, settings: dict) -> None:
     place = _place(db, SOURCE_NAMESPACE, TABLE)
     index = f"CREATE INDEX orders_updated_at ON {place} ({_quoted(db, 'updated_at')})"
     with closing(_connect(db, settings)) as conn:
-        _run(conn, f"CREATE TABLE {place} ({columns}, PRIMARY KEY ({_quoted(db, 'id')}))", index)
+        # Whatever the database's default: the names and notes need four-byte characters.
+        stored = " DEFAULT CHARSET = utf8mb4" if db == "mysql" else ""
+        _run(conn, f"CREATE TABLE {place} ({columns}, PRIMARY KEY ({_quoted(db, 'id')})){stored}", index)
 
 
 def _copy_text(value: object) -> str:
