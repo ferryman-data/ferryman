@@ -715,6 +715,20 @@ class ProcessesOut(BaseModel):
     queue: ProcessQueueOut
 
 
+class QueueWaitHourOut(BaseModel):
+    # The hour's start, the pipeline runs a worker started in it, and how long they had waited to
+    # be started: the middle wait and the longest. Both None for an hour in which none started.
+    at: str
+    runs: int
+    median_seconds: float | None
+    max_seconds: float | None
+
+
+class QueueWaitOut(BaseModel):
+    checked_at: str
+    hours: list[QueueWaitHourOut]
+
+
 class RunStatsOut(BaseModel):
     succeeded_runs: int
     records_read: int
