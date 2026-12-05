@@ -82,7 +82,7 @@ In these full loads, reading the source and staging its rows took between 64% an
 
 ## The machine and versions
 
-Measured on 2026-12-05 at commit `e7e385b` (Ferryman 0.63.0 with the changes merged since), Python 3.12.3.
+Measured on 2026-12-05 at commit `e7e385b`, with Python 3.12.3.
 
 - One virtual machine: 4 cores of an Intel Xeon at 2.3 GHz, 16 GB of memory, Linux 6.18.
 - The script, the source server and the destination server all ran on that machine and shared its cores and its disk. Each server ran in a Docker container with its image's default settings, with nothing tuned.
