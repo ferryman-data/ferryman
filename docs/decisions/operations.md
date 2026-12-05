@@ -296,3 +296,11 @@ The reproduction was `DATAROUTE_WORKER_HEARTBEAT_SECONDS=9999 DATAROUTE_SECRET_K
 - **The name is the fallback:** a run whose claim names no row the page lists (claimed before this version, or by a worker whose row was never written) is shown by `worker_id` under the rule PR 600 set (`_holders`).
 - **Checked:** `tests/api/test_processes.py` (two rows of one name, each with its own run; a claim naming no row), `test_service.py` and `test_sql_steps.py` (the claim writes it), `test_migrations_match_the_models` on PostgreSQL. Not run: two real workers under one id against PostgreSQL.
 
+
+## The SQL Server test image moves to 2022-CU27-GDR2 (2026-12-05)
+
+- **What failed:** on 2026-12-05 the `azure-sql` job of PR 609 could not pull `mcr.microsoft.com/mssql/server:2022-CU28-ubuntu-22.04` ("not found"). The same job had pulled it for `master` thirteen hours before.
+- **Read from the registry that day:** no `2022-CU28` tag is listed at all, the tag's manifest answers 404, and `2022-latest` and `2022-CU27-GDR2-ubuntu-22.04` name one image (`sha256:ea23d20f…`). Why Microsoft withdrew CU28 was not looked up.
+- **So the pin is `2022-CU27-GDR2-ubuntu-22.04`,** what `2022-latest` names, in `docker-compose.yml` and the test fixture. It stays a version tag, for the reason in "Base images are pinned by digest": the next move is a pull request, not whichever build ran next.
+- **What it means:** the suites now run one cumulative update behind the one they ran on since 2026-11-14. The measurements recorded on CU28 were not repeated.
+- **Checked:** the three manifests and the tag list, over HTTPS. Not pulled or run here: this session has no Docker; CI's `azure-sql` job is the check.

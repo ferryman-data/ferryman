@@ -1,3 +1,4 @@
+import statistics
 import uuid
 from datetime import datetime, timedelta
 
@@ -218,4 +219,48 @@ def list_processes(db: Session, tenant_id: uuid.UUID) -> dict:
         "silent_after_seconds": silent_after,
         "processes": out,
         "queue": _queue(db, tenant_id, now),
+    }
+
+
+QUEUE_WAIT_HOURS = 24
+# A run taken in the window was queued at most this long before it: what bounds the read to
+# the runs the listing index holds for those days.
+_QUEUED_WITHIN = timedelta(days=7)
+
+
+def queue_wait(db: Session, tenant_id: uuid.UUID) -> dict:
+    # How long the organization's pipeline runs waited for a worker, by the hour one took them: from
+    # when a run could first be claimed (queued, or due when it was queued ahead of its time, as a
+    # retry is) to its claim. Never to started_at, which a run writes only once it has connected
+    # and prepared the destination's table; a run from before claims were kept has nothing else.
+    # Time a connection's pause or limit held a run back is in the wait: a finished run no longer
+    # says what it waited on.
+    now = database_now(db)
+    first = now.replace(minute=0, second=0, microsecond=0) - timedelta(hours=QUEUE_WAIT_HOURS - 1)
+    taken = sa.func.coalesce(PipelineRun.claimed_at, PipelineRun.started_at)
+    found = db.execute(
+        sa.select(PipelineRun.queued_at, PipelineRun.scheduled_for, taken).where(
+            PipelineRun.tenant_id == tenant_id,
+            PipelineRun.queued_at >= first - _QUEUED_WITHIN,
+            taken >= first,
+        )
+    )
+    waits: list[list[float]] = [[] for _ in range(QUEUE_WAIT_HOURS)]
+    for queued_at, scheduled_for, taken_at in found:
+        started = aware(taken_at)
+        due = max(aware(queued_at), aware(scheduled_for)) if scheduled_for is not None else aware(queued_at)
+        hour = int((started - first).total_seconds() // 3600)
+        if 0 <= hour < QUEUE_WAIT_HOURS:
+            waits[hour].append(max(0.0, (started - due).total_seconds()))
+    return {
+        "checked_at": iso(now),
+        "hours": [
+            {
+                "at": iso(first + timedelta(hours=hour)),
+                "runs": len(seconds),
+                "median_seconds": statistics.median(seconds) if seconds else None,
+                "max_seconds": max(seconds) if seconds else None,
+            }
+            for hour, seconds in enumerate(waits)
+        ],
     }

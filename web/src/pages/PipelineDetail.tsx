@@ -48,12 +48,17 @@ import { unverifiedReason } from '../lib/key'
 import { lineageNames } from '../lib/lineage'
 import ErrorText from '../components/ErrorText'
 import { describeTargetOptions } from '../lib/targetOptions'
+import { BASELINE_RUNS, rated, slowdown, slowdownText } from '../lib/throughput'
+import Notice from '../components/Notice'
+import Segmented from '../components/Segmented'
 
 const RunCharts = lazy(() => import('../components/RunCharts'))
 
 const HEALTH_WINDOW = 20
 // The charts' window: enough runs to show a trend, few enough that each stays readable.
 const CHART_WINDOW = 30
+// The throughput chart's oldest run is compared with the runs before it: those are asked for too.
+const RATED_WINDOW = CHART_WINDOW + BASELINE_RUNS
 const FAILURES = new Set(['FAILED', 'CONFIG_ERROR'])
 const CLOCK_MS = 15000
 
@@ -76,6 +81,8 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
   const url = useListParams()
   const { page, pageSize } = url
   const status = url.get('status')
+  // The run history unless the address asks for the charts, as a job's page keeps its view.
+  const view = url.get('view') === 'charts' ? 'charts' : 'runs'
   const asking = [page, pageSize, status].join('|')
   const [options, setOptions] = useState<CatalogOptions | null>(null)
   const [connections, setConnections] = useState<Connection[]>([])
@@ -118,7 +125,7 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
     // Successful runs only: a failed run has no merge, and its counts stop part way.
     const chartCurrent = beginChartRequest()
     api
-      .pipelineRuns(id, { status: ['SUCCEEDED'], limit: CHART_WINDOW })
+      .pipelineRuns(id, { status: ['SUCCEEDED'], limit: RATED_WINDOW })
       .then((p) => {
         if (!chartCurrent()) return
         setChartRuns(p.items)
@@ -284,6 +291,7 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
   )
 
   const groupId = useId()
+  const slow = useMemo(() => (chartRuns ? slowdown(rated(chartRuns)) : null), [chartRuns])
   const editable = useMemo(() => new Set(connections.filter((c) => c.usable).map((c) => c.id)), [connections])
 
   // Without the error branch a failed fetch left this loading forever.
@@ -369,6 +377,11 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
       <div className="card detail-card">
         <RestartNotice pipeline={pipeline} onChanged={refresh} />
         <DataLossNotice pipeline={pipeline} onChanged={refresh} />
+        {slow && (
+          <Notice tone="warn" title="Throughput anomaly">
+            <p>{slowdownText(slow)}</p>
+          </Notice>
+        )}
         <RouteLabel
           from={{
             connection: src,
@@ -633,47 +646,74 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
         )}
       </div>
 
-      {/* The charts hold their place from the first paint, as the skeleton page shows them: their
-          heading and cards were missing until the runs answered, and then a bare block stood
-          where they would be. Nothing is held after a failed load, or for a pipeline with no
-          successful run. */}
-      {chartRuns === null
-        ? !errors.charts && <ChartsSkeleton heading />
-        : chartRuns.length > 0 && (
+      {/* One part, two views: the heading says which is shown. The charts hold their place until
+          their runs answer, as the skeleton page shows them; nothing is held after a failed load. */}
+      <div className="job-view">
+        <h2 className="label">
+          {view === 'runs' ? (
+            'Run history'
+          ) : (chartRuns === null && errors.charts) || chartRuns?.length === 0 ? (
+            'Charts'
+          ) : chartRuns === null ? (
             <>
-              <h2 className="label">
-                {chartRuns.length === 1 ? 'Last successful run' : `Last ${chartRuns.length} successful runs`}
-              </h2>
-              <Suspense fallback={<ChartsSkeleton />}>
-                <RunCharts runs={chartRuns} />
-              </Suspense>
+              <span className="visually-hidden">Loading charts…</span>
+              <span className="skeleton sk-word" />
             </>
+          ) : chartRuns.length === 1 ? (
+            'Last successful run'
+          ) : (
+            `Last ${Math.min(chartRuns.length, CHART_WINDOW)} successful runs`
           )}
-
-      <h2 className="label">Run history</h2>
-      <div className="list-card">
-        <RunFilters
-          status={status}
-          onStatus={(v) => url.set({ status: v, page: null })}
-          onRefresh={loadRuns}
-        />
-        <RunsTable
-          runs={runs}
-          refreshing={runs !== null && answered !== asking}
-          error={errors.runs ?? null}
-          onCanceled={canOn('pipelines:operate') ? refresh : undefined}
-          onClearFilters={status ? () => url.set({ status: null, page: null }) : undefined}
-        />
-        <Pagination
-          page={page}
-          pageSize={pageSize}
-          total={total}
-          busy={runs !== null && answered !== asking}
-          onPage={(n) => url.set({ page: n })}
-          // Back to the first page: a deep page can land past the end of the new paging.
-          onPageSize={(n) => url.set({ size: n, page: null })}
-        />
+        </h2>
+        <div className="pager-filter">
+          <span>View</span>
+          <Segmented
+            name="pipeline-view"
+            ariaLabel="View"
+            value={view}
+            options={[
+              { value: 'runs', label: 'Runs' },
+              { value: 'charts', label: 'Charts' },
+            ]}
+            onChange={(v) => url.set({ view: v === 'charts' ? 'charts' : null })}
+          />
+        </div>
       </div>
+      {view === 'charts' ? (
+        chartRuns === null ? (
+          !errors.charts && <ChartsSkeleton />
+        ) : chartRuns.length > 0 ? (
+          <Suspense fallback={<ChartsSkeleton />}>
+            <RunCharts runs={chartRuns.slice(0, CHART_WINDOW)} history={chartRuns} />
+          </Suspense>
+        ) : (
+          <p className="muted">No successful run yet: the charts draw successful runs only.</p>
+        )
+      ) : (
+        <div className="list-card">
+          <RunFilters
+            status={status}
+            onStatus={(v) => url.set({ status: v, page: null })}
+            onRefresh={loadRuns}
+          />
+          <RunsTable
+            runs={runs}
+            refreshing={runs !== null && answered !== asking}
+            error={errors.runs ?? null}
+            onCanceled={canOn('pipelines:operate') ? refresh : undefined}
+            onClearFilters={status ? () => url.set({ status: null, page: null }) : undefined}
+          />
+          <Pagination
+            page={page}
+            pageSize={pageSize}
+            total={total}
+            busy={runs !== null && answered !== asking}
+            onPage={(n) => url.set({ page: n })}
+            // Back to the first page: a deep page can land past the end of the new paging.
+            onPageSize={(n) => url.set({ size: n, page: null })}
+          />
+        </div>
+      )}
     </div>
   )
 }

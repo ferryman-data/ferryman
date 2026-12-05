@@ -3,9 +3,9 @@ import { describe, expect, it } from 'vitest'
 import { ChartsSkeleton } from './PipelineDetailSkeleton'
 
 describe('ChartsSkeleton', () => {
-  it('holds two chart cards, and says in words that charts are loading', () => {
+  it('holds three chart cards, and says in words that charts are loading', () => {
     const { container } = render(<ChartsSkeleton />)
-    expect(container.querySelectorAll('.chart-card')).toHaveLength(2)
+    expect(container.querySelectorAll('.chart-card')).toHaveLength(3)
     // Without its own heading (the loaded one stands above it) the words stand alone: this is
     // the fallback while the charts' code arrives, and a reader would otherwise hear nothing.
     expect(screen.getByText('Loading charts…')).toBeInTheDocument()

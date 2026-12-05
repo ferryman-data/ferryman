@@ -702,9 +702,17 @@ export interface Run {
   scheduled_for: string | null
   worker_id: string | null
   queued_at: string | null
+  // When a worker took the run: where its wait in the queue ends. started_at comes once the run
+  // has connected and prepared. null or absent on a run not taken, or taken before it was kept.
+  claimed_at?: string | null
   started_at: string | null
   staged_at: string | null
   completed_at: string | null
+  // Of the time before staged_at: getting rows from the source, and writing them to staging.
+  // Connecting and preparing the destination's table are in neither. null or absent on a run that
+  // has not staged or that ran before they were recorded.
+  read_seconds?: number | null
+  stage_seconds?: number | null
   records_extracted: number
   records_written: number
   records_skipped: number
@@ -862,6 +870,20 @@ export interface Processes {
   silent_after_seconds: number
   processes: Process[]
   queue: ProcessQueue
+}
+
+// One hour of the queue wait: the pipeline runs a worker started in it, and how long they had
+// waited to be started. Both waits are null for an hour in which none started.
+export interface QueueWaitHour {
+  at: string
+  runs: number
+  median_seconds: number | null
+  max_seconds: number | null
+}
+
+export interface QueueWait {
+  checked_at: string
+  hours: QueueWaitHour[]
 }
 
 export type CloudProvider = 'azure' | 'aws'
@@ -1307,6 +1329,7 @@ export const api = {
   runStats: () => request<RunStats>('GET', '/runs/stats'),
   dataFlow: (window: FlowWindow) => request<DataFlow>('GET', `/flow?window=${window}`),
   processes: () => request<Processes>('GET', '/processes'),
+  queueWait: () => request<QueueWait>('GET', '/processes/queue-wait'),
   pipelineRuns: (id: string, params?: { status?: string[]; limit?: number; offset?: number }) => {
     const q = new URLSearchParams()
     for (const s of params?.status ?? []) q.append('status', s)

@@ -37,9 +37,18 @@ class PipelineRun(Base):
         default=lambda: datetime.now(timezone.utc),
         server_default=sa.func.now(),
     )
+    # When a worker last took the run, written with the claim: where its wait for a worker ends.
+    # started_at comes later, once the run has connected and prepared the destination's table.
+    # NULL on a run no worker has taken, and on runs from before migration 0060.
+    claimed_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
     started_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
     staged_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
+    # Of the time before staged_at: what the run spent getting rows from the source, and what it
+    # spent writing them to staging. Connecting and preparing the destination's table are in
+    # neither. NULL until a run has staged, and on runs from before migration 0060.
+    read_seconds: Mapped[float | None] = mapped_column(sa.Float, nullable=True)
+    stage_seconds: Mapped[float | None] = mapped_column(sa.Float, nullable=True)
     # Set on a run canceled, or expired at its time limit, while a worker held it: until then, or
     # until its worker has closed its connectors and cleared this, it still counts against its
     # connections' limits (run_limits). NULL on every other run.

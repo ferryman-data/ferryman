@@ -63,6 +63,17 @@ describe('timingPoints', () => {
     expect(p).toMatchObject({ queue: 10, extract: 60, merge: 30 })
   })
 
+  it('ends the wait at the claim, not when the run had connected and prepared', () => {
+    const [p] = timingPoints([run({ claimed_at: '2026-10-01T10:00:04Z' })])
+    expect(p.queue).toBe(4)
+  })
+
+  it('gives a run Read and Staging or Extract, never both', () => {
+    const [split, old] = timingPoints([run({}), run({ read_seconds: 40, stage_seconds: 15 })])
+    expect(split).toMatchObject({ extract: null, read: 40, stage: 15 })
+    expect(old).toMatchObject({ extract: 60, read: null, stage: null })
+  })
+
   it('leaves a phase with a missing timestamp unknown', () => {
     const [p] = timingPoints([run({ staged_at: null })])
     expect(p).toMatchObject({ queue: 10, extract: null, merge: null })

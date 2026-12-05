@@ -1,13 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { api, type Process, type Processes as Answer } from '../api/client'
+import { api, type Process, type Processes as Answer, type QueueWait } from '../api/client'
 import { useCan } from '../auth/permissions'
 import EmptyRow from '../components/EmptyRow'
 import ErrorText from '../components/ErrorText'
 import MetricCell from '../components/MetricCell'
 import Notice from '../components/Notice'
 import RefreshButton from '../components/RefreshButton'
-import { SkeletonRows } from '../components/Skeleton'
+import { SkeletonBlock, SkeletonRows } from '../components/Skeleton'
 import Tooltip, { FullText } from '../components/Tooltip'
 import { loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
@@ -28,10 +28,16 @@ import {
   workName,
 } from '../lib/processes'
 import { exactWhen, statusLabel } from '../lib/runs'
+
+const QueueWaitChart = lazy(() =>
+  import('../components/RunCharts').then((m) => ({ default: m.QueueWaitChart })),
+)
 import { usePolling } from '../lib/usePolling'
 
 // A heartbeat is seconds apart, so asking more often than this shows nothing new.
 const POLL_MS = 5000
+// The queue wait is by the hour: asked for apart, and far less often.
+const QUEUE_WAIT_POLL_MS = 60_000
 
 // Whether a process responds: an arrow up in --ok or down in --danger, in a round well before its
 // name, told apart by its direction as much as its color. Its words are its name for assistive tech, and its tooltip on hover.
@@ -56,6 +62,23 @@ export default function Processes() {
   const [answer, setAnswer] = useState<Answer | null>(null)
   const [error, setErrorFor] = useErrorSlots()
   const beginRequest = useLatestRequest()
+  const [queueWait, setQueueWait] = useState<QueueWait | null>(null)
+  const beginQueueWait = useLatestRequest()
+  const loadQueueWait = useCallback(() => {
+    const isCurrent = beginQueueWait()
+    api
+      .queueWait()
+      .then((a) => {
+        if (!isCurrent()) return
+        setQueueWait(a)
+        setErrorFor('queueWait', null)
+      })
+      .catch((e) => {
+        if (isCurrent()) setErrorFor('queueWait', loadFailed('the queue wait', e))
+      })
+  }, [beginQueueWait, setErrorFor])
+  useEffect(loadQueueWait, [loadQueueWait])
+  usePolling(loadQueueWait, true, QUEUE_WAIT_POLL_MS)
 
   // Whether the newest request is still unanswered. A poll waits for it: each request supersedes
   // the one before it, so polls sent faster than the API answers would each discard the last,
@@ -202,6 +225,14 @@ export default function Processes() {
           loading={loading}
         />
       </div>
+      {/* Drawn only once some run has started in the day: a chart of nothing says nothing. */}
+      {queueWait?.hours.some((h) => h.runs > 0) && (
+        <div className="chart-grid">
+          <Suspense fallback={<SkeletonBlock label="Loading the queue wait…" />}>
+            <QueueWaitChart hours={queueWait.hours} />
+          </Suspense>
+        </div>
+      )}
       <div className="list-card">
         <div className="table-filters">
           <div className="list-actions">
