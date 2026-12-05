@@ -70,6 +70,7 @@ export default defineConfig({
           { text: 'Operating notes', link: '/operations' },
           { text: 'Backup and restore', link: '/backup' },
           { text: 'Known limits', link: '/limits' },
+          { text: 'Benchmark', link: '/benchmark' },
         ],
       },
       {
