@@ -276,8 +276,7 @@ def test_merge_inserts_updates_and_keeps_the_newest_row_of_a_batch(cfg):
     assert (result.records_inserted, result.records_updated, result.records_skipped) == (1, 1, 1)
 
 
-def test_the_latest_rows_are_indexed_by_the_key_before_the_final_table_is_written(cfg, monkeypatch):
-    # Without it a first load's insert was planned against a heap with no statistics on its key.
+def _recorded(monkeypatch):
     ran = []
     run = AzureSqlDestination._run
 
@@ -286,11 +285,54 @@ def test_the_latest_rows_are_indexed_by_the_key_before_the_final_table_is_writte
         return run(self, sql, *params)
 
     monkeypatch.setattr(AzureSqlDestination, "_run", recording)
-    _load(cfg, [_rec({"id": 1, "name": "Ada"})])
+    return ran
+
+
+def test_a_key_staged_as_its_type_is_merged_from_staging_indexed_after_the_load(cfg, monkeypatch):
+    # No copy of every row into a temporary table, and no conversion: staging is the latest rows
+    # once it is indexed, uniquely, on the key.
+    ran = _recorded(monkeypatch)
+    _load(cfg, [_rec({"id": 1, "name": "Ada"}), _rec({"id": 2, "name": "Bo"})])
+    index = next(i for i, sql in enumerate(ran) if sql.startswith("CREATE UNIQUE INDEX dr_staged_key ON"))
+    assert ran[index].endswith(f"[{STAGING}] ([id])")
+    assert not any(sql.startswith("CREATE") and "INDEX" in sql for sql in ran[:index])
+    written = [sql for sql in ran[index:] if sql.startswith(("UPDATE f", "INSERT INTO"))]
+    # But for the bytes an update compares text by (_differs).
+    assert len(written) == 2 and not any("CONVERT(int" in sql or "CONVERT(nvarchar" in sql for sql in written)
+    assert all("#dr_latest" not in sql or sql.startswith("DROP TABLE IF EXISTS") for sql in ran)
+    assert _users(cfg) == [(1, "Ada"), (2, "Bo")]
+
+
+def test_a_key_staged_twice_leaves_its_newest_row_before_staging_is_indexed(cfg, monkeypatch):
+    ran = _recorded(monkeypatch)
+    result, _ = _load(
+        cfg, [_rec({"id": 1, "name": "Ada"}), _rec({"id": 2, "name": "Bo"}), _rec({"id": 1, "name": "Ann"})]
+    )
+    made = [i for i, sql in enumerate(ran) if sql.startswith("CREATE UNIQUE INDEX dr_staged_key ON")]
+    removed = [i for i, sql in enumerate(ran) if sql.startswith("DELETE s FROM")]
+    assert len(made) == 2 and len(removed) == 1 and made[0] < removed[0] < made[1]
+    assert _users(cfg) == [(1, "Ann"), (2, "Bo")]
+    assert (result.records_inserted, result.records_skipped) == (2, 1)
+
+
+def test_a_key_staged_as_text_is_converted_into_a_temporary_table_indexed_by_the_key(cfg, monkeypatch):
+    # Two texts of one datetimeoffset are one key only once converted. Without the index a first
+    # load's insert was planned against a heap with no statistics on its key.
+    schema = SourceSchema(stream="users", columns={"id": "timestamp with time zone", "name": "text"})
+    at = datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
+    ran = _recorded(monkeypatch)
+    result, _ = _load(
+        cfg,
+        [_rec({"id": at, "name": "Ada"}), _rec({"id": at.astimezone(timezone(timedelta(hours=5))), "name": "Ann"})],
+        schema,
+    )
     index = next(i for i, sql in enumerate(ran) if sql.startswith("CREATE UNIQUE INDEX dr_latest_key ON #dr_latest"))
     assert ran[index].endswith("([id])")
     assert all("#dr_latest" not in sql or sql.startswith(("DROP TABLE IF EXISTS", "SELECT")) for sql in ran[:index])
     assert any(sql.startswith("INSERT INTO") for sql in ran[index:])
+    assert not any("dr_staged_key" in sql for sql in ran)
+    assert _sql(cfg, "SELECT name FROM {s}.users") == [("Ann",)]
+    assert (result.records_inserted, result.records_skipped) == (1, 1)
 
 
 def _stamp(cfg, rid=1):
@@ -427,7 +469,7 @@ _TYPED = SourceSchema(
 )
 
 
-def test_staging_is_bounded_text_where_the_final_column_is_and_unbounded_elsewhere(cfg):
+def test_staging_is_the_final_columns_type_where_a_bulk_copy_carries_it_and_text_elsewhere(cfg):
     dest = _dest(cfg)
     try:
         dest.prepare_staging_table(STAGING, "users", _TYPED, PK)
@@ -435,15 +477,16 @@ def test_staging_is_bounded_text_where_the_final_column_is_and_unbounded_elsewhe
     finally:
         dest.close()
     assert staged == {
-        "id": "nvarchar(4000)",
+        "id": "int",
         "name": "nvarchar(max)",
         "code": "nvarchar(4000)",
-        "amount": "nvarchar(4000)",
+        "amount": "decimal(12,2)",
+        # A bulk copy stores every datetimeoffset at +00:00: text, which the merge converts.
         "seen": "nvarchar(4000)",
-        "ref": "nvarchar(4000)",
-        "raw": "nvarchar(max)",
+        "ref": "uniqueidentifier",
+        "raw": "varbinary(max)",
         "doc": "nvarchar(max)",
-        "_dr_extracted_at": "nvarchar(40)",
+        "_dr_extracted_at": "datetimeoffset(6)",
         "_dr_operation": "nvarchar(10)",
         "_dr_absent": "nvarchar(max)",
         "_dr_seq": "bigint",
@@ -480,8 +523,8 @@ def test_a_record_with_a_column_staging_lacks_still_says_which_of_its_own_it_lef
             STAGING, iter([_rec({"id": 1, "added_mid_run": "x"}), _rec({"id": 2, "name": "n", "added_mid_run": "x"})])
         )
         assert _sql(cfg, f"SELECT id, name, _dr_absent FROM {{s}}.{STAGING} ORDER BY _dr_seq") == [
-            ("1", None, '["name"]'),
-            ("2", "n", None),
+            (1, None, '["name"]'),
+            (2, "n", None),
         ]
     finally:
         dest.close()
@@ -529,7 +572,7 @@ def test_a_write_by_a_connection_that_did_not_prepare_the_table_bounds_its_colum
         first.prepare_staging_table(STAGING, "users", _TYPED, PK)
         first.close()
         second.write_staging(STAGING, iter([_rec({"id": 1, "name": "y" * 9000, "code": "ok"})]))
-        assert _sql(cfg, f"SELECT id, LEN(name), code, _dr_seq FROM {{s}}.{STAGING}") == [("1", 9000, "ok", 1)]
+        assert _sql(cfg, f"SELECT id, LEN(name), code, _dr_seq FROM {{s}}.{STAGING}") == [(1, 9000, "ok", 1)]
         with pytest.raises(PipelineConfigError, match="^A value of column code is longer than the destination"):
             second.write_staging(STAGING, iter([_rec({"id": 2, "code": "x" * 4001})]))
     finally:
@@ -551,12 +594,197 @@ def test_a_failed_copy_stages_none_of_its_rows(cfg, monkeypatch):
             dest.write_staging(STAGING, iter([*gone, _rec({"id": 40, "code": "x" * 4001})]))
         assert str(refused.value) == "A value of column code is longer than the destination column's 4000 characters."
         assert refused.value.__suppress_context__ and len(writes[0]) == 38
-        assert _sql(cfg, f"SELECT id, code, _dr_seq FROM {{s}}.{STAGING}") == [("1", "kept", 1)]
+        assert _sql(cfg, f"SELECT id, code, _dr_seq FROM {{s}}.{STAGING}") == [(1, "kept", 1)]
         # And the next write counts on from the rows that are there.
         dest.write_staging(STAGING, iter([_rec({"id": 2, "code": "next"})]))
-        assert _sql(cfg, f"SELECT id, _dr_seq FROM {{s}}.{STAGING} ORDER BY _dr_seq") == [("1", 1), ("2", 2)]
+        assert _sql(cfg, f"SELECT id, _dr_seq FROM {{s}}.{STAGING} ORDER BY _dr_seq") == [(1, 1), (2, 2)]
     finally:
         dest.close()
+
+
+_EXACT = SourceSchema(
+    stream="users",
+    columns={
+        "id": "integer",
+        "small": "smallint",
+        "big": "bigint",
+        "amount": "numeric(12,2)",
+        "ratio": "double precision",
+        "approx": "real",
+        "flag": "boolean",
+        "day": "date",
+        "at": "timestamp without time zone",
+        "clock": "time without time zone",
+        "ref": "uuid",
+        "raw": "bytea",
+        "code": "character varying(10)",
+    },
+)
+_EXACT_TYPES = {
+    "id": "int",
+    "small": "smallint",
+    "big": "bigint",
+    "amount": "decimal(12,2)",
+    "ratio": "float",
+    "approx": "real",
+    "flag": "bit",
+    "day": "date",
+    "at": "datetime2(6)",
+    "clock": "time(6)",
+    "ref": "uniqueidentifier",
+    "raw": "varbinary(max)",
+    "code": "nvarchar(10)",
+}
+
+
+@pytest.mark.parametrize(
+    "column, value",
+    [
+        ("small", 1 << 15),
+        ("small", "40000"),
+        ("big", 1 << 63),
+        ("big", "9223372036854775808"),
+        ("big", "1.0"),
+        ("big", 1.5),
+        ("big", ""),
+        ("big", " 7"),
+        ("amount", Decimal("12345678901.00")),
+        ("amount", "99999999999.995"),
+        ("amount", "1e3"),
+        ("amount", Decimal("NaN")),
+        ("amount", float("inf")),
+        ("amount", "SECRET"),
+        ("ratio", float("nan")),
+        ("ratio", float("-inf")),
+        ("ratio", "SECRET"),
+        ("approx", 1e39),
+        ("approx", 3.4028236e38),
+        ("flag", "maybe"),
+        ("day", "02/29/2024"),
+        ("day", "2023-02-29"),
+        ("at", "2024-13-01 00:00:00"),
+        ("at", "yesterday"),
+        ("clock", "24:00:00"),
+        ("clock", "noon"),
+        ("ref", "0123456789abcdef0123456789abcdef"),
+        ("ref", "SECRET"),
+        ("raw", "0102"),
+        ("raw", "0x012"),
+    ],
+)
+def test_a_value_that_is_none_of_its_columns_type_is_refused_as_it_is_staged(cfg, column, value):
+    # By the write to staging, never left for the merge to find, and by column: no message carries
+    # the value, and none of the write's rows stay.
+    dest = _dest(cfg)
+    try:
+        dest.prepare_staging_table(STAGING, "users", _EXACT, PK)
+        dest.write_staging(STAGING, iter([_rec({"id": 1})]))
+        with pytest.raises(PipelineConfigError) as refused:
+            dest.write_staging(STAGING, iter([_rec({"id": 2}), _rec({"id": 3, column: value})]))
+        assert _sql(cfg, f"SELECT id FROM {{s}}.{STAGING}") == [(1,)]
+    finally:
+        dest.close()
+    assert str(refused.value) == (
+        f"A value of column {column} doesn't fit the destination column's type, {_EXACT_TYPES[column]}."
+    )
+    assert refused.value.__context__ is None or refused.value.__suppress_context__
+
+
+def test_a_binary_value_longer_than_its_column_is_refused_as_it_is_staged(cfg):
+    schema = SourceSchema(stream="users", columns={"id": "bytea", "name": "text"})
+    dest = _dest(cfg)
+    try:
+        dest.prepare_staging_table(STAGING, "users", schema, PK)
+        dest.write_staging(STAGING, iter([_rec({"id": b"x" * 900})]))
+        with pytest.raises(PipelineConfigError) as refused:
+            dest.write_staging(STAGING, iter([_rec({"id": b"x" * 901})]))
+    finally:
+        dest.close()
+    assert str(refused.value) == "A value of column id is longer than the destination column's 900 bytes."
+
+
+def _as_real(value):
+    import struct
+
+    return struct.unpack("f", struct.pack("f", value))[0]
+
+
+_OFFSET = timezone(timedelta(hours=2))
+
+
+@pytest.mark.parametrize(
+    "column, value, lands, as_convert",
+    [
+        ("small", "-32768", -32768, True),
+        ("big", Decimal("7"), 7, True),
+        ("big", "+9223372036854775807", (1 << 63) - 1, True),
+        ("big", True, 1, True),
+        ("amount", "1.005", Decimal("1.01"), True),
+        ("amount", "-1.005", Decimal("-1.01"), True),
+        ("amount", Decimal("0.004"), Decimal("0.00"), True),
+        ("amount", 1.005, Decimal("1.01"), True),
+        ("amount", Decimal("1E+3"), Decimal("1000.00"), True),
+        # CONVERT read no exponent into a decimal: a float's own text for a large or a small one.
+        ("amount", 1e-7, Decimal("0.00"), False),
+        ("ratio", "1e-3", 0.001, True),
+        ("ratio", 7, 7.0, True),
+        ("ratio", 0.1 + 0.2, 0.1 + 0.2, True),
+        ("ratio", 1.7976931348623157e308, 1.7976931348623157e308, True),
+        # CONVERT made this text 0: the float is now stored as it is.
+        ("ratio", 5e-324, 5e-324, False),
+        ("approx", 0.1, _as_real(0.1), True),
+        ("approx", "3.4028235e38", _as_real(3.4028235e38), True),
+        ("flag", "true", True, True),
+        ("flag", 0, False, True),
+        ("flag", 2, True, True),
+        ("day", "2024-02-29", date(2024, 2, 29), True),
+        ("day", datetime(2024, 2, 29, 23, 59), date(2024, 2, 29), True),
+        ("at", "2024-02-29 10:00:00.1234567", datetime(2024, 2, 29, 10, 0, 0, 123456), False),
+        ("at", "2024-02-29T10:00:00", datetime(2024, 2, 29, 10), True),
+        ("at", date(2024, 2, 29), datetime(2024, 2, 29), True),
+        # On its own clock, as CONVERT reads a text with an offset into a datetime2.
+        ("at", datetime(2024, 2, 29, 10, 0, 0, 5, tzinfo=_OFFSET), datetime(2024, 2, 29, 10, 0, 0, 5), True),
+        ("clock", "10:00", time(10, 0), True),
+        ("clock", time(1, 2, 3, 456789), time(1, 2, 3, 456789), True),
+        ("ref", uuid.UUID("0123abcd-4567-89ab-cdef-0123456789ab"), "0123ABCD-4567-89AB-CDEF-0123456789AB", True),
+        ("ref", "0123ABCD-4567-89ab-cdef-0123456789ab", "0123ABCD-4567-89AB-CDEF-0123456789AB", True),
+        ("raw", "0x0102", b"\x01\x02", True),
+        ("raw", bytearray(b"\x00\xff"), b"\x00\xff", True),
+        ("raw", b"", b"", True),
+        ("code", "😀" * 5, "😀" * 5, True),
+    ],
+)
+def test_a_value_of_its_columns_type_lands_as_that_value_however_it_was_carried(cfg, column, value, lands, as_convert):
+    # `as_convert`: and as SQL Server's own CONVERT made the text staging once held in its place,
+    # so a table loaded then is read as unchanged now.
+    from ferryman.connectors.destinations.azure_sql import _style
+
+    _load(cfg, [_rec({"id": 1, column: value})], _EXACT)
+    (landed,) = _sql(cfg, f"SELECT [{column}] FROM {{s}}.users")[0]
+    if isinstance(landed, (bytes, bytearray)):
+        landed = bytes(landed)
+    assert landed == lands and type(landed) is type(lands)
+    if as_convert:
+        kind = _EXACT_TYPES[column]
+        (converted,) = _sql(cfg, f"SELECT CONVERT({kind}, ?{_style(kind)})", _text(value))[0]
+        assert converted == landed
+    result, _ = _load(cfg, [_rec({"id": 1, column: value})], _EXACT)
+    assert (result.records_inserted, result.records_updated, result.records_skipped) == (0, 0, 1)
+
+
+def test_a_value_staged_as_text_beside_typed_ones_is_still_refused_by_column_in_the_merge(cfg):
+    # A datetimeoffset stays text in staging; the merge that reads staging itself names its column.
+    dest = _dest(cfg)
+    try:
+        dest.prepare_staging_table(STAGING, "users", _TYPED, PK)
+        dest.write_staging(STAGING, iter([_rec({"id": 1, "seen": "SECRET"})]))
+        with pytest.raises(PipelineConfigError) as refused:
+            dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.IGNORE)
+    finally:
+        dest.close()
+    assert str(refused.value) == "A value of column seen doesn't fit the destination column's type, datetimeoffset(6)."
+    assert refused.value.__suppress_context__
+    assert _sql(cfg, "SELECT COUNT(*) FROM {s}.users") == [(0,)]
 
 
 def test_a_bulk_copy_signs_in_with_a_password_and_a_schema_that_need_quoting(mssql_config):

@@ -1,14 +1,17 @@
 import hashlib
 import json
 import logging
+import math
 import re
+import struct
 import threading
 import uuid
 from collections import defaultdict
-from collections.abc import Iterator, Mapping
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager, nullcontext
+from dataclasses import dataclass
 from datetime import date, datetime, time
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Context, Decimal
 from typing import Any, cast
 
 from ferryman import cloud
@@ -281,12 +284,11 @@ def _unique_index_name(table: str) -> str:
     return "dr_uk_" + hashlib.sha1(table.encode()).hexdigest()[:16]
 
 
-# A staging column that isn't unbounded text is this: a bulk copy sends an nvarchar(max) column
-# a third as fast as a bounded one, whatever its values hold.
+# A staging column still held as text, when it isn't unbounded: a bulk copy sends an
+# nvarchar(max) column a third as fast as a bounded one, whatever its values hold.
 _STAGE_BOUNDED = "nvarchar(4000)"
-_STAGE_UNITS = 4000
-# The final column types whose staged text is bounded: nothing longer converts into one.
-_SHORT_TEXT = (*_INT_RANK, "decimal", "numeric", "real", "float", "bit", "uniqueidentifier", "money", *_TEMPORAL)
+# The final column types staged as text and bounded: nothing longer converts into one.
+_SHORT_TEXT = ("money", "numeric", *_TEMPORAL)
 # A bulk copy is one Arrow batch after another, each ending at about this many characters, so
 # the copy of a batch of wide rows that Arrow holds stays a few megabytes.
 _STAGE_CHARS = 4 * 1024 * 1024
@@ -294,30 +296,280 @@ _STAGE_CHARS = 4 * 1024 * 1024
 # takes seconds, and one still going after this long is a connection that died.
 _BULK_TIMEOUT_SECONDS = 300
 
+_INT_BOUNDS = {
+    "tinyint": (0, 255),
+    "smallint": (-(1 << 15), (1 << 15) - 1),
+    "int": (-(1 << 31), (1 << 31) - 1),
+    "bigint": (-(1 << 63), (1 << 63) - 1),
+}
+# Wider than a decimal's 38 digits: the default context's 28 fails a value that fits.
+_WIDE = Context(prec=80)
+# A value that arrives as text for a typed column (a change read's date, a source's own text for
+# a value its driver can't hold) is read only in these forms, never by a looser parser.
+_WHOLE = re.compile(r"[+-]?\d+\Z")
+_PLAIN_NUMBER = re.compile(r"[+-]?(\d+\.?\d*|\.\d+)\Z")
+_NUMBER = re.compile(r"[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?\Z")
+_UUID = re.compile(r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\Z")
+_ISO_DATE = re.compile(r"\d{4}-\d\d-\d\d\Z")
+_ISO_TIME = re.compile(r"\d\d:\d\d(:\d\d(\.\d+)?)?\Z")
+_ISO_DATETIME = re.compile(r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d(:?\d\d)?)?\Z")
+_HEX = re.compile(r"0[xX]([0-9a-fA-F]{2})*\Z")
+
+
+def _is_typed(final_type: str) -> bool:
+    # Whether staging holds a final column of this type as that very type, so the merge reads it
+    # with no conversion: the types a bulk copy carries exactly. The rest are staged as text and
+    # converted by the merge, as every column once was: a datetimeoffset (a bulk copy stores every
+    # one at +00:00), a time of seven digits (more than a bulk copy's microseconds), a code-page
+    # column (varchar, char), and any type Ferryman never makes.
+    base = _base(final_type)
+    if base in ("datetime2", "time"):
+        return int(_params(final_type)[0]) <= 6
+    return base in (*_INT_BOUNDS, "bit", "decimal", "float", "real", "date", "uniqueidentifier", "varbinary") or (
+        base in ("nvarchar", "nchar")
+    )
+
 
 def _staging_type(final_type: str) -> str:
-    # The staging column for a final column of this type: text either way, which the merge
-    # converts. Bounded when no value longer than _STAGE_UNITS could be written to the final
-    # column anyway (write_staging refuses one, in the merge's own words).
-    base = _base(final_type)
-    if base in _SHORT_TEXT or (base in ("nvarchar", "nchar") and _length(final_type) is not None):
-        return _STAGE_BOUNDED
-    return "nvarchar(max)"
+    # The staging column for a final column of this type: the type itself (_is_typed), else text
+    # the merge converts, bounded when no longer value could be written to the final column.
+    if _is_typed(final_type):
+        return final_type
+    return _STAGE_BOUNDED if _base(final_type) in _SHORT_TEXT else "nvarchar(max)"
 
 
 def _too_long(column: str, final_type: str) -> str:
     n = _length(final_type)
-    if _base(final_type) in ("nvarchar", "nchar") and n is not None:
+    if n is not None and _base(final_type) in ("nvarchar", "nchar"):
         return f"A value of column {column} is longer than the destination column's {n} characters."
+    if n is not None and _base(final_type) == "varbinary":
+        return f"A value of column {column} is longer than the destination column's {n} bytes."
+    return _unfit(column, final_type)
+
+
+def _unfit(column: str, final_type: str) -> str:
     return f"A value of column {column} doesn't fit the destination column's type, {final_type}."
+
+
+class _TooLong(ValueError):
+    pass
+
+
+def _cut(microsecond: int, digits: int) -> int:
+    step = 10 ** (6 - digits)
+    return microsecond // step * step
+
+
+def _as_whole(low: int, high: int) -> Callable[[Any], Any]:
+    def convert(value: Any) -> int:
+        if type(value) is not int:
+            if isinstance(value, int):
+                value = int(value)
+            elif isinstance(value, str) and _WHOLE.match(value):
+                value = int(value)
+            elif isinstance(value, Decimal) and _WHOLE.match(format(value, "f")):
+                value = int(value)
+            else:
+                raise ValueError
+        if low <= value <= high:
+            return value
+        raise ValueError
+
+    return convert
+
+
+def _as_bit(value: Any) -> bool:
+    if isinstance(value, int):
+        return value != 0
+    if isinstance(value, str) and value.lower() in ("1", "true"):
+        return True
+    if isinstance(value, str) and value.lower() in ("0", "false"):
+        return False
+    raise ValueError
+
+
+def _as_decimal(precision: int, scale: int) -> Callable[[Any], Any]:
+    quantum = Decimal(1).scaleb(-scale)
+    limit = Decimal(10) ** (precision - scale)
+
+    def convert(value: Any) -> Decimal:
+        if isinstance(value, Decimal):
+            number = value
+        elif isinstance(value, int):
+            number = Decimal(int(value))
+        elif isinstance(value, float):
+            number = Decimal(repr(value))
+        elif isinstance(value, str) and _PLAIN_NUMBER.match(value):
+            number = Decimal(value)
+        else:
+            raise ValueError
+        if not number.is_finite():
+            raise ValueError
+        # Half away from zero, as CONVERT rounded the text once staged in its place.
+        out = number.quantize(quantum, rounding=ROUND_HALF_UP, context=_WIDE)
+        if abs(out) >= limit:
+            raise ValueError
+        return out
+
+    return convert
+
+
+def _as_float(single: bool) -> Callable[[Any], Any]:
+    def convert(value: Any) -> float:
+        if type(value) is not float:
+            if isinstance(value, (int, float, Decimal)) or (isinstance(value, str) and _NUMBER.match(value)):
+                value = float(value)
+            else:
+                raise ValueError
+        # A NaN is no value of the column, and an infinity none either.
+        if value != value or value in (math.inf, -math.inf):
+            raise ValueError
+        # Past a real's largest once rounded to one: Arrow would make it an infinity.
+        if single and struct.unpack("f", struct.pack("f", value))[0] in (math.inf, -math.inf):
+            raise ValueError
+        return value
+
+    return convert
+
+
+def _as_date(value: Any) -> date:
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    if isinstance(value, str):
+        if _ISO_DATE.match(value):
+            return date.fromisoformat(value)
+        if _ISO_DATETIME.match(value):
+            return datetime.fromisoformat(value).date()
+    raise ValueError
+
+
+def _as_datetime(digits: int) -> Callable[[Any], Any]:
+    def convert(value: Any) -> datetime:
+        if isinstance(value, str):
+            if not (_ISO_DATETIME.match(value) or _ISO_DATE.match(value)):
+                raise ValueError
+            value = datetime.fromisoformat(value)
+        elif not isinstance(value, datetime):
+            if not isinstance(value, date):
+                raise ValueError
+            value = datetime(value.year, value.month, value.day)
+        # The time on its own clock, as CONVERT read a text with an offset into a datetime2, cut
+        # to the column's digits, never rounded (exact_text).
+        return datetime(
+            value.year, value.month, value.day, value.hour, value.minute, value.second, _cut(value.microsecond, digits)
+        )
+
+    return convert
+
+
+def _as_time(digits: int) -> Callable[[Any], Any]:
+    def convert(value: Any) -> time:
+        if isinstance(value, str):
+            if not _ISO_TIME.match(value):
+                raise ValueError
+            value = time.fromisoformat(value)
+        elif isinstance(value, datetime):
+            value = value.time()
+        elif not isinstance(value, time):
+            raise ValueError
+        return time(value.hour, value.minute, value.second, _cut(value.microsecond, digits))
+
+    return convert
+
+
+def _as_uuid(value: Any) -> str:
+    if isinstance(value, uuid.UUID):
+        return str(value)
+    if isinstance(value, str) and _UUID.match(value):
+        return value
+    raise ValueError
+
+
+def _as_binary(longest: int | None) -> Callable[[Any], Any]:
+    def convert(value: Any) -> bytes:
+        if isinstance(value, (bytes, bytearray, memoryview)):
+            out = bytes(value)
+        elif isinstance(value, str) and _HEX.match(value):
+            out = bytes.fromhex(value[2:])
+        else:
+            raise ValueError
+        if longest is not None and len(out) > longest:
+            raise _TooLong
+        return out
+
+    return convert
+
+
+@dataclass
+class _Staged:
+    # One staging column: how a value becomes what its Arrow column holds, and the column's
+    # refusals, which name the column and its type, never the value.
+    name: str
+    arrow: Callable[[Any], Any]
+    convert: Callable[[Any], Any]
+    unfit: str
+    too_long: str
+    # For a column of text: the most UTF-16 units it takes, None for no limit.
+    units: int | None = None
+    text: bool = False
+
+
+def _staged(name: str, staging_type: str, final_type: str | None, digits: int) -> _Staged:
+    # How staging column `name`, of `staging_type`, is filled. `final_type` words its refusals;
+    # an instance that didn't make the staging table has only the staging column's own.
+    base = _base(staging_type)
+    said = final_type or staging_type
+    unfit, too_long = _unfit(name, said), _too_long(name, said)
+    if base in ("nvarchar", "nchar") or not _is_typed(staging_type):
+        units = _length(staging_type) if base in ("nvarchar", "nchar") else None
+        if final_type is None and units is not None:
+            too_long = f"A value of column {name} is longer than the destination column holds."
+        return _Staged(
+            name,
+            (lambda pa: pa.large_string()) if units is None else (lambda pa: pa.string()),
+            lambda value: _text(value, digits),
+            unfit,
+            too_long,
+            units,
+            text=True,
+        )
+    if base in _INT_BOUNDS:
+        return _Staged(name, lambda pa: pa.int64(), _as_whole(*_INT_BOUNDS[base]), unfit, too_long)
+    if base == "bit":
+        return _Staged(name, lambda pa: pa.bool_(), _as_bit, unfit, too_long)
+    if base == "decimal":
+        precision, scale = (int(x) for x in _params(staging_type))
+        return _Staged(name, lambda pa: pa.decimal128(precision, scale), _as_decimal(precision, scale), unfit, too_long)
+    if base == "float":
+        return _Staged(name, lambda pa: pa.float64(), _as_float(single=False), unfit, too_long)
+    if base == "real":
+        return _Staged(name, lambda pa: pa.float32(), _as_float(single=True), unfit, too_long)
+    if base == "date":
+        return _Staged(name, lambda pa: pa.date32(), _as_date, unfit, too_long)
+    if base == "datetime2":
+        return _Staged(
+            name, lambda pa: pa.timestamp("us"), _as_datetime(int(_params(staging_type)[0])), unfit, too_long
+        )
+    if base == "time":
+        return _Staged(name, lambda pa: pa.time64("us"), _as_time(int(_params(staging_type)[0])), unfit, too_long)
+    if base == "uniqueidentifier":
+        return _Staged(name, lambda pa: pa.string(), _as_uuid, unfit, too_long)
+    longest = _length(staging_type)
+    return _Staged(
+        name,
+        (lambda pa: pa.large_binary()) if longest is None else (lambda pa: pa.binary()),
+        _as_binary(longest),
+        unfit,
+        too_long,
+    )
 
 
 @dataclass
 class _Stage:
     # None until read from the table: an instance that didn't make it (prepare_staging_table).
-    columns: list[str] | None = None
-    # A bounded column's refusal of a value past _STAGE_UNITS, by its place in `columns`.
-    bounded: dict[int, str] = field(default_factory=dict)
+    columns: list[_Staged] | None = None
     seq: int = 0
 
 
@@ -427,9 +679,6 @@ class AzureSqlDestination(WarehouseDestination):
         self._schema = "dbo"
         # The staging app locks this session holds, released on close.
         self._locks: set[str] = set()
-        # Per staging table, the final table's time columns and the fractional digits each keeps
-        # (prepare_staging_table): write_staging cuts a value to them, as CONVERT would round it.
-        self._digits: dict[str, dict[str, int]] = {}
         # Per staging table, its business columns and how many rows this run has staged in it.
         self._stages: defaultdict[str, _Stage] = defaultdict(_Stage)
 
@@ -707,10 +956,11 @@ class AzureSqlDestination(WarehouseDestination):
             else:
                 changes = self._reconcile(schema, table, current_schema, existing, pk, type_change)
             final_cols = self._columns(schema, table)
-            # Every business column is text in staging; the merge converts each to its type. Made
-            # after the final table, whose column types say which staging columns are bounded.
-            staging_defs = [f"{_qi(c)} {_staging_type(final_cols[c]['type'])} NULL" for c in current_schema.columns] + [
-                "_dr_extracted_at nvarchar(40) NULL",
+            # A business column is its final column's type in staging where a bulk copy carries that
+            # type exactly, and text the merge converts where it doesn't (_is_typed): made after
+            # the final table, whose columns say which.
+            staging_defs = [self._staging_def(c, final_cols[c]) for c in current_schema.columns] + [
+                "_dr_extracted_at datetimeoffset(6) NULL",
                 "_dr_operation nvarchar(10) NULL",
                 # The columns an event did not carry, as a JSON array; NULL when it is complete.
                 "_dr_absent nvarchar(max) NULL",
@@ -720,16 +970,30 @@ class AzureSqlDestination(WarehouseDestination):
             ]
             self._run(f"CREATE TABLE {self._staging(staging_table)} ({', '.join(staging_defs)})")
             self._conn.commit()
-            self._stages[staging_table] = self._stage_of(list(current_schema.columns), final_cols)
-            self._digits[staging_table] = {
-                name: int(_params(info["type"])[0])
-                for name, info in final_cols.items()
-                if _base(info["type"]) in _FRACTIONAL
-            }
+            self._stages[staging_table] = _Stage(
+                [
+                    _staged(
+                        c, _staging_type(final_cols[c]["type"]), final_cols[c]["type"], self._kept_digits(final_cols[c])
+                    )
+                    for c in current_schema.columns
+                ]
+            )
             return changes
         except BaseException:
             self._conn.rollback()
             raise
+
+    def _staging_def(self, name: str, final: dict) -> str:
+        # A typed column takes its final column's collation with its type: rows of one key are
+        # told apart in staging as the final table tells them.
+        collation = final["collation"] if _is_typed(final["type"]) else None
+        return self._column_def(name, _staging_type(final["type"]), nullable=True, collation=collation)
+
+    @staticmethod
+    def _kept_digits(final: dict) -> int:
+        # The fractional digits a time staged as text is cut to: its final column's, as CONVERT
+        # would otherwise round them.
+        return int(_params(final["type"])[0]) if _base(final["type"]) in _FRACTIONAL else 6
 
     def _reconcile(self, schema, table, source_schema, existing, pk, type_change) -> SchemaChanges:
         final = self._ident(schema, table)
@@ -1113,42 +1377,25 @@ class AzureSqlDestination(WarehouseDestination):
             "kept_as": kept,
         }
 
-    @staticmethod
-    def _stage_of(columns: list[str], final_cols: dict) -> _Stage:
-        return _Stage(
-            columns=columns,
-            bounded={
-                i: _too_long(c, final_cols[c]["type"])
-                for i, c in enumerate(columns)
-                if _staging_type(final_cols[c]["type"]) == _STAGE_BOUNDED
-            },
-        )
-
     def write_staging(self, staging_table: str, records: Iterator[Record]) -> None:
-        # Rows go as a TDS bulk copy (mssql-python's bulkcopy_arrow), one for the batch, into the
-        # same all-text staging table: every value is text or null, as the staging columns are,
-        # and each row carries its own _dr_seq. The copy runs on a connection of the driver's own,
-        # which commits it. A write that fails leaves none of its rows (_unstage).
+        # Rows go as a TDS bulk copy (mssql-python's bulkcopy_arrow), one for the batch: each value
+        # as its staging column's type (_staged), refused here when it isn't one, and each row with
+        # its own _dr_seq. The copy runs on a connection of the driver's own, which commits it. A
+        # write that fails leaves none of its rows (_unstage).
         stage = self._stages[staging_table]
         before = stage.seq
         try:
             if stage.columns is None:
-                # Its bounded columns are told from the staging table, and refused without the
-                # final column's type, which only prepare_staging_table knew.
-                made = {
-                    c: info["type"]
+                # Told from the staging table alone, whose columns are the types they are filled
+                # as; refused without the final column's type, which only prepare_staging_table knew.
+                stage.columns = [
+                    _staged(c, info["type"], None, 6)
                     for c, info in self._columns(self._schema, staging_table).items()
                     if not c.startswith("_dr_")
-                }
-                stage.columns = list(made)
-                stage.bounded = {
-                    i: f"A value of column {c} is longer than the destination column holds."
-                    for i, c in enumerate(made)
-                    if made[c] == _STAGE_BOUNDED
-                }
+                ]
             # Nothing of this session's may hold the staging table while the copy locks it.
             self._conn.commit()
-            feed = _Feed(self._batches(stage, self._digits.get(staging_table, {}), records))
+            feed = _Feed(self._batches(stage, records))
             first = next(feed, None)
             if first is None:
                 return
@@ -1187,43 +1434,61 @@ class AzureSqlDestination(WarehouseDestination):
         except Exception:
             log.warning("Could not remove the rows of a failed write from %s", staging_table, exc_info=True)
 
-    def _batches(self, stage: _Stage, digits: dict[str, int], records: Iterator[Record]) -> Iterator[Any]:
+    def _batches(self, stage: _Stage, records: Iterator[Record]) -> Iterator[Any]:
         # The records as Arrow batches in the staging table's column order, which the copy maps
         # by position, never by name: a column's name is the source's.
         import pyarrow as pa
 
-        data_cols = cast(list[str], stage.columns)
-        places = [(i, c, digits.get(c, 6), stage.bounded.get(i)) for i, c in enumerate(data_cols)]
-        width = len(data_cols)
-        wanted = set(data_cols)
-        types = [pa.string() if i in stage.bounded else pa.large_string() for i in range(width)]
-        types += [pa.string(), pa.string(), pa.large_string(), pa.int64()]
+        staged = cast(list[_Staged], stage.columns)
+        width = len(staged)
+        wanted = {column.name for column in staged}
+        places = [
+            (i, column.name, column.convert, column.units if column.text else None) for i, column in enumerate(staged)
+        ]
+        types = [column.arrow(pa) for column in staged]
+        types += [pa.timestamp("us", tz="UTC"), pa.string(), pa.large_string(), pa.int64()]
         names = [f"c{i}" for i in range(width + 4)]
 
         def batch(columns: list[list]) -> Any:
-            return pa.record_batch([pa.array(v, t) for v, t in zip(columns, types, strict=True)], names=names)
+            arrays = []
+            for i, (values, kind) in enumerate(zip(columns, types, strict=True)):
+                try:
+                    arrays.append(pa.array(values, kind))
+                except (pa.ArrowException, ValueError, TypeError, OverflowError):
+                    # Arrow's refusal quotes the value: the column's own is raised in its place.
+                    if i < width:
+                        raise PipelineConfigError(staged[i].unfit) from None
+                    raise
+            return pa.record_batch(arrays, names=names)
 
         columns: list[list] = [[] for _ in types]
         held = 0
         for r in records:
             stage.seq += 1
             data = r.data
-            for i, c, places_kept, refusal in places:
-                value = _text(data.get(c), places_kept)
-                if value is not None:
-                    size = len(value)
-                    held += size
-                    # Counted in UTF-16 units, as the column counts: a character outside the BMP is two.
-                    if (
-                        refusal is not None
-                        and size * 2 > _STAGE_UNITS
-                        and len(value.encode("utf-16-le")) > 2 * _STAGE_UNITS
-                    ):
-                        raise PipelineConfigError(refusal)
-                columns[i].append(value)
+            i = 0
+            try:
+                for i, c, convert, units in places:
+                    value = data.get(c)
+                    if value is not None:
+                        value = convert(value)
+                        if units is None:
+                            held += len(value) if type(value) in (str, bytes) else 8
+                        else:
+                            size = len(value)
+                            held += size
+                            # Counted in UTF-16 units, as the column counts: a character outside the
+                            # BMP is two.
+                            if size * 2 > units and len(value.encode("utf-16-le")) > 2 * units:
+                                raise _TooLong
+                    columns[i].append(value)
+            except _TooLong:
+                raise PipelineConfigError(staged[i].too_long) from None
+            except (ValueError, ArithmeticError, TypeError):
+                raise PipelineConfigError(staged[i].unfit) from None
             # By membership, never by the record's size: it may carry a column staging doesn't have.
-            absent = None if data.keys() >= wanted else json.dumps([c for c in data_cols if c not in data])
-            columns[width].append(_text(r.extracted_at))
+            absent = None if data.keys() >= wanted else json.dumps([c.name for c in staged if c.name not in data])
+            columns[width].append(r.extracted_at)
             columns[width + 1].append(r.operation.value if r.operation is not None else None)
             columns[width + 2].append(absent)
             columns[width + 3].append(stage.seq)
@@ -1241,6 +1506,9 @@ class AzureSqlDestination(WarehouseDestination):
         # database's. A Greek key in a Latin1 database became another letter (N'\u03a9' to
         # 'O'), on another row's key, having passed _check_characters, which reads the
         # column's code page.
+        if info.get("typed"):
+            # Staged as the final column's type, with its collation: read as it is.
+            return expr
         if info["collation"] and _base(info["type"]) in ("varchar", "char"):
             expr = f"{expr} COLLATE {info['collation']}"
         out = f"CONVERT({info['type']}, {expr}{_style(info['type'])})"
@@ -1248,24 +1516,23 @@ class AzureSqlDestination(WarehouseDestination):
             out += f" COLLATE {info['collation']}"
         return out
 
-    def _latest(
-        self, staging_table: str, final_cols: dict, data_cols, pk, where: str = "1 = 1", extra: str = ""
-    ) -> None:
-        # #dr_latest: one row per key, the newest by staging order, every column converted to the
-        # final table's type and collation, so it compares with the final table's directly.
-        staging = self._staging(staging_table)
+    def _as_staged(self, schema: str, table: str, staging_table: str) -> tuple[dict, list[str]]:
+        # The final table's columns, each marked `typed` when staging holds it as that very type
+        # and collation (the merge then reads it as it is), and staging's business columns.
+        final_cols = self._columns(schema, table)
+        staged = {c: info for c, info in self._columns(self._schema, staging_table).items() if not c.startswith("_dr_")}
+        for c, info in staged.items():
+            final = final_cols[c]
+            final["typed"] = info["type"] == final["type"] and info["collation"] == final["collation"]
+        return final_cols, list(staged)
+
+    @contextmanager
+    def _converting(self, staging: str, final_cols: dict, data_cols) -> Iterator[None]:
+        # Around the statements that convert the columns still staged as text.
         self._check_lengths(staging, final_cols, data_cols)
         self._check_characters(staging, final_cols, data_cols)
-        keys = ", ".join(self._convert(f"{_qi(c)}", final_cols[c]) for c in pk)
-        values = ", ".join(f"{self._convert(f's.{_qi(c)}', final_cols[c])} AS {_qi(c)}" for c in data_cols)
-        self._run("DROP TABLE IF EXISTS #dr_latest")
         try:
-            self._run(
-                f"SELECT {values}, CONVERT(datetimeoffset(6), s._dr_extracted_at, 126) AS _dr_ts, "
-                f"s._dr_operation{extra} INTO #dr_latest FROM (SELECT *, ROW_NUMBER() OVER "
-                f"(PARTITION BY {keys} ORDER BY _dr_seq DESC) AS _dr_rn FROM {staging} WHERE {where}) s "
-                f"WHERE s._dr_rn = 1"
-            )
+            yield
         except (self._pyodbc().DataError, self._pyodbc().ProgrammingError):
             self._conn.rollback()
             # Named by column, never by SQL Server's message, which carries the value. A conversion
@@ -1273,18 +1540,58 @@ class AzureSqlDestination(WarehouseDestination):
             # float, error 8114), a ProgrammingError; anything no column's TRY_CONVERT explains is
             # raised as it came.
             for c in data_cols:
-                if self._rows(
+                if not final_cols[c]["typed"] and self._rows(
                     f"SELECT TOP 1 1 FROM {staging} WHERE {_qi(c)} IS NOT NULL AND "
                     f"TRY_CONVERT({final_cols[c]['type']}, {_qi(c)}{_style(final_cols[c]['type'])}) IS NULL"
                 ):
-                    raise PipelineConfigError(
-                        f"A value of column {c} doesn't fit the destination column's type, {final_cols[c]['type']}."
-                    ) from None
+                    raise PipelineConfigError(_unfit(c, final_cols[c]["type"])) from None
             raise
+
+    def _latest(
+        self, staging_table: str, final_cols: dict, data_cols, pk, where: str = "1 = 1", extra: str = ""
+    ) -> None:
+        # #dr_latest: one row per key, the newest by staging order, every column of the final
+        # table's type and collation, so it compares with the final table's directly.
+        staging = self._staging(staging_table)
+        keys = ", ".join(self._convert(f"{_qi(c)}", final_cols[c]) for c in pk)
+        values = ", ".join(f"{self._convert(f's.{_qi(c)}', final_cols[c])} AS {_qi(c)}" for c in data_cols)
+        self._run("DROP TABLE IF EXISTS #dr_latest")
+        with self._converting(staging, final_cols, data_cols):
+            self._run(
+                f"SELECT {values}, s._dr_extracted_at AS _dr_ts, "
+                f"s._dr_operation{extra} INTO #dr_latest FROM (SELECT *, ROW_NUMBER() OVER "
+                f"(PARTITION BY {keys} ORDER BY _dr_seq DESC) AS _dr_rn FROM {staging} WHERE {where}) s "
+                f"WHERE s._dr_rn = 1"
+            )
         # A heap with no statistics on its key: against a final table just made, the insert that
         # follows took ten times as long for the plan SQL Server chose without one. Not clustered,
         # whose 900 bytes are fewer than the unique index a final table may be keyed by takes.
         self._run(f"CREATE UNIQUE INDEX dr_latest_key ON #dr_latest ({', '.join(_qi(c) for c in pk)})")
+
+    def _staged_latest(self, staging_table: str, final_cols: dict, data_cols, pk) -> str:
+        # Staging made the latest rows itself, where every key column is staged as its type: the
+        # older rows of a key are deleted from it and it is indexed on the key, uniquely, after
+        # the load, never before it. What the merge reads then is staging, with no copy of every
+        # row in a temporary table. An index that can't be unique says some key was staged twice.
+        staging = self._staging(staging_table)
+        keys = ", ".join(_qi(c) for c in pk)
+        index = f"CREATE UNIQUE INDEX dr_staged_key ON {staging} ({keys})"
+        # DDL on a table of this run's own: nothing of the final table's is open yet.
+        self._conn.commit()
+        try:
+            self._run(index)
+        except self._pyodbc().Error as exc:
+            self._conn.rollback()
+            if "(1505)" not in str(exc.args[-1]):
+                raise
+            self._run(
+                f"DELETE s FROM (SELECT ROW_NUMBER() OVER (PARTITION BY {keys} ORDER BY _dr_seq DESC) AS _dr_rn "
+                f"FROM {staging}) s WHERE s._dr_rn > 1"
+            )
+            self._run(index)
+        self._conn.commit()
+        values = ", ".join(f"{self._convert(f's.{_qi(c)}', final_cols[c])} AS {_qi(c)}" for c in data_cols)
+        return f"(SELECT {values}, s._dr_extracted_at AS _dr_ts FROM {staging} s)"
 
     def _check_lengths(self, staging: str, final_cols: dict, data_cols) -> None:
         # CONVERT cuts text or binary longer than the column without a word: a key over 450
@@ -1293,7 +1600,7 @@ class AzureSqlDestination(WarehouseDestination):
         for c in data_cols:
             sqltype = final_cols[c]["type"]
             n = _length(sqltype)
-            if n is None:
+            if n is None or final_cols[c].get("typed"):
                 continue
             if _base(sqltype) in ("nvarchar", "nchar"):
                 # Unbounded before the mark is added: a bounded staging column's own 4,000 would
@@ -1322,7 +1629,7 @@ class AzureSqlDestination(WarehouseDestination):
         # merged; any other was made nvarchar (_unicode_of).
         for c in data_cols:
             sqltype = final_cols[c]["type"]
-            if _base(sqltype) not in ("varchar", "char"):
+            if _base(sqltype) not in ("varchar", "char") or final_cols[c].get("typed"):
                 continue
             collate = f" COLLATE {final_cols[c]['collation']}" if final_cols[c]["collation"] else ""
             back = f"CONVERT(nvarchar(max), CONVERT(varchar(max), {_qi(c)}{collate}))"
@@ -1365,12 +1672,12 @@ class AzureSqlDestination(WarehouseDestination):
             differs.append(f"f.{_qi(_CURATED_DELETED)} IS NOT NULL")
         return " OR ".join(differs) or None
 
-    def _refill(self, final: str, refill, data_cols, pk) -> int:
+    def _refill(self, final: str, refill, data_cols, pk, latest: str = "#dr_latest") -> int:
         clauses = self._refill_clauses(refill, data_cols, pk)
         if clauses is None:
             return 0
         sets, gaps = clauses
-        return self._run(f"UPDATE f SET {sets} FROM {final} f JOIN #dr_latest l ON {self._match(pk)} WHERE {gaps}")
+        return self._run(f"UPDATE f SET {sets} FROM {final} f JOIN {latest} l ON {self._match(pk)} WHERE {gaps}")
 
     def merge_to_final(
         self,
@@ -1386,58 +1693,65 @@ class AzureSqlDestination(WarehouseDestination):
         staging = self._staging(staging_table)
         pk = primary_key_columns
         try:
-            final_cols = self._columns(schema, table)
-            data_cols = [c for c in self._columns(self._schema, staging_table) if not c.startswith("_dr_")]
+            final_cols, data_cols = self._as_staged(schema, table, staging_table)
             (staged,) = self._rows(f"SELECT COUNT_BIG(*) FROM {staging}")[0]
             # The empty-snapshot guard, as on Postgres.
             if staged == 0 and removes_rows(write_mode, delete_strategy):
                 self._refuse_an_empty_snapshot(final, f"{schema}.{table}", soft=marks_rows(write_mode, delete_strategy))
 
-            self._latest(staging_table, final_cols, data_cols, pk)
-            deleted = 0
-            if write_mode == WriteMode.REPLACE:
-                deleted = self._truncate_counted(final)
-            updated = 0
-            if write_mode == WriteMode.MERGE:
-                sets = [f"{_qi(c)} = l.{_qi(c)}" for c in data_cols if c not in pk]
-                sets.append(f"{_qi(_CURATED_TS)} = l._dr_ts")
-                sets += [f"{_qi(n)} = {v}" for n, v, rewritten in self._lineage() if rewritten]
-                if delete_strategy == DeleteStrategy.SOFT_DELETE:
-                    # A key in this snapshot is live again.
-                    sets.append(f"{_qi(_CURATED_DELETED)} = NULL")
-                differs = self._differs(
-                    final_cols,
-                    {c: f"l.{_qi(c)}" for c in data_cols if c not in pk},
-                    revives=delete_strategy == DeleteStrategy.SOFT_DELETE,
-                )
-                if differs:
-                    updated = self._run(
-                        f"UPDATE f SET {', '.join(sets)} FROM {final} f JOIN #dr_latest l ON {self._match(pk)} "
-                        f"WHERE {differs}"
+            if all(final_cols[c]["typed"] for c in pk):
+                latest = self._staged_latest(staging_table, final_cols, data_cols, pk)
+            else:
+                # A key column staged as text is one key only once converted: the latest rows are
+                # made in a temporary table, as every merge once made them.
+                self._latest(staging_table, final_cols, data_cols, pk)
+                latest = "#dr_latest"
+            # The temporary table's rows are converted already.
+            with nullcontext() if latest == "#dr_latest" else self._converting(staging, final_cols, data_cols):
+                deleted = 0
+                if write_mode == WriteMode.REPLACE:
+                    deleted = self._truncate_counted(final)
+                updated = 0
+                if write_mode == WriteMode.MERGE:
+                    sets = [f"{_qi(c)} = l.{_qi(c)}" for c in data_cols if c not in pk]
+                    sets.append(f"{_qi(_CURATED_TS)} = l._dr_ts")
+                    sets += [f"{_qi(n)} = {v}" for n, v, rewritten in self._lineage() if rewritten]
+                    if delete_strategy == DeleteStrategy.SOFT_DELETE:
+                        # A key in this snapshot is live again.
+                        sets.append(f"{_qi(_CURATED_DELETED)} = NULL")
+                    differs = self._differs(
+                        final_cols,
+                        {c: f"l.{_qi(c)}" for c in data_cols if c not in pk},
+                        revives=delete_strategy == DeleteStrategy.SOFT_DELETE,
                     )
-            cols = ", ".join(_qi(c) for c in data_cols)
-            # APPEND and REPLACE insert only keys the table lacks; MERGE updated the rest above.
-            extra_cols, extra_values = self._lineage_insert()
-            inserted = self._run(
-                f"INSERT INTO {final} ({cols}, {_qi(_CURATED_TS)}{extra_cols}) "
-                f"SELECT {', '.join(f'l.{_qi(c)}' for c in data_cols)}, l._dr_ts{extra_values} FROM #dr_latest l "
-                f"WHERE NOT EXISTS (SELECT 1 FROM {final} f WHERE {self._match(pk)})"
-            )
-            if refill:
-                updated += self._refill(final, refill, data_cols, pk)
-                self._clear_marks(schema, table, refill)
-            if delete_strategy == DeleteStrategy.HARD_DELETE:
-                deleted += self._run(
-                    f"DELETE f FROM {final} f WHERE NOT EXISTS (SELECT 1 FROM #dr_latest l WHERE {self._match(pk)})"
+                    if differs:
+                        updated = self._run(
+                            f"UPDATE f SET {', '.join(sets)} FROM {final} f JOIN {latest} l ON {self._match(pk)} "
+                            f"WHERE {differs}"
+                        )
+                cols = ", ".join(_qi(c) for c in data_cols)
+                # APPEND and REPLACE insert only keys the table lacks; MERGE updated the rest above.
+                extra_cols, extra_values = self._lineage_insert()
+                inserted = self._run(
+                    f"INSERT INTO {final} ({cols}, {_qi(_CURATED_TS)}{extra_cols}) "
+                    f"SELECT {', '.join(f'l.{_qi(c)}' for c in data_cols)}, l._dr_ts{extra_values} FROM {latest} l "
+                    f"WHERE NOT EXISTS (SELECT 1 FROM {final} f WHERE {self._match(pk)})"
                 )
-            elif delete_strategy == DeleteStrategy.SOFT_DELETE:
-                # Guarded on IS NULL, so a row keeps the time it was first seen missing.
-                deleted += self._run(
-                    f"UPDATE f SET {_qi(_CURATED_DELETED)} = SYSDATETIMEOFFSET() FROM {final} f "
-                    f"WHERE f.{_qi(_CURATED_DELETED)} IS NULL "
-                    f"AND NOT EXISTS (SELECT 1 FROM #dr_latest l WHERE {self._match(pk)})"
-                )
-            self._run("DROP TABLE #dr_latest")
+                if refill:
+                    updated += self._refill(final, refill, data_cols, pk, latest)
+                    self._clear_marks(schema, table, refill)
+                if delete_strategy == DeleteStrategy.HARD_DELETE:
+                    deleted += self._run(
+                        f"DELETE f FROM {final} f WHERE NOT EXISTS (SELECT 1 FROM {latest} l WHERE {self._match(pk)})"
+                    )
+                elif delete_strategy == DeleteStrategy.SOFT_DELETE:
+                    # Guarded on IS NULL, so a row keeps the time it was first seen missing.
+                    deleted += self._run(
+                        f"UPDATE f SET {_qi(_CURATED_DELETED)} = SYSDATETIMEOFFSET() FROM {final} f "
+                        f"WHERE f.{_qi(_CURATED_DELETED)} IS NULL "
+                        f"AND NOT EXISTS (SELECT 1 FROM {latest} l WHERE {self._match(pk)})"
+                    )
+            self._run("DROP TABLE IF EXISTS #dr_latest")
             self._conn.commit()
         except BaseException:
             self._conn.rollback()
@@ -1460,8 +1774,7 @@ class AzureSqlDestination(WarehouseDestination):
         soft = delete_strategy == DeleteStrategy.SOFT_DELETE
         deleted_col = _qi(_CURATED_DELETED)
         try:
-            final_cols = self._columns(schema, table)
-            data_cols = [c for c in self._columns(self._schema, staging_table) if not c.startswith("_dr_")]
+            final_cols, data_cols = self._as_staged(schema, table, staging_table)
             update_cols = [c for c in data_cols if c not in pk]
             if full_snapshot and delete_strategy in (DeleteStrategy.HARD_DELETE, DeleteStrategy.SOFT_DELETE):
                 # A change read's snapshot that found no rows: refused, as on Postgres.
