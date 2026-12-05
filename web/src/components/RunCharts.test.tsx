@@ -127,6 +127,24 @@ describe('TimingChart with runs that say how long they read and staged', () => {
     expect(cells).toEqual(['10s', '40s', '15s', '30s'])
   })
 
+  it('keeps Extract for the runs from before the two were recorded', () => {
+    render(<TimingChart runs={[split, run({ id: 'old' })]} />)
+    const rows = [...tableOf('Timing').querySelectorAll('tbody tr')].map((tr) =>
+      [...tr.querySelectorAll('td')].slice(1).map((td) => td.textContent),
+    )
+    // Queued, Extract, Read, Staging, Merge.
+    expect(rows).toEqual([
+      ['10s', '—', '40s', '15s', '30s'],
+      ['10s', '1m 0s', '—', '—', '30s'],
+    ])
+    // 20s queued, 60s extract, 40s read, 15s staging and 60s merge of 195s.
+    expect(
+      screen.getByRole('img', {
+        name: 'On average: Queued 10%, Extract 31%, Read 21%, Staging 8%, Merge 31%.',
+      }),
+    ).toBeInTheDocument()
+  })
+
   it("says each stage's average share of a run's time, the queue included", () => {
     render(<TimingChart runs={[split, { ...split, id: 'r2' }]} />)
     // 10s queued, 40s read, 15s staging and 30s merge of 95s.

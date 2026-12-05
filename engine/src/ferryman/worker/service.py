@@ -122,6 +122,7 @@ class BatchWorker:
                 self._session.rollback()
                 return False
             token = uuid.uuid4()
+            claimed_at = datetime.now(timezone.utc)
             result = self._session.execute(
                 sa.update(PipelineRun)
                 # Its connections active as this statement sees them: a pause that commits after
@@ -132,6 +133,7 @@ class BatchWorker:
                     worker_id=self._worker_id,
                     process_id=self._process_id,
                     claim_token=token,
+                    claimed_at=claimed_at,
                 )
             )
             if rows_changed(result) != 1:
@@ -142,7 +144,7 @@ class BatchWorker:
                 RunClaim(
                     run_id=run_id,
                     worker_id=self._worker_id,
-                    claimed_at=datetime.now(timezone.utc),
+                    claimed_at=claimed_at,
                 )
             )
             self._session.flush()

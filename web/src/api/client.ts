@@ -702,6 +702,9 @@ export interface Run {
   scheduled_for: string | null
   worker_id: string | null
   queued_at: string | null
+  // When a worker took the run: where its wait in the queue ends. started_at comes once the run
+  // has connected and prepared. null or absent on a run not taken, or taken before it was kept.
+  claimed_at?: string | null
   started_at: string | null
   staged_at: string | null
   completed_at: string | null

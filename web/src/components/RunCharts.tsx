@@ -17,7 +17,6 @@ import {
   compact,
   durationText,
   lacksChangeCounts,
-  hasSplit,
   QUEUE_SERIES,
   queuePoints,
   ROW_SERIES,
@@ -25,6 +24,7 @@ import {
   SPLIT_TIMING_SERIES,
   TIMING_SERIES,
   timingPoints,
+  timingSeries,
   timingShares,
   type Series,
 } from '../lib/runCharts'
@@ -241,17 +241,18 @@ export function RowsChart({ runs }: { runs: Run[] }) {
 
 export function TimingChart({ runs }: { runs: Run[] }) {
   const points = timingPoints(runs)
-  const split = hasSplit(runs)
-  const series = split ? SPLIT_TIMING_SERIES : TIMING_SERIES
+  const series = timingSeries(runs)
   const last = series.length - 1
   const shares = timingShares(points, series)
   return (
     <ChartCard
       title="Timing"
       description={
-        split
+        series === SPLIT_TIMING_SERIES
           ? `Time each of the last ${points.length} successful runs spent queued, reading, staging and merging.`
-          : `Time each of the last ${points.length} successful runs spent queued, extracting and merging.`
+          : series === TIMING_SERIES
+            ? `Time each of the last ${points.length} successful runs spent queued, extracting and merging.`
+            : `Time each of the last ${points.length} successful runs spent queued, reading, staging and merging. Extract is both reading and staging, for a run that did not record them apart.`
       }
       series={series}
       points={points}

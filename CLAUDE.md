@@ -127,7 +127,7 @@ It is built for data teams loading a warehouse: weigh features and connectors ag
   - `schemas.MAX_JOB_STEPS` and `SqlText`'s length, and `web/src/lib/jobs.ts`' `MAX_JOB_STEPS` and `MAX_SQL_LENGTH`;
   - `parameters.MAX_PARAMETERS`, `NAME_PATTERN` and `MAX_VALUE_BYTES` and `enums.ParameterType`, and `web/src/lib/jobs.ts`' `MAX_JOB_PARAMETERS`, `PARAMETER_NAME`, `MAX_PARAMETER_BYTES` and `PARAMETER_TYPES`, and `parameters.RUN_FIELDS`, `PIPELINE_FIELDS` and `SQL_FIELDS` and the values `namedValues` lists;
   - `jobs.group_at` and `web/src/lib/jobs.ts:groupOf`, the paused step `jobs._pipeline_step` holds and `heldSteps`, and the step `api/jobs.trigger_run` lets a run start from and `startSteps`;
-  - `api/processes.queue_wait`'s start of a wait and `web/src/lib/runCharts.ts:due`;
+  - `api/processes.queue_wait`'s start and end of a wait, and `web/src/lib/runCharts.ts:due` and `timingPoints`' `queue`;
   - `LICENSE` and its copy `engine/LICENSE`, which the engine's package and images carry;
   - the brand marks in `docs/brand/` and their copies: `web/public/favicon.svg`, `engine/src/ferryman/api/docs_assets/favicon.svg`, `web/src/components/BrandMark.tsx` and `docs/site/public/*.svg`.
 - **Tables and lists to update:**

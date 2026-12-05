@@ -333,9 +333,10 @@ def test_another_organization_s_runs_are_neither_work_nor_queue(client, user, ap
     assert (body["queue"]["waiting"], body["queue"]["running"]) == (0, 0)
 
 
-def _started(api_engine, tenant_id, pipeline_id, *, started_ago, waited, due_after=None):
+def _started(api_engine, tenant_id, pipeline_id, *, started_ago, waited, due_after=None, prepared=None):
     # A finished run a worker started `started_ago` back, `waited` after it was queued; with
-    # `due_after`, queued ahead of its time, as a retry is, and due that long after.
+    # `due_after`, queued ahead of its time, as a retry is, and due that long after; with
+    # `prepared`, claimed that long before it started (without, a run from before claims were kept).
     now = datetime.now(timezone.utc)
     started = now - started_ago
     with Session(api_engine) as s:
@@ -347,6 +348,7 @@ def _started(api_engine, tenant_id, pipeline_id, *, started_ago, waited, due_aft
                 status=RunStatus.SUCCEEDED,
                 queued_at=started - waited,
                 scheduled_for=None if due_after is None else started - waited + due_after,
+                claimed_at=None if prepared is None else started - prepared,
                 started_at=started,
             )
         )
@@ -390,6 +392,26 @@ def test_a_run_queued_ahead_of_its_time_waits_only_from_when_it_was_due(client, 
     last = client.get("/processes/queue-wait").json()["hours"][-1]
 
     assert (last["runs"], last["median_seconds"]) == (1, 60.0)
+
+
+def test_the_queue_wait_ends_at_the_claim_not_when_the_run_had_prepared(client, user, api_engine, tenant):
+    # started_at is written after the run has connected and prepared its table: two minutes of that
+    # is the run's own work, not a wait for a worker.
+    pipeline = _pipeline(api_engine, tenant.id)
+    _started(
+        api_engine,
+        tenant.id,
+        pipeline,
+        started_ago=timedelta(0),
+        waited=timedelta(seconds=125),
+        prepared=timedelta(seconds=120),
+    )
+    login(client, user)
+
+    # Whichever hour the claim fell in: two minutes ago can be the hour before this one.
+    taken = [h for h in client.get("/processes/queue-wait").json()["hours"] if h["runs"]]
+
+    assert [(h["runs"], h["median_seconds"]) for h in taken] == [(1, 5.0)]
 
 
 def test_the_queue_wait_leaves_out_another_organization_s_runs(client, user, api_engine):

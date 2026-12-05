@@ -67,6 +67,7 @@ def _serialize(
         "scheduled_for": iso(r.scheduled_for),
         "worker_id": r.worker_id,
         "queued_at": iso(r.queued_at),
+        "claimed_at": iso(r.claimed_at),
         "started_at": iso(r.started_at),
         "staged_at": iso(r.staged_at),
         "completed_at": iso(r.completed_at),

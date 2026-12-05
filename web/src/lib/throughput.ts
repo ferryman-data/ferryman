@@ -102,16 +102,22 @@ export function slowdown(points: Rated[]): Slowdown | null {
   let streak = 0
   for (let i = measured.length - 1; i >= 0 && measured[i].slow; i--) streak++
   // Each stage's usual cost a row, from the runs before the slow ones; the stage whose time grew
-  // the most past that, if it is most of the growth.
+  // the most past that, if it is most of the growth. No stage is named unless every one of the
+  // run's stages has earlier runs to compare with: the first run to record Read and Staging apart
+  // follows runs that have only Extract, and the merge alone would take the blame.
   const usual = measured.slice(0, measured.length - streak).slice(-BASELINE_RUNS)
   let stage: Stage | null = null
   let most = 0
   let total = 0
+  let comparable = true
   for (const key of Object.keys(last.stages) as Stage[]) {
     const perRow = usual
       .filter((p) => p.stages[key] !== undefined)
       .map((p) => (p.stages[key] as number) / p.rows)
-    if (perRow.length === 0) continue
+    if (perRow.length === 0) {
+      comparable = false
+      break
+    }
     const extra = Math.max(0, (last.stages[key] as number) - median(perRow) * last.rows)
     total += extra
     if (extra > most) {
@@ -124,7 +130,7 @@ export function slowdown(points: Rated[]): Slowdown | null {
     typical: last.typical,
     below: Math.round((1 - last.rate / last.typical) * 100),
     streak,
-    stage: total > 0 && most / total >= 0.6 ? stage : null,
+    stage: comparable && total > 0 && most / total >= 0.6 ? stage : null,
   }
 }
 

@@ -604,6 +604,8 @@ class RunOut(BaseModel):
     scheduled_for: str | None
     worker_id: str | None
     queued_at: str | None
+    # When a worker took the run. None on a run no worker has taken, or taken before this was kept.
+    claimed_at: str | None = None
     started_at: str | None
     staged_at: str | None
     completed_at: str | None

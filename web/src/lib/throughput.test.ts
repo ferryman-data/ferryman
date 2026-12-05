@@ -97,6 +97,14 @@ describe('slowdown', () => {
     expect(slowdown(rated(newestFirst(runs)))?.stage).toBe('stage')
   })
 
+  it('names no stage for a run whose stages the runs before it did not record', () => {
+    // The first run after an upgrade: reading took 30 seconds more, the merge two. The runs before
+    // have only Extract, so Read and Staging compare with nothing and the merge must not be blamed.
+    const runs = [...steady(5), run(5, 100_000, 36, 6, { read_seconds: 34, stage_seconds: 2 })]
+    const found = slowdown(rated(newestFirst(runs)))
+    expect(found).toMatchObject({ streak: 1, stage: null })
+  })
+
   it('names no stage when the extra time is spread over them', () => {
     const found = slowdown(rated(newestFirst([...steady(5), run(5, 100_000, 21, 19)])))
     expect(found?.stage).toBeNull()

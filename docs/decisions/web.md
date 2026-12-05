@@ -1269,5 +1269,9 @@ From the maintainer's review of Jobs at 0.52.0: no picture of a job's flow, litt
 - **View: Runs or Charts** (the owner's idea, with three charts now on the page), as a job's page has Diagram or Steps: `?view=charts`, Runs the default, since a failed run's error is what the page is most often opened for and the anomaly notice stands above either view.
 - **A radar chart of the stages was asked about and advised against:** four axes that add up to a whole are a share, and a radar's area misleads at so few. The Timing card has one bar of each stage's average share instead, weighted by time. The owner then asked for the queue in it.
 - **Queue wait is on Processes, not Overview or a pipeline's page:** "do I need more workers" is a question about the deployment, answered beside the workers. This adds the first history to a page the owner had kept to live status on 2026-12-03; it is read from the runs, with no new table.
+- **From the first review of PR 609,** three faults, each real:
+  - one run with Read and Staging made Extract vanish from every older run in the window, bar, table and shares alike. A window holding both kinds now draws Extract too (`timingSeries`), and a run has Extract or the two, never both; Extract goes when the last run without them leaves the window;
+  - the first anomaly after the upgrade compared Read and Staging with runs that had only Extract, skipped both and could blame the merge for a small rise. `slowdown` names no stage unless every stage of the run has earlier runs to compare with;
+  - Queued ran to `started_at`, which a run writes after connecting and preparing. It ends at the claim (`claimed_at`) now, and that time is in no segment, as the guide already said of connecting and preparing.
 - **Not done:** retaking the guide's screenshots of the pipeline's page and Processes.
 
