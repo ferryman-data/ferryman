@@ -790,7 +790,8 @@ def test_runs_are_filtered_by_the_rows_they_read_and_the_time_they_worked(client
     # the latest successful runs held too few of them, and it showed no trend.
     pid, old_id, _ = _seed(api_engine, user.tenant_id)
     login(client, user)
-    now = datetime.now(timezone.utc)
+    # A time of day whose Julian days, subtracted, come to 4.99997 s for a run of 5 s exactly.
+    now = datetime.now(timezone.utc).replace(hour=12, minute=34, second=56, microsecond=123456)
 
     def run(minutes_ago, rows, worked, status=RunStatus.SUCCEEDED):
         started = now - timedelta(minutes=minutes_ago)
@@ -809,6 +810,7 @@ def test_runs_are_filtered_by_the_rows_they_read_and_the_time_they_worked(client
             s.commit()
             return str(added.id)
 
+    exact = run(0, 500, 5)
     long_and_empty = run(9, 0, 60)
     short = run(8, 500, 4.5)
     rated = run(7, 500, 5.5)
@@ -821,13 +823,13 @@ def test_runs_are_filtered_by_the_rows_they_read_and_the_time_they_worked(client
         return [item["id"] for item in r.json()["items"]], r.json()["total"]
 
     for path in ("/runs", f"/pipelines/{pid}/runs"):
-        assert ids(path, min_rows=1, min_seconds=5) == ([newest, rated], 2)
-        assert ids(path, min_rows=2, min_seconds=5) == ([rated], 1)
+        assert ids(path, min_rows=1, min_seconds=5) == ([exact, newest, rated], 3)
+        assert ids(path, min_rows=2, min_seconds=5) == ([exact, rated], 2)
         # A run with no start or no end worked no time anyone can count: the seeded two, and the
         # one that never ended.
-        assert ids(path, min_seconds=0) == ([newest, rated, short, long_and_empty], 4)
-        assert ids(path, min_seconds=5) == ([newest, rated, long_and_empty], 3)
-        assert set(ids(path, min_rows=1)[0]) == {newest, never_ended, rated, short, old_id}
+        assert ids(path, min_seconds=0) == ([exact, newest, rated, short, long_and_empty], 5)
+        assert ids(path, min_seconds=5) == ([exact, newest, rated, long_and_empty], 4)
+        assert set(ids(path, min_rows=1)[0]) == {exact, newest, never_ended, rated, short, old_id}
         assert ids(path, min_rows=1, min_seconds=5, status=["FAILED"]) == ([], 0)
         for bad in ({"min_rows": -1}, {"min_seconds": -1}, {"min_rows": 2**31}, {"min_seconds": "soon"}):
             assert client.get(path, params=bad).status_code == 422

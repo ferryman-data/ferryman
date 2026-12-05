@@ -224,7 +224,10 @@ def _worked_seconds(db: Session) -> ColumnElement[Any]:
     # never started or ended has none, and no comparison takes it.
     if db.get_bind().dialect.name == "postgresql":
         return func.extract("epoch", PipelineRun.completed_at - PipelineRun.started_at)
-    return (func.julianday(PipelineRun.completed_at) - func.julianday(PipelineRun.started_at)) * 86400.0
+    # SQLite's times are whole milliseconds, and two Julian days subtracted are a few hundred-
+    # thousandths of a second out: rounded, a run of 5 s exactly is 5 s.
+    days = func.julianday(PipelineRun.completed_at) - func.julianday(PipelineRun.started_at)
+    return func.round(days * 86400.0, 3)
 
 
 def list_runs(
