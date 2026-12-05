@@ -1,4 +1,4 @@
-import type { Run } from '../api/client'
+import type { QueueWaitHour, Run } from '../api/client'
 import { VIEWER_CLOCK } from './clock'
 
 export interface Series<K extends string> {
@@ -7,10 +7,13 @@ export interface Series<K extends string> {
   color: string
   // Square markers and swatches: a second cue for a series whose color sits close to another's.
   square?: boolean
+  // A line drawn dashed (a reference, not a measurement), and a diamond marker for a marked point.
+  dashed?: boolean
+  diamond?: boolean
 }
 
 export type RowKey = 'read' | 'inserted' | 'updated' | 'deleted'
-export type TimingKey = 'queue' | 'extract' | 'merge'
+export type TimingKey = 'queue' | 'extract' | 'read' | 'stage' | 'merge'
 
 export const ROW_SERIES: Series<RowKey>[] = [
   { key: 'read', label: 'Read', color: 'var(--chart-1)' },
@@ -27,6 +30,30 @@ export const TIMING_SERIES: Series<TimingKey>[] = [
 ]
 
 export type RowPoint = { id: string; at: string } & Record<RowKey, number | null>
+// A run that says how long it read the source and how long it wrote to staging is drawn with
+// those two in place of Extract.
+export const SPLIT_TIMING_SERIES: Series<TimingKey>[] = [
+  { key: 'queue', label: 'Queued', color: 'var(--chart-5)' },
+  { key: 'read', label: 'Read', color: 'var(--chart-6)' },
+  { key: 'stage', label: 'Staging', color: 'var(--chart-2)', square: true },
+  { key: 'merge', label: 'Merge', color: 'var(--chart-7)' },
+]
+// While the window holds both kinds of run, each keeps its own: a run from before the two were
+// recorded has only Extract, and dropping it would leave that time out of its bar and the shares.
+const MIXED_TIMING_SERIES: Series<TimingKey>[] = [
+  SPLIT_TIMING_SERIES[0],
+  { key: 'extract', label: 'Extract', color: 'var(--chart-4)' },
+  ...SPLIT_TIMING_SERIES.slice(1),
+]
+
+const isSplit = (r: Run) => r.read_seconds != null && r.stage_seconds != null
+
+export function timingSeries(runs: Run[]): Series<TimingKey>[] {
+  const split = runs.filter(isSplit).length
+  if (split === 0) return TIMING_SERIES
+  return split === runs.length ? SPLIT_TIMING_SERIES : MIXED_TIMING_SERIES
+}
+
 export type TimingPoint = { id: string; at: string } & Record<TimingKey, number | null>
 
 // The API lists runs newest first; a chart reads left to right in time.
@@ -51,12 +78,25 @@ function seconds(from: string | null, to: string | null): number | null {
   return Number.isFinite(ms) && ms >= 0 ? ms / 1000 : null
 }
 
+// When a worker could first have started a run: when it was queued, or when it was due if it was
+// queued ahead of its time, as a retry waiting out its delay is. The API's queue wait counts from
+// the same instant (api/processes.py:queue_wait).
+function due(r: Run): string | null {
+  if (!r.queued_at || !r.scheduled_for) return r.queued_at
+  return new Date(r.scheduled_for).getTime() > new Date(r.queued_at).getTime() ? r.scheduled_for : r.queued_at
+}
+
 export function timingPoints(runs: Run[]): TimingPoint[] {
   return oldestFirst(runs).map((r) => ({
     id: r.id,
     at: when(r),
-    queue: seconds(r.queued_at, r.started_at),
-    extract: seconds(r.started_at, r.staged_at),
+    // To the claim, where the wait for a worker ends; a run from before claims were kept has only
+    // when it started, which is after it had connected and prepared.
+    queue: seconds(due(r), r.claimed_at ?? r.started_at),
+    // One or the other, never both: Read and Staging are Extract's own time.
+    extract: isSplit(r) ? null : seconds(r.started_at, r.staged_at),
+    read: isSplit(r) ? (r.read_seconds as number) : null,
+    stage: isSplit(r) ? (r.stage_seconds as number) : null,
     merge: seconds(r.staged_at, r.completed_at),
   }))
 }
@@ -119,3 +159,24 @@ export function axisDuration(s: number): string {
   if (s < 10 && !Number.isInteger(s)) return `${s.toFixed(1)}s`
   return durationText(s)
 }
+
+// Where a run's time goes on average: each stage's share of these runs' time from queued to
+// completed, the wait for a worker included, weighted by time so a long run counts for more than a
+// short one.
+export function timingShares(points: TimingPoint[], series: Series<TimingKey>[]) {
+  const totals = series.map((s) => points.reduce((sum, p) => sum + (p[s.key] ?? 0), 0))
+  const all = totals.reduce((a, b) => a + b, 0)
+  if (all <= 0) return []
+  return series.map((s, i) => ({ ...s, share: (totals[i] / all) * 100 }))
+}
+
+export type QueueKey = 'median' | 'max'
+
+export function queuePoints(hours: QueueWaitHour[]) {
+  return hours.map((h) => ({ id: h.at, at: h.at, median: h.median_seconds, max: h.max_seconds }))
+}
+
+export const QUEUE_SERIES: Series<QueueKey>[] = [
+  { key: 'median', label: 'Typical wait', color: 'var(--chart-5)' },
+  { key: 'max', label: 'Longest wait', color: 'var(--chart-7)', square: true },
+]

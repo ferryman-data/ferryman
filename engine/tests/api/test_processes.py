@@ -331,3 +331,96 @@ def test_another_organization_s_runs_are_neither_work_nor_queue(client, user, ap
 
     assert body["processes"][0]["work"] == []
     assert (body["queue"]["waiting"], body["queue"]["running"]) == (0, 0)
+
+
+def _started(api_engine, tenant_id, pipeline_id, *, started_ago, waited, due_after=None, prepared=None):
+    # A finished run a worker started `started_ago` back, `waited` after it was queued; with
+    # `due_after`, queued ahead of its time, as a retry is, and due that long after; with
+    # `prepared`, claimed that long before it started (without, a run from before claims were kept).
+    now = datetime.now(timezone.utc)
+    started = now - started_ago
+    with Session(api_engine) as s:
+        s.add(
+            PipelineRun(
+                id=uuid.uuid4(),
+                tenant_id=tenant_id,
+                pipeline_id=pipeline_id,
+                status=RunStatus.SUCCEEDED,
+                queued_at=started - waited,
+                scheduled_for=None if due_after is None else started - waited + due_after,
+                claimed_at=None if prepared is None else started - prepared,
+                started_at=started,
+            )
+        )
+        s.commit()
+
+
+def test_the_queue_wait_needs_a_sign_in_and_the_permission(client, member):
+    assert client.get("/processes/queue-wait").status_code == 401
+    login(client, member)
+    assert client.get("/processes/queue-wait").status_code == 403
+
+
+def test_the_queue_wait_is_each_hour_s_middle_and_longest_wait(client, user, api_engine, tenant):
+    pipeline = _pipeline(api_engine, tenant.id)
+    for waited in (10, 30, 200):
+        _started(api_engine, tenant.id, pipeline, started_ago=timedelta(0), waited=timedelta(seconds=waited))
+    _started(api_engine, tenant.id, pipeline, started_ago=timedelta(days=2), waited=timedelta(seconds=999))
+    login(client, user)
+
+    body = client.get("/processes/queue-wait").json()
+
+    hours = body["hours"]
+    assert len(hours) == 24
+    assert [h["at"] for h in hours] == sorted(h["at"] for h in hours)
+    assert (hours[-1]["runs"], hours[-1]["median_seconds"], hours[-1]["max_seconds"]) == (3, 30.0, 200.0)
+    assert all((h["runs"], h["median_seconds"], h["max_seconds"]) == (0, None, None) for h in hours[:-1])
+
+
+def test_a_run_queued_ahead_of_its_time_waits_only_from_when_it_was_due(client, user, api_engine, tenant):
+    pipeline = _pipeline(api_engine, tenant.id)
+    _started(
+        api_engine,
+        tenant.id,
+        pipeline,
+        started_ago=timedelta(0),
+        waited=timedelta(minutes=10),
+        due_after=timedelta(minutes=9),
+    )
+    login(client, user)
+
+    last = client.get("/processes/queue-wait").json()["hours"][-1]
+
+    assert (last["runs"], last["median_seconds"]) == (1, 60.0)
+
+
+def test_the_queue_wait_ends_at_the_claim_not_when_the_run_had_prepared(client, user, api_engine, tenant):
+    # started_at is written after the run has connected and prepared its table: two minutes of that
+    # is the run's own work, not a wait for a worker.
+    pipeline = _pipeline(api_engine, tenant.id)
+    _started(
+        api_engine,
+        tenant.id,
+        pipeline,
+        started_ago=timedelta(0),
+        waited=timedelta(seconds=125),
+        prepared=timedelta(seconds=120),
+    )
+    login(client, user)
+
+    # Whichever hour the claim fell in: two minutes ago can be the hour before this one.
+    taken = [h for h in client.get("/processes/queue-wait").json()["hours"] if h["runs"]]
+
+    assert [(h["runs"], h["median_seconds"]) for h in taken] == [(1, 5.0)]
+
+
+def test_the_queue_wait_leaves_out_another_organization_s_runs(client, user, api_engine):
+    with Session(api_engine) as s:
+        other = Tenant(id=uuid.uuid4(), name="other")
+        s.add(other)
+        s.commit()
+        other_id = other.id
+    _started(api_engine, other_id, _pipeline(api_engine, other_id), started_ago=timedelta(0), waited=timedelta(60))
+    login(client, user)
+
+    assert all(h["runs"] == 0 for h in client.get("/processes/queue-wait").json()["hours"])

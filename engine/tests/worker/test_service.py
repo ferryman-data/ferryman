@@ -93,6 +93,8 @@ def test_a_claim_keeps_the_row_of_the_process_that_made_it(session, tenant):
     session.expire_all()
     held = session.get(PipelineRun, run.id)
     assert (held.worker_id, held.process_id) == ("batch-worker-0", process_id)
+    # Where the run's wait for a worker ends (the Processes page's queue wait).
+    assert held.claimed_at is not None
     session.refresh(run)
     assert run.status == RunStatus.CLAIMED
     assert run.worker_id == "batch-worker-0"

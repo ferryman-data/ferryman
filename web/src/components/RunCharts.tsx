@@ -10,20 +10,26 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
-import type { Run } from '../api/client'
+import type { QueueWaitHour, Run } from '../api/client'
 import {
   axisDuration,
   axisTime,
   compact,
   durationText,
   lacksChangeCounts,
+  QUEUE_SERIES,
+  queuePoints,
   ROW_SERIES,
   rowPoints,
+  SPLIT_TIMING_SERIES,
   TIMING_SERIES,
   timingPoints,
+  timingSeries,
+  timingShares,
   type Series,
 } from '../lib/runCharts'
 import { shortWhen } from '../lib/runs'
+import { comparedText, RATE_SERIES, rated, rateText, throughputNote, type Rated } from '../lib/throughput'
 
 const HEIGHT = 220
 // A chart draws again for a new width at most this often (Recharts' `debounce` is a throttle).
@@ -37,16 +43,15 @@ const MARGIN = { top: 8, right: 24, bottom: 0, left: 0 }
 
 type Point = { id: string; at: string } & Record<string, number | string | null>
 
+const swatchClass = (s: Series<string>) =>
+  s.diamond ? 'swatch diamond' : s.dashed ? 'swatch dashed' : s.square ? 'swatch square' : 'swatch'
+
 function Legend<K extends string>({ series }: { series: Series<K>[] }) {
   return (
     <ul className="chart-legend">
       {series.map((s) => (
         <li key={s.key}>
-          <span
-            className={s.square ? 'swatch square' : 'swatch'}
-            style={{ background: s.color }}
-            aria-hidden="true"
-          />
+          <span className={swatchClass(s)} style={{ background: s.color }} aria-hidden="true" />
           {s.label}
         </li>
       ))}
@@ -96,6 +101,8 @@ function ChartCard<K extends string>({
   points,
   format,
   note,
+  columns,
+  lead,
   children,
 }: {
   title: string
@@ -104,14 +111,21 @@ function ChartCard<K extends string>({
   points: Point[]
   format: (v: number | null) => string
   note?: ReactNode
+  // What stands between the heading and the plot.
+  lead?: ReactNode
+  // The table's columns when they are not the series: each a heading and a point's words.
+  columns?: { label: string; text: (p: Point) => string }[]
   children: ReactNode
 }) {
+  const cols =
+    columns ?? series.map((s) => ({ label: s.label, text: (p: Point) => format(p[s.key] as number | null) }))
   return (
     <section className="card chart-card">
       <div className="chart-head">
         <h2 className="chart-title">{title}</h2>
         <Legend series={series} />
       </div>
+      {lead}
       <div className="chart-plot" role="img" aria-label={description}>
         {children}
       </div>
@@ -125,9 +139,9 @@ function ChartCard<K extends string>({
             <thead>
               <tr>
                 <th className="grow">Run started</th>
-                {series.map((s) => (
-                  <th key={s.key} className="num">
-                    {s.label}
+                {cols.map((c) => (
+                  <th key={c.label} className="num">
+                    {c.label}
                   </th>
                 ))}
               </tr>
@@ -136,9 +150,9 @@ function ChartCard<K extends string>({
               {[...points].reverse().map((p) => (
                 <tr key={p.id}>
                   <td className="grow when">{shortWhen(p.at)}</td>
-                  {series.map((s) => (
-                    <td key={s.key} className="num" data-label={s.label}>
-                      {format(p[s.key] as number | null)}
+                  {cols.map((c) => (
+                    <td key={c.label} className="num" data-label={c.label}>
+                      {c.text(p)}
                     </td>
                   ))}
                 </tr>
@@ -227,14 +241,46 @@ export function RowsChart({ runs }: { runs: Run[] }) {
 
 export function TimingChart({ runs }: { runs: Run[] }) {
   const points = timingPoints(runs)
-  const last = TIMING_SERIES.length - 1
+  const series = timingSeries(runs)
+  const last = series.length - 1
+  const shares = timingShares(points, series)
   return (
     <ChartCard
-      title="Run timing"
-      description={`Time each of the last ${points.length} successful runs spent queued, extracting and merging.`}
-      series={TIMING_SERIES}
+      title="Timing"
+      description={
+        series === SPLIT_TIMING_SERIES
+          ? `Time each of the last ${points.length} successful runs spent queued, reading, staging and merging.`
+          : series === TIMING_SERIES
+            ? `Time each of the last ${points.length} successful runs spent queued, extracting and merging.`
+            : `Time each of the last ${points.length} successful runs spent queued, reading, staging and merging. Extract is both reading and staging, for a run that did not record them apart.`
+      }
+      series={series}
       points={points}
       format={durationText}
+      lead={
+        shares.length > 0 && (
+          <div className="share">
+            <div className="share-head">Average share of a run's time</div>
+            <div
+              className="share-bar"
+              role="img"
+              aria-label={`On average: ${shares.map((s) => `${s.label} ${Math.round(s.share)}%`).join(', ')}.`}
+            >
+              {shares.map((s) => (
+                <span key={s.key} style={{ width: `${s.share}%`, background: s.color }} />
+              ))}
+            </div>
+            <ul className="chart-legend" aria-hidden="true">
+              {shares.map((s) => (
+                <li key={s.key}>
+                  <span className={swatchClass(s)} style={{ background: s.color }} />
+                  {s.label} <span className="share-value">{Math.round(s.share)}%</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )
+      }
     >
       <ResponsiveContainer width="100%" height={HEIGHT} debounce={RESIZE_THROTTLE_MS}>
         <BarChart data={points} margin={MARGIN} barCategoryGap="20%">
@@ -250,13 +296,11 @@ export function TimingChart({ runs }: { runs: Run[] }) {
           <YAxis tickFormatter={axisDuration} tick={AXIS_TICK} tickLine={false} axisLine={false} width={52} />
           <Tooltip
             cursor={{ fill: 'var(--highlight)' }}
-            content={(props) => (
-              <ChartTooltip {...props} series={TIMING_SERIES} format={durationText} stacked />
-            )}
+            content={(props) => <ChartTooltip {...props} series={series} format={durationText} stacked />}
           />
           {/* The surface-colored stroke is the 2px gap between stacked segments; only the top
               segment rounds its end. */}
-          {TIMING_SERIES.map((s, i) => (
+          {series.map((s, i) => (
             <Bar
               key={s.key}
               dataKey={s.key}
@@ -276,13 +320,223 @@ export function TimingChart({ runs }: { runs: Run[] }) {
   )
 }
 
+type Runs = Map<string, Rated>
+
+function RateTooltip({
+  active,
+  payload,
+  runs,
+}: {
+  active?: boolean
+  payload?: ReadonlyArray<{ payload?: Point }>
+  runs: Runs
+}) {
+  const point = payload?.[0]?.payload
+  const run = point && runs.get(point.id)
+  if (!active || !point || !run) return null
+  return (
+    <div className="chart-tooltip">
+      <div className="when">{shortWhen(point.at)}</div>
+      {RATE_SERIES.filter((s) => s.key !== 'slow').map((s) => (
+        <div key={s.key} className="row">
+          <span className={swatchClass(s)} style={{ background: s.color }} aria-hidden="true" />
+          <span className="name">{s.label}</span>
+          <span className="value">{rateText(s.key === 'rate' ? run.rate : run.typical)}</span>
+        </div>
+      ))}
+      <div className="row">
+        <span className="name">
+          {run.rows.toLocaleString('en-US')} rows in {durationText(run.seconds)}
+        </span>
+      </div>
+      {run.typical !== null && (
+        <div className="row">
+          {run.slow && (
+            <span className="swatch diamond" style={{ background: 'var(--warn)' }} aria-hidden="true" />
+          )}
+          <span className="name">{comparedText(run)}</span>
+        </div>
+      )}
+    </div>
+  )
+}
+
+// A slow run's marker: a diamond over the line's own dot, so it is told by shape as well as color.
+function rateDot(r: number, runs: Runs) {
+  const line = RATE_SERIES[0]
+  return ({ cx, cy, index, payload }: DotProps & { payload?: Point }) => {
+    const run = payload && runs.get(payload.id)
+    if (cx == null || cy == null || run?.rate == null) return <g key={index} />
+    if (!run.slow)
+      return (
+        <circle key={index} cx={cx} cy={cy} r={r} fill={line.color} stroke="var(--surface)" strokeWidth={2} />
+      )
+    const d = r * 1.8
+    return (
+      <path
+        key={index}
+        d={`M${cx} ${cy - d}L${cx + d} ${cy}L${cx} ${cy + d}L${cx - d} ${cy}Z`}
+        fill="var(--warn)"
+        stroke="var(--surface)"
+        strokeWidth={2}
+      />
+    )
+  }
+}
+
+// `history` reaches further back than the runs charted, so the oldest run charted has runs before
+// it to be compared with.
+export function ThroughputChart({ runs, history }: { runs: Run[]; history: Run[] }) {
+  const all = rated(history)
+  const shown = all.slice(-runs.length)
+  const byId: Runs = new Map(shown.map((p) => [p.id, p]))
+  const of = (p: Point) => byId.get(p.id) as Rated
+  const points: Point[] = shown.map((p) => ({
+    id: p.id,
+    at: p.at,
+    rate: p.rate === null ? null : Math.round(p.rate),
+    typical: p.typical === null ? null : Math.round(p.typical),
+  }))
+  const anyRated = shown.some((p) => p.rate !== null)
+  const anySlow = shown.some((p) => p.slow)
+  const series = RATE_SERIES.filter((s) => s.key !== 'slow' || anySlow)
+  return (
+    <ChartCard
+      title="Throughput"
+      description={`Rows per second moved by the last ${points.length} successful runs, against the pipeline's trend.`}
+      series={series}
+      points={points}
+      format={rateText}
+      note={throughputNote(shown)}
+      columns={[
+        { label: 'Rows', text: (p) => of(p).rows.toLocaleString('en-US') },
+        { label: 'Worked for', text: (p) => durationText(of(p).seconds) },
+        { label: 'Rows per second', text: (p) => rateText(of(p).rate) },
+        { label: 'Trend', text: (p) => rateText(of(p).typical) },
+        { label: 'Compared', text: (p) => comparedText(of(p)) },
+      ]}
+    >
+      {anyRated ? (
+        <ResponsiveContainer width="100%" height={HEIGHT} debounce={RESIZE_THROTTLE_MS}>
+          <LineChart data={points} margin={MARGIN}>
+            <CartesianGrid vertical={false} stroke="var(--border)" />
+            <XAxis
+              dataKey="at"
+              tickFormatter={axisTime(points)}
+              tick={AXIS_TICK}
+              tickLine={false}
+              axisLine={{ stroke: 'var(--border-strong)' }}
+              minTickGap={32}
+            />
+            <YAxis
+              tickFormatter={compact}
+              tick={AXIS_TICK}
+              tickLine={false}
+              axisLine={false}
+              width={44}
+              allowDecimals={false}
+              domain={[0, 'auto']}
+            />
+            <Tooltip
+              cursor={{ stroke: 'var(--border-strong)' }}
+              content={(props) => <RateTooltip {...props} runs={byId} />}
+            />
+            <Line
+              type="stepAfter"
+              dataKey="typical"
+              name="Trend"
+              stroke={RATE_SERIES[1].color}
+              strokeWidth={2}
+              strokeDasharray="6 5"
+              dot={false}
+              activeDot={false}
+              connectNulls
+              isAnimationActive={false}
+            />
+            <Line
+              type="linear"
+              dataKey="rate"
+              name="Rows per second"
+              stroke={RATE_SERIES[0].color}
+              strokeWidth={2}
+              dot={rateDot(4, byId)}
+              activeDot={rateDot(5, byId)}
+              connectNulls
+              isAnimationActive={false}
+            />
+          </LineChart>
+        </ResponsiveContainer>
+      ) : (
+        <p className="chart-empty">No rated run yet</p>
+      )}
+    </ChartCard>
+  )
+}
+
+// How long runs waited for a worker, hour by hour: the Processes page's sign of too few workers.
+export function QueueWaitChart({ hours }: { hours: QueueWaitHour[] }) {
+  const points: Point[] = queuePoints(hours)
+  const runs = new Map(hours.map((h) => [h.at, h.runs]))
+  return (
+    <ChartCard
+      title="Queue wait"
+      description="How long pipeline runs waited for a worker to start them, for each of the last 24 hours."
+      series={QUEUE_SERIES}
+      points={points}
+      format={durationText}
+      note="How long pipeline runs waited for a worker, by the hour they started. A wait that keeps growing means the workers are not keeping up. Time a run was held back by a paused connection or a connection's limit counts too."
+      columns={[
+        { label: 'Runs started', text: (p) => (runs.get(p.id) ?? 0).toLocaleString('en-US') },
+        ...QUEUE_SERIES.map((s) => ({
+          label: s.label,
+          text: (p: Point) => durationText(p[s.key] as number | null),
+        })),
+      ]}
+    >
+      <ResponsiveContainer width="100%" height={HEIGHT} debounce={RESIZE_THROTTLE_MS}>
+        <LineChart data={points} margin={MARGIN}>
+          <CartesianGrid vertical={false} stroke="var(--border)" />
+          <XAxis
+            dataKey="at"
+            tickFormatter={axisTime(points)}
+            tick={AXIS_TICK}
+            tickLine={false}
+            axisLine={{ stroke: 'var(--border-strong)' }}
+            minTickGap={32}
+          />
+          <YAxis tickFormatter={axisDuration} tick={AXIS_TICK} tickLine={false} axisLine={false} width={52} />
+          <Tooltip
+            cursor={{ stroke: 'var(--border-strong)' }}
+            content={(props) => <ChartTooltip {...props} series={QUEUE_SERIES} format={durationText} />}
+          />
+          {QUEUE_SERIES.map((s) => (
+            <Line
+              key={s.key}
+              type="linear"
+              dataKey={s.key}
+              name={s.label}
+              stroke={s.color}
+              strokeWidth={2}
+              dot={marker(s, 3)}
+              activeDot={marker(s, 5)}
+              connectNulls
+              isAnimationActive={false}
+            />
+          ))}
+        </LineChart>
+      </ResponsiveContainer>
+    </ChartCard>
+  )
+}
+
 // The page loads this on demand (React.lazy): Recharts is most of its weight and no other page
 // draws a chart.
-export default function RunCharts({ runs }: { runs: Run[] }) {
+export default function RunCharts({ runs, history }: { runs: Run[]; history: Run[] }) {
   return (
     <div className="chart-grid">
-      <RowsChart runs={runs} />
+      <ThroughputChart runs={runs} history={history} />
       <TimingChart runs={runs} />
+      <RowsChart runs={runs} />
     </div>
   )
 }

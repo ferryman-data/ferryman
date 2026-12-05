@@ -3982,6 +3982,59 @@ td.empty .empty-action {
 .chart-tooltip .swatch.square {
   border-radius: 0;
 }
+/* A reference line's swatch is a dash, and a marked point's a diamond, as each is drawn. */
+.chart-legend .swatch.dashed,
+.chart-tooltip .swatch.dashed {
+  width: var(--space-3);
+  height: 2px;
+  border-radius: 0;
+}
+.chart-legend .swatch.diamond,
+.chart-tooltip .swatch.diamond {
+  border-radius: 0;
+  rotate: 45deg;
+}
+/* Where the time goes on average: one bar cut into each stage's share, pressed into the card as a
+   chart's plot is, its figures under it. */
+.share {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.share-head {
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
+  color: var(--muted);
+}
+.share-bar {
+  display: flex;
+  height: 12px;
+  border-radius: var(--radius-full);
+  overflow: clip;
+  background: var(--field-bg);
+  box-shadow: var(--shadow-in);
+}
+.share-bar > span {
+  min-width: 2px;
+}
+.share-bar > span + span {
+  border-left: 2px solid var(--surface);
+}
+.share-value {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+/* A chart with nothing to draw holds the plot's height. */
+.chart-empty {
+  margin: 0;
+  height: 220px;
+  display: grid;
+  place-items: center;
+  font-size: var(--fs-base);
+  line-height: var(--lh-base);
+  color: var(--muted);
+}
 /* Clipped: while the sidebar folds a chart keeps its old width (RunCharts' RESIZE_THROTTLE_MS),
    and one wider than its card spilled past the card's edge until it drew again. `clip`, not
    `hidden`, so it is no scroll container. The tooltip stays inside the chart's own box. */

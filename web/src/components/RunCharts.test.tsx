@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { Run } from '../api/client'
 import { expectCardLabels } from '../test/cards'
 import css from '../index.css?raw'
-import { RowsChart, TimingChart } from './RunCharts'
+import { QueueWaitChart, RowsChart, ThroughputChart, TimingChart } from './RunCharts'
 import source from './RunCharts.tsx?raw'
 
 function run(over: Partial<Run>): Run {
@@ -104,9 +104,144 @@ describe('TimingChart', () => {
 
   it('shows each phase as a duration in its table', () => {
     render(<TimingChart runs={[run({})]} />)
-    const table = tableOf('Run timing')
+    const table = tableOf('Timing')
     const cells = [...table.querySelectorAll('tbody td')].slice(1).map((td) => td.textContent)
     expect(cells).toEqual(['10s', '1m 0s', '30s'])
+    expectCardLabels(table)
+  })
+})
+
+describe('TimingChart with runs that say how long they read and staged', () => {
+  const split = run({ read_seconds: 40, stage_seconds: 15 })
+
+  it('draws Extract as Read and Staging', () => {
+    render(<TimingChart runs={[split]} />)
+    const legend = document.querySelector('.chart-legend') as HTMLElement
+    expect([...legend.querySelectorAll('li')].map((li) => li.textContent)).toEqual([
+      'Queued',
+      'Read',
+      'Staging',
+      'Merge',
+    ])
+    const cells = [...tableOf('Timing').querySelectorAll('tbody td')].slice(1).map((td) => td.textContent)
+    expect(cells).toEqual(['10s', '40s', '15s', '30s'])
+  })
+
+  it('keeps Extract for the runs from before the two were recorded', () => {
+    render(<TimingChart runs={[split, run({ id: 'old' })]} />)
+    const rows = [...tableOf('Timing').querySelectorAll('tbody tr')].map((tr) =>
+      [...tr.querySelectorAll('td')].slice(1).map((td) => td.textContent),
+    )
+    // Queued, Extract, Read, Staging, Merge.
+    expect(rows).toEqual([
+      ['10s', '—', '40s', '15s', '30s'],
+      ['10s', '1m 0s', '—', '—', '30s'],
+    ])
+    // 20s queued, 60s extract, 40s read, 15s staging and 60s merge of 195s.
+    expect(
+      screen.getByRole('img', {
+        name: 'On average: Queued 10%, Extract 31%, Read 21%, Staging 8%, Merge 31%.',
+      }),
+    ).toBeInTheDocument()
+  })
+
+  it("says each stage's average share of a run's time, the queue included", () => {
+    render(<TimingChart runs={[split, { ...split, id: 'r2' }]} />)
+    // 10s queued, 40s read, 15s staging and 30s merge of 95s.
+    expect(
+      screen.getByRole('img', { name: 'On average: Queued 11%, Read 42%, Staging 16%, Merge 32%.' }),
+    ).toBeInTheDocument()
+  })
+
+  it('counts a run queued ahead of its time as waiting only from when it was due', () => {
+    render(<TimingChart runs={[run({ scheduled_for: '2026-10-01T10:00:04Z' })]} />)
+    const cells = [...tableOf('Timing').querySelectorAll('tbody td')].slice(1).map((td) => td.textContent)
+    expect(cells[0]).toBe('6s')
+  })
+})
+
+describe('ThroughputChart', () => {
+  // Six runs an hour apart, each 1,200 rows in 90 seconds, then one that took 15 minutes.
+  const at = (hour: number, seconds: number) => new Date(Date.UTC(2026, 9, 1, hour, 0, seconds)).toISOString()
+  const hourly = (hour: number, worked: number) =>
+    run({
+      id: `r${hour}`,
+      queued_at: at(hour, 0),
+      started_at: at(hour, 10),
+      staged_at: at(hour, 10 + worked - 30),
+      completed_at: at(hour, 10 + worked),
+      records_extracted: 9000,
+    })
+  const history = [hourly(6, 900), ...[5, 4, 3, 2, 1, 0].map((h) => hourly(h, 90))]
+
+  it('names the rate, the trend and an anomaly in its legend, each with its own mark', () => {
+    render(<ThroughputChart runs={history} history={history} />)
+    const legend = document.querySelector('.chart-legend') as HTMLElement
+    expect([...legend.querySelectorAll('li')].map((li) => li.textContent)).toEqual([
+      'Rows per second',
+      'Trend',
+      'Anomaly',
+    ])
+    expect(legend.querySelector('.swatch.dashed')?.parentElement?.textContent).toBe('Trend')
+    expect(legend.querySelector('.swatch.diamond')?.parentElement?.textContent).toBe('Anomaly')
+  })
+
+  it('leaves Anomaly out of the legend when no run charted is one', () => {
+    render(<ThroughputChart runs={history.slice(1)} history={history.slice(1)} />)
+    expect(screen.queryByText('Anomaly')).toBeNull()
+  })
+
+  it('lists every run with its rate, its trend and how they compare', () => {
+    render(<ThroughputChart runs={history} history={history} />)
+    const table = tableOf('Throughput')
+    const first = [...table.querySelectorAll('tbody tr')[0].querySelectorAll('td')].slice(1)
+    expect(first.map((td) => td.textContent)).toEqual([
+      '9,000',
+      '15m 0s',
+      '10',
+      '100',
+      '90% slower (anomaly)',
+    ])
+    expectCardLabels(table)
+  })
+
+  it('compares the oldest run charted with runs before it that are not charted', () => {
+    render(<ThroughputChart runs={history.slice(0, 1)} history={history} />)
+    const rows = tableOf('Throughput').querySelectorAll('tbody tr')
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toHaveTextContent('90% slower (anomaly)')
+  })
+
+  it('says so in place of a plot when no run was long enough to rate', () => {
+    const quick = [run({})].map((r) => ({
+      ...r,
+      completed_at: '2026-10-01T10:00:12Z',
+      staged_at: '2026-10-01T10:00:11Z',
+    }))
+    render(<ThroughputChart runs={quick} history={quick} />)
+    expect(screen.getByText('No rated run yet')).toBeInTheDocument()
+    expect(screen.getByText(/such a run is not rated/)).toBeInTheDocument()
+  })
+})
+
+describe('QueueWaitChart', () => {
+  it('lists each hour with the runs started and how long they waited', () => {
+    render(
+      <QueueWaitChart
+        hours={[
+          { at: '2026-10-01T09:00:00Z', runs: 0, median_seconds: null, max_seconds: null },
+          { at: '2026-10-01T10:00:00Z', runs: 12, median_seconds: 4, max_seconds: 95 },
+        ]}
+      />,
+    )
+    const table = tableOf('Queue wait')
+    const rows = [...table.querySelectorAll('tbody tr')].map((tr) =>
+      [...tr.querySelectorAll('td')].slice(1).map((td) => td.textContent),
+    )
+    expect(rows).toEqual([
+      ['12', '4s', '1m 35s'],
+      ['0', '—', '—'],
+    ])
     expectCardLabels(table)
   })
 })

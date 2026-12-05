@@ -1666,6 +1666,36 @@ def test_executor_batches_large_extraction(session, tenant):
     assert len(second_batch_records) == 1
 
 
+def test_a_run_keeps_how_long_it_read_and_how_long_it_staged(session, tenant, mocker):
+    # The time inside the destination's staging writes is the staging; the rest of the extract is
+    # the read. The clock is the executor's, moved by the source and the destination.
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    clock = [1000.0]
+    mocker.patch("ferryman.worker.executor.time_module.monotonic", side_effect=lambda: clock[0])
+
+    def rows():
+        for i in range(1, 4):
+            clock[0] += 2.0
+            yield Record(stream="users", data={"id": i, "name": f"User{i}"}, extracted_at=datetime.now(timezone.utc))
+
+    def staged(*_):
+        clock[0] += 5.0
+
+    fake_src = _make_fake_source()
+    fake_src.extract.return_value = rows()
+    fake_dst = fake_destination(written=WriteResult(3, 0))
+    fake_dst.write_staging.side_effect = staged
+
+    RunExecutor(session=session, registry=fake_registry(fake_src, fake_dst), worker_id="w", batch_size=2).execute(
+        run.id
+    )
+
+    session.refresh(run)
+    assert run.status == RunStatus.SUCCEEDED
+    assert run.stage_seconds == 10.0
+    assert run.read_seconds == 6.0
+
+
 def _users(count: int) -> list[Record]:
     return [
         Record(

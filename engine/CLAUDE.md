@@ -54,7 +54,7 @@ SNOWFLAKE_TEST_ACCOUNT=orgname-accountname SNOWFLAKE_TEST_PRIVATE_KEY_B64=... \
 - Every new model is imported in `db/models/__init__.py`, which alembic and the tests' `create_all` import; `tests/test_models_registry.py` fails on one that isn't.
 - Timestamps take both `default=lambda: datetime.now(timezone.utc)` and `server_default=sa.func.now()`.
 - Types are dialect-agnostic (`sa.JSON`, `sa.Uuid`), never `JSONB` or `UUID(as_uuid=True)`.
-- Migrations are hand-written and sequential (`0060` next). `tests/connectors/test_migrations.py` fails on any model the migrations don't match.
+- Migrations are hand-written and sequential (`0061` next). `tests/connectors/test_migrations.py` fails on any model the migrations don't match.
 - `sa.JSON` stores `None` as JSON `null`, which `IS NOT NULL`. Either never write `None` to a JSON column whose nullness is tested (`checkpoint_data`), or declare it `sa.JSON(none_as_null=True)` (`restart_from`).
 - SQLite returns naive datetimes from `DateTime(timezone=True)`: normalize before comparing.
 - `pipelines.active_run_id` has no FK (circular), and nothing sets, clears or reads it: the one-active-run index is the guard.
@@ -434,6 +434,8 @@ SNOWFLAKE_TEST_ACCOUNT=orgname-accountname SNOWFLAKE_TEST_PRIVATE_KEY_B64=... \
   - Prometheus, `ferryman_*`, declared at the top of the module that updates them, each with a row in the Metrics table in `docs/site/deployment.md`.
   - Never a pipeline or tenant label. API routes are labeled by route template.
   - Never build product UI on Prometheus.
+- A run keeps how long its extract waited on the source (`read_seconds`) and how long it spent in the destination's staging writes (`stage_seconds`), written with STAGED: timed around each staging write (`executor._write_staging`), never around each record.
+- `GET /processes/queue-wait` (`api/processes.queue_wait`) is the last 24 hours' wait for a worker by the hour, read from the runs, counted from when a run was due (the later of `queued_at` and `scheduled_for`) to its claim (`claimed_at`, written by `_attempt_claim`; never `started_at`, which comes after connecting and preparing): a route of its own, never part of `/processes`, which is polled every five seconds.
 - **Processes** (#583): the scheduler and each worker write their own row of `processes` from `processes.ProcessBeat`, a thread and connection of its own, and delete it on a clean stop. A beat that fails is logged and never raised. The row holds nothing of a run or a tenant: what a worker is doing is read from the runs it holds (`api/processes.py`), tenant-scoped: those whose claim kept its row (`process_id`, written by every claim, never cleared and read only for a held run), and by `worker_id` only for a claim naming no row listed, and the queue figures by the workers' own claim filters. Its times are the database's clock, and `responding` is the API's to say (`MISSED_BEATS`). The API writes no row. Each beat carries the process's own memory and CPU (`processes.Usage`: no dependency, None where it can't be read), never the container's.
 - **Logs:**
   - Every entry point calls `configure_logging(Settings.log_format)`, and nothing else calls `basicConfig`.

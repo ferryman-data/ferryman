@@ -99,7 +99,7 @@ const noStats: RunStats = {
 // The charts ask for the successful runs only; a test that is about the run table gets none
 // there unless it says otherwise.
 const isChartRequest = (p?: { status?: string[]; limit?: number }) =>
-  p?.status?.join() === 'SUCCEEDED' && p.limit === 30
+  p?.status?.join() === 'SUCCEEDED' && p.limit === 50
 
 function stub(
   over: {
@@ -128,9 +128,9 @@ function stub(
   return pr
 }
 
-const renderPage = () =>
+const renderPage = (at = '/') =>
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[at]}>
       <ToastProvider>
         <PipelineDetail />
       </ToastProvider>
@@ -528,7 +528,7 @@ describe('PipelineDetail', () => {
     pr.mockImplementation(async (_id, p) =>
       isChartRequest(p) ? { items: [run], total: 1 } : { items: [run], total: 1 },
     )
-    renderPage()
+    renderPage('/?view=charts')
     expect(await screen.findByText('Last successful run')).toBeInTheDocument()
     const health = document.querySelector('.health')!
     expect(health.textContent).toMatch(/Last run.*Succeeded/)
@@ -875,29 +875,68 @@ describe('PipelineDetail totals and charts', () => {
     expect(totals.querySelectorAll('.cell')[1].querySelector('.sub')?.textContent).toBe('not recorded yet')
   })
 
-  it('charts the last successful runs above the run history', async () => {
+  it('charts the last successful runs in the charts view', async () => {
     stub({ chartRuns: [run, { ...run, id: 'r0' }] })
-    renderPage()
+    renderPage('/?view=charts')
     expect(await screen.findByText('Last 2 successful runs')).toBeInTheDocument()
     // Loaded on demand, so it arrives after the label.
     expect(await screen.findByRole('heading', { level: 2, name: 'Rows per run' })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { level: 2, name: 'Run timing' })).toBeInTheDocument()
-    expect(api.pipelineRuns).toHaveBeenCalledWith('p1', { status: ['SUCCEEDED'], limit: 30 })
+    expect(screen.getByRole('heading', { level: 2, name: 'Timing' })).toBeInTheDocument()
+    expect(api.pipelineRuns).toHaveBeenCalledWith('p1', { status: ['SUCCEEDED'], limit: 50 })
   })
 
-  it('holds the charts place, heading and both cards, until their runs answer', async () => {
+  it('holds the charts place, heading and every card, until their runs answer', async () => {
     // The pipeline and the run history have answered; the charts' own request has not.
     const pending = new Promise<{ items: Run[]; total: number }>(() => {})
     stub()
     vi.spyOn(api, 'pipelineRuns').mockImplementation((_id, p) =>
       isChartRequest(p) ? pending : Promise.resolve({ items: [run], total: 1 }),
     )
-    renderPage()
+    renderPage('/?view=charts')
     await screen.findByLabelText('Totals')
     expect(screen.getByRole('heading', { level: 2, name: 'Loading charts…' })).toBeInTheDocument()
-    expect(document.querySelectorAll('.chart-card .sk-plot')).toHaveLength(2)
+    expect(document.querySelectorAll('.chart-card .sk-plot')).toHaveLength(3)
     // Bars only: no chart title is named before there is a chart.
     expect(screen.queryByRole('heading', { name: 'Rows per run' })).toBeNull()
+  })
+
+  it('shows the run history unless the address asks for the charts, and switches between them', async () => {
+    stub({ chartRuns: [run, { ...run, id: 'r0' }] })
+    renderPage()
+    // The page's own heading: the skeleton before it has one of the same name and no View.
+    const charts = await screen.findByRole('radio', { name: 'Charts' })
+    expect(screen.getByRole('heading', { level: 2, name: 'Run history' })).toBeInTheDocument()
+    expect(screen.queryByText('Last 2 successful runs')).toBeNull()
+
+    fireEvent.click(charts)
+
+    expect(
+      await screen.findByRole('heading', { level: 2, name: 'Last 2 successful runs' }),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Run history' })).toBeNull()
+    expect(await screen.findByRole('heading', { level: 2, name: 'Throughput' })).toBeInTheDocument()
+  })
+
+  it("says above either view when the latest run was far under the pipeline's trend", async () => {
+    // Five runs of 9,000 rows in 90 seconds, then one that took 15 minutes.
+    const at = (hour: number, seconds: number) =>
+      new Date(Date.UTC(2026, 9, 1, hour, 0, seconds)).toISOString()
+    const hourly = (hour: number, worked: number): Run => ({
+      ...run,
+      id: `h${hour}`,
+      queued_at: at(hour, 0),
+      started_at: at(hour, 10),
+      staged_at: at(hour, 40),
+      completed_at: at(hour, 10 + worked),
+      records_extracted: 9000,
+    })
+    stub({ chartRuns: [hourly(5, 900), ...[4, 3, 2, 1, 0].map((h) => hourly(h, 90))] })
+    renderPage()
+
+    const notice = (await screen.findByText('Throughput anomaly')).closest('.notice') as HTMLElement
+    expect(notice).toHaveTextContent(
+      "The last successful run moved 10 rows per second, 90% below this pipeline's trend of 100. Most of the extra time went to the merge.",
+    )
   })
 
   it('holds nothing for the charts after their request failed', async () => {
@@ -905,7 +944,7 @@ describe('PipelineDetail totals and charts', () => {
     vi.spyOn(api, 'pipelineRuns').mockImplementation((_id, p) =>
       isChartRequest(p) ? Promise.reject(new Error('boom')) : Promise.resolve({ items: [run], total: 1 }),
     )
-    renderPage()
+    renderPage('/?view=charts')
     await screen.findByLabelText('Totals')
     await screen.findByText(/the charts/)
     expect(document.querySelectorAll('.chart-card')).toHaveLength(0)
@@ -913,7 +952,7 @@ describe('PipelineDetail totals and charts', () => {
 
   it('shows no charts before the pipeline has a successful run', async () => {
     stub()
-    renderPage()
+    renderPage('/?view=charts')
     await screen.findByLabelText('Totals')
     expect(screen.queryByText(/^Last \d+ successful runs$/)).toBeNull()
     expect(screen.queryByRole('heading', { name: 'Rows per run' })).toBeNull()
