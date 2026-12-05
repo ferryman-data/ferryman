@@ -1,0 +1,104 @@
+import hashlib
+import json
+import sys
+from pathlib import Path
+
+import psycopg2
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+import benchmark  # noqa: E402
+
+
+def _quiet(_message: str) -> None:
+    pass
+
+
+def _target(pg_config, table):
+    return benchmark.read("postgres", pg_config, benchmark.DESTINATION_NAMESPACE, table)
+
+
+def _source(pg_config):
+    return benchmark.read("postgres", pg_config, benchmark.SOURCE_NAMESPACE, benchmark.TABLE)
+
+
+def _change_target(pg_config, statement):
+    conn = psycopg2.connect(**pg_config)
+    with conn, conn.cursor() as cur:
+        cur.execute(statement)
+        assert cur.rowcount == 1
+    conn.close()
+
+
+def test_the_rows_are_the_same_on_every_machine():
+    # The guide publishes results by this dataset: a change to row() is a change to that page.
+    digest = hashlib.sha256()
+    for i in range(1, 1001):
+        digest.update(repr(benchmark.row(i)).encode())
+    assert digest.hexdigest() == "7dbf8d1235b6dad9a380eeb5bcbfeeb8222f25e4c8609555d493ea3a65bc6247"
+
+
+def test_a_benchmark_times_five_runs_and_finds_every_row(pg_config):
+    result = benchmark.benchmark(("postgres", pg_config), ("postgres", pg_config), 300, say=_quiet)
+
+    assert [r["rows_read"] for r in result["runs"]][:3] == [300, 300, 300]
+    assert result["runs"][0]["rows_inserted"] == 300
+    assert result["runs"][4]["rows_read"] == 303
+    assert result["rows_changed"] == 6
+    assert [(c["table"], c["source_rows"], c["target_rows"], c["matches"]) for c in result["checks"]] == [
+        (benchmark.FULL, 303, 303, True),
+        (benchmark.INCREMENTAL, 303, 303, True),
+    ]
+    assert "every row and value matches the source" in benchmark.as_markdown(result)
+
+
+def test_the_comparison_finds_what_a_copy_got_wrong(pg_config):
+    benchmark.benchmark(("postgres", pg_config), ("postgres", pg_config), 300, say=_quiet)
+    full = f'"{benchmark.DESTINATION_NAMESPACE}"."{benchmark.FULL}"'
+    assert benchmark.row(4)[-1] is None
+    assert benchmark.row(11)[7] is not None
+    # A NULL that became an empty text, a float one step away and a row gone.
+    _change_target(pg_config, f"UPDATE {full} SET note = '' WHERE id = 4")
+    _change_target(pg_config, f"UPDATE {full} SET discount = discount + 1e-16 WHERE id = 11 AND discount < 0.5")
+    _change_target(pg_config, f"DELETE FROM {full} WHERE id = 20")
+
+    check = benchmark.compare(_source(pg_config), _target(pg_config, benchmark.FULL), benchmark.FULL)
+
+    assert not check.matches
+    assert (check.different, check.missing, check.unexpected) == (2, 1, 0)
+    assert check.examples == [
+        "id 4 differs in note",
+        "id 11 differs in discount",
+        "id 20 is missing from the target",
+    ]
+    untouched = benchmark.compare(_source(pg_config), _target(pg_config, benchmark.INCREMENTAL), "")
+    assert untouched.matches
+
+
+def test_the_comparison_counts_rows_only_the_target_has():
+    source = [(1, "a"), (3, "c")]
+    target = [(0, "z"), (1, "a"), (2, "b"), (3, "c"), (3, "c"), (4, "d")]
+
+    check = benchmark.compare(iter(source), iter(target), "t")
+
+    assert (check.source_rows, check.target_rows) == (2, 6)
+    assert (check.different, check.missing, check.unexpected) == (0, 0, 4)
+    assert not check.matches
+
+
+def test_a_mismatch_fails_the_command(pg_config, tmp_path, monkeypatch, capsys):
+    settings = tmp_path / "settings.json"
+    settings.write_text(json.dumps(pg_config))
+    arguments = ["--rows", "50", "--source-settings", str(settings), "--destination-settings", str(settings)]
+    assert benchmark.main(arguments) == 0
+
+    read = benchmark.read
+
+    def one_short(db, config, namespace, table):
+        rows = read(db, config, namespace, table)
+        if namespace == benchmark.DESTINATION_NAMESPACE:
+            next(rows)
+        return rows
+
+    monkeypatch.setattr(benchmark, "read", one_short)
+    assert benchmark.main(arguments) == 1
+    assert "DOES NOT MATCH THE SOURCE" in capsys.readouterr().out
