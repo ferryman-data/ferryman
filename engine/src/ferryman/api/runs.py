@@ -1,11 +1,12 @@
 import uuid
 from collections.abc import Sequence
 from datetime import datetime, timezone
-from typing import cast
+from typing import Any, cast
 
 from fastapi import HTTPException
 from sqlalchemy import DateTime, Integer, Uuid, delete, func, insert, literal, select, update
 from sqlalchemy.orm import Session, aliased
+from sqlalchemy.sql.elements import ColumnElement
 
 from ferryman import jobs
 from ferryman.alerts import record_run_finished
@@ -218,6 +219,14 @@ def _serialize_page(db: Session, runs: Sequence[PipelineRun], names: bool) -> li
     ]
 
 
+def _worked_seconds(db: Session) -> ColumnElement[Any]:
+    # A run's time from its start to its end, as the pipeline page's charts count it. A run that
+    # never started or ended has none, and no comparison takes it.
+    if db.get_bind().dialect.name == "postgresql":
+        return func.extract("epoch", PipelineRun.completed_at - PipelineRun.started_at)
+    return (func.julianday(PipelineRun.completed_at) - func.julianday(PipelineRun.started_at)) * 86400.0
+
+
 def list_runs(
     db: Session,
     tenant_id: uuid.UUID,
@@ -229,6 +238,8 @@ def list_runs(
     queued_before: datetime | None = None,
     names: bool = False,
     job_run_id=None,
+    min_rows: int | None = None,
+    min_seconds: int | None = None,
 ) -> dict:
     limit, offset = page(limit, offset)
 
@@ -249,6 +260,10 @@ def list_runs(
         filters.append(PipelineRun.queued_at >= in_utc(queued_after))
     if queued_before is not None:
         filters.append(PipelineRun.queued_at < in_utc(queued_before))
+    if min_rows is not None:
+        filters.append(PipelineRun.records_extracted >= min_rows)
+    if min_seconds is not None:
+        filters.append(_worked_seconds(db) >= min_seconds)
 
     # total is the size of the whole filtered set, so the pager can show "x-y of N".
     total = db.scalar(select(func.count()).select_from(PipelineRun).where(*filters))
@@ -266,6 +281,8 @@ def list_pipeline_runs(
     queued_after: datetime | None = None,
     queued_before: datetime | None = None,
     names: bool = False,
+    min_rows: int | None = None,
+    min_seconds: int | None = None,
 ) -> dict:
     _pipeline(db, tenant_id, pipeline_id)
     return list_runs(
@@ -278,6 +295,8 @@ def list_pipeline_runs(
         queued_after=queued_after,
         queued_before=queued_before,
         names=names,
+        min_rows=min_rows,
+        min_seconds=min_seconds,
     )
 
 

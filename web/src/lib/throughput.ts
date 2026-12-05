@@ -59,6 +59,19 @@ function stagesOf(r: Run): Partial<Record<Stage, number>> {
   return out
 }
 
+// The runs a chart shows with the rated runs asked for apart (the API's `min_rows` and
+// `min_seconds`, which are MIN_SECONDS and a row here), newest first as the API lists both. On a
+// pipeline whose runs mostly read nothing, the runs shown hold too few rated ones for a trend; the
+// rated ones reach back as far as it takes. A rated run newer than the oldest run shown is one of
+// the runs shown, so the newest of the answer are still the runs shown.
+export function withRated(shown: Run[], ratedRuns: Run[]): Run[] {
+  const ids = new Set(shown.map((r) => r.id))
+  const queued = (r: Run) => r.queued_at ?? ''
+  return [...shown, ...ratedRuns.filter((r) => !ids.has(r.id))].sort(
+    (a, b) => queued(b).localeCompare(queued(a)) || b.id.localeCompare(a.id),
+  )
+}
+
 // Successful runs as the API lists them, newest first; answered oldest first, as a chart reads.
 export function rated(runs: Run[]): Rated[] {
   const out: Rated[] = []

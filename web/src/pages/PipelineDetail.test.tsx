@@ -98,8 +98,10 @@ const noStats: RunStats = {
 
 // The charts ask for the successful runs only; a test that is about the run table gets none
 // there unless it says otherwise.
-const isChartRequest = (p?: { status?: string[]; limit?: number }) =>
-  p?.status?.join() === 'SUCCEEDED' && p.limit === 50
+const isChartRequest = (p?: { status?: string[]; limit?: number; minRows?: number }) =>
+  p?.status?.join() === 'SUCCEEDED' && (p.limit === 30 || p.minRows !== undefined)
+// Of those, the rated runs, asked for apart: the throughput's trend reaches back through them.
+const isRatedRequest = (p?: { minRows?: number }) => p?.minRows !== undefined
 
 function stub(
   over: {
@@ -107,6 +109,7 @@ function stub(
     runs?: Run[]
     total?: number
     chartRuns?: Run[]
+    ratedRuns?: Run[]
     stats?: RunStats
   } = {},
 ) {
@@ -115,9 +118,11 @@ function stub(
   const pr = vi
     .spyOn(api, 'pipelineRuns')
     .mockImplementation(async (_id, p) =>
-      isChartRequest(p)
-        ? { items: over.chartRuns ?? [], total: over.chartRuns?.length ?? 0 }
-        : { items: over.runs ?? [run], total: over.total ?? 1 },
+      isRatedRequest(p)
+        ? { items: over.ratedRuns ?? [], total: over.ratedRuns?.length ?? 0 }
+        : isChartRequest(p)
+          ? { items: over.chartRuns ?? [], total: over.chartRuns?.length ?? 0 }
+          : { items: over.runs ?? [run], total: over.total ?? 1 },
     )
   vi.spyOn(api, 'listConnections').mockResolvedValue([
     { id: 's1', name: 'pg-src', roles: ['source'], connector: 'postgres', config: {}, usable: true },
@@ -882,7 +887,13 @@ describe('PipelineDetail totals and charts', () => {
     // Loaded on demand, so it arrives after the label.
     expect(await screen.findByRole('heading', { level: 2, name: 'Rows per run' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { level: 2, name: 'Timing' })).toBeInTheDocument()
-    expect(api.pipelineRuns).toHaveBeenCalledWith('p1', { status: ['SUCCEEDED'], limit: 50 })
+    expect(api.pipelineRuns).toHaveBeenCalledWith('p1', { status: ['SUCCEEDED'], limit: 30 })
+    expect(api.pipelineRuns).toHaveBeenCalledWith('p1', {
+      status: ['SUCCEEDED'],
+      limit: 50,
+      minRows: 1,
+      minSeconds: 5,
+    })
   })
 
   it('holds the charts place, heading and every card, until their runs answer', async () => {
@@ -937,6 +948,43 @@ describe('PipelineDetail totals and charts', () => {
     expect(notice).toHaveTextContent(
       "The last successful run moved 10 rows per second, 90% below this pipeline's trend of 100. Most of the extra time went to the merge.",
     )
+  })
+
+  it('takes the trend from rated runs older than the runs charted', async () => {
+    // The runs charted: one that took 15 minutes, after runs that read nothing. The five rated
+    // runs it is compared with are older than every run charted.
+    const at = (hour: number, seconds: number) =>
+      new Date(Date.UTC(2026, 9, 1, hour, 0, seconds)).toISOString()
+    const hourly = (hour: number, worked: number, rows = 9000): Run => ({
+      ...run,
+      id: `h${hour}`,
+      queued_at: at(hour, 0),
+      started_at: at(hour, 10),
+      staged_at: at(hour, 40),
+      completed_at: at(hour, 10 + worked),
+      records_extracted: rows,
+    })
+    const slow = hourly(9, 900)
+    stub({
+      chartRuns: [slow, ...[8, 7, 6, 5].map((h) => hourly(h, 90, 0))],
+      ratedRuns: [slow, ...[4, 3, 2, 1, 0].map((h) => hourly(h, 90))],
+    })
+    renderPage()
+
+    const notice = (await screen.findByText('Throughput anomaly')).closest('.notice') as HTMLElement
+    expect(notice).toHaveTextContent("90% below this pipeline's trend of 100.")
+  })
+
+  it('charts the runs without a trend from further back when the rated runs fail to load', async () => {
+    stub({ chartRuns: [run, { ...run, id: 'r0' }] })
+    vi.spyOn(api, 'pipelineRuns').mockImplementation((_id, p) =>
+      isRatedRequest(p)
+        ? Promise.reject(new Error('boom'))
+        : Promise.resolve({ items: [run, { ...run, id: 'r0' }], total: 2 }),
+    )
+    renderPage('/?view=charts')
+    expect(await screen.findByText('Could not load the throughput trend: boom')).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 2, name: 'Throughput' })).toBeInTheDocument()
   })
 
   it('holds nothing for the charts after their request failed', async () => {
