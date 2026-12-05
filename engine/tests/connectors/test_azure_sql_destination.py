@@ -115,6 +115,18 @@ def test_values_are_staged_as_the_text_convert_reads():
     assert _text(JsonText('{"a": 1.10}')) == '{"a": 1.10}'
 
 
+def test_a_decimal_of_all_38_digits_is_staged_whole_and_one_digit_more_is_refused():
+    from ferryman.connectors.destinations.azure_sql import _as_decimal
+
+    widest = "99999999999999999999.999999999999999999"
+    assert _as_decimal(38, 18)(widest) == Decimal(widest) == _as_decimal(38, 18)(Decimal(widest))
+    assert _as_decimal(38, 0)(-(10**38 - 1)) == Decimal(-(10**38 - 1))
+    assert _as_decimal(38, 18)("0.0000000000000000005") == Decimal("0.000000000000000001")
+    for past in ("100000000000000000000", "99999999999999999999.9999999999999999995"):
+        with pytest.raises(ValueError):
+            _as_decimal(38, 18)(past)
+
+
 def test_kept_names_fit_128_characters_and_never_collide():
     day = date(2026, 10, 28)
     assert _kept_name("price", set(), day) == "price_before_20261028"

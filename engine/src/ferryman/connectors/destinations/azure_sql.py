@@ -407,7 +407,8 @@ def _as_decimal(precision: int, scale: int) -> Callable[[Any], Any]:
             raise ValueError
         # Half away from zero, as CONVERT rounded the text once staged in its place.
         out = number.quantize(quantum, rounding=ROUND_HALF_UP, context=_WIDE)
-        if abs(out) >= limit:
+        # Never abs(), which rounds to the thread's context: 28 digits of a decimal's 38.
+        if out.copy_abs() >= limit:
             raise ValueError
         return out
 
