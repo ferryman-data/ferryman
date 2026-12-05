@@ -10,7 +10,8 @@ import type { Series } from './runCharts'
 export const BASELINE_RUNS = 20
 // Fewer measured runs than this before a run and it has no typical yet.
 export const MIN_BASELINE = 5
-// A run shorter than this is mostly connecting and preparing, whatever its rows: not rated.
+// A run shorter than this is mostly connecting and preparing, whatever its rows: not rated. Nor is
+// a run that read no rows, however long it worked: it has no rate, and a zero would drag the trend.
 export const MIN_SECONDS = 5
 // An anomaly: under this share of the trend.
 export const SLOW_BELOW = 0.6
@@ -26,6 +27,8 @@ export interface Rated {
   rate: number | null
   // The median rate of the measured runs before this one; null until there are enough.
   typical: number | null
+  // How many runs that median is of.
+  baseline: number
   slow: boolean
   stages: Partial<Record<Stage, number>>
 }
@@ -75,6 +78,7 @@ export function rated(runs: Run[]): Rated[] {
       seconds: worked,
       rate,
       typical,
+      baseline: window.length,
       slow: rate !== null && typical !== null && rate < typical * SLOW_BELOW,
       stages: stagesOf(r),
     })
@@ -153,20 +157,23 @@ export function slowdownText(s: Slowdown): string {
   return `${lead} moved ${rateText(s.rate)} rows per second, ${s.below}% below this pipeline's trend of ${rateText(s.typical)}.${where}`
 }
 
-// Under the chart: the latest figures in words, or why there are none.
+const UNRATED = `read no rows or worked under ${MIN_SECONDS} seconds`
+
+// Under the chart: the latest figures in words, or why there are none. Of the runs the chart
+// shows, never of the earlier ones read only for their trend: each run carries its own baseline.
 export function throughputNote(points: Rated[]): string {
   const measured = points.filter((p) => p.rate !== null)
   const last = measured.at(-1)
-  if (!last) return `No run here worked for ${MIN_SECONDS} seconds or more: runs that short are not rated.`
+  if (!last) return `Every run here ${UNRATED}: such a run is not rated.`
   const latest = `Latest: ${rateText(last.rate)} rows per second.`
   const typical =
     last.typical === null
       ? ` Trend shows once ${MIN_BASELINE} runs have been rated.`
-      : ` Trend: ${rateText(last.typical)}, the median of the ${Math.min(BASELINE_RUNS, measured.length - 1)} rated runs before it.`
+      : ` Trend: ${rateText(last.typical)}, the median of the ${last.baseline} rated runs before it.`
   const unrated = points.length - measured.length
   const skipped =
     unrated > 0
-      ? ` ${unrated} ${unrated === 1 ? 'run' : 'runs'} under ${MIN_SECONDS} seconds ${unrated === 1 ? 'is' : 'are'} not rated.`
+      ? ` ${unrated} ${unrated === 1 ? 'run that' : 'runs that'} ${UNRATED} ${unrated === 1 ? 'is' : 'are'} not rated.`
       : ''
   return latest + typical + skipped
 }

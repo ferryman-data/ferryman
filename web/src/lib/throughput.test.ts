@@ -131,15 +131,24 @@ describe('throughputNote', () => {
     )
   })
 
+  it('speaks of the runs charted, with the trend the earlier ones gave them', () => {
+    // Two unrated runs, then six rated: charting the last three, the note counts no unrated run
+    // and still says the latest run's trend is of the five before it.
+    const all = rated(newestFirst([run(0, 10, 1, 1), run(1, 0, 90, 4), ...steady(8).slice(2)]))
+    expect(throughputNote(all.slice(-3))).toBe(
+      'Latest: 10,000 rows per second. Trend: 10,000, the median of the 5 rated runs before it.',
+    )
+  })
+
   it('says when the trend will show, and how many runs were not rated', () => {
     expect(throughputNote(rated(newestFirst([run(0, 100_000, 6, 4), run(1, 10, 1, 1)])))).toBe(
-      'Latest: 10,000 rows per second. Trend shows once 5 runs have been rated. 1 run under 5 seconds is not rated.',
+      'Latest: 10,000 rows per second. Trend shows once 5 runs have been rated. 1 run that read no rows or worked under 5 seconds is not rated.',
     )
   })
 
   it('says why there is nothing to show when no run was long enough', () => {
     expect(throughputNote(rated([run(0, 10, 1, 1)]))).toBe(
-      'No run here worked for 5 seconds or more: runs that short are not rated.',
+      'Every run here read no rows or worked under 5 seconds: such a run is not rated.',
     )
   })
 })

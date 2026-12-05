@@ -407,7 +407,7 @@ export function ThroughputChart({ runs, history }: { runs: Run[]; history: Run[]
       series={series}
       points={points}
       format={rateText}
-      note={throughputNote(all)}
+      note={throughputNote(shown)}
       columns={[
         { label: 'Rows', text: (p) => of(p).rows.toLocaleString('en-US') },
         { label: 'Worked for', text: (p) => durationText(of(p).seconds) },

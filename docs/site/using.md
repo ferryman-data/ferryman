@@ -104,7 +104,7 @@ A pipeline's page shows:
 
 The charts:
 
-- **Throughput** is the rows each run moved per second: the rows it read over the time it worked, from when a worker started it to when it finished. The wait for a worker is left out. **Trend** is the median of the 20 rated runs before each run, and shows once five runs have been rated. A run under 60% of its trend is marked as an **Anomaly**. A run that worked for less than five seconds is not rated: it is mostly connecting and preparing, whatever its rows.
+- **Throughput** is the rows each run moved per second: the rows it read over the time it worked, from when a worker started it to when it finished. The wait for a worker is left out. **Trend** is the median of the 20 rated runs before each run, and shows once five runs have been rated. A run under 60% of its trend is marked as an **Anomaly**. A run that worked for less than five seconds is not rated: it is mostly connecting and preparing, whatever its rows. Nor is a run that read no rows. The trend is worked out from the last 50 successful runs, so a pipeline whose runs are mostly unrated may show none.
 - **Timing** is where each run's time went: **Queued** (waiting for a worker, from when the run was due), **Read** (getting rows from the source), **Staging** (writing them to the destination's staging) and **Merge**. Connecting and preparing the destination's table are in none of them. The bar above the chart is each one's average share over those runs. Snowflake uploads staged rows as files and loads them into its table as the merge begins, so that load shows under Merge.
 - **Rows per run** is the rows each run read, inserted, updated and deleted.
 

@@ -220,7 +220,7 @@ describe('ThroughputChart', () => {
     }))
     render(<ThroughputChart runs={quick} history={quick} />)
     expect(screen.getByText('No rated run yet')).toBeInTheDocument()
-    expect(screen.getByText(/runs that short are not rated/)).toBeInTheDocument()
+    expect(screen.getByText(/such a run is not rated/)).toBeInTheDocument()
   })
 })
 
