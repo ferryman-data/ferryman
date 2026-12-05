@@ -518,3 +518,19 @@ A functionality review of Jobs at 0.52.0 found three engine faults by reading th
 - **No statement changed.** A recording connection ran old and new through prepare, write, merge, a change batch and drop: 791 scenarios and 20,033 statements on Snowflake, 536 and 6,458 on SQL Server, every statement, answer and error the same.
 - **Left as it is:** `_CURATED_TS` and `_CURATED_DELETED` in three destinations repeat `base.EXTRACTED_AT` and `DELETED_AT`; SQL Server and Snowflake treat a numeric whose scale is past its precision differently.
 - **Tested:** the new modules' tests, and the Postgres and Delta destination tests on Docker. Not run in the session that wrote it: SQL Server, which the `azure-sql` job runs, and Snowflake, which needs the hand-run workflow.
+
+## A run keeps how long it read and how long it staged (2026-12-05)
+
+- **Why:** a run kept `started_at` and `staged_at`, so reading the source and writing to staging were one figure. When a pipeline slows, which of the two grew is the first question (web.md, the same day).
+- **`stage_seconds` is the time inside the destination's staging writes** (`write_staging`, `write_batch`), summed; **`read_seconds` is the rest of the extract loop**: waiting on the source, and the executor's own work on each record, which is small. Two clock reads a batch, never two a record: a million rows would pay for the measuring.
+- **Connecting and preparing the destination's table are in neither.** They happen before the loop, and a rebuild can make preparing long; folded into Read it would be blamed on the source.
+- **What the figures can't see:** a source that reads on a thread of its own (PostgreSQL's `COPY`) keeps reading while a batch is staged, so the two overlap and Read is only the time the run waited for rows. Snowflake's staging writes and uploads files and copies them into its table as the merge begins, so that load is in the merge's time.
+- **Written with the STAGED status,** in the same fenced update. NULL on a run that has not staged and on every run from before migration 0060. Not measured on any real server: the test moves a mocked clock.
+
+## Queue wait by the hour, from the runs (2026-12-05)
+
+- **`GET /processes/queue-wait`** answers, for each of the last 24 hours, the pipeline runs a worker started in it and the median and longest time they had waited. It is a route of its own, asked for once a minute: the Processes page polls `/processes` every five seconds, and this reads a day of runs.
+- **The wait starts when a run could first be claimed:** `queued_at`, or `scheduled_for` when that is later (a retry is queued ahead of its time). The SPA's Timing chart counts from the same instant (`runCharts.ts:due`).
+- **A connection's pause or limit is in the wait.** `waiting_on` is worked out for a queued run from what holds it now; a finished run keeps no record of it. Telling the two apart needs a column written at the claim, which nobody asked for.
+- **Read with the listing index** (`tenant_id`, `queued_at`), bounded to runs queued in the seven days before the window, then filtered on `started_at` and bucketed in Python: the median has no portable SQL across PostgreSQL and the tests' SQLite. A run that waited more than seven days is left out. SQL steps are left out too. Its cost on a deployment with many thousands of runs a day was not measured.
+

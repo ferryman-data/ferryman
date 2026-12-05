@@ -100,8 +100,15 @@ A pipeline's page shows:
 - when it runs next;
 - the destination columns no longer in the source;
 - the data loss accepted, and any loss a run found that nobody has accepted;
-- charts of its last 30 successful runs;
-- its run history.
+- its run history, or charts of its last 30 successful runs: **View** switches between **Runs** and **Charts**.
+
+The charts:
+
+- **Throughput** is the rows each run moved per second: the rows it read over the time it worked, from when a worker started it to when it finished. The wait for a worker is left out. **Trend** is the median of the 20 rated runs before each run, and shows once five runs have been rated. A run under 60% of its trend is marked as an **Anomaly**. A run that worked for less than five seconds is not rated: it is mostly connecting and preparing, whatever its rows.
+- **Timing** is where each run's time went: **Queued** (waiting for a worker, from when the run was due), **Read** (getting rows from the source), **Staging** (writing them to the destination's staging) and **Merge**. Connecting and preparing the destination's table are in none of them. The bar above the chart is each one's average share over those runs. Snowflake uploads staged rows as files and loads them into its table as the merge begins, so that load shows under Merge.
+- **Rows per run** is the rows each run read, inserted, updated and deleted.
+
+When the latest rated run is an anomaly, the page says so above its settings, with how far under the trend it was and the stage most of the extra time went to. A pipeline is compared only with its own earlier runs, so a table that grows slowly moves its trend with it.
 
 Its actions:
 
@@ -327,13 +334,14 @@ The scheduler sends alerts in order for each pipeline (a recovery waits behind i
 - **A worker's row** names the run or the job's SQL step it holds, with its status and when it started, or says it is idle. Each run is shown on the worker that claimed it, even when two workers were started with the same `FERRYMAN_WORKER_ID`.
 - **Not responding** means the process has missed three heartbeats in a row (90 seconds with the default `FERRYMAN_WORKER_HEARTBEAT_SECONDS`), or has been silent for `FERRYMAN_STALE_CLAIM_THRESHOLD_SECONDS` if that is sooner. A worker that went silent still holds its run until the scheduler takes the run back, after `FERRYMAN_STALE_CLAIM_THRESHOLD_SECONDS`, and its row says so. A process that stops cleanly leaves the list at once. One that went silent stays for a day.
 - **The figures above the list** count the schedulers and workers that respond, the runs and SQL steps waiting for a worker with how long the oldest has waited, and the alerts not yet sent. A run waiting out a retry's delay, or held back by a connection's limit or pause, is not waiting for a worker and is not counted.
+- **Queue wait** charts how long pipeline runs waited for a worker in each of the last 24 hours, by the hour they started: the typical wait (the median) and the longest. A wait that keeps growing means the workers are not keeping up, and more workers would help. The wait is counted from when a run was due, so a retry's delay is not in it. Time a run was held back by a connection's pause or limit is, because a finished run no longer says what it waited on. SQL steps are not counted.
 - **When no scheduler responds**, the page says so above everything else: with none running, nothing is scheduled or retried and no alert is sent until one is back. It says the same when no worker responds. A process that can't write its report to the database shows as not responding though it may still be working.
 
-The page asks again every five seconds while it is open.
+The page asks again every five seconds while it is open, and for the queue wait once a minute.
 
 ![The Processes page: a scheduler and a worker, both responding](./screenshots/processes.png)
 
-It has limits. It is read from the database through the API, so it can't tell you that the API or the database is down: the page just fails to load. It shows each process's memory and CPU now, but not against the container's limit and not over time, and it doesn't show CPU throttling, restarts or OOM kills, which only the platform running the containers can see. And nothing here sends an alert when a process dies. Keep the platform's own monitoring, or the [Prometheus alerts](./deployment#metrics), for that.
+It has limits. It is read from the database through the API, so it can't tell you that the API or the database is down: the page just fails to load. It shows each process's memory and CPU now, but not against the container's limit and not over time (only the queue wait has a history), and it doesn't show CPU throttling, restarts or OOM kills, which only the platform running the containers can see. And nothing here sends an alert when a process dies. Keep the platform's own monitoring, or the [Prometheus alerts](./deployment#metrics), for that.
 
 ## Organization
 
