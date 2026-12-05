@@ -110,6 +110,8 @@ def test_a_namespace_holding_anything_else_stops_it_before_a_run(pg_config):
     with conn, conn.cursor() as cur:
         cur.execute(f'CREATE SCHEMA "{benchmark.DESTINATION_NAMESPACE}"')
         cur.execute(f'CREATE TABLE "{benchmark.DESTINATION_NAMESPACE}"."_dr_staging_someone_elses" (id int)')
+        cur.execute(f'CREATE SCHEMA "{benchmark.SOURCE_NAMESPACE}"')
+        cur.execute(f'CREATE TABLE "{benchmark.SOURCE_NAMESPACE}"."{benchmark.TABLE}" (id int)')
 
     with pytest.raises(SystemExit, match="_dr_staging_someone_elses"):
         benchmark.benchmark(("postgres", pg_config), ("postgres", pg_config), 10, say=_quiet)
@@ -117,5 +119,5 @@ def test_a_namespace_holding_anything_else_stops_it_before_a_run(pg_config):
     with conn, conn.cursor() as cur:
         cur.execute(f'SELECT count(*) FROM "{benchmark.DESTINATION_NAMESPACE}"."_dr_staging_someone_elses"')
         cur.execute("SELECT to_regclass(%s)", (f"{benchmark.SOURCE_NAMESPACE}.{benchmark.TABLE}",))
-        assert cur.fetchone()[0] is None
+        assert cur.fetchone()[0] is not None  # an earlier benchmark's table is still there
     conn.close()

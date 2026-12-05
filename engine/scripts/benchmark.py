@@ -207,9 +207,23 @@ def _run(conn: Any, *statements: str) -> None:
     conn.commit()
 
 
+def check_namespace(db: str, settings: dict, namespace: str, tables: tuple[str, ...]) -> None:
+    # A run's housekeeping drops staging tables no pipeline of its control plane owns, and this
+    # control plane knows only the benchmark's: so nothing else may be here before one starts.
+    with closing(_connect(db, settings)) as conn, closing(conn.cursor()) as cur:
+        cur.execute(f"SELECT table_name FROM information_schema.tables WHERE table_schema = '{namespace}'")
+        others = sorted({str(name) for (name,) in cur.fetchall()} - set(tables))
+    if others:
+        raise SystemExit(
+            f"{namespace} holds tables that are not the benchmark's ({', '.join(others[:5])}): "
+            "it runs only in a namespace of its own. Move or drop them first."
+        )
+
+
 def make_namespace(db: str, settings: dict, namespace: str, tables: tuple[str, ...]) -> None:
     # Only ever these tables, dropped with no CASCADE: a server someone points the benchmark at
-    # loses nothing else, and a view or a key of theirs that reads one stops the drop.
+    # loses nothing else. A foreign key of theirs onto one stops the drop, and so does a view on
+    # PostgreSQL; SQL Server and MySQL drop a table a view reads, and the view reads the next one.
     drops = [f"DROP TABLE IF EXISTS {_place(db, namespace, t)}" for t in tables]
     with closing(_connect(db, settings)) as conn:
         match db:
@@ -221,16 +235,6 @@ def make_namespace(db: str, settings: dict, namespace: str, tables: tuple[str, .
                 _run(conn, f"CREATE DATABASE IF NOT EXISTS `{namespace}` CHARACTER SET utf8mb4", *drops)
             case _:
                 raise ValueError(db)
-        # A run's housekeeping drops staging tables no pipeline of its control plane owns, and this
-        # control plane knows only the benchmark's: so nothing else may be here before one starts.
-        with closing(conn.cursor()) as cur:
-            cur.execute(f"SELECT table_name FROM information_schema.tables WHERE table_schema = '{namespace}'")
-            others = sorted(str(name) for (name,) in cur.fetchall())
-    if others:
-        raise SystemExit(
-            f"{namespace} holds tables that are not the benchmark's ({', '.join(others[:5])}): "
-            "it runs only in a namespace of its own. Move or drop them first."
-        )
 
 
 def create_source_table(db: str, settings: dict) -> None:
@@ -627,8 +631,15 @@ def benchmark(
 ) -> dict:
     (source_db, source_settings), (destination_db, destination_settings) = source, destination
     say(f"Making {rows:,} rows in the source")
-    make_namespace(source_db, source_settings, SOURCE_NAMESPACE, (TABLE,))
-    make_namespace(destination_db, destination_settings, DESTINATION_NAMESPACE, (FULL, INCREMENTAL))
+    places = (
+        (source_db, source_settings, SOURCE_NAMESPACE, (TABLE,)),
+        (destination_db, destination_settings, DESTINATION_NAMESPACE, (FULL, INCREMENTAL)),
+    )
+    # Both checked before either is touched: a refusal leaves the tables of an earlier benchmark.
+    for place in places:
+        check_namespace(*place)
+    for place in places:
+        make_namespace(*place)
     create_source_table(source_db, source_settings)
     load(source_db, source_settings, range(1, rows + 1))
 
