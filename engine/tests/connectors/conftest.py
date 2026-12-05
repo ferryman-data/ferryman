@@ -147,7 +147,7 @@ def _mssql_container():
         unavailable("MSSQL", "testcontainers mssql module not installed")
     try:
         container = SqlServerContainer(
-            "mcr.microsoft.com/mssql/server:2022-CU28-ubuntu-22.04", password=_MSSQL_PASSWORD
+            "mcr.microsoft.com/mssql/server:2022-CU27-GDR2-ubuntu-22.04", password=_MSSQL_PASSWORD
         )
         container.start()
     except Exception as exc:
