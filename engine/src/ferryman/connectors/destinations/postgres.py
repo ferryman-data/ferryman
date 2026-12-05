@@ -1438,20 +1438,26 @@ class PostgresDestination(BaseDestination):
                 # _extracted_at is kept.
                 action = sql.SQL("DO NOTHING")
             latest = self._latest_per_key(staging_ident, select_inner, pk)
-            inserted, updated = self._upsert_counted(
-                cur,
-                sql.SQL(
-                    "INSERT INTO {final} ({cols}) SELECT {cols} FROM ({latest}) s {changed} "
-                    "ON CONFLICT ({conflict}) {action}"
-                ).format(
-                    final=final_ident,
-                    cols=insert_cols,
-                    latest=latest,
-                    changed=changed,
-                    conflict=conflict,
-                    action=action,
-                ),
+            upsert = sql.SQL(
+                "INSERT INTO {final} ({cols}) SELECT {cols} FROM ({latest}) s {changed} ON CONFLICT ({conflict}) {action}"
+            ).format(
+                final=final_ident,
+                cols=insert_cols,
+                latest=latest,
+                changed=changed,
+                conflict=conflict,
+                action=action,
             )
+            if self._takes_a_plain_insert(cur, final_schema, final_table):
+                inserted, updated = self._insert_into_empty(
+                    cur,
+                    sql.SQL("INSERT INTO {final} ({cols}) SELECT {cols} FROM ({latest}) s").format(
+                        final=final_ident, cols=insert_cols, latest=latest
+                    ),
+                    upsert,
+                )
+            else:
+                inserted, updated = self._upsert_counted(cur, upsert)
             if refill:
                 # The upsert leaves an existing row alone under APPEND and REPLACE's DO NOTHING;
                 # a rebuilt column is filled in those rows too, and only where it is NULL.
@@ -1752,6 +1758,37 @@ class PostgresDestination(BaseDestination):
         )
         inserted, updated = cur.fetchone()
         return inserted, updated
+
+    def _takes_a_plain_insert(self, cur, schema: str, table: str) -> bool:
+        # ON CONFLICT DO UPDATE fires a table's statement-level UPDATE triggers even when it
+        # updates no row, and a plain INSERT never does: a table with one keeps the upsert.
+        cur.execute(
+            sql.SQL(
+                "SELECT NOT EXISTS (SELECT 1 FROM {}) AND NOT EXISTS ("
+                "SELECT 1 FROM pg_trigger t "
+                "WHERE t.tgrelid = to_regclass(format('%%I.%%I', %s::text, %s::text)) "
+                "AND NOT t.tgisinternal AND t.tgenabled <> 'D' "
+                "AND t.tgtype & 1 = 0 AND t.tgtype & 16 <> 0)"
+            ).format(sql.Identifier(schema, table)),
+            (schema, table),
+        )
+        return bool(cur.fetchone()[0])
+
+    def _insert_into_empty(self, cur, insert, upsert) -> tuple[int, int]:
+        # A table with no rows (a first load, a REPLACE) takes one row per key with a plain
+        # INSERT: ON CONFLICT inserts each row speculatively, a third WAL record and a second
+        # index visit a row, which was four fifths of a first load's merge. The key's unique
+        # index still refuses a second row for a key, so a row another session committed
+        # meanwhile sends the write back to the upsert, which decides as it always did.
+        cur.execute("SAVEPOINT dr_first_load")
+        try:
+            cur.execute(insert)
+        except psycopg2.errors.UniqueViolation:
+            cur.execute("ROLLBACK TO SAVEPOINT dr_first_load")
+            return self._upsert_counted(cur, upsert)
+        inserted = cur.rowcount
+        cur.execute("RELEASE SAVEPOINT dr_first_load")
+        return inserted, 0
 
     def _truncate_counted(self, cur, final_ident) -> int:
         # TRUNCATE reports no row count; counting first costs one scan of the table.
