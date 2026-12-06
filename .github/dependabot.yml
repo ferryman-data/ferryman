@@ -1,19 +1,21 @@
-# Proposes dependency updates as pull requests, once a week, one per group below. Each is a
-# `chore` commit, so it stays out of the changelog, and goes through CI and Copilot's review
-# like any other pull request. A major version comes alone, outside its group.
-# Why it is shaped this way: docs/decisions/testing-ci-branching.md.
+# Proposes dependency updates once a week as one pull request for everything below: the
+# engine, the SPA, the guide, the base images and the actions. It is a `chore` commit, so it
+# stays out of the changelog, and goes through CI and Copilot's review like any other pull
+# request. Why it is shaped this way: docs/decisions/testing-ci-branching.md.
 version: 2
-updates:
-  - package-ecosystem: uv
-    directory: /engine
+
+multi-ecosystem-groups:
+  dependencies:
     schedule:
       interval: weekly
     commit-message:
       prefix: chore
-    groups:
-      engine:
-        patterns: ["*"]
-        update-types: [minor, patch]
+
+updates:
+  - package-ecosystem: uv
+    directory: /engine
+    patterns: ["*"]
+    multi-ecosystem-group: dependencies
     # Each needs code changed with it, so it moves by hand (docs/decisions/testing-ci-branching.md):
     # SQLAlchemy 2.1 takes another Postgres driver for the same URL, and FastAPI after 0.136 no
     # longer lists an included router's routes on the app.
@@ -25,25 +27,13 @@ updates:
 
   - package-ecosystem: npm
     directory: /web
-    schedule:
-      interval: weekly
-    commit-message:
-      prefix: chore
-    groups:
-      web:
-        patterns: ["*"]
-        update-types: [minor, patch]
+    patterns: ["*"]
+    multi-ecosystem-group: dependencies
 
   - package-ecosystem: npm
     directory: /docs/site
-    schedule:
-      interval: weekly
-    commit-message:
-      prefix: chore
-    groups:
-      guide:
-        patterns: ["*"]
-        update-types: [minor, patch]
+    patterns: ["*"]
+    multi-ecosystem-group: dependencies
 
   # The base images' digests, and the tags they follow. A tag that names a line the project
   # chose (Python 3.12, Node 22, Postgres 16, nginx 1.30) moves only by hand.
@@ -52,13 +42,8 @@ updates:
       - /engine
       - /engine/tests/wal2json
       - /web
-    schedule:
-      interval: weekly
-    commit-message:
-      prefix: chore
-    groups:
-      images:
-        patterns: ["*"]
+    patterns: ["*"]
+    multi-ecosystem-group: dependencies
     ignore:
       - dependency-name: python
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
@@ -74,11 +59,5 @@ updates:
 
   - package-ecosystem: github-actions
     directory: /
-    schedule:
-      interval: weekly
-    commit-message:
-      prefix: chore
-    groups:
-      actions:
-        patterns: ["*"]
-        update-types: [minor, patch]
+    patterns: ["*"]
+    multi-ecosystem-group: dependencies
