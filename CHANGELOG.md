@@ -7,7 +7,7 @@
 
 * the SQL Server destination stores a float exactly, where it once read the float's text (5e-324 landed as 0). Where a float or real column is in the pipeline's key and a row loaded before holds another float than the source's, that row no longer matches and the value is inserted as a second row: restart that pipeline from the beginning into a new destination table.
 * the PostgreSQL source reads intervals in the default style (IntervalStyle = postgres) whatever the database or role sets. On a source set to another style, an interval column the destination holds as text is rewritten once, and a typed interval that had landed wrong is corrected. Where such a text-held interval column is in the pipeline's key, rows loaded before no longer match and each is inserted again: restart that pipeline from the beginning into a new destination table.
-* migration 0060 adds two columns to pipeline_runs. Run the migration before starting the new images.
+* migration 0060 adds three columns to pipeline_runs (claimed_at, read_seconds and stage_seconds). Run the migration before starting the new images.
 * the SQL Server destination reads a value carried as text for a number, date, time, uniqueidentifier or binary column only in its plain or ISO 8601 form. Text that only SQL Server's own parser accepted (an empty string or padded digits for a number, a date in another form, a GUID without hyphens) is now a configuration error. A float is stored exactly, so a row whose float SQL Server once read from text may be rewritten once.
 
 ### Features
