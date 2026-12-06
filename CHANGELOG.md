@@ -1,5 +1,49 @@
 # Changelog
 
+## [0.64.0](https://github.com/ferryman-data/ferryman/compare/v0.63.0...v0.64.0) (2026-12-06)
+
+
+### ⚠ BREAKING CHANGES
+
+* the SQL Server destination stores a float exactly, where it once read the float's text (5e-324 landed as 0). Where a float or real column is in the pipeline's key and a row loaded before holds another float than the source's, that row no longer matches and the value is inserted as a second row: restart that pipeline from the beginning into a new destination table.
+* the PostgreSQL source reads intervals in the default style (IntervalStyle = postgres) whatever the database or role sets. On a source set to another style, an interval column the destination holds as text is rewritten once, and a typed interval that had landed wrong is corrected. Where such a text-held interval column is in the pipeline's key, rows loaded before no longer match and each is inserted again: restart that pipeline from the beginning into a new destination table.
+* migration 0060 adds three columns to pipeline_runs (claimed_at, read_seconds and stage_seconds). Run the migration before starting the new images.
+* the SQL Server destination reads a value carried as text for a number, date, time, uniqueidentifier or binary column only in its plain or ISO 8601 form. Text that only SQL Server's own parser accepted (an empty string or padded digits for a number, a date in another form, a GUID without hyphens) is now a configuration error. A float is stored exactly, so a row whose float SQL Server once read from text may be rewritten once.
+
+### Features
+
+* answer how long runs waited for a worker, hour by hour ([6578108](https://github.com/ferryman-data/ferryman/commit/6578108baa592701068e5578b139d8b2365bd59f))
+* record how long a run read and how long it staged ([676cfd9](https://github.com/ferryman-data/ferryman/commit/676cfd9412eb54e9bba13bfabc63f06ff5ef1a9d))
+* show a pipeline's throughput, its anomalies and where its time goes ([6e5e236](https://github.com/ferryman-data/ferryman/commit/6e5e236e8ba38cb5f60da22ebce3b39a6530391d))
+* the throughput trend reaches back through rated runs ([01075ee](https://github.com/ferryman-data/ferryman/commit/01075eec87f058a0bc28463c8fe86ae8b4a15ca2))
+
+
+### Bug fixes
+
+* keep a full load with a column held as text on records ([283a675](https://github.com/ferryman-data/ferryman/commit/283a67527cdcc704ce8fab4268ec3db6b9ef1fe8))
+* keep the upsert for a first load into a table with a statement trigger on update ([949e02f](https://github.com/ferryman-data/ferryman/commit/949e02fa82461c9c2e7328bba7ef326cbb08185f))
+* land an array that doesn't begin at 1 by batches as records land it ([bdcc308](https://github.com/ferryman-data/ferryman/commit/bdcc308288aeea26b1ba8b3e04a60bd04c14a79c))
+* read a composite's bytea by batches as a record carries it ([ee2176a](https://github.com/ferryman-data/ferryman/commit/ee2176a9252b78e5e51ce4fd6bd946509063da9c))
+* read floats and text-carried arrays by batches as a record carries them ([c1a8e8c](https://github.com/ferryman-data/ferryman/commit/c1a8e8c57eb475e9293fcaf7de0118c79cbfd333))
+* read intervals from PostgreSQL in the default style, whatever the database sets ([f6dda9b](https://github.com/ferryman-data/ferryman/commit/f6dda9b649346df46af6b646f356955738ca3c5e))
+* stage a decimal of all 38 digits instead of refusing it ([dbdf824](https://github.com/ferryman-data/ferryman/commit/dbdf824f486eb4cc5697e380e4961095338992f3))
+
+
+### Performance
+
+* a SQL Server merge of few rows into many finds them by the key ([03187fd](https://github.com/ferryman-data/ferryman/commit/03187fd38cb85d7122390f7012b7e103bd70ad8e))
+* hand a full load from PostgreSQL to PostgreSQL over as batches of the server's own text ([0836001](https://github.com/ferryman-data/ferryman/commit/08360012ee7cc49d5316fabe65fbd9e02d610659))
+* index the SQL Server merge's latest rows by their key ([4572fae](https://github.com/ferryman-data/ferryman/commit/4572fae7b3ca6043066e4c1c3bcb23e133fdb687))
+* insert a first load into PostgreSQL plainly ([4e9dc28](https://github.com/ferryman-data/ferryman/commit/4e9dc288530fc425e0eb36dd838c7569932b86ae))
+* read incremental loads and tables with enums or ranges by batches ([c6511d0](https://github.com/ferryman-data/ferryman/commit/c6511d0e9ef169f1380ff03c08f642c21505c30b))
+* stage SQL Server columns as their own types and merge from staging ([dd35ffd](https://github.com/ferryman-data/ferryman/commit/dd35ffd7b469149925b858c69d09fb0f98744bab))
+
+
+### Documentation
+
+* record that exact floats are a breaking change for a float in the key ([30b34f2](https://github.com/ferryman-data/ferryman/commit/30b34f2ea2a033a64e38ee67648d1af05cf7775e))
+* record that the interval fix is a breaking change for a key held as text ([ef22e9b](https://github.com/ferryman-data/ferryman/commit/ef22e9b99c286d2d0ee6e446d29651d7e4f387a1))
+
 ## [0.63.0](https://github.com/ferryman-data/ferryman/compare/v0.62.0...v0.63.0) (2026-12-04)
 
 
