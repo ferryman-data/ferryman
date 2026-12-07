@@ -1292,3 +1292,11 @@ From the maintainer's review of Jobs at 0.52.0: no picture of a job's flow, litt
 - **The script had stopped working:** it waited for "View as table" on the pipeline's page, which is in the Charts view now. It shoots the run history there, and the charts apart (`pipeline-charts.png`).
 - **The charts are of a table the script makes,** `src.demo_shipments`, 1,500,000 rows: the demo's own tables load in under a second, so none of their runs is rated and Throughput would be an empty card. It is made by a job's SQL step, since the script reaches the stack only through the API, and the job is deleted once it has run. Seven full loads of it give the last two a trend.
 - **Processes** is taken whole and waits for the queue wait, which is asked for apart.
+
+## A read setting's number box shows its number (2026-12-07)
+
+The maintainer typed 1000000 into Documents per run and could not see it whole. A source's whole-number read settings (`ReadOptionFields`: Cosmos DB's Documents per request, Ranges read at once and Documents per run, a folder's Files per run) used `input.short`, the 72px box made for a character or two: beside the stepper it has room for 28px of text, four digits. They take up to ten (2147483647, 76px at the widest).
+
+- They are `input.whole-number` now, 128px: room for 84px of text. One width for all of them, whatever each one's maximum, so the boxes listed together line up.
+- **Left as they are:** the other `input.short` boxes hold what fits (Retries after a failure, at most 10; a connection's Runs at once, at most 1000, 27.6px of text in the 28px there is), and Rows per run and a schedule's custom duration are as wide as their field.
+

@@ -1905,6 +1905,13 @@ table.grid td.last-run {
   align-self: flex-start;
   width: 72px;
 }
+/* A box for a whole number a source's read settings take (Documents per run) shows the largest
+   one whole: ten digits beside the stepper, where a short box cut a million. They are one width,
+   so those listed together line up. */
+.form .field input.whole-number {
+  align-self: flex-start;
+  width: 128px;
+}
 
 /* Disclosure control for an expandable table row: keyboard-reachable, looks like its content. */
 .row-toggle {

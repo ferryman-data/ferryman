@@ -100,7 +100,7 @@ export default function ReadOptionFields({ schema, values, onChange }: Props) {
                 id={fieldId(key)}
                 aria-describedby={describedBy}
                 aria-invalid={unread || (typed !== '' && !integerFits(prop, typed)) || undefined}
-                className="short"
+                className="whole-number"
                 type="number"
                 inputMode="numeric"
                 min={prop.minimum}
