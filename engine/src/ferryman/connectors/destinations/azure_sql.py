@@ -5,11 +5,12 @@ import math
 import re
 import struct
 import threading
+import time as time_module
 import uuid
 from collections import defaultdict
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager, nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, time
 from decimal import ROUND_HALF_UP, Context, Decimal
 from typing import Any, cast
@@ -289,9 +290,20 @@ def _unique_index_name(table: str) -> str:
 _STAGE_BOUNDED = "nvarchar(4000)"
 # The final column types staged as text and bounded: nothing longer converts into one.
 _SHORT_TEXT = ("money", "numeric", *_TEMPORAL)
-# A bulk copy is one Arrow batch after another, each ending at about this many characters, so
-# the copy of a batch of wide rows that Arrow holds stays a few megabytes.
+# A bulk copy is one Arrow batch, which ends at about this many characters at first: a few
+# megabytes, so a copy is over in seconds on a slow link too, and one whose connection dropped is
+# cheap to send again. Every copy signs in again, so a run whose copies are quick doubles the
+# next one's size, and one whose copies are slow halves it (_Stage.fit).
 _STAGE_CHARS = 4 * 1024 * 1024
+_MOST_STAGE_CHARS = 32 * 1024 * 1024
+_LEAST_STAGE_CHARS = 1024 * 1024
+_QUICK_COPY_SECONDS = 2
+_SLOW_COPY_SECONDS = 10
+# How many times a copy is sent before its write fails, when the connection dropped under it.
+_COPY_ATTEMPTS = 3
+# What the driver says of a connection that ended under a copy, with no error of SQL Server's:
+# closed while it waited for the answer, or while it was still sending.
+_DROPPED = ("Connection closed", "IO error")
 # A bulk copy can't be canceled (cancel() reaches only a statement), so it is bounded: a batch
 # takes seconds, and one still going after this long is a connection that died.
 _BULK_TIMEOUT_SECONDS = 300
@@ -575,6 +587,15 @@ class _Stage:
     # None until read from the table: an instance that didn't make it (prepare_staging_table).
     columns: list[_Staged] | None = None
     seq: int = 0
+    # About how many characters the next copy holds.
+    chars: int = field(default_factory=lambda: _STAGE_CHARS)
+
+    def fit(self, seconds: float | None) -> None:
+        # The next copy's size, by how long the last took: None for one whose connection dropped.
+        if seconds is None or seconds > _SLOW_COPY_SECONDS:
+            self.chars = max(self.chars // 2, min(_LEAST_STAGE_CHARS, self.chars))
+        elif seconds < _QUICK_COPY_SECONDS:
+            self.chars = min(self.chars * 2, max(_MOST_STAGE_CHARS, self.chars))
 
 
 # How a SQL step's text reads a parameter (#582): the session context key run_sql set, as its
@@ -596,30 +617,6 @@ def _read_parameter(number: int, kind: ParameterType) -> str:
 
 def _null_parameter(kind: ParameterType) -> str:
     return f"CAST(NULL AS {_PARAMETER_TYPES[kind]})"
-
-
-class _Feed:
-    # The batches a bulk copy takes, which the driver asks for from its own code: an error
-    # raised while making one comes back as the driver's, so the one raised is kept here.
-    def __init__(self, batches: Iterator[Any]) -> None:
-        self._batches = batches
-        self.failed: BaseException | None = None
-
-    def __iter__(self) -> "_Feed":
-        return self
-
-    def __next__(self) -> Any:
-        try:
-            return next(self._batches)
-        except StopIteration:
-            raise
-        except BaseException as exc:
-            self.failed = exc
-            raise
-
-    def after(self, first: Any) -> Iterator[Any]:
-        yield first
-        yield from self
 
 
 class AzureSqlDestination(WarehouseDestination):
@@ -1382,10 +1379,10 @@ class AzureSqlDestination(WarehouseDestination):
         }
 
     def write_staging(self, staging_table: str, records: Iterator[Record]) -> None:
-        # Rows go as a TDS bulk copy (mssql-python's bulkcopy_arrow), one for the batch: each value
-        # as its staging column's type (_staged), refused here when it isn't one, and each row with
-        # its own _dr_seq. The copy runs on a connection of the driver's own, which commits it. A
-        # write that fails leaves none of its rows (_unstage).
+        # Rows go as TDS bulk copies (mssql-python's bulkcopy_arrow), one for each Arrow batch
+        # (_batches): each value as its staging column's type (_staged), refused here when it isn't
+        # one, and each row with its own _dr_seq. A copy runs on a connection of the driver's own,
+        # which commits it. A write that fails leaves none of its rows (_unstage).
         stage = self._stages[staging_table]
         before = stage.seq
         try:
@@ -1397,40 +1394,57 @@ class AzureSqlDestination(WarehouseDestination):
                     for c, info in self._columns(self._schema, staging_table).items()
                     if not c.startswith("_dr_")
                 ]
-            # Nothing of this session's may hold the staging table while the copy locks it.
+            # Nothing of this session's may hold the staging table while a copy locks it.
             self._conn.commit()
-            feed = _Feed(self._batches(stage, records))
-            first = next(feed, None)
-            if first is None:
-                return
-            if self._bulk is None:
-                self._bulk = open_bulk_connection(self._config, self.cloud_token, self.renew_cloud_token)
+            copied = before
+            for batch in self._batches(stage, records):
+                self._copy(staging_table, stage, batch, copied)
+                copied = stage.seq
+        except BaseException:
+            self._conn.rollback()
+            self._unstage(staging_table, stage, before)
+            raise
+
+    def _copy(self, staging_table: str, stage: _Stage, batch: Any, copied: int) -> None:
+        # One batch as one bulk copy. A connection that dropped under it (_DROPPED) says nothing
+        # of whether its rows were committed, so they are taken out by their _dr_seq, all past
+        # `copied`, and the batch is sent again, on the new connection every copy opens.
+        if self._bulk is None:
+            self._bulk = open_bulk_connection(self._config, self.cloud_token, self.renew_cloud_token)
+        for attempt in range(1, _COPY_ATTEMPTS + 1):
             cur = self._bulk.cursor()
+            began = time_module.monotonic()
             try:
                 cur.bulkcopy_arrow(
                     self._staging(staging_table),
-                    feed.after(first),
+                    batch,
                     timeout=_BULK_TIMEOUT_SECONDS,
                     # With no index on it, the lock that lets SQL Server log the copy minimally
                     # where the database's recovery model allows it.
                     table_lock=True,
                     keep_nulls=True,
                 )
-            except BaseException:
-                if feed.failed is not None:
-                    raise feed.failed from None
-                raise
+                stage.fit(time_module.monotonic() - began)
+                return
+            except RuntimeError as exc:
+                if attempt == _COPY_ATTEMPTS or not str(exc).startswith(_DROPPED):
+                    raise
+                stage.fit(None)
+                log.warning(
+                    "The connection dropped under a bulk copy into %s (attempt %d of %d): sending it again",
+                    staging_table,
+                    attempt,
+                    _COPY_ATTEMPTS,
+                )
             finally:
                 cur.close()
-        except BaseException:
-            self._conn.rollback()
-            self._unstage(staging_table, stage, before)
-            raise
+            self._run(f"DELETE FROM {self._staging(staging_table)} WHERE _dr_seq > {int(copied)}")
+            self._conn.commit()
 
     def _unstage(self, staging_table: str, stage: _Stage, before: int) -> None:
-        # The driver commits the batches it was given before a later one failed to be made, and
-        # this session's rollback doesn't reach them: taken out by the count they carry. Best
-        # effort, on the way to raising the write's own error.
+        # The copies before the one that failed are committed, and this session's rollback doesn't
+        # reach them: taken out by the count they carry. Best effort, on the way to raising the
+        # write's own error.
         try:
             self._run(f"DELETE FROM {self._staging(staging_table)} WHERE _dr_seq > {int(before)}")
             self._conn.commit()
@@ -1498,7 +1512,7 @@ class AzureSqlDestination(WarehouseDestination):
             columns[width + 3].append(stage.seq)
             # A row of empty values still takes a slot in every column, and its absent list its length.
             held += width + 40 + (len(absent) if absent else 0)
-            if held >= _STAGE_CHARS:
+            if held >= stage.chars:
                 yield batch(columns)
                 columns, held = [[] for _ in types], 0
         if columns[width + 3]:

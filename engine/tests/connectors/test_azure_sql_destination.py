@@ -2,6 +2,7 @@ import json
 import uuid
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
+from unittest.mock import patch
 
 import pytest
 
@@ -407,6 +408,7 @@ def test_a_copy_of_several_batches_keeps_its_rows_in_order(cfg, monkeypatch):
     from ferryman.connectors.destinations import azure_sql
 
     monkeypatch.setattr(azure_sql, "_STAGE_CHARS", 200)
+    monkeypatch.setattr(azure_sql, "_MOST_STAGE_CHARS", 200)
     dest = _dest(cfg)
     writes = _counting_batches(dest, monkeypatch)
     try:
@@ -425,7 +427,122 @@ def test_a_copy_of_several_batches_keeps_its_rows_in_order(cfg, monkeypatch):
     assert _users(cfg) == [(k, f"second {max(i for i in range(50) if i % 7 == k)}") for k in range(7)]
 
 
-def test_a_batch_is_one_bulk_copy_and_an_empty_one_is_none(cfg, monkeypatch):
+class _Dropping:
+    # The bulk copy connection, whose copies fail as the driver says of a dropped connection:
+    # `drops` is, for each copy in turn, None to let it through, "before" to drop it with nothing
+    # sent, or "after" to drop it once SQL Server has committed its rows.
+    def __init__(self, conn, drops):
+        self._conn = conn
+        self._drops = iter(drops)
+        self.copies = 0
+
+    def cursor(self):
+        cur = self._conn.cursor()
+        copy = cur.bulkcopy_arrow
+
+        def dropping(*a, **kw):
+            self.copies += 1
+            drop = next(self._drops, None)
+            if drop == "before":
+                raise RuntimeError("IO error: Broken pipe (os error 32)")
+            result = copy(*a, **kw)
+            if drop == "after":
+                raise RuntimeError("Connection closed: Connection closed by server while reading TDS packet header")
+            return result
+
+        cur.bulkcopy_arrow = dropping
+        return cur
+
+    def close(self):
+        self._conn.close()
+
+
+def _dropping(monkeypatch, drops):
+    from ferryman.connectors.destinations import azure_sql
+
+    opened = []
+    open_bulk = azure_sql.open_bulk_connection
+    monkeypatch.setattr(
+        azure_sql, "open_bulk_connection", lambda *a: (opened.append(_Dropping(open_bulk(*a), drops)), opened[-1])[1]
+    )
+    return opened
+
+
+def test_a_copy_whose_connection_dropped_is_sent_again_and_stages_each_row_once(cfg, monkeypatch):
+    # A drop says nothing of whether the rows were committed: both ways, the batch lands once,
+    # in its place among the others.
+    from ferryman.connectors.destinations import azure_sql
+
+    monkeypatch.setattr(azure_sql, "_STAGE_CHARS", 400)
+    monkeypatch.setattr(azure_sql, "_MOST_STAGE_CHARS", 400)
+    opened = _dropping(monkeypatch, [None, "before", "after", None, None, "after", "before"])
+    dest = _dest(cfg)
+    try:
+        dest.prepare_staging_table(STAGING, "users", SCHEMA, PK)
+        with patch.object(azure_sql, "log") as log:
+            dest.write_staging(STAGING, iter(_rec({"id": i, "name": f"row {i}"}) for i in range(60)))
+        assert _sql(cfg, f"SELECT id, name, _dr_seq FROM {{s}}.{STAGING} ORDER BY _dr_seq") == [
+            (i, f"row {i}", i + 1) for i in range(60)
+        ]
+        dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.IGNORE)
+    finally:
+        dest.close()
+    assert _users(cfg) == [(i, f"row {i}") for i in range(60)]
+    assert log.warning.call_count == 4 and opened[0].copies > 8
+    assert log.warning.call_args_list[0].args[1:] == (STAGING, 1, 3)
+
+
+def test_a_copy_that_keeps_dropping_fails_its_write_and_stages_none_of_its_rows(cfg, monkeypatch):
+    from ferryman.connectors.destinations import azure_sql
+
+    monkeypatch.setattr(azure_sql, "_STAGE_CHARS", 400)
+    monkeypatch.setattr(azure_sql, "_MOST_STAGE_CHARS", 400)
+    opened = _dropping(monkeypatch, [None, None, "after", "before", "after"])
+    dest = _dest(cfg)
+    try:
+        dest.prepare_staging_table(STAGING, "users", SCHEMA, PK)
+        dest.write_staging(STAGING, iter([_rec({"id": 1000, "name": "kept"})]))
+        with pytest.raises(RuntimeError, match="^Connection closed"):
+            dest.write_staging(STAGING, iter(_rec({"id": i, "name": f"row {i}"}) for i in range(60)))
+        assert opened[0].copies == 5
+        assert _sql(cfg, f"SELECT id, name, _dr_seq FROM {{s}}.{STAGING}") == [(1000, "kept", 1)]
+        dest.write_staging(STAGING, iter([_rec({"id": 1001, "name": "next"})]))
+        assert _sql(cfg, f"SELECT id, _dr_seq FROM {{s}}.{STAGING} ORDER BY _dr_seq") == [(1000, 1), (1001, 2)]
+    finally:
+        dest.close()
+
+
+def test_an_error_that_is_not_a_dropped_connection_is_not_sent_again(cfg, monkeypatch):
+    from ferryman.connectors.destinations import azure_sql
+
+    opened = []
+    open_bulk = azure_sql.open_bulk_connection
+
+    class Timing(_Dropping):
+        def cursor(self):
+            cur = self._conn.cursor()
+
+            def timed_out(*a, **kw):
+                self.copies += 1
+                raise RuntimeError("Timeout Error: Timeout expired")
+
+            cur.bulkcopy_arrow = timed_out
+            return cur
+
+    monkeypatch.setattr(
+        azure_sql, "open_bulk_connection", lambda *a: (opened.append(Timing(open_bulk(*a), [])), opened[-1])[1]
+    )
+    dest = _dest(cfg)
+    try:
+        dest.prepare_staging_table(STAGING, "users", SCHEMA, PK)
+        with pytest.raises(RuntimeError, match="^Timeout Error"):
+            dest.write_staging(STAGING, iter([_rec({"id": 1, "name": "n"})]))
+    finally:
+        dest.close()
+    assert opened[0].copies == 1
+
+
+def test_a_small_write_is_one_bulk_copy_and_an_empty_one_is_none(cfg, monkeypatch):
     from ferryman.connectors.destinations import azure_sql
 
     opened = []
@@ -546,6 +663,7 @@ def test_a_batch_ends_by_its_rows_too_when_their_values_are_empty(cfg, monkeypat
     from ferryman.connectors.destinations import azure_sql
 
     monkeypatch.setattr(azure_sql, "_STAGE_CHARS", 2000)
+    monkeypatch.setattr(azure_sql, "_MOST_STAGE_CHARS", 2000)
     dest = _dest(cfg)
     writes = _counting_batches(dest, monkeypatch)
     try:
@@ -596,6 +714,7 @@ def test_a_failed_copy_stages_none_of_its_rows(cfg, monkeypatch):
     from ferryman.connectors.destinations import azure_sql
 
     monkeypatch.setattr(azure_sql, "_STAGE_CHARS", 20)
+    monkeypatch.setattr(azure_sql, "_MOST_STAGE_CHARS", 20)
     dest = _dest(cfg)
     try:
         dest.prepare_staging_table(STAGING, "users", _TYPED, PK)
@@ -2257,3 +2376,24 @@ def test_run_sql_whose_later_statement_fails_leaves_nothing(cfg):
     finally:
         dest.close()
     assert _sql(cfg, "SELECT id FROM {s}.orders") == [(3,)]
+
+
+def test_a_run_whose_copies_are_quick_sends_larger_ones_and_one_whose_are_slow_smaller():
+    from ferryman.connectors.destinations import azure_sql
+    from ferryman.connectors.destinations.azure_sql import _Stage
+
+    stage = _Stage()
+    assert stage.chars == azure_sql._STAGE_CHARS
+    stage.fit(0.1)
+    assert stage.chars == 2 * azure_sql._STAGE_CHARS
+    stage.fit(5)
+    assert stage.chars == 2 * azure_sql._STAGE_CHARS
+    stage.fit(11)
+    stage.fit(None)
+    assert stage.chars == azure_sql._STAGE_CHARS // 2
+    for _ in range(10):
+        stage.fit(None)
+    assert stage.chars == azure_sql._LEAST_STAGE_CHARS
+    for _ in range(10):
+        stage.fit(0.1)
+    assert stage.chars == azure_sql._MOST_STAGE_CHARS
