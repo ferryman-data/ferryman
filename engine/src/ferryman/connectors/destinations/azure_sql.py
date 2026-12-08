@@ -675,6 +675,8 @@ class AzureSqlDestination(WarehouseDestination):
         self._bulk: Any = None
         self._config: dict = {}
         self._last_cursor: GuardedCursor | None = None
+        # Set by cancel(): no bulk copy starts after it, since cancel reaches only a statement.
+        self._canceled = False
         # Held by a cursor's close or cancel and by close(): see GuardedCursor.
         self._cursor_lock = threading.Lock()
         self._schema = "dbo"
@@ -1412,6 +1414,8 @@ class AzureSqlDestination(WarehouseDestination):
         if self._bulk is None:
             self._bulk = open_bulk_connection(self._config, self.cloud_token, self.renew_cloud_token)
         for attempt in range(1, _COPY_ATTEMPTS + 1):
+            if self._canceled:
+                raise RuntimeError("The write was canceled")
             cur = self._bulk.cursor()
             began = time_module.monotonic()
             try:
@@ -2061,7 +2065,9 @@ class AzureSqlDestination(WarehouseDestination):
 
     def cancel(self) -> None:
         # As AzureSqlSource.cancel: SQLCancel on the statement the run's thread is in. Its
-        # transaction rolls back, so a merge stopped here leaves the final table as it was.
+        # transaction rolls back, so a merge stopped here leaves the final table as it was. A bulk
+        # copy under way goes on to its end; no other starts (_copy).
+        self._canceled = True
         cur = self._last_cursor
         if cur is not None:
             cur.cancel()

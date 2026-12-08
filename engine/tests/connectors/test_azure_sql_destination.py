@@ -431,9 +431,10 @@ class _Dropping:
     # The bulk copy connection, whose copies fail as the driver says of a dropped connection:
     # `drops` is, for each copy in turn, None to let it through, "before" to drop it with nothing
     # sent, or "after" to drop it once SQL Server has committed its rows.
-    def __init__(self, conn, drops):
+    def __init__(self, conn, drops, during=None):
         self._conn = conn
         self._drops = iter(drops)
+        self._during = during or {}
         self.copies = 0
 
     def cursor(self):
@@ -442,6 +443,7 @@ class _Dropping:
 
         def dropping(*a, **kw):
             self.copies += 1
+            self._during.get(self.copies, lambda: None)()
             drop = next(self._drops, None)
             if drop == "before":
                 raise RuntimeError("IO error: Broken pipe (os error 32)")
@@ -457,13 +459,15 @@ class _Dropping:
         self._conn.close()
 
 
-def _dropping(monkeypatch, drops):
+def _dropping(monkeypatch, drops, during=None):
     from ferryman.connectors.destinations import azure_sql
 
     opened = []
     open_bulk = azure_sql.open_bulk_connection
     monkeypatch.setattr(
-        azure_sql, "open_bulk_connection", lambda *a: (opened.append(_Dropping(open_bulk(*a), drops)), opened[-1])[1]
+        azure_sql,
+        "open_bulk_connection",
+        lambda *a: (opened.append(_Dropping(open_bulk(*a), drops, during)), opened[-1])[1],
     )
     return opened
 
@@ -540,6 +544,25 @@ def test_an_error_that_is_not_a_dropped_connection_is_not_sent_again(cfg, monkey
     finally:
         dest.close()
     assert opened[0].copies == 1
+
+
+@pytest.mark.parametrize("second", [None, "after", "before"])
+def test_a_canceled_write_starts_no_other_copy_and_sends_none_again(cfg, monkeypatch, second):
+    # Cancel reaches only a statement: the copy under way ends as it will, and nothing follows it.
+    from ferryman.connectors.destinations import azure_sql
+
+    monkeypatch.setattr(azure_sql, "_STAGE_CHARS", 400)
+    monkeypatch.setattr(azure_sql, "_MOST_STAGE_CHARS", 400)
+    dest = _dest(cfg)
+    opened = _dropping(monkeypatch, [None, second], during={2: dest.cancel})
+    try:
+        dest.prepare_staging_table(STAGING, "users", SCHEMA, PK)
+        with pytest.raises(RuntimeError, match="^The write was canceled$"):
+            dest.write_staging(STAGING, iter(_rec({"id": i, "name": f"row {i}"}) for i in range(60)))
+        assert opened[0].copies == 2
+        assert _sql(cfg, f"SELECT COUNT(*) FROM {{s}}.{STAGING}") == [(0,)]
+    finally:
+        dest.close()
 
 
 def test_a_small_write_is_one_bulk_copy_and_an_empty_one_is_none(cfg, monkeypatch):
