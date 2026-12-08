@@ -186,8 +186,10 @@
      opened many times a session, takes --dur-fast, and so does anything leaving: what is dismissed
      is gone at once, and only a picture of it eases away (lib/useLeave). */
   --dur-enter: 320ms;
-  /* A chart drawing itself in when it arrives: its lines from the left, its bars from the axis. */
+  /* A chart drawing itself in from the left when it arrives. The share bar crosses the whole
+     page, so it is given longer, as a sliding panel is. */
   --dur-chart: 650ms;
+  --dur-chart-wide: 1200ms;
   /* A panel sliding (the drawer, and the sidebar folding from its handle): it crosses part of the
      screen, so it is given time to be seen moving. It starts gently and settles in; it goes faster
      than it came, speeding up. */
@@ -4003,7 +4005,10 @@ td.empty .empty-action {
 }
 /* Where the time goes on average: a card of its own above the charts, the width of the page. One
    bar cut into each stage's share, pressed into the card as a chart's plot is, its figures under
-   it. The fill is a box of its own inside the well, so it can draw itself in and the well stay. */
+   it. The fill is a box of its own inside the well, so it can draw itself in and the well stay: the
+   box slides in from the left while the segments in it (.share-run) slide back by as much, so they
+   stand still and are uncovered. Two transforms, not a clip, so the browser can run it off the
+   main thread, which the charts drawing below keep busy. */
 .share-card {
   margin-bottom: var(--space-6);
 }
@@ -4015,13 +4020,17 @@ td.empty .empty-action {
   box-shadow: var(--shadow-in);
 }
 .share-fill {
+  height: 100%;
+  overflow: clip;
+}
+.share-run {
   display: flex;
   height: 100%;
 }
-.share-fill > span {
+.share-run > span {
   min-width: 2px;
 }
-.share-fill > span + span {
+.share-run > span + span {
   border-left: 2px solid var(--surface);
 }
 .share-value {
@@ -5840,11 +5849,18 @@ tr.leaving .row-open > .row-detail {
   ):active:not(:disabled) {
   transform: translateY(0);
 }
-/* A chart draws itself once, from the left: its lines, its bars and the share bar's fill. */
+/* A chart draws itself once, from the left: its lines, its bars and the share bar's fill. The
+   share bar moves evenly, starting and ending gently: on --ease it crossed most of the page in
+   its first frames. */
 .chart-plot .recharts-line,
-.chart-plot .recharts-bar,
-.share-fill {
+.chart-plot .recharts-bar {
   animation: draw-x var(--dur-chart) var(--ease);
+}
+.share-fill {
+  animation: uncover-box var(--dur-chart-wide) ease-in-out;
+}
+.share-run {
+  animation: uncover-run var(--dur-chart-wide) ease-in-out;
 }
 /* "View as table" and an error's details open smoothly where the browser can grow a box to its
    content's height. */
@@ -5883,6 +5899,16 @@ details[open]::details-content {
 }
 /* The other three sides are cut wide of the box: a line's dots and its shadow reach past it, and
    a flat line's box may have no height at all. */
+@keyframes uncover-box {
+  from {
+    transform: translateX(-100%);
+  }
+}
+@keyframes uncover-run {
+  from {
+    transform: translateX(100%);
+  }
+}
 @keyframes draw-x {
   from {
     clip-path: inset(-8px 100% -8px -8px);

@@ -249,9 +249,11 @@ export function TimeShareCard({ runs }: { runs: Run[] }) {
         aria-label={`On average: ${shares.map((s) => `${s.label} ${Math.round(s.share)}%`).join(', ')}.`}
       >
         <div className="share-fill">
-          {shares.map((s) => (
-            <span key={s.key} style={{ width: `${s.share}%`, background: s.color }} />
-          ))}
+          <div className="share-run">
+            {shares.map((s) => (
+              <span key={s.key} style={{ width: `${s.share}%`, background: s.color }} />
+            ))}
+          </div>
         </div>
       </div>
       <ul className="chart-legend" aria-hidden="true">
