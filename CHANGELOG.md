@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.65.0](https://github.com/ferryman-data/ferryman/compare/v0.64.1...v0.65.0) (2026-12-08)
+
+
+### Features
+
+* let a SQL Server pipeline lock the whole table it writes ([18005ab](https://github.com/ferryman-data/ferryman/commit/18005abee7a00f7ea2ee52341c18942278449e1a))
+* **web:** filter a list of runs by minimum rows and minimum seconds ([81642fb](https://github.com/ferryman-data/ferryman/commit/81642fbd380a7451c57699fbd03299882bffdf26))
+
+
+### Design
+
+* **web:** name read, write and delete strategies in words ([cd56f34](https://github.com/ferryman-data/ferryman/commit/cd56f341b2d9ac2abe051591bf9524069c126d99))
+* **web:** the share of a run's time in a card of its own, and charts that draw in from the left ([f95ec14](https://github.com/ferryman-data/ferryman/commit/f95ec14f6ed5ce4b4b5432157bcb068ca473cb9d))
+
 ## [0.64.1](https://github.com/ferryman-data/ferryman/compare/v0.64.0...v0.64.1) (2026-12-08)
 
 
