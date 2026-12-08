@@ -397,6 +397,10 @@ def _pipeline(
     if "primary_key_columns" in body and document.spec.get("accept_unverified_key"):
         # An acceptance covers the columns it was given for: with another key it is given again.
         body["accept_unverified_key"] = document.spec["accept_unverified_key"]
+    # Of the target, only the settings an edit may change, which is all a plan calls an update.
+    target = {d.setting.split(".", 1)[1]: d.new for d in change.differences if d.setting.startswith("target_config.")}
+    if target:
+        body["target_config"] = target
     if "read_config" in body:
         # With the fixed read settings the document leaves out, which the API keeps.
         read = plan.kept_read(document.spec.get("read_config"), stored.spec.get("read_config"), work.editable)

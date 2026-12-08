@@ -310,6 +310,9 @@ _BULK_TIMEOUT_SECONDS = 300
 # A merge finds the staged keys in the final table by its key's index while the stage holds at
 # most this share of the table's rows, one in two (_seeking).
 _SEEK_SHARE = 2
+# A pipeline's `lock` (target_schema): what its writes lock in the table they write.
+AUTOMATIC_LOCK = "automatic"
+TABLE_LOCK = "table"
 
 _INT_BOUNDS = {
     "tinyint": (0, 255),
@@ -649,6 +652,20 @@ class AzureSqlDestination(WarehouseDestination):
                 "examples": ["orders"],
                 "x-default-from": "source.stream",
                 "description": "Table the rows are written to. Defaults to the source table's name.",
+            },
+            "lock": {
+                "type": "string",
+                "title": "Lock",
+                "enum": [AUTOMATIC_LOCK, TABLE_LOCK],
+                "default": AUTOMATIC_LOCK,
+                "x-enum-titles": {AUTOMATIC_LOCK: "Automatic", TABLE_LOCK: "Whole table"},
+                "x-editable": True,
+                "description": (
+                    "Automatic leaves SQL Server to lock the rows each write touches, and to lock the table "
+                    "itself once a write is large. Whole table (TABLOCK) locks the table from a run's first "
+                    "write: nothing else can write it, or read it unless the database has read committed "
+                    "snapshot on, until the run's write commits. Can be changed later."
+                ),
             },
         },
         "additionalProperties": False,
@@ -1615,6 +1632,21 @@ class AzureSqlDestination(WarehouseDestination):
         values = ", ".join(f"{self._convert(f's.{_qi(c)}', final_cols[c])} AS {_qi(c)}" for c in data_cols)
         return f"(SELECT {values}, s._dr_extracted_at AS _dr_ts FROM {staging} s)"
 
+    @staticmethod
+    def _hinted(*hints: str) -> str:
+        given = [hint for hint in hints if hint]
+        return f" WITH ({', '.join(given)})" if given else ""
+
+    def _locking(self) -> str:
+        # The hint every statement that writes the final table puts on it, where the pipeline
+        # chose to lock the whole table (target_schema's `lock`): one lock taken by the write's
+        # first statement and held to its commit, in place of the row locks SQL Server takes and
+        # escalates itself on a large write. Measured no faster on a server with nothing else
+        # running (2,000,000 rows): it is a choice about who else may use the table meanwhile.
+        # Only on the table a statement writes, never where it only reads it, and never on
+        # staging, whose bulk copy locks its table whatever is chosen.
+        return "TABLOCK" if self.target_options.get("lock") == TABLE_LOCK else ""
+
     def _seeking(self, schema: str, table: str, staged: int) -> str:
         # The hint a statement puts on the final table where it looks up the staged keys. Left to
         # itself, SQL Server reads the whole table for each statement of a merge once the stage
@@ -1628,7 +1660,7 @@ class AzureSqlDestination(WarehouseDestination):
             "SELECT SUM(p.rows) FROM sys.partitions p WHERE p.object_id = OBJECT_ID(?) AND p.index_id IN (0, 1)",
             self._ident(schema, table),
         )[0]
-        return " WITH (FORCESEEK)" if rows and staged * _SEEK_SHARE <= rows else ""
+        return "FORCESEEK" if rows and staged * _SEEK_SHARE <= rows else ""
 
     def _check_lengths(self, staging: str, final_cols: dict, data_cols) -> None:
         # CONVERT cuts text or binary longer than the column without a word: a key over 450
@@ -1714,7 +1746,10 @@ class AzureSqlDestination(WarehouseDestination):
         if clauses is None:
             return 0
         sets, gaps = clauses
-        return self._run(f"UPDATE f SET {sets} FROM {final} f JOIN {latest} l ON {self._match(pk)} WHERE {gaps}")
+        locked = self._hinted(self._locking())
+        return self._run(
+            f"UPDATE f SET {sets} FROM {final} f{locked} JOIN {latest} l ON {self._match(pk)} WHERE {gaps}"
+        )
 
     def merge_to_final(
         self,
@@ -1744,7 +1779,9 @@ class AzureSqlDestination(WarehouseDestination):
                 self._latest(staging_table, final_cols, data_cols, pk)
                 latest = "#dr_latest"
             # A REPLACE empties the table first: nothing is left to look up.
-            seek = "" if write_mode == WriteMode.REPLACE else self._seeking(schema, table, staged)
+            sought = "" if write_mode == WriteMode.REPLACE else self._seeking(schema, table, staged)
+            seek, locked = self._hinted(sought), self._hinted(self._locking())
+            written = self._hinted(sought, self._locking())
             # The temporary table's rows are converted already.
             with nullcontext() if latest == "#dr_latest" else self._converting(staging, final_cols, data_cols):
                 deleted = 0
@@ -1765,14 +1802,14 @@ class AzureSqlDestination(WarehouseDestination):
                     )
                     if differs:
                         updated = self._run(
-                            f"UPDATE f SET {', '.join(sets)} FROM {final} f{seek} JOIN {latest} l "
+                            f"UPDATE f SET {', '.join(sets)} FROM {final} f{written} JOIN {latest} l "
                             f"ON {self._match(pk)} WHERE {differs}"
                         )
                 cols = ", ".join(_qi(c) for c in data_cols)
                 # APPEND and REPLACE insert only keys the table lacks; MERGE updated the rest above.
                 extra_cols, extra_values = self._lineage_insert()
                 inserted = self._run(
-                    f"INSERT INTO {final} ({cols}, {_qi(_CURATED_TS)}{extra_cols}) "
+                    f"INSERT INTO {final}{locked} ({cols}, {_qi(_CURATED_TS)}{extra_cols}) "
                     f"SELECT {', '.join(f'l.{_qi(c)}' for c in data_cols)}, l._dr_ts{extra_values} FROM {latest} l "
                     f"WHERE NOT EXISTS (SELECT 1 FROM {final} f{seek} WHERE {self._match(pk)})"
                 )
@@ -1781,12 +1818,13 @@ class AzureSqlDestination(WarehouseDestination):
                     self._clear_marks(schema, table, refill)
                 if delete_strategy == DeleteStrategy.HARD_DELETE:
                     deleted += self._run(
-                        f"DELETE f FROM {final} f WHERE NOT EXISTS (SELECT 1 FROM {latest} l WHERE {self._match(pk)})"
+                        f"DELETE f FROM {final} f{locked} "
+                        f"WHERE NOT EXISTS (SELECT 1 FROM {latest} l WHERE {self._match(pk)})"
                     )
                 elif delete_strategy == DeleteStrategy.SOFT_DELETE:
                     # Guarded on IS NULL, so a row keeps the time it was first seen missing.
                     deleted += self._run(
-                        f"UPDATE f SET {_qi(_CURATED_DELETED)} = SYSDATETIMEOFFSET() FROM {final} f "
+                        f"UPDATE f SET {_qi(_CURATED_DELETED)} = SYSDATETIMEOFFSET() FROM {final} f{locked} "
                         f"WHERE f.{_qi(_CURATED_DELETED)} IS NULL "
                         f"AND NOT EXISTS (SELECT 1 FROM {latest} l WHERE {self._match(pk)})"
                     )
@@ -1837,7 +1875,9 @@ class AzureSqlDestination(WarehouseDestination):
                     deleted += self._truncate_counted(final)
             where = self._change_filter(delete_strategy, truncated_at)
             # A truncate that emptied the table left nothing to look up.
-            seek = "" if truncated_at is not None and not soft else self._seeking(schema, table, staged)
+            sought = "" if truncated_at is not None and not soft else self._seeking(schema, table, staged)
+            seek, locked = self._hinted(sought), self._hinted(self._locking())
+            written = self._hinted(sought, self._locking())
 
             # A column some event left out takes the newest value an event in the batch sent for
             # that key, else the table's current value, as on Postgres.
@@ -1872,13 +1912,13 @@ class AzureSqlDestination(WarehouseDestination):
 
             if delete_strategy == DeleteStrategy.HARD_DELETE:
                 removed = self._run(
-                    f"DELETE f FROM {final} f{seek} WHERE EXISTS (SELECT 1 FROM #dr_latest l "
+                    f"DELETE f FROM {final} f{written} WHERE EXISTS (SELECT 1 FROM #dr_latest l "
                     f"WHERE l._dr_operation = 'DELETE' AND {self._match(pk)})"
                 )
             elif soft:
                 # A key the table doesn't have is left alone, as on Postgres.
                 removed = self._run(
-                    f"UPDATE f SET {deleted_col} = SYSDATETIMEOFFSET() FROM {final} f{seek} "
+                    f"UPDATE f SET {deleted_col} = SYSDATETIMEOFFSET() FROM {final} f{written} "
                     f"WHERE f.{deleted_col} IS NULL AND EXISTS (SELECT 1 FROM #dr_latest l "
                     f"WHERE l._dr_operation = 'DELETE' AND {self._match(pk)})"
                 )
@@ -1906,7 +1946,7 @@ class AzureSqlDestination(WarehouseDestination):
             )
             updated = (
                 self._run(
-                    f"UPDATE f SET {', '.join(sets)} FROM {final} f{seek} JOIN #dr_latest l "
+                    f"UPDATE f SET {', '.join(sets)} FROM {final} f{written} JOIN #dr_latest l "
                     f"ON {self._match(pk)} WHERE {live} AND ({differs})"
                 )
                 if differs
@@ -1915,7 +1955,7 @@ class AzureSqlDestination(WarehouseDestination):
             cols = ", ".join(_qi(c) for c in data_cols)
             extra_cols, extra_values = self._lineage_insert()
             inserted = self._run(
-                f"INSERT INTO {final} ({cols}, {_qi(_CURATED_TS)}{extra_cols}) "
+                f"INSERT INTO {final}{locked} ({cols}, {_qi(_CURATED_TS)}{extra_cols}) "
                 f"SELECT {', '.join(value(c, 'NULL') for c in data_cols)}, l._dr_ts{extra_values} FROM #dr_latest l "
                 f"WHERE {live} AND NOT EXISTS (SELECT 1 FROM {final} f{seek} WHERE {self._match(pk)})"
             )
@@ -1923,7 +1963,7 @@ class AzureSqlDestination(WarehouseDestination):
                 # SOFT_DELETE's truncate: every live row no change after it touched. Marked after
                 # them, so a key they bring back is never counted as deleted.
                 deleted += self._run(
-                    f"UPDATE f SET {deleted_col} = SYSDATETIMEOFFSET() FROM {final} f "
+                    f"UPDATE f SET {deleted_col} = SYSDATETIMEOFFSET() FROM {final} f{locked} "
                     f"WHERE f.{deleted_col} IS NULL AND NOT EXISTS (SELECT 1 FROM #dr_latest l WHERE {self._match(pk)})"
                 )
             # Staging holds the whole table (a snapshot) plus every change since, so a key absent
@@ -1937,10 +1977,10 @@ class AzureSqlDestination(WarehouseDestination):
                 )
                 absent = f"NOT EXISTS (SELECT 1 FROM #dr_keys l WHERE {self._match(pk)})"
                 deleted += self._run(
-                    f"UPDATE f SET {deleted_col} = SYSDATETIMEOFFSET() FROM {final} f "
+                    f"UPDATE f SET {deleted_col} = SYSDATETIMEOFFSET() FROM {final} f{locked} "
                     f"WHERE f.{deleted_col} IS NULL AND {absent}"
                     if soft
-                    else f"DELETE f FROM {final} f WHERE {absent}"
+                    else f"DELETE f FROM {final} f{locked} WHERE {absent}"
                 )
                 self._run("DROP TABLE #dr_keys")
             # Only a snapshot has every row, so only a snapshot settles a rebuild.

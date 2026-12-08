@@ -1309,3 +1309,8 @@ The run lists had taken `min_rows` and `min_seconds` since the throughput trend 
 - The list is asked on every keystroke, latest answer wins, as a name filter's is.
 - **What the floors mean is the API's:** rows are the rows a run extracted, and seconds run from a run's start to its end, so a run still going, or one that never started, has none and is left out while Min seconds is set. The guide says so. Not said on the page.
 - **Left out:** a maximum, a filter on rows written, and the same filters on a job's runs.
+
+## A destination's choice an existing pipeline may change is on the edit form (2026-12-08)
+
+SQL Server's lock is the first target setting marked `x-editable` (why: `engine-data.md`, the same date). The wizard needed nothing: it already draws every choice in a destination's `target_schema`. The edit form now draws the editable ones under the route, where a source's editable read settings are, through the one field both use (`TargetOptionField`, taken out of `TargetFields`). It sends `target_config` only with a choice the user changed, and a pipeline saved before the choice existed shows the default, which is what its runs use. The pipeline's page lists a target setting only when it is stored, as before: it asks for the connector catalog only for a pipeline that has such settings.
+

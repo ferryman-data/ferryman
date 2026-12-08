@@ -3,7 +3,8 @@ import { upperSnake } from './names'
 
 // A destination's target settings besides where it writes (Snowflake's names), from its
 // target_schema: each a choice, with the schema's default. Sent in target_config beside the
-// namespace and table, and fixed once the pipeline is created.
+// namespace and table, and fixed once the pipeline is created, except one marked x-editable (SQL
+// Server's lock), which decides neither where the pipeline writes nor a name.
 export type TargetOptions = Record<string, string>
 
 const PLACE = new Set(['namespace', 'table'])
@@ -25,6 +26,29 @@ export function shownTargetOptions(schema: TargetSchema | undefined, edits: Targ
           : (prop.enum?.[0] ?? '')
   }
   return out
+}
+
+// The choices an existing pipeline may change (x-editable), which the edit form offers, as
+// editableReadSchema is a source's.
+export function editableTargetSchema(schema: TargetSchema | undefined): TargetSchema {
+  return {
+    ...schema,
+    properties: Object.fromEntries(targetOptionFields(schema).filter(([, prop]) => prop['x-editable'])),
+  }
+}
+
+// What an edit sends as target_config: the choices the user changed that differ from the
+// pipeline's own; null when none does.
+export function changedTargetOptions(
+  schema: TargetSchema | undefined,
+  saved: Record<string, unknown>,
+  edits: TargetOptions,
+): TargetOptions | null {
+  const shown = shownTargetOptions(editableTargetSchema(schema), edits)
+  const changed = Object.fromEntries(
+    Object.entries(shown).filter(([key, value]) => key in edits && saved[key] !== value),
+  )
+  return Object.keys(changed).length > 0 ? changed : null
 }
 
 // Each setting as words, "Names: Upper snake case", for the review step and the pipeline's page.

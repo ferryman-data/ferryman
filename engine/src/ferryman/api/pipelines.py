@@ -41,6 +41,7 @@ from ferryman.connectors.validation import (
     validate_key_acceptance,
     validate_row_cap,
     validate_source_stream,
+    validate_target_config,
 )
 from ferryman.db.models.connection import Connection
 from ferryman.db.models.pipeline import Pipeline
@@ -318,10 +319,31 @@ _FIXED_ROUTE = {
 }
 
 
-def _refuse_a_moved_route(row: Pipeline, patch: dict) -> None:
+def _editable_target(target_schema: dict | None) -> set[str]:
+    # The target settings an existing pipeline may change: those its destination's target_schema
+    # marks x-editable (SQL Server's lock), which decide neither where it writes nor a name.
+    return {k for k, prop in ((target_schema or {}).get("properties") or {}).items() if prop.get("x-editable")}
+
+
+def _kept_target(dst, current: dict | None, patch: dict) -> dict | None:
+    # The target as an edit leaves it: what is stored, with the x-editable settings the edit sent,
+    # checked as a create's are. Everything else in it is fixed (_refuse_a_moved_route).
+    editable = _editable_target(dst.target_schema)
+    changed = {k: v for k, v in (patch.get("target_config") or {}).items() if k in editable}
+    if not changed or all(k in (current or {}) and (current or {})[k] == v for k, v in changed.items()):
+        return current
+    target = {**(current or {}), **changed}
+    try:
+        validate_target_config(dst, target)
+    except PipelineConfigError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return target
+
+
+def _refuse_a_moved_route(row: Pipeline, patch: dict, editable_target: set[str]) -> None:
     # Sent as it is stored, a route field is no change and passes, so a client may send a
     # pipeline back whole. The stored target has the destination's defaults filled in, so the
-    # target sent is compared key by key.
+    # target sent is compared key by key, but for the settings an edit may change (_kept_target).
     stored = {
         "source_connection_id": row.source_config_id,
         "destination_connection_id": row.destination_config_id,
@@ -332,7 +354,11 @@ def _refuse_a_moved_route(row: Pipeline, patch: dict) -> None:
             continue
         if field == "target_config":
             target = row.target_config or {}
-            same = all(key in target and target[key] == value for key, value in (patch[field] or {}).items())
+            same = all(
+                key in target and target[key] == value
+                for key, value in (patch[field] or {}).items()
+                if key not in editable_target
+            )
         else:
             same = patch[field] == stored[field]
         if not same:
@@ -868,9 +894,10 @@ def update_pipeline(
     row = _pipeline(db, tenant_id, pipeline_id, lock=True)
 
     patch = payload.model_dump(exclude_unset=True)
-    _refuse_a_moved_route(row, patch)
-    merged = {f: patch.get(f, getattr(row, f)) for f in _BEHAVIOR_FIELDS}
     src, dst = _connectors(db, tenant_id, row.source_config_id, row.destination_config_id)
+    _refuse_a_moved_route(row, patch, _editable_target(dst.target_schema))
+    target_config = _kept_target(dst, row.target_config, patch)
+    merged = {f: patch.get(f, getattr(row, f)) for f in _BEHAVIOR_FIELDS}
     merged["read_config"] = _kept_namespace(row.read_config, merged["read_config"], src.read_schema)
     if (merged["read_config"] or {}).get("options") != (row.read_config or {}).get("options"):
         _check_read_options(src, merged["read_config"])
@@ -1001,6 +1028,9 @@ def update_pipeline(
         row.max_retries = patch["max_retries"]
     if "retry_delay_seconds" in patch:
         row.retry_delay_seconds = patch["retry_delay_seconds"]
+    # Not a behavior change either: a target setting an edit may change moves no row and no
+    # name, and a run under way keeps the one its destination was made with.
+    row.target_config = target_config
 
     with conflict(db, "A pipeline with this name already exists"):
         db.commit()

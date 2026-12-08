@@ -23,6 +23,14 @@ import {
   readOptionProblem,
   shownReadOptions,
 } from '../wizard/readOptions'
+import { TargetOptionField } from '../wizard/TargetFields'
+import {
+  changedTargetOptions,
+  editableTargetSchema,
+  shownTargetOptions,
+  targetOptionFields,
+  type TargetOptions,
+} from '../lib/targetOptions'
 import RouteLabel from './RouteLabel'
 import { writesToText } from '../lib/target'
 import ScheduleFields, { RetryFields, RunTimeoutField } from './ScheduleFields'
@@ -109,6 +117,8 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   const [retryDelaySeconds, setRetryDelaySeconds] = useState(pipeline.retry_delay_seconds)
   // The read settings the user changed, of those an existing pipeline may change (x-editable).
   const [readOptionsEdit, setReadOptionsEdit] = useState<ReadOptions>({})
+  // The destination's choices the user changed, of those an existing pipeline may change.
+  const [targetOptionsEdit, setTargetOptionsEdit] = useState<TargetOptions>({})
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -196,6 +206,13 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   // A pipeline saved with no read settings (through the API) still has the ones it may change.
   const readSchema = sourceConnector?.read_schema ?? undefined
   const editableRead = readSchema ? editableReadSchema(readSchema) : null
+  // The destination's choices an existing pipeline may change (SQL Server's lock): as saved, a
+  // pipeline made before a choice existed showing its default, which is what its runs use.
+  const targetSchema = editableTargetSchema(destConnector?.target_schema)
+  const editableTarget = targetOptionFields(targetSchema)
+  const savedTarget = pipeline.target_config ?? {}
+  const targetValues = shownTargetOptions(targetSchema, { ...savedTarget, ...targetOptionsEdit })
+  const targetChanged = changedTargetOptions(destConnector?.target_schema, savedTarget, targetOptionsEdit)
   const readValues = readSchema
     ? shownReadOptions(readSchema, { ...savedReadOptions, ...readOptionsEdit })
     : {}
@@ -369,6 +386,7 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
     setBusy(true)
     try {
       await api.updatePipeline(pipeline.id, {
+        ...(targetChanged && { target_config: targetChanged }),
         name: name.trim(),
         description: description.trim() ? description : null,
         read_strategy: readStrategy,
@@ -447,6 +465,16 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
           onChange={(key, value) => setReadOptionsEdit((edits) => ({ ...edits, [key]: value }))}
         />
       )}
+
+      {editableTarget.map(([key, prop]) => (
+        <TargetOptionField
+          key={key}
+          name={key}
+          prop={prop}
+          value={targetValues[key]}
+          onChange={(value) => setTargetOptionsEdit((edits) => ({ ...edits, [key]: value }))}
+        />
+      ))}
 
       {error && <ErrorText>{error}</ErrorText>}
 

@@ -419,6 +419,31 @@ def test_a_target_left_to_its_defaults_is_unchanged(api_as, client):
     assert _actions(build(found, api, {})) == {}
 
 
+def _sql_server(client) -> dict:
+    config = {"server": "s.database.windows.net", "database": "d", "user": "u", "password": "p"}
+    body = {"name": "sql", "roles": ["destination"], "connector": "azuresql", "config": config}
+    return _made(client.post("/connections", json=body))
+
+
+def test_a_target_setting_an_edit_may_change_is_an_update(api_as, client):
+    # SQL Server's lock is x-editable: the API takes it in an edit, so it is no other pipeline.
+    api = api_as()
+    _pipeline(client, "orders", _connection(client, "crm"), _sql_server(client), target_config={"table": "o"})
+    found = _edit(documents(api), "Pipeline", "orders", target_config={"table": "o", "lock": "table"})
+    change = _of(build(found, api, {}), "orders")
+    assert (change.action, change.errors) == ("update", [])
+    assert _differences(change) == {"target_config.lock": ("automatic", "table")}
+
+
+def test_a_target_setting_an_edit_may_change_does_not_carry_a_fixed_one(api_as, client):
+    api = api_as()
+    _pipeline(client, "orders", _connection(client, "crm"), _sql_server(client), target_config={"table": "o"})
+    found = _edit(documents(api), "Pipeline", "orders", target_config={"table": "other", "lock": "table"})
+    change = _of(build(found, api, {}), "orders")
+    assert change.action == "replace"
+    assert set(_differences(change)) == {"target_config"}
+
+
 def test_a_view_only_key_gets_the_diff(api_as, deployment):  # noqa: F811
     api = api_as(["connections:view", "pipelines:view", "runs:view"], connection_ids=[deployment["crm"]["id"]])
     found = _edit(_moved(api), "Pipeline", "refunds", type_change="STOP")
@@ -511,7 +536,7 @@ def test_read_options_are_compared_as_an_edit_takes_them(new, editable, differin
     from ferryman.cli.plan import _pipeline_differences
 
     old = _options(file_format="csv", file_discovery="listing")
-    found, replaced = _pipeline_differences(_options(**new), old, editable)
+    found, replaced = _pipeline_differences(_options(**new), old, editable, set())
     assert ([d.setting.rsplit(".", 1)[-1] for d in found], replaced) == (differing, replace)
 
 
@@ -521,9 +546,9 @@ def test_empty_options_written_where_none_are_stored_are_not_the_same_as_none():
     from ferryman.cli.plan import _pipeline_differences
 
     old = {**_options(), "read_config": {}}
-    found, replaced = _pipeline_differences(_options(), old, set())
+    found, replaced = _pipeline_differences(_options(), old, set(), set())
     assert ([(d.setting, d.old, d.new) for d in found], replaced) == ([("read_config.options", None, {})], True)
-    assert _pipeline_differences(_options(), old, {"file_discovery"}) == ([], False)
+    assert _pipeline_differences(_options(), old, {"file_discovery"}, set()) == ([], False)
 
 
 def test_an_edit_s_pre_flight_is_of_the_read_settings_the_api_would_keep(api, deployment, monkeypatch):  # noqa: F811
@@ -813,12 +838,14 @@ def test_an_option_written_as_null_is_not_one_left_out():
     from ferryman.cli.plan import _pipeline_differences
 
     old = _options(file_format="csv")
-    found, replaced = _pipeline_differences(_options(file_format="csv", file_discovery=None), old, {"file_discovery"})
+    found, replaced = _pipeline_differences(
+        _options(file_format="csv", file_discovery=None), old, {"file_discovery"}, set()
+    )
     assert ([(d.setting, d.old, d.new) for d in found], replaced) == (
         [("read_config.options.file_discovery", None, None)],
         False,
     )
-    found, replaced = _pipeline_differences(_options(file_format="csv", quote=None), old, {"file_discovery"})
+    found, replaced = _pipeline_differences(_options(file_format="csv", quote=None), old, {"file_discovery"}, set())
     assert ([d.setting for d in found], replaced) == (["read_config.options.quote"], True)
 
 

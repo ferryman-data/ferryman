@@ -420,6 +420,54 @@ describe('PipelineEditForm', () => {
     expect(api.streamSchema).toHaveBeenCalledTimes(1)
   })
 
+  // SQL Server's lock: a destination's choice an existing pipeline may change.
+  it("offers the destination's editable choice, and sends it only when it changed", async () => {
+    stubCatalog()
+    vi.spyOn(api, 'catalogConnectors').mockResolvedValue([
+      {
+        name: 'postgres',
+        display_name: 'PostgreSQL',
+        role: 'destination',
+        config_schema: {},
+        supported_write_modes: ['APPEND', 'MERGE', 'REPLACE'],
+        supported_delete_strategies: ['IGNORE', 'HARD_DELETE', 'SOFT_DELETE'],
+        target_schema: {
+          properties: {
+            table: { type: 'string', title: 'Table' },
+            names: { type: 'string', title: 'Names', enum: ['a', 'b'], default: 'a' },
+            lock: {
+              type: 'string',
+              title: 'Lock',
+              enum: ['automatic', 'table'],
+              default: 'automatic',
+              'x-enum-titles': { automatic: 'Automatic', table: 'Whole table' },
+              'x-editable': true,
+              description: 'What each write locks.',
+            },
+          },
+        },
+      },
+    ])
+    const update = vi.spyOn(api, 'updatePipeline').mockResolvedValue(pipeline())
+    // A pipeline saved before the choice existed shows the default, which its runs use.
+    renderForm(pipeline({ target_config: { table: 'orders_copy' } }))
+    expect(await screen.findByRole('radio', { name: 'Automatic' })).toBeChecked()
+    expect(screen.getByText('What each write locks.')).toBeInTheDocument()
+    // A choice fixed once the pipeline exists is not offered.
+    expect(screen.queryByRole('group', { name: 'Names' })).toBeNull()
+    const save = screen.getByText('Save changes') as HTMLButtonElement
+    await waitFor(() => expect(save.disabled).toBe(false))
+
+    fireEvent.click(save)
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1))
+    expect(update.mock.calls[0][1]).not.toHaveProperty('target_config')
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Whole table' }))
+    fireEvent.click(save)
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(2))
+    expect(update.mock.calls[1][1].target_config).toEqual({ lock: 'table' })
+  })
+
   // Cosmos DB's documents per request: a number an existing pipeline may change.
   it('offers a number setting to a pipeline saved with none, and never sends it blank', async () => {
     stubCatalog()

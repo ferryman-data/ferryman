@@ -7,8 +7,8 @@ from ferryman.cli.apply import Options, exit_code, run
 from ferryman.cli.client import ApiError
 from ferryman.cli.export import documents
 from ferryman.cli.files import Document
-from tests.cli.test_export import LOSS, PG, _made, deployment  # noqa: F401
-from tests.cli.test_plan import _edit, _found_by_a_run, _of_spec
+from tests.cli.test_export import LOSS, PG, _connection, _made, _pipeline, deployment  # noqa: F401
+from tests.cli.test_plan import _edit, _found_by_a_run, _of_spec, _sql_server
 
 SECRET = "hunter3-from-the-environment"
 EVERY = {"CRM__PASSWORD": SECRET, "WAREHOUSE__PASSWORD": SECRET, "LAKE__PASSWORD": SECRET}
@@ -172,6 +172,19 @@ def test_an_edit_is_saved_and_nothing_is_left(api, deployment):  # noqa: F811
         None,
         "billing",
     )
+
+
+def test_a_target_setting_an_edit_may_change_is_saved_and_nothing_is_left(api_as, client, no_connecting):
+    api = api_as()
+    _pipeline(client, "orders", _connection(client, "crm"), _sql_server(client), target_config={"table": "o"})
+    found = _edit(documents(api), "Pipeline", "orders", target_config={"table": "o", "lock": "table"})
+    assert _said(_apply(api, found)) == [("done", "updated", "Pipeline orders")]
+    assert _left(api, found) == {}
+    assert _row(api, "pipelines", "orders")["target_config"] == {"lock": "table", "table": "o"}
+    # Left out of the document, it is the destination's default again.
+    found = _edit(found, "Pipeline", "orders", target_config={"table": "o"})
+    assert _said(_apply(api, found)) == [("done", "updated", "Pipeline orders")]
+    assert _row(api, "pipelines", "orders")["target_config"] == {"lock": "automatic", "table": "o"}
 
 
 def test_an_accepted_key_follows_the_document(api, deployment, client):  # noqa: F811

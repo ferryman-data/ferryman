@@ -1313,3 +1313,23 @@ The design is `docs/superpowers/specs/2026-10-28-delta-destination-design.md`; w
 - **Tested** against SQL Server 2022: a copy dropped before anything was sent and one dropped after its rows were committed each land once, in order; a copy that keeps dropping fails its write with none of its rows; a proxy that cut two connections after 3 MB each left every one of 60,000 rows staged once.
 - **Not run:** Azure SQL with this change, which is the owner's to run; nothing here shows that copies of a few seconds are never cut there, only that none under 37 s was in two runs. A drop is told by the driver's wording, which a new version of the driver can change.
 - **Seen, and left:** the driver asks the iterator for batches well before it has sent the ones it has (ten in 0.2 s), so one copy fed many batches held them all; a session killed while the client is sending loses the server's reason; `batch_size` on Azure SQL stalls every time. A report for `microsoft/mssql-python` was drafted for the owner.
+
+## A SQL Server pipeline can lock the whole table it writes (2026-12-08)
+
+- **Asked for** by the owner after the merge's key seek (2026-12-05): a table lock as a choice per pipeline for SQL Server targets, off by default.
+- **Built:** the destination's `target_schema` has `lock`, `automatic` (the default) or `table`. With `table`, every statement of `merge_to_final` and `apply_changes` that writes the final table carries `TABLOCK` on it, beside `FORCESEEK` where the statement looks the staged keys up. A statement's read of the table (the insert's `NOT EXISTS`) carries none. Staging is unchanged: its bulk copy has always locked its own table.
+- **A choice, not two values of a switch that is on or off:** the SPA draws a target setting only as a choice among named values, so no second kind of field was needed, and a third value has somewhere to go.
+- **It can change after the pipeline exists**, the first target setting that can. A target setting was fixed with the target because the only one there was (Snowflake's names) decides the table's column names. `lock` decides nothing stored, so it is marked `x-editable`, the mark a read setting already uses for the same reason: `PATCH /pipelines/{id}` takes such a setting in `target_config` and still refuses any other. It is saved while a run is in progress, as a schedule is: the run keeps the destination it was made with. `ferryman plan` calls it an update, where any other difference in the target is a replace.
+- **Measured** through the destination (SQL Server 2022 in a container, 8 columns, an integer key, nothing else running; script and output in the project's files, `table-lock/`), merge time only, two runs of each in the simple recovery model and one and a half in full:
+
+  | | Automatic | Whole table |
+  |---|---|---|
+  | 2,000,000 rows into an empty table, simple | 9.5 s, 8.8 s | 9.3 s, 9.7 s |
+  | 400,000 into 2,000,000 (half new), simple | 12.2 s, 11.4 s | 10.5 s, 11.1 s |
+  | 2,000,000 into an empty table, full | 9.0 s, 8.7 s | 8.4 s |
+  | 400,000 into 2,000,000, full | 11.9 s | 12.4 s |
+
+  No difference beyond the noise between runs, and the same log written (756 MB against 755 MB for the first load in full). The insert is not minimally logged with the lock: the table has its key's unique index. So the guide says it is no speed-up. What it changes is who waits: without it SQL Server takes row locks and escalates to the table by itself once a statement holds about 5,000 (its documented rule, not measured here), so a large write usually holds the table in the end anyway; with it the write waits for the whole table before its first row and holds it to the commit, small writes included.
+- **Not run:** Azure SQL, a table other sessions are reading or writing during the load (which is the case the setting is for), a table with a clustered index, more than 2,000,000 rows.
+- **Left out:** `TABLOCKX`, and a lock on the lookups. A pipeline made before the setting stores no `lock` and runs as `automatic`; its page lists the setting only once it has been saved.
+
