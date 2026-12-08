@@ -149,7 +149,7 @@ describe('PipelineEditForm', () => {
     // The fixture is INCREMENTAL and REPLACE requires FULL_LOAD, so it is not offered at
     // all — the form shows only what is available rather than disabling with a reason.
     await waitFor(() => expect(screen.getByText('Merge')).toBeTruthy())
-    expect(screen.queryByText('REPLACE')).toBeNull()
+    expect(screen.queryByText('Replace')).toBeNull()
   })
 
   it('deselects a saved primary key the table no longer has and blocks Save until a new one is picked', async () => {
@@ -340,7 +340,7 @@ describe('PipelineEditForm', () => {
       renderForm(pipeline())
       expect(await screen.findByRole('radio', { name: /^Incremental/ })).toBeChecked()
       expect(screen.queryByRole('radio', { name: /^CDC/ })).toBeNull()
-      expect(screen.queryByRole('radio', { name: /^FULL_LOAD/ })).toBeNull()
+      expect(screen.queryByRole('radio', { name: /^Full load/ })).toBeNull()
     })
 
     it('saves a change to the rest with the key and cursor as they were', async () => {

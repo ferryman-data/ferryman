@@ -279,9 +279,9 @@ describe('Wizard behavior step — only available options are offered', () => {
 
     pick('write', 'APPEND')
     // The delete strategy adapts; every write mode stays reachable so there is no dead end.
-    await waitFor(() => expect(offered('delete')).not.toContain('SOFT_DELETE'))
+    await waitFor(() => expect(offered('delete')).not.toContain('Soft delete'))
     expect(offered('write')).toEqual(['Append', 'Merge', 'Replace'])
-    expect(selected('delete')).not.toBe('SOFT_DELETE')
+    expect(selected('delete')).not.toBe('Soft delete')
   })
 
   it("shows the source connector's CDC prerequisites when CDC is picked", async () => {
@@ -745,7 +745,7 @@ describe('Wizard cursor column', () => {
     })
     await toBehaviorStep('sql-src')
     await waitFor(() => expect(offered('read')).toContain('Full load'))
-    expect(offered('read')).not.toContain('INCREMENTAL')
+    expect(offered('read')).not.toContain('Incremental')
     expect(selected('read')).toBe('Full load')
   })
   // #108: a folder of files can't be read by CDC though its source can (a Delta table's change
