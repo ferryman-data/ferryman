@@ -25,10 +25,12 @@ function clickOption(text: string) {
 }
 
 const refresh = () => Promise.resolve()
+// The floors as a page with neither set gives them.
+const floors = { minRows: '', onMinRows: () => {}, minSeconds: '', onMinSeconds: () => {} }
 
 describe('RunFilters', () => {
   it('omits the pipeline filter when no pipelines are supplied', () => {
-    render(<RunFilters onRefresh={refresh} status="" onStatus={() => {}} />)
+    render(<RunFilters onRefresh={refresh} {...floors} status="" onStatus={() => {}} />)
     expect(screen.queryByLabelText('Filter by pipeline')).toBeNull()
     expect(screen.getByLabelText('Filter by status')).toBeInTheDocument()
   })
@@ -37,7 +39,7 @@ describe('RunFilters', () => {
     render(
       <RunFilters
         onRefresh={refresh}
-
+        {...floors}
         status=""
         onStatus={() => {}}
         pipelines={pipelines}
@@ -49,7 +51,7 @@ describe('RunFilters', () => {
   })
 
   it('offers an all-statuses escape hatch alongside each status', async () => {
-    render(<RunFilters onRefresh={refresh} status="" onStatus={() => {}} />)
+    render(<RunFilters onRefresh={refresh} {...floors} status="" onStatus={() => {}} />)
     await open('Filter by status')
     // UX-25: options were raw enums while the table says "Failed". One Running for every stage of a
     // run under way, as the Pipelines page has it.
@@ -58,7 +60,7 @@ describe('RunFilters', () => {
 
   it('reports the chosen status, and empty string for all', async () => {
     const onStatus = vi.fn()
-    render(<RunFilters onRefresh={refresh} status="" onStatus={onStatus} />)
+    render(<RunFilters onRefresh={refresh} {...floors} status="" onStatus={onStatus} />)
 
     await open('Filter by status')
     clickOption('Failed')
@@ -69,12 +71,52 @@ describe('RunFilters', () => {
     expect(onStatus).toHaveBeenLastCalledWith('')
   })
 
+  it('reports a floor typed as a whole number, and empty for none', () => {
+    const onMinRows = vi.fn()
+    const onMinSeconds = vi.fn()
+    render(
+      <RunFilters
+        onRefresh={refresh}
+        status=""
+        onStatus={() => {}}
+        minRows="1000"
+        onMinRows={onMinRows}
+        minSeconds=""
+        onMinSeconds={onMinSeconds}
+      />,
+    )
+    const rows = screen.getByRole('spinbutton', { name: 'Min rows' })
+    const seconds = screen.getByRole('spinbutton', { name: 'Min seconds' })
+    expect(rows).toHaveValue(1000)
+    expect(seconds).toHaveValue(null)
+
+    fireEvent.change(seconds, { target: { value: '30' } })
+    expect(onMinSeconds).toHaveBeenLastCalledWith('30')
+    fireEvent.change(rows, { target: { value: '' } })
+    expect(onMinRows).toHaveBeenLastCalledWith('')
+  })
+
+  it('takes no floor the API would refuse', () => {
+    const onMinRows = vi.fn()
+    render(<RunFilters onRefresh={refresh} {...floors} status="" onStatus={() => {}} onMinRows={onMinRows} />)
+    const rows = screen.getByRole('spinbutton', { name: 'Min rows' })
+    for (const typed of ['-1', '1.5', '2147483648']) fireEvent.change(rows, { target: { value: typed } })
+    expect(onMinRows).not.toHaveBeenCalled()
+    fireEvent.change(rows, { target: { value: '2147483647' } })
+    expect(onMinRows).toHaveBeenCalledWith('2147483647')
+  })
+
+  it('shows no floor for an address that holds no whole number', () => {
+    render(<RunFilters onRefresh={refresh} {...floors} status="" onStatus={() => {}} minRows="lots" />)
+    expect(screen.getByRole('spinbutton', { name: 'Min rows' })).toHaveValue(null)
+  })
+
   it('reports the chosen pipeline by id', async () => {
     const onPipeline = vi.fn()
     render(
       <RunFilters
         onRefresh={refresh}
-
+        {...floors}
         status=""
         onStatus={() => {}}
         pipelines={pipelines}

@@ -28,7 +28,7 @@ test('a pipeline built in the wizard runs and copies the table', async ({ page, 
 
   // Behavior: the defaults.
   await expect(page.getByRole('heading', { level: 2, name: 'Behavior' })).toBeVisible()
-  await expect(page.getByRole('radio', { name: /^FULL_LOAD/ })).toBeChecked()
+  await expect(page.getByRole('radio', { name: /^Full load/ })).toBeChecked()
   await page.getByRole('button', { name: 'Next' }).click()
 
   // Schedule & review

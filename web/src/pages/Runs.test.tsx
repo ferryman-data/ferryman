@@ -86,6 +86,52 @@ describe('Runs page', () => {
     )
   })
 
+  it('passes the floors through to the API, keeps them in the address and clears them', async () => {
+    const listRuns = stub(25, [run()])
+    render(
+      <MemoryRouter initialEntries={['/runs?min_rows=1000&page=2']}>
+        <Runs />
+      </MemoryRouter>,
+    )
+    await waitFor(() =>
+      expect(listRuns).toHaveBeenLastCalledWith(
+        expect.objectContaining({ minRows: 1000, minSeconds: undefined, offset: 10 }),
+      ),
+    )
+    expect(screen.getByRole('spinbutton', { name: 'Min rows' })).toHaveValue(1000)
+
+    // A new floor goes back to the first page.
+    listRuns.mockResolvedValue({ items: [], total: 0 })
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Min seconds' }), {
+      target: { value: '30' },
+    })
+    await waitFor(() =>
+      expect(listRuns).toHaveBeenLastCalledWith(
+        expect.objectContaining({ minRows: 1000, minSeconds: 30, offset: 0 }),
+      ),
+    )
+    fireEvent.click(await screen.findByRole('button', { name: 'Clear filters' }))
+    await waitFor(() =>
+      expect(listRuns).toHaveBeenLastCalledWith(
+        expect.objectContaining({ minRows: undefined, minSeconds: undefined }),
+      ),
+    )
+  })
+
+  it('asks for no floor an address holds that is no whole number', async () => {
+    const listRuns = stub()
+    render(
+      <MemoryRouter initialEntries={['/runs?min_rows=many&min_seconds=-3']}>
+        <Runs />
+      </MemoryRouter>,
+    )
+    await waitFor(() =>
+      expect(listRuns).toHaveBeenCalledWith(
+        expect.objectContaining({ minRows: undefined, minSeconds: undefined }),
+      ),
+    )
+  })
+
   it('offsets the request when paging forward', async () => {
     const listRuns = stub(25, [run()])
     render(<Runs />, { wrapper: MemoryRouter })

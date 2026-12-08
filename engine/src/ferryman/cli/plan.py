@@ -422,14 +422,28 @@ def _editable(by_name: dict[str, Document], source: str) -> set[str]:
     return {key for key, rule in properties.items() if rule.get("x-editable")}
 
 
+def _editable_target(by_name: dict[str, Document], destination: str) -> set[str]:
+    # As pipelines._editable_target: the target settings an edit may change (SQL Server's lock).
+    connector = _connector(by_name, destination, "destination")
+    properties = ((getattr(connector, "target_schema", None) or {}).get("properties")) or {}
+    return {key for key, rule in properties.items() if rule.get("x-editable")}
+
+
 def _pipeline_differences(
-    new: dict, old: dict, editable: set[str], *, keeps: bool = True
+    new: dict, old: dict, editable: set[str], editable_target: set[str], *, keeps: bool = True
 ) -> tuple[list[Difference], bool]:
     # keeps: as an edit, which keeps the fixed read settings its document leaves out. Without it,
     # as a pipeline made anew from the document alone, which is what a replacement is.
     differences: list[Difference] = []
     replace = False
     for setting in (*_ENDS, *export.PIPELINE_SETTINGS):
+        if setting == "target_config" and not _same(old[setting], new[setting]):
+            before, after = old[setting] or {}, new[setting] or {}
+            moved = [key for key in dict.fromkeys([*before, *after]) if not _same_in(before, after, key)]
+            if all(key in editable_target for key in moved):
+                # As pipelines._kept_target takes an edit: these alone are the same pipeline's.
+                differences += [Difference(f"target_config.{key}", before.get(key), after.get(key)) for key in moved]
+                continue
         if setting not in ("read_config", "schedule_config"):
             if not _same(old[setting], new[setting]):
                 differences.append(Difference(setting, old[setting], new[setting]))
@@ -541,7 +555,12 @@ def _pipeline(document: Document, found: Found | None, change: Change, lookups: 
         stored, row = found
         was = {**stored.spec, **{end: ends.renamed.get(stored.spec[end], stored.spec[end]) for end in _ENDS}}
         _top(document, stored, change)
-        sides = (_whole(spec, ends.by_name), _whole(was, ends.by_name), _editable(ends.by_name, spec["source"]))
+        sides = (
+            _whole(spec, ends.by_name),
+            _whole(was, ends.by_name),
+            _editable(ends.by_name, spec["source"]),
+            _editable_target(ends.by_name, spec["destination"]),
+        )
         differences, replace = _pipeline_differences(*sides)
         if replace:
             differences, _ = _pipeline_differences(*sides, keeps=False)

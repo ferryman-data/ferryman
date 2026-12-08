@@ -25,12 +25,12 @@ describe('matrix contract', () => {
 describe('write mode matrix', () => {
   it('CDC allows only MERGE', () => {
     expect(writeModeInvalidReason('MERGE', 'CDC', C)).toBeNull()
-    expect(writeModeInvalidReason('APPEND', 'CDC', C)).toMatch(/MERGE/)
-    expect(writeModeInvalidReason('REPLACE', 'CDC', C)).toMatch(/MERGE/)
+    expect(writeModeInvalidReason('APPEND', 'CDC', C)).toMatch(/Merge/)
+    expect(writeModeInvalidReason('REPLACE', 'CDC', C)).toMatch(/Merge/)
   })
 
   it('REPLACE requires FULL_LOAD', () => {
-    expect(writeModeInvalidReason('REPLACE', 'INCREMENTAL', C)).toMatch(/FULL_LOAD/)
+    expect(writeModeInvalidReason('REPLACE', 'INCREMENTAL', C)).toMatch(/Full load/)
     expect(writeModeInvalidReason('REPLACE', 'FULL_LOAD', C)).toBeNull()
   })
 
@@ -42,7 +42,7 @@ describe('write mode matrix', () => {
 
 describe('delete strategy matrix', () => {
   it('HARD_DELETE requires FULL_LOAD or CDC', () => {
-    expect(deleteStrategyInvalidReason('HARD_DELETE', 'INCREMENTAL', 'MERGE', C)).toMatch(/FULL_LOAD or CDC/)
+    expect(deleteStrategyInvalidReason('HARD_DELETE', 'INCREMENTAL', 'MERGE', C)).toMatch(/Full load or CDC/)
     expect(deleteStrategyInvalidReason('HARD_DELETE', 'FULL_LOAD', 'MERGE', C)).toBeNull()
     expect(deleteStrategyInvalidReason('HARD_DELETE', 'CDC', 'MERGE', C)).toBeNull()
   })
@@ -62,13 +62,13 @@ describe('soft delete constraints', () => {
   })
 
   it('disables SOFT_DELETE outside FULL_LOAD and the change reads', () => {
-    expect(deleteStrategyInvalidReason('SOFT_DELETE', 'INCREMENTAL', 'MERGE', C)).toMatch(/FULL_LOAD/)
+    expect(deleteStrategyInvalidReason('SOFT_DELETE', 'INCREMENTAL', 'MERGE', C)).toMatch(/Full load/)
     for (const read of ['FULL_LOAD', 'CDC', 'CHANGE_TRACKING'])
       expect(deleteStrategyInvalidReason('SOFT_DELETE', read, 'MERGE', C)).toBeNull()
   })
 
   it('disables SOFT_DELETE when the write mode is not MERGE', () => {
-    expect(deleteStrategyInvalidReason('SOFT_DELETE', 'FULL_LOAD', 'APPEND', C)).toMatch(/MERGE/)
+    expect(deleteStrategyInvalidReason('SOFT_DELETE', 'FULL_LOAD', 'APPEND', C)).toMatch(/Merge/)
   })
 })
 

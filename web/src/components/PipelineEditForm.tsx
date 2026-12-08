@@ -1,3 +1,4 @@
+import { behaviorName } from '../lib/behaviorTags'
 import { useEffect, useState } from 'react'
 import {
   api,
@@ -23,6 +24,14 @@ import {
   readOptionProblem,
   shownReadOptions,
 } from '../wizard/readOptions'
+import { TargetOptionField } from '../wizard/TargetFields'
+import {
+  changedTargetOptions,
+  editableTargetSchema,
+  shownTargetOptions,
+  targetOptionFields,
+  type TargetOptions,
+} from '../lib/targetOptions'
 import RouteLabel from './RouteLabel'
 import { writesToText } from '../lib/target'
 import ScheduleFields, { RetryFields, RunTimeoutField } from './ScheduleFields'
@@ -109,6 +118,8 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   const [retryDelaySeconds, setRetryDelaySeconds] = useState(pipeline.retry_delay_seconds)
   // The read settings the user changed, of those an existing pipeline may change (x-editable).
   const [readOptionsEdit, setReadOptionsEdit] = useState<ReadOptions>({})
+  // The destination's choices the user changed, of those an existing pipeline may change.
+  const [targetOptionsEdit, setTargetOptionsEdit] = useState<TargetOptions>({})
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -196,6 +207,13 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   // A pipeline saved with no read settings (through the API) still has the ones it may change.
   const readSchema = sourceConnector?.read_schema ?? undefined
   const editableRead = readSchema ? editableReadSchema(readSchema) : null
+  // The destination's choices an existing pipeline may change (SQL Server's lock): as saved, a
+  // pipeline made before a choice existed showing its default, which is what its runs use.
+  const targetSchema = editableTargetSchema(destConnector?.target_schema)
+  const editableTarget = targetOptionFields(targetSchema)
+  const savedTarget = pipeline.target_config ?? {}
+  const targetValues = shownTargetOptions(targetSchema, { ...savedTarget, ...targetOptionsEdit })
+  const targetChanged = changedTargetOptions(destConnector?.target_schema, savedTarget, targetOptionsEdit)
   const readValues = readSchema
     ? shownReadOptions(readSchema, { ...savedReadOptions, ...readOptionsEdit })
     : {}
@@ -209,19 +227,20 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
     // has loaded, or if it failed to. A pick made before it arrived could otherwise be saved.
     if (!schemaKnown && rs !== pipeline.read_strategy)
       return canReadColumns ? "the table's schema hasn't loaded" : "your role can't read this table"
-    if (supportedRead.length && !supportedRead.includes(rs)) return `source doesn't support ${rs}`
+    if (supportedRead.length && !supportedRead.includes(rs))
+      return `source doesn't support ${behaviorName(rs)}`
     if (rs === 'CDC' && noCdc) return 'this table has no change feed to read'
     if (CHANGE_READS.includes(rs) && keyKind !== null) return CHANGE_READ_NEEDS_KEY
     return rs === 'INCREMENTAL' && noIncremental ? "this table can't be read incrementally" : null
   }
   const writeReason = (m: string) => {
     if (destConnector && !destConnector.supported_write_modes?.includes(m))
-      return `destination doesn't support ${m}`
+      return `destination doesn't support ${behaviorName(m)}`
     return options ? writeModeInvalidReason(m, readStrategy, options.constraints) : null
   }
   const deleteReason = (d: string) => {
     if (destConnector && !destConnector.supported_delete_strategies?.includes(d))
-      return `destination doesn't support ${d}`
+      return `destination doesn't support ${behaviorName(d)}`
     const noDeletes = noDeletesReason(d, readStrategy, sourceConnector)
     if (noDeletes) return noDeletes
     return options ? deleteStrategyInvalidReason(d, readStrategy, writeMode, options.constraints) : null
@@ -369,6 +388,7 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
     setBusy(true)
     try {
       await api.updatePipeline(pipeline.id, {
+        ...(targetChanged && { target_config: targetChanged }),
         name: name.trim(),
         description: description.trim() ? description : null,
         read_strategy: readStrategy,
@@ -447,6 +467,16 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
           onChange={(key, value) => setReadOptionsEdit((edits) => ({ ...edits, [key]: value }))}
         />
       )}
+
+      {editableTarget.map(([key, prop]) => (
+        <TargetOptionField
+          key={key}
+          name={key}
+          prop={prop}
+          value={targetValues[key]}
+          onChange={(value) => setTargetOptionsEdit((edits) => ({ ...edits, [key]: value }))}
+        />
+      ))}
 
       {error && <ErrorText>{error}</ErrorText>}
 
@@ -538,8 +568,8 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
           )}
           {unfilled && (
             <p className="muted small" role="status">
-              The rows already copied stay without {copiedAgain.join(', ')}: only a MERGE fills a row it
-              already has.
+              The rows already copied stay without {copiedAgain.join(', ')}: only Merge fills a row it already
+              has.
             </p>
           )}
           {offerRefill && (

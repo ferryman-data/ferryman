@@ -1,3 +1,4 @@
+import { behaviorName } from '../lib/behaviorTags'
 import { useEffect } from 'react'
 import type { CatalogOptions, ConnectorCatalogEntry } from '../api/client'
 import { CHANGE_READ_NEEDS_KEY } from '../lib/key'
@@ -25,7 +26,7 @@ export function noRowCapOf(source: ConnectorCatalogEntry | undefined): string | 
 }
 
 export function readReasonOf(supported: string[], limits: TableLimits, strategy: string): string | null {
-  if (!supported.includes(strategy)) return `source doesn't support ${strategy}`
+  if (!supported.includes(strategy)) return `source doesn't support ${behaviorName(strategy)}`
   if (strategy === 'CDC' && limits.noCdc) return 'this table has no change feed to read'
   if (CHANGE_READS.includes(strategy) && limits.unverifiedKey) return CHANGE_READ_NEEDS_KEY
   return strategy === 'INCREMENTAL' && limits.noIncremental ? "this table can't be read incrementally" : null
@@ -37,7 +38,8 @@ export function writeReasonOf(
   readStrategy: string,
   mode: string,
 ): string | null {
-  if (dest && !dest.supported_write_modes?.includes(mode)) return `destination doesn't support ${mode}`
+  if (dest && !dest.supported_write_modes?.includes(mode))
+    return `destination doesn't support ${behaviorName(mode)}`
   return options ? writeModeInvalidReason(mode, readStrategy, options.constraints) : null
 }
 
@@ -50,7 +52,7 @@ export function deleteReasonOf(
   source: ConnectorCatalogEntry | undefined,
 ): string | null {
   if (dest && !dest.supported_delete_strategies?.includes(strategy))
-    return `destination doesn't support ${strategy}`
+    return `destination doesn't support ${behaviorName(strategy)}`
   const noDeletes = noDeletesReason(strategy, readStrategy, source)
   if (noDeletes) return noDeletes
   return options ? deleteStrategyInvalidReason(strategy, readStrategy, writeMode, options.constraints) : null

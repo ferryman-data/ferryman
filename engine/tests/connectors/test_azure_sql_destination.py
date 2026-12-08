@@ -1056,6 +1056,129 @@ def test_a_change_batch_that_truncates_looks_nothing_up(cfg, monkeypatch):
     assert _users(cfg) == [(60, "after")]
 
 
+def _writes(ran, cfg):
+    # The statements that write the final table, each with whether it locks the whole of it.
+    final = f"[{cfg['schema']}].[users]"
+    verbs = ("UPDATE f ", f"INSERT INTO {final}", "DELETE f ")
+    return [(sql.split(" ", 1)[0], "TABLOCK" in sql) for sql in ran if sql.startswith(verbs)]
+
+
+def _table_locks(cfg, monkeypatch):
+    # The locks on the final table each time its write commits, seen from another session.
+    held = []
+
+    def modes(table):
+        found = _sql(
+            cfg,
+            "SELECT request_mode FROM sys.dm_tran_locks WHERE resource_type = 'OBJECT' "
+            "AND resource_database_id = DB_ID() AND resource_associated_entity_id = ?",
+            table,
+        )
+        return sorted(mode for (mode,) in found)
+
+    class Watched:
+        def __init__(self, conn, table):
+            self._conn = conn
+            self._table = table
+
+        def __getattr__(self, name):
+            return getattr(self._conn, name)
+
+        def commit(self):
+            held.append(modes(self._table))
+            return self._conn.commit()
+
+    def seen(write):
+        def writing(self, *args, **kwargs):
+            conn = self._conn
+            # Read before the write: OBJECT_ID waits for a truncate's lock on the table's schema.
+            ((table,),) = _sql(cfg, "SELECT OBJECT_ID('{s}.users')")
+            self._conn = Watched(conn, table)
+            try:
+                return write(self, *args, **kwargs)
+            finally:
+                self._conn = conn
+
+        return writing
+
+    monkeypatch.setattr(AzureSqlDestination, "merge_to_final", seen(AzureSqlDestination.merge_to_final))
+    monkeypatch.setattr(AzureSqlDestination, "apply_changes", seen(AzureSqlDestination.apply_changes))
+    return held
+
+
+def test_a_write_locks_rows_unless_its_pipeline_chose_the_table(cfg, monkeypatch):
+    ran = _recorded(monkeypatch)
+    held = _table_locks(cfg, monkeypatch)
+    _load(cfg, _fifty())
+    _load(cfg, [_rec({"id": 50, "name": "changed"}), _rec({"id": 51, "name": "new"})])
+    assert not any(locked for _, locked in _writes(ran, cfg))
+    assert held[-1] == ["IX"]
+
+
+@pytest.mark.parametrize(
+    "write_mode, delete, verbs",
+    [
+        (WriteMode.MERGE, DeleteStrategy.IGNORE, ["UPDATE", "INSERT"]),
+        (WriteMode.MERGE, DeleteStrategy.HARD_DELETE, ["UPDATE", "INSERT", "DELETE"]),
+        (WriteMode.MERGE, DeleteStrategy.SOFT_DELETE, ["UPDATE", "INSERT", "UPDATE"]),
+        (WriteMode.APPEND, DeleteStrategy.IGNORE, ["INSERT"]),
+        (WriteMode.REPLACE, DeleteStrategy.IGNORE, ["INSERT"]),
+    ],
+)
+def test_a_pipeline_that_locks_the_table_locks_it_in_every_statement_of_a_merge(
+    cfg, monkeypatch, write_mode, delete, verbs
+):
+    _load(cfg, _fifty())
+    made_with(
+        monkeypatch, AzureSqlDestination, curated_columns=frozenset({"_deleted_at"}), target_options={"lock": "table"}
+    )
+    ran = _recorded(monkeypatch)
+    held = _table_locks(cfg, monkeypatch)
+    rows = [_rec({"id": 50, "name": "changed"}), _rec({"id": 51, "name": "new"})]
+    result, _ = _load(cfg, rows, write_mode=write_mode, delete=delete)
+    assert _writes(ran, cfg) == [(verb, True) for verb in verbs]
+    # One lock on the whole table, held to the commit, and the lookup by the key kept with it. A
+    # replace's truncate already holds the table's schema, which is all SQL Server then lists.
+    assert ("Sch-M" if write_mode == WriteMode.REPLACE else "X") in held[-1]
+    if write_mode == WriteMode.MERGE:
+        assert "WITH (FORCESEEK, TABLOCK)" in next(sql for sql in ran if sql.startswith("UPDATE f "))
+        assert (result.records_inserted, result.records_updated) == (1, 1)
+    live = _sql(cfg, "SELECT id, name FROM {s}.users WHERE _deleted_at IS NULL ORDER BY id")
+    # An append inserts only the key the table lacks.
+    assert live[-2:] == [(50, "n50" if write_mode == WriteMode.APPEND else "changed"), (51, "new")]
+
+
+@pytest.mark.parametrize(
+    "delete, verbs",
+    [
+        (DeleteStrategy.HARD_DELETE, ["DELETE", "UPDATE", "INSERT"]),
+        (DeleteStrategy.SOFT_DELETE, ["UPDATE", "UPDATE", "INSERT"]),
+        (DeleteStrategy.IGNORE, ["UPDATE", "INSERT"]),
+    ],
+)
+def test_a_pipeline_that_locks_the_table_locks_it_in_every_statement_of_a_change_batch(cfg, monkeypatch, delete, verbs):
+    _load(cfg, _fifty())
+    made_with(
+        monkeypatch, AzureSqlDestination, curated_columns=frozenset({"_deleted_at"}), target_options={"lock": "table"}
+    )
+    ran = _recorded(monkeypatch)
+    held = _table_locks(cfg, monkeypatch)
+    result = _apply(
+        cfg,
+        [
+            _rec({"id": 50, "name": "changed"}, Operation.UPDATE),
+            _rec({"id": 51, "name": "new"}, Operation.INSERT),
+            _rec({"id": 49}, Operation.DELETE),
+        ],
+        delete=delete,
+    )
+    assert _writes(ran, cfg) == [(verb, True) for verb in verbs]
+    assert "X" in held[-1]
+    assert (result.records_inserted, result.records_updated) == (1, 1)
+    live = _sql(cfg, "SELECT id, name FROM {s}.users WHERE _deleted_at IS NULL AND id >= 49 ORDER BY id")
+    assert live[-2:] == [(50, "changed"), (51, "new")]
+
+
 def test_merge_writes_nothing_for_a_row_read_again_unchanged(cfg):
     # A run reads at its watermark again, so its last row comes back every time: it was
     # rewritten, and counted updated, whether or not anything in it had changed.

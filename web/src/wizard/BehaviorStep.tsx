@@ -1,3 +1,4 @@
+import { behaviorName } from '../lib/behaviorTags'
 import { useEffect, useId, useState } from 'react'
 import type { CatalogOptions } from '../api/client'
 import Notice from '../components/Notice'
@@ -115,7 +116,7 @@ function OptionCard({
     <label className={selected === opt.value ? 'option-card on' : 'option-card'}>
       <input type="radio" name={group} checked={selected === opt.value} onChange={() => onPick(opt.value)} />
       <span>
-        <span className="t mono">{opt.value}</span>
+        <span className="t">{behaviorName(opt.value)}</span>
         <span className="d">{opt.description}</span>
       </span>
     </label>
@@ -245,7 +246,7 @@ export default function BehaviorStep(p: Props) {
         onPick={p.onRead}
       />
       {CHANGE_READS.includes(p.readStrategy) && p.cdcPrerequisites && p.cdcPrerequisites.length > 0 && (
-        <Notice tone="warn" title={`${p.readStrategy} needs, on the source:`}>
+        <Notice tone="warn" title={`${behaviorName(p.readStrategy)} needs, on the source:`}>
           <ul className="notice-list">
             {p.cdcPrerequisites.map((item) => (
               <li key={item}>{item}</li>

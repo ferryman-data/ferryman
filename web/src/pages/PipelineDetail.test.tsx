@@ -173,8 +173,8 @@ describe('PipelineDetail', () => {
     stub()
     renderPage()
     await waitFor(() => expect(screen.getByText('Demo')).toBeInTheDocument())
-    expect(screen.getByText('FULL_LOAD')).toBeInTheDocument()
-    expect(screen.getByText('SOFT_DELETE')).toBeInTheDocument()
+    expect(screen.getByText('Full load')).toBeInTheDocument()
+    expect(screen.getByText('Soft delete')).toBeInTheDocument()
     // Each key column is its own tag rather than a joined string.
     const tags = [...document.querySelectorAll('.tag.accent')].map((t) => t.textContent)
     expect(tags).toEqual(['id', 'region'])
@@ -1032,7 +1032,7 @@ describe('PipelineDetail schema evolution', () => {
     stub({ pipeline: { ...pipeline, type_change: 'REBUILD', columns_not_in_source: ['legacy', 'old_code'] } })
     renderPage()
     await waitFor(() => expect(screen.getByText('Type changes')).toBeInTheDocument())
-    expect(screen.getByText('REBUILD')).toHaveClass('tag', 'tone-violet')
+    expect(screen.getByText('Rebuild')).toHaveClass('tag', 'tone-violet')
     expect(screen.getByRole('note')).toHaveTextContent(
       'No longer in the source: legacy, old_code. Kept in the destination, empty in new rows.',
     )
@@ -1054,7 +1054,7 @@ describe('PipelineDetail schema evolution', () => {
   it('says nothing about missing columns when there are none', async () => {
     stub({ pipeline: { ...pipeline, type_change: 'STOP', columns_not_in_source: [] } })
     renderPage()
-    await waitFor(() => expect(screen.getByText('STOP')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText('Stop')).toBeInTheDocument())
     expect(screen.queryByText(/No longer in the source/)).toBeNull()
   })
 })

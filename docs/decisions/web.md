@@ -1300,3 +1300,26 @@ The maintainer typed 1000000 into Documents per run and could not see it whole. 
 - They are `input.whole-number` now, 128px: room for 84px of text. One width for all of them, whatever each one's maximum, so the boxes listed together line up.
 - **Left as they are:** the other `input.short` boxes hold what fits (Retries after a failure, at most 10; a connection's Runs at once, at most 1000, 27.6px of text in the 28px there is), and Rows per run and a schedule's custom duration are as wide as their field.
 
+## Runs are filtered by rows and by seconds (2026-12-08)
+
+The run lists had taken `min_rows` and `min_seconds` since the throughput trend needed them (2026-12-05), with nothing on screen that set them. The maintainer asked for both as filters.
+
+- They are two number boxes in `RunFilters`, **Min rows** and **Min seconds**, after Status, so the Runs page and a pipeline's own runs both have them. Each is in the address (`min_rows`, `min_seconds`), as every filter is, and Clear filters clears them.
+- A floor is a whole number up to the API's largest (`MAX_RUN_FLOOR`, paired with `_MAX_FLOOR`). The box takes no keystroke that would make it anything else, and an address that holds anything else is read as no filter, as a page that is no number is the first: the list is never asked for something the API answers with a 422.
+- The list is asked on every keystroke, latest answer wins, as a name filter's is.
+- **What the floors mean is the API's:** rows are the rows a run extracted, and seconds run from a run's start to its end, so a run still going, or one that never started, has none and is left out while Min seconds is set. The guide says so. Not said on the page.
+- **Left out:** a maximum, a filter on rows written, and the same filters on a job's runs.
+
+## A destination's choice an existing pipeline may change is on the edit form (2026-12-08)
+
+SQL Server's lock is the first target setting marked `x-editable` (why: `engine-data.md`, the same date). The wizard needed nothing: it already draws every choice in a destination's `target_schema`. The edit form now draws the editable ones under the route, where a source's editable read settings are, through the one field both use (`TargetOptionField`, taken out of `TargetFields`). It sends `target_config` only with a choice the user changed, and a pipeline saved before the choice existed shows the default, which is what its runs use. The pipeline's page lists a target setting only when it is stored, as before: it asks for the connector catalog only for a pipeline that has such settings.
+
+
+## Read, write and delete strategies are shown in words (2026-12-08)
+
+Reverses "stay as their enum names — they are the technical vocabulary the wizard teaches" (UX-25, above). The maintainer saw `FULL_LOAD` and `MERGE` on the tags beside schedules that had been in words since 2026-11-26, and asked for the same.
+
+- One list, `lib/behaviorTags.ts:behaviorName`, beside the tones: Full load, Incremental, CDC, Change tracking; Append, Merge, Replace; Ignore, Soft delete, Hard delete; Stop, Rebuild. CDC is the name people know it by and stays. A value with no words is shown as it is.
+- It is used wherever one reaches the screen: the tags on the Pipelines list, a pipeline's page and the wizard's review, the option cards (no longer monospace, as a schedule's card is not), "Not offered here", and the sentences that name one (`matrix.ts`' and `behavior.ts`' reasons, the CDC notice, the cursor prompt). The Pipelines list sorts Read and Write by the words.
+- The catalog's description of Full load, which the cards show, says "Replace" too.
+- **Not changed:** the API's values and its refusals (`validation.py` names the enum, and a refusal is shown as sent), pipeline files, and the guide, which names the values a file and the API take and says once that the screen uses words.

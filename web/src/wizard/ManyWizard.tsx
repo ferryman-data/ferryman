@@ -342,7 +342,7 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
     if (read) return `Pick another read strategy: ${read}.`
     if (readStrategy === 'INCREMENTAL') {
       if (reading) return "Reading the tables' columns…"
-      if (!cursors.some((c) => c.column === cursorColumn)) return 'Pick a cursor column for INCREMENTAL.'
+      if (!cursors.some((c) => c.column === cursorColumn)) return 'Pick a cursor column for Incremental.'
       if (!noRowCap && rowCapInvalid)
         return `Rows per run takes a whole number from 1 to ${MAX_ROWS_PER_RUN.toLocaleString('en-US')}, or nothing.`
     }

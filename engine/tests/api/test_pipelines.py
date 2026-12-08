@@ -1851,6 +1851,82 @@ def test_a_target_cannot_be_changed_after_the_pipeline_exists(client, user):
     assert (after["name"], after["target_config"]) == (made["name"], {"namespace": "sales"})
 
 
+def _sql_server(client):
+    cfg = {"server": "h", "database": "dw", "user": "u", "password": "p"}
+    return client.post(
+        "/connections", json={"name": "mssql", "roles": ["destination"], "connector": "azuresql", "config": cfg}
+    ).json()["id"]
+
+
+def test_a_target_setting_marked_editable_changes_with_an_edit(client, user):
+    # SQL Server's lock decides neither where the pipeline writes nor a name.
+    login(client, user)
+    s, _ = _connections(client)
+    made = client.post("/pipelines", json=_payload(s, _sql_server(client), target_config={"table": "t"})).json()
+    assert made["target_config"] == {"lock": "automatic", "table": "t"}
+
+    r = client.patch(f"/pipelines/{made['id']}", json={"target_config": {"lock": "table"}})
+
+    assert r.status_code == 200, r.text
+    assert r.json()["target_config"] == {"lock": "table", "table": "t"}
+    assert client.get(f"/pipelines/{made['id']}").json()["target_config"] == {"lock": "table", "table": "t"}
+
+
+def test_an_editable_target_setting_is_given_to_a_pipeline_made_before_it(client, user, api_engine):
+    from sqlalchemy.orm import Session
+
+    from ferryman.db.models.pipeline import Pipeline
+
+    login(client, user)
+    s, _ = _connections(client)
+    made = client.post("/pipelines", json=_payload(s, _sql_server(client), target_config={"table": "t"})).json()
+    with Session(api_engine) as session:
+        session.get(Pipeline, uuid.UUID(made["id"])).target_config = {"table": "t"}
+        session.commit()
+
+    r = client.patch(f"/pipelines/{made['id']}", json={"target_config": {"table": "t", "lock": "table"}})
+
+    assert r.status_code == 200, r.text
+    assert r.json()["target_config"] == {"table": "t", "lock": "table"}
+
+
+def test_an_edit_of_an_editable_target_setting_still_cannot_move_the_target(client, user):
+    login(client, user)
+    s, _ = _connections(client)
+    made = client.post("/pipelines", json=_payload(s, _sql_server(client), target_config={"table": "t"})).json()
+
+    r = client.patch(f"/pipelines/{made['id']}", json={"target_config": {"table": "other", "lock": "table"}})
+
+    assert r.status_code == 400
+    assert r.json()["detail"] == "The target of an existing pipeline cannot be changed"
+    assert client.get(f"/pipelines/{made['id']}").json()["target_config"] == made["target_config"]
+
+
+def test_an_editable_target_setting_takes_only_a_value_its_destination_offers(client, user):
+    login(client, user)
+    s, _ = _connections(client)
+    made = client.post("/pipelines", json=_payload(s, _sql_server(client), target_config={"table": "t"})).json()
+
+    r = client.patch(f"/pipelines/{made['id']}", json={"target_config": {"lock": "rows"}})
+
+    assert r.status_code == 400
+    assert "target invalid" in r.json()["detail"]
+    assert client.get(f"/pipelines/{made['id']}").json()["target_config"] == made["target_config"]
+
+
+def test_an_editable_target_setting_changes_while_a_run_is_in_progress(client, user):
+    # Like the schedule: the run under way keeps the destination it was made with.
+    login(client, user)
+    s, _ = _connections(client)
+    made = client.post("/pipelines", json=_payload(s, _sql_server(client), target_config={"table": "t"})).json()
+    assert client.post(f"/pipelines/{made['id']}/runs").status_code == 201
+
+    r = client.patch(f"/pipelines/{made['id']}", json={"target_config": {"lock": "table"}})
+
+    assert r.status_code == 200, r.text
+    assert r.json()["target_config"]["lock"] == "table"
+
+
 # #512: PipelineUpdate didn't declare the route, pydantic dropped it, and the edit answered 200
 # having changed nothing, where the same attempt through read_config.namespace was refused.
 @pytest.mark.parametrize(

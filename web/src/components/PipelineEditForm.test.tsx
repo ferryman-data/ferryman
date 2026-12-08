@@ -148,8 +148,8 @@ describe('PipelineEditForm', () => {
     renderForm(pipeline())
     // The fixture is INCREMENTAL and REPLACE requires FULL_LOAD, so it is not offered at
     // all — the form shows only what is available rather than disabling with a reason.
-    await waitFor(() => expect(screen.getByText('MERGE')).toBeTruthy())
-    expect(screen.queryByText('REPLACE')).toBeNull()
+    await waitFor(() => expect(screen.getByText('Merge')).toBeTruthy())
+    expect(screen.queryByText('Replace')).toBeNull()
   })
 
   it('deselects a saved primary key the table no longer has and blocks Save until a new one is picked', async () => {
@@ -278,7 +278,7 @@ describe('PipelineEditForm', () => {
 
     schema.mockResolvedValue(schemaOf({ columns: { id: 'integer' }, cdc: false }))
     renderForm(pipeline({ read_strategy: 'FULL_LOAD', read_config: null }))
-    await waitFor(() => expect(screen.getByRole('radio', { name: /^FULL_LOAD/ })).toBeTruthy())
+    await waitFor(() => expect(screen.getByRole('radio', { name: /^Full load/ })).toBeTruthy())
     await waitFor(() => expect(screen.queryByRole('radio', { name: /^CDC/ })).toBeNull())
   })
 
@@ -293,7 +293,7 @@ describe('PipelineEditForm', () => {
     let answer: (v: unknown) => void = () => {}
     vi.spyOn(api, 'streamSchema').mockImplementation(() => new Promise((r) => (answer = r)) as never)
     const { unmount } = renderForm(pipeline({ read_strategy: 'FULL_LOAD', read_config: null }))
-    expect(await screen.findByRole('radio', { name: /^FULL_LOAD/ })).toBeChecked()
+    expect(await screen.findByRole('radio', { name: /^Full load/ })).toBeChecked()
     expect(screen.queryByRole('radio', { name: /^CDC/ })).toBeNull()
 
     await act(async () => answer(schemaOf({ columns: { id: 'integer' } })))
@@ -338,9 +338,9 @@ describe('PipelineEditForm', () => {
         read_strategies: [...options.read_strategies, { value: 'CDC', description: 'the change feed' }],
       })
       renderForm(pipeline())
-      expect(await screen.findByRole('radio', { name: /^INCREMENTAL/ })).toBeChecked()
+      expect(await screen.findByRole('radio', { name: /^Incremental/ })).toBeChecked()
       expect(screen.queryByRole('radio', { name: /^CDC/ })).toBeNull()
-      expect(screen.queryByRole('radio', { name: /^FULL_LOAD/ })).toBeNull()
+      expect(screen.queryByRole('radio', { name: /^Full load/ })).toBeNull()
     })
 
     it('saves a change to the rest with the key and cursor as they were', async () => {
@@ -418,6 +418,54 @@ describe('PipelineEditForm', () => {
       options: { file_discovery: 'change_feed' },
     })
     expect(api.streamSchema).toHaveBeenCalledTimes(1)
+  })
+
+  // SQL Server's lock: a destination's choice an existing pipeline may change.
+  it("offers the destination's editable choice, and sends it only when it changed", async () => {
+    stubCatalog()
+    vi.spyOn(api, 'catalogConnectors').mockResolvedValue([
+      {
+        name: 'postgres',
+        display_name: 'PostgreSQL',
+        role: 'destination',
+        config_schema: {},
+        supported_write_modes: ['APPEND', 'MERGE', 'REPLACE'],
+        supported_delete_strategies: ['IGNORE', 'HARD_DELETE', 'SOFT_DELETE'],
+        target_schema: {
+          properties: {
+            table: { type: 'string', title: 'Table' },
+            names: { type: 'string', title: 'Names', enum: ['a', 'b'], default: 'a' },
+            lock: {
+              type: 'string',
+              title: 'Lock',
+              enum: ['automatic', 'table'],
+              default: 'automatic',
+              'x-enum-titles': { automatic: 'Automatic', table: 'Whole table' },
+              'x-editable': true,
+              description: 'What each write locks.',
+            },
+          },
+        },
+      },
+    ])
+    const update = vi.spyOn(api, 'updatePipeline').mockResolvedValue(pipeline())
+    // A pipeline saved before the choice existed shows the default, which its runs use.
+    renderForm(pipeline({ target_config: { table: 'orders_copy' } }))
+    expect(await screen.findByRole('radio', { name: 'Automatic' })).toBeChecked()
+    expect(screen.getByText('What each write locks.')).toBeInTheDocument()
+    // A choice fixed once the pipeline exists is not offered.
+    expect(screen.queryByRole('group', { name: 'Names' })).toBeNull()
+    const save = screen.getByText('Save changes') as HTMLButtonElement
+    await waitFor(() => expect(save.disabled).toBe(false))
+
+    fireEvent.click(save)
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1))
+    expect(update.mock.calls[0][1]).not.toHaveProperty('target_config')
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Whole table' }))
+    fireEvent.click(save)
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(2))
+    expect(update.mock.calls[1][1].target_config).toEqual({ lock: 'table' })
   })
 
   // Cosmos DB's documents per request: a number an existing pipeline may change.
@@ -664,7 +712,7 @@ describe('PipelineEditForm', () => {
       await waitFor(() => expect(update).toHaveBeenCalledTimes(1))
       expect(update.mock.calls[0][1]).toMatchObject({ max_rows_per_run: 250000 })
 
-      fireEvent.click(screen.getByRole('radio', { name: /FULL_LOAD/ }))
+      fireEvent.click(screen.getByRole('radio', { name: /Full load/ }))
       expect(screen.queryByRole('spinbutton', { name: 'Rows per run' })).toBeNull()
       fireEvent.click(screen.getByRole('button', { name: /save changes/i }))
       await waitFor(() => expect(update).toHaveBeenCalledTimes(2))
@@ -935,7 +983,7 @@ describe('PipelineEditForm type changes', () => {
     stubCatalog()
     const update = vi.spyOn(api, 'updatePipeline').mockResolvedValue(pipeline())
     renderForm(pipeline({ type_change: 'STOP' }))
-    const rebuild = await screen.findByText('REBUILD')
+    const rebuild = await screen.findByText('Rebuild')
     fireEvent.click(rebuild)
     const save = screen.getByText('Save changes') as HTMLButtonElement
     await waitFor(() => expect(save.disabled).toBe(false))

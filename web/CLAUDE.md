@@ -60,6 +60,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
   - A filtered-to-nothing result offers to clear the filters.
   - Every list's empty or filtered-to-nothing row is `components/EmptyRow`.
   - An empty Pipelines list asks, of someone with `connections:view`, whether a source and a destination exist; without both it says so, offers New connection, and blocks New pipeline with that reason. It asks nothing when the list has rows, and asks again on Refresh while the list is empty.
+  - A list of runs is narrowed by `components/RunFilters`, on the Runs page and a pipeline's page alike: pipeline, status, and the floors Min rows and Min seconds (`min_rows`, `min_seconds` in the address), each a whole number the API takes (`lib/runs.ts:runFloor`, `MAX_RUN_FLOOR`). Anything else in the address is no filter, and the box takes no keystroke that would make one. A new way to narrow runs goes there, for both pages.
   - A paged list's filters and paging live in the address (`lib/listParams.ts:useListParams`: `page`, `size`, and the page's own filter keys), never in state: Back returns to the filtered page, and the view can be bookmarked. A default is never written, a change replaces the history entry, and a filter change goes back to the first page in the same `set`.
 - **Loading:** content that hasn't answered yet is a skeleton, never a line of "Loading…": `SkeletonRows` in a table, `SkeletonBlock` for a page (`PageState`), a pane, a tree's level or a chart. Each carries its words visually hidden. A control whose choices are being fetched says so in itself: `Select`'s `loading` text, with a spinner and a line running along its bottom edge, disabled until they arrive, and only while it has no value to show. A metric card (`components/MetricCell`) that hasn't answered is bars for its figure and note, with the same line along its bottom edge, after `--dur-wait`; one that failed is "—" and "not loaded", never a bar that waits. A pipeline's page loads in its own shape (`components/PipelineDetailSkeleton`, its share and chart cards included): when its card, header or charts change, change the skeleton with it. An edit page loads in its form's (`components/FormSkeleton` through `PageState`'s `loading`: the form's own classes, its fields as bars, the role form's permission groups): when a form's layout changes, change its skeleton's classes and counts with it.
 - The record totals (`components/RecordTotals`) before any run has succeeded are dashes, with "no successful run yet" said once: never zeros, which read as a count.
@@ -77,7 +78,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
 - **Contracts:**
   - The wizard's option matrix is `wizard/matrix.ts`, tested against `wizard/matrix.contract.json`.
   - Permissions are read through `auth/permissions.ts` (`canDo`, `useCan`), tested against `auth/permissions.contract.json`.
-  - A destination's naming rule (Snowflake's upper snake case) is `lib/names.ts`, tested against `lib/names.contract.json`; `lib/targetOptions.ts` reads a destination's other target settings (`x-names`) and names the default table by it.
+  - A destination's naming rule (Snowflake's upper snake case) is `lib/names.ts`, tested against `lib/names.contract.json`; `lib/targetOptions.ts` reads a destination's other target settings (`x-names`) and names the default table by it. Each is a choice (`wizard/TargetFields`' `TargetOptionField`), fixed once the pipeline exists unless marked `x-editable` (SQL Server's lock): the edit form offers those (`editableTargetSchema`) and sends only one the user changed (`changedTargetOptions`), and a pipeline saved before a choice existed shows its default.
   - Regenerate all three from the engine; never edit them by hand.
 - **Permissions in the UI:**
   - Hide what the user can't do. The API is the boundary.
@@ -170,7 +171,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
   - Schedule types are shown in words (`lib/schedule.ts:scheduleTypeName`: Freshness SLA, Fixed interval, At set times, Manual), as `scheduleText` says them in the lists. A `TIME_OF_DAY` schedule's times are shown as set, 24-hour and in the schedule's own zone, never the viewer's; a list names the first two and counts the rest, a pipeline's page and the review name every one and the zone (`whole`).
   - Run statuses and roles are shown in words (`statusLabel`, `ROLES`), and so are a connection's roles (Source, Destination), each a tag in its kind's hue.
   - The tenant is "organization" on screen (`/me`'s `tenant_name`); never show the word "tenant".
-  - Read, write and delete strategies keep their enum names, with a tone per value (`lib/behaviorTags.ts`).
+  - Read, write and delete strategies and the type-change policy are shown in words (`lib/behaviorTags.ts:behaviorName`: Full load, Change tracking, Soft delete), with a tone per value (`behaviorTagClass`), on a tag, an option card and in a sentence that names one; `CDC` stays as it is. Never the enum's name on screen.
 
 ## Structure and accessibility
 

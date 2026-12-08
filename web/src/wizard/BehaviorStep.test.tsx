@@ -80,14 +80,14 @@ describe('BehaviorStep lineage columns', () => {
 describe('BehaviorStep option filtering', () => {
   it('offers every option when nothing is disallowed', () => {
     setup()
-    expect(offered('read')).toEqual(['FULL_LOAD', 'INCREMENTAL'])
-    expect(offered('write')).toEqual(['APPEND', 'MERGE'])
-    expect(offered('delete')).toEqual(['HARD_DELETE', 'IGNORE'])
+    expect(offered('read')).toEqual(['Full load', 'Incremental'])
+    expect(offered('write')).toEqual(['Append', 'Merge'])
+    expect(offered('delete')).toEqual(['Hard delete', 'Ignore'])
   })
 
   it('omits an option whose reason function returns a string', () => {
     setup({ writeReason: (v: string) => (v === 'APPEND' ? 'nope' : null) })
-    expect(offered('write')).toEqual(['MERGE'])
+    expect(offered('write')).toEqual(['Merge'])
   })
 
   it('never renders a disabled card — invalid options are absent, not grayed', () => {
@@ -107,9 +107,9 @@ describe('BehaviorStep interaction', () => {
   it('marks the selected option and reports a change', () => {
     const p = setup()
     const merge = document.querySelector<HTMLInputElement>('.option-card input[name=write]:checked')
-    expect(merge?.closest('label')?.querySelector('.t')?.textContent).toBe('MERGE')
+    expect(merge?.closest('label')?.querySelector('.t')?.textContent).toBe('Merge')
 
-    fireEvent.click(screen.getByText('APPEND'))
+    fireEvent.click(screen.getByText('Append'))
     expect(p.onWrite).toHaveBeenCalledWith('APPEND')
   })
 
@@ -154,7 +154,7 @@ describe('BehaviorStep interaction', () => {
     const cdcPrerequisites = ['Change tracking on for the database: ALTER DATABASE [database] …']
     setup({ readStrategy: 'CHANGE_TRACKING', cdcPrerequisites })
     const note = screen.getByRole('note')
-    expect(note).toHaveTextContent('CHANGE_TRACKING needs, on the source:')
+    expect(note).toHaveTextContent('Change tracking needs, on the source:')
     expect([...note.querySelectorAll('li')].map((l) => l.textContent)).toEqual(cdcPrerequisites)
   })
 
@@ -168,8 +168,8 @@ describe('BehaviorStep type changes', () => {
   it('offers both type-change policies under their own heading and reports the pick', () => {
     const props = setup()
     expect(screen.getByText("If a column's type changes")).toBeInTheDocument()
-    expect(offered('type-change')).toEqual(['STOP', 'REBUILD'])
-    fireEvent.click(screen.getByText('REBUILD'))
+    expect(offered('type-change')).toEqual(['Stop', 'Rebuild'])
+    fireEvent.click(screen.getByText('Rebuild'))
     expect(props.onTypeChange).toHaveBeenCalledWith('REBUILD')
   })
 })
@@ -239,29 +239,29 @@ describe('BehaviorStep groups', () => {
     // Hidden options are the rule; that they are hidden, and why, was said nowhere (#311).
     setup({
       readReason: (v) => (v === 'INCREMENTAL' ? "this table can't be read incrementally" : null),
-      writeReason: (v) => (v === 'APPEND' ? "destination doesn't support APPEND" : null),
+      writeReason: (v) => (v === 'APPEND' ? "destination doesn't support Append" : null),
     })
     const read = screen.getByRole('group', { name: 'Read strategy' })
     // The option is named once; a reason that names it too is reworded.
-    expect(read).toHaveTextContent("Not offered here: INCREMENTAL: this table can't be read incrementally.")
+    expect(read).toHaveTextContent("Not offered here: Incremental: this table can't be read incrementally.")
     expect(screen.getByRole('group', { name: 'Write mode' })).toHaveTextContent(
-      "Not offered here: APPEND: the destination doesn't support it.",
+      "Not offered here: Append: the destination doesn't support it.",
     )
     expect(screen.getByRole('group', { name: 'Delete handling' })).not.toHaveTextContent('Not offered')
-    expect(offered('read')).toEqual(['FULL_LOAD'])
+    expect(offered('read')).toEqual(['Full load'])
   })
 })
 
 describe('withheldText', () => {
   it('names a hidden option once, whatever its reason says', () => {
-    expect(withheldText('REPLACE', 'REPLACE requires read strategy FULL_LOAD')).toBe(
-      'REPLACE needs read strategy FULL_LOAD.',
+    expect(withheldText('REPLACE', 'Replace requires read strategy Full load')).toBe(
+      'Replace needs read strategy Full load.',
     )
     expect(
-      withheldText('HARD_DELETE', 'HARD_DELETE requires read strategy FULL_LOAD or CDC or CHANGE_TRACKING'),
-    ).toBe('HARD_DELETE needs read strategy FULL_LOAD, CDC or CHANGE_TRACKING.')
-    expect(withheldText('CHANGE_TRACKING', "source doesn't support CHANGE_TRACKING")).toBe(
-      "CHANGE_TRACKING: the source doesn't support it.",
+      withheldText('HARD_DELETE', 'Hard delete requires read strategy Full load or CDC or Change tracking'),
+    ).toBe('Hard delete needs read strategy Full load, CDC or Change tracking.')
+    expect(withheldText('CHANGE_TRACKING', "source doesn't support Change tracking")).toBe(
+      "Change tracking: the source doesn't support it.",
     )
     expect(withheldText('CDC', 'this table has no change feed to read')).toBe(
       'CDC: this table has no change feed to read.',

@@ -73,7 +73,7 @@ Plan: 0 to create, 2 to update, 0 to replace, 0 to rename, 0 to change status; 1
 |---|---|
 | `create` | The files have it and the deployment does not. |
 | `update` | Both have it and a setting differs. The plan lists each setting, as it is now and as the file has it. |
-| `replace` | A pipeline whose connections, table, target or the fixed part of how it reads differ. You can't edit those, so the pipeline would be deleted and created again, and would start from the beginning. |
+| `replace` | A pipeline whose connections, table, target (but for a setting of it an edit may change, such as SQL Server's lock) or the fixed part of how it reads differ. You can't edit those, so the pipeline would be deleted and created again, and would start from the beginning. |
 | `rename` | Only its name differs. A document gives the old name with `previously: <old name>`, beside `name`. Without it, a new name is a new object and the old one is unmanaged. |
 | `status` | Only its status differs. A document with no `status` leaves the object's status as it is. |
 | `unmanaged` | The deployment has it and no file does. It is left alone. |

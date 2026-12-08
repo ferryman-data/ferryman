@@ -85,7 +85,7 @@ describe('readReasonOf', () => {
 describe('writeReasonOf', () => {
   it("says the destination doesn't support a mode", () => {
     const appendOnly = { ...dest, supported_write_modes: ['APPEND'] }
-    expect(writeReasonOf(appendOnly, options, 'FULL_LOAD', 'MERGE')).toBe("destination doesn't support MERGE")
+    expect(writeReasonOf(appendOnly, options, 'FULL_LOAD', 'MERGE')).toBe("destination doesn't support Merge")
   })
 
   it("gives the matrix's reason", () => {
@@ -104,7 +104,7 @@ describe('deleteReasonOf', () => {
   it("says the destination doesn't support a strategy", () => {
     const keepOnly = { ...dest, supported_delete_strategies: ['IGNORE'] }
     expect(deleteReasonOf(keepOnly, options, 'FULL_LOAD', 'MERGE', 'HARD_DELETE', undefined)).toBe(
-      "destination doesn't support HARD_DELETE",
+      "destination doesn't support Hard delete",
     )
   })
 

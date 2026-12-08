@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { TargetSchema } from '../api/client'
+import type { JsonSchemaProp, TargetSchema } from '../api/client'
 import Select from '../components/Select'
 import type { NameLimit } from '../lib/bytes'
 import { nameMisfit } from '../lib/targetName'
@@ -165,46 +165,14 @@ export default function TargetFields(p: Props) {
         const title = prop.title ?? key
         if (key === 'namespace') return p.namespaceLabel ? <div key={key}>{namespaceField(title)}</div> : null
         if (prop.enum && key in p.options) {
-          // A choice, as a read setting's is shown (ReadOptionFields): two or three as segments.
-          const helpId = `target-${key}-help`
           return (
-            <fieldset
+            <TargetOptionField
               key={key}
-              className="enum-field"
-              aria-label={title}
-              aria-describedby={prop.description ? helpId : undefined}
-            >
-              <legend>
-                <span className="field-name">{title}</span>
-              </legend>
-              {prop.enum.length <= SEGMENTED_MAX ? (
-                <Segmented
-                  name={`target-${key}`}
-                  value={p.options[key]}
-                  options={prop.enum.map((opt) => ({
-                    value: opt,
-                    label: prop['x-enum-titles']?.[opt] ?? opt,
-                  }))}
-                  onChange={(v) => p.onOption(key, v)}
-                />
-              ) : (
-                <div className="radio-row">
-                  {prop.enum.map((opt) => (
-                    <label key={opt} className="radio-inline">
-                      <input
-                        type="radio"
-                        name={`target-${key}`}
-                        value={opt}
-                        checked={p.options[key] === opt}
-                        onChange={() => p.onOption(key, opt)}
-                      />
-                      {prop['x-enum-titles']?.[opt] ?? opt}
-                    </label>
-                  ))}
-                </div>
-              )}
-              {prop.description && <FieldHelp id={helpId} text={prop.description} />}
-            </fieldset>
+              name={key}
+              prop={prop}
+              value={p.options[key]}
+              onChange={(v) => p.onOption(key, v)}
+            />
           )
         }
         if (key === 'table') {
@@ -242,5 +210,62 @@ export default function TargetFields(p: Props) {
         </p>
       )}
     </>
+  )
+}
+
+// One of a destination's choices beyond where it writes (Snowflake's names, SQL Server's lock),
+// shown as a read setting's choice is (ReadOptionFields): two or three as segments. The wizard's
+// target step and the edit form, for a choice an existing pipeline may change, both show it.
+export function TargetOptionField({
+  name,
+  prop,
+  value,
+  onChange,
+}: {
+  name: string
+  prop: JsonSchemaProp
+  value: string
+  onChange: (value: string) => void
+}) {
+  const title = prop.title ?? name
+  const choices = prop.enum ?? []
+  const helpId = `target-${name}-help`
+  return (
+    <fieldset
+      className="enum-field"
+      aria-label={title}
+      aria-describedby={prop.description ? helpId : undefined}
+    >
+      <legend>
+        <span className="field-name">{title}</span>
+      </legend>
+      {choices.length <= SEGMENTED_MAX ? (
+        <Segmented
+          name={`target-${name}`}
+          value={value}
+          options={choices.map((opt) => ({
+            value: opt,
+            label: prop['x-enum-titles']?.[opt] ?? opt,
+          }))}
+          onChange={onChange}
+        />
+      ) : (
+        <div className="radio-row">
+          {choices.map((opt) => (
+            <label key={opt} className="radio-inline">
+              <input
+                type="radio"
+                name={`target-${name}`}
+                value={opt}
+                checked={value === opt}
+                onChange={() => onChange(opt)}
+              />
+              {prop['x-enum-titles']?.[opt] ?? opt}
+            </label>
+          ))}
+        </div>
+      )}
+      {prop.description && <FieldHelp id={helpId} text={prop.description} />}
+    </fieldset>
   )
 }
