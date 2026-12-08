@@ -1300,3 +1300,12 @@ The maintainer typed 1000000 into Documents per run and could not see it whole. 
 - They are `input.whole-number` now, 128px: room for 84px of text. One width for all of them, whatever each one's maximum, so the boxes listed together line up.
 - **Left as they are:** the other `input.short` boxes hold what fits (Retries after a failure, at most 10; a connection's Runs at once, at most 1000, 27.6px of text in the 28px there is), and Rows per run and a schedule's custom duration are as wide as their field.
 
+## Runs are filtered by rows and by seconds (2026-12-08)
+
+The run lists had taken `min_rows` and `min_seconds` since the throughput trend needed them (2026-12-05), with nothing on screen that set them. The maintainer asked for both as filters.
+
+- They are two number boxes in `RunFilters`, **Min rows** and **Min seconds**, after Status, so the Runs page and a pipeline's own runs both have them. Each is in the address (`min_rows`, `min_seconds`), as every filter is, and Clear filters clears them.
+- A floor is a whole number up to the API's largest (`MAX_RUN_FLOOR`, paired with `_MAX_FLOOR`). The box takes no keystroke that would make it anything else, and an address that holds anything else is read as no filter, as a page that is no number is the first: the list is never asked for something the API answers with a 422.
+- The list is asked on every keystroke, latest answer wins, as a name filter's is.
+- **What the floors mean is the API's:** rows are the rows a run extracted, and seconds run from a run's start to its end, so a run still going, or one that never started, has none and is left out while Min seconds is set. The guide says so. Not said on the page.
+- **Left out:** a maximum, a filter on rows written, and the same filters on a job's runs.

@@ -1315,6 +1315,8 @@ export const api = {
     status?: string[]
     limit?: number
     offset?: number
+    minRows?: number
+    minSeconds?: number
   }) => {
     const q = new URLSearchParams()
     if (params?.pipeline_id) q.set('pipeline_id', params.pipeline_id)
@@ -1322,6 +1324,8 @@ export const api = {
     for (const s of params?.status ?? []) q.append('status', s)
     if (params?.limit) q.set('limit', String(params.limit))
     if (params?.offset) q.set('offset', String(params.offset))
+    if (params?.minRows !== undefined) q.set('min_rows', String(params.minRows))
+    if (params?.minSeconds !== undefined) q.set('min_seconds', String(params.minSeconds))
     const qs = q.toString()
     return request<RunPage>('GET', `/runs${qs ? `?${qs}` : ''}`)
   },

@@ -27,6 +27,7 @@ import RunFilters from '../components/RunFilters'
 import { useListParams } from '../lib/listParams'
 import {
   filterStatuses,
+  runFloor,
   isActive,
   pipelineStatusClass,
   relativeTime,
@@ -84,7 +85,10 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
   const status = url.get('status')
   // The run history unless the address asks for the charts, as a job's page keeps its view.
   const view = url.get('view') === 'charts' ? 'charts' : 'runs'
-  const asking = [page, pageSize, status].join('|')
+  // Only runs that extracted at least so many rows, and that took at least so many seconds.
+  const minRows = url.get('min_rows')
+  const minSeconds = url.get('min_seconds')
+  const asking = [page, pageSize, status, minRows, minSeconds].join('|')
   const [options, setOptions] = useState<CatalogOptions | null>(null)
   const [connections, setConnections] = useState<Connection[]>([])
   // The health line's own window: the last runs, whatever the table below is filtered to.
@@ -179,6 +183,8 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
         limit: pageSize,
         offset: (page - 1) * pageSize,
         status: filterStatuses(status),
+        minRows: runFloor(minRows),
+        minSeconds: runFloor(minSeconds),
       })
       .then((p) => {
         if (!isCurrent()) return
@@ -192,7 +198,7 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
       .finally(() => {
         if (isCurrent()) setAnswered(asking)
       })
-  }, [id, page, pageSize, status, asking, beginRequest, setErrorFor])
+  }, [id, page, pageSize, status, minRows, minSeconds, asking, beginRequest, setErrorFor])
 
   // Separate effects: paging or filtering refetches only the runs.
   useEffect(loadPipeline, [loadPipeline])
@@ -723,6 +729,10 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
           <RunFilters
             status={status}
             onStatus={(v) => url.set({ status: v, page: null })}
+            minRows={minRows}
+            onMinRows={(v) => url.set({ min_rows: v, page: null })}
+            minSeconds={minSeconds}
+            onMinSeconds={(v) => url.set({ min_seconds: v, page: null })}
             onRefresh={loadRuns}
           />
           <RunsTable
@@ -730,7 +740,11 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
             refreshing={runs !== null && answered !== asking}
             error={errors.runs ?? null}
             onCanceled={canOn('pipelines:operate') ? refresh : undefined}
-            onClearFilters={status ? () => url.set({ status: null, page: null }) : undefined}
+            onClearFilters={
+              status || minRows || minSeconds
+                ? () => url.set({ status: null, min_rows: null, min_seconds: null, page: null })
+                : undefined
+            }
           />
           <Pagination
             page={page}

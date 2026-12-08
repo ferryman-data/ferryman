@@ -291,7 +291,7 @@ See [known limits](./limits.md) for what a SQL step can't do.
 
 ## Runs
 
-**Runs** lists every run, newest first. You can filter it by pipeline and status: Running is a run under way at any stage, a queued one included, and Failed is one that stopped on an error of either kind. The filters and the page are in the address, so you can bookmark a filtered view or send it to someone, and Back returns to it.
+**Runs** lists every run, newest first. You can filter it by pipeline and status: Running is a run under way at any stage, a queued one included, and Failed is one that stopped on an error of either kind. **Min rows** keeps only the runs that extracted at least that many rows, and **Min seconds** only those that took at least that long from start to end, so a run that hasn't ended, or never started, is left out while it is set. A pipeline's own list of runs has the same filters. The filters and the page are in the address, so you can bookmark a filtered view or send it to someone, and Back returns to it.
 
 - A run in progress shows its stage and a live count of rows read.
 - A run that a job started names the job in the **Job** column, and its details say so too. Both link to the job run. A job run's page links back here, to that run's steps alone.

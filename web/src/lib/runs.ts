@@ -44,6 +44,17 @@ export const RUN_FILTERS: { value: string; label: string; statuses: string[] }[]
 export const filterStatuses = (value: string): string[] | undefined =>
   RUN_FILTERS.find((f) => f.value === value)?.statuses
 
+// The most a list of runs may be asked to leave out by rows or by seconds (the API's _MAX_FLOOR).
+export const MAX_RUN_FLOOR = 2 ** 31 - 1
+
+// A floor as the address holds it: a whole number the API takes, else none. Anything else in an
+// address typed or pasted is no filter, as a page that is no number is the first.
+export function runFloor(text: string): number | undefined {
+  if (!/^\d+$/.test(text)) return undefined
+  const floor = Number(text)
+  return floor <= MAX_RUN_FLOOR ? floor : undefined
+}
+
 export function isRetryable(status: string): boolean {
   return status === 'FAILED'
 }
