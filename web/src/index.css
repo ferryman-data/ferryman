@@ -1905,6 +1905,13 @@ table.grid td.last-run {
   align-self: flex-start;
   width: 72px;
 }
+/* A box for a whole number a source's read settings take (Documents per run) shows the largest
+   one whole: ten digits beside the stepper, where a short box cut a million. They are one width,
+   so those listed together line up. */
+.form .field input.whole-number {
+  align-self: flex-start;
+  width: 128px;
+}
 
 /* Disclosure control for an expandable table row: keyboard-reachable, looks like its content. */
 .row-toggle {
@@ -5486,6 +5493,20 @@ td.empty .empty-action {
     grid-template-rows: 0fr;
   }
 }
+/* A track of 0fr is still as tall as its panel's own padding and margin, and the cell around it
+   has padding too: they grow from nothing with it, so the rows below start from where they
+   stood and never jump to make room (#619). */
+@keyframes pad-in {
+  from {
+    padding-top: 0;
+    padding-bottom: 0;
+    margin-top: 0;
+    margin-bottom: 0;
+  }
+}
+td:has(> .row-open) {
+  animation: pad-in var(--dur-enter) var(--ease);
+}
 .row-open,
 .tree-open {
   display: grid;
@@ -5499,7 +5520,9 @@ td.empty .empty-action {
 .row-open > .row-detail {
   min-height: 0;
   overflow: clip;
-  animation: detail-in var(--dur-enter) var(--ease);
+  animation:
+    detail-in var(--dur-enter) var(--ease),
+    pad-in var(--dur-enter) var(--ease);
 }
 /* The Catalog's tree: an opened connection or namespace grows its list open the same way. The
    list is clipped only while it grows, so a row's shadow and focus ring are whole afterwards. */
@@ -5560,6 +5583,8 @@ td.empty .empty-action {
   to {
     padding-top: 0;
     padding-bottom: 0;
+    margin-top: 0;
+    margin-bottom: 0;
   }
 }
 .modal-backdrop.leaving {
@@ -5580,7 +5605,9 @@ td.empty .empty-action {
   animation: toast-out var(--dur-fast) var(--ease-slide-out) forwards;
 }
 /* An opened row, and an opened level of the Catalog's tree, close as they opened: the panel
-   shrinks shut while what it holds fades, and what is below moves up with it. */
+   shrinks shut while what it holds fades, and what is below moves up with it. A row's panel and
+   its cell give up their padding and margin as they shrink: left with them, the row stopped that
+   much short of shut, and the rows below jumped the rest when the picture was removed (#619). */
 tr.leaving > td {
   animation: pad-out var(--dur) var(--ease) forwards;
 }
@@ -5588,7 +5615,12 @@ tr.leaving .row-open,
 .tree-open.leaving {
   animation: row-out var(--dur) var(--ease) forwards;
 }
-tr.leaving .row-open > .row-detail,
+tr.leaving .row-open > .row-detail {
+  overflow: clip;
+  animation:
+    fade-out var(--dur) var(--ease) forwards,
+    pad-out var(--dur) var(--ease) forwards;
+}
 .tree-open.leaving > .tree {
   overflow: clip;
   animation: fade-out var(--dur) var(--ease) forwards;
