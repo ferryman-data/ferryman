@@ -1,3 +1,4 @@
+import { behaviorName } from '../lib/behaviorTags'
 import { useEffect, useState } from 'react'
 import {
   api,
@@ -226,19 +227,20 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
     // has loaded, or if it failed to. A pick made before it arrived could otherwise be saved.
     if (!schemaKnown && rs !== pipeline.read_strategy)
       return canReadColumns ? "the table's schema hasn't loaded" : "your role can't read this table"
-    if (supportedRead.length && !supportedRead.includes(rs)) return `source doesn't support ${rs}`
+    if (supportedRead.length && !supportedRead.includes(rs))
+      return `source doesn't support ${behaviorName(rs)}`
     if (rs === 'CDC' && noCdc) return 'this table has no change feed to read'
     if (CHANGE_READS.includes(rs) && keyKind !== null) return CHANGE_READ_NEEDS_KEY
     return rs === 'INCREMENTAL' && noIncremental ? "this table can't be read incrementally" : null
   }
   const writeReason = (m: string) => {
     if (destConnector && !destConnector.supported_write_modes?.includes(m))
-      return `destination doesn't support ${m}`
+      return `destination doesn't support ${behaviorName(m)}`
     return options ? writeModeInvalidReason(m, readStrategy, options.constraints) : null
   }
   const deleteReason = (d: string) => {
     if (destConnector && !destConnector.supported_delete_strategies?.includes(d))
-      return `destination doesn't support ${d}`
+      return `destination doesn't support ${behaviorName(d)}`
     const noDeletes = noDeletesReason(d, readStrategy, sourceConnector)
     if (noDeletes) return noDeletes
     return options ? deleteStrategyInvalidReason(d, readStrategy, writeMode, options.constraints) : null
@@ -566,8 +568,8 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
           )}
           {unfilled && (
             <p className="muted small" role="status">
-              The rows already copied stay without {copiedAgain.join(', ')}: only a MERGE fills a row it
-              already has.
+              The rows already copied stay without {copiedAgain.join(', ')}: only Merge fills a row it already
+              has.
             </p>
           )}
           {offerRefill && (

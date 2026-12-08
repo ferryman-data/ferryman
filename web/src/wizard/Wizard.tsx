@@ -862,7 +862,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
         readStrategy === 'INCREMENTAL' &&
         !(Object.hasOwn(columns, cursor) && cursorChoices.includes(cursor))
       )
-        return 'Pick a cursor column for INCREMENTAL.'
+        return 'Pick a cursor column for Incremental.'
       if (readStrategy === 'INCREMENTAL' && !noRowCap && rowCapInvalid)
         return `Rows per run takes a whole number from 1 to ${MAX_ROWS_PER_RUN.toLocaleString('en-US')}, or nothing.`
       const write = writeReason(writeMode)

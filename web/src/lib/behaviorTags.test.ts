@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { behaviorTagClass } from './behaviorTags'
+import { behaviorName, behaviorTagClass } from './behaviorTags'
 
 describe('behaviorTagClass', () => {
   it('gives every value of one setting its own look', () => {
@@ -30,5 +30,20 @@ describe('behaviorTagClass', () => {
   it('leaves an unknown value, or an inherited name, as a plain tag', () => {
     expect(behaviorTagClass('SOMETHING_NEW')).toBe('tag')
     expect(behaviorTagClass('constructor')).toBe('tag')
+  })
+})
+
+describe('behaviorName', () => {
+  it('says each value in words, as the screen does', () => {
+    expect(behaviorName('FULL_LOAD')).toBe('Full load')
+    expect(behaviorName('CHANGE_TRACKING')).toBe('Change tracking')
+    expect(behaviorName('CDC')).toBe('CDC')
+    expect(behaviorName('SOFT_DELETE')).toBe('Soft delete')
+    expect(behaviorName('REBUILD')).toBe('Rebuild')
+  })
+
+  it('shows a value it has no words for as it is', () => {
+    expect(behaviorName('SOMETHING_NEW')).toBe('SOMETHING_NEW')
+    expect(behaviorName('constructor')).toBe('constructor')
   })
 })

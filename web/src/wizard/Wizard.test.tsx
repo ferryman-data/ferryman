@@ -1,3 +1,4 @@
+import { behaviorName } from '../lib/behaviorTags'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { signInAs } from '../test/signIn'
@@ -200,7 +201,7 @@ function selected(group: string): string | undefined {
 
 function pick(group: string, value: string) {
   const el = [...document.querySelectorAll<HTMLInputElement>('.option-card input')].find(
-    (i) => i.name === group && i.closest('label')?.querySelector('.t')?.textContent === value,
+    (i) => i.name === group && i.closest('label')?.querySelector('.t')?.textContent === behaviorName(value),
   )
   fireEvent.click(el as HTMLElement)
 }
@@ -238,7 +239,7 @@ async function toBehaviorStep(sourceName = 'pg-src') {
 describe('Wizard behavior step — only available options are offered', () => {
   it('hides a read strategy the source does not support', async () => {
     await toBehaviorStep('sql-src')
-    await waitFor(() => expect(offered('read')).toEqual(['FULL_LOAD', 'INCREMENTAL']))
+    await waitFor(() => expect(offered('read')).toEqual(['Full load', 'Incremental']))
     expect(offered('read')).not.toContain('CDC')
   })
 
@@ -252,9 +253,9 @@ describe('Wizard behavior step — only available options are offered', () => {
     await waitFor(() => expect(offered('write').length).toBe(3))
 
     pick('read', 'INCREMENTAL')
-    await waitFor(() => expect(offered('write')).toEqual(['APPEND', 'MERGE']))
+    await waitFor(() => expect(offered('write')).toEqual(['Append', 'Merge']))
     // HARD_DELETE and SOFT_DELETE both need a complete snapshot.
-    expect(offered('delete')).toEqual(['IGNORE'])
+    expect(offered('delete')).toEqual(['Ignore'])
   })
 
   it('moves a selection that is no longer offered', async () => {
@@ -262,24 +263,24 @@ describe('Wizard behavior step — only available options are offered', () => {
     await waitFor(() => expect(offered('delete').length).toBe(3))
 
     pick('delete', 'HARD_DELETE')
-    await waitFor(() => expect(selected('delete')).toBe('HARD_DELETE'))
+    await waitFor(() => expect(selected('delete')).toBe('Hard delete'))
 
     pick('read', 'INCREMENTAL')
-    await waitFor(() => expect(selected('delete')).toBe('IGNORE'))
+    await waitFor(() => expect(selected('delete')).toBe('Ignore'))
   })
 
   it('retires SOFT_DELETE when the write mode leaves MERGE, without hiding write modes', async () => {
     await toBehaviorStep()
-    await waitFor(() => expect(offered('delete')).toContain('SOFT_DELETE'))
+    await waitFor(() => expect(offered('delete')).toContain('Soft delete'))
 
     pick('write', 'MERGE')
     pick('delete', 'SOFT_DELETE')
-    await waitFor(() => expect(selected('delete')).toBe('SOFT_DELETE'))
+    await waitFor(() => expect(selected('delete')).toBe('Soft delete'))
 
     pick('write', 'APPEND')
     // The delete strategy adapts; every write mode stays reachable so there is no dead end.
     await waitFor(() => expect(offered('delete')).not.toContain('SOFT_DELETE'))
-    expect(offered('write')).toEqual(['APPEND', 'MERGE', 'REPLACE'])
+    expect(offered('write')).toEqual(['Append', 'Merge', 'Replace'])
     expect(selected('delete')).not.toBe('SOFT_DELETE')
   })
 
@@ -296,7 +297,7 @@ describe('Wizard behavior step — only available options are offered', () => {
     await waitFor(() => expect(offered('read')).toContain('CDC'))
 
     pick('read', 'CDC')
-    await waitFor(() => expect(offered('write')).toEqual(['MERGE']))
+    await waitFor(() => expect(offered('write')).toEqual(['Merge']))
   })
 })
 
@@ -363,7 +364,7 @@ describe('Wizard gating', () => {
     await screen.findByRole('heading', { name: 'Behavior' })
     await waitFor(() => expect(offered('read').length).toBeGreaterThan(0))
     pick('read', 'INCREMENTAL')
-    expect(await screen.findByText('Pick a cursor column for INCREMENTAL.')).toBeInTheDocument()
+    expect(await screen.findByText('Pick a cursor column for Incremental.')).toBeInTheDocument()
 
     pick('read', 'FULL_LOAD')
     await waitFor(() => expect(nextButton()).not.toBeDisabled())
@@ -425,7 +426,7 @@ describe('Wizard going Back to change the route', () => {
     await chooseCdcThenSwitchToAzure()
     await pickKeyAndGoOn()
     await screen.findByRole('heading', { name: 'Behavior' })
-    await waitFor(() => expect(offered('read')).toEqual(['FULL_LOAD', 'INCREMENTAL']))
+    await waitFor(() => expect(offered('read')).toEqual(['Full load', 'Incremental']))
   }
 
   it("does not offer the previous table's columns while the new table's schema is unavailable", async () => {
@@ -460,7 +461,7 @@ describe('Wizard going Back to change the route', () => {
 
   it('moves the read strategy to one the new source supports', async () => {
     await switchToAzureAndGoOn()
-    expect(selected('read')).toBe('FULL_LOAD')
+    expect(selected('read')).toBe('Full load')
   })
 
   it('clears the primary key chosen for the previous table', async () => {
@@ -620,7 +621,7 @@ describe('Wizard cursor column', () => {
     })
     const create = vi.spyOn(api, 'createPipeline').mockResolvedValue({} as never)
     await toBehaviorStep('sql-src')
-    await waitFor(() => expect(offered('read')).toContain('INCREMENTAL'))
+    await waitFor(() => expect(offered('read')).toContain('Incremental'))
     pick('read', 'INCREMENTAL')
     expect(await screen.findByRole('combobox', { name: /Cursor column/ })).toHaveTextContent(
       '_file_modified_at',
@@ -645,7 +646,7 @@ describe('Wizard cursor column', () => {
     const validate = vi.spyOn(api, 'validatePipeline').mockResolvedValue({ valid: true, errors: [] })
     const create = vi.spyOn(api, 'createPipeline').mockResolvedValue({} as never)
     await toBehaviorStep('sql-src')
-    await waitFor(() => expect(offered('read')).toContain('INCREMENTAL'))
+    await waitFor(() => expect(offered('read')).toContain('Incremental'))
     pick('read', 'INCREMENTAL')
     fireEvent.change(await screen.findByRole('spinbutton', { name: 'Rows per run' }), {
       target: { value: '1000000' },
@@ -743,9 +744,9 @@ describe('Wizard cursor column', () => {
       cursor_columns: [],
     })
     await toBehaviorStep('sql-src')
-    await waitFor(() => expect(offered('read')).toContain('FULL_LOAD'))
+    await waitFor(() => expect(offered('read')).toContain('Full load'))
     expect(offered('read')).not.toContain('INCREMENTAL')
-    expect(selected('read')).toBe('FULL_LOAD')
+    expect(selected('read')).toBe('Full load')
   })
   // #108: a folder of files can't be read by CDC though its source can (a Delta table's change
   // feed), and pre-flight used to be the first to say so.
@@ -759,7 +760,7 @@ describe('Wizard cursor column', () => {
       cdc: false,
     })
     await toBehaviorStep('pg-src')
-    await waitFor(() => expect(offered('read')).toContain('INCREMENTAL'))
+    await waitFor(() => expect(offered('read')).toContain('Incremental'))
     expect(offered('read')).not.toContain('CDC')
   })
 })
@@ -1344,9 +1345,9 @@ describe('Wizard rows per run', () => {
 
     fireEvent.change(await rowCap(), { target: { value: '0' } })
     expect(nextButton().disabled).toBe(true)
-    fireEvent.click(screen.getByRole('radio', { name: /FULL_LOAD/ }))
+    fireEvent.click(screen.getByRole('radio', { name: /Full load/ }))
     await waitFor(() => expect(screen.queryByRole('spinbutton', { name: 'Rows per run' })).toBeNull())
-    fireEvent.click(screen.getByRole('radio', { name: /INCREMENTAL/ }))
+    fireEvent.click(screen.getByRole('radio', { name: /Incremental/ }))
     expect((await rowCap()).value).toBe('1000')
     expect(nextButton().disabled).toBe(false)
   })
@@ -2498,7 +2499,7 @@ describe('Wizard source primary key', () => {
       fireEvent.click(accept())
       fireEvent.click(next())
       await screen.findByRole('heading', { name: 'Behavior' })
-      fireEvent.click(screen.getByRole('radio', { name: /INCREMENTAL/ }))
+      fireEvent.click(screen.getByRole('radio', { name: /Incremental/ }))
       expect(
         await screen.findByText(
           'Rows per run is not offered here: it needs a key the source table declares.',
@@ -2529,7 +2530,7 @@ describe('Wizard source primary key', () => {
       fireEvent.click(next())
       await screen.findByRole('heading', { name: 'Behavior' })
       // No change read takes such a key, and the step says why.
-      expect(offered('read')).toEqual(['FULL_LOAD', 'INCREMENTAL'])
+      expect(offered('read')).toEqual(['Full load', 'Incremental'])
       expect(screen.getByText('CDC: it needs a key the source table declares.')).toBeInTheDocument()
       await waitFor(() => expect(next().disabled).toBe(false))
       const sent = vi.spyOn(api, 'createPipeline').mockResolvedValue({} as never)
@@ -2629,11 +2630,11 @@ describe('Wizard type changes', () => {
   it('stops on a type change unless Rebuild is picked, and sends the pick', async () => {
     const create = vi.spyOn(api, 'createPipeline').mockResolvedValue({} as never)
     await toBehaviorStep()
-    await waitFor(() => expect(offered('type-change')).toEqual(['STOP', 'REBUILD']))
+    await waitFor(() => expect(offered('type-change')).toEqual(['Stop', 'Rebuild']))
     const checked = [...document.querySelectorAll<HTMLInputElement>('.option-card input')].find(
       (i) => i.name === 'type-change' && i.checked,
     )
-    expect(checked?.closest('label')?.querySelector('.t')?.textContent).toBe('STOP')
+    expect(checked?.closest('label')?.querySelector('.t')?.textContent).toBe('Stop')
     pick('type-change', 'REBUILD')
     fireEvent.click(nextButton())
     await screen.findByText('Create pipeline')

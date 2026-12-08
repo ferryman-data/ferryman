@@ -6,7 +6,7 @@ import ScheduleFields, { RetryFields, RunTimeoutField } from '../components/Sche
 import type { RouteEnd } from '../lib/target'
 import { buildScheduleConfig, retryText, rowCapText, runTimeoutText, scheduleText } from '../lib/schedule'
 import type { TimedSchedule } from '../lib/schedule'
-import { behaviorTagClass } from '../lib/behaviorTags'
+import { behaviorName, behaviorTagClass } from '../lib/behaviorTags'
 import { unverifiedReason } from '../lib/key'
 import type { UnverifiedKey } from '../lib/key'
 import { lineageColumns } from '../lib/lineage'
@@ -95,25 +95,25 @@ export default function ScheduleStep(p: Props) {
           <div>
             <dt className="muted">Read</dt>
             <dd>
-              <span className={behaviorTagClass(p.readStrategy)}>{p.readStrategy}</span>
+              <span className={behaviorTagClass(p.readStrategy)}>{behaviorName(p.readStrategy)}</span>
             </dd>
           </div>
           <div>
             <dt className="muted">Write</dt>
             <dd>
-              <span className={behaviorTagClass(p.writeMode)}>{p.writeMode}</span>
+              <span className={behaviorTagClass(p.writeMode)}>{behaviorName(p.writeMode)}</span>
             </dd>
           </div>
           <div>
             <dt className="muted">Deletes</dt>
             <dd>
-              <span className={behaviorTagClass(p.deleteStrategy)}>{p.deleteStrategy}</span>
+              <span className={behaviorTagClass(p.deleteStrategy)}>{behaviorName(p.deleteStrategy)}</span>
             </dd>
           </div>
           <div>
             <dt className="muted">Type changes</dt>
             <dd>
-              <span className={behaviorTagClass(p.typeChange)}>{p.typeChange}</span>
+              <span className={behaviorTagClass(p.typeChange)}>{behaviorName(p.typeChange)}</span>
             </dd>
           </div>
           <div>

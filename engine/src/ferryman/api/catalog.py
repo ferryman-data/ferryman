@@ -14,7 +14,7 @@ from ferryman.enums import (
 # Human descriptions (tooltip copy) live in the API layer, not the engine core.
 _DESCRIPTIONS = {
     "read_strategy": {
-        "FULL_LOAD": "Reads the entire table every run. Simplest; required for REPLACE and snapshot deletes.",
+        "FULL_LOAD": "Reads the entire table every run. Simplest; required for Replace and snapshot deletes.",
         "INCREMENTAL": "Reads only rows newer than the last run, by a cursor column. Efficient for append/update-heavy tables.",
         "CDC": "Streams inserts, updates and deletes from the database log. Auto-snapshots existing rows on the first run.",
         "CHANGE_TRACKING": "Reads inserts, updates and deletes from SQL Server change tracking. Auto-snapshots "

@@ -54,7 +54,7 @@ describe('Pipelines page', () => {
     renderPage()
     await waitFor(() => expect(screen.getByText('Demo')).toBeInTheDocument())
     expect(screen.getByText('orders')).toBeInTheDocument()
-    expect(screen.getByText('FULL_LOAD')).toBeInTheDocument()
+    expect(screen.getByText('Full load')).toBeInTheDocument()
     // Active is the normal state and goes unsaid; anything else is shown beside the name.
     expect(screen.queryByText('Active')).toBeNull()
   })

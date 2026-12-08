@@ -28,7 +28,7 @@ test('the wizard makes a pipeline for each of several tables', async ({ page, ba
 
     // Behavior: the defaults, for both.
     await expect(page.getByRole('heading', { level: 2, name: 'Behavior' })).toBeVisible()
-    await expect(page.getByRole('radio', { name: /^FULL_LOAD/ })).toBeChecked()
+    await expect(page.getByRole('radio', { name: /^Full load/ })).toBeChecked()
     await page.getByRole('button', { name: 'Next' }).click()
 
     // Schedule: by hand, so nothing runs behind the spec.

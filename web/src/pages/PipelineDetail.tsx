@@ -44,7 +44,7 @@ import { canRestart } from '../lib/restart'
 import { writesToText } from '../lib/target'
 import { useNow } from '../lib/useNow'
 import { usePolling } from '../lib/usePolling'
-import { behaviorTagClass } from '../lib/behaviorTags'
+import { behaviorName, behaviorTagClass } from '../lib/behaviorTags'
 import { unverifiedReason } from '../lib/key'
 import { lineageNames } from '../lib/lineage'
 import ErrorText from '../components/ErrorText'
@@ -441,27 +441,33 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
               <div>
                 <dt>Read</dt>
                 <dd>
-                  <span className={behaviorTagClass(pipeline.read_strategy)}>{pipeline.read_strategy}</span>
+                  <span className={behaviorTagClass(pipeline.read_strategy)}>
+                    {behaviorName(pipeline.read_strategy)}
+                  </span>
                 </dd>
               </div>
               <div>
                 <dt>Write</dt>
                 <dd>
-                  <span className={behaviorTagClass(pipeline.write_mode)}>{pipeline.write_mode}</span>
+                  <span className={behaviorTagClass(pipeline.write_mode)}>
+                    {behaviorName(pipeline.write_mode)}
+                  </span>
                 </dd>
               </div>
               <div>
                 <dt>Delete</dt>
                 <dd>
                   <span className={behaviorTagClass(pipeline.delete_strategy)}>
-                    {pipeline.delete_strategy}
+                    {behaviorName(pipeline.delete_strategy)}
                   </span>
                 </dd>
               </div>
               <div>
                 <dt>Type changes</dt>
                 <dd>
-                  <span className={behaviorTagClass(pipeline.type_change)}>{pipeline.type_change}</span>
+                  <span className={behaviorTagClass(pipeline.type_change)}>
+                    {behaviorName(pipeline.type_change)}
+                  </span>
                 </dd>
               </div>
               <div>

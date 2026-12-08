@@ -10,7 +10,7 @@ import { loadFailed } from '../lib/errors'
 import { listStatus } from '../lib/listState'
 import { useLatestRequest } from '../lib/latest'
 import { usePolling } from '../lib/usePolling'
-import { behaviorTagClass } from '../lib/behaviorTags'
+import { behaviorName, behaviorTagClass } from '../lib/behaviorTags'
 import StageProgress from '../components/StageProgress'
 import Tooltip, { FullText } from '../components/Tooltip'
 import { SourceIcon } from '../components/ConnectorIcon'
@@ -54,8 +54,8 @@ const SORTS: Record<
   { first: SortDir; compare: (dir: SortDir) => (a: Pipeline, b: Pipeline) => number }
 > = {
   name: { first: 'asc', compare: byText((p) => p.name) },
-  read: { first: 'asc', compare: byText((p) => p.read_strategy) },
-  write: { first: 'asc', compare: byText((p) => p.write_mode) },
+  read: { first: 'asc', compare: byText((p) => behaviorName(p.read_strategy)) },
+  write: { first: 'asc', compare: byText((p) => behaviorName(p.write_mode)) },
   last_run: {
     first: 'desc',
     compare: (dir) => (a, b) => {
@@ -344,10 +344,10 @@ export default function Pipelines() {
                     />
                   </td>
                   <td className="wide-col" data-label="Read">
-                    <span className={behaviorTagClass(p.read_strategy)}>{p.read_strategy}</span>
+                    <span className={behaviorTagClass(p.read_strategy)}>{behaviorName(p.read_strategy)}</span>
                   </td>
                   <td className="wide-col" data-label="Write">
-                    <span className={behaviorTagClass(p.write_mode)}>{p.write_mode}</span>
+                    <span className={behaviorTagClass(p.write_mode)}>{behaviorName(p.write_mode)}</span>
                   </td>
                   <td className="opt-col" data-label="Schedule">
                     {scheduleText(p.schedule_type, p.schedule_config)}

@@ -1,3 +1,4 @@
+import { behaviorName } from '../lib/behaviorTags'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useEffect } from 'react'
@@ -210,7 +211,7 @@ async function choose(labelText: string, optionText: string) {
 
 function pick(group: string, value: string) {
   const el = [...document.querySelectorAll<HTMLInputElement>('.option-card input')].find(
-    (i) => i.name === group && i.closest('label')?.querySelector('.t')?.textContent === value,
+    (i) => i.name === group && i.closest('label')?.querySelector('.t')?.textContent === behaviorName(value),
   )
   if (!el) throw new Error(`no ${group} option ${value}`)
   fireEvent.click(el)
@@ -351,13 +352,13 @@ describe('ManyWizard behavior', () => {
     const offered = [...document.querySelectorAll<HTMLInputElement>('.option-card input')]
       .filter((i) => i.name === 'read')
       .map((i) => i.closest('label')?.querySelector('.t')?.textContent)
-    expect(offered).toEqual(['FULL_LOAD', 'INCREMENTAL', 'CDC'])
+    expect(offered).toEqual(['Full load', 'Incremental', 'CDC'])
   })
 
   it('offers as a cursor the columns of the ticked tables, with how many have each', async () => {
     await toBehavior()
     pick('read', 'INCREMENTAL')
-    await waitFor(() => expect(why()).toBe('Pick a cursor column for INCREMENTAL.'))
+    await waitFor(() => expect(why()).toBe('Pick a cursor column for Incremental.'))
     await openSelect('Cursor column')
     await waitFor(() =>
       expect([...document.querySelectorAll('[role=option]')].map((o) => o.textContent)).toEqual([
@@ -1472,7 +1473,7 @@ describe('ManyWizard, what the eleventh review left to a person', () => {
     expect(
       await screen.findByText(/The columns of 3 of 3 tables could not be read: gone/),
     ).toBeInTheDocument()
-    expect(why()).toBe('Pick a cursor column for INCREMENTAL.')
+    expect(why()).toBe('Pick a cursor column for Incremental.')
     vi.mocked(api.streamSchema).mockClear()
     schemas = {}
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }))

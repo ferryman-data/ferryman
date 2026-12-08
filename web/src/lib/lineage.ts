@@ -11,7 +11,7 @@ export const LINEAGE = [
     value: 'first_seen_at',
     column: '_first_seen_at',
     title: 'When each row first arrived',
-    help: 'Adds _first_seen_at: when the row was first inserted. Later changes and soft deletes never move it; under REPLACE every run inserts the rows anew.',
+    help: 'Adds _first_seen_at: when the row was first inserted. Later changes and soft deletes never move it; under Replace every run inserts the rows anew.',
   },
 ] as const
 

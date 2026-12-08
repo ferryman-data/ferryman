@@ -18,6 +18,25 @@ const TONES: Record<string, 'blue' | 'violet' | 'magenta' | 'sand'> = {
   REBUILD: 'violet',
 }
 
+// The same values in words, as a schedule type is (lib/schedule.ts:scheduleTypeName): what a tag,
+// an option card and a sentence about one say. The API, a pipeline file and the guide's examples
+// keep the enum's own names.
+const NAMES: Record<string, string> = {
+  FULL_LOAD: 'Full load',
+  INCREMENTAL: 'Incremental',
+  CDC: 'CDC',
+  CHANGE_TRACKING: 'Change tracking',
+  APPEND: 'Append',
+  MERGE: 'Merge',
+  REPLACE: 'Replace',
+  IGNORE: 'Ignore',
+  SOFT_DELETE: 'Soft delete',
+  HARD_DELETE: 'Hard delete',
+  STOP: 'Stop',
+  REBUILD: 'Rebuild',
+}
+export const behaviorName = (value: string): string => (Object.hasOwn(NAMES, value) ? NAMES[value] : value)
+
 export function behaviorTagClass(value: string): string {
   const tone = Object.hasOwn(TONES, value) ? TONES[value] : undefined
   return tone ? `tag tone-${tone}` : 'tag'

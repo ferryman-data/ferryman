@@ -171,7 +171,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
   - Schedule types are shown in words (`lib/schedule.ts:scheduleTypeName`: Freshness SLA, Fixed interval, At set times, Manual), as `scheduleText` says them in the lists. A `TIME_OF_DAY` schedule's times are shown as set, 24-hour and in the schedule's own zone, never the viewer's; a list names the first two and counts the rest, a pipeline's page and the review name every one and the zone (`whole`).
   - Run statuses and roles are shown in words (`statusLabel`, `ROLES`), and so are a connection's roles (Source, Destination), each a tag in its kind's hue.
   - The tenant is "organization" on screen (`/me`'s `tenant_name`); never show the word "tenant".
-  - Read, write and delete strategies keep their enum names, with a tone per value (`lib/behaviorTags.ts`).
+  - Read, write and delete strategies and the type-change policy are shown in words (`lib/behaviorTags.ts:behaviorName`: Full load, Change tracking, Soft delete), with a tone per value (`behaviorTagClass`), on a tag, an option card and in a sentence that names one; `CDC` stays as it is. Never the enum's name on screen.
 
 ## Structure and accessibility
 

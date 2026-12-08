@@ -1,4 +1,7 @@
 import type { MatrixConstraints } from '../api/client'
+import { behaviorName } from '../lib/behaviorTags'
+
+const named = (values: string[]) => values.map(behaviorName).join(' or ')
 
 // enums.CHANGE_READS: reads of a stream of changes, deletes included, that snapshot the table first.
 export const CHANGE_READS = ['CDC', 'CHANGE_TRACKING']
@@ -19,11 +22,11 @@ export function writeModeInvalidReason(
 ): string | null {
   const forced = c.read_strategy_forces_write_mode[readStrategy]
   if (forced && mode !== forced) {
-    return `${readStrategy} requires write mode ${forced}`
+    return `${behaviorName(readStrategy)} requires write mode ${behaviorName(forced)}`
   }
   const requires = c.write_mode_requires_read_strategy[mode]
   if (requires && !requires.includes(readStrategy)) {
-    return `${mode} requires read strategy ${requires.join(' or ')}`
+    return `${behaviorName(mode)} requires read strategy ${named(requires)}`
   }
   return null
 }
@@ -36,11 +39,11 @@ export function deleteStrategyInvalidReason(
 ): string | null {
   const requiresRead = c.delete_strategy_requires_read_strategy[strategy]
   if (requiresRead && !requiresRead.includes(readStrategy)) {
-    return `${strategy} requires read strategy ${requiresRead.join(' or ')}`
+    return `${behaviorName(strategy)} requires read strategy ${named(requiresRead)}`
   }
   const requiresWrite = c.delete_strategy_requires_write_mode?.[strategy]
   if (requiresWrite && !requiresWrite.includes(writeMode)) {
-    return `${strategy} requires write mode ${requiresWrite.join(' or ')}`
+    return `${behaviorName(strategy)} requires write mode ${named(requiresWrite)}`
   }
   return null
 }
@@ -59,13 +62,13 @@ export function noDeletesReason(
 }
 
 // Why a hidden option is hidden, naming it once. The reasons name the option themselves
-// ("REPLACE requires read strategy FULL_LOAD", "source doesn't support CDC"), since other places
+// ("Replace requires read strategy Full load", "source doesn't support CDC"), since other places
 // show them alone; beside the option's name that said it twice.
 export function withheldText(value: string, reason: string): string {
   const list = (text: string) => text.replaceAll(' or ', ', ').replace(/, ([^,]*)$/, ' or $1')
-  if (reason.startsWith(`${value} requires `))
-    return `${value} needs ${list(reason.slice(value.length + 10))}.`
-  if (reason.endsWith(` doesn't support ${value}`))
-    return `${value}: the ${reason.slice(0, -value.length - 1)} it.`
-  return `${value}: ${reason}.`
+  const name = behaviorName(value)
+  if (reason.startsWith(`${name} requires `)) return `${name} needs ${list(reason.slice(name.length + 10))}.`
+  if (reason.endsWith(` doesn't support ${name}`))
+    return `${name}: the ${reason.slice(0, -name.length - 1)} it.`
+  return `${name}: ${reason}.`
 }

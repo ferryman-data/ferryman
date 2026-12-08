@@ -155,7 +155,7 @@ export function runTimeoutText(seconds: number | null | undefined, defaultSecond
 }
 
 // A schedule type in words, as the lists and a pipeline's page already say it ("Manual",
-// "SLA 1h"); the read, write and delete strategies keep their enum names, these don't.
+// "SLA 1h"), as the read, write and delete strategies are (lib/behaviorTags.ts:behaviorName).
 const SCHEDULE_TYPE_NAMES: Record<string, string> = {
   SLA_DRIVEN: 'Freshness SLA',
   FIXED_INTERVAL: 'Fixed interval',

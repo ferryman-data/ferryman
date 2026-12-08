@@ -148,7 +148,7 @@ describe('PipelineEditForm', () => {
     renderForm(pipeline())
     // The fixture is INCREMENTAL and REPLACE requires FULL_LOAD, so it is not offered at
     // all — the form shows only what is available rather than disabling with a reason.
-    await waitFor(() => expect(screen.getByText('MERGE')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText('Merge')).toBeTruthy())
     expect(screen.queryByText('REPLACE')).toBeNull()
   })
 
@@ -278,7 +278,7 @@ describe('PipelineEditForm', () => {
 
     schema.mockResolvedValue(schemaOf({ columns: { id: 'integer' }, cdc: false }))
     renderForm(pipeline({ read_strategy: 'FULL_LOAD', read_config: null }))
-    await waitFor(() => expect(screen.getByRole('radio', { name: /^FULL_LOAD/ })).toBeTruthy())
+    await waitFor(() => expect(screen.getByRole('radio', { name: /^Full load/ })).toBeTruthy())
     await waitFor(() => expect(screen.queryByRole('radio', { name: /^CDC/ })).toBeNull())
   })
 
@@ -293,7 +293,7 @@ describe('PipelineEditForm', () => {
     let answer: (v: unknown) => void = () => {}
     vi.spyOn(api, 'streamSchema').mockImplementation(() => new Promise((r) => (answer = r)) as never)
     const { unmount } = renderForm(pipeline({ read_strategy: 'FULL_LOAD', read_config: null }))
-    expect(await screen.findByRole('radio', { name: /^FULL_LOAD/ })).toBeChecked()
+    expect(await screen.findByRole('radio', { name: /^Full load/ })).toBeChecked()
     expect(screen.queryByRole('radio', { name: /^CDC/ })).toBeNull()
 
     await act(async () => answer(schemaOf({ columns: { id: 'integer' } })))
@@ -338,7 +338,7 @@ describe('PipelineEditForm', () => {
         read_strategies: [...options.read_strategies, { value: 'CDC', description: 'the change feed' }],
       })
       renderForm(pipeline())
-      expect(await screen.findByRole('radio', { name: /^INCREMENTAL/ })).toBeChecked()
+      expect(await screen.findByRole('radio', { name: /^Incremental/ })).toBeChecked()
       expect(screen.queryByRole('radio', { name: /^CDC/ })).toBeNull()
       expect(screen.queryByRole('radio', { name: /^FULL_LOAD/ })).toBeNull()
     })
@@ -712,7 +712,7 @@ describe('PipelineEditForm', () => {
       await waitFor(() => expect(update).toHaveBeenCalledTimes(1))
       expect(update.mock.calls[0][1]).toMatchObject({ max_rows_per_run: 250000 })
 
-      fireEvent.click(screen.getByRole('radio', { name: /FULL_LOAD/ }))
+      fireEvent.click(screen.getByRole('radio', { name: /Full load/ }))
       expect(screen.queryByRole('spinbutton', { name: 'Rows per run' })).toBeNull()
       fireEvent.click(screen.getByRole('button', { name: /save changes/i }))
       await waitFor(() => expect(update).toHaveBeenCalledTimes(2))
@@ -983,7 +983,7 @@ describe('PipelineEditForm type changes', () => {
     stubCatalog()
     const update = vi.spyOn(api, 'updatePipeline').mockResolvedValue(pipeline())
     renderForm(pipeline({ type_change: 'STOP' }))
-    const rebuild = await screen.findByText('REBUILD')
+    const rebuild = await screen.findByText('Rebuild')
     fireEvent.click(rebuild)
     const save = screen.getByText('Save changes') as HTMLButtonElement
     await waitFor(() => expect(save.disabled).toBe(false))
