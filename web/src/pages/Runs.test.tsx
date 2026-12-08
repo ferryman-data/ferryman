@@ -98,18 +98,13 @@ describe('Runs page', () => {
         expect.objectContaining({ minRows: 1000, minSeconds: undefined, offset: 10 }),
       ),
     )
-    expect(
-      screen.getByRole('spinbutton', { name: 'Only runs that extracted at least this many rows' }),
-    ).toHaveValue(1000)
+    expect(screen.getByRole('spinbutton', { name: 'Min rows' })).toHaveValue(1000)
 
     // A new floor goes back to the first page.
     listRuns.mockResolvedValue({ items: [], total: 0 })
-    fireEvent.change(
-      screen.getByRole('spinbutton', { name: 'Only runs that took at least this many seconds' }),
-      {
-        target: { value: '30' },
-      },
-    )
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Min seconds' }), {
+      target: { value: '30' },
+    })
     await waitFor(() =>
       expect(listRuns).toHaveBeenLastCalledWith(
         expect.objectContaining({ minRows: 1000, minSeconds: 30, offset: 0 }),

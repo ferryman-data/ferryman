@@ -21,17 +21,15 @@ interface Props {
   onRefresh: () => Promise<unknown>
 }
 
-// A floor on the list: a whole number, shown only while it is one the list is filtered by. A
+// A floor on the list, named by the word beside it: a whole number, shown only while it is one the list is filtered by. A
 // keystroke that would make it anything else (a sign, a fraction, a number past the API's) is
 // not taken, so the box never shows a floor the list does not have.
 function FloorFilter({
   word,
-  ariaLabel,
   value,
   onChange,
 }: {
   word: string
-  ariaLabel: string
   value: string
   onChange: (value: string) => void
 }) {
@@ -45,7 +43,6 @@ function FloorFilter({
         min={0}
         max={MAX_RUN_FLOOR}
         step={1}
-        aria-label={ariaLabel}
         value={runFloor(value) === undefined ? '' : value}
         onChange={(e) => {
           const typed = e.target.value
@@ -99,18 +96,8 @@ export default function RunFilters({
           onChange={onStatus}
         />
       </div>
-      <FloorFilter
-        word="Min rows"
-        ariaLabel="Only runs that extracted at least this many rows"
-        value={minRows}
-        onChange={onMinRows}
-      />
-      <FloorFilter
-        word="Min seconds"
-        ariaLabel="Only runs that took at least this many seconds"
-        value={minSeconds}
-        onChange={onMinSeconds}
-      />
+      <FloorFilter word="Min rows" value={minRows} onChange={onMinRows} />
+      <FloorFilter word="Min seconds" value={minSeconds} onChange={onMinSeconds} />
       <div className="list-actions">
         <RefreshButton what="runs" onRefresh={onRefresh} />
       </div>

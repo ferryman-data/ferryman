@@ -85,8 +85,8 @@ describe('RunFilters', () => {
         onMinSeconds={onMinSeconds}
       />,
     )
-    const rows = screen.getByRole('spinbutton', { name: 'Only runs that extracted at least this many rows' })
-    const seconds = screen.getByRole('spinbutton', { name: 'Only runs that took at least this many seconds' })
+    const rows = screen.getByRole('spinbutton', { name: 'Min rows' })
+    const seconds = screen.getByRole('spinbutton', { name: 'Min seconds' })
     expect(rows).toHaveValue(1000)
     expect(seconds).toHaveValue(null)
 
@@ -99,7 +99,7 @@ describe('RunFilters', () => {
   it('takes no floor the API would refuse', () => {
     const onMinRows = vi.fn()
     render(<RunFilters onRefresh={refresh} {...floors} status="" onStatus={() => {}} onMinRows={onMinRows} />)
-    const rows = screen.getByRole('spinbutton', { name: 'Only runs that extracted at least this many rows' })
+    const rows = screen.getByRole('spinbutton', { name: 'Min rows' })
     for (const typed of ['-1', '1.5', '2147483648']) fireEvent.change(rows, { target: { value: typed } })
     expect(onMinRows).not.toHaveBeenCalled()
     fireEvent.change(rows, { target: { value: '2147483647' } })
@@ -108,9 +108,7 @@ describe('RunFilters', () => {
 
   it('shows no floor for an address that holds no whole number', () => {
     render(<RunFilters onRefresh={refresh} {...floors} status="" onStatus={() => {}} minRows="lots" />)
-    expect(
-      screen.getByRole('spinbutton', { name: 'Only runs that extracted at least this many rows' }),
-    ).toHaveValue(null)
+    expect(screen.getByRole('spinbutton', { name: 'Min rows' })).toHaveValue(null)
   })
 
   it('reports the chosen pipeline by id', async () => {
