@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.64.1](https://github.com/ferryman-data/ferryman/compare/v0.64.0...v0.64.1) (2026-12-08)
+
+
+### Bug fixes
+
+* send a SQL Server bulk copy again when its connection drops ([9715673](https://github.com/ferryman-data/ferryman/commit/97156731870aa6b4d2f452069b5b6ebdfa93ba08))
+* **web:** a read setting's number box shows a ten-digit number ([79cc825](https://github.com/ferryman-data/ferryman/commit/79cc8258bd3e9c2a4279a01518b2794eac6f5b47))
+* **web:** an opened row closes all the way, without a jump ([b591727](https://github.com/ferryman-data/ferryman/commit/b5917273598ce434b7b3565c00d03044d946e836)), closes [#619](https://github.com/ferryman-data/ferryman/issues/619)
+
 ## [0.64.0](https://github.com/ferryman-data/ferryman/compare/v0.63.0...v0.64.0) (2026-12-06)
 
 
