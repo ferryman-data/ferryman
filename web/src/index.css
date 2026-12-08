@@ -4001,30 +4001,27 @@ td.empty .empty-action {
   border-radius: 0;
   rotate: 45deg;
 }
-/* Where the time goes on average: one bar cut into each stage's share, pressed into the card as a
-   chart's plot is, its figures under it. */
-.share {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-.share-head {
-  font-size: var(--fs-sm);
-  line-height: var(--lh-sm);
-  color: var(--muted);
+/* Where the time goes on average: a card of its own above the charts, the width of the page. One
+   bar cut into each stage's share, pressed into the card as a chart's plot is, its figures under
+   it. The fill is a box of its own inside the well, so it can draw itself in and the well stay. */
+.share-card {
+  margin-bottom: var(--space-6);
 }
 .share-bar {
-  display: flex;
-  height: 12px;
+  height: 16px;
   border-radius: var(--radius-full);
   overflow: clip;
   background: var(--field-bg);
   box-shadow: var(--shadow-in);
 }
-.share-bar > span {
+.share-fill {
+  display: flex;
+  height: 100%;
+}
+.share-fill > span {
   min-width: 2px;
 }
-.share-bar > span + span {
+.share-fill > span + span {
   border-left: 2px solid var(--surface);
 }
 .share-value {
@@ -5744,6 +5741,11 @@ tr.leaving .row-open > .row-detail {
   width: 100%;
   height: 220px;
 }
+.skeleton.sk-share {
+  width: 100%;
+  height: 16px;
+  border-radius: var(--radius-full);
+}
 .sk-pair {
   display: grid;
   grid-template-columns: 96px minmax(0, 1fr);
@@ -5838,12 +5840,11 @@ tr.leaving .row-open > .row-detail {
   ):active:not(:disabled) {
   transform: translateY(0);
 }
-/* A chart draws itself once: lines from the left, bars up from the axis. */
-.chart-plot .recharts-line {
+/* A chart draws itself once, from the left: its lines, its bars and the share bar's fill. */
+.chart-plot .recharts-line,
+.chart-plot .recharts-bar,
+.share-fill {
   animation: draw-x var(--dur-chart) var(--ease);
-}
-.chart-plot .recharts-bar {
-  animation: grow-y var(--dur-chart) var(--ease);
 }
 /* "View as table" and an error's details open smoothly where the browser can grow a box to its
    content's height. */
@@ -5880,20 +5881,14 @@ details[open]::details-content {
     transform: translateY(-6px);
   }
 }
+/* The other three sides are cut wide of the box: a line's dots and its shadow reach past it, and
+   a flat line's box may have no height at all. */
 @keyframes draw-x {
   from {
-    clip-path: inset(0 100% 0 0);
+    clip-path: inset(-8px 100% -8px -8px);
   }
   to {
-    clip-path: inset(0 0 0 0);
-  }
-}
-@keyframes grow-y {
-  from {
-    clip-path: inset(100% 0 0 0);
-  }
-  to {
-    clip-path: inset(-10% -10% 0 -10%);
+    clip-path: inset(-8px);
   }
 }
 /* ---------- Number and time boxes ---------- */

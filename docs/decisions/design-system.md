@@ -552,3 +552,11 @@ Closing a run's details was choppy (#619): the rows below rushed most of the way
 - **Not changed:** the easing. `--ease` covers most of the distance early, which was what made the stall so plain; with nothing left to jump, it settles as the open does.
 - **Not checked:** Firefox and Safari.
 
+## The share of a run's time gets its own card, and every chart draws from the left (2026-12-08)
+
+- **Asked by the maintainer:** the single bar "Average share of a run's time" sat inside the Timing card, above its plot, a third of the page wide. It is now a card of its own above the three charts, the width of the content, with the same bar (16px, was 12px) and the same legend of percentages. It has no "View as table": its legend already says every figure.
+- **One direction.** Lines already drew themselves in from the left, but bars grew up from the axis and the share bar did not move. All three now take the one keyframe, `draw-x`, over `--dur-chart`: the maintainer asked for the charts to expand in from left to right when their data first loads. `grow-y` is gone.
+- **Only the data moves.** The card, the tray and the axes are there at once, and the share bar's well too: its fill is a box of its own inside it (`.share-fill`). A card sliding in would be a sliding page, which the motion rules refuse.
+- **The clip is cut wide on the other three sides** (`-8px`), so a line's dots and shadow, which reach past its box, are not cut while it draws, and a flat line, whose box may have no height, does not depend on how the browser measures it. Not measured in Firefox or Safari.
+- **Reduced motion** is the stylesheet's one `reduce` block, as for every animation: the charts are simply there.
+
