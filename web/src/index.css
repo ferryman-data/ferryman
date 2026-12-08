@@ -189,7 +189,7 @@
   /* A chart drawing itself in from the left when it arrives. The share bar crosses the whole
      page, so it is given longer, as a sliding panel is. */
   --dur-chart: 650ms;
-  --dur-chart-wide: 1200ms;
+  --dur-chart-wide: 1000ms;
   /* A panel sliding (the drawer, and the sidebar folding from its handle): it crosses part of the
      screen, so it is given time to be seen moving. It starts gently and settles in; it goes faster
      than it came, speeding up. */
