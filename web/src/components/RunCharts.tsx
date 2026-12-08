@@ -102,7 +102,6 @@ function ChartCard<K extends string>({
   format,
   note,
   columns,
-  lead,
   children,
 }: {
   title: string
@@ -111,8 +110,6 @@ function ChartCard<K extends string>({
   points: Point[]
   format: (v: number | null) => string
   note?: ReactNode
-  // What stands between the heading and the plot.
-  lead?: ReactNode
   // The table's columns when they are not the series: each a heading and a point's words.
   columns?: { label: string; text: (p: Point) => string }[]
   children: ReactNode
@@ -125,7 +122,6 @@ function ChartCard<K extends string>({
         <h2 className="chart-title">{title}</h2>
         <Legend series={series} />
       </div>
-      {lead}
       <div className="chart-plot" role="img" aria-label={description}>
         {children}
       </div>
@@ -239,11 +235,43 @@ export function RowsChart({ runs }: { runs: Run[] }) {
   )
 }
 
+// Where a run's time goes on average, over the runs charted: one bar the width of the page, cut
+// into each stage's share. Its legend carries every figure, so it has no table of its own.
+export function TimeShareCard({ runs }: { runs: Run[] }) {
+  const shares = timingShares(timingPoints(runs), timingSeries(runs))
+  if (shares.length === 0) return null
+  return (
+    <section className="card chart-card share-card">
+      <h2 className="chart-title">Average share of a run's time</h2>
+      <div
+        className="share-bar"
+        role="img"
+        aria-label={`On average: ${shares.map((s) => `${s.label} ${Math.round(s.share)}%`).join(', ')}.`}
+      >
+        <div className="share-fill">
+          <div className="share-run">
+            {shares.map((s) => (
+              <span key={s.key} style={{ width: `${s.share}%`, background: s.color }} />
+            ))}
+          </div>
+        </div>
+      </div>
+      <ul className="chart-legend" aria-hidden="true">
+        {shares.map((s) => (
+          <li key={s.key}>
+            <span className={swatchClass(s)} style={{ background: s.color }} />
+            {s.label} <span className="share-value">{Math.round(s.share)}%</span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
 export function TimingChart({ runs }: { runs: Run[] }) {
   const points = timingPoints(runs)
   const series = timingSeries(runs)
   const last = series.length - 1
-  const shares = timingShares(points, series)
   return (
     <ChartCard
       title="Timing"
@@ -257,30 +285,6 @@ export function TimingChart({ runs }: { runs: Run[] }) {
       series={series}
       points={points}
       format={durationText}
-      lead={
-        shares.length > 0 && (
-          <div className="share">
-            <div className="share-head">Average share of a run's time</div>
-            <div
-              className="share-bar"
-              role="img"
-              aria-label={`On average: ${shares.map((s) => `${s.label} ${Math.round(s.share)}%`).join(', ')}.`}
-            >
-              {shares.map((s) => (
-                <span key={s.key} style={{ width: `${s.share}%`, background: s.color }} />
-              ))}
-            </div>
-            <ul className="chart-legend" aria-hidden="true">
-              {shares.map((s) => (
-                <li key={s.key}>
-                  <span className={swatchClass(s)} style={{ background: s.color }} />
-                  {s.label} <span className="share-value">{Math.round(s.share)}%</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        )
-      }
     >
       <ResponsiveContainer width="100%" height={HEIGHT} debounce={RESIZE_THROTTLE_MS}>
         <BarChart data={points} margin={MARGIN} barCategoryGap="20%">
@@ -534,10 +538,13 @@ export function QueueWaitChart({ hours }: { hours: QueueWaitHour[] }) {
 // draws a chart.
 export default function RunCharts({ runs, history }: { runs: Run[]; history: Run[] }) {
   return (
-    <div className="chart-grid">
-      <ThroughputChart runs={runs} history={history} />
-      <TimingChart runs={runs} />
-      <RowsChart runs={runs} />
-    </div>
+    <>
+      <TimeShareCard runs={runs} />
+      <div className="chart-grid">
+        <ThroughputChart runs={runs} history={history} />
+        <TimingChart runs={runs} />
+        <RowsChart runs={runs} />
+      </div>
+    </>
   )
 }

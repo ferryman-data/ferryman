@@ -3,7 +3,7 @@ import { useCan } from '../auth/permissions'
 import Breadcrumb from './Breadcrumb'
 import RunsTable from './RunsTable'
 
-// The chart cards before their runs have answered (and while the charts' code loads): each
+// The share card and the chart cards before their runs have answered (and while the charts' code loads): each
 // holds its title, legend, plot and "View as table" line at the size the loaded card has, so the
 // page doesn't grow under the reader. With `heading`, the section's heading is a bar too, for
 // when the count it names isn't known yet.
@@ -20,6 +20,16 @@ export function ChartsSkeleton({ heading = false }: { heading?: boolean }) {
       ) : (
         <span className="visually-hidden">Loading charts…</span>
       )}
+      {/* The share card: its title, bar and legend. */}
+      <section className="card chart-card share-card">
+        <div className="chart-title">
+          <span className="skeleton sk-word" />
+        </div>
+        <span className="skeleton sk-share" />
+        <div className="sk-line">
+          <span className="skeleton sk-legend" />
+        </div>
+      </section>
       <div className="chart-grid">
         {[0, 1, 2].map((i) => (
           <section key={i} className="card chart-card">

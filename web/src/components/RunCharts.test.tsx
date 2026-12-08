@@ -3,7 +3,13 @@ import { describe, expect, it } from 'vitest'
 import type { Run } from '../api/client'
 import { expectCardLabels } from '../test/cards'
 import css from '../index.css?raw'
-import { QueueWaitChart, RowsChart, ThroughputChart, TimingChart } from './RunCharts'
+import RunCharts, {
+  QueueWaitChart,
+  RowsChart,
+  ThroughputChart,
+  TimeShareCard,
+  TimingChart,
+} from './RunCharts'
 import source from './RunCharts.tsx?raw'
 
 function run(over: Partial<Run>): Run {
@@ -137,6 +143,20 @@ describe('TimingChart with runs that say how long they read and staged', () => {
       ['10s', '—', '40s', '15s', '30s'],
       ['10s', '1m 0s', '—', '—', '30s'],
     ])
+  })
+
+  it('counts a run queued ahead of its time as waiting only from when it was due', () => {
+    render(<TimingChart runs={[run({ scheduled_for: '2026-10-01T10:00:04Z' })]} />)
+    const cells = [...tableOf('Timing').querySelectorAll('tbody td')].slice(1).map((td) => td.textContent)
+    expect(cells[0]).toBe('6s')
+  })
+})
+
+describe('TimeShareCard', () => {
+  const split = run({ read_seconds: 40, stage_seconds: 15 })
+
+  it('keeps Extract for the runs from before read and staging were recorded apart', () => {
+    render(<TimeShareCard runs={[split, run({ id: 'old' })]} />)
     // 20s queued, 60s extract, 40s read, 15s staging and 60s merge of 195s.
     expect(
       screen.getByRole('img', {
@@ -146,17 +166,27 @@ describe('TimingChart with runs that say how long they read and staged', () => {
   })
 
   it("says each stage's average share of a run's time, the queue included", () => {
-    render(<TimingChart runs={[split, { ...split, id: 'r2' }]} />)
+    render(<TimeShareCard runs={[split, { ...split, id: 'r2' }]} />)
     // 10s queued, 40s read, 15s staging and 30s merge of 95s.
     expect(
       screen.getByRole('img', { name: 'On average: Queued 11%, Read 42%, Staging 16%, Merge 32%.' }),
     ).toBeInTheDocument()
+    expect(
+      screen.getByRole('heading', { level: 2, name: "Average share of a run's time" }),
+    ).toBeInTheDocument()
   })
 
-  it('counts a run queued ahead of its time as waiting only from when it was due', () => {
-    render(<TimingChart runs={[run({ scheduled_for: '2026-10-01T10:00:04Z' })]} />)
-    const cells = [...tableOf('Timing').querySelectorAll('tbody td')].slice(1).map((td) => td.textContent)
-    expect(cells[0]).toBe('6s')
+  it('is a card of its own above the charts, never part of one', () => {
+    const { container } = render(<RunCharts runs={[split]} history={[split]} />)
+    const card = container.querySelector('.share-card') as HTMLElement
+    const grid = container.querySelector('.chart-grid') as HTMLElement
+    expect(grid.contains(card)).toBe(false)
+    expect(card.compareDocumentPosition(grid) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('is left out when no run charted took any time', () => {
+    const { container } = render(<TimeShareCard runs={[]} />)
+    expect(container).toBeEmptyDOMElement()
   })
 })
 
