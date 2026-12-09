@@ -104,6 +104,8 @@ A pipeline's page shows:
 
 The schema history lists what runs changed in the destination table ([when the source's columns change](./connectors.md#when-source-columns-change)), newest first: a row for each run that changed something, with every change it made, down to when the pipeline was created. **View run** opens that run in the run history. A change stays in the schema history after [run retention](./operations.md) has deleted its run, and the row then says the run is no longer kept. In the run history, a run that changed the table is marked **Schema changed**, and its opened row lists the changes.
 
+![A pipeline's schema history: the runs that changed the destination table and what each changed, down to when the pipeline was created](./screenshots/pipeline-schema.png)
+
 The charts:
 
 - **Throughput** is the rows each run moved per second: the rows it read over the time it worked, from when a worker started it to when it finished. The wait for a worker is left out. **Trend** is the median of the 20 rated runs before each run, and shows once five runs have been rated. A run under 60% of its trend is marked as an **Anomaly**. A run that worked for less than five seconds is not rated: it is mostly connecting and preparing, whatever its rows. Nor is a run that read no rows. The rated runs a trend is made of are found however far back they are, so a pipeline whose runs mostly read nothing still shows one.

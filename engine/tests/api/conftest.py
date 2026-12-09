@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
-from tests.conftest import unavailable
+from tests.conftest import started, unavailable
 
 from ferryman.api.app import CSRF_HEADER, create_app
 from ferryman.api.security import hash_password
@@ -80,7 +80,7 @@ def _api_pg_container():
         unavailable("DOCKER", "testcontainers not installed")
     try:
         container = PostgresContainer("postgres:16-alpine")
-        container.start()
+        started(container)
     except Exception as exc:
         unavailable("DOCKER", f"Postgres container unavailable (is Docker running?): {exc}", broken=True)
     try:

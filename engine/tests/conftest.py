@@ -1,5 +1,6 @@
 import os
 import sqlite3
+import time
 import uuid
 
 import argon2
@@ -38,6 +39,24 @@ def unavailable(kind: str, reason: str, *, broken: bool = False):
             pytrace=False,
         )
     pytest.skip(reason)
+
+
+def started(container, waits=(5, 20)):
+    # Starts a test's container, pulling its image again when the pull failed: one failed pull
+    # once failed every test of a fixture (testing-ci-branching.md). A registry's refusal is the
+    # pull's own error; a pull that broke off part-way shows only as "No such image" afterwards,
+    # since docker-py reads a pull's answer without looking at it. Nothing else is tried again:
+    # a daemon that isn't running, or a container that didn't come up, fails at once as before.
+    from docker.errors import APIError, ImageNotFound
+
+    for wait in (*waits, None):
+        try:
+            return container.start()
+        except APIError as exc:
+            pulling = "/images/create" in str(getattr(exc.response, "url", ""))
+            if wait is None or not (pulling or isinstance(exc, ImageNotFound)):
+                raise
+            time.sleep(wait)
 
 
 @event.listens_for(Engine, "connect")

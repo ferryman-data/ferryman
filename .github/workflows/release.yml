@@ -224,7 +224,15 @@ jobs:
           # Apache 2.0 with the Commons Clause (LICENSE): GitHub names no SPDX id for it, so the
           # label is set here, the same name engine/pyproject.toml gives.
           labels: org.opencontainers.image.licenses=LicenseRef-Apache-2.0-with-Commons-Clause
-      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      # Pushed again once if the push fails: GHCR has answered "blob unknown to registry" to two
+      # of the four while the others went through (0.65.0), and the same job run again pushed
+      # them. The second try finds what the first built still in the builder. Its inputs are
+      # the first's, `no-cache-filters` too: a first try that failed in its build must not be
+      # followed by one that takes the last release's upgraded packages from the cache. Change
+      # both.
+      - id: push
+        continue-on-error: true
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ${{ matrix.context }}
           file: ${{ matrix.file }}
@@ -245,6 +253,23 @@ jobs:
           # time: the upgrade brings what is fixed that day, and a cached layer of it holds the
           # packages of the day it was built. The stages before it (the engine's driver and
           # dependencies, the web's bundle) still come from the cache.
+          no-cache-filters: ${{ matrix.target }}
+      - if: steps.push.outcome == 'failure'
+        run: sleep 60
+      - if: steps.push.outcome == 'failure'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          target: ${{ matrix.target }}
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: |
+            type=gha,scope=${{ matrix.image }}
+            type=gha,scope=${{ matrix.image }}-release
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}-release,ignore-error=true
           no-cache-filters: ${{ matrix.target }}
 
   scan:

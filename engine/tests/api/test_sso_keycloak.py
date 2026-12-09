@@ -12,7 +12,7 @@ import httpx
 import pytest
 from sqlalchemy.orm import Session
 from tests.api.conftest import new_user
-from tests.conftest import unavailable
+from tests.conftest import started, unavailable
 
 from ferryman.api.app import create_app
 from ferryman.api.security import hash_password
@@ -153,7 +153,7 @@ def keycloak(tmp_path_factory):
                 "--hostname-strict=false"
             )
         )
-        container.start()
+        started(container)
     except Exception as exc:
         unavailable("DOCKER", f"Keycloak container unavailable (is Docker running?): {exc}", broken=True)
     try:
