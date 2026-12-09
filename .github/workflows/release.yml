@@ -226,8 +226,10 @@ jobs:
           labels: org.opencontainers.image.licenses=LicenseRef-Apache-2.0-with-Commons-Clause
       # Pushed again once if the push fails: GHCR has answered "blob unknown to registry" to two
       # of the four while the others went through (0.65.0), and the same job run again pushed
-      # them. The second try pushes what the first built, from the layers still in the builder
-      # (so it has no `no-cache-filters`). Its other inputs are the first's: change both.
+      # them. The second try finds what the first built still in the builder. Its inputs are
+      # the first's, `no-cache-filters` too: a first try that failed in its build must not be
+      # followed by one that takes the last release's upgraded packages from the cache. Change
+      # both.
       - id: push
         continue-on-error: true
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -268,6 +270,7 @@ jobs:
             type=gha,scope=${{ matrix.image }}
             type=gha,scope=${{ matrix.image }}-release
           cache-to: type=gha,mode=max,scope=${{ matrix.image }}-release,ignore-error=true
+          no-cache-filters: ${{ matrix.target }}
 
   scan:
     # Each published image, as linux/amd64, against the known vulnerabilities in what it holds

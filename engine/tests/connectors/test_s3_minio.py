@@ -46,13 +46,14 @@ def _make_bucket(minio, client, name, waits=(1, 2, 4, 8, 15)):
     # cause is still not known.
     from botocore.exceptions import ClientError, ConnectionClosedError, EndpointConnectionError
 
-    for attempt, wait in enumerate((*waits, None)):
+    for wait in (*waits, None):
         try:
             client.create_bucket(Bucket=name, CreateBucketConfiguration={"LocationConstraint": MINIO_REGION})
             return
         except ClientError as exc:
-            # A request MinIO carried out before the connection dropped.
-            if attempt and exc.response["Error"]["Code"] == "BucketAlreadyOwnedByYou":
+            # A request MinIO carried out before the connection dropped, botocore's own second
+            # one included: the name is new, so nobody else made it.
+            if exc.response["Error"]["Code"] == "BucketAlreadyOwnedByYou":
                 return
             raise
         except (ConnectionClosedError, EndpointConnectionError) as exc:
@@ -127,11 +128,13 @@ def test_a_bucket_minio_refuses_at_first_is_waited_for(mocker):
     client = _Refusing(_closed(), _closed())
     _make_bucket(None, client, "b")
     assert (client.calls, [c.args[0] for c in sleep.call_args_list]) == (3, [1, 2])
-    # Made by a request whose answer was lost: the next one finds it there.
+    # Made by a request whose answer was lost: the next one finds it there, whether it is this
+    # helper's or botocore's own inside the first call.
     owned = ClientError({"Error": {"Code": "BucketAlreadyOwnedByYou"}}, "CreateBucket")
     _make_bucket(None, _Refusing(_closed(), owned), "b")
+    _make_bucket(None, _Refusing(owned), "b")
     with pytest.raises(ClientError):
-        _make_bucket(None, _Refusing(owned), "b")
+        _make_bucket(None, _Refusing(ClientError({"Error": {"Code": "AccessDenied"}}, "CreateBucket")), "b")
 
 
 def test_a_bucket_minio_never_makes_fails_with_minios_log(mocker):
