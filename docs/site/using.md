@@ -274,7 +274,7 @@ See [known limits](./limits.md) for what a SQL step can't do.
 - **Who sees it:** Anyone who may both use connections and view pipelines. A restricted connection you can't use is still listed, marked **Restricted**, with the names of the tables its pipelines write. Ferryman doesn't read those tables from the destination for you, so you see no columns, rows or size.
 - **Refresh and filter:** **Refresh** on a table reads its rows, size and columns again, so you can see a run's changes without reloading the page. On a destination or schema, it reads which tables its pipelines write. **Table name contains** narrows the tables.
 
-![The Catalog: a destination's schemas and tables, one table's columns and the pipeline writing it](./screenshots/catalog.png)
+![The Catalog: a destination's schemas and tables, one table's columns, its schema changes and the pipeline writing it](./screenshots/catalog.png)
 
 ## Data flow
 
