@@ -91,8 +91,9 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
   // Only runs that extracted at least so many rows, and that took at least so many seconds.
   const minRows = url.get('min_rows')
   const minSeconds = url.get('min_seconds')
-  // One run alone, as the schema history opens the run that made a change: only an id names one.
-  const oneRun = RUN_ID.test(url.get('run')) ? url.get('run') : ''
+  // One run alone, as the schema history opens the run that made a change: only an id names one,
+  // in lower case as the API writes it, since the list opens the row whose id is the same.
+  const oneRun = RUN_ID.test(url.get('run')) ? url.get('run').toLowerCase() : ''
   const asking = [page, pageSize, status, minRows, minSeconds, oneRun].join('|')
   const [options, setOptions] = useState<CatalogOptions | null>(null)
   const [connections, setConnections] = useState<Connection[]>([])

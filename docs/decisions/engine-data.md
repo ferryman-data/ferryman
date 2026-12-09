@@ -1347,4 +1347,5 @@ The design is `docs/superpowers/specs/2026-10-28-delta-destination-design.md`; w
   - The migration's copy tested a value's type and its length in one `AND`, which Postgres may evaluate in either order: a run holding a JSON `null` stopped the upgrade ("cannot get array length of a scalar"). Its test (`test_0061_…`) found it; the condition is a `CASE`.
   - A replaced key was worded "Primary key changed from … to …", but on PostgreSQL and SQL Server the primary key is dropped for a unique key: it reads "Key changed from … to …".
   - "Show all runs" kept a status or floor filter the address still held, so it could show less than all, without the run just looked at: View run and Show all runs both clear them.
+  - An address naming a run in capitals passed the id check, but the list opens the row whose id is the same as the API wrote it, in lower case: the run was shown closed. The page lowers the id it takes from the address.
 - **Not run:** migration 0061's copy against a database holding runs with changes other than the test's; Firefox and Safari.

@@ -1080,6 +1080,19 @@ describe('PipelineDetail schema history', () => {
     expect(table.at(-1)).toMatchObject({ status: undefined, minRows: undefined })
   })
 
+  it('opens the run of an id typed in capitals', async () => {
+    stub()
+    const one = vi.spyOn(api, 'getRun').mockResolvedValue({
+      ...run,
+      id: RUN,
+      pipeline_id: pipeline.id,
+      schema_changes: event.changes,
+    })
+    renderPage(`/?run=${RUN.toUpperCase()}`)
+    expect(await screen.findByText('Schema changes')).toBeInTheDocument()
+    expect(one).toHaveBeenCalledWith(RUN)
+  })
+
   it('takes only an id for a run', async () => {
     stub()
     const one = vi.spyOn(api, 'getRun').mockResolvedValue({ ...run, id: RUN, pipeline_id: 'another' })
