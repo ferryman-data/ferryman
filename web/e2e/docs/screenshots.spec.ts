@@ -58,6 +58,21 @@ async function connection(
   )
 }
 
+// Runs SQL on a connection's server, by a job's SQL step: the API is the only way in. The job is
+// deleted once it has run.
+async function sql(api: APIRequestContext, connectionId: string, name: string, statement: string) {
+  const job = await created(
+    await api.post('jobs', {
+      data: { name, steps: [{ kind: 'SQL', name, connection_id: connectionId, statement }] },
+    }),
+  )
+  const running = await created(await api.post(`jobs/${job.id}/runs`))
+  await expect
+    .poll(async () => (await (await api.get(`job-runs/${running.id}`)).json()).status, { timeout: 120_000 })
+    .toBe('SUCCEEDED')
+  expect((await api.delete(`jobs/${job.id}`)).ok()).toBe(true)
+}
+
 // Runs a pipeline now and waits for the run to end.
 async function run(api: APIRequestContext, pipeline: string, ends = 'SUCCEEDED') {
   const { id } = await created(await api.post(`pipelines/${pipeline}/runs`))
@@ -145,34 +160,18 @@ test('the guide screenshots', async ({ page, baseURL }) => {
     ),
   )
   // A table large enough that a full load of it works for longer than the five seconds a run
-  // needs to be rated: the demo's own tables are read in well under one. Made by a job's SQL
-  // step, since the API is the only way in; the job is deleted once it has run.
-  const maker = await created(
-    await api.post('jobs', {
-      data: {
-        name: 'Make shipments',
-        steps: [
-          {
-            kind: 'SQL',
-            name: 'Make the table',
-            connection_id: warehouse.id,
-            statement:
-              'CREATE TABLE src.demo_shipments AS ' +
-              "SELECT n AS id, mod(n, 5000) + 1 AS order_id, 'Carrier ' || mod(n, 7) AS carrier, " +
-              'md5(n::text) AS tracking_code, round((mod(n * 37, 9000) / 100.0 + 1)::numeric, 2) AS weight_kg, ' +
-              "timestamptz '2026-01-01' + n * interval '1 second' AS shipped_at " +
-              `FROM generate_series(1, ${SHIPMENTS}) n; ` +
-              'ALTER TABLE src.demo_shipments ADD PRIMARY KEY (id)',
-          },
-        ],
-      },
-    }),
+  // needs to be rated: the demo's own tables are read in well under one.
+  await sql(
+    api,
+    warehouse.id,
+    'Make shipments',
+    'CREATE TABLE src.demo_shipments AS ' +
+      "SELECT n AS id, mod(n, 5000) + 1 AS order_id, 'Carrier ' || mod(n, 7) AS carrier, " +
+      'md5(n::text) AS tracking_code, round((mod(n * 37, 9000) / 100.0 + 1)::numeric, 2) AS weight_kg, ' +
+      "timestamptz '2026-01-01' + n * interval '1 second' AS shipped_at " +
+      `FROM generate_series(1, ${SHIPMENTS}) n; ` +
+      'ALTER TABLE src.demo_shipments ADD PRIMARY KEY (id)',
   )
-  const making = await created(await api.post(`jobs/${maker.id}/runs`))
-  await expect
-    .poll(async () => (await (await api.get(`job-runs/${making.id}`)).json()).status, { timeout: 120_000 })
-    .toBe('SUCCEEDED')
-  expect((await api.delete(`jobs/${maker.id}`)).ok()).toBe(true)
   const shipments = await created(
     await pipeline('Shipments to warehouse', 'demo_shipments', {
       read_strategy: 'FULL_LOAD',
@@ -182,7 +181,25 @@ test('the guide screenshots', async ({ page, baseURL }) => {
   // A history for the charts (enough rated runs for a trend), a paused pipeline, and a run that
   // fails.
   for (let i = 0; i < 7; i++) await run(api, shipments.id)
-  for (let i = 0; i < 6; i++) await run(api, orders.id)
+  // The orders table changes twice between runs, for the schema history: a new column, then a
+  // wider one and another new one. Rows are touched each time, so the run after has rows to read.
+  for (let i = 0; i < 4; i++) await run(api, orders.id)
+  await sql(
+    api,
+    warehouse.id,
+    'Add a status',
+    'ALTER TABLE src.demo_orders ADD COLUMN status text; ' +
+      "UPDATE src.demo_orders SET status = 'shipped', updated_at = now() WHERE id <= 60",
+  )
+  await run(api, orders.id)
+  await sql(
+    api,
+    warehouse.id,
+    'Widen the total',
+    'ALTER TABLE src.demo_orders ALTER COLUMN total TYPE numeric(12,2), ADD COLUMN shipped_at timestamptz; ' +
+      'UPDATE src.demo_orders SET shipped_at = now(), updated_at = now() WHERE id <= 60',
+  )
+  await run(api, orders.id)
   // Scheduled only now, so the scheduler's first run doesn't race the ones above.
   const scheduled = await api.patch(`pipelines/${orders.id}`, {
     data: { schedule_type: 'FIXED_INTERVAL', schedule_config: { interval_seconds: 3600 } },
@@ -235,6 +252,10 @@ test('the guide screenshots', async ({ page, baseURL }) => {
   await expect(page.getByRole('heading', { level: 1, name: /Orders to warehouse/ })).toBeVisible()
   await expect(page.getByRole('row').filter({ hasText: 'Succeeded' })).toHaveCount(6)
   await shoot(page, 'pipeline-detail', true)
+  await page.goto(`/pipelines/${orders.id}?view=schema`)
+  await expect(page.getByRole('heading', { level: 2, name: 'Schema history' })).toBeVisible()
+  await expect(page.getByText('Pipeline created')).toBeVisible()
+  await shoot(page, 'pipeline-schema', true)
   await page.goto(`/pipelines/${shipments.id}?view=charts`)
   await expect(page.getByRole('heading', { level: 2, name: 'Last 7 successful runs' })).toBeVisible()
   await expect(page.getByRole('heading', { level: 2, name: 'Rows per run' })).toBeVisible()
