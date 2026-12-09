@@ -48,6 +48,7 @@ from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.pipeline_slot import PipelineSlot
 from ferryman.db.models.run_claim import RunClaim
+from ferryman.db.models.schema_change import SchemaChangeEvent
 from ferryman.db.session import database_now
 from ferryman.enums import (
     ACTIVE_RUN_STATUSES,
@@ -536,6 +537,8 @@ def _serialize(
         "id": str(p.id),
         "name": p.name,
         "description": p.description,
+        # Where its schema history starts.
+        "created_at": iso(p.created_at),
         "source_connection_id": str(p.source_config_id),
         "destination_connection_id": str(p.destination_config_id),
         "source_connector": source_connector,
@@ -1317,6 +1320,7 @@ def _delete_rows(db: Session, row: Pipeline) -> None:
     db.execute(
         sa_delete(RunClaim).where(RunClaim.run_id.in_(select(PipelineRun.id).where(PipelineRun.pipeline_id == row.id)))
     )
+    db.execute(sa_delete(SchemaChangeEvent).where(SchemaChangeEvent.pipeline_id == row.id))
     db.execute(sa_delete(PipelineRun).where(PipelineRun.pipeline_id == row.id))
     db.delete(row)
     db.commit()

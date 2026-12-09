@@ -8,6 +8,7 @@ from tests.api.conftest import login
 from ferryman.db.models.connection import Connection
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
+from ferryman.db.models.schema_change import SchemaChangeEvent
 from ferryman.db.models.tenant import Tenant
 from ferryman.enums import (
     DeleteStrategy,
@@ -96,6 +97,38 @@ def test_pipeline_runs(client, user, api_engine):
     runs = client.get(f"/pipelines/{pid}/runs").json()["items"]
     assert {r["id"] for r in runs} == {old_id, recent_id}
     assert client.get(f"/pipelines/{uuid.uuid4()}/runs").status_code == 404
+
+
+def test_schema_changes_require_auth(client):
+    assert client.get(f"/pipelines/{uuid.uuid4()}/schema-changes").status_code == 401
+
+
+def test_a_pipeline_s_schema_changes_are_listed_newest_first_with_and_without_their_run(client, user, api_engine):
+    pid, old_id, recent_id = _seed(api_engine, user.tenant_id)
+    now = datetime.now(timezone.utc)
+    added = [{"column": "c", "change": "added", "to": "text"}]
+    widened = [{"column": "n", "change": "widened", "from": "integer", "to": "bigint"}]
+    with Session(api_engine) as s:
+        for run_id, changes, age in ((None, widened, 90), (uuid.UUID(recent_id), added, 1)):
+            s.add(
+                SchemaChangeEvent(
+                    tenant_id=user.tenant_id,
+                    pipeline_id=uuid.UUID(pid),
+                    run_id=run_id,
+                    changed_at=now - timedelta(days=age),
+                    changes=changes,
+                )
+            )
+        s.commit()
+    login(client, user)
+
+    page = client.get(f"/pipelines/{pid}/schema-changes").json()
+
+    assert page["total"] == 2
+    assert [(e["run_id"], e["changes"]) for e in page["items"]] == [(recent_id, added), (None, widened)]
+    second = client.get(f"/pipelines/{pid}/schema-changes?limit=1&offset=1").json()
+    assert (second["total"], [e["changes"] for e in second["items"]]) == (2, [widened])
+    assert client.get(f"/pipelines/{uuid.uuid4()}/schema-changes").status_code == 404
 
 
 def _seed_pipeline_only(api_engine, tenant_id, status=PipelineStatus.ACTIVE):

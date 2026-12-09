@@ -100,7 +100,9 @@ A pipeline's page shows:
 - when it runs next;
 - the destination columns no longer in the source;
 - the data loss accepted, and any loss a run found that nobody has accepted;
-- its run history, or charts of its last 30 successful runs: **View** switches between **Runs** and **Charts**.
+- its run history, charts of its last 30 successful runs, or its schema history: **View** switches between **Runs**, **Charts** and **Schema**.
+
+The schema history lists what runs changed in the destination table ([when the source's columns change](./connectors.md#when-source-columns-change)), newest first: a row for each run that changed something, with every change it made, down to when the pipeline was created. **View run** opens that run in the run history. A change stays in the schema history after [run retention](./operations.md) has deleted its run, and the row then says the run is no longer kept. In the run history, a run that changed the table is marked **Schema changed**, and its opened row lists the changes.
 
 The charts:
 

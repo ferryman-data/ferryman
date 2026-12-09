@@ -462,29 +462,37 @@ describe('RunsTable source statistics', () => {
   })
 })
 
-describe('RunsTable destination table changes', () => {
-  it('lists what a run changed in the destination in its expanded row, and nothing when it changed nothing', () => {
-    render(
-      <RunsTable
-        runs={[
-          run({
-            schema_changes: [
-              { column: 'email', change: 'added', to: 'text' },
-              { column: 'legacy', change: 'no_longer_in_source' },
-            ],
-          }),
-        ]}
-      />,
-    )
+describe('RunsTable schema changes', () => {
+  const changed = run({
+    schema_changes: [
+      { column: 'email', change: 'added', to: 'text' },
+      { column: 'legacy', change: 'no_longer_in_source' },
+    ],
+  })
+
+  it('lists what a run changed in its expanded row, each column name in bold', () => {
+    render(<RunsTable runs={[changed]} />)
     fireEvent.click(screen.getByText('Succeeded'))
-    expect(screen.getByText('Destination table changes')).toBeInTheDocument()
-    expect(screen.getByText('Added email (text)')).toBeInTheDocument()
-    expect(screen.getByText('legacy is no longer in the source: kept, empty in new rows')).toBeInTheDocument()
+    expect(screen.getByText('Schema changes')).toBeInTheDocument()
+    const items = screen.getAllByRole('listitem').map((li) => li.textContent)
+    expect(items).toEqual(['Column email added (text)', 'Column legacy no longer in the source'])
+    expect(screen.getByText('email').tagName).toBe('STRONG')
+  })
+
+  it('marks the row of a run that changed the schema, and no other', () => {
+    render(<RunsTable runs={[changed, run({ id: 'r2', schema_changes: null })]} />)
+    expect(screen.getAllByText('Schema changed')).toHaveLength(1)
   })
 
   it('shows no changes section for a run that changed nothing', () => {
     render(<RunsTable runs={[run({ schema_changes: null })]} />)
     fireEvent.click(screen.getByText('Succeeded'))
-    expect(screen.queryByText('Destination table changes')).toBeNull()
+    expect(screen.queryByText('Schema changes')).toBeNull()
+    expect(screen.queryByText('Schema changed')).toBeNull()
+  })
+
+  it('shows a run opened from the start when it is named', () => {
+    render(<RunsTable runs={[changed]} openId={changed.id} />)
+    expect(screen.getByText('Schema changes')).toBeInTheDocument()
   })
 })

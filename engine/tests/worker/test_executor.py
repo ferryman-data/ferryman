@@ -14,6 +14,7 @@ from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.pipeline_slot import PipelineSlot
 from ferryman.db.models.run_claim import RunClaim
+from ferryman.db.models.schema_change import SchemaChangeEvent
 from ferryman.enums import (
     DeleteStrategy,
     Operation,
@@ -2780,9 +2781,15 @@ def test_a_column_leaving_the_source_is_recorded_once_and_kept_on_the_pipeline(s
     session.refresh(pipeline)
     assert first.schema_changes == [{"column": "legacy", "change": "no_longer_in_source"}]
     assert pipeline.columns_not_in_source == ["legacy"]
+    # And in the pipeline's schema history, which outlives the run.
+    (event,) = session.scalars(sa.select(SchemaChangeEvent)).all()
+    assert (event.pipeline_id, event.run_id, event.changes) == (pipeline.id, first.id, first.schema_changes)
+    assert event.changed_at == first.started_at
 
     second = run_once()
     assert second.schema_changes is None
+    # A run that changed nothing adds nothing to the history.
+    assert session.scalar(sa.select(sa.func.count()).select_from(SchemaChangeEvent)) == 1
     assert pipeline.columns_not_in_source == ["legacy"]
 
     fake_dst.prepare_staging_table.return_value = SchemaChanges()

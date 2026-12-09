@@ -1027,6 +1027,53 @@ describe('PipelineDetail totals and charts', () => {
   })
 })
 
+describe('PipelineDetail schema history', () => {
+  const RUN = '0b6f1c1e-6d0a-4f0e-9f43-2d6a8a1c7e11'
+  const event = {
+    id: 'e1',
+    changed_at: '2026-12-08T02:30:00Z',
+    run_id: RUN,
+    changes: [{ column: 'email', change: 'added' as const, to: 'text' }],
+  }
+
+  it("lists what runs changed under the Schema view, and opens a change's run alone in the run history", async () => {
+    const runs = stub()
+    vi.spyOn(api, 'pipelineSchemaChanges').mockResolvedValue({ items: [event], total: 1 })
+    const one = vi.spyOn(api, 'getRun').mockResolvedValue({
+      ...run,
+      id: RUN,
+      pipeline_id: pipeline.id,
+      schema_changes: event.changes,
+    })
+    renderPage('/?view=schema')
+    expect(await screen.findByRole('heading', { name: 'Schema history' })).toBeInTheDocument()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'View run' }))
+
+    expect(await screen.findByRole('heading', { name: 'Run history' })).toBeInTheDocument()
+    await waitFor(() => expect(one).toHaveBeenCalledWith(RUN))
+    // Opened, and alone: the filters give way to the way back.
+    expect(await screen.findByText('Schema changes')).toBeInTheDocument()
+    expect(screen.getByText('Showing one run')).toBeInTheDocument()
+    runs.mockClear()
+    fireEvent.click(screen.getByRole('button', { name: 'Show all runs' }))
+    await waitFor(() => expect(runs).toHaveBeenCalled())
+    expect(screen.queryByText('Showing one run')).toBeNull()
+  })
+
+  it('shows no run of another pipeline, and takes only an id for a run', async () => {
+    stub()
+    const one = vi.spyOn(api, 'getRun').mockResolvedValue({ ...run, id: RUN, pipeline_id: 'another' })
+    renderPage(`/?run=${RUN}`)
+    expect(await screen.findByText('No runs match these filters')).toBeInTheDocument()
+    cleanup()
+    one.mockClear()
+    renderPage('/?run=1e22')
+    await screen.findByRole('heading', { name: 'Run history' })
+    expect(one).not.toHaveBeenCalled()
+  })
+})
+
 describe('PipelineDetail schema evolution', () => {
   it('shows the type-change policy and the columns no longer in the source', async () => {
     stub({ pipeline: { ...pipeline, type_change: 'REBUILD', columns_not_in_source: ['legacy', 'old_code'] } })

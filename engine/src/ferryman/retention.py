@@ -9,6 +9,7 @@ from ferryman.db.models.audit import AuditEvent
 from ferryman.db.models.job import Job, JobRun, SqlStepRun
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
+from ferryman.db.models.schema_change import SchemaChangeEvent
 from ferryman.enums import TERMINAL_JOB_RUN_STATUSES, TERMINAL_RUN_STATUSES, JobRunStatus
 from ferryman.latest import latest_of_each
 from ferryman.run_limits import holding
@@ -52,6 +53,13 @@ def purge_runs(session: Session, cutoff: datetime, limit: int = PURGE_BATCH) -> 
         .limit(limit)
     ).all()
     if ids:
+        # What a run changed in its table stays (the pipeline's schema history), without its run.
+        session.execute(
+            sa.update(SchemaChangeEvent)
+            .where(SchemaChangeEvent.run_id.in_(ids))
+            .values(run_id=None)
+            .execution_options(synchronize_session=False)
+        )
         session.execute(
             sa.delete(PipelineRun).where(PipelineRun.id.in_(ids)).execution_options(synchronize_session=False)
         )

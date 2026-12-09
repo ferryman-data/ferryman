@@ -1,32 +1,54 @@
 import { describe, expect, it } from 'vitest'
-import { schemaChangeText } from './schemaChanges'
+import { changedWhen, schemaChangeParts, schemaChangeText } from './schemaChanges'
 
 describe('schemaChangeText', () => {
   it.each([
-    [{ column: 'email', change: 'added', to: 'text' }, 'Added email (text)'],
+    [{ column: 'email', change: 'added', to: 'text' }, 'Column email added (text)'],
     [
       { column: 'name', change: 'widened', from: 'character varying(10)', to: 'text' },
-      'Widened name from character varying(10) to text',
+      'Column name changed from character varying(10) to text',
     ],
     [
       { column: 'code', change: 'converted', from: 'integer', to: 'text' },
-      'Changed code from integer to text, converting its values',
+      'Column code changed from integer to text',
     ],
     [
       { column: 'code', change: 'kept_as', from: 'text', to: 'integer', kept_as: 'code_before_20261028' },
-      'Changed code from text to integer: its earlier values are kept in code_before_20261028, and it is filled from the source',
+      'Column code changed from text to integer, earlier values kept in code_before_20261028',
     ],
-    [
-      { column: 'legacy', change: 'no_longer_in_source' },
-      'legacy is no longer in the source: kept, empty in new rows',
-    ],
-    [{ column: 'nn', change: 'not_null_set' }, 'nn no longer allows nulls, as at the source'],
-    [{ column: 'nn', change: 'not_null_dropped' }, 'nn allows nulls, as at the source'],
+    [{ column: 'legacy', change: 'no_longer_in_source' }, 'Column legacy no longer in the source'],
+    [{ column: 'nn', change: 'not_null_set' }, 'Column nn no longer allows nulls'],
+    [{ column: 'nn', change: 'not_null_dropped' }, 'Column nn now allows nulls'],
     [
       { column: 'id, region', change: 'key_replaced', from: 'id', to: 'id, region' },
-      "Replaced the table's primary key (id) with a unique key on (id, region), the pipeline's key",
+      'Primary key changed from id to id, region',
     ],
   ] as const)('says %o in words', (change, text) => {
     expect(schemaChangeText(change)).toBe(text)
+  })
+})
+
+describe('schemaChangeParts', () => {
+  it('sets each name apart from the words around it', () => {
+    expect(
+      schemaChangeParts({
+        column: 'code',
+        change: 'kept_as',
+        from: 'text',
+        to: 'integer',
+        kept_as: 'code_old',
+      }),
+    ).toEqual([
+      'Column ',
+      { name: 'code' },
+      ' changed from text to integer, earlier values kept in ',
+      { name: 'code_old' },
+    ])
+  })
+})
+
+describe('changedWhen', () => {
+  it('says the year: a history outlives its runs', () => {
+    expect(changedWhen('2025-10-03T11:42:00Z')).toContain('2025')
   })
 })

@@ -395,6 +395,8 @@ export interface Pipeline {
   id: string
   name: string
   description: string | null
+  // Where its schema history starts.
+  created_at?: string | null
   source_connection_id: string
   destination_connection_id: string
   // Whether the caller may change or run it: false when a connection of it is restricted to
@@ -764,6 +766,20 @@ export interface SchemaChange {
   to?: string
   // kept_as: where the column's earlier values are.
   kept_as?: string
+}
+
+// What one run changed in its pipeline's destination table, kept after the run itself is
+// deleted: run_id is then null.
+export interface SchemaChangeEvent {
+  id: string
+  changed_at: string
+  run_id: string | null
+  changes: SchemaChange[]
+}
+
+export interface SchemaChangePage {
+  items: SchemaChangeEvent[]
+  total: number
 }
 
 // Totals over successful runs: a pipeline's, or the whole tenant's. The change counts start at changes_counted_since:
@@ -1334,6 +1350,14 @@ export const api = {
   dataFlow: (window: FlowWindow) => request<DataFlow>('GET', `/flow?window=${window}`),
   processes: () => request<Processes>('GET', '/processes'),
   queueWait: () => request<QueueWait>('GET', '/processes/queue-wait'),
+  pipelineSchemaChanges: (id: string, params?: { limit?: number; offset?: number }) => {
+    const q = new URLSearchParams()
+    if (params?.limit) q.set('limit', String(params.limit))
+    if (params?.offset) q.set('offset', String(params.offset))
+    const qs = q.toString()
+    return request<SchemaChangePage>('GET', `/pipelines/${id}/schema-changes${qs ? `?${qs}` : ''}`)
+  },
+  getRun: (id: string) => request<Run>('GET', `/runs/${id}`),
   pipelineRuns: (
     id: string,
     params?: { status?: string[]; limit?: number; offset?: number; minRows?: number; minSeconds?: number },

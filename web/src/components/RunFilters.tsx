@@ -19,6 +19,9 @@ interface Props {
   onMinSeconds: (v: string) => void
   // Reads the runs again, as filtered and paged; resolves once they have answered.
   onRefresh: () => Promise<unknown>
+  // Given while the list shows one run alone (a pipeline's schema history opened it): the way
+  // back to every run, in place of the filters.
+  onAllRuns?: () => void
 }
 
 // A floor on the list, named by the word beside it: a whole number, shown only while it is one the list is filtered by. A
@@ -65,7 +68,23 @@ export default function RunFilters({
   minSeconds,
   onMinSeconds,
   onRefresh,
+  onAllRuns,
 }: Props) {
+  // One run is shown alone: nothing narrows it, and the way back is to every run.
+  if (onAllRuns)
+    return (
+      <div className="table-filters">
+        <div className="pager-filter">
+          <span>Showing one run</span>
+          <button type="button" className="btn-ghost" onClick={onAllRuns}>
+            Show all runs
+          </button>
+        </div>
+        <div className="list-actions">
+          <RefreshButton what="runs" onRefresh={onRefresh} />
+        </div>
+      </div>
+    )
   return (
     <div className="table-filters">
       {pipelines && onPipeline && (

@@ -37,6 +37,7 @@ from ferryman.db.models.connection import Connection
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.run_claim import RunClaim
+from ferryman.db.models.schema_change import SchemaChangeEvent
 from ferryman.db.session import rows_changed
 from ferryman.enums import (
     ACTIVE_RUN_STATUSES,
@@ -522,11 +523,25 @@ class RunExecutor:
             lambda: source.drop_slots(unused_slots(self._session)),
         )
 
+        started_at = datetime.now(timezone.utc)
+        if schema_changes:
+            # The table's history, which outlives the run (retention.purge_runs): committed with
+            # the run's RUNNING status below, and rolled back with it if the claim was lost.
+            self._session.execute(
+                sa.insert(SchemaChangeEvent).values(
+                    id=uuid.uuid4(),
+                    tenant_id=pipeline.tenant_id,
+                    pipeline_id=pipeline.id,
+                    run_id=work.run_id,
+                    changed_at=started_at,
+                    changes=schema_changes,
+                )
+            )
         self._set_run(
             work.run_id,
             work.token,
             status=RunStatus.RUNNING,
-            started_at=datetime.now(timezone.utc),
+            started_at=started_at,
             records_extracted=0,
             schema_changes=schema_changes or None,
         )
