@@ -394,9 +394,9 @@ def _counting_batches(dest, monkeypatch):
 
     def counted(*a):
         writes.append([])
-        for batch in batches(*a):
+        for batch, full in batches(*a):
             writes[-1].append(batch.num_rows)
-            yield batch
+            yield batch, full
 
     monkeypatch.setattr(dest, "_batches", counted)
     return writes
@@ -747,7 +747,8 @@ def test_a_failed_copy_stages_none_of_its_rows(cfg, monkeypatch):
         with pytest.raises(PipelineConfigError) as refused:
             dest.write_staging(STAGING, iter([*gone, _rec({"id": 40, "code": "x" * 4001})]))
         assert str(refused.value) == "A value of column code is longer than the destination column's 4000 characters."
-        assert refused.value.__suppress_context__ and len(writes[0]) == 38
+        # Every row is a batch here; the last one before the refused value was still held back.
+        assert refused.value.__suppress_context__ and len(writes[0]) == 37
         assert _sql(cfg, f"SELECT id, code, _dr_seq FROM {{s}}.{STAGING}") == [(1, "kept", 1)]
         # And the next write counts on from the rows that are there.
         dest.write_staging(STAGING, iter([_rec({"id": 2, "code": "next"})]))
@@ -2530,16 +2531,72 @@ def test_a_run_whose_copies_are_quick_sends_larger_ones_and_one_whose_are_slow_s
 
     stage = _Stage()
     assert stage.chars == azure_sql._STAGE_CHARS
-    stage.fit(0.1)
+    stage.fit(0.1, True)
     assert stage.chars == 2 * azure_sql._STAGE_CHARS
-    stage.fit(5)
+    stage.fit(5, True)
     assert stage.chars == 2 * azure_sql._STAGE_CHARS
-    stage.fit(11)
-    stage.fit(None)
+    stage.fit(11, True)
+    stage.fit(None, True)
     assert stage.chars == azure_sql._STAGE_CHARS // 2
     for _ in range(10):
-        stage.fit(None)
+        stage.fit(None, True)
     assert stage.chars == azure_sql._LEAST_STAGE_CHARS
     for _ in range(10):
-        stage.fit(0.1)
+        stage.fit(0.1, True)
     assert stage.chars == azure_sql._MOST_STAGE_CHARS
+
+
+def test_a_copy_short_of_a_copys_size_never_makes_the_next_larger_and_a_slow_one_still_makes_it_smaller():
+    # A write's last copy is quick because it is small: counted as quick, it doubled the size
+    # the slow copy before it had just halved, on every write of a run.
+    from ferryman.connectors.destinations import azure_sql
+    from ferryman.connectors.destinations.azure_sql import _Stage
+
+    stage = _Stage()
+    stage.fit(0.1, False)
+    assert stage.chars == azure_sql._STAGE_CHARS
+    stage.fit(11, False)
+    assert stage.chars == azure_sql._STAGE_CHARS // 2
+    stage.fit(None, False)
+    assert stage.chars == azure_sql._STAGE_CHARS // 4
+
+
+def _sizes(chars, rows):
+    # The rows of each batch a write of `rows` records is cut into at a copy's size of `chars`,
+    # and whether each reached it. A row of {"id": n} is counted as 49: 8 for its value, 1 for
+    # its column and 40.
+    from ferryman.connectors.destinations.azure_sql import AzureSqlDestination, _Stage, _staged
+
+    stage = _Stage(columns=[_staged("id", "int", None, 6)], chars=chars)
+    dest = AzureSqlDestination()
+    cut = [(batch.num_rows, full) for batch, full in dest._batches(stage, iter(_rec({"id": i}) for i in range(rows)))]
+    assert stage.seq == rows
+    return cut
+
+
+def test_a_writes_last_rows_go_with_the_copy_before_them_when_they_are_few():
+    # 20 rows reach the size. Under a quarter of it more (5 rows) is no copy of its own.
+    assert _sizes(980, 24) == [(24, True)]
+    assert _sizes(980, 25) == [(20, True), (5, False)]
+    assert _sizes(980, 44) == [(20, True), (24, True)]
+    assert _sizes(980, 45) == [(20, True), (20, True), (5, False)]
+    assert _sizes(980, 19) == [(19, False)]
+    assert _sizes(980, 20) == [(20, True)]
+    assert _sizes(980, 0) == []
+
+
+def test_rows_held_back_for_a_tail_are_staged_once_and_in_order(cfg, monkeypatch):
+    from ferryman.connectors.destinations import azure_sql
+
+    monkeypatch.setattr(azure_sql, "_STAGE_CHARS", 1000)
+    monkeypatch.setattr(azure_sql, "_MOST_STAGE_CHARS", 1000)
+    dest = _dest(cfg)
+    writes = _counting_batches(dest, monkeypatch)
+    try:
+        dest.prepare_staging_table(STAGING, "users", SCHEMA, PK)
+        dest.write_staging(STAGING, iter(_rec({"id": i, "name": f"n{i:03}"}) for i in range(107)))
+        staged = _sql(cfg, f"SELECT id, name, _dr_seq FROM {{s}}.{STAGING} ORDER BY _dr_seq")
+    finally:
+        dest.close()
+    assert len(writes[0]) > 2 and sum(writes[0]) == 107
+    assert staged == [(i, f"n{i:03}", i + 1) for i in range(107)]

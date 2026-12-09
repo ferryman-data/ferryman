@@ -1349,3 +1349,16 @@ The design is `docs/superpowers/specs/2026-10-28-delta-destination-design.md`; w
   - "Show all runs" kept a status or floor filter the address still held, so it could show less than all, without the run just looked at: View run and Show all runs both clear them.
   - An address naming a run in capitals passed the id check, but the list opens the row whose id is the same as the API wrote it, in lower case: the run was shown closed. The page lowers the id it takes from the address.
 - **Not run:** migration 0061's copy against a database holding runs with changes other than the test's; Firefox and Safari.
+
+## A SQL Server copy's size follows only copies of that size, and a write's last few rows go with the copy before them (2026-12-09)
+
+- **Reported** by the owner: Azure SQL to Azure SQL from a worker on a laptop, 453,602 rows, 13 minutes 17 seconds in the stage of a run of 13 minutes 53 seconds, about 570 rows a second.
+- **Found**, staging 100,000 rows of the benchmark's ten columns into SQL Server 2022 in a container through a proxy:
+  - The link is the limit. Direct, 2.5 s; behind a 50 ms round trip, 4.6 s (about 0.35 s a copy); with the upload held to 0.5 MB a second, 62.6 s, 1,600 rows a second. A row was 285 bytes on the wire, so that link carries 1,750 rows a second at most. The owner's link had measured 0.3 to 0.6 MB a second the day before. A bulk copy is not compressed. Nothing in the staging code changes this; a worker beside the databases does.
+  - The copy's size swung for the whole run. The executor hands `write_staging` 20,000 records; the size cut them at 19,509 and left a copy of 491. That copy took 0.3 s, which is its sign-in, and counted as quick, so the size doubled; the next full copy took 12 s, counted as slow, and halved it. Every write, so every large copy ran past the ten seconds the size is meant to hold it under.
+- **Decided:**
+  - Only a copy that reached the size makes the next one larger (`_Stage.fit`'s `full`). A slow or dropped copy makes it smaller whatever its size.
+  - A batch that has reached the size is held until the rows after it come to a quarter of it (`_TAIL_SHARE`), and takes them with it when the records end first: a copy is at most a quarter over its size, and none is a few rows.
+  - The rows a copy sent again must delete are counted by the batches sent, never by `_Stage.seq`, which now runs ahead of them by the rows held back. The test of a dropped copy failed on exactly that, with rows staged twice, before it was changed.
+- **Measured** after, the same 100,000 rows at 0.5 MB a second: the size settles at 2 million characters after the first copy and every copy after is 6 s, where they were 12 s and 0.3 s in turn. The stage is 62.9 s, as before: this is not a speed-up there. Each write is still two copies, so the sign-ins are as many. Direct, a write of 20,000 rows is one copy where the first was two.
+- **Not run:** Azure SQL, and a link slower than 0.5 MB a second.
