@@ -1323,3 +1323,16 @@ Reverses "stay as their enum names — they are the technical vocabulary the wiz
 - It is used wherever one reaches the screen: the tags on the Pipelines list, a pipeline's page and the wizard's review, the option cards (no longer monospace, as a schedule's card is not), "Not offered here", and the sentences that name one (`matrix.ts`' and `behavior.ts`' reasons, the CDC notice, the cursor prompt). The Pipelines list sorts Read and Write by the words.
 - The catalog's description of Full load, which the cards show, says "Replace" too.
 - **Not changed:** the API's values and its refusals (`validation.py` names the enum, and a refusal is shown as sent), pipeline files, and the guide, which names the values a file and the API take and says once that the screen uses words.
+
+
+## A table's schema changes are on the Catalog (2026-12-09)
+
+Follows the schema history (`engine-data.md`, the same date), which is on a pipeline's page. The maintainer asked for it where the table is looked at.
+
+- **No lookup by table.** A destination table has one pipeline (the duplicate-target refusal), and the Catalog's answer for a table already names it, so the pane asks for that pipeline's history (`GET /pipelines/{id}/schema-changes`). A route by connection, namespace and table would have been a second way to ask the same thing. What follows from the history being a pipeline's: a pipeline deleted and made again on the same table starts with none.
+- **The latest ten, never paged.** The Catalog's chosen table is state, not in the address, so paging there could not live in the address as every paged list's does. The pane lists the latest `LATEST_CHANGES` under Columns; a longer history says how many there are and links to the pipeline's Schema view. "Pipeline created" is the end of the history, so it shows only when the whole history is in sight.
+- **One table for both pages:** `components/SchemaChangeTable` holds the rows, taken out of `SchemaHistory`; each page gives it its own way to a run. The Catalog's **View run** is a link to the pipeline's page (`?run=`).
+- **Permission:** the history's route needs `runs:view`, which the Catalog's does not, so the section is asked for and shown only with it.
+- It is read again with the table (Refresh), as the pipeline is: a run since then may have changed the table.
+- **Seen and left:** a change names a type as the source does (`character varying(32)`), the Columns above it as the database does (`varchar(32)`).
+- **Not run:** Firefox, Safari, e2e. Looked at in Chromium at 1440px, light and dark, and at 390px, over a stand-in for the API.
