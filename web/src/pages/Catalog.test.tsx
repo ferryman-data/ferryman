@@ -232,6 +232,24 @@ describe('Catalog', () => {
     expect(within(pane()).queryByRole('link', { name: 'View all schema changes' })).toBeNull()
   })
 
+  it("shows none of a pipeline's changes once Refresh finds another pipeline writing the table", async () => {
+    setup()
+    vi.mocked(api.pipelineSchemaChanges).mockResolvedValue({ items: [change(1)], total: 1 })
+    await openOrders()
+    expect(await within(pane()).findByText('c1')).toBeInTheDocument()
+    // Deleted and made again: the new pipeline's history can't be read, and the old one's is gone.
+    vi.mocked(api.describeDestinationTable).mockResolvedValue({
+      ...orders,
+      pipeline: { id: 'p9', name: 'orders again' },
+    })
+    vi.mocked(api.pipelineSchemaChanges).mockRejectedValue(new Error('boom'))
+    fireEvent.click(within(pane()).getByRole('button', { name: 'Refresh analytics.orders' }))
+    expect(await within(pane()).findByRole('alert')).toHaveTextContent('boom')
+    expect(api.pipelineSchemaChanges).toHaveBeenLastCalledWith('p9', { limit: 10, offset: 0 })
+    expect(within(pane()).queryByText('c1')).toBeNull()
+    expect(within(pane()).queryByRole('link', { name: 'View run' })).toBeNull()
+  })
+
   it('lists only the latest changes of a longer history, with the way to the rest', async () => {
     setup()
     vi.mocked(api.pipelineSchemaChanges).mockResolvedValue({

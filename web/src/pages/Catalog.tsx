@@ -661,11 +661,12 @@ function Pane({
           <SkeletonBlock lines={6} />
         </div>
       )}
-      {/* Keyed by the table: another table's pipeline starts afresh, and a slower answer for
-          the last one can't land on it. */}
+      {/* Keyed by the table and its pipeline: another table's pipeline starts afresh, and a slower
+          answer for the last one can't land on it. So does a pipeline made again on the same table,
+          found on Refresh: the one before it leaves none of its schema changes or its last run. */}
       {info && (
         <TableInfo
-          key={tableKey(conn.id, selected.namespace, selected.table)}
+          key={`${tableKey(conn.id, selected.namespace, selected.table)}\u0000${info.pipeline.id}`}
           info={info}
           busy={dLoad?.asking === true}
         />
