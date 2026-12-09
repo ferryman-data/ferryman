@@ -45,8 +45,9 @@ def upgrade() -> None:
         "INSERT INTO schema_change_events (id, tenant_id, pipeline_id, run_id, changed_at, changes) "
         "SELECT r.id, r.tenant_id, r.pipeline_id, r.id, COALESCE(r.started_at, r.queued_at), r.schema_changes "
         "FROM pipeline_runs r "
-        "WHERE r.schema_changes IS NOT NULL AND json_typeof(r.schema_changes) = 'array' "
-        "AND json_array_length(r.schema_changes) > 0"
+        # A CASE, since Postgres may test the length before the type: a JSON null has none.
+        "WHERE CASE WHEN json_typeof(r.schema_changes) = 'array' "
+        "THEN json_array_length(r.schema_changes) > 0 ELSE false END"
     )
 
 

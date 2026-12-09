@@ -2797,6 +2797,42 @@ def test_a_column_leaving_the_source_is_recorded_once_and_kept_on_the_pipeline(s
     assert pipeline.columns_not_in_source is None
 
 
+def test_a_run_taken_again_keeps_the_schema_changes_of_its_first_preparation(session, tenant):
+    # A run handed back at a graceful stop prepares again and finds the table already changed:
+    # its changes, and the history's row that names it, stay; a later change is added to both.
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    added = {"column": "email", "change": "added", "to": "text"}
+    widened = {"column": "n", "change": "widened", "from": "integer", "to": "bigint"}
+    fake_dst = fake_destination(written=WriteResult(records_written=1, records_skipped=0))
+    registry = MagicMock()
+    registry.destination_type.return_value = registry.get_destination.return_value = fake_dst
+    executor = RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=100)
+
+    def take_again(changes):
+        token = uuid.uuid4()
+        session.execute(sa.delete(RunClaim).where(RunClaim.run_id == run.id))
+        session.execute(
+            sa.update(PipelineRun)
+            .where(PipelineRun.id == run.id)
+            .values(status=RunStatus.CLAIMED, worker_id="batch-worker-0", claim_token=token)
+        )
+        session.add(RunClaim(run_id=run.id, worker_id="batch-worker-0"))
+        session.commit()
+        fake_dst.prepare_staging_table.return_value = SchemaChanges(changes=changes)
+        registry.source_type.return_value = registry.get_source.return_value = _make_fake_source()
+        executor.execute(run.id)
+        session.expire_all()
+        (event,) = session.scalars(sa.select(SchemaChangeEvent)).all()
+        return session.get(PipelineRun, run.id).schema_changes, event.changes
+
+    fake_dst.prepare_staging_table.return_value = SchemaChanges(changes=[added])
+    registry.source_type.return_value = registry.get_source.return_value = _make_fake_source()
+    executor.execute(run.id)
+
+    assert take_again([]) == ([added], [added])
+    assert take_again([widened]) == ([added, widened], [added, widened])
+
+
 def test_the_destination_is_told_what_to_write_and_what_it_keeps_unwritten_is_recorded(session, tenant):
     # #450, #451: the run sets which of Ferryman's columns the pipeline writes, and its own id for
     # _run_id, before the table is prepared; the ones the table keeps unwritten go on the pipeline.
