@@ -267,14 +267,14 @@ See [known limits](./limits.md) for what a SQL step can't do.
 - **The details** beside the tree show the level you choose, with the levels above it as links back up (**warehouse / dst / orders**):
   - For a connection: its server and the tables its pipelines write, each with its pipeline.
   - For a schema: its tables.
-  - For a table: its figures across the top, then its columns (type, whether nulls are allowed, its primary key), its estimated rows and size, the pipeline writing it and how its last run went, and at the foot, where that pipeline reads.
+  - For a table: its figures across the top, then its columns (type, whether nulls are allowed, its primary key), its estimated rows and size, the pipeline writing it and how its last run went, and at the foot, where that pipeline reads. Under the columns, **Schema changes** lists the latest 10 changes its pipeline's runs made to the table, newest first, as the pipeline's [schema history](#pipelines) does: **View run** opens that run on the pipeline's page, and a longer history links to all of it there. It shows only to someone who may view runs.
 
   Each type is shown by the name its database uses: PostgreSQL's short names (`varchar(20)`, `timestamptz`), SQL Server's as declared (`nvarchar(10)`, `numeric(10,2)`), and a Delta table's own (`long`, `array<integer>`). A table is read from the destination only when you open it. A table whose pipeline hasn't run yet is **Not made yet**.
 - **Row counts and sizes** are the database's own estimates (PostgreSQL's statistics, SQL Server's partition counts), not a count of the table. A table that was never analyzed has none. SQL Server shows no size, because that needs a permission a destination's login seldom has. A Delta table shows neither.
 - **Who sees it:** Anyone who may both use connections and view pipelines. A restricted connection you can't use is still listed, marked **Restricted**, with the names of the tables its pipelines write. Ferryman doesn't read those tables from the destination for you, so you see no columns, rows or size.
 - **Refresh and filter:** **Refresh** on a table reads its rows, size and columns again, so you can see a run's changes without reloading the page. On a destination or schema, it reads which tables its pipelines write. **Table name contains** narrows the tables.
 
-![The Catalog: a destination's schemas and tables, one table's columns and the pipeline writing it](./screenshots/catalog.png)
+![The Catalog: a destination's schemas and tables, one table's columns, its schema changes and the pipeline writing it](./screenshots/catalog.png)
 
 ## Data flow
 

@@ -62,8 +62,10 @@ function setup(connections: Connection[] = [conn({}), conn({ id: 'src', name: 'c
   vi.spyOn(api, 'listConnections').mockResolvedValue(connections)
   const listTargets = vi.spyOn(api, 'listTargets').mockResolvedValue({ targets })
   const describe = vi.spyOn(api, 'describeDestinationTable').mockResolvedValue(orders)
+  vi.spyOn(api, 'pipelineSchemaChanges').mockResolvedValue({ items: [], total: 0 })
   vi.spyOn(api, 'getPipeline').mockResolvedValue({
     id: 'p1',
+    created_at: '2025-10-03T11:42:00Z',
     stream: 'orders',
     source_connection_name: 'crm',
     reads_from: { namespace: 'sales', table: 'orders', separator: '.' },
@@ -183,7 +185,7 @@ describe('Catalog', () => {
     fireEvent.click(refresh)
     expect(describe).toHaveBeenCalledTimes(2)
     expect(within(pane()).getByText('≈ 1,200')).toBeInTheDocument()
-    expect(within(pane()).getByRole('table')).toHaveAttribute('aria-busy', 'true')
+    expect(within(pane()).getAllByRole('table')[0]).toHaveAttribute('aria-busy', 'true')
 
     answer({
       ...orders,
@@ -194,7 +196,93 @@ describe('Catalog', () => {
     expect(within(pane()).getByText('added')).toBeInTheDocument()
     // And its pipeline again, for the run that changed it.
     await waitFor(() => expect(api.getPipeline).toHaveBeenCalledTimes(2))
-    expect(within(pane()).getByRole('table')).not.toHaveAttribute('aria-busy')
+    expect(within(pane()).getAllByRole('table')[0]).not.toHaveAttribute('aria-busy')
+    // And its schema changes: that run may have made one.
+    expect(api.pipelineSchemaChanges).toHaveBeenCalledTimes(2)
+  })
+
+  const openOrders = async () => {
+    fireEvent.click(await within(tree()).findByRole('button', { name: 'warehouse' }))
+    fireEvent.click(await within(tree()).findByRole('button', { name: 'analytics' }))
+    fireEvent.click(await within(tree()).findByRole('button', { name: 'orders' }))
+  }
+  const change = (n: number) => ({
+    id: `e${n}`,
+    changed_at: '2026-12-08T02:30:00Z',
+    run_id: n === 1 ? 'r9' : null,
+    changes: [{ column: `c${n}`, change: 'added' as const, to: 'text' }],
+  })
+
+  it("lists a table's schema changes under its columns, down to when its pipeline was created", async () => {
+    setup()
+    vi.mocked(api.pipelineSchemaChanges).mockResolvedValue({ items: [change(1), change(2)], total: 2 })
+    await openOrders()
+    expect(await within(pane()).findByRole('heading', { name: 'Schema changes' })).toBeInTheDocument()
+    const row = (await within(pane()).findByText('c1')).closest('tr') as HTMLElement
+    expect(row).toHaveTextContent('Column c1 added (text)')
+    expect(within(pane()).getByText('c1').tagName).toBe('STRONG')
+    expect(api.pipelineSchemaChanges).toHaveBeenCalledWith('p1', { limit: 10, offset: 0 })
+    // The run that made a change opens on its pipeline's page; one deleted since says so.
+    expect(within(row).getByRole('link', { name: 'View run' })).toHaveAttribute(
+      'href',
+      '/pipelines/p1?run=r9',
+    )
+    expect(within(pane()).getByText('No longer kept')).toBeInTheDocument()
+    expect((await within(pane()).findByText('Pipeline created')).closest('tr')).toHaveTextContent('2025')
+    expect(within(pane()).queryByRole('link', { name: 'View all schema changes' })).toBeNull()
+  })
+
+  it("shows none of a pipeline's changes once Refresh finds another pipeline writing the table", async () => {
+    setup()
+    vi.mocked(api.pipelineSchemaChanges).mockResolvedValue({ items: [change(1)], total: 1 })
+    await openOrders()
+    expect(await within(pane()).findByText('c1')).toBeInTheDocument()
+    // Deleted and made again: the new pipeline's history can't be read, and the old one's is gone.
+    vi.mocked(api.describeDestinationTable).mockResolvedValue({
+      ...orders,
+      pipeline: { id: 'p9', name: 'orders again' },
+    })
+    vi.mocked(api.pipelineSchemaChanges).mockRejectedValue(new Error('boom'))
+    fireEvent.click(within(pane()).getByRole('button', { name: 'Refresh analytics.orders' }))
+    expect(await within(pane()).findByRole('alert')).toHaveTextContent('boom')
+    expect(api.pipelineSchemaChanges).toHaveBeenLastCalledWith('p9', { limit: 10, offset: 0 })
+    expect(within(pane()).queryByText('c1')).toBeNull()
+    expect(within(pane()).queryByRole('link', { name: 'View run' })).toBeNull()
+  })
+
+  it('lists only the latest changes of a longer history, with the way to the rest', async () => {
+    setup()
+    vi.mocked(api.pipelineSchemaChanges).mockResolvedValue({
+      items: Array.from({ length: 10 }, (_, i) => change(i + 1)),
+      total: 34,
+    })
+    await openOrders()
+    expect(await within(pane()).findByText('c10')).toBeInTheDocument()
+    expect(within(pane()).getByText(/The latest 10 of 34\./)).toBeInTheDocument()
+    expect(within(pane()).getByRole('link', { name: 'View all schema changes' })).toHaveAttribute(
+      'href',
+      '/pipelines/p1?view=schema',
+    )
+    // Where the pipeline was created is the end of the history, which isn't in sight.
+    await waitFor(() => expect(api.getPipeline).toHaveBeenCalled())
+    expect(within(pane()).queryByText('Pipeline created')).toBeNull()
+  })
+
+  it('asks for no schema changes of someone who may not see runs', async () => {
+    signInAs(['connections:view', 'connections:use', 'pipelines:view'])
+    setup()
+    await openOrders()
+    expect(await within(pane()).findByRole('heading', { name: 'Columns' })).toBeInTheDocument()
+    expect(within(pane()).queryByRole('heading', { name: 'Schema changes' })).toBeNull()
+    expect(api.pipelineSchemaChanges).not.toHaveBeenCalled()
+  })
+
+  it('says so when the schema changes could not be read, and still shows the columns', async () => {
+    setup()
+    vi.mocked(api.pipelineSchemaChanges).mockRejectedValue(new Error('boom'))
+    await openOrders()
+    expect(await within(pane()).findByRole('alert')).toHaveTextContent('boom')
+    expect(within(pane()).getByText('note')).toBeInTheDocument()
   })
 
   it('reads what pipelines write again on Refresh at a connection or schema, keeping the tree open', async () => {

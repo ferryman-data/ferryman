@@ -6,6 +6,7 @@ import {
   type ConnectorCatalogEntry,
   type DestinationTableInfo,
   type Pipeline,
+  type SchemaChangePage,
 } from '../api/client'
 import { useCan } from '../auth/permissions'
 import ConnectorIcon from '../components/ConnectorIcon'
@@ -20,6 +21,7 @@ import {
   type Target,
 } from '../lib/destinationCatalog'
 import { errorMessage, loadFailed } from '../lib/errors'
+import { listStatus } from '../lib/listState'
 import { useErrorSlots } from '../lib/errorSlots'
 import { shortWhen, statusClass, statusLabel } from '../lib/runs'
 import { placeText, writesToText } from '../lib/target'
@@ -29,6 +31,7 @@ import { RefreshIcon, SearchIcon } from '../components/ActionIcons'
 import Tooltip from '../components/Tooltip'
 import { SkeletonBlock, SkeletonRows } from '../components/Skeleton'
 import ListFoot from '../components/ListFoot'
+import SchemaChangeTable from '../components/SchemaChangeTable'
 
 // A request the tree made for a node: what came back, or why it didn't.
 interface Load<T> {
@@ -57,6 +60,10 @@ const selectionKey = (s: Selection | null) =>
       : s.kind === 'namespace'
         ? `n:${nsKey(s.conn.id, s.namespace)}`
         : `t:${tableKey(s.conn.id, s.namespace, s.table)}`
+
+// How many of a table's schema changes its pane lists: its latest. The whole history, paged, is on
+// its pipeline's page.
+const LATEST_CHANGES = 10
 
 // Where the tree stacks above the details; the same breakpoint as .catalog in index.css.
 const NARROW_QUERY = '(width < 1024px)'
@@ -654,11 +661,12 @@ function Pane({
           <SkeletonBlock lines={6} />
         </div>
       )}
-      {/* Keyed by the table: another table's pipeline starts afresh, and a slower answer for
-          the last one can't land on it. */}
+      {/* Keyed by the table and its pipeline: another table's pipeline starts afresh, and a slower
+          answer for the last one can't land on it. So does a pipeline made again on the same table,
+          found on Refresh: the one before it leaves none of its schema changes or its last run. */}
       {info && (
         <TableInfo
-          key={tableKey(conn.id, selected.namespace, selected.table)}
+          key={`${tableKey(conn.id, selected.namespace, selected.table)}\u0000${info.pipeline.id}`}
           info={info}
           busy={dLoad?.asking === true}
         />
@@ -668,11 +676,17 @@ function Pane({
 }
 
 // A table's figures across the pane (its pipeline's last run among them), its columns edge to
-// edge, and a foot with where that pipeline reads. A table its pipeline hasn't made yet says so.
+// edge, the latest schema changes its pipeline's runs made, and a foot with where that pipeline
+// reads. A table its pipeline hasn't made yet says so.
 function TableInfo({ info, busy }: { info: DestinationTableInfo; busy: boolean }) {
+  const can = useCan()
   const id = info.pipeline.id
   const [pipeline, setPipeline] = useState<Pipeline | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // The history is a run's to show: asked for, and shown, only of someone who may see runs.
+  const seesChanges = info.exists && can('runs:view')
+  const [changes, setChanges] = useState<SchemaChangePage | null>(null)
+  const [changesError, setChangesError] = useState<string | null>(null)
   // Read with each description of the table, a Refresh's too: a run since then changes its last
   // run as much as its rows. What it showed stays until the answer, and an older answer, or its
   // failure, never lands on a newer one.
@@ -686,11 +700,22 @@ function TableInfo({ info, busy }: { info: DestinationTableInfo; busy: boolean }
         setError(null)
       })
       .catch((e) => current && setError(loadFailed('the pipeline', e)))
+    if (seesChanges)
+      api
+        .pipelineSchemaChanges(id, { limit: LATEST_CHANGES, offset: 0 })
+        .then((p) => {
+          if (!current) return
+          setChanges(p)
+          setChangesError(null)
+        })
+        .catch((e) => current && setChangesError(loadFailed('the schema changes', e)))
     return () => {
       current = false
     }
-  }, [id, info])
+  }, [id, info, seesChanges])
   const run = pipeline?.last_run
+  // More changes than the pane lists: the rest, and where the pipeline was created, are on its page.
+  const cut = changes !== null && changes.total > changes.items.length
   return (
     <>
       <div className="figure-strip">
@@ -743,6 +768,32 @@ function TableInfo({ info, busy }: { info: DestinationTableInfo; busy: boolean }
               </tbody>
             </table>
           </div>
+          {seesChanges && (
+            <>
+              <h3 className="list-label">Schema changes</h3>
+              {changesError && <ErrorText>{changesError}</ErrorText>}
+              {cut && (
+                <p className="list-help">
+                  The latest {changes.items.length.toLocaleString('en-US')} of{' '}
+                  {changes.total.toLocaleString('en-US')}.{' '}
+                  <Link to={`/pipelines/${id}?view=schema`} className="link">
+                    View all schema changes
+                  </Link>
+                </p>
+              )}
+              <SchemaChangeTable
+                events={changes?.items ?? null}
+                loading={listStatus(changes?.items ?? null, changesError) === 'loading'}
+                busy={busy}
+                createdAt={changes !== null && !cut ? (pipeline?.created_at ?? null) : null}
+                run={(runId) => (
+                  <Link to={`/pipelines/${id}?run=${runId}`} className="link">
+                    View run
+                  </Link>
+                )}
+              />
+            </>
+          )}
         </>
       ) : (
         <p className="list-help" role="status">
