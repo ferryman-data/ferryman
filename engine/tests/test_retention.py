@@ -9,6 +9,7 @@ from ferryman.db.models.connection import Connection
 from ferryman.db.models.job import Job, JobRun, SqlStepRun
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
+from ferryman.db.models.schema_change import SchemaChangeEvent
 from ferryman.enums import (
     DeleteStrategy,
     JobRunStatus,
@@ -86,6 +87,22 @@ def test_purges_old_runs_and_keeps_recent_ones(session, tenant):
 
     assert _left(session, p) == {recent, latest}
     assert old not in _left(session, p) and old_failed not in _left(session, p)
+
+
+def test_a_purged_run_leaves_its_schema_changes_without_the_run(session, tenant):
+    p = _pipeline(session, tenant)
+    old = _run(session, p, 200)
+    recent = _run(session, p, 30)
+    _run(session, p, 1)
+    changes = [{"column": "c", "change": "added", "to": "text"}]
+    for run_id in (old, recent):
+        session.add(SchemaChangeEvent(tenant_id=tenant.id, pipeline_id=p.id, run_id=run_id, changes=changes))
+    session.commit()
+
+    assert purge_runs(session, CUTOFF) == 1
+
+    kept = session.scalars(sa.select(SchemaChangeEvent).order_by(SchemaChangeEvent.run_id.is_(None))).all()
+    assert [(e.run_id, e.changes) for e in kept] == [(recent, changes), (None, changes)]
 
 
 def test_keeps_a_pipeline_s_latest_run_however_old(session, tenant):

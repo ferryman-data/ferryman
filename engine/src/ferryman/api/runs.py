@@ -23,6 +23,7 @@ from ferryman.db.models.job import Job, JobRun
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.run_claim import RunClaim
+from ferryman.db.models.schema_change import SchemaChangeEvent
 from ferryman.db.session import database_now, rows_changed
 from ferryman.enums import ACTIVE_RUN_STATUSES, CancelCause, JobRunStatus, PipelineStatus, RunStatus
 from ferryman.latest import newest_first
@@ -301,6 +302,36 @@ def list_pipeline_runs(
         min_rows=min_rows,
         min_seconds=min_seconds,
     )
+
+
+def list_schema_changes(
+    db: Session, tenant_id: uuid.UUID, pipeline_id: uuid.UUID, limit: int = DEFAULT_LIMIT, offset: int = 0
+) -> dict:
+    # What runs changed in the pipeline's destination table, newest first: one item a run, kept
+    # after the run is deleted (run_id is then null).
+    _pipeline(db, tenant_id, pipeline_id)
+    limit, offset = page(limit, offset)
+    scope = (SchemaChangeEvent.tenant_id == tenant_id, SchemaChangeEvent.pipeline_id == pipeline_id)
+    total = db.scalar(select(func.count()).select_from(SchemaChangeEvent).where(*scope)) or 0
+    events = db.scalars(
+        select(SchemaChangeEvent)
+        .where(*scope)
+        .order_by(SchemaChangeEvent.changed_at.desc(), SchemaChangeEvent.id.desc())
+        .limit(limit)
+        .offset(offset)
+    ).all()
+    return {
+        "items": [
+            {
+                "id": str(e.id),
+                "changed_at": iso(e.changed_at),
+                "run_id": str(e.run_id) if e.run_id else None,
+                "changes": e.changes,
+            }
+            for e in events
+        ],
+        "total": total,
+    }
 
 
 def get_run(db: Session, tenant_id: uuid.UUID, run_id: uuid.UUID, names: bool = False) -> dict:

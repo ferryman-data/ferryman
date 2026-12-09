@@ -13,6 +13,7 @@ from ferryman.db.models.pipeline_slot import PipelineSlot
 from ferryman.db.models.process import Process
 from ferryman.db.models.role import Role
 from ferryman.db.models.run_claim import RunClaim
+from ferryman.db.models.schema_change import SchemaChangeEvent
 from ferryman.db.models.secret import Secret
 from ferryman.db.models.team import Team, TeamMember
 from ferryman.db.models.tenant import Tenant
@@ -35,6 +36,7 @@ __all__ = [
     "PipelineSlot",
     "Process",
     "RunClaim",
+    "SchemaChangeEvent",
     "Secret",
     "SqlStepRun",
     "Team",

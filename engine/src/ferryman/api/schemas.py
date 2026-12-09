@@ -511,6 +511,7 @@ class PipelineOut(BaseModel):
     id: str
     name: str
     description: str | None
+    created_at: str | None = None
     source_connection_id: str
     destination_connection_id: str
     # The connections' connector keys ("postgres"), for the UI's product icons.
@@ -572,6 +573,19 @@ class JobRefOut(BaseModel):
 
 class RunPage(BaseModel):
     items: list["RunOut"]
+    total: int
+
+
+class SchemaChangeEventOut(BaseModel):
+    id: str
+    changed_at: str
+    # Null once the run that made the changes is deleted.
+    run_id: str | None
+    changes: list[dict]
+
+
+class SchemaChangePage(BaseModel):
+    items: list[SchemaChangeEventOut]
     total: int
 
 

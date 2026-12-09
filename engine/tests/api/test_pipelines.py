@@ -414,6 +414,7 @@ def test_delete_pipeline_with_runs_removes_history(client, user, api_engine, moc
 
     from ferryman.db.models.pipeline_run import PipelineRun
     from ferryman.db.models.run_claim import RunClaim
+    from ferryman.db.models.schema_change import SchemaChangeEvent
 
     _fake_dest(mocker)
     login(client, user)
@@ -421,12 +422,18 @@ def test_delete_pipeline_with_runs_removes_history(client, user, api_engine, moc
     created = client.post("/pipelines", json=_payload(s, d)).json()
     pid = uuid.UUID(created["id"])
     run_id = _run_row(api_engine, pid, user.tenant_id, "SUCCEEDED", claimed=True)
+    with Session(api_engine) as sess:
+        change = [{"column": "c", "change": "added", "to": "text"}]
+        sess.add(SchemaChangeEvent(tenant_id=user.tenant_id, pipeline_id=pid, run_id=run_id, changes=change))
+        sess.add(SchemaChangeEvent(tenant_id=user.tenant_id, pipeline_id=pid, run_id=None, changes=change))
+        sess.commit()
 
     assert client.delete(f"/pipelines/{created['id']}").status_code == 204
     assert client.get(f"/pipelines/{created['id']}").status_code == 404
 
     with Session(api_engine) as sess:
         assert sess.scalars(select(PipelineRun).where(PipelineRun.pipeline_id == pid)).all() == []
+        assert sess.scalars(select(SchemaChangeEvent)).all() == []
         assert sess.scalars(select(RunClaim).where(RunClaim.run_id == run_id)).all() == []
 
 

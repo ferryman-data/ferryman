@@ -10,7 +10,7 @@ from ferryman.api import runs as svc
 from ferryman.api.deps import get_session, require
 from ferryman.api.paging import DEFAULT_LIMIT
 from ferryman.api.principal import Principal
-from ferryman.api.schemas import RunOut, RunPage, RunStatsOut
+from ferryman.api.schemas import RunOut, RunPage, RunStatsOut, SchemaChangePage
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.enums import RunStatus
 
@@ -94,6 +94,17 @@ def list_pipeline_runs(
         min_rows=min_rows,
         min_seconds=min_seconds,
     )
+
+
+@router.get("/pipelines/{pipeline_id}/schema-changes", response_model=SchemaChangePage)
+def list_schema_changes(
+    pipeline_id: uuid.UUID,
+    limit: int = DEFAULT_LIMIT,
+    offset: int = 0,
+    actor: Principal = Depends(require("runs:view")),
+    db: Session = Depends(get_session),
+):
+    return svc.list_schema_changes(db, actor.tenant_id, pipeline_id, limit, offset)
 
 
 @router.get("/pipelines/{pipeline_id}/stats", response_model=RunStatsOut)

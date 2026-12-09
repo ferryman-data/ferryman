@@ -1,5 +1,6 @@
 import json
 import uuid
+from datetime import datetime
 from pathlib import Path
 
 import psycopg2
@@ -823,4 +824,67 @@ def test_0058_names_the_run_events_recorded_with_only_an_id(pg_config, monkeypat
         "already named": ("as it was", {"pipeline_id": pipeline}),
         "no detail": ("a@b.c", None),
     }
+    conn.close()
+
+
+def test_0061_copies_the_schema_changes_of_the_runs_still_kept(pg_config, monkeypatch):
+    cfg = _alembic(pg_config, monkeypatch)
+    command.upgrade(cfg, "0060")
+    conn = psycopg2.connect(**pg_config)
+    conn.autocommit = True
+    added = [{"column": "email", "change": "added", "to": "text"}]
+    left = [{"column": "legacy", "change": "no_longer_in_source"}]
+    with conn.cursor() as cur:
+        cur.execute("SELECT id FROM tenants WHERE name = 'default'")
+        (tenant,) = cur.fetchone()
+        cur.execute(
+            "INSERT INTO connections (id, tenant_id, name, connector, config, is_source, is_destination) "
+            "VALUES (gen_random_uuid(), %s, 'warehouse', 'postgres', '{}', true, true) RETURNING id",
+            (tenant,),
+        )
+        (connection,) = cur.fetchone()
+        cur.execute(
+            "INSERT INTO pipelines (id, tenant_id, name, source_config_id, destination_config_id, stream, "
+            "primary_key_columns, read_strategy, write_mode, delete_strategy, schedule_type, schedule_config, status) "
+            "VALUES (gen_random_uuid(), %s, 'orders', %s, %s, 'orders', '[\"id\"]', 'FULL_LOAD', 'MERGE', 'IGNORE', "
+            "'MANUAL', '{}', 'ACTIVE') RETURNING id",
+            (tenant, connection, connection),
+        )
+        (pipeline,) = cur.fetchone()
+        # What a run held, and when it was queued and started.
+        runs = {
+            "started": (json.dumps(added), "2026-11-01 10:00+00", "2026-11-01 10:05+00"),
+            "never started": (json.dumps(left), "2026-11-02 10:00+00", None),
+            "empty list": ("[]", "2026-11-03 10:00+00", None),
+            "json null": ("null", "2026-11-04 10:00+00", None),
+            "nothing": (None, "2026-11-05 10:00+00", None),
+        }
+        ids = {}
+        for key, (changes, queued, started) in runs.items():
+            cur.execute(
+                "INSERT INTO pipeline_runs (id, tenant_id, pipeline_id, status, queued_at, started_at, "
+                "schema_changes) VALUES (gen_random_uuid(), %s, %s, 'SUCCEEDED', %s, %s, %s) RETURNING id",
+                (tenant, pipeline, queued, started, changes),
+            )
+            ids[key] = cur.fetchone()[0]
+
+    command.upgrade(cfg, "0061")
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT run_id, tenant_id, pipeline_id, changes, changed_at AT TIME ZONE 'UTC' "
+            "FROM schema_change_events ORDER BY changed_at"
+        )
+        copied = cur.fetchall()
+    # Only the runs that changed something, each at its start, or when it was queued if it never started.
+    assert copied == [
+        (ids["started"], tenant, pipeline, added, datetime(2026, 11, 1, 10, 5)),
+        (ids["never started"], tenant, pipeline, left, datetime(2026, 11, 2, 10, 0)),
+    ]
+    # The purge's own statement: a run can go once its row is let go of.
+    with conn.cursor() as cur:
+        cur.execute("UPDATE schema_change_events SET run_id = NULL WHERE run_id = %s", (ids["started"],))
+        cur.execute("DELETE FROM pipeline_runs WHERE id = %s", (ids["started"],))
+
+    command.downgrade(cfg, "0060")
+    assert "schema_change_events" not in _tables(pg_config)
     conn.close()

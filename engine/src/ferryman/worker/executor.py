@@ -37,6 +37,7 @@ from ferryman.db.models.connection import Connection
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.run_claim import RunClaim
+from ferryman.db.models.schema_change import SchemaChangeEvent
 from ferryman.db.session import rows_changed
 from ferryman.enums import (
     ACTIVE_RUN_STATUSES,
@@ -522,14 +523,47 @@ class RunExecutor:
             lambda: source.drop_slots(unused_slots(self._session)),
         )
 
+        started_at = datetime.now(timezone.utc)
+        if schema_changes:
+            schema_changes = self._record_schema_changes(pipeline, work.run_id, schema_changes, started_at)
         self._set_run(
             work.run_id,
             work.token,
             status=RunStatus.RUNNING,
-            started_at=datetime.now(timezone.utc),
+            started_at=started_at,
             records_extracted=0,
-            schema_changes=schema_changes or None,
+            # Only when this preparation changed something: a run handed back and taken again
+            # prepares a second time, finds nothing left to change, and keeps what it changed.
+            **({"schema_changes": schema_changes} if schema_changes else {}),
         )
+
+    def _record_schema_changes(
+        self, pipeline: Pipeline, run_id: uuid.UUID, changes: list[dict], at: datetime
+    ) -> list[dict]:
+        # The table's history, which outlives the run (retention.purge_runs): one row a run, pending
+        # until the run's RUNNING status commits it, and rolled back with it if the claim was lost.
+        # A run that prepared before (handed back, reclaimed) adds to what it changed then, on
+        # its own row and in the history alike.
+        earlier = self._session.scalar(sa.select(PipelineRun.schema_changes).where(PipelineRun.id == run_id)) or []
+        every = [*earlier, *changes]
+        updated = self._session.execute(
+            sa.update(SchemaChangeEvent)
+            .where(SchemaChangeEvent.run_id == run_id)
+            .values(changes=every)
+            .execution_options(synchronize_session=False)
+        )
+        if rows_changed(updated) == 0:
+            self._session.execute(
+                sa.insert(SchemaChangeEvent).values(
+                    id=uuid.uuid4(),
+                    tenant_id=pipeline.tenant_id,
+                    pipeline_id=pipeline.id,
+                    run_id=run_id,
+                    changed_at=at,
+                    changes=every,
+                )
+            )
+        return every
 
     def _set_pipeline(self, pipeline: Pipeline, *where, **values) -> None:
         # A write to the pipeline's row from inside a run: pending until the run's next fenced

@@ -301,6 +301,8 @@ Before it reads, every run compares the source table with the destination table,
 | loses a column | keeps it, empty in new rows. The pipeline's page lists it as no longer in the source. |
 | changes a column's type any other way (`text` to `integer`, `date` to `timestamp`) | follows the pipeline's **If a column's type changes** setting, below. |
 
+Each change is listed on the run that made it and in the pipeline's schema history ([a pipeline's page](./using.md#pipelines)), which keeps it after the run is deleted.
+
 You set **If a column's type changes** per pipeline, on the wizard's Behavior step:
 
 - **`STOP`** (the default): the run ends with a configuration error naming the column and both types. So does every later run, until you change the destination column by hand or change the setting.

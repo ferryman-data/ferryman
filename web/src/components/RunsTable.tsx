@@ -18,7 +18,7 @@ import {
 } from '../lib/runs'
 import ConfirmDialog from './ConfirmDialog'
 import { listStatus } from '../lib/listState'
-import { schemaChangeText } from '../lib/schemaChanges'
+import SchemaChangeLine from './SchemaChangeLine'
 import { sourceStatsLines } from '../lib/sourceStats'
 import { leaving } from '../lib/useLeave'
 import StageProgress from './StageProgress'
@@ -38,6 +38,8 @@ interface Props {
   onCanceled?: () => void
   // Passed while a filter is set: an empty result then means "nothing matches", not "no runs".
   onClearFilters?: () => void
+  // A run to show opened from the start: the one a schema change was found by.
+  openId?: string | null
 }
 
 // A row count as every other count on screen shows one: 1,234,567.
@@ -52,8 +54,9 @@ export default function RunsTable({
   showPipeline = false,
   onCanceled,
   onClearFilters,
+  openId = null,
 }: Props) {
-  const [open, setOpen] = useState<string | null>(null)
+  const [open, setOpen] = useState<string | null>(openId)
   const [canceling, setCanceling] = useState<Run | null>(null)
   const [busy, setBusy] = useState(false)
   const [cancelError, setCancelError] = useState<string | null>(null)
@@ -204,6 +207,9 @@ function RunRows({
             <span className={shownStatusClass(r)}>{statusLabel(shownStatus(r))}</span>
           </button>
           <StageProgress status={r.status} />
+          {r.schema_changes && r.schema_changes.length > 0 && (
+            <span className="tag word tone-violet schema-mark">Schema changed</span>
+          )}
           {isRetryable(r.status) && (
             <span className="muted small">
               {' '}
@@ -301,10 +307,12 @@ function RunRows({
                 )}
                 {r.schema_changes && r.schema_changes.length > 0 && (
                   <div>
-                    <div className="sect">Destination table changes</div>
+                    <div className="sect">Schema changes</div>
                     <ul className="schema-changes">
                       {r.schema_changes.map((c) => (
-                        <li key={`${c.column}-${c.change}`}>{schemaChangeText(c)}</li>
+                        <li key={`${c.column}-${c.change}`}>
+                          <SchemaChangeLine change={c} />
+                        </li>
                       ))}
                     </ul>
                   </div>
