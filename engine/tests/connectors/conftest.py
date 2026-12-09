@@ -7,7 +7,7 @@ import psycopg2
 import psycopg2.errors
 import pytest
 
-from tests.conftest import unavailable
+from tests.conftest import started, unavailable
 
 
 @pytest.fixture(scope="session")
@@ -19,7 +19,7 @@ def _pg_container():
 
     try:
         container = PostgresContainer("postgres:16-alpine")
-        container.start()
+        started(container)
     except Exception as exc:
         unavailable("DOCKER", f"Postgres container unavailable (is Docker running?): {exc}", broken=True)
 
@@ -106,7 +106,7 @@ def _cdc_container():
             # test_decoding), so wal2json must be added, as on any real source server.
             " -c output_plugin_libraries=pgoutput,test_decoding,wal2json"
         )
-        container.start()
+        started(container)
     except Exception as exc:
         unavailable("DOCKER", f"CDC wal2json container unavailable (is Docker running?): {exc}", broken=True)
 
@@ -149,7 +149,7 @@ def _mssql_container():
         container = SqlServerContainer(
             "mcr.microsoft.com/mssql/server:2022-CU27-GDR2-ubuntu-22.04", password=_MSSQL_PASSWORD
         )
-        container.start()
+        started(container)
     except Exception as exc:
         unavailable("MSSQL", f"SQL Server container unavailable (is Docker running?): {exc}", broken=True)
     try:
@@ -191,7 +191,7 @@ def _mysql_server(image: str, *options: str):
             .with_exposed_ports(3306)
             .with_command(" ".join(["--server-id=1", "--binlog-format=ROW", "--binlog-row-metadata=FULL", *options]))
         )
-        container.start()
+        started(container)
         deadline = time.monotonic() + 120
         while True:
             try:
@@ -271,7 +271,7 @@ def azurite():
         unavailable("DOCKER", "testcontainers not installed")
     try:
         container = AzuriteContainer("mcr.microsoft.com/azure-storage/azurite:3.37.0")
-        container.start()
+        started(container)
     except Exception as exc:
         unavailable("DOCKER", f"Azurite container unavailable (is Docker running?): {exc}", broken=True)
     try:
@@ -300,7 +300,7 @@ def cosmos_emulator():
         unavailable("DOCKER", "testcontainers not installed")
     try:
         container = DockerContainer(_COSMOS_EMULATOR).with_command("--protocol http").with_exposed_ports(8081)
-        container.start()
+        started(container)
     except Exception as exc:
         unavailable("DOCKER", f"Cosmos DB emulator unavailable (is Docker running?): {exc}", broken=True)
     try:
@@ -347,7 +347,7 @@ def minio():
             .with_env("MINIO_REGION", MINIO_REGION)
             .with_exposed_ports(9000)
         )
-        container.start()
+        started(container)
     except Exception as exc:
         unavailable("DOCKER", f"MinIO container unavailable (is Docker running?): {exc}", broken=True)
     try:
@@ -375,7 +375,13 @@ def minio():
                 if time.monotonic() > deadline:
                     unavailable("DOCKER", f"MinIO did not start within a minute: {exc}", broken=True)
                 time.sleep(0.5)
-        yield SimpleNamespace(host=host, port=port, client=client)
+
+        def logs(lines=40):
+            # What MinIO itself said last, for a failure whose cause the request's error hides.
+            said = b"".join(container.get_logs()).decode(errors="replace").splitlines()
+            return "\n".join(said[-lines:])
+
+        yield SimpleNamespace(host=host, port=port, client=client, logs=logs)
     finally:
         container.stop()
 

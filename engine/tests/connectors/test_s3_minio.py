@@ -1,5 +1,6 @@
 import io
 import json
+import time
 import uuid
 from datetime import datetime
 from types import SimpleNamespace
@@ -39,6 +40,30 @@ ODD_NAMES = [
 ]
 
 
+def _make_bucket(minio, client, name, waits=(1, 2, 4, 8, 15)):
+    # botocore's three attempts come within about three seconds, and all three have been refused
+    # six times in CI. Half a minute more, and MinIO's own log when that isn't enough either: the
+    # cause is still not known.
+    from botocore.exceptions import ClientError, ConnectionClosedError, EndpointConnectionError
+
+    for attempt, wait in enumerate((*waits, None)):
+        try:
+            client.create_bucket(Bucket=name, CreateBucketConfiguration={"LocationConstraint": MINIO_REGION})
+            return
+        except ClientError as exc:
+            # A request MinIO carried out before the connection dropped.
+            if attempt and exc.response["Error"]["Code"] == "BucketAlreadyOwnedByYou":
+                return
+            raise
+        except (ConnectionClosedError, EndpointConnectionError) as exc:
+            if wait is None:
+                pytest.fail(
+                    f"MinIO refused create_bucket for {sum(waits)} s: {exc}\nMinIO's log:\n{minio.logs()}",
+                    pytrace=False,
+                )
+            time.sleep(wait)
+
+
 @pytest.fixture
 def bucket(minio, mocker):
     # A bucket of its own, and the connector's pool pointed at MinIO: the requests are the
@@ -46,11 +71,11 @@ def bucket(minio, mocker):
     import urllib3
 
     name = f"b{uuid.uuid4().hex[:16]}"
-    # The test's own arranging, never the connector's requests: MinIO has twice dropped the
-    # connection on a bucket made straight after a Delta read (testing-ci-branching.md), so
-    # these calls are sent again.
+    # The test's own arranging, never the connector's requests: MinIO drops the connection on a
+    # bucket made straight after a Delta read (testing-ci-branching.md), so these calls are sent
+    # again, and the bucket is waited for.
     client = minio.client(attempts=3)
-    client.create_bucket(Bucket=name, CreateBucketConfiguration={"LocationConstraint": MINIO_REGION})
+    _make_bucket(minio, client, name)
     mocker.patch.object(s3_source, "check_endpoint", return_value=Endpoint("192.0.2.20", False))
     mocker.patch.object(object_store, "proxied", return_value=False)
     mocker.patch.object(
@@ -76,6 +101,45 @@ def bucket(minio, mocker):
             "secret_access_key": MINIO_KEY_SECRET,
         },
     )
+
+
+class _Refusing:
+    # A client whose first create_bucket calls fail as MinIO's have.
+    def __init__(self, *errors):
+        self.errors, self.calls = list(errors), 0
+
+    def create_bucket(self, **_):
+        self.calls += 1
+        if self.errors:
+            raise self.errors.pop(0)
+
+
+def _closed():
+    from botocore.exceptions import ConnectionClosedError
+
+    return ConnectionClosedError(endpoint_url="http://minio")
+
+
+def test_a_bucket_minio_refuses_at_first_is_waited_for(mocker):
+    from botocore.exceptions import ClientError
+
+    sleep = mocker.patch.object(time, "sleep")
+    client = _Refusing(_closed(), _closed())
+    _make_bucket(None, client, "b")
+    assert (client.calls, [c.args[0] for c in sleep.call_args_list]) == (3, [1, 2])
+    # Made by a request whose answer was lost: the next one finds it there.
+    owned = ClientError({"Error": {"Code": "BucketAlreadyOwnedByYou"}}, "CreateBucket")
+    _make_bucket(None, _Refusing(_closed(), owned), "b")
+    with pytest.raises(ClientError):
+        _make_bucket(None, _Refusing(owned), "b")
+
+
+def test_a_bucket_minio_never_makes_fails_with_minios_log(mocker):
+    mocker.patch.object(time, "sleep")
+    client = _Refusing(*[_closed() for _ in range(6)])
+    with pytest.raises(pytest.fail.Exception, match="(?s)refused create_bucket for 30 s.*what MinIO said"):
+        _make_bucket(SimpleNamespace(logs=lambda: "what MinIO said"), client, "b")
+    assert client.calls == 6
 
 
 def _source(bucket, config=None, options=None, keys=None) -> S3Source:
