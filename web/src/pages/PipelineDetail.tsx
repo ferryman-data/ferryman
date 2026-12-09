@@ -741,7 +741,10 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
           pageSize={pageSize}
           onPage={(n) => url.set({ page: n })}
           onPageSize={(n) => url.set({ size: n, page: null })}
-          onRun={(run) => url.set({ view: null, run, page: null })}
+          // The run alone: a filter left on the run history would come back with "Show all runs".
+          onRun={(run) =>
+            url.set({ view: null, run, page: null, status: null, min_rows: null, min_seconds: null })
+          }
         />
       ) : view === 'charts' ? (
         chartRuns === null ? (
@@ -763,7 +766,11 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
             minSeconds={minSeconds}
             onMinSeconds={(v) => url.set({ min_seconds: v, page: null })}
             onRefresh={loadRuns}
-            onAllRuns={oneRun ? () => url.set({ run: null }) : undefined}
+            onAllRuns={
+              oneRun
+                ? () => url.set({ run: null, status: null, min_rows: null, min_seconds: null, page: null })
+                : undefined
+            }
           />
           <RunsTable
             runs={runs}

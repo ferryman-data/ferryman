@@ -1061,11 +1061,30 @@ describe('PipelineDetail schema history', () => {
     expect(screen.queryByText('Showing one run')).toBeNull()
   })
 
-  it('shows no run of another pipeline, and takes only an id for a run', async () => {
+  it('shows no run of another pipeline', async () => {
+    stub()
+    vi.spyOn(api, 'getRun').mockResolvedValue({ ...run, id: RUN, pipeline_id: 'another' })
+    renderPage(`/?run=${RUN}`)
+    expect(await screen.findByText('No runs match these filters')).toBeInTheDocument()
+  })
+
+  it('shows every run again, whatever filter the address still held', async () => {
+    const runs = stub()
+    vi.spyOn(api, 'getRun').mockResolvedValue({ ...run, id: RUN, pipeline_id: pipeline.id })
+    renderPage(`/?run=${RUN}&status=FAILED&min_rows=5`)
+    fireEvent.click(await screen.findByRole('button', { name: 'Show all runs' }))
+    await waitFor(() => expect(screen.queryByText('Showing one run')).toBeNull())
+    const table = runs.mock.calls
+      .map(([, p]) => p)
+      .filter((p) => !isChartRequest(p) && !isRatedRequest(p) && p?.offset !== undefined)
+    expect(table.at(-1)).toMatchObject({ status: undefined, minRows: undefined })
+  })
+
+  it('takes only an id for a run', async () => {
     stub()
     const one = vi.spyOn(api, 'getRun').mockResolvedValue({ ...run, id: RUN, pipeline_id: 'another' })
     renderPage(`/?run=${RUN}`)
-    expect(await screen.findByText('No runs match these filters')).toBeInTheDocument()
+    await screen.findByText('No runs match these filters')
     cleanup()
     one.mockClear()
     renderPage('/?run=1e22')

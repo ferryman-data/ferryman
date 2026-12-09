@@ -28,7 +28,8 @@ export function schemaChangeParts(c: SchemaChange): ChangePart[] {
     case 'not_null_dropped':
       return ['Column ', column, ' now allows nulls']
     case 'key_replaced':
-      return ['Primary key changed from ', { name: c.from ?? '' }, ' to ', { name: c.to ?? '' }]
+      // The table's primary key gave way to a unique key on the pipeline's: "key" is true of both.
+      return ['Key changed from ', { name: c.from ?? '' }, ' to ', { name: c.to ?? '' }]
     default:
       return ['Column ', column, `: ${c.change}`]
   }

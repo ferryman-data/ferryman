@@ -21,7 +21,7 @@ describe('schemaChangeText', () => {
     [{ column: 'nn', change: 'not_null_dropped' }, 'Column nn now allows nulls'],
     [
       { column: 'id, region', change: 'key_replaced', from: 'id', to: 'id, region' },
-      'Primary key changed from id to id, region',
+      'Key changed from id to id, region',
     ],
   ] as const)('says %o in words', (change, text) => {
     expect(schemaChangeText(change)).toBe(text)
