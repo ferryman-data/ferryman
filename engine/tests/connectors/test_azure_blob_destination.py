@@ -398,6 +398,75 @@ def test_hard_delete_removes_and_soft_delete_marks_absent_keys(lake):
     assert result.records_deleted == 1
 
 
+@pytest.mark.parametrize(
+    "delete, given",
+    [(DeleteStrategy.IGNORE, 2), (DeleteStrategy.HARD_DELETE, 3), (DeleteStrategy.SOFT_DELETE, 3)],
+)
+def test_a_merge_is_given_only_the_rows_it_writes(lake, mocker, delete, given):
+    # delta-rs (1.6 and later) holds each matched row no clause writes as a record batch of its
+    # own until the merge ends: a full load of 1,010,000 rows of which 20,000 were new or changed
+    # was killed past 13 GB. The rows read again unchanged never reach the merge.
+    people = [_rec({"id": i, "name": f"n{i}"}) for i in range(1, 9)]
+    _load(lake, people, delete=delete)
+    changed = mocker.spy(AzureBlobDestination, "_changed")
+    merge = mocker.spy(DeltaTable, "merge")
+
+    result, _ = _load(lake, people, delete=delete)
+    assert (changed.spy_return, merge.call_count) == (0, 0)
+    assert result.records_skipped == 8
+
+    again = [*people[:6], _rec({"id": 7, "name": "changed"}), _rec({"id": 9, "name": "new"})]
+    result, _ = _load(lake, again, delete=delete)
+    # The changed row, the new one and, where rows are removed or marked, the one left out.
+    assert (changed.spy_return, merge.call_count) == (given, 1)
+    assert (result.records_inserted, result.records_updated, result.records_skipped) == (1, 1, 6)
+    assert result.records_deleted == (0 if delete is DeleteStrategy.IGNORE else 1)
+    live = [r for r in _rows(lake, columns=("id", "name", "_deleted_at")) if r[2] is None]
+    kept = [(8, "n8")] if delete is DeleteStrategy.IGNORE else []
+    assert [r[:2] for r in live] == [*((i, f"n{i}") for i in range(1, 7)), (7, "changed"), *kept, (9, "new")]
+
+
+@pytest.mark.parametrize("delete", [DeleteStrategy.HARD_DELETE, DeleteStrategy.SOFT_DELETE])
+def test_a_snapshot_takes_a_row_with_no_value_in_a_column_that_joined_the_key(lake, delete):
+    # No source row matches a NULL key, so no row given to the merge stands for it: the merge
+    # itself still finds it.
+    schema = SourceSchema(stream="users", columns={"id": "integer", "name": "text", "city": "text"})
+    ada = _rec({"id": 1, "name": "Ada", "city": "Oslo"})
+    _load(lake, [ada, _rec({"id": 2, "name": None, "city": "Rome"})], schema=schema, delete=delete)
+    result, _ = _load(lake, [ada], schema=schema, delete=delete, pk=["id", "name"])
+    assert result.records_deleted == 1
+    live = [r[:2] for r in _rows(lake, columns=("id", "name", "_deleted_at")) if r[2] is None]
+    assert live == [(1, "Ada")]
+
+
+@pytest.mark.parametrize("delete", list(DeleteStrategy))
+def test_a_table_with_two_rows_of_one_key_is_still_written(lake, delete):
+    # A table something else wrote can hold a key twice. The merge is given one row for a key
+    # however many rows of the table have it: given two, delta-rs refuses the merge.
+    _load(lake, [_rec({"id": i, "name": f"n{i}"}) for i in (1, 2, 3)], delete=delete)
+    table = _table(lake)
+    twice = table.to_pyarrow_table().filter(pa.compute.field("id") != 3)
+    write_deltalake(table, twice.set_column(1, "name", pa.array(["n1", "other"])), mode="append")
+
+    result, _ = _load(lake, [_rec({"id": 1, "name": "n1"}), _rec({"id": 3, "name": "new"})], delete=delete)
+
+    # Key 1's rows are as the source has them and are left; key 2's are both the snapshot's to
+    # take; key 3 is changed.
+    assert (result.records_inserted, result.records_updated) == (0, 1)
+    live = [r[:2] for r in _rows(lake, columns=("id", "name", "_deleted_at")) if r[2] is None]
+    kept = [] if delete is not DeleteStrategy.IGNORE else [(2, "n2"), (2, "other")]
+    assert live == [(1, "n1"), (1, "n1"), *kept, (3, "new")]
+    assert result.records_deleted == (0 if delete is DeleteStrategy.IGNORE else 2)
+
+    # A row of the key that differs is written; the one that doesn't keeps its time.
+    stamps = sorted(r[1] for r in _rows(lake, columns=("id", "_extracted_at")) if r[0] == 1)
+    result, _ = _load(
+        lake, [_rec({"id": 1, "name": "n1"}), _rec({"id": 2, "name": "n2"})], delete=DeleteStrategy.IGNORE
+    )
+    assert [r for r in _rows(lake) if r[0] == 1] == [(1, "n1"), (1, "n1")]
+    assert sorted(r[1] for r in _rows(lake, columns=("id", "_extracted_at")) if r[0] == 1) == stamps
+
+
 def test_an_empty_snapshot_never_empties_the_table(lake):
     _load(lake, [_rec({"id": 1, "name": "Ada"})])
     for mode, delete in ((WriteMode.REPLACE, DeleteStrategy.IGNORE), (WriteMode.MERGE, DeleteStrategy.HARD_DELETE)):
@@ -672,6 +741,31 @@ def test_a_full_snapshot_deletes_keys_it_lacks(lake):
     result = _apply(lake, [_rec({"id": 2, "name": "Bo"}, Operation.INSERT)], full_snapshot=True)
     assert _rows(lake) == [(2, "Bo")]
     assert result.records_deleted == 1
+
+
+@pytest.mark.parametrize("delete, given", [(DeleteStrategy.IGNORE, 2), (DeleteStrategy.HARD_DELETE, 3)])
+def test_a_change_batch_is_merged_only_from_the_rows_it_writes(lake, mocker, delete, given):
+    people = [_rec({"id": i, "name": f"n{i}"}, Operation.INSERT) for i in range(1, 9)]
+    _apply(lake, people, delete)
+    changed = mocker.spy(AzureBlobDestination, "_changed")
+    merge = mocker.spy(DeltaTable, "merge")
+
+    _apply(lake, people, delete, full_snapshot=True)
+    assert (changed.spy_return, merge.call_count) == (0, 0)
+
+    again = [
+        *people[:6],
+        _rec({"id": 7, "name": "changed"}, Operation.UPDATE),
+        _rec({"id": 9, "name": "new"}, Operation.INSERT),
+        _rec({"id": 10}, Operation.DELETE),
+    ]
+    result = _apply(lake, again, delete, full_snapshot=True)
+    # The changed row, the new one and, under HARD_DELETE, the one the snapshot lacks; never the
+    # delete of a key the table doesn't have.
+    assert (changed.spy_return, merge.call_count) == (given, 1)
+    assert (result.records_inserted, result.records_updated) == (1, 1)
+    kept = [(8, "n8")] if delete is DeleteStrategy.IGNORE else []
+    assert _rows(lake) == [*((i, f"n{i}") for i in range(1, 7)), (7, "changed"), *kept, (9, "new")]
 
 
 @pytest.mark.parametrize("delete", [DeleteStrategy.HARD_DELETE, DeleteStrategy.SOFT_DELETE])
