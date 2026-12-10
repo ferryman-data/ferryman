@@ -1346,6 +1346,17 @@ def test_every_kind_of_value_lands_as_its_type(cfg):
     assert row[11].startswith("2026-01-02T03:04:05")
 
 
+def test_bytes_inside_a_list_land_as_their_hex_and_match_on_the_next_run(cfg):
+    # psycopg2 hands a bytea[] over as a list of memoryviews, which went into the JSON as their
+    # addresses in memory ("<memory at 0x7f…>"): no bytes kept, and another text on every run.
+    schema = SourceSchema(stream="users", columns={"id": "integer", "blobs": "bytea[]"})
+    first, _ = _load(cfg, [_rec({"id": 1, "blobs": [memoryview(b"\x00\xff"), None, b""]})], schema=schema)
+    again, _ = _load(cfg, [_rec({"id": 1, "blobs": [memoryview(b"\x00\xff"), None, b""]})], schema=schema)
+
+    assert _sql(cfg, "SELECT blobs FROM {s}.users") == [('["0x00ff", null, "0x"]',)]
+    assert (first.records_inserted, again.records_inserted, again.records_updated) == (1, 0, 0)
+
+
 def test_a_value_that_does_not_fit_names_its_column_never_the_value(cfg):
     schema = SourceSchema(stream="users", columns={"id": "integer", "n": "integer"})
     with pytest.raises(PipelineConfigError) as exc:

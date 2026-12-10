@@ -228,9 +228,7 @@ def _lands_the_same(session, tenant, places, table: str, columns: dict, values: 
     return True, ways
 
 
-# Without bytea[]: a record carries it as a list of memoryviews, which this destination writes as
-# their addresses in memory, another text on every run. Nothing to compare until that is fixed.
-_EVERY = {k: v for k, v in {**_TYPES, **_MORE, **_CARRIED_AS_TEXT, **_CARRIED_AS_A_VALUE}.items() if k != "byte_lists"}
+_EVERY = {**_TYPES, **_MORE, **_CARRIED_AS_TEXT, **_CARRIED_AS_A_VALUE}
 
 
 @pytest.mark.parametrize("name", sorted(_EVERY))
