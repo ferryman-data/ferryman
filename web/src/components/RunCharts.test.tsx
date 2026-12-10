@@ -6,6 +6,7 @@ import css from '../index.css?raw'
 import RunCharts, {
   QueueWaitChart,
   RowsChart,
+  RunCountsChart,
   ThroughputChart,
   TimeShareCard,
   TimingChart,
@@ -281,6 +282,50 @@ describe('QueueWaitChart', () => {
       ['0', '—', '—'],
     ])
     expectCardLabels(table)
+  })
+})
+
+describe('RunCountsChart', () => {
+  const counted = (succeeded: number, failed: number) => ({
+    checked_at: '2026-10-01T10:20:00Z',
+    window: '4h' as const,
+    since: '2026-10-01T10:00:00Z',
+    bucket_seconds: 900,
+    latest_run_at: '2026-10-01T10:16:00Z',
+    succeeded,
+    failed,
+    canceled: 0,
+    active: succeeded ? 1 : 0,
+    buckets: [
+      { at: '2026-10-01T10:00:00Z', succeeded, failed, canceled: 0, active: 0 },
+      { at: '2026-10-01T10:15:00Z', succeeded: 0, failed: 0, canceled: 0, active: succeeded ? 1 : 0 },
+    ],
+  })
+
+  it('lists each bar from its start with the runs queued in it by what became of them', () => {
+    render(<RunCountsChart counts={counted(1200, 2)} />)
+    const table = tableOf('Runs')
+    expect([...table.querySelectorAll('th')].map((th) => th.textContent)).toEqual([
+      'From',
+      'Succeeded',
+      'Failed',
+      'Canceled',
+      'In flight',
+    ])
+    const rows = [...table.querySelectorAll('tbody tr')].map((tr) =>
+      [...tr.querySelectorAll('td')].slice(1).map((td) => td.textContent),
+    )
+    expect(rows).toEqual([
+      ['0', '0', '0', '1'],
+      ['1,200', '2', '0', '0'],
+    ])
+    expectCardLabels(table)
+    expect(screen.getByText('Each bar is 15 minutes, and holds the runs queued in it.')).toBeInTheDocument()
+  })
+
+  it('says so when the window holds no run', () => {
+    render(<RunCountsChart counts={counted(0, 0)} />)
+    expect(screen.getByText('No run was queued in the last 4 hours.')).toBeInTheDocument()
   })
 })
 

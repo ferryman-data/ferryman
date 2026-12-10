@@ -1,10 +1,11 @@
 import uuid
 from collections.abc import Sequence
-from datetime import datetime, timezone
-from typing import Any, cast
+from datetime import datetime, timedelta, timezone
+from typing import Any, assert_never, cast
 
 from fastapi import HTTPException
 from sqlalchemy import DateTime, Integer, Uuid, delete, func, insert, literal, select, update
+from sqlalchemy import cast as sql_cast
 from sqlalchemy.orm import Session, aliased
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -378,6 +379,65 @@ def pipeline_stats(db: Session, tenant_id: uuid.UUID, pipeline_id: uuid.UUID) ->
 
 def run_stats(db: Session, tenant_id: uuid.UUID) -> dict:
     return _stats(db, PipelineRun.tenant_id == tenant_id)
+
+
+# The windows the Overview counts runs over: how many bars each is cut into, and a bar's seconds.
+RUN_WINDOWS = {"1h": (12, 300), "4h": (16, 900), "24h": (24, 3600)}
+
+
+def _outcome(status: RunStatus) -> str:
+    match status:
+        case RunStatus.SUCCEEDED:
+            return "succeeded"
+        case RunStatus.FAILED | RunStatus.CONFIG_ERROR:
+            return "failed"
+        case RunStatus.CANCELED:
+            return "canceled"
+        case RunStatus.QUEUED | RunStatus.CLAIMED | RunStatus.RUNNING | RunStatus.STAGED | RunStatus.MERGING:
+            return "active"
+        case _:
+            assert_never(status)
+
+
+def _queued_second(db: Session) -> ColumnElement[Any]:
+    if db.get_bind().dialect.name == "postgresql":
+        return func.floor(func.extract("epoch", PipelineRun.queued_at))
+    return sql_cast(func.strftime("%s", PipelineRun.queued_at), Integer)
+
+
+def run_counts(db: Session, tenant_id: uuid.UUID, window: str) -> dict:
+    # The organization's runs of the window by when each was queued, as the run lists place them
+    # (`queued_after`), and by how each stands now: counted by the database, a row for each bar and
+    # status, never by reading the runs. The bars are whole steps of the clock, the last one the
+    # step still going, so the window begins at `since`, up to one bar short of its name: a list
+    # asked from `since` holds exactly the runs counted.
+    bars, seconds = RUN_WINDOWS[window]
+    now = database_now(db)
+    last = int(now.timestamp()) // seconds
+    first = last - (bars - 1)
+    since = datetime.fromtimestamp(first * seconds, timezone.utc)
+    scope = (PipelineRun.tenant_id == tenant_id,)
+    bar = func.floor(_queued_second(db) / seconds)
+    counted = db.execute(
+        select(bar, PipelineRun.status, func.count())
+        .where(*scope, PipelineRun.queued_at >= since)
+        .group_by(bar, PipelineRun.status)
+    ).all()
+    outcomes = ("succeeded", "failed", "canceled", "active")
+    buckets = [dict.fromkeys(outcomes, 0) for _ in range(bars)]
+    for at, status, runs in counted:
+        # A run queued by a clock ahead of the database's counts in the bar still going.
+        buckets[min(max(int(at) - first, 0), bars - 1)][_outcome(status)] += runs
+    return {
+        "checked_at": iso(now),
+        "window": window,
+        "since": iso(since),
+        "bucket_seconds": seconds,
+        # The newest run of any time: what an empty window says, and none before the first run.
+        "latest_run_at": iso(db.scalar(select(func.max(PipelineRun.queued_at)).where(*scope))),
+        **{outcome: sum(b[outcome] for b in buckets) for outcome in outcomes},
+        "buckets": [{"at": iso(since + timedelta(seconds=n * seconds)), **bucket} for n, bucket in enumerate(buckets)],
+    }
 
 
 def trigger_run(db: Session, tenant_id: uuid.UUID, pipeline_id: uuid.UUID, names: bool = False) -> dict:

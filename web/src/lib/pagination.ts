@@ -1,5 +1,5 @@
-export const PAGE_SIZES = [10, 25, 50, 100]
-export const DEFAULT_PAGE_SIZE = 10
+export const PAGE_SIZES = [15, 25, 50, 100]
+export const DEFAULT_PAGE_SIZE = 15
 
 export function pageCount(total: number, pageSize: number): number {
   return Math.max(1, Math.ceil(total / pageSize))

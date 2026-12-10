@@ -1,9 +1,17 @@
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { signInAs } from '../test/signIn'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, useLocation } from 'react-router-dom'
 import Overview from './Overview'
-import { api, type Connection, type Job, type Pipeline, type Run, type RunStats } from '../api/client'
+import {
+  api,
+  type Connection,
+  type Job,
+  type Pipeline,
+  type Run,
+  type RunCounts,
+  type RunStats,
+} from '../api/client'
 
 afterEach(() => vi.restoreAllMocks())
 beforeEach(() => {
@@ -20,9 +28,27 @@ const noStats: RunStats = {
   changes_counted_since: null,
 }
 
+// The window's counts as the server gives them: one successful run unless a test says otherwise.
+const counts = (over: Partial<RunCounts> = {}): RunCounts => ({
+  checked_at: '2026-08-08T10:07:00Z',
+  window: '4h',
+  since: '2026-08-08T06:15:00Z',
+  bucket_seconds: 900,
+  latest_run_at: '2026-08-08T10:00:00Z',
+  succeeded: 1,
+  failed: 0,
+  canceled: 0,
+  active: 0,
+  buckets: [],
+  ...over,
+})
+// Before any run: nothing counted, and no newest run to name.
+const noRuns = counts({ succeeded: 0, latest_run_at: null })
+
 beforeEach(() => {
   vi.spyOn(api, 'listConnections').mockResolvedValue([])
   vi.spyOn(api, 'runStats').mockResolvedValue(noStats)
+  vi.spyOn(api, 'runCounts').mockResolvedValue(counts())
 })
 
 const cell = (label: string) => screen.getByText(label, { selector: '.k' }).closest('.cell') as HTMLElement
@@ -129,6 +155,7 @@ describe('Overview metrics', () => {
   })
 
   it('names a failing job of SQL alone, though nothing else has been set up or run', async () => {
+    vi.spyOn(api, 'runCounts').mockResolvedValue(noRuns)
     vi.spyOn(api, 'listRuns').mockResolvedValue({ items: [], total: 0 })
     vi.spyOn(api, 'listPipelines').mockResolvedValue([])
     vi.spyOn(api, 'listConnections').mockResolvedValue([])
@@ -160,33 +187,109 @@ describe('Overview metrics', () => {
     expect(listConnections).not.toHaveBeenCalled()
   })
 
-  it('counts failures including CONFIG_ERROR', async () => {
-    vi.spyOn(api, 'listRuns').mockResolvedValue({
-      items: [
-        run({ id: 'r1', status: 'FAILED' }),
-        run({ id: 'r2', status: 'CONFIG_ERROR' }),
-        run({ id: 'r3', status: 'SUCCEEDED' }),
-      ],
-      total: 3,
-    })
+  it("counts the window's runs as the server counted them, and says which window", async () => {
+    // They counted the latest 50 runs in the browser, whenever those ran. A configuration error
+    // is a failure for triage, though it never retries: the server's `failed` holds both.
+    vi.spyOn(api, 'runCounts').mockResolvedValue(counts({ succeeded: 1200, failed: 2, active: 3 }))
+    vi.spyOn(api, 'listRuns').mockResolvedValue({ items: [run()], total: 1205 })
     vi.spyOn(api, 'listPipelines').mockResolvedValue([])
     render(<Overview />, { wrapper: MemoryRouter })
-    // A terminal config error is a failure for triage purposes even though it never retries.
+    await waitFor(() => expect(cell('Failed').querySelector('.n')).toHaveTextContent('2'))
+    expect(cell('Succeeded').querySelector('.n')).toHaveTextContent('1,200')
+    expect(cell('Failed').querySelector('.sub')).toHaveTextContent('in the last 4 hours')
+    expect(cell('Succeeded').querySelector('.sub')).toHaveTextContent('in the last 4 hours')
+    expect(screen.getByRole('heading', { name: 'Recent runs · 3 in flight' })).toBeInTheDocument()
+  })
+
+  it('lists the runs from where the counts say the window begins, a page at a time', async () => {
+    // One clock for both: asked from the browser's own "four hours ago", a run could be counted
+    // and not listed.
+    const list = vi.spyOn(api, 'listRuns').mockResolvedValue({ items: [run()], total: 40 })
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([])
+    render(<Overview />, { wrapper: MemoryRouter })
+    await screen.findByText('Demo')
+    expect(api.runCounts).toHaveBeenLastCalledWith('4h')
+    expect(list).toHaveBeenLastCalledWith({ limit: 15, offset: 0, queuedAfter: '2026-08-08T06:15:00Z' })
+    expect(screen.getByText('1–15 of 40')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByText('Next'))
     await waitFor(() =>
-      expect(
-        screen.getByText('Failed', { selector: '.k' }).closest('.cell')?.querySelector('.n'),
-      ).toHaveTextContent('2'),
+      expect(list).toHaveBeenLastCalledWith({ limit: 15, offset: 15, queuedAfter: '2026-08-08T06:15:00Z' }),
     )
-    // These two still count the recent runs listed below, and say so.
-    expect(cell('Failed').querySelector('.sub')).toHaveTextContent('of the last 3 runs')
-    expect(cell('Succeeded').querySelector('.sub')).toHaveTextContent('of the last 3 runs')
+  })
+
+  it('takes the window from its toggle, keeps it in the address and goes back to the first page', async () => {
+    const asked = vi
+      .spyOn(api, 'runCounts')
+      .mockImplementation(async (window) =>
+        counts({ window, since: window === '24h' ? '2026-08-07T11:00:00Z' : '2026-08-08T06:15:00Z' }),
+      )
+    const list = vi.spyOn(api, 'listRuns').mockResolvedValue({ items: [run()], total: 40 })
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([])
+    let search = ''
+    const Where = () => {
+      search = useLocation().search
+      return null
+    }
+    render(
+      <MemoryRouter initialEntries={['/?page=2']}>
+        <Overview />
+        <Where />
+      </MemoryRouter>,
+    )
+    await screen.findByText('Demo')
+    expect(screen.getByRole('radio', { name: '4 h' })).toBeChecked()
+
+    fireEvent.click(screen.getByRole('radio', { name: '24 h' }))
+    await waitFor(() => expect(asked).toHaveBeenLastCalledWith('24h'))
+    await waitFor(() =>
+      expect(list).toHaveBeenLastCalledWith({ limit: 15, offset: 0, queuedAfter: '2026-08-07T11:00:00Z' }),
+    )
+    expect(search).toBe('?window=24h')
+    await waitFor(() =>
+      expect(cell('Failed').querySelector('.sub')).toHaveTextContent('in the last 24 hours'),
+    )
+
+    // The default is never written.
+    fireEvent.click(screen.getByRole('radio', { name: '4 h' }))
+    await waitFor(() => expect(search).toBe(''))
+  })
+
+  it('takes no window from the address but the three it offers', async () => {
+    vi.spyOn(api, 'listRuns').mockResolvedValue({ items: [run()], total: 1 })
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([])
+    render(
+      <MemoryRouter initialEntries={['/?window=7d']}>
+        <Overview />
+      </MemoryRouter>,
+    )
+    await screen.findByText('Demo')
+    expect(api.runCounts).toHaveBeenLastCalledWith('4h')
+  })
+
+  it('says when the last run was, and offers a day, when the window holds none', async () => {
+    // A deployment whose pipelines run nightly has nothing in four hours: an empty table alone
+    // read as "nothing has ever run".
+    vi.spyOn(api, 'runCounts').mockResolvedValue(counts({ succeeded: 0 }))
+    vi.spyOn(api, 'listRuns').mockResolvedValue({ items: [], total: 0 })
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([{ id: 'p1', name: 'Demo' } as Pipeline])
+    render(<Overview />, { wrapper: MemoryRouter })
+    expect(await screen.findByText('No runs in the last 4 hours')).toBeInTheDocument()
+    expect(screen.getByText(/^The last run was queued /)).toBeInTheDocument()
+    expect(screen.queryByText('Nothing to monitor yet')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show the last 24 hours' }))
+    await waitFor(() => expect(api.runCounts).toHaveBeenLastCalledWith('24h'))
+    expect(await screen.findByText('No runs in the last 24 hours')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Show the last 24 hours' })).toBeNull()
   })
 
   it('shows no count until its list has answered, and none after it failed', async () => {
     // #277: the strip counted empty stand-ins, so a slow or failed load read "0 configured",
     // "0 failed" and "no runs yet" beside the "could not load" banner.
     let answerPipelines: (p: Pipeline[]) => void = () => {}
-    vi.spyOn(api, 'listRuns').mockRejectedValue(new Error('boom'))
+    vi.spyOn(api, 'runCounts').mockRejectedValue(new Error('boom'))
+    const list = vi.spyOn(api, 'listRuns')
     vi.spyOn(api, 'listPipelines').mockReturnValue(new Promise((resolve) => (answerPipelines = resolve)))
     render(<Overview />, { wrapper: MemoryRouter })
     const cell = (k: string) => screen.getByText(k, { selector: '.k' }).closest('.cell') as HTMLElement
@@ -198,7 +301,11 @@ describe('Overview metrics', () => {
       expect(cell(k).querySelector('.n')).toHaveTextContent('—')
       expect(cell(k).querySelector('.sub')).toHaveTextContent('not loaded')
     }
-    expect(screen.queryByText('no runs yet')).toBeNull()
+    // The list is asked from where the counts begin: with none, it is not asked, and says nothing
+    // is on its way.
+    expect(list).not.toHaveBeenCalled()
+    expect(screen.queryByText('Loading…', { selector: 'td *' })).toBeNull()
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
 
     answerPipelines([{ id: 'p1', name: 'Demo' } as Pipeline])
     await waitFor(() => expect(cell('Pipelines').querySelector('.n')).toHaveTextContent('1'))
@@ -206,6 +313,7 @@ describe('Overview metrics', () => {
   })
 
   it('renders zeros rather than blanks when pipelines have no runs yet', async () => {
+    vi.spyOn(api, 'runCounts').mockResolvedValue(noRuns)
     vi.spyOn(api, 'listRuns').mockResolvedValue({ items: [], total: 0 })
     vi.spyOn(api, 'listPipelines').mockResolvedValue([{ id: 'p1', name: 'Demo' } as Pipeline])
     render(<Overview />, { wrapper: MemoryRouter })
@@ -216,6 +324,7 @@ describe('Overview metrics', () => {
 
   // UX-34: an empty install showed a dashboard of zeros with no first step.
   it('points a fresh install at its first connection', async () => {
+    vi.spyOn(api, 'runCounts').mockResolvedValue(noRuns)
     vi.spyOn(api, 'listRuns').mockResolvedValue({ items: [], total: 0 })
     vi.spyOn(api, 'listPipelines').mockResolvedValue([])
     render(<Overview />, { wrapper: MemoryRouter })
@@ -227,6 +336,7 @@ describe('Overview metrics', () => {
   })
 
   it('points at the first pipeline once a connection exists', async () => {
+    vi.spyOn(api, 'runCounts').mockResolvedValue(noRuns)
     vi.spyOn(api, 'listRuns').mockResolvedValue({ items: [], total: 0 })
     vi.spyOn(api, 'listPipelines').mockResolvedValue([])
     vi.spyOn(api, 'listConnections').mockResolvedValue([{ id: 'c1' } as Connection])
@@ -265,6 +375,10 @@ describe('Overview follows a run in flight', () => {
   })
 
   it('refreshes the recent runs while one is in flight, and stops once it finishes', async () => {
+    // Whether a run is in flight is the counts' word: one may be past the page of the list shown.
+    vi.spyOn(api, 'runCounts')
+      .mockResolvedValueOnce(counts({ succeeded: 0, active: 1 }))
+      .mockResolvedValue(counts())
     const list = vi
       .spyOn(api, 'listRuns')
       .mockResolvedValueOnce({ items: [run({ status: 'RUNNING', completed_at: null })], total: 1 })

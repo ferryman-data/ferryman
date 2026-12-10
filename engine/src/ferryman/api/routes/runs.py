@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime
+from typing import Literal
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
@@ -10,7 +11,7 @@ from ferryman.api import runs as svc
 from ferryman.api.deps import get_session, require
 from ferryman.api.paging import DEFAULT_LIMIT
 from ferryman.api.principal import Principal
-from ferryman.api.schemas import RunOut, RunPage, RunStatsOut, SchemaChangePage
+from ferryman.api.schemas import RunCountsOut, RunOut, RunPage, RunStatsOut, SchemaChangePage
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.enums import RunStatus
 
@@ -62,7 +63,16 @@ def run_stats(actor: Principal = Depends(require("runs:view")), db: Session = De
     return svc.run_stats(db, actor.tenant_id)
 
 
-# After /runs/stats, which it would otherwise take as an id.
+@router.get("/runs/counts", response_model=RunCountsOut)
+def run_counts(
+    window: Literal["1h", "4h", "24h"] = "4h",
+    actor: Principal = Depends(require("runs:view")),
+    db: Session = Depends(get_session),
+):
+    return svc.run_counts(db, actor.tenant_id, window)
+
+
+# After /runs/stats and /runs/counts, which it would otherwise take as an id.
 @router.get("/runs/{run_id}", response_model=RunOut)
 def get_run(run_id: uuid.UUID, actor: Principal = Depends(require("runs:view")), db: Session = Depends(get_session)):
     return svc.get_run(db, actor.tenant_id, run_id, names=_names(actor))

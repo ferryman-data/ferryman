@@ -757,6 +757,31 @@ class RunStatsOut(BaseModel):
     changes_counted_since: str | None
 
 
+class RunCountBucketOut(BaseModel):
+    # The bar's start, and the runs queued in it by how each stands now: `failed` counts
+    # CONFIG_ERROR too, `active` every run not yet ended.
+    at: str
+    succeeded: int
+    failed: int
+    canceled: int
+    active: int
+
+
+class RunCountsOut(BaseModel):
+    checked_at: str
+    window: str
+    # Where the window begins: the first bar's start.
+    since: str
+    bucket_seconds: int
+    # When the organization's newest run was queued, in the window or not; None before any run.
+    latest_run_at: str | None
+    succeeded: int
+    failed: int
+    canceled: int
+    active: int
+    buckets: list[RunCountBucketOut]
+
+
 class EnumOption(BaseModel):
     value: str
     description: str

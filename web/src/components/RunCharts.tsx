@@ -10,7 +10,8 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
-import type { QueueWaitHour, Run } from '../api/client'
+import type { QueueWaitHour, Run, RunCounts } from '../api/client'
+import { countedRuns, OUTCOME_SERIES, outcomePoints, RUN_WINDOWS, windowWords } from '../lib/runCounts'
 import {
   axisDuration,
   axisTime,
@@ -102,6 +103,7 @@ function ChartCard<K extends string>({
   format,
   note,
   columns,
+  rowHead = 'Run started',
   children,
 }: {
   title: string
@@ -112,6 +114,8 @@ function ChartCard<K extends string>({
   note?: ReactNode
   // The table's columns when they are not the series: each a heading and a point's words.
   columns?: { label: string; text: (p: Point) => string }[]
+  // What the table's first column holds, when a point is not a run.
+  rowHead?: string
   children: ReactNode
 }) {
   const cols =
@@ -134,7 +138,7 @@ function ChartCard<K extends string>({
           <table className="grid">
             <thead>
               <tr>
-                <th className="grow">Run started</th>
+                <th className="grow">{rowHead}</th>
                 {cols.map((c) => (
                   <th key={c.label} className="num">
                     {c.label}
@@ -529,6 +533,71 @@ export function QueueWaitChart({ hours }: { hours: QueueWaitHour[] }) {
             />
           ))}
         </LineChart>
+      </ResponsiveContainer>
+    </ChartCard>
+  )
+}
+
+// How many runs were queued in each step of the Overview's window, and what became of them.
+export function RunCountsChart({ counts }: { counts: RunCounts }) {
+  const points: Point[] = outcomePoints(counts)
+  const last = OUTCOME_SERIES.length - 1
+  const bar = RUN_WINDOWS.find((w) => w.value === counts.window)?.bar ?? ''
+  const words = windowWords(counts.window)
+  return (
+    <ChartCard
+      title="Runs"
+      description={`Runs queued in ${words}, in bars of ${bar}: how many succeeded, failed, were canceled or are still in flight.`}
+      series={OUTCOME_SERIES}
+      points={points}
+      format={countText}
+      rowHead="From"
+      note={
+        countedRuns(counts) === 0
+          ? `No run was queued in ${words}.`
+          : `Each bar is ${bar === 'hour' ? 'an hour' : bar}, and holds the runs queued in it.`
+      }
+    >
+      <ResponsiveContainer width="100%" height={HEIGHT} debounce={RESIZE_THROTTLE_MS}>
+        <BarChart data={points} margin={MARGIN} barCategoryGap="20%">
+          <CartesianGrid vertical={false} stroke="var(--border)" />
+          <XAxis
+            dataKey="at"
+            tickFormatter={axisTime(points)}
+            tick={AXIS_TICK}
+            tickLine={false}
+            axisLine={{ stroke: 'var(--border-strong)' }}
+            minTickGap={32}
+          />
+          <YAxis
+            tickFormatter={compact}
+            tick={AXIS_TICK}
+            tickLine={false}
+            axisLine={false}
+            width={44}
+            allowDecimals={false}
+          />
+          <Tooltip
+            cursor={{ fill: 'var(--highlight)' }}
+            content={(props) => (
+              <ChartTooltip {...props} series={OUTCOME_SERIES} format={countText} stacked />
+            )}
+          />
+          {OUTCOME_SERIES.map((s, i) => (
+            <Bar
+              key={s.key}
+              dataKey={s.key}
+              name={s.label}
+              stackId="runs"
+              fill={s.color}
+              stroke="var(--surface)"
+              strokeWidth={2}
+              maxBarSize={24}
+              radius={i === last ? [4, 4, 0, 0] : 0}
+              isAnimationActive={false}
+            />
+          ))}
+        </BarChart>
       </ResponsiveContainer>
     </ChartCard>
   )
