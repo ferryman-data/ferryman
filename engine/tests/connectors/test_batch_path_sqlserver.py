@@ -357,6 +357,9 @@ def test_each_copy_of_a_batch_is_the_size_the_copy_before_left(pg_config, sessio
     monkeypatch.setattr(azure_sql, "_STAGE_CHARS", 10_000)
     monkeypatch.setattr(azure_sql, "_LEAST_STAGE_CHARS", 10_000)
     monkeypatch.setattr(azure_sql, "_MOST_STAGE_CHARS", 80_000)
+    # Every copy counts as quick, however busy the machine: the sizes below follow from that.
+    monkeypatch.setattr(azure_sql, "_QUICK_COPY_SECONDS", 3600)
+    monkeypatch.setattr(azure_sql, "_SLOW_COPY_SECONDS", 3600)
     copies = []
     real = azure_sql.AzureSqlDestination._copy
 
