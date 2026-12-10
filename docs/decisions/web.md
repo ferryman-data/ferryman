@@ -1336,3 +1336,19 @@ Follows the schema history (`engine-data.md`, the same date), which is on a pipe
 - It is read again with the table (Refresh), as the pipeline is: a run since then may have changed the table.
 - **Seen and left:** a change names a type as the source does (`character varying(32)`), the Columns above it as the database does (`varchar(32)`).
 - **Not run:** Firefox, Safari, e2e. Looked at in Chromium at 1440px, light and dark, and at 390px, over a stand-in for the API.
+
+
+## Overview has a window, and run lists a range of days (2026-12-10)
+
+The maintainer asked for a window on Overview's recent runs with a chart of run counts tied to it, 15 rows a page, a range of days in place of Min rows and Min seconds, and Source and Destination in place of the Pipelines list's Connection (issues 638, 639).
+
+- **One window for the cards, the chart and the list** (1 hour, 4 hours, 24 hours; 4 hours unless chosen), in the address (`?window=`) as every filter is, not kept with the account. A card counting "all time" beside a chart of four hours would read as a disagreement.
+- **The counts are the server's** (`GET /runs/counts`, `api/runs.run_counts`): a page of runs can't be added up into a chart. Bars are whole clock steps of 5 minutes, 15 minutes or an hour, by `queued_at`, so a bar's edges don't move between two reads; the window therefore starts at the first bar's start (the answer's `since`), up to one bar earlier than the hours named, and the list is asked from `since` so the count and the list agree. A run is counted by how it stands now. The answer also carries the newest run's time, for the empty window ("The last run was queued …") and the first-run card.
+- **The chart is in the status colors** (`--ok`, `--danger`, `--muted`, `--info`), an exception to `--chart-1…7`: its series are the outcomes the badges on the same page color. Legend and "View as table" as every chart.
+- **Recent runs is paged** and holds every run of the window. It no longer links to the Runs page for more: that page's range is whole days and can't say "the last 4 hours".
+- **15 replaces 10** in the page sizes (15, 25, 50, 100), for every paged list.
+- **From and To are whole days of queued time**, the browser's days, both included, as the Audit log's are. The two share `components/DateRange` and `lib/days.ts`. A native date box shows no way to empty it, so each end has a Clear button while a day is picked (the maintainer's ask, the same day).
+- **`min_rows` and `min_seconds` stay in the API.** Issue 639 advised removing them; a pipeline's charts ask for their rated runs with them. Only the boxes, `runFloor` and `MAX_RUN_FLOOR` left the SPA, so the pair with `_MAX_FLOOR` is gone.
+- **Source and Destination** each list the connections the listed pipelines use on that side, and together give the pipelines between a pair. `connection` (either side) stays for the Connections page's count link, which means either side; it has no picker and is said in a line above the list.
+- **Left out:** job runs in the chart (it counts pipeline runs, as the cards do), a custom window, and the range of days on a job's runs.
+- **Not run:** Firefox, Safari. Looked at in Chromium at 1440px and 390px, light and dark, over a stand-in for the API.

@@ -8,7 +8,7 @@ Ferryman copies tables between databases on a schedule. You describe a **pipelin
 - **Monitored.** Runs update live in the UI. Failures and missed SLAs go to Slack or any webhook, and every process exports Prometheus metrics.
 - **One organization, with access control.** Built-in and custom roles control permissions, and teams control who can use which connections. There is an audit log, and API keys for automation. Ferryman stores connection passwords and webhook URLs encrypted (Fernet), and the API never returns them.
 
-![The Overview page: record totals, run outcomes and the most recent runs](./screenshots/overview.png)
+![The Overview page: record totals, run outcomes and the chart of runs in the window](./screenshots/overview.png)
 
 ## How it works
 
