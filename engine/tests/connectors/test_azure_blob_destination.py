@@ -439,6 +439,34 @@ def test_a_snapshot_takes_a_row_with_no_value_in_a_column_that_joined_the_key(la
     assert live == [(1, "Ada")]
 
 
+@pytest.mark.parametrize("delete", list(DeleteStrategy))
+def test_a_table_with_two_rows_of_one_key_is_still_written(lake, delete):
+    # A table something else wrote can hold a key twice. The merge is given one row for a key
+    # however many rows of the table have it: given two, delta-rs refuses the merge.
+    _load(lake, [_rec({"id": i, "name": f"n{i}"}) for i in (1, 2, 3)], delete=delete)
+    table = _table(lake)
+    twice = table.to_pyarrow_table().filter(pa.compute.field("id") != 3)
+    write_deltalake(table, twice.set_column(1, "name", pa.array(["n1", "other"])), mode="append")
+
+    result, _ = _load(lake, [_rec({"id": 1, "name": "n1"}), _rec({"id": 3, "name": "new"})], delete=delete)
+
+    # Key 1's rows are as the source has them and are left; key 2's are both the snapshot's to
+    # take; key 3 is changed.
+    assert (result.records_inserted, result.records_updated) == (0, 1)
+    live = [r[:2] for r in _rows(lake, columns=("id", "name", "_deleted_at")) if r[2] is None]
+    kept = [] if delete is not DeleteStrategy.IGNORE else [(2, "n2"), (2, "other")]
+    assert live == [(1, "n1"), (1, "n1"), *kept, (3, "new")]
+    assert result.records_deleted == (0 if delete is DeleteStrategy.IGNORE else 2)
+
+    # A row of the key that differs is written; the one that doesn't keeps its time.
+    stamps = sorted(r[1] for r in _rows(lake, columns=("id", "_extracted_at")) if r[0] == 1)
+    result, _ = _load(
+        lake, [_rec({"id": 1, "name": "n1"}), _rec({"id": 2, "name": "n2"})], delete=DeleteStrategy.IGNORE
+    )
+    assert [r for r in _rows(lake) if r[0] == 1] == [(1, "n1"), (1, "n1")]
+    assert sorted(r[1] for r in _rows(lake, columns=("id", "_extracted_at")) if r[0] == 1) == stamps
+
+
 def test_an_empty_snapshot_never_empties_the_table(lake):
     _load(lake, [_rec({"id": 1, "name": "Ada"})])
     for mode, delete in ((WriteMode.REPLACE, DeleteStrategy.IGNORE), (WriteMode.MERGE, DeleteStrategy.HARD_DELETE)):

@@ -653,28 +653,35 @@ class DeltaDestination(BaseDestination):
             f"WHERE _dr_rn = 1"
         )
 
-    def _changed(self, staging_table: str, table, source: str, columns: list[str], pk, written: str, gone: str | None):
+    def _changed(
+        self, staging_table: str, table, source: str, columns: list[str], pk, new: str, matched: str, gone: str | None
+    ) -> int:
         # The rows of `source` (one a key, read as `s`) that the merge will write, kept in a local
-        # table of the run's own beside its stage: those `written` holds for, against the table's
-        # row of that key (`t`, every column NULL when it has none). With `gone`, a row too for
-        # each of the table's rows no source row has and `gone` holds for: its key alone, `_dr_gone`
-        # set. The merge is given only these. A matched row no clause writes costs delta-rs a
-        # record batch of its own until the merge ends (its duplicate match check, deltalake 1.6
-        # and later): a full load of a million rows that changed ten thousand held 990,000 of them,
-        # and was killed past 13 GB. Read into a table first, never handed on as it is read: the
-        # merge would write the table this reads.
+        # table of the run's own beside its stage: one whose key the table lacks and `new` holds
+        # for, and one `matched` holds for with some row of the table that has its key (`t`).
+        # With `gone`, a row too for each key of the table's rows no source row has and `gone`
+        # holds for: the key alone, `_dr_gone` set. One row a key, however many rows of the table
+        # have that key (a table something else wrote): delta-rs refuses a merge in which two
+        # source rows match one row. The merge is given only these. A matched row no clause
+        # writes costs delta-rs a record batch of its own until the merge ends (its duplicate
+        # match check, deltalake 1.6 and later): a full load of a million rows that changed ten
+        # thousand held 990,000 of them, and was killed past 13 GB. Read into a table first, never
+        # handed on as it is read: the merge would write the table this reads.
         from deltalake import write_deltalake
 
+        on = self._on(pk)
         chosen = ", ".join(f"s.{c}" for c in columns)
         sql = (
-            f"SELECT {chosen}, FALSE AS _dr_gone FROM ({source}) s LEFT JOIN final t ON {self._on(pk)} WHERE {written}"
+            f"SELECT {chosen}, FALSE AS _dr_gone FROM ({source}) s "
+            f"WHERE (({new}) AND NOT EXISTS (SELECT 1 FROM final t WHERE {on})) "
+            f"OR EXISTS (SELECT 1 FROM final t WHERE {on} AND ({matched}))"
         )
         if gone is not None:
-            keys = {_q(c) for c in pk}
+            keys = [_q(c) for c in pk]
             absent = ", ".join(f"t.{c}" if c in keys else "NULL" for c in columns)
             sql += (
-                f" UNION ALL SELECT {absent}, TRUE FROM final t "
-                f"WHERE ({gone}) AND NOT EXISTS (SELECT 1 FROM ({source}) s WHERE {self._on(pk)})"
+                f" UNION ALL SELECT {absent}, TRUE FROM (SELECT DISTINCT {', '.join(f't.{c}' for c in keys)} "
+                f"FROM final t WHERE ({gone}) AND NOT EXISTS (SELECT 1 FROM ({source}) s WHERE {on})) t"
             )
         path = str(self._stages[staging_table].path / "changes")
         write_deltalake(path, self._query(staging_table, sql, table), mode="overwrite")
@@ -686,12 +693,6 @@ class DeltaDestination(BaseDestination):
 
         table = DeltaTable(str(self._stages[staging_table].path / "changes"))
         return pa.RecordBatchReader.from_stream(QueryBuilder().register("chg", table).execute(sql))
-
-    @staticmethod
-    def _in_table(pk) -> str:
-        # Whether a source row joined to the table found a row there: a staged key is never NULL
-        # (_refuse_null_keys), so a matched row's isn't either.
-        return f"(t.{_q(pk[0])} IS NOT NULL)"
 
     @staticmethod
     def _loose_keys(table, pk) -> str | None:
@@ -850,7 +851,6 @@ class DeltaDestination(BaseDestination):
                             updates={_q(_CURATED_DELETED): "now()"}, predicate=live
                         )
                 else:
-                    in_table = self._in_table(pk)
                     gone = "TRUE" if removes else live if soft else None
                     changed = self._changed(
                         staging_table,
@@ -858,7 +858,8 @@ class DeltaDestination(BaseDestination):
                         latest,
                         [*(_q(c) for c in data_cols), "_dr_extracted_at"],
                         pk,
-                        f"(NOT {in_table}) OR ({differs})",
+                        "TRUE",
+                        differs,
                         gone,
                     )
                     loose = self._loose_keys(table, pk) if gone else None
@@ -871,10 +872,13 @@ class DeltaDestination(BaseDestination):
                             merger = merger.when_matched_delete(predicate="s._dr_gone")
                         elif soft:
                             merger = merger.when_matched_update(
-                                updates={_q(_CURATED_DELETED): "now()"}, predicate="s._dr_gone"
+                                updates={_q(_CURATED_DELETED): "now()"}, predicate=f"s._dr_gone AND {live}"
                             )
-                        # Every row given is written by a clause: none is left for the check to hold.
-                        merger = merger.when_matched_update(updates=updates, predicate="NOT s._dr_gone")
+                        # The conditions _changed chose the rows by, again: where several of the
+                        # table's rows have one key, each is written only for its own difference.
+                        merger = merger.when_matched_update(
+                            updates=updates, predicate=f"(NOT s._dr_gone) AND ({differs})"
+                        )
                         merger = merger.when_not_matched_insert(updates=values, predicate="NOT s._dr_gone")
                         if loose and removes:
                             merger = merger.when_not_matched_by_source_delete(predicate=loose)
@@ -1056,20 +1060,19 @@ class DeltaDestination(BaseDestination):
                 revives=soft,
             )
             sets.update({_q(n): v for n, v, rewritten in lineage if rewritten})
-            # What each clause below writes, so the merge is given no other row (_changed): a key
+            # What each clause below writes, so the merge is given no other key (_changed): one
             # the table lacks whose last change isn't a delete, a delete of a row it has (under
             # SOFT_DELETE one not yet marked; a key it doesn't have is left alone, as on Postgres)
-            # and a row whose values differ.
-            in_table = self._in_table(pk)
+            # and one whose values differ from a row's.
             live = f"(t.{deleted_col} IS NULL)"
             deletes, upserts = "(s._dr_operation = 'DELETE')", "(s._dr_operation IS DISTINCT FROM 'DELETE')"
-            written = [f"((NOT {in_table}) AND {upserts})"]
+            written = []
             if removes:
-                written.append(f"({in_table} AND {deletes})")
+                written.append(deletes)
             elif soft:
-                written.append(f"({in_table} AND {deletes} AND {live})")
+                written.append(f"({deletes} AND {live})")
             if differs:
-                written.append(f"({in_table} AND {upserts} AND ({differs}))")
+                written.append(f"({upserts} AND ({differs}))")
             # A TRUNCATE or a snapshot takes every row the batch has no key for.
             gone = None
             if truncated or full_snapshot:
@@ -1081,7 +1084,8 @@ class DeltaDestination(BaseDestination):
                 newest,
                 [*(_q(c) for c in data_cols), "_dr_extracted_at", "_dr_operation", *flags],
                 pk,
-                " OR ".join(written),
+                upserts,
+                " OR ".join(written) or "FALSE",
                 gone,
             )
             loose = self._loose_keys(table, pk) if gone else None
@@ -1097,10 +1101,12 @@ class DeltaDestination(BaseDestination):
                     # A key's last change a DELETE marks its row, once. A key inserted or updated
                     # after its delete is live again.
                     merger = merger.when_matched_update(
-                        updates={deleted_col: "now()"}, predicate=f"{deletes} OR s._dr_gone"
+                        updates={deleted_col: "now()"}, predicate=f"({deletes} OR s._dr_gone) AND {live}"
                     )
                 if differs:
-                    merger = merger.when_matched_update(updates=sets, predicate=f"{upserts} AND (NOT s._dr_gone)")
+                    merger = merger.when_matched_update(
+                        updates=sets, predicate=f"{upserts} AND (NOT s._dr_gone) AND ({differs})"
+                    )
                 merger = merger.when_not_matched_insert(updates=inserts, predicate=f"{upserts} AND (NOT s._dr_gone)")
                 if loose and removes:
                     merger = merger.when_not_matched_by_source_delete(predicate=loose)
