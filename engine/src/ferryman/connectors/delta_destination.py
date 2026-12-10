@@ -28,6 +28,7 @@ from ferryman.connectors.base import (
     WriteResult,
     changes_applied,
     data_loss,
+    inside_json,
     kept_mark,
     kept_name,
     marks_rows,
@@ -197,7 +198,7 @@ def _value(value, t):
             # a string): a key written so must stay that key, and seven would be another string.
             return value.isoformat()
         if isinstance(value, (list, dict)):
-            return json.dumps(value, default=str)
+            return json.dumps(value, default=inside_json)
         if isinstance(value, (bytes, bytearray, memoryview)):
             return "0x" + bytes(value).hex()
         return str(value)

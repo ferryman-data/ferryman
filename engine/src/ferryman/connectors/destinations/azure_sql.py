@@ -34,6 +34,7 @@ from ferryman.connectors.base import (
     changes_applied,
     data_loss,
     exact_text,
+    inside_json,
     kept_mark,
     kept_name,
     marks_rows,
@@ -57,7 +58,7 @@ from ferryman.connectors.warehouse import WarehouseDestination
 from ferryman.enums import DataLossKind, DeleteStrategy, ParameterType, SchemaChangeKind, TypeChangePolicy, WriteMode
 from ferryman.errors import PipelineConfigError
 from ferryman.parameters import Value, render
-from ferryman.records import Record
+from ferryman.records import Batch, Record
 
 log = logging.getLogger(__name__)
 
@@ -272,7 +273,7 @@ def _text(value, digits: int = 6) -> str | None:
     if isinstance(value, (bytes, bytearray, memoryview)):
         return "0x" + bytes(value).hex()
     if isinstance(value, (list, dict)):
-        return json.dumps(value, default=str)
+        return json.dumps(value, default=inside_json)
     return str(value)
 
 
@@ -299,6 +300,9 @@ _MOST_STAGE_CHARS = 32 * 1024 * 1024
 _LEAST_STAGE_CHARS = 1024 * 1024
 _QUICK_COPY_SECONDS = 2
 _SLOW_COPY_SECONDS = 10
+# A write's last rows go with the copy before them while they are under this share of a copy's
+# size, one in four: a copy of their own would sign in again for a few rows.
+_TAIL_SHARE = 4
 # How many times a copy is sent before its write fails, when the connection dropped under it.
 _COPY_ATTEMPTS = 3
 # What the driver says of a connection that ended under a copy, with no error of SQL Server's:
@@ -533,6 +537,13 @@ class _Staged:
     # For a column of text: the most UTF-16 units it takes, None for no limit.
     units: int | None = None
     text: bool = False
+    # How a batch's column of a PostgreSQL server's text becomes the Arrow column `convert` makes
+    # of a record's values (_from_text), None where it doesn't: such a column keeps a read on
+    # records. `source` is the source column's type, which says what form the text has.
+    source: str | None = None
+    read: Callable[[Any], Any] | None = None
+    # A column held as plain text, whatever was written: a batch's text goes in as it is.
+    plain: bool = False
 
 
 def _staged(name: str, staging_type: str, final_type: str | None, digits: int) -> _Staged:
@@ -585,6 +596,179 @@ def _staged(name: str, staging_type: str, final_type: str | None, digits: int) -
     )
 
 
+# The forms a PostgreSQL server writes a value in (COPY's text, under DateStyle ISO), each read by
+# Arrow only once the whole column is in its form: Arrow's own parsers take more (0x10 as a whole
+# number, 1e2 as a decimal), and a value psycopg2 hands on as text (an infinite date, a year past
+# 9999, a NaN) is in none of them, so it is refused here as its record is.
+_PG_WHOLE = r"^-?\d+$"
+_PG_DECIMAL = r"^-?\d+(\.\d+)?$"
+_PG_FLOAT = r"^-?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$"
+_PG_DATE = r"^\d{4}-\d\d-\d\d$"
+_PG_CLOCK = r"\d\d:\d\d:\d\d(\.\d{1,6})?"
+_PG_TIME = f"^{_PG_CLOCK}$"
+_PG_DATETIME = rf"^\d{{4}}-\d\d-\d\d {_PG_CLOCK}$"
+_PG_UUID = r"^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$"
+# A character outside the BMP: two UTF-16 units, where Arrow counts one character.
+_ASTRAL = r"[\x{10000}-\x{10FFFF}]"
+
+
+def _in_form(column: Any, form: str) -> Any:
+    import pyarrow.compute as pc
+
+    if not pc.all(pc.match_substring_regex(column, form), min_count=0).as_py():
+        raise ValueError
+    return column
+
+
+def _text_as_text(units: int | None) -> Callable[[Any], Any]:
+    def read(column: Any) -> Any:
+        import pyarrow.compute as pc
+
+        if units is not None:
+            sizes = pc.utf8_length(column)
+            # As _batches counts a record's: in UTF-16 units, only where the characters could pass.
+            if (pc.max(sizes).as_py() or 0) * 2 > units:
+                sizes = pc.add(sizes, pc.count_substring_regex(column, _ASTRAL))
+                if pc.max(sizes).as_py() > units:
+                    raise _TooLong
+        return column
+
+    return read
+
+
+def _text_as_whole(low: int, high: int) -> Callable[[Any], Any]:
+    def read(column: Any) -> Any:
+        import pyarrow as pa
+        import pyarrow.compute as pc
+
+        out = pc.cast(_in_form(column, _PG_WHOLE), pa.int64())
+        ends = pc.min_max(out).as_py()
+        if ends["min"] is not None and not (low <= ends["min"] and ends["max"] <= high):
+            raise ValueError
+        return out
+
+    return read
+
+
+def _text_as_bit(column: Any) -> Any:
+    import pyarrow.compute as pc
+
+    return pc.equal(_in_form(column, "^[tf]$"), "t")
+
+
+def _text_as_decimal(precision: int, scale: int) -> Callable[[Any], Any]:
+    def read(column: Any) -> Any:
+        import pyarrow as pa
+        import pyarrow.compute as pc
+
+        # Never rounded: _from_text takes only a numeric of no more digits than the column's.
+        return pc.cast(_in_form(column, _PG_DECIMAL), pa.decimal128(precision, scale))
+
+    return read
+
+
+def _text_as_float(single: bool) -> Callable[[Any], Any]:
+    def read(column: Any) -> Any:
+        import pyarrow as pa
+        import pyarrow.compute as pc
+
+        out = pc.cast(_in_form(column, _PG_FLOAT), pa.float64())
+        if single:
+            # By way of a double, as a record's float is one before Arrow makes it a real.
+            out = pc.cast(out, pa.float32(), safe=False)
+        if pc.any(pc.is_inf(out), min_count=0).as_py():
+            raise ValueError
+        return out
+
+    return read
+
+
+def _text_as_date(column: Any) -> Any:
+    import pyarrow as pa
+    import pyarrow.compute as pc
+
+    return pc.cast(_in_form(column, _PG_DATE), pa.date32())
+
+
+def _text_as_datetime(column: Any) -> Any:
+    import pyarrow as pa
+    import pyarrow.compute as pc
+
+    return pc.cast(_in_form(column, _PG_DATETIME), pa.timestamp("us"))
+
+
+def _text_as_time(column: Any) -> Any:
+    import pyarrow as pa
+    import pyarrow.compute as pc
+
+    # Arrow reads no time of day from text: read as a time on a day, then the time alone.
+    moments = pc.binary_join_element_wise("1970-01-01", _in_form(column, _PG_TIME), " ")
+    return pc.cast(pc.cast(moments, pa.timestamp("us")), pa.time64("us"))
+
+
+def _text_as_uuid(column: Any) -> Any:
+    return _in_form(column, _PG_UUID)
+
+
+def _text_as_instant(digits: int) -> Callable[[Any], Any]:
+    # A timestamptz as _text writes a record's (exact_text of psycopg2's datetime): ISO 8601 with
+    # a T, six fractional digits cut to the column's or none, and the offset with its minutes. A
+    # value in no such form (psycopg2 hands it on as the server's text) is left as it is.
+    stamp = r"^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d)(\.\d{1,6})?([+-]\d\d(:\d\d){0,2})$"
+    head = r"^(.{10}T.{8}"
+
+    def read(column: Any) -> Any:
+        import pyarrow.compute as pc
+
+        out = pc.replace_substring_regex(column, stamp, r"\1T\2\3\4")
+        out = pc.replace_substring_regex(out, head + r"\.\d+)([+-])", r"\1000000\2")
+        if digits:
+            out = pc.replace_substring_regex(out, head + rf"\.\d{{{digits}}})\d*([+-])", r"\1\2")
+        else:
+            out = pc.replace_substring_regex(out, head + r")\.\d+([+-])", r"\1\2")
+        return pc.replace_substring_regex(out, head + r".*[+-]\d\d)$", r"\1:00")
+
+    return read
+
+
+def _from_text(source: str, staged: _Staged, staging_type: str, final_type: str, digits: int) -> _Staged:
+    # `staged` with how a batch's text fills it, for a source column of this type: only where the
+    # column then holds what `staged.convert` makes of the value psycopg2 reads from that text.
+    # Any other pair of types leaves it without, and its read on records.
+    t = parse(source)
+    base, final = _base(staging_type), _base(final_type)
+    read: Callable[[Any], Any] | None = None
+    if staged.text:
+        staged.plain = final in _TEXT
+        if t.kind("text", "character varying", "character", "bpchar") and staged.plain:
+            read = _text_as_text(staged.units)
+        elif t.timestamp and t.zoned and final == "datetimeoffset":
+            read = _text_as_instant(digits)
+    elif t.integer and base in _INT_BOUNDS:
+        read = _text_as_whole(*_INT_BOUNDS[base])
+    elif t.named("boolean") and base == "bit":
+        read = _text_as_bit
+    elif t.numeric and base == "decimal":
+        declared, (precision, scale) = t.decimal, (int(x) for x in _params(staging_type))
+        if declared is not None and 0 <= declared[1] <= scale:
+            read = _text_as_decimal(precision, scale)
+    elif (t.named("double precision") and base == "float") or (t.named("real") and base == "real"):
+        read = _text_as_float(single=base == "real")
+    elif t.named("date") and base == "date":
+        read = _text_as_date
+    elif t.timestamp and not t.zoned and base == "datetime2":
+        # A column that keeps fewer digits than its source cuts them: left to the record's cut.
+        if cast(int, t.fraction) <= int(_params(staging_type)[0]):
+            read = _text_as_datetime
+    elif t.time and not t.zoned and base == "time":
+        if cast(int, t.fraction) <= int(_params(staging_type)[0]):
+            read = _text_as_time
+    elif t.named("uuid") and base == "uniqueidentifier":
+        read = _text_as_uuid
+    staged.source, staged.read = source, read
+    return staged
+
+
 @dataclass
 class _Stage:
     # None until read from the table: an instance that didn't make it (prepare_staging_table).
@@ -593,11 +777,13 @@ class _Stage:
     # About how many characters the next copy holds.
     chars: int = field(default_factory=lambda: _STAGE_CHARS)
 
-    def fit(self, seconds: float | None) -> None:
+    def fit(self, seconds: float | None, full: bool) -> None:
         # The next copy's size, by how long the last took: None for one whose connection dropped.
+        # A copy that ended with its write, short of this size, says nothing for a larger one: its
+        # time is its sign-in's.
         if seconds is None or seconds > _SLOW_COPY_SECONDS:
             self.chars = max(self.chars // 2, min(_LEAST_STAGE_CHARS, self.chars))
-        elif seconds < _QUICK_COPY_SECONDS:
+        elif full and seconds < _QUICK_COPY_SECONDS:
             self.chars = min(self.chars * 2, max(_MOST_STAGE_CHARS, self.chars))
 
 
@@ -991,17 +1177,18 @@ class AzureSqlDestination(WarehouseDestination):
             self._run(f"CREATE TABLE {self._staging(staging_table)} ({', '.join(staging_defs)})")
             self._conn.commit()
             self._stages[staging_table] = _Stage(
-                [
-                    _staged(
-                        c, _staging_type(final_cols[c]["type"]), final_cols[c]["type"], self._kept_digits(final_cols[c])
-                    )
-                    for c in current_schema.columns
-                ]
+                [self._filled(c, kind, final_cols[c]) for c, kind in current_schema.columns.items()]
             )
             return changes
         except BaseException:
             self._conn.rollback()
             raise
+
+    def _filled(self, name: str, source: str, final: dict) -> _Staged:
+        staging_type, digits = _staging_type(final["type"]), self._kept_digits(final)
+        return _from_text(
+            source, _staged(name, staging_type, final["type"], digits), staging_type, final["type"], digits
+        )
 
     def _staging_def(self, name: str, final: dict) -> str:
         # A typed column takes its final column's collation with its type: rows of one key are
@@ -1416,15 +1603,85 @@ class AzureSqlDestination(WarehouseDestination):
             # Nothing of this session's may hold the staging table while a copy locks it.
             self._conn.commit()
             copied = before
-            for batch in self._batches(stage, records):
-                self._copy(staging_table, stage, batch, copied)
-                copied = stage.seq
+            for batch, full in self._batches(stage, records):
+                self._copy(staging_table, stage, batch, full, copied)
+                # By the batch's own rows, never stage.seq: that counts the rows held back for
+                # the next batch too (_batches), which a copy sent again must still delete.
+                copied += batch.num_rows
         except BaseException:
             self._conn.rollback()
             self._unstage(staging_table, stage, before)
             raise
 
-    def _copy(self, staging_table: str, stage: _Stage, batch: Any, copied: int) -> None:
+    reads_text = frozenset({"postgres"})
+
+    def _of_type(self, source_type: str) -> list[_Staged]:
+        # The staging columns this instance made for source columns of this type: none before
+        # prepare_staging_table, so nothing is then read from a batch.
+        return [c for stage in self._stages.values() for c in stage.columns or [] if c.source == source_type]
+
+    def reads_column(self, source_type: str) -> bool:
+        # By the staging columns made, not the type alone: what a column of this source type is
+        # filled as follows its final column, which an earlier run or another hand may have made.
+        columns = self._of_type(source_type)
+        return bool(columns) and all(c.read is not None for c in columns)
+
+    def holds_as_text(self, source_type: str) -> bool:
+        columns = self._of_type(source_type)
+        return bool(columns) and all(c.plain for c in columns)
+
+    def write_batch(self, staging_table: str, batch: Batch) -> None:
+        # A batch of a PostgreSQL server's text as write_staging stages its records: each column
+        # read by Arrow into its staging column's type (_from_text), refused by column and type
+        # where a value is none of it, then bulk copies of about a copy's size (_Stage.fit).
+        if not batch.count:
+            return
+        stage = self._stages[staging_table]
+        before = stage.seq
+        try:
+            self._conn.commit()
+            rows = self._typed(stage, batch)
+            stage.seq += batch.count
+            start = 0
+            while start < batch.count:
+                # The size as the copy before left it (_Stage.fit). A tail under a quarter of a
+                # copy goes with the copy before it (_TAIL_SHARE).
+                size = max(1, batch.count * stage.chars // max(batch.rows.nbytes, 1))
+                end = batch.count if batch.count - start - size < size / _TAIL_SHARE else start + size
+                piece = rows.slice(start, end - start)
+                self._copy(staging_table, stage, piece, end - start >= size, before + start)
+                start = end
+        except BaseException:
+            self._conn.rollback()
+            self._unstage(staging_table, stage, before)
+            raise
+
+    def _typed(self, stage: _Stage, batch: Batch) -> Any:
+        import pyarrow as pa
+
+        text = batch.rows.combine_chunks()
+        arrays = []
+        for column in cast(list[_Staged], stage.columns):
+            read = column.read or _text_as_text(column.units)
+            values = text.column(column.name)
+            try:
+                made = read(values.chunk(0) if values.num_chunks else pa.array([], pa.string()))
+                arrays.append(made.cast(column.arrow(pa)))
+            except _TooLong:
+                raise PipelineConfigError(column.too_long) from None
+            except (pa.ArrowException, ValueError, TypeError):
+                # Arrow's refusal quotes the value: the column's own is raised in its place.
+                raise PipelineConfigError(column.unfit) from None
+        count = batch.count
+        arrays += [
+            pa.repeat(pa.scalar(batch.extracted_at, pa.timestamp("us", tz="UTC")), count),
+            pa.nulls(count, pa.string()),
+            pa.nulls(count, pa.large_string()),
+            pa.array(range(stage.seq + 1, stage.seq + count + 1), pa.int64()),
+        ]
+        return pa.record_batch(arrays, names=[f"c{i}" for i in range(len(arrays))])
+
+    def _copy(self, staging_table: str, stage: _Stage, batch: Any, full: bool, copied: int) -> None:
         # One batch as one bulk copy. A connection that dropped under it (_DROPPED) says nothing
         # of whether its rows were committed, so they are taken out by their _dr_seq, all past
         # `copied`, and the batch is sent again, on the new connection every copy opens.
@@ -1445,12 +1702,12 @@ class AzureSqlDestination(WarehouseDestination):
                     table_lock=True,
                     keep_nulls=True,
                 )
-                stage.fit(time_module.monotonic() - began)
+                stage.fit(time_module.monotonic() - began, full)
                 return
             except RuntimeError as exc:
                 if attempt == _COPY_ATTEMPTS or not str(exc).startswith(_DROPPED):
                     raise
-                stage.fit(None)
+                stage.fit(None, full)
                 log.warning(
                     "The connection dropped under a bulk copy into %s (attempt %d of %d): sending it again",
                     staging_table,
@@ -1473,9 +1730,11 @@ class AzureSqlDestination(WarehouseDestination):
         except Exception:
             log.warning("Could not remove the rows of a failed write from %s", staging_table, exc_info=True)
 
-    def _batches(self, stage: _Stage, records: Iterator[Record]) -> Iterator[Any]:
+    def _batches(self, stage: _Stage, records: Iterator[Record]) -> Iterator[tuple[Any, bool]]:
         # The records as Arrow batches in the staging table's column order, which the copy maps
-        # by position, never by name: a column's name is the source's.
+        # by position, never by name: a column's name is the source's. Each with whether it
+        # reached a copy's size (_Stage.fit). A batch that has is held until the rows after it
+        # are no tail (_TAIL_SHARE), and takes them with it when the records end first.
         import pyarrow as pa
 
         staged = cast(list[_Staged], stage.columns)
@@ -1502,6 +1761,8 @@ class AzureSqlDestination(WarehouseDestination):
 
         columns: list[list] = [[] for _ in types]
         held = 0
+        # How many rows the batch held when it reached a copy's size, and the size it then had.
+        cut, cut_held = 0, 0
         for r in records:
             stage.seq += 1
             data = r.data
@@ -1533,11 +1794,16 @@ class AzureSqlDestination(WarehouseDestination):
             columns[width + 3].append(stage.seq)
             # A row of empty values still takes a slot in every column, and its absent list its length.
             held += width + 40 + (len(absent) if absent else 0)
-            if held >= stage.chars:
-                yield batch(columns)
-                columns, held = [[] for _ in types], 0
+            if not cut and held >= stage.chars:
+                cut, cut_held = len(columns[width + 3]), held
+            if cut and (held - cut_held) * _TAIL_SHARE >= stage.chars:
+                yield batch([values[:cut] for values in columns]), True
+                columns, held = [values[cut:] for values in columns], held - cut_held
+                cut = 0
+                if held >= stage.chars:
+                    cut, cut_held = len(columns[width + 3]), held
         if columns[width + 3]:
-            yield batch(columns)
+            yield batch(columns), bool(cut)
 
     def _convert(self, expr: str, info: dict) -> str:
         # Into a varchar or char, the collation goes on the value before it is converted: the

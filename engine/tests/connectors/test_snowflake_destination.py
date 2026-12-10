@@ -117,6 +117,8 @@ def test_an_array_keeps_its_elements_types():
     assert _staged("xs", [JsonText('{"a": 1.0}')], "jsonb[]") == '[{"a": 1.0}]'
     assert _staged("xs", [float("nan")], "double precision[]") == '["nan"]'
     assert _staged("xs", ['a"b'], "text[]") == '["a\\"b"]'
+    # A bytea[] reaches it as memoryviews: their hex, as a bytea alone, never their addresses.
+    assert _staged("xs", [memoryview(b"\x00\xff"), None, b""], "bytea[]") == '["00ff",null,""]'
 
 
 def test_an_array_cdc_carries_as_postgres_text_is_read_as_a_snapshot_reads_it():

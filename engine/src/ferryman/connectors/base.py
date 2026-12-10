@@ -85,6 +85,15 @@ def exact_text(value: datetime | time, digits: int) -> str:
     return text[: m.start()] + (f".{kept}" if kept else "") + text[m.end() :]
 
 
+def inside_json(value: Any) -> str:
+    # A value JSON has no form for, inside a list or a document a destination holds as text
+    # (json.dumps's `default`): bytes as 0x and their hex, as SQL Server and Delta write bytes
+    # alone, where str() gave a memoryview's address in memory, another text on every run.
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return "0x" + bytes(value).hex()
+    return str(value)
+
+
 def kept_name(
     column: str,
     taken: Collection[str],
