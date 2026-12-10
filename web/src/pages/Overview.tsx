@@ -22,7 +22,7 @@ import { useErrorSlots } from '../lib/errorSlots'
 import { useLatestRequest } from '../lib/latest'
 import { useListParams } from '../lib/listParams'
 import { DEFAULT_RUN_WINDOW, RUN_WINDOWS, runWindow, windowWords } from '../lib/runCounts'
-import { shortWhen } from '../lib/runs'
+import { isActive, shortWhen } from '../lib/runs'
 import { usePolling } from '../lib/usePolling'
 import ErrorText from '../components/ErrorText'
 import RefreshButton from '../components/RefreshButton'
@@ -133,6 +133,10 @@ export default function Overview() {
 
   useEffect(() => {
     reload()
+  }, [reload])
+
+  // Asked once: another window or page of runs changes neither.
+  useEffect(() => {
     if (canPipelines)
       api
         .listPipelines()
@@ -143,11 +147,17 @@ export default function Overview() {
         .listConnections()
         .then(setConnections)
         .catch((e) => setErrorFor('connections', loadFailed('connections', e)))
-  }, [reload, canPipelines, canConnections, setErrorFor])
+  }, [canPipelines, canConnections, setErrorFor])
 
   // Follow a queued or running run, a job's too (one of SQL alone has no pipeline run), without
-  // a reload; stops once none is in flight.
-  usePolling(reload, (counts?.active ?? 0) > 0 || (jobs ?? []).some((j) => j.last_run?.status === 'RUNNING'))
+  // a reload; stops once none is in flight. The list is asked after the counts, so a run queued
+  // between the two is in the list alone.
+  usePolling(
+    reload,
+    (counts?.active ?? 0) > 0 ||
+      (runs ?? []).some((r) => isActive(r.status)) ||
+      (jobs ?? []).some((j) => j.last_run?.status === 'RUNNING'),
+  )
 
   const attention = jobsNeedingAttention(jobs ?? [])
   const active = counts?.active ?? 0

@@ -225,7 +225,7 @@ describe('Overview metrics', () => {
         counts({ window, since: window === '24h' ? '2026-08-07T11:00:00Z' : '2026-08-08T06:15:00Z' }),
       )
     const list = vi.spyOn(api, 'listRuns').mockResolvedValue({ items: [run()], total: 40 })
-    vi.spyOn(api, 'listPipelines').mockResolvedValue([])
+    const pipelines = vi.spyOn(api, 'listPipelines').mockResolvedValue([])
     let search = ''
     const Where = () => {
       search = useLocation().search
@@ -246,6 +246,8 @@ describe('Overview metrics', () => {
       expect(list).toHaveBeenLastCalledWith({ limit: 15, offset: 0, queuedAfter: '2026-08-07T11:00:00Z' }),
     )
     expect(search).toBe('?window=24h')
+    // Another window of runs asks for no pipelines again.
+    expect(pipelines).toHaveBeenCalledTimes(1)
     await waitFor(() =>
       expect(cell('Failed').querySelector('.sub')).toHaveTextContent('in the last 24 hours'),
     )
@@ -391,6 +393,23 @@ describe('Overview follows a run in flight', () => {
     await waitFor(() => expect(screen.queryByRole('progressbar')).toBeNull())
     expect(list).toHaveBeenCalledTimes(2)
 
+    await tick(15000)
+    expect(list).toHaveBeenCalledTimes(2)
+  })
+
+  it('follows a run the list holds though the counts, asked first, say none is in flight', async () => {
+    vi.spyOn(api, 'runCounts').mockResolvedValue(counts())
+    const list = vi
+      .spyOn(api, 'listRuns')
+      .mockResolvedValueOnce({ items: [run({ status: 'QUEUED', completed_at: null })], total: 1 })
+      .mockResolvedValue({ items: [run({ status: 'SUCCEEDED' })], total: 1 })
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([])
+    render(<Overview />, { wrapper: MemoryRouter })
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(1))
+    await tick(0)
+
+    await tick(3000)
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(2))
     await tick(15000)
     expect(list).toHaveBeenCalledTimes(2)
   })
