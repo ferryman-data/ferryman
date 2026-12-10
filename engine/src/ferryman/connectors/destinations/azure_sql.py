@@ -34,6 +34,7 @@ from ferryman.connectors.base import (
     changes_applied,
     data_loss,
     exact_text,
+    inside_json,
     kept_mark,
     kept_name,
     marks_rows,
@@ -272,15 +273,7 @@ def _text(value, digits: int = 6) -> str | None:
     if isinstance(value, (bytes, bytearray, memoryview)):
         return "0x" + bytes(value).hex()
     if isinstance(value, (list, dict)):
-        return json.dumps(value, default=_inside_json)
-    return str(value)
-
-
-def _inside_json(value) -> str:
-    # A value JSON has no form for, inside a list or a document: bytes as they are written alone
-    # (0x hex), where str() gave a memoryview's address, another text on every run.
-    if isinstance(value, (bytes, bytearray, memoryview)):
-        return "0x" + bytes(value).hex()
+        return json.dumps(value, default=inside_json)
     return str(value)
 
 
