@@ -299,6 +299,9 @@ _MOST_STAGE_CHARS = 32 * 1024 * 1024
 _LEAST_STAGE_CHARS = 1024 * 1024
 _QUICK_COPY_SECONDS = 2
 _SLOW_COPY_SECONDS = 10
+# A write's last rows go with the copy before them while they are under this share of a copy's
+# size, one in four: a copy of their own would sign in again for a few rows.
+_TAIL_SHARE = 4
 # How many times a copy is sent before its write fails, when the connection dropped under it.
 _COPY_ATTEMPTS = 3
 # What the driver says of a connection that ended under a copy, with no error of SQL Server's:
@@ -593,11 +596,13 @@ class _Stage:
     # About how many characters the next copy holds.
     chars: int = field(default_factory=lambda: _STAGE_CHARS)
 
-    def fit(self, seconds: float | None) -> None:
+    def fit(self, seconds: float | None, full: bool) -> None:
         # The next copy's size, by how long the last took: None for one whose connection dropped.
+        # A copy that ended with its write, short of this size, says nothing for a larger one: its
+        # time is its sign-in's.
         if seconds is None or seconds > _SLOW_COPY_SECONDS:
             self.chars = max(self.chars // 2, min(_LEAST_STAGE_CHARS, self.chars))
-        elif seconds < _QUICK_COPY_SECONDS:
+        elif full and seconds < _QUICK_COPY_SECONDS:
             self.chars = min(self.chars * 2, max(_MOST_STAGE_CHARS, self.chars))
 
 
@@ -1416,15 +1421,17 @@ class AzureSqlDestination(WarehouseDestination):
             # Nothing of this session's may hold the staging table while a copy locks it.
             self._conn.commit()
             copied = before
-            for batch in self._batches(stage, records):
-                self._copy(staging_table, stage, batch, copied)
-                copied = stage.seq
+            for batch, full in self._batches(stage, records):
+                self._copy(staging_table, stage, batch, full, copied)
+                # By the batch's own rows, never stage.seq: that counts the rows held back for
+                # the next batch too (_batches), which a copy sent again must still delete.
+                copied += batch.num_rows
         except BaseException:
             self._conn.rollback()
             self._unstage(staging_table, stage, before)
             raise
 
-    def _copy(self, staging_table: str, stage: _Stage, batch: Any, copied: int) -> None:
+    def _copy(self, staging_table: str, stage: _Stage, batch: Any, full: bool, copied: int) -> None:
         # One batch as one bulk copy. A connection that dropped under it (_DROPPED) says nothing
         # of whether its rows were committed, so they are taken out by their _dr_seq, all past
         # `copied`, and the batch is sent again, on the new connection every copy opens.
@@ -1445,12 +1452,12 @@ class AzureSqlDestination(WarehouseDestination):
                     table_lock=True,
                     keep_nulls=True,
                 )
-                stage.fit(time_module.monotonic() - began)
+                stage.fit(time_module.monotonic() - began, full)
                 return
             except RuntimeError as exc:
                 if attempt == _COPY_ATTEMPTS or not str(exc).startswith(_DROPPED):
                     raise
-                stage.fit(None)
+                stage.fit(None, full)
                 log.warning(
                     "The connection dropped under a bulk copy into %s (attempt %d of %d): sending it again",
                     staging_table,
@@ -1473,9 +1480,11 @@ class AzureSqlDestination(WarehouseDestination):
         except Exception:
             log.warning("Could not remove the rows of a failed write from %s", staging_table, exc_info=True)
 
-    def _batches(self, stage: _Stage, records: Iterator[Record]) -> Iterator[Any]:
+    def _batches(self, stage: _Stage, records: Iterator[Record]) -> Iterator[tuple[Any, bool]]:
         # The records as Arrow batches in the staging table's column order, which the copy maps
-        # by position, never by name: a column's name is the source's.
+        # by position, never by name: a column's name is the source's. Each with whether it
+        # reached a copy's size (_Stage.fit). A batch that has is held until the rows after it
+        # are no tail (_TAIL_SHARE), and takes them with it when the records end first.
         import pyarrow as pa
 
         staged = cast(list[_Staged], stage.columns)
@@ -1502,6 +1511,8 @@ class AzureSqlDestination(WarehouseDestination):
 
         columns: list[list] = [[] for _ in types]
         held = 0
+        # How many rows the batch held when it reached a copy's size, and the size it then had.
+        cut, cut_held = 0, 0
         for r in records:
             stage.seq += 1
             data = r.data
@@ -1533,11 +1544,16 @@ class AzureSqlDestination(WarehouseDestination):
             columns[width + 3].append(stage.seq)
             # A row of empty values still takes a slot in every column, and its absent list its length.
             held += width + 40 + (len(absent) if absent else 0)
-            if held >= stage.chars:
-                yield batch(columns)
-                columns, held = [[] for _ in types], 0
+            if not cut and held >= stage.chars:
+                cut, cut_held = len(columns[width + 3]), held
+            if cut and (held - cut_held) * _TAIL_SHARE >= stage.chars:
+                yield batch([values[:cut] for values in columns]), True
+                columns, held = [values[cut:] for values in columns], held - cut_held
+                cut = 0
+                if held >= stage.chars:
+                    cut, cut_held = len(columns[width + 3]), held
         if columns[width + 3]:
-            yield batch(columns)
+            yield batch(columns), bool(cut)
 
     def _convert(self, expr: str, info: dict) -> str:
         # Into a varchar or char, the collation goes on the value before it is converted: the
