@@ -643,15 +643,63 @@ class DeltaDestination(BaseDestination):
         rows = pa.table(self._query(staging_table, sql, final)).to_pylist()
         return next(iter(rows[0].values())) if rows else None
 
-    def _latest(self, staging_table: str, columns, pk, where: str = "TRUE", extra: str = ""):
+    @staticmethod
+    def _latest(columns, pk) -> str:
         # One row per key, the newest by staging order.
         keys = ", ".join(_q(c) for c in pk)
-        return self._query(
-            staging_table,
-            f"SELECT {', '.join(_q(c) for c in columns)}, _dr_extracted_at, _dr_operation{extra} FROM "
-            f"(SELECT *, ROW_NUMBER() OVER (PARTITION BY {keys} ORDER BY _dr_seq DESC) AS _dr_rn FROM stg "
-            f"WHERE {where}) WHERE _dr_rn = 1",
+        return (
+            f"SELECT {', '.join(_q(c) for c in columns)}, _dr_extracted_at, _dr_operation FROM "
+            f"(SELECT *, ROW_NUMBER() OVER (PARTITION BY {keys} ORDER BY _dr_seq DESC) AS _dr_rn FROM stg) "
+            f"WHERE _dr_rn = 1"
         )
+
+    def _changed(self, staging_table: str, table, source: str, columns: list[str], pk, written: str, gone: str | None):
+        # The rows of `source` (one a key, read as `s`) that the merge will write, kept in a local
+        # table of the run's own beside its stage: those `written` holds for, against the table's
+        # row of that key (`t`, every column NULL when it has none). With `gone`, a row too for
+        # each of the table's rows no source row has and `gone` holds for: its key alone, `_dr_gone`
+        # set. The merge is given only these. A matched row no clause writes costs delta-rs a
+        # record batch of its own until the merge ends (its duplicate match check, deltalake 1.6
+        # and later): a full load of a million rows that changed ten thousand held 990,000 of them,
+        # and was killed past 13 GB. Read into a table first, never handed on as it is read: the
+        # merge would write the table this reads.
+        from deltalake import write_deltalake
+
+        chosen = ", ".join(f"s.{c}" for c in columns)
+        sql = (
+            f"SELECT {chosen}, FALSE AS _dr_gone FROM ({source}) s LEFT JOIN final t ON {self._on(pk)} WHERE {written}"
+        )
+        if gone is not None:
+            keys = {_q(c) for c in pk}
+            absent = ", ".join(f"t.{c}" if c in keys else "NULL" for c in columns)
+            sql += (
+                f" UNION ALL SELECT {absent}, TRUE FROM final t "
+                f"WHERE ({gone}) AND NOT EXISTS (SELECT 1 FROM ({source}) s WHERE {self._on(pk)})"
+            )
+        path = str(self._stages[staging_table].path / "changes")
+        write_deltalake(path, self._query(staging_table, sql, table), mode="overwrite")
+        return self._changes(staging_table, "SELECT COUNT(*) AS n FROM chg").read_all().to_pylist()[0]["n"]
+
+    def _changes(self, staging_table: str, sql: str = "SELECT * FROM chg"):
+        import pyarrow as pa
+        from deltalake import DeltaTable, QueryBuilder
+
+        table = DeltaTable(str(self._stages[staging_table].path / "changes"))
+        return pa.RecordBatchReader.from_stream(QueryBuilder().register("chg", table).execute(sql))
+
+    @staticmethod
+    def _in_table(pk) -> str:
+        # Whether a source row joined to the table found a row there: a staged key is never NULL
+        # (_refuse_null_keys), so a matched row's isn't either.
+        return f"(t.{_q(pk[0])} IS NOT NULL)"
+
+    @staticmethod
+    def _loose_keys(table, pk) -> str | None:
+        # The table's rows with no value in a key column, which no source row matches (`=`), so
+        # no row of _changed's stands for them: only where a key column can hold NULL (one that
+        # joined the key after the table was made).
+        loose = [f.name for f in table.schema().fields if f.name in pk and f.nullable]
+        return " OR ".join(f"(t.{_q(c)} IS NULL)" for c in loose) or None
 
     def _refuse_null_keys(self, staging_table: str, folder: str, pk) -> None:
         # As on Postgres: a key column that joined the key after the table was made stays
@@ -755,19 +803,20 @@ class DeltaDestination(BaseDestination):
             marked = (
                 self._marks(staging_table, table, "SELECT * FROM stg", pk, deletes=False, absent=True) if soft else 0
             )
-            latest = self._latest(staging_table, data_cols, pk)
+            latest = self._latest(data_cols, pk)
+            keys = {_q(c) for c in pk}
+            fill = [c for c in (refill or []) if c in data_cols and c not in pk]
             if write_mode == WriteMode.REPLACE:
                 deleted = table.count()
-                inserted = self._overwrite(table, latest, data_cols)
+                inserted = self._overwrite(table, self._query(staging_table, latest), data_cols)
                 updated = 0
             else:
                 values = {_q(c): f"s.{_q(c)}" for c in data_cols}
                 values[_q(_CURATED_TS)] = "s._dr_extracted_at"
                 lineage = self._lineage()
                 values.update({_q(n): v for n, v, _ in lineage})
-                merger = table.merge(latest, predicate=self._on(pk), source_alias="s", target_alias="t")
+                updates, differs = {}, None
                 if write_mode == WriteMode.MERGE:
-                    keys = {_q(c) for c in pk}
                     differs = self._differs(
                         {_q(c): f"s.{_q(c)}" for c in data_cols if _q(c) not in keys},
                         revives=soft,
@@ -778,29 +827,66 @@ class DeltaDestination(BaseDestination):
                     if soft:
                         # A key present in this snapshot is live again.
                         updates[_q(_CURATED_DELETED)] = "NULL"
-                    if differs:
-                        merger = merger.when_matched_update(updates=updates, predicate=differs)
-                else:
-                    fill = [c for c in (refill or []) if c in data_cols and c not in pk]
-                    if fill:
-                        # APPEND leaves an existing row alone; a rebuilt column is filled in it
-                        # too, and only where it is NULL.
-                        merger = merger.when_matched_update(
-                            updates={_q(c): f"COALESCE(t.{_q(c)}, s.{_q(c)})" for c in fill},
-                            predicate=" OR ".join(f"(t.{_q(c)} IS NULL AND s.{_q(c)} IS NOT NULL)" for c in fill),
-                        )
-                merger = merger.when_not_matched_insert(updates=values)
-                if delete_strategy == DeleteStrategy.HARD_DELETE:
-                    merger = merger.when_not_matched_by_source_delete()
-                elif delete_strategy == DeleteStrategy.SOFT_DELETE:
-                    # The IS NULL guard keeps this idempotent, as on Postgres.
-                    merger = merger.when_not_matched_by_source_update(
-                        updates={_q(_CURATED_DELETED): "now()"}, predicate=f"t.{_q(_CURATED_DELETED)} IS NULL"
+                elif fill:
+                    # APPEND leaves an existing row alone; a rebuilt column is filled in it
+                    # too, and only where it is NULL.
+                    updates = {_q(c): f"COALESCE(t.{_q(c)}, s.{_q(c)})" for c in fill}
+                    differs = " OR ".join(f"(t.{_q(c)} IS NULL AND s.{_q(c)} IS NOT NULL)" for c in fill)
+                live = f"(t.{_q(_CURATED_DELETED)} IS NULL)"
+                removes = delete_strategy == DeleteStrategy.HARD_DELETE
+                loose = None
+                if differs is None:
+                    # No matched row is written, so none waits in delta-rs's check: the stage as
+                    # it is, and the rows it lacks are the merge's to find.
+                    merger = table.merge(
+                        self._query(staging_table, latest), predicate=self._on(pk), source_alias="s", target_alias="t"
                     )
-                metrics = merger.execute()
-                inserted = metrics["num_target_rows_inserted"]
-                updated = metrics["num_target_rows_updated"]
-                deleted = metrics["num_target_rows_deleted"]
+                    merger = merger.when_not_matched_insert(updates=values)
+                    if removes:
+                        merger = merger.when_not_matched_by_source_delete()
+                    elif soft:
+                        # The IS NULL guard keeps this idempotent, as on Postgres.
+                        merger = merger.when_not_matched_by_source_update(
+                            updates={_q(_CURATED_DELETED): "now()"}, predicate=live
+                        )
+                else:
+                    in_table = self._in_table(pk)
+                    gone = "TRUE" if removes else live if soft else None
+                    changed = self._changed(
+                        staging_table,
+                        table,
+                        latest,
+                        [*(_q(c) for c in data_cols), "_dr_extracted_at"],
+                        pk,
+                        f"(NOT {in_table}) OR ({differs})",
+                        gone,
+                    )
+                    loose = self._loose_keys(table, pk) if gone else None
+                    merger = None
+                    if changed or loose:
+                        merger = table.merge(
+                            self._changes(staging_table), predicate=self._on(pk), source_alias="s", target_alias="t"
+                        )
+                        if removes:
+                            merger = merger.when_matched_delete(predicate="s._dr_gone")
+                        elif soft:
+                            merger = merger.when_matched_update(
+                                updates={_q(_CURATED_DELETED): "now()"}, predicate="s._dr_gone"
+                            )
+                        # Every row given is written by a clause: none is left for the check to hold.
+                        merger = merger.when_matched_update(updates=updates, predicate="NOT s._dr_gone")
+                        merger = merger.when_not_matched_insert(updates=values, predicate="NOT s._dr_gone")
+                        if loose and removes:
+                            merger = merger.when_not_matched_by_source_delete(predicate=loose)
+                        elif loose:
+                            merger = merger.when_not_matched_by_source_update(
+                                updates={_q(_CURATED_DELETED): "now()"}, predicate=f"{live} AND ({loose})"
+                            )
+                # A merge that would write nothing is not run: it makes no commit either way.
+                metrics = merger.execute() if merger is not None else {}
+                inserted = metrics.get("num_target_rows_inserted", 0)
+                updated = metrics.get("num_target_rows_updated", 0)
+                deleted = metrics.get("num_target_rows_deleted", 0)
                 if soft:
                     # Delta counts a row marked deleted as updated.
                     updated, deleted = updated - marked, marked
@@ -948,7 +1034,6 @@ class DeltaDestination(BaseDestination):
                 if soft and (truncated or full_snapshot)
                 else 0
             )
-            latest = self._query(staging_table, newest)
             sets = {}
             for i, c in enumerate(data_cols):
                 if c in pk:
@@ -961,16 +1046,8 @@ class DeltaDestination(BaseDestination):
             inserts[_q(_CURATED_TS)] = "s._dr_extracted_at"
             lineage = self._lineage()
             inserts.update({_q(n): v for n, v, _ in lineage})
-            merger = table.merge(latest, predicate=self._on(pk), source_alias="s", target_alias="t")
-            if delete_strategy == DeleteStrategy.HARD_DELETE:
-                merger = merger.when_matched_delete(predicate="s._dr_operation = 'DELETE'")
-            elif soft:
-                # A key's last change a DELETE marks its row, once; a key the table doesn't have is
-                # left alone, as on Postgres. A key inserted or updated after its delete is live again.
-                merger = merger.when_matched_update(
-                    updates={deleted_col: "now()"},
-                    predicate=f"(s._dr_operation = 'DELETE') AND (t.{deleted_col} IS NULL)",
-                )
+            removes = delete_strategy == DeleteStrategy.HARD_DELETE
+            if soft:
                 sets[deleted_col] = "NULL"
             # A change that leaves the row as the table has it (a replayed batch, an update to a
             # column not copied) writes nothing.
@@ -979,26 +1056,64 @@ class DeltaDestination(BaseDestination):
                 revives=soft,
             )
             sets.update({_q(n): v for n, v, rewritten in lineage if rewritten})
+            # What each clause below writes, so the merge is given no other row (_changed): a key
+            # the table lacks whose last change isn't a delete, a delete of a row it has (under
+            # SOFT_DELETE one not yet marked; a key it doesn't have is left alone, as on Postgres)
+            # and a row whose values differ.
+            in_table = self._in_table(pk)
+            live = f"(t.{deleted_col} IS NULL)"
+            deletes, upserts = "(s._dr_operation = 'DELETE')", "(s._dr_operation IS DISTINCT FROM 'DELETE')"
+            written = [f"((NOT {in_table}) AND {upserts})"]
+            if removes:
+                written.append(f"({in_table} AND {deletes})")
+            elif soft:
+                written.append(f"({in_table} AND {deletes} AND {live})")
             if differs:
-                merger = merger.when_matched_update(
-                    updates=sets,
-                    predicate=f"(s._dr_operation IS DISTINCT FROM 'DELETE') AND ({differs})" if soft else differs,
-                )
-            merger = merger.when_not_matched_insert(
-                updates=inserts, predicate="s._dr_operation IS DISTINCT FROM 'DELETE'"
+                written.append(f"({in_table} AND {upserts} AND ({differs}))")
+            # A TRUNCATE or a snapshot takes every row the batch has no key for.
+            gone = None
+            if truncated or full_snapshot:
+                gone = "TRUE" if removes else live if soft else None
+            flags = [f"_dr_sent_{i}" for i, c in enumerate(data_cols) if c in omitted]
+            changed = self._changed(
+                staging_table,
+                table,
+                newest,
+                [*(_q(c) for c in data_cols), "_dr_extracted_at", "_dr_operation", *flags],
+                pk,
+                " OR ".join(written),
+                gone,
             )
-            if delete_strategy == DeleteStrategy.HARD_DELETE and (truncated or full_snapshot):
-                merger = merger.when_not_matched_by_source_delete()
-            elif soft and (truncated or full_snapshot):
-                merger = merger.when_not_matched_by_source_update(
-                    updates={deleted_col: "now()"}, predicate=f"t.{deleted_col} IS NULL"
+            loose = self._loose_keys(table, pk) if gone else None
+            metrics = {}
+            # A batch that would write nothing is not merged: it makes no commit either way.
+            if changed or loose:
+                merger = table.merge(
+                    self._changes(staging_table), predicate=self._on(pk), source_alias="s", target_alias="t"
                 )
-            metrics = merger.execute()
+                if removes:
+                    merger = merger.when_matched_delete(predicate=f"{deletes} OR s._dr_gone")
+                elif soft:
+                    # A key's last change a DELETE marks its row, once. A key inserted or updated
+                    # after its delete is live again.
+                    merger = merger.when_matched_update(
+                        updates={deleted_col: "now()"}, predicate=f"{deletes} OR s._dr_gone"
+                    )
+                if differs:
+                    merger = merger.when_matched_update(updates=sets, predicate=f"{upserts} AND (NOT s._dr_gone)")
+                merger = merger.when_not_matched_insert(updates=inserts, predicate=f"{upserts} AND (NOT s._dr_gone)")
+                if loose and removes:
+                    merger = merger.when_not_matched_by_source_delete(predicate=loose)
+                elif loose:
+                    merger = merger.when_not_matched_by_source_update(
+                        updates={deleted_col: "now()"}, predicate=f"{live} AND ({loose})"
+                    )
+                metrics = merger.execute()
             # Only a snapshot has every row, so only a snapshot fills a rebuilt column.
             if full_snapshot:
                 self._clear_marks(folder, refill)
-        inserted, updated = metrics["num_target_rows_inserted"], metrics["num_target_rows_updated"]
-        deleted = metrics["num_target_rows_deleted"]
+        inserted, updated = metrics.get("num_target_rows_inserted", 0), metrics.get("num_target_rows_updated", 0)
+        deleted = metrics.get("num_target_rows_deleted", 0)
         if soft:
             # Delta counts a row marked deleted as updated.
             updated, deleted = updated - marked, marked
