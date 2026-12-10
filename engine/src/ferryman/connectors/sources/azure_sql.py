@@ -13,6 +13,7 @@ from ferryman.connectors.base import (
     ChangeRead,
     ExactDatetime,
     ExactTime,
+    IncrementalRead,
     Read,
     SourceSchema,
 )
@@ -27,13 +28,18 @@ from ferryman.connectors.sqlserver import (
 )
 from ferryman.enums import Operation, ReadStrategy
 from ferryman.errors import PipelineConfigError
-from ferryman.records import Record
+from ferryman.records import Batch, Record
 
 log = logging.getLogger(__name__)
 
 _FETCH_SIZE = 1000
 _DEFAULT_PAGE_SIZE = 10_000
 _MAX_PAGE_SIZE = 1_000_000
+# A read by batches hands over about this much text at a time, in whole pages: a destination
+# that copies a batch at a time (SQL Server's) then makes copies of a size worth their sign-in.
+_BATCH_BYTES = 8 * 1024 * 1024
+# How many rows of a read in one query are fetched at once for a batch.
+_BATCH_FETCH_SIZE = 10_000
 
 
 def _sqlserver_to_pg_type(data_type, char_len, precision, scale, dt_precision=None) -> str:
@@ -172,6 +178,26 @@ def _exact_value(text: str | None):
     return value
 
 
+def _highest(best, values, dtype: str):
+    # The highest of a page's cursor values and the highest before it, as the executor keeps it
+    # for records: the first of two that compare alike, never a NULL. A datetime2(7) or a
+    # time(7) arrives as text of one width, which sorts as its value does: compared cut to the
+    # microseconds a record's value compares by, and only the highest is made the value.
+    if dtype not in _EXACT_TYPES:
+        top = max((v for v in values if v is not None), default=None)
+        return top if top is not None and (best is None or top > best) else best
+    if dtype == "datetimeoffset(7)":
+        top = max((_exact_value(v) for v in values if v is not None), default=None)
+        return top if top is not None and (best is None or top > best) else best
+    cut = 26 if dtype == "datetime2(7)" else 15
+    text = None
+    for v in values:
+        if v is not None and (text is None or v[:cut] > text[:cut]):
+            text = v
+    top = _exact_value(text)
+    return top if top is not None and (best is None or top > best) else best
+
+
 def _exact_columns(columns) -> list[str]:
     return [name for name, dtype in columns or () if dtype in _EXACT_TYPES]
 
@@ -193,6 +219,44 @@ def _select_expr(name: str, dtype: str, alias: str | None = None) -> str:
     if dtype in _EXACT_TYPES:
         return f"CONVERT(nvarchar(40), {column}, 121) AS {_qi(name)}"
     return column
+
+
+# How a read by batches selects a column, by its SQL Server type: the text the server itself makes
+# of the value, in a form that doesn't follow the session's language or date format, so no value
+# becomes a Python object to be written out again. A whole number and a decimal as CONVERT writes
+# them; money with its four places (style 2); a float with every digit that tells it from the
+# next (style 3, 17 for a float and for a real as the double a record carries); a date as ISO 8601
+# (style 23) and a time with its type's own digits (style 121); bytes as hex with no 0x (style 2).
+_TEXT_FORMS = {
+    **dict.fromkeys(("tinyint", "smallint", "int", "bigint"), "CONVERT(varchar(20), {})"),
+    "bit": "CONVERT(char(1), {})",
+    **dict.fromkeys(("decimal", "numeric"), "CONVERT(varchar(41), {})"),
+    **dict.fromkeys(("money", "smallmoney"), "CONVERT(varchar(30), {}, 2)"),
+    **dict.fromkeys(("float", "real"), "CONVERT(varchar(30), {}, 3)"),
+    "date": "CONVERT(char(10), {}, 23)",
+    **dict.fromkeys(
+        ("datetime", "smalldatetime", "datetime2", "datetimeoffset", "time"), "CONVERT(varchar(40), {}, 121)"
+    ),
+    **dict.fromkeys(
+        ("binary", "varbinary", "image", "timestamp", "rowversion"),
+        "CONVERT(varchar(max), CONVERT(varbinary(max), {}), 2)",
+    ),
+}
+# The types a record carries as a str already, selected for a batch as for a record: text, and
+# those _select_expr makes text of.
+_STR_TYPES = frozenset(
+    {"char", "varchar", "nchar", "nvarchar", "text", "ntext", "xml", "uniqueidentifier", "sql_variant", *_CLR_TYPES}
+)
+
+
+def _as_text(name: str, dtype: str) -> str | None:
+    # A column as a read by batches selects it; None for a type with no form here (one SQL
+    # Server has gained since), which keeps its table's read on records.
+    plain = (_plain(dtype) or "").lower()
+    if plain in _STR_TYPES:
+        return _select_expr(name, plain)
+    form = _TEXT_FORMS.get(plain)
+    return None if form is None else f"{form.format(_qi(name))} AS {_qi(name)}"
 
 
 def _needs_select_list(columns) -> bool:
@@ -225,8 +289,10 @@ def _build_changes_query(schema: str, table: str, key, columns) -> str:
 _CHANGE_RETENTION = "7 DAYS"
 
 
-def _build_extract_query(schema: str, table: str, cursor_column, inclusive: bool, columns=None) -> str:
-    select = _select_list(columns) if columns else "*"
+def _build_extract_query(
+    schema: str, table: str, cursor_column, inclusive: bool, columns=None, select: str | None = None
+) -> str:
+    select = select or (_select_list(columns) if columns else "*")
     query = f"SELECT {select} FROM {_qi(schema)}.{_qi(table)}"
     if cursor_column:
         query += f" WHERE {_cursor_predicate(cursor_column, inclusive)}"
@@ -305,11 +371,14 @@ def _bookmark_expr(name: str, dtype: str) -> str:
     return _qi(name)
 
 
-def _build_page_query(schema: str, table: str, order, where: str | None, columns=None) -> str:
+def _build_page_query(
+    schema: str, table: str, order, where: str | None, columns=None, select: str | None = None
+) -> str:
     # Keyset paging, `order` being (name, dtype, cast) in index order: each page is an index
     # seek past the last row read. Every row ends with the order's bookmark columns.
-    # Parameters: the page size, then those of `where`.
-    select = _select_list(columns) if columns else "*"
+    # Parameters: the page size, then those of `where`. `select`: the select list itself, for
+    # a read that selects its columns some other way (a read by batches).
+    select = select or (_select_list(columns) if columns else "*")
     bookmark = ", ".join(_bookmark_expr(name, dtype) for name, dtype, _ in order)
     query = f"SELECT TOP (?) {select}, {bookmark} FROM {_qi(schema)}.{_qi(table)} AS src"
     if where:
@@ -436,6 +505,7 @@ class AzureSqlSource(BaseSource):
         self._resume: dict | None = None
         self._version: int | None = None
         self._full_snapshot = False
+        self._highest: Any = None
 
     def connect(self, config: dict) -> None:
         # Not pinned to the checked address, unlike Postgres: Azure SQL's gateway routes a login by
@@ -540,10 +610,14 @@ class AzureSqlSource(BaseSource):
         return described
 
     def extract(self, stream: str, state: Read | None) -> Iterator[Record]:
+        yield from self._readable(stream, self._extract(stream, state))
+
+    @staticmethod
+    def _readable(stream: str, rows: Iterator) -> Iterator:
         import pyodbc
 
         try:
-            yield from self._extract(stream, state)
+            yield from rows
         except (pyodbc.DataError, pyodbc.ProgrammingError) as exc:
             # The source's own query failed on a value it holds (a view's CONVERT): SQL Server's
             # message quotes it. Its error number and where, never the value; no retry changes it.
@@ -556,16 +630,132 @@ class AzureSqlSource(BaseSource):
                 "the view's definition, at the source"
             ) from None
 
+    batch_text = "sqlserver"
+
+    def hands_over(self, stream: str, columns: list[str]) -> bool:
+        schema_name, table = self._locate(stream)
+        types = dict(_read_columns(self._describe(schema_name, table)))
+        return all(c in types and _as_text(c, types[c]) is not None for c in columns)
+
+    def carried_as_text(self, stream: str, columns: list[str]) -> set[str]:
+        schema_name, table = self._locate(stream)
+        types = dict(_read_columns(self._describe(schema_name, table)))
+        return {c for c in columns if (_plain(types.get(c)) or "").lower() in _STR_TYPES}
+
+    def highest_cursor(self):
+        return self._highest
+
+    def extract_batches(self, stream: str, columns: list[str], read: IncrementalRead | None = None) -> Iterator[Batch]:
+        yield from self._readable(stream, self._extract_batches(stream, columns, read))
+
+    def _extract_batches(self, stream: str, columns: list[str], read: IncrementalRead | None) -> Iterator[Batch]:
+        # The rows _extract gives for this read, by the same pages or the same one query, each
+        # column selected as the server's text of it (_as_text) and gathered into string columns
+        # as it arrives. An incremental read's cursor is selected once more, as a record carries
+        # it, after the columns: the highest of those is the read's (highest_cursor).
+        import pyarrow as pa
+
+        schema_name, table = self._locate(stream)
+        self._highest = None
+        described = self._describe(schema_name, table)
+        types = dict(_read_columns(described))
+        self._check_watermark(schema_name, table, described, list(types.items()), read)
+        select = ", ".join(str(_as_text(c, types[c])) for c in columns)
+        cursor_type = ""
+        if read is not None:
+            cursor_type = types.get(read.cursor_column, "")
+            select += f", {_select_expr(read.cursor_column, cursor_type)}"
+        width = len(columns)
+        kinds = [(c, pa.string()) for c in columns]
+        held: list = []
+        size = 0
+
+        def gathered(rows: list) -> Iterator[Batch]:
+            # A page's rows as string columns at once, so its Python values go, then handed on
+            # with the pages before it once they are a batch's size; every page left, at the end.
+            nonlocal held, size
+            if rows:
+                by_column = list(zip(*rows))
+                page = pa.table([pa.array(by_column[i], kind) for i, (_, kind) in enumerate(kinds)], names=columns)
+                if read is not None:
+                    self._highest = _highest(self._highest, by_column[width], cursor_type)
+                held.append(page)
+                size += page.nbytes
+            if held and (size >= _BATCH_BYTES or not rows):
+                table_ = pa.concat_tables(held)
+                held, size = [], 0
+                yield Batch(stream=stream, rows=table_, extracted_at=datetime.now(timezone.utc), text=self.batch_text)
+
+        order, page_filter, cursor_column, params = self._paging(
+            schema_name, table, described, list(types.items()), read
+        )
+        if order is None:
+            query = _build_extract_query(
+                schema_name, table, cursor_column, bool(read and read.inclusive), select=select
+            )
+            cur = self._cursor()
+            try:
+                cur.execute(query, *params)
+                while True:
+                    rows = cur.fetchmany(_BATCH_FETCH_SIZE)
+                    if not rows:
+                        break
+                    yield from gathered(rows)
+            finally:
+                cur.close()
+            yield from gathered([])
+            return
+        last = None
+        while True:
+            where, where_params = page_filter(last)
+            query = _build_page_query(schema_name, table, order, where, select=select)
+            # Each page fetched whole and its statement closed before it is handed on, as
+            # _extract_pages does.
+            cur = self._cursor()
+            try:
+                cur.execute(query, self._page_size, *where_params)
+                rows = cur.fetchall()
+            finally:
+                cur.close()
+            if rows:
+                next_last = list(rows[-1][-len(order) :])
+                if next_last == last:
+                    raise RuntimeError(
+                        f"paging {schema_name}.{table} made no progress past the last row's "
+                        f"{', '.join(name for name, _, _ in order)}"
+                    )
+                last = next_last
+                yield from gathered(rows)
+            if len(rows) < self._page_size:
+                break
+        yield from gathered([])
+
     def _extract(self, stream: str, state: Read | None) -> Iterator[Record]:
         if isinstance(state, ChangeRead):
             yield from self._extract_changes(stream, state)
             return
         schema_name, table = self._locate(stream)
-        cursor_column = None
         described = self._describe(schema_name, table)
         columns = _read_columns(described)
         select_columns = self._select_columns(columns)
-        params: list = []
+        self._check_watermark(schema_name, table, described, columns, state)
+        if state and state.row_limit:
+            yield from self._extract_capped(stream, schema_name, table, described, select_columns, state)
+            return
+        order, page_filter, cursor_column, params = self._paging(schema_name, table, described, columns, state)
+        if order is not None:
+            yield from self._extract_pages(stream, schema_name, table, order, select_columns, page_filter)
+            return
+        query = _build_extract_query(
+            schema_name,
+            table,
+            cursor_column,
+            bool(state and state.inclusive),
+            columns=select_columns,
+        )
+        yield from self._extract_one_query(stream, query, params, _exact_columns(select_columns))
+
+    def _check_watermark(self, schema_name: str, table: str, described, columns, state) -> None:
         if state and state.cursor_value is not None:
             column, value = state.cursor_column, state.cursor_value
             refused = PipelineConfigError(
@@ -576,9 +766,10 @@ class AzureSqlSource(BaseSource):
             except ValueError:
                 raise refused from None
             self._check_fits(described, [(column, bound)], refused)
-        if state and state.row_limit:
-            yield from self._extract_capped(stream, schema_name, table, described, select_columns, state)
-            return
+
+    def _paging(self, schema_name: str, table: str, described, columns, state) -> tuple:
+        # How an uncapped read goes: in pages, by (the order they are in, the filter of each), or
+        # in one query, by (None, None, the cursor column its predicate names, its parameters).
         key = self._primary_key(schema_name, table)
         if state and state.cursor_value is not None:
             cursor_column = state.cursor_column
@@ -590,15 +781,7 @@ class AzureSqlSource(BaseSource):
             names = [cursor_column] + [k for k in key if k != cursor_column]
             order = self._order(names, described) if key else None
             if order is not None and self._has_index_ordered_by(schema_name, table, names):
-                yield from self._extract_pages(
-                    stream,
-                    schema_name,
-                    table,
-                    order,
-                    select_columns,
-                    _cursor_page_filter(order, inclusive, watermark),
-                )
-                return
+                return order, _cursor_page_filter(order, inclusive, watermark), None, []
             log.warning(
                 "%s.%s has no index on (%s); reading its rows past the watermark in one "
                 "query, which holds a lock wherever it pauses while rows are written",
@@ -606,28 +789,17 @@ class AzureSqlSource(BaseSource):
                 table,
                 ", ".join(names),
             )
-            params.append(watermark)
-        else:
-            order = self._order(key, described)
-            if order is not None:
-                yield from self._extract_pages(
-                    stream, schema_name, table, order, select_columns, _key_page_filter(order)
-                )
-                return
-            log.warning(
-                "%s.%s has no primary key that can be paged on; reading it in one query, "
-                "which holds a lock wherever it pauses while rows are written",
-                schema_name,
-                table,
-            )
-        query = _build_extract_query(
+            return None, None, cursor_column, [watermark]
+        order = self._order(key, described)
+        if order is not None:
+            return order, _key_page_filter(order), None, []
+        log.warning(
+            "%s.%s has no primary key that can be paged on; reading it in one query, "
+            "which holds a lock wherever it pauses while rows are written",
             schema_name,
             table,
-            cursor_column,
-            bool(state and state.inclusive),
-            columns=select_columns,
         )
-        yield from self._extract_one_query(stream, query, params, _exact_columns(select_columns))
+        return None, None, None, []
 
     def _check_fits(self, described, checks, refused: PipelineConfigError) -> None:
         # A watermark, or a capped run's position, that its column can no longer take (its type

@@ -237,6 +237,34 @@ class _CopyLineReader:
         return chunk
 
 
+def _as_a_record_lands(rows, types: dict[str, str]):
+    # A batch of a SQL Server's text (AzureSqlSource._as_text), each column made the text this
+    # server reads as the value write_staging writes for a record: a time's seventh fractional
+    # digit cut, where the server would round it and a record's value was cut (_held); bytes as
+    # the hex literal; U+0000 dropped from text, as _escape drops it. Every other form is read
+    # as it is: 1 and 0 as a boolean, a float with its exponent.
+    import pyarrow.compute as pc
+
+    for i, name in enumerate(rows.column_names):
+        column = rows.column(i)
+        match types.get(name):
+            case "timestamp without time zone":
+                column = pc.utf8_slice_codeunits(column, 0, 26)
+            case "time without time zone":
+                column = pc.utf8_slice_codeunits(column, 0, 15)
+            case "timestamp with time zone":
+                column = pc.replace_substring_regex(column, r"^(.{26})\d( .*)$", r"\1\2")
+            case "bytea":
+                column = pc.binary_join_element_wise("\\x", column, "")
+            case "text" | "character varying" | "character":
+                if pc.any(pc.match_substring(column, "\x00"), min_count=0).as_py():
+                    column = pc.replace_substring(column, "\x00", "")
+            case _:
+                continue
+        rows = rows.set_column(i, name, column)
+    return rows
+
+
 def _without_nul(value):
     # Postgres text and jsonb cannot hold U+0000, and COPY aborts the whole load on it (a
     # retry then hits the same row). SQL Server strings can contain it; it is dropped.
@@ -1203,27 +1231,31 @@ class PostgresDestination(BaseDestination):
             else "A value doesn't fit its destination column's type; its value isn't shown."
         )
 
-    reads_text = frozenset({"postgres"})
+    reads_text = frozenset({"postgres", "sqlserver"})
 
     def holds_as_text(self, source_type: str) -> bool:
         return _ddl_type(source_type) == "text"
 
-    def reads_column(self, source_type: str) -> bool:
+    def reads_column(self, source_type: str, text: str) -> bool:
         # Only a type the column is declared as: the server then reads either path's text into
         # the one value. Anything held as text (an enum, a domain, name[]) stays a record's.
         return _ddl_type(source_type) == source_type
 
     def write_batch(self, staging_table: str, batch: Batch) -> None:
         # A batch of a PostgreSQL server's own text, which this one reads back as the values that
-        # server held: written as CSV by Arrow, every value quoted, so that an empty value is
-        # never taken for a NULL, which is the one field left bare.
+        # server held, or of a SQL Server's, made into text this one reads as a record's value
+        # (_as_a_record_lands): written as CSV by Arrow, every value quoted, so that an empty
+        # value is never taken for a NULL, which is the one field left bare.
         import pyarrow as pa
         import pyarrow.csv as pcsv
 
         if not batch.count:
             return
         columns = list(batch.rows.column_names)
-        stamped = batch.rows.append_column(
+        rows = batch.rows
+        if batch.text == "sqlserver":
+            rows = _as_a_record_lands(rows, self._staging_types(staging_table))
+        stamped = rows.append_column(
             _STAGING_META[0], pa.array([batch.extracted_at.isoformat()] * batch.count, pa.string())
         )
         all_cols = columns + list(_STAGING_META)
@@ -1244,6 +1276,17 @@ class PostgresDestination(BaseDestination):
             except psycopg2.errors.DataError as exc:
                 raise self._refused(exc, staging_table, all_cols) from None
         self._conn.commit()
+
+    def _staging_types(self, table: str) -> dict[str, str]:
+        with self._conn.cursor() as cur:
+            cur.execute(
+                "SELECT a.attname, format_type(a.atttypid, NULL) FROM pg_attribute a "
+                "WHERE a.attrelid = %s::regclass AND a.attnum > 0 AND NOT a.attisdropped",
+                (self._staging_ident(table).as_string(cur),),
+            )
+            types = dict(cur.fetchall())
+        self._conn.rollback()
+        return types
 
     def _column_type(self, table: str, column: str) -> str:
         with self._conn.cursor() as cur:

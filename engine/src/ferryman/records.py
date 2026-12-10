@@ -23,6 +23,9 @@ class Batch:
     stream: str
     rows: Any
     extracted_at: datetime
+    # Whose text the rows hold: the source's batch_text, by which a destination picks how it
+    # reads each column.
+    text: str
 
     @property
     def count(self) -> int:
