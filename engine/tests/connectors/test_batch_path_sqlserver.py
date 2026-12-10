@@ -351,6 +351,40 @@ def test_a_batch_larger_than_a_copy_is_staged_in_several_copies_with_every_row_o
     assert _sql(mssql_config, f"SELECT COUNT(*), COUNT(DISTINCT id) FROM {made['by_batches']}.things") == [(1000, 1000)]
 
 
+def test_each_copy_of_a_batch_is_the_size_the_copy_before_left(pg_config, session, tenant, places, monkeypatch):
+    # A quick copy doubles the size: the copies after it in the same batch are of the new size,
+    # and only one that reached it counts as full, so the size never runs ahead of the copies.
+    from ferryman.connectors.destinations import azure_sql
+
+    monkeypatch.setattr(azure_sql, "_STAGE_CHARS", 10_000)
+    monkeypatch.setattr(azure_sql, "_LEAST_STAGE_CHARS", 10_000)
+    monkeypatch.setattr(azure_sql, "_MOST_STAGE_CHARS", 80_000)
+    copies = []
+    real = azure_sql.AzureSqlDestination._copy
+
+    def counted(self, staging_table, stage, batch, full, copied):
+        copies.append((batch.num_rows, stage.chars))
+        return real(self, staging_table, stage, batch, full, copied)
+
+    monkeypatch.setattr(azure_sql.AzureSqlDestination, "_copy", counted)
+    _, mssql_config, made = places
+    conn = _connect_pg(pg_config)
+    with conn.cursor() as cur:
+        cur.execute("CREATE TABLE src.things (id integer PRIMARY KEY, body text)")
+        cur.execute("INSERT INTO src.things SELECT i, repeat('x', 90) FROM generate_series(1, 5000) i")
+    conn.close()
+    run, ways = _run(session, _pipeline(session, tenant, places, "by_batches", "things"))
+
+    assert run.status == RunStatus.SUCCEEDED, run.error_message
+    assert ways == {"batches"}
+    sizes = [chars for _, chars in copies]
+    assert sizes[:4] == [10_000, 20_000, 40_000, 80_000]
+    first = copies[0][0]
+    assert [round(rows / first) for rows, _ in copies[:4]] == [1, 2, 4, 8]
+    assert sum(rows for rows, _ in copies) == 5000
+    assert _sql(mssql_config, f"SELECT COUNT(*), COUNT(DISTINCT id) FROM {made['by_batches']}.things") == [(5000, 5000)]
+
+
 @pytest.mark.parametrize("zone", ["Asia/Kolkata", "America/St_Johns", "UTC"])
 def test_an_instant_lands_with_the_offset_the_source_database_writes_it_in(pg_config, session, tenant, places, zone):
     # The server writes a timestamptz at its session's offset, +05:30 or -03:30 as soon as +00,

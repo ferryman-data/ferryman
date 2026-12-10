@@ -1641,10 +1641,11 @@ class AzureSqlDestination(WarehouseDestination):
             self._conn.commit()
             rows = self._typed(stage, batch)
             stage.seq += batch.count
-            size = max(1, batch.count * stage.chars // max(batch.rows.nbytes, 1))
             start = 0
             while start < batch.count:
-                # A tail under a quarter of a copy goes with the copy before it (_TAIL_SHARE).
+                # The size as the copy before left it (_Stage.fit). A tail under a quarter of a
+                # copy goes with the copy before it (_TAIL_SHARE).
+                size = max(1, batch.count * stage.chars // max(batch.rows.nbytes, 1))
                 end = batch.count if batch.count - start - size < size / _TAIL_SHARE else start + size
                 piece = rows.slice(start, end - start)
                 self._copy(staging_table, stage, piece, end - start >= size, before + start)
