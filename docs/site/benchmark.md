@@ -64,7 +64,7 @@ Each cell is the rows a second and, under it, the run's whole time. The incremen
 | Source and<br>destination | Full load,<br>empty table | Full load,<br>nothing changed | Incremental,<br>first run | Incremental,<br>2% changed | Full load,<br>2% changed | Peak<br>memory |
 |---|---:|---:|---:|---:|---:|---:|
 | PostgreSQL to<br>PostgreSQL | 89,270<br>11.2&nbsp;s | 98,405<br>10.2&nbsp;s | 89,563<br>11.2&nbsp;s | 0.8&nbsp;s | 92,656<br>10.9&nbsp;s | 371&nbsp;MB |
-| PostgreSQL to<br>SQL Server | 31,063<br>32.2&nbsp;s | 27,536<br>36.3&nbsp;s | 31,672<br>31.6&nbsp;s | 3.0&nbsp;s | 26,930<br>37.5&nbsp;s | 235&nbsp;MB |
+| PostgreSQL to<br>SQL Server | 41,953<br>23.8&nbsp;s | 31,743<br>31.5&nbsp;s | 44,212<br>22.6&nbsp;s | 2.5&nbsp;s | 35,448<br>28.5&nbsp;s | 392&nbsp;MB |
 | SQL Server to<br>PostgreSQL | 35,532<br>28.1&nbsp;s | 39,839<br>25.1&nbsp;s | 35,484<br>28.2&nbsp;s | 1.0&nbsp;s | 36,733<br>27.5&nbsp;s | 134&nbsp;MB |
 | SQL Server to<br>SQL Server | 29,197<br>34.2&nbsp;s | 26,741<br>37.4&nbsp;s | 30,379<br>32.9&nbsp;s | 2.8&nbsp;s | 27,096<br>37.3&nbsp;s | 235&nbsp;MB |
 | MySQL to<br>PostgreSQL | 29,586<br>33.8&nbsp;s | 29,316<br>34.1&nbsp;s | 28,459<br>35.1&nbsp;s | 1.5&nbsp;s | 30,394<br>33.2&nbsp;s | 131&nbsp;MB |
@@ -75,14 +75,14 @@ Each cell is the rows a second and, under it, the run's whole time. The incremen
 | Source and<br>destination | Full load,<br>empty table | Full load,<br>nothing changed | Incremental,<br>first run | Incremental,<br>2% changed | Full load,<br>2% changed | Peak<br>memory |
 |---|---:|---:|---:|---:|---:|---:|
 | PostgreSQL to<br>PostgreSQL | 90,208<br>110.9&nbsp;s | 96,166<br>104.0&nbsp;s | 90,565<br>110.4&nbsp;s | 8.0&nbsp;s | 87,665<br>115.2&nbsp;s | 372&nbsp;MB |
-| PostgreSQL to<br>SQL Server | 32,692<br>305.9&nbsp;s | 28,769<br>347.6&nbsp;s | 34,634<br>288.7&nbsp;s | 12.3&nbsp;s | 28,867<br>349.9&nbsp;s | 277&nbsp;MB |
+| PostgreSQL to<br>SQL Server | 45,596<br>219.3&nbsp;s | 34,025<br>293.9&nbsp;s | 46,235<br>216.3&nbsp;s | 13.8&nbsp;s | 36,309<br>278.2&nbsp;s | 431&nbsp;MB |
 | SQL Server to<br>PostgreSQL | 38,831<br>257.5&nbsp;s | 41,816<br>239.1&nbsp;s | 39,705<br>251.8&nbsp;s | 12.2&nbsp;s | 40,750<br>247.8&nbsp;s | 136&nbsp;MB |
 
-In these full loads, reading the source and staging its rows took between 64% and 93% of the time, and the merge took the rest. The result file the script writes has both times for every run.
+In these full loads, reading the source and staging its rows took between 43% and 93% of the time, and the merge took the rest. The result file the script writes has both times for every run.
 
 ## The machine and versions
 
-Measured on 2026-12-05 at commit `e7e385b`, with Python 3.12.3. PostgreSQL to SQL Server at 10,000,000 rows was measured the same day at commit `03187fd`.
+Measured on 2026-12-05 at commit `e7e385b`, with Python 3.12.3. PostgreSQL to SQL Server was measured on 2026-12-10 on the same kind of machine, at commit `1e81eef`, with SQL Server 2022 CU28.
 
 - One virtual machine: 4 cores of an Intel Xeon at 2.3 GHz, 16 GB of memory, Linux 6.18.
 - The script, the source server and the destination server all ran on that machine and shared its cores and its disk. Each server ran in a Docker container with its image's default settings, with nothing tuned.
