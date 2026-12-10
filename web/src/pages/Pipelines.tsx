@@ -95,6 +95,9 @@ export default function Pipelines() {
   const url = useListParams()
   const filter = url.get('name')
   const standingFilter = url.get('status')
+  const sourceId = url.get('source')
+  const destinationId = url.get('destination')
+  // Either end: what the Connections page's count links here with. It has no picker of its own.
   const connectionId = url.get('connection')
 
   const beginRequest = useLatestRequest()
@@ -130,6 +133,8 @@ export default function Pipelines() {
     (p) =>
       p.name.toLowerCase().includes(needle) &&
       (!knownStanding || STANDINGS[standingFilter](p)) &&
+      (!sourceId || p.source_connection_id === sourceId) &&
+      (!destinationId || p.destination_connection_id === destinationId) &&
       (!connectionId ||
         p.source_connection_id === connectionId ||
         p.destination_connection_id === connectionId),
@@ -153,17 +158,17 @@ export default function Pipelines() {
       }}
     />
   )
-  // The connections the listed pipelines use, by name: no second request, and nothing the viewer
-  // couldn't already read off the rows.
-  const connections = useMemo(() => {
-    const byId = new Map<string, string>()
+  // The connections the listed pipelines read from and those they write to, by name: no second
+  // request, and nothing the viewer couldn't already read off the rows.
+  const { sources, destinations, names } = useMemo(() => {
+    const [reads, writes] = [new Map<string, string>(), new Map<string, string>()]
     for (const p of pipelines ?? []) {
-      byId.set(p.source_connection_id, p.source_connection_name ?? 'Unknown connection')
-      byId.set(p.destination_connection_id, p.destination_connection_name ?? 'Unknown connection')
+      reads.set(p.source_connection_id, p.source_connection_name ?? 'Unknown connection')
+      writes.set(p.destination_connection_id, p.destination_connection_name ?? 'Unknown connection')
     }
-    return [...byId]
-      .map(([value, label]) => ({ value, label }))
-      .sort((a, b) => a.label.localeCompare(b.label))
+    const choices = (byId: Map<string, string>) =>
+      [...byId].map(([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label))
+    return { sources: choices(reads), destinations: choices(writes), names: new Map([...reads, ...writes]) }
   }, [pipelines])
   // An empty list asks one more thing, and only of someone who may see connections: whether
   // there is anything to build a pipeline on. Null: not asked, not answered or not allowed, and
@@ -193,7 +198,7 @@ export default function Pipelines() {
     }
   }, [empty, canSeeConnections, refreshes])
   const nothingToConnect = empty && ends !== null && !(ends.source && ends.destination)
-  const filtered = Boolean(needle || standingFilter || connectionId)
+  const byEnd = Boolean(sourceId || destinationId || connectionId)
   const headingsHidden = useMatches(HIDDEN_HEADINGS_QUERY)
 
   return (
@@ -229,13 +234,23 @@ export default function Pipelines() {
             />
           </div>
           <div className="pager-filter">
-            <span>Connection</span>
+            <span>Source</span>
             <Select
-              ariaLabel="Filter by connection"
-              value={connectionId}
-              placeholder="All connections"
-              options={[{ value: '', label: 'All connections' }, ...connections]}
-              onChange={(v) => url.set({ connection: v })}
+              ariaLabel="Filter by source"
+              value={sourceId}
+              placeholder="All sources"
+              options={[{ value: '', label: 'All sources' }, ...sources]}
+              onChange={(v) => url.set({ source: v })}
+            />
+          </div>
+          <div className="pager-filter">
+            <span>Destination</span>
+            <Select
+              ariaLabel="Filter by destination"
+              value={destinationId}
+              placeholder="All destinations"
+              options={[{ value: '', label: 'All destinations' }, ...destinations]}
+              onChange={(v) => url.set({ destination: v })}
             />
           </div>
           {/* Wherever a heading that sorts is hidden (Read and Write below 1600px, every one on a
@@ -279,6 +294,14 @@ export default function Pipelines() {
               ))}
           </div>
         </div>
+        {connectionId && (
+          <p className="list-help">
+            Only the pipelines that read from or write to {names.get(connectionId) ?? 'one connection'}.{' '}
+            <button type="button" className="link" onClick={() => url.set({ connection: null })}>
+              Show every pipeline
+            </button>
+          </p>
+        )}
         <div className="table-scroll">
           <table className="grid">
             <thead>
@@ -377,13 +400,20 @@ export default function Pipelines() {
                 <EmptyRow
                   colSpan={7}
                   title={
-                    needle && !standingFilter && !connectionId
+                    needle && !standingFilter && !byEnd
                       ? `No pipelines match “${filter}”`
                       : 'No pipelines match these filters'
                   }
                   clear={{
-                    label: filtered && (standingFilter || connectionId) ? 'Clear filters' : 'Clear filter',
-                    onClick: () => url.set({ name: null, status: null, connection: null }),
+                    label: standingFilter || byEnd ? 'Clear filters' : 'Clear filter',
+                    onClick: () =>
+                      url.set({
+                        name: null,
+                        status: null,
+                        source: null,
+                        destination: null,
+                        connection: null,
+                      }),
                   }}
                 />
               )}

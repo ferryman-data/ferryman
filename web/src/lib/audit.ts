@@ -123,15 +123,6 @@ export function targetPage(event: AuditEvent): { to: string; needs: string } | n
   return null
 }
 
-// A day picked in the viewer's own zone as the instant it starts, for the log's date range:
-// "to" is sent as the start of the day after, since the range's end is exclusive.
-export function dayStart(day: string, plusDays = 0): string | undefined {
-  const [y, m, d] = day.split('-').map(Number)
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return undefined
-  const at = new Date(y, m - 1, d + plusDays)
-  return Number.isNaN(at.getTime()) ? undefined : at.toISOString()
-}
-
 // The instant just after an event's time, as the API wrote it (to the microsecond, which a
 // Date can't hold): the exclusive end that still includes that event. The download fixes its
 // range there, so an event recorded while it runs can't shift the pages still to be read.

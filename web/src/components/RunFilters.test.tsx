@@ -25,12 +25,12 @@ function clickOption(text: string) {
 }
 
 const refresh = () => Promise.resolve()
-// The floors as a page with neither set gives them.
-const floors = { minRows: '', onMinRows: () => {}, minSeconds: '', onMinSeconds: () => {} }
+// The date range as a page with neither day set gives it.
+const days = { from: '', onFrom: () => {}, to: '', onTo: () => {} }
 
 describe('RunFilters', () => {
   it('omits the pipeline filter when no pipelines are supplied', () => {
-    render(<RunFilters onRefresh={refresh} {...floors} status="" onStatus={() => {}} />)
+    render(<RunFilters onRefresh={refresh} {...days} status="" onStatus={() => {}} />)
     expect(screen.queryByLabelText('Filter by pipeline')).toBeNull()
     expect(screen.getByLabelText('Filter by status')).toBeInTheDocument()
   })
@@ -39,7 +39,7 @@ describe('RunFilters', () => {
     render(
       <RunFilters
         onRefresh={refresh}
-        {...floors}
+        {...days}
         status=""
         onStatus={() => {}}
         pipelines={pipelines}
@@ -51,7 +51,7 @@ describe('RunFilters', () => {
   })
 
   it('offers an all-statuses escape hatch alongside each status', async () => {
-    render(<RunFilters onRefresh={refresh} {...floors} status="" onStatus={() => {}} />)
+    render(<RunFilters onRefresh={refresh} {...days} status="" onStatus={() => {}} />)
     await open('Filter by status')
     // UX-25: options were raw enums while the table says "Failed". One Running for every stage of a
     // run under way, as the Pipelines page has it.
@@ -60,7 +60,7 @@ describe('RunFilters', () => {
 
   it('reports the chosen status, and empty string for all', async () => {
     const onStatus = vi.fn()
-    render(<RunFilters onRefresh={refresh} {...floors} status="" onStatus={onStatus} />)
+    render(<RunFilters onRefresh={refresh} {...days} status="" onStatus={onStatus} />)
 
     await open('Filter by status')
     clickOption('Failed')
@@ -71,44 +71,61 @@ describe('RunFilters', () => {
     expect(onStatus).toHaveBeenLastCalledWith('')
   })
 
-  it('reports a floor typed as a whole number, and empty for none', () => {
-    const onMinRows = vi.fn()
-    const onMinSeconds = vi.fn()
+  it('reports each day of the range as it is picked, and empty for none', () => {
+    const onFrom = vi.fn()
+    const onTo = vi.fn()
     render(
       <RunFilters
         onRefresh={refresh}
         status=""
         onStatus={() => {}}
-        minRows="1000"
-        onMinRows={onMinRows}
-        minSeconds=""
-        onMinSeconds={onMinSeconds}
+        from="2026-12-01"
+        onFrom={onFrom}
+        to=""
+        onTo={onTo}
       />,
     )
-    const rows = screen.getByRole('spinbutton', { name: 'Min rows' })
-    const seconds = screen.getByRole('spinbutton', { name: 'Min seconds' })
-    expect(rows).toHaveValue(1000)
-    expect(seconds).toHaveValue(null)
+    const from = screen.getByLabelText('From this day')
+    const to = screen.getByLabelText('To this day')
+    expect(from).toHaveValue('2026-12-01')
+    expect(to).toHaveValue('')
+    // Each end is bounded by the other, so the range can't be picked backwards.
+    expect(to).toHaveAttribute('min', '2026-12-01')
+    expect(from).not.toHaveAttribute('max')
 
-    fireEvent.change(seconds, { target: { value: '30' } })
-    expect(onMinSeconds).toHaveBeenLastCalledWith('30')
-    fireEvent.change(rows, { target: { value: '' } })
-    expect(onMinRows).toHaveBeenLastCalledWith('')
+    fireEvent.change(to, { target: { value: '2026-12-05' } })
+    expect(onTo).toHaveBeenLastCalledWith('2026-12-05')
+    fireEvent.change(from, { target: { value: '' } })
+    expect(onFrom).toHaveBeenLastCalledWith('')
   })
 
-  it('takes no floor the API would refuse', () => {
-    const onMinRows = vi.fn()
-    render(<RunFilters onRefresh={refresh} {...floors} status="" onStatus={() => {}} onMinRows={onMinRows} />)
-    const rows = screen.getByRole('spinbutton', { name: 'Min rows' })
-    for (const typed of ['-1', '1.5', '2147483648']) fireEvent.change(rows, { target: { value: typed } })
-    expect(onMinRows).not.toHaveBeenCalled()
-    fireEvent.change(rows, { target: { value: '2147483647' } })
-    expect(onMinRows).toHaveBeenCalledWith('2147483647')
+  it('clears a picked day from the button beside it, offered only while a day is picked', () => {
+    // A date box shows no way to empty it: only the Delete key did.
+    const onFrom = vi.fn()
+    render(
+      <RunFilters
+        onRefresh={refresh}
+        status=""
+        onStatus={() => {}}
+        from="2026-12-01"
+        onFrom={onFrom}
+        to=""
+        onTo={() => {}}
+      />,
+    )
+    expect(screen.queryByRole('button', { name: 'Clear the To day' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Clear the From day' }))
+    expect(onFrom).toHaveBeenCalledWith('')
   })
 
-  it('shows no floor for an address that holds no whole number', () => {
-    render(<RunFilters onRefresh={refresh} {...floors} status="" onStatus={() => {}} minRows="lots" />)
-    expect(screen.getByRole('spinbutton', { name: 'Min rows' })).toHaveValue(null)
+  it('has no floor on rows or seconds', () => {
+    render(<RunFilters onRefresh={refresh} {...days} status="" onStatus={() => {}} />)
+    expect(screen.queryByRole('spinbutton')).toBeNull()
+  })
+
+  it('offers no date range while one run is shown alone', () => {
+    render(<RunFilters onRefresh={refresh} {...days} status="" onStatus={() => {}} onAllRuns={() => {}} />)
+    expect(screen.queryByLabelText('From this day')).toBeNull()
   })
 
   it('reports the chosen pipeline by id', async () => {
@@ -116,7 +133,7 @@ describe('RunFilters', () => {
     render(
       <RunFilters
         onRefresh={refresh}
-        {...floors}
+        {...days}
         status=""
         onStatus={() => {}}
         pipelines={pipelines}

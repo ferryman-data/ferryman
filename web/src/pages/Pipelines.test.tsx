@@ -216,7 +216,8 @@ describe('Pipelines page', () => {
 
   it('filters by how a pipeline stands and by a connection it uses, from the address too', async () => {
     // #290: "which are failing", "which are paused" and "which use this connection" could not
-    // be asked; #287's count on the connections list links here with ?connection=.
+    // be asked; #287's count on the connections list links here with ?connection=, which means
+    // either end and has no picker: a line over the table says it and takes it off.
     const run = (status: string) => ({ id: 'r', status, queued_at: null, completed_at: null })
     vi.spyOn(api, 'listPipelines').mockResolvedValue([
       pipeline({ id: 'a', name: 'failing-one', last_run: run('FAILED') }),
@@ -248,7 +249,10 @@ describe('Pipelines page', () => {
       fireEvent.click(screen.getByRole('combobox', { name: filter }))
       fireEvent.click(await screen.findByRole('option', { name: option }))
     }
-    await pick('Filter by connection', 'All connections')
+    expect(screen.getByText(/Only the pipelines that read from or write to Lake\./)).toBeInTheDocument()
+    expect(screen.queryByRole('combobox', { name: 'Filter by connection' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Show every pipeline' }))
+    await waitFor(() => expect(names()).toHaveLength(4))
     await pick('Filter by status', 'Failing')
     // Paused says so before its last run: it is not "failing".
     await waitFor(() => expect(names()).toEqual(['failing-one']))
@@ -257,10 +261,70 @@ describe('Pipelines page', () => {
     await pick('Filter by status', 'Paused')
     await waitFor(() => expect(names()).toEqual(['paused-one']))
 
-    await pick('Filter by connection', 'Lake')
+    await pick('Filter by source', 'Lake')
     expect(await screen.findByText('No pipelines match these filters')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }))
     await waitFor(() => expect(names()).toHaveLength(4))
+  })
+
+  it('filters by source and by destination, together, each offering only its own side', async () => {
+    // #639: one Connection filter matched either end, so "from the shop into the lake" could
+    // not be asked.
+    const route = (id: string, source: string, destination: string) =>
+      pipeline({
+        id,
+        name: id,
+        source_connection_id: source,
+        source_connection_name: source,
+        destination_connection_id: destination,
+        destination_connection_name: destination,
+      })
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([
+      route('shop-to-warehouse', 'Shop', 'Warehouse'),
+      route('shop-to-lake', 'Shop', 'Lake'),
+      route('crm-to-lake', 'CRM', 'Lake'),
+      // A connection that is both: it is a source here and a destination above.
+      route('lake-to-warehouse', 'Lake', 'Warehouse'),
+    ])
+    const names = () =>
+      screen
+        .getAllByRole('row')
+        .slice(1)
+        .map((r) => r.querySelector('a.link')?.textContent)
+    let search = ''
+    const Where = () => {
+      search = useLocation().search
+      return null
+    }
+    render(
+      <MemoryRouter initialEntries={['/pipelines?destination=Lake']}>
+        <ToastProvider>
+          <Pipelines />
+          <Where />
+        </ToastProvider>
+      </MemoryRouter>,
+    )
+    await waitFor(() => expect(names()).toEqual(['shop-to-lake', 'crm-to-lake']))
+
+    fireEvent.click(screen.getByRole('combobox', { name: 'Filter by source' }))
+    expect((await screen.findAllByRole('option')).map((o) => o.textContent)).toEqual([
+      'All sources',
+      'CRM',
+      'Lake',
+      'Shop',
+    ])
+    fireEvent.click(screen.getByRole('option', { name: 'Shop' }))
+    await waitFor(() => expect(names()).toEqual(['shop-to-lake']))
+    expect(search).toBe('?destination=Lake&source=Shop')
+
+    fireEvent.click(screen.getByRole('combobox', { name: 'Filter by destination' }))
+    expect((await screen.findAllByRole('option')).map((o) => o.textContent)).toEqual([
+      'All destinations',
+      'Lake',
+      'Warehouse',
+    ])
+    fireEvent.click(screen.getByRole('option', { name: 'All destinations' }))
+    await waitFor(() => expect(names()).toEqual(['shop-to-warehouse', 'shop-to-lake']))
   })
 
   it('sorts by a column from its heading, says the order, and keeps it in the address', async () => {

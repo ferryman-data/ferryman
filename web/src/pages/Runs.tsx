@@ -9,7 +9,8 @@ import RunFilters from '../components/RunFilters'
 import { loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
 import { useLatestRequest } from '../lib/latest'
-import { filterStatuses, isActive, runFloor } from '../lib/runs'
+import { aDay, dayStart } from '../lib/days'
+import { filterStatuses, isActive } from '../lib/runs'
 import { usePolling } from '../lib/usePolling'
 import ErrorText from '../components/ErrorText'
 
@@ -29,14 +30,14 @@ export default function Runs() {
   const pipelineId = url.get('pipeline')
   // The runs that were steps of one job run: where a job run's step links to (JobRunSteps).
   const jobRunId = url.get('job_run')
-  // Only runs that extracted at least so many rows, and that took at least so many seconds.
-  const minRows = url.get('min_rows')
-  const minSeconds = url.get('min_seconds')
+  // Only runs queued from the first of these days to the end of the second.
+  const from = aDay(url.get('from'))
+  const to = aDay(url.get('to'))
   const [pipelines, setPipelines] = useState<Pipeline[]>([])
   const [error, setErrorFor, errors] = useErrorSlots()
   const beginRequest = useLatestRequest()
 
-  const asking = [page, pageSize, status, pipelineId, jobRunId, minRows, minSeconds].join('|')
+  const asking = [page, pageSize, status, pipelineId, jobRunId, from, to].join('|')
   const load = useCallback(() => {
     const isCurrent = beginRequest()
     return api
@@ -46,8 +47,8 @@ export default function Runs() {
         status: filterStatuses(status),
         pipeline_id: pipelineId || undefined,
         job_run_id: jobRunId || undefined,
-        minRows: runFloor(minRows),
-        minSeconds: runFloor(minSeconds),
+        queuedAfter: from ? dayStart(from) : undefined,
+        queuedBefore: to ? dayStart(to, 1) : undefined,
       })
       .then((p) => {
         if (!isCurrent()) return
@@ -61,7 +62,7 @@ export default function Runs() {
       .finally(() => {
         if (isCurrent()) setAnswered(asking)
       })
-  }, [page, pageSize, status, pipelineId, jobRunId, minRows, minSeconds, asking, beginRequest, setErrorFor])
+  }, [page, pageSize, status, pipelineId, jobRunId, from, to, asking, beginRequest, setErrorFor])
   useEffect(() => {
     void load()
   }, [load])
@@ -98,10 +99,10 @@ export default function Runs() {
           pipelines={canPipelines ? pipelines : undefined}
           pipelineId={pipelineId}
           onPipeline={(v) => url.set({ pipeline: v, page: null })}
-          minRows={minRows}
-          onMinRows={(v) => url.set({ min_rows: v, page: null })}
-          minSeconds={minSeconds}
-          onMinSeconds={(v) => url.set({ min_seconds: v, page: null })}
+          from={from}
+          onFrom={(v) => url.set({ from: v, page: null })}
+          to={to}
+          onTo={(v) => url.set({ to: v, page: null })}
           onRefresh={load}
         />
         {jobRunId && (
@@ -121,14 +122,14 @@ export default function Runs() {
           showPipeline
           onCanceled={can('pipelines:operate') ? () => void load() : undefined}
           onClearFilters={
-            status || pipelineId || jobRunId || minRows || minSeconds
+            status || pipelineId || jobRunId || from || to
               ? () =>
                   url.set({
                     status: null,
                     pipeline: null,
                     job_run: null,
-                    min_rows: null,
-                    min_seconds: null,
+                    from: null,
+                    to: null,
                     page: null,
                   })
               : undefined

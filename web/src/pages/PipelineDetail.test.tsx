@@ -582,7 +582,7 @@ describe('PipelineDetail', () => {
     const pr = stub()
     renderPage()
     await waitFor(() =>
-      expect(pr).toHaveBeenCalledWith('p1', expect.objectContaining({ limit: 10, offset: 0 })),
+      expect(pr).toHaveBeenCalledWith('p1', expect.objectContaining({ limit: 15, offset: 0 })),
     )
   })
 
@@ -615,7 +615,7 @@ describe('PipelineDetail', () => {
     let releasePage2: (v: { items: Run[]; total: number }) => void = () => {}
     vi.spyOn(api, 'pipelineRuns').mockImplementation((_id, p) => {
       if (isChartRequest(p)) return Promise.resolve({ items: [], total: 0 })
-      const page = (p?.offset ?? 0) / 10 + 1
+      const page = (p?.offset ?? 0) / 15 + 1
       if (page === 2) return new Promise((resolve) => (releasePage2 = resolve))
       return Promise.resolve({
         items: [{ ...run, id: `r${page}`, records_extracted: page * 100 }],
@@ -637,7 +637,7 @@ describe('PipelineDetail', () => {
     let releasePage2: (v: { items: Run[]; total: number }) => void = () => {}
     vi.spyOn(api, 'pipelineRuns').mockImplementation((_id, p) => {
       if (isChartRequest(p)) return Promise.resolve({ items: [], total: 0 })
-      if (p?.offset === 10) return new Promise((resolve) => (releasePage2 = resolve))
+      if (p?.offset === 15) return new Promise((resolve) => (releasePage2 = resolve))
       return Promise.resolve({ items: [{ ...run, records_extracted: 100 }], total: 100 })
     })
     renderPage()
@@ -662,7 +662,7 @@ describe('PipelineDetail loading', () => {
   // cleared once a later request succeeded.
   it('fetches only the runs again when the page changes', async () => {
     const pr = stub({ total: 25 })
-    const pageCalls = () => pr.mock.calls.filter(([, p]) => p?.limit === 10).length
+    const pageCalls = () => pr.mock.calls.filter(([, p]) => p?.limit === 15).length
     renderPage()
     // The pager renders once the pipeline has loaded and is enabled once the total is in.
     const next = await screen.findByText('Next')
@@ -681,7 +681,7 @@ describe('PipelineDetail loading', () => {
     const pr = stub({ total: 25 })
     let failPage = true
     pr.mockImplementation(async (_id, p) => {
-      if (p?.limit === 10 && failPage) throw new Error('gateway timeout')
+      if (p?.limit === 15 && failPage) throw new Error('gateway timeout')
       return { items: [run], total: 25 }
     })
     renderPage()
@@ -1071,13 +1071,13 @@ describe('PipelineDetail schema history', () => {
   it('shows every run again, whatever filter the address still held', async () => {
     const runs = stub()
     vi.spyOn(api, 'getRun').mockResolvedValue({ ...run, id: RUN, pipeline_id: pipeline.id })
-    renderPage(`/?run=${RUN}&status=FAILED&min_rows=5`)
+    renderPage(`/?run=${RUN}&status=FAILED&from=2026-12-01`)
     fireEvent.click(await screen.findByRole('button', { name: 'Show all runs' }))
     await waitFor(() => expect(screen.queryByText('Showing one run')).toBeNull())
     const table = runs.mock.calls
       .map(([, p]) => p)
       .filter((p) => !isChartRequest(p) && !isRatedRequest(p) && p?.offset !== undefined)
-    expect(table.at(-1)).toMatchObject({ status: undefined, minRows: undefined })
+    expect(table.at(-1)).toMatchObject({ status: undefined, queuedAfter: undefined })
   })
 
   it('opens the run of an id typed in capitals', async () => {

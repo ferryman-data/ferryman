@@ -1643,11 +1643,6 @@ table.grid.col-table input[type='checkbox'] {
 .table-filters .name-filter {
   max-width: 260px;
 }
-/* A floor on a list of runs (RunFilters' Min rows, Min seconds): as wide as the numbers typed
-   there, a million and its stepper. */
-.table-filters .floor-filter {
-  width: 104px;
-}
 /* The name filter's search glass, inside the box at its start, beside the filter's visible word. */
 .search-box {
   position: relative;

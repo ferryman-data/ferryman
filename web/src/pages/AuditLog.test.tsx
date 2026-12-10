@@ -151,7 +151,7 @@ describe('Audit log', () => {
     const list = vi.spyOn(api, 'listAudit').mockResolvedValue({ items: [], total: 0 })
     renderPage()
     await waitFor(() => expect(list).toHaveBeenCalled())
-    expect(list).toHaveBeenLastCalledWith({ limit: 10, offset: 0, action: undefined })
+    expect(list).toHaveBeenLastCalledWith({ limit: 15, offset: 0, action: undefined })
   })
 
   it('filters by area and goes back to the first page', async () => {
@@ -160,11 +160,11 @@ describe('Audit log', () => {
     await screen.findByText('orders-copy')
 
     fireEvent.click(screen.getByRole('button', { name: 'Next' }))
-    await waitFor(() => expect(list).toHaveBeenLastCalledWith({ limit: 10, offset: 10, action: undefined }))
+    await waitFor(() => expect(list).toHaveBeenLastCalledWith({ limit: 15, offset: 15, action: undefined }))
 
     await chooseArea('Pipelines')
 
-    await waitFor(() => expect(list).toHaveBeenLastCalledWith({ limit: 10, offset: 0, action: 'pipeline.' }))
+    await waitFor(() => expect(list).toHaveBeenLastCalledWith({ limit: 15, offset: 0, action: 'pipeline.' }))
   })
 
   it('keeps the rows on screen, marked as being read again, while another filter is answered', async () => {
@@ -227,7 +227,7 @@ describe('Audit log', () => {
     )
     await screen.findByText('orders-copy')
     expect(list).toHaveBeenLastCalledWith({
-      limit: 10,
+      limit: 15,
       offset: 0,
       action: undefined,
       who: 'robot',

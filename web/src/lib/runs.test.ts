@@ -2,9 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Run } from '../api/client'
 import {
   errorHeadline,
-  MAX_RUN_FLOOR,
   filterStatuses,
-  runFloor,
   formatBetween,
   formatDuration,
   isRetryable,
@@ -63,16 +61,6 @@ describe('statusLabel', () => {
     expect(statusLabel('CONFIG_ERROR')).toBe('Config error')
     expect(statusLabel('QUEUED')).toBe('Queued')
     expect(statusLabel('ACTIVE')).toBe('Active')
-  })
-})
-
-describe('runFloor', () => {
-  it('is a whole number the API takes, else none', () => {
-    expect(runFloor('0')).toBe(0)
-    expect(runFloor('1000')).toBe(1000)
-    expect(runFloor(String(MAX_RUN_FLOOR))).toBe(MAX_RUN_FLOOR)
-    for (const text of ['', '-1', '1.5', '1e3', ' 5', 'many', String(MAX_RUN_FLOOR + 1)])
-      expect(runFloor(text)).toBeUndefined()
   })
 })
 
