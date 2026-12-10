@@ -1169,6 +1169,8 @@ def test_run_counts_are_each_bar_s_runs_by_how_they_stand_now(client, user, api_
         (20, RunStatus.FAILED, 1, None),
         (21, RunStatus.CONFIG_ERROR, 1, None),
         (22, RunStatus.CANCELED, 1, None),
+        # 12:44:59.999999, the last instant of the 12:30 bar: its fraction never rounds it into 12:45.
+        (450.000001 / 60, RunStatus.FAILED, 1, None),
         (300, RunStatus.SUCCEEDED, 1, None),
         now=_at(52),
     )
@@ -1178,14 +1180,14 @@ def test_run_counts_are_each_bar_s_runs_by_how_they_stand_now(client, user, api_
     assert body["since"] == body["buckets"][0]["at"]
     assert datetime.fromisoformat(body["since"]) == datetime(2026, 12, 10, 9, 0, tzinfo=timezone.utc)
     totals = {k: body[k] for k in ("succeeded", "failed", "canceled", "active")}
-    assert totals == {"succeeded": 1, "failed": 2, "canceled": 1, "active": 1}
+    assert totals == {"succeeded": 1, "failed": 3, "canceled": 1, "active": 1}
     assert body["buckets"][15] == {**body["buckets"][15], "succeeded": 1, "failed": 0, "canceled": 0, "active": 1}
-    assert body["buckets"][14] == {**body["buckets"][14], "succeeded": 0, "failed": 2, "canceled": 1, "active": 0}
+    assert body["buckets"][14] == {**body["buckets"][14], "succeeded": 0, "failed": 3, "canceled": 1, "active": 0}
     assert all(sum(b[k] for k in totals) == 0 for b in body["buckets"][:14])
     # The run of five hours ago is in no bar. SQLite gives the newest run's time back with no zone.
     assert datetime.fromisoformat(body["latest_run_at"]).replace(tzinfo=timezone.utc) == _at(47)
     # What a list asked from `since` holds is what was counted.
-    assert client.get("/runs", params={"queued_after": body["since"]}).json()["total"] == 5
+    assert client.get("/runs", params={"queued_after": body["since"]}).json()["total"] == 6
 
 
 def test_run_counts_take_the_three_windows_and_no_other(client, user, api_engine):

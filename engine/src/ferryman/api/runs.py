@@ -402,7 +402,8 @@ def _outcome(status: RunStatus) -> str:
 def _queued_second(db: Session) -> ColumnElement[Any]:
     if db.get_bind().dialect.name == "postgresql":
         return func.floor(func.extract("epoch", PipelineRun.queued_at))
-    return sql_cast(func.strftime("%s", PipelineRun.queued_at), Integer)
+    # Whole seconds of the stored text: an older SQLite rounds 12:44:59.999999 up into 12:45.
+    return sql_cast(func.strftime("%s", func.substr(PipelineRun.queued_at, 1, 19)), Integer)
 
 
 def run_counts(db: Session, tenant_id: uuid.UUID, window: str) -> dict:
