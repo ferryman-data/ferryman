@@ -561,8 +561,8 @@ def test_runs_page_queries_do_not_grow_with_its_failed_runs(client, user, api_en
     assert _statements_for_runs_page(client, api_engine, 80) == _statements_for_runs_page(client, api_engine, 2)
 
 
-def _add_runs(api_engine, tenant_id, pipeline_id, *runs):
-    now = datetime.now(timezone.utc)
+def _add_runs(api_engine, tenant_id, pipeline_id, *runs, now=None):
+    now = now or datetime.now(timezone.utc)
     with Session(api_engine) as s:
         for minutes_ago, status, extracted, changes in runs:
             inserted, updated, deleted = changes or (None, None, None)
@@ -1146,3 +1146,66 @@ def test_canceling_a_queued_run_records_no_hold_of_anyones(client, user, api_eng
 
     with Session(api_engine) as s:
         assert s.get(PipelineRun, run_id).releasing_token is None
+
+
+def test_run_counts_require_auth(client):
+    assert client.get("/runs/counts").status_code == 401
+
+
+def _at(minute):
+    return datetime(2026, 12, 10, 12, minute, 30, tzinfo=timezone.utc)
+
+
+def test_run_counts_are_each_bar_s_runs_by_how_they_stand_now(client, user, api_engine, mocker):
+    # 12:52:30 by the database: the bars of four hours are quarters of an hour, the last 12:45.
+    mocker.patch("ferryman.api.runs.database_now", return_value=_at(52))
+    pid = _seed_pipeline_only(api_engine, user.tenant_id)
+    _add_runs(
+        api_engine,
+        user.tenant_id,
+        pid,
+        (5, RunStatus.SUCCEEDED, 1, None),
+        (6, RunStatus.RUNNING, 1, None),
+        (20, RunStatus.FAILED, 1, None),
+        (21, RunStatus.CONFIG_ERROR, 1, None),
+        (22, RunStatus.CANCELED, 1, None),
+        # 12:44:59.999999, the last instant of the 12:30 bar: its fraction never rounds it into 12:45.
+        (450.000001 / 60, RunStatus.FAILED, 1, None),
+        (300, RunStatus.SUCCEEDED, 1, None),
+        now=_at(52),
+    )
+    login(client, user)
+    body = client.get("/runs/counts").json()
+    assert (body["window"], body["bucket_seconds"], len(body["buckets"])) == ("4h", 900, 16)
+    assert body["since"] == body["buckets"][0]["at"]
+    assert datetime.fromisoformat(body["since"]) == datetime(2026, 12, 10, 9, 0, tzinfo=timezone.utc)
+    totals = {k: body[k] for k in ("succeeded", "failed", "canceled", "active")}
+    assert totals == {"succeeded": 1, "failed": 3, "canceled": 1, "active": 1}
+    assert body["buckets"][15] == {**body["buckets"][15], "succeeded": 1, "failed": 0, "canceled": 0, "active": 1}
+    assert body["buckets"][14] == {**body["buckets"][14], "succeeded": 0, "failed": 3, "canceled": 1, "active": 0}
+    assert all(sum(b[k] for k in totals) == 0 for b in body["buckets"][:14])
+    # The run of five hours ago is in no bar. SQLite gives the newest run's time back with no zone.
+    assert datetime.fromisoformat(body["latest_run_at"]).replace(tzinfo=timezone.utc) == _at(47)
+    # What a list asked from `since` holds is what was counted.
+    assert client.get("/runs", params={"queued_after": body["since"]}).json()["total"] == 6
+
+
+def test_run_counts_take_the_three_windows_and_no_other(client, user, api_engine):
+    login(client, user)
+    for window, bars, seconds in (("1h", 12, 300), ("4h", 16, 900), ("24h", 24, 3600)):
+        body = client.get("/runs/counts", params={"window": window}).json()
+        assert (len(body["buckets"]), body["bucket_seconds"]) == (bars, seconds)
+        assert body["latest_run_at"] is None
+    assert client.get("/runs/counts", params={"window": "7d"}).status_code == 422
+
+
+def test_run_counts_leave_out_another_organization_s_runs(client, user, api_engine):
+    with Session(api_engine) as s:
+        other = Tenant(id=uuid.uuid4(), name="other")
+        s.add(other)
+        s.commit()
+        other_id = other.id
+    _add_runs(api_engine, other_id, _seed_pipeline_only(api_engine, other_id), (1, RunStatus.SUCCEEDED, 1, None))
+    login(client, user)
+    body = client.get("/runs/counts").json()
+    assert (body["succeeded"], body["latest_run_at"]) == (0, None)

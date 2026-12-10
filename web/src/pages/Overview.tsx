@@ -1,18 +1,36 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import { useCan } from '../auth/permissions'
 import { Link } from 'react-router-dom'
-import { api, type Connection, type Job, type Pipeline, type Run, type RunStats } from '../api/client'
+import {
+  api,
+  type Connection,
+  type Job,
+  type Pipeline,
+  type Run,
+  type RunCounts,
+  type RunStats,
+} from '../api/client'
 import MetricCell from '../components/MetricCell'
 import Notice from '../components/Notice'
+import Pagination from '../components/Pagination'
 import RecordTotals from '../components/RecordTotals'
 import RunsTable from '../components/RunsTable'
+import Segmented from '../components/Segmented'
+import { SkeletonBlock } from '../components/Skeleton'
 import { loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
 import { useLatestRequest } from '../lib/latest'
+import { useListParams } from '../lib/listParams'
+import { DEFAULT_RUN_WINDOW, RUN_WINDOWS, runWindow, windowWords } from '../lib/runCounts'
 import { isActive, shortWhen } from '../lib/runs'
 import { usePolling } from '../lib/usePolling'
 import ErrorText from '../components/ErrorText'
 import RefreshButton from '../components/RefreshButton'
+
+// Recharts is most of the chart's weight: loaded when the page draws it.
+const RunCountsChart = lazy(() =>
+  import('../components/RunCharts').then((m) => ({ default: m.RunCountsChart })),
+)
 
 export default function Overview() {
   const can = useCan()
@@ -21,8 +39,18 @@ export default function Overview() {
   const canRuns = can('runs:view')
   const canPipelines = can('pipelines:view')
   const canConnections = can('connections:view')
-  const [fetchedRuns, setRuns] = useState<Run[] | null>(null)
-  const runs = fetchedRuns ?? []
+  // The window the cards, the chart and the list below all count, and the list's paging: in the
+  // address, as a list's filters are.
+  const url = useListParams()
+  const { page, pageSize } = url
+  const window = runWindow(url.get('window'))
+  const [runs, setRuns] = useState<Run[] | null>(null)
+  const [total, setTotal] = useState(0)
+  const [counts, setCounts] = useState<RunCounts | null>(null)
+  // Which window and page the figures and rows on screen answer: until they answer what is asked
+  // now, they stay, and the list says it is being read again.
+  const [answered, setAnswered] = useState('')
+  const asking = [window, page, pageSize].join('|')
   const [fetchedPipelines, setPipelines] = useState<Pipeline[] | null>(null)
   const pipelines = useMemo(() => fetchedPipelines ?? [], [fetchedPipelines])
   const [connections, setConnections] = useState<Connection[] | null>(null)
@@ -38,15 +66,37 @@ export default function Overview() {
     if (!canRuns) return Promise.resolve()
     // Latest wins, and a successful poll clears an earlier failure of its own.
     const isCurrent = beginRunsRequest()
-    const runsAnswered = api
-      .listRuns({ limit: 50 })
-      .then((p) => {
+    const counted = api.runCounts(window)
+    const countsAnswered = counted
+      .then((c) => {
         if (!isCurrent()) return
-        setRuns(p.items)
-        setErrorFor('runs', null)
+        setCounts(c)
+        setErrorFor('counts', null)
       })
       .catch((e) => {
-        if (isCurrent()) setErrorFor('runs', loadFailed('runs', e))
+        if (isCurrent()) setErrorFor('counts', loadFailed('the run counts', e))
+      })
+    // The list is asked from where the counts say the window begins, so it holds the very runs
+    // counted: two clocks would put a run in one and not the other.
+    const runsAnswered = counted
+      .then(
+        (c) =>
+          api
+            .listRuns({ limit: pageSize, offset: (page - 1) * pageSize, queuedAfter: c.since })
+            .then((p) => {
+              if (!isCurrent()) return
+              setRuns(p.items)
+              setTotal(p.total)
+              setErrorFor('runs', null)
+            })
+            .catch((e) => {
+              if (isCurrent()) setErrorFor('runs', loadFailed('runs', e))
+            }),
+        // Said once, by the counts.
+        () => {},
+      )
+      .finally(() => {
+        if (isCurrent()) setAnswered(asking)
       })
     // Reloaded with the runs, so a run that finishes while the page polls moves the totals too.
     const statsCurrent = beginStatsRequest()
@@ -60,9 +110,9 @@ export default function Overview() {
       .catch((e) => {
         if (statsCurrent()) setErrorFor('stats', loadFailed('the totals', e))
       })
-    // Refresh is busy until both have answered.
-    return Promise.all([runsAnswered, statsAnswered])
-  }, [canRuns, beginRunsRequest, beginStatsRequest, setErrorFor])
+    // Refresh is busy until all have answered.
+    return Promise.all([countsAnswered, runsAnswered, statsAnswered])
+  }, [canRuns, window, page, pageSize, asking, beginRunsRequest, beginStatsRequest, setErrorFor])
 
   // The jobs that need attention change as their runs do, so they are read again with the runs.
   const loadJobs = useCallback(() => {
@@ -83,6 +133,10 @@ export default function Overview() {
 
   useEffect(() => {
     reload()
+  }, [reload])
+
+  // Asked once: another window or page of runs changes neither.
+  useEffect(() => {
     if (canPipelines)
       api
         .listPipelines()
@@ -93,37 +147,33 @@ export default function Overview() {
         .listConnections()
         .then(setConnections)
         .catch((e) => setErrorFor('connections', loadFailed('connections', e)))
-  }, [reload, canPipelines, canConnections, setErrorFor])
+  }, [canPipelines, canConnections, setErrorFor])
 
   // Follow a queued or running run, a job's too (one of SQL alone has no pipeline run), without
-  // a reload; stops once none is in flight.
+  // a reload; stops once none is in flight. The list is asked after the counts, so a run queued
+  // between the two is in the list alone.
   usePolling(
     reload,
-    (fetchedRuns ?? []).some((r) => isActive(r.status)) ||
+    (counts?.active ?? 0) > 0 ||
+      (runs ?? []).some((r) => isActive(r.status)) ||
       (jobs ?? []).some((j) => j.last_run?.status === 'RUNNING'),
   )
 
   const attention = jobsNeedingAttention(jobs ?? [])
-  const succeeded = runs.filter((r) => r.status === 'SUCCEEDED').length
-  const failed = runs.filter((r) => r.status === 'FAILED' || r.status === 'CONFIG_ERROR').length
-  const active = runs.filter((r) => isActive(r.status)).length
+  const active = counts?.active ?? 0
+  const refreshing = runs !== null && answered !== asking
 
-  // Succeeded and Failed count the recent runs listed below; the record totals are all time.
-  // Until the runs have answered there is no count to caption, and "no runs yet" beside a
-  // failed load read as a fact: an operator saw "0 failed" on a page that could not load. While
-  // they are on their way the cards are bars (`MetricCell`), so only a failure is captioned.
-  const recentWindow =
-    fetchedRuns === null
-      ? 'not loaded'
-      : runs.length === 0
-        ? 'no runs yet'
-        : `of the last ${runs.length} ${runs.length === 1 ? 'run' : 'runs'}`
+  // Succeeded and Failed count the window's runs, as the chart and the list below do; the record
+  // totals are all time. Until the counts have answered there is none to caption, and "0 failed"
+  // beside a failed load read as a fact. While they are on their way the cards are bars
+  // (`MetricCell`), so only a failure is captioned.
+  const inWindow = counts ? `in ${windowWords(counts.window)}` : 'not loaded'
 
   // Nothing configured and nothing run: zeros and an empty table would say nothing, and nothing
   // on this page works until there is a connection, so point at the first step instead, as far
   // as the user may see and take it.
   const fresh =
-    fetchedRuns?.length === 0 &&
+    counts?.latest_run_at === null &&
     attention.length === 0 &&
     (!canPipelines || fetchedPipelines?.length === 0) &&
     (!canConnections || connections !== null)
@@ -214,31 +264,76 @@ export default function Overview() {
             )}
             <MetricCell
               label="Succeeded"
-              value={fetchedRuns ? succeeded.toLocaleString('en-US') : '—'}
-              sub={recentWindow}
+              value={counts ? counts.succeeded.toLocaleString('en-US') : '—'}
+              sub={inWindow}
               tone="ok"
-              loading={fetchedRuns === null && !errors.runs}
+              loading={counts === null && !errors.counts}
             />
             <MetricCell
               label="Failed"
-              value={fetchedRuns ? failed.toLocaleString('en-US') : '—'}
-              sub={recentWindow}
-              tone={failed ? 'fail' : undefined}
-              loading={fetchedRuns === null && !errors.runs}
+              value={counts ? counts.failed.toLocaleString('en-US') : '—'}
+              sub={inWindow}
+              tone={counts?.failed ? 'fail' : undefined}
+              loading={counts === null && !errors.counts}
             />
           </div>
+
+          {/* The window's runs as bars, over the list whose toggle picks the window. */}
+          {counts ? (
+            <div className="chart-grid">
+              <Suspense fallback={<SkeletonBlock label="Loading the run counts…" />}>
+                <RunCountsChart counts={counts} />
+              </Suspense>
+            </div>
+          ) : (
+            !errors.counts && <SkeletonBlock label="Loading the run counts…" />
+          )}
 
           <h2 className="label">Recent runs{active > 0 ? ` · ${active} in flight` : ''}</h2>
           <div className="list-card">
             <div className="table-filters">
+              <div className="pager-filter">
+                <span>Window</span>
+                <Segmented
+                  name="run-window"
+                  ariaLabel="Window"
+                  value={window}
+                  options={RUN_WINDOWS.map((w) => ({ value: w.value, label: w.label }))}
+                  onChange={(v) => url.set({ window: v === DEFAULT_RUN_WINDOW ? null : v, page: null })}
+                />
+              </div>
               <div className="list-actions">
                 <RefreshButton what="recent runs" onRefresh={reload} />
               </div>
             </div>
             <RunsTable
-              runs={fetchedRuns && fetchedRuns.slice(0, 15)}
-              error={errors.runs ?? null}
+              runs={runs}
+              refreshing={refreshing}
+              // With the counts failed the list was never asked: no rows are on their way.
+              error={errors.runs ?? errors.counts ?? null}
               showPipeline
+              empty={{
+                title: `No runs in ${windowWords(window)}`,
+                note: counts?.latest_run_at
+                  ? `The last run was queued ${shortWhen(counts.latest_run_at)}.`
+                  : undefined,
+                clear:
+                  window === '24h'
+                    ? undefined
+                    : {
+                        label: 'Show the last 24 hours',
+                        onClick: () => url.set({ window: '24h', page: null }),
+                      },
+              }}
+            />
+            <Pagination
+              page={page}
+              pageSize={pageSize}
+              total={total}
+              busy={refreshing}
+              onPage={(n) => url.set({ page: n })}
+              // Back to the first page: a deep page can land past the end of the new paging.
+              onPageSize={(n) => url.set({ size: n, page: null })}
             />
           </div>
         </>

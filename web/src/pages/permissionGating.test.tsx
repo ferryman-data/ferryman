@@ -7,7 +7,7 @@ import PipelineDetail from './PipelineDetail'
 import Pipelines from './Pipelines'
 import Runs from './Runs'
 import PipelineActions from '../components/PipelineActions'
-import { api, type Connection, type Pipeline, type Run } from '../api/client'
+import { api, type Connection, type Pipeline, type Run, type RunCounts } from '../api/client'
 import { ToastProvider } from '../toast/ToastContext'
 import { signInAs } from '../test/signIn'
 
@@ -259,11 +259,26 @@ describe('Runs page', () => {
   })
 })
 
+// The Overview's counts of its window: none in it, and the newest run of any time (none yet).
+const counted = (latest: string | null): RunCounts => ({
+  checked_at: '2026-08-08T10:07:00Z',
+  window: '4h',
+  since: '2026-08-08T06:15:00Z',
+  bucket_seconds: 900,
+  latest_run_at: latest,
+  succeeded: 0,
+  failed: 0,
+  canceled: 0,
+  active: 0,
+  buckets: [],
+})
+
 describe('Overview first-run card', () => {
   const empty = () => {
     vi.spyOn(api, 'listConnections').mockResolvedValue([])
     vi.spyOn(api, 'listPipelines').mockResolvedValue([])
     vi.spyOn(api, 'listRuns').mockResolvedValue({ items: [], total: 0 })
+    vi.spyOn(api, 'runCounts').mockResolvedValue(counted(null))
   }
 
   it('sends someone who may create connections to add one', async () => {
@@ -323,6 +338,7 @@ describe('pages fetch only what the role may see', () => {
       changes_counted_since: null,
     })
     vi.spyOn(api, 'listRuns').mockResolvedValue({ items: [runningRun], total: 1 })
+    vi.spyOn(api, 'runCounts').mockResolvedValue(counted('2026-08-08T10:00:00Z'))
     inShell(<Overview />)
     expect(await screen.findByText('Demo')).toBeInTheDocument()
     expect(api.listConnections).not.toHaveBeenCalled()
@@ -333,9 +349,10 @@ describe('pages fetch only what the role may see', () => {
     signInAs(['audit:view'])
     stubPipelineApis()
     const stats = vi.spyOn(api, 'runStats')
+    const counts = vi.spyOn(api, 'runCounts')
     inShell(<Overview />)
     expect(await screen.findByText('Nothing to monitor here')).toBeInTheDocument()
-    for (const call of [api.listRuns, stats, api.listPipelines, api.listConnections])
+    for (const call of [api.listRuns, stats, counts, api.listPipelines, api.listConnections])
       expect(call).not.toHaveBeenCalled()
     noLoadError()
   })

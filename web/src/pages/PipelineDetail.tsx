@@ -28,7 +28,6 @@ import RunFilters from '../components/RunFilters'
 import { useListParams } from '../lib/listParams'
 import {
   filterStatuses,
-  runFloor,
   isActive,
   pipelineStatusClass,
   relativeTime,
@@ -37,6 +36,7 @@ import {
   statusLabel,
 } from '../lib/runs'
 import { nextRunText, retryText, rowCapText, runTimeoutText, scheduleText } from '../lib/schedule'
+import { aDay, dayStart } from '../lib/days'
 import { loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
 import { dataLossKey } from '../lib/dataLoss'
@@ -88,13 +88,13 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
   // The run history unless the address asks for the charts, as a job's page keeps its view.
   const asked = url.get('view')
   const view = asked === 'charts' ? 'charts' : asked === 'schema' ? 'schema' : 'runs'
-  // Only runs that extracted at least so many rows, and that took at least so many seconds.
-  const minRows = url.get('min_rows')
-  const minSeconds = url.get('min_seconds')
+  // Only runs queued from the first of these days to the end of the second.
+  const from = aDay(url.get('from'))
+  const to = aDay(url.get('to'))
   // One run alone, as the schema history opens the run that made a change: only an id names one,
   // in lower case as the API writes it, since the list opens the row whose id is the same.
   const oneRun = RUN_ID.test(url.get('run')) ? url.get('run').toLowerCase() : ''
-  const asking = [page, pageSize, status, minRows, minSeconds, oneRun].join('|')
+  const asking = [page, pageSize, status, from, to, oneRun].join('|')
   const [options, setOptions] = useState<CatalogOptions | null>(null)
   const [connections, setConnections] = useState<Connection[]>([])
   // The health line's own window: the last runs, whatever the table below is filtered to.
@@ -193,8 +193,8 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
           limit: pageSize,
           offset: (page - 1) * pageSize,
           status: filterStatuses(status),
-          minRows: runFloor(minRows),
-          minSeconds: runFloor(minSeconds),
+          queuedAfter: from ? dayStart(from) : undefined,
+          queuedBefore: to ? dayStart(to, 1) : undefined,
         })
     return asked
       .then((p) => {
@@ -209,7 +209,7 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
       .finally(() => {
         if (isCurrent()) setAnswered(asking)
       })
-  }, [id, page, pageSize, status, minRows, minSeconds, oneRun, asking, beginRequest, setErrorFor])
+  }, [id, page, pageSize, status, from, to, oneRun, asking, beginRequest, setErrorFor])
 
   // Separate effects: paging or filtering refetches only the runs.
   useEffect(loadPipeline, [loadPipeline])
@@ -743,9 +743,7 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
           onPage={(n) => url.set({ page: n })}
           onPageSize={(n) => url.set({ size: n, page: null })}
           // The run alone: a filter left on the run history would come back with "Show all runs".
-          onRun={(run) =>
-            url.set({ view: null, run, page: null, status: null, min_rows: null, min_seconds: null })
-          }
+          onRun={(run) => url.set({ view: null, run, page: null, status: null, from: null, to: null })}
         />
       ) : view === 'charts' ? (
         chartRuns === null ? (
@@ -762,14 +760,14 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
           <RunFilters
             status={status}
             onStatus={(v) => url.set({ status: v, page: null })}
-            minRows={minRows}
-            onMinRows={(v) => url.set({ min_rows: v, page: null })}
-            minSeconds={minSeconds}
-            onMinSeconds={(v) => url.set({ min_seconds: v, page: null })}
+            from={from}
+            onFrom={(v) => url.set({ from: v, page: null })}
+            to={to}
+            onTo={(v) => url.set({ to: v, page: null })}
             onRefresh={loadRuns}
             onAllRuns={
               oneRun
-                ? () => url.set({ run: null, status: null, min_rows: null, min_seconds: null, page: null })
+                ? () => url.set({ run: null, status: null, from: null, to: null, page: null })
                 : undefined
             }
           />
@@ -780,8 +778,8 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
             openId={oneRun || null}
             onCanceled={canOn('pipelines:operate') ? refresh : undefined}
             onClearFilters={
-              status || minRows || minSeconds || oneRun
-                ? () => url.set({ status: null, min_rows: null, min_seconds: null, run: null, page: null })
+              status || from || to || oneRun
+                ? () => url.set({ status: null, from: null, to: null, run: null, page: null })
                 : undefined
             }
           />

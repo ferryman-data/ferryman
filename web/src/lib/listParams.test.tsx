@@ -37,14 +37,14 @@ describe('useListParams (#285)', () => {
   })
 
   it('takes a size that is not offered as the default', () => {
-    expect(at('/runs?size=7').result.current.url.pageSize).toBe(10)
+    expect(at('/runs?size=7').result.current.url.pageSize).toBe(15)
   })
 
   it('writes a change, and never a default', () => {
     const { result } = at('/runs')
     act(() => result.current.url.set({ status: 'FAILED', page: 2, size: 25 }))
     expect(result.current.search).toBe('?status=FAILED&page=2&size=25')
-    act(() => result.current.url.set({ status: '', page: 1, size: 10 }))
+    act(() => result.current.url.set({ status: '', page: 1, size: 15 }))
     expect(result.current.search).toBe('')
   })
 

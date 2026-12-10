@@ -1,6 +1,6 @@
 # Using Ferryman
 
-The sidebar groups its pages under Data, Monitoring, Access and Settings, below Overview, which shows the rows moved, the latest runs, and any job that is failing or has a run waiting on someone. It shows only the pages your role lets you see, and hides a group when you can see none of its pages. The foot of the sidebar shows the organization, your email and the version the deployment runs. Quote the version when you report a problem. Click your email to open the account menu, which sets the theme, changes your password and signs you out. The theme is System (follow your device), Light or Dark. Ferryman keeps it with your account, so it is the same in every browser you sign in from. On a screen 1280 pixels wide or more, the round button on the sidebar's right edge folds the sidebar into a narrow column of icons, and unfolds it again. Ferryman remembers the fold in that browser only.
+The sidebar groups its pages under Data, Monitoring, Access and Settings, below Overview, which shows the rows moved, the runs of the last hours, and any job that is failing or has a run waiting on someone. Its **Window** (1 hour, 4 hours or 24 hours; 4 hours unless you choose) sets the hours its Succeeded and Failed counts, its chart of runs and its list of recent runs cover. The chart has one bar for each 5 minutes, 15 minutes or hour of the window, holding the runs queued in it, by how they stand now. It shows only the pages your role lets you see, and hides a group when you can see none of its pages. The foot of the sidebar shows the organization, your email and the version the deployment runs. Quote the version when you report a problem. Click your email to open the account menu, which sets the theme, changes your password and signs you out. The theme is System (follow your device), Light or Dark. Ferryman keeps it with your account, so it is the same in every browser you sign in from. On a screen 1280 pixels wide or more, the round button on the sidebar's right edge folds the sidebar into a narrow column of icons, and unfolds it again. Ferryman remembers the fold in that browser only.
 
 The round arrow at the end of a list's filters reloads the list, with the same filters and page, without reloading the whole page.
 
@@ -53,6 +53,8 @@ The pipelines keep their own status throughout, so one you had paused or disable
 ## Pipelines
 
 ![The Pipelines page: each pipeline's route, schedule and last run, with its actions](./screenshots/pipelines.png)
+
+You can filter the list by name, by source connection and by destination connection, and the two together give the pipelines between one pair.
 
 **New pipeline** opens a four-step wizard. It keeps your choices if you reload or step away:
 
@@ -295,7 +297,7 @@ See [known limits](./limits.md) for what a SQL step can't do.
 
 ## Runs
 
-**Runs** lists every run, newest first. You can filter it by pipeline and status: Running is a run under way at any stage, a queued one included, and Failed is one that stopped on an error of either kind. **Min rows** keeps only the runs that extracted at least that many rows, and **Min seconds** only those that took at least that long from start to end, so a run that hasn't ended, or never started, is left out while it is set. A pipeline's own list of runs has the same filters. The filters and the page are in the address, so you can bookmark a filtered view or send it to someone, and Back returns to it.
+**Runs** lists every run, newest first. You can filter it by pipeline and status: Running is a run under way at any stage, a queued one included, and Failed is one that stopped on an error of either kind. **From** and **To** keep the runs queued on those days, both days included, by your browser's clock; either can be left empty, and the x beside a chosen day clears it. A pipeline's own list of runs has the same filters. The filters and the page are in the address, so you can bookmark a filtered view or send it to someone, and Back returns to it.
 
 - A run in progress shows its stage and a live count of rows read.
 - A run that a job started names the job in the **Job** column, and its details say so too. Both link to the job run. A job run's page links back here, to that run's steps alone.
@@ -387,7 +389,7 @@ Anyone signed in can change their own password with **Change password**, in the 
 
 Resetting a user's password signs them out everywhere. The API keys a user created keep working after you delete the user or reset their password. Both dialogs name those keys and link to them.
 
-The **audit log** records who did what to which object: sign-ins, and every change to connections, pipelines, runs, users, roles, teams, alert channels, API keys, cloud credentials and the organization's name. Updates record which fields changed, never their values; a team's also records who joined and who left. Reads and failed sign-ins are not recorded. Every event names what it was about, as it was called when it happened, so a renamed or deleted object still reads as it did. A run is named for its pipeline and a job run for its job. You can filter the log by area, by who acted, by part of the target's name and by a range of days. A pipeline, connection, job, role or team that still exists is linked to its page; a run links to its pipeline, and a job run to that run. **Download CSV** saves every event the filters match (the newest 10,000 at most; narrow the dates for more).
+The **audit log** records who did what to which object: sign-ins, and every change to connections, pipelines, runs, users, roles, teams, alert channels, API keys, cloud credentials and the organization's name. Updates record which fields changed, never their values; a team's also records who joined and who left. Reads and failed sign-ins are not recorded. Every event names what it was about, as it was called when it happened, so a renamed or deleted object still reads as it did. A run is named for its pipeline and a job run for its job. You can filter the log by area, by who acted, by part of the target's name and by a range of days, **From** and **To**, as the Runs page is. A pipeline, connection, job, role or team that still exists is linked to its page; a run links to its pipeline, and a job run to that run. **Download CSV** saves every event the filters match (the newest 10,000 at most; narrow the dates for more).
 
 You sign in with an email and password. An email's case and surrounding spaces don't matter: `Ann@Example.com` and `ann@example.com` are one user. After 5 failed attempts for one email from one address, further attempts are refused for 15 minutes.
 

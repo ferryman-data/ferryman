@@ -38,6 +38,9 @@ interface Props {
   onCanceled?: () => void
   // Passed while a filter is set: an empty result then means "nothing matches", not "no runs".
   onClearFilters?: () => void
+  // What an empty list says in place of "No runs yet", when the page knows more (the Overview's
+  // window): its words, and a way on.
+  empty?: { title: string; note?: string; clear?: { label: string; onClick: () => void } }
   // A run to show opened from the start: the one a schema change was found by.
   openId?: string | null
 }
@@ -54,6 +57,7 @@ export default function RunsTable({
   showPipeline = false,
   onCanceled,
   onClearFilters,
+  empty,
   openId = null,
 }: Props) {
   const [open, setOpen] = useState<string | null>(openId)
@@ -108,7 +112,11 @@ export default function RunsTable({
             ))}
             {listStatus(runs, error) === 'loading' && <SkeletonRows />}
             {listStatus(runs, error) === 'empty' &&
-              (onClearFilters ? (
+              (empty ? (
+                <EmptyRow colSpan={showPipeline ? 8 : 6} title={empty.title} clear={empty.clear}>
+                  {empty.note}
+                </EmptyRow>
+              ) : onClearFilters ? (
                 <EmptyRow
                   colSpan={showPipeline ? 8 : 6}
                   title="No runs match these filters"

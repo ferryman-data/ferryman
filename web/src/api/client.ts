@@ -890,6 +890,34 @@ export interface Processes {
 
 // One hour of the queue wait: the pipeline runs a worker started in it, and how long they had
 // waited to be started. Both waits are null for an hour in which none started.
+// The windows the Overview counts runs over (the API's RUN_WINDOWS).
+export type RunWindow = '1h' | '4h' | '24h'
+
+// The runs queued in one bar of the window, by how each stands now: `failed` counts a
+// configuration error too, `active` every run not yet ended.
+export interface RunCountBucket {
+  at: string
+  succeeded: number
+  failed: number
+  canceled: number
+  active: number
+}
+
+export interface RunCounts {
+  checked_at: string
+  window: RunWindow
+  // Where the window begins: a list of runs asked from here holds exactly the runs counted.
+  since: string
+  bucket_seconds: number
+  // When the newest run of any time was queued; null before the first run.
+  latest_run_at: string | null
+  succeeded: number
+  failed: number
+  canceled: number
+  active: number
+  buckets: RunCountBucket[]
+}
+
 export interface QueueWaitHour {
   at: string
   runs: number
@@ -1331,8 +1359,9 @@ export const api = {
     status?: string[]
     limit?: number
     offset?: number
-    minRows?: number
-    minSeconds?: number
+    // From this instant up to, not including, that one, by when a run was queued.
+    queuedAfter?: string
+    queuedBefore?: string
   }) => {
     const q = new URLSearchParams()
     if (params?.pipeline_id) q.set('pipeline_id', params.pipeline_id)
@@ -1340,13 +1369,14 @@ export const api = {
     for (const s of params?.status ?? []) q.append('status', s)
     if (params?.limit) q.set('limit', String(params.limit))
     if (params?.offset) q.set('offset', String(params.offset))
-    if (params?.minRows !== undefined) q.set('min_rows', String(params.minRows))
-    if (params?.minSeconds !== undefined) q.set('min_seconds', String(params.minSeconds))
+    if (params?.queuedAfter) q.set('queued_after', params.queuedAfter)
+    if (params?.queuedBefore) q.set('queued_before', params.queuedBefore)
     const qs = q.toString()
     return request<RunPage>('GET', `/runs${qs ? `?${qs}` : ''}`)
   },
   pipelineStats: (id: string) => request<RunStats>('GET', `/pipelines/${id}/stats`),
   runStats: () => request<RunStats>('GET', '/runs/stats'),
+  runCounts: (window: RunWindow) => request<RunCounts>('GET', `/runs/counts?window=${window}`),
   dataFlow: (window: FlowWindow) => request<DataFlow>('GET', `/flow?window=${window}`),
   processes: () => request<Processes>('GET', '/processes'),
   queueWait: () => request<QueueWait>('GET', '/processes/queue-wait'),
@@ -1360,12 +1390,24 @@ export const api = {
   getRun: (id: string) => request<Run>('GET', `/runs/${id}`),
   pipelineRuns: (
     id: string,
-    params?: { status?: string[]; limit?: number; offset?: number; minRows?: number; minSeconds?: number },
+    params?: {
+      status?: string[]
+      limit?: number
+      offset?: number
+      queuedAfter?: string
+      queuedBefore?: string
+      // Only runs that read at least so many rows and worked at least so many seconds: what
+      // the charts' rated runs are asked by.
+      minRows?: number
+      minSeconds?: number
+    },
   ) => {
     const q = new URLSearchParams()
     for (const s of params?.status ?? []) q.append('status', s)
     if (params?.limit) q.set('limit', String(params.limit))
     if (params?.offset) q.set('offset', String(params.offset))
+    if (params?.queuedAfter) q.set('queued_after', params.queuedAfter)
+    if (params?.queuedBefore) q.set('queued_before', params.queuedBefore)
     if (params?.minRows !== undefined) q.set('min_rows', String(params.minRows))
     if (params?.minSeconds !== undefined) q.set('min_seconds', String(params.minSeconds))
     const qs = q.toString()

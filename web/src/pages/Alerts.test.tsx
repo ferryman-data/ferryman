@@ -314,16 +314,16 @@ describe('Alerts', () => {
     stub()
     const list = vi.mocked(api.listAlertDeliveries)
     renderPage()
-    await waitFor(() => expect(list).toHaveBeenLastCalledWith({ limit: 10, offset: 0, status: undefined }))
+    await waitFor(() => expect(list).toHaveBeenLastCalledWith({ limit: 15, offset: 0, status: undefined }))
 
     list.mockResolvedValue({ items: [], total: 0 })
     fireEvent.click(screen.getByRole('combobox', { name: 'Filter sent alerts by status' }))
     fireEvent.click(await screen.findByRole('option', { name: 'Not delivered' }))
-    await waitFor(() => expect(list).toHaveBeenLastCalledWith({ limit: 10, offset: 0, status: 'failed' }))
+    await waitFor(() => expect(list).toHaveBeenLastCalledWith({ limit: 15, offset: 0, status: 'failed' }))
     expect(await screen.findByText('No alerts match this filter')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Clear filter' }))
-    await waitFor(() => expect(list).toHaveBeenLastCalledWith({ limit: 10, offset: 0, status: undefined }))
+    await waitFor(() => expect(list).toHaveBeenLastCalledWith({ limit: 15, offset: 0, status: undefined }))
   })
 
   it('says what an empty channel list means', async () => {

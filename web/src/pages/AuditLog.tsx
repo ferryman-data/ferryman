@@ -9,13 +9,13 @@ import {
   AUDIT_AREAS,
   actionLabel,
   actorText,
-  dayStart,
   justAfter,
   detailText,
   targetPage,
   targetText,
 } from '../lib/audit'
 import { saveText, toCsv } from '../lib/csv'
+import { dayStart } from '../lib/days'
 import { loadFailed } from '../lib/errors'
 import { listStatus } from '../lib/listState'
 import { useLatestRequest } from '../lib/latest'
@@ -28,6 +28,7 @@ import ErrorText from '../components/ErrorText'
 import { SkeletonRows } from '../components/Skeleton'
 import RefreshButton from '../components/RefreshButton'
 import BusyLabel from '../components/BusyLabel'
+import DateRange from '../components/DateRange'
 
 // A page of the download is the most the API gives at once; past the limit the file says it
 // holds the newest part, and the dates narrow the rest.
@@ -180,26 +181,12 @@ export default function AuditLog() {
             value={target}
             onChange={(v) => url.set({ target: v, page: null })}
           />
-          <label className="pager-filter">
-            <span>From</span>
-            <input
-              type="date"
-              aria-label="From this day"
-              value={from}
-              max={to || undefined}
-              onChange={(e) => url.set({ from: e.target.value, page: null })}
-            />
-          </label>
-          <label className="pager-filter">
-            <span>To</span>
-            <input
-              type="date"
-              aria-label="To this day"
-              value={to}
-              min={from || undefined}
-              onChange={(e) => url.set({ to: e.target.value, page: null })}
-            />
-          </label>
+          <DateRange
+            from={from}
+            to={to}
+            onFrom={(v) => url.set({ from: v, page: null })}
+            onTo={(v) => url.set({ to: v, page: null })}
+          />
           <div className="list-actions">
             <RefreshButton what="the audit log" onRefresh={load} />
             <button

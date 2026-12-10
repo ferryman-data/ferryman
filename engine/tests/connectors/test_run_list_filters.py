@@ -83,3 +83,62 @@ def test_postgres_counts_a_runs_seconds_as_sqlite_does(pg_config):
         assert ids(min_rows=1, min_seconds=5) == ([newest, exact], 2)
         assert ids(min_seconds=0)[1] == 4
         assert ids(min_rows=1)[1] == 4
+
+
+def test_postgres_puts_a_run_in_the_bar_sqlite_does(pg_config, mocker):
+    # A run's bar is one expression on PostgreSQL and another on SQLite, as its seconds are.
+    engine = sa.create_engine(
+        f"postgresql+psycopg2://{pg_config['user']}:{pg_config['password']}"
+        f"@{pg_config['host']}:{pg_config['port']}/{pg_config['dbname']}"
+    )
+    Base.metadata.create_all(engine)
+    now = datetime(2026, 12, 10, 12, 52, 30, tzinfo=timezone.utc)
+    mocker.patch("ferryman.api.runs.database_now", return_value=now)
+    with Session(engine) as s:
+        tenant = Tenant(id=uuid.uuid4(), name="t")
+        connection = Connection(
+            id=uuid.uuid4(),
+            tenant_id=tenant.id,
+            name="pg",
+            connector="fake",
+            config={},
+            is_source=True,
+            is_destination=True,
+        )
+        pipeline = Pipeline(
+            id=uuid.uuid4(),
+            tenant_id=tenant.id,
+            name="p",
+            source_config_id=connection.id,
+            destination_config_id=connection.id,
+            stream="users",
+            read_strategy=ReadStrategy.FULL_LOAD,
+            primary_key_columns=["id"],
+            write_mode=WriteMode.MERGE,
+            delete_strategy=DeleteStrategy.IGNORE,
+            target_config={"table": "users_bars"},
+            schedule_type=ScheduleType.MANUAL,
+            status=PipelineStatus.ACTIVE,
+        )
+        for row in (tenant, connection, pipeline):
+            s.add(row)
+            s.flush()
+        # The last second of a bar, the first instant of the next, one before the window, and
+        # one a clock ahead of the database's queued.
+        for at, status in (
+            (datetime(2026, 12, 10, 12, 44, 59, 999999, tzinfo=timezone.utc), RunStatus.FAILED),
+            (datetime(2026, 12, 10, 12, 45, tzinfo=timezone.utc), RunStatus.SUCCEEDED),
+            (datetime(2026, 12, 10, 8, 59, 59, tzinfo=timezone.utc), RunStatus.SUCCEEDED),
+            (datetime(2026, 12, 10, 9, 0, tzinfo=timezone.utc), RunStatus.CANCELED),
+            (datetime(2026, 12, 10, 13, 5, tzinfo=timezone.utc), RunStatus.QUEUED),
+        ):
+            s.add(
+                PipelineRun(id=uuid.uuid4(), tenant_id=tenant.id, pipeline_id=pipeline.id, status=status, queued_at=at)
+            )
+            s.flush()
+        s.commit()
+        counts = runs_service.run_counts(s, tenant.id, "4h")
+        bars = [{k: v for k, v in b.items() if k != "at" and v} for b in counts["buckets"]]
+        assert bars == [{"canceled": 1}, *[{}] * 13, {"failed": 1}, {"succeeded": 1, "active": 1}]
+        assert counts["since"] == "2026-12-10T09:00:00+00:00"
+        assert counts["latest_run_at"] == "2026-12-10T13:05:00+00:00"

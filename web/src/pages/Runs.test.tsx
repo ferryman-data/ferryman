@@ -56,7 +56,7 @@ describe('Runs page', () => {
     render(<Runs />, { wrapper: MemoryRouter })
     await waitFor(() =>
       expect(listRuns).toHaveBeenCalledWith(
-        expect.objectContaining({ limit: 10, offset: 0, status: undefined, pipeline_id: undefined }),
+        expect.objectContaining({ limit: 15, offset: 0, status: undefined, pipeline_id: undefined }),
       ),
     )
   })
@@ -86,50 +86,60 @@ describe('Runs page', () => {
     )
   })
 
-  it('passes the floors through to the API, keeps them in the address and clears them', async () => {
+  it('asks for the runs queued in a range of days, keeps it in the address and clears it', async () => {
     const listRuns = stub(25, [run()])
     render(
-      <MemoryRouter initialEntries={['/runs?min_rows=1000&page=2']}>
+      <MemoryRouter initialEntries={['/runs?from=2026-12-01&page=2']}>
         <Runs />
       </MemoryRouter>,
     )
+    // From the instant the first day starts in the viewer's zone.
     await waitFor(() =>
       expect(listRuns).toHaveBeenLastCalledWith(
-        expect.objectContaining({ minRows: 1000, minSeconds: undefined, offset: 10 }),
+        expect.objectContaining({
+          queuedAfter: new Date(2026, 11, 1).toISOString(),
+          queuedBefore: undefined,
+          offset: 15,
+        }),
       ),
     )
-    expect(screen.getByRole('spinbutton', { name: 'Min rows' })).toHaveValue(1000)
+    expect(screen.getByLabelText('From this day')).toHaveValue('2026-12-01')
 
-    // A new floor goes back to the first page.
+    // A new end goes back to the first page, and is sent as the start of the day after it: the
+    // last day is included.
     listRuns.mockResolvedValue({ items: [], total: 0 })
-    fireEvent.change(screen.getByRole('spinbutton', { name: 'Min seconds' }), {
-      target: { value: '30' },
-    })
+    fireEvent.change(screen.getByLabelText('To this day'), { target: { value: '2026-12-05' } })
     await waitFor(() =>
       expect(listRuns).toHaveBeenLastCalledWith(
-        expect.objectContaining({ minRows: 1000, minSeconds: 30, offset: 0 }),
+        expect.objectContaining({
+          queuedAfter: new Date(2026, 11, 1).toISOString(),
+          queuedBefore: new Date(2026, 11, 6).toISOString(),
+          offset: 0,
+        }),
       ),
     )
     fireEvent.click(await screen.findByRole('button', { name: 'Clear filters' }))
     await waitFor(() =>
       expect(listRuns).toHaveBeenLastCalledWith(
-        expect.objectContaining({ minRows: undefined, minSeconds: undefined }),
+        expect.objectContaining({ queuedAfter: undefined, queuedBefore: undefined }),
       ),
     )
   })
 
-  it('asks for no floor an address holds that is no whole number', async () => {
+  it('asks for no range an address holds that is no day, nor the floors it once took', async () => {
     const listRuns = stub()
     render(
-      <MemoryRouter initialEntries={['/runs?min_rows=many&min_seconds=-3']}>
+      <MemoryRouter initialEntries={['/runs?from=lately&to=2026-13&min_rows=1000']}>
         <Runs />
       </MemoryRouter>,
     )
     await waitFor(() =>
       expect(listRuns).toHaveBeenCalledWith(
-        expect.objectContaining({ minRows: undefined, minSeconds: undefined }),
+        expect.objectContaining({ queuedAfter: undefined, queuedBefore: undefined }),
       ),
     )
+    expect(listRuns.mock.calls.every(([asked]) => !('minRows' in (asked ?? {})))).toBe(true)
+    expect(screen.getByLabelText('From this day')).toHaveValue('')
   })
 
   it('offsets the request when paging forward', async () => {
@@ -138,7 +148,7 @@ describe('Runs page', () => {
     await waitFor(() => expect(screen.getByText('Demo')).toBeInTheDocument())
 
     fireEvent.click(screen.getByText('Next'))
-    await waitFor(() => expect(listRuns).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 10 })))
+    await waitFor(() => expect(listRuns).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 15 })))
   })
 
   function chooseOption(label: string, option: string) {
@@ -154,7 +164,7 @@ describe('Runs page', () => {
     render(<Runs />, { wrapper: MemoryRouter })
     await waitFor(() => expect(screen.getByText('Demo')).toBeInTheDocument())
     fireEvent.click(screen.getByText('Next'))
-    await waitFor(() => expect(listRuns).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 10 })))
+    await waitFor(() => expect(listRuns).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 15 })))
 
     listRuns.mockResolvedValue({ items: [], total: 0 })
     chooseOption('Filter by status', 'Failed')
@@ -172,7 +182,7 @@ describe('Runs page', () => {
     render(<Runs />, { wrapper: MemoryRouter })
     await waitFor(() => expect(screen.getByText('Demo')).toBeInTheDocument())
     fireEvent.click(screen.getByText('Next'))
-    await waitFor(() => expect(listRuns).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 10 })))
+    await waitFor(() => expect(listRuns).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 15 })))
     chooseOption('Rows per page', '25')
     await waitFor(() =>
       expect(listRuns).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 0, limit: 25 })),
@@ -191,7 +201,7 @@ describe('Runs page', () => {
     vi.spyOn(api, 'listPipelines').mockResolvedValue([])
     let releasePage2: (v: { items: Run[]; total: number }) => void = () => {}
     vi.spyOn(api, 'listRuns').mockImplementation((p) => {
-      const page = (p?.offset ?? 0) / 10 + 1
+      const page = (p?.offset ?? 0) / 15 + 1
       if (page === 2) return new Promise((resolve) => (releasePage2 = resolve))
       return Promise.resolve({ items: [run({ id: `r${page}`, records_extracted: page * 100 })], total: 100 })
     })
