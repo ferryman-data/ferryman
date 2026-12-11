@@ -334,8 +334,10 @@ def _connection(
     # The API takes a stored secret back only while no other setting changed; a new one is sent.
     send = {setting for setting in secrets if moved or rotate or setting not in kept}
     change.secrets = sent(send)
-    # A stored secret the file no longer has is dropped, unless a secret store's took its place.
-    does.send, does.drop = send, {setting for setting in set(kept) - set(secrets) if not spec["config"].get(setting)}
+    # A stored secret the file no longer has is dropped, unless a secret store's took its place:
+    # a typed one, and one named in a store, which the API keeps as well when an edit leaves it out.
+    held = {*kept, *(found["setting"] for found in row.get("store_secrets") or () if found["setting"] in named)}
+    does.send, does.drop = send, {setting for setting in held - set(secrets) if not spec["config"].get(setting)}
     if row.get("store_secrets"):
         # As its cloud credential below: a store it already reads from is named by the file
         # whether or not the key may name it on another connection. The API decides the rest.

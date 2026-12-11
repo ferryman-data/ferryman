@@ -342,6 +342,8 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
         if (from) built[key] = storeRef(from)
         else if (raw && raw.trim()) built[key] = raw
         else if (keptSecret(key)) built[key] = existing!.config[key]
+        // Left out, the API keeps the secret it has: one read from a store and given up is sent empty.
+        else if (savedInStore(key)) built[key] = ''
         continue
       }
       if (raw === undefined || raw === '') continue

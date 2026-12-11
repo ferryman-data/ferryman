@@ -920,6 +920,30 @@ def test_a_store_s_secret_replaced_by_a_typed_one_is_sent(api, deployment, clien
     assert change.errors == []
 
 
+def test_a_store_s_secret_the_file_no_longer_has_is_dropped(api, deployment, client, monkeypatch):  # noqa: F811
+    # Left out of an edit, the API keeps the secret it reads from the store, as it keeps a typed one.
+    store = _store(client)
+    crm = deployment["crm"]
+    config = {**PG, "password": _named(store, "crm-password")}
+    _made(client.patch(f"/connections/{crm['id']}", json={"name": "crm", "config": config}))
+    found = _edit(
+        documents(api), "Connection", "crm", config={"host": "db.internal", "dbname": "app", "user": "reader"}
+    )
+    sent = []
+    patch = api.patch
+    monkeypatch.setattr(
+        api, "patch", lambda path, body, params=None: sent.append((path, body)) or patch(path, body, params=params)
+    )
+    change = _of(build(found, api, {}), "crm")
+    assert (change.action, change.errors) == ("update", [])
+    assert _differences(change) == {"config.password": (IN_STORE, None)}
+    ((path, body),) = sent
+    assert body["config"]["password"] == ""
+    api.patch(path, body)
+    assert client.get(f"/connections/{crm['id']}").json()["store_secrets"] == []
+    assert _actions(build(found, api, {})) == {}
+
+
 def documents_with_env(api):
     return _edit(documents(api), "Connection", "crm", config=_crm_config(password={"env": "CRM__PASSWORD"}))
 

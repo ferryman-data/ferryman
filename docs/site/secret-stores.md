@@ -61,7 +61,7 @@ Outside Azure there is no host identity: use a cloud credential.
 
 Choose one of the organization's Azure [cloud credentials](./using.md#organization): a Microsoft Entra service
 principal and its client secret, which Ferryman stores encrypted. You need the right to use the credential to
-give it to a store. A credential a store uses can't be deleted.
+give it to a store, and to change the vault or the secret names of a store that has it. A credential a store uses can't be deleted.
 
 ## Name a secret on a connection
 

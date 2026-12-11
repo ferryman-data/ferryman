@@ -180,11 +180,33 @@ def test_a_store_takes_a_credential_only_from_someone_who_may_use_it(admin, new_
         f"/secret-stores/{mine['id']}", json={"sign_in": "credential", "cloud_credential_id": credential["id"]}
     )
     assert r.status_code == 403
-    # One an Admin gave the credential is still the keeper's to rename and to list names on.
+    # One an Admin gave the credential is still the keeper's to rename and to give to teams.
     theirs = _made(admin, name="theirs", sign_in="credential", cloud_credential_id=credential["id"])
-    r = keeper.patch(f"/secret-stores/{theirs['id']}", json={"name": "renamed", "allowed_names": ["crm-*"]})
+    r = keeper.patch(f"/secret-stores/{theirs['id']}", json={"name": "renamed", "access_teams": None})
     assert r.status_code == 200, r.text
     assert r.json()["cloud_credential"]["id"] == credential["id"]
+    # What the credential's sign-in reads is not: another vault, or more of this one's names,
+    # with the credential sent back as it is or left out.
+    same = {"sign_in": "credential", "cloud_credential_id": credential["id"]}
+    for edit in (
+        {"settings": {"vault": "another-vault"}},
+        {"settings": {"vault": "another-vault"}, **same},
+        {"allowed_names": ["*"]},
+        {"allowed_names": ["*"], **same},
+    ):
+        r = keeper.patch(f"/secret-stores/{theirs['id']}", json=edit)
+        assert (r.status_code, r.json()["detail"]) == (
+            403,
+            f"You don't have access to the cloud credential '{credential['name']}'",
+        ), edit
+    kept = admin.get(f"/secret-stores/{theirs['id']}").json()
+    assert (kept["settings"], kept["allowed_names"]) == (theirs["settings"], theirs["allowed_names"])
+    # Sent back unchanged, they ask for nothing.
+    r = keeper.patch(
+        f"/secret-stores/{theirs['id']}",
+        json={"settings": theirs["settings"], "allowed_names": theirs["allowed_names"], **same},
+    )
+    assert r.status_code == 200, r.text
 
 
 def test_a_name_is_the_organizations_to_give_once(admin):
@@ -280,6 +302,11 @@ def test_another_organizations_store_reads_as_missing(admin, api_engine):
     assert admin.delete(f"/secret-stores/{theirs_id}").status_code == 404
     r = _connection(admin, f"store:{uuid.UUID(theirs_id).hex}/db-password")
     assert (r.status_code, r.json()["detail"]) == (400, "password: unknown secret store")
+    # Written where no secret is read from, it is only text, and names no store of theirs.
+    r = _connection(admin, "pw", config={**PG, "user": f"store:{uuid.UUID(theirs_id).hex}/db-password"})
+    assert r.status_code == 201, r.text
+    for found in (r.json(), admin.get(f"/connections/{r.json()['id']}").json(), admin.get("/connections").json()[0]):
+        assert [s["store_name"] for s in found["store_secrets"]] == [None]
 
 
 # --- testing a store ---
@@ -461,6 +488,40 @@ def test_a_check_reads_the_secret_and_connects_with_it(admin, monkeypatch):
     assert r.status_code == 200, r.text
     assert seen == ["value-of-db-password"]
     assert "value-of-db-password" not in r.text
+
+
+def test_a_check_takes_no_lock_on_the_store_it_reads_from(admin, monkeypatch):
+    # It signs in and reads the vault before its transaction ends: a slow vault would hold up
+    # every save that names the store, and the store's own edit.
+    from ferryman.connectors.sources.postgres import PostgresSource
+    from ferryman.db.models.secret_store import SecretStore
+
+    store = _made(admin)
+    monkeypatch.setattr(cloud, "host_azure_token", lambda scope, client_id=None: "t")
+    monkeypatch.setattr(secret_stores, "read_secret", lambda name, settings, token, secret: "v")
+    monkeypatch.setattr(PostgresSource, "connect", lambda self, config: None)
+    monkeypatch.setattr(PostgresSource, "close", lambda self: None)
+    locked = []
+    get = Session.get
+
+    def recording(self, entity, ident, **kw):
+        if entity is SecretStore:
+            locked.append(bool(kw.get("with_for_update")))
+        return get(self, entity, ident, **kw)
+
+    monkeypatch.setattr(Session, "get", recording)
+    config = {**PG, "password": _named(store)}
+    r = admin.post("/connections/check", json={"connector": "postgres", "roles": ["source"], "config": config})
+    assert r.status_code == 200, r.text
+    # The check's own look and the read's: neither locks. A save's does.
+    assert locked == [False, False]
+    locked.clear()
+    made = _connection(admin, _named(store)).json()
+    assert locked == [True]
+    locked.clear()
+    edit = {"connection_id": made["id"], "config": {**config, "host": "elsewhere.internal"}}
+    assert admin.post("/connections/check", json=edit).status_code == 200
+    assert locked == [False, False]
 
 
 def test_an_api_key_names_secrets_only_in_a_store_open_to_everyone(admin, new_client):

@@ -38,7 +38,8 @@ def _credential(
     db: Session, actor: Principal, type_: str, sign_in: str, credential_id: uuid.UUID | None, *, changed: bool
 ) -> CloudCredential | None:
     # The cloud credential a store signs in with, checked: one of this organization's, of the
-    # store's cloud, and the actor's to use when it is newly given, as on a connection.
+    # store's cloud, and the actor's to use when it is newly given or what it reads changes, as
+    # on a connection.
     if sign_in == stores.HOST:
         if credential_id is not None:
             raise HTTPException(
@@ -140,19 +141,24 @@ def update_store(db: Session, actor: Principal, store_id: uuid.UUID, body: Secre
     if patch.get("name") is not None:
         row.name = patch["name"]
     sign_in = patch.get("sign_in") or row.sign_in
+    if "cloud_credential_id" in patch and patch.get("sign_in") is None:
+        raise HTTPException(status_code=400, detail="Send sign_in with cloud_credential_id")
+    settings = row.settings
     if patch.get("settings") is not None or sign_in != row.sign_in:
         settings = patch["settings"] if patch.get("settings") is not None else row.settings
-        row.settings = _checked(stores.check_settings, row.type, sign_in, settings)
+        settings = _checked(stores.check_settings, row.type, sign_in, settings)
+    allowed_names = row.allowed_names
+    if patch.get("allowed_names") is not None:
+        allowed_names = _checked(stores.check_allowed_names, patch["allowed_names"])
+    credential_id = row.cloud_credential_id
     if patch.get("sign_in") is not None:
         credential_id = patch.get("cloud_credential_id") if sign_in == stores.CREDENTIAL else None
-        changed = credential_id != row.cloud_credential_id
-        credential = _credential(db, actor, row.type, sign_in, credential_id, changed=changed)
-        row.sign_in = sign_in
-        row.cloud_credential_id = credential.id if credential else None
-    elif "cloud_credential_id" in patch:
-        raise HTTPException(status_code=400, detail="Send sign_in with cloud_credential_id")
-    if patch.get("allowed_names") is not None:
-        row.allowed_names = _checked(stores.check_allowed_names, patch["allowed_names"])
+    # Which vault and which names decide what the credential's sign-in reads: changing either is
+    # a use of the credential, as giving it is. A rename and the store's own teams are not.
+    changed = (credential_id, settings, allowed_names) != (row.cloud_credential_id, row.settings, row.allowed_names)
+    credential = _credential(db, actor, row.type, sign_in, credential_id, changed=changed)
+    row.settings, row.allowed_names, row.sign_in = settings, allowed_names, sign_in
+    row.cloud_credential_id = credential.id if credential else None
     if "access_teams" in patch:
         row.access_teams = check_access_teams(db, actor.tenant_id, patch["access_teams"], row.access_teams)
     _commit_unique(db)

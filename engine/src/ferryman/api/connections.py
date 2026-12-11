@@ -93,7 +93,14 @@ def _settings(config: dict, config_schema: dict) -> dict:
 
 
 def _store_secrets(
-    config: dict, config_schema: dict, actor: Principal, fernet: Keys, db: Session, existing: dict | None = None
+    config: dict,
+    config_schema: dict,
+    actor: Principal,
+    fernet: Keys,
+    db: Session,
+    existing: dict | None = None,
+    *,
+    lock: bool = True,
 ) -> dict:
     # Replace x-secret plaintext values with kv:<secret-id-hex>; the ciphertext lives in
     # the secrets table. A kv: value is accepted only as this connection's own unchanged
@@ -104,6 +111,7 @@ def _store_secrets(
     # A value naming a secret in a secret store (store:<id>/<name>) is a client's to choose,
     # within what the store gives out and to whom (_check_store_secret): newly named, or kept
     # while another setting changes, it is checked, since either sends the secret somewhere new.
+    # lock: a save's check holds the store's row; a check that saves nothing takes no lock.
     secrets = secret_fields(config_schema)
     settings_changed = existing is not None and (_settings(config, config_schema) != _settings(existing, config_schema))
     out = dict(config)
@@ -114,7 +122,7 @@ def _store_secrets(
         in_store = secret_stores.parse(val)
         if in_store is not None:
             if existing is None or existing.get(name) != val or settings_changed:
-                _check_store_secret(db, actor, name, *in_store)
+                _check_store_secret(db, actor, name, *in_store, lock=lock)
             continue
         if val.startswith("kv:"):
             if existing is None or existing.get(name) != val:
@@ -135,12 +143,15 @@ def _store_secrets(
     return out
 
 
-def _check_store_secret(db: Session, actor: Principal, setting: str, store_id: uuid.UUID, secret_name: str) -> None:
+def _check_store_secret(
+    db: Session, actor: Principal, setting: str, store_id: uuid.UUID, secret_name: str, *, lock: bool = True
+) -> None:
     # A reference reads whatever the store's identity can, and the connection sends it to the
     # host its settings name: so only a store of this organization, one the actor's teams were
-    # given, and only a name it gives out. Under the store's lock, which its delete and its edit
-    # take: a reference is never saved to a store deleted meanwhile.
-    store = db.get(SecretStore, store_id, with_for_update=True, populate_existing=True)
+    # given, and only a name it gives out. A save checks under the store's lock, which its delete
+    # and its edit take: a reference is never saved to a store deleted meanwhile. A connection's
+    # check saves nothing and reads the vault before it ends, so it takes none.
+    store = db.get(SecretStore, store_id, with_for_update=lock, populate_existing=True)
     if store is None or store.tenant_id != actor.tenant_id:
         raise HTTPException(status_code=400, detail=f"{setting}: unknown secret store")
     if not can_attach(actor, store.access_teams):
@@ -213,7 +224,9 @@ def _store_names(db: Session, row: Connection) -> dict[uuid.UUID, str]:
     ids = {store_id for store_id, _ in secret_stores.refs_in(row.config).values()}
     if not ids:
         return {}
-    found = db.execute(select(SecretStore.id, SecretStore.name).where(SecretStore.id.in_(ids)))
+    found = db.execute(
+        select(SecretStore.id, SecretStore.name).where(SecretStore.tenant_id == row.tenant_id, SecretStore.id.in_(ids))
+    )
     return {store_id: name for store_id, name in found}
 
 
@@ -412,7 +425,7 @@ def get_connection(db: Session, tenant_id: uuid.UUID, conn_id: uuid.UUID) -> dic
     return _with_credential(db, _find_row(db, tenant_id, conn_id))
 
 
-def _edited(db: Session, fernet: Keys, actor: Principal, row: Connection, payload, roles):
+def _edited(db: Session, fernet: Keys, actor: Principal, row: Connection, payload, roles, *, lock: bool = True):
     # An edit as it would be saved: its connectors, its cloud credential, and its settings with
     # every secret stored (flushed, not committed). The one place an edit's secrets are worked
     # out, for the save and for the check before it (#288): a stored secret is kept only for the
@@ -439,7 +452,7 @@ def _edited(db: Session, fernet: Keys, actor: Principal, row: Connection, payloa
         raise HTTPException(status_code=400, detail=str(exc))
     changed = credential_id != row.cloud_credential_id or (_settings(config, schema) != _settings(row.config, schema))
     credential = _cloud_sign_in(db, actor, connector, config, credential_id, changed=changed)
-    stored = _store_secrets(config, schema, actor, fernet, db, existing=row.config)
+    stored = _store_secrets(config, schema, actor, fernet, db, existing=row.config, lock=lock)
     return connectors, credential, stored
 
 
@@ -491,11 +504,11 @@ def check_connection(db: Session, fernet: Keys, actor: Principal, payload: Conne
             except PipelineConfigError as exc:
                 raise HTTPException(status_code=400, detail=str(exc))
             credential = _cloud_sign_in(db, actor, connector, payload.config, payload.cloud_credential_id, changed=True)
-            stored = _store_secrets(payload.config, schema, actor, fernet, db)
+            stored = _store_secrets(payload.config, schema, actor, fernet, db, lock=False)
         else:
             row = _find_row(db, tenant_id, payload.connection_id)
             roles = payload.roles if payload.roles is not None else row.roles
-            connectors, credential, stored = _edited(db, fernet, actor, row, payload, roles)
+            connectors, credential, stored = _edited(db, fernet, actor, row, payload, roles, lock=False)
         credential_id = credential.id if credential else None
         try:
             resolved = {

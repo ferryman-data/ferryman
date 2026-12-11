@@ -1337,4 +1337,16 @@ describe('ConnectionForm, a secret read from a secret store', () => {
     expect(screen.getByLabelText('Password')).toHaveValue('')
     expect(screen.getByLabelText('Password')).not.toHaveAttribute('placeholder')
   })
+
+  it('sends an optional secret empty when the store is given up and nothing is typed', async () => {
+    // Left out, the API keeps the secret it has, and the connection would go on reading the vault.
+    const update = vi
+      .spyOn(api, 'updateConnection')
+      .mockResolvedValue({ ...saved, restarted: [], warnings: [] } as never)
+    render(<ConnectionForm catalog={catalog} existing={saved} onCreated={() => {}} onCancel={() => {}} />)
+    fireEvent.click(await screen.findByRole('radio', { name: 'Entered here' }))
+    fireEvent.click(screen.getByText('Save changes'))
+    await waitFor(() => expect(update).toHaveBeenCalled())
+    expect(update.mock.calls[0][1].config).toEqual({ host: 'h', dbname: 'd', user: 'u', password: '' })
+  })
 })
