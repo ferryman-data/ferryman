@@ -1252,9 +1252,11 @@ class MySqlSource(BaseSource):
         killer = self._open()
         try:
             with killer.cursor() as cur:
-                cur.execute(f"KILL QUERY {int(self._thread_id)}")
+                # The batch read's connection first: while it reads, the first sits idle, and one
+                # the server has since closed (wait_timeout) is no thread to end, which fails.
                 if self._text_thread_id is not None:
                     cur.execute(f"KILL QUERY {int(self._text_thread_id)}")
+                cur.execute(f"KILL QUERY {int(self._thread_id)}")
         finally:
             killer.close()
 

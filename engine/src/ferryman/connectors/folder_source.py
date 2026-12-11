@@ -75,8 +75,9 @@ _CHUNK_BYTES = 1 << 20
 _PREFETCH_FILE_BYTES = 8 << 20
 _PREFETCH_BYTES = 64 << 20
 _PARQUET_BATCH_ROWS = 10_000
-# About how many rows of Parquet files are handed over as one batch (extract_batches).
-_BATCH_ROWS = 100_000
+# About how much text of Parquet files is handed over as one batch (extract_batches), as the
+# database sources gather theirs. A file is read _PARQUET_BATCH_ROWS at a time on either path.
+_BATCH_BYTES = 8 << 20
 # The canonical types a Parquet file's column has a text for (_server_text), by their names alone.
 _TEXT_FORMS = frozenset(
     {"boolean", "smallint", "integer", "bigint", "numeric", "real", "double precision", "date", "text", "bytea"}
@@ -304,8 +305,9 @@ def _column_text(column, pg_type: str):
         if t.tz is not None and t.tz not in _UTC_ZONES:
             return None
         try:
-            # Cut to microseconds, never rounded, as a record's is (_microseconds).
-            moments = column.cast(pa.timestamp("us", t.tz), safe=False)
+            # Cut to microseconds, never rounded, as a record's is (_microseconds): only a finer
+            # unit is cast unchecked, since a coarser one past the range would wrap into it.
+            moments = column.cast(pa.timestamp("us", t.tz), safe=t.unit != "ns")
         except pa.ArrowInvalid:
             return None
         if not _within(moments.cast(pa.int64()), *_MICROSECONDS):
@@ -740,15 +742,16 @@ class FolderSource(BaseSource):
         chunked = columns is not None and fmt == "parquet"
         known = data_columns if self.copied_columns is None else None
         held: list = []
+        size = 0
 
         def gathered() -> Iterator[Batch]:
             # The rows waiting as text, as one batch: before any record, so that every row is
             # staged in the read's order, and before the read ends.
-            nonlocal held
+            nonlocal held, size
             if held:
                 import pyarrow as pa
 
-                rows, held = pa.concat_tables(held), []
+                rows, held, size = pa.concat_tables(held), [], 0
                 yield Batch(stream=stream, rows=rows, extracted_at=datetime.now(timezone.utc), text=self.batch_text)
 
         fetched = self._fetched(container, files)
@@ -775,7 +778,8 @@ class FolderSource(BaseSource):
                                 count += piece.num_rows
                                 self._highest = _later(self._highest, blob.modified)
                                 held.append(text)
-                                if sum(t.num_rows for t in held) >= _BATCH_ROWS:
+                                size += text.nbytes
+                                if size >= _BATCH_BYTES:
                                     yield from gathered()
                                 continue
                             yield from gathered()

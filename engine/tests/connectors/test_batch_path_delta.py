@@ -10,12 +10,17 @@ from deltalake import DeltaTable
 from ferryman.connectors.delta_destination import _as_instant, _as_iso_time, _delta_type, _from_postgres, _value
 from ferryman.connectors.destinations.azure_blob import AzureBlobDestination
 from ferryman.connectors.folder_source import _column_text
+from ferryman.connectors.sources.azure_blob import AzureBlobSource
 from ferryman.connectors.sources.postgres import PostgresSource
 from ferryman.enums import DeleteStrategy, WriteMode
 from ferryman.errors import PipelineConfigError
 from ferryman.records import Batch
 from ferryman.worker.executor import _by_batches
+from tests.connectors.test_azure_blob import SAS, storage  # noqa: F401 (a fixture)
 from tests.connectors.test_batch_path import _CARRIED_AS_A_VALUE, _CARRIED_AS_TEXT, _TYPES, _make_types
+from tests.connectors.test_batch_path_from_parquet import _ON_RECORDS as _PARQUET_ON_RECORDS
+from tests.connectors.test_batch_path_from_parquet import _TYPES as _PARQUET_TYPES
+from tests.connectors.test_batch_path_from_parquet import _put, _with_nulls
 
 # A read from PostgreSQL reaches a Delta table two ways: as records, each value a Python object
 # the destination types (delta_destination._value), and as batches of the server's own text,
@@ -347,3 +352,99 @@ def test_a_parquet_files_text_is_read_as_its_record_is_typed(values, pg_type):
     as_records = pa.array([_value(v, kind) for v in values.to_pylist()], kind)
 
     assert repr(landed.to_pylist()) == repr(as_records.to_pylist())
+
+
+# A folder's Parquet files into a Delta table, whole: the source's own batches (its records among
+# them) against its records, type by type, as test_batch_path_from_parquet.py loads them into the
+# databases.
+_FILE_KEY = ["_file", "_file_row"]
+
+
+def _load_folder(lake, folder: str, into: str, batches: bool):
+    source = AzureBlobSource(read_options={"file_format": "parquet"})
+    source.connect({"account": "acct", "container": "data", "sas_token": SAS})
+    dest = _dest(lake)
+    ways = set()
+    try:
+        schema = source.discover(folder)
+        columns = dict(schema.columns)
+        changes = dest.prepare_staging_table(STAGING, into, schema, _FILE_KEY)
+        if batches and _by_batches(source, dest, None, None, folder, columns):
+            for rows in source.extract_batches(folder, list(columns)):
+                if isinstance(rows, Batch):
+                    ways.add("batches")
+                    dest.write_batch(STAGING, rows)
+                else:
+                    ways.add("records")
+                    dest.write_staging(STAGING, rows)
+        else:
+            ways.add("records")
+            dest.write_staging(STAGING, source.extract(folder, None))
+        result = dest.merge_to_final(
+            STAGING, into, _FILE_KEY, WriteMode.MERGE, DeleteStrategy.IGNORE, refill=changes.refill
+        )
+        return ways, result, None
+    except PipelineConfigError as exc:
+        return ways, None, str(exc)
+    except OverflowError as exc:
+        # A year Python has no date for fails a read by records, and the rows that go as records.
+        return ways, None, f"{type(exc).__name__}: {exc}"
+    finally:
+        dest.close()
+        source.close()
+
+
+def _held_of_files(lake, folder: str):
+    table = DeltaTable(lake.uri(folder), storage_options=lake.options).to_pyarrow_table()
+    table = table.drop_columns(["_extracted_at"])
+    table = table.take(pc.sort_indices(table, sort_keys=[(c, "ascending") for c in _FILE_KEY]))
+    return table.schema, repr(table.to_pylist())
+
+
+def _files_land_the_same(lake, folder: str):
+    _, by_records, refused = _load_folder(lake, folder, f"records/{folder}", False)
+    ways, by_batches, refused_too = _load_folder(lake, folder, f"batches/{folder}", True)
+
+    assert refused_too == refused
+    if refused is not None:
+        return False, ways
+    assert by_records.records_written == by_batches.records_written
+    assert _held_of_files(lake, f"batches/{folder}") == _held_of_files(lake, f"records/{folder}")
+    return True, ways
+
+
+@pytest.mark.parametrize("name", sorted(_PARQUET_TYPES))
+def test_each_type_of_a_parquet_file_lands_as_the_record_path_lands_it(lake, storage, name):  # noqa: F811
+    values = _PARQUET_TYPES[name]
+    _put(storage, f"{name}/part-0.parquet", pa.table({name: _with_nulls(values)}))
+    landed, ways = _files_land_the_same(lake, name)
+    outcomes = [landed]
+    if not landed:
+        for n in range(len(values)):
+            _put(storage, f"{name}_{n}/part-0.parquet", pa.table({name: values.slice(n, 1)}))
+            outcomes.append(_files_land_the_same(lake, f"{name}_{n}")[0])
+
+    if "batches" in ways:
+        assert any(outcomes)
+
+
+def test_parquet_files_loaded_by_records_are_matched_when_loaded_again_by_batches(lake, storage):  # noqa: F811
+    names = [
+        n for n in sorted(_PARQUET_TYPES) if "not_numbers" not in n and n != "wide" and n not in _PARQUET_ON_RECORDS
+    ]
+    size = max(len(_PARQUET_TYPES[n]) for n in names) + 1
+    table = pa.table(
+        {
+            n: pa.concat_arrays([_PARQUET_TYPES[n], pa.nulls(size - len(_PARQUET_TYPES[n]), _PARQUET_TYPES[n].type)])
+            for n in names
+        }
+    )
+    _put(storage, "every/part-0.parquet", table)
+    _, first, refused = _load_folder(lake, "every", "again/every", False)
+    assert refused is None and first.records_written == size
+
+    ways, again, refused = _load_folder(lake, "every", "again/every", True)
+
+    assert refused is None
+    assert (again.records_inserted, again.records_updated) == (0, 0)
+    assert "batches" in ways

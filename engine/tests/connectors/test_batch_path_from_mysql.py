@@ -472,7 +472,8 @@ def test_a_read_by_batches_is_in_utc_whatever_the_servers_zone(mysql_config):
     assert batch.rows.to_pylist() == [{"id": "1", "at": "2026-01-02 03:00:00", "local": "2026-01-02 08:00:00"}]
 
 
-def test_a_cancel_stops_a_read_by_batches(mysql_config, monkeypatch):
+@pytest.mark.parametrize("first_is_gone", [False, True])
+def test_a_cancel_stops_a_read_by_batches(mysql_config, first_is_gone):
     _my(
         mysql_config,
         ("CREATE TABLE things (id int PRIMARY KEY, name varchar(20))",),
@@ -483,7 +484,16 @@ def test_a_cancel_stops_a_read_by_batches(mysql_config, monkeypatch):
     try:
         import threading
 
-        threading.Timer(1.0, source.cancel).start()
+        def cancel():
+            if first_is_gone:
+                # The first connection idles while the second reads, and the server may close it.
+                _my(mysql_config, (f"KILL {int(source._thread_id)}",))
+            try:
+                source.cancel()
+            except Exception:
+                pass
+
+        threading.Timer(1.0, cancel).start()
         started = datetime.now(timezone.utc)
         try:
             read = list(source.extract_batches("slow", ["id", "name", "waited"]))

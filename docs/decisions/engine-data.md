@@ -1487,4 +1487,13 @@ The profile of 2026-12-10 found every pair still read in rows spending most of a
 
 Every destination table matched its source, row for row and value for value, before and after. MySQL is the published benchmark; Parquet files and the Delta table are read and written on Azurite by the profile script of 2026-12-10 (not in the repository), run unprofiled, with the benchmark's own check after it. The benchmark's table has no binary column, so bytes into SQL Server were compared for equality but not timed.
 
+**From the first review (2026-12-11):**
+
+- **A Parquet timestamp in seconds or milliseconds past what microseconds hold** was cast unchecked, as a nanosecond one must be to be cut, so it wrapped into a time that fits and landed as another moment (a `timestamp[ms]` of 18446744073709552 as `1970-01-01 00:00:00.000384`). Only a finer unit is cast unchecked now; a coarser one that overflows has no text, and its rows go as records, which refuse it as before.
+- **Parquet batches are gathered by the size of their text** (`_BATCH_BYTES`, 8 MB, as the database sources gather), where they were gathered to 100,000 rows whatever their width: rows with a 32 KiB text would have held gigabytes before the first write. The count was also summed again over everything held after each piece. A piece is still what one read of the file gives (`_PARQUET_BATCH_ROWS`), as on the record path, and is never split.
+- **A MySQL cancel ends the batch read's query first.** The first connection idles while the second reads; where the server has closed it (`wait_timeout`), `KILL QUERY` for it fails, and the kill of the reading connection after it was never sent.
+- **Parquet files into a Delta table had been tested only as text read by the Delta reader,** never folder to table (asked by the maintainer). Each Parquet type is now loaded by records and by batches into two Delta tables that must hold the same, and every type at once loaded by records and again by batches, which must write nothing. All passed as written.
+
+  Measured the same way, 1,000,000 rows of Parquet files into a Delta table on Azurite, before at `519e0e1` and after: a full load into an empty table 25.9 s to 7.7 s, a full load again 24.3 s to 7.0 s, an incremental first run 26.0 s to 7.8 s; every value matched; the most memory held 1,797 MB to 1,946 MB. Parquet files to PostgreSQL measured again with batches by size: reading and staging 6.8 s where it was 7.1 s.
+
 **Not run:** a real storage account, S3, Azure SQL or a server on another machine; tables that are wide or mostly text; more than 1,000,000 rows; a MySQL older than 8.4 or a MariaDB other than 11.4; SQL Server or MySQL into a Delta table by batches (no reader).

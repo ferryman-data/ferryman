@@ -546,8 +546,15 @@ def _source() -> AzureBlobSource:
     return source
 
 
-def test_batches_are_string_columns_gathered_across_files_in_the_reads_order(storage, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(folder_source, "_BATCH_ROWS", 5)
+@pytest.mark.parametrize("most, counts", [(8 << 20, [12]), (1, [2, 1] * 4)])
+def test_batches_are_string_columns_gathered_across_files_in_the_reads_order(
+    storage,  # noqa: F811
+    monkeypatch,
+    most,
+    counts,
+):
+    # Gathered by the size of their text, never by a count of rows: wide rows make small batches.
+    monkeypatch.setattr(folder_source, "_BATCH_BYTES", most)
     monkeypatch.setattr(folder_source, "_PARQUET_BATCH_ROWS", 2)
     for i in range(4):
         _put(
@@ -564,7 +571,7 @@ def test_batches_are_string_columns_gathered_across_files_in_the_reads_order(sto
 
     assert all(isinstance(batch, Batch) and batch.text == "postgres" for batch in batches)
     assert {str(kind) for batch in batches for kind in batch.rows.schema.types} == {"string"}
-    assert [batch.count for batch in batches] == [5, 6, 1]
+    assert [batch.count for batch in batches] == counts
     table = pa.concat_tables([batch.rows for batch in batches])
     assert table.column_names == columns
     assert table.column("n").to_pylist() == [str(i) for i in range(12)]
@@ -635,6 +642,9 @@ def test_a_column_is_written_as_a_postgresql_server_writes_it(values, pg_type, t
         (pa.array([1.5]), "numeric"),
         (pa.array(["a\x00"]), "text"),
         (pa.array([datetime(2024, 1, 1)], pa.timestamp("us", "Europe/Paris")), "timestamp with time zone"),
+        # A coarser unit past what microseconds hold would wrap into a time that fits.
+        (pa.array([18446744073709552], pa.timestamp("ms")), "timestamp without time zone"),
+        (pa.array([2**62], pa.timestamp("s", "UTC")), "timestamp with time zone"),
         (pa.array([Decimal("1E+3")], pa.decimal128(3, -3)), "numeric(3,-3)"),
     ],
 )
