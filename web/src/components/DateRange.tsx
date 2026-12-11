@@ -1,9 +1,10 @@
 import { CloseIcon } from './ActionIcons'
+import DateField from './DateField'
 import Tooltip from './Tooltip'
 
-// One end of the range: the browser's own date box, and beside it, while a day is picked, a
-// button that takes the day off again. A date box has no way to be emptied that it shows: only
-// the Delete key, or a Clear some browsers keep inside the calendar.
+// One end of the range: a date box (DateField), and beside it, while a day is picked, a button
+// that takes the day off again. A date box has no way to be emptied that it shows: only the
+// Delete key.
 function Day({
   word,
   value,
@@ -20,14 +21,7 @@ function Day({
   return (
     <div className="pager-filter">
       <span>{word}</span>
-      <input
-        type="date"
-        aria-label={`${word} this day`}
-        value={value}
-        min={min}
-        max={max}
-        onChange={(e) => onChange(e.target.value)}
-      />
+      <DateField aria-label={`${word} this day`} value={value} min={min} max={max} onValue={onChange} />
       {value && (
         <Tooltip text="Clear">
           <button
