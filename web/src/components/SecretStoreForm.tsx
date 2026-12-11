@@ -110,7 +110,7 @@ export default function SecretStoreForm({ existing, onDone }: Props) {
     >
       {error && <ErrorText>{error}</ErrorText>}
       {!editable && <p className="muted small">You can see this secret store but not change it.</p>}
-      <div className="field">
+      <div className="field wide">
         <span className="field-name">Type</span>
         <span>{STORE_TYPE_NAMES[type]}</span>
       </div>
