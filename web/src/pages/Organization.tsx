@@ -84,7 +84,9 @@ function OrganizationName() {
       >
         {error && <ErrorText>{error}</ErrorText>}
         <label>
-          Name<span aria-hidden="true"> *</span>
+          <span>
+            Name<span aria-hidden="true"> *</span>
+          </span>
           <input value={name} maxLength={255} required onChange={(e) => setNameEdit(e.target.value)} />
         </label>
         <div className="actions">
