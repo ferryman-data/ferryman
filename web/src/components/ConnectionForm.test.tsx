@@ -1324,6 +1324,18 @@ describe('ConnectionForm, a secret read from a secret store', () => {
     })
   })
 
+  it('forgets the secret named in a store when another connector is picked', async () => {
+    offer()
+    const two = [...catalog, { ...catalog[0], name: 'other', display_name: 'Other' }]
+    pick(two, 'postgres')
+    fireEvent.click(await screen.findByRole('radio', { name: 'From a secret store' }))
+    fireEvent.change(screen.getByLabelText(/^Secret name/), { target: { value: 'db-pass' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Change' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Other' }))
+    expect(await screen.findByRole('radio', { name: 'Entered here' })).toBeChecked()
+    expect(screen.queryByLabelText(/^Secret name/)).not.toBeInTheDocument()
+  })
+
   it('shows where a saved secret is read from, and keeps it through another change', async () => {
     // The user may not name a secret in this store: it is still shown, and kept.
     const update = vi

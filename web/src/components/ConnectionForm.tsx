@@ -273,10 +273,13 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
     setRole(r)
     setConnector('')
     setConfig({})
+    setFromStoreEdit({})
   }
   const pickConnector = (c: string) => {
     setConnector(c)
     setConfig(defaultsFor(forRole.find((x) => x.name === c)))
+    // As the settings: a secret named in a store was named for the connector before.
+    setFromStoreEdit({})
     // The limit's field was unmounted with the picker open, and comes back holding only what was
     // read: text the browser couldn't read went with it.
     setRunLimitUnread(false)
