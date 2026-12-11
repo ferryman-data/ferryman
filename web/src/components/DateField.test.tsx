@@ -98,6 +98,30 @@ describe('DateField', () => {
     expect(month()).toBe('October 2026')
   })
 
+  it('stays inside the window beside its right edge, and no taller than the room under the box', () => {
+    render(<Field start="2026-12-03" />)
+    const at = {
+      left: window.innerWidth - 100,
+      right: window.innerWidth - 10,
+      top: 40,
+      bottom: 68,
+      width: 90,
+    }
+    vi.spyOn(box(), 'getBoundingClientRect').mockReturnValue({
+      ...at,
+      height: 28,
+      x: at.left,
+      y: 40,
+    } as DOMRect)
+    vi.stubGlobal('innerHeight', 200)
+    open()
+    const pop = document.querySelector<HTMLElement>('.date-pop')!
+    // The calendar is 234px wide whatever the box's width; the room under the box is 120px.
+    expect(pop.style.left).toBe(`${window.innerWidth - 8 - 234}px`)
+    expect(pop.style.maxHeight).toBe('120px')
+    vi.unstubAllGlobals()
+  })
+
   it('closes on Escape, keeping the value, and when the box loses the focus', () => {
     render(<Field start="2026-12-03" />)
     open()

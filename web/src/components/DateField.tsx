@@ -13,6 +13,10 @@ const MONTH = new Intl.DateTimeFormat('en-US', { month: 'long', year: 'numeric' 
 const two = (n: number) => String(n).padStart(2, '0')
 const dayOf = (year: number, month: number, day: number) => `${year}-${two(month + 1)}-${two(day)}`
 const A_DAY = /^(\d{4})-(\d{2})-(\d{2})$/
+// The calendar's width as `.date-pop` lays it out (seven `--h-md` days, their gaps, the tray's and
+// the card's padding, the border), and its height with six weeks: what keeps it in the window.
+const POP_WIDTH = 234
+const POP_HEIGHT = 262
 
 // The month a day is in, as [year, month from 0]; none for text that is no day.
 function monthOf(day: string | undefined): [number, number] | null {
@@ -54,7 +58,7 @@ export default function DateField({
   const [shown, setShown] = useState<[number, number] | null>(null)
   const open = shown !== null
   const dismiss = useCallback(() => setShown(null), [])
-  const style = useAnchoredList(open, box, pop, 8, dismiss, 320)
+  const style = useAnchoredList(open, box, pop, 8, dismiss, POP_HEIGHT, POP_WIDTH)
   useLeave(open, pop)
 
   const now = today()
@@ -110,7 +114,7 @@ export default function DateField({
             ref={pop}
             className="date-pop"
             aria-hidden="true"
-            style={{ left: style.left, top: style.top, bottom: style.bottom }}
+            style={{ left: style.left, top: style.top, bottom: style.bottom, maxHeight: style.maxHeight }}
           >
             <div className="date-head">
               <button

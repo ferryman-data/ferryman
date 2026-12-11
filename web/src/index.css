@@ -6031,6 +6031,9 @@ input[type='date']::-webkit-calendar-picker-indicator {
   gap: var(--space-2);
   box-sizing: border-box;
   padding: var(--space-2);
+  /* In a window too short for it, it scrolls inside the height the window leaves. */
+  overflow-y: auto;
+  scrollbar-width: none;
   border: 1px solid var(--border-container);
   border-radius: var(--radius-lg);
   background: var(--surface);
@@ -6038,6 +6041,7 @@ input[type='date']::-webkit-calendar-picker-indicator {
   animation: list-in var(--dur-fast) var(--ease);
 }
 .date-head {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -6080,6 +6084,7 @@ input[type='date']::-webkit-calendar-picker-indicator {
 }
 /* The month: a tray of days, seven to a row under the weekdays' names. */
 .date-grid {
+  flex: none;
   display: grid;
   grid-template-columns: repeat(7, var(--h-md));
   gap: calc(var(--space-1) / 2);
