@@ -1,5 +1,35 @@
 # Changelog
 
+## [0.66.0](https://github.com/ferryman-data/ferryman/compare/v0.65.0...v0.66.0) (2026-12-11)
+
+
+### ⚠ BREAKING CHANGES
+
+* migration 0061 adds the schema_change_events table and copies in the schema changes of the runs still kept. Run `alembic upgrade head` before starting the new version.
+
+### Features
+
+* a window and a chart of runs on Overview, and 15 rows a page ([176a48e](https://github.com/ferryman-data/ferryman/commit/176a48eec91fba8bb888300e1c631c64e08f68c1)), closes [#638](https://github.com/ferryman-data/ferryman/issues/638)
+* keep a table's schema changes after their runs are deleted ([fb0a307](https://github.com/ferryman-data/ferryman/commit/fb0a30723367041b1ac9cad9f4c8cd8101e05014))
+* **web:** filter runs by a range of days, and pipelines by source and destination ([7cd12ad](https://github.com/ferryman-data/ferryman/commit/7cd12ad5c40eea07b32c398572c0999b16a9bb3b)), closes [#639](https://github.com/ferryman-data/ferryman/issues/639)
+* **web:** show a table's schema changes on the Catalog ([8ba4332](https://github.com/ferryman-data/ferryman/commit/8ba43322c5b5e6edf9fc011db270f3e4b1f85a0f))
+
+
+### Bug fixes
+
+* give a Delta merge only the rows it writes, so a large full load no longer runs out of memory ([6de525e](https://github.com/ferryman-data/ferryman/commit/6de525ea4c7a2bd96d6149c71c5949b94c2b09b5))
+* keep a float on records where SQL Server can't write its every digit, and ask for no page after a cancel ([a9b842f](https://github.com/ferryman-data/ferryman/commit/a9b842f3955c5e3be19dda536f6a9cb0cf6a1901))
+* merge into a Delta table that holds one key twice ([2207df5](https://github.com/ferryman-data/ferryman/commit/2207df5b756ee2b3cea08ec9a4f81da0e3c92ef5))
+* size a SQL Server bulk copy by copies of that size, and send a write's last few rows with the copy before them ([088eed3](https://github.com/ferryman-data/ferryman/commit/088eed3c5046570165e2f9006e0e3c2b5fac6426))
+* write the bytes inside a PostgreSQL bytea[] to Delta, never their addresses in memory ([5fcba48](https://github.com/ferryman-data/ferryman/commit/5fcba480ed4b0a018416b49a71bc2b3e8aba832a))
+* write the bytes inside a PostgreSQL bytea[] to SQL Server, never their addresses in memory ([229f96e](https://github.com/ferryman-data/ferryman/commit/229f96ed5de4c9eac43ec091830b9fcb0c8727a5))
+
+
+### Performance
+
+* hand SQL Server's rows over by batches, as the server's own text of each value ([c70b817](https://github.com/ferryman-data/ferryman/commit/c70b817765bc076f0620c25f55c28f097226d906))
+* read PostgreSQL's rows into SQL Server by batches ([1e81eef](https://github.com/ferryman-data/ferryman/commit/1e81eef074fe6d4545b5ac22e01e47ba162d6c42))
+
 ## [0.65.0](https://github.com/ferryman-data/ferryman/compare/v0.64.1...v0.65.0) (2026-12-08)
 
 
