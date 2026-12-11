@@ -213,6 +213,14 @@ def test_a_name_is_the_organizations_to_give_once(admin):
     _made(admin)
     r = _store(admin)
     assert (r.status_code, r.json()["detail"]) == (409, "A secret store with that name already exists")
+    # A rename too, whatever else the edit looks up before it is written.
+    credential = _credential(admin)
+    other = _made(admin, name="Other", sign_in="credential", cloud_credential_id=credential["id"])
+    taken = _made(admin, name="Taken")["name"]
+    for edit in ({"name": taken}, {"name": taken, "access_teams": None, "allowed_names": ["a-*"]}):
+        r = admin.patch(f"/secret-stores/{other['id']}", json=edit)
+        assert (r.status_code, r.json()["detail"]) == (409, "A secret store with that name already exists"), edit
+    assert admin.get(f"/secret-stores/{other['id']}").json()["name"] == "Other"
 
 
 def test_an_edit_changes_what_it_names(admin, api_engine):

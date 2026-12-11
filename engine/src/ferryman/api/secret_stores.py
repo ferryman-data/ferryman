@@ -138,8 +138,6 @@ def update_store(db: Session, actor: Principal, store_id: uuid.UUID, body: Secre
     # Locked: a connection's save reads the names it gives out under the same lock.
     row = _store(db, actor.tenant_id, store_id, lock=True)
     patch = body.model_dump(exclude_unset=True)
-    if patch.get("name") is not None:
-        row.name = patch["name"]
     sign_in = patch.get("sign_in") or row.sign_in
     if "cloud_credential_id" in patch and patch.get("sign_in") is None:
         raise HTTPException(status_code=400, detail="Send sign_in with cloud_credential_id")
@@ -157,10 +155,15 @@ def update_store(db: Session, actor: Principal, store_id: uuid.UUID, body: Secre
     # a use of the credential, as giving it is. A rename and the store's own teams are not.
     changed = (credential_id, settings, allowed_names) != (row.cloud_credential_id, row.settings, row.allowed_names)
     credential = _credential(db, actor, row.type, sign_in, credential_id, changed=changed)
-    row.settings, row.allowed_names, row.sign_in = settings, allowed_names, sign_in
-    row.cloud_credential_id = credential.id if credential else None
+    access_teams = row.access_teams
     if "access_teams" in patch:
-        row.access_teams = check_access_teams(db, actor.tenant_id, patch["access_teams"], row.access_teams)
+        access_teams = check_access_teams(db, actor.tenant_id, patch["access_teams"], row.access_teams)
+    # Written only now, every lookup done: one of them would flush a name already taken, and the
+    # constraint's refusal would not be the 409 the commit below answers with.
+    if patch.get("name") is not None:
+        row.name = patch["name"]
+    row.settings, row.allowed_names, row.sign_in, row.access_teams = settings, allowed_names, sign_in, access_teams
+    row.cloud_credential_id = credential.id if credential else None
     _commit_unique(db)
     return _serialize(db, row)
 
