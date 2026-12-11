@@ -550,3 +550,94 @@ def test_the_highest_cursor_is_the_first_of_those_that_compare_alike():
         )
         > later
     )
+
+
+_NARROWER_KEYS = [
+    ("datetime2(7)", "'2024-02-29 12:00:00.9999995'", {"azuresql": "datetime2(6)", "postgres": "timestamp(6)"}),
+    ("datetime2(7)", "'2024-02-29 12:00:00.9999995'", {"azuresql": "datetime2(3)", "postgres": "timestamp(3)"}),
+    ("time(7)", "'23:59:59.9999995'", {"azuresql": "time(6)", "postgres": "time(6)"}),
+    ("time(7)", "'23:59:58.9999995'", {"azuresql": "time(3)", "postgres": "time(3)"}),
+    (
+        "datetimeoffset(7)",
+        "'2024-02-29 12:00:00.9999995 +05:30'",
+        {"azuresql": "datetimeoffset(6)", "postgres": "timestamptz(6)"},
+    ),
+    (
+        "datetimeoffset(7)",
+        "'2024-02-29 12:00:00.9999995 +05:30'",
+        {"azuresql": "datetimeoffset(3)", "postgres": "timestamptz(3)"},
+    ),
+]
+
+
+@pytest.mark.parametrize("into", ["postgres", "azuresql"])
+@pytest.mark.parametrize("kind, value, held", _NARROWER_KEYS)
+def test_a_seven_digit_key_matches_the_row_records_put_under_a_narrower_key(
+    session, tenant, places, into, kind, value, held
+):
+    # The table was there first, its key holding fewer digits than the source's: both ways must
+    # make the same key of the seventh digit, or the reload inserts a second row.
+    pg_config, mssql_config, made = places
+    _ms(mssql_config, f"CREATE TABLE {made['src']}.things (id {kind} NOT NULL PRIMARY KEY, n int)")
+    _ms(mssql_config, f"INSERT INTO {made['src']}.things (id, n) SELECT {value}, 1")
+    if into == "postgres":
+        _pg(pg_config, f"CREATE TABLE {made['by_batches']}.things (id {held[into]} NOT NULL PRIMARY KEY, n int)")
+    else:
+        _ms(mssql_config, f"CREATE TABLE {made['by_batches']}.things (id {held[into]} NOT NULL PRIMARY KEY, n int)")
+    pipeline = _pipeline(session, tenant, places, into, "by_batches", "things")
+    first, ways = _run(session, pipeline, RecordsOnly)
+    assert ways == {"records"} and first.status == RunStatus.SUCCEEDED, first.error_message
+    again, ways = _run(session, pipeline)
+
+    assert again.status == RunStatus.SUCCEEDED, again.error_message
+    assert ways == {"batches"}
+    assert (first.records_written, again.records_written) == (1, 0)
+    count = f"SELECT COUNT(*) FROM {made['by_batches']}.things"
+    rows = _pg(pg_config, count) if into == "postgres" else _ms(mssql_config, count)
+    assert rows[0][0] == 1
+
+
+def test_a_float_goes_by_batches_only_where_the_server_writes_its_every_digit(places, monkeypatch):
+    _, mssql_config, made = places
+    _ms(mssql_config, f"CREATE TABLE {made['src']}.things (id int PRIMARY KEY, f float, r real, name nvarchar(20))")
+    source = AzureSqlSource()
+    source.connect({**mssql_config, "schema": made["src"]})
+    try:
+        assert source.hands_over("things", ["id", "f", "r"])
+        # A server before 2016 takes style 3 for the default, six digits.
+        monkeypatch.setattr(
+            "ferryman.connectors.sources.azure_sql._FLOAT_PROBE", "SELECT CONVERT(varchar(30), CONVERT(float, 0.1))"
+        )
+        assert not source.hands_over("things", ["id", "f"])
+        assert not source.hands_over("things", ["id", "r"])
+        assert source.hands_over("things", ["id", "name"])
+        monkeypatch.setattr("ferryman.connectors.sources.azure_sql._FLOAT_PROBE", "SELECT CONVERT(float, 'x', 3)")
+        assert not source.hands_over("things", ["id", "f"])
+    finally:
+        source.close()
+
+
+def test_no_page_is_asked_for_after_a_cancel(places, monkeypatch):
+    # A cancel that comes while a page is gathered finds its statement closed, and the executor
+    # looks only once a batch: the read stops itself before the next page.
+    _, mssql_config, made = places
+    _ms(mssql_config, f"CREATE TABLE {made['src']}.things (id int PRIMARY KEY, name nvarchar(20))")
+    _ms(
+        mssql_config,
+        f"INSERT INTO {made['src']}.things SELECT TOP (25) ROW_NUMBER() OVER (ORDER BY (SELECT 1)), N'row' "
+        "FROM sys.all_objects",
+    )
+    monkeypatch.setattr("ferryman.connectors.sources.azure_sql._BATCH_BYTES", 1)
+    source = AzureSqlSource()
+    source.connect({**mssql_config, "schema": made["src"], "page_size": 4})
+    try:
+        batches = source.extract_batches("things", ["id", "name"])
+        assert next(batches).count == 4
+        source.cancel()
+        with pytest.raises(RuntimeError, match="The read was canceled"):
+            next(batches)
+        source.close()
+        source.connect({**mssql_config, "schema": made["src"], "page_size": 4})
+        assert sum(batch.count for batch in source.extract_batches("things", ["id", "name"])) == 25
+    finally:
+        source.close()

@@ -40,6 +40,8 @@ _MAX_PAGE_SIZE = 1_000_000
 _BATCH_BYTES = 8 * 1024 * 1024
 # How many rows of a read in one query are fetched at once for a batch.
 _BATCH_FETCH_SIZE = 10_000
+_FLOAT_PROBE = "SELECT CONVERT(varchar(30), CONVERT(float, 0.1), 3)"
+_FLOAT_PROBE_TEXT = "1.0000000000000001e-001"
 
 
 def _sqlserver_to_pg_type(data_type, char_len, precision, scale, dt_precision=None) -> str:
@@ -506,6 +508,7 @@ class AzureSqlSource(BaseSource):
         self._version: int | None = None
         self._full_snapshot = False
         self._highest: Any = None
+        self._canceled = False
 
     def connect(self, config: dict) -> None:
         # Not pinned to the checked address, unlike Postgres: Azure SQL's gateway routes a login by
@@ -517,6 +520,7 @@ class AzureSqlSource(BaseSource):
         self._named_schema = config.get("schema")
         self._page_size = config.get("page_size", _DEFAULT_PAGE_SIZE)
         self._conn = open_connection(config, self.cloud_token)
+        self._canceled = False
 
     def access_checks(self) -> list[AccessCheck]:
         cur = self._cursor()
@@ -635,7 +639,24 @@ class AzureSqlSource(BaseSource):
     def hands_over(self, stream: str, columns: list[str]) -> bool:
         schema_name, table = self._locate(stream)
         types = dict(_read_columns(self._describe(schema_name, table)))
-        return all(c in types and _as_text(c, types[c]) is not None for c in columns)
+        if not all(c in types and _as_text(c, types[c]) is not None for c in columns):
+            return False
+        floats = any((_plain(types[c]) or "").lower() in ("float", "real") for c in columns)
+        return not floats or self._writes_a_floats_every_digit()
+
+    def _writes_a_floats_every_digit(self) -> bool:
+        # Style 3 is a float's 17 digits only from SQL Server 2016: asked of the server itself,
+        # since Azure SQL's version number is an older one. Any other answer keeps records.
+        import pyodbc
+
+        cur = self._cursor()
+        try:
+            cur.execute(_FLOAT_PROBE)
+            return cur.fetchone()[0] == _FLOAT_PROBE_TEXT
+        except pyodbc.Error:
+            return False
+        finally:
+            cur.close()
 
     def carried_as_text(self, stream: str, columns: list[str]) -> set[str]:
         schema_name, table = self._locate(stream)
@@ -710,7 +731,10 @@ class AzureSqlSource(BaseSource):
             where, where_params = page_filter(last)
             query = _build_page_query(schema_name, table, order, where, select=select)
             # Each page fetched whole and its statement closed before it is handed on, as
-            # _extract_pages does.
+            # _extract_pages does. A cancel between two pages finds no statement to stop, and
+            # the executor looks only once a batch: no page is asked for after it.
+            if self._canceled:
+                raise RuntimeError("The read was canceled")
             cur = self._cursor()
             try:
                 cur.execute(query, self._page_size, *where_params)
@@ -1227,6 +1251,7 @@ class AzureSqlSource(BaseSource):
     def cancel(self) -> None:
         # pyodbc's Cursor.cancel is SQLCancel, made to be called from another thread while
         # the statement runs there; the blocked fetch then raises.
+        self._canceled = True
         cur = self._last_cursor
         if cur is not None:
             cur.cancel()
