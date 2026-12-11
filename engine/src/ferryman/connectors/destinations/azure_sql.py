@@ -47,6 +47,15 @@ from ferryman.connectors.base import (
 )
 from ferryman.connectors.column_type import parse
 from ferryman.connectors.endpoints import check_endpoint
+from ferryman.connectors.server_text import PG_BYTES as _PG_BYTES
+from ferryman.connectors.server_text import PG_DATE as _PG_DATE
+from ferryman.connectors.server_text import PG_DATETIME as _PG_DATETIME
+from ferryman.connectors.server_text import PG_DECIMAL as _PG_DECIMAL
+from ferryman.connectors.server_text import PG_FLOAT as _PG_FLOAT
+from ferryman.connectors.server_text import PG_TIME as _PG_TIME
+from ferryman.connectors.server_text import PG_UUID as _PG_UUID
+from ferryman.connectors.server_text import PG_WHOLE as _PG_WHOLE
+from ferryman.connectors.server_text import in_form as _in_form
 from ferryman.connectors.sqlserver import (
     GuardedCursor,
     _qi,
@@ -597,30 +606,8 @@ def _staged(name: str, staging_type: str, final_type: str | None, digits: int) -
     )
 
 
-# The forms a PostgreSQL server writes a value in (COPY's text, under DateStyle ISO), each read by
-# Arrow only once the whole column is in its form: Arrow's own parsers take more (0x10 as a whole
-# number, 1e2 as a decimal), and a value psycopg2 hands on as text (an infinite date, a year past
-# 9999, a NaN) is in none of them, so it is refused here as its record is.
-_PG_WHOLE = r"^-?\d+$"
-_PG_DECIMAL = r"^-?\d+(\.\d+)?$"
-_PG_FLOAT = r"^-?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$"
-_PG_DATE = r"^\d{4}-\d\d-\d\d$"
-_PG_CLOCK = r"\d\d:\d\d:\d\d(\.\d{1,6})?"
-_PG_TIME = f"^{_PG_CLOCK}$"
-_PG_DATETIME = rf"^\d{{4}}-\d\d-\d\d {_PG_CLOCK}$"
-_PG_UUID = r"^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$"
-# Bytes under bytea_output hex, which the source selects them in whatever its session's is.
-_PG_BYTES = r"^\\x([0-9a-fA-F]{2})*$"
 # A character outside the BMP: two UTF-16 units, where Arrow counts one character.
 _ASTRAL = r"[\x{10000}-\x{10FFFF}]"
-
-
-def _in_form(column: Any, form: str) -> Any:
-    import pyarrow.compute as pc
-
-    if not pc.all(pc.match_substring_regex(column, form), min_count=0).as_py():
-        raise ValueError
-    return column
 
 
 def _text_as_text(units: int | None) -> Callable[[Any], Any]:
