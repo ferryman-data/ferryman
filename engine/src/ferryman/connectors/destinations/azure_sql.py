@@ -811,6 +811,19 @@ def _ms_as_time_text(digits: int) -> Callable[[Any], Any]:
     return read
 
 
+def _my_as_instant(digits: int) -> Callable[[Any], Any]:
+    # A MySQL TIMESTAMP, which the source's session writes in UTC with no offset: said to be at
+    # +00, as its record is, then as PostgreSQL's.
+    read = _text_as_instant(digits)
+
+    def said(column: Any) -> Any:
+        import pyarrow.compute as pc
+
+        return read(pc.binary_join_element_wise(column, "+00", ""))
+
+    return said
+
+
 def _from_text(source: str, staged: _Staged, staging_type: str, final_type: str, digits: int) -> _Staged:
     # `staged` with how each source's text fills it (`reads`), for a source column of this type:
     # only where the column then holds what `staged.convert` makes of the value that source's
@@ -819,6 +832,8 @@ def _from_text(source: str, staged: _Staged, staging_type: str, final_type: str,
     base, final = _base(staging_type), _base(final_type)
     postgres: Callable[[Any], Any] | None = None
     sqlserver: Callable[[Any], Any] | None = None
+    # A MySQL server writes each of these as PostgreSQL does, but for the two set after them.
+    mysql: Callable[[Any], Any] | None = None
     if staged.text:
         staged.plain = final in _TEXT
         if t.kind("text", "character varying", "character", "bpchar") and staged.plain:
@@ -826,6 +841,7 @@ def _from_text(source: str, staged: _Staged, staging_type: str, final_type: str,
         elif t.timestamp and t.zoned and final == "datetimeoffset":
             postgres = _text_as_instant(digits)
             sqlserver = _ms_as_moment_text(digits, _MS_INSTANT)
+            mysql = _my_as_instant(digits)
         elif t.timestamp and not t.zoned and final == "datetime2":
             sqlserver = _ms_as_moment_text(digits, _MS_DATETIME)
         elif t.time and not t.zoned and final == "time":
@@ -859,9 +875,15 @@ def _from_text(source: str, staged: _Staged, staging_type: str, final_type: str,
     elif t.named("bytea") and base == "varbinary":
         longest = _length(staging_type)
         postgres = _hex_as_binary(_PG_BYTES, 2, longest)
-        sqlserver = _hex_as_binary(_MS_BYTES, 0, longest)
+        sqlserver = mysql = _hex_as_binary(_MS_BYTES, 0, longest)
+    if mysql is None and not (t.timestamp and t.zoned) and not t.named("bytea"):
+        mysql = postgres
     staged.source = source
-    staged.reads = {text: read for text, read in (("postgres", postgres), ("sqlserver", sqlserver)) if read is not None}
+    staged.reads = {
+        text: read
+        for text, read in (("postgres", postgres), ("sqlserver", sqlserver), ("mysql", mysql))
+        if read is not None
+    }
     return staged
 
 
@@ -1709,7 +1731,7 @@ class AzureSqlDestination(WarehouseDestination):
             self._unstage(staging_table, stage, before)
             raise
 
-    reads_text = frozenset({"postgres", "sqlserver"})
+    reads_text = frozenset({"postgres", "sqlserver", "mysql"})
 
     def _of_type(self, source_type: str) -> list[_Staged]:
         # The staging columns this instance made for source columns of this type: none before
