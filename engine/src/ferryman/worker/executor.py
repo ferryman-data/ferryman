@@ -54,7 +54,7 @@ from ferryman.errors import PipelineConfigError
 from ferryman.latest import latest
 from ferryman.logs import bind_log_context, log_context
 from ferryman.ops import Progress
-from ferryman.records import Record
+from ferryman.records import Batch, Record
 from ferryman.run_limits import let_go
 from ferryman.secrets import EnvSecretResolver, SecretResolver, resolve_connection
 from ferryman.slots import unused_slots
@@ -146,7 +146,9 @@ def _by_batches(source, destination, read: Read | None, seen: SeenKeys | None, s
     text = source.batch_text
     if not isinstance(text, str) or text not in destination.reads_text or seen is not None:
         return False
-    if read is not None and not (isinstance(read, IncrementalRead) and not read.row_limit and not read.parts):
+    if read is not None and not (isinstance(read, IncrementalRead) and not read.row_limit):
+        return False
+    if isinstance(read, IncrementalRead) and read.parts and not source.parts_by_batches:
         return False
     if not source.hands_over(stream, list(columns)):
         return False
@@ -652,7 +654,7 @@ class RunExecutor:
         run_id, token, heartbeat = work.run_id, work.token, work.heartbeat
         cursor_column = work.cursor_column
         if _by_batches(source, destination, read, seen, pipeline.stream, work.columns):
-            rows = self._stage_batches(work, pipeline)
+            rows = self._stage_batches(work, pipeline, kept)
             return rows, (source.highest_cursor() if cursor_column is not None else None)
         records_extracted = 0
         batch: list[Record] = []
@@ -701,22 +703,29 @@ class RunExecutor:
         finally:
             work.stage_seconds += time_module.monotonic() - began
 
-    def _stage_batches(self, work: _Work, pipeline: Pipeline) -> int:
+    def _stage_batches(self, work: _Work, pipeline: Pipeline, kept: set[str] | None) -> int:
         # A read handed over as batches of the source's own text (_by_batches): how many rows.
         # The claim and a stop are looked at once a batch, which a source that reads this way
-        # hands over as fast as its server writes rows.
+        # hands over as fast as its server writes rows. Rows the source has no text for come
+        # among the batches as records, and are staged as records are.
         rows = 0
         read = work.read if isinstance(work.read, IncrementalRead) else None
         for batch in work.source.extract_batches(pipeline.stream, list(work.columns), read):
             if work.heartbeat is not None and work.heartbeat.lost:
                 raise ClaimLost(work.run_id)
             self._stop_if_shutting_down()
-            began = time_module.monotonic()
-            try:
-                work.destination.write_batch(work.staging_table, batch)
-            finally:
-                work.stage_seconds += time_module.monotonic() - began
-            rows += batch.count
+            if isinstance(batch, Batch):
+                began = time_module.monotonic()
+                try:
+                    work.destination.write_batch(work.staging_table, batch)
+                finally:
+                    work.stage_seconds += time_module.monotonic() - began
+                rows += batch.count
+            else:
+                if kept is not None:
+                    batch = [dataclasses.replace(r, data={k: v for k, v in r.data.items() if k in kept}) for r in batch]
+                self._write_staging(work, batch)
+                rows += len(batch)
             self._set_run(work.run_id, work.token, records_extracted=rows)
         return rows
 

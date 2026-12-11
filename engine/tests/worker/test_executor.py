@@ -2993,6 +2993,7 @@ def _batch(*ids):
 def _batch_connectors(batches):
     src = _make_fake_source()
     src.batch_text = "postgres"
+    src.parts_by_batches = False
     src.extract_batches.return_value = iter(batches)
     dst = fake_destination(written=WriteResult(records_written=3, records_skipped=0))
     dst.reads_text = frozenset({"postgres"})
@@ -3011,6 +3012,26 @@ def test_a_full_read_goes_by_batches_when_the_destination_reads_the_sources_text
     dst.write_staging.assert_not_called()
     assert [c.args[1].count for c in dst.write_batch.call_args_list] == [2, 1]
     assert {c.args[0] for c in dst.write_batch.call_args_list} == {staging_table_name(run.pipeline_id)}
+
+
+def test_records_among_the_batches_are_staged_as_records_in_the_reads_order(session, tenant, mocker):
+    # Rows a source has no text for (a folder's file of another type) come as records between
+    # its batches: each is staged its own way, in the order given, and every row is counted.
+    at = datetime.now(timezone.utc)
+    records = [
+        Record("users", {"id": 3, "name": "c", "not_copied": 1}, at),
+        Record("users", {"id": 4, "name": "d"}, at),
+    ]
+    src, dst = _batch_connectors([_batch(1, 2), records, _batch(5)])
+    staged: list = []
+    dst.write_batch.side_effect = lambda table, batch: staged.append(batch.rows.column("id").to_pylist())
+    dst.write_staging.side_effect = lambda table, rows: staged.append([r.data for r in rows])
+    run, _ = _run_to_success(session, tenant, mocker, src, dst)
+
+    assert run.status == RunStatus.SUCCEEDED, run.error_message
+    assert run.records_extracted == 5
+    assert staged == [["1", "2"], [{"id": 3, "name": "c", "not_copied": 1}, {"id": 4, "name": "d"}], ["5"]]
+    src.extract.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -3040,6 +3061,10 @@ def test_a_read_that_stops_early_follows_changes_or_checks_a_key_stays_on_record
     assert not _by_batches(src, dst, dataclasses.replace(following, parts=True), None, "users", types)
     assert not _by_batches(src, dst, ChangeRead(slot="s", key_columns=["id"]), None, "users", types)
     assert not _by_batches(src, dst, None, MagicMock(), "users", types)
+    # A source whose early end falls between its batches (a folder's files) reads in parts by them.
+    src.parts_by_batches = True
+    assert _by_batches(src, dst, dataclasses.replace(following, parts=True), None, "users", types)
+    assert not _by_batches(src, dst, dataclasses.replace(following, parts=True, row_limit=10), None, "users", types)
 
 
 def test_a_read_stays_on_records_when_the_source_cant_hand_a_column_over():
