@@ -509,6 +509,33 @@ def test_a_cancel_stops_a_read_by_batches(mysql_config, first_is_gone):
     assert read is None or read[0].rows.column("waited").to_pylist() == ["1"]
 
 
+def test_a_cancel_while_the_batch_connection_opens_starts_no_query(mysql_config, mocker):
+    _my(
+        mysql_config,
+        ("CREATE TABLE things (id int PRIMARY KEY, name varchar(20))",),
+        ("INSERT INTO things VALUES (1, 'a')",),
+        ("CREATE VIEW slow AS SELECT id, name, SLEEP(30) AS waited FROM things",),
+    )
+    source = _source(mysql_config)
+    opening = source._text_connection
+
+    def canceled_meanwhile():
+        # The cancel ends before the connection has a thread id to name.
+        source.cancel()
+        return opening()
+
+    mocker.patch.object(source, "_text_connection", side_effect=canceled_meanwhile)
+    try:
+        started = datetime.now(timezone.utc)
+        with pytest.raises(RuntimeError, match="canceled"):
+            list(source.extract_batches("slow", ["id", "name", "waited"]))
+        took = (datetime.now(timezone.utc) - started).total_seconds()
+    finally:
+        source.close()
+
+    assert took < 20
+
+
 def _column(data_type: str, column_type: str | None = None) -> _Column:
     return _Column("c", data_type, column_type or data_type, None, None, None, True)
 

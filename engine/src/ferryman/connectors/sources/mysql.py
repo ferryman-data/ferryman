@@ -753,6 +753,9 @@ class MySqlSource(BaseSource):
         cur = self._text_connection().cursor(pymysql.cursors.SSCursor)
         try:
             try:
+                # A cancel that came while the connection was opening had no thread of it to end.
+                if self._canceled.is_set():
+                    raise RuntimeError("The read was canceled")
                 cur.execute(query, params or None)
                 convert = None
                 if followed is not None:
