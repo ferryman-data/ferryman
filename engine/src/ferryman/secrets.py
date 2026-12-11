@@ -5,7 +5,7 @@ from typing import Protocol
 
 from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 
-from ferryman import cloud
+from ferryman import cloud, secret_stores
 from ferryman.connectors.registry import get_registry
 from ferryman.connectors.validation import settings_for
 from ferryman.db.models.cloud_credential import CloudCredential
@@ -137,13 +137,27 @@ def secret_fields(config_schema) -> set[str]:
     }
 
 
-def resolve_config(config: dict, resolver: SecretResolver, *, config_schema, tenant_id: uuid.UUID) -> dict:
+def resolve_config(
+    config: dict,
+    resolver: SecretResolver,
+    *,
+    config_schema,
+    tenant_id: uuid.UUID,
+    stores: secret_stores.Reader | None = None,
+) -> dict:
     # Only x-secret fields are resolved. A ref resolved into any other field (host, user)
-    # comes back as plaintext in driver errors, which the API and run history return.
+    # comes back as plaintext in driver errors, which the API and run history return. A field
+    # holds a kv: ref to the `secrets` table, or names a secret in a secret store, read now
+    # through `stores` and kept nowhere.
     out = dict(config)
     for name in secret_fields(config_schema):
         value = out.get(name)
-        if isinstance(value, str) and value.startswith(_KV_PREFIX):
+        in_store = secret_stores.parse(value)
+        if in_store is not None:
+            if stores is None:
+                raise PipelineConfigError(f"{name} names a secret in a secret store, which can't be read here")
+            out[name] = stores.read(*in_store)
+        elif isinstance(value, str) and value.startswith(_KV_PREFIX):
             out[name] = resolver.resolve(value[len(_KV_PREFIX) :], tenant_id)
     return out
 
@@ -170,11 +184,18 @@ def check_sign_in(connector, config: dict, by_cloud: bool) -> None:
 def resolve_connection(
     config: dict, cloud_credential_id, resolver: SecretResolver, session, *, connector, tenant_id: uuid.UUID
 ) -> dict:
-    # A connection's config as its connector connects with it, its own secrets resolved; when it
+    # A connection's config as its connector connects with it, its own secrets resolved (a secret
+    # store's read now, secret_stores.Reader); when it
     # signs in with a cloud credential, a token from that cloud is set on the connector instead
     # (connector.cloud_token). The one place either happens, for runs and for the API's connects.
     config = settings_for(connector, config, get_registry())
-    out = resolve_config(config, resolver, config_schema=connector.config_schema, tenant_id=tenant_id)
+    out = resolve_config(
+        config,
+        resolver,
+        config_schema=connector.config_schema,
+        tenant_id=tenant_id,
+        stores=secret_stores.Reader(session, resolver, tenant_id),
+    )
     check_sign_in(connector, out, by_cloud=cloud_credential_id is not None)
     if cloud_credential_id is None:
         return out

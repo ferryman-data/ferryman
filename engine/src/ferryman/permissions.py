@@ -71,6 +71,12 @@ CLOUD_CREDENTIALS_VIEW = "cloud_credentials:view"
 CLOUD_CREDENTIALS_CREATE = "cloud_credentials:create"
 CLOUD_CREDENTIALS_UPDATE = "cloud_credentials:update"
 CLOUD_CREDENTIALS_DELETE = "cloud_credentials:delete"
+# The organization's secret stores (an Azure Key Vault), which a connection's secret can be read
+# from (#636). Update includes testing one, which signs in to it and reads a secret it names.
+SECRET_STORES_VIEW = "secret_stores:view"
+SECRET_STORES_CREATE = "secret_stores:create"
+SECRET_STORES_UPDATE = "secret_stores:update"
+SECRET_STORES_DELETE = "secret_stores:delete"
 
 ALL_PERMISSIONS = frozenset(
     {
@@ -120,13 +126,18 @@ ALL_PERMISSIONS = frozenset(
         CLOUD_CREDENTIALS_CREATE,
         CLOUD_CREDENTIALS_UPDATE,
         CLOUD_CREDENTIALS_DELETE,
+        SECRET_STORES_VIEW,
+        SECRET_STORES_CREATE,
+        SECRET_STORES_UPDATE,
+        SECRET_STORES_DELETE,
     }
 )
 
 # What an API key may be given. Never who may sign in, what a role allows, who is in a team,
-# other keys or the organization's name or cloud credentials: a leaked key that could create a user, a role or a
+# other keys or the organization's name, cloud credentials or secret stores: a leaked key that could create a user, a role or a
 # key would leave access behind after it is revoked, a key that could read or replace a cloud
-# credential would reach past Ferryman into the cloud, and renaming the organization is not
+# credential would reach past Ferryman into the cloud, one that could widen what a secret store
+# gives out would read a vault through a connection of its own, and renaming the organization is not
 # automation's job. It also spares the user and role rules from comparing a key with a person.
 # Nor writing a job's SQL: a leaked key that could would run any statement on a destination.
 KEY_GRANTABLE = ALL_PERMISSIONS - frozenset(
@@ -153,6 +164,10 @@ KEY_GRANTABLE = ALL_PERMISSIONS - frozenset(
         CLOUD_CREDENTIALS_CREATE,
         CLOUD_CREDENTIALS_UPDATE,
         CLOUD_CREDENTIALS_DELETE,
+        SECRET_STORES_VIEW,
+        SECRET_STORES_CREATE,
+        SECRET_STORES_UPDATE,
+        SECRET_STORES_DELETE,
     }
 )
 
@@ -195,6 +210,9 @@ IMPLIES: dict[str, frozenset[str]] = {
     CLOUD_CREDENTIALS_CREATE: frozenset({CLOUD_CREDENTIALS_VIEW}),
     CLOUD_CREDENTIALS_UPDATE: frozenset({CLOUD_CREDENTIALS_VIEW}),
     CLOUD_CREDENTIALS_DELETE: frozenset({CLOUD_CREDENTIALS_VIEW}),
+    SECRET_STORES_CREATE: frozenset({SECRET_STORES_VIEW}),
+    SECRET_STORES_UPDATE: frozenset({SECRET_STORES_VIEW}),
+    SECRET_STORES_DELETE: frozenset({SECRET_STORES_VIEW}),
 }
 
 DESCRIPTIONS: dict[str, str] = {
@@ -244,6 +262,10 @@ DESCRIPTIONS: dict[str, str] = {
     CLOUD_CREDENTIALS_CREATE: "Add cloud credentials",
     CLOUD_CREDENTIALS_UPDATE: "Edit and test cloud credentials, and choose who may use them",
     CLOUD_CREDENTIALS_DELETE: "Delete cloud credentials",
+    SECRET_STORES_VIEW: "See the organization's secret stores (never a secret's value)",
+    SECRET_STORES_CREATE: "Add secret stores",
+    SECRET_STORES_UPDATE: "Edit and test secret stores, and choose which secrets they give out and to whom",
+    SECRET_STORES_DELETE: "Delete secret stores",
 }
 
 ROLE_PERMISSIONS: dict[UserRole, frozenset[str]] = {

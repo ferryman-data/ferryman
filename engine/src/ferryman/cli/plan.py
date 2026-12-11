@@ -11,6 +11,7 @@ from ferryman.cli.client import Api, ApiError
 from ferryman.cli.files import Document, connection_schema_of
 from ferryman.connectors.registry import get_registry
 from ferryman.connectors.validation import target_options
+from ferryman.secrets import secret_fields
 
 # What applying the files does to an object, and the order a summary counts them in.
 CHANGING = ("create", "update", "replace", "rename", "status")
@@ -113,6 +114,7 @@ def build(documents: list[Document], api: Api, environ: Mapping[str, str], *, ro
     lookups = Lookups(
         teams={team["name"]: team["key"] for team in api.get_list("connections/access-teams")},
         credentials={row["name"]: row["id"] for row in api.get_list("connections/cloud-credentials")},
+        stores={row["name"]: row["id"] for row in api.get_list("connections/secret-stores")},
     )
     changes: list[Change] = []
     work: list[Work] = []
@@ -291,9 +293,13 @@ def _connection(
         differences.append(Difference("roles", sorted(set(was["roles"])), sorted(set(spec["roles"]))))
     kept = bodies.secrets_of(stored)
     try:
-        declared: set[str] | None = set(connection_schema_of(spec).get("properties", {}))
+        schema = connection_schema_of(spec)
+        declared: set[str] | None = set(schema.get("properties", {}))
+        # A secret named in a secret store is written in the file, and is no setting to the API
+        # either: changing which one it names sends no stored secret anywhere new.
+        named = secret_fields(schema)
     except KeyError:
-        declared = None
+        declared, named = None, set()
     for setting in dict.fromkeys([*was["config"], *spec["config"]]):
         if setting in secrets or setting in kept:
             continue
@@ -304,10 +310,14 @@ def _connection(
             # the role, and is none of the settings the API compares.
             # And by the API's own test of a setting changed, which is Python's: 5433 and 5433.0
             # are shown as the difference they are, and are one setting there.
-            moved = moved or (old != new and (declared is None or setting in declared))
+            moved = moved or (old != new and setting not in named and (declared is None or setting in declared))
     for setting in dict.fromkeys([*kept, *secrets]):
         if (setting in kept) != (setting in secrets):
-            old, new = (A_SECRET if setting in side else None for side in (kept, secrets))
+            # The other side has no typed secret there: nothing, or a secret store's.
+            old, new = (
+                A_SECRET if setting in side else _set(config.get(setting))
+                for side, config in ((kept, was["config"]), (secrets, spec["config"]))
+            )
             differences.append(Difference(f"config.{setting}", old, new))
     for setting in ("access_teams", "cloud_credential", "max_concurrent_runs"):
         old, new = was.get(setting), spec.get(setting)
@@ -324,7 +334,14 @@ def _connection(
     # The API takes a stored secret back only while no other setting changed; a new one is sent.
     send = {setting for setting in secrets if moved or rotate or setting not in kept}
     change.secrets = sent(send)
-    does.send, does.drop = send, set(kept) - set(secrets)
+    # A stored secret the file no longer has is dropped, unless a secret store's took its place.
+    does.send, does.drop = send, {setting for setting in set(kept) - set(secrets) if not spec["config"].get(setting)}
+    if row.get("store_secrets"):
+        # As its cloud credential below: a store it already reads from is named by the file
+        # whether or not the key may name it on another connection. The API decides the rest.
+        has = {found["store_name"]: found["store_id"] for found in row["store_secrets"] if found["store_name"]}
+        lookups = dataclasses.replace(lookups, stores={**has, **lookups.stores})
+        does.lookups = lookups
     if row["cloud_credential"] is not None:
         # The credential it already has is its own to keep, whether or not the key may give it to
         # another: only giving one, or changing where its token goes, needs that right.

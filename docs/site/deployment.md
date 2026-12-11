@@ -144,6 +144,7 @@ The install waits for the migration before it starts anything else. To see which
 | `service.type`, `service.port` | `ClusterIP`, `80` | The Service in front of the web container. |
 | `ingress.enabled`, `ingress.host`, `ingress.className`, `ingress.annotations`, `ingress.tlsSecretName` | off | An Ingress for the Service. |
 | `podAnnotations` | `{}` | Annotations for every pod, such as the ones your metrics scraper reads. |
+| `identity.serviceAccountName`, `identity.podLabels` | none | The service account the API and worker pods run as, and labels for those pods, for a [secret store](./secret-stores.md#with-the-host-s-own-identity) that signs in with the host's identity. On AKS: a service account annotated `azure.workload.identity/client-id`, and the label `azure.workload.identity/use: "true"`. The chart creates no service account. |
 
 You still need to take care of the following yourself:
 

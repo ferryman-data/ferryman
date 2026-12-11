@@ -23,6 +23,7 @@ _NO_BODY = {
     ("DELETE", "/alerts/channels/{channel_id}"),
     ("DELETE", "/api-keys/{key_id}"),
     ("DELETE", "/cloud-credentials/{credential_id}"),
+    ("DELETE", "/secret-stores/{store_id}"),
 }
 
 

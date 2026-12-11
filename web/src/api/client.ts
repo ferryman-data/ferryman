@@ -223,6 +223,8 @@ export interface Connection {
   status?: 'ACTIVE' | 'PAUSED' | 'DISABLED'
   // The cloud credential it signs in with instead of a password; null when it uses a password.
   cloud_credential: ConnectionCredential | null
+  // The secret settings read from a secret store; absent or empty when none is.
+  store_secrets?: ConnectionStoreSecret[]
   // Whether the signed-in user (or key) may use it: test it, list its tables, build on it.
   usable: boolean
   // The pipelines that read or write through it. null or absent when the server did not look
@@ -946,11 +948,67 @@ export interface CloudCredential {
   updated_at: string
 }
 
+// What a secret store's form sends: all of it on create and on save.
+export interface SecretStoreBody {
+  name: string
+  settings: Record<string, string>
+  sign_in: SecretStore['sign_in']
+  cloud_credential_id: string | null
+  allowed_names: string[]
+  access_teams: string[] | null
+}
+
 export interface CloudCredentialTest {
   ok: boolean
   // Who the cloud says signed in.
   identity: string | null
   error: string | null
+}
+
+// Where an organization keeps secrets outside Ferryman (Azure Key Vault). Ferryman reads a secret
+// from it at each connect, by name, and never writes to it or keeps what it read.
+export interface SecretStore {
+  id: string
+  name: string
+  type: 'azure_key_vault'
+  // Azure Key Vault: vault, and with the host's identity optionally client_id.
+  settings: Record<string, string>
+  // The host's own identity (a managed or workload identity), or a cloud credential.
+  sign_in: 'host' | 'credential'
+  cloud_credential: ConnectionCredential | null
+  // The secrets it gives out: names, or prefixes ending in *.
+  allowed_names: string[]
+  // The teams, besides Admin, that may name its secrets on a connection; null is everyone who can
+  // edit connections.
+  access_teams: string[] | null
+  // The connections with a secret read from it, by name.
+  connections: string[]
+  created_at: string
+  updated_at: string
+}
+
+export interface SecretStoreTest {
+  ok: boolean
+  // The secret that was read as proof; null when only the sign-in was tried. Never its value.
+  read: string | null
+  error: string | null
+}
+
+// A secret store as the connection form offers it.
+export interface ConnectionSecretStore {
+  id: string
+  name: string
+  type: string
+  allowed_names: string[]
+}
+
+// A connection's secret setting that is read from a secret store.
+export interface ConnectionStoreSecret {
+  setting: string
+  store_id: string
+  // null once the store is gone.
+  store_name: string | null
+  secret: string
 }
 
 export interface AlertChannel {
@@ -1162,6 +1220,24 @@ export const api = {
   ) => request<CloudCredential>('PATCH', `/cloud-credentials/${id}`, body),
   deleteCloudCredential: (id: string) => request<void>('DELETE', `/cloud-credentials/${id}`),
   testCloudCredential: (id: string) => request<CloudCredentialTest>('POST', `/cloud-credentials/${id}/test`),
+  listSecretStores: () => request<SecretStore[]>('GET', '/secret-stores'),
+  getSecretStore: (id: string) => request<SecretStore>('GET', `/secret-stores/${id}`),
+  secretStoreAccessTeams: () => request<AccessTeam[]>('GET', '/secret-stores/access-teams'),
+  // The cloud credentials the signed-in user may have a store sign in with.
+  secretStoreCloudCredentials: () =>
+    request<ConnectionCredential[]>('GET', '/secret-stores/cloud-credentials'),
+  createSecretStore: (body: SecretStoreBody & { type: SecretStore['type'] }) =>
+    request<SecretStore>('POST', '/secret-stores', body),
+  updateSecretStore: (id: string, body: SecretStoreBody) =>
+    request<SecretStore>('PATCH', `/secret-stores/${id}`, body),
+  deleteSecretStore: (id: string) => request<void>('DELETE', `/secret-stores/${id}`),
+  // With a secret's name, reads it as proof; without, only signs in. The value never comes back.
+  testSecretStore: (id: string, secretName?: string) =>
+    request<SecretStoreTest>(
+      'POST',
+      `/secret-stores/${id}/test`,
+      secretName ? { secret_name: secretName } : {},
+    ),
   listAlertChannels: () => request<AlertChannel[]>('GET', '/alerts/channels'),
   createAlertChannel: (body: { name: string; url: string; format: string }) =>
     request<AlertChannel>('POST', '/alerts/channels', body),
@@ -1237,6 +1313,8 @@ export const api = {
   accessTeams: () => request<AccessTeam[]>('GET', '/connections/access-teams'),
   // The cloud credentials the signed-in user may give a connection.
   connectionCloudCredentials: () => request<ConnectionCredential[]>('GET', '/connections/cloud-credentials'),
+  // The secret stores the signed-in user may name a secret in.
+  connectionSecretStores: () => request<ConnectionSecretStore[]>('GET', '/connections/secret-stores'),
   deleteConnection: (id: string) => request<void>('DELETE', `/connections/${id}`),
   testConnection: (id: string) => request<TestResult>('POST', `/connections/${id}/test`),
   // What a save would send, checked and not saved: a new connection's body, or an edit's with the

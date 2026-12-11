@@ -13,6 +13,7 @@ from ferryman.api.schemas import ConnectionCreate, Name, PipelineCreate
 from ferryman.connectors.registry import get_registry
 from ferryman.connectors.validation import connection_schema, role_connectors, validate_connector_config
 from ferryman.errors import PipelineConfigError
+from ferryman.secret_stores import SECRET_NAME
 from ferryman.secrets import check_sign_in, secret_fields
 
 API_VERSION = "ferryman/v1"
@@ -95,6 +96,17 @@ def env_name(value: object) -> str | None:
         return None
     name = value["env"]
     return name if isinstance(name, str) and _VARIABLE.fullmatch(name) else None
+
+
+def store_secret(value: object) -> tuple[str, str] | None:
+    # A secret read from one of the organization's secret stores: the store by its name, and the
+    # secret's name in it. Neither is a secret, so both are written in the file.
+    if not isinstance(value, dict) or set(value) != {"store", "secret"}:
+        return None
+    store, secret = value["store"], value["secret"]
+    if not isinstance(store, str) or not store or not isinstance(secret, str) or not SECRET_NAME.fullmatch(secret):
+        return None
+    return store, secret
 
 
 def connection_schema_of(spec: dict) -> dict:
@@ -261,13 +273,23 @@ def _connection_problems(name: str, spec: dict) -> list[str]:
                         "(letters, digits and underscores, not starting with a digit)"
                     )
                 config[key] = SECRET_PLACEHOLDER
+            elif isinstance(value, dict) and set(value) == {"store", "secret"}:
+                if store_secret(value) is None:
+                    problems.append(
+                        f"spec.config.{key}: store names a secret store and secret a secret in it "
+                        "(letters, digits and hyphens)"
+                    )
+                config[key] = SECRET_PLACEHOLDER
             else:
                 problems.append(
                     f"spec.config.{key}: a secret's value is never written in a file; "
-                    "write { env: NAME } and set that variable where the files are applied"
+                    "write { env: NAME } and set that variable where the files are applied, "
+                    "or { store: NAME, secret: NAME } to read it from a secret store"
                 )
         elif key not in secrets and isinstance(value, dict) and set(value) == {"env"}:
             problems.append(f"spec.config.{key}: only a secret is read from the environment; write the value")
+        elif key not in secrets and isinstance(value, dict) and set(value) == {"store", "secret"}:
+            problems.append(f"spec.config.{key}: only a secret is read from a secret store; write the value")
         else:
             config[key] = value
     if problems:

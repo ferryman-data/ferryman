@@ -250,6 +250,15 @@ class ConnectionCredentialOut(BaseModel):
     provider: str
 
 
+class ConnectionStoreSecretOut(BaseModel):
+    # A secret setting read from a secret store: which setting, which store and which secret.
+    # The store's name is None once the store is gone.
+    setting: str
+    store_id: str
+    store_name: str | None
+    secret: str
+
+
 class ConnectionPipelineOut(BaseModel):
     id: str
     name: str
@@ -260,7 +269,7 @@ class ConnectionOut(BaseModel):
     name: str
     roles: list[ConnectionRole]
     connector: str
-    config: dict  # x-secret values are kv: references, never plaintext
+    config: dict  # x-secret values are references (kv:, or store: for a secret store), never plaintext
     # Opaque: equal for connections that reach one database. Compare it, never read it.
     database_key: str
     # Where it points, from the settings its connector names: the first database setting (host,
@@ -272,6 +281,7 @@ class ConnectionOut(BaseModel):
     # ACTIVE, PAUSED or DISABLED: its own state, changed only by its four actions (#484).
     status: str = "ACTIVE"
     cloud_credential: ConnectionCredentialOut | None
+    store_secrets: list[ConnectionStoreSecretOut] = []
     usable: bool  # whether the caller may use it (connection_access.can_use)
     # The pipelines that read or write through it, by name. None when they were not looked up:
     # the caller may not see pipelines (pipelines:view). Never read None as "none use it".
@@ -1040,6 +1050,8 @@ class PermissionOut(BaseModel):
 
 
 CloudSecret = Annotated[str, Field(min_length=1, max_length=4096)]
+SecretName = Annotated[str, Field(min_length=1, max_length=127)]
+SecretNamePattern = Annotated[str, Field(min_length=1, max_length=127)]
 
 
 class CloudCredentialCreate(_Restrictable):
@@ -1080,6 +1092,68 @@ class CloudCredentialTestOut(BaseModel):
     # Who the cloud says signed in: the app and directory, or the AWS ARN.
     identity: str | None
     error: str | None
+
+
+class SecretStoreCreate(_Restrictable):
+    name: ShortName
+    type: Literal["azure_key_vault"]
+    # Azure Key Vault: vault, and with the host's identity optionally client_id.
+    settings: dict
+    # The host's own identity (a managed or workload identity), or a cloud credential.
+    sign_in: Literal["host", "credential"]
+    cloud_credential_id: uuid.UUID | None = None
+    # The secrets it gives out: names, or prefixes ending in *. A new one gives out none.
+    allowed_names: list[SecretNamePattern] = Field(default_factory=list, max_length=100)
+    # Teams whose members, besides an Admin, may name its secrets on a connection: a new one is
+    # admins only until teams are listed; null is everyone who may edit connections.
+    access_teams: list[str] | None = Field(default_factory=list)
+
+
+class SecretStoreUpdate(_Restrictable):
+    name: ShortName | None = None
+    settings: dict | None = None
+    sign_in: Literal["host", "credential"] | None = None
+    # Read only with sign_in: the credential a store signing in with one uses.
+    cloud_credential_id: uuid.UUID | None = None
+    allowed_names: list[SecretNamePattern] | None = Field(default=None, max_length=100)
+    # Omitted keeps the stored list; an explicit null opens it to everyone.
+    access_teams: list[str] | None = None
+
+
+class SecretStoreOut(BaseModel):
+    id: uuid.UUID
+    name: str
+    type: str
+    settings: dict
+    sign_in: str
+    cloud_credential: ConnectionCredentialOut | None
+    allowed_names: list[str]
+    access_teams: list[str] | None
+    # The connections with a secret read from it, by name.
+    connections: list[str]
+    created_at: datetime
+    updated_at: datetime
+
+
+class SecretStoreTest(BaseModel):
+    # A secret to read as proof, by a name the store gives out; without one only the sign-in is
+    # tried. Its value is never returned.
+    secret_name: SecretName | None = None
+
+
+class SecretStoreTestOut(BaseModel):
+    ok: bool
+    # What was proved: the sign-in alone, or that the named secret was read.
+    read: str | None
+    error: str | None
+
+
+class ConnectionSecretStoreOut(BaseModel):
+    # A secret store as a connection's form shows it: which one and the names it gives out.
+    id: str
+    name: str
+    type: str
+    allowed_names: list[str]
 
 
 WebhookUrl = Annotated[str, Field(min_length=1, max_length=2048)]

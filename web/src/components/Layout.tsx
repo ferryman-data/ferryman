@@ -149,12 +149,13 @@ const NAV: NavItem[] = [
     section: 'Access',
     d: 'M4 15a4 4 0 1 0 8 0 4 4 0 1 0-8 0M10.8 12.2 20 3M16.5 6.5 19 9M14 9l2 2',
   },
-  // Its name and its cloud credentials: offered to whoever may rename it or see them.
+  // Its name, its cloud credentials and its secret stores: offered to whoever may rename it or
+  // see them.
   {
     to: '/admin/organization',
     label: 'Organization',
     end: false,
-    needs: ['organization:update', 'cloud_credentials:view'],
+    needs: ['organization:update', 'cloud_credentials:view', 'secret_stores:view'],
     section: 'Settings',
     d: 'M4.5 20.5v-14l7.5-3 7.5 3v14M4.5 20.5h15M9 9.5h1.5M13.5 9.5H15M9 13.5h1.5M13.5 13.5H15M10.5 20.5v-3h3v3',
   },

@@ -15,6 +15,7 @@ from ferryman.db.models.role import Role
 from ferryman.db.models.run_claim import RunClaim
 from ferryman.db.models.schema_change import SchemaChangeEvent
 from ferryman.db.models.secret import Secret
+from ferryman.db.models.secret_store import SecretStore
 from ferryman.db.models.team import Team, TeamMember
 from ferryman.db.models.tenant import Tenant
 from ferryman.db.models.user import User
@@ -38,6 +39,7 @@ __all__ = [
     "RunClaim",
     "SchemaChangeEvent",
     "Secret",
+    "SecretStore",
     "SqlStepRun",
     "Team",
     "TeamMember",

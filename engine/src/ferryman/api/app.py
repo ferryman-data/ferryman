@@ -26,6 +26,7 @@ from ferryman.api.routes.processes import router as processes_router
 from ferryman.api.routes.restarts import router as restarts_router
 from ferryman.api.routes.roles import router as roles_router
 from ferryman.api.routes.runs import router as runs_router
+from ferryman.api.routes.secret_stores import router as secret_stores_router
 from ferryman.api.routes.teams import router as teams_router
 from ferryman.api.routes.users import router as users_router
 from ferryman.api.throttle import CONNECTION_CHECKS_PER_MINUTE, KeyRateLimit, LoginThrottle
@@ -163,6 +164,7 @@ def create_app(
     app.include_router(restarts_router)
     app.include_router(organization_router)
     app.include_router(cloud_credentials_router)
+    app.include_router(secret_stores_router)
 
     ready = database_reachable(engine)
 

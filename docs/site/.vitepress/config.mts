@@ -58,6 +58,7 @@ export default defineConfig({
           { text: 'Connectors', link: '/connectors' },
           { text: 'Using Ferryman', link: '/using' },
           { text: 'Cloud sign-in', link: '/cloud-sign-in' },
+          { text: 'Secret stores', link: '/secret-stores' },
           { text: 'As files', link: '/files' },
         ],
       },

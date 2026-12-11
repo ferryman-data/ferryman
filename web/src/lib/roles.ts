@@ -11,6 +11,7 @@ const GROUPS = [
   { resource: 'api_keys', label: 'API keys' },
   { resource: 'organization', label: 'Organization' },
   { resource: 'cloud_credentials', label: 'Cloud credentials' },
+  { resource: 'secret_stores', label: 'Secret stores' },
 ]
 
 export interface PermissionGroup {

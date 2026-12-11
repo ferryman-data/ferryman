@@ -367,6 +367,8 @@ A deployment is one organization. Everyone who signs in works in it, and every c
 - You need the right to use a credential to give it to a connection, or to change the host, port, user or any other setting of a connection that has one. Renaming the connection doesn't need it. You can't delete a credential that a connection uses.
 - When a cloud refuses the sign-in, the run fails (Failed, retried), as it does when a database is unreachable. It isn't a configuration error, because a secret renewed in the cloud fixes it.
 
+**Secret stores** are the organization's key vaults. A connection can read its password from one by name, each time it connects, so the password never has to be stored in Ferryman. [Secret stores](./secret-stores.md) covers adding one and naming a secret on a connection.
+
 ![The Organization page: its name and the cloud credentials](./screenshots/organization.png)
 
 ![A new Azure cloud credential](./screenshots/cloud-credential-new.png)

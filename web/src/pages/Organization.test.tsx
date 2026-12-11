@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import Organization from './Organization'
-import { api, ApiError, type CloudCredential } from '../api/client'
+import { api, ApiError, type CloudCredential, type SecretStore } from '../api/client'
 import * as auth from '../auth/AuthContext'
 import { signInAs } from '../test/signIn'
 import { ToastProvider } from '../toast/ToastContext'
@@ -28,7 +28,30 @@ const stubCredentials = (list: CloudCredential[] = []) => {
   ])
 }
 
-beforeEach(() => stubCredentials())
+const store = (over: Partial<SecretStore> = {}): SecretStore => ({
+  id: 's1',
+  name: 'Prod vault',
+  type: 'azure_key_vault',
+  settings: { vault: 'prod-vault' },
+  sign_in: 'host',
+  cloud_credential: null,
+  allowed_names: ['db-*', 'warehouse-password'],
+  access_teams: ['team-1'],
+  connections: [],
+  created_at: '2026-12-11T10:00:00Z',
+  updated_at: '2026-12-11T10:00:00Z',
+  ...over,
+})
+
+const stubStores = (list: SecretStore[] = []) => {
+  vi.spyOn(api, 'listSecretStores').mockResolvedValue(list)
+  vi.spyOn(api, 'secretStoreAccessTeams').mockResolvedValue([{ key: 'team-1', name: 'Analysts' }])
+}
+
+beforeEach(() => {
+  stubCredentials()
+  stubStores()
+})
 
 const renderPage = () =>
   render(
@@ -237,5 +260,86 @@ describe('Organization cloud credentials', () => {
     expect(screen.getByRole('button', { name: 'Save name' })).toBeInTheDocument()
     expect(screen.queryByText('Cloud credentials')).toBeNull()
     expect(list).not.toHaveBeenCalled()
+  })
+})
+
+describe('Organization secret stores', () => {
+  it('lists each store with its vault, sign-in, what it gives out and who can use it', async () => {
+    signInAs('ADMIN')
+    stubStores([
+      store(),
+      store({
+        id: 's2',
+        name: 'Shared',
+        sign_in: 'credential',
+        cloud_credential: { id: 'c1', name: 'prod-azure', provider: 'azure' },
+        allowed_names: ['*'],
+        access_teams: null,
+      }),
+    ])
+    renderPage()
+    const row = (await screen.findByRole('link', { name: 'Prod vault' })).closest('tr')!
+    expect(row).toHaveTextContent('prod-vault')
+    expect(row).toHaveTextContent("The host's identity")
+    expect(row).toHaveTextContent('db-*, warehouse-password')
+    expect(row).toHaveTextContent('Admins, Analysts')
+    const shared = screen.getByRole('link', { name: 'Shared' }).closest('tr')!
+    expect(shared).toHaveTextContent('prod-azure')
+    expect(shared).toHaveTextContent('Every secret')
+    expect(shared).toHaveTextContent('Everyone who can edit connections')
+  })
+
+  it('is hidden from someone who may not see secret stores', async () => {
+    signInAs('ADMIN', {
+      permissions: ['organization:update', 'cloud_credentials:view'],
+    })
+    const list = vi.spyOn(api, 'listSecretStores')
+    renderPage()
+    await screen.findByRole('heading', { level: 2, name: 'Cloud credentials' })
+    expect(screen.queryByRole('heading', { level: 2, name: 'Secret stores' })).not.toBeInTheDocument()
+    expect(list).not.toHaveBeenCalled()
+  })
+
+  it('tests a sign-in, reading a named secret as proof', async () => {
+    signInAs('ADMIN')
+    stubStores([store()])
+    const test = vi
+      .spyOn(api, 'testSecretStore')
+      .mockResolvedValue({ ok: true, read: 'db-pass', error: null })
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Test Prod vault' }))
+    const dialog = within(screen.getByRole('dialog', { name: 'Test Prod vault' }))
+    fireEvent.change(dialog.getByLabelText('Secret to read'), { target: { value: 'db-pass' } })
+    fireEvent.click(dialog.getByRole('button', { name: 'Test sign-in' }))
+    expect(await screen.findByText('Prod vault: signed in and read db-pass')).toBeInTheDocument()
+    expect(test).toHaveBeenCalledWith('s1', 'db-pass')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('keeps a failed test in its dialog, with the reason', async () => {
+    signInAs('ADMIN')
+    stubStores([store()])
+    vi.spyOn(api, 'testSecretStore').mockResolvedValue({
+      ok: false,
+      read: null,
+      error: "The store doesn't give out the secret 'other'",
+    })
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Test Prod vault' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Test sign-in' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent("doesn't give out the secret 'other'")
+    expect(screen.getByRole('dialog', { name: 'Test Prod vault' })).toBeInTheDocument()
+  })
+
+  it('keeps a refused delete in the dialog, naming the connections that read from it', async () => {
+    signInAs('ADMIN')
+    stubStores([store()])
+    vi.spyOn(api, 'deleteSecretStore').mockRejectedValue(
+      new ApiError(409, 'Connections read a secret from it: prod-pg. Give them another secret first.'),
+    )
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete Prod vault' }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('prod-pg')
   })
 })

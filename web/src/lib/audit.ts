@@ -1,3 +1,4 @@
+import { STORE_TYPE_NAMES } from './secretStores'
 import type { AuditEvent } from '../api/client'
 
 const LABELS: Record<string, string> = {
@@ -52,6 +53,9 @@ const LABELS: Record<string, string> = {
   'cloud_credential.create': 'Added cloud credential',
   'cloud_credential.update': 'Edited cloud credential',
   'cloud_credential.delete': 'Deleted cloud credential',
+  'secret_store.create': 'Added secret store',
+  'secret_store.update': 'Edited secret store',
+  'secret_store.delete': 'Deleted secret store',
 }
 
 // An action nobody wrote wording for shows as it is: an unreadable event beats a hidden one.
@@ -72,6 +76,7 @@ export const AUDIT_AREAS = [
   { value: 'alert_channel.', label: 'Alerts' },
   { value: 'api_key.', label: 'API keys' },
   { value: 'cloud_credential.', label: 'Cloud credentials' },
+  { value: 'secret_store.', label: 'Secret stores' },
 ]
 
 // A key acts in its own name, which is not an email; say what it is.
@@ -154,6 +159,9 @@ const FIELD_WORDS: Record<string, string> = {
   run_timeout_seconds: 'time limit',
   max_rows_per_run: 'rows per run',
   access_teams: 'who can use it',
+  allowed_names: 'the secrets it gives out',
+  sign_in: 'sign-in',
+  cloud_credential_id: 'cloud credential',
   member_ids: 'its members',
   steps: 'steps',
   parameters: 'parameters',
@@ -191,6 +199,7 @@ function parametersText(parameters: unknown[]): string {
 }
 
 const ROLE_WORDS: Record<string, string> = { ADMIN: 'Admin', MEMBER: 'Member' }
+const STORE_TYPE_WORDS: Record<string, string> = STORE_TYPE_NAMES
 const PROVIDER_WORDS: Record<string, string> = { azure: 'Microsoft Azure', aws: 'Amazon Web Services' }
 const METHOD_WORDS: Record<string, string> = {
   password: 'a password',
@@ -212,6 +221,7 @@ const DETAIL_WORDS: Record<string, (value: unknown) => string> = {
   connection_name: (v) => `connection ${String(v)}`,
   method: (v) => `with ${METHOD_WORDS[String(v)] ?? String(v)}`,
   provider: (v) => PROVIDER_WORDS[String(v)] ?? String(v),
+  type: (v) => STORE_TYPE_WORDS[String(v)] ?? String(v),
   role: (v) => `role ${ROLE_WORDS[String(v)] ?? String(v)}`,
   permissions: (v) => {
     const n = Array.isArray(v) ? v.length : String(v).split(',').filter(Boolean).length

@@ -167,9 +167,40 @@ def test_a_secret_s_value_is_never_read_from_a_file(tmp_path):
     problems = _problems(tmp_path)
     assert problems == [
         f"{path}: document 1: spec.config.password: a secret's value is never written in a file; "
-        "write { env: NAME } and set that variable where the files are applied"
+        "write { env: NAME } and set that variable where the files are applied, "
+        "or { store: NAME, secret: NAME } to read it from a secret store"
     ]
     assert "hunter2" not in problems[0]
+
+
+def test_a_secret_is_named_in_a_secret_store(tmp_path):
+    named = {"store": "Prod vault", "secret": "warehouse-password"}
+    _write(tmp_path, "one.yaml", _with_config(password=named))
+    assert load(tmp_path)[0].spec["config"]["password"] == named
+
+
+@pytest.mark.parametrize(
+    "named",
+    [
+        {"store": "", "secret": "warehouse-password"},
+        {"store": "Prod vault", "secret": "under_score"},
+        {"store": "Prod vault", "secret": ""},
+        {"store": 7, "secret": "warehouse-password"},
+    ],
+)
+def test_a_store_s_secret_is_named_by_both_names(tmp_path, named):
+    path = _write(tmp_path, "one.yaml", _with_config(password=named))
+    assert _problems(tmp_path) == [
+        f"{path}: document 1: spec.config.password: store names a secret store and secret a secret in it "
+        "(letters, digits and hyphens)"
+    ]
+
+
+def test_only_a_secret_is_read_from_a_secret_store(tmp_path):
+    path = _write(tmp_path, "one.yaml", _with_config(user={"store": "Prod vault", "secret": "warehouse-user"}))
+    assert _problems(tmp_path) == [
+        f"{path}: document 1: spec.config.user: only a secret is read from a secret store; write the value"
+    ]
 
 
 @pytest.mark.parametrize("name", ["", "1ST", "MY-PASSWORD", "A B", 5, None])

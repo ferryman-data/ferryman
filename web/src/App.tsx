@@ -36,6 +36,8 @@ import ApiKeyNew from './pages/ApiKeyNew'
 import Organization from './pages/Organization'
 import CloudCredentialNew from './pages/CloudCredentialNew'
 import CloudCredentialEdit from './pages/CloudCredentialEdit'
+import SecretStoreNew from './pages/SecretStoreNew'
+import SecretStoreEdit from './pages/SecretStoreEdit'
 import NotFound from './pages/NotFound'
 
 // The route table names the permission each page needs, in one place.
@@ -87,7 +89,10 @@ export default function App() {
         <Route path="/admin/api-keys/new" element={guard('api_keys:create', <ApiKeyNew />)} />
         <Route
           path="/admin/organization"
-          element={guard(['organization:update', 'cloud_credentials:view'], <Organization />)}
+          element={guard(
+            ['organization:update', 'cloud_credentials:view', 'secret_stores:view'],
+            <Organization />,
+          )}
         />
         <Route
           path="/admin/organization/cloud-credentials/new"
@@ -96,6 +101,14 @@ export default function App() {
         <Route
           path="/admin/organization/cloud-credentials/:id"
           element={guard('cloud_credentials:view', <CloudCredentialEdit />)}
+        />
+        <Route
+          path="/admin/organization/secret-stores/new"
+          element={guard('secret_stores:create', <SecretStoreNew />)}
+        />
+        <Route
+          path="/admin/organization/secret-stores/:id"
+          element={guard('secret_stores:view', <SecretStoreEdit />)}
         />
         <Route path="*" element={<NotFound />} />
       </Route>

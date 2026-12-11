@@ -10,7 +10,7 @@ from ferryman.cli.export import PIPELINE_SETTINGS, documents
 from ferryman.cli.files import Document
 from ferryman.cli.plan import as_json, build, render
 from ferryman.db.models.pipeline import Pipeline
-from tests.cli.test_export import LOSS, PG, _connection, _made, _pipeline, deployment  # noqa: F401
+from tests.cli.test_export import LOSS, PG, _connection, _made, _named, _pipeline, _store, deployment  # noqa: F401
 
 SECRET = "hunter3-from-the-environment"
 EVERY = {"CRM__PASSWORD": SECRET, "WAREHOUSE__PASSWORD": SECRET}
@@ -869,3 +869,67 @@ def test_two_documents_are_not_one_object(api, deployment):  # noqa: F811
 def _of_document(found, name):
     (document,) = (d for d in found if d.name == name)
     return document
+
+
+# --- a secret read from a secret store ---
+
+IN_STORE = {"store": "Prod vault", "secret": "crm-password"}
+
+
+def _crm_config(**over) -> dict:
+    return {"host": "db.internal", "dbname": "app", "user": "reader", "password": IN_STORE, **over}
+
+
+def test_a_secret_moved_to_a_store_is_an_update_that_sends_nothing(api, deployment, client):  # noqa: F811
+    _store(client)
+    found = _edit(documents(api), "Connection", "crm", config=_crm_config())
+    change = _of(build(found, api, {}), "crm")
+    assert (change.action, change.secrets, change.errors, change.unchecked) == ("update", [], [], [])
+    assert _differences(change) == {"config.password": ("(a secret)", IN_STORE)}
+
+
+def test_what_names_a_store_s_secret_plans_to_nothing_once_applied(api, deployment, client):  # noqa: F811
+    store = _store(client)
+    crm = deployment["crm"]
+    config = {**PG, "password": _named(store, "crm-password")}
+    _made(client.patch(f"/connections/{crm['id']}", json={"name": "crm", "config": config}))
+    found = _edit(documents(api), "Connection", "crm", config=_crm_config())
+    assert _actions(build(found, api, {})) == {}
+    assert _actions(build(documents(api), api, {})) == {}
+
+
+def test_another_of_the_store_s_secrets_is_no_setting_changed(api, deployment, client):  # noqa: F811
+    store = _store(client, allowed_names=["crm-*", "wh-*"])
+    crm = deployment["crm"]
+    config = {**PG, "password": _named(store, "crm-password")}
+    _made(client.patch(f"/connections/{crm['id']}", json={"name": "crm", "config": config}))
+    other = {"store": "Prod vault", "secret": "crm-admin"}
+    change = _of(build(_edit(documents(api), "Connection", "crm", config=_crm_config(password=other)), api, {}), "crm")
+    assert (change.action, change.checks, change.errors) == ("update", [], [])
+    assert _differences(change) == {"config.password": (IN_STORE, other)}
+
+
+def test_a_store_s_secret_replaced_by_a_typed_one_is_sent(api, deployment, client):  # noqa: F811
+    store = _store(client)
+    crm = deployment["crm"]
+    config = {**PG, "password": _named(store, "crm-password")}
+    _made(client.patch(f"/connections/{crm['id']}", json={"name": "crm", "config": config}))
+    change = _of(build(documents_with_env(api), api, EVERY), "crm")
+    assert _differences(change) == {"config.password": (IN_STORE, "(a secret)")}
+    assert change.secrets == [{"setting": "password", "variable": "CRM__PASSWORD", "set": True}]
+    assert change.errors == []
+
+
+def documents_with_env(api):
+    return _edit(documents(api), "Connection", "crm", config=_crm_config(password={"env": "CRM__PASSWORD"}))
+
+
+def test_a_store_that_is_not_there_is_an_error(api, deployment):  # noqa: F811
+    change = _of(build(_edit(documents(api), "Connection", "crm", config=_crm_config()), api, {}), "crm")
+    assert change.errors == ["there is no secret store named Prod vault that this key may name a secret in"]
+
+
+def test_a_name_the_store_does_not_give_out_is_the_api_s_refusal(api, deployment, client):  # noqa: F811
+    _store(client, allowed_names=["wh-*"])
+    change = _of(build(_edit(documents(api), "Connection", "crm", config=_crm_config()), api, {}), "crm")
+    assert len(change.errors) == 1 and "doesn't give out the secret 'crm-password'" in change.errors[0]

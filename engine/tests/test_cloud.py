@@ -449,3 +449,122 @@ def test_s3_keys_with_a_role_are_the_role_s_and_say_when_they_expire(monkeypatch
 def test_s3_keys_are_never_made_for_a_region_that_isnt_one():
     with pytest.raises(ValueError, match="AWS region"):
         cloud.s3_keys("aws", AWS, "secret", {"region": "nope"})
+
+
+# --- the host's own identity ---
+
+VAULT = "https://vault.azure.net/.default"
+
+
+def test_which_host_identity_is_asked_follows_the_environment():
+    assert cloud.host_identity_kind({}) == "imds"
+    assert cloud.host_identity_kind({"IDENTITY_ENDPOINT": "http://localhost:42356/msi/token"}) == "imds"
+    assert cloud.host_identity_kind({"IDENTITY_ENDPOINT": "http://x", "IDENTITY_HEADER": "h"}) == "app"
+    both = {"AZURE_FEDERATED_TOKEN_FILE": "/t", "IDENTITY_ENDPOINT": "http://x", "IDENTITY_HEADER": "h"}
+    assert cloud.host_identity_kind(both) == "workload"
+
+
+def test_a_virtual_machine_asks_the_instance_metadata_service(monkeypatch):
+    opener = _opener(monkeypatch, {"access_token": "tok", "expires_on": "1"})
+    assert cloud.host_azure_token(VAULT, environ={}) == "tok"
+    request, timeout = opener.requests[0]
+    url = urllib.parse.urlsplit(request.full_url)
+    assert f"{url.scheme}://{url.netloc}{url.path}" == "http://169.254.169.254/metadata/identity/oauth2/token"
+    assert urllib.parse.parse_qs(url.query) == {"api-version": ["2018-02-01"], "resource": ["https://vault.azure.net"]}
+    assert request.get_header("Metadata") == "true"
+    assert request.get_method() == "GET"
+    assert timeout == cloud.CONNECT_TIMEOUT_SECONDS
+
+
+def test_a_user_assigned_identity_is_picked_by_its_client_id(monkeypatch):
+    opener = _opener(monkeypatch, {"access_token": "tok"})
+    cloud.host_azure_token(VAULT, AZURE["client_id"], environ={})
+    query = urllib.parse.parse_qs(urllib.parse.urlsplit(opener.requests[0][0].full_url).query)
+    assert query["client_id"] == [AZURE["client_id"]]
+
+
+def test_an_app_asks_its_identity_endpoint_with_its_header(monkeypatch):
+    opener = _opener(monkeypatch, {"access_token": "tok"})
+    environ = {"IDENTITY_ENDPOINT": "http://localhost:42356/msi/token", "IDENTITY_HEADER": "proof"}
+    assert cloud.host_azure_token(VAULT, environ=environ) == "tok"
+    request, _ = opener.requests[0]
+    url = urllib.parse.urlsplit(request.full_url)
+    assert f"{url.scheme}://{url.netloc}{url.path}" == "http://localhost:42356/msi/token"
+    assert urllib.parse.parse_qs(url.query) == {"api-version": ["2019-08-01"], "resource": ["https://vault.azure.net"]}
+    assert request.get_header("X-identity-header") == "proof"
+
+
+def test_the_hosts_token_service_is_asked_directly_and_never_redirected(monkeypatch):
+    built = []
+
+    class Opener:
+        def open(self, request, timeout):
+            return io.BytesIO(b'{"access_token": "tok"}')
+
+    monkeypatch.setattr(cloud.urllib.request, "build_opener", lambda *handlers: built.append(handlers) or Opener())
+    cloud.host_azure_token(VAULT, environ={})
+    (proxy, redirects) = built[0]
+    assert isinstance(proxy, urllib.request.ProxyHandler) and proxy.proxies == {}
+    assert redirects is cloud.NoRedirects
+
+
+def test_a_workload_identity_exchanges_the_pods_token_at_entra(monkeypatch, tmp_path):
+    token_file = tmp_path / "azure-identity-token"
+    token_file.write_text("projected.jwt.token\n")
+    opener = _opener(monkeypatch, {"access_token": "tok"})
+    environ = {
+        "AZURE_FEDERATED_TOKEN_FILE": str(token_file),
+        "AZURE_TENANT_ID": AZURE["directory_id"],
+        "AZURE_CLIENT_ID": AZURE["client_id"],
+        # Never followed: the sign-in host is fixed.
+        "AZURE_AUTHORITY_HOST": "https://login.example.com/",
+    }
+    assert cloud.host_azure_token(VAULT, environ=environ) == "tok"
+    request, _ = opener.requests[0]
+    assert request.full_url == f"https://login.microsoftonline.com/{AZURE['directory_id']}/oauth2/v2.0/token"
+    assert urllib.parse.parse_qs(request.data.decode()) == {
+        "grant_type": ["client_credentials"],
+        "client_id": [AZURE["client_id"]],
+        "client_assertion_type": ["urn:ietf:params:oauth:client-assertion-type:jwt-bearer"],
+        "client_assertion": ["projected.jwt.token"],
+        "scope": [VAULT],
+    }
+
+
+def test_a_workload_identity_reads_its_token_file_every_time(monkeypatch, tmp_path):
+    token_file = tmp_path / "token"
+    opener = _opener(monkeypatch, {"access_token": "tok"})
+    environ = {
+        "AZURE_FEDERATED_TOKEN_FILE": str(token_file),
+        "AZURE_TENANT_ID": "t.example.com",
+        "AZURE_CLIENT_ID": "c",
+    }
+    for projected in ("first", "second"):
+        token_file.write_text(projected)
+        cloud.host_azure_token(VAULT, environ=environ)
+    sent = [urllib.parse.parse_qs(r.data.decode())["client_assertion"] for r, _ in opener.requests]
+    assert sent == [["first"], ["second"]]
+
+
+def test_a_workload_identity_missing_its_file_or_ids_says_so(monkeypatch, tmp_path):
+    _opener(monkeypatch, {"access_token": "tok"})
+    with pytest.raises(CloudError, match="AZURE_TENANT_ID or AZURE_CLIENT_ID is not"):
+        cloud.host_azure_token(VAULT, environ={"AZURE_FEDERATED_TOKEN_FILE": str(tmp_path / "t")})
+    environ = {"AZURE_FEDERATED_TOKEN_FILE": str(tmp_path / "gone"), "AZURE_TENANT_ID": "t", "AZURE_CLIENT_ID": "c"}
+    with pytest.raises(CloudError) as raised:
+        cloud.host_azure_token(VAULT, environ=environ)
+    assert str(raised.value) == "Could not read this host's workload identity token: FileNotFoundError"
+
+
+def test_a_host_with_no_identity_says_so(monkeypatch):
+    _opener(monkeypatch, urllib.error.URLError("timed out"))
+    with pytest.raises(CloudError, match="This host has no Azure identity to sign in with"):
+        cloud.host_azure_token(VAULT, environ={})
+
+
+def test_a_refused_host_identity_says_azures_reason(monkeypatch):
+    body = io.BytesIO(json.dumps({"error": "invalid_request", "error_description": "Identity not found"}).encode())
+    _opener(monkeypatch, urllib.error.HTTPError("http://x", 400, "Bad Request", None, body))  # type: ignore[arg-type]
+    with pytest.raises(CloudError) as raised:
+        cloud.host_azure_token(VAULT, environ={})
+    assert str(raised.value) == "This host's Azure identity was refused a token: Identity not found"

@@ -6,6 +6,7 @@ from ferryman.cli.files import Document
 LOOKUPS = Lookups(
     teams={"Operations": "team-2", "Analysts": "team-1"},
     credentials={"entra": "cred-1"},
+    stores={"Prod vault": "0a0b0c0d-1111-2222-3333-444455556666"},
     connections={"crm": "conn-1", "warehouse": "conn-2"},
 )
 WAREHOUSE = Document(
@@ -139,3 +140,21 @@ def test_a_target_setting_written_as_null_is_not_sent():
 def test_a_read_setting_written_as_null_is_not_sent():
     spec = {**ORDERS.spec, "read_config": {"namespace": None, "columns": ["id"]}}
     assert pipeline_body(Document("Pipeline", "orders", spec), LOOKUPS)["read_config"] == {"columns": ["id"]}
+
+
+def _in_store(store: str = "Prod vault") -> Document:
+    config = {**WAREHOUSE.spec["config"], "password": {"store": store, "secret": "warehouse-password"}}
+    return Document("Connection", "warehouse", {**WAREHOUSE.spec, "config": config})
+
+
+def test_a_secret_named_in_a_store_is_sent_as_its_reference_and_reads_no_variable():
+    assert secrets_of(_in_store()) == {}
+    for stored in (None, {"password": "kv:abc"}):
+        body = connection_body(_in_store(), LOOKUPS, {}, stored=stored)
+        assert body["config"]["password"] == "store:0a0b0c0d111122223333444455556666/warehouse-password"
+
+
+def test_a_store_the_key_may_not_name_is_an_error():
+    with pytest.raises(BodyError) as refused:
+        connection_body(_in_store("Other vault"), LOOKUPS, {})
+    assert str(refused.value) == "there is no secret store named Other vault that this key may name a secret in"

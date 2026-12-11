@@ -4,7 +4,7 @@ from dataclasses import replace
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy.orm import Session
 
-from ferryman.api import audit, cloud_credentials
+from ferryman.api import audit, cloud_credentials, secret_stores
 from ferryman.api import connection_access as access
 from ferryman.api import connections as svc
 from ferryman.api.deps import get_fernet, get_session, require
@@ -17,6 +17,7 @@ from ferryman.api.schemas import (
     ConnectionCredentialOut,
     ConnectionOut,
     ConnectionRole,
+    ConnectionSecretStoreOut,
     ConnectionTestOut,
     ConnectionUpdate,
     ConnectionUpdatedOut,
@@ -83,6 +84,16 @@ def usable_cloud_credentials(
     return [
         {"id": str(c.id), "name": c.name, "provider": c.provider}
         for c in cloud_credentials.usable_credentials(db, actor)
+    ]
+
+
+# The secret stores whose secrets the caller may name on a connection, with the names each gives
+# out. Before /connections/{conn_id} too.
+@router.get("/connections/secret-stores", response_model=list[ConnectionSecretStoreOut])
+def usable_secret_stores(actor: Principal = Depends(require("connections:view")), db: Session = Depends(get_session)):
+    return [
+        {"id": str(s.id), "name": s.name, "type": s.type, "allowed_names": s.allowed_names}
+        for s in secret_stores.usable_stores(db, actor)
     ]
 
 

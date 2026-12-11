@@ -15,9 +15,15 @@ spec:
       labels:
         {{- include "ferryman.labels" . | nindent 8 }}
         app.kubernetes.io/component: worker
+        {{- with .Values.identity.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
       annotations:
         {{- include "ferryman.podAnnotations" . | nindent 8 }}
     spec:
+      {{- with .Values.identity.serviceAccountName }}
+      serviceAccountName: {{ . }}
+      {{- end }}
       automountServiceAccountToken: false
       # SIGTERM hands an extracting run back to the queue at the next batch; a merge already
       # under way can't be interrupted, so it gets time to finish before SIGKILL.
