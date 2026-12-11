@@ -552,7 +552,12 @@ class PostgresSource(BaseSource):
                 _where(conditions),
             )
             for lines in _copied_out(self._conn, statement.as_string(self._conn)):
-                yield Batch(stream=stream, rows=_text_table(lines, columns), extracted_at=datetime.now(timezone.utc))
+                yield Batch(
+                    stream=stream,
+                    rows=_text_table(lines, columns),
+                    extracted_at=datetime.now(timezone.utc),
+                    text=self.batch_text,
+                )
         except psycopg2.errors.DataError as exc:
             raise _unreadable(stream, exc) from None
         except (psycopg2.errors.UndefinedFunction, psycopg2.errors.DatatypeMismatch):

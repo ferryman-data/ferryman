@@ -148,7 +148,9 @@ def _by_batches(source, destination, read: Read | None, seen: SeenKeys | None, s
         return False
     if read is not None and not (isinstance(read, IncrementalRead) and not read.row_limit and not read.parts):
         return False
-    held = [name for name, kind in columns.items() if not destination.reads_column(kind)]
+    if not source.hands_over(stream, list(columns)):
+        return False
+    held = [name for name, kind in columns.items() if not destination.reads_column(kind, text)]
     if not held:
         return True
     if not all(destination.holds_as_text(columns[name]) for name in held):

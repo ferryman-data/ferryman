@@ -453,8 +453,8 @@ class BaseSource(ABC):
     def extract(self, stream: str, state: Read | None) -> Iterator[Record]: ...
 
     # Whose text a read's batches hold (extract_batches), for a source that can hand a read over
-    # as batches: "postgres" for values as a PostgreSQL server writes them. None: it reads only
-    # by records. A run goes by batches only when its destination reads that text
+    # as batches: "postgres" for values as a PostgreSQL server writes them, "sqlserver" for the
+    # text a SQL Server makes of each (AzureSqlSource._as_text). None: it reads only by records. A run goes by batches only when its destination reads that text
     # (BaseDestination.reads_text) and nothing has to look at a value on the way: a change read,
     # a capped read and one with an unverified key stay extract()'s.
     batch_text: str | None = None
@@ -463,6 +463,11 @@ class BaseSource(ABC):
         # The rows extract() would give for a full read (None) or this incremental one, these
         # columns only and in this order, as batches (records.Batch).
         raise NotImplementedError
+
+    def hands_over(self, stream: str, columns: list[str]) -> bool:
+        # Whether these columns of the stream can all go as batches: not so for a source with a
+        # column whose text it has no form for, which keeps the read on records.
+        return True
 
     def highest_cursor(self) -> Any:
         # After an incremental extract_batches: the highest value of its cursor column among the
@@ -781,8 +786,8 @@ class BaseDestination(ABC):
         # (BaseSource.carried_as_text).
         return False
 
-    def reads_column(self, source_type: str) -> bool:
-        # Whether a column of this source type lands from a batch's text as it lands from a
+    def reads_column(self, source_type: str, text: str) -> bool:
+        # Whether a column of this source type lands from a batch of this text as it lands from a
         # record. Not so where the destination holds the type as plain text: there a record's
         # value is written as Python made it (a list as JSON, a time in ISO 8601), which rows
         # loaded before hold, a key among them.

@@ -537,11 +537,11 @@ class _Staged:
     # For a column of text: the most UTF-16 units it takes, None for no limit.
     units: int | None = None
     text: bool = False
-    # How a batch's column of a PostgreSQL server's text becomes the Arrow column `convert` makes
-    # of a record's values (_from_text), None where it doesn't: such a column keeps a read on
-    # records. `source` is the source column's type, which says what form the text has.
+    # How a batch's column of a source's text (the key: BaseSource.batch_text) becomes the Arrow
+    # column `convert` makes of a record's values (_from_text). A text with no entry keeps a read
+    # of it on records. `source` is the source column's type, which says what form the text has.
     source: str | None = None
-    read: Callable[[Any], Any] | None = None
+    reads: dict[str, Callable[[Any], Any]] = field(default_factory=dict)
     # A column held as plain text, whatever was written: a batch's text goes in as it is.
     plain: bool = False
 
@@ -731,41 +731,114 @@ def _text_as_instant(digits: int) -> Callable[[Any], Any]:
     return read
 
 
+# The forms a SQL Server writes a value in through the source's CONVERTs (AzureSqlSource._as_text):
+# a whole number, a decimal and a date as PostgreSQL writes them, a float always with its exponent,
+# a time with its type's digits, up to seven, and an offset after a space.
+_MS_CLOCK = r"\d\d:\d\d:\d\d(\.\d{1,7})?"
+_MS_TIME = f"^{_MS_CLOCK}$"
+_MS_DATETIME = rf"^\d{{4}}-\d\d-\d\d {_MS_CLOCK}$"
+_MS_INSTANT = rf"^\d{{4}}-\d\d-\d\d {_MS_CLOCK} [+-]\d\d:\d\d$"
+
+
+def _cut_to(column: Any, whole: int, digits: int) -> Any:
+    # A time's text of `whole` characters before its fraction, cut to `digits` fractional digits,
+    # never rounded, as a record's value is (_cut).
+    import pyarrow.compute as pc
+
+    return pc.utf8_slice_codeunits(column, 0, whole + 1 + digits if digits else whole)
+
+
+def _ms_as_bit(column: Any) -> Any:
+    import pyarrow.compute as pc
+
+    return pc.equal(_in_form(column, "^[01]$"), "1")
+
+
+def _ms_as_datetime(digits: int) -> Callable[[Any], Any]:
+    def read(column: Any) -> Any:
+        import pyarrow as pa
+        import pyarrow.compute as pc
+
+        return pc.cast(_cut_to(_in_form(column, _MS_DATETIME), 19, digits), pa.timestamp("us"))
+
+    return read
+
+
+def _ms_as_time(digits: int) -> Callable[[Any], Any]:
+    def read(column: Any) -> Any:
+        return _text_as_time(_cut_to(_in_form(column, _MS_TIME), 8, digits))
+
+    return read
+
+
+def _ms_as_moment_text(digits: int, form: str) -> Callable[[Any], Any]:
+    # A datetime2 or a datetimeoffset for a column staged as text, as _text writes a record's
+    # (exact_text): ISO 8601 with a T, the fraction cut to the column's digits, the offset joined on.
+    stamp = r"^(.{10}) (.{8})" + (rf"((\.\d{{1,{digits}}})\d*)?" if digits else r"((\.\d+))?") + r"( ([+-]\d\d:\d\d))?$"
+    rewrite = r"\1T\2\4\6" if digits else r"\1T\2\6"
+
+    def read(column: Any) -> Any:
+        import pyarrow.compute as pc
+
+        return pc.replace_substring_regex(_in_form(column, form), stamp, rewrite)
+
+    return read
+
+
+def _ms_as_time_text(digits: int) -> Callable[[Any], Any]:
+    def read(column: Any) -> Any:
+        return _cut_to(_in_form(column, _MS_TIME), 8, digits)
+
+    return read
+
+
 def _from_text(source: str, staged: _Staged, staging_type: str, final_type: str, digits: int) -> _Staged:
-    # `staged` with how a batch's text fills it, for a source column of this type: only where the
-    # column then holds what `staged.convert` makes of the value psycopg2 reads from that text.
-    # Any other pair of types leaves it without, and its read on records.
+    # `staged` with how each source's text fills it (`reads`), for a source column of this type:
+    # only where the column then holds what `staged.convert` makes of the value that source's
+    # driver reads. Any other pair of types leaves it without, and its read on records.
     t = parse(source)
     base, final = _base(staging_type), _base(final_type)
-    read: Callable[[Any], Any] | None = None
+    postgres: Callable[[Any], Any] | None = None
+    sqlserver: Callable[[Any], Any] | None = None
     if staged.text:
         staged.plain = final in _TEXT
         if t.kind("text", "character varying", "character", "bpchar") and staged.plain:
-            read = _text_as_text(staged.units)
+            postgres = sqlserver = _text_as_text(staged.units)
         elif t.timestamp and t.zoned and final == "datetimeoffset":
-            read = _text_as_instant(digits)
+            postgres = _text_as_instant(digits)
+            sqlserver = _ms_as_moment_text(digits, _MS_INSTANT)
+        elif t.timestamp and not t.zoned and final == "datetime2":
+            sqlserver = _ms_as_moment_text(digits, _MS_DATETIME)
+        elif t.time and not t.zoned and final == "time":
+            sqlserver = _ms_as_time_text(digits)
     elif t.integer and base in _INT_BOUNDS:
-        read = _text_as_whole(*_INT_BOUNDS[base])
+        postgres = sqlserver = _text_as_whole(*_INT_BOUNDS[base])
     elif t.named("boolean") and base == "bit":
-        read = _text_as_bit
+        postgres, sqlserver = _text_as_bit, _ms_as_bit
     elif t.numeric and base == "decimal":
         declared, (precision, scale) = t.decimal, (int(x) for x in _params(staging_type))
         if declared is not None and 0 <= declared[1] <= scale:
-            read = _text_as_decimal(precision, scale)
+            postgres = sqlserver = _text_as_decimal(precision, scale)
     elif (t.named("double precision") and base == "float") or (t.named("real") and base == "real"):
-        read = _text_as_float(single=base == "real")
+        postgres = sqlserver = _text_as_float(single=base == "real")
     elif t.named("date") and base == "date":
-        read = _text_as_date
+        postgres = sqlserver = _text_as_date
     elif t.timestamp and not t.zoned and base == "datetime2":
-        # A column that keeps fewer digits than its source cuts them: left to the record's cut.
-        if cast(int, t.fraction) <= int(_params(staging_type)[0]):
-            read = _text_as_datetime
+        kept = int(_params(staging_type)[0])
+        # A column that keeps fewer digits than its source cuts them: PostgreSQL's are left to
+        # the record's cut, SQL Server's text is cut here as the record's value is.
+        if cast(int, t.fraction) <= kept:
+            postgres = _text_as_datetime
+        sqlserver = _ms_as_datetime(kept)
     elif t.time and not t.zoned and base == "time":
-        if cast(int, t.fraction) <= int(_params(staging_type)[0]):
-            read = _text_as_time
+        kept = int(_params(staging_type)[0])
+        if cast(int, t.fraction) <= kept:
+            postgres = _text_as_time
+        sqlserver = _ms_as_time(kept)
     elif t.named("uuid") and base == "uniqueidentifier":
-        read = _text_as_uuid
-    staged.source, staged.read = source, read
+        postgres = sqlserver = _text_as_uuid
+    staged.source = source
+    staged.reads = {text: read for text, read in (("postgres", postgres), ("sqlserver", sqlserver)) if read is not None}
     return staged
 
 
@@ -1613,25 +1686,25 @@ class AzureSqlDestination(WarehouseDestination):
             self._unstage(staging_table, stage, before)
             raise
 
-    reads_text = frozenset({"postgres"})
+    reads_text = frozenset({"postgres", "sqlserver"})
 
     def _of_type(self, source_type: str) -> list[_Staged]:
         # The staging columns this instance made for source columns of this type: none before
         # prepare_staging_table, so nothing is then read from a batch.
         return [c for stage in self._stages.values() for c in stage.columns or [] if c.source == source_type]
 
-    def reads_column(self, source_type: str) -> bool:
+    def reads_column(self, source_type: str, text: str) -> bool:
         # By the staging columns made, not the type alone: what a column of this source type is
         # filled as follows its final column, which an earlier run or another hand may have made.
         columns = self._of_type(source_type)
-        return bool(columns) and all(c.read is not None for c in columns)
+        return bool(columns) and all(text in c.reads for c in columns)
 
     def holds_as_text(self, source_type: str) -> bool:
         columns = self._of_type(source_type)
         return bool(columns) and all(c.plain for c in columns)
 
     def write_batch(self, staging_table: str, batch: Batch) -> None:
-        # A batch of a PostgreSQL server's text as write_staging stages its records: each column
+        # A batch of a source's text as write_staging stages its records: each column
         # read by Arrow into its staging column's type (_from_text), refused by column and type
         # where a value is none of it, then bulk copies of about a copy's size (_Stage.fit).
         if not batch.count:
@@ -1662,7 +1735,7 @@ class AzureSqlDestination(WarehouseDestination):
         text = batch.rows.combine_chunks()
         arrays = []
         for column in cast(list[_Staged], stage.columns):
-            read = column.read or _text_as_text(column.units)
+            read = column.reads.get(batch.text) or _text_as_text(column.units)
             values = text.column(column.name)
             try:
                 made = read(values.chunk(0) if values.num_chunks else pa.array([], pa.string()))

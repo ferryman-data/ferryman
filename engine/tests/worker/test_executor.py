@@ -2983,7 +2983,10 @@ def test_a_source_that_says_nothing_of_its_size_leaves_the_run_without(session, 
 
 def _batch(*ids):
     return Batch(
-        "users", pa.table({"id": [str(i) for i in ids], "name": [None] * len(ids)}), datetime.now(timezone.utc)
+        "users",
+        pa.table({"id": [str(i) for i in ids], "name": [None] * len(ids)}),
+        datetime.now(timezone.utc),
+        "postgres",
     )
 
 
@@ -3039,9 +3042,18 @@ def test_a_read_that_stops_early_follows_changes_or_checks_a_key_stays_on_record
     assert not _by_batches(src, dst, None, MagicMock(), "users", types)
 
 
+def test_a_read_stays_on_records_when_the_source_cant_hand_a_column_over():
+    src, dst = _batch_connectors([])
+    src.hands_over.side_effect = lambda stream, columns: "odd" not in columns
+
+    assert _by_batches(src, dst, None, None, "users", {"id": "integer"})
+    assert not _by_batches(src, dst, None, None, "users", {"id": "integer", "odd": "text"})
+    dst.reads_column.assert_called_once_with("integer", "postgres")
+
+
 def test_a_column_held_as_text_goes_by_batches_only_when_a_record_carries_that_text():
     src, dst = _batch_connectors([])
-    dst.reads_column.side_effect = lambda kind: kind == "integer"
+    dst.reads_column.side_effect = lambda kind, text: kind == "integer"
     dst.holds_as_text.side_effect = lambda kind: kind in ("mood", "stamp")
     src.carried_as_text.side_effect = lambda stream, columns: {"m"} & set(columns)
 

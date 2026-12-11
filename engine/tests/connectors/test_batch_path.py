@@ -976,7 +976,9 @@ def test_a_value_the_staging_column_refuses_is_named_by_column(pg_config):
     try:
         schema = SourceSchema(stream="things", columns={"id": "integer", "n": "integer"}, not_null={"id"})
         destination.prepare_staging_table("_dr_staging_x", "things", schema, ["id"], type_change=TypeChangePolicy.STOP)
-        batch = Batch("things", pa.table({"id": ["1", "2"], "n": ["5", "secret-value"]}), datetime.now(timezone.utc))
+        batch = Batch(
+            "things", pa.table({"id": ["1", "2"], "n": ["5", "secret-value"]}), datetime.now(timezone.utc), "postgres"
+        )
         with pytest.raises(PipelineConfigError) as refused:
             destination.write_batch("_dr_staging_x", batch)
     finally:
@@ -990,7 +992,8 @@ def test_an_empty_batch_writes_nothing():
     destination = PostgresDestination()
     destination._conn = MagicMock()
     destination.write_batch(
-        "_dr_staging_x", Batch("things", pa.table({"id": pa.array([], pa.string())}), datetime.now(timezone.utc))
+        "_dr_staging_x",
+        Batch("things", pa.table({"id": pa.array([], pa.string())}), datetime.now(timezone.utc), "postgres"),
     )
 
     destination._conn.cursor.assert_not_called()

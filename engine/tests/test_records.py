@@ -24,6 +24,6 @@ def test_a_batch_counts_its_rows():
 
     from ferryman.records import Batch
 
-    batch = Batch("users", pa.table({"id": ["1", "2", None]}), datetime.now(timezone.utc))
+    batch = Batch("users", pa.table({"id": ["1", "2", None]}), datetime.now(timezone.utc), "postgres")
 
     assert batch.count == 3
