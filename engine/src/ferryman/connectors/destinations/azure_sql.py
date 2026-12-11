@@ -16,6 +16,7 @@ from decimal import ROUND_HALF_UP, Context, Decimal
 from typing import Any, cast
 
 from ferryman import cloud
+from ferryman.connectors.arrow_hex import bytes_of
 from ferryman.connectors.base import (
     ALWAYS_CURATED,
     CURATED,
@@ -46,6 +47,15 @@ from ferryman.connectors.base import (
 )
 from ferryman.connectors.column_type import parse
 from ferryman.connectors.endpoints import check_endpoint
+from ferryman.connectors.server_text import PG_BYTES as _PG_BYTES
+from ferryman.connectors.server_text import PG_DATE as _PG_DATE
+from ferryman.connectors.server_text import PG_DATETIME as _PG_DATETIME
+from ferryman.connectors.server_text import PG_DECIMAL as _PG_DECIMAL
+from ferryman.connectors.server_text import PG_FLOAT as _PG_FLOAT
+from ferryman.connectors.server_text import PG_TIME as _PG_TIME
+from ferryman.connectors.server_text import PG_UUID as _PG_UUID
+from ferryman.connectors.server_text import PG_WHOLE as _PG_WHOLE
+from ferryman.connectors.server_text import in_form as _in_form
 from ferryman.connectors.sqlserver import (
     GuardedCursor,
     _qi,
@@ -596,28 +606,8 @@ def _staged(name: str, staging_type: str, final_type: str | None, digits: int) -
     )
 
 
-# The forms a PostgreSQL server writes a value in (COPY's text, under DateStyle ISO), each read by
-# Arrow only once the whole column is in its form: Arrow's own parsers take more (0x10 as a whole
-# number, 1e2 as a decimal), and a value psycopg2 hands on as text (an infinite date, a year past
-# 9999, a NaN) is in none of them, so it is refused here as its record is.
-_PG_WHOLE = r"^-?\d+$"
-_PG_DECIMAL = r"^-?\d+(\.\d+)?$"
-_PG_FLOAT = r"^-?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$"
-_PG_DATE = r"^\d{4}-\d\d-\d\d$"
-_PG_CLOCK = r"\d\d:\d\d:\d\d(\.\d{1,6})?"
-_PG_TIME = f"^{_PG_CLOCK}$"
-_PG_DATETIME = rf"^\d{{4}}-\d\d-\d\d {_PG_CLOCK}$"
-_PG_UUID = r"^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$"
 # A character outside the BMP: two UTF-16 units, where Arrow counts one character.
 _ASTRAL = r"[\x{10000}-\x{10FFFF}]"
-
-
-def _in_form(column: Any, form: str) -> Any:
-    import pyarrow.compute as pc
-
-    if not pc.all(pc.match_substring_regex(column, form), min_count=0).as_py():
-        raise ValueError
-    return column
 
 
 def _text_as_text(units: int | None) -> Callable[[Any], Any]:
@@ -710,6 +700,21 @@ def _text_as_uuid(column: Any) -> Any:
     return _in_form(column, _PG_UUID)
 
 
+def _hex_as_binary(form: str, lead: int, longest: int | None) -> Callable[[Any], Any]:
+    # Bytes from their hex text, after `lead` characters that begin every value (PostgreSQL's \x):
+    # the whole column read at once (arrow_hex.bytes_of), only once every value is in `form`.
+    def read(column: Any) -> Any:
+        import pyarrow.compute as pc
+
+        digits = _in_form(column, form)
+        out = bytes_of(pc.utf8_slice_codeunits(digits, lead) if lead else digits)
+        if longest is not None and (pc.max(pc.binary_length(out)).as_py() or 0) > longest:
+            raise _TooLong
+        return out
+
+    return read
+
+
 def _text_as_instant(digits: int) -> Callable[[Any], Any]:
     # A timestamptz as _text writes a record's (exact_text of psycopg2's datetime): ISO 8601 with
     # a T, six fractional digits cut to the column's or none, and the offset with its minutes. A
@@ -738,6 +743,7 @@ _MS_CLOCK = r"\d\d:\d\d:\d\d(\.\d{1,7})?"
 _MS_TIME = f"^{_MS_CLOCK}$"
 _MS_DATETIME = rf"^\d{{4}}-\d\d-\d\d {_MS_CLOCK}$"
 _MS_INSTANT = rf"^\d{{4}}-\d\d-\d\d {_MS_CLOCK} [+-]\d\d:\d\d$"
+_MS_BYTES = r"^([0-9a-fA-F]{2})*$"
 
 
 def _cut_to(column: Any, whole: int, digits: int) -> Any:
@@ -792,6 +798,19 @@ def _ms_as_time_text(digits: int) -> Callable[[Any], Any]:
     return read
 
 
+def _my_as_instant(digits: int) -> Callable[[Any], Any]:
+    # A MySQL TIMESTAMP, which the source's session writes in UTC with no offset: said to be at
+    # +00, as its record is, then as PostgreSQL's.
+    read = _text_as_instant(digits)
+
+    def said(column: Any) -> Any:
+        import pyarrow.compute as pc
+
+        return read(pc.binary_join_element_wise(column, "+00", ""))
+
+    return said
+
+
 def _from_text(source: str, staged: _Staged, staging_type: str, final_type: str, digits: int) -> _Staged:
     # `staged` with how each source's text fills it (`reads`), for a source column of this type:
     # only where the column then holds what `staged.convert` makes of the value that source's
@@ -800,6 +819,8 @@ def _from_text(source: str, staged: _Staged, staging_type: str, final_type: str,
     base, final = _base(staging_type), _base(final_type)
     postgres: Callable[[Any], Any] | None = None
     sqlserver: Callable[[Any], Any] | None = None
+    # A MySQL server writes each of these as PostgreSQL does, but for the two set after them.
+    mysql: Callable[[Any], Any] | None = None
     if staged.text:
         staged.plain = final in _TEXT
         if t.kind("text", "character varying", "character", "bpchar") and staged.plain:
@@ -807,6 +828,7 @@ def _from_text(source: str, staged: _Staged, staging_type: str, final_type: str,
         elif t.timestamp and t.zoned and final == "datetimeoffset":
             postgres = _text_as_instant(digits)
             sqlserver = _ms_as_moment_text(digits, _MS_INSTANT)
+            mysql = _my_as_instant(digits)
         elif t.timestamp and not t.zoned and final == "datetime2":
             sqlserver = _ms_as_moment_text(digits, _MS_DATETIME)
         elif t.time and not t.zoned and final == "time":
@@ -837,8 +859,18 @@ def _from_text(source: str, staged: _Staged, staging_type: str, final_type: str,
         sqlserver = _ms_as_time(kept)
     elif t.named("uuid") and base == "uniqueidentifier":
         postgres = sqlserver = _text_as_uuid
+    elif t.named("bytea") and base == "varbinary":
+        longest = _length(staging_type)
+        postgres = _hex_as_binary(_PG_BYTES, 2, longest)
+        sqlserver = mysql = _hex_as_binary(_MS_BYTES, 0, longest)
+    if mysql is None and not (t.timestamp and t.zoned) and not t.named("bytea"):
+        mysql = postgres
     staged.source = source
-    staged.reads = {text: read for text, read in (("postgres", postgres), ("sqlserver", sqlserver)) if read is not None}
+    staged.reads = {
+        text: read
+        for text, read in (("postgres", postgres), ("sqlserver", sqlserver), ("mysql", mysql))
+        if read is not None
+    }
     return staged
 
 
@@ -1686,7 +1718,7 @@ class AzureSqlDestination(WarehouseDestination):
             self._unstage(staging_table, stage, before)
             raise
 
-    reads_text = frozenset({"postgres", "sqlserver"})
+    reads_text = frozenset({"postgres", "sqlserver", "mysql"})
 
     def _of_type(self, source_type: str) -> list[_Staged]:
         # The staging columns this instance made for source columns of this type: none before

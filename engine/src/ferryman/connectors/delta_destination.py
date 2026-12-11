@@ -3,15 +3,16 @@ import json
 import re
 import uuid
 from abc import abstractmethod
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import date, datetime, time
 from decimal import ROUND_HALF_UP, Context, Decimal
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
-from ferryman.connectors import local_staging
+from ferryman.connectors import local_staging, server_text
+from ferryman.connectors.arrow_hex import bytes_of
 from ferryman.connectors.base import (
     ALWAYS_CURATED,
     CURATED,
@@ -42,7 +43,7 @@ from ferryman.connectors.column_type import parse
 from ferryman.connectors.object_store import _DELTA_LOG, FileStore, _delta_reason
 from ferryman.enums import DataLossKind, DeleteStrategy, SchemaChangeKind, TypeChangePolicy, WriteMode
 from ferryman.errors import PipelineConfigError
-from ferryman.records import Record
+from ferryman.records import Batch, Record
 
 # Where each run stages its rows: a local Delta table of its own, under the worker's temp
 # directory (TMPDIR).
@@ -213,6 +214,192 @@ def _value(value, t):
     return value
 
 
+# A PostgreSQL float's text: a number, or one of the three a float also holds, as the server
+# writes them and as Arrow writes a file's (FolderSource).
+_PG_FLOAT = f"^({server_text.PG_NUMBER}|NaN|nan|-?Infinity|-?inf)$"
+_PG_INSTANT = (
+    r"^(?P<at>\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:\.\d{1,6})?)"
+    r"(?P<sign>[+-])(?P<hours>\d\d)(?::(?P<minutes>\d\d))?(?::(?P<seconds>\d\d))?$"
+)
+_PG_TIME_PART = r"^\d\d:\d\d:\d\d\.\d{1,6}$"
+
+
+def _as_instant(column: Any) -> Any:
+    # A timestamptz's text, in whatever zone the source's session wrote it, as the instant in UTC
+    # pyarrow makes of psycopg2's datetime: its local time less its offset, an offset with seconds
+    # included. Arrow's own parser reads no offset with seconds.
+
+    return _instant(column, _PG_INSTANT)
+
+
+def _instant(column: Any, form: str) -> Any:
+    # A column in a form that names a local time (`at`, six fractional digits at most) and its
+    # offset (`sign`, `hours`, and `minutes` and `seconds` where the form has them).
+    import pyarrow as pa
+    import pyarrow.compute as pc
+
+    parts = pc.extract_regex(server_text.in_form(column, form), form)
+    local = pc.struct_field(parts, "at").cast(pa.timestamp("us")).cast(pa.int64())
+    offset = pc.multiply(pc.struct_field(parts, "hours").cast(pa.int64()), 3600)
+    for part, seconds in (("minutes", 60), ("seconds", 1)):
+        if f"(?P<{part}>" not in form:
+            continue
+        given = pc.struct_field(parts, part)
+        given = pc.if_else(pc.equal(given, ""), "0", given).cast(pa.int64())
+        offset = pc.add(offset, pc.multiply(given, seconds))
+    offset = pc.multiply(offset, 1_000_000)
+    east = pc.equal(pc.struct_field(parts, "sign"), "+")
+    return pc.if_else(east, pc.subtract_checked(local, offset), pc.add_checked(local, offset)).cast(
+        pa.timestamp("us", "UTC")
+    )
+
+
+def _as_iso_time(column: Any) -> Any:
+    # A time's text as _value writes a record's (time.isoformat): six fractional digits where the
+    # server wrote any, none where it wrote none. A value in no such form (24:00:00, which a
+    # record carries as the server's text) is left as it is.
+    import pyarrow.compute as pc
+
+    padded = pc.utf8_slice_codeunits(pc.binary_join_element_wise(column, "00000", ""), 0, 15)
+    return pc.if_else(pc.match_substring_regex(column, _PG_TIME_PART), padded, column)
+
+
+def _from_postgres(source_type: str, t: Any) -> Callable[[Any], Any] | None:
+    # How a column of this source type, as a PostgreSQL server's text, becomes the staging column
+    # of Arrow type t holding what _value makes of the record's value: None where no reading does
+    # (a numeric rounded to its decimal's scale, a time with a zone written as Python renders
+    # it), which keeps the read on records. Each reads a whole column, only once all of
+    # it is in the type's one form: a value outside it raises, as the record's value does.
+    import pyarrow as pa
+    import pyarrow.compute as pc
+
+    s = parse(source_type)
+    if s.array:
+        return None
+    if s.json and (pa.types.is_string(t) or pa.types.is_large_string(t)):
+        # JSON is never decoded: a record carries the server's text of it, written as it is.
+        return lambda column: column
+    if s.integer and (pa.types.is_integer(t) or pa.types.is_decimal(t)):
+        return lambda column: server_text.in_form(column, server_text.PG_WHOLE).cast(t)
+    if s.numeric and pa.types.is_decimal(t):
+        declared = s.decimal
+        if declared is None or not 0 <= declared[1] <= t.scale:
+            return None
+        return lambda column: server_text.in_form(column, server_text.PG_DECIMAL).cast(t)
+    if s.named("real", "double precision") and pa.types.is_floating(t):
+        # Read as the double a record carries, then made the column's, as pyarrow makes a float's.
+        return lambda column: server_text.in_form(column, _PG_FLOAT).cast(pa.float64()).cast(t, safe=False)
+    if s.named("boolean") and pa.types.is_boolean(t):
+        return lambda column: pc.equal(server_text.in_form(column, "^[tf]$"), "t")
+    if s.named("date") and pa.types.is_date32(t):
+        return lambda column: server_text.in_form(column, server_text.PG_DATE).cast(t)
+    if s.timestamp and pa.types.is_timestamp(t) and bool(s.zoned) == bool(t.tz):
+        if s.zoned:
+            return _as_instant
+        return lambda column: server_text.in_form(column, server_text.PG_DATETIME).cast(t)
+    if s.named("bytea") and (pa.types.is_binary(t) or pa.types.is_large_binary(t)):
+        return lambda column: bytes_of(
+            pc.utf8_slice_codeunits(server_text.in_form(column, server_text.PG_BYTES), 2)
+        ).cast(t)
+    if s.time and not s.zoned and (pa.types.is_string(t) or pa.types.is_large_string(t)):
+        return _as_iso_time
+    return None
+
+
+# SQL Server's text of each value (AzureSqlSource._as_text): a time with up to seven fractional
+# digits, of which a record keeps six, cut and never rounded; an instant with its offset after a
+# space; a bit as 1 or 0; bytes as bare hex.
+_MS_CLOCK = r"\d\d:\d\d:\d\d(?:\.\d{1,7})?"
+_MS_TIME = f"^{_MS_CLOCK}$"
+_MS_DATETIME = rf"^\d{{4}}-\d\d-\d\d {_MS_CLOCK}$"
+_MS_INSTANT = (
+    r"^(?P<at>\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:\.\d{1,6})?)\d? (?P<sign>[+-])(?P<hours>\d\d):(?P<minutes>\d\d)$"
+)
+_MS_BYTES = r"^([0-9a-fA-F]{2})*$"
+_SEVENTH_DIGIT = r"(\.\d{6})\d$"
+
+
+def _ms_as_iso_time(column: Any) -> Any:
+    # A time as _value writes a record's (time.isoformat) of the value cut to microseconds: no
+    # fraction where those six digits are zeros, all six otherwise.
+    import pyarrow.compute as pc
+
+    cut = pc.replace_substring_regex(server_text.in_form(column, _MS_TIME), _SEVENTH_DIGIT, r"\1")
+    cut = pc.replace_substring_regex(cut, r"\.0+$", "")
+    padded = pc.utf8_slice_codeunits(pc.binary_join_element_wise(cut, "00000", ""), 0, 15)
+    return pc.if_else(pc.match_substring_regex(cut, _PG_TIME_PART), padded, cut)
+
+
+def _from_sqlserver(source_type: str, t: Any) -> Callable[[Any], Any] | None:
+    # As _from_postgres, for a column of a SQL Server's text: the forms the two servers share are
+    # read as PostgreSQL's, the rest by SQL Server's own.
+    import pyarrow as pa
+    import pyarrow.compute as pc
+
+    s = parse(source_type)
+    if s.array or s.json:
+        return None
+    if s.named("boolean") and pa.types.is_boolean(t):
+        return lambda column: pc.equal(server_text.in_form(column, "^[01]$"), "1")
+    if s.named("real") and pa.types.is_floating(t):
+        # The nine digits the server writes name one real: read as it, then made the column's.
+        return lambda column: (
+            server_text.in_form(column, server_text.PG_FLOAT).cast(pa.float64()).cast(pa.float32(), safe=False).cast(t)
+        )
+    if s.timestamp and pa.types.is_timestamp(t) and bool(s.zoned) == bool(t.tz):
+        if s.zoned:
+            return lambda column: _instant(column, _MS_INSTANT)
+        return lambda column: pc.replace_substring_regex(
+            server_text.in_form(column, _MS_DATETIME), _SEVENTH_DIGIT, r"\1"
+        ).cast(t)
+    if s.named("bytea") and (pa.types.is_binary(t) or pa.types.is_large_binary(t)):
+        return lambda column: bytes_of(server_text.in_form(column, _MS_BYTES)).cast(t)
+    if s.time and not s.zoned and (pa.types.is_string(t) or pa.types.is_large_string(t)):
+        return _ms_as_iso_time
+    if s.time or s.timestamp or s.named("bytea", "boolean", "real"):
+        return None
+    return _from_postgres(source_type, t)
+
+
+def _from_mysql(source_type: str, t: Any) -> Callable[[Any], Any] | None:
+    # As _from_postgres, for a column of a MySQL or MariaDB server's text, which writes each value
+    # as PostgreSQL does but for two: a TIMESTAMP has no offset and is UTC, as the read's session
+    # is, and bytes are bare hex.
+    import pyarrow as pa
+
+    s = parse(source_type)
+    if s.timestamp and s.zoned:
+        if not (pa.types.is_timestamp(t) and t.tz):
+            return None
+        return lambda column: (
+            server_text.in_form(column, server_text.PG_DATETIME)
+            .cast(pa.timestamp("us"))
+            .cast(pa.int64())
+            .cast(pa.timestamp("us", "UTC"))
+        )
+    if s.named("bytea"):
+        if not (pa.types.is_binary(t) or pa.types.is_large_binary(t)):
+            return None
+        return lambda column: bytes_of(server_text.in_form(column, _MS_BYTES)).cast(t)
+    if s.time and not s.zoned and (pa.types.is_string(t) or pa.types.is_large_string(t)):
+        return _my_as_iso_time
+    return _from_postgres(source_type, t)
+
+
+def _my_as_iso_time(column: Any) -> Any:
+    # A TIME's text as a record's value is written: a time of day by time.isoformat, a span
+    # outside one (negative, or 24 hours and more) the same way, each with no fraction where it
+    # is zero and six digits otherwise. The server writes every digit its column keeps.
+    import pyarrow.compute as pc
+
+    whole = pc.replace_substring_regex(column, r"^(-?\d{2,3}:\d\d:\d\d)\.0+$", r"\1")
+    padded = pc.replace_substring_regex(pc.binary_join_element_wise(whole, "00000", ""), r"(\.\d{6})\d*$", r"\1")
+    return pc.if_else(pc.match_substring_regex(whole, r"^-?\d{2,3}:\d\d:\d\d\.\d{1,6}$"), padded, whole)
+
+
+_READERS = {"postgres": _from_postgres, "sqlserver": _from_sqlserver, "mysql": _from_mysql}
+
+
 def _kept_name(column: str, taken: set[str], day: date | None = None) -> str:
     return kept_name(column, taken, day=day)
 
@@ -271,6 +458,7 @@ class _Stage:
     # A run's staging table: a local Delta table, typed as the final table's columns.
     path: Path
     columns: dict  # business column -> Arrow type
+    sources: dict[str, str]  # business column -> the source's type for it
     lock: int  # an open file holding the directory's flock until the run lets it go
     seq: itertools.count = field(default_factory=lambda: itertools.count(1))
 
@@ -427,7 +615,7 @@ class DeltaDestination(BaseDestination):
                 final = {f.name: f.type for f in fields}
             else:
                 changes, final = self._reconcile(folder, table, current_schema, pk, type_change)
-        self._stage(staging_table, {c: final[c] for c in current_schema.columns})
+        self._stage(staging_table, {c: final[c] for c in current_schema.columns}, dict(current_schema.columns))
         return changes
 
     def _reconcile(self, folder, table, source_schema: SourceSchema, pk, type_change):
@@ -579,7 +767,7 @@ class DeltaDestination(BaseDestination):
         with feed.raising():
             write_deltalake(table, feed.reader, mode="overwrite", schema_mode="overwrite")
 
-    def _stage(self, staging_table: str, columns: dict) -> None:
+    def _stage(self, staging_table: str, columns: dict, sources: dict[str, str]) -> None:
         import pyarrow as pa
         from deltalake import DeltaTable
 
@@ -598,7 +786,7 @@ class DeltaDestination(BaseDestination):
             ]
         )
         DeltaTable.create(str(path / "rows"), schema=schema)
-        self._stages[staging_table] = _Stage(path=path, columns=columns, lock=lock)
+        self._stages[staging_table] = _Stage(path=path, columns=columns, sources=sources, lock=lock)
 
     def write_staging(self, staging_table: str, records: Iterator[Record]) -> None:
         import pyarrow as pa
@@ -627,6 +815,60 @@ class DeltaDestination(BaseDestination):
             [[c for c in stage.columns if c not in r.data] or None for r in rows], type=pa.list_(pa.string())
         )
         arrays["_dr_seq"] = pa.array([next(stage.seq) for _ in rows], type=pa.int64())
+        write_deltalake(str(stage.path / "rows"), pa.table(arrays), mode="append")
+
+    reads_text = frozenset(_READERS)
+
+    def _of_type(self, source_type: str) -> list:
+        # The Arrow types of the staging columns made for source columns of this type: none
+        # before prepare_staging_table.
+        return [
+            stage.columns[name]
+            for stage in self._stages.values()
+            for name, kind in stage.sources.items()
+            if kind == source_type
+        ]
+
+    def reads_column(self, source_type: str, text: str) -> bool:
+        # By the staging columns made, not the type alone: a column follows the table's, which
+        # an earlier run may have made wider.
+        columns = self._of_type(source_type)
+        read = _READERS.get(text)
+        return read is not None and bool(columns) and all(read(source_type, t) for t in columns)
+
+    def holds_as_text(self, source_type: str) -> bool:
+        import pyarrow as pa
+
+        columns = self._of_type(source_type)
+        return bool(columns) and all(pa.types.is_string(t) or pa.types.is_large_string(t) for t in columns)
+
+    def write_batch(self, staging_table: str, batch: Batch) -> None:
+        # A batch of a server's text as write_staging stages its records: each column read by
+        # Arrow into its staging column's type (_READERS, by whose text it is), a column held as text
+        # written as it is, refused by column and type where a value is none of it.
+        import pyarrow as pa
+        from deltalake import write_deltalake
+
+        if self._canceled:
+            raise RuntimeError("The write was canceled")
+        stage = self._stages[staging_table]
+        if not batch.count:
+            return
+        arrays = {}
+        for c, t in stage.columns.items():
+            try:
+                column = batch.rows.column(c)
+                read = _READERS[cast(str, batch.text)](stage.sources[c], t)
+                arrays[c] = (read(column) if read is not None else column).cast(t)
+            except (pa.ArrowException, OverflowError, TypeError, ValueError, ArithmeticError):
+                raise PipelineConfigError(
+                    f"A value of column {c} doesn't fit the destination column's type, {_type_name(t)}."
+                ) from None
+        count = batch.count
+        arrays["_dr_extracted_at"] = pa.repeat(pa.scalar(batch.extracted_at, pa.timestamp("us", "UTC")), count)
+        arrays["_dr_operation"] = pa.nulls(count, pa.string())
+        arrays["_dr_absent"] = pa.nulls(count, pa.list_(pa.string()))
+        arrays["_dr_seq"] = pa.array(list(itertools.islice(stage.seq, count)), type=pa.int64())
         write_deltalake(str(stage.path / "rows"), pa.table(arrays), mode="append")
 
     def _query(self, staging_table: str, sql: str, final=None):

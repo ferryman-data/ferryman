@@ -67,8 +67,8 @@ Each cell is the rows a second and, under it, the run's whole time. The incremen
 | PostgreSQL to<br>SQL Server | 41,953<br>23.8&nbsp;s | 31,743<br>31.5&nbsp;s | 44,212<br>22.6&nbsp;s | 2.5&nbsp;s | 35,448<br>28.5&nbsp;s | 392&nbsp;MB |
 | SQL Server to<br>PostgreSQL | 49,203<br>20.3&nbsp;s | 52,299<br>19.1&nbsp;s | 47,657<br>21.0&nbsp;s | 1.0&nbsp;s | 48,123<br>21.0&nbsp;s | 220&nbsp;MB |
 | SQL Server to<br>SQL Server | 38,442<br>26.0&nbsp;s | 33,341<br>30.0&nbsp;s | 41,630<br>24.0&nbsp;s | 2.0&nbsp;s | 34,881<br>29.0&nbsp;s | 232&nbsp;MB |
-| MySQL to<br>PostgreSQL | 29,586<br>33.8&nbsp;s | 29,316<br>34.1&nbsp;s | 28,459<br>35.1&nbsp;s | 1.5&nbsp;s | 30,394<br>33.2&nbsp;s | 131&nbsp;MB |
-| MySQL to<br>SQL Server | 24,060<br>41.6&nbsp;s | 22,130<br>45.2&nbsp;s | 25,872<br>38.6&nbsp;s | 3.3&nbsp;s | 23,053<br>43.8&nbsp;s | 229&nbsp;MB |
+| MySQL to<br>PostgreSQL | 67,550<br>14.8&nbsp;s | 67,611<br>14.8&nbsp;s | 63,225<br>15.8&nbsp;s | 1.2&nbsp;s | 68,489<br>14.8&nbsp;s | 217&nbsp;MB |
+| MySQL to<br>SQL Server | 42,393<br>23.6&nbsp;s | 36,365<br>27.5&nbsp;s | 42,796<br>23.4&nbsp;s | 2.4&nbsp;s | 34,699<br>29.1&nbsp;s | 239&nbsp;MB |
 
 ### 10,000,000 rows
 
@@ -82,7 +82,7 @@ In these full loads, reading the source and staging its rows took between 43% an
 
 ## The machine and versions
 
-Measured on 2026-12-05 at commit `e7e385b`, with Python 3.12.3. PostgreSQL to SQL Server was measured on 2026-12-10 on the same kind of machine, at commit `1e81eef`, with SQL Server 2022 CU28. The three rows that read from SQL Server were measured on 2026-12-10 too, on a machine of the same kind with a Xeon at 2.1 GHz, with the change that hands SQL Server's rows over in batches, and SQL Server 2022 CU28.
+Measured on 2026-12-05 at commit `e7e385b`, with Python 3.12.3. PostgreSQL to SQL Server was measured on 2026-12-10 on the same kind of machine, at commit `1e81eef`, with SQL Server 2022 CU28. The three rows that read from SQL Server were measured on 2026-12-10 too, on a machine of the same kind with a Xeon at 2.1 GHz, with the change that hands SQL Server's rows over in batches, and SQL Server 2022 CU28. The two rows that read from MySQL were measured on 2026-12-11 on a machine of the same kind, with the change that hands MySQL's rows over in batches.
 
 - One virtual machine: 4 cores of an Intel Xeon at 2.3 GHz, 16 GB of memory, Linux 6.18.
 - The script, the source server and the destination server all ran on that machine and shared its cores and its disk. Each server ran in a Docker container with its image's default settings, with nothing tuned.

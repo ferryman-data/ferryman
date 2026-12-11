@@ -116,8 +116,6 @@ _TYPES = {
     "place": ("hierarchyid", ["'/1/2/'", "'/'"]),
     "shape": ("geometry", ["geometry::STGeomFromText('POINT (1 2)', 0)"]),
 }
-# The types whose text the SQL Server destination doesn't read: it stages their records.
-_ON_RECORDS_INTO_SQL_SERVER = {"bytes_", "many_bytes", "fixed_bytes", "picture"}
 
 
 class RecordsOnly(AzureSqlSource):
@@ -325,21 +323,15 @@ def test_each_type_lands_as_the_record_path_lands_it(session, tenant, places, in
             one, _ = _lands_the_same(session, tenant, places, into, f"one_{n}", {name: (kind, [value])})
             outcomes.append(one)
 
-    if into == "azuresql" and name in _ON_RECORDS_INTO_SQL_SERVER:
-        assert ways == {"records"}
-    else:
-        assert ways == {"batches"}
-        assert any(outcomes)
+    assert ways == {"batches"}
+    assert any(outcomes)
 
 
 @pytest.mark.parametrize("into", ["postgres", "azuresql"])
 def test_rows_loaded_by_records_are_matched_when_loaded_again_by_batches(session, tenant, places, into):
     # What every rule of the batch path comes to: rows an earlier version loaded by records are
     # the same rows to a run by batches, so it writes nothing.
-    columns = {
-        name: _TYPES[name] for name in _TYPES if not (into == "azuresql" and name in _ON_RECORDS_INTO_SQL_SERVER)
-    }
-    rows = _make_table(places, "things", columns)
+    rows = _make_table(places, "things", _TYPES)
     pipeline = _pipeline(session, tenant, places, into, "by_batches", "things")
     first, ways = _run(session, pipeline, RecordsOnly)
     assert ways == {"records"} and first.status == RunStatus.SUCCEEDED, first.error_message
@@ -414,8 +406,7 @@ def test_an_incremental_read_saves_the_watermark_the_record_path_saves(
 
     first, ways = _run(session, by_records, RecordsOnly)
     assert first.status == RunStatus.SUCCEEDED and ways == {"records"}, first.error_message
-    # Bytes into SQL Server stay a record's, a rowversion cursor's among them.
-    way = {"records"} if into == "azuresql" and kind == "rowversion" else {"batches"}
+    way = {"batches"}
     second, ways = _run(session, by_batches)
     assert second.status == RunStatus.SUCCEEDED and ways == way, second.error_message
     assert first.records_written == second.records_written == 3

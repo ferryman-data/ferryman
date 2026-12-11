@@ -169,7 +169,9 @@ jobs:
           ferryman-worker:ci
           uv run --locked --extra azuresql pytest tests/connectors/test_azure_sql.py
           tests/connectors/test_azure_sql_destination.py tests/connectors/test_sqlserver.py
-          tests/connectors/test_batch_path_sqlserver.py tests/connectors/test_batch_path_from_sqlserver.py -q -rs
+          tests/connectors/test_batch_path_sqlserver.py tests/connectors/test_batch_path_from_sqlserver.py
+          tests/connectors/test_batch_path_from_parquet.py tests/connectors/test_batch_path_from_mysql.py
+          tests/connectors/test_batch_path_delta.py -q -rs
       # The source and destination contracts' SQL Server cases (#434), which the engine job skips for
       # want of the ODBC driver; a step of its own, since -k would filter the files above too.
       - run: >-

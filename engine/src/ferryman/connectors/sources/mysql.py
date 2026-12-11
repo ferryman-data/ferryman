@@ -27,9 +27,13 @@ from ferryman.connectors.endpoints import CONNECT_TIMEOUT_SECONDS, Endpoint, che
 from ferryman.connectors.json_values import _kind
 from ferryman.enums import Operation, ReadStrategy
 from ferryman.errors import PipelineConfigError
-from ferryman.records import Record
+from ferryman.records import Batch, Record
 
 _FETCH_SIZE = 1000
+# A read by batches: how many rows are fetched and made columns of at once, and about how many
+# bytes of them are handed over as one batch.
+_TEXT_FETCH_SIZE = 10_000
+_BATCH_BYTES = 8 << 20
 # A batch CDC run reads the binary log up to where it ended when the run began. The deadline only
 # bounds a run on a server writing faster than it reads; such a run checkpoints the last whole
 # transaction it received and the next run resumes there.
@@ -57,6 +61,19 @@ _BINARY_TYPES = frozenset(
     {"binary", "varbinary", "tinyblob", "blob", "mediumblob", "longblob", "bit", "geometry", "point"}
     | {"linestring", "polygon", "multipoint", "multilinestring", "multipolygon", "geometrycollection", "geomcollection"}
 )
+# The types a read by batches hands over, as the server's own text of each value: those whose
+# record is that very text, or the one value the driver's converter reads from it. Bytes are
+# selected as their hex (HEX). Not a BIT, whose hex has no leading zero, nor a type gained since.
+_HEXED = _BINARY_TYPES - {"bit"}
+_TEXT_READ = (
+    frozenset(_INTEGERS)
+    | frozenset({"bigint", "year", "decimal", "numeric", "float", "double", "real", "varchar", "char", "json"})
+    | frozenset({"date", "datetime", "timestamp", "time", "uuid"})
+    | _TEXT_TYPES
+    | _HEXED
+)
+# Those a record carries as the very text a batch holds.
+_STR_READ = frozenset({"varchar", "char", "json", "uuid"}) | _TEXT_TYPES
 _NUMBER = re.compile(r"[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?", re.ASCII)
 _CLOCK = re.compile(r"-?\d{1,3}:\d{2}:\d{2}(\.\d{1,6})?", re.ASCII)
 _SET_MEMBER = re.compile(r"'((?:[^']|'')*)'")
@@ -399,6 +416,11 @@ class MySqlSource(BaseSource):
         self._position: dict | None = None
         self._full_snapshot = False
         self._resume: dict | None = None
+        # A connection whose driver converts nothing, opened by the first read by batches, and the
+        # highest cursor value that read handed over.
+        self._text_conn: Any = None
+        self._text_thread_id: int | None = None
+        self._highest: Any = None
 
     # Connecting ----------------------------------------------------------------------------------
 
@@ -470,7 +492,11 @@ class MySqlSource(BaseSource):
             raise
         self._maria = "mariadb" in self._conn.get_server_info().lower()
         self._thread_id = self._conn.thread_id()
-        with self._conn.cursor() as cur:
+        self._in_utc(self._conn)
+
+    @staticmethod
+    def _in_utc(conn) -> None:
+        with conn.cursor() as cur:
             # Every TIMESTAMP is read in UTC, whatever the server's zone, as the binary log holds it.
             cur.execute("SET time_zone = '+00:00', net_write_timeout = %s", (_NET_WRITE_TIMEOUT,))
 
@@ -651,6 +677,104 @@ class MySqlSource(BaseSource):
                             extracted_at=datetime.now(timezone.utc),
                             operation=operation,
                         )
+            except pymysql.err.MySQLError as exc:
+                unreadable = _unreadable(stream, exc)
+                if unreadable is None:
+                    raise
+                raise unreadable from None
+        finally:
+            try:
+                cur.close()
+            except Exception:
+                pass
+
+    # Reading by batches ---------------------------------------------------------------------------
+
+    batch_text = "mysql"
+
+    def hands_over(self, stream: str, columns: list[str]) -> bool:
+        types = {c.name: c.data_type for c in self._describe(*self._locate(stream))}
+        return all(types.get(c) in _TEXT_READ for c in columns)
+
+    def carried_as_text(self, stream: str, columns: list[str]) -> set[str]:
+        types = {c.name: c.data_type for c in self._describe(*self._locate(stream))}
+        return {c for c in columns if types.get(c) in _STR_READ}
+
+    def highest_cursor(self):
+        return self._highest
+
+    def _text_connection(self):
+        # A second connection, whose driver hands each value over as the text the server sent
+        # and converts none: only what a query binds is still written by the driver.
+        import pymysql.converters
+
+        if self._text_conn is None:
+            binds = {k: v for k, v in pymysql.converters.conversions.items() if not isinstance(k, int)}
+            conn = self._open(conv=binds)
+            try:
+                self._in_utc(conn)
+            except BaseException:
+                conn.close()
+                raise
+            self._text_thread_id = conn.thread_id()
+            self._text_conn = conn
+        return self._text_conn
+
+    def extract_batches(self, stream: str, columns: list[str], read: IncrementalRead | None = None) -> Iterator[Batch]:
+        # The rows _extract_query gives for this read, by the same query, each value as the
+        # server's own text of it, gathered into string columns as it arrives: bytes as their hex,
+        # every other column as it is. An incremental read's highest cursor value is read from
+        # the cursor column's text with the driver's own converter, as a record carries it.
+        import pyarrow as pa
+        import pymysql
+        import pymysql.converters
+        import pymysql.cursors
+
+        self._canceled.clear()
+        self._highest = None
+        database, table = self._locate(stream)
+        described = {c.name: c for c in self._describe(database, table)}
+        chosen = [described[c] for c in columns]
+        select = ", ".join(f"HEX({_qi(c.name)})" if c.data_type in _HEXED else _qi(c.name) for c in chosen)
+        query = f"SELECT {select} FROM {_qi(database)}.{_qi(table)}"
+        params: list = []
+        followed = None
+        if read is not None:
+            cursor = read.cursor_column
+            followed = columns.index(cursor) if cursor in columns else None
+            if read.cursor_value is not None:
+                refused = _not_a_watermark(read.cursor_value, f"{database}.{table}'s {cursor}")
+                mark = self._mark(list(described.values()), cursor, read.cursor_value, refused)
+                operator = ">=" if read.inclusive else ">"
+                query += f" WHERE ({_qi(cursor)} {operator} %s OR {_qi(cursor)} IS NULL)"
+                params.append(mark)
+        held: list = []
+        size = 0
+        cur = self._text_connection().cursor(pymysql.cursors.SSCursor)
+        try:
+            try:
+                # A cancel that came while the connection was opening had no thread of it to end.
+                if self._canceled.is_set():
+                    raise RuntimeError("The read was canceled")
+                cur.execute(query, params or None)
+                convert = None
+                if followed is not None:
+                    convert = pymysql.converters.decoders.get(cur.description[followed][1])
+                while True:
+                    rows = cur.fetchmany(_TEXT_FETCH_SIZE)
+                    if rows:
+                        by_column = list(zip(*rows))
+                        held.append(pa.table([pa.array(values, pa.string()) for values in by_column], names=columns))
+                        size += held[-1].nbytes
+                        if followed is not None:
+                            self._highest = _highest(self._highest, by_column[followed], chosen[followed], convert)
+                    if held and (size >= _BATCH_BYTES or not rows):
+                        gathered, held, size = pa.concat_tables(held), [], 0
+                        yield Batch(
+                            stream=stream, rows=gathered, extracted_at=datetime.now(timezone.utc), text=self.batch_text
+                        )
+                    if not rows:
+                        break
             except pymysql.err.MySQLError as exc:
                 unreadable = _unreadable(stream, exc)
                 if unreadable is None:
@@ -1131,6 +1255,10 @@ class MySqlSource(BaseSource):
         killer = self._open()
         try:
             with killer.cursor() as cur:
+                # The batch read's connection first: while it reads, the first sits idle, and one
+                # the server has since closed (wait_timeout) is no thread to end, which fails.
+                if self._text_thread_id is not None:
+                    cur.execute(f"KILL QUERY {int(self._text_thread_id)}")
                 cur.execute(f"KILL QUERY {int(self._thread_id)}")
         finally:
             killer.close()
@@ -1142,6 +1270,29 @@ class MySqlSource(BaseSource):
             except Exception:
                 pass
             self._conn = None
+        if self._text_conn is not None:
+            try:
+                self._text_conn.close()
+            except Exception:
+                pass
+            self._text_conn = None
+            self._text_thread_id = None
+
+
+def _highest(highest, texts, column: _Column, convert):
+    # The highest of a read's cursor values so far, each as a record carries it: the driver's own
+    # converter over the server's text, then the column's reading of that, bytes from their hex.
+    # Never a value that can't be a watermark (a zero date, a TIME outside one day: a ServerText).
+    for text in texts:
+        if text is None:
+            continue
+        if column.data_type in _HEXED:
+            value = bytes.fromhex(text)
+        else:
+            value = column.read(convert(text) if convert is not None else text)
+        if not isinstance(value, ServerText) and (highest is None or value > highest):
+            highest = value
+    return highest
 
 
 def _unreadable(stream: str, exc) -> PipelineConfigError | None:

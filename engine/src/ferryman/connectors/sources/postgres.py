@@ -239,6 +239,11 @@ def _as_a_record_reads(column: str) -> sql.Composed:
     ).format(c=name)
 
 
+def _as_hex(column: str) -> sql.Composed:
+    # A bytea as the server writes it under bytea_output hex, for a session set to write it another way.
+    return sql.SQL("E'\\\\x' || encode({c}, 'hex')").format(c=sql.Identifier(column))
+
+
 def _unescaped(column):
     # A column of COPY's text as the values it stands for. Only a column with a backslash in it
     # has anything to undo. U+0000 holds each doubled backslash's place meanwhile: no value of a
@@ -534,6 +539,17 @@ class PostgresSource(BaseSource):
                     (sql.SQL("{}.{}").format(sql.Identifier(schema_name), sql.Identifier(table)).as_string(cur),),
                 )
                 arrays = {name for name, kind in cur.fetchall() if _read_as_a_list(cur, kind)}
+                # Bytes are handed over as hex whatever the session's bytea_output: a destination
+                # that reads them by their form (SQL Server) reads only that one.
+                cur.execute("SELECT current_setting('bytea_output')")
+                escaped = set()
+                if cur.fetchone()[0] != "hex":
+                    cur.execute(
+                        "SELECT a.attname FROM pg_attribute a WHERE a.attrelid = %s::regclass AND a.attnum > 0 "
+                        "AND NOT a.attisdropped AND a.atttypid = 'bytea'::regtype",
+                        (sql.SQL("{}.{}").format(sql.Identifier(schema_name), sql.Identifier(table)).as_string(cur),),
+                    )
+                    escaped = {name for (name,) in cur.fetchall()}
             if read is not None:
                 try:
                     self._highest = self._highest_cursor(read.cursor_column, rows, conditions)
@@ -547,7 +563,10 @@ class PostgresSource(BaseSource):
                         "its type has no order, so no read can start after a value of it"
                     ) from None
             statement = sql.SQL("COPY (SELECT {} {}{}) TO STDOUT").format(
-                sql.SQL(", ").join(_as_a_record_reads(c) if c in arrays else sql.Identifier(c) for c in columns),
+                sql.SQL(", ").join(
+                    _as_a_record_reads(c) if c in arrays else _as_hex(c) if c in escaped else sql.Identifier(c)
+                    for c in columns
+                ),
                 rows,
                 _where(conditions),
             )

@@ -237,26 +237,30 @@ class _CopyLineReader:
         return chunk
 
 
-def _as_a_record_lands(rows, types: dict[str, str]):
-    # A batch of a SQL Server's text (AzureSqlSource._as_text), each column made the text this
-    # server reads as the value write_staging writes for a record: a time's seventh fractional
-    # digit cut, where the server would round it and a record's value was cut (_held); bytes as
-    # the hex literal; U+0000 dropped from text, as _escape drops it. Every other form is read
-    # as it is: 1 and 0 as a boolean, a float with its exponent.
+def _as_a_record_lands(rows, types: dict[str, str], text: str):
+    # A batch of a SQL Server's text (AzureSqlSource._as_text) or a MySQL server's (MySqlSource),
+    # each column made the text this server reads as the value write_staging writes for a
+    # record. Of either: bytes as the hex literal; U+0000 dropped from text, as _escape drops it.
+    # Of SQL Server's: a time's seventh fractional digit cut, where the server would round it
+    # and a record's value was cut (_held). Of MySQL's: a TIMESTAMP said to be in UTC, as its
+    # record is, where the server would read it in its own session's zone. Every other form is
+    # read as it is: 1 and 0 as a boolean, a float with its exponent.
     import pyarrow.compute as pc
 
     for i, name in enumerate(rows.column_names):
         column = rows.column(i)
-        match types.get(name):
-            case "timestamp without time zone":
+        match types.get(name), text:
+            case "timestamp without time zone", "sqlserver":
                 column = pc.utf8_slice_codeunits(column, 0, 26)
-            case "time without time zone":
+            case "time without time zone", "sqlserver":
                 column = pc.utf8_slice_codeunits(column, 0, 15)
-            case "timestamp with time zone":
+            case "timestamp with time zone", "sqlserver":
                 column = pc.replace_substring_regex(column, r"^(.{26})\d( .*)$", r"\1\2")
-            case "bytea":
+            case "timestamp with time zone", "mysql":
+                column = pc.binary_join_element_wise(column, "+00", "")
+            case "bytea", _:
                 column = pc.binary_join_element_wise("\\x", column, "")
-            case "text" | "character varying" | "character":
+            case "text" | "character varying" | "character", _:
                 if pc.any(pc.match_substring(column, "\x00"), min_count=0).as_py():
                     column = pc.replace_substring(column, "\x00", "")
             case _:
@@ -1231,7 +1235,7 @@ class PostgresDestination(BaseDestination):
             else "A value doesn't fit its destination column's type; its value isn't shown."
         )
 
-    reads_text = frozenset({"postgres", "sqlserver"})
+    reads_text = frozenset({"postgres", "sqlserver", "mysql"})
 
     def holds_as_text(self, source_type: str) -> bool:
         return _ddl_type(source_type) == "text"
@@ -1243,8 +1247,8 @@ class PostgresDestination(BaseDestination):
 
     def write_batch(self, staging_table: str, batch: Batch) -> None:
         # A batch of a PostgreSQL server's own text, which this one reads back as the values that
-        # server held, or of a SQL Server's, made into text this one reads as a record's value
-        # (_as_a_record_lands): written as CSV by Arrow, every value quoted, so that an empty
+        # server held, or of a SQL Server's or a MySQL server's, made into text this one reads as
+        # a record's value (_as_a_record_lands): written as CSV by Arrow, every value quoted, so that an empty
         # value is never taken for a NULL, which is the one field left bare.
         import pyarrow as pa
         import pyarrow.csv as pcsv
@@ -1253,8 +1257,8 @@ class PostgresDestination(BaseDestination):
             return
         columns = list(batch.rows.column_names)
         rows = batch.rows
-        if batch.text == "sqlserver":
-            rows = _as_a_record_lands(rows, self._staging_types(staging_table))
+        if batch.text != "postgres":
+            rows = _as_a_record_lands(rows, self._staging_types(staging_table), batch.text)
         stamped = rows.append_column(
             _STAGING_META[0], pa.array([batch.extracted_at.isoformat()] * batch.count, pa.string())
         )

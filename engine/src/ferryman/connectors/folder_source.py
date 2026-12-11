@@ -18,12 +18,13 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, cast
 
+from ferryman.connectors.arrow_hex import hex_of
 from ferryman.connectors.base import BaseSource, ChangeRead, IncrementalRead, JsonText, Read, SourceSchema, StreamLevel
-from ferryman.connectors.json_values import _fit, _json_text, _json_type, _kind, _wider
+from ferryman.connectors.json_values import _INT_RANGES, _base, _fit, _json_text, _json_type, _kind, _wider
 from ferryman.connectors.object_store import _DELTA_LOG, FileStore, StoredFile, _delta_reason, _tables
 from ferryman.enums import DiscoveryMode, Operation, ReadStrategy
 from ferryman.errors import PipelineConfigError
-from ferryman.records import Record
+from ferryman.records import Batch, Record
 
 # Added to every row: which file it came from, its row in that file, and when the file last
 # changed, which is what an INCREMENTAL read follows.
@@ -74,6 +75,19 @@ _CHUNK_BYTES = 1 << 20
 _PREFETCH_FILE_BYTES = 8 << 20
 _PREFETCH_BYTES = 64 << 20
 _PARQUET_BATCH_ROWS = 10_000
+# About how much text of Parquet files is handed over as one batch (extract_batches), as the
+# database sources gather theirs. A file is read _PARQUET_BATCH_ROWS at a time on either path.
+_BATCH_BYTES = 8 << 20
+# The canonical types a Parquet file's column has a text for (_server_text), by their names alone.
+_TEXT_FORMS = frozenset(
+    {"boolean", "smallint", "integer", "bigint", "numeric", "real", "double precision", "date", "text", "bytea"}
+    | {"timestamp with time zone", "timestamp without time zone", "time without time zone"}
+)
+# A time zone whose every time is at no offset: such a timestamp's record says +00:00.
+_UTC_ZONES = frozenset({"UTC", "Etc/UTC", "+00:00"})
+# The days and the microseconds Python's date and datetime hold, counted from 1970.
+_DAYS = (-719162, 2932896)
+_MICROSECONDS = (-62135596800000000, 253402300799999999)
 # A .json file is one object, parsed whole: a larger one is refused rather than held in memory.
 _JSON_FILE_BYTES = 64 << 20
 # An INCREMENTAL run reads from this long before the watermark, skipping the files it already read
@@ -224,6 +238,130 @@ def _microseconds(batch):
             column = column.cast(pa.time64("us"), safe=False)
         columns.append(column)
     return pa.RecordBatch.from_arrays(columns, names=batch.schema.names)
+
+
+def _plain_decimal(column, scale: int):
+    # A decimal column's values written out whole, never with an exponent, which Arrow's own text
+    # of a small one has: the digits of each value's whole number of 10^-scale, with the point
+    # put back `scale` digits from their end.
+    import pyarrow as pa
+    import pyarrow.compute as pc
+
+    kind = pa.decimal128 if pa.types.is_decimal128(column.type) else pa.decimal256
+    whole = pa.Array.from_buffers(
+        kind(column.type.precision, 0), len(column), column.buffers(), column.null_count, column.offset
+    )
+    digits = whole.cast(pa.string())
+    if not scale:
+        return digits
+    negative = pc.starts_with(digits, "-")
+    padded = pc.utf8_lpad(pc.utf8_ltrim(digits, "-"), scale + 1, "0")
+    number = pc.binary_join_element_wise(
+        pc.utf8_slice_codeunits(padded, 0, -scale), pc.utf8_slice_codeunits(padded, -scale), "."
+    )
+    return pc.binary_join_element_wise(pc.if_else(negative, "-", ""), number, "")
+
+
+def _within(column, low: int, high: int) -> bool:
+    import pyarrow.compute as pc
+
+    ends = pc.min_max(column).as_py()
+    return ends["min"] is None or (low <= ends["min"] and ends["max"] <= high)
+
+
+def _column_text(column, pg_type: str):
+    # One column of a Parquet file's rows as text, each value as a PostgreSQL server writes a
+    # value of the folder's type for it: None when this column has no such text, or holds a
+    # value whose record is not that value (a year Python has no date for, a text with U+0000).
+    import pyarrow as pa
+    import pyarrow.compute as pc
+
+    t = column.type
+    if pa.types.is_null(t):
+        return pa.nulls(len(column), pa.string())
+    if pa.types.is_dictionary(t):
+        column = column.dictionary_decode()
+        t = column.type
+    base = _base(pg_type)
+    if pa.types.is_integer(t) and base in _INT_RANGES:
+        # A whole number of any width, where every one fits the folder's type, as _fit takes it.
+        if not _within(column, -_INT_RANGES[base], _INT_RANGES[base] - 1):
+            return None
+        return column.cast(pa.string())
+    if _arrow_type(t) != pg_type:
+        return None
+    if pa.types.is_boolean(t):
+        return pc.if_else(column, "t", "f")
+    if pa.types.is_integer(t):
+        return column.cast(pa.string())
+    if pa.types.is_decimal128(t) or pa.types.is_decimal256(t):
+        return _plain_decimal(column, t.scale) if t.scale >= 0 else None
+    if pa.types.is_float32(t) or pa.types.is_float64(t):
+        # A real by way of the double a record carries it as, every digit of that double.
+        return column.cast(pa.float64()).cast(pa.string())
+    if pa.types.is_date32(t):
+        return column.cast(pa.string()) if _within(column.cast(pa.int32()), *_DAYS) else None
+    if pa.types.is_timestamp(t):
+        if t.tz is not None and t.tz not in _UTC_ZONES:
+            return None
+        try:
+            # Cut to microseconds, never rounded, as a record's is (_microseconds): only a finer
+            # unit is cast unchecked, since a coarser one past the range would wrap into it.
+            moments = column.cast(pa.timestamp("us", t.tz), safe=t.unit != "ns")
+        except pa.ArrowInvalid:
+            return None
+        if not _within(moments.cast(pa.int64()), *_MICROSECONDS):
+            return None
+        text = pc.replace_substring_regex(moments.cast(pa.timestamp("us")).cast(pa.string()), r"\.?0+$", "")
+        return text if t.tz is None else pc.binary_join_element_wise(text, "+00", "")
+    if pa.types.is_time(t):
+        clock = column.cast(pa.time64("us"), safe=False)
+        return pc.replace_substring_regex(clock.cast(pa.string()), r"\.?0+$", "")
+    if pa.types.is_binary(t) or pa.types.is_large_binary(t) or pa.types.is_fixed_size_binary(t):
+        return pc.binary_join_element_wise(
+            pa.scalar("\\x", pa.large_string()), hex_of(column), pa.scalar("", pa.large_string())
+        )
+    if pa.types.is_string(t) or pa.types.is_large_string(t):
+        # U+0000 is dropped from a record's text by the destinations that can't hold it.
+        if pc.any(pc.match_substring(column, "\x00"), min_count=0).as_py():
+            return None
+        return column
+    return None
+
+
+def _server_text(chunk, typed: dict, known: dict | None):
+    # Rows of a Parquet file as string columns, one for each copied column of the folder (`typed`,
+    # with its type), each value as a PostgreSQL server writes it: made by Arrow from the file's
+    # own typed values, never through a Python value. None when a record of these rows would not
+    # be those values, or would not fit: a column the folder doesn't have (`known`: its columns,
+    # None when the pipeline chose its own), a column of another type than the folder's, a value
+    # with no such text. Such rows go as records (FolderSource._read).
+    import pyarrow as pa
+
+    names = chunk.schema.names
+    if len(set(names)) != len(names) or (known is not None and any(name not in known for name in names)):
+        return None
+    out = {}
+    for name, pg_type in typed.items():
+        if name not in names:
+            out[name] = pa.nulls(chunk.num_rows, pa.string())
+            continue
+        text = _column_text(chunk.column(name), pg_type)
+        if text is None:
+            return None
+        out[name] = text.cast(pa.string())
+    return out
+
+
+def _instant_text(at: datetime) -> str | None:
+    # A file's time as a PostgreSQL server writes a timestamptz in UTC; None for a time at another
+    # offset, which a record carries with it.
+    if at.utcoffset() != timedelta(0):
+        return None
+    text = f"{at:%Y-%m-%d %H:%M:%S}"
+    if at.microsecond:
+        text += f".{at.microsecond:06d}".rstrip("0")
+    return text + "+00"
 
 
 def folder_read_schema(file_discovery: dict | None = None) -> dict:
@@ -389,6 +527,8 @@ class FolderSource(BaseSource):
         self._full_snapshot = False
         self._version: int | None = None
         self._resume: dict | None = None
+        # The newest file a read by batches took a row from: its watermark (highest_cursor).
+        self._highest: datetime | None = None
         # The files discover found, which the read that follows takes instead of finding them again.
         self._listings: dict[str, _Found] = {}
         self._concurrency = 1
@@ -513,6 +653,53 @@ class FolderSource(BaseSource):
         return self._schema_of(stream, columns, options)
 
     def extract(self, stream: str, state: Read | None) -> Iterator[Record]:
+        return cast(Iterator[Record], self._read(stream, state, None))
+
+    # A Parquet file's rows go as batches of text in the forms a PostgreSQL server writes
+    # (_server_text), whatever the read: its early end falls between files, as a record read's.
+    batch_text = "postgres"
+    parts_by_batches = True
+
+    def hands_over(self, stream: str, columns: list[str]) -> bool:
+        # Only Parquet files, and only when each copied column is of a type their rows have a
+        # text for. Which rows then go as text is each file's own answer (_server_text).
+        found, schema = self._listings.get(stream), self._schemas.get(stream)
+        if found is None or schema is None or found.fmt != "parquet":
+            return False
+        return all(_base(schema.columns.get(c) or "") in _TEXT_FORMS for c in columns)
+
+    def carried_as_text(self, stream: str, columns: list[str]) -> set[str]:
+        schema = self._schemas.get(stream)
+        return {c for c in columns if schema is not None and schema.columns.get(c) == "text"}
+
+    def highest_cursor(self):
+        return self._highest
+
+    def extract_batches(
+        self, stream: str, columns: list[str], read: IncrementalRead | None = None
+    ) -> Iterator[Batch | list[Record]]:
+        # What extract gives, file by file in its order: the rows that have a text as batches, the
+        # rest as the records extract makes of them, gathered into lists.
+        self._highest = None
+        records: list[Record] = []
+        for item in self._read(stream, read, columns):
+            if isinstance(item, Record):
+                self._highest = _later(self._highest, item.data[MODIFIED_COLUMN])
+                records.append(item)
+                if len(records) >= _PARQUET_BATCH_ROWS:
+                    yield records
+                    records = []
+                continue
+            if records:
+                yield records
+                records = []
+            yield item
+        if records:
+            yield records
+
+    def _read(self, stream: str, state: Read | None, columns: list[str] | None) -> Iterator[Record | Batch]:
+        # The read itself. `columns`: None for records alone, else the columns a batch holds, in
+        # their order, and a Parquet file's rows are handed over as batches where they have a text.
         container = self._require_container()
         schema = self._schemas.get(stream) or self.discover(stream)
         found = self._listings.pop(stream, None)
@@ -551,6 +738,22 @@ class FolderSource(BaseSource):
         parts = incremental is not None and incremental.parts
         file_limit = self.read_options.get("files_per_run") if parts else None
         count = 0
+        # Batches are made only of Parquet's rows: its files are read a batch of rows at a time.
+        chunked = columns is not None and fmt == "parquet"
+        known = data_columns if self.copied_columns is None else None
+        held: list = []
+        size = 0
+
+        def gathered() -> Iterator[Batch]:
+            # The rows waiting as text, as one batch: before any record, so that every row is
+            # staged in the read's order, and before the read ends.
+            nonlocal held, size
+            if held:
+                import pyarrow as pa
+
+                rows, held, size = pa.concat_tables(held), [], 0
+                yield Batch(stream=stream, rows=rows, extracted_at=datetime.now(timezone.utc), text=self.batch_text)
+
         fetched = self._fetched(container, files)
         try:
             for index, (blob, fetch) in enumerate(fetched):
@@ -559,63 +762,91 @@ class FolderSource(BaseSource):
                     # Capped at a file's end, never inside one: the next run starts at the next file.
                     # Checked before the file's own fetch is waited on, so one fetched ahead past the
                     # cap can't fail the run.
+                    yield from gathered()
                     self._stop(found, data_columns, cast(IncrementalRead, incremental), files, index)
                     return
-                rows = cast(Generator, self._rows(container, blob, cast(str, fmt), options, data=fetch()))
+                rows = cast(
+                    Generator, self._rows(container, blob, cast(str, fmt), options, data=fetch(), chunked=chunked)
+                )
                 try:
-                    for row_number, row in enumerate(rows, 1):
-                        count += 1
-                        if payload:
-                            yield self._record(stream, blob, row_number, {PAYLOAD_COLUMN: JsonText(_json_text(row))})
-                            continue
-                        # A column list never copies a column the newest files don't have (#210).
-                        unknown = [c for c in row if c not in data_columns] if self.copied_columns is None else []
-                        values, misfit = {}, None
-                        if not unknown:
-                            for column, pg_type in typed.items():
-                                try:
-                                    values[column] = _fit(row.get(column), pg_type)
-                                except ValueError:
-                                    misfit = column
-                                    break
-                        if not unknown and misfit is None:
-                            yield self._record(stream, blob, row_number, values)
-                            continue
-                        # A file that doesn't fit the run's columns: an older one with a column
-                        # the folder's files have since dropped, or a value its column's type
-                        # can't hold. Read in parts, the run ends before the file, keeping the
-                        # columns made wide enough for it, and the next run reads it. The rows
-                        # of it already read fit, and are read again; writes dedup on the key.
-                        # Never under APPEND once a row of the file is read: the row read again
-                        # would not replace it, so a key the file holds twice would keep its
-                        # first row, where the file read whole keeps its last. Nor once a row of a
-                        # late file's replay is read, which the next run reads again from its start.
-                        rows.close()
-                        reread = row_number > 1 or (index < together and count > 1)
-                        wider = (
-                            self._widened(container, blob, cast(str, fmt), options, data_columns, row, typed)
-                            if parts and (not reread or cast(IncrementalRead, incremental).rewrites)
-                            else None
-                        )
-                        if wider is None:
-                            if unknown:
-                                raise PipelineConfigError(
-                                    f"{blob.name} has a column the folder's newest files don't ({unknown[0]}): "
-                                    f"columns come from the newest {_SAMPLE_FILES} files"
+                    row_number = 0
+                    for piece in rows:
+                        if chunked:
+                            text = self._as_text(piece, blob, row_number, typed, known, cast(list, columns))
+                            if text is not None:
+                                row_number += piece.num_rows
+                                count += piece.num_rows
+                                self._highest = _later(self._highest, blob.modified)
+                                held.append(text)
+                                size += text.nbytes
+                                if size >= _BATCH_BYTES:
+                                    yield from gathered()
+                                continue
+                            yield from gathered()
+                            listed = _microseconds(piece).to_pylist()
+                        else:
+                            listed = (piece,)
+                        for row in listed:
+                            row_number += 1
+                            count += 1
+                            if payload:
+                                yield self._record(
+                                    stream, blob, row_number, {PAYLOAD_COLUMN: JsonText(_json_text(row))}
                                 )
-                            pg_type = typed[cast(str, misfit)]
-                            raise PipelineConfigError(
-                                f"{blob.name}, row {row_number}: {misfit} holds {_kind(row[misfit])}, which "
-                                f"doesn't fit its type {pg_type}, worked out from the folder's newest files"
+                                continue
+                            # A column list never copies a column the newest files don't have (#210).
+                            unknown = [c for c in row if c not in data_columns] if self.copied_columns is None else []
+                            values, misfit = {}, None
+                            if not unknown:
+                                for column, pg_type in typed.items():
+                                    try:
+                                        values[column] = _fit(row.get(column), pg_type)
+                                    except ValueError:
+                                        misfit = column
+                                        break
+                            if not unknown and misfit is None:
+                                yield self._record(stream, blob, row_number, values)
+                                continue
+                            # A file that doesn't fit the run's columns: an older one with a column
+                            # the folder's files have since dropped, or a value its column's type
+                            # can't hold. Read in parts, the run ends before the file, keeping the
+                            # columns made wide enough for it, and the next run reads it. The rows
+                            # of it already read fit, and are read again; writes dedup on the key.
+                            # Never under APPEND once a row of the file is read: the row read again
+                            # would not replace it, so a key the file holds twice would keep its
+                            # first row, where the file read whole keeps its last. Nor once a row of a
+                            # late file's replay is read, which the next run reads again from its start.
+                            rows.close()
+                            reread = row_number > 1 or (index < together and count > 1)
+                            wider = (
+                                self._widened(container, blob, cast(str, fmt), options, data_columns, row, typed)
+                                if parts and (not reread or cast(IncrementalRead, incremental).rewrites)
+                                else None
                             )
-                        # Among a late file's replay nothing counts as read: stopped part way, the
-                        # files after this one would never be read again, and an older row would stand.
-                        self._stop(
-                            found, wider, cast(IncrementalRead, incremental), files, index if index >= together else 0
-                        )
-                        return
+                            if wider is None:
+                                if unknown:
+                                    raise PipelineConfigError(
+                                        f"{blob.name} has a column the folder's newest files don't ({unknown[0]}): "
+                                        f"columns come from the newest {_SAMPLE_FILES} files"
+                                    )
+                                pg_type = typed[cast(str, misfit)]
+                                raise PipelineConfigError(
+                                    f"{blob.name}, row {row_number}: {misfit} holds {_kind(row[misfit])}, which "
+                                    f"doesn't fit its type {pg_type}, worked out from the folder's newest files"
+                                )
+                            # Among a late file's replay nothing counts as read: stopped part way, the
+                            # files after this one would never be read again, and an older row would stand.
+                            self._stop(
+                                found,
+                                wider,
+                                cast(IncrementalRead, incremental),
+                                files,
+                                index if index >= together else 0,
+                            )
+                            return
                 finally:
                     rows.close()
+            yield from gathered()
         finally:
             cast(Generator, fetched).close()
         self._discovered = self._place(found, data_columns, incremental, files)
@@ -807,6 +1038,23 @@ class FolderSource(BaseSource):
         return {c: t for c, t in data_columns.items() if c in copied}
 
     @staticmethod
+    def _as_text(chunk, blob: StoredFile, before: int, typed: dict, known: dict | None, columns: list[str]):
+        # Rows of a Parquet file, `before` of its rows before them, as a batch's table: the copied
+        # columns' text (_server_text) and the file's own three, as a record carries them. None
+        # when the rows have no such text.
+        import pyarrow as pa
+
+        modified = _instant_text(blob.modified)
+        text = _server_text(chunk, typed, known) if modified is not None else None
+        if text is None or not all(c in text or c in _PROVENANCE for c in columns):
+            return None
+        count = chunk.num_rows
+        text[FILE_COLUMN] = pa.repeat(pa.scalar(blob.name, pa.string()), count)
+        text[ROW_COLUMN] = pa.array(range(before + 1, before + count + 1), pa.int64()).cast(pa.string())
+        text[MODIFIED_COLUMN] = pa.repeat(pa.scalar(modified, pa.string()), count)
+        return pa.table([text[c] for c in columns], names=columns)
+
+    @staticmethod
     def _record(stream: str, blob: StoredFile, row_number: int, values: dict) -> Record:
         values[FILE_COLUMN] = blob.name
         values[ROW_COLUMN] = row_number
@@ -981,10 +1229,12 @@ class FolderSource(BaseSource):
         options: dict,
         header_only: bool = False,
         data: bytes | None = None,
-    ) -> Iterator[dict]:
+        chunked: bool = False,
+    ) -> Iterator:
         # From `data` when the file was fetched ahead (_fetched), else read as it streams.
+        # `chunked`: a Parquet file's rows as Arrow gives them, a batch of rows at a time.
         if fmt == "parquet":
-            yield from self._parquet(container, blob, self._parquet_rows, data)
+            yield from self._parquet(container, blob, self._parquet_chunks if chunked else self._parquet_rows, data)
             return
         if fmt == "json" and blob.size > _JSON_FILE_BYTES:
             raise PipelineConfigError(
@@ -1105,6 +1355,12 @@ class FolderSource(BaseSource):
 
         for batch in pq.ParquetFile(f).iter_batches(batch_size=_PARQUET_BATCH_ROWS):
             yield from _microseconds(batch).to_pylist()
+
+    @staticmethod
+    def _parquet_chunks(f) -> Iterator:
+        import pyarrow.parquet as pq
+
+        yield from pq.ParquetFile(f).iter_batches(batch_size=_PARQUET_BATCH_ROWS)
 
     def _is_delta(self, container: str, folder: str) -> bool:
         # Whether the folder is a Delta table; refused when it is inside one (a partition folder),
@@ -1260,6 +1516,10 @@ class FolderSource(BaseSource):
 
     def close(self) -> None:
         self._service = cast(FileStore, None)
+
+
+def _later(a: datetime | None, b: datetime) -> datetime:
+    return b if a is None or b > a else a
 
 
 def _watermark_time(value, found: _Found, top: str = "container") -> datetime:

@@ -896,7 +896,8 @@ def test_the_text_read_is_the_same_whatever_the_sessions_settings(pg_config):
             "d": "2024-02-01",
             "s": "-1 mons +2 days",
             "f": "0.30000000000000004",
-            "b": "\\000\\377",
+            # A bytea column itself as hex whatever the session: SQL Server reads only that form.
+            "b": "\\x00ff",
             "t": "2024-02-01 10:00:00+00",
         }
     ]

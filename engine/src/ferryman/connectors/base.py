@@ -453,15 +453,25 @@ class BaseSource(ABC):
     def extract(self, stream: str, state: Read | None) -> Iterator[Record]: ...
 
     # Whose text a read's batches hold (extract_batches), for a source that can hand a read over
-    # as batches: "postgres" for values as a PostgreSQL server writes them, "sqlserver" for the
-    # text a SQL Server makes of each (AzureSqlSource._as_text). None: it reads only by records. A run goes by batches only when its destination reads that text
+    # as batches: "postgres" for values as a PostgreSQL server writes them (a folder's Parquet
+    # files write theirs so too, FolderSource), "sqlserver" for the text a SQL Server makes of
+    # each (AzureSqlSource._as_text), "mysql" for a MySQL or MariaDB server's (MySqlSource). None:
+    # it reads only by records. A run goes by batches only when its destination reads that text
     # (BaseDestination.reads_text) and nothing has to look at a value on the way: a change read,
     # a capped read and one with an unverified key stay extract()'s.
     batch_text: str | None = None
+    # Whether a read that may end early by the source's own rule (reads_in_parts) goes by batches
+    # all the same: only where that end falls between batches as it falls between records.
+    parts_by_batches: bool = False
 
-    def extract_batches(self, stream: str, columns: list[str], read: IncrementalRead | None = None) -> Iterator[Batch]:
+    def extract_batches(
+        self, stream: str, columns: list[str], read: IncrementalRead | None = None
+    ) -> Iterator[Batch | list[Record]]:
         # The rows extract() would give for a full read (None) or this incremental one, these
-        # columns only and in this order, as batches (records.Batch).
+        # columns only and in this order, as batches (records.Batch). Rows the source has no text
+        # for (a file among a folder's whose values are another type's) it hands over among them
+        # as the records extract() makes of them, in the read's order: never a text made of a
+        # record, nor a record of a text.
         raise NotImplementedError
 
     def hands_over(self, stream: str, columns: list[str]) -> bool:

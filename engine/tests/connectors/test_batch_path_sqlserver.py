@@ -46,6 +46,7 @@ _READ = {
     "instant",
     "clock",
     "id_",
+    "bytes_",
     "whole_seconds",
     "millis",
     "centis",
@@ -63,9 +64,9 @@ _MORE = {
     "tiny_floats": ("real", ["1e-45", "-3.4028235e38", "0.1"]),
 }
 _READ_MORE = set(_MORE)
-# Types it could fill only by rounding or decoding a value itself, which stay a record's: a numeric
-# of any scale (rounded to the column's 18 digits), and bytes.
-_ON_RECORDS = {"any_number", "bytes_"}
+# A type it could fill only by rounding a value itself, which stays a record's: a numeric of any
+# scale (rounded to the column's 18 digits).
+_ON_RECORDS = {"any_number"}
 
 
 class Counted(AzureSqlDestination):
@@ -271,6 +272,7 @@ def test_rows_loaded_by_records_are_matched_when_loaded_again_by_batches(pg_conf
         "clock": ("time", ["'00:00:00'", "'12:34:56.123456'", "'12:34:56.1'"]),
         "id_": ("uuid", ["'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11'"]),
         "span": ("interval", ["'1 year 2 mons 3 days 04:05:06.789'"]),
+        "bytes_": ("bytea", ["'\\x'", "'\\x00ff5c'", "decode(repeat('00', 5000), 'hex')"]),
     }
     rows = _make_table(places[0], "things", good)
     pipeline = _pipeline(session, tenant, places, "by_batches", "things")
@@ -281,6 +283,49 @@ def test_rows_loaded_by_records_are_matched_when_loaded_again_by_batches(pg_conf
     assert again.status == RunStatus.SUCCEEDED, again.error_message
     assert ways == {"batches"}
     assert (first.records_written, again.records_written) == (rows, 0)
+
+
+def test_bytes_land_by_batches_where_the_source_writes_them_escaped(pg_config, session, tenant, places):
+    # SQL Server reads bytes only from hex. A database set to bytea_output = escape still hands a
+    # bytea column over as hex, so its table goes by batches and lands the bytes a record carries.
+    conn = _connect_pg(pg_config)
+    with conn.cursor() as cur:
+        cur.execute("SELECT current_database()")
+        database = cur.fetchone()[0]
+        cur.execute(f"ALTER DATABASE \"{database}\" SET bytea_output = 'escape'")
+    conn.close()
+    try:
+        landed, ways = _lands_the_same(
+            session, tenant, places, "things", {"raw": ("bytea", ["'\\x00ff5c'", "'plain'", "'\\x'"])}
+        )
+    finally:
+        conn = _connect_pg(pg_config)
+        with conn.cursor() as cur:
+            cur.execute(f'ALTER DATABASE "{database}" RESET bytea_output')
+        conn.close()
+
+    assert landed and ways == {"batches"}
+    assert _sql(places[1], f"SELECT raw FROM {places[2]['by_batches']}.things ORDER BY id") == [
+        (b"\x00\xff\x5c",),
+        (b"plain",),
+        (b"",),
+        (None,),
+    ]
+
+
+def test_bytes_longer_than_their_column_are_refused_as_a_records_are(pg_config, session, tenant, places):
+    # A key column of bytes is varbinary of a length: a longer value is refused by both ways alike.
+    conn = _connect_pg(pg_config)
+    with conn.cursor() as cur:
+        cur.execute("CREATE TABLE src.things (id bytea PRIMARY KEY, n integer)")
+        cur.execute("INSERT INTO src.things VALUES (decode(repeat('ab', 2000), 'hex'), 1)")
+    conn.close()
+
+    by_records, by_batches, ways = _both_ways(session, tenant, places, "things")
+
+    assert by_records.status == by_batches.status == RunStatus.CONFIG_ERROR
+    assert _reason(by_records) == _reason(by_batches)
+    assert ways == {"batches"}
 
 
 def test_an_incremental_read_goes_by_batches_and_takes_only_what_changed(pg_config, session, tenant, places):
