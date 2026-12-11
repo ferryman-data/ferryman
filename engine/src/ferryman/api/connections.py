@@ -115,14 +115,15 @@ def _store_secrets(
     secrets = secret_fields(config_schema)
     settings_changed = existing is not None and (_settings(config, config_schema) != _settings(existing, config_schema))
     out = dict(config)
+    # Stores are locked in the order of their ids, whatever settings name them: two saves that
+    # name the same two stores never wait on each other.
+    named = {name: found for name in secrets if (found := secret_stores.parse(out.get(name))) is not None}
+    for name, in_store in sorted(named.items(), key=lambda item: (item[1][0].hex, item[0])):
+        if existing is None or existing.get(name) != out[name] or settings_changed:
+            _check_store_secret(db, actor, name, *in_store, lock=lock)
     for name in secrets:
         val = out.get(name)
-        if not isinstance(val, str) or not val:
-            continue
-        in_store = secret_stores.parse(val)
-        if in_store is not None:
-            if existing is None or existing.get(name) != val or settings_changed:
-                _check_store_secret(db, actor, name, *in_store, lock=lock)
+        if not isinstance(val, str) or not val or name in named:
             continue
         if val.startswith("kv:"):
             if existing is None or existing.get(name) != val:

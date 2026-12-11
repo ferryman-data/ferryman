@@ -532,6 +532,33 @@ def test_a_check_takes_no_lock_on_the_store_it_reads_from(admin, monkeypatch):
     assert locked == [False, False]
 
 
+def test_a_save_locks_the_stores_it_names_in_one_order(admin, monkeypatch):
+    # Whichever setting names which: two saves naming the same two stores never wait on each other.
+    from ferryman.db.models.secret_store import SecretStore
+
+    one, two = sorted((_made(admin, name="One"), _made(admin, name="Two")), key=lambda s: uuid.UUID(s["id"]).hex)
+    locked = []
+    get = Session.get
+
+    def recording(self, entity, ident, **kw):
+        if entity is SecretStore and kw.get("with_for_update"):
+            locked.append(str(ident))
+        return get(self, entity, ident, **kw)
+
+    monkeypatch.setattr(Session, "get", recording)
+    config = {"account": "org-acct", "database": "DB", "warehouse": "WH", "user": "U"}
+    for n, (key, passphrase) in enumerate(((one, two), (two, one))):
+        body = {
+            "name": f"sf-{n}",
+            "connector": "snowflake",
+            "roles": ["destination"],
+            "config": {**config, "private_key": _named(key), "private_key_passphrase": _named(passphrase)},
+        }
+        r = admin.post("/connections", json=body)
+        assert r.status_code == 201, r.text
+    assert locked == [one["id"], two["id"]] * 2
+
+
 def test_an_api_key_names_secrets_only_in_a_store_open_to_everyone(admin, new_client):
     store = _made(admin)
     key = admin.post(
