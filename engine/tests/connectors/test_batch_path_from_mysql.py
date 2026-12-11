@@ -98,6 +98,7 @@ _TYPES = {
     "clock": ("time(6)", ["'23:59:59.999999'", "'00:00:00'", "'12:34:56.123456'"]),
     "clock_none": ("time", ["'01:02:03'"]),
     "span": ("time", ["'-838:59:59'", "'838:59:59'", "'24:00:00'", "'-00:00:01'", "'23:59:59'"]),
+    "span_digits": ("time(6)", ["'24:00:00'", "'-00:00:01.5'", "'838:59:59.000000'", "'23:59:59.5'", "'00:00:00'"]),
     "bytes_": ("varbinary(10)", ["X'00FF'", "X''", "X'DEADBEEF'"]),
     "many_bytes": ("longblob", ["X'01'", "X''", "REPEAT('z', 9000)"]),
     "fixed_bytes": ("binary(4)", ["X'01'", "X'00000000'"]),
@@ -254,7 +255,7 @@ def test_a_date_no_calendar_has_ends_as_its_record_ends(session, tenant, mysql_p
 
 
 def _handed_over(columns: dict) -> dict:
-    return {name: column for name, column in columns.items() if name not in _ON_RECORDS | {"span"}}
+    return {name: column for name, column in columns.items() if name not in _ON_RECORDS | {"span", "span_digits"}}
 
 
 @pytest.mark.parametrize("into", ["postgres", "azuresql"])

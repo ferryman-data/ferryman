@@ -11,6 +11,8 @@ from ferryman.connectors.delta_destination import _as_instant, _as_iso_time, _de
 from ferryman.connectors.destinations.azure_blob import AzureBlobDestination
 from ferryman.connectors.folder_source import _column_text
 from ferryman.connectors.sources.azure_blob import AzureBlobSource
+from ferryman.connectors.sources.azure_sql import AzureSqlSource
+from ferryman.connectors.sources.mysql import MySqlSource
 from ferryman.connectors.sources.postgres import PostgresSource
 from ferryman.enums import DeleteStrategy, WriteMode
 from ferryman.errors import PipelineConfigError
@@ -18,9 +20,17 @@ from ferryman.records import Batch
 from ferryman.worker.executor import _by_batches
 from tests.connectors.test_azure_blob import SAS, storage  # noqa: F401 (a fixture)
 from tests.connectors.test_batch_path import _CARRIED_AS_A_VALUE, _CARRIED_AS_TEXT, _TYPES, _make_types
+from tests.connectors.test_batch_path_from_mysql import _ON_RECORDS as _MY_ON_RECORDS
+from tests.connectors.test_batch_path_from_mysql import _TYPES as _MY_TYPES
+from tests.connectors.test_batch_path_from_mysql import _ZEROS as _MY_ZEROS
+from tests.connectors.test_batch_path_from_mysql import _make_table as _make_my_table
+from tests.connectors.test_batch_path_from_mysql import mysql_places  # noqa: F401 (a fixture)
 from tests.connectors.test_batch_path_from_parquet import _ON_RECORDS as _PARQUET_ON_RECORDS
 from tests.connectors.test_batch_path_from_parquet import _TYPES as _PARQUET_TYPES
 from tests.connectors.test_batch_path_from_parquet import _put, _with_nulls
+from tests.connectors.test_batch_path_from_sqlserver import _TYPES as _MS_TYPES
+from tests.connectors.test_batch_path_from_sqlserver import _make_table as _make_ms_table
+from tests.connectors.test_batch_path_from_sqlserver import places  # noqa: F401 (a fixture)
 
 # A read from PostgreSQL reaches a Delta table two ways: as records, each value a Python object
 # the destination types (delta_destination._value), and as batches of the server's own text,
@@ -448,3 +458,133 @@ def test_parquet_files_loaded_by_records_are_matched_when_loaded_again_by_batche
     assert refused is None
     assert (again.records_inserted, again.records_updated) == (0, 0)
     assert "batches" in ways
+
+
+# A SQL Server table into a Delta table: the server's own text of each value (AzureSqlSource)
+# read into the staging columns' types (_from_sqlserver), against its records, with the types and
+# values test_batch_path_from_sqlserver.py loads into the databases.
+def _load_table(lake, held, table: str, into: str, batches: bool):
+    if isinstance(held[2].get("mysql"), dict):
+        source = MySqlSource()
+        source.connect(held[2]["mysql"])
+    else:
+        source = AzureSqlSource()
+        source.connect({**held[1], "schema": held[2]["src"], "page_size": 3})
+    dest = _dest(lake)
+    way = "records"
+    try:
+        schema = source.discover(table)
+        columns = dict(schema.columns)
+        changes = dest.prepare_staging_table(STAGING, into, schema, ["id"])
+        if batches and _by_batches(source, dest, None, None, table, columns):
+            way = "batches"
+            for batch in source.extract_batches(table, list(columns)):
+                assert isinstance(batch, Batch)
+                dest.write_batch(STAGING, batch)
+        else:
+            dest.write_staging(STAGING, source.extract(table, None))
+        result = dest.merge_to_final(
+            STAGING, into, ["id"], WriteMode.MERGE, DeleteStrategy.IGNORE, refill=changes.refill
+        )
+        return way, result, None
+    except PipelineConfigError as exc:
+        return way, None, str(exc)
+    finally:
+        dest.close()
+        source.close()
+
+
+def _tables_land_the_same(lake, held, table: str, columns: dict, make=None, mode=None):
+    rows = _make_ms_table(held, table, columns) if make is None else make(held, table, columns, mode)
+    _, by_records, refused = _load_table(lake, held, table, f"records/{table}", False)
+    way, by_batches, refused_too = _load_table(lake, held, table, f"batches/{table}", True)
+
+    assert refused_too == refused
+    if refused is not None:
+        return False, way
+    assert by_records.records_written == by_batches.records_written == rows
+    assert _held(lake, f"batches/{table}") == _held(lake, f"records/{table}")
+    return True, way
+
+
+# Held as a string that a record writes otherwise than the server's text of it.
+_MS_ON_RECORDS: set[str] = set()
+
+
+@pytest.mark.parametrize("name", sorted(_MS_TYPES))
+def test_each_sql_server_type_lands_as_the_record_path_lands_it(lake, places, name):  # noqa: F811
+    kind, values = _MS_TYPES[name]
+    landed, way = _tables_land_the_same(lake, places, "every", {name: (kind, values)})
+    outcomes = [landed]
+    if not landed:
+        for n, value in enumerate(values):
+            outcomes.append(_tables_land_the_same(lake, places, f"one_{n}", {name: (kind, [value])})[0])
+
+    if name in _MS_ON_RECORDS:
+        assert way == "records"
+    else:
+        assert way == "batches"
+        assert any(outcomes)
+
+
+def test_sql_server_rows_loaded_by_records_are_matched_when_loaded_again_by_batches(lake, places):  # noqa: F811
+    columns = {name: kind for name, kind in _MS_TYPES.items() if name not in _MS_ON_RECORDS}
+    rows = _make_ms_table(places, "things", columns)
+    _, first, refused = _load_table(lake, places, "things", "again/things", False)
+    assert refused is None and first.records_written == rows
+
+    way, again, refused = _load_table(lake, places, "things", "again/things", True)
+
+    assert refused is None and way == "batches"
+    assert (again.records_inserted, again.records_updated) == (0, 0)
+
+
+# A MySQL table into a Delta table, the same way (_from_mysql), with the types and values
+# test_batch_path_from_mysql.py loads into the databases.
+_MY_ALL = {
+    **_MY_TYPES,
+    # A time written with every digit its column keeps, as a time of day and as a span past one.
+    "clock_digits": ("time(6)", ["'00:00:00'", "'12:00:00.1'", "'12:00:00.000001'", "'23:59:59.999999'"]),
+    "clock_three": ("time(3)", ["'00:00:00'", "'12:00:00.1'", "'12:00:00.120'"]),
+    "span_three": ("time(3)", ["'24:00:00'", "'-00:00:01.5'", "'-838:00:00.120'", "'100:00:00.001'"]),
+    "span_digits": ("time(6)", ["'24:00:00'", "'-00:00:01.5'", "'838:59:59.000000'", "'-838:59:59'"]),
+}
+
+
+@pytest.mark.parametrize("name", sorted(_MY_ALL))
+def test_each_mysql_type_lands_as_the_record_path_lands_it(lake, mysql_places, name):  # noqa: F811
+    kind, values = _MY_ALL[name]
+    landed, way = _tables_land_the_same(lake, mysql_places, f"every_{name}", {name: (kind, values)}, _make_my_table)
+    outcomes = [landed]
+    if not landed:
+        for n, value in enumerate(values):
+            one = _tables_land_the_same(lake, mysql_places, f"one_{name}_{n}", {name: (kind, [value])}, _make_my_table)
+            outcomes.append(one[0])
+
+    if name in _MY_ON_RECORDS | _MY_ON_RECORDS_INTO_DELTA:
+        assert way == "records"
+    else:
+        assert way == "batches"
+        assert any(outcomes)
+
+
+_MY_ON_RECORDS_INTO_DELTA: set[str] = set()
+
+
+@pytest.mark.parametrize("name", sorted(_MY_ZEROS))
+def test_a_mysql_date_no_calendar_has_ends_as_its_record_ends(lake, mysql_places, name):  # noqa: F811
+    kind, values = _MY_ZEROS[name]
+    for n, value in enumerate(values):
+        _tables_land_the_same(lake, mysql_places, f"zero_{name}_{n}", {name: (kind, [value])}, _make_my_table, "")
+
+
+def test_mysql_rows_loaded_by_records_are_matched_when_loaded_again_by_batches(lake, mysql_places):  # noqa: F811
+    columns = {name: kind for name, kind in _MY_ALL.items() if name not in _MY_ON_RECORDS}
+    rows = _make_my_table(mysql_places, "things", columns)
+    _, first, refused = _load_table(lake, mysql_places, "things", "again/things", False)
+    assert refused is None and first.records_written == rows
+
+    way, again, refused = _load_table(lake, mysql_places, "things", "again/things", True)
+
+    assert refused is None and way == "batches"
+    assert (again.records_inserted, again.records_updated) == (0, 0)
