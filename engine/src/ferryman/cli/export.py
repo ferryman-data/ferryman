@@ -89,10 +89,23 @@ def _variable(connection: str, setting: str) -> str:
     return f"{name}_{_mark(connection, setting)}"
 
 
+def _secret(connection: str, setting: str, in_store: dict | None) -> dict:
+    # A secret typed into Ferryman is read from the environment where the files are applied; one
+    # read from a secret store is named as it is, the store by its name.
+    if in_store is None:
+        return {"env": _variable(connection, setting)}
+    return {"store": in_store["store_name"], "secret": in_store["secret"]}
+
+
 def _connection(row: dict, teams: dict[str, str], secrets: list[str]) -> Document:
     spec: dict = {"roles": row["roles"], "connector": row["connector"]}
+    in_store = {found["setting"]: found for found in row.get("store_secrets") or () if found["setting"] in secrets}
+    for setting, found in in_store.items():
+        if found["store_name"] is None:
+            raise ExportError(f"Connection {row['name']}: {setting} is read from a secret store that no longer exists")
     spec["config"] = {
-        key: {"env": _variable(row["name"], key)} if key in secrets else value for key, value in row["config"].items()
+        key: _secret(row["name"], key, in_store.get(key)) if key in secrets else value
+        for key, value in row["config"].items()
     }
     if row["access_teams"] is not None:
         # A team deleted since is left out, as a save leaves it out (check_access_teams). By name,

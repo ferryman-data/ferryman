@@ -5,6 +5,7 @@ import {
   type Connection,
   type ConnectionCredential,
   type ConnectionRole,
+  type ConnectionSecretStore,
   type ConnectionChange,
   type ConnectionUpdated,
   type RestartedPipeline,
@@ -13,6 +14,7 @@ import {
 } from '../api/client'
 import { PROVIDER_NAMES } from '../lib/cloud'
 import { MAX_CONCURRENT_RUNS } from '../lib/runs'
+import { givenOut, SECRET_NAME } from '../lib/secretStores'
 import ConnectionCheckDialog from './ConnectionCheckDialog'
 import ConnectorIcon from './ConnectorIcon'
 import FieldHelp from './FieldHelp'
@@ -63,6 +65,13 @@ interface Props {
 // catalog's 'both' entry, whose schema takes each role's settings).
 type Role = ConnectionRole | 'both'
 type SignIn = 'password' | 'cloud'
+// A secret setting read from a secret store: which store, and the secret's name there.
+interface FromStore {
+  store: string
+  secret: string
+}
+// The reference a connection keeps for it, which the server checks and resolves at each connect.
+const storeRef = (from: FromStore) => `store:${from.store.replaceAll('-', '')}/${from.secret.trim()}`
 
 // Past this many choices a row of radios wraps into a block (a connector's SSL mode has seven
 // with Default): they are listed in a select instead.
@@ -127,6 +136,11 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
   const [credentialEdit, setCredentialEdit] = useState<string | null>(null)
   const [credentials, setCredentials] = useState<ConnectionCredential[] | null>(null)
   const [credentialsError, setCredentialsError] = useState<string | null>(null)
+  // The secret stores the user may name a secret in, and each secret setting's own choice once
+  // the user made one: a store and a name, or null for a value typed here.
+  const [stores, setStores] = useState<ConnectionSecretStore[] | null>(null)
+  const [storesError, setStoresError] = useState<string | null>(null)
+  const [fromStoreEdit, setFromStoreEdit] = useState<Record<string, FromStore | null>>({})
 
   useEffect(() => {
     let live = true
@@ -161,6 +175,38 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
     ...(byCloud ? [] : replaced.filter((k) => props[k] && !props[k]['x-secret'])),
   ]
   const credentialId = credentialEdit ?? existing?.cloud_credential?.id ?? ''
+  const hasSecret = Object.values(props).some((p) => p['x-secret'])
+
+  useEffect(() => {
+    if (!hasSecret) return
+    let live = true
+    api
+      .connectionSecretStores()
+      .then((list) => live && setStores(list))
+      .catch((e) => live && setStoresError(e instanceof Error ? e.message : 'Could not load secret stores'))
+    return () => {
+      live = false
+    }
+  }, [hasSecret])
+  // Where a secret setting's value comes from: what the user chose, else what the connection has.
+  const savedInStore = (k: string): FromStore | null => {
+    const saved = existing?.store_secrets?.find((s) => s.setting === k)
+    return saved ? { store: saved.store_id, secret: saved.secret } : null
+  }
+  const fromStore = (k: string): FromStore | null =>
+    Object.hasOwn(fromStoreEdit, k) ? fromStoreEdit[k] : savedInStore(k)
+  // The stores a setting can choose: the user's, and the one it reads from now though the user
+  // may not name a secret there: keeping it is allowed.
+  const storeOptions = (k: string) => {
+    const saved = existing?.store_secrets?.find((s) => s.setting === k)
+    return [
+      ...(stores ?? []).map((s) => ({ value: s.id, label: s.name })),
+      ...(saved && !stores?.some((s) => s.id === saved.store_id)
+        ? [{ value: saved.store_id, label: saved.store_name ?? 'A deleted secret store' }]
+        : []),
+    ]
+  }
+  const offersStores = (k: string) => (stores?.length ?? 0) > 0 || savedInStore(k) !== null
 
   useEffect(() => {
     if (!offersCloud) return
@@ -227,10 +273,13 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
     setRole(r)
     setConnector('')
     setConfig({})
+    setFromStoreEdit({})
   }
   const pickConnector = (c: string) => {
     setConnector(c)
     setConfig(defaultsFor(forRole.find((x) => x.name === c)))
+    // As the settings: a secret named in a store was named for the connector before.
+    setFromStoreEdit({})
     // The limit's field was unmounted with the picker open, and comes back holding only what was
     // read: text the browser couldn't read went with it.
     setRunLimitUnread(false)
@@ -249,12 +298,21 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
   const mustReenter = (k: string) => Boolean(props[k]?.['x-secret']) && storedSecret(k) && settingsChanged
   const missingRequired = Object.keys(props).filter((k) => {
     if (hidden(k)) return false // the credential signs in instead
+    const from = props[k]?.['x-secret'] ? fromStore(k) : null
+    if (from) return !from.store || !SECRET_NAME.test(from.secret.trim()) // read from a store: which, and what
     if ((config[k] ?? '').trim()) return false
     if (mustReenter(k)) return true
     if (!required.includes(k)) return false
     if (props[k]?.['x-secret'] && keptSecret(k)) return false // existing secret kept
     return true
   })
+  const whyMissing = (k: string) => {
+    const from = props[k]?.['x-secret'] ? fromStore(k) : null
+    if (!from) return 'Fill in'
+    return from.store && from.secret.trim()
+      ? 'A secret is named with letters, digits and hyphens only: correct the name for'
+      : 'Choose the secret store and name the secret for'
+  }
   // Empty, or a whole number the API takes.
   const runLimitFits =
     !runLimitUnread &&
@@ -273,7 +331,7 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
     : !name.trim()
       ? 'Name the connection.'
       : missingRequired.length > 0
-        ? `Fill in ${props[missingRequired[0]]?.title ?? missingRequired[0]}.`
+        ? `${whyMissing(missingRequired[0])} ${props[missingRequired[0]]?.title ?? missingRequired[0]}.`
         : byCloud && !credentialId
           ? 'Choose a cloud credential.'
           : !runLimitFits
@@ -290,8 +348,12 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
       const raw = config[key]
       if (hidden(key)) continue
       if (prop['x-secret']) {
-        if (raw && raw.trim()) built[key] = raw
+        const from = fromStore(key)
+        if (from) built[key] = storeRef(from)
+        else if (raw && raw.trim()) built[key] = raw
         else if (keptSecret(key)) built[key] = existing!.config[key]
+        // Left out, the API keeps the secret it has: one read from a store and given up is sent empty.
+        else if (savedInStore(key)) built[key] = ''
         continue
       }
       if (raw === undefined || raw === '') continue
@@ -461,6 +523,7 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
         </fieldset>
       )
     }
+    if (prop['x-secret'] && offersStores(key)) return renderSecret(key, prop)
     const secretKept = Boolean(prop['x-secret']) && keptSecret(key)
     const placeholder = secretKept
       ? '•••••••• unchanged'
@@ -505,6 +568,124 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
           </span>
         )}
       </div>
+    )
+  }
+
+  // A secret setting once there is a secret store to read it from: typed here, or a store and
+  // the secret's name there. Without a store, the field is the plain one above.
+  const renderSecret = (key: string, prop: JsonSchemaProp) => {
+    const label = labelText(key, prop)
+    const from = fromStore(key)
+    const secretKept = keptSecret(key)
+    const mustFill = (required.includes(key) && !secretKept) || mustReenter(key)
+    const chosen = stores?.find((s) => s.id === from?.store)
+    return (
+      <fieldset key={key} className="enum-field secret-source">
+        <legend>
+          <span className="field-name">
+            {label}
+            {requiredMark(key)}
+          </span>
+        </legend>
+        <Segmented
+          name={`cf-${key}-from`}
+          value={from ? 'store' : 'typed'}
+          options={[
+            { value: 'typed', label: 'Entered here' },
+            { value: 'store', label: 'From a secret store' },
+          ]}
+          onChange={(v) =>
+            setFromStoreEdit((e) => ({
+              ...e,
+              [key]:
+                v === 'store' ? (savedInStore(key) ?? { store: stores?.[0]?.id ?? '', secret: '' }) : null,
+            }))
+          }
+        />
+        {from ? (
+          <div className="field-pair">
+            <div className="field">
+              <span className="field-name">
+                <label htmlFor={`${fieldId(key)}-store`} className="field-label">
+                  Secret store<span aria-hidden="true"> *</span>
+                </label>
+              </span>
+              <Select
+                id={`${fieldId(key)}-store`}
+                required
+                placeholder="Choose a secret store"
+                value={from.store}
+                options={storeOptions(key)}
+                onChange={(v) => setFromStoreEdit((e) => ({ ...e, [key]: { ...from, store: v } }))}
+              />
+            </div>
+            <div className="field">
+              <span className="field-name">
+                <label htmlFor={`${fieldId(key)}-secret`} className="field-label">
+                  Secret name<span aria-hidden="true"> *</span>
+                </label>
+              </span>
+              <input
+                id={`${fieldId(key)}-secret`}
+                aria-describedby={`${fieldId(key)}-secret-help`}
+                className="mono"
+                value={from.secret}
+                maxLength={127}
+                spellCheck={false}
+                autoCapitalize="off"
+                required
+                onChange={(e) =>
+                  setFromStoreEdit((c) => ({ ...c, [key]: { ...from, secret: e.target.value } }))
+                }
+              />
+              <FieldHelp
+                id={`${fieldId(key)}-secret-help`}
+                text={
+                  chosen
+                    ? `Read from the store at each connect, never kept here. ${chosen.name} gives out: ${givenOut(chosen.allowed_names)}.`
+                    : 'Read from the store at each connect, never kept here.'
+                }
+              />
+            </div>
+          </div>
+        ) : (
+          <div className="field">
+            {prop['x-multiline'] ? (
+              <textarea
+                id={fieldId(key)}
+                className="key-text"
+                aria-label={label}
+                aria-describedby={describedBy(key, prop)}
+                rows={6}
+                spellCheck={false}
+                autoComplete="off"
+                autoCapitalize="off"
+                value={config[key] ?? ''}
+                placeholder={secretKept ? '•••••••• unchanged' : undefined}
+                onChange={(e) => setConfig((c) => ({ ...c, [key]: e.target.value }))}
+                required={mustFill}
+              />
+            ) : (
+              <input
+                id={fieldId(key)}
+                aria-label={label}
+                aria-describedby={describedBy(key, prop)}
+                type="password"
+                value={config[key] ?? ''}
+                placeholder={secretKept ? '•••••••• unchanged' : undefined}
+                onChange={(e) => setConfig((c) => ({ ...c, [key]: e.target.value }))}
+                required={mustFill}
+              />
+            )}
+            {fieldHelp(key, prop)}
+            {mustReenter(key) && (
+              <span className="muted small">
+                Re-enter the {label.toLowerCase()} — connection settings changed.
+              </span>
+            )}
+          </div>
+        )}
+      </fieldset>
     )
   }
 
@@ -704,6 +885,7 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
               {credentialsError && <ErrorText>{credentialsError}</ErrorText>}
             </fieldset>
           )}
+          {storesError && <ErrorText>{storesError}</ErrorText>}
           {credentialEntries.filter(([k]) => !hidden(k)).map(([k, p]) => renderField(k, p))}
           {byCloud && (
             <div className="field">

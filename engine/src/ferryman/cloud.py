@@ -1,5 +1,6 @@
 import base64
 import json
+import os
 import re
 import urllib.error
 import urllib.parse
@@ -30,6 +31,16 @@ AZURE_STORAGE_SCOPE = "https://storage.azure.com/.default"
 # account; and the service-wide one the SDK falls back to when Entra doesn't know the account's
 # (AADSTS500011).
 AZURE_COSMOS_FALLBACK_SCOPE = "https://cosmos.azure.com/.default"
+# Azure Key Vault's: a token for it reads any vault the identity has a role on, so it only goes
+# to a vault's own host, built from the vault's checked name (secret_stores.read_secret).
+AZURE_VAULT_SCOPE = "https://vault.azure.net/.default"
+# Where a host in Azure gets a token for its own identity. A virtual machine's (and a node's) is
+# the instance metadata service, at a fixed link-local address; App Service and Container Apps
+# name theirs in IDENTITY_ENDPOINT, with a header value that proves the caller is the app.
+_IMDS = "http://169.254.169.254/metadata/identity/oauth2/token"
+_IMDS_VERSION = "2018-02-01"
+_APP_IDENTITY_VERSION = "2019-08-01"
+_ASSERTION_TYPE = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
 
 # The databases a connector can sign in to with a cloud credential (its `cloud_database`), and
 # the clouds that can sign in to each.
@@ -235,17 +246,22 @@ def sign_in_as(provider: str, settings: dict, secret: str) -> str:
 def azure_token(settings: dict, secret: str, scope: str) -> str:
     # The OAuth 2.0 client credentials grant: the service principal's id and secret for a token
     # to `scope`, from the fixed Microsoft Entra host (not one anyone can point elsewhere).
-    directory = urllib.parse.quote(settings["directory_id"], safe="")
+    return _entra_token(
+        settings["directory_id"],
+        {
+            "grant_type": "client_credentials",
+            "client_id": settings["client_id"],
+            "client_secret": secret,
+            "scope": scope,
+        },
+    )
+
+
+def _entra_token(directory_id: str, form: dict) -> str:
+    directory = urllib.parse.quote(directory_id, safe="")
     request = urllib.request.Request(
         f"{AZURE_AUTHORITY}/{directory}/oauth2/v2.0/token",
-        data=urllib.parse.urlencode(
-            {
-                "grant_type": "client_credentials",
-                "client_id": settings["client_id"],
-                "client_secret": secret,
-                "scope": scope,
-            }
-        ).encode(),
+        data=urllib.parse.urlencode(form).encode(),
         method="POST",
         headers={"Content-Type": "application/x-www-form-urlencoded"},
     )
@@ -261,6 +277,90 @@ def azure_token(settings: dict, secret: str, scope: str) -> str:
     token = body.get("access_token") if isinstance(body, dict) else None
     if not token:
         raise CloudError("Microsoft Entra answered without a token")
+    return token
+
+
+def host_identity_kind(environ=None) -> str:
+    # Which of Azure's three ways this process would ask for its host's identity, read from the
+    # environment the platform sets: a Kubernetes workload identity, an app's identity endpoint,
+    # or the instance metadata service, which is tried when neither is named.
+    environ = os.environ if environ is None else environ
+    if environ.get("AZURE_FEDERATED_TOKEN_FILE"):
+        return "workload"
+    if environ.get("IDENTITY_ENDPOINT") and environ.get("IDENTITY_HEADER"):
+        return "app"
+    return "imds"
+
+
+def host_azure_token(scope: str, client_id: str | None = None, environ=None) -> str:
+    # A token to `scope` for the identity Azure gave the host this process runs on (a managed
+    # identity, or a workload identity on Kubernetes): no secret of ours signs in. `client_id`
+    # picks one of several user-assigned identities. Works only where the host has one.
+    environ = os.environ if environ is None else environ
+    match host_identity_kind(environ):
+        case "workload":
+            return _workload_token(scope, client_id, environ)
+        case "app":
+            return _managed_token(
+                environ["IDENTITY_ENDPOINT"],
+                _APP_IDENTITY_VERSION,
+                {"X-IDENTITY-HEADER": environ["IDENTITY_HEADER"]},
+                scope,
+                client_id,
+            )
+        case _:
+            return _managed_token(_IMDS, _IMDS_VERSION, {"Metadata": "true"}, scope, client_id)
+
+
+def _workload_token(scope: str, client_id: str | None, environ) -> str:
+    # Microsoft Entra Workload ID: the service account token Kubernetes projects into the pod is
+    # exchanged at Entra for a token of the identity federated with it. The file is read each
+    # time, since Kubernetes replaces it before it expires.
+    directory, client = environ.get("AZURE_TENANT_ID"), client_id or environ.get("AZURE_CLIENT_ID")
+    if not directory or not client:
+        raise CloudError(
+            "This host's workload identity is incomplete: AZURE_FEDERATED_TOKEN_FILE is set, "
+            "but AZURE_TENANT_ID or AZURE_CLIENT_ID is not"
+        )
+    try:
+        with open(environ["AZURE_FEDERATED_TOKEN_FILE"], encoding="ascii") as file:
+            assertion = file.read().strip()
+    except (OSError, ValueError) as exc:
+        raise CloudError(f"Could not read this host's workload identity token: {type(exc).__name__}") from None
+    return _entra_token(
+        directory,
+        {
+            "grant_type": "client_credentials",
+            "client_id": client,
+            "client_assertion_type": _ASSERTION_TYPE,
+            "client_assertion": assertion,
+            "scope": scope,
+        },
+    )
+
+
+def _managed_token(endpoint: str, version: str, headers: dict, scope: str, client_id: str | None) -> str:
+    # A managed identity's token from the host's own token service. It takes a resource, which is
+    # the scope without `/.default`. Asked directly, never through a proxy and never redirected:
+    # the service is on the host, and its answer is a token.
+    query = {"api-version": version, "resource": scope.removesuffix("/.default")}
+    if client_id:
+        query["client_id"] = client_id
+    request = urllib.request.Request(f"{endpoint}?{urllib.parse.urlencode(query)}", headers=headers)
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirects)
+    try:
+        with opener.open(request, timeout=CONNECT_TIMEOUT_SECONDS) as response:
+            body = json.load(response)
+    except urllib.error.HTTPError as exc:
+        raise CloudError(f"This host's Azure identity was refused a token: {_entra_reason(exc)}") from exc
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+        reason = getattr(exc, "reason", exc)
+        raise CloudError(
+            f"This host has no Azure identity to sign in with (its token service did not answer: {reason})"
+        ) from exc
+    token = body.get("access_token") if isinstance(body, dict) else None
+    if not token:
+        raise CloudError("This host's Azure identity service answered without a token")
     return token
 
 

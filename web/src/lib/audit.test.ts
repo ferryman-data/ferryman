@@ -122,6 +122,7 @@ describe('AUDIT_AREAS', () => {
       'alert_channel.',
       'api_key.',
       'cloud_credential.',
+      'secret_store.',
     ])
   })
 })

@@ -83,3 +83,11 @@ ingress:
   tlsSecretName: ""
 
 podAnnotations: {}
+
+# The cloud identity the API and the workers run as, for a secret store that signs in with the
+# host's own identity. Both are yours to set up: the chart creates no service account. On AKS
+# with workload identity, name a service account annotated with the identity's client id, and
+# label the pods `azure.workload.identity/use: "true"`. The scheduler and the jobs get neither.
+identity:
+  serviceAccountName: ""
+  podLabels: {}

@@ -54,7 +54,7 @@ SNOWFLAKE_TEST_ACCOUNT=orgname-accountname SNOWFLAKE_TEST_PRIVATE_KEY_B64=... \
 - Every new model is imported in `db/models/__init__.py`, which alembic and the tests' `create_all` import; `tests/test_models_registry.py` fails on one that isn't.
 - Timestamps take both `default=lambda: datetime.now(timezone.utc)` and `server_default=sa.func.now()`.
 - Types are dialect-agnostic (`sa.JSON`, `sa.Uuid`), never `JSONB` or `UUID(as_uuid=True)`.
-- Migrations are hand-written and sequential (`0062` next). `tests/connectors/test_migrations.py` fails on any model the migrations don't match.
+- Migrations are hand-written and sequential (`0063` next). `tests/connectors/test_migrations.py` fails on any model the migrations don't match.
 - `sa.JSON` stores `None` as JSON `null`, which `IS NOT NULL`. Either never write `None` to a JSON column whose nullness is tested (`checkpoint_data`), or declare it `sa.JSON(none_as_null=True)` (`restart_from`).
 - SQLite returns naive datetimes from `DateTime(timezone=True)`: normalize before comparing.
 - `pipelines.active_run_id` has no FK (circular), and nothing sets, clears or reads it: the one-active-run index is the guard.
@@ -192,7 +192,7 @@ SNOWFLAKE_TEST_ACCOUNT=orgname-accountname SNOWFLAKE_TEST_PRIVATE_KEY_B64=... \
 - **Secrets:**
   - Only `x-secret` fields resolve `kv:` refs (`secrets.resolve_config`).
   - Resolved config is never stored or returned.
-  - The API never accepts a client-chosen ref (`api/connections.py:_store_secrets`).
+  - The API never accepts a client-chosen `kv:` ref (`api/connections.py:_store_secrets`); a `store:` ref is the client's to name, and is checked there.
   - Changing any non-secret field requires re-entering every secret.
   - A secret leaving its connection is deleted.
   - `EnvSecretResolver` refuses `FERRYMAN_SECRET_KEY`.
@@ -524,6 +524,15 @@ SNOWFLAKE_TEST_ACCOUNT=orgname-accountname SNOWFLAKE_TEST_PRIVATE_KEY_B64=... \
   - Azure SQL takes the token through `SQL_COPT_SS_ACCESS_TOKEN`, with no `UID` or `PWD`, and ODBC pooling off: unixODBC's pool doesn't tell tokens apart.
   - Giving a connection a credential, or changing any setting of one that has it, needs `cloud_credentials.can_attach`; a rename doesn't. A credential in use can't be deleted (409).
   - A cloud's refusal is FAILED and retried, not `CONFIG_ERROR`.
+- **Secret stores** (#636, `secret_stores.py`; why: `docs/decisions/api.md`, 2026-12-11):
+  - A store holds no secret: where the vault is, how to sign in (`host`, the identity Azure gave the process, or `credential`, a cloud credential), and the names it gives out (`allowed_names`: a name, or a prefix ending in `*`).
+  - A connection's `x-secret` setting names one as `store:<store id hex>/<secret name>`, a reference with no foreign key: `secret_stores.refs_in` finds them, and a store a connection names can't be deleted (409).
+  - Only `secret_stores.Reader` reads a secret, made by `secrets.resolve_connection` for one connect: tenant-scoped, the name checked against `allowed_names` again at the read, one token per store, and neither the token nor a value kept past the connect. Never cache one, and never write to a vault.
+  - The vault's host is built from a checked vault name (`<name>.vault.azure.net`), its address checked and pinned, no redirect followed. A host identity's token is asked only of the fixed endpoints in `cloud.py` (`host_azure_token`): never read an authority or a vault address from a request or a store's settings.
+  - A vault unreachable or refusing (401, 403, 429, 5xx) is `CloudError`: FAILED and retried. A missing secret, an empty one, a name no longer given out and a deleted store are `CONFIG_ERROR`.
+  - `secret_stores:*` is never key-grantable, and a new store is for admins only. Naming a secret newly, or changing another setting of a connection that names one, needs `cloud_credentials.can_attach` on the store (`connections._check_store_secret`, the store's row locked); a rename doesn't. Giving a store a credential, or changing the vault or the names of a store that has one, needs `can_attach` on the credential (`secret_stores.update_store`); a rename and its teams don't.
+  - A connection's check looks at the store without its lock (`_store_secrets(lock=False)`): it reads the vault before its transaction ends. A connection's answer names only a store of its own organization (`_store_names`).
+  - A test reads the named secret and drops it: no route returns a value, and an error carries Key Vault's code and message only.
 - **Client address:** `request.client.host` is the client only through uvicorn's proxy headers with `forwarded_allow_ips=Settings.trusted_proxies` (`api/__main__.py`). Never read `X-Forwarded-For` yourself, and never trust `*`.
 - **Sessions:**
   - The signed cookie has no default secret. A secret this repository has published (`config.PUBLISHED_SESSION_SECRETS`, `PUBLISHED_SECRET_KEYS`) stops every process in `Settings`, unless `FERRYMAN_ALLOW_PUBLISHED_SECRETS` is on, which only `docker-compose.yml` sets and every entry point warns of (`warn_of_published_secrets`). A secret committed to `docker-compose.yml` goes in those sets: `tests/test_config.py` fails otherwise.

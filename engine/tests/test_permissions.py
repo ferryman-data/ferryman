@@ -60,6 +60,10 @@ CATALOG = {
     "cloud_credentials:create",
     "cloud_credentials:update",
     "cloud_credentials:delete",
+    "secret_stores:view",
+    "secret_stores:create",
+    "secret_stores:update",
+    "secret_stores:delete",
 }
 
 MEMBER = {
@@ -122,6 +126,10 @@ def test_a_member_cannot_delete_manage_users_or_read_the_audit_log():
         "cloud_credentials:create",
         "cloud_credentials:update",
         "cloud_credentials:delete",
+        "secret_stores:view",
+        "secret_stores:create",
+        "secret_stores:update",
+        "secret_stores:delete",
     }
 
 
@@ -235,6 +243,10 @@ def test_a_key_can_never_be_given_who_signs_in_what_a_role_allows_other_keys_or_
         "cloud_credentials:create",
         "cloud_credentials:update",
         "cloud_credentials:delete",
+        "secret_stores:view",
+        "secret_stores:create",
+        "secret_stores:update",
+        "secret_stores:delete",
     }
 
 

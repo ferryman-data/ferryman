@@ -59,6 +59,8 @@ const checkPasses = () =>
   })
 beforeEach(() => {
   checkPasses()
+  // No secret store, unless a test says otherwise: a secret is then the plain field.
+  vi.spyOn(api, 'connectionSecretStores').mockResolvedValue([])
 })
 
 function pick(cat: ConnectorCatalogEntry[], connectorName: string) {
@@ -1263,5 +1265,108 @@ describe('ConnectionForm layout hints', () => {
   it('keeps up to five choices as radios', () => {
     pick(withProps({ mode: { type: 'string', title: 'Mode', enum: ['a', 'b', 'c', 'd'] } }), 'thing')
     expect(within(screen.getByRole('group', { name: 'Mode' })).getAllByRole('radio')).toHaveLength(5)
+  })
+})
+
+describe('ConnectionForm, a secret read from a secret store', () => {
+  const STORE = { id: '11111111-2222-3333-4444-555555555555', name: 'Prod vault', type: 'azure_key_vault' }
+  const offer = () =>
+    vi.spyOn(api, 'connectionSecretStores').mockResolvedValue([{ ...STORE, allowed_names: ['db-*'] }])
+  const saved: Connection = {
+    id: 'c1',
+    name: 'prod-pg',
+    roles: ['source'],
+    connector: 'postgres',
+    database_key: 'c1',
+    access_teams: null,
+    cloud_credential: null,
+    usable: true,
+    config: { host: 'h', dbname: 'd', user: 'u', password: 'store:11111111222233334444555555555555/db-pass' },
+    store_secrets: [{ setting: 'password', store_id: STORE.id, store_name: 'Prod vault', secret: 'db-pass' }],
+  }
+
+  it('offers no choice while there is no store to read from', async () => {
+    pick(catalog, 'postgres')
+    await waitFor(() => expect(api.connectionSecretStores).toHaveBeenCalled())
+    expect(screen.queryByRole('radio', { name: 'From a secret store' })).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Password')).toHaveAttribute('type', 'password')
+  })
+
+  it('sends the store and the secret named, never a typed value', async () => {
+    offer()
+    const create = vi.spyOn(api, 'createConnection').mockResolvedValue({} as Connection)
+    pick(catalog, 'postgres')
+    fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'prod-pg' } })
+    fireEvent.change(screen.getByLabelText(/^Host/), { target: { value: 'h' } })
+    fireEvent.change(screen.getByLabelText(/^Database/), { target: { value: 'd' } })
+    fireEvent.change(screen.getByLabelText(/^User/), { target: { value: 'u' } })
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'typed' } })
+    fireEvent.click(await screen.findByRole('radio', { name: 'From a secret store' }))
+    expect(screen.getByRole('button', { name: 'Create connection' })).toBeDisabled()
+    expect(screen.getByText('Choose the secret store and name the secret for Password.')).toBeInTheDocument()
+    expect(screen.getByText(/Prod vault gives out: db-\*\./)).toBeInTheDocument()
+    // A name no vault has would be refused by the server: asked for again here.
+    fireEvent.change(screen.getByLabelText(/^Secret name/), { target: { value: 'db_pass' } })
+    expect(screen.getByRole('button', { name: 'Create connection' })).toBeDisabled()
+    expect(
+      screen.getByText(
+        'A secret is named with letters, digits and hyphens only: correct the name for Password.',
+      ),
+    ).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText(/^Secret name/), { target: { value: ' db-pass ' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Create connection' }))
+    await waitFor(() => expect(create).toHaveBeenCalled())
+    expect(create.mock.calls[0][0].config).toEqual({
+      host: 'h',
+      dbname: 'd',
+      user: 'u',
+      password: 'store:11111111222233334444555555555555/db-pass',
+    })
+  })
+
+  it('forgets the secret named in a store when another connector is picked', async () => {
+    offer()
+    const two = [...catalog, { ...catalog[0], name: 'other', display_name: 'Other' }]
+    pick(two, 'postgres')
+    fireEvent.click(await screen.findByRole('radio', { name: 'From a secret store' }))
+    fireEvent.change(screen.getByLabelText(/^Secret name/), { target: { value: 'db-pass' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Change' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Other' }))
+    expect(await screen.findByRole('radio', { name: 'Entered here' })).toBeChecked()
+    expect(screen.queryByLabelText(/^Secret name/)).not.toBeInTheDocument()
+  })
+
+  it('shows where a saved secret is read from, and keeps it through another change', async () => {
+    // The user may not name a secret in this store: it is still shown, and kept.
+    const update = vi
+      .spyOn(api, 'updateConnection')
+      .mockResolvedValue({ ...saved, restarted: [], warnings: [] } as never)
+    render(<ConnectionForm catalog={catalog} existing={saved} onCreated={() => {}} onCancel={() => {}} />)
+    expect(await screen.findByRole('radio', { name: 'From a secret store' })).toBeChecked()
+    expect(screen.getByLabelText(/^Secret name/)).toHaveValue('db-pass')
+    expect(screen.getByRole('combobox', { name: /Secret store/ })).toHaveTextContent('Prod vault')
+    fireEvent.change(screen.getByDisplayValue('h'), { target: { value: 'other' } })
+    fireEvent.click(screen.getByText('Save changes'))
+    await waitFor(() => expect(update).toHaveBeenCalled())
+    expect(update.mock.calls[0][1].config.password).toBe('store:11111111222233334444555555555555/db-pass')
+  })
+
+  it('asks for a typed value again when the store is given up', async () => {
+    render(<ConnectionForm catalog={catalog} existing={saved} onCreated={() => {}} onCancel={() => {}} />)
+    fireEvent.click(await screen.findByRole('radio', { name: 'Entered here' }))
+    expect(screen.getByLabelText('Password')).toHaveValue('')
+    expect(screen.getByLabelText('Password')).not.toHaveAttribute('placeholder')
+  })
+
+  it('sends an optional secret empty when the store is given up and nothing is typed', async () => {
+    // Left out, the API keeps the secret it has, and the connection would go on reading the vault.
+    const update = vi
+      .spyOn(api, 'updateConnection')
+      .mockResolvedValue({ ...saved, restarted: [], warnings: [] } as never)
+    render(<ConnectionForm catalog={catalog} existing={saved} onCreated={() => {}} onCancel={() => {}} />)
+    fireEvent.click(await screen.findByRole('radio', { name: 'Entered here' }))
+    fireEvent.click(screen.getByText('Save changes'))
+    await waitFor(() => expect(update).toHaveBeenCalled())
+    expect(update.mock.calls[0][1].config).toEqual({ host: 'h', dbname: 'd', user: 'u', password: '' })
   })
 })

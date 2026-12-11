@@ -101,7 +101,7 @@ It is built for data teams loading a warehouse: weigh features and connectors ag
 - `PipelineConfigError` means `CONFIG_ERROR`: terminal, never retried. Any other failure is FAILED and retried.
 - A deployment is one organization. The tenant comes from the API key or the signed-in user, read on every request. Never from a request's body, path, query or header.
 - Routes ask for permissions, never roles. Default deny is tested.
-- Only `x-secret` connector fields resolve `kv:` refs. Resolved secrets are never stored or returned.
+- Only `x-secret` connector fields resolve `kv:` refs, or a secret store's `store:` refs, which are read from the store at each connect, by a name the store gives out. Resolved secrets are never stored or returned.
 - The database enforces one active run per pipeline and one run per scheduled slot. The API and scheduler checks only give the friendly answer.
 - A job's SQL step (`jobs:sql`) runs free SQL with a connection's sign-in: its text and its job's parameter definitions never change and its retries never rise without that permission, a parameter's value is held on the session and never becomes part of the text, it never runs on the control-plane server, and is retried only when its author gave it retries.
 - No metric carries a pipeline or tenant label. The database, not Prometheus, is the record of runs.
@@ -130,6 +130,7 @@ It is built for data teams loading a warehouse: weigh features and connectors ag
   - `api/runs.RUN_WINDOWS` (the windows `GET /runs/counts` takes, and each one's bars) and `web/src/lib/runCounts.ts:RUN_WINDOWS`;
   - `api/pipelines._editable_target` and `cli/plan._editable_target`, and `web/src/lib/targetOptions.ts:editableTargetSchema`;
   - `api/processes.queue_wait`'s start and end of a wait, and `web/src/lib/runCharts.ts:due` and `timingPoints`' `queue`;
+  - `secret_stores.SECRET_NAME` and `web/src/lib/secretStores.ts:SECRET_NAME`;
   - `LICENSE` and its copy `engine/LICENSE`, which the engine's package and images carry;
   - the brand marks in `docs/brand/` and their copies: `web/public/favicon.svg`, `engine/src/ferryman/api/docs_assets/favicon.svg`, `web/src/components/BrandMark.tsx` and `docs/site/public/*.svg`.
 - **Tables and lists to update:**

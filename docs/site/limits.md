@@ -194,6 +194,13 @@ delta-rs, which reads and writes Delta tables, takes credentials from the enviro
 - An unrestricted connection is open to everyone with `connections:use`, users and keys alike.
 - Teams are made in the app, never from the identity provider's groups or from files. An alert channel belongs to the organization, and an API key is in no team.
 
+### Secret stores
+
+- Azure Key Vault only, in the public Azure cloud. Only a connection's secrets are read from one.
+- Every connection Ferryman opens reads its secrets again: nothing is cached, and a vault that is down stops the runs that need it.
+- A connection reads a secret's current version, never a pinned one.
+- With the host's identity, the API and the workers both need it.
+
 ### API keys
 
 - A key that operates pipelines on a restricted connection must list that connection. The list is fixed when the key is made, like its permissions.
@@ -231,4 +238,5 @@ These work against the stand-ins named, and haven't been run against the service
 - **Cosmos DB:** `FULL_LOAD` and `CDC` have run against a real account. A range splitting or merging was never tested: Ferryman relies on the Cosmos DB client library to follow it.
 - **MySQL and MariaDB:** MySQL 8.4 and MariaDB 11.4 only. A zero `timestamp` under `CDC`, and a `TIME` outside one day on destinations other than PostgreSQL, weren't tried.
 - **Snowflake:** not on an account behind PrivateLink.
+- **Secret stores:** reading a secret from Azure Key Vault and signing in with a host's identity (AKS workload identity, App Service or Container Apps, a virtual machine) are tested against stand-ins built from Microsoft's references.
 - **Not measured:** how much faster a Blob Storage listing in parts or several Cosmos DB ranges at once are against a real account, and how far apart Cosmos DB partitions' clocks can be.

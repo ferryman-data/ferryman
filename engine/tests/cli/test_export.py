@@ -166,6 +166,31 @@ def test_a_cloud_credential_is_written_by_its_name(api, deployment):
     assert "password" not in azure.spec["config"]
 
 
+def _store(client, **over) -> dict:
+    body = {
+        "name": "Prod vault",
+        "type": "azure_key_vault",
+        "settings": {"vault": "prod-vault"},
+        "sign_in": "host",
+        "allowed_names": ["crm-*"],
+        "access_teams": None,
+        **over,
+    }
+    return _made(client.post("/secret-stores", json=body))
+
+
+def _named(store: dict, secret: str) -> str:
+    return f"store:{uuid.UUID(store['id']).hex}/{secret}"
+
+
+def test_a_secret_read_from_a_store_is_written_by_both_names(api, client, user):
+    login(client, user)
+    store = _store(client, access_teams=[])
+    _connection(client, "crm", config={**PG, "password": _named(store, "crm-password")})
+    (crm,) = documents(api)
+    assert crm.spec["config"]["password"] == {"store": "Prod vault", "secret": "crm-password"}
+
+
 def test_a_status_is_written_only_when_it_is_not_active(api, deployment):
     found = documents(api)
     assert {d.name: d.status for d in found} == {

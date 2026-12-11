@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { api, type AccessTeam, type CloudCredential } from '../api/client'
+import { api, type AccessTeam, type CloudCredential, type SecretStore } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { useCan } from '../auth/permissions'
 import ConfirmDialog from '../components/ConfirmDialog'
@@ -8,6 +8,8 @@ import DeleteButton from '../components/DeleteButton'
 import { SpinnerIcon, TestIcon } from '../components/TestIcons'
 import Tooltip, { FullText } from '../components/Tooltip'
 import { PROVIDER_NAMES, accessText, credentialIdentity } from '../lib/cloud'
+import { givenOut, storeAccessText, storeSignIn } from '../lib/secretStores'
+import FieldHelp from '../components/FieldHelp'
 import { loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
 import { listStatus } from '../lib/listState'
@@ -21,8 +23,9 @@ import RefreshButton from '../components/RefreshButton'
 import ListFoot from '../components/ListFoot'
 
 // The organization the session is in: every user, connection, pipeline and key here belongs to
-// it. Its settings are its name, shown in the sidebar, and its cloud credentials, which
-// connections can sign in with. Each part shows to whoever may use it.
+// it. Its settings are its name, shown in the sidebar, its cloud credentials, which connections
+// can sign in with, and its secret stores, which connections can read a secret from. Each part
+// shows to whoever may use it.
 export default function Organization() {
   const can = useCan()
   return (
@@ -37,6 +40,7 @@ export default function Organization() {
       </div>
       {can('organization:update') && <OrganizationName />}
       {can('cloud_credentials:view') && <CloudCredentials />}
+      {can('secret_stores:view') && <SecretStores />}
     </div>
   )
 }
@@ -283,6 +287,234 @@ function CloudCredentials() {
             <>
               <strong>{pendingDelete.name}</strong> and its stored secret will be removed. Nothing in the
               cloud changes: revoke the secret there too if it is no longer needed.
+            </>
+          }
+          busy={deleting}
+          error={deleteError}
+          onConfirm={() => void remove(pendingDelete)}
+          onCancel={() => setPendingDelete(null)}
+        />
+      )}
+    </>
+  )
+}
+
+function SecretStores() {
+  const navigate = useNavigate()
+  const can = useCan()
+  const toast = useToast()
+  const [stores, setStores] = useState<SecretStore[] | null>(null)
+  const [teams, setTeams] = useState<AccessTeam[]>([])
+  const [, setErrorFor, errors] = useErrorSlots()
+  // The store whose test is being asked for, the secret to read as proof, and how it went.
+  const [testOf, setTestOf] = useState<SecretStore | null>(null)
+  const [testSecret, setTestSecret] = useState('')
+  const [testing, setTesting] = useState(false)
+  const [testError, setTestError] = useState<string | null>(null)
+  const [pendingDelete, setPendingDelete] = useState<SecretStore | null>(null)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
+  const [deleting, setDeleting] = useState(false)
+
+  const load = useCallback(() => {
+    return api
+      .listSecretStores()
+      .then((s) => {
+        setStores(s)
+        setErrorFor('stores', null)
+      })
+      .catch((e) => setErrorFor('stores', loadFailed('the secret stores', e)))
+  }, [setErrorFor])
+  useEffect(() => {
+    void load()
+  }, [load])
+  useEffect(() => {
+    // Names for the access column; without them it shows team ids, which still says who.
+    api
+      .secretStoreAccessTeams()
+      .then(setTeams)
+      .catch((e) => setErrorFor('teams', loadFailed('the team names', e)))
+  }, [setErrorFor])
+  const teamNames = Object.fromEntries(teams.map((t) => [t.key, t.name]))
+
+  const runTest = async (s: SecretStore) => {
+    setTesting(true)
+    setTestError(null)
+    try {
+      const result = await api.testSecretStore(s.id, testSecret.trim() || undefined)
+      if (result.ok) {
+        toast.success(result.read ? `${s.name}: signed in and read ${result.read}` : `${s.name}: signed in`)
+        setTestOf(null)
+      } else setTestError(result.error)
+    } catch (e) {
+      setTestError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setTesting(false)
+    }
+  }
+
+  const remove = async (s: SecretStore) => {
+    setDeleting(true)
+    try {
+      setDeleteError(null)
+      await api.deleteSecretStore(s.id)
+      toast.success(`${s.name}: deleted`)
+      setPendingDelete(null)
+      load()
+    } catch (e) {
+      // Kept in the dialog: a store a connection reads from is refused (409), naming them.
+      setDeleteError(e instanceof Error ? e.message : 'Delete failed')
+    } finally {
+      setDeleting(false)
+    }
+  }
+
+  const status = listStatus(stores, errors.stores ?? null)
+  return (
+    <>
+      <h2 className="label">Secret stores</h2>
+      <p className="muted small">
+        Key vaults that connections can read a password from, by its name, each time they connect. Ferryman
+        never writes to a store and never keeps what it reads.
+      </p>
+      {errors.stores && <ErrorText>{errors.stores}</ErrorText>}
+      {errors.teams && <ErrorText>{errors.teams}</ErrorText>}
+      <div className="list-card">
+        <div className="table-filters">
+          <div className="list-actions">
+            <RefreshButton what="secret stores" onRefresh={load} />
+            {can('secret_stores:create') && (
+              <Link to="/admin/organization/secret-stores/new" className="btn">
+                <PlusIcon />
+                New secret store
+              </Link>
+            )}
+          </div>
+        </div>
+        <div className="table-scroll">
+          <table className="grid">
+            <thead>
+              <tr>
+                <th className="grow">Name</th>
+                <th>Vault</th>
+                <th>Signs in with</th>
+                <th>Gives out</th>
+                <th>Who can use it</th>
+                <th className="actions-cell" />
+              </tr>
+            </thead>
+            <tbody>
+              {(stores ?? []).map((s) => (
+                <tr
+                  key={s.id}
+                  className="clickable"
+                  onClick={(e) => {
+                    // A click on the name link navigates by itself; the row must not push it again.
+                    if (!(e.target as HTMLElement).closest('a'))
+                      navigate(`/admin/organization/secret-stores/${s.id}`)
+                  }}
+                >
+                  <FullText text={s.name}>
+                    <td className="grow">
+                      <Link to={`/admin/organization/secret-stores/${s.id}`} className="link">
+                        {s.name}
+                      </Link>
+                    </td>
+                  </FullText>
+                  <td className="mono" data-label="Vault">
+                    <FullText text={s.settings.vault}>
+                      <span className="cap">{s.settings.vault}</span>
+                    </FullText>
+                  </td>
+                  <td data-label="Signs in with">
+                    <FullText text={storeSignIn(s)}>
+                      <span className="cap">{storeSignIn(s)}</span>
+                    </FullText>
+                  </td>
+                  <td data-label="Gives out">
+                    <FullText text={givenOut(s.allowed_names)}>
+                      <span className="cap">{givenOut(s.allowed_names)}</span>
+                    </FullText>
+                  </td>
+                  <td data-label="Who can use it">{storeAccessText(s.access_teams, teamNames)}</td>
+                  <td className="actions-cell" onClick={(e) => e.stopPropagation()}>
+                    <div className="row-actions">
+                      {can('secret_stores:update') && (
+                        <Tooltip text="Test sign-in">
+                          <button
+                            className="btn-icon act-test"
+                            aria-label={`Test ${s.name}`}
+                            onClick={() => {
+                              setTestError(null)
+                              setTestSecret('')
+                              setTestOf(s)
+                            }}
+                          >
+                            <TestIcon />
+                          </button>
+                        </Tooltip>
+                      )}
+                      {can('secret_stores:delete') && (
+                        <DeleteButton
+                          label={`Delete ${s.name}`}
+                          title="Delete secret store"
+                          onClick={() => {
+                            setDeleteError(null)
+                            setPendingDelete(s)
+                          }}
+                        />
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              ))}
+              {status === 'loading' && <SkeletonRows />}
+              {status === 'empty' && (
+                <EmptyRow colSpan={6} title="No secret stores">
+                  Add an Azure Key Vault for connections to read their passwords from.
+                </EmptyRow>
+              )}
+            </tbody>
+          </table>
+        </div>
+        <ListFoot
+          shown={stores?.length ?? 0}
+          total={stores?.length ?? null}
+          noun={['secret store', 'secret stores']}
+        />
+      </div>
+      {testOf && (
+        <ConfirmDialog
+          title={`Test ${testOf.name}`}
+          body="Signs in to the vault from the API now. Name a secret to read it as proof: its value is never shown."
+          confirmLabel="Test sign-in"
+          danger={false}
+          asForm
+          busy={testing}
+          error={testError}
+          onConfirm={() => void runTest(testOf)}
+          onCancel={() => setTestOf(null)}
+        >
+          <label className="modal-typed">
+            <span>Secret to read</span>
+            <input
+              className="mono"
+              aria-describedby="ss-test-help"
+              value={testSecret}
+              maxLength={127}
+              spellCheck={false}
+              autoCapitalize="off"
+              onChange={(e) => setTestSecret(e.target.value)}
+            />
+          </label>
+          <FieldHelp id="ss-test-help" text="Optional. One of the names the store gives out." />
+        </ConfirmDialog>
+      )}
+      {pendingDelete && (
+        <ConfirmDialog
+          title="Delete secret store"
+          body={
+            <>
+              <strong>{pendingDelete.name}</strong> will be removed. Nothing in the vault changes.
             </>
           }
           busy={deleting}

@@ -18,9 +18,15 @@ spec:
       labels:
         {{- include "ferryman.labels" . | nindent 8 }}
         app.kubernetes.io/component: api
+        {{- with .Values.identity.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
       annotations:
         {{- include "ferryman.podAnnotations" . | nindent 8 }}
     spec:
+      {{- with .Values.identity.serviceAccountName }}
+      serviceAccountName: {{ . }}
+      {{- end }}
       automountServiceAccountToken: false
       containers:
         - name: api

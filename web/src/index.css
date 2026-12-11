@@ -5136,6 +5136,12 @@ td.empty .empty-action {
 .form .access-teams label.perm {
   overflow-wrap: anywhere;
 }
+/* A field one choice opens (a secret store's sign-in), under the card it belongs to and in from
+   it as the team boxes are. */
+.form .under-card {
+  max-width: var(--w-form);
+  padding-left: var(--space-6);
+}
 /* A radio with a line under its label saying what it does. */
 .radio-block {
   display: flex;

@@ -253,6 +253,8 @@ spec:
 - **A connection's `access_teams`** are teams' names. The teams themselves are not in files: make them in the app first. If you leave it out, everyone who may use connections may use this one. An empty list means admins only.
 - **A secret** is never in a file. Where a connection has one (a password, a key, a token), the file names an environment variable instead: `password: { env: WAREHOUSE__PASSWORD }`. Export names the variable for the connection and the setting, with two underscores between them: `WAREHOUSE__PASSWORD` for the password of `warehouse`. If a connection's name is not lowercase words joined by single underscores (`Warehouse EU`), the variable gets a mark of its own on the end instead (`WAREHOUSE_EU_PASSWORD_3F9A01C2D47B55E0`). This is because two such names can give the same variable, and a variable must never pass from one connection to another, no matter which of them exist. You can rename a variable as you like.
 
+- **A secret read from a [secret store](./secret-stores.md)** is written whole, since it holds no value: `password: { store: Production vault, secret: warehouse-password }`, the store's name and the secret's name in it. No variable is read for it. The key that applies the files can name a secret only in a store that is open to everyone who can edit connections.
+
 What a file leaves out:
 
 - **A setting left at its default.** Export leaves out every pipeline setting that is at the API's default. For example, a pipeline's retry settings, its type-change policy (`type_change`) and its lineage columns are written only when they differ from the default. A connection's `config` is written whole.

@@ -14,6 +14,7 @@ from ferryman.api.schemas import CloudCredentialCreate, CloudCredentialUpdate
 from ferryman.db.models.cloud_credential import CloudCredential
 from ferryman.db.models.connection import Connection
 from ferryman.db.models.secret import Secret
+from ferryman.db.models.secret_store import SecretStore
 from ferryman.errors import CloudError
 from ferryman.secrets import Keys
 
@@ -128,8 +129,14 @@ def delete_credential(db: Session, tenant_id: uuid.UUID, credential_id: uuid.UUI
             status_code=409,
             detail=f"Used by connections: {', '.join(in_use)}. Give them another sign-in first.",
         )
+    stores = sorted(db.scalars(select(SecretStore.name).where(SecretStore.cloud_credential_id == row.id)))
+    if stores:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Used by secret stores: {', '.join(stores)}. Give them another sign-in first.",
+        )
     name, secret_id = row.name, row.secret_id
-    with conflict(db, "A connection now uses this credential; it was not deleted."):
+    with conflict(db, "A connection or a secret store now uses this credential; it was not deleted."):
         db.delete(row)
         db.flush()
         db.delete(db.get(Secret, secret_id))

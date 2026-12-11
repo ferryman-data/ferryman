@@ -1,7 +1,8 @@
+import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
-from ferryman.cli.files import Document, env_name
+from ferryman.cli.files import Document, env_name, store_secret
 
 
 @dataclass
@@ -9,6 +10,8 @@ class Lookups:
     # What a file names, to what the API takes for it.
     teams: dict[str, str] = field(default_factory=dict)
     credentials: dict[str, str] = field(default_factory=dict)
+    # Secret stores by name, to their ids.
+    stores: dict[str, str] = field(default_factory=dict)
     connections: dict[str, str] = field(default_factory=dict)
 
 
@@ -47,7 +50,13 @@ def connection_body(
     secrets = secrets_of(document)
     config = {}
     for setting, value in spec["config"].items():
-        if setting not in secrets:
+        in_store = store_secret(value)
+        if in_store is not None:
+            store, secret = in_store
+            if store not in lookups.stores:
+                raise BodyError(f"there is no secret store named {store} that this key may name a secret in")
+            config[setting] = f"store:{uuid.UUID(lookups.stores[store]).hex}/{secret}"
+        elif setting not in secrets:
             config[setting] = value
         elif stored is not None and setting not in (send or ()) and stored.get(setting):
             config[setting] = stored[setting]

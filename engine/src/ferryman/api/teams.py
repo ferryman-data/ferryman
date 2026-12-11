@@ -9,6 +9,7 @@ from ferryman.api.principal import Principal
 from ferryman.api.schemas import TeamCreate, TeamUpdate
 from ferryman.db.models.cloud_credential import CloudCredential
 from ferryman.db.models.connection import Connection
+from ferryman.db.models.secret_store import SecretStore
 from ferryman.db.models.team import Team, TeamMember
 from ferryman.db.models.user import User
 from ferryman.enums import UserRole
@@ -130,7 +131,8 @@ def _apply(db: Session, actor: Principal, row: Team, patch: dict) -> None:
 def _restricted_to(db: Session, tenant_id: uuid.UUID, key: str) -> list[str]:
     # What is restricted to the team, each named with its kind.
     out = []
-    for model, kind in ((Connection, "connection"), (CloudCredential, "cloud credential")):
+    kinds = ((Connection, "connection"), (CloudCredential, "cloud credential"), (SecretStore, "secret store"))
+    for model, kind in kinds:
         rows = db.execute(
             select(model.name, model.access_teams)
             .where(model.tenant_id == tenant_id, model.access_teams.is_not(None))

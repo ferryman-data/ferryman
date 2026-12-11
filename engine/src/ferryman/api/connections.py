@@ -11,7 +11,7 @@ from sqlalchemy import delete as sa_delete
 from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 
-from ferryman import cloud, jobs, run_limits
+from ferryman import cloud, jobs, run_limits, secret_stores
 from ferryman.api.cloud_credentials import can_attach
 from ferryman.api.connection_access import check_access_teams, require_use, usable_connections
 from ferryman.api.lookup import conflict, get_in_tenant
@@ -50,6 +50,7 @@ from ferryman.db.models.connection import Connection
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.secret import Secret
+from ferryman.db.models.secret_store import SecretStore
 from ferryman.db.session import database_now
 from ferryman.enums import (
     ACTIVE_RUN_STATUSES,
@@ -92,7 +93,14 @@ def _settings(config: dict, config_schema: dict) -> dict:
 
 
 def _store_secrets(
-    config: dict, config_schema: dict, tenant_id: uuid.UUID, fernet: Keys, db: Session, existing: dict | None = None
+    config: dict,
+    config_schema: dict,
+    actor: Principal,
+    fernet: Keys,
+    db: Session,
+    existing: dict | None = None,
+    *,
+    lock: bool = True,
 ) -> dict:
     # Replace x-secret plaintext values with kv:<secret-id-hex>; the ciphertext lives in
     # the secrets table. A kv: value is accepted only as this connection's own unchanged
@@ -100,13 +108,30 @@ def _store_secrets(
     # cannot read. The ref is kept only while every other setting is unchanged, or
     # whoever can edit the connection repoints host (or sslmode, driver, ...) and the
     # stored secret is sent wherever they chose.
+    # A value naming a secret in a secret store (store:<id>/<name>) is a client's to choose,
+    # within what the store gives out and to whom (_check_store_secret): newly named, or kept
+    # while another setting changes, it is checked, since either sends the secret somewhere new.
+    # lock: a save's check holds the store's row; a check that saves nothing takes no lock.
     secrets = secret_fields(config_schema)
     settings_changed = existing is not None and (_settings(config, config_schema) != _settings(existing, config_schema))
     out = dict(config)
+    # Stores are locked in the order of their ids, whatever settings name them: two saves that
+    # name the same two stores never wait on each other.
+    named = {name: found for name in secrets if (found := secret_stores.parse(out.get(name))) is not None}
+    for name, in_store in sorted(named.items(), key=lambda item: (item[1][0].hex, item[0])):
+        if existing is None or existing.get(name) != out[name] or settings_changed:
+            _check_store_secret(db, actor, name, *in_store, lock=lock)
     for name in secrets:
         val = out.get(name)
-        if not isinstance(val, str) or not val:
+        if not isinstance(val, str) or not val or name in named:
             continue
+        if val.startswith("store:"):
+            # Never stored as a typed secret: a reference with a name no vault has (an underscore)
+            # would be sent to the database as its password.
+            raise HTTPException(
+                status_code=400,
+                detail=f"{name}: a secret store's secret is named with letters, digits and hyphens only",
+            )
         if val.startswith("kv:"):
             if existing is None or existing.get(name) != val:
                 raise HTTPException(
@@ -119,11 +144,31 @@ def _store_secrets(
                     detail=f"{name}: re-enter the value; connection settings changed",
                 )
             continue
-        secret = Secret(tenant_id=tenant_id, name=name, ciphertext=fernet.encrypt(val.encode()))
+        secret = Secret(tenant_id=actor.tenant_id, name=name, ciphertext=fernet.encrypt(val.encode()))
         db.add(secret)
         db.flush()
         out[name] = f"kv:{secret.id.hex}"
     return out
+
+
+def _check_store_secret(
+    db: Session, actor: Principal, setting: str, store_id: uuid.UUID, secret_name: str, *, lock: bool = True
+) -> None:
+    # A reference reads whatever the store's identity can, and the connection sends it to the
+    # host its settings name: so only a store of this organization, one the actor's teams were
+    # given, and only a name it gives out. A save checks under the store's lock, which its delete
+    # and its edit take: a reference is never saved to a store deleted meanwhile. A connection's
+    # check saves nothing and reads the vault before it ends, so it takes none.
+    store = db.get(SecretStore, store_id, with_for_update=lock, populate_existing=True)
+    if store is None or store.tenant_id != actor.tenant_id:
+        raise HTTPException(status_code=400, detail=f"{setting}: unknown secret store")
+    if not can_attach(actor, store.access_teams):
+        raise HTTPException(status_code=403, detail=f"You don't have access to the secret store '{store.name}'")
+    if not secret_stores.gives_out(store.allowed_names, secret_name):
+        raise HTTPException(
+            status_code=400,
+            detail=f"{setting}: the secret store '{store.name}' doesn't give out the secret '{secret_name}'",
+        )
 
 
 def _secret_refs(config: dict) -> set[uuid.UUID]:
@@ -183,9 +228,27 @@ def _where(row: Connection) -> tuple[str | None, str | None]:
     return value(server), value(namespace)
 
 
-def _serialize(row: Connection, credential: CloudCredential | None = None) -> dict:
+def _store_names(db: Session, row: Connection) -> dict[uuid.UUID, str]:
+    ids = {store_id for store_id, _ in secret_stores.refs_in(row.config).values()}
+    if not ids:
+        return {}
+    found = db.execute(
+        select(SecretStore.id, SecretStore.name).where(SecretStore.tenant_id == row.tenant_id, SecretStore.id.in_(ids))
+    )
+    return {store_id: name for store_id, name in found}
+
+
+def _serialize(
+    row: Connection, credential: CloudCredential | None = None, stores: dict[uuid.UUID, str] | None = None
+) -> dict:
+    # stores: the names of the secret stores its settings read from, shown to everyone who sees
+    # the connection, as its cloud credential's name is.
     server, namespace = _where(row)
     return {
+        "store_secrets": [
+            {"setting": setting, "store_id": str(store_id), "store_name": (stores or {}).get(store_id), "secret": name}
+            for setting, (store_id, name) in sorted(secret_stores.refs_in(row.config).items())
+        ],
         "id": str(row.id),
         "name": row.name,
         "roles": row.roles,
@@ -207,7 +270,7 @@ def _serialize(row: Connection, credential: CloudCredential | None = None) -> di
 
 def _with_credential(db: Session, row: Connection) -> dict:
     credential = db.get(CloudCredential, row.cloud_credential_id) if row.cloud_credential_id else None
-    return _serialize(row, credential)
+    return _serialize(row, credential, _store_names(db, row))
 
 
 def _cloud_sign_in(
@@ -247,7 +310,7 @@ def create_connection(db: Session, fernet: Keys, actor: Principal, payload: Conn
     except PipelineConfigError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     credential = _cloud_sign_in(db, actor, connector, payload.config, payload.cloud_credential_id, changed=True)
-    stored = _store_secrets(payload.config, schema, tenant_id, fernet, db)
+    stored = _store_secrets(payload.config, schema, actor, fernet, db)
     row = Connection(
         id=uuid.uuid4(),
         tenant_id=tenant_id,
@@ -266,7 +329,7 @@ def create_connection(db: Session, fernet: Keys, actor: Principal, payload: Conn
         _keep_for_its_key(db, actor, row)
         db.commit()
     db.refresh(row)
-    return _serialize(row, credential)
+    return _serialize(row, credential, _store_names(db, row))
 
 
 def _keep_for_its_key(db: Session, actor: Principal, row: Connection) -> None:
@@ -294,8 +357,14 @@ def list_connections(db: Session, tenant_id: uuid.UUID) -> list[dict]:
     credentials: dict[uuid.UUID | None, CloudCredential] = {
         c.id: c for c in db.scalars(select(CloudCredential).where(CloudCredential.tenant_id == tenant_id))
     }
+    stores = {
+        store_id: name
+        for store_id, name in db.execute(
+            select(SecretStore.id, SecretStore.name).where(SecretStore.tenant_id == tenant_id)
+        )
+    }
     return [
-        _serialize(row, credentials.get(row.cloud_credential_id))
+        _serialize(row, credentials.get(row.cloud_credential_id), stores)
         for row in db.scalars(select(Connection).where(Connection.tenant_id == tenant_id))
     ]
 
@@ -364,7 +433,7 @@ def get_connection(db: Session, tenant_id: uuid.UUID, conn_id: uuid.UUID) -> dic
     return _with_credential(db, _find_row(db, tenant_id, conn_id))
 
 
-def _edited(db: Session, fernet: Keys, actor: Principal, row: Connection, payload, roles):
+def _edited(db: Session, fernet: Keys, actor: Principal, row: Connection, payload, roles, *, lock: bool = True):
     # An edit as it would be saved: its connectors, its cloud credential, and its settings with
     # every secret stored (flushed, not committed). The one place an edit's secrets are worked
     # out, for the save and for the check before it (#288): a stored secret is kept only for the
@@ -391,7 +460,7 @@ def _edited(db: Session, fernet: Keys, actor: Principal, row: Connection, payloa
         raise HTTPException(status_code=400, detail=str(exc))
     changed = credential_id != row.cloud_credential_id or (_settings(config, schema) != _settings(row.config, schema))
     credential = _cloud_sign_in(db, actor, connector, config, credential_id, changed=changed)
-    stored = _store_secrets(config, schema, actor.tenant_id, fernet, db, existing=row.config)
+    stored = _store_secrets(config, schema, actor, fernet, db, existing=row.config, lock=lock)
     return connectors, credential, stored
 
 
@@ -443,11 +512,11 @@ def check_connection(db: Session, fernet: Keys, actor: Principal, payload: Conne
             except PipelineConfigError as exc:
                 raise HTTPException(status_code=400, detail=str(exc))
             credential = _cloud_sign_in(db, actor, connector, payload.config, payload.cloud_credential_id, changed=True)
-            stored = _store_secrets(payload.config, schema, tenant_id, fernet, db)
+            stored = _store_secrets(payload.config, schema, actor, fernet, db, lock=False)
         else:
             row = _find_row(db, tenant_id, payload.connection_id)
             roles = payload.roles if payload.roles is not None else row.roles
-            connectors, credential, stored = _edited(db, fernet, actor, row, payload, roles)
+            connectors, credential, stored = _edited(db, fernet, actor, row, payload, roles, lock=False)
         credential_id = credential.id if credential else None
         try:
             resolved = {
@@ -571,7 +640,11 @@ def update_connection(
             return {**unchanged, "restarted": restarted, "warnings": []}
         db.commit()
     db.refresh(row)
-    return {**_serialize(row, credential), "restarted": restarted, "warnings": _drop_old_slots(db, old_slots)}
+    return {
+        **_serialize(row, credential, _store_names(db, row)),
+        "restarted": restarted,
+        "warnings": _drop_old_slots(db, old_slots),
+    }
 
 
 def _lock_pipelines(db: Session, pipelines) -> None:
