@@ -1441,3 +1441,50 @@ The design is `docs/superpowers/specs/2026-10-28-delta-destination-design.md`; w
 - **No page is asked for after a cancel** (review, 2026-12-10). The pages of one batch are fetched one statement after another, each closed before the next. A cancel between two finds nothing to stop, pyodbc's cancel is sent once, and the executor looks at its claim only once a batch, so the read went on asking for pages until the batch was full. `cancel()` now also sets a flag the paged batch read checks before each page (`The read was canceled`), cleared by `connect()`, as the SQL Server destination's bulk copy does. The read by records needs none: the executor looks at its claim between records.
 - **A seven-digit key into a narrower key that was there first** (review, 2026-12-10) is tested for `datetime2`, `time` and `datetimeoffset` into six and three digits on both destinations: loaded by records, read again by batches, nothing written and one row. They passed as written.
 - **Not run:** Azure SQL, a server on another machine (the owner's own Azure SQL pipeline is bound by the worker's uplink, 2026-12-09, and gains nothing until the worker is near the databases), tables that are wide or mostly text, a SQL Server older than 2022, a database at a compatibility level below 160, the Snowflake workflow (nothing it covers changed).
+
+## Parquet files, MySQL, the Delta destination and binary columns go by batches (2026-12-11)
+
+The profile of 2026-12-10 found every pair still read in rows spending most of a run in per-value Python. The maintainer asked for the three largest, in one change: Parquet files and MySQL as sources, the Delta destination, and binary columns into SQL Server. CSV stays on records: its strict Python read is the half Arrow can't match. Each path lands what the record path lands, tested the same way as before: a table loaded by records and by batches, compared value for value, and loaded again, which must write nothing.
+
+**Rules this changed or added:**
+
+- **A source may hand records over among its batches** (`extract_batches` yields a `Batch` or a list of records; `_stage_batches` stages each as its own path does). A Parquet file is read a row group at a time, and one file of a folder may hold a column of another type than the folder's, a nested value, a date outside Python's years, U+0000 or a timestamp in a zone other than UTC. A table-level refusal (`hands_over`) would put a whole folder on records for one odd file. Those rows go as the records `extract` would have made, in their place among the batches, so they land or are refused as before.
+- **A read in parts may go by batches where a part ends between two batches** (`BaseSource.parts_by_batches`, true for a folder: a part is a file). An incremental folder read ends early at `files_per_run`, or before a file that doesn't fit; both fall between files on either path, and the checkpoint is the same.
+- **A folder's Parquet columns are written as text by Arrow** (`batch_text` `postgres`, `folder_source._server_text`). This amends "never a driver's typed Arrow": a Parquet file's values are Arrow's to begin with, so there is no server text to carry. The text is the form a PostgreSQL server writes, made with Arrow's kernels alone and only where it is the record's value exactly: a decimal written whole (`_plain_decimal`; Arrow's own text has exponents), a `real` as the double a record carries, a time cut to microseconds. Chosen over a text kind of its own, which would have needed a reader in every destination for forms PostgreSQL's readers already cover.
+- **Bytes are read from hex, and written as hex, a whole column at a time** (`connectors/arrow_hex.py`). This lifts "bytes keep a table on records into SQL Server" (2026-12-10), which stood because Arrow has no hex reader and one in Python was a step per value. `bytes_of` is one `bytes.fromhex` over the column's values laid end to end, each value's place then half what it was, after every value matched its form; no value becomes a Python object. A `rowversion`, `binary`, `varbinary`, `image` or `bytea` column no longer keeps its table on records into SQL Server.
+- **PostgreSQL hands `bytea` over as hex whatever the session's `bytea_output`** (`_as_hex`: `encode(col, 'hex')` with the `\x` in front). SQL Server reads only that form; PostgreSQL reads either as the same bytes.
+- **A third text, `mysql`.** MySQL and MariaDB are read on a second PyMySQL connection that has no decoders (`_text_connection`), so each value is the text the server sent; the encoders stay, for what a query binds. Bytes are selected as `HEX(col)`. Only a type whose record is that text, or the one value PyMySQL's converter makes of it, is handed over (`_TEXT_READ`): `bit` and any type gained since keep the table on records. Both sessions are UTC, so a `TIMESTAMP`'s text is said to be UTC by each destination (`+00`), as the record's value is. PyMySQL stays: its packet parsing is the cost left (the driver-only probe of 2026-12-10), and another driver is a choice of its own.
+- **The Delta destination reads PostgreSQL's text** (`_from_postgres`), Parquet's with it: a column matched whole against a strict form, then cast by Arrow into the staging column's type. A float goes through the double a record carries. An instant is its local time less its offset, the offset taken by a regular expression with its seconds and subtracted by arithmetic (`_as_instant`), never Arrow's parser, which reads no offset with seconds. A time is padded to what `isoformat` writes. A numeric the record path rounds (no declared scale, or more places than the column's), `time with time zone` and an array psycopg2 reads as a list keep the table on records. It has no reader for SQL Server's text or MySQL's: those pairs stay on records, not asked for and not measured.
+- **PostgreSQL's strict text forms are shared** (`connectors/server_text.py`), by the SQL Server and Delta destinations, where they were the SQL Server destination's own.
+- **PR 641's merge is unchanged:** the stage is still a local Delta table, and `_changed` reads it whichever path filled it.
+
+**Tested:** `test_batch_path_from_parquet.py` (127 cases), `test_batch_path_from_mysql.py` (114), `test_batch_path_delta.py` (110), `test_arrow_hex.py`, `test_server_text.py`, and the existing batch files with their bytes cases moved from "stays on records" to compared. The Parquet, MySQL and Delta files run in the `azure-sql` job with the others.
+
+**Measured** (1,000,000 rows of the benchmark's table, 4 cores, every server in a container on the same machine, before at `519e0e1` and after on the working tree, one after the other):
+
+  | Run | Before | After |
+  |---|---|---|
+  | MySQL to PostgreSQL, full load into an empty table | 31.2 s | 14.8 s |
+  | MySQL to PostgreSQL, full load again, nothing changed | 30.8 s | 14.8 s |
+  | MySQL to PostgreSQL, incremental, first run | 33.1 s | 15.8 s |
+  | MySQL to PostgreSQL, incremental, 2% changed | 1.3 s | 1.2 s |
+  | MySQL to PostgreSQL, full load, 2% changed | 33.1 s | 14.8 s |
+  | MySQL to SQL Server, full load into an empty table | 38.7 s | 23.6 s |
+  | MySQL to SQL Server, full load again, nothing changed | 43.5 s | 27.5 s |
+  | MySQL to SQL Server, incremental, first run | 36.3 s | 23.4 s |
+  | MySQL to SQL Server, incremental, 2% changed | 2.8 s | 2.4 s |
+  | MySQL to SQL Server, full load, 2% changed | 41.7 s | 29.1 s |
+  | Parquet files to PostgreSQL, full load into an empty table | 29.6 s | 10.1 s |
+  | Parquet files to PostgreSQL, full load again, nothing changed | 28.7 s | 9.9 s |
+  | Parquet files to PostgreSQL, incremental, first run | 30.7 s | 10.7 s |
+  | PostgreSQL to a Delta table, full load into an empty table | 22.1 s | 7.5 s |
+  | PostgreSQL to a Delta table, full load again, nothing changed | 19.7 s | 5.7 s |
+  | PostgreSQL to a Delta table, incremental, first run | 21.4 s | 7.1 s |
+  | PostgreSQL to a Delta table, incremental, 2% changed | 3.2 s | 2.9 s |
+  | PostgreSQL to a Delta table, full load, 2% changed | 21.6 s | 7.9 s |
+
+  The merges are untouched (SQL Server's is now a third to a half of a MySQL run into it). The most memory the process held: MySQL to PostgreSQL 132 MB to 217 MB, MySQL to SQL Server 217 MB to 239 MB, Parquet to PostgreSQL 441 MB to 484 MB, PostgreSQL to a Delta table 1,563 MB to 1,680 MB.
+
+Every destination table matched its source, row for row and value for value, before and after. MySQL is the published benchmark; Parquet files and the Delta table are read and written on Azurite by the profile script of 2026-12-10 (not in the repository), run unprofiled, with the benchmark's own check after it. The benchmark's table has no binary column, so bytes into SQL Server were compared for equality but not timed.
+
+**Not run:** a real storage account, S3, Azure SQL or a server on another machine; tables that are wide or mostly text; more than 1,000,000 rows; a MySQL older than 8.4 or a MariaDB other than 11.4; SQL Server or MySQL into a Delta table by batches (no reader).
