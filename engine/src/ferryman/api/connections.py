@@ -125,6 +125,13 @@ def _store_secrets(
         val = out.get(name)
         if not isinstance(val, str) or not val or name in named:
             continue
+        if val.startswith("store:"):
+            # Never stored as a typed secret: a reference with a name no vault has (an underscore)
+            # would be sent to the database as its password.
+            raise HTTPException(
+                status_code=400,
+                detail=f"{name}: a secret store's secret is named with letters, digits and hyphens only",
+            )
         if val.startswith("kv:"):
             if existing is None or existing.get(name) != val:
                 raise HTTPException(

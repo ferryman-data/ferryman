@@ -130,6 +130,7 @@ It is built for data teams loading a warehouse: weigh features and connectors ag
   - `api/runs.RUN_WINDOWS` (the windows `GET /runs/counts` takes, and each one's bars) and `web/src/lib/runCounts.ts:RUN_WINDOWS`;
   - `api/pipelines._editable_target` and `cli/plan._editable_target`, and `web/src/lib/targetOptions.ts:editableTargetSchema`;
   - `api/processes.queue_wait`'s start and end of a wait, and `web/src/lib/runCharts.ts:due` and `timingPoints`' `queue`;
+  - `secret_stores.SECRET_NAME` and `web/src/lib/secretStores.ts:SECRET_NAME`;
   - `LICENSE` and its copy `engine/LICENSE`, which the engine's package and images carry;
   - the brand marks in `docs/brand/` and their copies: `web/public/favicon.svg`, `engine/src/ferryman/api/docs_assets/favicon.svg`, `web/src/components/BrandMark.tsx` and `docs/site/public/*.svg`.
 - **Tables and lists to update:**

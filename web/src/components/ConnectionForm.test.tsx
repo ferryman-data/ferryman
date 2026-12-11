@@ -1305,6 +1305,14 @@ describe('ConnectionForm, a secret read from a secret store', () => {
     expect(screen.getByRole('button', { name: 'Create connection' })).toBeDisabled()
     expect(screen.getByText('Choose the secret store and name the secret for Password.')).toBeInTheDocument()
     expect(screen.getByText(/Prod vault gives out: db-\*\./)).toBeInTheDocument()
+    // A name no vault has would be refused by the server: asked for again here.
+    fireEvent.change(screen.getByLabelText(/^Secret name/), { target: { value: 'db_pass' } })
+    expect(screen.getByRole('button', { name: 'Create connection' })).toBeDisabled()
+    expect(
+      screen.getByText(
+        'A secret is named with letters, digits and hyphens only: correct the name for Password.',
+      ),
+    ).toBeInTheDocument()
     fireEvent.change(screen.getByLabelText(/^Secret name/), { target: { value: ' db-pass ' } })
     fireEvent.click(screen.getByRole('button', { name: 'Create connection' }))
     await waitFor(() => expect(create).toHaveBeenCalled())

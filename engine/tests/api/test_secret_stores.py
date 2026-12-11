@@ -405,6 +405,20 @@ def test_a_name_the_store_does_not_give_out_is_refused(admin):
     )
 
 
+def test_a_reference_that_names_no_secret_is_refused_not_stored_as_a_password(admin, api_engine):
+    from ferryman.db.models.secret import Secret
+
+    store = _made(admin, allowed_names=["*"])
+    for name in ("db_password", "", "a/b", "x" * 128):
+        r = _connection(admin, f"store:{uuid.UUID(store['id']).hex}/{name}")
+        assert (r.status_code, r.json()["detail"]) == (
+            400,
+            "password: a secret store's secret is named with letters, digits and hyphens only",
+        ), name
+    with Session(api_engine) as s:
+        assert s.scalars(sa.select(Secret)).all() == []
+
+
 def test_only_a_team_the_store_was_given_may_name_its_secrets(admin, as_builder, builders_team):
     closed = _made(admin)
     r = _connection(as_builder, _named(closed))

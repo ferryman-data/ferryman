@@ -14,7 +14,7 @@ import {
 } from '../api/client'
 import { PROVIDER_NAMES } from '../lib/cloud'
 import { MAX_CONCURRENT_RUNS } from '../lib/runs'
-import { givenOut } from '../lib/secretStores'
+import { givenOut, SECRET_NAME } from '../lib/secretStores'
 import ConnectionCheckDialog from './ConnectionCheckDialog'
 import ConnectorIcon from './ConnectorIcon'
 import FieldHelp from './FieldHelp'
@@ -296,13 +296,20 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
   const missingRequired = Object.keys(props).filter((k) => {
     if (hidden(k)) return false // the credential signs in instead
     const from = props[k]?.['x-secret'] ? fromStore(k) : null
-    if (from) return !from.store || !from.secret.trim() // read from a store: which, and what
+    if (from) return !from.store || !SECRET_NAME.test(from.secret.trim()) // read from a store: which, and what
     if ((config[k] ?? '').trim()) return false
     if (mustReenter(k)) return true
     if (!required.includes(k)) return false
     if (props[k]?.['x-secret'] && keptSecret(k)) return false // existing secret kept
     return true
   })
+  const whyMissing = (k: string) => {
+    const from = props[k]?.['x-secret'] ? fromStore(k) : null
+    if (!from) return 'Fill in'
+    return from.store && from.secret.trim()
+      ? 'A secret is named with letters, digits and hyphens only: correct the name for'
+      : 'Choose the secret store and name the secret for'
+  }
   // Empty, or a whole number the API takes.
   const runLimitFits =
     !runLimitUnread &&
@@ -321,7 +328,7 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
     : !name.trim()
       ? 'Name the connection.'
       : missingRequired.length > 0
-        ? `${props[missingRequired[0]]?.['x-secret'] && fromStore(missingRequired[0]) ? 'Choose the secret store and name the secret for' : 'Fill in'} ${props[missingRequired[0]]?.title ?? missingRequired[0]}.`
+        ? `${whyMissing(missingRequired[0])} ${props[missingRequired[0]]?.title ?? missingRequired[0]}.`
         : byCloud && !credentialId
           ? 'Choose a cloud credential.'
           : !runLimitFits

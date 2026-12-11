@@ -4,6 +4,10 @@ export const STORE_TYPE_NAMES: Record<SecretStore['type'], string> = {
   azure_key_vault: 'Azure Key Vault',
 }
 
+// A secret's name in a vault, as the server takes it (secret_stores.SECRET_NAME): any other is
+// refused there, so the form asks for it to be corrected first.
+export const SECRET_NAME = /^[A-Za-z0-9-]{1,127}$/
+
 // How a store is signed in to, in words: the host's identity, or the credential by name.
 export function storeSignIn(store: Pick<SecretStore, 'sign_in' | 'cloud_credential'>): string {
   return store.sign_in === 'host'
