@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { api, type DataLoss, type Pipeline } from '../api/client'
 import { useCanOn } from '../auth/permissions'
-import { KEY_LOSS_TEXT, columnsText, dataLossKey, dataLossShort } from '../lib/dataLoss'
+import { KEY_LOSS_TEXT, STOPPED_TEXT, columnsText, dataLossKey, dataLossShort } from '../lib/dataLoss'
 import { useToast } from '../toast/ToastContext'
 import BusyLabel from './BusyLabel'
 import Notice from './Notice'
@@ -39,7 +39,34 @@ export function DataLossRows({ losses }: { losses: DataLoss[] }) {
   )
 }
 
-// The wizard's: what the destination will lose, and the switch that accepts it.
+// The switch that accepts the losses listed above it, in a wizard's review and the edit form.
+export function DataLossAccept({
+  accepted,
+  onAccept,
+}: {
+  accepted: boolean
+  onAccept: (yes: boolean) => void
+}) {
+  return (
+    <label className="toggle-field">
+      I accept this data loss. It is recorded with my name in the audit log.
+      <span className="switch">
+        <input
+          type="checkbox"
+          role="switch"
+          aria-label="Accept the data loss"
+          checked={accepted}
+          onChange={(e) => onAccept(e.target.checked)}
+        />
+        <span className="track" aria-hidden>
+          <span className="knob" />
+        </span>
+      </span>
+    </label>
+  )
+}
+
+// The wizard's and the edit form's: what the destination will lose, and the switch that accepts it.
 export function DataLossReview({ losses, children }: { losses: DataLoss[]; children: ReactNode }) {
   return (
     <Notice tone="warn" title={`${columnsText(losses.length)} will lose data at the destination`}>
@@ -75,7 +102,8 @@ export function DataLossByTable({
 }
 
 // On a pipeline's page: what the latest run found that nobody accepted, and a way to accept it,
-// for whoever may edit the pipeline. The run wrote as it always has; accepting records who and when.
+// for whoever may edit the pipeline. That run stopped before it wrote; accepting records who and
+// when, and the next run writes.
 export function DataLossNotice({ pipeline, onChanged }: { pipeline: Pipeline; onChanged: () => void }) {
   const can = useCanOn(pipeline)
   const toast = useToast()
@@ -99,7 +127,7 @@ export function DataLossNotice({ pipeline, onChanged }: { pipeline: Pipeline; on
   return (
     <Notice
       tone="warn"
-      title={`The latest run found ${columnsText(losses.length)} losing data at the destination`}
+      title={`The latest run stopped: ${columnsText(losses.length)} would lose data at the destination`}
       action={
         can('pipelines:update') && (
           <button type="button" className="btn-ghost" disabled={busy} onClick={() => void accept()}>
@@ -111,6 +139,7 @@ export function DataLossNotice({ pipeline, onChanged }: { pipeline: Pipeline; on
       }
     >
       <DataLossRows losses={losses} />
+      <p className="notice-foot">{STOPPED_TEXT}</p>
     </Notice>
   )
 }

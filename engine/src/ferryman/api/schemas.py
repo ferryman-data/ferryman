@@ -425,6 +425,9 @@ class PipelineUpdate(BaseModel):
     max_rows_per_run: RowCap | None = None
     max_retries: MaxRetries | None = None
     retry_delay_seconds: RetryDelay | None = None
+    # The losses pre-flight named for this edit that the caller accepts, saved with who and when
+    # as create saves its own: not checked against the source, which an edit doesn't read.
+    acknowledged_data_loss: list[DataLoss] | None = Field(default=None, max_length=1000)
 
     @model_validator(mode="after")
     def _no_null_for_required_fields(self):

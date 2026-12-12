@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { DataLoss } from '../api/client'
-import { columnsText, dataLossShort } from './dataLoss'
+import { columnsText, dataLossShort, unaccepted } from './dataLoss'
 
 const cut: DataLoss = {
   column: 'at',
@@ -28,5 +28,14 @@ describe('columnsText', () => {
   it('counts in words', () => {
     expect(columnsText(1)).toBe('1 column')
     expect(columnsText(2)).toBe('2 columns')
+  })
+})
+
+describe('unaccepted', () => {
+  it('leaves out a loss already accepted, and keeps one whose type or place in the key changed', () => {
+    const inKey = { ...cut, key: true }
+    const wider = { ...cut, to: 'datetime2(3)' }
+    expect(unaccepted([cut, inKey, wider], [cut])).toEqual([inKey, wider])
+    expect(unaccepted([cut], [])).toEqual([cut])
   })
 })

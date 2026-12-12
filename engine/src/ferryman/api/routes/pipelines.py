@@ -108,8 +108,12 @@ def update_pipeline(
 ):
     access.require_pipeline_use(db, actor, pipeline_id)
     # Only an acceptance this edit gave: the stored one sent back is still whoever gave it's.
-    out, given = svc.update_pipeline(db, actor, pipeline_id, body)
-    detail = {**audit.changed_fields(body), **(_key_named(out) if given else {})}
+    out, given, losses = svc.update_pipeline(db, actor, pipeline_id, body)
+    detail = {
+        **audit.changed_fields(body),
+        **(_key_named(out) if given else {}),
+        **({"data_loss": _losses_named(losses)} if losses else {}),
+    }
     audit.record(db, actor, "pipeline.update", "pipeline", out["id"], out["name"], detail)
     return out
 

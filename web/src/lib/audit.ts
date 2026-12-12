@@ -154,6 +154,7 @@ const FIELD_WORDS: Record<string, string> = {
   target_config: 'destination table',
   primary_key_columns: 'primary key',
   accept_unverified_key: 'unverified key acceptance',
+  acknowledged_data_loss: 'data loss acceptance',
   max_retries: 'retries',
   retry_delay_seconds: 'retry delay',
   run_timeout_seconds: 'time limit',
@@ -269,7 +270,18 @@ export function detailText(event: AuditEvent): string {
     // A job's edit that changed its steps says what they are now.
     const steps = Array.isArray(detail.steps) ? [stepsText(detail.steps)] : []
     const parameters = Array.isArray(detail.parameters) ? [parametersText(detail.parameters)] : []
-    return [`Changed ${[...new Set(words)].join(', ')}`, ...moved, ...steps, ...parameters, ...key].join('; ')
+    // A pipeline's edit that accepted data loss names the columns, as a create does.
+    const losses = Array.isArray(detail.data_loss)
+      ? [`data loss accepted: ${detail.data_loss.map(lossText).join(', ')}`]
+      : []
+    return [
+      `Changed ${[...new Set(words)].join(', ')}`,
+      ...moved,
+      ...steps,
+      ...parameters,
+      ...key,
+      ...losses,
+    ].join('; ')
   }
   // The columns whose data loss was accepted (#264): a create's, or an acknowledgement's.
   if (Array.isArray(detail.data_loss))

@@ -887,16 +887,17 @@ def _kept_acceptance(actor: Principal, row: Pipeline, patch: dict, key: list[str
 
 def update_pipeline(
     db: Session, actor: Principal, pipeline_id: uuid.UUID, payload: PipelineUpdate
-) -> tuple[dict, bool]:
-    # The pipeline as saved, and whether this edit gave it an accepted key (for the audit entry):
-    # told here, under the row's lock, so an acceptance another request gave meanwhile is not
-    # taken for this one's.
+) -> tuple[dict, bool, list[dict]]:
+    # The pipeline as saved, whether this edit gave it an accepted key and the data loss it
+    # newly accepted (for the audit entry): told here, under the row's lock, so an acceptance
+    # another request gave meanwhile is not taken for this one's.
     tenant_id = actor.tenant_id
     # Locked, like a restart request: a connection edit moving this pipeline locks it to decide
     # whether it restarts, so a strategy edit can't change that between its read and its commit.
     row = _pipeline(db, tenant_id, pipeline_id, lock=True)
 
     patch = payload.model_dump(exclude_unset=True)
+    accepting = [loss.model_dump(by_alias=True, mode="json") for loss in payload.acknowledged_data_loss or []]
     src, dst = _connectors(db, tenant_id, row.source_config_id, row.destination_config_id)
     _refuse_a_moved_route(row, patch, _editable_target(dst.target_schema))
     target_config = _kept_target(dst, row.target_config, patch)
@@ -1034,11 +1035,21 @@ def update_pipeline(
     # Not a behavior change either: a target setting an edit may change moves no row and no
     # name, and a run under way keeps the one its destination was made with.
     row.target_config = target_config
+    # The losses this edit accepts (#264): one already accepted keeps its first record, and one a
+    # run found meanwhile and this names is no longer waiting.
+    losses_given = data_loss.unacknowledged(accepting, row.data_loss_acknowledged)
+    if losses_given:
+        row.data_loss_acknowledged = data_loss.accepted(
+            row.data_loss_acknowledged, losses_given, actor.name, datetime.now(timezone.utc)
+        )
+        row.data_loss_unacknowledged = (
+            data_loss.unacknowledged(row.data_loss_unacknowledged or [], row.data_loss_acknowledged) or None
+        )
 
     with conflict(db, "A pipeline with this name already exists"):
         db.commit()
     db.refresh(row)
-    return _one(db, row), key_given
+    return _one(db, row), key_given, losses_given
 
 
 _ACTIVE, _PAUSED, _DISABLED = PipelineStatus.ACTIVE, PipelineStatus.PAUSED, PipelineStatus.DISABLED

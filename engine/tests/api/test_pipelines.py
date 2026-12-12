@@ -3257,6 +3257,43 @@ def test_acknowledging_accepts_exactly_what_the_run_found(client, user, api_engi
     assert event["detail"] == {"data_loss": [{"column": "at", "kind": "FRACTION_CUT", "key": True}]}
 
 
+def test_an_edit_saves_who_accepted_the_data_loss_and_audits_it(client, user, api_engine):
+    login(client, user)
+    s, d = _connections(client)
+    created = client.post("/pipelines", json=_payload(s, d)).json()
+    key = {**SEVEN_DIGITS, "key": True}
+    _found(api_engine, created["id"], [SEVEN_DIGITS, key])
+
+    edited = client.patch(f"/pipelines/{created['id']}", json={"acknowledged_data_loss": [SEVEN_DIGITS]})
+    assert edited.status_code == 200, edited.text
+    [accepted] = edited.json()["data_loss_acknowledged"]
+    assert {k: accepted[k] for k in SEVEN_DIGITS} == SEVEN_DIGITS
+    assert accepted["by"] == user.email and accepted["at"]
+    # What a run found and this edit named is no longer waiting; the rest still is.
+    assert edited.json()["data_loss_unacknowledged"] == [key]
+    event = client.get("/audit", params={"action": "pipeline.update"}).json()["items"][0]
+    assert event["detail"] == {
+        "fields": ["acknowledged_data_loss"],
+        "data_loss": [{"column": "at", "kind": "FRACTION_CUT", "key": False}],
+    }
+
+    # Sent again, it keeps its first record and the event names no loss.
+    again = client.patch(f"/pipelines/{created['id']}", json={"acknowledged_data_loss": [SEVEN_DIGITS]})
+    assert again.json()["data_loss_acknowledged"] == edited.json()["data_loss_acknowledged"]
+    event = client.get("/audit", params={"action": "pipeline.update"}).json()["items"][0]
+    assert event["detail"] == {"fields": ["acknowledged_data_loss"]}
+
+
+def test_an_edit_refuses_a_data_loss_of_no_kind(client, user):
+    login(client, user)
+    s, d = _connections(client)
+    created = client.post("/pipelines", json=_payload(s, d)).json()
+    bad = client.patch(
+        f"/pipelines/{created['id']}", json={"acknowledged_data_loss": [{**SEVEN_DIGITS, "kind": "LOST"}]}
+    )
+    assert bad.status_code == 422
+
+
 def _sla_since(api_engine, pipeline_id):
     from sqlalchemy.orm import Session
 

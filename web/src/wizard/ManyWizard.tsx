@@ -12,7 +12,7 @@ import { useAuth } from '../auth/AuthContext'
 import { useCan } from '../auth/permissions'
 import { CheckIcon } from '../components/ActionIcons'
 import BusyLabel from '../components/BusyLabel'
-import { DataLossByTable } from '../components/DataLoss'
+import { DataLossAccept, DataLossByTable } from '../components/DataLoss'
 import ErrorText from '../components/ErrorText'
 import ScheduleFields, { RetryFields, RunTimeoutField } from '../components/ScheduleFields'
 import Select from '../components/Select'
@@ -1101,21 +1101,10 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
           <ManyReview rows={rows} onRetrySchema={retrySchema} />
           {!pass && lossTables.length > 0 && (
             <DataLossByTable tables={lossTables}>
-              <label className="toggle-field">
-                I accept this data loss. It is recorded with my name in the audit log.
-                <span className="switch">
-                  <input
-                    type="checkbox"
-                    role="switch"
-                    aria-label="Accept the data loss"
-                    checked={lossAccepted}
-                    onChange={(e) => setLossAcceptedFor(e.target.checked ? lossKey : null)}
-                  />
-                  <span className="track" aria-hidden>
-                    <span className="knob" />
-                  </span>
-                </span>
-              </label>
+              <DataLossAccept
+                accepted={lossAccepted}
+                onAccept={(yes) => setLossAcceptedFor(yes ? lossKey : null)}
+              />
             </DataLossByTable>
           )}
           {!pass && scheduled && readyRows.length > 0 && (
