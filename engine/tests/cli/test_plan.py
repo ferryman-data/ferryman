@@ -454,9 +454,7 @@ def test_a_view_only_key_gets_the_diff(api_as, deployment):  # noqa: F811
     ]
     assert _of(plan, "refunds").unchecked == ["pre-flight: its source, crm, is changed by these files"]
     alone = build(_edit(documents(api), "Pipeline", "refunds", type_change="STOP"), api, EVERY)
-    assert _of(alone, "refunds").unchecked == [
-        "pre-flight: the key may not ask (Missing permission: connections:use)"
-    ]
+    assert _of(alone, "refunds").unchecked == ["pre-flight: the key may not ask (Missing permission: connections:use)"]
     assert (plan.exit_code(strict=False), plan.exit_code(strict=True)) == (2, 1)
 
 
