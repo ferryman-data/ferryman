@@ -485,11 +485,10 @@ class RunExecutor:
         source.copied_columns = list(copied.columns) if keep is not None else None
         check_column_names(destination, copied.columns)
         # What the destination's types cut of these columns (#264), before its table is touched.
-        # Read with no lock on the pipeline's row, which preparing the table must not wait under:
-        # only a run about to stop takes it.
+        # Read with no lock on the pipeline's row, which preparing the table must never wait under:
+        # a run that stops takes it only as it ends (_finish), where the list is read again.
         found = data_loss.found(destination, copied.columns, pipeline.primary_key_columns)
-        if self._unaccepted(pipeline, found, lock=False):
-            self._refuse_data_loss(work, found, self._unaccepted(pipeline, found))
+        self._refuse_data_loss(work, found, self._unaccepted(pipeline, found, lock=False))
         work.prepared = prepared = destination.prepare_staging_table(
             work.staging_table,
             work.target_table,

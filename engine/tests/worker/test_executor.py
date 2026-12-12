@@ -2946,6 +2946,27 @@ def test_a_run_holds_no_lock_on_its_pipeline_while_the_table_is_prepared(session
     assert asked == [False, True]
 
 
+def test_a_run_that_stops_before_preparing_takes_the_lock_only_as_it_ends(session, tenant):
+    # No locked read before the table is prepared, whatever the first read finds: an acceptance
+    # saved just after it would otherwise leave the lock held through the destination's DDL.
+    pipeline, first, fake_dst, registry = _lossy_run(session, tenant, [_CUT])
+    executor = RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=100)
+    read, asked = executor._unaccepted, []
+
+    def unaccepted(pipeline, found, lock=True):
+        asked.append(lock)
+        return read(pipeline, found, lock)
+
+    executor._unaccepted = unaccepted
+    executor.execute(first.id)
+    session.refresh(first)
+    session.refresh(pipeline)
+    assert first.status == RunStatus.CONFIG_ERROR
+    assert asked == [False, True]
+    assert pipeline.data_loss_unacknowledged == [_CUT]
+    fake_dst.prepare_staging_table.assert_not_called()
+
+
 def test_a_run_writes_once_every_data_loss_is_accepted_and_clears_what_was_waiting(session, tenant):
     pipeline, first, fake_dst, registry = _lossy_run(session, tenant, [_ROUNDED], against_table=[_CUT])
     pipeline.data_loss_acknowledged = [{**_ROUNDED, **_BY}, {**_CUT, **_BY}]
