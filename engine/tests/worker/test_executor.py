@@ -2903,6 +2903,49 @@ def test_a_run_stops_on_data_loss_found_against_the_table_before_it_stages_a_row
     fake_dst.merge_to_final.assert_not_called()
 
 
+def test_a_run_that_stops_on_the_table_s_loss_keeps_what_preparing_changed(session, tenant):
+    # Preparing may have committed other changes (an added column) before it reported the key
+    # column it kept narrower: the run that stops records them, since no later run finds them.
+    pipeline, first, fake_dst, registry = _lossy_run(session, tenant, [], against_table=[_CUT])
+    added = [{"column": "note", "change": "added", "type": "text"}]
+    fake_dst.prepare_staging_table.return_value = SchemaChanges(changes=added, data_loss=[_CUT])
+    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=100).execute(first.id)
+    session.refresh(first)
+    assert first.status == RunStatus.CONFIG_ERROR
+    assert first.schema_changes == added
+    (event,) = session.scalars(sa.select(SchemaChangeEvent)).all()
+    assert (event.run_id, event.changes) == (first.id, added)
+    fake_dst.write_staging.assert_not_called()
+
+
+def test_a_run_holds_no_lock_on_its_pipeline_while_the_table_is_prepared(session, tenant):
+    # A lock held there would make whatever ends the run from outside (a time limit) wait for the
+    # destination's DDL: the check before preparing only reads when it refuses nothing. SQLite
+    # has no row lock to see, so this watches which read the executor asked for.
+    pipeline, first, fake_dst, registry = _lossy_run(session, tenant, [_CUT])
+    pipeline.data_loss_acknowledged = [{**_CUT, **_BY}]
+    session.commit()
+    executor = RunExecutor(session=session, registry=registry, worker_id="batch-worker-0", batch_size=100)
+    read, asked = executor._unaccepted, []
+
+    def unaccepted(pipeline, found, lock=True):
+        asked.append(lock)
+        return read(pipeline, found, lock)
+
+    def prepared(*args, **kwargs):
+        before.extend(asked)
+        return SchemaChanges()
+
+    before: list[bool] = []
+    executor._unaccepted = unaccepted
+    fake_dst.prepare_staging_table.side_effect = prepared
+    executor.execute(first.id)
+    session.refresh(first)
+    assert first.status == RunStatus.SUCCEEDED, first.error_message
+    assert before == [False]
+    assert asked == [False, True]
+
+
 def test_a_run_writes_once_every_data_loss_is_accepted_and_clears_what_was_waiting(session, tenant):
     pipeline, first, fake_dst, registry = _lossy_run(session, tenant, [_ROUNDED], against_table=[_CUT])
     pipeline.data_loss_acknowledged = [{**_ROUNDED, **_BY}, {**_CUT, **_BY}]

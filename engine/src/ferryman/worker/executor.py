@@ -485,9 +485,11 @@ class RunExecutor:
         source.copied_columns = list(copied.columns) if keep is not None else None
         check_column_names(destination, copied.columns)
         # What the destination's types cut of these columns (#264), before its table is touched.
-        self._refuse_data_loss(
-            work, pipeline, data_loss.found(destination, copied.columns, pipeline.primary_key_columns)
-        )
+        # Read with no lock on the pipeline's row, which preparing the table must not wait under:
+        # only a run about to stop takes it.
+        found = data_loss.found(destination, copied.columns, pipeline.primary_key_columns)
+        if self._unaccepted(pipeline, found, lock=False):
+            self._refuse_data_loss(work, found, self._unaccepted(pipeline, found))
         work.prepared = prepared = destination.prepare_staging_table(
             work.staging_table,
             work.target_table,
@@ -505,12 +507,10 @@ class RunExecutor:
             # and the merge fills it. Nothing has been read yet.
             work.read = _full_read(pipeline, work.read)
             source.discovery_position = None
-        # And what it found against the table as it is: a key column kept narrower.
-        self._refuse_data_loss(
-            work,
-            pipeline,
-            data_loss.found(destination, copied.columns, pipeline.primary_key_columns, prepared.data_loss),
-        )
+        # And what it found against the table as it is: a key column kept narrower. The run stops
+        # on it below, once what preparing changed is recorded with its RUNNING status.
+        found = data_loss.found(destination, copied.columns, pipeline.primary_key_columns, prepared.data_loss)
+        losses = self._unaccepted(pipeline, found)
         known_missing = set(pipeline.columns_not_in_source or [])
         schema_changes = list(prepared.changes) + [
             {"column": c, "change": SchemaChangeKind.NO_LONGER_IN_SOURCE.value} for c in gone if c not in known_missing
@@ -545,6 +545,7 @@ class RunExecutor:
             # prepares a second time, finds nothing left to change, and keeps what it changed.
             **({"schema_changes": schema_changes} if schema_changes else {}),
         )
+        self._refuse_data_loss(work, found, losses)
 
     def _record_schema_changes(
         self, pipeline: Pipeline, run_id: uuid.UUID, changes: list[dict], at: datetime
@@ -574,26 +575,24 @@ class RunExecutor:
             )
         return every
 
-    def _unaccepted(self, pipeline: Pipeline, found: list[dict]) -> list[dict]:
+    def _unaccepted(self, pipeline: Pipeline, found: list[dict], lock: bool = True) -> list[dict]:
         # Which of these losses nobody accepted, kept on the pipeline for its page to ask for.
         # Read from the row, locked until the run's next commit, never from the run's copy: an
         # acknowledgement saved since the run began (which locks the row too) would otherwise be
-        # written back as unacknowledged.
-        accepted, waiting = self._session.execute(
-            sa.select(Pipeline.data_loss_acknowledged, Pipeline.data_loss_unacknowledged)
-            .where(Pipeline.id == pipeline.id)
-            .with_for_update()
-        ).one()
+        # written back as unacknowledged. Without the lock it only reads, and writes nothing.
+        rows = sa.select(Pipeline.data_loss_acknowledged, Pipeline.data_loss_unacknowledged).where(
+            Pipeline.id == pipeline.id
+        )
+        accepted, waiting = self._session.execute(rows.with_for_update() if lock else rows).one()
         losses = data_loss.unacknowledged(found, accepted)
-        if not data_loss.same(losses, waiting):
+        if lock and not data_loss.same(losses, waiting):
             self._set_pipeline(pipeline, data_loss_unacknowledged=losses or None)
         return losses
 
-    def _refuse_data_loss(self, work: _Work, pipeline: Pipeline, found: list[dict]) -> None:
+    def _refuse_data_loss(self, work: _Work, found: list[dict], losses: list[dict]) -> None:
         # A column the destination holds less of than the source has is written only once someone
         # accepted it (#264): the run stops before it stages a row, and its end keeps the losses
         # on the pipeline (_execute). The message names columns, never values.
-        losses = self._unaccepted(pipeline, found)
         if not losses:
             return
         work.data_loss = found

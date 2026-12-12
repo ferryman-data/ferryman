@@ -66,7 +66,7 @@ from ferryman.enums import (
 )
 from ferryman.errors import PipelineConfigError
 from ferryman.latest import latest_of_each
-from ferryman.permissions import PIPELINES_OVERRIDE_KEY
+from ferryman.permissions import PIPELINES_CREATE, PIPELINES_OVERRIDE_KEY, PIPELINES_UPDATE
 from ferryman.run_limits import holding
 from ferryman.scheduler.evaluator import upcoming_run
 from ferryman.scheduler.times import same_schedule
@@ -585,6 +585,21 @@ def require_key_override(actor: Principal, kind: UnverifiedKey | None) -> None:
     # acceptance is newly given: create, pre-flight and an edit.
     if kind == UnverifiedKey.REPLACES_SOURCE_KEY and PIPELINES_OVERRIDE_KEY not in actor.permissions:
         raise HTTPException(status_code=403, detail=f"Missing permission: {PIPELINES_OVERRIDE_KEY}")
+
+
+def require_pre_flight(db: Session, actor: Principal, payload: PipelineValidateRequest) -> None:
+    # Pre-flight is a create's check, and an edit's of the pipeline it names: the edit form asks it
+    # what a changed key or column list loses (#264). Someone who may edit and not create is
+    # answered only for that pipeline's own route, which an edit can't change.
+    if PIPELINES_CREATE in actor.permissions:
+        return
+    if PIPELINES_UPDATE in actor.permissions and payload.pipeline_id is not None:
+        row = _pipeline(db, actor.tenant_id, payload.pipeline_id)
+        ends = (row.source_config_id, row.destination_config_id)
+        same_ends = ends == (payload.source_connection_id, payload.destination_connection_id)
+        if same_ends and payload.stream in (None, row.stream):
+            return
+    raise HTTPException(status_code=403, detail=f"Missing permission: {PIPELINES_CREATE}")
 
 
 def require_key_override_at_pre_flight(db: Session, actor: Principal, payload: PipelineValidateRequest) -> None:

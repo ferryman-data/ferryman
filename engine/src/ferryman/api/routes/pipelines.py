@@ -56,10 +56,11 @@ def _losses_named(losses) -> list[dict]:
 @router.post("/pipelines/validate", response_model=ValidationOut)
 def validate(
     body: PipelineValidateRequest,
-    actor: Principal = Depends(require("connections:use", "pipelines:create")),
+    actor: Principal = Depends(require("connections:use")),
     db: Session = Depends(get_session),
     fernet: Keys = Depends(get_fernet),
 ):
+    svc.require_pre_flight(db, actor, body)
     access.require_use(db, actor, body.source_connection_id, referenced=True)
     access.require_use(db, actor, body.destination_connection_id, referenced=True)
     svc.require_key_override_at_pre_flight(db, actor, body)

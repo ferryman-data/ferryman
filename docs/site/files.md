@@ -145,7 +145,7 @@ No flag accepts a loss of data. You accept it with the `acknowledged_data_loss` 
 |---|---|
 | See the differences | `connections:view`, `pipelines:view` |
 | Ask what a connection's change would restart | `connections:update`, and `pipelines:update` when it would restart any |
-| Pre-flight a pipeline, or ask about an edit's settings | `connections:use`, `pipelines:create` |
+| Pre-flight a pipeline, or ask about an edit's settings | `connections:use`, and `pipelines:create` or, for a pipeline that exists, `pipelines:update` |
 | Create, change or delete a connection | `connections:create`, `connections:update`, `connections:delete` |
 | Create, change or delete a pipeline | `pipelines:create` and `connections:use`, `pipelines:update`, `pipelines:delete` |
 | Pause, resume, disable or enable | `connections:update` for a connection, `pipelines:operate` for a pipeline |
