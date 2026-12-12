@@ -7,7 +7,7 @@ Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md). A vulner
 ## Before you write code
 
 - **A bug:** open an issue with the bug form, or go straight to a pull request when the fix is small.
-- **A feature, a connector or a change in behavior:** open an issue first and wait for an answer. Ferryman is built for data teams loading a warehouse ([`docs/decisions/product.md`](docs/decisions/product.md)), and a change is weighed against that reader. A pull request for something nobody agreed to may be declined however good its code is.
+- **A feature, a connector or a change in behavior:** open an issue first and wait for an answer. Ferryman is built for teams replicating databases and files on their own infrastructure ([`docs/decisions/product.md`](docs/decisions/product.md)), and a change is weighed against that reader. A pull request for something nobody agreed to may be declined however good its code is.
 - **A question about using Ferryman:** read the [guide](https://docs.ferrymandata.dev/) first. If the guide is wrong or silent, that is a bug in the guide: open an issue.
 
 ## Your contribution's license
