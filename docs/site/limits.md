@@ -85,7 +85,7 @@ What Ferryman doesn't do, and where it behaves in a way you might not expect. Ea
 
 ### Every destination
 
-- **Data loss on an edit.** The wizard asks you to accept a column the destination holds less of. An edit doesn't. If a change to the key or the columns copied makes a column lossy, the pipeline's page lists it after the next run, which has already written it. Creating a pipeline through the API accepts what the request names without reading the source.
+- **Data loss found by a run.** The wizard and the edit form ask you to accept a column the destination holds less of. Creating or editing a pipeline through the API or the `ferryman` command saves what the request names without reading the source. A loss nobody accepted is then found by the next run, which stops before it writes and waits for someone to accept it on the pipeline's page.
 - A `numeric` without precision becomes `decimal(38,18)` on SQL Server, Delta and Snowflake. Values are rounded to 18 decimal places, and one with more than 20 digits before the point fails the run as a configuration error.
 - PostgreSQL text can't hold the character U+0000, so Ferryman drops it there (`a\0b` arrives as `ab`). The other destinations keep it.
 - SQL Server's `float` can't hold NaN or infinity. A row with one stops the run as a configuration error that names the column.

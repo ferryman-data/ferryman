@@ -637,7 +637,7 @@ def test_a_loss_pre_flight_finds_for_an_edit_is_said_and_stops_nothing(api, depl
     change = _of(build(_edit(documents(api), "Pipeline", "orders", type_change="REBUILD"), api, {}), "orders")
     assert change.errors == []
     assert change.checks == [
-        "pre-flight finds data loss nobody has accepted: at (FRACTION_CUT). Its next run records it, to be accepted then"
+        "pre-flight finds data loss nobody has accepted: at (FRACTION_CUT). Its next run stops on it, to be accepted then"
     ]
 
 

@@ -18,7 +18,7 @@ from tests.connectors.test_batch_path import (
     _make_types,
 )
 from tests.connectors.test_batch_path import _connect as _connect_pg
-from tests.made import claimed_run
+from tests.made import accept_found_loss, claimed_run
 
 # A read goes from PostgreSQL to SQL Server two ways: as records, each value a Python object the
 # destination checks and types, and as batches of the server's own text, which Arrow reads into
@@ -157,6 +157,8 @@ def _run(session, pipeline, source=PostgresSource):
     run = claimed_run(session, pipeline)
     RunExecutor(session=session, registry=registry, worker_id="w0", batch_size=7).execute(run.id)
     session.refresh(run)
+    if run.status is RunStatus.CONFIG_ERROR and accept_found_loss(session, pipeline):
+        return _run(session, pipeline, source)
     return run, set(Counted.ways)
 
 

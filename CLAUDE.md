@@ -97,6 +97,7 @@ It is built for teams that replicate databases and files on their own infrastruc
 
 - Every write dedups on the pipeline's primary key, so a retry never duplicates a row. Delivery is at-least-once.
 - A key the source can't prove unique is never taken silently: someone accepts it, in place of a key the table declares only with `pipelines:override_key`, and its run stops on two rows with one key.
+- A column the destination holds less of is never written silently: someone accepts the loss, by name, and a run that finds one nobody accepted ends `CONFIG_ERROR` before it writes.
 - A run's writes are fenced on its `claim_token`. Its terminal status, the alert it raises (`record_run_finished`) and the restart it clears commit in one transaction.
 - `PipelineConfigError` means `CONFIG_ERROR`: terminal, never retried. Any other failure is FAILED and retried.
 - A deployment is one organization. The tenant comes from the API key or the signed-in user, read on every request. Never from a request's body, path, query or header.
@@ -131,6 +132,7 @@ It is built for teams that replicate databases and files on their own infrastruc
   - `api/pipelines._editable_target` and `cli/plan._editable_target`, and `web/src/lib/targetOptions.ts:editableTargetSchema`;
   - `api/processes.queue_wait`'s start and end of a wait, and `web/src/lib/runCharts.ts:due` and `timingPoints`' `queue`;
   - `secret_stores.SECRET_NAME` and `web/src/lib/secretStores.ts:SECRET_NAME`;
+  - `data_loss._identity`, what one acceptance covers, and `web/src/lib/dataLoss.ts:unaccepted`;
   - `LICENSE` and its copy `engine/LICENSE`, which the engine's package and images carry;
   - the brand marks in `docs/brand/` and their copies: `web/public/favicon.svg`, `engine/src/ferryman/api/docs_assets/favicon.svg`, `web/src/components/BrandMark.tsx` and `docs/site/public/*.svg`.
 - **Tables and lists to update:**

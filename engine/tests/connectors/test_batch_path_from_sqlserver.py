@@ -14,7 +14,7 @@ from ferryman.db.models.pipeline import Pipeline
 from ferryman.enums import DeleteStrategy, PipelineStatus, ReadStrategy, RunStatus, ScheduleType, WriteMode
 from ferryman.worker.executor import RunExecutor
 from tests.connectors.test_azure_sql_destination import _connect as _connect_mssql
-from tests.made import claimed_run
+from tests.made import accept_found_loss, claimed_run
 
 # A read goes from SQL Server two ways: as records, each value a Python object pyodbc made, and
 # as batches of the server's own text for each value (AzureSqlSource._as_text), which the
@@ -235,6 +235,8 @@ def _run(session, pipeline, source=AzureSqlSource):
     run = claimed_run(session, pipeline)
     RunExecutor(session=session, registry=registry, worker_id="w0", batch_size=7).execute(run.id)
     session.refresh(run)
+    if run.status is RunStatus.CONFIG_ERROR and accept_found_loss(session, pipeline):
+        return _run(session, pipeline, source)
     return run, set(_WAYS)
 
 

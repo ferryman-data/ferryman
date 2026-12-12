@@ -4,6 +4,7 @@ import logging
 import time as time_module
 import traceback
 import uuid
+from collections.abc import Callable
 from datetime import date, datetime, time, timezone
 from decimal import Decimal
 from typing import Any, cast
@@ -218,6 +219,8 @@ class _Work:
     # The source's columns the run stages, each with its type, in the source's order.
     columns: dict[str, str] = dataclasses.field(default_factory=dict)
     prepared: SchemaChanges = dataclasses.field(default_factory=SchemaChanges)
+    # What the destination would hold less of, as the run that stopped on it found it (#264).
+    data_loss: list[dict] | None = None
     records_extracted: int = 0
     # Of the extract: the seconds spent inside the destination's staging writes.
     stage_seconds: float = 0.0
@@ -319,7 +322,15 @@ class RunExecutor:
         except PipelineConfigError as exc:
             work.outcome = "config_error"
             log.warning("Run stopped on a configuration error: %s", exc)
-            work.finished = self._finish(run_id, token, RunStatus.CONFIG_ERROR, traceback.format_exc())
+            found = work.data_loss
+            work.finished = self._finish(
+                run_id,
+                token,
+                RunStatus.CONFIG_ERROR,
+                traceback.format_exc(),
+                # Kept with the run's end, for the pipeline's page to ask for.
+                before=(lambda: self._unaccepted(cast(Pipeline, work.pipeline), found)) if found is not None else None,
+            )
 
         except (KeyboardInterrupt, SystemExit):
             raise
@@ -473,6 +484,10 @@ class RunExecutor:
         work.columns = dict(copied.columns)
         source.copied_columns = list(copied.columns) if keep is not None else None
         check_column_names(destination, copied.columns)
+        # What the destination's types cut of these columns (#264), before its table is touched.
+        self._refuse_data_loss(
+            work, pipeline, data_loss.found(destination, copied.columns, pipeline.primary_key_columns)
+        )
         work.prepared = prepared = destination.prepare_staging_table(
             work.staging_table,
             work.target_table,
@@ -490,22 +505,12 @@ class RunExecutor:
             # and the merge fills it. Nothing has been read yet.
             work.read = _full_read(pipeline, work.read)
             source.discovery_position = None
-        # What the destination holds less of (#264) that nobody accepted: kept on the pipeline,
-        # whose page asks for it to be acknowledged. The run writes as it always has. Read from
-        # the row, locked until the RUNNING commit below, never from the run's copy: an
-        # acknowledgement saved since the run began (which locks the row too) would otherwise
-        # be written back as unacknowledged.
-        accepted, waiting = self._session.execute(
-            sa.select(Pipeline.data_loss_acknowledged, Pipeline.data_loss_unacknowledged)
-            .where(Pipeline.id == pipeline.id)
-            .with_for_update()
-        ).one()
-        losses = data_loss.unacknowledged(
+        # And what it found against the table as it is: a key column kept narrower.
+        self._refuse_data_loss(
+            work,
+            pipeline,
             data_loss.found(destination, copied.columns, pipeline.primary_key_columns, prepared.data_loss),
-            accepted,
         )
-        if not data_loss.same(losses, waiting):
-            self._set_pipeline(pipeline, data_loss_unacknowledged=losses or None)
         known_missing = set(pipeline.columns_not_in_source or [])
         schema_changes = list(prepared.changes) + [
             {"column": c, "change": SchemaChangeKind.NO_LONGER_IN_SOURCE.value} for c in gone if c not in known_missing
@@ -568,6 +573,36 @@ class RunExecutor:
                 )
             )
         return every
+
+    def _unaccepted(self, pipeline: Pipeline, found: list[dict]) -> list[dict]:
+        # Which of these losses nobody accepted, kept on the pipeline for its page to ask for.
+        # Read from the row, locked until the run's next commit, never from the run's copy: an
+        # acknowledgement saved since the run began (which locks the row too) would otherwise be
+        # written back as unacknowledged.
+        accepted, waiting = self._session.execute(
+            sa.select(Pipeline.data_loss_acknowledged, Pipeline.data_loss_unacknowledged)
+            .where(Pipeline.id == pipeline.id)
+            .with_for_update()
+        ).one()
+        losses = data_loss.unacknowledged(found, accepted)
+        if not data_loss.same(losses, waiting):
+            self._set_pipeline(pipeline, data_loss_unacknowledged=losses or None)
+        return losses
+
+    def _refuse_data_loss(self, work: _Work, pipeline: Pipeline, found: list[dict]) -> None:
+        # A column the destination holds less of than the source has is written only once someone
+        # accepted it (#264): the run stops before it stages a row, and its end keeps the losses
+        # on the pipeline (_execute). The message names columns, never values.
+        losses = self._unaccepted(pipeline, found)
+        if not losses:
+            return
+        work.data_loss = found
+        columns = ", ".join(dict.fromkeys(loss["column"] for loss in losses))
+        in_key = " A key column among them can make two source rows one." if any(loss["key"] for loss in losses) else ""
+        raise PipelineConfigError(
+            f"The destination holds less than the source has in {columns}, and nobody has accepted that.{in_key} "
+            "Accept the data loss on the pipeline's page, or stop copying the column, then run it again."
+        )
 
     def _set_pipeline(self, pipeline: Pipeline, *where, **values) -> None:
         # A write to the pipeline's row from inside a run: pending until the run's next fenced
@@ -944,10 +979,21 @@ class RunExecutor:
             record_run_finished(self._session, run_id)
         self._session.commit()
 
-    def _finish(self, run_id: uuid.UUID, token: uuid.UUID | None, status: RunStatus, message: str, **more) -> bool:
+    def _finish(
+        self,
+        run_id: uuid.UUID,
+        token: uuid.UUID | None,
+        status: RunStatus,
+        message: str,
+        before: Callable[[], object] | None = None,
+        **more,
+    ) -> bool:
+        # `before`: a write to commit with the terminal status, made again on each attempt.
         for attempt in range(1, _FINISH_ATTEMPTS + 1):
             self._session.rollback()
             try:
+                if before is not None:
+                    before()
                 self._set_run(
                     run_id,
                     token,

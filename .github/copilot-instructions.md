@@ -8,6 +8,7 @@ The rules are in `CLAUDE.md` (everywhere), `engine/CLAUDE.md` and `web/CLAUDE.md
 
 - **A write that can duplicate a row on retry.** Every write dedups on the pipeline's primary key (`ON CONFLICT (pk)`); delivery is at-least-once.
 - **A key taken on trust.** On a source that declares keys (PostgreSQL, SQL Server, MySQL), a key it can't prove unique runs only once accepted (`unverified_key`), in place of a declared key only with `pipelines:override_key`, and never with `CDC` or `CHANGE_TRACKING`.
+- **A lossy column written unasked.** A column the destination holds less of (`lossy_columns`, `SchemaChanges.data_loss`) is written only once accepted (`data_loss_acknowledged`); a run that finds one nobody accepted ends `CONFIG_ERROR` before it alters the table or stages a row. A new type mapping that loses data must be listed there.
 - **A read that can skip rows.** An incremental boundary is `>=` for MERGE and REPLACE and `>` for APPEND; a capped read resumes after its last row's (cursor, key). Any new path that reads strictly past a watermark must show that every row at it was read.
 - **A run's write that isn't fenced on its `claim_token`**, or a terminal status written without `alerts.record_run_finished` in the same transaction.
 - **A run queued or claimed through a connection that is paused or disabled**, or a pipeline's status written because its connection's changed (`connection_state`).
