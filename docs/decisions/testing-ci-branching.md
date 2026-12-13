@@ -736,3 +736,11 @@ Issue #106, from the 2026-10-27 audit.
   - Into SQL Server the merge is a third to a half of every full load (9 to 23 s).
 - **Change reads measured again the same day** (`5bf5092`), after a change read's first run was given a plain insert on PostgreSQL and its snapshot by batches (`engine-data.md`, 2026-12-13): 19 to 41 s, every table matching. The page's change-read table holds those; its table of full and incremental loads is still the first measurement, and the full loads timed beside the new change reads ran 1 to 12 s slower than there, which is how much one session's runs differ from another's.
 - **Not run:** 10,000,000 rows for the new pairs, a real storage account, servers on other machines.
+
+## jsdom 31.1.0 answers matchMedia, and the tests take it away (2026-12-13)
+
+- **What came:** #649, the second grouped Dependabot pull request: jsdom 31.0.0 to 31.1.0, `@types/node`, hypothesis and the release-please action. It failed `web` with nine tests in three files (`theme.test.ts`, `Layout.test.tsx`, `Pipelines.test.tsx`), reproduced here on the same lock.
+- **The cause:** jsdom had no `window.matchMedia`, and the tests were written on that: a test that needs a query to match stubs `matchMedia` and names the query, and every other test is a browser that can't be asked (the dark theme, the open sidebar, every column's heading). 31.1.0 implements it, and answers as a 1024px window on a light system: `(prefers-color-scheme: light)` matches, the rail's query matches, and the `wide-col` headings count as hidden.
+- **The fix** is one line in `src/test/setup.ts`, which removes `matchMedia` before any test runs. `vi.unstubAllGlobals` then puts back its absence, as before. No product code changed: the `typeof window.matchMedia !== 'function'` guards are what the "can't be asked" tests cover.
+- **Rejected:** stubbing a `matchMedia` that matches nothing in each of the nine tests, which leaves every later test to find the same surprise; and taking jsdom's answers as the default, which would make the rail and the light theme what an unstubbed test renders, with no layout behind either.
+- **Checked here:** the SPA's lint, format check, whole test run and build on the pull request's lock. The engine's part (hypothesis) passed in #649's own CI run.
