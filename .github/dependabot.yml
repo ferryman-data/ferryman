@@ -29,6 +29,12 @@ updates:
     directory: /web
     patterns: ["*"]
     multi-ecosystem-group: dependencies
+    # typescript-eslint names the TypeScript it works with (`<6.1.0` at 8.75), and `npm ci`
+    # refuses any other: TypeScript's major moves by hand, once the linter takes it
+    # (docs/decisions/testing-ci-branching.md).
+    ignore:
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: npm
     directory: /docs/site
