@@ -147,6 +147,17 @@ def test_files_into_a_delta_table_are_timed_and_found(tmp_path):
             assert any(name.startswith(f"{benchmark.FULL}/") for name in container.list_blob_names())
 
 
+def test_a_file_whose_rows_all_lack_a_value_keeps_its_columns_type():
+    # Two rows, so the file of new rows is row 3 alone, which has no discount: the column is
+    # still a float there, and the incremental run that reads it finds the folder's columns.
+    with benchmark.server("parquet") as stored:
+        result = benchmark.benchmark(("parquet", stored), ("delta", stored), 2, say=_quiet)
+
+    assert benchmark.row(3)[benchmark.NAMES.index("discount")] is None
+    assert [r["rows_read"] for r in result["runs"]] == [2, 2, 2, 1, 3]
+    assert all(c["matches"] for c in result["checks"])
+
+
 def test_only_the_emulators_account_is_sent_to_the_emulator(mocker):
     # A real account on the other side of a benchmark keeps its endpoint check, its pool and
     # its sign-in: only the emulator's own account is redirected.

@@ -344,8 +344,11 @@ def _load_files(settings: dict, ids: range, changed_at: datetime | None) -> None
     import pyarrow as pa
     import pyarrow.parquet as pq
 
-    # The types the databases' columns have; the rest are what pyarrow reads of the values.
+    # The types the databases' columns have, every column named: a file whose rows all have no
+    # value in one would otherwise say that column has no type, and the folder's columns change.
+    kinds = {"text": pa.string(), "uuid": pa.string(), "float": pa.float64(), "flag": pa.bool_()}
     types = {
+        **{c.name: kinds[c.kind] for c in COLUMNS if c.kind in kinds},
         "id": pa.int64(),
         "customer_id": pa.int32(),
         "quantity": pa.int32(),
@@ -354,6 +357,9 @@ def _load_files(settings: dict, ids: range, changed_at: datetime | None) -> None
         "updated_at": pa.timestamp("us"),
         "ship_date": pa.date32(),
     }
+    untyped = [name for name in NAMES if name not in types]
+    if untyped:
+        raise SystemExit(f"The benchmark's Parquet files have no type for {', '.join(untyped)}")
     with _container(settings) as container:
         for start in range(ids.start, ids.stop, _FILE_ROWS):
             rows = [row(i, changed_at) for i in range(start, min(start + _FILE_ROWS, ids.stop))]
