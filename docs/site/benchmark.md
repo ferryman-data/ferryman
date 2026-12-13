@@ -90,14 +90,14 @@ Writing a Delta table held 1.6 to 1.8 GB at its peak, more than four times what 
 
 | Source and<br>destination | Change read,<br>first run | Change read,<br>2% changed |
 |---|---:|---:|
-| SQL Server to<br>PostgreSQL | 21,458<br>46.6&nbsp;s | 1.9&nbsp;s |
-| SQL Server to<br>SQL Server | 23,012<br>43.5&nbsp;s | 2.9&nbsp;s |
-| SQL Server to<br>a Delta table | 34,279<br>29.2&nbsp;s | 4.5&nbsp;s |
-| MySQL to<br>PostgreSQL | 18,893<br>52.9&nbsp;s | 2.4&nbsp;s |
-| MySQL to<br>SQL Server | 19,257<br>51.9&nbsp;s | 4.1&nbsp;s |
-| MySQL to<br>a Delta table | 25,001<br>40.0&nbsp;s | 5.6&nbsp;s |
+| SQL Server to<br>PostgreSQL | 34,533<br>29.0&nbsp;s | 2.1&nbsp;s |
+| SQL Server to<br>SQL Server | 24,979<br>40.0&nbsp;s | 3.2&nbsp;s |
+| SQL Server to<br>a Delta table | 42,994<br>23.3&nbsp;s | 4.9&nbsp;s |
+| MySQL to<br>PostgreSQL | 38,313<br>26.1&nbsp;s | 3.2&nbsp;s |
+| MySQL to<br>SQL Server | 24,394<br>41.0&nbsp;s | 4.5&nbsp;s |
+| MySQL to<br>a Delta table | 52,596<br>19.0&nbsp;s | 6.5&nbsp;s |
 
-A change read's first run reads the whole table, as a full load does, and took between one and a half and three times a full load's time: its rows go to the destination a row at a time, where a full load's go in batches. After that a run reads only what changed.
+A change read's first run reads the whole table, as a full load does, and its rows go to the destination in batches as a full load's do. It took from the same time as a full load into an empty table, measured beside it, to 7 seconds more: the most into SQL Server, where the merge of a change read does more work than a full load's. After that a run reads only what changed.
 
 ### 10,000,000 rows
 
@@ -109,7 +109,7 @@ A change read's first run reads the whole table, as a full load does, and took b
 
 ## The machine and versions
 
-The table of 1,000,000 rows and the change reads were measured on 2026-12-13 at commit `5d969d4`, with Python 3.12.3, one benchmark after another on one machine. The table of 10,000,000 rows was measured on 2026-12-05 at commit `e7e385b`, and its two rows with SQL Server on 2026-12-10, on machines of the same kind.
+The table of 1,000,000 rows was measured on 2026-12-13 at commit `5d969d4`, and the change reads the same day at commit `5bf5092`, with Python 3.12.3, one benchmark after another on one machine. The table of 10,000,000 rows was measured on 2026-12-05 at commit `e7e385b`, and its two rows with SQL Server on 2026-12-10, on machines of the same kind.
 
 - One virtual machine: 4 cores of an Intel Xeon at 2.3 GHz, 16 GB of memory, Linux 6.18.
 - The script, the source server and the destination server all ran on that machine and shared its cores and its disk. Each server ran in a Docker container with its image's default settings, and nothing tuned: only what a change read needs was turned on.
