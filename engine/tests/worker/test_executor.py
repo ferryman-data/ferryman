@@ -3087,6 +3087,7 @@ def _batch_connectors(batches):
     src = _make_fake_source()
     src.batch_text = "postgres"
     src.parts_by_batches = False
+    src.snapshot_by_batches = False
     src.extract_batches.return_value = iter(batches)
     dst = fake_destination(written=WriteResult(records_written=3, records_skipped=0))
     dst.reads_text = frozenset({"postgres"})
@@ -3127,6 +3128,67 @@ def test_records_among_the_batches_are_staged_as_records_in_the_reads_order(sess
     src.extract.assert_not_called()
 
 
+def _following_changes(session, tenant, src):
+    pipeline, run, _, _ = _make_full_pipeline(session, tenant)
+    pipeline.read_strategy = ReadStrategy.CDC
+    pipeline.write_mode = WriteMode.MERGE
+    session.commit()
+    src.supported_strategies = [ReadStrategy.CDC]
+    src.replica_identity_columns.return_value = {"id"}
+    src.snapshot_by_batches = True
+    return pipeline, run
+
+
+def test_a_change_read_with_no_place_takes_its_snapshot_by_batches_and_saves_the_sources_place(session, tenant):
+    at = datetime.now(timezone.utc)
+    changed = [Record("users", {"id": 2, "name": "b"}, at, operation=Operation.UPDATE)]
+    src, dst = _batch_connectors([])
+    pipeline, run = _following_changes(session, tenant, src)
+    src.extract_snapshot.return_value = iter([_batch(1, 2), changed])
+    src.extracted_full_snapshot.return_value = True
+    src.checkpoint.return_value = {"version": 9}
+    dst.apply_changes.return_value = WriteResult(records_written=2, records_skipped=1)
+    RunExecutor(session=session, registry=fake_registry(src, dst), worker_id="w0", batch_size=100).execute(run.id)
+    session.refresh(run)
+
+    assert run.status == RunStatus.SUCCEEDED, run.error_message
+    assert run.records_extracted == 3
+    (stream, columns, read), _ = src.extract_snapshot.call_args
+    assert (stream, columns) == ("users", ["id", "name"])
+    assert isinstance(read, ChangeRead) and read.checkpoint is None and read.key_columns == ["id"]
+    src.extract.assert_not_called()
+    src.extract_batches.assert_not_called()
+    assert [c.args[1].count for c in dst.write_batch.call_args_list] == [2]
+    assert [list(c.args[1]) for c in dst.write_staging.call_args_list] == [changed]
+    assert dst.apply_changes.call_args.kwargs["full_snapshot"] is True
+    assert run.checkpoint_data == {"version": 9}
+
+
+def test_a_change_read_with_a_place_stays_on_records(session, tenant):
+    src, dst = _batch_connectors([])
+    pipeline, run = _following_changes(session, tenant, src)
+    src.checkpoint.return_value = {"version": 9}
+    dst.apply_changes.return_value = WriteResult(records_written=1, records_skipped=0)
+    session.add(
+        PipelineRun(
+            id=uuid.uuid4(),
+            tenant_id=tenant.id,
+            pipeline_id=pipeline.id,
+            status=RunStatus.SUCCEEDED,
+            queued_at=datetime.now(timezone.utc) - timedelta(hours=1),
+            checkpoint_data={"version": 4},
+        )
+    )
+    session.commit()
+    RunExecutor(session=session, registry=fake_registry(src, dst), worker_id="w0", batch_size=100).execute(run.id)
+    session.refresh(run)
+
+    assert run.status == RunStatus.SUCCEEDED, run.error_message
+    src.extract_snapshot.assert_not_called()
+    assert src.extract.call_args.args[1].checkpoint == {"version": 4}
+    dst.write_batch.assert_not_called()
+
+
 @pytest.mark.parametrize(
     "text, reads",
     [(None, frozenset({"postgres"})), ("postgres", frozenset()), ("postgres", frozenset({"another server's"}))],
@@ -3154,6 +3216,13 @@ def test_a_read_that_stops_early_follows_changes_or_checks_a_key_stays_on_record
     assert not _by_batches(src, dst, dataclasses.replace(following, parts=True), None, "users", types)
     assert not _by_batches(src, dst, ChangeRead(slot="s", key_columns=["id"]), None, "users", types)
     assert not _by_batches(src, dst, None, MagicMock(), "users", types)
+    # A change read with no place reads every row: by batches where its source hands them over.
+    src.snapshot_by_batches = True
+    assert _by_batches(src, dst, ChangeRead(slot="s", key_columns=["id"]), None, "users", types)
+    assert not _by_batches(src, dst, ChangeRead(slot="s", checkpoint={"version": 4}), None, "users", types)
+    assert not _by_batches(src, dst, ChangeRead(slot="s", lsn="0/16B3748"), None, "users", types)
+    assert not _by_batches(src, dst, ChangeRead(slot="s", parts=True), None, "users", types)
+    assert not _by_batches(src, dst, ChangeRead(slot="s"), MagicMock(), "users", types)
     # A source whose early end falls between its batches (a folder's files) reads in parts by them.
     src.parts_by_batches = True
     assert _by_batches(src, dst, dataclasses.replace(following, parts=True), None, "users", types)

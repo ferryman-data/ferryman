@@ -1,3 +1,4 @@
+import uuid
 from datetime import date, datetime, time, timezone
 from decimal import Decimal
 
@@ -7,6 +8,7 @@ import pyarrow.compute as pc
 import pytest
 from deltalake import DeltaTable
 
+from ferryman.connectors.base import ChangeRead
 from ferryman.connectors.delta_destination import _as_instant, _as_iso_time, _delta_type, _from_postgres, _value
 from ferryman.connectors.destinations.azure_blob import AzureBlobDestination
 from ferryman.connectors.folder_source import _column_text
@@ -24,7 +26,7 @@ from tests.connectors.test_batch_path_from_mysql import _ON_RECORDS as _MY_ON_RE
 from tests.connectors.test_batch_path_from_mysql import _TYPES as _MY_TYPES
 from tests.connectors.test_batch_path_from_mysql import _ZEROS as _MY_ZEROS
 from tests.connectors.test_batch_path_from_mysql import _make_table as _make_my_table
-from tests.connectors.test_batch_path_from_mysql import mysql_places  # noqa: F401 (a fixture)
+from tests.connectors.test_batch_path_from_mysql import _my, mysql_places  # noqa: F401 (a fixture)
 from tests.connectors.test_batch_path_from_parquet import _ON_RECORDS as _PARQUET_ON_RECORDS
 from tests.connectors.test_batch_path_from_parquet import _TYPES as _PARQUET_TYPES
 from tests.connectors.test_batch_path_from_parquet import _put, _with_nulls
@@ -588,3 +590,48 @@ def test_mysql_rows_loaded_by_records_are_matched_when_loaded_again_by_batches(l
 
     assert refused is None and way == "batches"
     assert (again.records_inserted, again.records_updated) == (0, 0)
+
+
+# A change read's first run into a Delta table: the snapshot's batches, with no operation on
+# their rows, are to a change batch's merge what its records are.
+def _follow_table(lake, held, table: str, into: str, batches: bool):
+    source = MySqlSource()
+    source.connect(held[2]["mysql"])
+    dest = _dest(lake)
+    read = ChangeRead(slot=f"dr_slot_{uuid.uuid4().hex}", key_columns=["id"])
+    way = "records"
+    try:
+        schema = source.discover(table)
+        columns = dict(schema.columns)
+        changes = dest.prepare_staging_table(STAGING, into, schema, ["id"])
+        if batches and _by_batches(source, dest, read, None, table, columns):
+            way = "batches"
+            for batch in source.extract_snapshot(table, list(columns), read):
+                assert isinstance(batch, Batch)
+                dest.write_batch(STAGING, batch)
+        else:
+            dest.write_staging(STAGING, source.extract(table, read))
+        assert source.extracted_full_snapshot()
+        return way, dest.apply_changes(
+            STAGING, into, ["id"], DeleteStrategy.HARD_DELETE, full_snapshot=True, refill=changes.refill
+        )
+    finally:
+        dest.close()
+        source.close()
+
+
+def test_a_change_reads_snapshot_lands_by_batches_as_by_records(lake, mysql_places):  # noqa: F811
+    columns = {name: kind for name, kind in _MY_ALL.items() if name not in _MY_ON_RECORDS}
+    rows = _make_my_table(mysql_places, "things", columns)
+    _, by_records = _follow_table(lake, mysql_places, "things", "follow_records/things", False)
+    way, by_batches = _follow_table(lake, mysql_places, "things", "follow_batches/things", True)
+
+    assert way == "batches"
+    assert by_records.records_inserted == by_batches.records_inserted == rows
+    assert _held(lake, "follow_batches/things") == _held(lake, "follow_records/things")
+
+    # The same rows again, less one the source no longer has: nothing written, one row removed.
+    _my(mysql_places[2]["mysql"], ("DELETE FROM `things` WHERE id = 2",))
+    way, again = _follow_table(lake, mysql_places, "things", "follow_records/things", True)
+    assert way == "batches"
+    assert (again.records_inserted, again.records_updated, again.records_deleted) == (0, 0, 1)

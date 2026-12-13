@@ -1532,3 +1532,30 @@ Every destination table matched its source, row for row and value for value, bef
   - Pre-flight needed `pipelines:create`, so someone who may edit and not create got no question from the form, only the stopped run. Pre-flight now answers `pipelines:update` for the pipeline it names, with that pipeline's own connections and stream.
 - **Operators:** a pipeline that had been writing a lossy column nobody accepted ends `CONFIG_ERROR` on its next run until someone accepts it; the commit says so in a `BREAKING CHANGE` footer.
 - **Not run** in the session that wrote it: the connector tests, which need Docker and SQL Server; they were left to CI. Snowflake was not run.
+
+## A change read's first run: a plain insert on PostgreSQL, and its snapshot by batches (2026-12-13)
+
+- **Found by** the wider benchmark of the same day (`testing-ci-branching.md`, 2026-12-13): a change read's first run, which reads every row, took 29 to 53 s per 1,000,000 rows where a full load of the same table took 17 to 30 s. Two causes: its rows went by records (`executor._by_batches` refused every change read), and on PostgreSQL `apply_changes` upserted into the empty table where `merge_to_final` inserts plainly (2026-12-04, above).
+- **Chosen by the user** over parallel full loads, which a probe measured at 2x at best on read and stage and only with reader processes (the design is with the maintainer, not in the repository).
+- **The plain insert:** `apply_changes` on PostgreSQL asks `_takes_a_plain_insert` as `merge_to_final` does, and falls back to the upsert from the same savepoint on a unique violation. Only where the table has no rows: a first snapshot, or one after a truncate. From SQL Server, the merge of 1,000,000 rows went from 19.1 s to 5.6 s and the run from 46.6 s to 31.9 s.
+- **The snapshot by batches:** a change read with no place (no checkpoint: a first run, a restart, a refill) is certain to read every row, so the executor decides from the read alone, before the source is asked anything. A change read that has a place stays on records in every case, the one whose source then finds its place gone included (a cleaned-up version, a purged log): that one snapshots by records, as before. Deciding there kept every run that reads changes on the code it had.
+  - `BaseSource.snapshot_by_batches` and `extract_snapshot(stream, columns, read)`: the rows as `extract_batches` hands a full read over, then what the source reads after them as records, with `checkpoint()` and `extracted_full_snapshot()` left as `extract()` leaves them.
+  - SQL Server's change tracking takes its version first, as `_extract_changes` does, then the full read's batches. It reads no changes after a snapshot.
+  - MySQL's binary log takes the log's end first, reads the rows on the batch connection, then the changes logged meanwhile as lists of records, and saves the place reached.
+  - A batch's rows carry no `_dr_operation`. Every destination's `apply_changes` already read NULL there as an upsert; nothing changed in them.
+- **Left out:** PostgreSQL's CDC snapshot. Its tests need a server image with wal2json, which the session that wrote this can't pull, and its snapshot is tied to the slot's exported snapshot, which the batch read's own transaction would have to join. Cosmos DB and a Delta table's change feed hand no text over.
+- **Measured** (1,000,000 rows, cloud session, 4 cores, everything on one machine; before at `5d969d4`, every table matching the source before and after):
+
+  | Change read, first run | Before | After | A full load beside it |
+  |---|---|---|---|
+  | SQL Server to PostgreSQL | 46.6 s | 29.0 s | 30.0 s |
+  | SQL Server to SQL Server | 43.5 s | 40.0 s | 33.1 s |
+  | SQL Server to a Delta table | 29.2 s | 23.3 s | 19.2 s |
+  | MySQL to PostgreSQL | 52.9 s | 26.1 s | 21.5 s |
+  | MySQL to SQL Server | 51.9 s | 41.0 s | 36.9 s |
+  | MySQL to a Delta table | 40.0 s | 19.0 s | 17.9 s |
+
+  Runs in a session vary by several seconds (the full loads beside them took 17 to 30 s on the first measurement and 18 to 37 s on this one), so a gain of 3 s into SQL Server is within that.
+- **Seen, not fixed:** into SQL Server a snapshot's change merge took 14.7 to 16.2 s where a full load's merge took 10.0 to 11.4 s: `apply_changes` copies the stage into `#dr_latest` and looks for omitted columns and deletes, none of which a snapshot by batches has. Into PostgreSQL the change merge is 7.5 s against 3.9 to 8.0 s.
+- **Tests:** by records and by batches land the same rows, counts and checkpoint from SQL Server and from MySQL and MariaDB into PostgreSQL and SQL Server, then the same changes by records; a restart by batches over rows loaded by records writes nothing and removes the row the source dropped; from MySQL into a Delta table the same; a change MySQL logs while the snapshot is read follows the batches as a record.
+- **Not run:** Azure SQL, a server on another machine, 10,000,000 rows, MariaDB in the benchmark, Snowflake (no destination code changed).

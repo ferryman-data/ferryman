@@ -3,6 +3,7 @@ from datetime import date, datetime, time, timezone
 from decimal import Decimal
 
 import pytest
+import sqlalchemy as sa
 
 from ferryman.connectors.base import ServerText
 from ferryman.connectors.registry import ConnectorRegistry
@@ -17,6 +18,7 @@ from tests.connectors.test_batch_path_from_sqlserver import (
     CountedPostgres,
     CountedSqlServer,
     _column_types,
+    _counts,
     _differing,
     _ms,
     _pg,
@@ -184,10 +186,14 @@ def _pipeline(session, tenant, places, into: str, way: str, stream: str, **more)
         destination_config_id=destination.id,
         stream=stream,
         primary_key_columns=["id"],
-        delete_strategy=DeleteStrategy.IGNORE,
         schedule_type=ScheduleType.MANUAL,
         status=PipelineStatus.ACTIVE,
-        **{"read_strategy": ReadStrategy.FULL_LOAD, "write_mode": WriteMode.MERGE, **more},
+        **{
+            "read_strategy": ReadStrategy.FULL_LOAD,
+            "write_mode": WriteMode.MERGE,
+            "delete_strategy": DeleteStrategy.IGNORE,
+            **more,
+        },
     )
     session.add(pipeline)
     session.flush()
@@ -568,3 +574,90 @@ def test_the_highest_cursor_is_a_records_value_and_the_first_of_those_that_compa
     assert _highest(None, ["1.50", "10.25"], _column("decimal"), decoders[FIELD_TYPE.NEWDECIMAL]) == Decimal("10.25")
     assert _highest(None, ["b", "a"], _column("varchar"), decoders.get(FIELD_TYPE.VAR_STRING)) == "b"
     assert _highest(None, ["00FF", "0100"], _column("varbinary"), None) == b"\x01\x00"
+
+
+_FOLLOWED = {"read_strategy": ReadStrategy.CDC, "delete_strategy": DeleteStrategy.HARD_DELETE}
+
+
+@pytest.mark.parametrize("into", ["postgres", "azuresql"])
+def test_a_change_reads_first_run_goes_by_batches_and_lands_as_its_records_land(session, tenant, places, into):
+    # A change read with no place in the binary log reads every row: by batches, into the rows
+    # its records make, with the place its records save. The changes after it are records.
+    config = places[2]["mysql"]
+    columns = _handed_over(_TYPES)
+    rows = _make_table(places, "things", columns)
+    by_records = _pipeline(session, tenant, places, into, "by_records", "things", **_FOLLOWED)
+    by_batches = _pipeline(session, tenant, places, into, "by_batches", "things", **_FOLLOWED)
+
+    first_records, ways = _run(session, by_records, RecordsOnly)
+    assert ways == {"records"} and first_records.status == RunStatus.SUCCEEDED, first_records.error_message
+    first_batches, ways = _run(session, by_batches)
+    assert first_batches.status == RunStatus.SUCCEEDED, first_batches.error_message
+    assert ways == {"batches"}
+    assert _counts(first_batches) == _counts(first_records) == (rows, rows, 0, 0)
+    assert first_batches.checkpoint_data == first_records.checkpoint_data
+    assert set(first_batches.checkpoint_data) == {"file", "pos", "server"}
+    assert _differing(places, into, "things", ["id", *columns]) == []
+
+    _my(
+        config,
+        ("UPDATE `things` SET whole = 7 WHERE id = 1",),
+        ("DELETE FROM `things` WHERE id = 2",),
+        (f"INSERT INTO `things` (id, whole) VALUES ({rows + 1}, 8)",),
+    )
+    next_records, ways = _run(session, by_records, RecordsOnly)
+    assert ways == {"records"} and next_records.status == RunStatus.SUCCEEDED, next_records.error_message
+    next_batches, ways = _run(session, by_batches)
+    assert next_batches.status == RunStatus.SUCCEEDED, next_batches.error_message
+    assert ways == {"records"}
+    assert _counts(next_batches) == _counts(next_records) == (2, 1, 1, 1)
+    assert next_batches.checkpoint_data == next_records.checkpoint_data
+    assert _differing(places, into, "things", ["id", *columns]) == []
+
+
+@pytest.mark.parametrize("into", ["postgres", "azuresql"])
+def test_a_change_reads_restart_by_batches_matches_the_rows_its_records_loaded(session, tenant, places, into):
+    # A restart reads every row again and removes the rows the source no longer has: rows a
+    # change read's records loaded are the same rows to its batches, which write nothing more.
+    config = places[2]["mysql"]
+    rows = _make_table(places, "things", _handed_over(_TYPES))
+    pipeline = _pipeline(session, tenant, places, into, "by_batches", "things", **_FOLLOWED)
+    first, ways = _run(session, pipeline, RecordsOnly)
+    assert ways == {"records"} and first.status == RunStatus.SUCCEEDED, first.error_message
+
+    _my(config, ("DELETE FROM `things` WHERE id = 2",))
+    session.execute(
+        sa.update(Pipeline)
+        .where(Pipeline.id == pipeline.id)
+        .values(restart_from={"from": "start"}, restart_id=uuid.uuid4())
+    )
+    session.commit()
+    session.refresh(pipeline)
+    again, ways = _run(session, pipeline)
+
+    assert again.status == RunStatus.SUCCEEDED, again.error_message
+    assert ways == {"batches"}
+    assert (first.records_written, _counts(again)) == (rows, (0, 0, 0, 1))
+
+
+def test_changes_logged_while_the_snapshot_is_read_follow_its_batches_as_records(session, tenant, mysql_places):
+    # The place is taken before the rows: a change made while they are read is in the log past
+    # it, and comes after the batches as a record, which is the newer of the two for its key.
+    config = mysql_places[2]["mysql"]
+    _make_table(mysql_places, "things", {"whole": _TYPES["whole"]})
+
+    class ChangedMeanwhile(MySqlSource):
+        def _text_batches(self, stream, columns, read):
+            yield from super()._text_batches(stream, columns, read)
+            _my(config, ("UPDATE `things` SET whole = 7 WHERE id = 1",), ("DELETE FROM `things` WHERE id = 2",))
+
+    pipeline = _pipeline(session, tenant, mysql_places, "postgres", "by_batches", "things", **_FOLLOWED)
+    first, ways = _run(session, pipeline, ChangedMeanwhile)
+
+    assert first.status == RunStatus.SUCCEEDED, first.error_message
+    assert ways == {"batches", "records"}
+    made = mysql_places[2]
+    landed = _pg(mysql_places[0], f'SELECT id, whole FROM {made["by_batches"]}."things" ORDER BY id')
+    assert landed == [(1, 7), (3, 0), (4, None)]
+    again, ways = _run(session, pipeline)
+    assert again.status == RunStatus.SUCCEEDED and _counts(again) == (0, 0, 0, 0), again.error_message

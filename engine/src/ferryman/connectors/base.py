@@ -457,12 +457,15 @@ class BaseSource(ABC):
     # files write theirs so too, FolderSource), "sqlserver" for the text a SQL Server makes of
     # each (AzureSqlSource._as_text), "mysql" for a MySQL or MariaDB server's (MySqlSource). None:
     # it reads only by records. A run goes by batches only when its destination reads that text
-    # (BaseDestination.reads_text) and nothing has to look at a value on the way: a change read,
-    # a capped read and one with an unverified key stay extract()'s.
+    # (BaseDestination.reads_text) and nothing has to look at a value on the way: a change read
+    # with a place, a capped read and one with an unverified key stay extract()'s.
     batch_text: str | None = None
     # Whether a read that may end early by the source's own rule (reads_in_parts) goes by batches
     # all the same: only where that end falls between batches as it falls between records.
     parts_by_batches: bool = False
+    # Whether a change read with no place to read changes from, which reads every row, hands
+    # those rows over by batches (extract_snapshot).
+    snapshot_by_batches: bool = False
 
     def extract_batches(
         self, stream: str, columns: list[str], read: IncrementalRead | None = None
@@ -472,6 +475,13 @@ class BaseSource(ABC):
         # for (a file among a folder's whose values are another type's) it hands over among them
         # as the records extract() makes of them, in the read's order: never a text made of a
         # record, nor a record of a text.
+        raise NotImplementedError
+
+    def extract_snapshot(self, stream: str, columns: list[str], read: ChangeRead) -> Iterator[Batch | list[Record]]:
+        # What extract() would give for this change read, which has no place and so reads every
+        # row: the rows as batches, as extract_batches hands a full read over, then the changes
+        # the source reads after them, if any, as the records extract() makes of them. It leaves
+        # checkpoint() and extracted_full_snapshot() as extract() would.
         raise NotImplementedError
 
     def hands_over(self, stream: str, columns: list[str]) -> bool:
