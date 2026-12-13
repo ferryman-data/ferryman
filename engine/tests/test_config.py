@@ -1,3 +1,4 @@
+import base64
 import socket
 import traceback
 from pathlib import Path
@@ -358,11 +359,12 @@ def test_settings_refuse_a_published_secret_key_anywhere_in_the_list(monkeypatch
 
 @pytest.mark.parametrize("key", sorted(PUBLISHED_SECRET_KEYS))
 def test_settings_refuse_another_spelling_of_a_published_secret_key(monkeypatch, key):
-    # From Copilot's review of #519: Fernet reads `/` for `_` and skips what isn't in its
-    # alphabet, so the same key bytes have spellings a comparison of strings let through.
+    # From Copilot's review of #519: Fernet skips what isn't in its alphabet and, before
+    # cryptography 51, read `/` for `_`, so the same key bytes have spellings a comparison of
+    # strings let through.
     for spelling in (key.replace("_", "/").replace("-", "+"), f" {key[:10]}\n{key[10:]} "):
         assert spelling != key
-        assert Fernet(spelling)._signing_key == Fernet(key)._signing_key
+        assert base64.urlsafe_b64decode(spelling) == base64.urlsafe_b64decode(key)
         monkeypatch.setenv("FERRYMAN_SECRET_KEY", spelling)
         with pytest.raises(ValidationError, match="secret_key holds a key published"):
             Settings()

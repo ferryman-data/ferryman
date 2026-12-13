@@ -178,8 +178,9 @@ class Settings(BaseSettings):
                 "api_session_secret is a value published in Ferryman's repository: set a private random one, "
                 "since anyone who knows it can sign in as any user"
             )
-        # Compared as the bytes Fernet would use: it reads `+/` for `-_` and skips characters
-        # outside the alphabet, so one key has many spellings. A malformed key is build_fernet's.
+        # Compared as the bytes Fernet would use: it skips characters outside the alphabet and,
+        # before cryptography 51, read `+/` for `-_`, so one key has many spellings. A malformed
+        # key is build_fernet's.
         published = {_key_bytes(key) for key in PUBLISHED_SECRET_KEYS}
         if any(_key_bytes(part) in published for part in (self.secret_key or "").split(",")):
             raise ValueError(
