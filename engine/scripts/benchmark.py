@@ -718,19 +718,30 @@ def storage() -> Iterator[dict]:
         endpoint = f"http://{host}:{port}/{account}"
         _EMULATED[account] = {"connection": connection, "key": key, "endpoint": endpoint}
         stack.callback(_EMULATED.pop, account, None)
+        # Only this account is the emulator's: a real account named on the other side keeps
+        # its endpoint check, its pool and its sign-in as they are.
+        its_host = f"{account}.blob.core.windows.net"
         for module in (blob_source, blob_destination):
             if hasattr(module, "check_endpoint"):
-                stack.enter_context(
-                    mock.patch.object(module, "check_endpoint", return_value=Endpoint("192.0.2.10", False))
-                )
-        stack.enter_context(mock.patch.object(object_store, "proxied", return_value=False))
+                checked = module.check_endpoint
+
+                def check(host_name: str, *a: Any, _checked: Any = checked, **k: Any) -> Any:
+                    return Endpoint("192.0.2.10", False) if host_name == its_host else _checked(host_name, *a, **k)
+
+                stack.enter_context(mock.patch.object(module, "check_endpoint", check))
+        through_proxy, pool_of = object_store.proxied, object_store.pinned_pool
         stack.enter_context(
             mock.patch.object(
-                object_store,
-                "pinned_pool",
-                side_effect=lambda host_name, address, **kw: urllib3.HTTPConnectionPool(host, port, **kw),
+                object_store, "proxied", lambda host_name: host_name != its_host and through_proxy(host_name)
             )
         )
+
+        def pool(host_name: str, address: str, **kw: Any) -> Any:
+            if host_name == its_host:
+                return urllib3.HTTPConnectionPool(host, port, **kw)
+            return pool_of(host_name, address, **kw)
+
+        stack.enter_context(mock.patch.object(object_store, "pinned_pool", pool))
         on_emulator = {"account_name": account, "azure_storage_endpoint": endpoint, "allow_http": "true"}
         for cls in (blob_destination.AzureBlobDestination, blob_source.AzureBlobSource):
             for attr in ("_location", "_delta_location"):
@@ -740,7 +751,7 @@ def storage() -> Iterator[dict]:
 
                 def emulated(self: Any, *a: Any, _inner: Any = inner, **k: Any) -> tuple:
                     found, options = _inner(self, *a, **k)
-                    return found, {**options, **on_emulator}
+                    return found, ({**options, **on_emulator} if self._account == account else options)
 
                 stack.enter_context(mock.patch.object(cls, attr, emulated))
         yield {"account": account, "container": name, "sas_token": sas}

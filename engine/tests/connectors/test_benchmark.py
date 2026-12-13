@@ -147,6 +147,34 @@ def test_files_into_a_delta_table_are_timed_and_found(tmp_path):
             assert any(name.startswith(f"{benchmark.FULL}/") for name in container.list_blob_names())
 
 
+def test_only_the_emulators_account_is_sent_to_the_emulator(mocker):
+    # A real account on the other side of a benchmark keeps its endpoint check, its pool and
+    # its sign-in: only the emulator's own account is redirected.
+    from ferryman.connectors import object_store
+    from ferryman.connectors.destinations import azure_blob as blob_destination
+    from ferryman.connectors.destinations.azure_blob import AzureBlobDestination
+
+    checked = mocker.patch.object(blob_destination, "check_endpoint", return_value="checked for real")
+    mocker.patch.object(object_store, "proxied", return_value=True)
+    mocker.patch.object(object_store, "pinned_pool", return_value="a real pool")
+    theirs = "someoneelses.blob.core.windows.net"
+    with benchmark.server("delta") as stored:
+        ours = f"{stored['account']}.blob.core.windows.net"
+        assert blob_destination.check_endpoint(theirs, 443, destination=True) == "checked for real"
+        checked.assert_called_once_with(theirs, 443, destination=True)
+        assert blob_destination.check_endpoint(ours, 443, destination=True).address == "192.0.2.10"
+        assert (object_store.proxied(theirs), object_store.proxied(ours)) == (True, False)
+        assert object_store.pinned_pool(theirs, "203.0.113.5") == "a real pool"
+        assert object_store.pinned_pool(ours, "192.0.2.10").scheme == "http"
+
+        real = AzureBlobDestination()
+        real._account, real._sas, real._container = "someoneelses", "sv=1&sig=x", "held"
+        emulated = AzureBlobDestination()
+        emulated._account, emulated._sas, emulated._container = stored["account"], "sv=1&sig=x", "held"
+        assert real._location("orders")[1]["azure_storage_endpoint"] == "https://someoneelses.blob.core.windows.net"
+        assert emulated._location("orders")[1]["azure_storage_endpoint"].startswith("http://")
+
+
 def test_a_source_with_a_change_read_gets_one(mysql_config, pg_config):
     result = benchmark.benchmark(("mysql", mysql_config), ("postgres", pg_config), 300, say=_quiet)
 
