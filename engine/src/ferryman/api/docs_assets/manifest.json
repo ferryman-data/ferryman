@@ -13,7 +13,7 @@
     }
   },
   "@fontsource/inter": {
-    "version": "5.3.0",
+    "version": "5.3.1",
     "sha256": {
       "inter-latin-400-normal.woff2": "8909904ab6c872eb994093482a88a28eca2cd95912d7b6fecd72103b0dc07edc",
       "inter-latin-500-normal.woff2": "f3779f1efccc4bdcdf9c0a02ab95bf6bd092ed09c48c08cedc725889edd1d19f",
@@ -21,7 +21,7 @@
     }
   },
   "@fontsource/geist-mono": {
-    "version": "5.3.0",
+    "version": "5.3.1",
     "sha256": {
       "geist-mono-latin-400-normal.woff2": "3f98383b122fe015a48536cd4a1cda855a201718923ffe74931a01597107b9b5",
       "geist-mono-latin-500-normal.woff2": "72971bd4908d3984fa1b1426bb363730e4957e16a0f58bfbca76993095715488"
