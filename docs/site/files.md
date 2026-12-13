@@ -36,7 +36,11 @@ docker run --rm \
 - `-e FERRYMAN_API_KEY` with no value passes the variable from your shell, so the key never appears in the command.
 - Use the image of the version the deployment runs. The command knows that version's connectors and settings.
 
-`ferryman --help` lists the commands. A command exits `0` when it is done and `1` when it is not. `plan` also exits `2`, for a plan with changes. If a command can't run at all, it prints the reason to standard error. What `apply` did and did not do, object by object, goes to standard output. The command reads each secret a file names from its own environment, so pass each one with `-e NAME`, the same way you pass the key.
+`ferryman --help` lists the commands.
+
+- **Exit codes.** A command exits `0` when it finished its work and `1` when it did not. `plan` also exits `2` when the plan has changes.
+- **Output.** If a command can't run at all, it prints the reason to standard error. `apply` prints what it did and did not do, object by object, to standard output.
+- **Secrets.** The command reads each secret that a file names from its own environment, so pass each one with `-e NAME`, the same way you pass the key.
 
 ## Export
 
@@ -48,15 +52,22 @@ connections/crm.yaml
 pipelines/orders.yaml
 ```
 
-- A file is named for its object: `orders.yaml` for `orders`. If a name has anything other than lowercase letters, digits, `.`, `_` and `-` (`Orders EU`), export replaces what can't be in a file name with `-` and adds a mark of its own to the end (`Orders-EU-3f9a01c2d47b55e0.yaml`). It does the same for a name that itself ends like such a mark, or that Windows keeps for a device (`con`, `nul`). This way an object's file is the same no matter which other objects exist.
-- It writes only into an empty directory, or into one that does not exist yet, which it creates. With `--force` it writes into a directory that has files. It writes each object over its own file and leaves every other file alone, including the file of an object that has since been deleted or renamed. Remove those yourself.
-- It prints each file it wrote and then the secrets the files name.
-- It also writes connections the key may not use, with what the API shows of them.
-- It changes nothing in the deployment.
+Export changes nothing in the deployment. It prints each file it wrote, and then the secrets that the files name. It also writes the connections that the key may not use, with the settings the API shows for them.
+
+**File names.** A file is named after its object, so `orders` is written to `orders.yaml`.
+
+- If a name contains anything other than lowercase letters, digits, `.`, `_` and `-` (`Orders EU`), export replaces each character that can't be in a file name with `-` and appends a 16-character hash of the name (`Orders-EU-3f9a01c2d47b55e0.yaml`).
+- Export does the same for a name that itself ends like such a hash, and for a name that Windows reserves for a device (`con`, `nul`).
+- Because of this, an object's file name is the same no matter which other objects exist.
+
+**Where it writes.** Export writes only into an empty directory, or into a directory that does not exist yet, which it creates.
+
+- With `--force`, export writes into a directory that already has files. It overwrites each object's own file and leaves every other file alone.
+- The files it leaves alone include the file of an object that has since been deleted or renamed. Remove those files yourself.
 
 ## Plan
 
-`ferryman plan <directory>` reads the files and the deployment and shows what applying the files would do. It prints one line for each object that would change, with the differences under it:
+`ferryman plan <directory>` reads the files and the deployment and shows what applying the files would do. Run it before `apply`, or in CI on a pull request. It prints one line for each object that would change, with the differences under it:
 
 ```
 update     Connection crm
@@ -73,26 +84,61 @@ Plan: 0 to create, 2 to update, 0 to replace, 0 to rename, 0 to change status; 1
 |---|---|
 | `create` | The files have it and the deployment does not. |
 | `update` | Both have it and a setting differs. The plan lists each setting, as it is now and as the file has it. |
-| `replace` | A pipeline whose connections, table, target (but for a setting of it an edit may change, such as SQL Server's lock) or the fixed part of how it reads differ. You can't edit those, so the pipeline would be deleted and created again, and would start from the beginning. |
-| `rename` | Only its name differs. A document gives the old name with `previously: <old name>`, beside `name`. Without it, a new name is a new object and the old one is unmanaged. |
+| `replace` | A pipeline differs in a setting that can't be edited, so it would be deleted, created again, and would start from the beginning. See the list below. |
+| `rename` | Only its name differs. The document gives the old name as `previously: <old name>`, beside `name`. Without `previously`, the new name is a new object and the old one is unmanaged. |
 | `status` | Only its status differs. A document with no `status` leaves the object's status as it is. |
 | `unmanaged` | The deployment has it and no file does. It is left alone. |
 | `unchanged` | Counted, and listed with `--verbose`. |
 
-`plan` changes nothing. It asks the server two things without saving anything:
+A pipeline is a `replace` when any of these differ:
 
-- **What a connection's change would restart.** Changing where a connection points restarts its pipelines from the beginning, and the plan names each one. The API asks for the connection's secrets again whenever another of its settings changes, so `plan` reads their variables for this check. If one is unset, the plan says the restarts were not checked.
-- **Whether a pipeline passes pre-flight.** Pre-flight is the check the wizard makes, and the server connects to the source and the destination for it. `plan` pre-flights a new pipeline, a replaced one, and one whose way of reading or writing changes.
+- its connections;
+- its table;
+- its target, apart from a target setting that an edit may change, such as SQL Server's lock;
+- the fixed part of how it reads.
 
-  An edit of a schedule, a retry or a time limit is saved without a look at either database. `plan` asks the server to check only the settings, and the server connects to neither database. If you edit a pipeline and its document leaves out the schema it reads from (`read_config.namespace`) or its file settings (`read_config.options`), the pipeline keeps the stored value, and pre-flight checks the edit with it. If the document does write `read_config.options`, the edit takes from it only the options an edit may change, and merges them over the stored ones. Anything pre-flight refuses is an error in the plan.
+### What plan checks on the server
 
-  `plan` skips pre-flight in two cases. The first is a pipeline on a connection that the same files create or point elsewhere, because the check would run against a connection that is not there yet, or against the old one. The second is any edit on a disabled connection, where pre-flight answers only that nothing can be created.
+`plan` changes nothing. It asks the server two things without saving anything.
 
-**Secrets.** A plan never shows a secret's value. It says which variable the secret will be sent from and whether that variable is set. A connection keeps its stored secret, and its variable is not read, unless the connection is new or one of its settings changes. The connection's roles, who may use it and its limit on runs do not count as settings here. If the document no longer names a secret, that secret is removed from the connection.
+**What a connection's change would restart.** Changing where a connection points restarts its pipelines from the beginning, and the plan names each one. The API asks for the connection's secrets again whenever another of its settings changes, so `plan` reads the secrets' variables for this check. If one of them is unset, the plan says that the restarts were not checked.
 
-**Data loss.** Pre-flight can find that the destination would hold less than the source has (a time's digits cut, a number rounded). For a new pipeline this is an error until its document accepts exactly those losses as `acknowledged_data_loss`. The plan prints the list to write. For a pipeline that already exists, you can accept only what a run found. The plan tells you when the pipeline's last run found a loss that nobody has accepted, and writing that list in its document accepts it. If pre-flight finds a loss for an edit, the plan reports it and the edit is still saved. The next run then stops on the loss before it writes, and the document can accept it. Leaving an acceptance out of a document does not withdraw it.
+**Whether a pipeline passes pre-flight.** Pre-flight is the check the wizard makes, and the server connects to the source and the destination for it. `plan` pre-flights a new pipeline, a replaced pipeline, and a pipeline whose way of reading or writing changes. Anything that pre-flight refuses is an error in the plan.
 
-**Exit codes.** `plan` exits `0` when nothing would change and `2` when something would. It exits `1` when the plan has an error. With `--strict`, it also exits `1` when something could not be checked or when a secret it would send has no variable set. `--json` prints the plan as one JSON document, for a CI step to read.
+- **Edits that need no database.** An edit of a schedule, a retry or a time limit is saved without a look at either database. For such an edit, `plan` asks the server to check only the settings, and the server connects to neither database.
+- **Settings the document leaves out.** If you edit a pipeline and its document leaves out the schema it reads from (`read_config.namespace`) or its file settings (`read_config.options`), the pipeline keeps the stored value, and pre-flight checks the edit with that value.
+- **File settings the document writes.** If the document does write `read_config.options`, the edit takes from it only the options that an edit may change, and merges them over the stored ones.
+
+`plan` skips pre-flight in two cases:
+
+- **A pipeline on a connection that the same files create or point elsewhere.** The check would run against a connection that is not there yet, or against the old one.
+- **Any edit on a disabled connection.** There, pre-flight answers only that nothing can be created.
+
+### Secrets in a plan
+
+A plan never shows a secret's value. It says which variable the secret will be sent from and whether that variable is set.
+
+A connection keeps its stored secret, and its variable is not read, unless the connection is new or one of its settings changes. The connection's roles, who may use it and its limit on runs do not count as settings here. If the document no longer names a secret, that secret is removed from the connection.
+
+### Data loss in a plan
+
+Pre-flight can find that the destination would hold less than the source has, such as a time with digits cut or a number rounded. What happens next depends on the pipeline:
+
+- **A new pipeline.** The loss is an error until the pipeline's document accepts exactly those losses as `acknowledged_data_loss`. The plan prints the list to write.
+- **A pipeline that already exists.** You can accept only a loss that a run found. The plan tells you when the pipeline's last run found a loss that nobody has accepted. Writing that list in the pipeline's document accepts it.
+- **An edit.** If pre-flight finds a loss for an edit, the plan reports it and the edit is still saved. The next run then stops on the loss before it writes, and the document can accept it.
+
+Leaving an acceptance out of a document does not withdraw it.
+
+### Plan's exit codes and output
+
+| Exit code | When |
+|---|---|
+| `0` | Nothing would change. |
+| `2` | Something would change. |
+| `1` | The plan has an error. With `--strict`, also when something could not be checked, or when a secret it would send has no variable set. |
+
+`--json` prints the plan as one JSON document, for a CI step to read.
 
 ## Apply
 
@@ -110,32 +156,67 @@ updated    Pipeline orders
 Applied: 2 done.
 ```
 
-`apply` does not apply a plan that has an error in it. Otherwise it sends each change as its own request to the API, as the app does, in this order: connections, then pipelines, then statuses, then what `--prune` deletes.
+`apply` does not apply a plan that has an error in it. Otherwise it sends each change as its own request to the API, as the app does, in this order:
 
-- **Connections are checked before they are saved.** `apply` checks a connection as the app does: that it connects, and what its credentials may do. A check that fails stops that connection. Anything that could not be checked, and any warning, is printed under the connection and stops nothing. The check is limited to a number a minute for a key, and `apply` waits when it is told to. It waits in only one other place: when it pauses or disables a pipeline it has just created. If the API tells it to wait there, it waits and tries again, up to four times.
-- **Secrets are read from their variables when they are sent.** That happens for a new connection, for one whose settings change, and for every connection with `--rotate-secrets`. A variable that is not set fails that connection before anything is sent.
-- **Pipelines are planned again once the connections are done.** A pipeline on a connection the files created in this run is pre-flighted at that point.
-- **Statuses are set after the pipelines.** `apply` creates a connection's pipelines before it pauses or disables that connection.
+1. connections;
+2. pipelines;
+3. statuses;
+4. what `--prune` deletes.
 
-  If a connection is disabled and the files make it active or paused, `apply` pauses it first, because you can't create a pipeline on a disabled connection. You can create pipelines on a paused connection, but none of them run. `apply` makes the connection active only at the end, once its pipelines match the files, and not at all while one of them failed to change.
+`apply` exits `0` when everything was done and `1` when anything failed, was skipped or was refused. `--json` prints the plan and what was done as one JSON document. With `--json`, `apply` never asks for confirmation, so it needs `--yes`.
 
-  `apply` first pauses or disables everything the files pause or disable. Only then does it make anything active. A new pipeline whose document pauses or disables it gets that status as it is created. Where the API takes two steps (from disabled to paused: enabled, then paused) and the second fails, the outcome says where the object was left.
+### Connections and secrets
 
-  If the files disable a connection while a pipeline in the files still has to be created on it, `apply` pauses the connection instead, because a disabled connection takes no new pipelines. This `apply` reports the connection as failed, so it exits `1`. The next `apply` creates the pipeline and disables the connection.
-- **One failure does not stop the rest.** `apply` skips a pipeline whose connection failed and says so. It carries out everything else. Run `apply` again to finish what is left. Changes that already went through show as unchanged in the next plan (`--rotate-secrets` sends every secret again each time you pass it).
-- **Each outcome is printed as it happens,** with any warning from the API under it (a replication slot or a staging table it could not clean up). If `apply` is interrupted, or can't read the deployment again part-way through, it says so. Everything it listed was done.
+**Connections are checked before they are saved.** `apply` checks a connection as the app does: that it connects, and what its credentials may do.
+
+- A check that fails stops that connection.
+- Anything that could not be checked, and any warning, is printed under the connection and stops nothing.
+- The API limits how many checks a key may make each minute, and `apply` waits when the API tells it to.
+
+**Secrets are read from their variables when they are sent.** That happens for a new connection, for a connection whose settings change, and for every connection with `--rotate-secrets`. If a variable is not set, that connection fails before anything is sent.
+
+### Pipelines
+
+Once the connections are done, `apply` plans the pipelines again. A pipeline on a connection that the files created in this run is pre-flighted at that point.
+
+### Statuses
+
+`apply` sets statuses after the pipelines, so it creates a connection's pipelines before it pauses or disables that connection.
+
+- **Order.** `apply` first pauses or disables everything that the files pause or disable. Only then does it make anything active.
+- **A new pipeline** whose document pauses or disables it gets that status as it is created.
+- **Waiting.** When `apply` pauses or disables a pipeline it has just created and the API tells it to wait, it waits and tries again, up to four times. Apart from the connection check, this is the only place where `apply` waits.
+- **Two-step changes.** Sometimes the API takes two steps, such as from disabled to paused (enabled, then paused). If the second step fails, the outcome says where the object was left.
+
+Two cases involve a disabled connection, because you can't create a pipeline on one:
+
+- **A disabled connection that the files make active or paused.** `apply` pauses it first. You can create pipelines on a paused connection, but none of them run. `apply` makes the connection active only at the end, once its pipelines match the files, and not at all while one of them failed to change.
+- **A connection that the files disable while a pipeline in the files still has to be created on it.** `apply` pauses the connection instead and reports the connection as failed, so it exits `1`. The next `apply` creates the pipeline and disables the connection.
+
+### When something fails
+
+- **One failure does not stop the rest.** `apply` skips a pipeline whose connection failed and says so, and it carries out everything else.
 - **`apply` is not one transaction.** Whatever was done before a failure stays done.
+- **Run `apply` again to finish what is left.** Changes that already went through show as unchanged in the next plan. The exception is `--rotate-secrets`, which sends every secret again each time you pass it.
+- **Each outcome is printed as it happens,** with any warning from the API under it, such as a replication slot or a staging table that the API could not clean up.
+- **If `apply` is interrupted,** or can't read the deployment again part-way through, it says so. Everything it listed was done.
 
-It exits `0` when everything was done and `1` when anything failed, was skipped or was refused. `--json` prints the plan and what was done as one JSON document. It never asks for confirmation, so it needs `--yes`.
+### Flags
 
 Some things `apply` does only when you pass a flag:
 
 | Flag | Without it | With it |
 |---|---|---|
 | `--allow-restarts` | `apply` refuses a connection's change that would restart pipelines, and names them. | It saves the change and restarts exactly the pipelines the plan named. If the server would restart any other, it refuses. |
-| `--replace` | `apply` refuses to replace a pipeline. | It deletes the pipeline and creates it again. The pipeline's table in the destination is kept, and the pipeline starts from the beginning. A paused or disabled pipeline is replaced only if its document says its status (`status: PAUSED`), and it gets that status as it is created. A pipeline that is created again starts active, so `apply` refuses to replace a paused or disabled pipeline whose document has no status. A pipeline whose pre-flight could not be checked is not deleted, because `apply` can't know whether it could be created again. `apply` pre-flights the pipeline once more right before it deletes it. It deletes only a pipeline the plan showed as replaced. If a new pipeline has been created under the same name since, `apply` leaves it alone. |
+| `--replace` | `apply` refuses to replace a pipeline. | It deletes the pipeline and creates it again. The pipeline's table in the destination is kept, and the pipeline starts from the beginning. See the conditions below. |
 | `--prune` | Unmanaged objects are left alone. | `apply` deletes unmanaged pipelines, then unmanaged connections that no pipeline in the files uses. It deletes only those the plan showed, never one created while it ran. It never drops a table. |
 | `--rotate-secrets` | Stored secrets are kept. | `apply` sends every connection's secrets again from their variables. |
+
+With `--replace`, `apply` deletes a pipeline only when it is sure that it can create the pipeline again as the files describe it:
+
+- **Status.** A pipeline that is created again starts active. So `apply` replaces a paused or disabled pipeline only if its document says its status (`status: PAUSED`), and the pipeline gets that status as it is created. If the document has no status, `apply` refuses.
+- **Pre-flight.** `apply` pre-flights the pipeline once more right before it deletes it. If the pre-flight could not be checked, `apply` does not delete the pipeline, because it can't know whether the pipeline could be created again.
+- **Only what the plan showed.** `apply` deletes only a pipeline that the plan showed as replaced. If a new pipeline has been created under the same name since, `apply` leaves it alone.
 
 No flag accepts a loss of data. You accept it with the `acknowledged_data_loss` list in the pipeline's document, as [the plan](#plan) describes.
 
@@ -152,7 +233,14 @@ No flag accepts a loss of data. You accept it with the `acknowledged_data_loss` 
 
 A key that lacks what a check needs still gets every difference, with a line saying what was not checked. If a key may not ask about a change, it may not make that change either.
 
-**Restricted connections.** A key may use a connection restricted to some teams in two cases. Either the key lists that connection, which you choose when you create the key, or the key itself created or restricted the connection. So a key can go on using a connection that `apply` creates with `access_teams`. A key can use only a [cloud credential](./cloud-sign-in.md) that is open to everyone who can create connections. The same holds for changing or running a pipeline: a key needs the use of both its connections.
+**Restricted connections.** A key may use a connection that is restricted to some teams in two cases:
+
+- the key lists that connection, which you choose when you create the key;
+- the key itself created or restricted the connection.
+
+So a key can go on using a connection that `apply` creates with `access_teams`. To change or run a pipeline, a key needs the use of both of the pipeline's connections.
+
+**Cloud credentials.** A key can use only a [cloud credential](./cloud-sign-in.md) that is open to everyone who can create connections.
 
 ## From staging to production
 
@@ -188,7 +276,7 @@ The same files create the same connections and pipelines in another deployment, 
 
 4. **Apply the same files to production,** with production's address, key and secrets. The first time, every object is a `create`. After that, `apply` changes only what differs.
 
-What to decide for your own CI setup:
+Decide these for your own CI setup:
 
 - **Which flags CI may pass.** Without `--allow-restarts`, `--replace` and `--prune`, CI can only add and edit. A change that needs one of them fails with a line saying which, and a person runs it.
 - **Whether the files hold the whole deployment.** Anything no file has is `unmanaged` and left alone, so you can use files and the app side by side. With `--prune`, the files are the whole deployment.
@@ -246,19 +334,27 @@ spec:
     min_interval_seconds: 300
 ```
 
-`spec` is what the API takes to create the object (`POST /api/connections`, `POST /api/pipelines`; the API's own reference is at `/api/docs`), with names where the API takes ids:
+`spec` is what the API takes to create the object (`POST /api/connections`, `POST /api/pipelines`). The API's own reference is at `/api/docs`. The one difference is that a file uses names where the API takes ids:
 
 - **A pipeline's `source` and `destination`** are connections' names.
 - **A connection's `cloud_credential`** is a [cloud credential](./cloud-sign-in.md)'s name.
-- **A connection's `access_teams`** are teams' names. The teams themselves are not in files: make them in the app first. If you leave it out, everyone who may use connections may use this one. An empty list means admins only.
-- **A secret** is never in a file. Where a connection has one (a password, a key, a token), the file names an environment variable instead: `password: { env: WAREHOUSE__PASSWORD }`. Export names the variable for the connection and the setting, with two underscores between them: `WAREHOUSE__PASSWORD` for the password of `warehouse`. If a connection's name is not lowercase words joined by single underscores (`Warehouse EU`), the variable gets a mark of its own on the end instead (`WAREHOUSE_EU_PASSWORD_3F9A01C2D47B55E0`). This is because two such names can give the same variable, and a variable must never pass from one connection to another, no matter which of them exist. You can rename a variable as you like.
+- **A connection's `access_teams`** are teams' names. The teams themselves are not in files, so create them in the app first. If you leave `access_teams` out, everyone who may use connections may use this connection. An empty list means admins only.
+- **A secret** is never in a file. Where a connection has a secret (a password, a key, a token), the file names an environment variable instead: `password: { env: WAREHOUSE__PASSWORD }`.
+- **A secret read from a [secret store](./secret-stores.md)** is written whole, because the file then holds no value: `password: { store: Production vault, secret: warehouse-password }`. These are the store's name and the secret's name in that store. No variable is read for such a secret. The key that applies the files can name a secret only in a store that is open to everyone who can edit connections.
 
-- **A secret read from a [secret store](./secret-stores.md)** is written whole, since it holds no value: `password: { store: Production vault, secret: warehouse-password }`, the store's name and the secret's name in it. No variable is read for it. The key that applies the files can name a secret only in a store that is open to everyone who can edit connections.
+### How export names a secret's variable
 
-What a file leaves out:
+Export builds the variable's name from the connection and the setting, with two underscores between them. The password of `warehouse` is `WAREHOUSE__PASSWORD`.
+
+If a connection's name is not lowercase words joined by single underscores (`Warehouse EU`), export appends a 16-character hash instead (`WAREHOUSE_EU_PASSWORD_3F9A01C2D47B55E0`). Two such names can otherwise give the same variable, and a variable must never pass from one connection to another, no matter which connections exist.
+
+You can rename a variable as you like.
+
+### What a file leaves out
+
 
 - **A setting left at its default.** Export leaves out every pipeline setting that is at the API's default. For example, a pipeline's retry settings, its type-change policy (`type_change`) and its lineage columns are written only when they differ from the default. A connection's `config` is written whole.
 - **`status`.** It is written, beside `name`, only for an object that is paused or disabled (`status: PAUSED`).
-- **Anything the deployment created itself:** ids, runs, when something last happened, who accepted a loss of data. A pipeline's accepted losses are written as `acknowledged_data_loss`, the list alone.
+- **Anything the deployment created itself.** That covers ids, runs, when something last happened, and who accepted a loss of data. A pipeline's accepted losses are written as `acknowledged_data_loss`, the list alone.
 
 Ferryman tells one file's object from another by its name, so each name appears once within a kind.
