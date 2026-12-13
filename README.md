@@ -7,6 +7,8 @@
 
 Ferryman copies tables between databases on a schedule. You describe a **pipeline** in a web UI: one table from a *source* connection to a *destination* connection, how to read it, how to write it, and when to run. Ferryman runs it, keeps the destination in step, and shows you every run, its counts and its errors.
 
+It runs on your own infrastructure, as four containers and a PostgreSQL database, and it is strict about rows: a retry never duplicates one, and a key or a column that could lose data is used only once someone has accepted it. Roles, single sign-on, the audit log and change data capture are included.
+
 What it does, from its three ways to read a table to its access control, is on the guide's [overview](docs/site/index.md).
 
 ![The Overview page: record totals, run outcomes and the most recent runs](docs/site/screenshots/overview.png)

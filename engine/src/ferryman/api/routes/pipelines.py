@@ -56,10 +56,11 @@ def _losses_named(losses) -> list[dict]:
 @router.post("/pipelines/validate", response_model=ValidationOut)
 def validate(
     body: PipelineValidateRequest,
-    actor: Principal = Depends(require("connections:use", "pipelines:create")),
+    actor: Principal = Depends(require("connections:use")),
     db: Session = Depends(get_session),
     fernet: Keys = Depends(get_fernet),
 ):
+    svc.require_pre_flight(db, actor, body)
     access.require_use(db, actor, body.source_connection_id, referenced=True)
     access.require_use(db, actor, body.destination_connection_id, referenced=True)
     svc.require_key_override_at_pre_flight(db, actor, body)
@@ -108,8 +109,12 @@ def update_pipeline(
 ):
     access.require_pipeline_use(db, actor, pipeline_id)
     # Only an acceptance this edit gave: the stored one sent back is still whoever gave it's.
-    out, given = svc.update_pipeline(db, actor, pipeline_id, body)
-    detail = {**audit.changed_fields(body), **(_key_named(out) if given else {})}
+    out, given, losses = svc.update_pipeline(db, actor, pipeline_id, body)
+    detail = {
+        **audit.changed_fields(body),
+        **(_key_named(out) if given else {}),
+        **({"data_loss": _losses_named(losses)} if losses else {}),
+    }
     audit.record(db, actor, "pipeline.update", "pipeline", out["id"], out["name"], detail)
     return out
 

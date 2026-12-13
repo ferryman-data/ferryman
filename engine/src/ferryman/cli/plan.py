@@ -630,12 +630,12 @@ def _pipeline(document: Document, found: Found | None, change: Change, lookups: 
     stands = [*accepted, *(already if edit else [])]
     unaccepted = [loss for loss in would_lose if loss not in stands]
     if edit:
-        # The edit is saved whatever pre-flight finds, and only what a run found can be accepted
+        # The edit is saved whatever pre-flight finds (its next run stops), and only what a run found can be accepted
         # for a pipeline that exists: an error here could be answered by nothing in the document.
         if unaccepted:
             change.checks.append(
                 f"pre-flight finds data loss nobody has accepted: {_named(unaccepted)}. "
-                "Its next run records it, to be accepted then"
+                "Its next run stops on it, to be accepted then"
             )
     elif unaccepted:
         change.errors.append(

@@ -329,7 +329,9 @@ Some source columns can't be written whole, because the destination's type holds
 
 On the wizard's **Schedule & review** step, pre-flight lists each such column among those copied, with both types. You have to accept the loss with the switch under the list before you can use **Create pipeline**. The acceptance is saved with the pipeline, with your name and the time, and recorded in the audit log. When the column is in the primary key, the list says so. In that case, two source rows that differ only in what is lost become one row at the destination, and one of them is lost.
 
-A run can find a loss nobody accepted: the source column changed or the pipeline was made through the API without accepting it. The run writes as before, and the pipeline's page lists the columns with **Accept data loss**, for a role that may edit pipelines. An acceptance covers that column, that kind of loss, those two types and whether the column is in the key. A change to any of them is listed again.
+When you edit a pipeline, the form checks the same thing. If a change to the key or to the columns copied makes a column lose data, the form lists it and you have to accept it before you can use **Save changes**.
+
+A run can find a loss nobody accepted: the source column changed, or the pipeline was made or edited through the API or the `ferryman` command without accepting it. The run ends as a configuration error before it writes anything, and the pipeline's page lists the columns with **Accept data loss**, for a role that may edit pipelines. The next run after that writes. Leaving the column out of the columns copied also lets the pipeline run. An acceptance covers that column, that kind of loss, those two types and whether the column is in the key. A change to any of them is listed again.
 
 ## What the options mean
 

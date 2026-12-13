@@ -94,6 +94,14 @@ function stubCatalog() {
       columns: { id: 'integer', updated_at: 'timestamp without time zone' },
     }),
   )
+  // What a changed key or column list is asked before it is saved: nothing lost, unless a test says so.
+  vi.spyOn(api, 'validatePipeline').mockResolvedValue({ valid: true, errors: [], data_loss: [] })
+}
+
+// Save once the check a changed key or column list waits for has answered.
+const enabled = async (button: HTMLElement) => {
+  await waitFor(() => expect(button).toBeEnabled())
+  return button
 }
 
 const renderForm = (p: Pipeline, onSaved = () => {}) =>
@@ -174,7 +182,7 @@ describe('PipelineEditForm', () => {
       r.textContent?.includes('order_id'),
     ) as HTMLElement
     fireEvent.click(row.querySelector('input[type=checkbox]')!)
-    expect((screen.getByText('Save changes') as HTMLButtonElement).disabled).toBe(false)
+    await enabled(screen.getByText('Save changes'))
   })
 
   it('says under Save why it is disabled, and saves on Enter once nothing is', async () => {
@@ -936,7 +944,7 @@ describe('PipelineEditForm', () => {
         fireEvent.click(boxes(container)[1])
         expect(screen.getByRole('note')).toHaveTextContent('it replaces the key the table declares')
         fireEvent.click(screen.getByRole('switch', { name: 'Accept the unverified key' }))
-        fireEvent.click(save())
+        fireEvent.click(await enabled(save()))
         await waitFor(() => expect(update).toHaveBeenCalled())
         expect(update.mock.calls[0][1]).toMatchObject({
           primary_key_columns: ['region'],
@@ -1077,7 +1085,7 @@ describe('PipelineEditForm column choice (#210)', () => {
     renderForm(p, onSaved)
     fireEvent.click(await screen.findByRole('checkbox', { name: 'copy secret' }))
     fireEvent.click(screen.getByRole('switch', { name: 'Restart from the beginning after saving' }))
-    fireEvent.click(screen.getByText('Save changes'))
+    fireEvent.click(await enabled(screen.getByText('Save changes')))
     expect(await screen.findByRole('alert')).toHaveTextContent(
       /saved, but not set to restart from the beginning: Pipeline has a run in progress/,
     )
@@ -1125,5 +1133,81 @@ describe('PipelineEditForm column choice (#210)', () => {
       const box = (await screen.findByRole('checkbox', { name: `copy ${c}` })) as HTMLInputElement
       expect(box.checked && box.disabled).toBe(true)
     }
+  })
+})
+
+describe('PipelineEditForm data loss (#264)', () => {
+  const columns = { id: 'integer', at: 'timestamp(7) without time zone', updated_at: 'timestamp' }
+  const loss = {
+    column: 'at',
+    kind: 'FRACTION_CUT' as const,
+    from: 'timestamp(7) without time zone',
+    to: 'timestamp(6) without time zone',
+    key: true,
+  }
+  const keyBox = (name: string) => screen.findByRole('checkbox', { name: `use ${name} in primary key` })
+
+  it('asks what a changed key loses, and saves only once it is accepted', async () => {
+    stubCatalog()
+    vi.spyOn(api, 'streamSchema').mockResolvedValue(schemaOf({ columns }))
+    const check = vi
+      .spyOn(api, 'validatePipeline')
+      .mockResolvedValue({ valid: true, errors: [], data_loss: [loss] })
+    const update = vi.spyOn(api, 'updatePipeline').mockResolvedValue(pipeline())
+    renderForm(pipeline())
+
+    fireEvent.click(await keyBox('at'))
+    expect(await screen.findByText('1 column will lose data at the destination')).toBeInTheDocument()
+    expect(check.mock.calls[0][0]).toMatchObject({ pipeline_id: 'p1', primary_key_columns: ['id', 'at'] })
+    expect(screen.getByText('Save changes')).toBeDisabled()
+    expect(screen.getByText('Accept the data loss to save.')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('switch', { name: 'Accept the data loss' }))
+    fireEvent.click(await enabled(screen.getByText('Save changes')))
+    await waitFor(() => expect(update).toHaveBeenCalled())
+    expect(update.mock.calls[0][1]).toMatchObject({ acknowledged_data_loss: [loss] })
+  })
+
+  it('does not ask again for a loss the pipeline already has accepted', async () => {
+    stubCatalog()
+    vi.spyOn(api, 'streamSchema').mockResolvedValue(schemaOf({ columns }))
+    vi.spyOn(api, 'validatePipeline').mockResolvedValue({ valid: true, errors: [], data_loss: [loss] })
+    const update = vi.spyOn(api, 'updatePipeline').mockResolvedValue(pipeline())
+    renderForm(
+      pipeline({ data_loss_acknowledged: [{ ...loss, by: 'ada@example.com', at: '2026-12-01T00:00:00Z' }] }),
+    )
+
+    fireEvent.click(await keyBox('at'))
+    fireEvent.click(await enabled(screen.getByText('Save changes')))
+    await waitFor(() => expect(update).toHaveBeenCalled())
+    expect(screen.queryByRole('switch', { name: 'Accept the data loss' })).toBeNull()
+    expect(update.mock.calls[0][1]).not.toHaveProperty('acknowledged_data_loss')
+  })
+
+  it('asks nothing for an edit that changes neither the key nor the columns copied', async () => {
+    stubCatalog()
+    vi.spyOn(api, 'streamSchema').mockResolvedValue(schemaOf({ columns }))
+    const check = vi.spyOn(api, 'validatePipeline')
+    const update = vi.spyOn(api, 'updatePipeline').mockResolvedValue(pipeline())
+    renderForm(pipeline())
+
+    await keyBox('at')
+    fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'Renamed' } })
+    fireEvent.click(screen.getByText('Save changes'))
+    await waitFor(() => expect(update).toHaveBeenCalled())
+    expect(check).not.toHaveBeenCalled()
+  })
+
+  it('saves when the check could not run, and says so', async () => {
+    stubCatalog()
+    vi.spyOn(api, 'streamSchema').mockResolvedValue(schemaOf({ columns }))
+    vi.spyOn(api, 'validatePipeline').mockRejectedValue(new ApiError(502, 'no answer'))
+    const update = vi.spyOn(api, 'updatePipeline').mockResolvedValue(pipeline())
+    renderForm(pipeline())
+
+    fireEvent.click(await keyBox('at'))
+    expect(await screen.findByText(/The data-loss check could not run/)).toBeInTheDocument()
+    fireEvent.click(await enabled(screen.getByText('Save changes')))
+    await waitFor(() => expect(update).toHaveBeenCalled())
   })
 })

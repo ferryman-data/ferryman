@@ -68,3 +68,17 @@
 - **A retry reuses the retried run's values,** and a run from a step is refused when a step it would run needs a value from one it skips. Guessing a value, or sending NULL for it, would run SQL its author did not write.
 - **Left out:** a destination table's name as a parameter (a parameter is a value, never a name); a SQL step's result row as a parameter; secret parameters (a value shows on the run's page); parameters a pipeline takes; any templating beyond a value.
 - **How a value reaches the database** is in `engine-execution.md` under the same date.
+
+## The target is the self-hosted database and file replicator (2026-12-12)
+
+- **Reverses** "The target is data teams loading a warehouse" and the "Snowflake is the first warehouse" order above (both 2026-11-19).
+- **Asked for:** an assessment of the project as it stood at 0.67.0 (master `556d444`), read-only.
+- **What it found:** the record and the product pointed in different directions. Snowflake was ranked first, and was the one destination with no read by batches (`destinations/snowflake.py` has no `write_batch`), no row in the benchmark and no account in CI. The performance work of the three weeks before went to PostgreSQL, SQL Server, MySQL, Parquet folders and Delta, and the depth is there and on Azure: Entra sign-in, change tracking, typed bulk copy, the Cosmos and Blob change feeds, Key Vault. One warehouse and no application sources is a 4 of 10 fit for warehouse loading; the same product is an 8 as a replicator.
+- **Decided by the maintainer:** the target is teams that replicate databases and files on their own infrastructure and need every row accounted for. What sets Ferryman apart is said in that order: it does not duplicate or lose a row without saying so; roles, single sign-on, the audit log and change capture cost nothing; it runs as four containers and a PostgreSQL.
+- **What follows:**
+  - Connectors are weighed by that user: PostgreSQL, SQL Server, MySQL, files and Delta tables first. Next, by the maintainer's earlier picks: a plain Parquet destination (#626), Iceberg (#625), MongoDB (#623), Google Cloud Storage (#624).
+  - Snowflake stays a destination, on records. No read by batches is built for it, and no further warehouse, until a standing account exists to test one on.
+  - Application sources (Salesforce, Stripe) are not built.
+  - Accuracy comes before reach: a place where the product writes first and reports after is a fault. The first one fixed under this decision is an edit that makes a column lose data (`engine-data.md`, 2026-12-12).
+  - The order of work accepted with it: the lossy-edit check, a wider benchmark (Delta, Parquet folders, a change read), full loads split and read in parallel, PostgreSQL CDC through pgoutput (#428), then MySQL by GTID.
+- **Not changed here:** the license, the repository's visibility and the release pace, which the maintainer moves when the product is where they want it.

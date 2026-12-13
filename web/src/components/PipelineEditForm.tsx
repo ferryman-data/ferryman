@@ -4,6 +4,7 @@ import {
   api,
   type CatalogOptions,
   type ConnectorCatalogEntry,
+  type DataLoss,
   type Pipeline,
   type ReadOptions,
   type UniqueKey,
@@ -52,8 +53,14 @@ import {
   unverifiedTitle,
 } from '../lib/key'
 import { shortWhen } from '../lib/runs'
+import { unaccepted } from '../lib/dataLoss'
+import { useLatestRequest } from '../lib/latest'
+import { DataLossAccept, DataLossReview } from './DataLoss'
 import ErrorText from './ErrorText'
 import BusyLabel from './BusyLabel'
+
+// How long the form waits after the last ticked box before it asks what the change would lose.
+const LOSS_CHECK_WAIT_MS = 400
 
 // No connector catalog yet: one array, as in Wizard.tsx.
 const NO_STRATEGIES: string[] = []
@@ -348,9 +355,8 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   const offerRefill = copiedAgain.length > 0 && readStrategy !== 'FULL_LOAD' && writeMode === 'MERGE'
   const unfilled = copiedAgain.length > 0 && writeMode === 'APPEND'
 
-  // The first unmet requirement, in the order the form shows its fields, so a disabled Save says
-  // why (as `Wizard.tsx:blocker`).
-  const blocker = (): string | null => {
+  // The first unmet requirement but the data-loss check's, in the order the form shows its fields.
+  const settingsBlocker = (): string | null => {
     if (!name.trim()) return 'Give the pipeline a name.'
     const read = readReason(readStrategy)
     if (read) return `Pick another read strategy: ${read}.`
@@ -368,7 +374,7 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
     if (scheduleType === 'TIME_OF_DAY' && timedProblem(timed)) return timedProblem(timed)
     return retryProblem(maxRetries, retryDelaySeconds)
   }
-  const why = blocker()
+  const settingsWhy = settingsBlocker()
 
   // The server keeps the fixed settings and the namespace; only what changed is sent.
   const readConfig = () => {
@@ -380,6 +386,90 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
     if (columnsSent) config.columns = columnsSent
     return Object.keys(config).length > 0 ? config : null
   }
+
+  // A changed key or a changed list of copied columns can make a column lose data at the
+  // destination (#264): pre-flight is asked what this edit would lose before it is saved, as the
+  // wizard asks before a create. Any other edit loses nothing new and asks nothing.
+  const sameColumns =
+    JSON.stringify([...(columnsSent ?? [])].sort()) === JSON.stringify([...(savedColumns ?? [])].sort()) &&
+    (columnsSent === undefined) === (savedColumns === null)
+  const lossBody =
+    (pkChanged || !sameColumns) && schemaKnown && settingsWhy === null
+      ? {
+          pipeline_id: pipeline.id,
+          source_connection_id: pipeline.source_connection_id,
+          destination_connection_id: pipeline.destination_connection_id,
+          stream: pipeline.stream,
+          read_strategy: readStrategy,
+          write_mode: writeMode,
+          delete_strategy: deleteStrategy,
+          primary_key_columns: primaryKey,
+          ...(keyKind !== null && { accept_unverified_key: keyKind }),
+          // As the save leaves it: the fixed settings and the namespace as stored.
+          read_config: {
+            ...(pipeline.read_config ?? {}),
+            cursor_column: undefined,
+            columns: undefined,
+            ...readConfig(),
+            ...(savedReadOptions && {
+              options: { ...savedReadOptions, ...(readConfig()?.options as ReadOptions | undefined) },
+            }),
+          },
+          target_config: pipeline.target_config,
+          type_change: typeChange,
+          lineage_columns: lineage,
+        }
+      : null
+  const lossKey = lossBody && JSON.stringify(lossBody)
+  const beginLossCheck = useLatestRequest()
+  const [lossCheck, setLossCheck] = useState<{
+    key: string
+    losses: DataLoss[]
+    // Why the check could say nothing: it is advisory, as the wizard's is, and the save goes on.
+    warning: string | null
+  } | null>(null)
+  useEffect(() => {
+    if (!lossBody || !lossKey) return
+    const key = lossKey
+    const isCurrent = beginLossCheck()
+    // Several boxes ticked one after another are one question.
+    const wait = window.setTimeout(() => {
+      api
+        .validatePipeline(lossBody)
+        .then((result) => {
+          if (!isCurrent()) return
+          const warning = result.valid ? null : `The check before saving found: ${result.errors.join('; ')}`
+          setLossCheck({ key, losses: result.data_loss ?? [], warning })
+        })
+        .catch(() => {
+          if (isCurrent())
+            setLossCheck({
+              key,
+              losses: [],
+              warning:
+                'The data-loss check could not run. A run stops on any column that loses data, until that is accepted.',
+            })
+        })
+    }, LOSS_CHECK_WAIT_MS)
+    return () => window.clearTimeout(wait)
+    // `lossKey` is `lossBody` as text: the body is a new object on every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lossKey])
+  const lossAnswer = lossCheck !== null && lossCheck.key === lossKey ? lossCheck : null
+  // Only what nobody accepted: a loss the pipeline's record covers is not asked for again.
+  const newLosses = unaccepted(lossAnswer?.losses ?? [], pipeline.data_loss_acknowledged)
+  // Accepted for this request and this very list, as in the wizard.
+  const lossMark = lossKey !== null ? `${lossKey}\u0000${JSON.stringify(newLosses)}` : null
+  const [lossAcceptedFor, setLossAcceptedFor] = useState<string | null>(null)
+  const lossAccepted = lossMark !== null && lossAcceptedFor === lossMark
+
+  // So a disabled Save says why (as `Wizard.tsx:blocker`).
+  const why =
+    settingsWhy ??
+    (lossKey !== null && lossAnswer === null
+      ? 'Checking what this change loses at the destination.'
+      : null) ??
+    (newLosses.length > 0 && !lossAccepted ? 'Accept the data loss to save.' : null)
 
   const save = async () => {
     // Enter in a field submits the form whatever the button's state.
@@ -401,6 +491,8 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
         // Only an acceptance given here: the pipeline's own stays with its key, and goes with it.
         ...(keyKind !== null && !keyStands && { accept_unverified_key: keyKind }),
         ...(keyProven && { accept_unverified_key: null }),
+        // The losses this edit's check named, accepted here.
+        ...(newLosses.length > 0 && lossAccepted && { acknowledged_data_loss: newLosses }),
         schedule_type: scheduleType,
         schedule_config: buildScheduleConfig(scheduleType, {
           intervalSeconds,
@@ -620,6 +712,19 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
               destination table already holds duplicates on it, that run ends in CONFIG_ERROR until the data
               is cleaned up.
             </p>
+          )}
+          {lossAnswer?.warning && (
+            <p className="muted small" role="status">
+              {lossAnswer.warning}
+            </p>
+          )}
+          {newLosses.length > 0 && (
+            <DataLossReview losses={newLosses}>
+              <DataLossAccept
+                accepted={lossAccepted}
+                onAccept={(yes) => setLossAcceptedFor(yes ? lossMark : null)}
+              />
+            </DataLossReview>
           )}
 
           <h2 className="form-part">Schedule</h2>

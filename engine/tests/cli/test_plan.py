@@ -454,9 +454,7 @@ def test_a_view_only_key_gets_the_diff(api_as, deployment):  # noqa: F811
     ]
     assert _of(plan, "refunds").unchecked == ["pre-flight: its source, crm, is changed by these files"]
     alone = build(_edit(documents(api), "Pipeline", "refunds", type_change="STOP"), api, EVERY)
-    assert _of(alone, "refunds").unchecked == [
-        "pre-flight: the key may not ask (Missing permission: connections:use, pipelines:create)"
-    ]
+    assert _of(alone, "refunds").unchecked == ["pre-flight: the key may not ask (Missing permission: connections:use)"]
     assert (plan.exit_code(strict=False), plan.exit_code(strict=True)) == (2, 1)
 
 
@@ -637,7 +635,7 @@ def test_a_loss_pre_flight_finds_for_an_edit_is_said_and_stops_nothing(api, depl
     change = _of(build(_edit(documents(api), "Pipeline", "orders", type_change="REBUILD"), api, {}), "orders")
     assert change.errors == []
     assert change.checks == [
-        "pre-flight finds data loss nobody has accepted: at (FRACTION_CUT). Its next run records it, to be accepted then"
+        "pre-flight finds data loss nobody has accepted: at (FRACTION_CUT). Its next run stops on it, to be accepted then"
     ]
 
 

@@ -36,7 +36,9 @@ EXPECTED = {
     ("GET", "/connections/{conn_id}/table"): {"connections:use", "pipelines:view"},
     ("POST", "/connections/{conn_id}/namespaces"): {"connections:use", "pipelines:create"},
     ("POST", "/pipelines"): {"pipelines:create", "connections:use"},
-    ("POST", "/pipelines/validate"): {"pipelines:create", "connections:use"},
+    # pipelines:create too, or pipelines:update for the pipeline the request names, decided in the
+    # route: tests/api/test_connection_access.py.
+    ("POST", "/pipelines/validate"): {"connections:use"},
     ("GET", "/pipelines"): {"pipelines:view"},
     ("GET", "/pipelines/{pipeline_id}"): {"pipelines:view"},
     ("PATCH", "/pipelines/{pipeline_id}"): {"pipelines:update"},

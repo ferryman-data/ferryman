@@ -61,6 +61,16 @@ describe('detailText', () => {
     ).toBe('Unverified key accepted (id)')
     expect(
       detailText(
+        event({
+          detail: {
+            fields: ['primary_key_columns', 'acknowledged_data_loss'],
+            data_loss: [{ column: 'at', kind: 'FRACTION_CUT', key: true }],
+          },
+        }),
+      ),
+    ).toMatch(/^Changed primary key, data loss acceptance; data loss accepted: at \(/)
+    expect(
+      detailText(
         event({ detail: { fields: ['primary_key_columns', 'accept_unverified_key'], unverified_key } }),
       ),
     ).toBe(

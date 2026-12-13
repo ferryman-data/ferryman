@@ -56,6 +56,8 @@ const pipeline = {
   schedule_type: 'MANUAL',
   schedule_config: null,
   status: 'ACTIVE',
+  data_loss_acknowledged: [] as Pipeline['data_loss_acknowledged'],
+  data_loss_unacknowledged: [] as Pipeline['data_loss_unacknowledged'],
 } as Pipeline
 
 // These pages are thin: fetch what the form needs, show a heading, and route away when

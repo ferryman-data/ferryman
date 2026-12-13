@@ -687,3 +687,37 @@ def test_rotating_a_key_drops_a_connection_its_new_maker_cannot_use(admin, new_c
 
     rotated = session.post(f"/api-keys/{made.json()['id']}/rotate", json={})
     assert (rotated.status_code, rotated.json()["connection_ids"]) == (200, [])
+
+
+def test_an_editor_who_cannot_create_pre_flights_only_the_pipeline_they_edit(new_client, admin, api_engine, tenant):
+    # The edit form asks pre-flight what a change loses (#264): pipelines:update answers for that
+    # pipeline's own route, and for nothing a create would be asked for.
+    src, dst = _connection(admin)["id"], _connection(admin, role="destination")["id"]
+    pipeline = _pipeline(admin, src, dst)
+    editor = new_client()
+    role = _role(
+        admin, "editors", ["pipelines:view", "runs:view", "pipelines:update", "connections:view", "connections:use"]
+    )
+    login(editor, _user_with_role(api_engine, tenant.id, role, "editor@b.com"))
+    body = {
+        "source_connection_id": src,
+        "destination_connection_id": dst,
+        "read_strategy": "FULL_LOAD",
+        "write_mode": "MERGE",
+        "delete_strategy": "IGNORE",
+        "primary_key_columns": ["id"],
+    }
+    assert editor.post("/pipelines/validate", json=body).status_code == 403
+    named = editor.post("/pipelines/validate", json={**body, "pipeline_id": pipeline["id"]})
+    assert named.status_code == 200, named.text
+    other = _connection(admin, name="another source")["id"]
+    moved = {**body, "pipeline_id": pipeline["id"], "source_connection_id": other}
+    assert editor.post("/pipelines/validate", json=moved).status_code == 403
+    assert (
+        editor.post("/pipelines/validate", json={**body, "pipeline_id": pipeline["id"], "stream": "x"}).status_code
+        == 403
+    )
+    viewer = new_client()
+    role = _role(admin, "viewers", ["pipelines:view", "runs:view", "connections:view", "connections:use"])
+    login(viewer, _user_with_role(api_engine, tenant.id, role, "viewer@b.com"))
+    assert viewer.post("/pipelines/validate", json={**body, "pipeline_id": pipeline["id"]}).status_code == 403

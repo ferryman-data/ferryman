@@ -1,6 +1,7 @@
 import uuid
 from datetime import datetime, timezone
 
+from ferryman import data_loss
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.run_claim import RunClaim
 from ferryman.enums import RunStatus
@@ -34,3 +35,17 @@ def claimed_run(session, pipeline, *, queued_at: datetime | None = None, **field
     session.add(RunClaim(run_id=run.id, worker_id="w0"))
     session.commit()
     return run
+
+
+def accept_found_loss(session, pipeline) -> bool:
+    # What a person does on the pipeline's page after a run stopped on data loss nobody accepted.
+    session.refresh(pipeline)
+    found = pipeline.data_loss_unacknowledged
+    if not found:
+        return False
+    pipeline.data_loss_acknowledged = data_loss.accepted(
+        pipeline.data_loss_acknowledged, found, "tester", datetime.now(timezone.utc)
+    )
+    pipeline.data_loss_unacknowledged = None
+    session.commit()
+    return True
