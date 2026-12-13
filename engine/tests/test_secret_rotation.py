@@ -3,7 +3,7 @@ from unittest.mock import MagicMock
 
 import pytest
 import sqlalchemy as sa
-from cryptography.fernet import Fernet, InvalidToken
+from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 from sqlalchemy.orm import Session, sessionmaker
 
 from ferryman import secret_rotation
@@ -136,9 +136,13 @@ def test_a_row_no_key_reads_is_reported_and_left_as_it_is(db_engine, session, te
 def test_a_secret_re_entered_during_the_rotation_keeps_its_new_value(db_engine, session, tenant, monkeypatch):
     secret = _store(session, tenant.id, OLD, "old-password")
 
-    class ReEnteredMidRun(secret_rotation.MultiFernet):
-        def decrypt(self, token, ttl=None):
-            plaintext = super().decrypt(token, ttl)
+    # cryptography 51's MultiFernet can't be subclassed.
+    class ReEnteredMidRun:
+        def __init__(self, keys):
+            self._every = MultiFernet(keys)
+
+        def decrypt(self, token):
+            plaintext = self._every.decrypt(token)
             # The API stores a new password between the command's read and its write.
             with Session(db_engine) as other:
                 other.execute(
