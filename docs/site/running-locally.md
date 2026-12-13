@@ -21,7 +21,7 @@ Sign in with `admin@ferryman.dev` / `password123`. To see what a member sees, si
 
 **A SQL Server to read.** `mssql` runs the AdventureWorks2022 sample database, which has several schemas. Its first start downloads the backup from GitHub into a volume and restores it, so it needs network access and takes a while. The image is `linux/amd64` (emulated on Apple Silicon). Create a SQL Server / Azure SQL connection with server `mssql`, port `1433`, database `AdventureWorks2022`, user `ferryman_reader` and password `Reader_dev1!`, and trust the server certificate. That login is read-only.
 
-The compose file is for development only, because its secret key and passwords are public. Ferryman refuses to start with that key or session secret anywhere else: the file sets `FERRYMAN_ALLOW_PUBLISHED_SECRETS=true` to let them through, and each process logs a warning that it is on. Never copy that line into a deployment.
+The compose file is for development only, because its secret key and passwords are public. Ferryman refuses to start with that key or session secret anywhere else. The file sets `FERRYMAN_ALLOW_PUBLISHED_SECRETS=true` to let them through, and each process logs a warning that the setting is on. Never copy that line into a deployment.
 
 Its ports are published on `127.0.0.1` only, so you can reach the stack from this machine but not from the rest of your network. To reach it from another machine, change the passwords first, then change a port's `127.0.0.1:` prefix in `docker-compose.yml`.
 
@@ -49,7 +49,7 @@ export FERRYMAN_API_SESSION_SECRET=any-private-random-string
 export FERRYMAN_API_SESSION_HTTPS_ONLY=false   # plain http locally
 ```
 
-Create the schema and the first users. The seed script has no default credentials, and it exits unless you set the admin's email and password. The member's two variables are optional: leave both out to create the admin alone.
+Create the schema and the first users. The seed script has no default credentials, and it exits unless you set the admin's email and password. The member's two variables are optional. Leave both out to create the admin alone.
 
 ```bash
 uv run alembic upgrade head

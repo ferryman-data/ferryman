@@ -41,7 +41,6 @@ A restored database is an older Ferryman, and three things in it must not go liv
 
 - **Its accounts and API keys.** A user you removed since the backup can sign in again, a key you revoked works again, and a changed password is the old one.
 - **Its job runs.** A job run that was going when the backup was taken carries on from where the backup has it. Its [SQL steps](./using.md#sql-steps) are free SQL, which Ferryman can't match on a key, so a statement that already ran after the backup would run a second time.
-
 - **Its pipelines and connections.** A pipeline you deleted since the backup is back with its schedule, and a connection you pointed at another server points at the old one again. Once the scheduler starts, such a pipeline runs against the old place. A `REPLACE` or `HARD_DELETE` pipeline removes rows there, whatever that table is used for now.
 
 So a restore goes in two parts. First bring back only the API and the web app, closed to everyone but you. Then, once you have reviewed all three, start the workers and the scheduler and let people in.
@@ -59,7 +58,7 @@ So a restore goes in two parts. First bring back only the API and the web app, c
    - **Users, Roles, Teams and API keys.** Delete or revoke what should not be back, and set the passwords that have changed. Someone you moved to a lesser role or took out of a team has the old role and the old team again, and a connection you restricted to a team is open as it was.
    - **Connections.** Point each one you have moved since the backup at where it should be now, and enter the passwords that have changed.
    - **Pipelines.** Delete the ones you had deleted since the backup. Disable any you are not sure of. Disabling stops everything; pausing stops only the schedule, and a run that was asked for by hand still starts.
-   - **Jobs.** Delete the ones you had deleted, pause the ones you had paused, and read the SQL of the rest: a step's statement is the one it had at the backup. Cancel every job run that is still running if one of its SQL steps may already have run since the backup and is not safe to run twice. You can run the job again afterwards, from the step you choose.
+   - **Jobs.** Delete the ones you had deleted and pause the ones you had paused. Read the SQL of the rest, because each step has the statement it had at the backup. If a job run is still running and one of its SQL steps may already have run since the backup, cancel that run unless the step is safe to run twice. You can run the job again afterwards, from the step you choose.
    - **Runs.** Cancel any queued or running run you don't want to start when the workers do.
 5. **Start the rest and open the way in:**
 
@@ -85,7 +84,7 @@ docker compose -f docker-compose.release.yml exec -T db \
   pg_restore -U postgres -d ferryman --no-owner < ferryman-2026-01-31.dump
 ```
 
-`POSTGRES_PASSWORD` may be a new one here, since the new volume takes whatever `.env` holds. Leave the `FERRYMAN_SEED_*` lines out: the accounts come back with the backup.
+`POSTGRES_PASSWORD` may be a new one here, since the new volume takes whatever `.env` holds. Leave the `FERRYMAN_SEED_*` lines out, because the accounts come back with the backup.
 
 **With a Postgres of your own**, stop the API, the scheduler, the workers and the web app, restore the database by your own means, and follow the same order: the API and the web app first, closed to others, then the review, then the scheduler and the workers.
 
@@ -95,15 +94,20 @@ To check that the key matches the backup, open **Connections** and press **Test*
 
 The database is now as it was when the backup was taken. Your sources and destinations are not: they kept changing. Ferryman is built to catch up from there, and a few things need your eye.
 
-- **A pipeline catches up on its next run.** It reads on from the checkpoint in the backup, so it reads again what it had already copied since then. A pipeline with a schedule gets that run by itself. One whose schedule is **Manual**, and a job with no schedule, waits for you to run it, and one that was paused or disabled in the backup is paused or disabled again. Every write is matched on the pipeline's key, so reading rows a second time adds no duplicates. The first runs after a restore are larger than usual.
+- **A pipeline catches up on its next run.** It reads on from the checkpoint in the backup, so it reads again what it had already copied since then. Every write is matched on the pipeline's key, so reading rows a second time adds no duplicates. The first runs after a restore are larger than usual.
+  - A pipeline with a schedule gets that run by itself.
+  - A pipeline whose schedule is **Manual**, or a job with no schedule, waits for you to run it.
+  - A pipeline that was paused or disabled in the backup is paused or disabled again.
 - **A PostgreSQL `CDC` pipeline that has run since the backup reads its whole table again** on its first run. Its replication slot has moved past the backup's place and can't replay from it, so Ferryman takes a new snapshot. Allow for the time and the load on the source.
-- **A pipeline's run that was going when the backup was taken** comes back as still running. Ferryman finds that no worker holds it and retries it, which uses up one of its retries. With none left it ends Failed, and a job run whose step it was fails with it. Look through **Runs** for failures once the stack is up, and run those pipelines or retry those jobs. A SQL step that was running is not retried unless its author gave it retries: its job run fails, because Ferryman can't know whether the statement finished.
+- **A pipeline's run that was going when the backup was taken** comes back as still running. Ferryman finds that no worker holds the run and retries it, which uses up one of its retries. If the run has no retries left, it ends Failed, and if it was a step of a job run, that job run fails with it.
+  - Look through **Runs** for failures once the stack is up, and run those pipelines or retry those jobs.
+  - A SQL step that was running is not retried unless its author gave it retries. Without retries its job run fails, because Ferryman can't know whether the statement finished.
 - **Run history, alerts and audit events since the backup are gone.** Nothing can bring them back.
 - **Anything created since the backup is gone from Ferryman.** Create those connections and pipelines again. A pipeline's table is still in the destination, and the new pipeline loads onto it. If you keep your connections and pipelines [as files](./files.md), `ferryman apply` puts them back.
   - A PostgreSQL `CDC` pipeline that was created since the backup has left its replication slot on the source, where it holds back WAL. Ferryman no longer knows the slot, so [drop it yourself](./operations.md).
 - **Anything deleted since the backup is back.** You have dealt with most of it in the review above. Alert channels are back too: delete them again.
   - A pipeline that is back, and whose table you dropped when you deleted it, has a checkpoint for a table that no longer exists. Delete the pipeline again, or use **Restart from…** to read from the beginning.
-- **An alert channel's address changed since the backup is the old one again.** Enter the current one.
+- **An alert channel whose address you changed since the backup has the old address again.** Enter the current one.
 
 When you can't tell how far a destination table and its pipeline have drifted apart, **Restart from…** the beginning is always safe. It reads the whole table again and matches every row on the key.
 

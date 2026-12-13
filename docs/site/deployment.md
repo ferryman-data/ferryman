@@ -1,6 +1,12 @@
 # Deployment
 
-Ferryman ships as four images, published for each release: three engine images and the web image. This page covers how to run them. On one machine, you can use the ready compose file, [`docker-compose.release.yml`](#one-machine-with-docker-compose), which runs them with a Postgres of its own. On Kubernetes, you can use the [Helm chart](#kubernetes-with-helm), which runs them on a Postgres you provide. Anywhere else, you put the pieces together yourself. `docker-compose.yml` is a development stack with public credentials. Never deploy it.
+Ferryman ships as four images, published for each release: three engine images and the web image. This page covers how to run them. There are three ways:
+
+- **On one machine,** use the ready compose file, [`docker-compose.release.yml`](#one-machine-with-docker-compose). It runs the images with a Postgres of its own.
+- **On Kubernetes,** use the [Helm chart](#kubernetes-with-helm). It runs the images on a Postgres that you provide.
+- **Anywhere else,** put the pieces together yourself, from the table and steps below.
+
+`docker-compose.yml` is a development stack with public credentials. Never deploy it.
 
 ## What to run
 
@@ -73,8 +79,10 @@ To see which accounts the seed created, or which variable is missing, run `docke
 
 You still need to take care of the following yourself:
 
-- **TLS.** The file publishes the web image on `127.0.0.1` only, and the session cookie is `Secure`, so put a TLS proxy on the machine in front of that port. The proxy reaches the web container from the compose network's gateway, so add `FERRYMAN_TRUSTED_PROXIES=10.211.89.10,10.211.89.1` to `.env`. Without it, the API sees every client as the proxy, and they all share one sign-in limit. Leave it unset if there is no proxy in front of the web image. To try the stack over plain http on the machine itself, set `FERRYMAN_API_SESSION_HTTPS_ONLY=false`. Never set that on a deployment people use.
-- **Backups.** Everything Ferryman keeps is in the `pgdata` volume. Back up its database and keep a copy of `FERRYMAN_SECRET_KEY`: [Backup and restore](./backup.md) has the commands, and what to check after a restore.
+- **TLS.** The file publishes the web image on `127.0.0.1` only, and the session cookie is `Secure`, so put a TLS proxy on the machine in front of that port.
+  - The proxy reaches the web container from the compose network's gateway, so add `FERRYMAN_TRUSTED_PROXIES=10.211.89.10,10.211.89.1` to `.env`. Without that line, the API sees every client as the proxy, and all clients share one sign-in limit. Leave the variable unset if there is no proxy in front of the web image.
+  - To try the stack over plain http on the machine itself, set `FERRYMAN_API_SESSION_HTTPS_ONLY=false`. Never set that on a deployment that people use.
+- **Backups.** Everything Ferryman keeps is in the `pgdata` volume. Back up its database and keep a copy of `FERRYMAN_SECRET_KEY`. [Backup and restore](./backup.md) has the commands, and what to check after a restore.
 - **Other settings.** The file passes only the variables above. Add any other [setting](./configuration.md) under `x-engine-env` in your copy, where every engine process reads it.
 - **More workers.** Run `docker compose -f docker-compose.release.yml up -d --scale worker=3`.
 - **Upgrading.** Read the release's **⚠ BREAKING CHANGES**, change `FERRYMAN_VERSION`, and run `up -d` again. The migration runs first, and the rest start only when it has finished.
@@ -148,23 +156,28 @@ The install waits for the migration before it starts anything else. To see which
 
 You still need to take care of the following yourself:
 
-- **TLS and the way in.** The chart makes one Service, for the web container on port 80. The session cookie is `Secure`, so whatever reaches that Service has to terminate TLS: the chart's optional Ingress with your controller and certificate, or a gateway or load balancer of your own.
-- **Trusted proxies.** The web container runs in the API's pod and reaches the API on `127.0.0.1`, which the API always trusts. Your ingress controller is one more proxy in front. List its pods' addresses, or the range they come from, in `api.trustedProxies`. Without it, the API sees every client as the ingress controller, and they all share one sign-in limit. Never list the whole pod range of the cluster: any pod could then claim to speak for any client.
+- **TLS and the way in.** The chart makes one Service, for the web container on port 80. The session cookie is `Secure`, so whatever reaches that Service has to terminate TLS. That can be the chart's optional Ingress with your controller and certificate, or a gateway or load balancer of your own.
+- **Trusted proxies.** The web container runs in the API's pod and reaches the API on `127.0.0.1`, which the API always trusts. Your ingress controller is one more proxy in front, so list its pods' addresses, or the range they come from, in `api.trustedProxies`. Without that list, the API sees every client as the ingress controller, and all clients share one sign-in limit. Never list the whole pod range of the cluster, because any pod could then claim to speak for any client.
 - **Backups.** The chart keeps nothing in the cluster. Back up the database and keep a copy of `FERRYMAN_SECRET_KEY`, as [Backup and restore](./backup.md) describes.
 - **Metrics.** Every engine container serves [metrics](#metrics) on the port named `ops` (9110, or `FERRYMAN_OPS_PORT` when `config` sets it). No Service exposes it. Scrape the pods directly.
 - **Upgrading.** Read the release's **⚠ BREAKING CHANGES**, then run `helm upgrade ferryman oci://ghcr.io/ferryman-data/charts/ferryman --version X.Y.Z -f values.yaml` with the new version. The migration runs first, while the old processes keep running, and the new ones start only when it has finished. If the migration fails, the upgrade stops and `kubectl logs job/ferryman-migrate` says why.
 
-The probes are the ones under [Health probes](#health-probes). A changed `config` value restarts the processes on the next `helm upgrade`. A changed Secret doesn't: restart them with `kubectl rollout restart deployment -l app.kubernetes.io/instance=ferryman`.
+The probes are the ones under [Health probes](#health-probes). A changed `config` value restarts the processes on the next `helm upgrade`. A changed Secret doesn't, so after you change one, restart the processes with `kubectl rollout restart deployment -l app.kubernetes.io/instance=ferryman`.
 
 ## Releases and versions
 
 Ferryman has one version for everything: the engine, the API, the web app and the images. It follows [semantic versioning](https://semver.org), tagged `vX.Y.Z`. Before 1.0, a minor release (the middle number, as in 0.**2**.0) may need you to act when you upgrade.
 
-- **Images.** Each release publishes `ghcr.io/ferryman-data/ferryman-api`, `-worker`, `-scheduler` and `-web`. Each is tagged `X.Y.Z`, `X.Y` (which follows the latest patch) and `latest` (the newest release). `X.Y` and `latest` move only once all four images of a release are published, so they always name one version. Each image is built for `linux/amd64` and `linux/arm64` (AWS Graviton, Apple Silicon) under one name, and Docker pulls the one for its machine. Pin `X.Y.Z` or `X.Y` in a deployment. Each release's page on GitHub lists its four images with their digests and the commands that pull them. Run the same version of all four. The API reports its version in `/api/openapi.json` (`info.version`).
+- **Images.** Each release publishes `ghcr.io/ferryman-data/ferryman-api`, `-worker`, `-scheduler` and `-web`.
+  - **Tags.** Each image is tagged `X.Y.Z`, `X.Y` (which follows the latest patch) and `latest` (the newest release). `X.Y` and `latest` move only once all four images of a release are published, so they always name one version. Pin `X.Y.Z` or `X.Y` in a deployment, and run the same version of all four images.
+  - **Platforms.** Each image is built for `linux/amd64` and `linux/arm64` (AWS Graviton, Apple Silicon) under one name, and Docker pulls the one for its machine.
+  - **Finding a version.** Each release's page on GitHub lists its four images with their digests and the commands that pull them. The API reports its version in `/api/openapi.json` (`info.version`).
 - **Helm chart.** Each release publishes `oci://ghcr.io/ferryman-data/charts/ferryman` with the release's version, once its four images are published. See [Kubernetes, with Helm](#kubernetes-with-helm).
 - **Release notes.** You can read them in the [GitHub Releases](https://github.com/ferryman-data/ferryman/releases) and the [changelog](./changelog.md). They are written from the commits since the last release. Read **⚠ BREAKING CHANGES** before upgrading. It lists the migrations, the new or changed `FERRYMAN_*` settings and the pipeline behavior changes that need you to act.
 - **Upgrading.** Run `alembic upgrade head` from the new API image first (see [What to run](#what-to-run)). Then replace the API, scheduler, workers and web.
-- **Cutting a release** (maintainers). Every merge to `master` updates one open release pull request with the next version and its notes. Merge it when you want to release. That tags the release and publishes the images and the chart. Commits must follow [conventional commits](https://www.conventionalcommits.org), because `feat` and `fix` decide the next version. Pull request titles must not follow them. A merge commit carries the pull request's title, so a typed title would list the change twice.
+- **Cutting a release** (maintainers). Every merge to `master` updates one open release pull request with the next version and its notes. Merge that pull request when you want to release, which tags the release and publishes the images and the chart.
+  - Commits must follow [conventional commits](https://www.conventionalcommits.org), because `feat` and `fix` decide the next version.
+  - Pull request titles must not follow them. A merge commit carries the pull request's title, so a typed title would list the change twice.
 
 ## Serving the web app
 
@@ -184,7 +197,9 @@ The image marks every page and file it serves with security headers:
 - a content security policy that names only the app itself (its scripts, styles, fonts and requests all come from its own origin) and stops any page from framing it;
 - `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`.
 
-The API sends the last three on everything it answers, through this proxy or on its own port. Its `/docs` and `/redoc` pages also carry a content security policy that names only the API itself: Swagger UI, ReDoc, the fonts and the icon they show are files in the API image, served under `/docs-assets/`, so the pages work with no outbound connection. The API's other answers are JSON and carry no policy. This means two things for a deployment:
+The API sends the last three on everything it answers, through this proxy or on its own port. Its `/docs` and `/redoc` pages also carry a content security policy that names only the API itself. Swagger UI, ReDoc, the fonts and the icon those pages show are files in the API image, served under `/docs-assets/`, so the pages work with no outbound connection. The API's other answers are JSON and carry no policy.
+
+These headers mean two things for a deployment:
 
 - You can't show the web app inside a frame on another page. That includes a portal or a dashboard.
 - Your TLS proxy is the one that has to send `Strict-Transport-Security`. The image speaks plain http behind the proxy and can't know the site is reached over https.
@@ -209,13 +224,22 @@ The issuer is the address that the provider's discovery document sits under, `<i
 
 Use the issuer of your own tenant or organization, never one shared by every customer of the provider. Anyone the issuer signs in with a matching email becomes that user.
 
-**Who can sign in.** A person can sign in when a Ferryman user already has the email the provider gives for them. The comparison ignores case. Signing in through the provider never creates a user or changes a role, so add people under **Users** first, with the role they should have. If the provider signs in someone who has no user, Ferryman tells them to ask an administrator. Ferryman refuses a sign-in when the provider says the email is unverified (`email_verified: false`). When the provider doesn't say either way, as Microsoft Entra ID doesn't, Ferryman accepts the email.
+**Who can sign in.** A person can sign in when a Ferryman user already has the email that the provider gives for that person. The comparison ignores case.
 
-**Turning passwords off.** Set `FERRYMAN_PASSWORD_SIGN_IN_EMAILS` to the emails of one or two administrators. Only they can then sign in with a password. That is how you get in when the provider is down or its settings are wrong. Everyone else uses the provider, and the sign-in page shows the password form only to someone who asks for it. Give those accounts long, unique passwords and keep them somewhere safe. Turning passwords off doesn't delete them. Unset the variable and they work again.
+- Signing in through the provider never creates a user or changes a role, so add people under **Users** first, with the role they should have. If the provider signs in someone who has no user, Ferryman tells that person to ask an administrator.
+- Ferryman refuses a sign-in when the provider says the email is unverified (`email_verified: false`). When the provider doesn't say either way, as Microsoft Entra ID doesn't, Ferryman accepts the email.
 
-**Logs.** The provider sends the browser back to `/api/auth/sso/callback` with a sign-in code and a state in the address. Each works only once, and neither can sign anyone in without the browser's own session cookie and the client secret. They are still sign-in values. The API and the web image both leave them out of their access logs, and record that request by its path alone. A proxy of your own in front of the web image records the whole address unless you tell it otherwise. If that log is widely read, leave the query of that path out of it.
+**Turning passwords off.** Set `FERRYMAN_PASSWORD_SIGN_IN_EMAILS` to the emails of one or two administrators. Only those administrators can then sign in with a password, which is how you get in when the provider is down or its settings are wrong. Everyone else uses the provider, and the sign-in page shows the password form only to someone who asks for it.
 
-**What the API needs to reach.** The API reads the provider's discovery document and signing keys, and exchanges the sign-in code. It does all of this over HTTPS, from the API to the provider. When a sign-in fails, the browser returns to the sign-in page with a short explanation. The reason is in the API's log, as a warning that starts "single sign-on ended in no session". When the provider refused, the warning has the provider's error code, such as `unauthorized_client` or `invalid_grant`: a wrong client secret and a redirect URI the provider doesn't have registered both show up there.
+Give those administrator accounts long, unique passwords and keep them somewhere safe. Turning passwords off doesn't delete anyone's password. If you unset the variable, the passwords work again.
+
+**Logs.** The provider sends the browser back to `/api/auth/sso/callback` with a sign-in code and a state in the address. Each works only once, and neither can sign anyone in without the browser's own session cookie and the client secret, but they are still sign-in values.
+
+The API and the web image both leave the code and the state out of their access logs, and record that request by its path alone. A proxy of your own in front of the web image records the whole address unless you tell it otherwise. If that proxy's log is widely read, leave the query of that path out of it.
+
+**What the API needs to reach.** The API reads the provider's discovery document and signing keys, and exchanges the sign-in code. It does all of this over HTTPS, from the API to the provider.
+
+**When a sign-in fails.** The browser returns to the sign-in page with a short explanation. The reason is in the API's log, as a warning that starts "single sign-on ended in no session". When the provider refused, the warning has the provider's error code, such as `unauthorized_client` or `invalid_grant`. A wrong client secret shows up there, and so does a redirect URI that the provider doesn't have registered.
 
 ## Health probes
 
@@ -238,9 +262,9 @@ On Kubernetes, point `livenessProbe` and `readinessProbe` at these paths. The [H
 
 Every engine process serves Prometheus metrics at `GET /metrics` on `FERRYMAN_OPS_PORT` (9110), as text or OpenMetrics, whichever the scraper asks for. Scrape all of them. The API's metrics are deliberately kept off port 8000, which the web image exposes.
 
-You don't need Prometheus to see whether the scheduler and the workers are alive: the [Processes page](./using#processes) shows each one, what it is doing and what is waiting, from the database. Use the metrics for what that page can't do: history, alerting when a process dies, and anything while the API or the database is down.
+You don't need Prometheus to see whether the scheduler and the workers are alive. The [Processes page](./using#processes) shows each process, what it is doing and what is waiting, from the database. Use the metrics for what that page can't do: history, alerting when a process dies, and anything while the API or the database is down.
 
-No metric carries a pipeline or organization label. With one, the number of series would grow with every customer. Which pipeline is failing is a question for the product, and the UI and alerts answer it. It is not a question for the metrics backend.
+No metric carries a pipeline or organization label, because with such a label the number of series would grow with every customer. Which pipeline is failing is a question for the product, not for the metrics backend, and the UI and alerts answer it.
 
 The database is the record of every run and its row counts. The counters below add up the same events for operators, and they lose increments when a process restarts. For per-pipeline charts in Grafana, query `pipeline_runs` through a Postgres data source.
 

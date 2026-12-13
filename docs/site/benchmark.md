@@ -1,6 +1,6 @@
 # Benchmark
 
-How fast Ferryman copies a table, and whether what lands is what the source holds. One script in the repository makes a fixed table, copies it through Ferryman, times each run, and then compares every row and every value in the destination with the source. You can run it yourself, on containers it starts or on servers of your own.
+This page shows how fast Ferryman copies a table, and whether the destination ends up holding what the source holds. One script in the repository makes a fixed table, copies it through Ferryman, times each run, and then compares every row and every value in the destination with the source. You can run it yourself, on containers it starts or on servers of your own.
 
 The numbers on this page come from that script. They say how one machine did, so read them next to [the machine](#the-machine-and-versions) they were measured on.
 
@@ -82,7 +82,13 @@ In these full loads, reading the source and staging its rows took between 43% an
 
 ## The machine and versions
 
-Measured on 2026-12-05 at commit `e7e385b`, with Python 3.12.3. PostgreSQL to SQL Server was measured on 2026-12-10 on the same kind of machine, at commit `1e81eef`, with SQL Server 2022 CU28. The three rows that read from SQL Server were measured on 2026-12-10 too, on a machine of the same kind with a Xeon at 2.1 GHz, with the change that hands SQL Server's rows over in batches, and SQL Server 2022 CU28. The two rows that read from MySQL were measured on 2026-12-11 on a machine of the same kind, with the change that hands MySQL's rows over in batches.
+Measured on 2026-12-05 at commit `e7e385b`, with Python 3.12.3, except for these rows:
+
+- PostgreSQL to SQL Server was measured on 2026-12-10 on the same kind of machine, at commit `1e81eef`, with SQL Server 2022 CU28.
+- The three rows that read from SQL Server were measured on 2026-12-10 too, on a machine of the same kind with a Xeon at 2.1 GHz and SQL Server 2022 CU28. They include the change that hands SQL Server's rows over in batches.
+- The two rows that read from MySQL were measured on 2026-12-11 on a machine of the same kind. They include the change that hands MySQL's rows over in batches.
+
+The machine and the software:
 
 - One virtual machine: 4 cores of an Intel Xeon at 2.3 GHz, 16 GB of memory, Linux 6.18.
 - The script, the source server and the destination server all ran on that machine and shared its cores and its disk. Each server ran in a Docker container with its image's default settings, with nothing tuned.
@@ -109,7 +115,7 @@ uv run python scripts/benchmark.py --source postgres --destination postgres --ro
 
 `--source` is `postgres`, `sqlserver` or `mysql`, and `--destination` is `postgres` or `sqlserver`. `--rows` defaults to one million. `--output results.json` also writes everything it measured to a file: every run's times and counts, the check's counts, the machine and the servers' versions.
 
-The script starts a container for each side, makes the table, runs the five loads, compares, prints its results and removes the containers. On the machine above, one million rows from PostgreSQL to PostgreSQL took about two minutes in all and ten million about eighteen. Ten million rows need several gigabytes of free disk: the source table and two copies of it.
+The script starts a container for each side, makes the table, runs the five loads, compares, prints its results and removes the containers. On the machine above, one million rows from PostgreSQL to PostgreSQL took about two minutes in all and ten million about eighteen. Ten million rows need several gigabytes of free disk, for the source table and two copies of it.
 
 ### On servers of your own
 
@@ -126,4 +132,8 @@ Each file holds the settings its connection takes in Ferryman, the ones [Connect
 { "host": "db.example.com", "port": 5432, "dbname": "analytics", "user": "ferryman", "password": "…", "sslmode": "require" }
 ```
 
-The script works only in a namespace of its own on each side: the schema `ferryman_bench_src` on the source (on MySQL, a database of that name) and the schema `ferryman_bench_dst` on the destination. It makes them where they are missing, and each time it runs it drops its own three tables there (`orders`, `orders_full` and `orders_incremental`), and nothing that depends on them: a view of yours over one of them stops the script. It stops before it runs anything if either namespace holds any other table, and touches nothing else. The user needs the right to create them. Don't point it at a server where those names hold something of yours.
+The script works only in a namespace of its own on each side: the schema `ferryman_bench_src` on the source (on MySQL, a database of that name) and the schema `ferryman_bench_dst` on the destination. It creates a namespace that is missing, so the user needs the right to create them.
+
+Each time the script runs, it drops its own three tables there (`orders`, `orders_full` and `orders_incremental`). It drops nothing that depends on them, so a view of yours over one of them stops the script. If either namespace holds any other table, the script stops before it runs anything. It touches nothing else.
+
+Don't point it at a server where those names hold something of yours.
