@@ -1,7 +1,9 @@
-# Copies one fixed table from a source database to a destination through the engine's own run
+# Copies one fixed table from a source to a destination through the engine's own run
 # (RunExecutor and the registered connectors, on a throwaway SQLite control plane), times each
 # run, then compares every row and value of what landed with the source, read with the databases'
-# drivers and none of Ferryman's connectors. The guide's Benchmark page says how to run it.
+# drivers, pyarrow and deltalake, and none of Ferryman's connectors. A source or destination is a
+# database, a folder of Parquet files or a Delta table, the last two in a container of Azure Blob
+# Storage. The guide's Benchmark page says how to run it.
 import argparse
 import hashlib
 import io
@@ -39,19 +41,35 @@ from ferryman.db.models.tenant import Tenant
 from ferryman.enums import DeleteStrategy, PipelineStatus, ReadStrategy, RunStatus, ScheduleType, WriteMode
 from ferryman.worker.executor import RunExecutor
 
-SOURCES = ("postgres", "sqlserver", "mysql")
-DESTINATIONS = ("postgres", "sqlserver")
-CONNECTORS = {"postgres": "postgres", "sqlserver": "azuresql", "mysql": "mysql"}
+SOURCES = ("postgres", "sqlserver", "mysql", "parquet")
+DESTINATIONS = ("postgres", "sqlserver", "delta")
+# A folder of Parquet files and a Delta table are both in a container of Azure Blob Storage.
+STORED = ("parquet", "delta")
+CONNECTORS = {
+    "postgres": "postgres",
+    "sqlserver": "azuresql",
+    "mysql": "mysql",
+    "parquet": "azureblob",
+    "delta": "azureblob",
+}
 IMAGES = {
     "postgres": "postgres:16-alpine",
     "sqlserver": "mcr.microsoft.com/mssql/server:2022-latest",
     "mysql": "mysql:8.4",
+    "storage": "mcr.microsoft.com/azure-storage/azurite:3.37.0",
 }
 SOURCE_NAMESPACE = "ferryman_bench_src"
 DESTINATION_NAMESPACE = "ferryman_bench_dst"
 TABLE = "orders"
 FULL = "orders_full"
 INCREMENTAL = "orders_incremental"
+CHANGES = "orders_changes"
+TARGETS = (FULL, INCREMENTAL, CHANGES)
+# The sources whose change read needs nothing the stock image lacks. PostgreSQL's needs wal2json.
+CHANGE_READS = {"sqlserver": ReadStrategy.CHANGE_TRACKING, "mysql": ReadStrategy.CDC}
+_FILE_ROWS = 100_000
+# The storage emulators this process started, by account: where each answers and its key.
+_EMULATED: dict[str, dict] = {}
 _PASSWORD = "Ferryman!Bench123"
 # getrusage counts in kilobytes on Linux and in bytes on macOS.
 _MAXRSS_PER_MB = 1024 * 1024 if sys.platform == "darwin" else 1024
@@ -207,9 +225,47 @@ def _run(conn: Any, *statements: str) -> None:
     conn.commit()
 
 
+def _container(settings: dict) -> Any:
+    from azure.storage.blob import BlobServiceClient, ContainerClient
+
+    emulated = _EMULATED.get(settings["account"])
+    if emulated:
+        service = BlobServiceClient.from_connection_string(emulated["connection"], api_version="2023-11-03")
+        return service.get_container_client(settings["container"])
+    url = f"https://{settings['account']}.blob.core.windows.net"
+    return ContainerClient(url, settings["container"], credential=settings["sas_token"])
+
+
+def _delta_options(settings: dict) -> dict:
+    emulated = _EMULATED.get(settings["account"])
+    if emulated:
+        return {
+            "account_name": settings["account"],
+            "account_key": emulated["key"],
+            "azure_storage_endpoint": emulated["endpoint"],
+            "allow_http": "true",
+        }
+    return {"account_name": settings["account"], "sas_token": settings["sas_token"]}
+
+
+def _folders(names: tuple[str, ...]) -> tuple[str, ...]:
+    return tuple(f"{name}/" for name in names)
+
+
 def check_namespace(db: str, settings: dict, namespace: str, tables: tuple[str, ...]) -> None:
     # A run's housekeeping drops staging tables no pipeline of its control plane owns, and this
     # control plane knows only the benchmark's: so nothing else may be here before one starts.
+    if db in STORED:
+        # A container has no namespaces: the benchmark's folders are its whole place there.
+        own = _folders((TABLE, *TARGETS))
+        with _container(settings) as container:
+            others = [name for name in container.list_blob_names() if not name.startswith(own)][:5]
+        if others:
+            raise SystemExit(
+                f"The container {settings['container']} holds files that are not the benchmark's "
+                f"({', '.join(others)}): it runs only in a container of its own. Move or delete them first."
+            )
+        return
     with closing(_connect(db, settings)) as conn, closing(conn.cursor()) as cur:
         cur.execute(f"SELECT table_name FROM information_schema.tables WHERE table_schema = '{namespace}'")
         others = sorted({str(name) for (name,) in cur.fetchall()} - set(tables))
@@ -224,6 +280,12 @@ def make_namespace(db: str, settings: dict, namespace: str, tables: tuple[str, .
     # Only ever these tables, dropped with no CASCADE: a server someone points the benchmark at
     # loses nothing else. A foreign key of theirs onto one stops the drop, and so does a view on
     # PostgreSQL; SQL Server and MySQL drop a table a view reads, and the view reads the next one.
+    if db in STORED:
+        with _container(settings) as container:
+            for folder in _folders(tables):
+                for name in list(container.list_blob_names(name_starts_with=folder)):
+                    container.delete_blob(name)
+        return
     drops = [f"DROP TABLE IF EXISTS {_place(db, namespace, t)}" for t in tables]
     with closing(_connect(db, settings)) as conn:
         match db:
@@ -237,7 +299,9 @@ def make_namespace(db: str, settings: dict, namespace: str, tables: tuple[str, .
                 raise ValueError(db)
 
 
-def create_source_table(db: str, settings: dict) -> None:
+def create_source_table(db: str, settings: dict, changes: bool = False) -> None:
+    if db == "parquet":
+        return
     columns = ", ".join(f"{_quoted(db, c.name)} {getattr(c, db)}" for c in COLUMNS)
     place = _place(db, SOURCE_NAMESPACE, TABLE)
     index = f"CREATE INDEX orders_updated_at ON {place} ({_quoted(db, 'updated_at')})"
@@ -245,6 +309,8 @@ def create_source_table(db: str, settings: dict) -> None:
         # Whatever the database's default: the names and notes need four-byte characters.
         stored = " DEFAULT CHARSET = utf8mb4" if db == "mysql" else ""
         _run(conn, f"CREATE TABLE {place} ({columns}, PRIMARY KEY ({_quoted(db, 'id')})){stored}", index)
+        if changes and db == "sqlserver":
+            _run(conn, f"ALTER TABLE {place} ENABLE CHANGE_TRACKING")
 
 
 def _copy_text(value: object) -> str:
@@ -266,14 +332,42 @@ def _as_parameters(db: str, values: tuple) -> tuple:
 
 def load(db: str, settings: dict, ids: range, changed_at: datetime | None = None) -> None:
     # In a process of its own: the rows it makes never count in the memory a run is said to take.
-    making = multiprocessing.get_context("spawn").Process(target=_load, args=(db, settings, ids, changed_at))
+    making = multiprocessing.get_context("spawn").Process(target=_load, args=(db, settings, ids, changed_at, _EMULATED))
     making.start()
     making.join()
     if making.exitcode:
         raise SystemExit(f"Loading the source table failed (exit {making.exitcode})")
 
 
-def _load(db: str, settings: dict, ids: range, changed_at: datetime | None) -> None:
+def _load_files(settings: dict, ids: range, changed_at: datetime | None) -> None:
+    # One file for every _FILE_ROWS rows, named by its first id: names are in id order.
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    # The types the databases' columns have; the rest are what pyarrow reads of the values.
+    types = {
+        "id": pa.int64(),
+        "customer_id": pa.int32(),
+        "quantity": pa.int32(),
+        "amount": pa.decimal128(12, 2),
+        "created_at": pa.timestamp("us", "UTC"),
+        "updated_at": pa.timestamp("us"),
+        "ship_date": pa.date32(),
+    }
+    with _container(settings) as container:
+        for start in range(ids.start, ids.stop, _FILE_ROWS):
+            rows = [row(i, changed_at) for i in range(start, min(start + _FILE_ROWS, ids.stop))]
+            arrays = {name: pa.array(values, type=types.get(name)) for name, values in zip(NAMES, zip(*rows))}
+            body = io.BytesIO()
+            pq.write_table(pa.table(arrays), body)
+            container.upload_blob(f"{TABLE}/part-{start:012d}.parquet", body.getvalue(), overwrite=True)
+
+
+def _load(db: str, settings: dict, ids: range, changed_at: datetime | None, emulated: dict) -> None:
+    _EMULATED.update(emulated)
+    if db == "parquet":
+        _load_files(settings, ids, changed_at)
+        return
     place = _place(db, SOURCE_NAMESPACE, TABLE)
     names = ", ".join(_quoted(db, n) for n in NAMES)
     with closing(_connect(db, settings)) as conn, closing(conn.cursor()) as cur:
@@ -302,7 +396,13 @@ def _load(db: str, settings: dict, ids: range, changed_at: datetime | None) -> N
 
 def change(db: str, settings: dict, rows: int, round_: int) -> int:
     # A hundredth of the rows changed where they stand, and as many new ones after the last.
+    # A folder's files are never rewritten: there only the new rows, in a new file.
     at = _CHANGED_AT + timedelta(days=round_)
+    new = max(rows // 100, 1)
+    first = rows + 1 + (round_ - 1) * new
+    if db == "parquet":
+        load(db, settings, range(first, first + new), at)
+        return new
     place = _place(db, SOURCE_NAMESPACE, TABLE)
     q = lambda name: _quoted(db, name)  # noqa: E731
     with closing(_connect(db, settings)) as conn, closing(conn.cursor()) as cur:
@@ -314,8 +414,6 @@ def change(db: str, settings: dict, rows: int, round_: int) -> int:
         )
         changed = cur.rowcount
         conn.commit()
-    new = max(rows // 100, 1)
-    first = rows + 1 + (round_ - 1) * new
     load(db, settings, range(first, first + new), at)
     return changed + new
 
@@ -351,8 +449,39 @@ def _plain(kind: str, value: object) -> object:
             raise ValueError(kind)
 
 
+def _read_files(settings: dict) -> Iterator[tuple]:
+    import pyarrow.parquet as pq
+
+    kinds = [c.kind for c in COLUMNS]
+    with _container(settings) as container:
+        for name in sorted(container.list_blob_names(name_starts_with=f"{TABLE}/")):
+            held = pq.read_table(io.BytesIO(container.download_blob(name).readall()), columns=NAMES)
+            for values in zip(*(held.column(n).to_pylist() for n in NAMES)):
+                yield tuple(_plain(kind, value) for kind, value in zip(kinds, values))
+
+
+def _read_delta(settings: dict, table: str) -> Iterator[tuple]:
+    # The whole table in memory, sorted there: a Delta table has no order of its own.
+    import pyarrow.compute as pc
+    from deltalake import DeltaTable
+
+    kinds = [c.kind for c in COLUMNS]
+    place = f"az://{settings['container']}/{table}"
+    held = DeltaTable(place, storage_options=_delta_options(settings)).to_pyarrow_table(columns=NAMES)
+    held = held.take(pc.sort_indices(held, sort_keys=[("id", "ascending")]))
+    for batch in held.to_batches(max_chunksize=_FETCH_ROWS):
+        for values in zip(*(batch.column(n).to_pylist() for n in NAMES)):
+            yield tuple(_plain(kind, value) for kind, value in zip(kinds, values))
+
+
 def read(db: str, settings: dict, namespace: str, table: str) -> Iterator[tuple]:
     # Every row in key order, each value as the kind its column holds.
+    if db == "parquet":
+        yield from _read_files(settings)
+        return
+    if db == "delta":
+        yield from _read_delta(settings, table)
+        return
     columns = ", ".join(_selected(db, c) for c in COLUMNS)
     query = f"SELECT {columns} FROM {_place(db, namespace, table)} ORDER BY {_quoted(db, 'id')}"
     kinds = [c.kind for c in COLUMNS]
@@ -451,19 +580,24 @@ class Runs:
         self._tenant = Tenant(id=uuid.uuid4(), name="benchmark")
         self._session.add(self._tenant)
         self._session.flush()
+        self._source_db = source[0]
         self._source = self._connection(source, SOURCE_NAMESPACE, is_source=True)
         self._destination = self._connection(destination, DESTINATION_NAMESPACE, is_destination=True)
         self._session.commit()
 
     def _connection(self, place: tuple[str, dict], namespace: str, **role: bool) -> Connection:
         db, settings = place
-        key = get_registry().source_type(CONNECTORS[db]).namespace_key if "is_source" in role else "schema"
+        if db in STORED:
+            config = dict(settings)
+        else:
+            key = get_registry().source_type(CONNECTORS[db]).namespace_key if "is_source" in role else "schema"
+            config = {**settings, key: namespace}
         connection = Connection(
             id=uuid.uuid4(),
             tenant_id=self._tenant.id,
             name=f"{db} {namespace}",
             connector=CONNECTORS[db],
-            config={**settings, key: namespace},
+            config=config,
             **role,
         )
         self._session.add(connection)
@@ -471,6 +605,11 @@ class Runs:
         return connection
 
     def pipeline(self, table: str, strategy: ReadStrategy) -> Pipeline:
+        files = self._source_db == "parquet"
+        read: dict = {"options": {"file_format": "parquet"}} if files else {}
+        if strategy is ReadStrategy.INCREMENTAL:
+            # A folder is followed by when its files were written, a table by its own column.
+            read["cursor_column"] = "_file_modified_at" if files else "updated_at"
         pipeline = Pipeline(
             id=uuid.uuid4(),
             tenant_id=self._tenant.id,
@@ -479,7 +618,7 @@ class Runs:
             destination_config_id=self._destination.id,
             stream=TABLE,
             read_strategy=strategy,
-            read_config={"cursor_column": "updated_at"} if strategy is ReadStrategy.INCREMENTAL else None,
+            read_config=read or None,
             target_config={"table": table},
             primary_key_columns=["id"],
             write_mode=WriteMode.MERGE,
@@ -543,9 +682,79 @@ def _answering(connect: Callable[[], Any], seconds: int = 180) -> None:
 
 
 @contextmanager
+def storage() -> Iterator[dict]:
+    # A storage account of the benchmark's own: Azurite, the Blob service's emulator. The
+    # connectors reach only Azure's own hosts, by design, so for the emulator alone their
+    # endpoint check, their connection pool and delta-rs's location are pointed at it here, as
+    # the engine's tests do. A real account, given as settings, is reached with nothing changed.
+    from unittest import mock
+
+    import urllib3
+    from azure.storage.blob import BlobServiceClient, ContainerSasPermissions, generate_container_sas
+    from testcontainers.azurite import AzuriteContainer
+
+    from ferryman.connectors import object_store
+    from ferryman.connectors.destinations import azure_blob as blob_destination
+    from ferryman.connectors.endpoints import Endpoint
+    from ferryman.connectors.sources import azure_blob as blob_source
+
+    with ExitStack() as stack:
+        emulator = stack.enter_context(AzuriteContainer(IMAGES["storage"]))
+        account, key = emulator.account_name, emulator.account_key
+        host, port = emulator.get_container_host_ip(), int(emulator.get_exposed_port(10000))
+        connection = emulator.get_connection_string()
+        name = "ferryman-bench"
+        with BlobServiceClient.from_connection_string(connection, api_version="2023-11-03") as service:
+            held = service.get_container_client(name)
+            # Made once the emulator answers; what _answering closes is nothing of the emulator's.
+            _answering(lambda: (held.exists() or held.create_container()) and io.BytesIO())
+        sas = generate_container_sas(
+            account,
+            name,
+            account_key=key,
+            expiry=datetime.now(timezone.utc) + timedelta(days=7),
+            permission=ContainerSasPermissions(read=True, add=True, create=True, write=True, list=True, delete=True),
+        )
+        endpoint = f"http://{host}:{port}/{account}"
+        _EMULATED[account] = {"connection": connection, "key": key, "endpoint": endpoint}
+        stack.callback(_EMULATED.pop, account, None)
+        for module in (blob_source, blob_destination):
+            if hasattr(module, "check_endpoint"):
+                stack.enter_context(
+                    mock.patch.object(module, "check_endpoint", return_value=Endpoint("192.0.2.10", False))
+                )
+        stack.enter_context(mock.patch.object(object_store, "proxied", return_value=False))
+        stack.enter_context(
+            mock.patch.object(
+                object_store,
+                "pinned_pool",
+                side_effect=lambda host_name, address, **kw: urllib3.HTTPConnectionPool(host, port, **kw),
+            )
+        )
+        on_emulator = {"account_name": account, "azure_storage_endpoint": endpoint, "allow_http": "true"}
+        for cls in (blob_destination.AzureBlobDestination, blob_source.AzureBlobSource):
+            for attr in ("_location", "_delta_location"):
+                if attr not in vars(cls):
+                    continue
+                inner = getattr(cls, attr)
+
+                def emulated(self: Any, *a: Any, _inner: Any = inner, **k: Any) -> tuple:
+                    found, options = _inner(self, *a, **k)
+                    return found, {**options, **on_emulator}
+
+                stack.enter_context(mock.patch.object(cls, attr, emulated))
+        yield {"account": account, "container": name, "sas_token": sas}
+
+
+@contextmanager
 def server(db: str) -> Iterator[dict]:
     # A server of the benchmark's own, in a container with the image's default settings.
     from testcontainers.core.container import DockerContainer
+
+    if db in STORED:
+        with storage() as settings:
+            yield settings
+        return
 
     container = DockerContainer(IMAGES[db])
     match db:
@@ -556,7 +765,12 @@ def server(db: str) -> Iterator[dict]:
                 container.with_env("ACCEPT_EULA", "Y").with_env("MSSQL_SA_PASSWORD", _PASSWORD).with_exposed_ports(1433)
             )
         case "mysql":
-            container = container.with_env("MYSQL_ROOT_PASSWORD", _PASSWORD).with_exposed_ports(3306)
+            # The one setting a change read needs that the image leaves off.
+            container = (
+                container.with_env("MYSQL_ROOT_PASSWORD", _PASSWORD)
+                .with_exposed_ports(3306)
+                .with_command("--binlog-row-metadata=FULL")
+            )
         case _:
             raise ValueError(db)
     with container:
@@ -591,12 +805,25 @@ def server(db: str) -> Iterator[dict]:
         if db == "sqlserver":
             with closing(_connect(db, settings)) as conn:
                 conn.autocommit = True
-                _run(conn, "CREATE DATABASE ferryman_bench")
+                _run(
+                    conn,
+                    "CREATE DATABASE ferryman_bench",
+                    # What a change tracking read needs of its database.
+                    "ALTER DATABASE ferryman_bench SET CHANGE_TRACKING = ON (CHANGE_RETENTION = 2 DAYS)",
+                    "ALTER DATABASE ferryman_bench SET ALLOW_SNAPSHOT_ISOLATION ON",
+                )
             settings["database"] = "ferryman_bench"
         yield settings
 
 
 def _version(db: str, settings: dict) -> str:
+    if db in STORED:
+        import deltalake
+        import pyarrow
+
+        made_by = f"deltalake {deltalake.__version__}" if db == "delta" else f"pyarrow {pyarrow.__version__}"
+        where = f"Azurite ({IMAGES['storage']})" if settings["account"] in _EMULATED else "Azure Blob Storage"
+        return f"{made_by}, on {where}"
     with closing(_connect(db, settings)) as conn, closing(conn.cursor()) as cur:
         cur.execute("SELECT @@VERSION" if db == "sqlserver" else "SELECT version()")
         return str(cur.fetchone()[0]).splitlines()[0].strip()
@@ -627,20 +854,27 @@ def _commit() -> str | None:
 
 
 def benchmark(
-    source: tuple[str, dict], destination: tuple[str, dict], rows: int, say: Callable[[str], None] = print
+    source: tuple[str, dict],
+    destination: tuple[str, dict],
+    rows: int,
+    say: Callable[[str], None] = print,
+    changes: bool = True,
 ) -> dict:
     (source_db, source_settings), (destination_db, destination_settings) = source, destination
+    # A change read only from a source that has one here, and only when asked for.
+    change_read = CHANGE_READS.get(source_db) if changes else None
+    tables = TARGETS if change_read else (FULL, INCREMENTAL)
     say(f"Making {rows:,} rows in the source")
     places = (
         (source_db, source_settings, SOURCE_NAMESPACE, (TABLE,)),
-        (destination_db, destination_settings, DESTINATION_NAMESPACE, (FULL, INCREMENTAL)),
+        (destination_db, destination_settings, DESTINATION_NAMESPACE, TARGETS),
     )
     # Both checked before either is touched: a refusal leaves the tables of an earlier benchmark.
     for place in places:
         check_namespace(*place)
     for place in places:
         make_namespace(*place)
-    create_source_table(source_db, source_settings)
+    create_source_table(source_db, source_settings, change_read is not None)
     load(source_db, source_settings, range(1, rows + 1))
 
     timed: list[Timed] = []
@@ -654,17 +888,25 @@ def benchmark(
                 timed.append(runs.run(pipeline, name))
                 say(f"{name}: {timed[-1].rows_read:,} rows in {timed[-1].seconds} s")
 
+            followed = runs.pipeline(CHANGES, change_read) if change_read else None
+            # A folder's files are never rewritten, so its change is new rows alone.
+            moved = "1% of the rows new" if source_db == "parquet" else "2% of the rows new or changed"
+
             run(full, "Full load into an empty table")
             run(full, "Full load again, nothing changed")
             run(incremental, "Incremental, first run")
+            if followed:
+                run(followed, "Change read, first run")
             changed = change(source_db, source_settings, rows, 1)
-            run(incremental, "Incremental, 2% of the rows new or changed")
-            run(full, "Full load, 2% of the rows new or changed")
+            run(incremental, f"Incremental, {moved}")
+            run(full, f"Full load, {moved}")
+            if followed:
+                run(followed, f"Change read, {moved}")
         finally:
             runs.close()
 
     checks = []
-    for table in (FULL, INCREMENTAL):
+    for table in tables:
         say(f"Comparing {table} with the source, row by row")
         checks.append(
             compare(
@@ -734,6 +976,11 @@ def main(argv: list[str] | None = None) -> int:
         "--source-settings", help="a JSON file of connection settings, for a server of yours in place of a container"
     )
     parser.add_argument("--destination-settings", help="the same, for the destination")
+    parser.add_argument(
+        "--no-change-read",
+        action="store_true",
+        help="leave out the change read (SQL Server change tracking, MySQL's binary log), for a server that has it off",
+    )
     parser.add_argument("--output", help="write the result here as JSON")
     args = parser.parse_args(argv)
     if args.rows < 1:
@@ -741,8 +988,14 @@ def main(argv: list[str] | None = None) -> int:
 
     with ExitStack() as stack:
         source = _settings(args.source_settings) or stack.enter_context(server(args.source))
-        destination = _settings(args.destination_settings) or stack.enter_context(server(args.destination))
-        result = benchmark((args.source, source), (args.destination, destination), args.rows)
+        destination = _settings(args.destination_settings)
+        if destination is None:
+            # Files into a Delta table use one emulator: the connectors are pointed at one at a time.
+            both_stored = args.source in STORED and args.destination in STORED and source["account"] in _EMULATED
+            destination = source if both_stored else stack.enter_context(server(args.destination))
+        result = benchmark(
+            (args.source, source), (args.destination, destination), args.rows, changes=not args.no_change_read
+        )
     if args.output:
         Path(args.output).write_text(json.dumps(result, indent=2) + "\n")
     print()

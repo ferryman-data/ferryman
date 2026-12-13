@@ -121,3 +121,45 @@ def test_a_namespace_holding_anything_else_stops_it_before_a_run(pg_config):
         cur.execute("SELECT to_regclass(%s)", (f"{benchmark.SOURCE_NAMESPACE}.{benchmark.TABLE}",))
         assert cur.fetchone()[0] is not None  # an earlier benchmark's table is still there
     conn.close()
+
+
+def test_files_into_a_delta_table_are_timed_and_found(tmp_path):
+    # A folder of Parquet files and a Delta table, on the emulator the script starts itself.
+    with benchmark.server("parquet") as stored:
+        result = benchmark.benchmark(("parquet", stored), ("delta", stored), 300, say=_quiet)
+
+        assert [r["name"] for r in result["runs"]][3:] == [
+            "Incremental, 1% of the rows new",
+            "Full load, 1% of the rows new",
+        ]
+        assert [r["rows_read"] for r in result["runs"]] == [300, 300, 300, 3, 303]
+        assert [(c["table"], c["source_rows"], c["target_rows"], c["matches"]) for c in result["checks"]] == [
+            (benchmark.FULL, 303, 303, True),
+            (benchmark.INCREMENTAL, 303, 303, True),
+        ]
+
+        # Anything else in the container stops the next one before it deletes a file.
+        with benchmark._container(stored) as container:
+            container.upload_blob("someone/elses.parquet", b"x")
+        with pytest.raises(SystemExit, match="someone/elses.parquet"):
+            benchmark.benchmark(("parquet", stored), ("delta", stored), 10, say=_quiet)
+        with benchmark._container(stored) as container:
+            assert any(name.startswith(f"{benchmark.FULL}/") for name in container.list_blob_names())
+
+
+def test_a_source_with_a_change_read_gets_one(mysql_config, pg_config):
+    result = benchmark.benchmark(("mysql", mysql_config), ("postgres", pg_config), 300, say=_quiet)
+
+    names = [r["name"] for r in result["runs"]]
+    assert names[3] == "Change read, first run"
+    assert names[6] == "Change read, 2% of the rows new or changed"
+    assert [result["runs"][i]["rows_read"] for i in (3, 6)] == [300, 6]
+    assert [(c["table"], c["target_rows"], c["matches"]) for c in result["checks"]] == [
+        (benchmark.FULL, 303, True),
+        (benchmark.INCREMENTAL, 303, True),
+        (benchmark.CHANGES, 303, True),
+    ]
+
+    without = benchmark.benchmark(("mysql", mysql_config), ("postgres", pg_config), 50, say=_quiet, changes=False)
+    assert len(without["runs"]) == 5
+    assert [c["table"] for c in without["checks"]] == [benchmark.FULL, benchmark.INCREMENTAL]
