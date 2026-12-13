@@ -734,7 +734,7 @@ class MySqlSource(BaseSource):
         server, start = self._begin_cdc(read)
         if start is None:
             start = self._log_end()
-            yield from self._text_batches(stream, columns, None)
+            yield from self._kept_awake(self._text_batches(stream, columns, None))
         held: list[Record] = []
         for record in self._changes_since(stream, database, table, read, start, server):
             held.append(record)
@@ -743,6 +743,20 @@ class MySqlSource(BaseSource):
                 held = []
         if held:
             yield held
+
+    def _kept_awake(self, batches: Iterator[Batch]) -> Iterator[Batch]:
+        # The first connection, which reads the log's end after these batches, waits while the
+        # batch connection reads them: pinged between batches a third of the way to the idle
+        # time the server closes a session after (wait_timeout), so a long snapshot keeps it.
+        with self._conn.cursor() as cur:
+            cur.execute("SELECT @@SESSION.wait_timeout")
+            every = int(cur.fetchone()[0]) / 3
+        last = time.monotonic()
+        for batch in batches:
+            if time.monotonic() - last >= every:
+                self._conn.ping(reconnect=False)
+                last = time.monotonic()
+            yield batch
 
     def _text_batches(self, stream: str, columns: list[str], read: IncrementalRead | None) -> Iterator[Batch]:
         # The rows _extract_query gives for this read, by the same query, each value as the

@@ -1,3 +1,4 @@
+import time as time_module
 import uuid
 from datetime import date, datetime, time, timezone
 from decimal import Decimal
@@ -5,7 +6,7 @@ from decimal import Decimal
 import pytest
 import sqlalchemy as sa
 
-from ferryman.connectors.base import ServerText
+from ferryman.connectors.base import ChangeRead, ServerText
 from ferryman.connectors.registry import ConnectorRegistry
 from ferryman.connectors.sources import mysql
 from ferryman.connectors.sources.mysql import MySqlSource, _Column, _highest
@@ -661,3 +662,25 @@ def test_changes_logged_while_the_snapshot_is_read_follow_its_batches_as_records
     assert landed == [(1, 7), (3, 0), (4, None)]
     again, ways = _run(session, pipeline)
     assert again.status == RunStatus.SUCCEEDED and _counts(again) == (0, 0, 0, 0), again.error_message
+
+
+def test_a_snapshot_longer_than_the_servers_idle_time_keeps_its_first_connection(mysql_config, monkeypatch):
+    # The first connection waits while the batch connection reads the rows, and reads the log's
+    # end after them: a server that closes a session idle for wait_timeout must not close it.
+    _my(mysql_config, ("CREATE TABLE slow (id int PRIMARY KEY, n int)",))
+    _my(mysql_config, ("INSERT INTO slow VALUES (1, 1), (2, 2), (3, 3), (4, 4)",))
+    monkeypatch.setattr(mysql, "_TEXT_FETCH_SIZE", 1)
+    monkeypatch.setattr(mysql, "_BATCH_BYTES", 1)
+    source = _source(mysql_config)
+    try:
+        with source._conn.cursor() as cur:
+            cur.execute("SET SESSION wait_timeout = 3")
+        read = ChangeRead(slot=f"dr_slot_{uuid.uuid4().hex}", key_columns=["id"])
+        counts = []
+        for batch in source.extract_snapshot("slow", ["id", "n"], read):
+            counts.append(batch.count)
+            time_module.sleep(1.5)
+        assert counts == [1, 1, 1, 1]
+        assert set(source.checkpoint()) == {"file", "pos", "server"}
+    finally:
+        source.close()
