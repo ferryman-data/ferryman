@@ -43,18 +43,19 @@ const NAV: NavItem[] = [
     end: false,
     needs: 'pipelines:view',
     section: 'Data',
-    // The glyph a pipeline has on a diagram's card (ActionIcons' PipelineIcon): something moved
-    // along to where it lands. Three bars read as a list, or a menu.
-    d: 'M3.5 12h13M12.5 7.5 17 12l-4.5 4.5M20.5 5.5v13',
+    // The glyph a pipeline has on a diagram's card (ActionIcons' PipelineIcon): something carried
+    // to the place it lands, a ring. An arrow into a bar read as "sign in", the mirror of Sign out.
+    d: 'M2.5 12h10M9 8l4 4-4 4M15.5 12a3 3 0 1 0 6 0 3 3 0 1 0-6 0',
   },
-  // Pipelines and SQL run in a set order (#213); after Pipelines, whose runs it starts.
+  // Pipelines and SQL run in a set order (#213); after Pipelines, whose runs it starts. Its icon
+  // is steps in that order, never boxes joined by a line, which is a diagram: Data flow's.
   {
     to: '/jobs',
     label: 'Jobs',
     end: false,
     needs: 'jobs:view',
     section: 'Data',
-    d: 'M3.5 5h7v4.5h-7zM13.5 14.5h7V19h-7zM7 9.5v4.5a2.5 2.5 0 0 0 2.5 2.5h4M11.5 14.5l2 2-2 2',
+    d: 'M4 6a1.5 1.5 0 1 0 3 0 1.5 1.5 0 1 0-3 0M4 12a1.5 1.5 0 1 0 3 0 1.5 1.5 0 1 0-3 0M4 18a1.5 1.5 0 1 0 3 0 1.5 1.5 0 1 0-3 0M5.5 7.5v3M5.5 13.5v3M10.5 6H20M10.5 12H20M10.5 18H20',
   },
   {
     to: '/connections',
@@ -62,7 +63,9 @@ const NAV: NavItem[] = [
     end: false,
     needs: 'connections:view',
     section: 'Data',
-    d: 'M9 12a3 3 0 1 0 6 0 3 3 0 1 0-6 0M2.5 12H9M15 12h6.5',
+    // The plug a connector without a glyph of its own shows (ConnectorIcon's `plug`): a
+    // connection is one drawing everywhere.
+    d: 'M9 3v4M15 3v4M7 7h10v4a5 5 0 0 1-10 0ZM12 16v5',
   },
   {
     to: '/runs',
@@ -73,23 +76,25 @@ const NAV: NavItem[] = [
     d: 'M12 7.5V12l3 2.5M20.5 12a8.5 8.5 0 1 1-17 0 8.5 8.5 0 0 1 17 0',
   },
   // The tables pipelines write (#449): read from the pipelines, and described through the
-  // connections, so for whoever may do both.
+  // connections, so for whoever may do both. Its icon is a table, never the cylinder, which is a
+  // database connection (ConnectorIcon's `database`).
   {
     to: '/catalog',
     label: 'Catalog',
     end: false,
     needs: { all: ['connections:use', 'pipelines:view'] },
     section: 'Data',
-    d: 'M4 6.5c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 6.5v11c0 1.7 3.6 3 8 3s8-1.3 8-3v-11M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3',
+    d: 'M3.5 5.5h17v13h-17zM3.5 10h17M9.5 10v8.5',
   },
   // Rows moved by each pipeline: pipelines:view implies runs:view, which the route also asks for.
+  // Its icon is one place feeding two, a lineage graph; two crossing curves read as "shuffle".
   {
     to: '/flow',
     label: 'Data flow',
     end: false,
     needs: 'pipelines:view',
     section: 'Monitoring',
-    d: 'M3.5 6.5H8c4.5 0 3.5 11 8 11h4.5M3.5 17.5H8c4.5 0 3.5-11 8-11h4.5',
+    d: 'M3 12a2 2 0 1 0 4 0 2 2 0 1 0-4 0M17 6a2 2 0 1 0 4 0 2 2 0 1 0-4 0M17 18a2 2 0 1 0 4 0 2 2 0 1 0-4 0M7 12c5 0 5-6 10-6M7 12c5 0 5 6 10 6',
   },
   {
     to: '/admin/alerts',
@@ -105,7 +110,8 @@ const NAV: NavItem[] = [
     end: false,
     needs: 'audit:view',
     section: 'Monitoring',
-    d: 'M6.5 3.5h8l3 3v14h-11zM9.5 11h5M9.5 14.5h5',
+    // A clipboard, a record that is kept; a page is a file a pipeline reads (FileIcon).
+    d: 'M9 3.5h6v3H9zM9 5H5.5v15.5h13V5H15M9 11.5h6M9 15.5h6',
   },
   // The scheduler and the workers themselves (#583): last under Monitoring, the page for when
   // the others look wrong.
@@ -198,6 +204,7 @@ const RAIL_QUERY = '(1024px <= width < 1280px)'
 const REDUCED_MOTION = '(prefers-reduced-motion: reduce)'
 
 const SIGN_OUT_ICON = 'M10 4.5H5.5v15H10M14 8l4 4-4 4M18 12H9'
+// A padlock: a password, as ActionIcons' LockIcon is for a reset.
 const PASSWORD_ICON = 'M8 11V8a4 4 0 1 1 8 0v3M5.5 11h13v9.5h-13zM12 15v2'
 
 export default function Layout() {

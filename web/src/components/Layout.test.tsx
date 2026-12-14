@@ -35,6 +35,12 @@ const labels = (permissions: string[]) => navItemsFor(permissions).map((n) => n.
 const ROLE = contract.roles
 
 describe('navItemsFor', () => {
+  it('gives no two links the same icon', () => {
+    const icons = navItemsFor(contract.roles.ADMIN).map((n) => n.d)
+    expect(icons.length).toBeGreaterThan(10)
+    expect(new Set(icons).size).toBe(icons.length)
+  })
+
   it('shows a section only to someone who may view it', () => {
     expect(labels(['pipelines:view'])).toEqual(['Overview', 'Pipelines', 'Data flow'])
     expect(labels(['connections:view'])).toEqual(['Overview', 'Connections'])
