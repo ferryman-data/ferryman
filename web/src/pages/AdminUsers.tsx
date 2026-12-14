@@ -1,4 +1,4 @@
-import { KeyIcon, PlusIcon } from '../components/ActionIcons'
+import { LockIcon, PlusIcon } from '../components/ActionIcons'
 import { useCallback, useEffect, useState } from 'react'
 import { api, type Role, type UserRow } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
@@ -273,7 +273,7 @@ export default function AdminUsers() {
                               aria-label={`Reset password for ${u.email}`}
                               onClick={() => openReset(u)}
                             >
-                              <KeyIcon />
+                              <LockIcon />
                             </button>
                           </Tooltip>
                         )}

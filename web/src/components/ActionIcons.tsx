@@ -74,10 +74,11 @@ export const RotateIcon = () => (
   </svg>
 )
 
-// A key, as in the API keys menu item: a password reset.
-export const KeyIcon = () => (
+// A padlock, as Change password has in the account menu (Layout's PASSWORD_ICON): a password
+// reset. Never a key, which is the API keys page.
+export const LockIcon = () => (
   <svg viewBox="0 0 24 24" aria-hidden="true">
-    <path d="M4 15a4 4 0 1 0 8 0 4 4 0 1 0-8 0M10.8 12.2 20 3M16.5 6.5 19 9M14 9l2 2" />
+    <path d="M8 11V8a4 4 0 1 1 8 0v3M5.5 11h13v9.5h-13zM12 15v2" />
   </svg>
 )
 
@@ -117,11 +118,11 @@ export const SearchIcon = () => (
   </svg>
 )
 
-// What a card on a diagram is (.flow-icon): a pipeline, something moved along to where it
-// lands, or a SQL step, a statement at its prompt.
+// What a card on a diagram is (.flow-icon): a pipeline, something carried to the place it
+// lands (the menu's Pipelines glyph, Layout's NAV), or a SQL step, a statement at its prompt.
 export const PipelineIcon = () => (
   <svg className="connector-icon" viewBox="0 0 24 24" aria-hidden="true">
-    <path d="M3.5 12h13M12.5 7.5 17 12l-4.5 4.5M20.5 5.5v13" />
+    <path d="M2.5 12h10M9 8l4 4-4 4M15.5 12a3 3 0 1 0 6 0 3 3 0 1 0-6 0" />
   </svg>
 )
 
