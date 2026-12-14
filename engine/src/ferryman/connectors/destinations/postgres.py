@@ -1661,36 +1661,37 @@ class PostgresDestination(BaseDestination):
                 if omitted
                 else sql.SQL("")
             )
-            inserted, updated = self._upsert_counted(
-                cur,
-                sql.SQL(
-                    "INSERT INTO {final} ({cols}) "
-                    "SELECT {values}, l.{ts}{lineage} FROM ({latest}) l {join} "
-                    "WHERE l._dr_operation IS DISTINCT FROM 'DELETE' AND NOT {unchanged} "
-                    "ON CONFLICT ({conflict}) {action}"
-                ).format(
-                    final=final_ident,
-                    cols=insert_cols,
-                    values=sql.SQL(", ").join(values),
-                    ts=ts_col,
-                    lineage=sql.SQL("").join(sql.SQL(", {}").format(value) for _, value, _ in lineage),
-                    latest=latest_values,
-                    join=join_final,
-                    # A change that leaves the row as the table has it (a replayed batch, an
-                    # update to a column not copied) writes nothing.
-                    unchanged=self._unchanged(
-                        cur,
-                        final_schema,
-                        final_table,
-                        final_ident,
-                        pk,
-                        dict(zip(data_cols, values)),
-                        live=soft,
-                    ),
-                    conflict=conflict,
-                    action=conflict_action,
+            # A change that leaves the row as the table has it (a replayed batch, an update to a
+            # column not copied) writes nothing.
+            rows = sql.SQL(
+                "INSERT INTO {final} ({cols}) "
+                "SELECT {values}, l.{ts}{lineage} FROM ({latest}) l {join} "
+                "WHERE l._dr_operation IS DISTINCT FROM 'DELETE' AND NOT {unchanged}"
+            ).format(
+                final=final_ident,
+                cols=insert_cols,
+                values=sql.SQL(", ").join(values),
+                ts=ts_col,
+                lineage=sql.SQL("").join(sql.SQL(", {}").format(value) for _, value, _ in lineage),
+                latest=latest_values,
+                join=join_final,
+                unchanged=self._unchanged(
+                    cur,
+                    final_schema,
+                    final_table,
+                    final_ident,
+                    pk,
+                    dict(zip(data_cols, values)),
+                    live=soft,
                 ),
             )
+            upsert = sql.SQL("{} ON CONFLICT ({}) {}").format(rows, conflict, conflict_action)
+            # A first snapshot, or one after a truncate, lands in a table with no rows: one row a
+            # key, inserted plainly as merge_to_final's first load is.
+            if self._takes_a_plain_insert(cur, final_schema, final_table):
+                inserted, updated = self._insert_into_empty(cur, rows, upsert)
+            else:
+                inserted, updated = self._upsert_counted(cur, upsert)
 
             if soft and truncated_at is not None:
                 # SOFT_DELETE's truncate: every live row no change after it touched. Marked after

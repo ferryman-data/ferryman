@@ -959,11 +959,46 @@ class AzureSqlSource(BaseSource):
             if len(rows) < self._page_size:
                 return
 
+    def _tracked_versions(self, cur, stream: str) -> tuple[int, int]:
+        # The database's change tracking version now, and the oldest the table's changes can
+        # still be read from.
+        schema_name, table = self._locate(stream)
+        cur.execute(
+            "SELECT CHANGE_TRACKING_CURRENT_VERSION(), CHANGE_TRACKING_MIN_VALID_VERSION(OBJECT_ID(?))",
+            f"{_qi(schema_name)}.{_qi(table)}",
+        )
+        current, min_valid = cur.fetchone()
+        if current is None or min_valid is None:
+            # Turned off since the run's pre-flight checked it.
+            raise PipelineConfigError(
+                "; ".join(self.cdc_prerequisite_problems(stream)) or f"change tracking is off for {schema_name}.{table}"
+            )
+        return current, min_valid
+
+    snapshot_by_batches = True
+
+    def extract_snapshot(self, stream: str, columns: list[str], read: ChangeRead) -> Iterator[Batch]:
+        yield from self._readable(stream, self._extract_snapshot(stream, columns))
+
+    def _extract_snapshot(self, stream: str, columns: list[str]) -> Iterator[Batch]:
+        # CHANGE_TRACKING with no version to read changes from: every row, as a full read's
+        # batches. The version comes first, as before _extract_changes' rows, so a change made
+        # during the read is read again next time.
+        self._version = None
+        self._full_snapshot = False
+        cur = self._cursor()
+        try:
+            current, _ = self._tracked_versions(cur, stream)
+        finally:
+            cur.close()
+        self._full_snapshot = True
+        yield from self._extract_batches(stream, columns, None)
+        self._version = current
+
     def _extract_changes(self, stream: str, state: ChangeRead) -> Iterator[Record]:
         # CHANGE_TRACKING: the rows changed since the checkpoint's version, or every row when it has
         # none or change tracking no longer holds what lies past it.
         schema_name, table = self._locate(stream)
-        name = f"{_qi(schema_name)}.{_qi(table)}"
         described = self._describe(schema_name, table)
         columns = _read_columns(described)
         key = self._primary_key(schema_name, table)
@@ -983,17 +1018,7 @@ class AzureSqlSource(BaseSource):
         try:
             cur.execute("SET TRANSACTION ISOLATION LEVEL SNAPSHOT")
             cur.execute("BEGIN TRANSACTION")
-            cur.execute(
-                "SELECT CHANGE_TRACKING_CURRENT_VERSION(), CHANGE_TRACKING_MIN_VALID_VERSION(OBJECT_ID(?))",
-                name,
-            )
-            current, min_valid = cur.fetchone()
-            if current is None or min_valid is None:
-                # Turned off since the run's pre-flight checked it.
-                raise PipelineConfigError(
-                    "; ".join(self.cdc_prerequisite_problems(stream))
-                    or f"change tracking is off for {schema_name}.{table}"
-                )
+            current, min_valid = self._tracked_versions(cur, stream)
             # A version past the current one is from before the database was restored from a backup:
             # what the destination holds can't be reconciled by changes.
             if isinstance(prior, int) and min_valid <= prior <= current:
