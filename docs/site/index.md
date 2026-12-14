@@ -1,18 +1,18 @@
 # Ferryman
 
-Ferryman copies tables between databases on a schedule. You describe a **pipeline** in a web UI. A pipeline copies one table from a *source* connection to a *destination* connection. It also sets how to read the table, how to write it, and when to run. Ferryman runs the pipeline, keeps the destination up to date, and shows you every run with its counts and its errors.
+Ferryman copies tables between databases on a schedule. You describe each copy as a **pipeline** in a web UI. A pipeline copies one table from a *source* connection to a *destination* connection, and sets how to read the table, how to write it, and when to run. Ferryman runs the pipeline, keeps the destination up to date, and shows you every run with its counts and its errors.
 
-- **Three ways to read a table.** You can copy the whole table, read incrementally past a cursor column, or read only its changes. Changes come from change data capture (CDC) on the Postgres write-ahead log or a Delta table's change data feed, or from SQL Server's change tracking.
+- **Three ways to read a table.** A pipeline can copy the whole table, read incrementally past a cursor column, or read only the table's changes. Changes come from change data capture (CDC) on the Postgres write-ahead log, from a Delta table's change data feed, or from SQL Server's change tracking.
 - **Safe to retry.** Delivery is at-least-once, and every write is idempotent on the table's primary key, so a retry never produces duplicate rows.
 - **No broker.** The job queue lives in the control-plane Postgres database, so you don't run Celery, Redis or a message broker.
 - **Monitored.** Runs update live in the UI. Failures and missed SLAs go to Slack or any webhook, and every process exports Prometheus metrics.
-- **One organization, with access control.** Built-in and custom roles control permissions, and teams control who can use which connections. There is an audit log, and API keys for automation. Ferryman stores connection passwords and webhook URLs encrypted (Fernet), and the API never returns them.
+- **One organization, with access control.** Built-in and custom roles control permissions, and teams control who can use which connections. There is an audit log, and there are API keys for automation. Ferryman stores connection passwords and webhook URLs encrypted (Fernet), and the API never returns them.
 
 ![The Overview page: record totals, run outcomes and the chart of runs in the window](./screenshots/overview.png)
 
 ## How it works
 
-Everything Ferryman knows lives in one Postgres database, the **control plane**. It holds your pipelines and connections, every run, the encrypted secrets, and the queue of runs waiting to start. The API, the scheduler and the workers never call one another. Each one reads and writes that database.
+Everything Ferryman knows lives in one Postgres database, the **control plane**. It holds your pipelines and connections, every run, the encrypted secrets, and the queue of runs waiting to start. The API, the scheduler and the workers never call one another. Each of them reads and writes that database.
 
 <figure class="diagram system">
 <svg viewBox="0 0 920 276" role="img" aria-labelledby="sys-title sys-desc">
@@ -75,7 +75,7 @@ Everything Ferryman knows lives in one Postgres database, the **control plane**.
 | `engine/` worker | Claims queued runs and executes them. It extracts, stages, then merges into the destination. | `ferryman-worker` |
 | Control-plane Postgres | Ferryman's own state and its job queue. | |
 
-A run goes through these steps. Each step is a status you see on the run in the web app:
+A run goes through the steps below. Each step is a status that you see on the run in the web app.
 
 <figure class="diagram journey">
 <svg viewBox="0 0 904 300" role="img" aria-labelledby="run-title run-desc">
@@ -131,26 +131,51 @@ A run goes through these steps. Each step is a status you see on the run in the 
 </svg>
 </figure>
 
-Ferryman first writes rows to a staging table. The destination table's data changes only in the final merge, although its structure is reconciled at the start of the run. Every write is keyed on the table's primary key, so a retried run never duplicates a row.
+### How a run writes and retries
 
-Each pipeline can set its own retries and their delays. If a worker stops mid-run, Ferryman notices its missing heartbeat, then reclaims the run and retries it.
+A run first writes its rows to a staging table. The destination table's data changes only in the final merge, although the table's structure is reconciled at the start of the run. Every write is keyed on the table's primary key, so a retried run never duplicates a row.
 
-A schedule is **Fixed interval** (every N, `FIXED_INTERVAL` in the API), **Freshness SLA** (keep the data no staler than a target, `SLA_DRIVEN`), **At set times** (times of day in a time zone, `TIME_OF_DAY`) or **Manual** (`MANUAL`). Ferryman has no cron expressions. The shortest interval, and the shortest minimum time between runs under a freshness SLA, is one minute (60 seconds in `schedule_config`): the API refuses a shorter one. A pipeline saved with a shorter one before that limit keeps its schedule until you next change it.
+Each pipeline can set its own retries and their delays. If a worker stops mid-run, Ferryman notices the missing heartbeat, reclaims the run and retries it.
 
-**At set times** runs a pipeline at up to 24 times of day, such as 02:00, after a nightly batch, or 07:00 on weekdays, before people open a report. You choose the times on a 24-hour clock, the days of the week (every day unless you choose), and the time zone they are read in. In `schedule_config` these are `times` (a list of `HH:MM`), `time_zone` (an IANA name such as `America/Chicago`, or `UTC`) and, for some days only, `days` (`mon` to `sun`).
+### Schedules
 
-- A new pipeline waits for its first set time. **Run now** runs it sooner.
-- A time that passes while the scheduler is down, the pipeline or its connection is paused, or the previous run is still going runs once, as soon as it can. Several missed times are one run, recorded with the first time it missed.
-- When you change the times, only times after the change run: adding 14:00 at 15:00 runs it tomorrow.
-- The times follow the zone's clock through daylight saving. A time the clocks skip in spring runs once, later by what the clocks moved, which is 24 hours after the day before's run. A time that happens twice in autumn runs once, the first time.
-- A pipeline that doesn't run at its time raises no alert of its own. A run that fails for good does, as on any schedule.
+A pipeline has one of four schedules. Ferryman has no cron expressions.
+
+| Schedule | In the API | When the pipeline runs |
+|---|---|---|
+| **Fixed interval** | `FIXED_INTERVAL` | Every N. |
+| **Freshness SLA** | `SLA_DRIVEN` | To keep the data no staler than a target. |
+| **At set times** | `TIME_OF_DAY` | At times of day in a time zone. |
+| **Manual** | `MANUAL` | Not on a schedule. |
+
+The shortest interval is one minute (60 seconds in `schedule_config`), and so is the shortest minimum time between runs under a freshness SLA. The API refuses a shorter value. A pipeline that was saved with a shorter value before that limit keeps its schedule until you next change the schedule.
+
+### At set times
+
+**At set times** runs a pipeline at up to 24 times of day. For example, a pipeline can run at 02:00, after a nightly batch, or at 07:00 on weekdays, before people open a report.
+
+You choose three things:
+
+| Choice | In `schedule_config` | Values |
+|---|---|---|
+| The times, on a 24-hour clock | `times` | A list of `HH:MM`. |
+| The time zone the times are read in | `time_zone` | An IANA name such as `America/Chicago`, or `UTC`. |
+| The days of the week | `days` | `mon` to `sun`. Leave it out to run every day, which is the default. |
+
+The schedule behaves as follows:
+
+- **First run.** A new pipeline waits for its first set time. **Run now** runs it sooner.
+- **Missed times.** A set time can pass while the scheduler is down, while the pipeline or its connection is paused, or while the previous run is still going. The pipeline then runs once, as soon as it can. If several set times were missed, they become one run, recorded with the first time that was missed.
+- **Changed times.** When you change the times, only times after the change run. If you add 14:00 at 15:00, the pipeline first runs at 14:00 tomorrow.
+- **Daylight saving.** The times follow the zone's clock through daylight saving. If the clocks skip a set time in spring, the pipeline runs once, later by the amount the clocks moved, which is 24 hours after the previous day's run. If a set time happens twice in autumn, the pipeline runs once, the first time.
+- **Alerts.** A pipeline that doesn't run at its set time raises no alert of its own. A run that fails for good raises an alert, as on any schedule.
 
 ## License
 
-Ferryman is licensed under the [Apache License 2.0 with the Commons Clause](https://github.com/ferryman-data/ferryman/blob/master/LICENSE). Its source is public and it is free to use, but the Commons Clause makes it source-available, not open source as the Open Source Initiative defines it.
+Ferryman is licensed under the [Apache License 2.0 with the Commons Clause](https://github.com/ferryman-data/ferryman/blob/master/LICENSE). Its source is public and it is free to use. However, the Commons Clause makes it source-available, not open source as the Open Source Initiative defines it.
 
-- **You may** use, copy, change and run Ferryman at no cost, for yourself or inside a business of any size, on production data included.
-- **You may** charge for consulting on Ferryman, such as installing, configuring or integrating it for someone: the license file adds that permission to the standard clause.
-- **You may not** sell it: charge for a product or service whose value comes entirely or substantially from Ferryman itself, whether the charge is for the software or for hosting it for others.
+- **You may** use, copy, change and run Ferryman at no cost, for yourself or inside a business of any size, including on production data.
+- **You may** charge for consulting on Ferryman, such as installing, configuring or integrating it for someone. The license file adds that permission to the standard clause.
+- **You may not** sell it. Selling means charging for a product or service whose value comes entirely or substantially from Ferryman itself, whether the charge is for the software or for hosting it for others.
 
 This is a summary. The license file is what holds.

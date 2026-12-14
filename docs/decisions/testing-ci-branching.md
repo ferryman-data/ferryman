@@ -745,3 +745,13 @@ Issue #106, from the 2026-10-27 audit.
 - **The fix** is one line in `src/test/setup.ts`, which removes `matchMedia` before any test runs. `vi.unstubAllGlobals` then puts back its absence, as before. No product code changed: the `typeof window.matchMedia !== 'function'` guards are what the "can't be asked" tests cover.
 - **Rejected:** stubbing a `matchMedia` that matches nothing in each of the nine tests, which leaves every later test to find the same surprise; and taking jsdom's answers as the default, which would make the rail and the light theme what an unstubbed test renders, with no layout behind either.
 - **Checked here:** the SPA's lint, format check, whole test run and build on the pull request's lock. The engine's part (hypothesis) passed in #649's own CI run.
+
+## The guide's prose rewritten, and a rule for it (2026-12-13)
+
+- **Asked for:** the owner read the guide and found it mechanical: wording clumped, sentences that seemed to run.
+- **Measured first, which changed the diagnosis.** Sentences were short (a median of 10 to 16 words on every page, at most 8% over 30). The trouble was the phrasing and the packing: noun phrases built from relative clauses ("every pipeline the change moves", "by how they stand now"), facts set side by side with no "because" or "if", pronouns reaching back three sentences, colons for connectives, and long blocks. `using.md` had 9 paragraphs over 100 words (one of 227) and 32 bullets over 60; `connectors.md` 25 such bullets and 7 table cells over 60 words; `operations.md` was one bulleted list with no heading.
+- **Rewritten:** all thirteen pages of `docs/site/` but the changelog. A full pass on `using.md`, `connectors.md`, `operations.md`, `index.md`, `limits.md` and `files.md`; only the passages that broke the rule on the other seven. Facts were kept one for one, and every heading that existed keeps its text, so no link changed. Headings and tables were added: `operations.md` has 18 headings, `using.md` 54 where it had 19.
+- **After:** no paragraph over 100 words on any page (the longest is 85), bullets over 60 words down from 88 to 21, table cells over 60 words from 18 to 6.
+- **Checked:** a script compared each page's headings, links, code literals, numbers, code blocks and figures with the page before; `npm run build` in `docs/site` passes, anchors included. The facts were not audited against the code again, beyond the sentences whose meaning had to be settled there.
+- **Not touched:** these decision records, which keep what was written, and `docs/superpowers/specs/`, dated designs nobody reads as a guide.
+- **The rule** is one line under "The guide" in `CLAUDE.md`. The guide had none for its prose, and its voice had followed these records' compressed one.

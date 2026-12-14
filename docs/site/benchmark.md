@@ -1,6 +1,6 @@
 # Benchmark
 
-How fast Ferryman copies a table, and whether what lands is what the source holds. One script in the repository makes a fixed table, copies it through Ferryman, times each run, and then compares every row and every value in the destination with the source. You can run it yourself, on containers it starts or on servers of your own.
+This page shows how fast Ferryman copies a table, and whether the destination ends up holding what the source holds. One script in the repository makes a fixed table, copies it through Ferryman, times each run, and then compares every row and every value in the destination with the source. You can run it yourself, on containers it starts or on servers of your own.
 
 The numbers on this page come from that script. They say how one machine did, so read them next to [the machine](#the-machine-and-versions) they were measured on.
 
@@ -109,7 +109,11 @@ A change read's first run reads the whole table, as a full load does, and its ro
 
 ## The machine and versions
 
-The table of 1,000,000 rows was measured on 2026-12-13 at commit `5d969d4`, and the change reads the same day at commit `5bf5092`, with Python 3.12.3, one benchmark after another on one machine. The table of 10,000,000 rows was measured on 2026-12-05 at commit `e7e385b`, and its two rows with SQL Server on 2026-12-10, on machines of the same kind.
+The table of 1,000,000 rows was measured on 2026-12-13 at commit `5d969d4`, and the change reads on the same day at commit `5bf5092`. Both used Python 3.12.3, with one benchmark after another on one machine.
+
+The table of 10,000,000 rows was measured on 2026-12-05 at commit `e7e385b`. Its two rows with SQL Server were measured on 2026-12-10, on machines of the same kind.
+
+The machine and the software:
 
 - One virtual machine: 4 cores of an Intel Xeon at 2.3 GHz, 16 GB of memory, Linux 6.18.
 - The script, the source server and the destination server all ran on that machine and shared its cores and its disk. Each server ran in a Docker container with its image's default settings, and nothing tuned: only what a change read needs was turned on.
@@ -138,7 +142,7 @@ uv run python scripts/benchmark.py --source postgres --destination postgres --ro
 
 `--source` is `postgres`, `sqlserver`, `mysql` or `parquet` (a folder of Parquet files in Azure Blob Storage), and `--destination` is `postgres`, `sqlserver` or `delta` (a Delta table in Azure Blob Storage). `--rows` defaults to one million. `--no-change-read` leaves the two change reads out. `--output results.json` also writes everything it measured to a file: every run's times and counts, the check's counts, the machine and the servers' versions.
 
-The script starts a container for each side (Azurite for files and Delta tables), makes the table, runs the loads, compares, prints its results and removes the containers. On the machine above, one million rows from PostgreSQL to PostgreSQL took about two minutes in all and ten million about eighteen. Ten million rows need several gigabytes of free disk: the source table and two copies of it.
+The script starts a container for each side (Azurite for files and Delta tables), makes the table, runs the loads, compares, prints its results and removes the containers. On the machine above, one million rows from PostgreSQL to PostgreSQL took about two minutes in all and ten million about eighteen. Ten million rows need several gigabytes of free disk, for the source table and two copies of it.
 
 ### On servers of your own
 
@@ -155,7 +159,11 @@ Each file holds the settings its connection takes in Ferryman, the ones [Connect
 { "host": "db.example.com", "port": 5432, "dbname": "analytics", "user": "ferryman", "password": "…", "sslmode": "require" }
 ```
 
-The script works only in a namespace of its own on each side: the schema `ferryman_bench_src` on the source (on MySQL, a database of that name) and the schema `ferryman_bench_dst` on the destination. It makes them where they are missing, and each time it runs it drops its own four tables there (`orders`, `orders_full`, `orders_incremental` and `orders_changes`), and nothing that depends on them: a view of yours over one of them stops the script. It stops before it runs anything if either namespace holds any other table, and touches nothing else. The user needs the right to create them. Don't point it at a server where those names hold something of yours.
+The script works only in a namespace of its own on each side: the schema `ferryman_bench_src` on the source (on MySQL, a database of that name) and the schema `ferryman_bench_dst` on the destination. It creates a namespace that is missing, so the user needs the right to create them.
+
+Each time the script runs, it drops its own four tables there (`orders`, `orders_full`, `orders_incremental` and `orders_changes`). It drops nothing that depends on them, so a view of yours over one of them stops the script. If either namespace holds any other table, the script stops before it runs anything. It touches nothing else.
+
+Don't point it at a server where those names hold something of yours.
 
 For Parquet files or a Delta table, the file holds a Blob Storage connection's settings, with a SAS token that can read, write, list and delete:
 
@@ -163,6 +171,6 @@ For Parquet files or a Delta table, the file holds a Blob Storage connection's s
 { "account": "mystorageaccount", "container": "ferryman-bench", "sas_token": "…" }
 ```
 
-A container has no namespaces, so the script needs a container of its own. It stops before it runs anything if the container holds any file outside its four folders (`orders/`, `orders_full/`, `orders_incremental/` and `orders_changes/`), and each time it runs it deletes the files in those four.
+A container has no namespaces, so the script needs a container of its own. Each time it runs, it deletes the files in its four folders (`orders/`, `orders_full/`, `orders_incremental/` and `orders_changes/`). If the container holds any file outside those folders, the script stops before it runs anything.
 
-A change read needs its source set up for it, which the script does only in its own containers. On a server of yours, do what [Connectors](./connectors.md) lists for SQL Server's change tracking or MySQL's binary log first, or pass `--no-change-read`.
+A change read needs its source set up for it, and the script does that only in its own containers. On a server of yours, first do what [Connectors](./connectors.md) lists for SQL Server's change tracking or MySQL's binary log, or pass `--no-change-read`.

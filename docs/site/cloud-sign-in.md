@@ -105,8 +105,8 @@ Every cloud sign-in needs:
 
 Without a credential, a connection signs in with a SAS token. The token needs Read and List, on the
 account or one container. To write, it also needs Add, Create and Write, and Delete to drop a table
-with its pipeline. To read only, a connection needs neither a credential nor a token for a
-container whose public access level is Container.
+with its pipeline. A connection that only reads a container whose public access level is Container
+needs neither a credential nor a token.
 
 ## Amazon S3
 
@@ -121,7 +121,7 @@ container whose public access level is Container.
    Bucket is optional. Choose **Sign in with: Cloud credential** and the credential. The keys sign
    requests only to `s3.<region>.amazonaws.com`.
 
-S3 takes no token: every request is signed with the credential's key, or the role's. Without a
+S3 takes no token. Every request is signed with the credential's key, or the role's. Without a
 credential, a connection signs in with an access key of its own, or with nothing for a bucket that
 allows anonymous reads.
 
