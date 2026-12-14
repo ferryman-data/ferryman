@@ -101,9 +101,10 @@ export function DataLossByTable({
   )
 }
 
-// On a pipeline's page: what the latest run found that nobody accepted, and a way to accept it,
-// for whoever may edit the pipeline. That run stopped before it wrote; accepting records who and
-// when, and the next run writes.
+// On a pipeline's page: what a run found that nobody accepted, and a way to accept it, for
+// whoever may edit the pipeline. Runs stop on it before they write; accepting records who and
+// when, and the next run writes. It never says the latest run stopped: one from before runs
+// stopped recorded its loss and succeeded.
 export function DataLossNotice({ pipeline, onChanged }: { pipeline: Pipeline; onChanged: () => void }) {
   const can = useCanOn(pipeline)
   const toast = useToast()
@@ -127,7 +128,7 @@ export function DataLossNotice({ pipeline, onChanged }: { pipeline: Pipeline; on
   return (
     <Notice
       tone="warn"
-      title={`The latest run stopped: ${columnsText(losses.length)} would lose data at the destination`}
+      title={`${columnsText(losses.length)} would lose data at the destination`}
       action={
         can('pipelines:update') && (
           <button type="button" className="btn-ghost" disabled={busy} onClick={() => void accept()}>

@@ -721,6 +721,44 @@ class MySqlSource(BaseSource):
         return self._text_conn
 
     def extract_batches(self, stream: str, columns: list[str], read: IncrementalRead | None = None) -> Iterator[Batch]:
+        self._canceled.clear()
+        yield from self._text_batches(stream, columns, read)
+
+    snapshot_by_batches = True
+
+    def extract_snapshot(self, stream: str, columns: list[str], read: ChangeRead) -> Iterator[Batch | list[Record]]:
+        # CDC with no place in the binary log: the place first, as _extract_cdc takes it, then
+        # every row as a full read's batches, then the changes logged meanwhile, as records.
+        self._canceled.clear()
+        database, table = self._locate(stream)
+        server, start = self._begin_cdc(read)
+        if start is None:
+            start = self._log_end()
+            yield from self._kept_awake(self._text_batches(stream, columns, None))
+        held: list[Record] = []
+        for record in self._changes_since(stream, database, table, read, start, server):
+            held.append(record)
+            if len(held) >= _FETCH_SIZE:
+                yield held
+                held = []
+        if held:
+            yield held
+
+    def _kept_awake(self, batches: Iterator[Batch]) -> Iterator[Batch]:
+        # The first connection, which reads the log's end after these batches, waits while the
+        # batch connection reads them: pinged between batches a third of the way to the idle
+        # time the server closes a session after (wait_timeout), so a long snapshot keeps it.
+        with self._conn.cursor() as cur:
+            cur.execute("SELECT @@SESSION.wait_timeout")
+            every = int(cur.fetchone()[0]) / 3
+        last = time.monotonic()
+        for batch in batches:
+            if time.monotonic() - last >= every:
+                self._conn.ping(reconnect=False)
+                last = time.monotonic()
+            yield batch
+
+    def _text_batches(self, stream: str, columns: list[str], read: IncrementalRead | None) -> Iterator[Batch]:
         # The rows _extract_query gives for this read, by the same query, each value as the
         # server's own text of it, gathered into string columns as it arrives: bytes as their hex,
         # every other column as it is. An incremental read's highest cursor value is read from
@@ -730,7 +768,6 @@ class MySqlSource(BaseSource):
         import pymysql.converters
         import pymysql.cursors
 
-        self._canceled.clear()
         self._highest = None
         database, table = self._locate(stream)
         described = {c.name: c for c in self._describe(database, table)}
@@ -927,14 +964,17 @@ class MySqlSource(BaseSource):
             return None
         return file, pos
 
-    def _extract_cdc(self, stream: str, state: ChangeRead) -> Iterator[Record]:
-        import pymysql
-
-        database, table = self._locate(stream)
+    def _begin_cdc(self, state: ChangeRead) -> tuple[str, tuple[str, int] | None]:
+        # The server read, and the place its log is replayed from: None for every row first.
         self._position = None
         server = self._server()
         start = self._replays_from(state.checkpoint or {}, server)
         self._full_snapshot = start is None
+        return server, start
+
+    def _extract_cdc(self, stream: str, state: ChangeRead) -> Iterator[Record]:
+        database, table = self._locate(stream)
+        server, start = self._begin_cdc(state)
         if start is None:
             # The place is read before the rows: what changes while they are read is in the log
             # past it, and replaying a change the snapshot already holds is harmless on the key.
@@ -942,6 +982,14 @@ class MySqlSource(BaseSource):
             columns = self._read_columns(database, table)
             # Tagged INSERT so apply_changes upserts the rows already there.
             yield from self._rows(stream, columns, self._select(database, table, columns), [], Operation.INSERT)
+        yield from self._changes_since(stream, database, table, state, start, server)
+
+    def _changes_since(
+        self, stream: str, database: str, table: str, state: ChangeRead, start: tuple[str, int], server: str
+    ) -> Iterator[Record]:
+        # The table's changes from `start` to the log's end as it is now, then the place reached.
+        import pymysql
+
         end = self._log_end()
         reached = start
         if _position(*end) > _position(*start):

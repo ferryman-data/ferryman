@@ -21,8 +21,8 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-// The system's setting, as the browser answers `(prefers-color-scheme: light)`; jsdom has no
-// matchMedia at all.
+// The system's setting, as the browser answers `(prefers-color-scheme: light)`; the tests have
+// no matchMedia at all (`test/setup.ts`).
 function systemAsks(theme: 'light' | 'dark') {
   vi.stubGlobal('matchMedia', (query: string) => ({
     matches: query === '(prefers-color-scheme: light)' && theme === 'light',

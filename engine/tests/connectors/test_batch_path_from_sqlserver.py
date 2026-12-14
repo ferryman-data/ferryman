@@ -3,8 +3,9 @@ from datetime import datetime, timezone
 
 import psycopg2
 import pytest
+import sqlalchemy as sa
 
-from ferryman.connectors.base import ExactDatetime
+from ferryman.connectors.base import ChangeRead, ExactDatetime
 from ferryman.connectors.destinations.azure_sql import AzureSqlDestination
 from ferryman.connectors.destinations.postgres import PostgresDestination
 from ferryman.connectors.registry import ConnectorRegistry
@@ -12,6 +13,7 @@ from ferryman.connectors.sources.azure_sql import AzureSqlSource, _as_text, _hig
 from ferryman.db.models.connection import Connection
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.enums import DeleteStrategy, PipelineStatus, ReadStrategy, RunStatus, ScheduleType, WriteMode
+from ferryman.errors import PipelineConfigError
 from ferryman.worker.executor import RunExecutor
 from tests.connectors.test_azure_sql_destination import _connect as _connect_mssql
 from tests.made import accept_found_loss, claimed_run
@@ -216,10 +218,14 @@ def _pipeline(session, tenant, places, into: str, way: str, stream: str, page_si
         destination_config_id=destination.id,
         stream=stream,
         primary_key_columns=["id"],
-        delete_strategy=DeleteStrategy.IGNORE,
         schedule_type=ScheduleType.MANUAL,
         status=PipelineStatus.ACTIVE,
-        **{"read_strategy": ReadStrategy.FULL_LOAD, "write_mode": WriteMode.MERGE, **more},
+        **{
+            "read_strategy": ReadStrategy.FULL_LOAD,
+            "write_mode": WriteMode.MERGE,
+            "delete_strategy": DeleteStrategy.IGNORE,
+            **more,
+        },
     )
     session.add(pipeline)
     session.flush()
@@ -632,5 +638,106 @@ def test_no_page_is_asked_for_after_a_cancel(places, monkeypatch):
         source.close()
         source.connect({**mssql_config, "schema": made["src"], "page_size": 4})
         assert sum(batch.count for batch in source.extract_batches("things", ["id", "name"])) == 25
+    finally:
+        source.close()
+
+
+@pytest.fixture
+def tracked(pg_config, mssql_config):
+    # tempdb can't be change-tracked: a database of its own, as test_source_contract.py's.
+    _ms(mssql_config, "IF DB_ID('dr_batches') IS NULL CREATE DATABASE dr_batches")
+    config = {**mssql_config, "database": "dr_batches"}
+    _ms(
+        config,
+        "IF CHANGE_TRACKING_CURRENT_VERSION() IS NULL ALTER DATABASE dr_batches "
+        "SET CHANGE_TRACKING = ON (CHANGE_RETENTION = 2 DAYS, AUTO_CLEANUP = ON)",
+    )
+    _ms(config, "ALTER DATABASE dr_batches SET ALLOW_SNAPSHOT_ISOLATION ON")
+    tag = uuid.uuid4().hex[:10]
+    made = {"src": f"src_{tag}", "by_records": f"by_records_{tag}", "by_batches": f"by_batches_{tag}"}
+    for schema in made.values():
+        _ms(config, f"CREATE SCHEMA {schema}")
+    for way in ("by_records", "by_batches"):
+        _pg(pg_config, f"CREATE SCHEMA {made[way]}")
+    return pg_config, config, made
+
+
+_FOLLOWED = {"read_strategy": ReadStrategy.CHANGE_TRACKING, "delete_strategy": DeleteStrategy.HARD_DELETE}
+
+
+def _counts(run) -> tuple:
+    return run.records_written, run.records_inserted, run.records_updated, run.records_deleted
+
+
+@pytest.mark.parametrize("into", ["postgres", "azuresql"])
+def test_a_change_reads_first_run_goes_by_batches_and_lands_as_its_records_land(session, tenant, tracked, into):
+    # A change read with no version reads every row: by batches, into the rows its records
+    # make, with the version its records save. The changes after it are records either way.
+    _, config, made = tracked
+    rows = _make_table(tracked, "things", _TYPES)
+    table = f"{made['src']}.[things]"
+    _ms(config, f"ALTER TABLE {table} ENABLE CHANGE_TRACKING")
+    by_records = _pipeline(session, tenant, tracked, into, "by_records", "things", **_FOLLOWED)
+    by_batches = _pipeline(session, tenant, tracked, into, "by_batches", "things", **_FOLLOWED)
+
+    first_records, ways = _run(session, by_records, RecordsOnly)
+    assert ways == {"records"} and first_records.status == RunStatus.SUCCEEDED, first_records.error_message
+    first_batches, ways = _run(session, by_batches)
+    assert first_batches.status == RunStatus.SUCCEEDED, first_batches.error_message
+    assert ways == {"batches"}
+    assert _counts(first_batches) == _counts(first_records) == (rows, rows, 0, 0)
+    assert first_batches.checkpoint_data == first_records.checkpoint_data
+    assert isinstance(first_batches.checkpoint_data["version"], int)
+    assert _differing(tracked, into, "things", ["id", *_TYPES]) == []
+
+    _ms(config, f"UPDATE {table} SET whole = 7 WHERE id = 1")
+    _ms(config, f"DELETE FROM {table} WHERE id = 2")
+    _ms(config, f"INSERT INTO {table} (id, whole) VALUES ({rows + 1}, 8)")
+    next_records, ways = _run(session, by_records, RecordsOnly)
+    assert ways == {"records"} and next_records.status == RunStatus.SUCCEEDED, next_records.error_message
+    next_batches, ways = _run(session, by_batches)
+    assert next_batches.status == RunStatus.SUCCEEDED, next_batches.error_message
+    assert ways == {"records"}
+    assert _counts(next_batches) == _counts(next_records) == (2, 1, 1, 1)
+    assert next_batches.checkpoint_data == next_records.checkpoint_data
+    assert _differing(tracked, into, "things", ["id", *_TYPES]) == []
+
+
+@pytest.mark.parametrize("into", ["postgres", "azuresql"])
+def test_a_change_reads_restart_by_batches_matches_the_rows_its_records_loaded(session, tenant, tracked, into):
+    # A restart reads every row again and removes the rows the source no longer has: rows a
+    # change read's records loaded are the same rows to its batches, which write nothing more.
+    _, config, made = tracked
+    rows = _make_table(tracked, "things", _TYPES)
+    table = f"{made['src']}.[things]"
+    _ms(config, f"ALTER TABLE {table} ENABLE CHANGE_TRACKING")
+    pipeline = _pipeline(session, tenant, tracked, into, "by_batches", "things", **_FOLLOWED)
+    first, ways = _run(session, pipeline, RecordsOnly)
+    assert ways == {"records"} and first.status == RunStatus.SUCCEEDED, first.error_message
+
+    _ms(config, f"DELETE FROM {table} WHERE id = 2")
+    session.execute(
+        sa.update(Pipeline)
+        .where(Pipeline.id == pipeline.id)
+        .values(restart_from={"from": "start"}, restart_id=uuid.uuid4())
+    )
+    session.commit()
+    session.refresh(pipeline)
+    again, ways = _run(session, pipeline)
+
+    assert again.status == RunStatus.SUCCEEDED, again.error_message
+    assert ways == {"batches"}
+    assert (first.records_written, _counts(again)) == (rows, (0, 0, 0, 1))
+
+
+def test_change_tracking_turned_off_is_refused_before_a_snapshot_by_batches(tracked):
+    _, config, made = tracked
+    _make_table(tracked, "things", {"whole": _TYPES["whole"]})
+    source = AzureSqlSource()
+    source.connect({**config, "schema": made["src"]})
+    try:
+        with pytest.raises(PipelineConfigError, match="change tracking"):
+            list(source.extract_snapshot("things", ["id", "whole"], ChangeRead(slot="s", key_columns=["id"])))
+        assert source.checkpoint() is None and not source.extracted_full_snapshot()
     finally:
         source.close()

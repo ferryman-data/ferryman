@@ -3234,6 +3234,72 @@ def test_a_disabled_or_row_level_update_trigger_leaves_a_first_load_a_plain_inse
     assert dict(_rows(pg_config, "SELECT id, name FROM users")) == {1: "Alice"}
 
 
+def test_a_change_read_s_first_snapshot_inserts_plainly_and_counts_every_row(pg_config):
+    dest = _prepared_dest(
+        pg_config,
+        [
+            _rec(1, "Alice", operation=Operation.INSERT),
+            _rec(2, "Bob", operation=Operation.INSERT),
+            _rec(1, "Alicia", operation=Operation.UPDATE),
+            _rec(3, "Cara", operation=Operation.INSERT),
+            _rec(3, None, operation=Operation.DELETE),
+        ],
+    )
+    sent = []
+    real = dest._upsert_counted
+    dest._upsert_counted = lambda cur, upsert: sent.append(upsert) or real(cur, upsert)
+    try:
+        result = dest.apply_changes(STAGING, "users", PK, DeleteStrategy.HARD_DELETE, full_snapshot=True)
+    finally:
+        dest.close()
+
+    # One row a key, its last change, and none for the key whose last change was a delete,
+    # with no upsert sent: the table had no rows.
+    assert sent == []
+    assert (result.records_inserted, result.records_updated) == (2, 0)
+    assert dict(_rows(pg_config, "SELECT id, name FROM users")) == {1: "Alicia", 2: "Bob"}
+
+
+def test_changes_onto_rows_are_still_an_upsert(pg_config):
+    dest = _prepared_dest(pg_config, [_rec(1, "Alice", operation=Operation.INSERT)])
+    dest.apply_changes(STAGING, "users", PK, DeleteStrategy.HARD_DELETE, full_snapshot=True)
+    dest.prepare_staging_table(STAGING, "users", SCHEMA, PK)
+    dest.write_staging(
+        STAGING, iter([_rec(1, "Alicia", operation=Operation.UPDATE), _rec(2, "Bob", operation=Operation.INSERT)])
+    )
+    sent = []
+    real = dest._upsert_counted
+    dest._upsert_counted = lambda cur, upsert: sent.append(upsert) or real(cur, upsert)
+    try:
+        result = dest.apply_changes(STAGING, "users", PK, DeleteStrategy.HARD_DELETE)
+    finally:
+        dest.close()
+
+    assert len(sent) == 1
+    assert (result.records_inserted, result.records_updated) == (1, 1)
+    assert dict(_rows(pg_config, "SELECT id, name FROM users")) == {1: "Alicia", 2: "Bob"}
+
+
+def test_a_row_another_writer_adds_to_an_empty_table_sends_a_snapshot_to_the_upsert(pg_config):
+    dest = _prepared_dest(
+        pg_config, [_rec(1, "Alice", operation=Operation.INSERT), _rec(2, "Bob", operation=Operation.INSERT)]
+    )
+    real = dest._insert_into_empty
+
+    def with_theirs(cur, insert, upsert):
+        _exec(pg_config, "INSERT INTO users (id, name) VALUES (1, 'theirs')")
+        return real(cur, insert, upsert)
+
+    dest._insert_into_empty = with_theirs
+    try:
+        result = dest.apply_changes(STAGING, "users", PK, DeleteStrategy.IGNORE, full_snapshot=True)
+    finally:
+        dest.close()
+
+    assert dict(_rows(pg_config, "SELECT id, name FROM users")) == {1: "Alice", 2: "Bob"}
+    assert (result.records_inserted, result.records_updated) == (1, 1)
+
+
 @pytest.mark.parametrize("mode, landed", [(WriteMode.MERGE, "Alice"), (WriteMode.APPEND, "theirs")])
 def test_a_row_another_writer_adds_to_an_empty_table_sends_the_load_to_the_upsert(pg_config, mode, landed):
     # The table read empty, and a row for a staged key is there by the time the insert reaches

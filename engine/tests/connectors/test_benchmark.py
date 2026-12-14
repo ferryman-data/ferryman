@@ -121,3 +121,84 @@ def test_a_namespace_holding_anything_else_stops_it_before_a_run(pg_config):
         cur.execute("SELECT to_regclass(%s)", (f"{benchmark.SOURCE_NAMESPACE}.{benchmark.TABLE}",))
         assert cur.fetchone()[0] is not None  # an earlier benchmark's table is still there
     conn.close()
+
+
+def test_files_into_a_delta_table_are_timed_and_found(tmp_path):
+    # A folder of Parquet files and a Delta table, on the emulator the script starts itself.
+    with benchmark.server("parquet") as stored:
+        result = benchmark.benchmark(("parquet", stored), ("delta", stored), 300, say=_quiet)
+
+        assert [r["name"] for r in result["runs"]][3:] == [
+            "Incremental, 1% of the rows new",
+            "Full load, 1% of the rows new",
+        ]
+        assert [r["rows_read"] for r in result["runs"]] == [300, 300, 300, 3, 303]
+        assert [(c["table"], c["source_rows"], c["target_rows"], c["matches"]) for c in result["checks"]] == [
+            (benchmark.FULL, 303, 303, True),
+            (benchmark.INCREMENTAL, 303, 303, True),
+        ]
+
+        # Anything else in the container stops the next one before it deletes a file.
+        with benchmark._container(stored) as container:
+            container.upload_blob("someone/elses.parquet", b"x")
+        with pytest.raises(SystemExit, match="someone/elses.parquet"):
+            benchmark.benchmark(("parquet", stored), ("delta", stored), 10, say=_quiet)
+        with benchmark._container(stored) as container:
+            assert any(name.startswith(f"{benchmark.FULL}/") for name in container.list_blob_names())
+
+
+def test_a_file_whose_rows_all_lack_a_value_keeps_its_columns_type():
+    # Two rows, so the file of new rows is row 3 alone, which has no discount: the column is
+    # still a float there, and the incremental run that reads it finds the folder's columns.
+    with benchmark.server("parquet") as stored:
+        result = benchmark.benchmark(("parquet", stored), ("delta", stored), 2, say=_quiet)
+
+    assert benchmark.row(3)[benchmark.NAMES.index("discount")] is None
+    assert [r["rows_read"] for r in result["runs"]] == [2, 2, 2, 1, 3]
+    assert all(c["matches"] for c in result["checks"])
+
+
+def test_only_the_emulators_account_is_sent_to_the_emulator(mocker):
+    # A real account on the other side of a benchmark keeps its endpoint check, its pool and
+    # its sign-in: only the emulator's own account is redirected.
+    from ferryman.connectors import object_store
+    from ferryman.connectors.destinations import azure_blob as blob_destination
+    from ferryman.connectors.destinations.azure_blob import AzureBlobDestination
+
+    checked = mocker.patch.object(blob_destination, "check_endpoint", return_value="checked for real")
+    mocker.patch.object(object_store, "proxied", return_value=True)
+    mocker.patch.object(object_store, "pinned_pool", return_value="a real pool")
+    theirs = "someoneelses.blob.core.windows.net"
+    with benchmark.server("delta") as stored:
+        ours = f"{stored['account']}.blob.core.windows.net"
+        assert blob_destination.check_endpoint(theirs, 443, destination=True) == "checked for real"
+        checked.assert_called_once_with(theirs, 443, destination=True)
+        assert blob_destination.check_endpoint(ours, 443, destination=True).address == "192.0.2.10"
+        assert (object_store.proxied(theirs), object_store.proxied(ours)) == (True, False)
+        assert object_store.pinned_pool(theirs, "203.0.113.5") == "a real pool"
+        assert object_store.pinned_pool(ours, "192.0.2.10").scheme == "http"
+
+        real = AzureBlobDestination()
+        real._account, real._sas, real._container = "someoneelses", "sv=1&sig=x", "held"
+        emulated = AzureBlobDestination()
+        emulated._account, emulated._sas, emulated._container = stored["account"], "sv=1&sig=x", "held"
+        assert real._location("orders")[1]["azure_storage_endpoint"] == "https://someoneelses.blob.core.windows.net"
+        assert emulated._location("orders")[1]["azure_storage_endpoint"].startswith("http://")
+
+
+def test_a_source_with_a_change_read_gets_one(mysql_config, pg_config):
+    result = benchmark.benchmark(("mysql", mysql_config), ("postgres", pg_config), 300, say=_quiet)
+
+    names = [r["name"] for r in result["runs"]]
+    assert names[3] == "Change read, first run"
+    assert names[6] == "Change read, 2% of the rows new or changed"
+    assert [result["runs"][i]["rows_read"] for i in (3, 6)] == [300, 6]
+    assert [(c["table"], c["target_rows"], c["matches"]) for c in result["checks"]] == [
+        (benchmark.FULL, 303, True),
+        (benchmark.INCREMENTAL, 303, True),
+        (benchmark.CHANGES, 303, True),
+    ]
+
+    without = benchmark.benchmark(("mysql", mysql_config), ("postgres", pg_config), 50, say=_quiet, changes=False)
+    assert len(without["runs"]) == 5
+    assert [c["table"] for c in without["checks"]] == [benchmark.FULL, benchmark.INCREMENTAL]

@@ -143,11 +143,16 @@ def _by_batches(source, destination, read: Read | None, seen: SeenKeys | None, s
     # Whether a run's rows go over as batches of the source's own text (records.Batch) rather
     # than as records: a full read or an incremental one that reads to its end, of a source that
     # hands its text over, into a destination that reads that text, with no key to check on the
-    # way, and only when every column lands from that text as it lands from a record.
+    # way, and only when every column lands from that text as it lands from a record. A change
+    # read only when it has no place to read changes from, so that it reads every row, and its
+    # source hands that snapshot over (snapshot_by_batches).
     text = source.batch_text
     if not isinstance(text, str) or text not in destination.reads_text or seen is not None:
         return False
-    if read is not None and not (isinstance(read, IncrementalRead) and not read.row_limit):
+    if isinstance(read, ChangeRead):
+        if read.checkpoint or read.lsn or read.parts or not source.snapshot_by_batches:
+            return False
+    elif read is not None and not (isinstance(read, IncrementalRead) and not read.row_limit):
         return False
     if isinstance(read, IncrementalRead) and read.parts and not source.parts_by_batches:
         return False
@@ -740,10 +745,15 @@ class RunExecutor:
         # A read handed over as batches of the source's own text (_by_batches): how many rows.
         # The claim and a stop are looked at once a batch, which a source that reads this way
         # hands over as fast as its server writes rows. Rows the source has no text for come
-        # among the batches as records, and are staged as records are.
+        # among the batches as records, and are staged as records are: the changes a change
+        # read's source reads after its snapshot too.
         rows = 0
-        read = work.read if isinstance(work.read, IncrementalRead) else None
-        for batch in work.source.extract_batches(pipeline.stream, list(work.columns), read):
+        source, columns = work.source, list(work.columns)
+        if isinstance(work.read, ChangeRead):
+            batches = source.extract_snapshot(pipeline.stream, columns, work.read)
+        else:
+            batches = source.extract_batches(pipeline.stream, columns, work.read)
+        for batch in batches:
             if work.heartbeat is not None and work.heartbeat.lost:
                 raise ClaimLost(work.run_id)
             self._stop_if_shutting_down()
