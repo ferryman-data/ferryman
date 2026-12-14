@@ -1,5 +1,43 @@
 # Changelog
 
+## [0.67.0](https://github.com/ferryman-data/ferryman/compare/v0.66.0...v0.67.0) (2026-12-14)
+
+
+### ⚠ BREAKING CHANGES
+
+* a pipeline that copies a column the destination holds less of (a SQL Server time of seven digits into PostgreSQL or Blob Storage, a numeric of no declared precision into SQL Server, Blob Storage or Snowflake) and whose loss nobody has accepted ends CONFIG_ERROR on its next run. Accept the data loss on the pipeline's page, or stop copying the column, and run it again.
+* migration 0062 adds the `secret_stores` table. Run the migrations when upgrading.
+
+### Features
+
+* a run stops on data loss nobody accepted ([f608b1c](https://github.com/ferryman-data/ferryman/commit/f608b1c99bc0c9af3a737fb3b9e223ec89c47109))
+* read a connection's secret from a secret store (Azure Key Vault) ([867e030](https://github.com/ferryman-data/ferryman/commit/867e030f36e6358ca1d9c5c368a9b6c7ee598798))
+* the edit form asks before a change makes a column lose data ([972dc58](https://github.com/ferryman-data/ferryman/commit/972dc5872a8e7d2ec80cd3ae3be4f09ab237b668))
+
+
+### Bug fixes
+
+* a run takes no lock on its pipeline before the table is prepared ([85e4a9a](https://github.com/ferryman-data/ferryman/commit/85e4a9a1bee789b1dd5f8516b146a99482426443))
+* a stopped run keeps its schema changes, holds no lock while the table is prepared, and an editor can pre-flight ([8e72d1b](https://github.com/ferryman-data/ferryman/commit/8e72d1b153e3cc4c5af0aa72aeb6f05823e8c3b3))
+* **web:** a pipeline's data-loss notice no longer says its latest run stopped ([a91f6f8](https://github.com/ferryman-data/ferryman/commit/a91f6f8d336c9d39c6964c900658a5b4eabe030a))
+* **web:** keep the Organization name's required mark on the label's line ([aa10ac0](https://github.com/ferryman-data/ferryman/commit/aa10ac0c48a461ca625e831df64fa1d32f9b720b))
+
+
+### Performance
+
+* a change read's first run takes its snapshot by batches ([5bf5092](https://github.com/ferryman-data/ferryman/commit/5bf5092419fd6dbf00b120b9fd9f63afa1b51bec))
+* **postgres:** a change read's first snapshot is inserted plainly into an empty table ([84d9440](https://github.com/ferryman-data/ferryman/commit/84d9440764e3c8eeff352b8d823613a641e5b081))
+* read a folder's Parquet files by batches ([6ef75c7](https://github.com/ferryman-data/ferryman/commit/6ef75c716bc22e2421863c3ae485fb3a3b413f73))
+* read MySQL and MariaDB by batches ([38e5133](https://github.com/ferryman-data/ferryman/commit/38e5133608a5a5ffbed5cb6e0d4cf6bb93ea6407))
+* stage binary columns into SQL Server by batches ([1cdf31c](https://github.com/ferryman-data/ferryman/commit/1cdf31c78c53b1fbf737a11a040747a5b1971cfd))
+* stage PostgreSQL's batches into a Delta table ([e035afc](https://github.com/ferryman-data/ferryman/commit/e035afc90b4f9ab618abb965d554cb93c9d881a0))
+* stage SQL Server's and MySQL's batches into a Delta table ([ce447fb](https://github.com/ferryman-data/ferryman/commit/ce447fb020264d2b29e3a74c48a31b8026df42ba))
+
+
+### Design
+
+* **web:** a date filter opens the app's calendar ([8441841](https://github.com/ferryman-data/ferryman/commit/8441841496cbaa04e4404dde73dc9c7c4f00d179))
+
 ## [0.66.0](https://github.com/ferryman-data/ferryman/compare/v0.65.0...v0.66.0) (2026-12-11)
 
 
