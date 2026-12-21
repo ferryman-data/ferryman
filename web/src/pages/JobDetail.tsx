@@ -266,9 +266,9 @@ function JobPage({ id }: { id: string | undefined }) {
         </dl>
       </div>
 
-      <h2 className="label">Runs</h2>
       <div className="list-card">
         <div className="table-filters">
+          <h2 className="card-title">Runs</h2>
           <div className="list-actions">
             <RefreshButton what="runs" onRefresh={refresh} />
           </div>

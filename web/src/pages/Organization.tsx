@@ -73,7 +73,6 @@ function OrganizationName() {
 
   return (
     <>
-      <h2 className="label">Organization name</h2>
       <form
         className="card form"
         noValidate
@@ -82,6 +81,7 @@ function OrganizationName() {
           if (!busy && name.trim() && !unchanged) void save()
         }}
       >
+        <h2 className="card-title">Organization name</h2>
         {error && <ErrorText>{error}</ErrorText>}
         <label>
           <span>
@@ -180,15 +180,11 @@ function CloudCredentials() {
   const status = listStatus(credentials, errors.credentials ?? null)
   return (
     <>
-      <h2 className="label">Cloud credentials</h2>
-      <p className="muted small">
-        Sign-ins to Azure and AWS that connections can use instead of a database password. Their secrets are
-        stored encrypted and never shown again.
-      </p>
       {errors.credentials && <ErrorText>{errors.credentials}</ErrorText>}
       {errors.teams && <ErrorText>{errors.teams}</ErrorText>}
       <div className="list-card">
         <div className="table-filters">
+          <h2 className="card-title">Cloud credentials</h2>
           <div className="list-actions">
             <RefreshButton what="cloud credentials" onRefresh={load} />
             {can('cloud_credentials:create') && (
@@ -199,6 +195,10 @@ function CloudCredentials() {
             )}
           </div>
         </div>
+        <p className="list-help">
+          Sign-ins to Azure and AWS that connections can use instead of a database password. Their secrets are
+          stored encrypted and never shown again.
+        </p>
         <div className="table-scroll">
           <table className="grid">
             <thead>
@@ -373,15 +373,11 @@ function SecretStores() {
   const status = listStatus(stores, errors.stores ?? null)
   return (
     <>
-      <h2 className="label">Secret stores</h2>
-      <p className="muted small">
-        Key vaults that connections can read a password from, by its name, each time they connect. Ferryman
-        never writes to a store and never keeps what it reads.
-      </p>
       {errors.stores && <ErrorText>{errors.stores}</ErrorText>}
       {errors.teams && <ErrorText>{errors.teams}</ErrorText>}
       <div className="list-card">
         <div className="table-filters">
+          <h2 className="card-title">Secret stores</h2>
           <div className="list-actions">
             <RefreshButton what="secret stores" onRefresh={load} />
             {can('secret_stores:create') && (
@@ -392,6 +388,10 @@ function SecretStores() {
             )}
           </div>
         </div>
+        <p className="list-help">
+          Key vaults that connections can read a password from, by its name, each time they connect. Ferryman
+          never writes to a store and never keeps what it reads.
+        </p>
         <div className="table-scroll">
           <table className="grid">
             <thead>

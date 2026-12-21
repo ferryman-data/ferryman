@@ -370,6 +370,43 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
   // With one run, "0 of the last run failed" only repeats the last run's status beside it.
   const showTally = recent !== null && (recent.length > 1 || (!pipeline.last_run && recent.length > 0))
 
+  // The part under the card, in its three views: what each card's toolbar starts and ends with.
+  const viewTitle = (
+    <h2 className="card-title">
+      {view === 'runs' ? (
+        'Run history'
+      ) : view === 'schema' ? (
+        'Schema history'
+      ) : (chartRuns === null && errors.charts) || chartRuns?.length === 0 ? (
+        'Charts'
+      ) : chartRuns === null ? (
+        <>
+          <span className="visually-hidden">Loading charts…</span>
+          <span className="skeleton sk-word" />
+        </>
+      ) : chartRuns.length === 1 ? (
+        'Last successful run'
+      ) : (
+        `Last ${chartRuns.length} successful runs`
+      )}
+    </h2>
+  )
+  const viewChoice = (
+    <div className="pager-filter">
+      <span>View</span>
+      <Segmented
+        name="pipeline-view"
+        ariaLabel="View"
+        value={view}
+        options={[
+          { value: 'runs', label: 'Runs' },
+          { value: 'charts', label: 'Charts' },
+          { value: 'schema', label: 'Schema' },
+        ]}
+        onChange={(v) => url.set({ view: v === 'runs' ? null : v, run: null, page: null })}
+      />
+    </div>
+  )
   return (
     <div>
       <div className="page-head">
@@ -698,44 +735,13 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
         )}
       </div>
 
-      {/* One part, two views: the heading says which is shown. The charts hold their place until
-          their runs answer, as the skeleton page shows them; nothing is held after a failed load. */}
-      <div className="job-view">
-        <h2 className="label">
-          {view === 'runs' ? (
-            'Run history'
-          ) : view === 'schema' ? (
-            'Schema history'
-          ) : (chartRuns === null && errors.charts) || chartRuns?.length === 0 ? (
-            'Charts'
-          ) : chartRuns === null ? (
-            <>
-              <span className="visually-hidden">Loading charts…</span>
-              <span className="skeleton sk-word" />
-            </>
-          ) : chartRuns.length === 1 ? (
-            'Last successful run'
-          ) : (
-            `Last ${chartRuns.length} successful runs`
-          )}
-        </h2>
-        <div className="pager-filter">
-          <span>View</span>
-          <Segmented
-            name="pipeline-view"
-            ariaLabel="View"
-            value={view}
-            options={[
-              { value: 'runs', label: 'Runs' },
-              { value: 'charts', label: 'Charts' },
-              { value: 'schema', label: 'Schema' },
-            ]}
-            onChange={(v) => url.set({ view: v === 'runs' ? null : v, run: null, page: null })}
-          />
-        </div>
-      </div>
+      {/* One part, three views, each a card whose toolbar starts with the heading that says which is
+          shown and ends with the choice of view. The charts hold their place until their runs
+          answer, as the skeleton page shows them; nothing is held after a failed load. */}
       {view === 'schema' ? (
         <SchemaHistory
+          title={viewTitle}
+          tools={viewChoice}
           pipelineId={id ?? ''}
           createdAt={pipeline?.created_at ?? null}
           page={page}
@@ -746,18 +752,26 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
           onRun={(run) => url.set({ view: null, run, page: null, status: null, from: null, to: null })}
         />
       ) : view === 'charts' ? (
-        chartRuns === null ? (
-          !errors.charts && <ChartsSkeleton />
-        ) : chartRuns.length > 0 ? (
-          <Suspense fallback={<ChartsSkeleton />}>
-            <RunCharts runs={chartRuns} history={history ?? chartRuns} />
-          </Suspense>
-        ) : (
-          <p className="muted">No successful run yet: the charts draw successful runs only.</p>
-        )
+        <div className="list-card">
+          <div className="table-filters">
+            {viewTitle}
+            <div className="list-actions">{viewChoice}</div>
+          </div>
+          {chartRuns === null ? (
+            !errors.charts && <ChartsSkeleton />
+          ) : chartRuns.length > 0 ? (
+            <Suspense fallback={<ChartsSkeleton />}>
+              <RunCharts runs={chartRuns} history={history ?? chartRuns} />
+            </Suspense>
+          ) : (
+            <p className="list-help">No successful run yet: the charts draw successful runs only.</p>
+          )}
+        </div>
       ) : (
         <div className="list-card">
           <RunFilters
+            title={viewTitle}
+            tools={viewChoice}
             status={status}
             onStatus={(v) => url.set({ status: v, page: null })}
             from={from}

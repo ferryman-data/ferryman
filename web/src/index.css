@@ -1947,6 +1947,15 @@ table.grid td.last-run {
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
 }
+/* A card's title, inside it: a chart's above its plot, a list's first in its toolbar. Never a
+   heading on the page's background above the card, where the backdrop shows through its words. */
+.card-title {
+  margin: 0;
+  font-size: var(--fs-md);
+  line-height: var(--lh-md);
+  font-weight: var(--fw-semibold);
+  color: var(--text);
+}
 /* A card inside a card is not a second pane of glass. */
 .card .card,
 .list-card .card,
@@ -2909,7 +2918,7 @@ td.reason > .schema-changes {
   display: inline-block;
   vertical-align: middle;
 }
-/* Section heading inside a page ("Recent runs", "Run history"). */
+/* A heading that stands on the page itself. A card's own title is .card-title, inside it. */
 .label {
   font-size: var(--fs-sm);
   line-height: var(--lh-sm);
@@ -3766,9 +3775,11 @@ table.grid td.reason {
 }
 /* Actions pinned to the right edge of a row, at every width: whenever a table is wider than
    its box (a phone, a tablet, a long value) the row pans under them instead of carrying them
-   off-screen. The fade is the cell's own background, so panned text slides under it rather
-   than being cut at a hard edge (it covered half a tag before), and over the row's own
-   background it is invisible. */
+   off-screen. Only then is the cell filled: a fade into the tray's solid stand-in, so panned text
+   slides under it rather than being cut at a hard edge (it covered half a tag before). On a
+   table that fits, the cell is its row's own background: filled there, it was a patch a shade
+   off the tray behind every row's buttons. Whether a table pans is its frame's scroll state
+   (.table-scroll); a browser that can't ask keeps the fade on every table. */
 table.grid th.actions-cell,
 table.grid td.actions-cell {
   position: sticky;
@@ -3776,13 +3787,25 @@ table.grid td.actions-cell {
   text-align: right;
   padding-left: var(--space-4);
 }
-table.grid td.actions-cell {
-  background: linear-gradient(to right, transparent, var(--field-solid) var(--space-4));
+@container scroll-state(scrollable: x) {
+  table.grid td.actions-cell {
+    background: linear-gradient(to right, transparent, var(--field-solid) var(--space-4));
+  }
+  table.grid > tbody > tr:hover > td.actions-cell {
+    background:
+      linear-gradient(to right, transparent, var(--highlight) var(--space-4)),
+      linear-gradient(to right, transparent, var(--field-solid) var(--space-4));
+  }
 }
-table.grid > tbody > tr:hover > td.actions-cell {
-  background:
-    linear-gradient(to right, transparent, var(--highlight) var(--space-4)),
-    linear-gradient(to right, transparent, var(--field-solid) var(--space-4));
+@supports not (container-type: scroll-state) {
+  table.grid td.actions-cell {
+    background: linear-gradient(to right, transparent, var(--field-solid) var(--space-4));
+  }
+  table.grid > tbody > tr:hover > td.actions-cell {
+    background:
+      linear-gradient(to right, transparent, var(--highlight) var(--space-4)),
+      linear-gradient(to right, transparent, var(--field-solid) var(--space-4));
+  }
 }
 
 /* A wide table pans inside its own box, not the whole content pane (UX-17). The wrapper
@@ -3797,6 +3820,12 @@ table.grid > tbody > tr:hover > td.actions-cell {
   background: var(--field-bg);
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-in);
+}
+/* Where the browser can say whether the frame pans, it does: the actions cell asks. */
+@supports (container-type: scroll-state) {
+  .table-scroll {
+    container-type: inline-size scroll-state;
+  }
 }
 .table-scroll > table.grid {
   overflow: visible;
@@ -4219,18 +4248,22 @@ td.empty .empty-action {
   flex-direction: column;
   gap: var(--space-4);
 }
+/* A pipeline's charts stand in its one card, under its title: each a part of that card, parted
+   by space, never a pane with an edge of its own. */
+.list-card > .share-card,
+.list-card > .chart-grid {
+  margin: var(--space-4) var(--space-5) var(--space-6);
+}
+.list-card .chart-card {
+  padding: 0;
+  border: 0;
+}
 .chart-head {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
   gap: var(--space-2) var(--space-4);
-}
-.chart-title {
-  margin: 0;
-  font-size: var(--fs-md);
-  line-height: var(--lh-md);
-  font-weight: var(--fw-semibold);
 }
 .chart-legend {
   display: flex;
@@ -4354,17 +4387,6 @@ td.empty .empty-action {
   font-size: var(--fs-sm);
   line-height: var(--lh-sm);
   color: var(--muted);
-}
-.chart-table summary {
-  cursor: pointer;
-  width: max-content;
-  font-size: var(--fs-sm);
-  line-height: var(--lh-sm);
-  font-weight: var(--fw-medium);
-  color: var(--muted);
-}
-.chart-table[open] summary {
-  margin-bottom: var(--space-3);
 }
 .chart-tooltip {
   min-width: 160px;
@@ -5187,6 +5209,10 @@ td.empty .empty-action {
   .list-card:not(.catalog-tree, .catalog-pane) > :is(.list-head, .list-help) {
     padding-left: 0;
     padding-right: 0;
+  }
+  .list-card > :is(.share-card, .chart-grid) {
+    margin-left: 0;
+    margin-right: 0;
   }
   /* A label column of 140px left a dialog's values about 150px at 375, and an email broke
      mid-word: each row stacks, its label above its value. The details card stacks already. */
@@ -6011,7 +6037,7 @@ tr.leaving .row-open > .row-detail {
   line-height: var(--lh-sm);
 }
 .label > .skeleton,
-.chart-title > .skeleton,
+.card-title > .skeleton,
 .sk-line > .skeleton {
   display: inline-block;
   vertical-align: middle;
@@ -6171,7 +6197,7 @@ tr.leaving .row-open > .row-detail {
 .share-run {
   animation: uncover-run var(--dur-chart) ease-in-out;
 }
-/* "View as table" and an error's details open smoothly where the browser can grow a box to its
+/* An error's details open smoothly where the browser can grow a box to its
    content's height. */
 details {
   interpolate-size: allow-keywords;

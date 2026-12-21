@@ -4,25 +4,15 @@ import Breadcrumb from './Breadcrumb'
 import RunsTable from './RunsTable'
 
 // The share card and the chart cards before their runs have answered (and while the charts' code loads): each
-// holds its title, legend, plot and "View as table" line at the size the loaded card has, so the
-// page doesn't grow under the reader. With `heading`, the section's heading is a bar too, for
-// when the count it names isn't known yet.
-export function ChartsSkeleton({ heading = false }: { heading?: boolean }) {
+// holds its title, legend and plot at the size the loaded card has, so the page doesn't grow under
+// the reader. The words are said here, once: the card's title above is the loaded one, or a bar.
+export function ChartsSkeleton() {
   return (
     <>
-      {/* The words are always there: in the heading's bar, or, where the heading is the loaded
-          one (the charts' code is still arriving), on their own. */}
-      {heading ? (
-        <h2 className="label">
-          <span className="visually-hidden">Loading charts…</span>
-          <span className="skeleton sk-word" />
-        </h2>
-      ) : (
-        <span className="visually-hidden">Loading charts…</span>
-      )}
+      <span className="visually-hidden">Loading charts…</span>
       {/* The share card: its title, bar and legend. */}
       <section className="card chart-card share-card">
-        <div className="chart-title">
+        <div className="card-title">
           <span className="skeleton sk-word" />
         </div>
         <span className="skeleton sk-share" />
@@ -33,10 +23,10 @@ export function ChartsSkeleton({ heading = false }: { heading?: boolean }) {
       <div className="chart-grid">
         {[0, 1, 2].map((i) => (
           <section key={i} className="card chart-card">
-            {/* Each bar sits in a line as tall as the one it stands for (the title's 24px, the
-                legend's and the summary's 16px), so the card is the loaded card's height. */}
+            {/* Each bar sits in a line as tall as the one it stands for (the title's 20px, the
+                legend's 16px), so the card is the loaded card's height. */}
             <div className="chart-head">
-              <div className="chart-title">
+              <div className="card-title">
                 <span className="skeleton sk-word" />
               </div>
               <div className="sk-line">
@@ -44,9 +34,6 @@ export function ChartsSkeleton({ heading = false }: { heading?: boolean }) {
               </div>
             </div>
             <span className="skeleton sk-plot" />
-            <div className="sk-line">
-              <span className="skeleton sk-word" />
-            </div>
           </section>
         ))}
       </div>
@@ -108,14 +95,19 @@ export default function PipelineDetailSkeleton() {
         </div>
       </div>
       {/* The view the address asks for, as the page will show it. */}
-      {view === 'charts' ? (
-        <ChartsSkeleton heading />
-      ) : (
-        <>
-          <h2 className="label">Run history</h2>
-          <RunsTable runs={null} />
-        </>
-      )}
+      <div className="list-card">
+        <div className="table-filters">
+          {/* The charts' title names a count not known yet: a bar, its words said by the skeleton. */}
+          {view === 'charts' ? (
+            <div className="card-title">
+              <span className="skeleton sk-word" />
+            </div>
+          ) : (
+            <h2 className="card-title">Run history</h2>
+          )}
+        </div>
+        {view === 'charts' ? <ChartsSkeleton /> : <RunsTable runs={null} />}
+      </div>
     </div>
   )
 }

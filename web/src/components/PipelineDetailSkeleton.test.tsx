@@ -7,15 +7,15 @@ describe('ChartsSkeleton', () => {
     const { container } = render(<ChartsSkeleton />)
     expect(container.querySelectorAll('.share-card')).toHaveLength(1)
     expect(container.querySelectorAll('.chart-grid .chart-card')).toHaveLength(3)
-    // Without its own heading (the loaded one stands above it) the words stand alone: this is
-    // the fallback while the charts' code arrives, and a reader would otherwise hear nothing.
-    expect(screen.getByText('Loading charts…')).toBeInTheDocument()
+    // The card's title stands above it (the loaded one, or a bar): the words are said here, once,
+    // or a reader would hear nothing while the charts' code arrives.
+    expect(screen.getAllByText('Loading charts…')).toHaveLength(1)
     expect(screen.queryByRole('heading')).toBeNull()
   })
 
-  it('heads itself with a bar, named by the same words, when the count is not known yet', () => {
-    render(<ChartsSkeleton heading />)
-    expect(screen.getByRole('heading', { level: 2, name: 'Loading charts…' })).toBeInTheDocument()
-    expect(screen.getAllByText('Loading charts…')).toHaveLength(1)
+  it('holds no line for a table: a chart card ends at its plot', () => {
+    const { container } = render(<ChartsSkeleton />)
+    for (const card of container.querySelectorAll('.chart-grid .chart-card'))
+      expect(card.lastElementChild).toHaveClass('sk-plot')
   })
 })

@@ -231,9 +231,9 @@ export default function Alerts() {
 
       {error && <ErrorText>{error}</ErrorText>}
 
-      <h2 className="label">Channels</h2>
       <div className="list-card">
         <div className="table-filters">
+          <h2 className="card-title">Channels</h2>
           <div className="list-actions">
             <RefreshButton what="alert channels" onRefresh={loadChannels} />
             {can('alerts:create') && (
@@ -350,9 +350,9 @@ export default function Alerts() {
         </div>
       </div>
 
-      <h2 className="label">Sent alerts</h2>
       <div className="list-card">
         <div className="table-filters">
+          <h2 className="card-title">Sent alerts</h2>
           <div className="pager-filter">
             <span>Status</span>
             <Select
