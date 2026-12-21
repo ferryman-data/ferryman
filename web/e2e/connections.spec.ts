@@ -55,6 +55,17 @@ for (const [width, sideBySide] of [
     await signIn(page)
     await page.goto('/connections/new')
     await page.getByRole('button', { name: /PostgreSQL/ }).click()
+    // Measured once the page has arrived: while it rises into place every box in it is moving,
+    // and two boxes on one row, read one after the other, differ by what it rose in between.
+    // Only what ends is waited for: a spinner or a pulse never does.
+    await page.getByRole('main').evaluate((el) =>
+      Promise.all(
+        el
+          .getAnimations({ subtree: true })
+          .filter((a) => a.effect?.getComputedTiming().endTime !== Infinity)
+          .map((a) => a.finished),
+      ),
+    )
     const host = (await page.getByRole('textbox', { name: 'Host' }).boundingBox())!
     const port = (await page.getByRole('spinbutton', { name: 'Port' }).boundingBox())!
     const database = (await page.getByRole('textbox', { name: 'Database' }).boundingBox())!
