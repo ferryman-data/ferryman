@@ -36,7 +36,7 @@
   /* Control heights: every button, input and select is one of these. */
   --h-xs: 20px;
   --h-sm: 24px;
-  --h-md: 28px;
+  --h-md: 30px;
   --h-lg: 32px;
   /* The sticky top bar of the drawer layout; scroll-padding-top is measured from it. */
   --topbar-h: 48px;
@@ -63,35 +63,39 @@
   --cap-grow: max(0px, (100cqi - 1440px) / 4);
   /* The one gap between buttons in a group (form actions, row actions, pager, dialogs). */
   --gap-actions: var(--space-3);
-  /* One material: the page, a card and the sidebar are nearly the same fill (--surface is
-     1.05:1 on --bg), and a card is told from the page by its pair of shadows (--shadow-sm), not
-     by its fill or an outline. Lifted off near-black: a shadow has to be darker than the page
-     to show. */
-  --bg: #1a1f27;
-  --surface: #1d232c;
-  --surface-2: #242b36;
-  --surface-3: #2c3542;
+  /* Soft glass (docs/decisions/design-system.md, 2026-12-21), in five levels: the background behind
+     everything (--env-*); panes of frosted glass, which are the sidebar, cards and the top bar
+     (--glass-*); satin controls raised on the glass (--satin, --shadow-xs); wells where something
+     is typed or held (--field-bg, --shadow-in); and what floats over the page (--float-*). The
+     fills here are the solid ones: a button's base, a tooltip, and what a pane falls back to. */
+  --bg: #101722;
+  --surface: #253246;
+  --surface-2: rgba(255, 255, 255, 0.06);
+  --surface-3: #2b3a51;
   /* A segmented control's chosen segment (components/Segmented), raised off its track. */
-  --segment-on: #2a323e;
-  --border: #2a323d;
-  --border-strong: #3d4858;
-  /* The edge of a surface that stands on the page or floats over it: a rim that catches light,
-     not an outline. The shadows are what show where it is. */
-  --border-container: #2b333f;
-  /* A text field's or a Select's outline, which is what shows where the control is: at least
-     3:1 on every surface (WCAG 1.4.11), the lowest 3.59:1 on --surface-3. */
-  --border-control: #7f8b9e;
-  --hairline: rgba(255, 255, 255, 0.05);
+  --segment-on: #2c3b52;
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.2);
+  /* The edge of a solid surface that stands on the page: a rim that catches light, not an
+     outline. A pane of glass has its own (--glass-edge). */
+  --border-container: rgba(255, 255, 255, 0.1);
+  /* A text field's or a Select's outline, and an unticked box's, which is what shows where the
+     control is: at least 3:1 (WCAG 1.4.11) on the solid stand-in of every surface, the lowest
+     3.73:1 on --surface-3. */
+  --border-control: #8394ae;
+  --hairline: rgba(255, 255, 255, 0.06);
 
-  /* Text: on --bg, --surface, --surface-2, --field-bg and --highlight, --text is at least
-     12.60:1, --text-2 8.24:1 and --muted 6.43:1. */
-  --text: #f3f4f6;
-  --text-2: #c2c8d1;
-  --muted: #aab1bd;
+  /* Text, against the solid stand-ins of what it sits on (--bg, --surface, --glass-solid,
+     --field-solid, --chip-base): --text at least 11.70:1, --text-2 8.54:1 and --muted 7.00:1.
+     Glass lets the background through, so the real check is on pixels: every text on every page
+     against what is drawn behind it (docs/decisions/design-system.md). */
+  --text: #edf4ff;
+  --text-2: #c6d3e6;
+  --muted: #b0c0d6;
 
   /* Chart series: 1-4 the row counts (blue, green, yellow, magenta), 5-7 the run timing
-     (orange, aqua, violet), so no color means two things on one page. Each at least 4.79:1 on
-     --surface and on the tray a chart sits in (--field-bg). Never text colors. */
+     (orange, aqua, violet), so no color means two things on one page. Marks, never text colors:
+     each at least 3.93:1 on the stand-ins of a card and of the tray a chart sits in. */
   --chart-1: #5a94dc;
   --chart-2: #4f9d6c;
   --chart-3: #c9973a;
@@ -100,21 +104,21 @@
   --chart-6: #3fae93;
   --chart-7: #9388e0;
 
-  /* The accent, a blue: the ink of a link, a main action's words, the Key tag and the brand's
-     arc (at least 6.48:1 on the surfaces text sits on). */
-  --accent: #8fb0ff;
-  --accent-contrast: #0a0b0d;
-  --accent-soft: rgba(143, 176, 255, 0.14);
-  --accent-line: rgba(143, 176, 255, 0.32);
-  /* The accent as a mark (a switch's knob, a tick, a radio's dot, the focus ring): 3:1 is its
-     bar, not 4.5:1. And the soft light it throws on the well around it, and around a main
-     action's words. */
-  --accent-mark: #8fb0ff;
-  --accent-glow: rgba(120, 160, 255, 0.5);
-  --accent-text-glow: 0 0 14px rgba(120, 160, 255, 0.32);
+  /* The accent, a blue: the ink of a link, the Key tag and the brand's arc, and the name of what
+     is chosen (at least 6.61:1 on the stand-ins). */
+  --accent: #8bbcff;
+  --accent-contrast: #08111f;
+  --accent-soft: rgba(83, 148, 255, 0.18);
+  --accent-line: rgba(83, 148, 255, 0.4);
+  /* The accent as a mark and as a fill (a switch that is on, a ticked box, a radio, the focus
+     ring; a main action's fill is --neu-convex): 3:1 is its bar, not 4.5:1 (4.34:1). And the soft
+     light it throws around a ticked box and into the sign-in page's tray. */
+  --accent-mark: #5394ff;
+  --accent-glow: rgba(83, 148, 255, 0.45);
+  --accent-text-glow: none;
   /* A well's fill: where something is typed or chosen, a table's tray, the page's link in the
-     menu. A step below the card, as a card is a step above the page. */
-  --field-bg: #161a21;
+     menu. It darkens the glass it is pressed into. */
+  --field-bg: rgba(6, 11, 20, 0.42);
   /* The sidebar is a card on the page. */
   --sidebar-bg: var(--surface);
   --sidebar-edge: var(--border-container);
@@ -125,57 +129,66 @@
   --brand-ink: var(--text);
   --brand-arc: var(--accent);
   --brand-water: var(--text-2);
-  /* The Select's active option: opaque, and light enough that every text token keeps 4.5:1 on
-     it (--danger, the lowest, 5.00:1). */
-  --highlight: color-mix(in srgb, var(--accent) 7%, var(--surface));
-  /* A main action is the material itself, domed (--neu-convex), its words in the accent. */
-  --primary-bg: var(--surface);
-  --primary-fg: var(--accent);
+  /* The Select's active option and a table row under the pointer: a wash of the accent over what
+     is there. */
+  --highlight: rgba(120, 165, 255, 0.12);
+  /* A main action is filled with the accent, softly graduated (--neu-convex), its words white:
+     4.92:1 on the fill's middle, where they sit, and 4.12:1 on its top edge, where none do. */
+  --primary-bg: #2f6fe6;
+  --primary-fg: #ffffff;
 
   /* Tag inks (.tag.tone-*), a hue per kind of thing: not status hues, not the accent, and not
-     the chart series (those are never text). Each at least 5.97:1 on the surfaces text sits on
-     and 5.51:1 on its own 12% wash over --surface. */
-  --tag-blue: #7eaef0;
-  --tag-violet: #b0a6f3;
-  --tag-magenta: #ec8db5;
-  --tag-sand: #cdc78e;
+     the chart series (those are never text). Each at least 5.91:1 on the stand-ins and 5.30:1
+     on its own 12% wash over --chip-base. */
+  --tag-blue: #86b6f5;
+  --tag-violet: #b7adf7;
+  --tag-magenta: #f093ba;
+  --tag-sand: #d6cf95;
 
-  /* Status: each at least 4.5:1 on the surfaces text sits on (--danger, the lowest, 5.00:1) and
-     on its own 12% wash over --surface (--danger 4.81:1). */
-  --ok: #5fd6a0;
-  --warn: #fcc34a;
-  --danger: #ff6b6b;
-  --info: #54c7ec;
-  --code-bg: #14181e;
+  /* Status: each at least 5.10:1 on the stand-ins (--danger the lowest) and 4.78:1 on its own
+     12% wash over --chip-base. */
+  --ok: #36d3a2;
+  --warn: #f2b85a;
+  --danger: #ff7885;
+  --info: #6cc4f5;
+  --code-bg: rgba(6, 11, 20, 0.5);
   /* A diagram's canvas: a tray below the cards on it. */
-  --canvas: #171b22;
+  --canvas: rgba(6, 11, 20, 0.36);
 
-  /* Radii: tags and small controls 6, controls and trays 10, cards and overlays 16, dots and
-     switches full. */
-  --radius-sm: 6px;
-  --radius-md: 10px;
-  --radius-lg: 16px;
+  /* Radii: tags and small controls 8, controls and trays 11, cards and the sidebar 22, dots,
+     switches and icon buttons full. Further down: a ticked box 5, a diagram's card 14, a list,
+     a popover and a toast 16, a dialog 26. */
+  --radius-sm: 8px;
+  --radius-md: 11px;
+  --radius-lg: 22px;
   /* The sign-in page's slab, which holds a tray with --radius-lg corners inside its edge. */
-  --radius-xl: 28px;
+  --radius-xl: 30px;
   --radius-full: 999px;
   /* Depth. Light falls from the top left: what is raised throws a dark shadow down and to the
      right and catches light up and to the left; what is pressed in does the reverse, inside its
-     edge. Raised a little (a button, a hovered row) is --shadow-xs, a main action --shadow-md, a
-     card --shadow-sm; a well is --shadow-in, a chosen one --shadow-in-deep, a tag's --tag-well.
-     Things that float above the page (dialogs, menus, toasts) take --shadow-overlay. */
+     edge. Raised a little (a satin button) is --shadow-xs, a main action --shadow-md, a pane of
+     glass --shadow-sm (which is --glass-shadow); a well is --shadow-in, a chosen one
+     --shadow-in-deep; a tag has a fine ring of its own color (--tag-well). Things that float
+     above the page (dialogs, menus, toasts) take --shadow-overlay. */
   --neu-light: rgba(255, 255, 255, 0.07);
-  --neu-dark: rgba(0, 0, 0, 0.55);
-  --shadow-xs: -2px -2px 5px var(--neu-light), 2px 2px 6px var(--neu-dark);
-  --shadow-sm: -5px -5px 12px var(--neu-light), 6px 6px 14px var(--neu-dark);
-  --shadow-md: -3px -3px 8px var(--neu-light), 4px 4px 10px var(--neu-dark);
-  --shadow-in: inset 2px 2px 5px var(--neu-dark), inset -2px -2px 4px var(--neu-light);
-  --shadow-in-deep: inset 3px 3px 7px var(--neu-dark), inset -3px -3px 6px var(--neu-light);
-  --tag-well: inset 1px 1px 2px var(--neu-dark), inset -1px -1px 1px var(--neu-light);
+  --neu-dark: rgba(0, 0, 0, 0.42);
+  --shadow-xs:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1), -1px -1px 3px var(--neu-light), 2px 3px 6px var(--neu-dark);
+  --shadow-sm: var(--glass-shadow);
+  --shadow-md:
+    inset 0 1px 0 rgba(255, 255, 255, 0.32), inset 0 -1px 0 rgba(0, 0, 0, 0.18), 0 1px 2px rgba(0, 0, 0, 0.4),
+    0 6px 14px -4px rgba(47, 111, 230, 0.6);
+  --shadow-in: inset 2px 2px 5px rgba(0, 0, 0, 0.45), inset -1px -1px 0 rgba(255, 255, 255, 0.07);
+  --shadow-in-deep: inset 3px 3px 7px rgba(0, 0, 0, 0.55), inset -1px -1px 0 rgba(255, 255, 255, 0.08);
+  --tag-well: inset 0 0 0 1px
+    color-mix(in srgb, var(--tag-tone, var(--pill-tone, var(--muted))) 22%, transparent);
   /* A deep tray as large as a card (the sign-in page's picture). */
-  --shadow-in-tray: inset 8px 8px 20px var(--neu-dark), inset -6px -6px 16px var(--neu-light);
-  --shadow-overlay: -4px -4px 12px var(--neu-light), 0 14px 34px rgba(0, 0, 0, 0.6);
-  /* A main action's dome: the material lit from the top left. */
-  --neu-convex: linear-gradient(145deg, #27303b, #181d25);
+  --shadow-in-tray: inset 6px 6px 18px rgba(0, 0, 0, 0.5), inset -1px -1px 0 rgba(255, 255, 255, 0.07);
+  --shadow-overlay:
+    inset 1px 1px 0 rgba(255, 255, 255, 0.16), inset -1px -1px 0 rgba(0, 0, 0, 0.2),
+    0 4px 12px rgba(0, 0, 0, 0.35), 0 28px 64px -16px rgba(0, 0, 0, 0.7);
+  /* A main action's fill: the accent, lighter at the top. */
+  --neu-convex: linear-gradient(180deg, #3a78ee 0%, #2c6ae2 45%, #2259cf 100%);
   --dur-fast: 160ms;
   /* The two that run on: a status in flight, and a busy icon. */
   --dur-pulse: 1.4s;
@@ -185,7 +198,7 @@
   /* How long something takes to arrive: a dialog, a page, an opened row. A list or a tooltip,
      opened many times a session, takes --dur-fast, and so does anything leaving: what is dismissed
      is gone at once, and only a picture of it eases away (lib/useLeave). */
-  --dur-enter: 320ms;
+  --dur-enter: 300ms;
   /* A chart drawing itself in from the left when it arrives: the three charts and the share bar
      above them, which crosses the whole page, in the same time. */
   --dur-chart: 850ms;
@@ -196,7 +209,7 @@
   --dur-slide-out: 220ms;
   --ease-slide-in: cubic-bezier(0.3, 0, 0, 1);
   --ease-slide-out: cubic-bezier(0.4, 0, 1, 1);
-  --dur: 220ms;
+  --dur: 180ms;
   --ease: cubic-bezier(0.22, 0.8, 0.22, 1);
   --t: var(--dur) var(--ease);
   /* What can be pressed or chosen eases between raised and pressed. */
@@ -207,39 +220,95 @@
   --font-ui: 'Inter', system-ui, -apple-system, sans-serif;
   --font-mono: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 
+  /* Glass: the background's colors, a pane's fill, edge, blur and shadow, what floats, the
+     satin of a button, a chip's base, a switch's knob, and the solid stand-ins a pane and a well
+     fall back to without blur. */
+  --env-1: rgba(52, 96, 210, 0.6);
+  --env-2: rgba(96, 72, 190, 0.42);
+  --env-3: rgba(24, 130, 160, 0.36);
+  --env-4: rgba(120, 150, 220, 0.1);
+  --env-shape: rgba(130, 170, 255, 0.07);
+  --env-wave: rgba(120, 165, 255, 0.09);
+  --env-still-1: #1b2f5c;
+  --env-still-2: #1d1a44;
+  --primary-pressed: linear-gradient(180deg, #1f52c0 0%, #2760d4 100%);
+  --danger-fill: linear-gradient(180deg, #cf404d 0%, #b82c39 100%);
+  --glass-bg: linear-gradient(
+    135deg,
+    rgba(48, 62, 88, 0.6) 0%,
+    rgba(28, 39, 56, 0.56) 55%,
+    rgba(24, 34, 50, 0.6) 100%
+  );
+  --glass-solid: #1c2635;
+  --field-solid: #131b27;
+  --glass-edge: rgba(255, 255, 255, 0.09);
+  --glass-blur: blur(24px) saturate(150%);
+  --glass-shadow:
+    inset 1px 1px 0 rgba(255, 255, 255, 0.13), inset -1px -1px 0 rgba(0, 0, 0, 0.18),
+    0 1px 2px rgba(0, 0, 0, 0.3), 0 18px 36px -14px rgba(0, 0, 0, 0.55);
+  --float-bg: linear-gradient(135deg, rgba(50, 65, 92, 0.86), rgba(30, 41, 60, 0.88));
+  --float-blur: blur(32px) saturate(160%);
+  --backdrop: rgba(8, 12, 20, 0.5);
+  --radius-xs: 5px;
+  --radius-tile: 14px;
+  --radius-pop: 16px;
+  --radius-dialog: 26px;
+  --shadow-press: inset 0 2px 4px rgba(0, 0, 0, 0.35);
+  --shadow-danger:
+    inset 0 1px 0 rgba(255, 255, 255, 0.3), inset 0 -1px 0 rgba(0, 0, 0, 0.18), 0 1px 2px rgba(0, 0, 0, 0.4),
+    0 6px 14px -4px rgba(201, 60, 73, 0.6);
+  --satin: linear-gradient(180deg, #31415a, #253246);
+  --satin-on: linear-gradient(180deg, #33435c, #2a384e);
+  --chip-base: #1e2a3b;
+  --knob: linear-gradient(145deg, #f4f8ff, #b9c6da);
+  --knob-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.5), 1px 2px 4px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --shadow-in-accent: inset 1px 2px 4px rgba(0, 20, 70, 0.4);
+  --shadow-mark: inset 0 1px 0 rgba(255, 255, 255, 0.3), 0 1px 2px var(--accent-glow);
+  --shadow-dot: 0 1px 1px rgba(0, 20, 70, 0.4);
+  --art-bg: rgba(12, 20, 34, 0.26);
+  --shadow-in-art: inset 4px 4px 14px rgba(0, 0, 0, 0.34), inset -1px -1px 0 rgba(255, 255, 255, 0.08);
+  --blur-backdrop: blur(6px);
+  --dur-press: 100ms;
+  --dur-knob: 240ms;
+  --env-pools:
+    radial-gradient(60% 55% at 6% 0%, var(--env-1), transparent 70%),
+    radial-gradient(50% 60% at 100% 34%, var(--env-2), transparent 72%),
+    radial-gradient(55% 50% at 60% 104%, var(--env-3), transparent 70%),
+    radial-gradient(40% 36% at 40% 44%, var(--env-4), transparent 75%);
+
   font-family: var(--font-ui);
   font-size: var(--fs-base);
   line-height: var(--lh-base);
   color: var(--text);
-  background: var(--bg);
+  font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
 
 :root[data-theme='light'] {
   color-scheme: light;
-  /* A cool grey material (--surface 1.05:1 on --bg): cards are told by their shadows. */
-  --bg: #e4e8ee;
-  --surface: #e9edf2;
-  --surface-2: #dfe4eb;
-  --surface-3: #d5dbe4;
-  --segment-on: #eef1f5;
-  --border: #d2d8e1;
-  --border-strong: #b4bdca;
+  /* A cool blue-grey; cards are panes of glass over the background. */
+  --bg: #e8eff8;
+  --surface: #f2f6fc;
+  --surface-2: rgba(23, 43, 70, 0.05);
+  --surface-3: #e3eaf4;
+  --segment-on: #fbfdff;
+  --border: rgba(23, 43, 70, 0.09);
+  --border-strong: rgba(23, 43, 70, 0.22);
   /* A rim lighter than the card: its lit edge. */
-  --border-container: #f3f5f8;
-  /* At least 3:1 on every surface, the lowest 3.50:1 on --surface-3. */
-  --border-control: #677282;
-  --hairline: rgba(15, 23, 34, 0.05);
-  --field-bg: #dfe4eb;
+  --border-container: rgba(255, 255, 255, 0.7);
+  /* At least 3:1 on every stand-in, the lowest 3.35:1 on --field-solid. */
+  --border-control: #6a7c95;
+  --hairline: rgba(23, 43, 70, 0.07);
+  --field-bg: rgba(196, 210, 230, 0.42);
 
-  /* On --bg, --surface, --surface-2, --field-bg and --highlight, --text is at least 13.66:1,
-     --text-2 7.85:1 and --muted 5.31:1. */
-  --text: #0f1722;
-  --text-2: #364150;
-  --muted: #4f5a69;
+  /* On the stand-ins, --text is at least 11.24:1, --text-2 7.58:1 and --muted 6.28:1. */
+  --text: #172b46;
+  --text-2: #33465f;
+  --muted: #40526a;
 
-  /* Each at least 4.06:1 on --surface and 3.74:1 on a chart's tray. */
+  /* Marks: each at least 3.76:1 on the stand-ins of a card and a chart's tray. */
   --chart-1: #2f6db5;
   --chart-2: #2f7a4d;
   --chart-3: #946410;
@@ -248,38 +317,105 @@
   --chart-6: #1b7f68;
   --chart-7: #6557bd;
 
-  /* At least 4.99:1 on the surfaces text sits on, and 4.71:1 on its own 12% wash. */
-  --accent: #2b4fd6;
+  /* At least 4.89:1 on the stand-ins, and on its own 12% wash. */
+  --accent: #1d59cf;
   --accent-contrast: #ffffff;
-  --accent-soft: rgba(43, 79, 214, 0.12);
-  --accent-line: rgba(43, 79, 214, 0.3);
-  /* A brighter blue for marks: at least 3.48:1 on every surface. */
-  --accent-mark: #3a66f0;
-  --accent-glow: rgba(58, 102, 240, 0.4);
-  --accent-text-glow: none;
-  --highlight: color-mix(in srgb, var(--accent) 8%, var(--surface));
+  --accent-soft: rgba(52, 120, 246, 0.14);
+  --accent-line: rgba(52, 120, 246, 0.34);
+  /* A brighter blue for marks and fills: at least 3.20:1 on every stand-in. */
+  --accent-mark: #3478f6;
+  --accent-glow: rgba(52, 120, 246, 0.35);
+  --highlight: rgba(52, 120, 246, 0.09);
 
-  /* Each at least 4.83:1 on the surfaces text sits on and 4.54:1 on its own wash. Sand and
-     --warn are one color to red-green color blindness: a tag is squared and a status round with
-     a dot, which is what tells them apart. */
-  --tag-blue: #1d5ba8;
-  --tag-violet: #5240c0;
-  --tag-magenta: #a8306a;
-  --tag-sand: #665800;
+  /* Each at least 5.32:1 on the stand-ins and 5.26:1 on its own wash. Sand and --warn are one
+     color to red-green color blindness: a tag is squared and a status round with a dot, which is
+     what tells them apart. */
+  --tag-blue: #1a57a6;
+  --tag-violet: #5140bd;
+  --tag-magenta: #a32c66;
+  --tag-sand: #635500;
 
-  /* Each at least 4.5:1 on the surfaces text sits on and on its own 12% wash over --surface
-     (--ok, the lowest, 4.63:1 on its wash). --ok is a teal, told from a green, and --danger a
-     deep red, told from --warn by its lightness, which red-green color blindness leaves. */
-  --ok: #0a6b58;
-  --warn: #8f4207;
+  /* Each at least 4.76:1 on the stand-ins and 4.79:1 on its own 12% wash over --chip-base
+     (--ok and --warn the lowest). --ok is a teal, told from a green, and --danger a deep red,
+     told from --warn by its lightness, which red-green color blindness leaves (10.9 ΔE2000
+     apart to deuteranopia; the brighter red first tried was 4.9). */
+  --ok: #08705a;
+  --warn: #96500a;
   --danger: #8c1420;
-  --info: #036396;
-  --code-bg: #dfe4eb;
-  --canvas: #dfe4eb;
+  --info: #075f9c;
+  --code-bg: rgba(196, 210, 230, 0.5);
+  --canvas: rgba(196, 210, 230, 0.34);
   --neu-light: rgba(255, 255, 255, 0.95);
-  --neu-dark: rgba(152, 164, 184, 0.55);
-  --shadow-overlay: -4px -4px 12px var(--neu-light), 0 14px 34px rgba(88, 100, 122, 0.35);
-  --neu-convex: linear-gradient(145deg, #f7f9fb, #d9dee6);
+  --neu-dark: rgba(104, 128, 168, 0.34);
+  --shadow-overlay:
+    inset 1px 1px 0 rgba(255, 255, 255, 1), inset -1px -1px 0 rgba(255, 255, 255, 0.4),
+    0 4px 12px rgba(42, 66, 110, 0.1), 0 28px 64px -18px rgba(36, 60, 110, 0.4);
+  --neu-convex: linear-gradient(180deg, #3a78ee 0%, #2c6ae2 45%, #2259cf 100%);
+
+  /* Glass. */
+  --env-1: rgba(140, 182, 255, 0.55);
+  --env-2: rgba(164, 142, 240, 0.46);
+  --env-3: rgba(104, 198, 226, 0.46);
+  --env-4: rgba(255, 255, 255, 0.85);
+  --env-shape: rgba(52, 110, 240, 0.07);
+  --env-wave: rgba(52, 110, 240, 0.08);
+  --env-still-1: #c9dcfb;
+  --env-still-2: #d9d3f6;
+  --primary-bg: #2c6be8;
+  --primary-pressed: linear-gradient(180deg, #1f52c0 0%, #2760d4 100%);
+  --danger-fill: linear-gradient(180deg, #cf404d 0%, #b82c39 100%);
+  --glass-bg: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.68) 0%,
+    rgba(245, 249, 255, 0.5) 55%,
+    rgba(238, 244, 253, 0.56) 100%
+  );
+  --glass-solid: #edf3fa;
+  --field-solid: #dce5f2;
+  --glass-edge: rgba(255, 255, 255, 0.75);
+  --glass-shadow:
+    inset 1px 1px 0 rgba(255, 255, 255, 0.95), inset -1px -1px 0 rgba(255, 255, 255, 0.3),
+    0 1px 2px rgba(42, 66, 110, 0.06), 0 18px 36px -16px rgba(42, 72, 126, 0.28);
+  --float-bg: linear-gradient(135deg, rgba(255, 255, 255, 0.9), rgba(242, 247, 254, 0.86));
+  --backdrop: rgba(196, 208, 228, 0.5);
+  --shadow-xs:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95), -1px -1px 3px var(--neu-light), 2px 3px 6px var(--neu-dark);
+  --shadow-md:
+    inset 0 1px 0 rgba(255, 255, 255, 0.4), inset 0 -1px 0 rgba(10, 40, 110, 0.2),
+    0 1px 2px rgba(20, 60, 150, 0.3), 0 6px 14px -4px rgba(44, 107, 232, 0.55);
+  --shadow-in: inset 2px 2px 5px rgba(104, 128, 168, 0.4), inset -1px -1px 0 rgba(255, 255, 255, 0.9);
+  --shadow-in-deep: inset 3px 3px 7px rgba(104, 128, 168, 0.5), inset -1px -1px 0 rgba(255, 255, 255, 0.95);
+  --shadow-in-tray: inset 6px 6px 18px rgba(104, 128, 168, 0.4), inset -1px -1px 0 rgba(255, 255, 255, 0.9);
+  --shadow-press: inset 0 2px 4px rgba(10, 40, 110, 0.35);
+  --satin: linear-gradient(180deg, #ffffff, #eef3fa);
+  --satin-on: linear-gradient(180deg, #ffffff, #f4f8fd);
+  --chip-base: #f4f8fd;
+  --knob: linear-gradient(145deg, #ffffff, #dfe7f2);
+  --knob-shadow: 0 1px 2px rgba(60, 84, 124, 0.4), 1px 2px 4px rgba(60, 84, 124, 0.25), inset 0 1px 0 #ffffff;
+  --art-bg: rgba(196, 210, 230, 0.42);
+  --shadow-in-art: inset 6px 6px 18px rgba(104, 128, 168, 0.4), inset -1px -1px 0 rgba(255, 255, 255, 0.9);
+}
+
+/* Glass needs the browser to blur what is behind it. Where it can't, or where someone asks for
+   less transparency, a pane is the solid surface and a field a solid well. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root,
+  :root[data-theme='light'] {
+    --glass-bg: var(--glass-solid);
+    --float-bg: var(--surface);
+    --field-bg: var(--field-solid);
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  :root,
+  :root[data-theme='light'] {
+    --glass-bg: var(--glass-solid);
+    --float-bg: var(--surface);
+    --field-bg: var(--field-solid);
+    --glass-blur: none;
+    --float-blur: none;
+    --blur-backdrop: none;
+  }
 }
 /* stylelint-enable color-no-hex, function-disallowed-list */
 
@@ -293,16 +429,60 @@ body {
     background var(--t),
     color var(--t);
 }
-/* The page background lives on <html> only (it propagates to the canvas). */
+/* The page background lives on <html> only (it propagates to the canvas): something for the glass
+   to blur, fixed and never animated. Sign-in, and a page that does not know its account yet, show
+   the still wash; signed in, it is the account's choice (data-background, lib/background.ts).
+   Three of the four share the same pools of color (--env-pools). */
 html {
-  background: var(--bg);
+  background: linear-gradient(155deg, var(--env-still-1) 0%, var(--bg) 46%, var(--env-still-2) 100%);
+  background-attachment: fixed;
+}
+/* Current: the pools under long bands of water (components/Backdrop, shown only for it). */
+:root[data-background='current'] {
+  background: var(--env-pools), var(--bg);
+}
+.backdrop {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  color: var(--env-wave);
+}
+:root[data-background='current'] .backdrop {
+  display: block;
+}
+/* Beams: light from the top left, falling across the page in wide straight bands. */
+:root[data-background='beams'] {
+  background:
+    linear-gradient(
+      60deg,
+      transparent 0 14%,
+      var(--env-shape) 14.4% 30%,
+      transparent 30.4% 41%,
+      var(--env-shape) 41.4% 46%,
+      transparent 46.4% 63%,
+      var(--env-shape) 63.4% 83%,
+      transparent 83.4%
+    ),
+    var(--env-pools), var(--bg);
+}
+/* Bubbles: three large round shapes over the pools. */
+:root[data-background='bubbles'] {
+  background:
+    radial-gradient(ellipse 44% 36% at 82% 8%, var(--env-shape) 0 97%, transparent 100%),
+    radial-gradient(ellipse 36% 44% at 20% 100%, var(--env-shape) 0 97.5%, transparent 100%),
+    radial-gradient(ellipse 30% 26% at 96% 92%, var(--env-shape) 0 97%, transparent 100%), var(--env-pools),
+    var(--bg);
 }
 
 h1 {
   font-size: var(--fs-xl);
   line-height: var(--lh-xl);
   font-weight: var(--fw-semibold);
-  letter-spacing: -0.01em;
+  letter-spacing: -0.02em;
   margin: 0;
 }
 /* Section / Object / Action (components/Breadcrumb). */
@@ -417,9 +597,9 @@ button:disabled {
 }
 /* Buttons — one shape. The height comes from --h-*, and inline-flex centers the label and
    icon; vertical padding never sizes a control (that is how 41px, 30px and 21px controls
-   ended up side by side). Every button is raised and presses in while held. A main action is
-   the material itself, domed, and stands higher than the buttons beside it, its words in the
-   accent; a destructive one says so in its words' color. */
+   ended up side by side). Every button is raised, lifts a little under the pointer and presses in
+   while held. A main action is filled with the accent, softly graduated and lit along its top
+   edge, its words white; a dialog's destructive one is filled with the danger color. */
 .page-head button,
 .page-head .btn,
 .btn,
@@ -432,10 +612,10 @@ button:disabled {
   justify-content: center;
   gap: var(--space-2);
   height: var(--h-md);
-  padding: 0 var(--space-3);
+  padding: 0 var(--space-4);
   background: var(--primary-bg) var(--neu-convex);
   color: var(--primary-fg);
-  border: 1px solid var(--border-container);
+  border: 1px solid transparent;
   border-radius: var(--radius-md);
   font-size: var(--fs-base);
   line-height: var(--lh-base);
@@ -443,6 +623,7 @@ button:disabled {
   white-space: nowrap;
   text-decoration: none;
   box-shadow: var(--shadow-md);
+  transition: var(--t-press);
 }
 :is(
     .page-head .btn,
@@ -459,12 +640,28 @@ button:disabled {
     .btn,
     .form .actions button[type='submit'],
     .wizard .actions button:not(.link),
-    .modal-actions button:not(.btn-ghost)
-  ):active:not(:disabled) {
-  background: var(--field-bg);
+    .modal-actions button:not(.btn-ghost),
+    .login-card button:not(.login-switch)
+  ):not(.btn-secondary):not(.btn-ghost):not(.btn-icon):hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+:is(
+    .page-head .btn,
+    .btn,
+    .form .actions button[type='submit'],
+    .wizard .actions button:not(.link),
+    .modal-actions button:not(.btn-ghost),
+    .login-card button:not(.login-switch)
+  ):not(.btn-secondary):not(.btn-ghost):not(.btn-icon):active:not(:disabled) {
+  background: var(--primary-pressed);
+  box-shadow: var(--shadow-press);
+  filter: none;
 }
 button:active:not(:disabled):not([role='radio']):not(.link):not(.nav-item),
-.btn:active {
+.btn:active,
+.btn-secondary:active,
+.form .actions button.link:active:not(:disabled),
+.wizard .actions button.link:active:not(:disabled) {
   box-shadow: var(--shadow-in);
 }
 .btn svg,
@@ -482,8 +679,17 @@ button:active:not(:disabled):not([role='radio']):not(.link):not(.nav-item),
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.modal-actions .btn-danger {
-  color: var(--danger);
+:is(
+    .page-head .btn,
+    .btn,
+    .form .actions button[type='submit'],
+    .wizard .actions button:not(.link),
+    .modal-actions button:not(.btn-ghost),
+    .login-card button:not(.login-switch)
+  ):not(.btn-secondary):not(.btn-ghost):not(.btn-icon).btn-danger {
+  background: var(--danger-fill);
+  color: var(--primary-fg);
+  box-shadow: var(--shadow-danger);
 }
 /* The secondary button: a second action beside a main one, or on its own in a list card's
    toolbar (Download CSV), at a control's height and a step lower. .btn-ghost is its small form. */
@@ -498,9 +704,9 @@ button:active:not(:disabled):not([role='radio']):not(.link):not(.nav-item),
   gap: var(--space-2);
   height: var(--h-md);
   padding: 0 var(--space-3);
-  background: var(--surface);
+  background: var(--satin);
   color: var(--text);
-  border: 1px solid var(--border-container);
+  border: 1px solid var(--border);
   border-radius: var(--radius-md);
   font-size: var(--fs-base);
   line-height: var(--lh-base);
@@ -509,6 +715,7 @@ button:active:not(:disabled):not([role='radio']):not(.link):not(.nav-item),
   /* A link can be one (a pipeline page's Edit), as a primary button can. */
   text-decoration: none;
   box-shadow: var(--shadow-xs);
+  transition: var(--t-press);
 }
 .btn-secondary:hover,
 .page-head button.btn-secondary:hover:not(:disabled),
@@ -516,7 +723,6 @@ button:active:not(:disabled):not([role='radio']):not(.link):not(.nav-item),
 .modal-actions .btn-ghost:hover,
 .form .actions button.link:hover,
 .wizard .actions button.link:hover {
-  border-color: var(--border-strong);
   color: var(--text);
 }
 /* A secondary button that starts something destructive (Cancel run, on a job run's page and in an
@@ -605,7 +811,7 @@ textarea:disabled {
   justify-content: center;
   position: relative;
   overflow: hidden;
-  background: var(--bg);
+  background: none;
 }
 .login-card {
   position: relative;
@@ -615,10 +821,12 @@ textarea:disabled {
   gap: var(--space-4);
   width: 336px;
   padding: var(--space-8);
-  background: var(--surface);
-  border: 1px solid var(--border-container);
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-edge);
   border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-overlay);
+  box-shadow: var(--glass-shadow);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
 }
 /* The logo across the card's width, centered by filling it; the name it draws is the heading's
    visually hidden text. */
@@ -678,15 +886,22 @@ textarea:disabled {
 }
 .login-slab {
   display: contents;
+  background: var(--glass-bg);
+  border-color: var(--glass-edge);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: var(--glass-shadow);
 }
 @media (width >= 1024px) {
   .login-slab {
     display: flex;
     align-items: stretch;
-    border: 1px solid var(--border-container);
+    border: 1px solid var(--glass-edge);
     border-radius: var(--radius-xl);
-    background: var(--surface);
-    box-shadow: var(--shadow-overlay);
+    background: var(--glass-bg);
+    -webkit-backdrop-filter: var(--glass-blur);
+    backdrop-filter: var(--glass-blur);
+    box-shadow: var(--glass-shadow);
   }
   .login-art {
     display: flex;
@@ -697,8 +912,8 @@ textarea:disabled {
     margin: var(--space-4) 0 var(--space-4) var(--space-4);
     padding: var(--space-10);
     border-radius: var(--radius-lg);
-    background: radial-gradient(110% 80% at 0% 0%, var(--accent-glow), transparent 62%), var(--field-bg);
-    box-shadow: var(--shadow-in-tray);
+    background: radial-gradient(110% 80% at 0% 0%, var(--accent-glow), transparent 62%), var(--art-bg);
+    box-shadow: var(--shadow-in-art);
   }
   .login-headline {
     margin: 0;
@@ -713,8 +928,10 @@ textarea:disabled {
     align-self: center;
     width: 400px;
     padding: var(--space-12);
-    background: transparent;
+    background: none;
     border-color: transparent;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
     box-shadow: none;
   }
   /* Said by the headline beside the card: kept for assistive tech, as .visually-hidden is. */
@@ -815,14 +1032,16 @@ textarea:disabled {
 .sidebar {
   --sidebar-open: 224px;
   width: var(--sidebar-open);
-  background: var(--sidebar-bg);
-  border: 1px solid var(--sidebar-edge);
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-edge);
   border-radius: var(--radius-lg);
-  box-shadow: var(--sidebar-shadow);
+  box-shadow: var(--glass-shadow);
   overflow: hidden;
   display: flex;
   flex-direction: column;
   padding: var(--space-5) 0 var(--space-4);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
 }
 /* The handle that folds the sidebar into its rail and back, on its right edge, over the page's
    padding: a round raised button. Outside the sidebar's own box, which cuts what overflows it.
@@ -841,7 +1060,7 @@ textarea:disabled {
   padding: 0;
   border: 1px solid var(--border-container);
   border-radius: var(--radius-full);
-  background: var(--sidebar-bg);
+  background: var(--surface);
   color: var(--text-2);
   cursor: pointer;
   box-shadow: var(--shadow-xs);
@@ -870,6 +1089,7 @@ textarea:disabled {
   padding: 0 var(--space-5) var(--space-4);
   margin-bottom: var(--space-3);
   border-bottom: 1px solid var(--border);
+  border-color: var(--hairline);
 }
 .brand .brand-mark {
   flex-shrink: 0;
@@ -939,6 +1159,10 @@ textarea:disabled {
 .nav-item:not(.active):hover {
   color: var(--text);
   background: var(--surface-2);
+  transform: translateY(-1px);
+}
+.nav-item:not(.active):active {
+  transform: translateY(0);
 }
 .nav-item.active {
   color: var(--accent);
@@ -972,6 +1196,7 @@ textarea:disabled {
   flex-direction: column;
   align-items: flex-start;
   gap: var(--space-2);
+  border-color: var(--hairline);
 }
 /* Who is signed in, and the button that opens the account menu (components/AccountMenu): the
    footer shows only this and the version. */
@@ -1162,6 +1387,7 @@ table.grid th {
   font-weight: var(--fw-medium);
   font-size: var(--fs-sm);
   line-height: var(--lh-sm);
+  letter-spacing: 0.01em;
 }
 /* A heading that sorts its table: the heading's own text as a button, with an arrow that shows
    only on the column in use and on the one under the pointer or the keyboard. */
@@ -1323,10 +1549,16 @@ table.grid td[colspan] {
 table.grid tbody tr:last-child td {
   border-bottom: 0;
 }
-/* The row under the pointer lifts out of the tray. On a phone a row is a card already, and
-   only tints. */
+/* The row under the pointer is tinted, never lifted: it is flat on its tray. */
 table.grid > tbody > tr {
   transition: var(--t-press);
+}
+/* Quiet rows: a hairline between them, none above the first. */
+table.grid > tbody > tr > td {
+  border-top: 1px solid var(--hairline);
+}
+table.grid > tbody > tr:first-child > td {
+  border-top-color: transparent;
 }
 @media (width > 640px) {
   table.grid > tbody > tr > td:first-child {
@@ -1338,9 +1570,8 @@ table.grid > tbody > tr {
     border-bottom-right-radius: var(--radius-sm);
   }
   table.grid > tbody > tr:hover {
-    background: var(--surface);
+    background: var(--highlight);
     border-radius: var(--radius-sm);
-    box-shadow: var(--shadow-xs);
   }
 }
 @media (width <= 640px) {
@@ -1496,10 +1727,12 @@ table.grid.col-table input[type='checkbox'] {
   width: max-content; /* grow to the longest label; min-width pins it to the trigger */
   max-height: 260px;
   overflow-y: auto;
-  background: var(--surface);
-  border: 1px solid var(--border-container);
-  border-radius: var(--radius-lg);
+  background: var(--float-bg);
+  border: 1px solid var(--glass-edge);
+  border-radius: var(--radius-pop);
   box-shadow: var(--shadow-overlay);
+  -webkit-backdrop-filter: var(--float-blur);
+  backdrop-filter: var(--float-blur);
 }
 .select-option {
   display: flex;
@@ -1518,8 +1751,8 @@ table.grid.col-table input[type='checkbox'] {
 }
 .select-option.active {
   color: var(--text);
-  background: var(--surface);
-  box-shadow: var(--shadow-xs);
+  background: var(--highlight);
+  box-shadow: none;
 }
 .select-option.selected {
   color: var(--accent);
@@ -1720,12 +1953,23 @@ table.grid td.last-run {
 
 /* Cards / forms */
 .card {
-  background: var(--surface);
-  border: 1px solid var(--border-container);
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-edge);
   border-radius: var(--radius-lg);
   padding: var(--space-6);
   margin-bottom: var(--space-6);
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--glass-shadow);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+}
+/* A card inside a card is not a second pane of glass. */
+.card .card,
+.list-card .card,
+.card .metric-strip {
+  background: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: none;
 }
 .form {
   display: flex;
@@ -1950,7 +2194,7 @@ table.grid td.last-run {
   font-weight: var(--fw-regular);
   color: var(--pill-tone);
   white-space: nowrap;
-  background: color-mix(in srgb, var(--pill-tone) 12%, var(--surface));
+  background: color-mix(in srgb, var(--tag-tone, var(--pill-tone, var(--muted))) 12%, var(--chip-base));
   box-shadow: var(--tag-well);
 }
 .pill::before {
@@ -2036,7 +2280,7 @@ table.grid td.last-run {
   flex-shrink: 0;
   border-radius: var(--radius-full);
   color: var(--pill-tone);
-  background: color-mix(in srgb, var(--pill-tone) 12%, var(--surface));
+  background: color-mix(in srgb, var(--tag-tone, var(--pill-tone, var(--muted))) 12%, var(--chip-base));
   box-shadow: var(--tag-well);
 }
 .updown.down {
@@ -2088,14 +2332,16 @@ table.grid td.last-run {
   gap: var(--space-3);
   padding: var(--space-3) var(--space-4);
   /* The material itself, standing over the page as a menu or a list does. */
-  background: var(--surface);
-  border: 1px solid var(--border-container);
-  border-radius: var(--radius-lg);
+  background: var(--float-bg);
+  border: 1px solid var(--glass-edge);
+  border-radius: var(--radius-pop);
   box-shadow: var(--shadow-overlay);
   font-size: var(--fs-base);
   line-height: var(--lh-base);
   color: var(--text);
   animation: toast-in var(--dur-enter) var(--ease);
+  -webkit-backdrop-filter: var(--float-blur);
+  backdrop-filter: var(--float-blur);
 }
 /* Several toasts are a stack (components/Toaster): the newest in front and in the flow, the
    ones before it laid behind it at its size, each showing an 8px edge above the one in front
@@ -2119,6 +2365,9 @@ table.grid td.last-run {
 }
 .toasts-toggle {
   flex: none;
+  border-color: var(--glass-edge);
+  -webkit-backdrop-filter: var(--float-blur);
+  backdrop-filter: var(--float-blur);
 }
 .toast {
   transition:
@@ -2169,7 +2418,7 @@ table.grid td.last-run {
   line-height: var(--lh-sm);
   font-weight: var(--fw-medium);
   color: var(--text-2);
-  background: var(--surface);
+  background: var(--float-bg);
   border: 1px solid var(--border-container);
   border-radius: var(--radius-full);
   box-shadow: var(--shadow-overlay);
@@ -2335,9 +2584,10 @@ table.grid td.last-run {
   gap: var(--space-4);
   padding: var(--space-4);
   border-radius: var(--radius-md);
-  background: var(--surface);
+  background: var(--glass-bg);
   box-shadow: var(--shadow-xs);
   margin: var(--space-1) 0 var(--space-2);
+  border: 1px solid var(--glass-edge);
 }
 .row-detail .phases {
   display: flex;
@@ -2437,11 +2687,13 @@ td.reason > .schema-changes {
   margin: 0 0 var(--space-4);
   padding: var(--space-3) var(--space-4);
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   background: var(--surface-2);
   font-size: var(--fs-base);
   line-height: var(--lh-base);
   color: var(--text);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
 }
 .notice-icon {
   display: inline-flex;
@@ -2458,22 +2710,33 @@ td.reason > .schema-changes {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-/* The tone fills the panel too, so the notice stands out from the card it sits in: 12% of it
-   over --surface, outlined in a stronger mix. Measured on that wash in both themes: --text at
-   least 12.17:1, --text-2 6.20:1, the mark 5.09:1 (light --warn), and the Key tag's --accent-2 on
-   its own wash over this one 5.19:1. */
+/* The tone tints the pane too, so the notice stands out from the card it sits in: a wash of it
+   across the glass, strongest at the top left, outlined in a stronger mix. Its words are
+   measured on the pixels behind them (web/CLAUDE.md, Contrast): the wash has no one color. */
 .notice.warn {
-  background: color-mix(in srgb, var(--warn) 6%, var(--surface));
-  border-color: color-mix(in srgb, var(--warn) 30%, var(--border-container));
+  background:
+    linear-gradient(
+      135deg,
+      color-mix(in srgb, var(--warn) 14%, transparent),
+      color-mix(in srgb, var(--warn) 5%, transparent)
+    ),
+    var(--glass-bg);
+  border-color: color-mix(in srgb, var(--warn) 35%, transparent);
 }
 .notice.info {
-  background: color-mix(in srgb, var(--info) 6%, var(--surface));
-  border-color: color-mix(in srgb, var(--info) 30%, var(--border-container));
+  background:
+    linear-gradient(
+      135deg,
+      color-mix(in srgb, var(--info) 14%, transparent),
+      color-mix(in srgb, var(--info) 5%, transparent)
+    ),
+    var(--glass-bg);
+  border-color: color-mix(in srgb, var(--info) 35%, transparent);
 }
 /* It stands on the card as a raised strip. */
 .notice.warn,
 .notice.info {
-  box-shadow: var(--shadow-xs);
+  box-shadow: var(--glass-shadow);
 }
 .notice.warn .notice-icon {
   color: var(--warn);
@@ -2556,17 +2819,23 @@ td.reason > .schema-changes {
 }
 .metric-strip {
   display: flex;
-  background: var(--surface);
-  border: 1px solid var(--border-container);
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-edge);
   border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--glass-shadow);
   margin-bottom: var(--space-8);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
 }
 .metric-strip .cell {
   flex: 1;
   min-width: 0;
   padding: var(--space-4) var(--space-5);
   border-left: 1px solid var(--hairline);
+  background: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: none;
 }
 .metric-strip .cell:first-child {
   border-left: 0;
@@ -2582,10 +2851,12 @@ td.reason > .schema-changes {
 .metric-cards .cell {
   min-width: 0;
   padding: var(--space-4) var(--space-5);
-  background: var(--surface);
-  border: 1px solid var(--border-container);
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-edge);
   border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--glass-shadow);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
 }
 .metric-strip .k,
 .metric-cards .k {
@@ -2709,10 +2980,12 @@ td.reason > .schema-changes {
   gap: var(--space-2);
   margin: 0 calc(var(--space-6) * -1) calc(var(--space-6) * -1);
   padding: var(--space-3) var(--space-6);
-  background: var(--surface);
-  border-top: 1px solid var(--border);
+  background: var(--float-bg);
+  border-top: 1px solid var(--hairline);
   border-bottom-left-radius: var(--radius-lg);
   border-bottom-right-radius: var(--radius-lg);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
 }
 /* One table or several, over the wizard's card. */
 .wizard-kind {
@@ -2811,9 +3084,9 @@ td.reason > .schema-changes {
   align-items: flex-start;
   padding: var(--space-3);
   margin: var(--space-2) 0;
-  border: 1px solid var(--border-container);
+  border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  background: var(--surface);
+  background: var(--satin);
   box-shadow: var(--shadow-xs);
   cursor: pointer;
   transition: var(--t-press);
@@ -2849,7 +3122,7 @@ td.reason > .schema-changes {
   border-color: var(--border-strong);
 }
 .option-card.on {
-  border-color: transparent;
+  border-color: var(--accent-line);
   background: var(--field-bg);
   box-shadow: var(--shadow-in-deep);
 }
@@ -2869,7 +3142,7 @@ input[type='radio'] {
   height: 16px;
   padding: 0;
   border: 1px solid var(--border-control);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-xs);
   background: var(--field-bg);
   box-shadow: var(--shadow-in);
   cursor: pointer;
@@ -2886,7 +3159,7 @@ input[type='radio']::before {
   content: '';
   width: 10px;
   height: 10px;
-  background: var(--accent-mark);
+  background: var(--primary-fg);
   transform: scale(0);
   transition: transform var(--t);
 }
@@ -2899,15 +3172,18 @@ input[type='radio']::before {
   border-radius: var(--radius-full);
 }
 input[type='checkbox']:checked,
+input[type='checkbox']:indeterminate,
 input[type='radio']:checked {
-  box-shadow: var(--shadow-in-deep);
+  background: var(--accent-mark);
+  border-color: transparent;
+  box-shadow: var(--shadow-mark);
 }
 input[type='checkbox']:checked::before,
 input[type='radio']:checked::before {
   transform: scale(1);
 }
 input[type='radio']:checked::before {
-  box-shadow: 0 0 6px 1px var(--accent-glow);
+  box-shadow: var(--shadow-dot);
 }
 /* Some of a list ticked ("Select all" in the table picker): a bar in place of the tick. */
 input[type='checkbox']:indeterminate::before {
@@ -2950,8 +3226,8 @@ input[type='radio']:disabled {
   align-items: center;
   height: var(--h-sm);
   padding: 0 var(--space-3);
-  background: var(--surface);
-  border: 1px solid var(--border-container);
+  background: var(--satin);
+  border: 1px solid var(--border);
   border-radius: var(--radius-full);
   color: var(--text-2);
   font-weight: var(--fw-medium);
@@ -2959,9 +3235,6 @@ input[type='radio']:disabled {
   line-height: var(--lh-sm);
   box-shadow: var(--shadow-xs);
   transition: var(--t-press);
-}
-.chip-presets .preset:hover {
-  border-color: var(--border-strong);
 }
 .chip-presets .preset.on {
   border-color: transparent;
@@ -3084,7 +3357,7 @@ input[aria-invalid='true'] {
   color: var(--text);
 }
 .seg-option.on {
-  background: var(--segment-on);
+  background: var(--satin-on);
   color: var(--accent);
   box-shadow: var(--shadow-xs);
 }
@@ -3096,7 +3369,7 @@ input[aria-invalid='true'] {
   top: 0;
   left: 0;
   border-radius: var(--radius-sm);
-  background: var(--segment-on);
+  background: var(--satin-on);
   box-shadow: var(--shadow-xs);
   transition:
     transform var(--dur-enter) var(--ease),
@@ -3370,7 +3643,7 @@ table.grid td.reason {
   height: 20px;
   padding: 0 var(--space-1);
   border-radius: var(--radius-full);
-  border: 1px solid var(--border-strong);
+  border: 1px solid transparent;
   transition:
     background var(--t),
     border-color var(--t);
@@ -3378,24 +3651,22 @@ table.grid td.reason {
   box-shadow: var(--shadow-in);
 }
 .switch .knob {
-  width: 12px;
-  height: 12px;
+  width: 14px;
+  height: 14px;
   border-radius: var(--radius-full);
-  background: var(--muted);
-  transition:
-    transform var(--t),
-    background var(--t);
-  box-shadow: 1px 1px 2px var(--neu-dark);
+  background: var(--knob);
+  transition: transform var(--dur-knob) var(--ease);
+  box-shadow: var(--knob-shadow);
 }
 .switch input:checked + .track {
-  background: var(--field-bg);
-  border-color: var(--border-control);
-  box-shadow: var(--shadow-in-deep);
+  background: var(--accent-mark);
+  border-color: transparent;
+  box-shadow: var(--shadow-in-accent);
 }
 .switch input:checked + .track .knob {
   transform: translateX(var(--space-4));
-  background: var(--accent-mark);
-  box-shadow: 0 0 8px 1px var(--accent-glow);
+  background: var(--knob);
+  box-shadow: var(--knob-shadow);
 }
 .switch input:focus-visible + .track {
   outline: var(--focus-ring) solid var(--accent-mark);
@@ -3433,7 +3704,7 @@ table.grid td.reason {
   white-space: nowrap;
   --tag-tone: var(--text-2);
   color: var(--tag-tone);
-  background: color-mix(in srgb, var(--tag-tone) 7%, var(--surface));
+  background: color-mix(in srgb, var(--tag-tone, var(--pill-tone, var(--muted))) 12%, var(--chip-base));
   border-radius: var(--radius-sm);
   box-shadow: var(--tag-well);
 }
@@ -3482,7 +3753,7 @@ table.grid td.reason {
   --tag-tone: var(--accent);
 }
 .tag:is(.tone-blue, .tone-violet, .tone-magenta, .tone-sand, .restricted-tag, .accent) {
-  background: color-mix(in srgb, var(--tag-tone) 12%, var(--surface));
+  background: color-mix(in srgb, var(--tag-tone) 12%, var(--chip-base));
 }
 
 /* Secondary / ghost button */
@@ -3498,19 +3769,15 @@ table.grid td.reason {
   height: var(--h-sm);
   padding: 0 var(--space-3);
   color: var(--text);
-  border: 1px solid var(--border-container);
+  border: 1px solid var(--border);
   border-radius: var(--radius-md);
   font-weight: var(--fw-medium);
   font-size: var(--fs-sm);
   line-height: var(--lh-sm);
   white-space: nowrap;
-  background: var(--surface);
+  background: var(--satin);
   box-shadow: var(--shadow-xs);
   transition: var(--t-press);
-}
-.btn-ghost:hover,
-.page-head .btn-ghost:hover {
-  border-color: var(--border-strong);
 }
 /* Actions pinned to the right edge of a row, at every width: whenever a table is wider than
    its box (a phone, a tablet, a long value) the row pans under them instead of carrying them
@@ -3525,25 +3792,19 @@ table.grid td.actions-cell {
   padding-left: var(--space-4);
 }
 table.grid td.actions-cell {
-  background: linear-gradient(to right, transparent, var(--field-bg) var(--space-4));
+  background: linear-gradient(to right, transparent, var(--field-solid) var(--space-4));
 }
-@media (width > 640px) {
-  table.grid > tbody > tr:hover > td.actions-cell {
-    background: linear-gradient(to right, transparent, var(--surface) var(--space-4));
-  }
-}
-@media (width <= 640px) {
-  table.grid tbody tr:hover td.actions-cell {
-    background: linear-gradient(to right, transparent, var(--highlight) var(--space-4));
-  }
+table.grid > tbody > tr:hover > td.actions-cell {
+  background:
+    linear-gradient(to right, transparent, var(--highlight) var(--space-4)),
+    linear-gradient(to right, transparent, var(--field-solid) var(--space-4));
 }
 
 /* A wide table pans inside its own box, not the whole content pane (UX-17). The wrapper
    clips the corners and carries the shadow: left on the table, overflow: hidden made the
    table its own scroll container, so a sticky column inside it never stuck. */
-/* A table is a tray pressed into its card. Nothing in it is ruled: a row is told by the
-     space around it, and the row under the pointer lifts out of the tray. The header is a
-     quiet flat band, never raised. */
+/* A table is a tray pressed into its card. A row is parted from the next by a hairline, and
+     the row under the pointer is tinted. The header is a quiet flat band, never raised. */
 .table-scroll {
   container-type: inline-size;
   overflow-x: auto;
@@ -3562,10 +3823,12 @@ table.grid td.actions-cell {
    list in the filter row. */
 .list-card {
   margin-bottom: var(--space-6);
-  background: var(--surface);
-  border: 1px solid var(--border-container);
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-edge);
   border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--glass-shadow);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
 }
 .list-card > .table-filters {
   gap: var(--space-3);
@@ -3668,7 +3931,7 @@ table.grid td.actions-cell .row-actions {
 }
 /* Square icon button. `.page-head button` is the primary-CTA rule and outranks a
    bare class, so header instances need the matching specificity. */
-/* Every icon button is a raised stud, in a table's tray too. */
+/* Every icon button is a round raised stud, in a table's tray too. */
 .btn-icon,
 .page-head .btn-icon {
   display: inline-flex;
@@ -3679,9 +3942,9 @@ table.grid td.actions-cell .row-actions {
   height: var(--h-sm);
   padding: 0;
   color: var(--text-2);
-  border: 1px solid var(--border-container);
-  border-radius: var(--radius-md);
-  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  background: var(--satin);
   box-shadow: var(--shadow-xs);
   transition: var(--t-press);
 }
@@ -3698,6 +3961,7 @@ table.grid td.actions-cell .row-actions {
    on hover read as a second, heavier focus ring. */
 .btn-icon {
   --act: var(--accent);
+  border-color: var(--border);
 }
 .btn-icon.act-run,
 .btn-icon.act-resume,
@@ -3766,9 +4030,9 @@ table.grid td.actions-cell .row-actions {
   pointer-events: none;
   max-width: 280px;
   padding: var(--space-1) var(--space-2);
-  background: var(--surface-3);
+  background: var(--float-bg);
   color: var(--text);
-  border: 1px solid var(--border-container);
+  border: 1px solid var(--glass-edge);
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-overlay);
   font-size: var(--fs-sm);
@@ -3778,6 +4042,8 @@ table.grid td.actions-cell .row-actions {
   /* A table name or host has no spaces to wrap at. */
   overflow-wrap: anywhere;
   text-align: left;
+  -webkit-backdrop-filter: var(--float-blur);
+  backdrop-filter: var(--float-blur);
 }
 /* On a busy icon button, and in a Select whose choices are loading. */
 .spinner {
@@ -4118,13 +4384,15 @@ td.empty .empty-action {
 .chart-tooltip {
   min-width: 160px;
   padding: var(--space-2) var(--space-3);
-  background: var(--surface-3);
+  background: var(--float-bg);
   color: var(--text);
-  border: 1px solid var(--border-container);
+  border: 1px solid var(--glass-edge);
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-overlay);
   font-size: var(--fs-sm);
   line-height: var(--lh-sm);
+  -webkit-backdrop-filter: var(--float-blur);
+  backdrop-filter: var(--float-blur);
 }
 /* --text-2, the stronger grey on a tooltip: --muted on --surface-3 was 4.36:1 in the dark theme
    before it was lightened (6.45:1 now). */
@@ -4181,7 +4449,7 @@ td.empty .empty-action {
   font-size: var(--fs-sm);
   line-height: var(--lh-sm);
   font-weight: var(--fw-medium);
-  color: var(--muted);
+  color: var(--text-2);
   white-space: nowrap;
 }
 .flow-node {
@@ -4213,10 +4481,10 @@ td.empty .empty-action {
   width: 100%;
   height: 100%;
   padding: 0 var(--space-4);
-  background: var(--surface);
+  background: var(--satin);
   color: var(--text);
   border: 1px solid var(--border-control);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-tile);
   font: inherit;
   font-size: var(--fs-base);
   line-height: var(--lh-base);
@@ -4856,8 +5124,11 @@ td.empty .empty-action {
     box-sizing: border-box;
     height: var(--topbar-h);
     padding: var(--space-2) var(--space-4);
-    background: var(--surface);
-    border-bottom: 1px solid var(--border);
+    background: var(--glass-bg);
+    border-bottom: 1px solid var(--glass-edge);
+    -webkit-backdrop-filter: var(--glass-blur);
+    backdrop-filter: var(--glass-blur);
+    box-shadow: var(--glass-shadow);
   }
   .topbar .brand {
     padding: 0;
@@ -5072,8 +5343,9 @@ td.empty .empty-action {
   align-items: center;
   justify-content: center;
   padding: var(--space-6);
-  background: color-mix(in srgb, var(--bg) 72%, transparent);
-  backdrop-filter: blur(2px);
+  background: var(--backdrop);
+  -webkit-backdrop-filter: var(--blur-backdrop);
+  backdrop-filter: var(--blur-backdrop);
 }
 /* A dialog taller than the window scrolls inside itself: with neither rule its title and its
    buttons were off screen, top and bottom, and nothing scrolled (a phone in landscape, a long
@@ -5086,9 +5358,9 @@ td.empty .empty-action {
   scroll-padding-bottom: calc(var(--h-md) + var(--space-4) + var(--space-6));
   width: min(460px, 100%);
   padding: var(--space-6);
-  background: var(--surface);
-  border: 1px solid var(--border-container);
-  border-radius: var(--radius-lg);
+  background: var(--float-bg);
+  border: 1px solid var(--glass-edge);
+  border-radius: var(--radius-dialog);
   box-shadow: var(--shadow-overlay);
   /* The trigger lives inside td.actions-cell, so the dialog inherits the table's
      text-align: right and its font size. Reset both — the modal is not table content. */
@@ -5096,6 +5368,8 @@ td.empty .empty-action {
   font-size: var(--fs-base);
   line-height: var(--lh-base);
   white-space: normal;
+  -webkit-backdrop-filter: var(--float-blur);
+  backdrop-filter: var(--float-blur);
 }
 .modal:focus {
   /* stylelint-disable-next-line declaration-property-value-disallowed-list -- the dialog itself, tabindex=-1, focused by code when it opens */
@@ -5228,7 +5502,7 @@ td.empty .empty-action {
   margin-top: var(--space-2);
   margin-bottom: calc(var(--space-6) * -1);
   padding: var(--space-4) 0 var(--space-6);
-  background: var(--surface);
+  background: none;
   /* The reason a button is disabled takes a line of its own under the buttons. */
   flex-wrap: wrap;
 }
@@ -5570,6 +5844,9 @@ td:has(> .row-open) {
 /* The drawer's backdrop fades in as the drawer slides, in step with it. */
 .sidebar-backdrop {
   animation: fade-in var(--dur-slide-in) var(--ease-slide-in);
+  background: var(--backdrop);
+  -webkit-backdrop-filter: var(--blur-backdrop);
+  backdrop-filter: var(--blur-backdrop);
 }
 
 /* ---------- Leaving (lib/useLeave; docs/decisions/design-system.md) ---------- */
@@ -5852,12 +6129,18 @@ tr.leaving .row-open > .row-detail {
 }
 
 /* ---------- Motion (docs/decisions/design-system.md) ---------- */
-/* A raised thing lifts a little under the pointer and settles when pressed. */
+/* A raised thing lifts a little under the pointer. Pressed, a button goes down a step, quicker
+   than it rose; a card or a preset settles. */
 :is(
     .btn,
     .btn-secondary,
     .btn-ghost,
     .btn-icon,
+    .form .actions button,
+    .wizard .actions button,
+    .modal-actions button,
+    .login-card button,
+    .date-head button,
     .option-card:not(.on),
     .chip-presets .preset:not(.on),
     button.flow-card
@@ -5869,10 +6152,17 @@ tr.leaving .row-open > .row-detail {
     .btn-secondary,
     .btn-ghost,
     .btn-icon,
-    .option-card,
-    .chip-presets .preset,
-    button.flow-card
-  ):active:not(:disabled) {
+    .form .actions button,
+    .wizard .actions button,
+    .modal-actions button,
+    .login-card button,
+    .date-head button,
+    .chip-presets .preset:not(.on)
+  ):active:not(:disabled):not([aria-disabled='true']) {
+  transform: translateY(1px);
+  transition-duration: var(--dur-press);
+}
+:is(.option-card, .chip-presets .preset.on, button.flow-card):active:not(:disabled) {
   transform: translateY(0);
 }
 /* A chart draws itself once, from the left: its lines, its bars and the share bar's fill. The
@@ -5980,11 +6270,13 @@ input[type='time']::-webkit-calendar-picker-indicator {
   gap: var(--space-2);
   box-sizing: border-box;
   padding: var(--space-2);
-  border: 1px solid var(--border-container);
-  border-radius: var(--radius-lg);
-  background: var(--surface);
+  border: 1px solid var(--glass-edge);
+  border-radius: var(--radius-pop);
+  background: var(--float-bg);
   box-shadow: var(--shadow-overlay);
   animation: list-in var(--dur-fast) var(--ease);
+  -webkit-backdrop-filter: var(--float-blur);
+  backdrop-filter: var(--float-blur);
 }
 .time-col {
   display: flex;
@@ -6041,11 +6333,13 @@ input[type='date']::-webkit-calendar-picker-indicator {
   /* In a window too short for it, it scrolls inside the height the window leaves. */
   overflow-y: auto;
   scrollbar-width: none;
-  border: 1px solid var(--border-container);
-  border-radius: var(--radius-lg);
-  background: var(--surface);
+  border: 1px solid var(--glass-edge);
+  border-radius: var(--radius-pop);
+  background: var(--float-bg);
   box-shadow: var(--shadow-overlay);
   animation: list-in var(--dur-fast) var(--ease);
+  -webkit-backdrop-filter: var(--float-blur);
+  backdrop-filter: var(--float-blur);
 }
 .date-head {
   flex: none;
@@ -6068,11 +6362,12 @@ input[type='date']::-webkit-calendar-picker-indicator {
   padding: 0;
   border: 0;
   border-radius: var(--radius-full);
-  background: var(--surface);
+  background: var(--satin);
   box-shadow: var(--shadow-xs);
   color: var(--text-2);
   cursor: pointer;
   transition: box-shadow var(--t-press);
+  border-color: var(--border);
 }
 .date-head button svg {
   width: var(--icon-sm);
@@ -6150,6 +6445,15 @@ input[type='date']::-webkit-calendar-picker-indicator {
    in the system's own colors. A status dot keeps its own color, which is the data; its status is
    in words beside it. */
 @media (forced-colors: active) {
+  /* The page is the system's own: a background is a picture, which forced colors keep, and
+     the Current background's bands would take the text's color. */
+  :root,
+  :root[data-background] {
+    background: Canvas;
+  }
+  .backdrop {
+    display: none !important;
+  }
   /* A ticked table's row is told by its box; the fill is dropped, so outline the row too. */
   .table-picker-list li:has(input:checked) {
     outline: 1px solid Highlight;
@@ -6235,6 +6539,7 @@ input[type='date']::-webkit-calendar-picker-indicator {
   .topbar,
   .skip-link,
   .sidebar-backdrop,
+  .backdrop,
   .toasts,
   .pager,
   .table-filters,
@@ -6242,6 +6547,12 @@ input[type='date']::-webkit-calendar-picker-indicator {
   .page-head > :not(.titles, .crumbs),
   table.grid .actions-cell {
     display: none !important;
+  }
+  /* A main action is white words on a fill, and a print without backgrounds drops the fill. */
+  .form .actions button[type='submit'],
+  .wizard .actions button:not(.link) {
+    border-color: var(--border-control);
+    color: var(--text);
   }
   .app {
     display: block;
