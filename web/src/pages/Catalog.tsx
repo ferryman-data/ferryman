@@ -32,6 +32,7 @@ import Tooltip from '../components/Tooltip'
 import { SkeletonBlock, SkeletonRows } from '../components/Skeleton'
 import ListFoot from '../components/ListFoot'
 import SchemaChangeTable from '../components/SchemaChangeTable'
+import TableScroll from '../components/TableScroll'
 
 // A request the tree made for a node: what came back, or why it didn't.
 interface Load<T> {
@@ -578,7 +579,7 @@ function Pane({
         )}
         {written?.error && <ErrorText>{written.error}</ErrorText>}
         <h3 className="list-label">Tables Ferryman writes here</h3>
-        <div className="table-scroll">
+        <TableScroll>
           <table className="grid">
             <thead>
               <tr>
@@ -626,7 +627,7 @@ function Pane({
               })}
             </tbody>
           </table>
-        </div>
+        </TableScroll>
         <ListFoot
           shown={shown.length}
           total={written?.data ? all.length : null}
@@ -744,7 +745,7 @@ function TableInfo({ info, busy }: { info: DestinationTableInfo; busy: boolean }
       {info.exists ? (
         <>
           <h3 className="list-label">Columns</h3>
-          <div className="table-scroll">
+          <TableScroll>
             <table className="grid col-table" aria-busy={busy || undefined}>
               <thead>
                 <tr>
@@ -767,7 +768,7 @@ function TableInfo({ info, busy }: { info: DestinationTableInfo; busy: boolean }
                 ))}
               </tbody>
             </table>
-          </div>
+          </TableScroll>
           {seesChanges && (
             <>
               <h3 className="list-label">Schema changes</h3>

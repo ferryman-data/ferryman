@@ -30,6 +30,7 @@ import { useMatches } from '../lib/useMatches'
 import { usePolling } from '../lib/usePolling'
 import ErrorText from '../components/ErrorText'
 import { SkeletonRows } from '../components/Skeleton'
+import TableScroll from '../components/TableScroll'
 
 // Below this the diagram's columns of cards can't sit side by side; the table shows instead. The
 // same breakpoint as the list tables' cards.
@@ -302,7 +303,7 @@ export default function DataFlow() {
           />
         )}
         {tableShown && (
-          <div className="table-scroll">
+          <TableScroll>
             <table className="grid">
               <thead>
                 <tr>
@@ -384,7 +385,7 @@ export default function DataFlow() {
                 )}
               </tbody>
             </table>
-          </div>
+          </TableScroll>
         )}
         <div className="list-foot">
           <span>

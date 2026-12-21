@@ -3,6 +3,7 @@ import type { SchemaChangeEvent } from '../api/client'
 import { changedWhen } from '../lib/schemaChanges'
 import SchemaChangeLine from './SchemaChangeLine'
 import { SkeletonRows } from './Skeleton'
+import TableScroll from './TableScroll'
 
 // The rows of a schema history, newest first, a row a run: a pipeline's page pages through them
 // (SchemaHistory), the Catalog shows a table's latest. A change outlives the run that made it:
@@ -24,7 +25,7 @@ export default function SchemaChangeTable({
   run: (runId: string) => ReactNode
 }) {
   return (
-    <div className="table-scroll">
+    <TableScroll>
       <table className="grid" aria-busy={busy || undefined}>
         <thead>
           <tr>
@@ -65,6 +66,6 @@ export default function SchemaChangeTable({
           {loading && <SkeletonRows />}
         </tbody>
       </table>
-    </div>
+    </TableScroll>
   )
 }

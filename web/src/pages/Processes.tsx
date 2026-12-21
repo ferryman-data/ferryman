@@ -33,6 +33,7 @@ const QueueWaitChart = lazy(() =>
   import('../components/RunCharts').then((m) => ({ default: m.QueueWaitChart })),
 )
 import { usePolling } from '../lib/usePolling'
+import TableScroll from '../components/TableScroll'
 
 // A heartbeat is seconds apart, so asking more often than this shows nothing new.
 const POLL_MS = 5000
@@ -239,7 +240,7 @@ export default function Processes() {
             <RefreshButton what="the processes" onRefresh={load} />
           </div>
         </div>
-        <div className="table-scroll">
+        <TableScroll>
           <table className="grid">
             <thead>
               <tr>
@@ -298,7 +299,7 @@ export default function Processes() {
               )}
             </tbody>
           </table>
-        </div>
+        </TableScroll>
         <div className="list-foot">
           <span>
             {answer

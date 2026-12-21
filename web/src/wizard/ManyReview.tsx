@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom'
 import type { DataLoss, PipelineCreate } from '../api/client'
 import ListFoot from '../components/ListFoot'
 import { FullText } from '../components/Tooltip'
+import TableScroll from '../components/TableScroll'
 
 // One ticked table on the review: what it gets, and where it stands.
 export interface ReviewRow {
@@ -65,7 +66,7 @@ export default function ManyReview({
 }) {
   return (
     <div className="list-card">
-      <div className="table-scroll">
+      <TableScroll>
         <table className="grid">
           <thead>
             <tr>
@@ -109,7 +110,7 @@ export default function ManyReview({
             ))}
           </tbody>
         </table>
-      </div>
+      </TableScroll>
       <ListFoot shown={rows.length} total={rows.length} noun={['table', 'tables']} />
     </div>
   )

@@ -21,6 +21,7 @@ import { useListParams } from '../lib/listParams'
 import { SkeletonRows } from '../components/Skeleton'
 import RefreshButton from '../components/RefreshButton'
 import ListFoot from '../components/ListFoot'
+import TableScroll from '../components/TableScroll'
 
 export default function AdminUsers() {
   const { user: me } = useAuth()
@@ -217,7 +218,7 @@ export default function AdminUsers() {
             )}
           </div>
         </div>
-        <div className="table-scroll">
+        <TableScroll>
           <table className="grid">
             <thead>
               <tr>
@@ -310,7 +311,7 @@ export default function AdminUsers() {
               )}
             </tbody>
           </table>
-        </div>
+        </TableScroll>
         <ListFoot shown={shown.length} total={users?.length ?? null} noun={['user', 'users']} />
       </div>
 

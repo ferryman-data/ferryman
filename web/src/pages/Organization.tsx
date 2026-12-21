@@ -21,6 +21,7 @@ import BusyLabel from '../components/BusyLabel'
 import { PlusIcon } from '../components/ActionIcons'
 import RefreshButton from '../components/RefreshButton'
 import ListFoot from '../components/ListFoot'
+import TableScroll from '../components/TableScroll'
 
 // The organization the session is in: every user, connection, pipeline and key here belongs to
 // it. Its settings are its name, shown in the sidebar, its cloud credentials, which connections
@@ -199,7 +200,7 @@ function CloudCredentials() {
           Sign-ins to Azure and AWS that connections can use instead of a database password. Their secrets are
           stored encrypted and never shown again.
         </p>
-        <div className="table-scroll">
+        <TableScroll>
           <table className="grid">
             <thead>
               <tr>
@@ -275,7 +276,7 @@ function CloudCredentials() {
               )}
             </tbody>
           </table>
-        </div>
+        </TableScroll>
         <ListFoot
           shown={credentials?.length ?? 0}
           total={credentials?.length ?? null}
@@ -392,7 +393,7 @@ function SecretStores() {
           Key vaults that connections can read a password from, by its name, each time they connect. Ferryman
           never writes to a store and never keeps what it reads.
         </p>
-        <div className="table-scroll">
+        <TableScroll>
           <table className="grid">
             <thead>
               <tr>
@@ -477,7 +478,7 @@ function SecretStores() {
               )}
             </tbody>
           </table>
-        </div>
+        </TableScroll>
         <ListFoot
           shown={stores?.length ?? 0}
           total={stores?.length ?? null}

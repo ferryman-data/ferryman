@@ -28,6 +28,7 @@ import { useRowSlide } from '../lib/useRowSlide'
 import RefreshButton from '../components/RefreshButton'
 import ListFoot from '../components/ListFoot'
 import { PlusIcon } from '../components/ActionIcons'
+import TableScroll from '../components/TableScroll'
 
 // How a pipeline stands, as the Data flow page words it (`standing`): one rule for "failing" and
 // "running" on both.
@@ -302,7 +303,7 @@ export default function Pipelines() {
             </button>
           </p>
         )}
-        <div className="table-scroll">
+        <TableScroll>
           <table className="grid">
             <thead>
               <tr>
@@ -438,7 +439,7 @@ export default function Pipelines() {
               )}
             </tbody>
           </table>
-        </div>
+        </TableScroll>
         <ListFoot
           shown={rows.length}
           total={pipelines?.length ?? null}

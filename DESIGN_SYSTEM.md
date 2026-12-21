@@ -120,7 +120,7 @@ The app has one component for each job. Before you write a new one, look in `web
 | On or off | The switch (`.switch`); a list of ticks: the app's checkbox |
 | A date or a time | `DateField`, `TimeField` |
 | A panel of content | `.card`; a list with filters and a pager: `.list-card` with `Pagination` and `ListFoot`. Its title is inside it (`.card-title`), never on the background above it |
-| A table | `table.grid` in `.table-scroll`, with `SortHeader`, `EmptyRow`, and row actions in `.actions-cell` |
+| A table | `table.grid` in `TableScroll`, with `SortHeader`, `EmptyRow`, and row actions in `.actions-cell` |
 | A number that matters | `MetricCell` in `.metric-cards` |
 | A status | `.pill`; a kind or a name: `.tag` |
 | A message in the page | `Notice`; after an action: a toast (`useToast`); a failure's text: `ErrorText` |

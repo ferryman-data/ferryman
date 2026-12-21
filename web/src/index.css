@@ -3778,8 +3778,8 @@ table.grid td.reason {
    off-screen. Only then is the cell filled: a fade into the tray's solid stand-in, so panned text
    slides under it rather than being cut at a hard edge (it covered half a tag before). On a
    table that fits, the cell is its row's own background: filled there, it was a patch a shade
-   off the tray behind every row's buttons. Whether a table pans is its frame's scroll state
-   (.table-scroll); a browser that can't ask keeps the fade on every table. */
+   off the tray behind every row's buttons. Whether a table pans is its frame's to say
+   (components/TableScroll's `pans`). */
 table.grid th.actions-cell,
 table.grid td.actions-cell {
   position: sticky;
@@ -3787,25 +3787,13 @@ table.grid td.actions-cell {
   text-align: right;
   padding-left: var(--space-4);
 }
-@container scroll-state(scrollable: x) {
-  table.grid td.actions-cell {
-    background: linear-gradient(to right, transparent, var(--field-solid) var(--space-4));
-  }
-  table.grid > tbody > tr:hover > td.actions-cell {
-    background:
-      linear-gradient(to right, transparent, var(--highlight) var(--space-4)),
-      linear-gradient(to right, transparent, var(--field-solid) var(--space-4));
-  }
+.table-scroll.pans table.grid td.actions-cell {
+  background: linear-gradient(to right, transparent, var(--field-solid) var(--space-4));
 }
-@supports not (container-type: scroll-state) {
-  table.grid td.actions-cell {
-    background: linear-gradient(to right, transparent, var(--field-solid) var(--space-4));
-  }
-  table.grid > tbody > tr:hover > td.actions-cell {
-    background:
-      linear-gradient(to right, transparent, var(--highlight) var(--space-4)),
-      linear-gradient(to right, transparent, var(--field-solid) var(--space-4));
-  }
+.table-scroll.pans table.grid > tbody > tr:hover > td.actions-cell {
+  background:
+    linear-gradient(to right, transparent, var(--highlight) var(--space-4)),
+    linear-gradient(to right, transparent, var(--field-solid) var(--space-4));
 }
 
 /* A wide table pans inside its own box, not the whole content pane (UX-17). The wrapper
@@ -3820,12 +3808,6 @@ table.grid td.actions-cell {
   background: var(--field-bg);
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-in);
-}
-/* Where the browser can say whether the frame pans, it does: the actions cell asks. */
-@supports (container-type: scroll-state) {
-  .table-scroll {
-    container-type: inline-size scroll-state;
-  }
 }
 .table-scroll > table.grid {
   overflow: visible;

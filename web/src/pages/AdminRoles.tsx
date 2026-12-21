@@ -9,6 +9,7 @@ import { SkeletonRows } from '../components/Skeleton'
 import RefreshButton from '../components/RefreshButton'
 import ListFoot from '../components/ListFoot'
 import { PlusIcon } from '../components/ActionIcons'
+import TableScroll from '../components/TableScroll'
 
 export default function AdminRoles() {
   const can = useCan()
@@ -55,7 +56,7 @@ export default function AdminRoles() {
             )}
           </div>
         </div>
-        <div className="table-scroll">
+        <TableScroll>
           <table className="grid">
             <thead>
               <tr>
@@ -95,7 +96,7 @@ export default function AdminRoles() {
               {listStatus(roles, error) === 'loading' && <SkeletonRows />}
             </tbody>
           </table>
-        </div>
+        </TableScroll>
         <ListFoot shown={roles?.length ?? 0} total={roles?.length ?? null} noun={['role', 'roles']} />
       </div>
     </div>

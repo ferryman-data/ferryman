@@ -17,6 +17,7 @@ import { listStatus } from '../lib/listState'
 import { pipelineStatusClass, relativeTime, shortWhen, statusLabel } from '../lib/runs'
 import { nextRunText, scheduleText } from '../lib/schedule'
 import { usePolling } from '../lib/usePolling'
+import TableScroll from '../components/TableScroll'
 
 export default function Jobs() {
   const can = useCan()
@@ -73,7 +74,7 @@ export default function Jobs() {
             )}
           </div>
         </div>
-        <div className="table-scroll">
+        <TableScroll>
           <table className="grid">
             <thead>
               <tr>
@@ -162,7 +163,7 @@ export default function Jobs() {
               )}
             </tbody>
           </table>
-        </div>
+        </TableScroll>
         <ListFoot shown={jobs?.length ?? 0} total={jobs?.length ?? null} noun={['job', 'jobs']} />
       </div>
       {/* Said once under the table, as on Pipelines: a tag can't take focus. */}

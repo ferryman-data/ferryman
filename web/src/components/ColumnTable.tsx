@@ -1,3 +1,5 @@
+import TableScroll from './TableScroll'
+
 interface Props {
   columns: Record<string, string>
   selectable?: boolean
@@ -25,7 +27,7 @@ export default function ColumnTable({
   if (names.length === 0) return null
   const copying = copied !== undefined && onToggleCopy !== undefined
   return (
-    <div className="table-scroll">
+    <TableScroll>
       <table className="grid col-table">
         <thead>
           <tr>
@@ -72,6 +74,6 @@ export default function ColumnTable({
           ))}
         </tbody>
       </table>
-    </div>
+    </TableScroll>
   )
 }
