@@ -4498,8 +4498,9 @@ td.empty .empty-action {
 .flow-card.ahead .flow-name {
   color: var(--text-2);
 }
+/* The tint lies over the card's own fill: alone it is a wash the canvas's dots show through. */
 .flow-node.on .flow-card {
-  background: var(--highlight);
+  background: linear-gradient(var(--highlight), var(--highlight)), var(--satin);
   border-color: var(--accent-line);
 }
 .flow-node.on .flow-card.fail {
