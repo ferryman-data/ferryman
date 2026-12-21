@@ -429,7 +429,7 @@ html {
   background: linear-gradient(155deg, var(--env-still-1) 0%, var(--bg) 46%, var(--env-still-2) 100%);
   background-attachment: fixed;
 }
-/* Waves: the pools under long bands of water (components/Backdrop, shown only for it). */
+/* Waves: the pools under a swell of large waves (components/Backdrop, shown only for it). */
 :root[data-background='waves'] {
   background: var(--env-pools), var(--bg);
 }
