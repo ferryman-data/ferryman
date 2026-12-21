@@ -911,6 +911,23 @@ describe('PipelineDetail totals and charts', () => {
     expect(screen.queryByRole('heading', { name: 'Rows per run' })).toBeNull()
   })
 
+  it('keeps the focus on the View choice as each view brings a toolbar of its own', async () => {
+    stub({ chartRuns: [run, { ...run, id: 'r0' }] })
+    renderPage()
+    const charts = await screen.findByRole('radio', { name: 'Charts' })
+    charts.focus()
+    fireEvent.click(charts)
+    await screen.findByRole('heading', { level: 2, name: 'Last 2 successful runs' })
+    // The radio focused before is gone with the run history's toolbar: the new one has the focus,
+    // so the arrow keys go on to the next view.
+    expect(charts).not.toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'Charts' })).toHaveFocus()
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Schema' }))
+    await screen.findByRole('heading', { level: 2, name: 'Schema history' })
+    expect(screen.getByRole('radio', { name: 'Schema' })).toHaveFocus()
+  })
+
   it('shows the run history unless the address asks for the charts, and switches between them', async () => {
     stub({ chartRuns: [run, { ...run, id: 'r0' }] })
     renderPage()

@@ -6543,7 +6543,9 @@ input[type='date']::-webkit-calendar-picker-indicator {
   .backdrop,
   .toasts,
   .pager,
-  .table-filters,
+  /* A card's toolbar but its title, which says what the table under it is. */
+  .table-filters:not(:has(> .card-title)),
+  .table-filters > :not(.card-title),
   /* Everything in a page's head but its title: "New pipeline", a detail page's row of actions. */
   .page-head > :not(.titles, .crumbs),
   table.grid .actions-cell {

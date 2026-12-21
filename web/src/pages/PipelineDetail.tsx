@@ -1,4 +1,14 @@
-import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useState } from 'react'
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { useCan, useCanOn } from '../auth/permissions'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import {
@@ -332,6 +342,15 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
   )
 
   const groupId = useId()
+  // Each view's card has its own toolbar, so choosing a view takes the radio that was chosen, and
+  // the focus on it, off the page: the focus goes to the chosen radio of the new toolbar, or the
+  // arrow keys would stop at the first view they reach.
+  const viewChosen = useRef(false)
+  useLayoutEffect(() => {
+    if (!viewChosen.current) return
+    viewChosen.current = false
+    document.querySelector<HTMLInputElement>('input[name="pipeline-view"]:checked')?.focus()
+  }, [view])
   // Until the rated runs answer, or if they fail to, the trend is of the runs charted alone.
   const history = useMemo(
     () => (chartRuns ? withRated(chartRuns, ratedRuns ?? []) : null),
@@ -403,7 +422,10 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
           { value: 'charts', label: 'Charts' },
           { value: 'schema', label: 'Schema' },
         ]}
-        onChange={(v) => url.set({ view: v === 'runs' ? null : v, run: null, page: null })}
+        onChange={(v) => {
+          viewChosen.current = true
+          url.set({ view: v === 'runs' ? null : v, run: null, page: null })
+        }}
       />
     </div>
   )
