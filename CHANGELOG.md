@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.67.1](https://github.com/ferryman-data/ferryman/compare/v0.67.0...v0.67.1) (2026-12-20)
+
+
+### Design
+
+* one drawing means one thing in the menu ([c092f03](https://github.com/ferryman-data/ferryman/commit/c092f037538d9bd36e33a98e68171bd2adbc1b07))
+
 ## [0.67.0](https://github.com/ferryman-data/ferryman/compare/v0.66.0...v0.67.0) (2026-12-14)
 
 
