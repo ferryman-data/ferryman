@@ -2,12 +2,14 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
 import { meetsNeed, type PermissionNeed } from '../auth/permissions'
+import { useBackground, type Background } from '../background'
 import { useThemeChoice, type ThemeChoice } from '../theme'
 import { loadSidebar, useSidebarCollapsed } from '../lib/sidebar'
 import { useMarkSlide } from '../lib/useMarkSlide'
 import { useMatches } from '../lib/useMatches'
 import { useToast } from '../toast/ToastContext'
 import AccountMenu from './AccountMenu'
+import Backdrop from './Backdrop'
 import BrandMark from './BrandMark'
 import ChangePasswordDialog from './ChangePasswordDialog'
 import Tooltip from './Tooltip'
@@ -208,8 +210,9 @@ const SIGN_OUT_ICON = 'M10 4.5H5.5v15H10M14 8l4 4-4 4M18 12H9'
 const PASSWORD_ICON = 'M8 11V8a4 4 0 1 1 8 0v3M5.5 11h13v9.5h-13zM12 15v2'
 
 export default function Layout() {
-  const { user, logout, chooseTheme } = useAuth()
+  const { user, logout, chooseTheme, chooseBackground } = useAuth()
   const theme = useThemeChoice()
+  const background = useBackground()
   const toast = useToast()
   const { pathname } = useLocation()
   // The sidebar is a drawer only below DRAWER_QUERY (CSS); the state means nothing elsewhere.
@@ -366,12 +369,19 @@ export default function Layout() {
         `The theme changed in this browser only. It could not be saved to your account: ${e instanceof Error ? e.message : e}`,
       ),
     )
+  const setBackground = (choice: Background) =>
+    chooseBackground(choice).catch((e) =>
+      toast.error(
+        `The background changed in this browser only. It could not be saved to your account: ${e instanceof Error ? e.message : e}`,
+      ),
+    )
 
   // The session stays valid if the request failed, so say so rather than fail silently.
   const signOut = () =>
     logout().catch((e) => toast.error(`Sign out failed: ${e instanceof Error ? e.message : e}`))
   return (
     <div className="app">
+      <Backdrop />
       <a className="skip-link" href="#main" inert={open}>
         Skip to content
       </a>
@@ -469,6 +479,8 @@ export default function Layout() {
               rail={railShown}
               theme={theme}
               onTheme={setTheme}
+              background={background}
+              onBackground={setBackground}
               actions={[
                 { label: 'Change password', d: PASSWORD_ICON, run: changePassword },
                 { label: 'Sign out', d: SIGN_OUT_ICON, run: () => void signOut() },

@@ -9,6 +9,14 @@ import {
   type ReactNode,
 } from 'react'
 import { api, ApiError, onUnauthorized, type User } from '../api/client'
+import {
+  applyBackground,
+  followAccountBackground,
+  forgetBackground,
+  toAccountBackground,
+  type AccountBackground,
+  type Background,
+} from '../background'
 import { errorMessage } from '../lib/errors'
 import { applyTheme, followAccount, toAccountTheme, type AccountTheme, type ThemeChoice } from '../theme'
 
@@ -26,6 +34,8 @@ interface AuthState {
   passwordChanged: () => void
   // Shows a theme at once and keeps it with the account; rejects when it was shown but not kept.
   chooseTheme: (choice: ThemeChoice) => Promise<void>
+  // The same for the background behind the pages.
+  chooseBackground: (background: Background) => Promise<void>
 }
 
 const AuthCtx = createContext<AuthState | null>(null)
@@ -35,41 +45,48 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // Whose session this is, as of the last account read: a ref, so a queued save sees a sign-out
   // or another sign-in before it is sent.
   const who = useRef<string | null>(null)
-  // Moves on with each theme choice made here, and again when its save answers. A read of the
-  // account asked before either may carry an older theme than the page shows.
+  // Moves on with each choice of a theme or a background made here, and again when its save
+  // answers. A read of the account asked before either may carry an older one than the page shows.
   const choices = useRef(0)
   // The choices made here whose save has not answered: until it does, the account read from the
   // server is behind the page.
   const unsaved = useRef(new Set<symbol>())
-  // Counts the account reads whose theme this page took.
+  // Counts the account reads whose theme and background this page took.
   const adopted = useRef(0)
-  // Saves of the theme go one after another, so the account ends on the last one chosen. One
-  // still waiting when its account has left (a sign-out, another sign-in) is never sent: it
-  // would go with whoever's session the browser holds by then.
-  const themeSaves = useRef<Promise<unknown>>(Promise.resolve())
-  const saveTheme = useCallback((body: { theme: AccountTheme; if_unset?: boolean }) => {
-    const by = who.current
-    // The account is named in the request too: another tab can sign the shared session in as
-    // someone else without this page hearing of it, and the server then refuses the save.
-    const save = themeSaves.current.then(() =>
-      who.current === by && by !== null ? api.updateMe({ ...body, account_id: by }) : null,
-    )
-    themeSaves.current = save.catch(() => {})
-    return save
-  }, [])
-  // Every account read from the server brings its theme (theme.ts:followAccount), unless a
-  // choice was made or saved here since the read was asked (`asked`, the count then) or one
+  // Saves of a theme or a background go one after another, so the account ends on the last one
+  // chosen. One still waiting when its account has left (a sign-out, another sign-in) is never
+  // sent: it would go with whoever's session the browser holds by then.
+  const saves = useRef<Promise<unknown>>(Promise.resolve())
+  const saveChoice = useCallback(
+    (body: { theme?: AccountTheme; background?: AccountBackground; if_unset?: boolean }) => {
+      const by = who.current
+      // The account is named in the request too: another tab can sign the shared session in as
+      // someone else without this page hearing of it, and the server then refuses the save.
+      const save = saves.current.then(() =>
+        who.current === by && by !== null ? api.updateMe({ ...body, account_id: by }) : null,
+      )
+      saves.current = save.catch(() => {})
+      return save
+    },
+    [],
+  )
+  // Every account read from the server brings its theme (theme.ts:followAccount) and its
+  // background (background.ts:followAccountBackground), unless a choice was made or saved here since the read was asked (`asked`, the count then) or one
   // is still being saved: the page is then ahead of what was read. An account that has chosen
-  // none is offered this browser's choice, if it holds one; a failure is tried again at the
-  // next read.
+  // no theme is offered this browser's choice, if it holds one; a failure is tried again at
+  // the next read. Signed out, the page gives the background up (the sign-in page has its own).
   const setUser = useCallback(
     (next: User | null, asked: number = choices.current) => {
       if ((next?.id ?? null) !== who.current) unsaved.current = new Set()
       who.current = next?.id ?? null
       setAccount(next)
-      if (next === null) return
+      if (next === null) {
+        forgetBackground()
+        return
+      }
       if (asked !== choices.current || unsaved.current.size > 0) return
       adopted.current += 1
+      followAccountBackground(next.background)
       const mine = followAccount(next.theme)
       if (mine === null) return
       // Offered, not set: another browser may have chosen for the account since this read, and
@@ -77,7 +94,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const by = next.id
       const offered = choices.current
       const read = adopted.current
-      saveTheme({ theme: mine, if_unset: true })
+      saveChoice({ theme: mine, if_unset: true })
         .then((answer) => {
           if (answer === null || who.current !== by) return
           if (offered !== choices.current || unsaved.current.size > 0) return
@@ -87,7 +104,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         })
         .catch(() => {})
     },
-    [saveTheme],
+    [saveChoice],
   )
   // Reads the account and takes the answer, knowing how many choices had been made when it asked.
   const read = useCallback(
@@ -149,14 +166,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(null)
   }
 
-  const chooseTheme = async (choice: ThemeChoice) => {
-    applyTheme(choice)
+  // A choice already shown is kept with the account. Until its save answers, the account read
+  // from the server is behind the page.
+  const keep = async (body: { theme: AccountTheme } | { background: AccountBackground }) => {
     choices.current += 1
     const mine = Symbol()
     const waiting = unsaved.current
     waiting.add(mine)
     try {
-      await saveTheme({ theme: toAccountTheme(choice) })
+      await saveChoice(body)
     } finally {
       waiting.delete(mine)
       // A read asked while the save was out may have been answered from before it. Only while
@@ -164,6 +182,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // the next account's own sign-in look stale, and its theme was never shown.
       if (unsaved.current === waiting) choices.current += 1
     }
+  }
+  const chooseTheme = (choice: ThemeChoice) => {
+    applyTheme(choice)
+    return keep({ theme: toAccountTheme(choice) })
+  }
+  const chooseBackground = (background: Background) => {
+    applyBackground(background)
+    return keep({ background: toAccountBackground(background) })
   }
 
   return (
@@ -177,6 +203,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         reload,
         passwordChanged,
         chooseTheme,
+        chooseBackground,
       }}
     >
       {children}

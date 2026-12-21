@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
+import { BACKGROUND_CHOICES, type Background } from '../background'
 import { useLeave } from '../lib/useLeave'
 import { THEME_CHOICES, type ThemeChoice } from '../theme'
 import Tooltip, { FullText } from './Tooltip'
@@ -28,6 +29,10 @@ interface Props {
   // choosing it is what keeps it; and a choice whose save failed is sent again by choosing it.
   theme: ThemeChoice
   onTheme: (choice: ThemeChoice) => void
+  // The background behind the pages, and choosing one, as the theme is: the default is marked
+  // for an account that has chosen none.
+  background: Background
+  onBackground: (background: Background) => void
   // The account's own actions, last.
   actions: AccountAction[]
 }
@@ -35,7 +40,16 @@ interface Props {
 // Who is signed in, at the foot of the sidebar, and the menu it opens: everything the account can
 // do that is not a page. The menu is portaled to <body>, as a Select's list is, so the sidebar's
 // own box doesn't cut it.
-export default function AccountMenu({ organization, email, rail, theme, onTheme, actions }: Props) {
+export default function AccountMenu({
+  organization,
+  email,
+  rail,
+  theme,
+  onTheme,
+  background,
+  onBackground,
+  actions,
+}: Props) {
   const menuId = useId()
   const triggerRef = useRef<HTMLButtonElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
@@ -54,7 +68,7 @@ export default function AccountMenu({ organization, email, rail, theme, onTheme,
     close()
     act()
   }
-  const rows = THEME_CHOICES.length + 1 + actions.length + 2
+  const rows = THEME_CHOICES.length + 1 + BACKGROUND_CHOICES.length + 1 + actions.length + 2
   const style = useAnchoredList(open, triggerRef, menuRef, rows, dismiss, MENU_MAX_HEIGHT)
   useLeave(open, menuRef)
 
@@ -188,6 +202,26 @@ export default function AccountMenu({ organization, email, rail, theme, onTheme,
                     {t.value === theme && <path d={CHECK_ICON} />}
                   </svg>
                   {t.label}
+                </button>
+              ))}
+            </div>
+            <div role="group" aria-labelledby={`${menuId}-background`} className="menu-group">
+              <div id={`${menuId}-background`} className="menu-heading">
+                Background
+              </div>
+              {BACKGROUND_CHOICES.map((b) => (
+                <button
+                  key={b.value}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={b.value === background}
+                  className="menu-item"
+                  onClick={() => chose(() => onBackground(b.value))}
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    {b.value === background && <path d={CHECK_ICON} />}
+                  </svg>
+                  {b.label}
                 </button>
               ))}
             </div>

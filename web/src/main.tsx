@@ -12,9 +12,11 @@ import './index.css'
 import App from './App.tsx'
 import { AuthProvider } from './auth/AuthContext'
 import { ToastProvider } from './toast/ToastContext'
+import { loadBackground } from './background'
 import { loadTheme, printInLight, showTheme } from './theme'
 
 showTheme(loadTheme()) // set theme before first paint (no flash), from this browser's copy of the choice
+loadBackground() // and the signed-in account's background, from this browser's copy
 printInLight()
 
 createRoot(document.getElementById('root')!).render(

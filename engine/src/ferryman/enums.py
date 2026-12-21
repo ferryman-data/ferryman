@@ -98,6 +98,15 @@ class Theme(str, enum.Enum):
     DARK = "DARK"
 
 
+class Background(str, enum.Enum):
+    # What the SPA draws behind its pages. An account that has chosen none stores NULL and is
+    # shown CURRENT.
+    CURRENT = "CURRENT"
+    BEAMS = "BEAMS"
+    STILL = "STILL"
+    BUBBLES = "BUBBLES"
+
+
 class PipelineStatus(str, enum.Enum):
     ACTIVE = "ACTIVE"
     PAUSED = "PAUSED"

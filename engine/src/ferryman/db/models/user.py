@@ -30,6 +30,9 @@ class User(Base):
     # The theme the user chose in the SPA (enums.Theme), so it follows them to another browser.
     # NULL until they choose: the SPA then offers up the choice its browser holds, if any.
     theme: Mapped[str | None] = mapped_column(sa.String(10), nullable=True)
+    # The background the user chose in the SPA (enums.Background), kept as the theme is. NULL
+    # until they choose: the SPA then shows its default.
+    background: Mapped[str | None] = mapped_column(sa.String(10), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         sa.DateTime(timezone=True),
         nullable=False,

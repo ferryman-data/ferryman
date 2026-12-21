@@ -17,7 +17,7 @@ from pydantic import (
 )
 
 from ferryman.db.models.pipeline import DEFAULT_MAX_RETRIES, DEFAULT_RETRY_DELAY_SECONDS
-from ferryman.enums import DataLossKind, ParameterType, Theme, UnverifiedKey
+from ferryman.enums import Background, DataLossKind, ParameterType, Theme, UnverifiedKey
 from ferryman.parameters import MAX_PARAMETERS, NAME_PATTERN, canonical
 
 # An email is stored and looked up trimmed and lowercase, so Bob@Example.com and
@@ -131,13 +131,23 @@ class PasswordReset(BaseModel):
 
 
 class MeUpdate(BaseModel):
-    theme: Theme
-    # Only for an account that has chosen none: the SPA offering up a browser's own choice,
-    # which must never replace one the account made meanwhile.
+    # The account's display preferences: one or both, and what is left out is left as it is.
+    theme: Theme | None = None
+    background: Background | None = None
+    # Only for a theme, and only for an account that has chosen none: the SPA offering up a
+    # browser's own choice, which must never replace one the account made meanwhile.
     if_unset: bool = False
     # Whose page is asking, when it says: a session another tab has since signed in to as
     # someone else is refused. It only refuses, never chooses: the account is the session's.
     account_id: uuid.UUID | None = None
+
+    @model_validator(mode="after")
+    def _names_a_preference(self) -> "MeUpdate":
+        if self.theme is None and self.background is None:
+            raise ValueError("Give a theme or a background.")
+        if self.if_unset and self.theme is None:
+            raise ValueError("if_unset goes with a theme.")
+        return self
 
 
 class OwnPasswordChange(BaseModel):
@@ -167,6 +177,8 @@ class MeOut(UserOut):
     permissions: list[str]
     # The theme the account chose, or null when it has chosen none.
     theme: Theme | None
+    # The background the account chose, or null when it has chosen none.
+    background: Background | None
     # The version this deployment runs (ferryman.VERSION), which the SPA shows in its sidebar:
     # here, so only someone signed in is told it, and the SPA carries no copy of its own.
     version: str

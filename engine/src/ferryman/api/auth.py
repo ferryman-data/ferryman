@@ -11,7 +11,7 @@ from ferryman.api.security import DUMMY_HASH, hash_password, verify_password
 from ferryman.db.models.tenant import Tenant
 from ferryman.db.models.user import User
 from ferryman.db.session import rows_changed
-from ferryman.enums import Theme
+from ferryman.enums import Background, Theme
 
 
 def authenticate(
@@ -90,6 +90,17 @@ def set_theme(db: Session, user: User, theme: Theme, if_unset: bool) -> None:
     db.refresh(user)
 
 
+def set_background(db: Session, user: User, background: Background) -> None:
+    db.execute(
+        update(User)
+        .where(User.id == user.id)
+        .values(background=background.value)
+        .execution_options(synchronize_session=False)
+    )
+    db.commit()
+    db.refresh(user)
+
+
 def me(db: Session, user: User) -> dict:
     tenant = cast(Tenant, db.get(Tenant, user.tenant_id))
     return {
@@ -101,5 +112,6 @@ def me(db: Session, user: User) -> dict:
         "tenant_name": tenant.name,
         "permissions": sorted(roles.permissions_of(db, user)),
         "theme": user.theme,
+        "background": user.background,
         "version": VERSION,
     }
