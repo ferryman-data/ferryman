@@ -42,7 +42,8 @@ The rules for the code are in three files, and their reasons in a fourth place:
 |---|---|
 | [`CLAUDE.md`](CLAUDE.md) | What holds everywhere: the invariants, what must change together, how to verify, commit and merge. |
 | [`engine/CLAUDE.md`](engine/CLAUDE.md) | The engine, worker, scheduler and API. |
-| [`web/CLAUDE.md`](web/CLAUDE.md) | The SPA and its design system. |
+| [`web/CLAUDE.md`](web/CLAUDE.md) | The SPA and its design system's rules. |
+| [`DESIGN_SYSTEM.md`](DESIGN_SYSTEM.md) | Soft Glass, the app's design language: read it before any change to the user interface. |
 | [`docs/decisions/`](docs/decisions/) | Why each rule exists. Read the relevant file before changing or dropping a rule. |
 
 They are named for the coding agent the maintainer works with, which loads them, and they are written for people too. A pull request is reviewed against them, by the maintainer and by Copilot ([`.github/copilot-instructions.md`](.github/copilot-instructions.md)). The ones most often missed:

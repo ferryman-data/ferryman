@@ -37,6 +37,7 @@ The rules are in `CLAUDE.md` (everywhere), `engine/CLAUDE.md` and `web/CLAUDE.md
 
 - Python: `X | None`, SQLAlchemy 2.0 `session.scalars(sa.select(...))`, no docstrings, comments only for a non-obvious invariant.
 - SPA: no `title` attributes, design tokens only (no literal colors or spacing), every API call through `api/client.ts`.
+- SPA: a UI change follows `DESIGN_SYSTEM.md` (Soft Glass): an existing component reused or extended before a new one, no other UI framework or visual style, no shadow, gradient or blur that is not a token.
 - US English in code, UI, API messages and the guide.
 - Commits are conventional (`fix:`, `feat:` …), one per change; a pull request's title is a plain sentence.
 
