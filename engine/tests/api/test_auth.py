@@ -292,6 +292,20 @@ def test_a_chosen_background_follows_the_account_and_leaves_its_theme(client, us
     assert _login_body(new_client(), user)["background"] is None
 
 
+def test_a_theme_and_a_background_sent_together_are_kept_together(client, member, monkeypatch):
+    # Review of #658: each was committed on its own, so a failure after the first left half a
+    # request kept.
+    from sqlalchemy.orm import Session
+
+    _login_body(client, member)
+    commits = []
+    commit = Session.commit
+    monkeypatch.setattr(Session, "commit", lambda self: (commits.append(1), commit(self))[1])
+    r = client.patch("/me", json={"theme": "DARK", "background": "BUBBLES", "if_unset": True})
+    assert (r.json()["theme"], r.json()["background"]) == ("DARK", "BUBBLES")
+    assert len(commits) == 1
+
+
 def test_a_background_meant_for_another_account_is_refused(client, user, member):
     _login_body(client, member)
     r = client.patch("/me", json={"background": "BUBBLES", "account_id": str(user.id)})

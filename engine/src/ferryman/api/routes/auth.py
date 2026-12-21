@@ -90,10 +90,7 @@ def update_me(body: MeUpdate, user=Depends(current_user), db: Session = Depends(
     # A display preference of the account's own: not audited.
     if body.account_id is not None and body.account_id != user.id:
         raise HTTPException(status_code=409, detail="This session is now another account's. Reload the page.")
-    if body.theme is not None:
-        svc.set_theme(db, user, body.theme, body.if_unset)
-    if body.background is not None:
-        svc.set_background(db, user, body.background)
+    svc.set_preferences(db, user, body.theme, body.background, body.if_unset)
     return svc.me(db, user)
 
 

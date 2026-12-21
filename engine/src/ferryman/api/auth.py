@@ -79,24 +79,26 @@ def end_sessions(db: Session, user: User) -> None:
     db.commit()
 
 
-def set_theme(db: Session, user: User, theme: Theme, if_unset: bool) -> None:
-    # if_unset is decided by the database, not by the row as this request read it: two browsers
-    # that both read no theme must not let the later one replace what the first has set since.
-    wanted = [User.id == user.id]
-    if if_unset:
-        wanted.append(User.theme.is_(None))
-    db.execute(update(User).where(*wanted).values(theme=theme.value).execution_options(synchronize_session=False))
-    db.commit()
-    db.refresh(user)
-
-
-def set_background(db: Session, user: User, background: Background) -> None:
-    db.execute(
-        update(User)
-        .where(User.id == user.id)
-        .values(background=background.value)
-        .execution_options(synchronize_session=False)
-    )
+def set_preferences(
+    db: Session, user: User, theme: Theme | None, background: Background | None, if_unset: bool
+) -> None:
+    # One transaction for what one request asks: a theme and a background sent together are
+    # both kept or neither, and never one request's theme beside another's background.
+    if theme is not None:
+        # if_unset is decided by the database, not by the row as this request read it: two
+        # browsers that both read no theme must not let the later one replace what the first
+        # has set since.
+        wanted = [User.id == user.id]
+        if if_unset:
+            wanted.append(User.theme.is_(None))
+        db.execute(update(User).where(*wanted).values(theme=theme.value).execution_options(synchronize_session=False))
+    if background is not None:
+        db.execute(
+            update(User)
+            .where(User.id == user.id)
+            .values(background=background.value)
+            .execution_options(synchronize_session=False)
+        )
     db.commit()
     db.refresh(user)
 

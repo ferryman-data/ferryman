@@ -493,4 +493,36 @@ describe('AuthProvider background', () => {
     saved({ ...admin, background: 'STILL' })
     await expect(chosen).resolves.toBeUndefined()
   })
+
+  it('still takes the answer to its theme offer after a background is chosen', async () => {
+    // Review of #658: one count for both made the offer's answer look stale, and a theme
+    // another browser had chosen was never shown here.
+    localStorage.setItem('dr-theme-choice', 'light')
+    loadTheme()
+    vi.spyOn(api, 'me').mockResolvedValue(admin)
+    const answers: ((a: User) => void)[] = []
+    const save = vi
+      .spyOn(api, 'updateMe')
+      .mockImplementation(() => new Promise((resolve) => answers.push(resolve)))
+    renderAuth()
+    await waitFor(() =>
+      expect(save).toHaveBeenCalledWith({ theme: 'LIGHT', if_unset: true, account_id: 'u1' }),
+    )
+
+    let chosen: Promise<void> = Promise.resolve()
+    act(() => {
+      chosen = ctx.chooseBackground('beams')
+    })
+    await act(async () => {
+      answers[0]({ ...admin, theme: 'DARK' })
+      await Promise.resolve()
+    })
+    expect(root.getAttribute('data-theme')).toBe('dark')
+    expect(root.getAttribute('data-background')).toBe('beams')
+    await waitFor(() => expect(answers).toHaveLength(2))
+    answers[1]({ ...admin, theme: 'DARK', background: 'BEAMS' })
+    await chosen
+    root.removeAttribute('data-theme')
+    loadTheme()
+  })
 })
