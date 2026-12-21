@@ -72,8 +72,6 @@
   --surface: #253246;
   --surface-2: rgba(255, 255, 255, 0.06);
   --surface-3: #2b3a51;
-  /* A segmented control's chosen segment (components/Segmented), raised off its track. */
-  --segment-on: #2c3b52;
   --border: rgba(255, 255, 255, 0.08);
   --border-strong: rgba(255, 255, 255, 0.2);
   /* The edge of a solid surface that stands on the page: a rim that catches light, not an
@@ -111,7 +109,7 @@
   --accent-soft: rgba(83, 148, 255, 0.18);
   --accent-line: rgba(83, 148, 255, 0.4);
   /* The accent as a mark and as a fill (a switch that is on, a ticked box, a radio, the focus
-     ring; a main action's fill is --neu-convex): 3:1 is its bar, not 4.5:1 (4.34:1). And the soft
+     ring; a main action's fill is --primary-fill): 3:1 is its bar, not 4.5:1 (4.34:1). And the soft
      light it throws around a ticked box and into the sign-in page's tray. */
   --accent-mark: #5394ff;
   --accent-glow: rgba(83, 148, 255, 0.45);
@@ -119,10 +117,6 @@
   /* A well's fill: where something is typed or chosen, a table's tray, the page's link in the
      menu. It darkens the glass it is pressed into. */
   --field-bg: rgba(6, 11, 20, 0.42);
-  /* The sidebar is a card on the page. */
-  --sidebar-bg: var(--surface);
-  --sidebar-edge: var(--border-container);
-  --sidebar-shadow: var(--shadow-sm);
   /* The Ferryman mark (components/BrandMark), recolored from the delivered logo (docs/brand): the
      figure in the text color, the arc in the accent, the water in the muted text. Set from the
      theme's own tokens, so the light theme needs none of its own. */
@@ -132,7 +126,7 @@
   /* The Select's active option and a table row under the pointer: a wash of the accent over what
      is there. */
   --highlight: rgba(120, 165, 255, 0.12);
-  /* A main action is filled with the accent, softly graduated (--neu-convex), its words white:
+  /* A main action is filled with the accent, softly graduated (--primary-fill), its words white:
      4.56:1 on its lightest stop, the top edge, and 4.92:1 on its middle, where they sit. It
      is not brightened under the pointer, which took them under 4.5:1: it lifts, as every
      button does. */
@@ -170,27 +164,25 @@
      right and catches light up and to the left; what is pressed in does the reverse, inside its
      edge. Raised a little (a satin button) is --shadow-xs, a main action --shadow-md, a pane of
      glass --shadow-sm (which is --glass-shadow); a well is --shadow-in, a chosen one
-     --shadow-in-deep; a tag has a fine ring of its own color (--tag-well). Things that float
+     --shadow-in-deep; a tag has a fine ring of its own color (--chip-edge). Things that float
      above the page (dialogs, menus, toasts) take --shadow-overlay. */
-  --neu-light: rgba(255, 255, 255, 0.07);
-  --neu-dark: rgba(0, 0, 0, 0.42);
+  --shadow-light: rgba(255, 255, 255, 0.07);
+  --shadow-dark: rgba(0, 0, 0, 0.42);
   --shadow-xs:
-    inset 0 1px 0 rgba(255, 255, 255, 0.1), -1px -1px 3px var(--neu-light), 2px 3px 6px var(--neu-dark);
+    inset 0 1px 0 rgba(255, 255, 255, 0.1), -1px -1px 3px var(--shadow-light), 2px 3px 6px var(--shadow-dark);
   --shadow-sm: var(--glass-shadow);
   --shadow-md:
     inset 0 1px 0 rgba(255, 255, 255, 0.32), inset 0 -1px 0 rgba(0, 0, 0, 0.18), 0 1px 2px rgba(0, 0, 0, 0.4),
     0 6px 14px -4px rgba(47, 111, 230, 0.6);
   --shadow-in: inset 2px 2px 5px rgba(0, 0, 0, 0.45), inset -1px -1px 0 rgba(255, 255, 255, 0.07);
   --shadow-in-deep: inset 3px 3px 7px rgba(0, 0, 0, 0.55), inset -1px -1px 0 rgba(255, 255, 255, 0.08);
-  --tag-well: inset 0 0 0 1px
+  --chip-edge: inset 0 0 0 1px
     color-mix(in srgb, var(--tag-tone, var(--pill-tone, var(--muted))) 22%, transparent);
-  /* A deep tray as large as a card (the sign-in page's picture). */
-  --shadow-in-tray: inset 6px 6px 18px rgba(0, 0, 0, 0.5), inset -1px -1px 0 rgba(255, 255, 255, 0.07);
   --shadow-overlay:
     inset 1px 1px 0 rgba(255, 255, 255, 0.16), inset -1px -1px 0 rgba(0, 0, 0, 0.2),
     0 4px 12px rgba(0, 0, 0, 0.35), 0 28px 64px -16px rgba(0, 0, 0, 0.7);
   /* A main action's fill: the accent, lighter at the top. */
-  --neu-convex: linear-gradient(180deg, #3170e7 0%, #2c6ae2 45%, #2259cf 100%);
+  --primary-fill: linear-gradient(180deg, #3170e7 0%, #2c6ae2 45%, #2259cf 100%);
   --dur-fast: 160ms;
   /* The two that run on: a status in flight, and a busy icon. */
   --dur-pulse: 1.4s;
@@ -295,7 +287,6 @@
   --surface: #f2f6fc;
   --surface-2: rgba(23, 43, 70, 0.05);
   --surface-3: #e3eaf4;
-  --segment-on: #fbfdff;
   --border: rgba(23, 43, 70, 0.09);
   --border-strong: rgba(23, 43, 70, 0.22);
   /* A rim lighter than the card: its lit edge. */
@@ -347,12 +338,12 @@
   --info: #075f9c;
   --code-bg: rgba(196, 210, 230, 0.5);
   --canvas: rgba(196, 210, 230, 0.34);
-  --neu-light: rgba(255, 255, 255, 0.95);
-  --neu-dark: rgba(104, 128, 168, 0.34);
+  --shadow-light: rgba(255, 255, 255, 0.95);
+  --shadow-dark: rgba(104, 128, 168, 0.34);
   --shadow-overlay:
     inset 1px 1px 0 rgba(255, 255, 255, 1), inset -1px -1px 0 rgba(255, 255, 255, 0.4),
     0 4px 12px rgba(42, 66, 110, 0.1), 0 28px 64px -18px rgba(36, 60, 110, 0.4);
-  --neu-convex: linear-gradient(180deg, #3170e7 0%, #2c6ae2 45%, #2259cf 100%);
+  --primary-fill: linear-gradient(180deg, #3170e7 0%, #2c6ae2 45%, #2259cf 100%);
 
   /* Glass. */
   --env-1: rgba(140, 182, 255, 0.55);
@@ -381,13 +372,12 @@
   --float-bg: linear-gradient(135deg, rgba(255, 255, 255, 0.9), rgba(242, 247, 254, 0.86));
   --backdrop: rgba(196, 208, 228, 0.5);
   --shadow-xs:
-    inset 0 1px 0 rgba(255, 255, 255, 0.95), -1px -1px 3px var(--neu-light), 2px 3px 6px var(--neu-dark);
+    inset 0 1px 0 rgba(255, 255, 255, 0.95), -1px -1px 3px var(--shadow-light), 2px 3px 6px var(--shadow-dark);
   --shadow-md:
     inset 0 1px 0 rgba(255, 255, 255, 0.4), inset 0 -1px 0 rgba(10, 40, 110, 0.2),
     0 1px 2px rgba(20, 60, 150, 0.3), 0 6px 14px -4px rgba(44, 107, 232, 0.55);
   --shadow-in: inset 2px 2px 5px rgba(104, 128, 168, 0.4), inset -1px -1px 0 rgba(255, 255, 255, 0.9);
   --shadow-in-deep: inset 3px 3px 7px rgba(104, 128, 168, 0.5), inset -1px -1px 0 rgba(255, 255, 255, 0.95);
-  --shadow-in-tray: inset 6px 6px 18px rgba(104, 128, 168, 0.4), inset -1px -1px 0 rgba(255, 255, 255, 0.9);
   --shadow-press: inset 0 2px 4px rgba(10, 40, 110, 0.35);
   --satin: linear-gradient(180deg, #ffffff, #eef3fa);
   --satin-on: linear-gradient(180deg, #ffffff, #f4f8fd);
@@ -439,8 +429,8 @@ html {
   background: linear-gradient(155deg, var(--env-still-1) 0%, var(--bg) 46%, var(--env-still-2) 100%);
   background-attachment: fixed;
 }
-/* Current: the pools under long bands of water (components/Backdrop, shown only for it). */
-:root[data-background='current'] {
+/* Waves: the pools under a swell of large waves (components/Backdrop, shown only for it). */
+:root[data-background='waves'] {
   background: var(--env-pools), var(--bg);
 }
 .backdrop {
@@ -453,7 +443,7 @@ html {
   pointer-events: none;
   color: var(--env-wave);
 }
-:root[data-background='current'] .backdrop {
+:root[data-background='waves'] .backdrop {
   display: block;
 }
 /* Beams: light from the top left, falling across the page in wide straight bands. */
@@ -619,7 +609,7 @@ button:disabled {
   gap: var(--space-2);
   height: var(--h-md);
   padding: 0 var(--space-4);
-  background: var(--primary-bg) var(--neu-convex);
+  background: var(--primary-bg) var(--primary-fill);
   color: var(--primary-fg);
   border: 1px solid transparent;
   border-radius: var(--radius-md);
@@ -2190,7 +2180,7 @@ table.grid td.last-run {
   color: var(--pill-tone);
   white-space: nowrap;
   background: color-mix(in srgb, var(--tag-tone, var(--pill-tone, var(--muted))) 12%, var(--chip-base));
-  box-shadow: var(--tag-well);
+  box-shadow: var(--chip-edge);
 }
 .pill::before {
   content: '';
@@ -2276,7 +2266,7 @@ table.grid td.last-run {
   border-radius: var(--radius-full);
   color: var(--pill-tone);
   background: color-mix(in srgb, var(--tag-tone, var(--pill-tone, var(--muted))) 12%, var(--chip-base));
-  box-shadow: var(--tag-well);
+  box-shadow: var(--chip-edge);
 }
 .updown.down {
   --pill-tone: var(--danger);
@@ -2481,7 +2471,7 @@ table.grid td.last-run {
 .toast .x:hover {
   color: var(--text);
   background: var(--field-bg);
-  box-shadow: var(--tag-well);
+  box-shadow: var(--chip-edge);
 }
 .toast .x svg,
 .preflight svg {
@@ -3701,7 +3691,7 @@ table.grid td.reason {
   color: var(--tag-tone);
   background: color-mix(in srgb, var(--tag-tone, var(--pill-tone, var(--muted))) 12%, var(--chip-base));
   border-radius: var(--radius-sm);
-  box-shadow: var(--tag-well);
+  box-shadow: var(--chip-edge);
 }
 /* A connection's roles, side by side: source, destination or both. */
 .role-tags {
@@ -4354,10 +4344,10 @@ td.empty .empty-action {
   stroke-width: 2.5;
   stroke-linecap: round;
   stroke-linejoin: round;
-  filter: drop-shadow(0 2px 2px var(--neu-dark));
+  filter: drop-shadow(0 2px 2px var(--shadow-dark));
 }
 .chart-plot .recharts-bar-rectangles {
-  filter: drop-shadow(1px 2px 2px var(--neu-dark));
+  filter: drop-shadow(1px 2px 2px var(--shadow-dark));
 }
 .chart-note {
   margin: 0;
@@ -4508,8 +4498,9 @@ td.empty .empty-action {
 .flow-card.ahead .flow-name {
   color: var(--text-2);
 }
+/* The tint lies over the card's own fill: alone it is a wash the canvas's dots show through. */
 .flow-node.on .flow-card {
-  background: var(--highlight);
+  background: linear-gradient(var(--highlight), var(--highlight)), var(--satin);
   border-color: var(--accent-line);
 }
 .flow-node.on .flow-card.fail {
@@ -6448,7 +6439,7 @@ input[type='date']::-webkit-calendar-picker-indicator {
    in words beside it. */
 @media (forced-colors: active) {
   /* The page is the system's own: a background is a picture, which forced colors keep, and
-     the Current background's bands would take the text's color. */
+     the Waves background's bands would take the text's color. */
   :root,
   :root[data-background] {
     background: Canvas;

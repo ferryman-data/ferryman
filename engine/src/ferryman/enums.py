@@ -100,8 +100,8 @@ class Theme(str, enum.Enum):
 
 class Background(str, enum.Enum):
     # What the SPA draws behind its pages. An account that has chosen none stores NULL and is
-    # shown CURRENT.
-    CURRENT = "CURRENT"
+    # shown WAVES.
+    WAVES = "WAVES"
     BEAMS = "BEAMS"
     STILL = "STILL"
     BUBBLES = "BUBBLES"

@@ -249,7 +249,7 @@ describe('Layout footer', () => {
     openAccount()
     const group = screen.getByRole('group', { name: 'Background' })
     const rows = within(group).getAllByRole('menuitemradio')
-    expect(rows.map((r) => r.textContent)).toEqual(['Current', 'Beams', 'Still', 'Bubbles'])
+    expect(rows.map((r) => r.textContent)).toEqual(['Waves', 'Beams', 'Still', 'Bubbles'])
     expect(rows.map((r) => r.getAttribute('aria-checked'))).toEqual(['true', 'false', 'false', 'false'])
     fireEvent.click(rows[1])
     expect(auth.useAuth().chooseBackground).toHaveBeenCalledWith('beams')

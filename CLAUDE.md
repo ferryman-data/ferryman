@@ -71,9 +71,15 @@ It is built for teams that replicate databases and files on their own infrastruc
 **Where the rules are:**
 - This file holds what applies everywhere.
 - `engine/CLAUDE.md` covers the engine, worker, scheduler and API.
-- `web/CLAUDE.md` covers the SPA and the design system.
+- `web/CLAUDE.md` covers the SPA and the design system's rules; `DESIGN_SYSTEM.md` describes the design language, Soft Glass.
 - Each loads when you work in its directory. Read the other one too when a change crosses into it.
 - Before changing anything in `engine/` or `web/`, open a file there with the Read tool, so that directory's CLAUDE.md loads; shell reads (`cat`, `sed`, `grep`) don't load it.
+
+**User interface (Soft Glass):**
+- Before creating or changing any user interface, read `DESIGN_SYSTEM.md` (the design language) and the "Design system" section of `web/CLAUDE.md` (its rules), and follow both. Soft Glass is a foundational standard of the application, as the invariants below are.
+- Keep to its tokens, material hierarchy, lighting model, component architecture and interaction patterns. A new component extends the system; reuse or extend an existing component before adding one.
+- Never without the maintainer's explicit approval: another UI framework or styling method, an unrelated visual style, a hardcoded design value, or a shadow, gradient or blur that is not the system's. Stop and ask.
+- A change to the language itself changes `DESIGN_SYSTEM.md`, `web/CLAUDE.md` and `docs/decisions/design-system.md` together.
 
 **Where the reasons are:**
 - `docs/decisions/` records why each rule exists: measurements, incidents, review findings and history.

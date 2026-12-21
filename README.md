@@ -55,6 +55,7 @@ Report a vulnerability privately, never in an issue: the [security policy](SECUR
 | `docs/site/` | The documentation site's pages and its VitePress project, published to GitHub Pages with each release. |
 | `docs/superpowers/specs/` | Design documents for individual features. |
 | `CLAUDE.md`, `engine/CLAUDE.md`, `web/CLAUDE.md` | The rules for working on the code: what holds everywhere, then the engine and API, then the SPA and its design system. |
+| `DESIGN_SYSTEM.md` | Soft Glass, the web app's design language. |
 | `docs/decisions/` | Why the rules are what they are: measurements, incidents and review findings. Read the relevant file before changing a rule. |
 
 ## License

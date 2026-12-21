@@ -2,14 +2,14 @@ import { useSyncExternalStore } from 'react'
 
 const KEY = 'dr-background'
 // What is drawn behind the pages (index.css, `data-background`).
-export type Background = 'current' | 'beams' | 'still' | 'bubbles'
+export type Background = 'waves' | 'beams' | 'still' | 'bubbles'
 // The choice as the account keeps it (enums.Background); null for an account that has made none.
-export type AccountBackground = 'CURRENT' | 'BEAMS' | 'STILL' | 'BUBBLES'
+export type AccountBackground = 'WAVES' | 'BEAMS' | 'STILL' | 'BUBBLES'
 // What an account that has chosen none is shown.
-export const DEFAULT_BACKGROUND: Background = 'current'
+export const DEFAULT_BACKGROUND: Background = 'waves'
 
 export const BACKGROUND_CHOICES: { value: Background; label: string }[] = [
-  { value: 'current', label: 'Current' },
+  { value: 'waves', label: 'Waves' },
   { value: 'beams', label: 'Beams' },
   { value: 'still', label: 'Still' },
   { value: 'bubbles', label: 'Bubbles' },
