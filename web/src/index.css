@@ -133,7 +133,9 @@
      is there. */
   --highlight: rgba(120, 165, 255, 0.12);
   /* A main action is filled with the accent, softly graduated (--neu-convex), its words white:
-     4.92:1 on the fill's middle, where they sit, and 4.12:1 on its top edge, where none do. */
+     4.56:1 on its lightest stop, the top edge, and 4.92:1 on its middle, where they sit. It
+     is not brightened under the pointer, which took them under 4.5:1: it lifts, as every
+     button does. */
   --primary-bg: #2f6fe6;
   --primary-fg: #ffffff;
 
@@ -188,7 +190,7 @@
     inset 1px 1px 0 rgba(255, 255, 255, 0.16), inset -1px -1px 0 rgba(0, 0, 0, 0.2),
     0 4px 12px rgba(0, 0, 0, 0.35), 0 28px 64px -16px rgba(0, 0, 0, 0.7);
   /* A main action's fill: the accent, lighter at the top. */
-  --neu-convex: linear-gradient(180deg, #3a78ee 0%, #2c6ae2 45%, #2259cf 100%);
+  --neu-convex: linear-gradient(180deg, #3170e7 0%, #2c6ae2 45%, #2259cf 100%);
   --dur-fast: 160ms;
   /* The two that run on: a status in flight, and a busy icon. */
   --dur-pulse: 1.4s;
@@ -350,7 +352,7 @@
   --shadow-overlay:
     inset 1px 1px 0 rgba(255, 255, 255, 1), inset -1px -1px 0 rgba(255, 255, 255, 0.4),
     0 4px 12px rgba(42, 66, 110, 0.1), 0 28px 64px -18px rgba(36, 60, 110, 0.4);
-  --neu-convex: linear-gradient(180deg, #3a78ee 0%, #2c6ae2 45%, #2259cf 100%);
+  --neu-convex: linear-gradient(180deg, #3170e7 0%, #2c6ae2 45%, #2259cf 100%);
 
   /* Glass. */
   --env-1: rgba(140, 182, 255, 0.55);
@@ -476,6 +478,10 @@ html {
     radial-gradient(ellipse 36% 44% at 20% 100%, var(--env-shape) 0 97.5%, transparent 100%),
     radial-gradient(ellipse 30% 26% at 96% 92%, var(--env-shape) 0 97%, transparent 100%), var(--env-pools),
     var(--bg);
+}
+/* Each of the three sets `background` whole, which sets the attachment back to scroll. */
+:root[data-background] {
+  background-attachment: fixed;
 }
 
 h1 {
@@ -642,20 +648,9 @@ button:disabled {
     .wizard .actions button:not(.link),
     .modal-actions button:not(.btn-ghost),
     .login-card button:not(.login-switch)
-  ):not(.btn-secondary):not(.btn-ghost):not(.btn-icon):hover:not(:disabled) {
-  filter: brightness(1.06);
-}
-:is(
-    .page-head .btn,
-    .btn,
-    .form .actions button[type='submit'],
-    .wizard .actions button:not(.link),
-    .modal-actions button:not(.btn-ghost),
-    .login-card button:not(.login-switch)
   ):not(.btn-secondary):not(.btn-ghost):not(.btn-icon):active:not(:disabled) {
   background: var(--primary-pressed);
   box-shadow: var(--shadow-press);
-  filter: none;
 }
 button:active:not(:disabled):not([role='radio']):not(.link):not(.nav-item),
 .btn:active,
@@ -5491,18 +5486,25 @@ td.empty .empty-action {
   margin-top: var(--space-3);
 }
 /* Pinned to the dialog's bottom edge while its content scrolls under them, so a dialog can
-   always be confirmed or canceled. The negative bottom and margin put them over the dialog's
-   own padding, which their padding stands in for. */
+   always be confirmed or canceled. The negative margins put them over the dialog's own
+   padding, which their padding stands in for, edge to edge. They are the dialog's glass
+   again, the one pane inside a pane, so what scrolls under them is covered (with no fill a
+   field showed between the buttons); the fill fades in over their top padding, so a dialog
+   that does not scroll shows no edge. */
 .modal-actions {
   position: sticky;
   bottom: calc(var(--space-6) * -1);
   display: flex;
   justify-content: flex-end;
   gap: var(--gap-actions);
-  margin-top: var(--space-2);
-  margin-bottom: calc(var(--space-6) * -1);
-  padding: var(--space-4) 0 var(--space-6);
-  background: none;
+  margin: var(--space-2) calc(var(--space-6) * -1) calc(var(--space-6) * -1);
+  padding: var(--space-4) var(--space-6) var(--space-6);
+  background: var(--float-bg);
+  -webkit-backdrop-filter: var(--float-blur);
+  backdrop-filter: var(--float-blur);
+  /* A mask reads only how opaque a color is: any solid token will do. */
+  -webkit-mask-image: linear-gradient(to bottom, transparent, var(--bg) var(--space-4));
+  mask-image: linear-gradient(to bottom, transparent, var(--bg) var(--space-4));
   /* The reason a button is disabled takes a line of its own under the buttons. */
   flex-wrap: wrap;
 }
