@@ -82,15 +82,15 @@ Every value is a token in the `:root` block (the dark theme) or the `:root[data-
 | Glass | `--glass-*`, `--float-*`, `--backdrop`, `--blur-backdrop`, `--satin`, `--satin-on` | See the materials above. |
 | Lines | `--border`, `--border-strong`, `--border-container`, `--border-control`, `--hairline` | `--border-control` is a field's outline, held to 3:1. |
 | Text | `--text`, `--text-2`, `--muted` | Held to 4.5:1. |
-| Accent | `--accent` (ink), `--accent-mark` (fills and the focus ring), `--accent-soft`, `--accent-line`, `--primary-bg`, `--primary-fg`, `--primary-pressed` | See "Color roles". |
+| Accent | `--accent` (ink), `--accent-mark` (fills and the focus ring), `--accent-soft`, `--accent-line`, `--primary-bg`, `--primary-fill`, `--primary-fg`, `--primary-pressed` | See "Color roles". |
 | Status | `--ok`, `--warn`, `--danger`, `--info`, `--danger-fill` | A status is a `.pill` that sets `--pill-tone`. |
 | Tags | `--tag-blue`, `--tag-violet`, `--tag-magenta`, `--tag-sand` | A tag takes a `tone-*` class. |
 | Charts | `--chart-1` to `--chart-7` | In this order. |
-| Shadows | `--shadow-xs/sm/md`, `--shadow-overlay`, `--shadow-in`, `--shadow-in-deep`, `--shadow-press`, `--shadow-danger`, `--glass-shadow`, `--knob-shadow` | See the lighting model. |
+| Shadows | `--shadow-xs/sm/md`, `--shadow-overlay`, `--shadow-in`, `--shadow-in-deep`, `--shadow-press`, `--shadow-danger`, `--glass-shadow`, `--knob-shadow`, `--chip-edge`, built from `--shadow-light` and `--shadow-dark` | See the lighting model. |
 | Motion | `--dur-*`, `--ease`, `--ease-slide-in`, `--ease-slide-out`, `--t`, `--t-press` | See "Interaction patterns". |
 | Backgrounds | `--env-1` to `--env-4`, `--env-pools`, `--env-shape`, `--env-wave`, `--env-still-1`, `--env-still-2` | Only the page's background uses them. |
 
-Some token names are older than Soft Glass (`--neu-light`, `--neu-dark`, `--neu-convex`, `--tag-well`). They are part of the system under those names. Use them as they are, and don't add a second token for the same thing.
+A token is named for what it is in Soft Glass. When a token stops being used, delete it in the same change, and never add a second token for something one already covers.
 
 ## Color roles
 
