@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AuthProvider, useAuth } from './AuthContext'
 import contract from './permissions.contract.json'
 import { api, ApiError, type User } from '../api/client'
+import { forgetBackground, loadBackground } from '../background'
 import { loadTheme } from '../theme'
 
 afterEach(() => vi.restoreAllMocks())
@@ -16,6 +17,7 @@ const admin: User = {
   tenant_name: 'Acme',
   permissions: contract.roles.ADMIN,
   theme: null,
+  background: null,
   version: '0.0.0',
 }
 
@@ -428,5 +430,99 @@ describe('AuthProvider theme', () => {
     })
     expect(root.getAttribute('data-theme')).toBe('dark')
     expect(localStorage.getItem('dr-theme-choice')).toBe('dark')
+  })
+})
+
+describe('AuthProvider background', () => {
+  const root = document.documentElement
+  const clean = () => {
+    forgetBackground()
+    localStorage.clear()
+  }
+  beforeEach(clean)
+  afterEach(clean)
+
+  it("shows the account's background when a session is adopted, and the default for none", async () => {
+    vi.spyOn(api, 'me').mockResolvedValue({ ...admin, background: 'BEAMS' })
+    const save = vi.spyOn(api, 'updateMe')
+    renderAuth()
+    await waitFor(() => expect(root.getAttribute('data-background')).toBe('beams'))
+
+    vi.mocked(api.me).mockResolvedValue(admin)
+    await act(() => ctx.reload())
+    expect(root.getAttribute('data-background')).toBe('current')
+    expect(save).not.toHaveBeenCalled()
+  })
+
+  it('shows none to someone signed out, whatever this browser held', async () => {
+    // The sign-in page has one background: it can not know whose it will be.
+    localStorage.setItem('dr-background', 'bubbles')
+    loadBackground()
+    vi.spyOn(api, 'me').mockRejectedValue(new ApiError(401, 'Not authenticated'))
+    renderAuth()
+    await waitFor(() => expect(screen.getByTestId('loading')).toHaveTextContent('false'))
+    expect(root.hasAttribute('data-background')).toBe(false)
+    expect(localStorage.getItem('dr-background')).toBeNull()
+  })
+
+  it('gives the background up at a sign-out', async () => {
+    vi.spyOn(api, 'me').mockResolvedValue({ ...admin, background: 'BEAMS' })
+    vi.spyOn(api, 'logout').mockResolvedValue(undefined)
+    renderAuth()
+    await waitFor(() => expect(root.getAttribute('data-background')).toBe('beams'))
+    await act(() => ctx.logout())
+    expect(root.hasAttribute('data-background')).toBe(false)
+  })
+
+  it('shows a chosen background at once and keeps it with the account', async () => {
+    vi.spyOn(api, 'me').mockResolvedValue(admin)
+    let saved: (a: User) => void = () => {}
+    const save = vi.spyOn(api, 'updateMe').mockReturnValue(new Promise((resolve) => (saved = resolve)))
+    renderAuth()
+    await waitFor(() => expect(root.getAttribute('data-background')).toBe('current'))
+
+    let chosen: Promise<void> = Promise.resolve()
+    act(() => {
+      chosen = ctx.chooseBackground('still')
+    })
+    expect(root.getAttribute('data-background')).toBe('still')
+    await waitFor(() => expect(save).toHaveBeenCalledWith({ background: 'STILL', account_id: 'u1' }))
+    // A read answered from before the save must not put the old one back.
+    await act(() => ctx.reload())
+    expect(root.getAttribute('data-background')).toBe('still')
+    saved({ ...admin, background: 'STILL' })
+    await expect(chosen).resolves.toBeUndefined()
+  })
+
+  it('still takes the answer to its theme offer after a background is chosen', async () => {
+    // Review of #658: one count for both made the offer's answer look stale, and a theme
+    // another browser had chosen was never shown here.
+    localStorage.setItem('dr-theme-choice', 'light')
+    loadTheme()
+    vi.spyOn(api, 'me').mockResolvedValue(admin)
+    const answers: ((a: User) => void)[] = []
+    const save = vi
+      .spyOn(api, 'updateMe')
+      .mockImplementation(() => new Promise((resolve) => answers.push(resolve)))
+    renderAuth()
+    await waitFor(() =>
+      expect(save).toHaveBeenCalledWith({ theme: 'LIGHT', if_unset: true, account_id: 'u1' }),
+    )
+
+    let chosen: Promise<void> = Promise.resolve()
+    act(() => {
+      chosen = ctx.chooseBackground('beams')
+    })
+    await act(async () => {
+      answers[0]({ ...admin, theme: 'DARK' })
+      await Promise.resolve()
+    })
+    expect(root.getAttribute('data-theme')).toBe('dark')
+    expect(root.getAttribute('data-background')).toBe('beams')
+    await waitFor(() => expect(answers).toHaveLength(2))
+    answers[1]({ ...admin, theme: 'DARK', background: 'BEAMS' })
+    await chosen
+    root.removeAttribute('data-theme')
+    loadTheme()
   })
 })

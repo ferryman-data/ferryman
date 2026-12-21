@@ -1,3 +1,4 @@
+import type { AccountBackground } from '../background'
 import type { AccountTheme } from '../theme'
 
 // A user as the Users page lists them (UserOut).
@@ -18,6 +19,8 @@ export interface User extends UserRow {
   // API refuses it regardless.
   permissions: string[]
   theme: AccountTheme | null
+  // The background the account chose (background.ts), null when it has chosen none.
+  background: AccountBackground | null
   // The version the deployment runs, shown in the sidebar.
   version: string
 }
@@ -1170,8 +1173,12 @@ export const api = {
   // The account's own display preference; answers as /me does.
   // With `if_unset` the theme is taken only by an account that has none: read the answer.
   // With `account_id` it is refused (409) when the session has become another account's.
-  updateMe: (body: { theme: AccountTheme; if_unset?: boolean; account_id?: string }) =>
-    request<User>('PATCH', '/me', body),
+  updateMe: (body: {
+    theme?: AccountTheme
+    background?: AccountBackground
+    if_unset?: boolean
+    account_id?: string
+  }) => request<User>('PATCH', '/me', body),
   changeOwnPassword: (current_password: string, new_password: string) =>
     request<void>('PUT', '/me/password', { current_password, new_password }),
   renameOrganization: (name: string) =>

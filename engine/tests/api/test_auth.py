@@ -269,3 +269,61 @@ def test_only_a_known_theme_is_taken(client, member, body):
 
 def test_a_theme_change_needs_a_session(client):
     assert client.patch("/me", json={"theme": "LIGHT"}).status_code == 401
+
+
+def test_a_background_is_none_until_the_account_chooses_one(client, member):
+    assert _login_body(client, member)["background"] is None
+    assert client.get("/me").json()["background"] is None
+
+
+def test_a_chosen_background_follows_the_account_and_leaves_its_theme(client, user, member, new_client):
+    _login_body(client, member)
+    client.patch("/me", json={"theme": "LIGHT"})
+    r = client.patch("/me", json={"background": "BEAMS"})
+    assert (r.status_code, r.json()["background"], r.json()["theme"]) == (200, "BEAMS", "LIGHT")
+
+    other = new_client()
+    assert _login_body(other, member)["background"] == "BEAMS"
+    # A theme alone leaves the background, and both can go in one request.
+    assert other.patch("/me", json={"theme": "DARK"}).json()["background"] == "BEAMS"
+    r = other.patch("/me", json={"theme": "SYSTEM", "background": "STILL"})
+    assert (r.json()["theme"], r.json()["background"]) == ("SYSTEM", "STILL")
+    # The account's own: another account still has none.
+    assert _login_body(new_client(), user)["background"] is None
+
+
+def test_a_theme_and_a_background_sent_together_are_kept_together(client, member, monkeypatch):
+    # Review of #658: each was committed on its own, so a failure after the first left half a
+    # request kept.
+    from sqlalchemy.orm import Session
+
+    _login_body(client, member)
+    commits = []
+    commit = Session.commit
+    monkeypatch.setattr(Session, "commit", lambda self: (commits.append(1), commit(self))[1])
+    r = client.patch("/me", json={"theme": "DARK", "background": "BUBBLES", "if_unset": True})
+    assert (r.json()["theme"], r.json()["background"]) == ("DARK", "BUBBLES")
+    assert len(commits) == 1
+
+
+def test_a_background_meant_for_another_account_is_refused(client, user, member):
+    _login_body(client, member)
+    r = client.patch("/me", json={"background": "BUBBLES", "account_id": str(user.id)})
+    assert r.status_code == 409
+    assert client.get("/me").json()["background"] is None
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"background": "mist"},
+        {"background": "beams"},
+        {"background": None},
+        # if_unset offers up a browser's theme; a background has no such offer.
+        {"background": "BEAMS", "if_unset": True},
+    ],
+)
+def test_only_a_known_background_is_taken(client, member, body):
+    _login_body(client, member)
+    assert client.patch("/me", json=body).status_code == 422
+    assert client.get("/me").json()["background"] is None

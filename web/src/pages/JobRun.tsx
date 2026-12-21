@@ -145,7 +145,7 @@ function JobRunPage({ jobId, runId }: { jobId: string | undefined; runId: string
           {active && canOnRun('jobs:operate') && (
             <button
               type="button"
-              className="btn-secondary"
+              className="btn-secondary danger"
               disabled={busy}
               onClick={() => setCanceling(true)}
             >

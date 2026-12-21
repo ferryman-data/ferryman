@@ -738,3 +738,12 @@ Issue #636. A connection's secret can be a reference to a secret in the organiza
   - *Second review:* a rename to a name already taken answered 500. The edit set the name first, and the credential lookup after it flushed the row, so the constraint refused before the commit that answers 409. An edit now writes the row only after every lookup.
   - *Third review, in its body only:* a connection naming two stores locked them in the order its secret settings came out of a set, so two saves could take the same two locks in opposite orders. A save locks the stores it names in the order of their ids.
   - *Fourth review, in its body only:* a reference whose secret name the server's pattern doesn't take (an underscore, which the form let through) was not a reference to the API, so it was encrypted and stored as a typed password. A value that starts `store:` and is no reference is refused (400), and the form checks the name by the same pattern (`SECRET_NAME`, paired).
+
+## The account's background rides on `PATCH /me` (2026-12-21)
+
+- **Asked for by the maintainer** with the Soft Glass look (`design-system.md`, 2026-12-21): four backgrounds, the user's choice, kept as the theme is.
+- **A second column, not a preferences store.** `users.background` (migration `0063`) holds `CURRENT`, `BEAMS`, `STILL` or `BUBBLES` (`enums.Background`), null for an account that has chosen none, which the SPA shows as Current. The 2026-11-27 record refused a general store while the theme was the only preference; with two it was weighed again and refused again: two nullable columns are less than a store, its schema and its validation.
+- **`PATCH /me` takes `theme`, `background` or both,** and leaves what is left out as it is. A body with neither is a 422.
+- **`if_unset` stays the theme's.** It exists for the browsers that held a theme before themes were kept with the account. No browser ever held a background of its own, so a body with `if_unset` and no theme is a 422, and the SPA never offers its copy of a background to the server.
+- **`account_id`, the session and the audit log** are as for the theme: it only refuses, an API key gets 403, and nothing is audited.
+- **One transaction for one request** (Copilot's review of #658): the theme and the background were each committed on their own, so a failure after the first kept half a request, and two requests could leave one's theme beside the other's background. `auth.set_preferences` writes both and commits once.

@@ -244,6 +244,38 @@ describe('Layout footer', () => {
     expect(auth.useAuth().chooseTheme).toHaveBeenCalledWith('system')
   })
 
+  it('offers the four backgrounds, the default marked, and keeps a chosen one with the account', () => {
+    renderShell()
+    openAccount()
+    const group = screen.getByRole('group', { name: 'Background' })
+    const rows = within(group).getAllByRole('menuitemradio')
+    expect(rows.map((r) => r.textContent)).toEqual(['Current', 'Beams', 'Still', 'Bubbles'])
+    expect(rows.map((r) => r.getAttribute('aria-checked'))).toEqual(['true', 'false', 'false', 'false'])
+    fireEvent.click(rows[1])
+    expect(auth.useAuth().chooseBackground).toHaveBeenCalledWith('beams')
+    expect(screen.queryByRole('menu')).toBeNull()
+  })
+
+  it('says so when a background was shown but not kept with the account', async () => {
+    signInAs('ADMIN')
+    vi.mocked(auth.useAuth).mockReturnValue({
+      ...auth.useAuth(),
+      chooseBackground: vi.fn().mockRejectedValue(new Error('gateway timeout')),
+    })
+    render(
+      <MemoryRouter>
+        <ToastProvider>
+          <Layout />
+        </ToastProvider>
+      </MemoryRouter>,
+    )
+    openAccount()
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Bubbles' }))
+    expect(
+      await screen.findByText(/The background changed in this browser only.*gateway timeout/),
+    ).toBeInTheDocument()
+  })
+
   it('says so when a theme was shown but not kept with the account', async () => {
     signInAs('ADMIN')
     vi.mocked(auth.useAuth).mockReturnValue({
@@ -523,7 +555,7 @@ describe('Layout rail', () => {
     fireEvent.click(button)
     expect(account().querySelector('.account-menu-who')?.textContent).toBe('Acmea@b.com')
     expect(within(account()).getAllByRole('menuitem')).toHaveLength(2)
-    expect(within(account()).getAllByRole('menuitemradio')).toHaveLength(3)
+    expect(within(account()).getAllByRole('menuitemradio')).toHaveLength(7)
   })
 })
 

@@ -19,6 +19,7 @@ const me: User = {
   permissions: contract.roles.ADMIN,
   tenant_name: 'Acme',
   theme: null,
+  background: null,
   version: '0.0.0',
 }
 const other: User = {
@@ -30,6 +31,7 @@ const other: User = {
   permissions: contract.roles.MEMBER,
   tenant_name: 'Acme',
   theme: null,
+  background: null,
   version: '0.0.0',
 }
 
