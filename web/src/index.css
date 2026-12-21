@@ -519,6 +519,13 @@ button:active:not(:disabled):not([role='radio']):not(.link):not(.nav-item),
   border-color: var(--border-strong);
   color: var(--text);
 }
+/* A secondary button that starts something destructive (Cancel run, on a job run's page and in an
+   opened run row) says so in its words' color, hovered too. */
+.btn-ghost.danger,
+.page-head button.btn-secondary.danger,
+.page-head button.btn-secondary.danger:hover:not(:disabled) {
+  color: var(--danger);
+}
 /* A name that opens its details (an API key) cuts like the cell's text would. */
 table.grid td > button.link {
   max-width: 100%;

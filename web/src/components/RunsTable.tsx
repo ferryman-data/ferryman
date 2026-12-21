@@ -308,7 +308,7 @@ function RunRows({
                 <RunCopies run={r} />
                 {onCancel && (
                   <div>
-                    <button type="button" className="btn-ghost" onClick={onCancel}>
+                    <button type="button" className="btn-ghost danger" onClick={onCancel}>
                       Cancel run
                     </button>
                   </div>
