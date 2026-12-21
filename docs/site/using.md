@@ -10,7 +10,7 @@ The sidebar lists Overview first, then the other pages in four groups: Data, Mon
 
 The foot of the sidebar shows the organization, your email and the version the deployment runs. Quote the version when you report a problem.
 
-Click your email to open the account menu, where you set the theme and the background, change your password and sign out. The theme is System (follow your device), Light or Dark. The background is what Ferryman draws behind its pages: Current (wave bands), Beams, Still or Bubbles. Ferryman saves both with your account, so they are the same in every browser you sign in from. The sign-in page always uses Still.
+Click your email to open the account menu, where you set the theme and the background, change your password and sign out. The theme is System (follow your device), Light or Dark. The background is what Ferryman draws behind its pages: Waves, Beams, Still or Bubbles. Ferryman saves both with your account, so they are the same in every browser you sign in from. The sign-in page always uses Still.
 
 On a screen at least 1280 pixels wide, the round button on the sidebar's right edge folds the sidebar into a narrow column of icons, and unfolds it again. Ferryman remembers the fold in that browser only.
 

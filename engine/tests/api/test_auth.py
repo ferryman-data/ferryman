@@ -286,6 +286,7 @@ def test_a_chosen_background_follows_the_account_and_leaves_its_theme(client, us
     assert _login_body(other, member)["background"] == "BEAMS"
     # A theme alone leaves the background, and both can go in one request.
     assert other.patch("/me", json={"theme": "DARK"}).json()["background"] == "BEAMS"
+    assert other.patch("/me", json={"background": "WAVES"}).json()["background"] == "WAVES"
     r = other.patch("/me", json={"theme": "SYSTEM", "background": "STILL"})
     assert (r.json()["theme"], r.json()["background"]) == ("SYSTEM", "STILL")
     # The account's own: another account still has none.
@@ -317,6 +318,8 @@ def test_a_background_meant_for_another_account_is_refused(client, user, member)
     "body",
     [
         {"background": "mist"},
+        # The first background's name until it became WAVES (migration 0064).
+        {"background": "CURRENT"},
         {"background": "beams"},
         {"background": None},
         # if_unset offers up a browser's theme; a background has no such offer.

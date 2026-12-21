@@ -46,7 +46,7 @@ describe('followAccountBackground', () => {
 
   it('shows the default for an account that has chosen none', () => {
     followAccountBackground(null)
-    expect(root.getAttribute('data-background')).toBe('current')
+    expect(root.getAttribute('data-background')).toBe('waves')
   })
 
   it("replaces this browser's copy, which may be another account's", () => {
@@ -68,7 +68,7 @@ describe('forgetBackground', () => {
 describe('useBackground', () => {
   it('marks the default until one is shown, then the one shown', () => {
     const { result } = renderHook(() => useBackground())
-    expect(result.current).toBe('current')
+    expect(result.current).toBe('waves')
     act(() => applyBackground('bubbles'))
     expect(result.current).toBe('bubbles')
   })

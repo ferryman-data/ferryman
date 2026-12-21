@@ -439,8 +439,8 @@ html {
   background: linear-gradient(155deg, var(--env-still-1) 0%, var(--bg) 46%, var(--env-still-2) 100%);
   background-attachment: fixed;
 }
-/* Current: the pools under long bands of water (components/Backdrop, shown only for it). */
-:root[data-background='current'] {
+/* Waves: the pools under long bands of water (components/Backdrop, shown only for it). */
+:root[data-background='waves'] {
   background: var(--env-pools), var(--bg);
 }
 .backdrop {
@@ -453,7 +453,7 @@ html {
   pointer-events: none;
   color: var(--env-wave);
 }
-:root[data-background='current'] .backdrop {
+:root[data-background='waves'] .backdrop {
   display: block;
 }
 /* Beams: light from the top left, falling across the page in wide straight bands. */
@@ -6448,7 +6448,7 @@ input[type='date']::-webkit-calendar-picker-indicator {
    in words beside it. */
 @media (forced-colors: active) {
   /* The page is the system's own: a background is a picture, which forced colors keep, and
-     the Current background's bands would take the text's color. */
+     the Waves background's bands would take the text's color. */
   :root,
   :root[data-background] {
     background: Canvas;

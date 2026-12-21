@@ -1,6 +1,6 @@
-// The Current background's long wave bands, behind every signed-in page. Drawn here and not in
+// The Waves background's long wave bands, behind every signed-in page. Drawn here and not in
 // the stylesheet because the app's CSP refuses a `data:` image; the stylesheet shows it only
-// for `data-background='current'` and colors it (`--env-wave`).
+// for `data-background='waves'` and colors it (`--env-wave`).
 export default function Backdrop() {
   return (
     <svg

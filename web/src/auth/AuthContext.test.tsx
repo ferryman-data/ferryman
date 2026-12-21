@@ -450,7 +450,7 @@ describe('AuthProvider background', () => {
 
     vi.mocked(api.me).mockResolvedValue(admin)
     await act(() => ctx.reload())
-    expect(root.getAttribute('data-background')).toBe('current')
+    expect(root.getAttribute('data-background')).toBe('waves')
     expect(save).not.toHaveBeenCalled()
   })
 
@@ -479,7 +479,7 @@ describe('AuthProvider background', () => {
     let saved: (a: User) => void = () => {}
     const save = vi.spyOn(api, 'updateMe').mockReturnValue(new Promise((resolve) => (saved = resolve)))
     renderAuth()
-    await waitFor(() => expect(root.getAttribute('data-background')).toBe('current'))
+    await waitFor(() => expect(root.getAttribute('data-background')).toBe('waves'))
 
     let chosen: Promise<void> = Promise.resolve()
     act(() => {

@@ -747,3 +747,5 @@ Issue #636. A connection's secret can be a reference to a secret in the organiza
 - **`if_unset` stays the theme's.** It exists for the browsers that held a theme before themes were kept with the account. No browser ever held a background of its own, so a body with `if_unset` and no theme is a 422, and the SPA never offers its copy of a background to the server.
 - **`account_id`, the session and the audit log** are as for the theme: it only refuses, an API key gets 403, and nothing is audited.
 - **One transaction for one request** (Copilot's review of #658): the theme and the background were each committed on their own, so a failure after the first kept half a request, and two requests could leave one's theme beside the other's background. `auth.set_preferences` writes both and commits once.
+- **`CURRENT` is `WAVES`** (2026-12-21, the same day): the maintainer renamed the background, and the stored name follows the name on screen (`enums.Background.WAVES`; migration `0064` rewrites the rows that held `CURRENT`).
+
