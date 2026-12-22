@@ -1,7 +1,6 @@
 import { render, screen, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import type { Run } from '../api/client'
-import { expectCardLabels } from '../test/cards'
 import css from '../index.css?raw'
 import RunCharts, {
   QueueWaitChart,
@@ -75,7 +74,13 @@ describe('RowsChart', () => {
     const reads = [...table.querySelectorAll('tbody tr')].map((tr) => tr.children[1].textContent)
     expect(reads).toEqual(['20', '10'])
     expect(within(table).getAllByText('1,193')).toHaveLength(2)
-    expectCardLabels(table)
+  })
+
+  it('keeps the table for a screen reader and shows nobody a switch to it', () => {
+    render(<RowsChart runs={[run({})]} />)
+    expect(tableOf('Rows per run').closest('.visually-hidden')).not.toBeNull()
+    expect(screen.queryByText('View as table')).toBeNull()
+    expect(document.querySelector('details')).toBeNull()
   })
 
   it('says why older runs have no change counts instead of drawing them as zero', () => {
@@ -114,7 +119,6 @@ describe('TimingChart', () => {
     const table = tableOf('Timing')
     const cells = [...table.querySelectorAll('tbody td')].slice(1).map((td) => td.textContent)
     expect(cells).toEqual(['10s', '1m 0s', '30s'])
-    expectCardLabels(table)
   })
 })
 
@@ -233,7 +237,6 @@ describe('ThroughputChart', () => {
       '100',
       '90% slower (anomaly)',
     ])
-    expectCardLabels(table)
   })
 
   it('compares the oldest run charted with runs before it that are not charted', () => {
@@ -281,7 +284,6 @@ describe('QueueWaitChart', () => {
       ['12', '4s', '1m 35s'],
       ['0', '—', '—'],
     ])
-    expectCardLabels(table)
   })
 })
 
@@ -319,7 +321,6 @@ describe('RunCountsChart', () => {
       ['0', '0', '0', '1'],
       ['1,200', '2', '0', '0'],
     ])
-    expectCardLabels(table)
     expect(screen.getByText('Each bar is 15 minutes, and holds the runs queued in it.')).toBeInTheDocument()
   })
 

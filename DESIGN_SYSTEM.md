@@ -104,7 +104,7 @@ A token is named for what it is in Soft Glass. When a token stops being used, de
 
 Inter for the interface, Geist Mono for identifiers and numbers in tables. Both ship with the app. Nothing is loaded from another host.
 
-Sizes come in pairs with their line heights, from `--fs-sm` (the smallest anything is, a chart's axis included) to `--fs-2xl`, with `--fs-3xl` for the sign-in page's headline alone. Titles are semibold, controls and labels medium, everything else regular.
+Sizes come in pairs with their line heights, from `--fs-sm` (the smallest anything is, a chart's axis included) to `--fs-2xl`, with `--fs-3xl` for the sign-in page's headline alone. A page's and a dialog's title are semibold, a card's title, controls and labels medium, everything else regular.
 
 ## Component architecture
 
@@ -119,8 +119,8 @@ The app has one component for each job. Before you write a new one, look in `web
 | A choice from a list | `Select`; a few choices kept in view: `Segmented`; a described choice: an option card |
 | On or off | The switch (`.switch`); a list of ticks: the app's checkbox |
 | A date or a time | `DateField`, `TimeField` |
-| A panel of content | `.card`; a list with filters and a pager: `.list-card` with `Pagination` and `ListFoot` |
-| A table | `table.grid` in `.table-scroll`, with `SortHeader`, `EmptyRow`, and row actions in `.actions-cell` |
+| A panel of content | `.card`; a list with filters and a pager: `.list-card` with `Pagination` and `ListFoot`. Its title is inside it (`.card-title`), never on the background above it |
+| A table | `table.grid` in `TableScroll`, with `SortHeader`, `EmptyRow`, and row actions in `.actions-cell` |
 | A number that matters | `MetricCell` in `.metric-cards` |
 | A status | `.pill`; a kind or a name: `.tag` |
 | A message in the page | `Notice`; after an action: a toast (`useToast`); a failure's text: `ErrorText` |

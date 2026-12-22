@@ -123,44 +123,38 @@ function ChartCard<K extends string>({
   return (
     <section className="card chart-card">
       <div className="chart-head">
-        <h2 className="chart-title">{title}</h2>
+        <h2 className="card-title">{title}</h2>
         <Legend series={series} />
       </div>
       <div className="chart-plot" role="img" aria-label={description}>
         {children}
       </div>
       {note && <p className="chart-note">{note}</p>}
-      {/* Three of the light theme's series colors are below 3:1 on white: the table carries
-          every value for anyone who can't tell them apart. */}
-      <details className="chart-table">
-        <summary>View as table</summary>
-        <div className="table-scroll">
-          <table className="grid">
-            <thead>
-              <tr>
-                <th className="grow">{rowHead}</th>
+      {/* Three of the light theme's series colors are below 3:1 on white, and the plot is one
+          image to a screen reader: the table carries every value, read and never drawn. */}
+      <div className="visually-hidden">
+        <table>
+          <caption>{title}, as a table</caption>
+          <thead>
+            <tr>
+              <th>{rowHead}</th>
+              {cols.map((c) => (
+                <th key={c.label}>{c.label}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {[...points].reverse().map((p) => (
+              <tr key={p.id}>
+                <td>{shortWhen(p.at)}</td>
                 {cols.map((c) => (
-                  <th key={c.label} className="num">
-                    {c.label}
-                  </th>
+                  <td key={c.label}>{c.text(p)}</td>
                 ))}
               </tr>
-            </thead>
-            <tbody>
-              {[...points].reverse().map((p) => (
-                <tr key={p.id}>
-                  <td className="grow when">{shortWhen(p.at)}</td>
-                  {cols.map((c) => (
-                    <td key={c.label} className="num" data-label={c.label}>
-                      {c.text(p)}
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </details>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </section>
   )
 }
@@ -246,7 +240,7 @@ export function TimeShareCard({ runs }: { runs: Run[] }) {
   if (shares.length === 0) return null
   return (
     <section className="card chart-card share-card">
-      <h2 className="chart-title">Average share of a run's time</h2>
+      <h2 className="card-title">Average share of a run's time</h2>
       <div
         className="share-bar"
         role="img"

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { api, type SchemaChangeEvent } from '../api/client'
 import { loadFailed } from '../lib/errors'
 import { useLatestRequest } from '../lib/latest'
@@ -18,6 +18,8 @@ export default function SchemaHistory({
   onPage,
   onPageSize,
   onRun,
+  title,
+  tools,
 }: {
   pipelineId: string
   createdAt: string | null
@@ -27,6 +29,10 @@ export default function SchemaHistory({
   onPageSize: (size: number) => void
   // Shows that run in the run history; left out for someone who may not see runs opened.
   onRun: (runId: string) => void
+  // The card's title, first in its toolbar, and what stands before Refresh there (the choice of
+  // the part's view), as the run history takes them.
+  title?: ReactNode
+  tools?: ReactNode
 }) {
   const [events, setEvents] = useState<SchemaChangeEvent[] | null>(null)
   const [total, setTotal] = useState(0)
@@ -63,7 +69,9 @@ export default function SchemaHistory({
       {error && <ErrorText>{error}</ErrorText>}
       <div className="list-card">
         <div className="table-filters">
+          {title}
           <div className="list-actions">
+            {tools}
             <RefreshButton what="schema history" onRefresh={load} />
           </div>
         </div>

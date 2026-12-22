@@ -23,6 +23,7 @@ import EmptyRow from '../components/EmptyRow'
 import ErrorText from '../components/ErrorText'
 import { SkeletonRows } from '../components/Skeleton'
 import RefreshButton from '../components/RefreshButton'
+import TableScroll from '../components/TableScroll'
 
 const FORMATS = [
   { value: 'slack', label: 'Slack', hint: 'A text line; Slack and Mattermost incoming webhooks take it.' },
@@ -231,9 +232,9 @@ export default function Alerts() {
 
       {error && <ErrorText>{error}</ErrorText>}
 
-      <h2 className="label">Channels</h2>
       <div className="list-card">
         <div className="table-filters">
+          <h2 className="card-title">Channels</h2>
           <div className="list-actions">
             <RefreshButton what="alert channels" onRefresh={loadChannels} />
             {can('alerts:create') && (
@@ -244,7 +245,7 @@ export default function Alerts() {
             )}
           </div>
         </div>
-        <div className="table-scroll">
+        <TableScroll>
           <table className="grid">
             <thead>
               <tr>
@@ -347,12 +348,12 @@ export default function Alerts() {
               )}
             </tbody>
           </table>
-        </div>
+        </TableScroll>
       </div>
 
-      <h2 className="label">Sent alerts</h2>
       <div className="list-card">
         <div className="table-filters">
+          <h2 className="card-title">Sent alerts</h2>
           <div className="pager-filter">
             <span>Status</span>
             <Select
@@ -372,7 +373,7 @@ export default function Alerts() {
             <RefreshButton what="sent alerts" onRefresh={loadDeliveries} />
           </div>
         </div>
-        <div className="table-scroll">
+        <TableScroll>
           <table className="grid" aria-busy={(deliveries !== null && answered !== asking) || undefined}>
             <thead>
               <tr>
@@ -433,7 +434,7 @@ export default function Alerts() {
                 ))}
             </tbody>
           </table>
-        </div>
+        </TableScroll>
         <Pagination
           page={page}
           pageSize={pageSize}

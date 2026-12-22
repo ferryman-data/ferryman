@@ -155,7 +155,9 @@ test('the guide screenshots', async ({ page, baseURL }) => {
     await pipeline(
       'Customers to archive',
       'demo_customers',
-      { read_strategy: 'FULL_LOAD', write_mode: 'MERGE' },
+      // No retries: its one run fails for good, so Data flow shows it Failed whenever it is shot.
+      // With retries it was Failed for two seconds at a time, between a failure and its requeue.
+      { read_strategy: 'FULL_LOAD', write_mode: 'MERGE', max_retries: 0 },
       archive.id,
     ),
   )
@@ -291,7 +293,6 @@ test('the guide screenshots', async ({ page, baseURL }) => {
   await shoot(page, 'catalog', true)
 
   // Data flow: the demo database's tables, the pipelines reading them and the tables they write.
-  // Taken while the failing pipeline shows Failed, between its retries, not running one of them.
   await page.goto('/flow')
   await page.getByRole('button', { name: /^Demo database: / }).click()
   const flowing = page.getByRole('list', { name: 'Pipelines' })

@@ -29,6 +29,7 @@ import { SkeletonRows } from '../components/Skeleton'
 import RefreshButton from '../components/RefreshButton'
 import BusyLabel from '../components/BusyLabel'
 import DateRange from '../components/DateRange'
+import TableScroll from '../components/TableScroll'
 
 // A page of the download is the most the API gives at once; past the limit the file says it
 // holds the newest part, and the dates narrow the rest.
@@ -201,7 +202,7 @@ export default function AuditLog() {
             </button>
           </div>
         </div>
-        <div className="table-scroll">
+        <TableScroll>
           <table className="grid" aria-busy={(events !== null && answered !== asking) || undefined}>
             <thead>
               <tr>
@@ -306,7 +307,7 @@ export default function AuditLog() {
               })}
             </tbody>
           </table>
-        </div>
+        </TableScroll>
         <Pagination
           page={page}
           pageSize={pageSize}

@@ -26,6 +26,7 @@ import ErrorText from '../components/ErrorText'
 import { SkeletonBlock, SkeletonRows } from '../components/Skeleton'
 import RefreshButton from '../components/RefreshButton'
 import ListFoot from '../components/ListFoot'
+import TableScroll from '../components/TableScroll'
 
 export default function ApiKeys() {
   const can = useCan()
@@ -177,7 +178,7 @@ export default function ApiKeys() {
             )}
           </div>
         </div>
-        <div className="table-scroll">
+        <TableScroll>
           <table className="grid">
             <thead>
               <tr>
@@ -304,7 +305,7 @@ export default function ApiKeys() {
               )}
             </tbody>
           </table>
-        </div>
+        </TableScroll>
         <ListFoot shown={shown?.length ?? 0} total={keys?.length ?? null} noun={['API key', 'API keys']} />
       </div>
 

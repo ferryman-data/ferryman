@@ -144,7 +144,7 @@ describe('Alerts', () => {
     signInAs('ADMIN')
     stub()
     renderPage()
-    expect(await screen.findByRole('heading', { level: 2, name: 'Sent alerts' })).toHaveClass('label')
+    expect(await screen.findByRole('heading', { level: 2, name: 'Sent alerts' })).toHaveClass('card-title')
   })
 
   it('shows a delivery waiting to be sent without the in-flight pulse', async () => {

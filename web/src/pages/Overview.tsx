@@ -289,9 +289,9 @@ export default function Overview() {
             !errors.counts && <SkeletonBlock label="Loading the run counts…" />
           )}
 
-          <h2 className="label">Recent runs{active > 0 ? ` · ${active} in flight` : ''}</h2>
           <div className="list-card">
             <div className="table-filters">
+              <h2 className="card-title">Recent runs{active > 0 ? ` · ${active} in flight` : ''}</h2>
               <div className="pager-filter">
                 <span>Window</span>
                 <Segmented

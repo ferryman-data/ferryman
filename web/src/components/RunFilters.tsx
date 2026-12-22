@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import type { Pipeline } from '../api/client'
 import { RUN_FILTERS } from '../lib/runs'
 import DateRange from './DateRange'
@@ -23,6 +24,10 @@ interface Props {
   // Given while the list shows one run alone (a pipeline's schema history opened it): the way
   // back to every run, in place of the filters.
   onAllRuns?: () => void
+  // The card's title, first in the row, where the page's own title doesn't name the list (a
+  // pipeline's page), and what stands before Refresh there (the choice of the part's view).
+  title?: ReactNode
+  tools?: ReactNode
 }
 
 export default function RunFilters({
@@ -37,11 +42,14 @@ export default function RunFilters({
   onTo,
   onRefresh,
   onAllRuns,
+  title,
+  tools,
 }: Props) {
   // One run is shown alone: nothing narrows it, and the way back is to every run.
   if (onAllRuns)
     return (
       <div className="table-filters">
+        {title}
         <div className="pager-filter">
           <span>Showing one run</span>
           <button type="button" className="btn-ghost" onClick={onAllRuns}>
@@ -49,12 +57,14 @@ export default function RunFilters({
           </button>
         </div>
         <div className="list-actions">
+          {tools}
           <RefreshButton what="runs" onRefresh={onRefresh} />
         </div>
       </div>
     )
   return (
     <div className="table-filters">
+      {title}
       {pipelines && onPipeline && (
         <div className="pager-filter">
           <span>Pipeline</span>
@@ -85,6 +95,7 @@ export default function RunFilters({
       </div>
       <DateRange from={from} to={to} onFrom={onFrom} onTo={onTo} />
       <div className="list-actions">
+        {tools}
         <RefreshButton what="runs" onRefresh={onRefresh} />
       </div>
     </div>

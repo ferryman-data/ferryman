@@ -10,6 +10,7 @@ import { SkeletonRows } from '../components/Skeleton'
 import RefreshButton from '../components/RefreshButton'
 import ListFoot from '../components/ListFoot'
 import { PlusIcon } from '../components/ActionIcons'
+import TableScroll from '../components/TableScroll'
 
 export default function AdminTeams() {
   const can = useCan()
@@ -57,7 +58,7 @@ export default function AdminTeams() {
             )}
           </div>
         </div>
-        <div className="table-scroll">
+        <TableScroll>
           <table className="grid">
             <thead>
               <tr>
@@ -97,7 +98,7 @@ export default function AdminTeams() {
               )}
             </tbody>
           </table>
-        </div>
+        </TableScroll>
         <ListFoot shown={teams?.length ?? 0} total={teams?.length ?? null} noun={['team', 'teams']} />
       </div>
     </div>

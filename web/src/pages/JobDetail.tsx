@@ -44,6 +44,7 @@ import {
 } from '../lib/runs'
 import { nextRunText, retryText, scheduleText } from '../lib/schedule'
 import { usePolling } from '../lib/usePolling'
+import TableScroll from '../components/TableScroll'
 
 // Keyed on the id, so moving between jobs never shows the previous one's runs.
 export default function JobDetail() {
@@ -266,9 +267,9 @@ function JobPage({ id }: { id: string | undefined }) {
         </dl>
       </div>
 
-      <h2 className="label">Runs</h2>
       <div className="list-card">
         <div className="table-filters">
+          <h2 className="card-title">Runs</h2>
           <div className="list-actions">
             <RefreshButton what="runs" onRefresh={refresh} />
           </div>
@@ -358,7 +359,7 @@ function JobRunsTable({
 }) {
   const navigate = useNavigate()
   return (
-    <div className="table-scroll">
+    <TableScroll>
       <table className="grid" aria-busy={refreshing || undefined}>
         <thead>
           <tr>
@@ -414,6 +415,6 @@ function JobRunsTable({
           )}
         </tbody>
       </table>
-    </div>
+    </TableScroll>
   )
 }

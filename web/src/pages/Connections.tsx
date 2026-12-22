@@ -23,6 +23,7 @@ import ListFoot from '../components/ListFoot'
 import { PlusIcon } from '../components/ActionIcons'
 import ConnectionStateActions from '../components/ConnectionStateActions'
 import { pipelineStatusClass, statusLabel } from '../lib/runs'
+import TableScroll from '../components/TableScroll'
 
 const ROLE_WORDS = { source: 'Source', destination: 'Destination' } as const
 const ROLE_TONES = { source: 'tone-blue', destination: 'tone-violet' } as const
@@ -126,7 +127,7 @@ export default function Connections() {
             )}
           </div>
         </div>
-        <div className="table-scroll">
+        <TableScroll>
           <table className="grid">
             <thead>
               <tr>
@@ -273,7 +274,7 @@ export default function Connections() {
               )}
             </tbody>
           </table>
-        </div>
+        </TableScroll>
         <ListFoot
           shown={shown.length}
           total={connections?.length ?? null}

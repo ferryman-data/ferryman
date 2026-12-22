@@ -25,6 +25,7 @@ import StageProgress from './StageProgress'
 import { FullText } from './Tooltip'
 import EmptyRow from './EmptyRow'
 import { SkeletonRows } from './Skeleton'
+import TableScroll from './TableScroll'
 
 interface Props {
   // null until the first response; the page shows a load error itself.
@@ -81,7 +82,7 @@ export default function RunsTable({
 
   return (
     <>
-      <div className="table-scroll">
+      <TableScroll>
         <table className="grid" aria-busy={refreshing || undefined}>
           <thead>
             <tr>
@@ -127,7 +128,7 @@ export default function RunsTable({
               ))}
           </tbody>
         </table>
-      </div>
+      </TableScroll>
       {canceling && (
         <ConfirmDialog
           title="Cancel run"
