@@ -34,6 +34,7 @@ import { RestartButton, RestartNotice } from '../components/RestartPipeline'
 import { DataLossNotice } from '../components/DataLoss'
 import Pagination from '../components/Pagination'
 import RouteLabel from '../components/RouteLabel'
+import RefreshButton from '../components/RefreshButton'
 import RunFilters from '../components/RunFilters'
 import { useListParams } from '../lib/listParams'
 import {
@@ -120,6 +121,38 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
   const beginRatedRequest = useLatestRequest()
   const beginStatsRequest = useLatestRequest()
 
+  // The charts' runs and the runs their trend is made of. Resolves once both have answered, for
+  // the charts' Refresh; a failure is said in its own slot, as a load's is.
+  const loadCharts = useCallback(() => {
+    if (!id) return Promise.resolve()
+    // Successful runs only: a failed run has no merge, and its counts stop part way.
+    const chartCurrent = beginChartRequest()
+    const charted = api
+      .pipelineRuns(id, { status: ['SUCCEEDED'], limit: CHART_WINDOW })
+      .then((p) => {
+        if (!chartCurrent()) return
+        setChartRuns(p.items)
+        setErrorFor('charts', null)
+      })
+      .catch((e) => {
+        if (chartCurrent()) setErrorFor('charts', loadFailed('the charts', e))
+      })
+    // The runs a trend is made of, however far back they are: a run that read rows and worked
+    // long enough to be rated.
+    const ratedCurrent = beginRatedRequest()
+    const rated = api
+      .pipelineRuns(id, { status: ['SUCCEEDED'], limit: RATED_WINDOW, minRows: 1, minSeconds: MIN_SECONDS })
+      .then((p) => {
+        if (!ratedCurrent()) return
+        setRatedRuns(p.items)
+        setErrorFor('trend', null)
+      })
+      .catch((e) => {
+        if (ratedCurrent()) setErrorFor('trend', loadFailed('the throughput trend', e))
+      })
+    return Promise.all([charted, rated])
+  }, [id, beginChartRequest, beginRatedRequest, setErrorFor])
+
   // Latest wins for each: polling overlaps with the reloads an action triggers.
   const loadPipeline = useCallback(() => {
     if (!id) return
@@ -145,31 +178,7 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
       .catch((e) => {
         if (healthCurrent()) setErrorFor('health', loadFailed('recent runs', e))
       })
-    // Successful runs only: a failed run has no merge, and its counts stop part way.
-    const chartCurrent = beginChartRequest()
-    api
-      .pipelineRuns(id, { status: ['SUCCEEDED'], limit: CHART_WINDOW })
-      .then((p) => {
-        if (!chartCurrent()) return
-        setChartRuns(p.items)
-        setErrorFor('charts', null)
-      })
-      .catch((e) => {
-        if (chartCurrent()) setErrorFor('charts', loadFailed('the charts', e))
-      })
-    // The runs a trend is made of, however far back they are: a run that read rows and worked
-    // long enough to be rated.
-    const ratedCurrent = beginRatedRequest()
-    api
-      .pipelineRuns(id, { status: ['SUCCEEDED'], limit: RATED_WINDOW, minRows: 1, minSeconds: MIN_SECONDS })
-      .then((p) => {
-        if (!ratedCurrent()) return
-        setRatedRuns(p.items)
-        setErrorFor('trend', null)
-      })
-      .catch((e) => {
-        if (ratedCurrent()) setErrorFor('trend', loadFailed('the throughput trend', e))
-      })
+    void loadCharts()
     const statsCurrent = beginStatsRequest()
     api
       .pipelineStats(id)
@@ -181,15 +190,7 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
       .catch((e) => {
         if (statsCurrent()) setErrorFor('stats', loadFailed('the totals', e))
       })
-  }, [
-    id,
-    beginPipelineRequest,
-    beginHealthRequest,
-    beginChartRequest,
-    beginRatedRequest,
-    beginStatsRequest,
-    setErrorFor,
-  ])
+  }, [id, beginPipelineRequest, beginHealthRequest, beginStatsRequest, loadCharts, setErrorFor])
 
   const loadRuns = useCallback(() => {
     if (!id) return Promise.resolve()
@@ -777,7 +778,10 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
         <div className="list-card">
           <div className="table-filters">
             {viewTitle}
-            <div className="list-actions">{viewChoice}</div>
+            <div className="list-actions">
+              {viewChoice}
+              <RefreshButton what="charts" onRefresh={loadCharts} />
+            </div>
           </div>
           {chartRuns === null ? (
             !errors.charts && <ChartsSkeleton />

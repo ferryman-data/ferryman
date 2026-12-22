@@ -896,6 +896,26 @@ describe('PipelineDetail totals and charts', () => {
     })
   })
 
+  it('reads the charted runs and the trend runs again from the charts Refresh, and nothing else', async () => {
+    stub({ chartRuns: [run, { ...run, id: 'r0' }] })
+    renderPage('/?view=charts')
+    await screen.findByText('Last 2 successful runs')
+    const asked = vi.mocked(api.pipelineRuns).mock.calls.length
+    const pipelines = vi.mocked(api.getPipeline).mock.calls.length
+
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh charts' }))
+
+    await waitFor(() => expect(vi.mocked(api.pipelineRuns).mock.calls).toHaveLength(asked + 2))
+    const again = vi
+      .mocked(api.pipelineRuns)
+      .mock.calls.slice(asked)
+      .map((c) => c[1])
+    expect(again).toContainEqual({ status: ['SUCCEEDED'], limit: 30 })
+    expect(again).toContainEqual({ status: ['SUCCEEDED'], limit: 50, minRows: 1, minSeconds: 5 })
+    expect(api.getPipeline).toHaveBeenCalledTimes(pipelines)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Refresh charts' })).toBeEnabled())
+  })
+
   it('holds the charts place, heading and every card, until their runs answer', async () => {
     // The pipeline and the run history have answered; the charts' own request has not.
     const pending = new Promise<{ items: Run[]; total: number }>(() => {})
