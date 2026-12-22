@@ -6,7 +6,7 @@ This page covers each page of the web app, and the API keys that scripts use.
 
 The sidebar lists Overview first, then the other pages in four groups: Data, Monitoring, Access and Settings. You see only the pages your role allows, and a group with no visible pages is hidden.
 
-**Overview** summarizes recent activity: the rows moved, the recent runs, and any job that is failing or has a run waiting on someone. Its **Window** sets how far back the Succeeded and Failed counts, the chart of runs and the list of recent runs look: 1 hour, 4 hours (the default) or 24 hours. Each bar in the chart covers 5 minutes, 15 minutes or an hour, depending on the window. A bar counts the runs queued in that time, grouped by their current status.
+**Overview** summarizes recent activity: the rows moved, the recent runs, and any job that is failing or has a run waiting on someone. The switch above the list of recent runs sets how far back the Succeeded and Failed counts, the chart of runs and the list look: **1 h**, **4 h** (the default) or **24 h**. Each bar in the chart covers 5 minutes, 15 minutes or an hour, depending on the window. A bar counts the runs queued in that time, grouped by their current status.
 
 The foot of the sidebar shows the organization, your email and the version the deployment runs. Quote the version when you report a problem.
 
@@ -206,7 +206,7 @@ A pipeline's page shows:
 - when it runs next;
 - the destination columns no longer in the source;
 - the data loss accepted, and any loss that a run found and nobody has accepted;
-- its run history, charts of its last 30 successful runs, or its schema history. **View** switches between **Runs**, **Charts** and **Schema**.
+- its run history, charts of its last 30 successful runs, or its schema history. The switch at the right of the card chooses between **Runs**, **Charts** and **Schema**.
 
 ![A pipeline's page: its route and settings, row totals, next run and its run history](./screenshots/pipeline-detail.png)
 
@@ -386,7 +386,7 @@ Above the flow, the page says:
 - how long a run usually takes (the median of its latest successful runs);
 - how its latest runs ended.
 
-**View** switches the flow for **Steps**, which shows the same steps as a numbered list, with each SQL step's text, its connection and its retries. **Diagram** goes back. The choice is kept in the page's address, so a link keeps it.
+**Steps** switches the flow for the same steps as a numbered list, with each SQL step's text, its connection and its retries. **Diagram** goes back. The choice is kept in the page's address, so a link keeps it.
 
 Below the flow are the schedule and the job's runs.
 
@@ -603,7 +603,7 @@ Each column type is shown by the name its database uses:
 
 **The figures above the diagram** count what it shows: the pipelines in the window, the rows they read, how many are failing (and which), and the connections they read from and write to.
 
-**Rows** are those read by successful runs in the window. **Window** is 24 hours, 7 days or 30 days. A failed run's rows aren't counted, because its retry reads them again. A full load reads its whole table on every run, so its count stays high when nothing changed.
+**Rows** are those read by successful runs in the window. The window is **24 hours**, **7 days** or **30 days**, chosen above the diagram. A failed run's rows aren't counted, because its retry reads them again. A full load reads its whole table on every run, so its count stays high when nothing changed.
 
 ### The two levels of the diagram
 
@@ -639,7 +639,7 @@ Beside each status is a dot in the status's color:
 
 ### The table view and the run history
 
-**View: Table** lists every pipeline shown, with where it reads and writes, its status, its job if it is a step of one, its successful runs and its rows. **Diagram** goes back. The choice is kept in the page's address, so a link keeps it. On a phone, the table shows instead of the diagram. The round arrow reloads the flow.
+**Table** lists every pipeline shown, with where it reads and writes, its status, its job if it is a step of one, its successful runs and its rows. **Diagram** goes back. The choice is kept in the page's address, so a link keeps it. On a phone, the table shows instead of the diagram. The round arrow reloads the flow.
 
 A line under the diagram (or the table) says when the kept run history starts. It appears when [run retention](./operations.md) has removed runs inside the window, or when the deployment is younger than the window. Retention keeps each pipeline's latest run whatever its age, and those runs are counted. Rows that other runs moved before that date may be missing.
 
