@@ -1,5 +1,36 @@
 # Changelog
 
+## [0.68.0](https://github.com/ferryman-data/ferryman/compare/v0.67.1...v0.68.0) (2026-12-22)
+
+
+### ⚠ BREAKING CHANGES
+
+* migration 0064 renames the stored background CURRENT to WAVES. Run `alembic upgrade head` (the migrate step) when upgrading.
+* migration 0063 adds the users.background column. Run `alembic upgrade head` (the migrate step) when upgrading.
+
+### Features
+
+* choose the background behind the pages in the account menu ([8fbbb0d](https://github.com/ferryman-data/ferryman/commit/8fbbb0d50a6c13b87579745414ee5ce48d2ded35))
+* **web:** a pipeline's charts have a Refresh ([e364c91](https://github.com/ferryman-data/ferryman/commit/e364c91121fc0067252d859a3c1e9539a54554f0))
+
+
+### Bug fixes
+
+* style the Cancel run button in an opened run row ([053cea7](https://github.com/ferryman-data/ferryman/commit/053cea7d9aa22e0f9899af89176731d4b3762a0b))
+* **web:** a highlighted diagram card keeps its solid fill ([1a17524](https://github.com/ferryman-data/ferryman/commit/1a17524e892057b67cbab89334458e4a4977f5f8))
+
+
+### Design
+
+* Cancel run says it is destructive in red words ([9aa8973](https://github.com/ferryman-data/ferryman/commit/9aa8973ffc3ba4bc127f7f4cb9c8cbea0d0d6b80))
+* Soft Glass, panes of glass over a background ([e8037b2](https://github.com/ferryman-data/ferryman/commit/e8037b27e8ccbb75817a7e2bea4681c0d4d0e829))
+* the Current background is named Waves ([f29b09d](https://github.com/ferryman-data/ferryman/commit/f29b09d05472db12e84c1fbc5bcbc3a6be189f1e))
+* **web:** a card's Refresh stands by its title and turns when pressed, its filters at the right ([79c9780](https://github.com/ferryman-data/ferryman/commit/79c97802d202fbb76626969073cda88b56aac354))
+* **web:** a card's title is inside its card, charts show no table switch, and a row's buttons sit on its row ([151e684](https://github.com/ferryman-data/ferryman/commit/151e68421dbf076959cce4e8a16d16312b496fba))
+* **web:** a card's title is medium weight ([0afb53b](https://github.com/ferryman-data/ferryman/commit/0afb53b8b2f2d7d7c71a27d3c3614d46006df961))
+* **web:** a table's frame says when it pans, and only then are a row's actions filled ([fb188ec](https://github.com/ferryman-data/ferryman/commit/fb188ec33fe74e05b3c25e64ae8f24b1a5d92289))
+* **web:** the Waves background is a heavy swell ([f039eec](https://github.com/ferryman-data/ferryman/commit/f039eecaff6336e9a978e793e46b602fdd123dc4))
+
 ## [0.67.1](https://github.com/ferryman-data/ferryman/compare/v0.67.0...v0.67.1) (2026-12-20)
 
 
