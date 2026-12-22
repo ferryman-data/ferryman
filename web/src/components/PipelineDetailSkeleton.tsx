@@ -3,6 +3,27 @@ import { useCan } from '../auth/permissions'
 import Breadcrumb from './Breadcrumb'
 import RunsTable from './RunsTable'
 
+// One chart's card before its values have answered (or while the charts' code loads): its title,
+// legend and plot at the loaded card's size. Each bar sits in a line as tall as the one it stands
+// for (the title's 20px, the legend's 16px), so the card is the loaded card's height. `label` says
+// in words what is loading, for a card that stands alone; a group of them says it once itself.
+export function ChartCardSkeleton({ label }: { label?: string }) {
+  return (
+    <section className="card chart-card">
+      {label && <span className="visually-hidden">{label}</span>}
+      <div className="chart-head">
+        <div className="card-title">
+          <span className="skeleton sk-word" />
+        </div>
+        <div className="sk-line">
+          <span className="skeleton sk-legend" />
+        </div>
+      </div>
+      <span className="skeleton sk-plot" />
+    </section>
+  )
+}
+
 // The share card and the chart cards before their runs have answered (and while the charts' code loads): each
 // holds its title, legend and plot at the size the loaded card has, so the page doesn't grow under
 // the reader. The words are said here, once: the card's title above is the loaded one, or a bar.
@@ -22,19 +43,7 @@ export function ChartsSkeleton() {
       </section>
       <div className="chart-grid">
         {[0, 1, 2].map((i) => (
-          <section key={i} className="card chart-card">
-            {/* Each bar sits in a line as tall as the one it stands for (the title's 20px, the
-                legend's 16px), so the card is the loaded card's height. */}
-            <div className="chart-head">
-              <div className="card-title">
-                <span className="skeleton sk-word" />
-              </div>
-              <div className="sk-line">
-                <span className="skeleton sk-legend" />
-              </div>
-            </div>
-            <span className="skeleton sk-plot" />
-          </section>
+          <ChartCardSkeleton key={i} />
         ))}
       </div>
     </>

@@ -6045,6 +6045,12 @@ tr.leaving .row-open > .row-detail {
 .skeleton.sk-word {
   width: 72px;
 }
+/* A page's status under its title: a bar the size of the pill it stands for, so the heading
+   keeps its height. */
+.subtitle > .skeleton {
+  height: var(--h-xs);
+  border-radius: var(--radius-full);
+}
 .skeleton.sk-button {
   width: var(--h-sm);
   height: var(--h-sm);
@@ -6128,6 +6134,36 @@ tr.leaving .row-open > .row-detail {
 .sk-totals > div {
   display: grid;
   gap: var(--space-2);
+}
+/* A job's page and a job run's (components/JobPageSkeleton): a figure's phrase, the choice of
+   view at a segmented control's size, and the flow's tray at the height of one row of steps
+   under its headings. */
+.figure-strip .v .skeleton.sk-phrase {
+  width: 96px;
+}
+.skeleton.sk-switch {
+  width: 136px;
+  height: var(--h-md);
+  border-radius: var(--radius-md);
+}
+.skeleton.sk-flow {
+  width: 100%;
+  height: 136px;
+  border-radius: 0;
+}
+/* The connector picker (components/FormSkeleton's PickerSkeleton): a legend's line with its
+   margin, and an option card that waits as a bar does and can't be pressed. */
+.sk-legend-line {
+  margin-bottom: var(--space-2);
+}
+.option-card.sk-option {
+  flex-direction: column;
+  cursor: default;
+  pointer-events: none;
+  animation: wait-in 0s linear var(--dur-wait) backwards;
+}
+.option-card.sk-option > span {
+  display: grid;
 }
 /* A paged list being asked again keeps its rows at full contrast; the pager says so
    (components/Pagination), once the wait is long enough to notice. */

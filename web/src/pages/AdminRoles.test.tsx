@@ -224,7 +224,7 @@ describe('Roles page', () => {
     vi.spyOn(api, 'listRoles').mockResolvedValue([admin, member, role()])
     vi.spyOn(api, 'rolePermissions').mockImplementation(() => new Promise(() => {}))
     renderPage('/admin/roles/new')
-    expect(screen.getByText('Loading…')).toBeInTheDocument()
+    expect(screen.getByText('Loading the permissions…')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Save role' })).toBeNull()
   })
 

@@ -639,3 +639,14 @@ Closing a run's details was choppy (#619): the rows below rushed most of the way
 - **Refresh turns once when pressed,** asked for by the maintainer as an answer to the click: a list that answers at once used to show nothing. Counterclockwise, the way the arrow is drawn, in `--dur-spin` with `--ease`. The spinner still says a read is out, once the turn is over. With reduced motion there is no turn and the spinner shows at once, as before. It is the Depth kind of motion (what a press does), not a seventh kind. The Catalog pane's Refresh is the same component now, so it turns too.
 - **Print** keeps a toolbar's title and hides the rest, as before, by the new groups.
 - **Checked** in Chromium at 1440, 1100, 800 and 390px in both themes. **Not run:** Firefox and Safari.
+
+## A skeleton's bars are inside the page's cards (2026-12-22)
+
+- **Reported by the maintainer:** a job's page, while it loaded, was six grey bars straight on the page's background. On glass over a chosen background the bars had no surface: they read as a fault, and the cards arrived all at once under them.
+- **The same miss elsewhere,** found by looking at every loading state: a job run's page, the new job form (and the edit form's second wait), New connection, New role, New team and New API key (each waits for its choices), and the chart on Overview and on Processes before its values or its code arrive. They all used the generic block of bars, written before the cards were glass.
+- **The rule:** bars stand inside the card, list card or option card the loaded content will have. Only a page heading's own bars (its status, its buttons) are on the background, where the loaded ones are.
+- **A job's page and a job run's** load in their own shape (`JobPageSkeleton`), as a pipeline's does: the heading, the card of figures, the card of flow and schedule, the runs. The flow's tray holds one row's height: a job's steps aren't known yet, so that card still grows when they arrive.
+- **The new pages** use the form skeleton their edit pages already had. New connection loads as the picker's own option cards, which stand on the page loaded too.
+- **A heading's status bar** is now the pill's height, on a pipeline's page too: the heading used to be 8px shorter while loading, so every card moved down when the answer came.
+- **A page with no shape of its own** (`PageState` without `loading`) gets its bars in a plain card. No page uses it today.
+- **Checked** in Chromium at 1440px in both themes, each page held in its loading state. **Not run:** Firefox and Safari.

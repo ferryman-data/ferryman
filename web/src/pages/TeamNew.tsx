@@ -5,7 +5,7 @@ import Breadcrumb from '../components/Breadcrumb'
 import TeamForm from '../components/TeamForm'
 import { loadFailed } from '../lib/errors'
 import ErrorText from '../components/ErrorText'
-import { SkeletonBlock } from '../components/Skeleton'
+import FormSkeleton from '../components/FormSkeleton'
 
 export default function TeamNew() {
   const navigate = useNavigate()
@@ -32,7 +32,13 @@ export default function TeamNew() {
       ) : users ? (
         <TeamForm users={users} onDone={() => navigate('/admin/teams')} />
       ) : (
-        <SkeletonBlock lines={6} />
+        <FormSkeleton
+          className="card form roles-editor"
+          fields={2}
+          fieldsClass="role-fields"
+          groups={1}
+          label="Loading the users…"
+        />
       )}
     </div>
   )

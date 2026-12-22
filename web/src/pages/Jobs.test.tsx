@@ -480,6 +480,20 @@ describe("A job's page", () => {
     expect(screen.queryByRole('button', { name: 'Run from step…' })).toBeNull()
   })
 
+  // Every bar under the heading is in one of the page's own cards, never on the page's background.
+  it('loads in its own cards: its figures, its steps and schedule, its runs', () => {
+    vi.spyOn(api, 'getJob').mockImplementation(() => new Promise(() => {}))
+    vi.spyOn(api, 'listJobRuns').mockImplementation(() => new Promise(() => {}))
+    const { container } = wrap(<JobDetail />)
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Jobs')
+    expect(container.querySelectorAll('.card.job-figures .figure-strip > div')).toHaveLength(4)
+    expect(container.querySelector('.card.job-card .sk-flow')).not.toBeNull()
+    expect(screen.getByRole('heading', { name: 'Runs' }).closest('.list-card')).not.toBeNull()
+    expect(container.querySelectorAll('.list-card tbody .skeleton-row').length).toBeGreaterThan(0)
+    for (const bar of container.querySelectorAll('.skeleton'))
+      expect(bar.closest('.card, .list-card, .page-head')).not.toBeNull()
+  })
+
   it('shows a job that could not be read as an error, under its section', async () => {
     vi.spyOn(api, 'getJob').mockRejectedValue(new Error('Job not found'))
     vi.spyOn(api, 'listJobRuns').mockRejectedValue(new Error('Job not found'))
@@ -772,6 +786,17 @@ describe("A job run's page", () => {
     vi.spyOn(api, 'getJob').mockResolvedValue(job(over))
     return vi.spyOn(api, 'getJobRun').mockResolvedValue(run)
   }
+
+  it('loads in its own cards: its figures, then its flow and steps', () => {
+    vi.spyOn(api, 'getJobRun').mockImplementation(() => new Promise(() => {}))
+    vi.spyOn(api, 'getJob').mockImplementation(() => new Promise(() => {}))
+    const { container } = wrap(<JobRunPage />)
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Jobs')
+    expect(container.querySelectorAll('.card.job-figures .figure-strip > div')).toHaveLength(3)
+    expect(container.querySelector('.card.job-card .sk-flow')).not.toBeNull()
+    for (const bar of container.querySelectorAll('.skeleton'))
+      expect(bar.closest('.card, .page-head')).not.toBeNull()
+  })
 
   it("shows each step's attempts, the rows it moved and the error that stopped it", async () => {
     const run = jobRun()

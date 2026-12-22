@@ -53,3 +53,38 @@ export default function FormSkeleton({
     </div>
   )
 }
+
+// The connector picker before the catalog has answered: its two steps, each a legend's bar over
+// the option cards it will offer, which stand on the page as the loaded ones do. A card is the
+// option card itself, holding bars for its title and, for a role, its line.
+export function PickerSkeleton({ label }: { label: string }) {
+  const bars = (n: number) => Array.from({ length: n }, (_, i) => i)
+  return (
+    <div className="form picker-page">
+      <span className="visually-hidden">{label}</span>
+      {[3, 6].map((cards, step) => (
+        <div key={step} className="picker-step">
+          <div className="sk-line sk-legend-line">
+            <span className="skeleton sk-word" />
+          </div>
+          <div className="choice-grid">
+            {bars(cards).map((i) => (
+              <div key={i} className="option-card sk-option">
+                <span>
+                  <span className="sk-line">
+                    <span className="skeleton sk-word" />
+                  </span>
+                  {step === 0 && (
+                    <span className="sk-line">
+                      <span className="skeleton sk-legend" />
+                    </span>
+                  )}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+}

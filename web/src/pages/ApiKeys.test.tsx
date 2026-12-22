@@ -111,7 +111,7 @@ describe('API keys', () => {
     vi.spyOn(api, 'listApiKeys').mockResolvedValue([])
     const permissions = vi.spyOn(api, 'apiKeyPermissions').mockImplementation(() => new Promise(() => {}))
     const { unmount } = renderPage('/admin/api-keys/new')
-    expect(screen.getByText('Loading…')).toBeInTheDocument()
+    expect(screen.getByText('Loading the permissions…')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Create key' })).toBeNull()
     unmount()
     permissions.mockRejectedValue(new ApiError(500, 'boom'))

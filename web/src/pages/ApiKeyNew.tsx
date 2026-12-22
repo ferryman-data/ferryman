@@ -11,7 +11,7 @@ import { loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
 import { CANT_GRANT_NOTE } from '../lib/roles'
 import ErrorText from '../components/ErrorText'
-import { SkeletonBlock } from '../components/Skeleton'
+import FormSkeleton from '../components/FormSkeleton'
 import BusyLabel from '../components/BusyLabel'
 
 const CUSTOM = 'custom'
@@ -92,7 +92,12 @@ export default function ApiKeyNew() {
       {error && <ErrorText>{error}</ErrorText>}
       {/* Not before the permission list: the grid showed no boxes, and stayed empty under an error. */}
       {errors.catalog ? null : !catalog ? (
-        <SkeletonBlock lines={6} />
+        <FormSkeleton
+          className="card form roles-editor"
+          fields={2}
+          groups={6}
+          label="Loading the permissions…"
+        />
       ) : (
         <form
           className="card form roles-editor"

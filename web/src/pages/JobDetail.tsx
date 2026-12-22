@@ -9,6 +9,7 @@ import ErrorText from '../components/ErrorText'
 import Figure from '../components/Figure'
 import JobActions from '../components/JobActions'
 import JobFlow from '../components/JobFlow'
+import JobPageSkeleton, { FlowSkeleton } from '../components/JobPageSkeleton'
 import Notice from '../components/Notice'
 import PageState from '../components/PageState'
 import Pagination from '../components/Pagination'
@@ -118,7 +119,39 @@ function JobPage({ id }: { id: string | undefined }) {
     (runs ?? []).some(jobRunActive) || Boolean(job?.last_run && jobRunActive(job.last_run)),
   )
 
-  if (!job) return <PageState section={{ label: 'Jobs', to: '/jobs' }} error={errors.job ?? null} />
+  if (!job)
+    return errors.job ? (
+      <PageState section={{ label: 'Jobs', to: '/jobs' }} error={errors.job} />
+    ) : (
+      // Pause and delete as icons, Edit and Run now by name, for whoever may: a restricted job's
+      // are fewer, once it is known.
+      <JobPageSkeleton
+        buttons={(canOn('jobs:operate') ? 1 : 0) + (canOn('jobs:delete') ? 1 : 0)}
+        named={(canOn('jobs:update') ? 1 : 0) + (canOn('jobs:operate') ? 1 : 0)}
+        figures={4}
+      >
+        <div className="card job-card">
+          <div className="job-view">
+            <h2 className="label">{view === 'steps' ? 'Steps' : 'Flow'}</h2>
+            <span className="skeleton sk-switch" />
+          </div>
+          <FlowSkeleton />
+          <h2 className="label">Schedule</h2>
+          <div className="sk-pair">
+            <span className="skeleton" />
+            <span className="skeleton" />
+          </div>
+        </div>
+        <div className="list-card">
+          <div className="table-filters">
+            <div className="list-lead">
+              <h2 className="card-title">Runs</h2>
+            </div>
+          </div>
+          <JobRunsTable runs={null} error={null} refreshing={false} />
+        </div>
+      </JobPageSkeleton>
+    )
 
   const stopped = stoppedSteps(job)
   const held = heldSteps(job)
