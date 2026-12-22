@@ -250,7 +250,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
 - **Scales:**
   - spacing `--space-1…12` on a 4px grid;
   - type pairs `--fs-sm/--lh-sm` 11/16, `--fs-base` 12/16, `--fs-md` 14/20, `--fs-lg` 16/24, `--fs-xl` 20/24, `--fs-2xl` 24/28, and `--fs-3xl` 32/40 for the sign-in page's headline alone. Nothing is smaller than `--fs-sm`, a chart's axis included. A rule that sets a size sets its line-height;
-  - weights `--fw-regular`, `--fw-medium` (controls, labels), `--fw-semibold` (titles). No 700;
+  - weights `--fw-regular`, `--fw-medium` (controls, labels, a card's title), `--fw-semibold` (a page's and a dialog's title). No 700;
   - control heights `--h-xs/sm/md/lg` 20/24/30/32; rows `--row-h` 28 and `--row-h-actions` 36;
   - radii `--radius-sm/md/lg/full` (8, 11, 22), `--radius-xs` 5 for a tick's box, `--radius-tile` 14 for a diagram's card, `--radius-pop` 16 for a menu, list or toast, `--radius-dialog` 26, and `--radius-xl` 30 for the sign-in page's slab alone;
   - widths `--w-form` 460 and `--w-form-wide` 960. A page has no width cap. A settings form on its own page (`.form-page`: connection, cloud credential) is rows of two at `--w-form-wide`, never columns filled across the page: a plain field takes half a row, and a pair, a field marked `wide`, a section heading, a choice and the actions a whole one; a pair splits evenly unless its second field is short (`short-end`: a port); on a phone it is one column. A radio row in it, or in the wizard's card, keeps `--w-form`, a field for a character or two (`input.short`) is as wide as what it holds, a read setting's whole number (`input.whole-number`) as wide as the largest it takes, and the team boxes (`.access-teams`) flow into as many columns of at least 220px as fit;

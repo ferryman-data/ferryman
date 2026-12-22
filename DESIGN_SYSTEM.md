@@ -104,7 +104,7 @@ A token is named for what it is in Soft Glass. When a token stops being used, de
 
 Inter for the interface, Geist Mono for identifiers and numbers in tables. Both ship with the app. Nothing is loaded from another host.
 
-Sizes come in pairs with their line heights, from `--fs-sm` (the smallest anything is, a chart's axis included) to `--fs-2xl`, with `--fs-3xl` for the sign-in page's headline alone. Titles are semibold, controls and labels medium, everything else regular.
+Sizes come in pairs with their line heights, from `--fs-sm` (the smallest anything is, a chart's axis included) to `--fs-2xl`, with `--fs-3xl` for the sign-in page's headline alone. A page's and a dialog's title are semibold, a card's title, controls and labels medium, everything else regular.
 
 ## Component architecture
 

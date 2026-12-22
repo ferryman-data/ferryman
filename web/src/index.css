@@ -1953,7 +1953,7 @@ table.grid td.last-run {
   margin: 0;
   font-size: var(--fs-md);
   line-height: var(--lh-md);
-  font-weight: var(--fw-semibold);
+  font-weight: var(--fw-medium);
   color: var(--text);
 }
 /* A card inside a card is not a second pane of glass. */
