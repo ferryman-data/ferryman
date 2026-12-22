@@ -202,14 +202,16 @@ export default function AdminUsers() {
 
       <div className="list-card">
         <div className="table-filters">
-          <NameFilter
-            word="Email"
-            ariaLabel="Filter users by email"
-            value={emailFilter}
-            onChange={(v) => url.set({ email: v })}
-          />
-          <div className="list-actions">
+          <div className="list-lead">
             <RefreshButton what="users" onRefresh={load} />
+          </div>
+          <div className="list-actions">
+            <NameFilter
+              word="Email"
+              ariaLabel="Filter users by email"
+              value={emailFilter}
+              onChange={(v) => url.set({ email: v })}
+            />
             {can('users:create') && (
               <button type="button" className="btn" onClick={openCreate}>
                 <PlusIcon />

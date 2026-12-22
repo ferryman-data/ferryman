@@ -412,8 +412,7 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
     </h2>
   )
   const viewChoice = (
-    <div className="pager-filter">
-      <span>View</span>
+    <div className="pager-filter list-view">
       <Segmented
         name="pipeline-view"
         ariaLabel="View"
@@ -777,11 +776,11 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
       ) : view === 'charts' ? (
         <div className="list-card">
           <div className="table-filters">
-            {viewTitle}
-            <div className="list-actions">
-              {viewChoice}
+            <div className="list-lead">
+              {viewTitle}
               <RefreshButton what="charts" onRefresh={loadCharts} />
             </div>
+            <div className="list-actions">{viewChoice}</div>
           </div>
           {chartRuns === null ? (
             !errors.charts && <ChartsSkeleton />

@@ -54,9 +54,9 @@ export default function DateRange({
   onTo: (day: string) => void
 }) {
   return (
-    <>
+    <div className="date-range">
       <Day word="From" value={from} max={to || undefined} onChange={onFrom} />
       <Day word="To" value={to} min={from || undefined} onChange={onTo} />
-    </>
+    </div>
   )
 }

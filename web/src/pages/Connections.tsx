@@ -112,13 +112,15 @@ export default function Connections() {
 
       <div className="list-card">
         <div className="table-filters">
-          <NameFilter
-            ariaLabel="Filter connections by name"
-            value={nameFilter}
-            onChange={(v) => url.set({ name: v })}
-          />
-          <div className="list-actions">
+          <div className="list-lead">
             <RefreshButton what="connections" onRefresh={load} />
+          </div>
+          <div className="list-actions">
+            <NameFilter
+              ariaLabel="Filter connections by name"
+              value={nameFilter}
+              onChange={(v) => url.set({ name: v })}
+            />
             {can('connections:create') && (
               <Link to="/connections/new" className="btn">
                 <PlusIcon />

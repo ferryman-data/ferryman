@@ -64,8 +64,10 @@ export default function Jobs() {
 
       <div className="list-card">
         <div className="table-filters">
-          <div className="list-actions">
+          <div className="list-lead">
             <RefreshButton what="jobs" onRefresh={load} />
+          </div>
+          <div className="list-actions">
             {can('jobs:create') && (
               <Link to="/jobs/new" className="btn">
                 <PlusIcon />

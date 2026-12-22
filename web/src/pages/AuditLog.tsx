@@ -161,35 +161,37 @@ export default function AuditLog() {
       {error && <ErrorText>{error}</ErrorText>}
       <div className="list-card">
         <div className="table-filters">
-          <div className="pager-filter">
-            <span>Area</span>
-            <Select
-              ariaLabel="Filter by area"
-              value={area}
-              options={AUDIT_AREAS}
-              onChange={(v) => url.set({ area: v, page: null })}
-            />
-          </div>
-          <NameFilter
-            word="Who"
-            ariaLabel="Filter by who made the change"
-            value={who}
-            onChange={(v) => url.set({ who: v, page: null })}
-          />
-          <NameFilter
-            word="Target"
-            ariaLabel="Filter by target name"
-            value={target}
-            onChange={(v) => url.set({ target: v, page: null })}
-          />
-          <DateRange
-            from={from}
-            to={to}
-            onFrom={(v) => url.set({ from: v, page: null })}
-            onTo={(v) => url.set({ to: v, page: null })}
-          />
-          <div className="list-actions">
+          <div className="list-lead">
             <RefreshButton what="the audit log" onRefresh={load} />
+          </div>
+          <div className="list-actions">
+            <div className="pager-filter">
+              <span>Area</span>
+              <Select
+                ariaLabel="Filter by area"
+                value={area}
+                options={AUDIT_AREAS}
+                onChange={(v) => url.set({ area: v, page: null })}
+              />
+            </div>
+            <NameFilter
+              word="Who"
+              ariaLabel="Filter by who made the change"
+              value={who}
+              onChange={(v) => url.set({ who: v, page: null })}
+            />
+            <NameFilter
+              word="Target"
+              ariaLabel="Filter by target name"
+              value={target}
+              onChange={(v) => url.set({ target: v, page: null })}
+            />
+            <DateRange
+              from={from}
+              to={to}
+              onFrom={(v) => url.set({ from: v, page: null })}
+              onTo={(v) => url.set({ to: v, page: null })}
+            />
             <button
               type="button"
               className="btn-secondary"
