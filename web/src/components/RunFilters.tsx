@@ -49,54 +49,58 @@ export default function RunFilters({
   if (onAllRuns)
     return (
       <div className="table-filters">
-        {title}
-        <div className="pager-filter">
-          <span>Showing one run</span>
-          <button type="button" className="btn-ghost" onClick={onAllRuns}>
-            Show all runs
-          </button>
+        <div className="list-lead">
+          {title}
+          <RefreshButton what="runs" onRefresh={onRefresh} />
         </div>
         <div className="list-actions">
+          <div className="pager-filter">
+            <span>Showing one run</span>
+            <button type="button" className="btn-ghost" onClick={onAllRuns}>
+              Show all runs
+            </button>
+          </div>
           {tools}
-          <RefreshButton what="runs" onRefresh={onRefresh} />
         </div>
       </div>
     )
   return (
     <div className="table-filters">
-      {title}
-      {pipelines && onPipeline && (
+      <div className="list-lead">
+        {title}
+        <RefreshButton what="runs" onRefresh={onRefresh} />
+      </div>
+      <div className="list-actions">
+        {pipelines && onPipeline && (
+          <div className="pager-filter">
+            <span>Pipeline</span>
+            <Select
+              ariaLabel="Filter by pipeline"
+              value={pipelineId ?? ''}
+              placeholder="All pipelines"
+              options={[
+                { value: '', label: 'All pipelines' },
+                ...pipelines.map((p) => ({ value: p.id, label: p.name })),
+              ]}
+              onChange={onPipeline}
+            />
+          </div>
+        )}
+        {/* No visible word: "All statuses" says what it is, and its name is the Select's. */}
         <div className="pager-filter">
-          <span>Pipeline</span>
           <Select
-            ariaLabel="Filter by pipeline"
-            value={pipelineId ?? ''}
-            placeholder="All pipelines"
+            ariaLabel="Filter by status"
+            value={status}
+            placeholder="All statuses"
             options={[
-              { value: '', label: 'All pipelines' },
-              ...pipelines.map((p) => ({ value: p.id, label: p.name })),
+              { value: '', label: 'All statuses' },
+              ...RUN_FILTERS.map((f) => ({ value: f.value, label: f.label })),
             ]}
-            onChange={onPipeline}
+            onChange={onStatus}
           />
         </div>
-      )}
-      <div className="pager-filter">
-        <span>Status</span>
-        <Select
-          ariaLabel="Filter by status"
-          value={status}
-          placeholder="All statuses"
-          options={[
-            { value: '', label: 'All statuses' },
-            ...RUN_FILTERS.map((f) => ({ value: f.value, label: f.label })),
-          ]}
-          onChange={onStatus}
-        />
-      </div>
-      <DateRange from={from} to={to} onFrom={onFrom} onTo={onTo} />
-      <div className="list-actions">
+        <DateRange from={from} to={to} onFrom={onFrom} onTo={onTo} />
         {tools}
-        <RefreshButton what="runs" onRefresh={onRefresh} />
       </div>
     </div>
   )

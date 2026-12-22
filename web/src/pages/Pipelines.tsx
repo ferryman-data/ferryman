@@ -213,64 +213,7 @@ export default function Pipelines() {
       {error && <ErrorText>{error}</ErrorText>}
       <div className="list-card">
         <div className="table-filters">
-          <NameFilter
-            ariaLabel="Filter pipelines by name"
-            value={filter}
-            onChange={(v) => url.set({ name: v })}
-          />
-          <div className="pager-filter">
-            <span>Status</span>
-            <Select
-              ariaLabel="Filter by status"
-              value={standingFilter}
-              placeholder="All statuses"
-              options={[
-                { value: '', label: 'All statuses' },
-                { value: 'failing', label: 'Failing' },
-                { value: 'running', label: 'Running' },
-                { value: 'paused', label: 'Paused' },
-                { value: 'disabled', label: 'Disabled' },
-              ]}
-              onChange={(v) => url.set({ status: v })}
-            />
-          </div>
-          <div className="pager-filter">
-            <span>Source</span>
-            <Select
-              ariaLabel="Filter by source"
-              value={sourceId}
-              placeholder="All sources"
-              options={[{ value: '', label: 'All sources' }, ...sources]}
-              onChange={(v) => url.set({ source: v })}
-            />
-          </div>
-          <div className="pager-filter">
-            <span>Destination</span>
-            <Select
-              ariaLabel="Filter by destination"
-              value={destinationId}
-              placeholder="All destinations"
-              options={[{ value: '', label: 'All destinations' }, ...destinations]}
-              onChange={(v) => url.set({ destination: v })}
-            />
-          </div>
-          {/* Wherever a heading that sorts is hidden (Read and Write below 1600px, every one on a
-            phone's cards): the same sort, from a list. */}
-          {headingsHidden && (
-            <div className="pager-filter">
-              <span>Sort</span>
-              <Select
-                ariaLabel="Sort pipelines"
-                value={sort ? `${sort.key}:${sort.dir}` : ''}
-                options={SORT_CHOICES}
-                onChange={(v) => {
-                  const [key, dir] = v.split(':')
-                  url.set({ sort: key || null, dir: dir === 'desc' ? 'desc' : null })
-                }}
-              />
-            </div>
-          )}
-          <div className="list-actions">
+          <div className="list-lead">
             <RefreshButton
               what="pipelines"
               onRefresh={() => {
@@ -278,6 +221,65 @@ export default function Pipelines() {
                 return load()
               }}
             />
+          </div>
+          <div className="list-actions">
+            <NameFilter
+              ariaLabel="Filter pipelines by name"
+              value={filter}
+              onChange={(v) => url.set({ name: v })}
+            />
+            {/* No visible word: "All statuses" says what it is, and its name is the Select's. */}
+            <div className="pager-filter">
+              <Select
+                ariaLabel="Filter by status"
+                value={standingFilter}
+                placeholder="All statuses"
+                options={[
+                  { value: '', label: 'All statuses' },
+                  { value: 'failing', label: 'Failing' },
+                  { value: 'running', label: 'Running' },
+                  { value: 'paused', label: 'Paused' },
+                  { value: 'disabled', label: 'Disabled' },
+                ]}
+                onChange={(v) => url.set({ status: v })}
+              />
+            </div>
+            <div className="pager-filter">
+              <span>Source</span>
+              <Select
+                ariaLabel="Filter by source"
+                value={sourceId}
+                placeholder="All sources"
+                options={[{ value: '', label: 'All sources' }, ...sources]}
+                onChange={(v) => url.set({ source: v })}
+              />
+            </div>
+            <div className="pager-filter">
+              <span>Destination</span>
+              <Select
+                ariaLabel="Filter by destination"
+                value={destinationId}
+                placeholder="All destinations"
+                options={[{ value: '', label: 'All destinations' }, ...destinations]}
+                onChange={(v) => url.set({ destination: v })}
+              />
+            </div>
+            {/* Wherever a heading that sorts is hidden (Read and Write below 1600px, every one on a
+            phone's cards): the same sort, from a list. */}
+            {headingsHidden && (
+              <div className="pager-filter">
+                <span>Sort</span>
+                <Select
+                  ariaLabel="Sort pipelines"
+                  value={sort ? `${sort.key}:${sort.dir}` : ''}
+                  options={SORT_CHOICES}
+                  onChange={(v) => {
+                    const [key, dir] = v.split(':')
+                    url.set({ sort: key || null, dir: dir === 'desc' ? 'desc' : null })
+                  }}
+                />
+              </div>
+            )}
             {can('pipelines:create') &&
               (nothingToConnect ? (
                 // Its wizard couldn't get past its first field: said here, not found out there.

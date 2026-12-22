@@ -234,9 +234,11 @@ export default function Alerts() {
 
       <div className="list-card">
         <div className="table-filters">
-          <h2 className="card-title">Channels</h2>
-          <div className="list-actions">
+          <div className="list-lead">
+            <h2 className="card-title">Channels</h2>
             <RefreshButton what="alert channels" onRefresh={loadChannels} />
+          </div>
+          <div className="list-actions">
             {can('alerts:create') && (
               <button type="button" className="btn" onClick={openCreate}>
                 <PlusIcon />
@@ -353,24 +355,26 @@ export default function Alerts() {
 
       <div className="list-card">
         <div className="table-filters">
-          <h2 className="card-title">Sent alerts</h2>
-          <div className="pager-filter">
-            <span>Status</span>
-            <Select
-              ariaLabel="Filter sent alerts by status"
-              value={sentStatus}
-              placeholder="All statuses"
-              options={[
-                { value: '', label: 'All statuses' },
-                { value: 'failed', label: STATUS.failed[1] },
-                { value: 'pending', label: STATUS.pending[1] },
-                { value: 'sent', label: STATUS.sent[1] },
-              ]}
-              onChange={(v) => list.set({ status: v, page: null })}
-            />
+          <div className="list-lead">
+            <h2 className="card-title">Sent alerts</h2>
+            <RefreshButton what="sent alerts" onRefresh={loadDeliveries} />
           </div>
           <div className="list-actions">
-            <RefreshButton what="sent alerts" onRefresh={loadDeliveries} />
+            {/* No visible word: "All statuses" says what it is, and its name is the Select's. */}
+            <div className="pager-filter">
+              <Select
+                ariaLabel="Filter sent alerts by status"
+                value={sentStatus}
+                placeholder="All statuses"
+                options={[
+                  { value: '', label: 'All statuses' },
+                  { value: 'failed', label: STATUS.failed[1] },
+                  { value: 'pending', label: STATUS.pending[1] },
+                  { value: 'sent', label: STATUS.sent[1] },
+                ]}
+                onChange={(v) => list.set({ status: v, page: null })}
+              />
+            </div>
           </div>
         </div>
         <TableScroll>

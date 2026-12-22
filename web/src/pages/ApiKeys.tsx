@@ -151,25 +151,27 @@ export default function ApiKeys() {
         {/* The toolbar always: it holds the create button. The creator filter only once there are
             keys to filter. */}
         <div className="table-filters">
-          {(keys?.length ?? 0) > 0 && (
-            <div className="pager-filter">
-              <span>Created by</span>
-              <Select
-                ariaLabel="Filter by creator"
-                value={createdBy}
-                options={[
-                  { value: '', label: 'Anyone' },
-                  ...creators.map(([id, email]) => ({ value: id, label: email })),
-                  ...(createdBy && !creators.some(([id]) => id === createdBy)
-                    ? [{ value: createdBy, label: 'Someone with no keys' }]
-                    : []),
-                ]}
-                onChange={setCreatedBy}
-              />
-            </div>
-          )}
-          <div className="list-actions">
+          <div className="list-lead">
             <RefreshButton what="API keys" onRefresh={load} />
+          </div>
+          <div className="list-actions">
+            {(keys?.length ?? 0) > 0 && (
+              <div className="pager-filter">
+                <span>Created by</span>
+                <Select
+                  ariaLabel="Filter by creator"
+                  value={createdBy}
+                  options={[
+                    { value: '', label: 'Anyone' },
+                    ...creators.map(([id, email]) => ({ value: id, label: email })),
+                    ...(createdBy && !creators.some(([id]) => id === createdBy)
+                      ? [{ value: createdBy, label: 'Someone with no keys' }]
+                      : []),
+                  ]}
+                  onChange={setCreatedBy}
+                />
+              </div>
+            )}
             {mayCreate && (
               <Link to="/admin/api-keys/new" className="btn">
                 <PlusIcon />

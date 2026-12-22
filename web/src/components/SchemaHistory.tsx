@@ -69,11 +69,11 @@ export default function SchemaHistory({
       {error && <ErrorText>{error}</ErrorText>}
       <div className="list-card">
         <div className="table-filters">
-          {title}
-          <div className="list-actions">
-            {tools}
+          <div className="list-lead">
+            {title}
             <RefreshButton what="schema history" onRefresh={load} />
           </div>
+          <div className="list-actions">{tools}</div>
         </div>
         <p className="list-help">
           What runs changed in the destination table, newest first. A change stays here after its run is

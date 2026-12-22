@@ -97,14 +97,16 @@ export default function PipelineDetailSkeleton() {
       {/* The view the address asks for, as the page will show it. */}
       <div className="list-card">
         <div className="table-filters">
-          {/* The charts' title names a count not known yet: a bar, its words said by the skeleton. */}
-          {view === 'charts' ? (
-            <div className="card-title">
-              <span className="skeleton sk-word" />
-            </div>
-          ) : (
-            <h2 className="card-title">Run history</h2>
-          )}
+          <div className="list-lead">
+            {/* The charts' title names a count not known yet: a bar, its words said by the skeleton. */}
+            {view === 'charts' ? (
+              <div className="card-title">
+                <span className="skeleton sk-word" />
+              </div>
+            ) : (
+              <h2 className="card-title">Run history</h2>
+            )}
+          </div>
         </div>
         {view === 'charts' ? <ChartsSkeleton /> : <RunsTable runs={null} />}
       </div>

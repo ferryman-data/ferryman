@@ -180,7 +180,6 @@ function JobPage({ id }: { id: string | undefined }) {
             {view === 'steps' ? 'Steps' : 'Flow'}
           </h2>
           <div className="pager-filter">
-            <span>View</span>
             <Segmented
               name="job-view"
               ariaLabel="View"
@@ -269,8 +268,8 @@ function JobPage({ id }: { id: string | undefined }) {
 
       <div className="list-card">
         <div className="table-filters">
-          <h2 className="card-title">Runs</h2>
-          <div className="list-actions">
+          <div className="list-lead">
+            <h2 className="card-title">Runs</h2>
             <RefreshButton what="runs" onRefresh={refresh} />
           </div>
         </div>

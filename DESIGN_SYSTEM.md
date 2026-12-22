@@ -119,7 +119,7 @@ The app has one component for each job. Before you write a new one, look in `web
 | A choice from a list | `Select`; a few choices kept in view: `Segmented`; a described choice: an option card |
 | On or off | The switch (`.switch`); a list of ticks: the app's checkbox |
 | A date or a time | `DateField`, `TimeField` |
-| A panel of content | `.card`; a list with filters and a pager: `.list-card` with `Pagination` and `ListFoot`. Its title is inside it (`.card-title`), never on the background above it |
+| A panel of content | `.card`; a list with filters and a pager: `.list-card` with `Pagination` and `ListFoot`. Its title is inside it (`.card-title`), never on the background above it. Its toolbar starts with the title and `RefreshButton`, and ends with its filters, its choice of view and its create button, at the right |
 | A table | `table.grid` in `TableScroll`, with `SortHeader`, `EmptyRow`, and row actions in `.actions-cell` |
 | A number that matters | `MetricCell` in `.metric-cards` |
 | A status | `.pill`; a kind or a name: `.tag` |
@@ -148,7 +148,7 @@ Every control answers the same way, so nothing has to be learned twice.
 | Disabled | Its fill and shadow drop. It never looks pressable or editable. |
 | Busy | The spinner beside what it is doing. |
 
-Motion is short and has a purpose. What can be pressed eases between raised and pressed (`--t-press`). What arrives fades in and settles (`--dur-enter`). What leaves eases away (`--dur-fast`). Lists reorder by sliding. Charts draw once from the left. Nothing else moves: no staggered lists, counting numbers, sliding pages or shimmer. `prefers-reduced-motion` stops all of it through one block in the stylesheet. The full list of what may move is the Motion rule in `web/CLAUDE.md`.
+Motion is short and has a purpose. What can be pressed eases between raised and pressed (`--t-press`). What arrives fades in and settles (`--dur-enter`). What leaves eases away (`--dur-fast`). Lists reorder by sliding. Charts draw once from the left. Refresh's arrow goes once round when pressed. Nothing else moves: no staggered lists, counting numbers, sliding pages or shimmer. `prefers-reduced-motion` stops all of it through one block in the stylesheet. The full list of what may move is the Motion rule in `web/CLAUDE.md`.
 
 ## Backgrounds
 

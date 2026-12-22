@@ -185,9 +185,11 @@ function CloudCredentials() {
       {errors.teams && <ErrorText>{errors.teams}</ErrorText>}
       <div className="list-card">
         <div className="table-filters">
-          <h2 className="card-title">Cloud credentials</h2>
-          <div className="list-actions">
+          <div className="list-lead">
+            <h2 className="card-title">Cloud credentials</h2>
             <RefreshButton what="cloud credentials" onRefresh={load} />
+          </div>
+          <div className="list-actions">
             {can('cloud_credentials:create') && (
               <Link to="/admin/organization/cloud-credentials/new" className="btn">
                 <PlusIcon />
@@ -378,9 +380,11 @@ function SecretStores() {
       {errors.teams && <ErrorText>{errors.teams}</ErrorText>}
       <div className="list-card">
         <div className="table-filters">
-          <h2 className="card-title">Secret stores</h2>
-          <div className="list-actions">
+          <div className="list-lead">
+            <h2 className="card-title">Secret stores</h2>
             <RefreshButton what="secret stores" onRefresh={load} />
+          </div>
+          <div className="list-actions">
             {can('secret_stores:create') && (
               <Link to="/admin/organization/secret-stores/new" className="btn">
                 <PlusIcon />

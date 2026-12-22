@@ -291,19 +291,20 @@ export default function Overview() {
 
           <div className="list-card">
             <div className="table-filters">
-              <h2 className="card-title">Recent runs{active > 0 ? ` · ${active} in flight` : ''}</h2>
-              <div className="pager-filter">
-                <span>Window</span>
-                <Segmented
-                  name="run-window"
-                  ariaLabel="Window"
-                  value={window}
-                  options={RUN_WINDOWS.map((w) => ({ value: w.value, label: w.label }))}
-                  onChange={(v) => url.set({ window: v === DEFAULT_RUN_WINDOW ? null : v, page: null })}
-                />
+              <div className="list-lead">
+                <h2 className="card-title">Recent runs{active > 0 ? ` · ${active} in flight` : ''}</h2>
+                <RefreshButton what="recent runs" onRefresh={reload} />
               </div>
               <div className="list-actions">
-                <RefreshButton what="recent runs" onRefresh={reload} />
+                <div className="pager-filter">
+                  <Segmented
+                    name="run-window"
+                    ariaLabel="Window"
+                    value={window}
+                    options={RUN_WINDOWS.map((w) => ({ value: w.value, label: w.label }))}
+                    onChange={(v) => url.set({ window: v === DEFAULT_RUN_WINDOW ? null : v, page: null })}
+                  />
+                </div>
               </div>
             </div>
             <RunsTable

@@ -202,44 +202,44 @@ export default function DataFlow() {
           in its head, the diagram or the table edge to edge, and its totals at the foot. */}
       <section className="list-card" aria-labelledby={headingId}>
         <div className="table-filters">
-          <div className="pager-filter">
-            <span>Window</span>
-            <Segmented
-              name="flow-window"
-              ariaLabel="Window"
-              value={flowWindow}
-              options={WINDOWS.map((w) => ({ value: w.value, label: w.label.replace('Last ', '') }))}
-              onChange={(v) => set({ window: v === '24h' ? null : v })}
-            />
-          </div>
-          {!phone && (
-            <div className="pager-filter">
-              <span>View</span>
-              <Segmented
-                name="flow-view"
-                ariaLabel="View"
-                value={view}
-                options={[
-                  { value: 'diagram', label: 'Diagram' },
-                  { value: 'table', label: 'Table' },
-                ]}
-                onChange={(v) => set({ view: v === 'table' ? 'table' : null })}
-              />
-            </div>
-          )}
-          {phone && (
-            <div className="pager-filter">
-              <span>Connection</span>
-              <Select
-                ariaLabel="Connection"
-                value={focus ?? ''}
-                options={connectionOptions}
-                onChange={(v) => set({ connection: v || null })}
-              />
-            </div>
-          )}
-          <div className="list-actions">
+          <div className="list-lead">
             <RefreshButton what="the data flow" onRefresh={load} />
+          </div>
+          <div className="list-actions">
+            <div className="pager-filter">
+              <Segmented
+                name="flow-window"
+                ariaLabel="Window"
+                value={flowWindow}
+                options={WINDOWS.map((w) => ({ value: w.value, label: w.label.replace('Last ', '') }))}
+                onChange={(v) => set({ window: v === '24h' ? null : v })}
+              />
+            </div>
+            {!phone && (
+              <div className="pager-filter list-view">
+                <Segmented
+                  name="flow-view"
+                  ariaLabel="View"
+                  value={view}
+                  options={[
+                    { value: 'diagram', label: 'Diagram' },
+                    { value: 'table', label: 'Table' },
+                  ]}
+                  onChange={(v) => set({ view: v === 'table' ? 'table' : null })}
+                />
+              </div>
+            )}
+            {phone && (
+              <div className="pager-filter">
+                <span>Connection</span>
+                <Select
+                  ariaLabel="Connection"
+                  value={focus ?? ''}
+                  options={connectionOptions}
+                  onChange={(v) => set({ connection: v || null })}
+                />
+              </div>
+            )}
           </div>
         </div>
         <div className="list-head">

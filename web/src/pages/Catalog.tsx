@@ -27,8 +27,8 @@ import { shortWhen, statusClass, statusLabel } from '../lib/runs'
 import { placeText, writesToText } from '../lib/target'
 import { leaving } from '../lib/useLeave'
 import ErrorText from '../components/ErrorText'
-import { RefreshIcon, SearchIcon } from '../components/ActionIcons'
-import Tooltip from '../components/Tooltip'
+import { SearchIcon } from '../components/ActionIcons'
+import RefreshButton from '../components/RefreshButton'
 import { SkeletonBlock, SkeletonRows } from '../components/Skeleton'
 import ListFoot from '../components/ListFoot'
 import SchemaChangeTable from '../components/SchemaChangeTable'
@@ -458,32 +458,23 @@ function PaneBar({
 }) {
   return (
     <div className="table-filters">
-      <div className="crumbs">
-        {trail.map((t) => (
-          <span key={t.label} className="crumb-step">
-            <button type="button" className={t.mono ? 'crumb mono' : 'crumb'} onClick={t.open}>
-              {t.label}
-            </button>
-            <span className="crumb-sep" aria-hidden="true">
-              /
+      <div className="list-lead">
+        <div className="crumbs">
+          {trail.map((t) => (
+            <span key={t.label} className="crumb-step">
+              <button type="button" className={t.mono ? 'crumb mono' : 'crumb'} onClick={t.open}>
+                {t.label}
+              </button>
+              <span className="crumb-sep" aria-hidden="true">
+                /
+              </span>
             </span>
-          </span>
-        ))}
-        <h2 ref={heading} tabIndex={-1} className={mono ? 'mono' : undefined} aria-label={name}>
-          {title}
-        </h2>
-      </div>
-      <div className="list-actions">
-        <Tooltip text="Refresh">
-          <button
-            type="button"
-            className="btn-icon"
-            aria-label={`Refresh ${name ?? title}`}
-            onClick={onRefresh}
-          >
-            <RefreshIcon />
-          </button>
-        </Tooltip>
+          ))}
+          <h2 ref={heading} tabIndex={-1} className={mono ? 'mono' : undefined} aria-label={name}>
+            {title}
+          </h2>
+        </div>
+        <RefreshButton what={name ?? title} onRefresh={onRefresh} />
       </div>
     </div>
   )

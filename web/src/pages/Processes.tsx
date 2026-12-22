@@ -236,7 +236,7 @@ export default function Processes() {
       )}
       <div className="list-card">
         <div className="table-filters">
-          <div className="list-actions">
+          <div className="list-lead">
             <RefreshButton what="the processes" onRefresh={load} />
           </div>
         </div>

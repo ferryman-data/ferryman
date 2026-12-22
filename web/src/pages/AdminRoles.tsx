@@ -46,8 +46,10 @@ export default function AdminRoles() {
 
       <div className="list-card">
         <div className="table-filters">
-          <div className="list-actions">
+          <div className="list-lead">
             <RefreshButton what="roles" onRefresh={load} />
+          </div>
+          <div className="list-actions">
             {can('roles:create') && (
               <Link to="/admin/roles/new" className="btn">
                 <PlusIcon />
