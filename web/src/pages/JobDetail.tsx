@@ -276,7 +276,7 @@ function JobPage({ id }: { id: string | undefined }) {
             <ul className="job-param-list" aria-labelledby={`${groupId}-parameters`}>
               {parameters.map((p) => (
                 <li key={p.name}>
-                  <span className="tag">{p.name}</span>
+                  <span className="tag fit">{p.name}</span>
                   <span className="muted small">
                     {parameterTypeName(p.type)}, default <span className="mono">{shownValue(p.default)}</span>
                   </span>

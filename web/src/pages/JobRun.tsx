@@ -243,7 +243,7 @@ function JobRunPage({ jobId, runId }: { jobId: string | undefined; runId: string
             <ul className="job-param-list" aria-labelledby={`${headingId}-parameters`}>
               {run.parameters.map((p) => (
                 <li key={p.name}>
-                  <span className="tag">{p.name}</span>
+                  <span className="tag fit">{p.name}</span>
                   <span className="mono">{shownValue(p.value)}</span>
                 </li>
               ))}
