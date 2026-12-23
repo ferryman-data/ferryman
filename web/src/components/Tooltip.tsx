@@ -24,6 +24,7 @@ function useBubble(anchor: RefObject<HTMLElement | null>, text: string, side: 'a
   const bubble = useRef<HTMLSpanElement>(null)
   const hideTimer = useRef<number | undefined>(undefined)
   const byPointer = useRef(false)
+  const openedAt = useRef<{ top: number; left: number } | null>(null)
   const [open, setOpen] = useState(false)
   // Placed again when an arrival ends: its anchor may have been measured in a list still
   // dropping in, or a dialog still settling.
@@ -84,15 +85,22 @@ function useBubble(anchor: RefObject<HTMLElement | null>, text: string, side: 'a
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setOpen(false)
     }
-    // Close rather than follow, as the Select list does.
-    const onScroll = () => setOpen(false)
+    // Close rather than follow, as the Select list does (useAnchoredList), and as there only
+    // for a scroll that moved the anchor: the scroll event comes a frame late, so the scroll that
+    // brought a button into view as Tab focused it closed the bubble its focus had just opened.
+    const onScroll = () => {
+      const r = anchor.current?.getBoundingClientRect()
+      const at = openedAt.current
+      if (r && at && Math.abs(r.top - at.top) < 1 && Math.abs(r.left - at.left) < 1) return
+      setOpen(false)
+    }
     document.addEventListener('keydown', onKey)
     window.addEventListener('scroll', onScroll, true)
     return () => {
       document.removeEventListener('keydown', onKey)
       window.removeEventListener('scroll', onScroll, true)
     }
-  }, [open])
+  }, [open, anchor])
 
   // Above the anchor, centered; below it when there is no room above; kept on screen. Beside it,
   // on the right, for an anchor in a column of them (the sidebar rail), where above would cover
@@ -100,6 +108,7 @@ function useBubble(anchor: RefObject<HTMLElement | null>, text: string, side: 'a
   useLayoutEffect(() => {
     if (!open || !anchor.current || !bubble.current) return
     const r = anchor.current.getBoundingClientRect()
+    openedAt.current = { top: r.top, left: r.left }
     const b = bubble.current.getBoundingClientRect()
     const gap = 6
     let top: number
@@ -126,7 +135,7 @@ function useBubble(anchor: RefObject<HTMLElement | null>, text: string, side: 'a
       </span>,
       document.body,
     )
-  return { show, hideSoon, close, node }
+  return { show, hideSoon, close, node, open }
 }
 
 // The short visible label of an icon button, on hover and on keyboard focus; `title` showed only
@@ -188,7 +197,10 @@ export default function Tooltip({
       ref={wrap}
       // A bubble opened by focus stays the focus's: the pointer crossing the button doesn't take
       // it over and close it on the way out.
-      onMouseEnter={() => show(focused.current ? 'focus' : 'pointer')}
+      // onMouseOver, never onMouseEnter: React makes an enter from the mouseout of what the
+      // pointer left, and when that was removed while the pointer rested on it (a skeleton its
+      // content replaced) no mouseout comes, so the enter never fired and the bubble never showed.
+      onMouseOver={() => show(focused.current ? 'focus' : 'pointer')}
       onMouseLeave={() => {
         if (!focused.current) hideSoon()
       }}
@@ -236,14 +248,14 @@ export function FullText({
   text: string
   children: ReactElement<{
     ref?: Ref<HTMLElement>
-    onMouseEnter?: () => void
+    onMouseOver?: () => void
     onMouseLeave?: () => void
     onFocus?: (e: ReactFocusEvent<HTMLElement>) => void
     onBlur?: (e: ReactFocusEvent<HTMLElement>) => void
   }>
 }) {
   const anchor = useRef<HTMLElement>(null)
-  const { show, hideSoon, close, node } = useBubble(anchor, text)
+  const { show, hideSoon, close, node, open } = useBubble(anchor, text)
   const focused = useRef(false)
   return (
     <>
@@ -251,9 +263,11 @@ export function FullText({
         ref: anchor,
         // A bubble opened by focus stays the focus's, as Tooltip's does: the pointer crossing it
         // doesn't take it over and close it on the way out.
-        onMouseEnter: () => {
-          children.props.onMouseEnter?.()
-          if (anchor.current && isCut(anchor.current)) show(focused.current ? 'focus' : 'pointer')
+        // onMouseOver, as Tooltip's is. It fires again as the pointer crosses the child's own
+        // children, so the cut is measured only while the bubble is closed.
+        onMouseOver: () => {
+          children.props.onMouseOver?.()
+          if (open || (anchor.current && isCut(anchor.current))) show(focused.current ? 'focus' : 'pointer')
         },
         onMouseLeave: () => {
           children.props.onMouseLeave?.()

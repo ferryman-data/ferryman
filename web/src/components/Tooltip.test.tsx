@@ -52,6 +52,21 @@ describe('Tooltip', () => {
     expect(bubble()).toBeNull()
   })
 
+  // What the pointer rested on was removed (a skeleton its content replaced), so no mouseout
+  // comes from it: the browser sends only a mouseover whose relatedTarget is another element
+  // React drew. React makes no mouseenter from that, and the bubble never showed.
+  it('shows when the pointer arrives from an element that was removed', () => {
+    render(
+      <div data-testid="page">
+        <Tooltip text="Run now">
+          <button aria-label="Run orders now">x</button>
+        </Tooltip>
+      </div>,
+    )
+    fireEvent.mouseOver(screen.getByRole('button'), { relatedTarget: screen.getByTestId('page') })
+    expect(bubble()).toHaveTextContent('Run now')
+  })
+
   // The bubble takes no pointer events (checked in e2e: jsdom loads no CSS), so it follows the
   // pointer by position. jsdom lays nothing out, so both boxes are stubbed.
   const placeBubble = (wrap: HTMLElement) => {
@@ -136,6 +151,44 @@ describe('Tooltip', () => {
     fireEvent.mouseMove(document, { clientX: 300, clientY: 300 })
     act(() => vi.advanceTimersByTime(500))
     expect(bubble()).not.toBeNull()
+  })
+
+  // jsdom lays nothing out, so the button's place is stubbed.
+  const at = (el: HTMLElement, top: number) => {
+    el.getBoundingClientRect = () =>
+      ({ top, left: 40, bottom: top + 28, right: 68, width: 28, height: 28 }) as DOMRect
+  }
+
+  it('closes when a scroll moves its button', () => {
+    render(
+      <Tooltip text="Run now">
+        <button aria-label="Run orders now">x</button>
+      </Tooltip>,
+    )
+    const wrap = screen.getByRole('button').parentElement!
+    at(wrap, 300)
+    fireEvent.mouseOver(wrap)
+    expect(bubble()).not.toBeNull()
+
+    at(wrap, 260)
+    fireEvent.scroll(document)
+    expect(bubble()).toBeNull()
+  })
+
+  // Tab scrolls a button into view as it focuses it, and that scroll's event arrives a frame
+  // later, after the focus opened the bubble: it closed the bubble at once.
+  it('stays open for a scroll that left its button where it was', () => {
+    render(
+      <Tooltip text="Run now">
+        <button aria-label="Run orders now">x</button>
+      </Tooltip>,
+    )
+    const wrap = screen.getByRole('button').parentElement!
+    at(wrap, 300)
+    fireEvent.mouseOver(wrap)
+
+    fireEvent.scroll(document)
+    expect(bubble()).toHaveTextContent('Run now')
   })
 
   it('closes on blur', () => {
