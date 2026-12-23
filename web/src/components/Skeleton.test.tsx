@@ -1,5 +1,7 @@
 import { render, screen } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
 import { describe, expect, it } from 'vitest'
+import PageState from './PageState'
 import { SkeletonBlock, SkeletonRows } from './Skeleton'
 
 describe('SkeletonRows', () => {
@@ -40,5 +42,16 @@ describe('SkeletonBlock', () => {
     render(<SkeletonBlock lines={4} label="Loading charts…" />)
     expect(screen.getByText('Loading charts…')).toBeInTheDocument()
     expect(document.querySelectorAll('.skeleton')).toHaveLength(4)
+  })
+})
+
+describe('PageState', () => {
+  it('puts the bars of a page with no shape of its own in a card, never on the page', () => {
+    const { container } = render(
+      <MemoryRouter>
+        <PageState section={{ label: 'Jobs', to: '/jobs' }} error={null} />
+      </MemoryRouter>,
+    )
+    expect(container.querySelector('.card > .skeleton-block')).not.toBeNull()
   })
 })

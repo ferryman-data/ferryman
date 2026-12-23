@@ -9,6 +9,7 @@ import ConfirmDialog from '../components/ConfirmDialog'
 import ErrorText from '../components/ErrorText'
 import Figure from '../components/Figure'
 import JobFlow from '../components/JobFlow'
+import JobPageSkeleton, { FlowSkeleton } from '../components/JobPageSkeleton'
 import JobRunSteps from '../components/JobRunSteps'
 import Notice from '../components/Notice'
 import PageState from '../components/PageState'
@@ -84,7 +85,25 @@ function JobRunPage({ jobId, runId }: { jobId: string | undefined; runId: string
   usePolling(() => void loadRun(), Boolean(run && jobRunActive(run)))
 
   const section = { label: 'Jobs', to: '/jobs' }
-  if (!run) return <PageState section={section} error={errors.run ?? null} />
+  if (!run)
+    return errors.run ? (
+      <PageState section={section} error={errors.run} />
+    ) : (
+      // No buttons: whether a run can be canceled or retried is its own answer.
+      <JobPageSkeleton buttons={0} figures={3}>
+        <div className="card job-card">
+          <h2 className="label">Flow</h2>
+          <FlowSkeleton />
+          <h2 className="label">Steps</h2>
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="sk-pair">
+              <span className="skeleton" />
+              <span className="skeleton" />
+            </div>
+          ))}
+        </div>
+      </JobPageSkeleton>
+    )
 
   const confirmCancel = async () => {
     setBusy(true)
@@ -217,19 +236,19 @@ function JobRunPage({ jobId, runId }: { jobId: string | undefined; runId: string
         </h2>
         <JobRunSteps run={run} labelledBy={headingId} />
         {run.parameters && run.parameters.length > 0 && (
-          <>
+          <div className="job-facts">
             <h2 id={`${headingId}-parameters`} className="label">
               Parameters
             </h2>
-            <dl className="kv" aria-labelledby={`${headingId}-parameters`}>
+            <ul className="job-param-list" aria-labelledby={`${headingId}-parameters`}>
               {run.parameters.map((p) => (
-                <div key={p.name}>
-                  <dt className="mono">{p.name}</dt>
-                  <dd className="mono">{shownValue(p.value)}</dd>
-                </div>
+                <li key={p.name}>
+                  <span className="tag fit">{p.name}</span>
+                  <span className="mono">{shownValue(p.value)}</span>
+                </li>
               ))}
-            </dl>
-          </>
+            </ul>
+          </div>
         )}
         <div className="meta muted small">
           job run {run.id} · queued {exactWhen(run.queued_at)}

@@ -105,8 +105,18 @@ describe('ConnectionNew', () => {
     vi.spyOn(api, 'catalogConnectors').mockImplementation(() => new Promise(() => {}))
     wrap(<ConnectionNew />)
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('New connection')
-    expect(screen.getByText('Loading…')).toBeInTheDocument()
+    expect(screen.getByText('Loading the connectors…')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull()
+  })
+
+  // The picker's cards stand on the page, loaded or not: the bars are inside them, never on the
+  // page's background.
+  it("loads as the picker's own cards, the bars inside them", () => {
+    vi.spyOn(api, 'catalogConnectors').mockImplementation(() => new Promise(() => {}))
+    const { container } = wrap(<ConnectionNew />)
+    expect(container.querySelectorAll('.picker-page .choice-grid .option-card').length).toBeGreaterThan(0)
+    for (const bar of container.querySelectorAll('.choice-grid .skeleton'))
+      expect(bar.closest('.option-card')).not.toBeNull()
   })
 })
 

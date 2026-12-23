@@ -307,6 +307,24 @@ describe("A job's page", () => {
     expect(screen.getByRole('link', { name: 'Edit' })).toHaveAttribute('href', '/jobs/j1/edit')
   })
 
+  // Its schedule is a figure beside Next run, and its parameters one line of the card: no section
+  // of its own for a line of text, and nothing at all for a job with no parameters.
+  it('says its schedule among its figures, and lists its parameters only when it has some', async () => {
+    stub({ parameters: [{ name: 'day', type: 'DATE', default: '2026-01-31' }] })
+    const { container, unmount } = wrap(<JobDetail />)
+    await screen.findByText('every 1h')
+    expect(container.querySelector('.job-figures .figure-strip')).toHaveTextContent('Scheduleevery 1h')
+    expect(screen.queryByRole('heading', { name: 'Schedule' })).toBeNull()
+    const list = screen.getByRole('list', { name: 'Parameters' })
+    expect(within(list).getAllByRole('listitem')).toHaveLength(1)
+    expect(list).toHaveTextContent('dayDate, default 2026-01-31')
+    unmount()
+    stub()
+    wrap(<JobDetail />)
+    await screen.findByText('every 1h')
+    expect(screen.queryByRole('heading', { name: 'Parameters' })).toBeNull()
+  })
+
   it('shows its steps as a diagram or as a list, one at a time, the diagram first', async () => {
     stub()
     wrap(<JobDetail />)
@@ -478,6 +496,20 @@ describe("A job's page", () => {
     wrap(<JobDetail />)
     await screen.findByRole('button', { name: 'Run now' })
     expect(screen.queryByRole('button', { name: 'Run from step…' })).toBeNull()
+  })
+
+  // Every bar under the heading is in one of the page's own cards, never on the page's background.
+  it('loads in its own cards: its figures, its steps, its runs', () => {
+    vi.spyOn(api, 'getJob').mockImplementation(() => new Promise(() => {}))
+    vi.spyOn(api, 'listJobRuns').mockImplementation(() => new Promise(() => {}))
+    const { container } = wrap(<JobDetail />)
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Jobs')
+    expect(container.querySelectorAll('.card.job-figures .figure-strip > div')).toHaveLength(5)
+    expect(container.querySelector('.card.job-card .sk-flow')).not.toBeNull()
+    expect(screen.getByRole('heading', { name: 'Runs' }).closest('.list-card')).not.toBeNull()
+    expect(container.querySelectorAll('.list-card tbody .skeleton-row').length).toBeGreaterThan(0)
+    for (const bar of container.querySelectorAll('.skeleton'))
+      expect(bar.closest('.card, .list-card, .page-head')).not.toBeNull()
   })
 
   it('shows a job that could not be read as an error, under its section', async () => {
@@ -772,6 +804,17 @@ describe("A job run's page", () => {
     vi.spyOn(api, 'getJob').mockResolvedValue(job(over))
     return vi.spyOn(api, 'getJobRun').mockResolvedValue(run)
   }
+
+  it('loads in its own cards: its figures, then its flow and steps', () => {
+    vi.spyOn(api, 'getJobRun').mockImplementation(() => new Promise(() => {}))
+    vi.spyOn(api, 'getJob').mockImplementation(() => new Promise(() => {}))
+    const { container } = wrap(<JobRunPage />)
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Jobs')
+    expect(container.querySelectorAll('.card.job-figures .figure-strip > div')).toHaveLength(3)
+    expect(container.querySelector('.card.job-card .sk-flow')).not.toBeNull()
+    for (const bar of container.querySelectorAll('.skeleton'))
+      expect(bar.closest('.card, .page-head')).not.toBeNull()
+  })
 
   it("shows each step's attempts, the rows it moved and the error that stopped it", async () => {
     const run = jobRun()

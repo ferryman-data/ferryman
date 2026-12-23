@@ -34,7 +34,7 @@ import { ParameterValueInput } from './JobParameterFields'
 import JobValuesHelp from './JobValuesHelp'
 import ScheduleFields from './ScheduleFields'
 import Select from './Select'
-import { SkeletonBlock } from './Skeleton'
+import FormSkeleton from './FormSkeleton'
 import Tooltip from './Tooltip'
 
 interface Props {
@@ -135,7 +135,8 @@ export default function JobForm({ existing, onSaved, onCancel }: Props) {
   }, [canSql])
 
   if (loadError) return <ErrorText>{loadError}</ErrorText>
-  if (!options || !pipelines || (canSql && (!connections || !catalog))) return <SkeletonBlock lines={8} />
+  if (!options || !pipelines || (canSql && (!connections || !catalog)))
+    return <FormSkeleton className="card form wizard full" fields={6} label="Loading the job's choices…" />
 
   const change = (key: number, patch: Partial<StepDraft>) =>
     setSteps((current) => current.map((s) => (s.key === key ? { ...s, ...patch } : s)))

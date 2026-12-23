@@ -16,7 +16,7 @@ import Pagination from '../components/Pagination'
 import RecordTotals from '../components/RecordTotals'
 import RunsTable from '../components/RunsTable'
 import Segmented from '../components/Segmented'
-import { SkeletonBlock } from '../components/Skeleton'
+import { ChartCardSkeleton } from '../components/PipelineDetailSkeleton'
 import { loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
 import { useLatestRequest } from '../lib/latest'
@@ -281,12 +281,16 @@ export default function Overview() {
           {/* The window's runs as bars, over the list whose toggle picks the window. */}
           {counts ? (
             <div className="chart-grid">
-              <Suspense fallback={<SkeletonBlock label="Loading the run counts…" />}>
+              <Suspense fallback={<ChartCardSkeleton label="Loading the run counts…" />}>
                 <RunCountsChart counts={counts} />
               </Suspense>
             </div>
           ) : (
-            !errors.counts && <SkeletonBlock label="Loading the run counts…" />
+            !errors.counts && (
+              <div className="chart-grid">
+                <ChartCardSkeleton label="Loading the run counts…" />
+              </div>
+            )
           )}
 
           <div className="list-card">

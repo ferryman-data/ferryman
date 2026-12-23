@@ -7,7 +7,8 @@ import ErrorText from '../components/ErrorText'
 import MetricCell from '../components/MetricCell'
 import Notice from '../components/Notice'
 import RefreshButton from '../components/RefreshButton'
-import { SkeletonBlock, SkeletonRows } from '../components/Skeleton'
+import { ChartCardSkeleton } from '../components/PipelineDetailSkeleton'
+import { SkeletonRows } from '../components/Skeleton'
 import Tooltip, { FullText } from '../components/Tooltip'
 import { loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
@@ -229,7 +230,7 @@ export default function Processes() {
       {/* Drawn only once some run has started in the day: a chart of nothing says nothing. */}
       {queueWait?.hours.some((h) => h.runs > 0) && (
         <div className="chart-grid">
-          <Suspense fallback={<SkeletonBlock label="Loading the queue wait…" />}>
+          <Suspense fallback={<ChartCardSkeleton label="Loading the queue wait…" />}>
             <QueueWaitChart hours={queueWait.hours} />
           </Suspense>
         </div>

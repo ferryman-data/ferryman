@@ -126,7 +126,7 @@ The app has one component for each job. Before you write a new one, look in `web
 | A message in the page | `Notice`; after an action: a toast (`useToast`); a failure's text: `ErrorText` |
 | A dialog | `ConfirmDialog`, or `.modal` with `.modal-actions` |
 | A hint | `Tooltip`, `FieldHelp` |
-| Loading | `Skeleton`, `FormSkeleton`, `PageState` |
+| Loading | `Skeleton`, `FormSkeleton`, `PageState`, a page's own skeleton (`PipelineDetailSkeleton`, `JobPageSkeleton`). The bars are inside the cards the loaded page has, never on the background |
 | A chart | `RunCharts`' patterns, in a tray, in the chart tokens |
 | A diagram | `FlowDiagram` |
 | An icon | The drawn glyphs in `ActionIcons` and `ConnectorIcon`. One drawing means one thing. Never a vendor's logo. |

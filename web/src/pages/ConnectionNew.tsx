@@ -5,7 +5,7 @@ import ConnectionForm from '../components/ConnectionForm'
 import Breadcrumb from '../components/Breadcrumb'
 import { loadFailed } from '../lib/errors'
 import ErrorText from '../components/ErrorText'
-import { SkeletonBlock } from '../components/Skeleton'
+import { PickerSkeleton } from '../components/FormSkeleton'
 
 export default function ConnectionNew() {
   const navigate = useNavigate()
@@ -38,7 +38,7 @@ export default function ConnectionNew() {
       ) : catalog ? (
         <ConnectionForm catalog={catalog} onCreated={() => navigate(back)} onCancel={() => navigate(back)} />
       ) : (
-        <SkeletonBlock lines={6} />
+        <PickerSkeleton label="Loading the connectors…" />
       )}
     </div>
   )

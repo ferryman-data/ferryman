@@ -5,7 +5,7 @@ import Breadcrumb from '../components/Breadcrumb'
 import RoleForm from '../components/RoleForm'
 import { loadFailed } from '../lib/errors'
 import ErrorText from '../components/ErrorText'
-import { SkeletonBlock } from '../components/Skeleton'
+import FormSkeleton from '../components/FormSkeleton'
 
 export default function RoleNew() {
   const navigate = useNavigate()
@@ -32,7 +32,13 @@ export default function RoleNew() {
       ) : catalog ? (
         <RoleForm catalog={catalog} onDone={() => navigate('/admin/roles')} />
       ) : (
-        <SkeletonBlock lines={6} />
+        <FormSkeleton
+          className="card form roles-editor"
+          fields={2}
+          fieldsClass="role-fields"
+          groups={6}
+          label="Loading the permissions…"
+        />
       )}
     </div>
   )
