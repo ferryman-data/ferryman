@@ -67,6 +67,24 @@ describe('Tooltip', () => {
     expect(bubble()).toHaveTextContent('Run now')
   })
 
+  // mouseover fires again as the pointer crosses from the button to the icon in it.
+  it('stays away after Escape while the pointer moves within its button', () => {
+    render(
+      <Tooltip text="Run now">
+        <button aria-label="Run orders now">
+          <svg data-testid="icon" />
+        </button>
+      </Tooltip>,
+    )
+    const button = screen.getByRole('button')
+    fireEvent.mouseOver(button)
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(bubble()).toBeNull()
+
+    fireEvent.mouseOver(screen.getByTestId('icon'), { relatedTarget: button })
+    expect(bubble()).toBeNull()
+  })
+
   // The bubble takes no pointer events (checked in e2e: jsdom loads no CSS), so it follows the
   // pointer by position. jsdom lays nothing out, so both boxes are stubbed.
   const placeBubble = (wrap: HTMLElement) => {

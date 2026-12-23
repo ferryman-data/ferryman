@@ -14,6 +14,12 @@ import {
 import { createPortal } from 'react-dom'
 import { useSettled } from '../lib/settled'
 
+// Whether a mouseover is the pointer arriving, not moving between the anchor's own children,
+// where it fires again: a bubble put away with Escape stays away until the pointer comes back.
+function arrives(e: ReactMouseEvent<HTMLElement>) {
+  return !(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget))
+}
+
 // One bubble at a time: a tooltip opened by keyboard focus closes when the pointer opens another.
 let closeShown: (() => void) | undefined
 
@@ -135,7 +141,7 @@ function useBubble(anchor: RefObject<HTMLElement | null>, text: string, side: 'a
       </span>,
       document.body,
     )
-  return { show, hideSoon, close, node, open }
+  return { show, hideSoon, close, node }
 }
 
 // The short visible label of an icon button, on hover and on keyboard focus; `title` showed only
@@ -200,7 +206,9 @@ export default function Tooltip({
       // onMouseOver, never onMouseEnter: React makes an enter from the mouseout of what the
       // pointer left, and when that was removed while the pointer rested on it (a skeleton its
       // content replaced) no mouseout comes, so the enter never fired and the bubble never showed.
-      onMouseOver={() => show(focused.current ? 'focus' : 'pointer')}
+      onMouseOver={(e) => {
+        if (arrives(e)) show(focused.current ? 'focus' : 'pointer')
+      }}
       onMouseLeave={() => {
         if (!focused.current) hideSoon()
       }}
@@ -248,14 +256,14 @@ export function FullText({
   text: string
   children: ReactElement<{
     ref?: Ref<HTMLElement>
-    onMouseOver?: () => void
+    onMouseOver?: (e: ReactMouseEvent<HTMLElement>) => void
     onMouseLeave?: () => void
     onFocus?: (e: ReactFocusEvent<HTMLElement>) => void
     onBlur?: (e: ReactFocusEvent<HTMLElement>) => void
   }>
 }) {
   const anchor = useRef<HTMLElement>(null)
-  const { show, hideSoon, close, node, open } = useBubble(anchor, text)
+  const { show, hideSoon, close, node } = useBubble(anchor, text)
   const focused = useRef(false)
   return (
     <>
@@ -263,11 +271,11 @@ export function FullText({
         ref: anchor,
         // A bubble opened by focus stays the focus's, as Tooltip's does: the pointer crossing it
         // doesn't take it over and close it on the way out.
-        // onMouseOver, as Tooltip's is. It fires again as the pointer crosses the child's own
-        // children, so the cut is measured only while the bubble is closed.
-        onMouseOver: () => {
-          children.props.onMouseOver?.()
-          if (open || (anchor.current && isCut(anchor.current))) show(focused.current ? 'focus' : 'pointer')
+        // onMouseOver, as Tooltip's is, and as there only when the pointer arrives.
+        onMouseOver: (e: ReactMouseEvent<HTMLElement>) => {
+          children.props.onMouseOver?.(e)
+          if (!arrives(e)) return
+          if (anchor.current && isCut(anchor.current)) show(focused.current ? 'focus' : 'pointer')
         },
         onMouseLeave: () => {
           children.props.onMouseLeave?.()
