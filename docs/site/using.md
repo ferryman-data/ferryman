@@ -382,13 +382,14 @@ A job's page draws its steps as a flow, left to right, in the same cards and lin
 Above the flow, the page says:
 
 - how the last run went;
+- its schedule;
 - when the next run is;
 - how long a run usually takes (the median of its latest successful runs);
 - how its latest runs ended.
 
 **Steps** switches the flow for the same steps as a numbered list, with each SQL step's text, its connection and its retries. **Diagram** goes back. The choice is kept in the page's address, so a link keeps it.
 
-Below the flow are the schedule and the job's runs.
+Below the flow are the job's parameters, if it has any, and its runs.
 
 Pausing a job stops its schedule. A run under way carries on, and **Run now** still works.
 

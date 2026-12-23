@@ -650,3 +650,12 @@ Closing a run's details was choppy (#619): the rows below rushed most of the way
 - **A heading's status bar** is now the pill's height, on a pipeline's page too: the heading used to be 8px shorter while loading, so every card moved down when the answer came.
 - **A page with no shape of its own** (`PageState` without `loading`) gets its bars in a plain card. No page uses it today.
 - **Checked** in Chromium at 1440px in both themes, each page held in its loading state. **Not run:** Firefox and Safari.
+
+## A job's schedule is a figure, its parameters a line (2026-12-23)
+
+- **Reported by the maintainer** after the skeleton fix: on a job's page the Parameters and Schedule sections "do not fit": plain, empty, and a lot of room for what they say. Each was a heading over a two-column list, and the schedule's list was always one row ("Runs: Manual"), so the card ended in about 200px for two lines of text.
+- **Three layouts were shown** in the preview, each for a job with one, six and no parameters: the schedule as a figure in the strip with the parameters as a line of tags (A), two columns of groups as a pipeline's page has (B), and both on one line under the flow (C). The maintainer chose A.
+- **Schedule joins the figures,** after Last run and before Next run, which it explains. A manual job then says "Manual" beside "When run by hand"; told to the maintainer, who chose A knowing it.
+- **Parameters are one line** along the card's foot, under a hairline: the heading, then each parameter as its name in a tag with its type and default, wrapping whole. A job with none shows nothing there, so its card ends at the flow. A job run's values use the same line.
+- **The skeleton** follows: five figures, and a card that ends at the flow.
+- **Checked** in Chromium at 1440px in both themes. **Not run:** Firefox, Safari, a phone's width.

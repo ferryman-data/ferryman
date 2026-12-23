@@ -307,6 +307,24 @@ describe("A job's page", () => {
     expect(screen.getByRole('link', { name: 'Edit' })).toHaveAttribute('href', '/jobs/j1/edit')
   })
 
+  // Its schedule is a figure beside Next run, and its parameters one line of the card: no section
+  // of its own for a line of text, and nothing at all for a job with no parameters.
+  it('says its schedule among its figures, and lists its parameters only when it has some', async () => {
+    stub({ parameters: [{ name: 'day', type: 'DATE', default: '2026-01-31' }] })
+    const { container, unmount } = wrap(<JobDetail />)
+    await screen.findByText('every 1h')
+    expect(container.querySelector('.job-figures .figure-strip')).toHaveTextContent('Scheduleevery 1h')
+    expect(screen.queryByRole('heading', { name: 'Schedule' })).toBeNull()
+    const list = screen.getByRole('list', { name: 'Parameters' })
+    expect(within(list).getAllByRole('listitem')).toHaveLength(1)
+    expect(list).toHaveTextContent('dayDate, default 2026-01-31')
+    unmount()
+    stub()
+    wrap(<JobDetail />)
+    await screen.findByText('every 1h')
+    expect(screen.queryByRole('heading', { name: 'Parameters' })).toBeNull()
+  })
+
   it('shows its steps as a diagram or as a list, one at a time, the diagram first', async () => {
     stub()
     wrap(<JobDetail />)
@@ -481,12 +499,12 @@ describe("A job's page", () => {
   })
 
   // Every bar under the heading is in one of the page's own cards, never on the page's background.
-  it('loads in its own cards: its figures, its steps and schedule, its runs', () => {
+  it('loads in its own cards: its figures, its steps, its runs', () => {
     vi.spyOn(api, 'getJob').mockImplementation(() => new Promise(() => {}))
     vi.spyOn(api, 'listJobRuns').mockImplementation(() => new Promise(() => {}))
     const { container } = wrap(<JobDetail />)
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Jobs')
-    expect(container.querySelectorAll('.card.job-figures .figure-strip > div')).toHaveLength(4)
+    expect(container.querySelectorAll('.card.job-figures .figure-strip > div')).toHaveLength(5)
     expect(container.querySelector('.card.job-card .sk-flow')).not.toBeNull()
     expect(screen.getByRole('heading', { name: 'Runs' }).closest('.list-card')).not.toBeNull()
     expect(container.querySelectorAll('.list-card tbody .skeleton-row').length).toBeGreaterThan(0)

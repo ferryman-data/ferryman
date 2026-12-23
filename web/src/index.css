@@ -4754,6 +4754,34 @@ td.empty .empty-action {
 .job-view > .label {
   margin: 0;
 }
+/* A job's parameters, in a line along the foot of its card: the heading, then each parameter as
+   its name in a tag with its type and default, side by side and wrapping whole. */
+.job-facts {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-4);
+  margin-top: var(--space-3);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--hairline);
+}
+.job-facts > .label {
+  margin: 0;
+  white-space: nowrap;
+}
+.job-param-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-5);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.job-param-list > li {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-2);
+}
 /* A job's steps, numbered in the order they run: on its page, in a run's opened row and in its
    form, where each also has its controls at the end. */
 .job-steps {

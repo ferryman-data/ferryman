@@ -128,7 +128,7 @@ function JobPage({ id }: { id: string | undefined }) {
       <JobPageSkeleton
         buttons={(canOn('jobs:operate') ? 1 : 0) + (canOn('jobs:delete') ? 1 : 0)}
         named={(canOn('jobs:update') ? 1 : 0) + (canOn('jobs:operate') ? 1 : 0)}
-        figures={4}
+        figures={5}
       >
         <div className="card job-card">
           <div className="job-view">
@@ -136,11 +136,6 @@ function JobPage({ id }: { id: string | undefined }) {
             <span className="skeleton sk-switch" />
           </div>
           <FlowSkeleton />
-          <h2 className="label">Schedule</h2>
-          <div className="sk-pair">
-            <span className="skeleton" />
-            <span className="skeleton" />
-          </div>
         </div>
         <div className="list-card">
           <div className="table-filters">
@@ -153,6 +148,7 @@ function JobPage({ id }: { id: string | undefined }) {
       </JobPageSkeleton>
     )
 
+  const parameters = job.parameters ?? []
   const stopped = stoppedSteps(job)
   const held = heldSteps(job)
   return (
@@ -271,32 +267,24 @@ function JobPage({ id }: { id: string | undefined }) {
             ))}
           </ol>
         )}
-        {job.parameters && job.parameters.length > 0 && (
-          <>
+        {/* Its parameters, a line along the card's foot: nothing at all for a job with none. */}
+        {parameters.length > 0 && (
+          <div className="job-facts">
             <h2 id={`${groupId}-parameters`} className="label">
               Parameters
             </h2>
-            <dl className="kv" aria-labelledby={`${groupId}-parameters`}>
-              {job.parameters.map((p) => (
-                <div key={p.name}>
-                  <dt className="mono">{p.name}</dt>
-                  <dd>
+            <ul className="job-param-list" aria-labelledby={`${groupId}-parameters`}>
+              {parameters.map((p) => (
+                <li key={p.name}>
+                  <span className="tag">{p.name}</span>
+                  <span className="muted small">
                     {parameterTypeName(p.type)}, default <span className="mono">{shownValue(p.default)}</span>
-                  </dd>
-                </div>
+                  </span>
+                </li>
               ))}
-            </dl>
-          </>
-        )}
-        <h2 id={`${groupId}-schedule`} className="label">
-          Schedule
-        </h2>
-        <dl className="kv" aria-labelledby={`${groupId}-schedule`}>
-          <div>
-            <dt>Runs</dt>
-            <dd>{scheduleText(job.schedule_type, job.schedule_config, true)}</dd>
+            </ul>
           </div>
-        </dl>
+        )}
       </div>
 
       <div className="list-card">
@@ -348,6 +336,7 @@ function JobFigures({ job }: { job: Job }) {
         >
           {last && shown ? <span className={shown.className}>{shown.label}</span> : 'Never run'}
         </Figure>
+        <Figure name="Schedule">{scheduleText(job.schedule_type, job.schedule_config, true)}</Figure>
         <Figure name="Next run" note={job.next_run_at ? exactWhen(job.next_run_at) : undefined}>
           {job.next_run_at
             ? nextRunText({ at: job.next_run_at, attempt: 1, kind: 'scheduled' }, new Date())

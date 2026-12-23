@@ -236,19 +236,19 @@ function JobRunPage({ jobId, runId }: { jobId: string | undefined; runId: string
         </h2>
         <JobRunSteps run={run} labelledBy={headingId} />
         {run.parameters && run.parameters.length > 0 && (
-          <>
+          <div className="job-facts">
             <h2 id={`${headingId}-parameters`} className="label">
               Parameters
             </h2>
-            <dl className="kv" aria-labelledby={`${headingId}-parameters`}>
+            <ul className="job-param-list" aria-labelledby={`${headingId}-parameters`}>
               {run.parameters.map((p) => (
-                <div key={p.name}>
-                  <dt className="mono">{p.name}</dt>
-                  <dd className="mono">{shownValue(p.value)}</dd>
-                </div>
+                <li key={p.name}>
+                  <span className="tag">{p.name}</span>
+                  <span className="mono">{shownValue(p.value)}</span>
+                </li>
               ))}
-            </dl>
-          </>
+            </ul>
+          </div>
         )}
         <div className="meta muted small">
           job run {run.id} · queued {exactWhen(run.queued_at)}
