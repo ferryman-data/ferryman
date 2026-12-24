@@ -3393,3 +3393,30 @@ def test_a_delete_refused_before_it_drops_anything_sets_no_restart(client, user,
     mocker.patch("ferryman.api.pipelines._connected_destination", side_effect=RuntimeError("unreachable"))
     assert client.delete(f"/pipelines/{created['id']}?drop_destination_table=true").status_code == 502
     assert client.get(f"/pipelines/{created['id']}").json()["restart"] is None
+
+
+def test_a_run_that_clears_the_restart_before_the_table_is_dropped_does_not_lose_it(client, user, api_engine, mocker):
+    # Enabled during the destination work, the pipeline can run and succeed before the drop lands.
+    from sqlalchemy.orm import Session
+
+    from ferryman.db.models.pipeline import Pipeline
+
+    dest = _fake_dest(mocker)
+    login(client, user)
+    s, d = _connections(client)
+    body = _payload(s, d) | {"read_strategy": "INCREMENTAL", "read_config": {"cursor_column": "updated_at"}}
+    created = client.post("/pipelines", json=body).json()
+    url = f"/pipelines/{created['id']}"
+
+    def enabled_and_run(table):
+        assert client.post(f"{url}/enable").status_code == 200
+        with Session(api_engine) as db:
+            row = db.get(Pipeline, uuid.UUID(created["id"]))
+            assert row.restart_id is not None
+            row.restart_from = row.restart_id = None
+            db.commit()
+
+    dest.drop_final_table.side_effect = enabled_and_run
+    assert client.delete(f"{url}?drop_destination_table=true").status_code == 409
+    left = client.get(url).json()
+    assert (left["status"], left["restart"]["because"]) == ("ACTIVE", "table")

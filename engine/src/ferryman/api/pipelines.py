@@ -1254,8 +1254,9 @@ def _restart_for_a_dropped_table(db: Session, pipeline_id: uuid.UUID) -> None:
     # stored watermark is past every row the dropped table held. Marked, so the restart API won't
     # cancel it. A moved connection's restart already reads from the beginning.
     row = db.get(Pipeline, pipeline_id, with_for_update=True, populate_existing=True)
-    if row is not None and (row.restart_from or {}).get("because") is None:
-        row.restart_from = {"from": "start", "set_at": database_now(db).isoformat(), "because": "table"}
+    if row is not None:
+        if (row.restart_from or {}).get("because") is None:
+            row.restart_from = {"from": "start", "set_at": database_now(db).isoformat(), "because": "table"}
         row.restart_id = uuid.uuid4()
     db.commit()
 
@@ -1322,7 +1323,12 @@ def delete_pipeline(
                 # Fatal: the pipeline is the only record of which table needed cleanup, so
                 # it must survive a failed drop.
                 _restart_for_a_dropped_table(db, pid)
-                dest.drop_final_table(table)
+                try:
+                    dest.drop_final_table(table)
+                finally:
+                    # Again: enabled meanwhile, the pipeline may have run and cleared the first, and
+                    # a run still going clears only the one it read.
+                    _restart_for_a_dropped_table(db, pid)
         except Exception as exc:
             if drop_destination_table:
                 raise HTTPException(status_code=502, detail=f"Could not drop destination table {table}: {exc}")
