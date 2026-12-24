@@ -20,10 +20,20 @@ from ferryman.db.models.pipeline import DEFAULT_MAX_RETRIES, DEFAULT_RETRY_DELAY
 from ferryman.enums import Background, DataLossKind, ParameterType, Theme, UnverifiedKey
 from ferryman.parameters import MAX_PARAMETERS, NAME_PATTERN, canonical
 
+
+def _no_nul(value: str) -> str:
+    # Postgres refuses one in a string, which nothing catches (a 500).
+    if "\x00" in value:
+        raise ValueError("must not contain a NUL character")
+    return value
+
+
 # An email is stored and looked up trimmed and lowercase, so Bob@Example.com and
 # bob@example.com are one user (users.email is unique only exactly).
 # Bounded as Email is: a longer one names no user, and the sign-in limit keeps each as a key.
-SignInEmail = Annotated[str, StringConstraints(strip_whitespace=True, to_lower=True, max_length=320)]
+SignInEmail = Annotated[
+    str, StringConstraints(strip_whitespace=True, to_lower=True, max_length=320), AfterValidator(_no_nul)
+]
 # A password offered, bounded as NewPassword is: a longer one matches no stored password.
 OfferedPassword = Annotated[str, Field(max_length=1024)]
 # A shape check, not full validation (that needs email-validator): it stops empty and
@@ -32,6 +42,7 @@ OfferedPassword = Annotated[str, Field(max_length=1024)]
 Email = Annotated[
     str,
     StringConstraints(strip_whitespace=True, to_lower=True, min_length=3, max_length=320, pattern=r"^[^@\s]+@[^@\s]+$"),
+    AfterValidator(_no_nul),
 ]
 
 
@@ -40,12 +51,6 @@ def _no_control(value: str) -> str:
     # name has a use for a tab or a line break.
     if any(unicodedata.category(c) == "Cc" for c in value):
         raise ValueError("must not contain control characters")
-    return value
-
-
-def _no_nul(value: str) -> str:
-    if "\x00" in value:
-        raise ValueError("must not contain a NUL character")
     return value
 
 

@@ -1,3 +1,4 @@
+import ipaddress
 import math
 import threading
 import time
@@ -13,8 +14,22 @@ _MAX_KEYS = 10_000
 CONNECTION_CHECKS_PER_MINUTE = 20
 
 
+def caller_network(host: str) -> str:
+    # Whom a sign-in attempt counts against: an IPv4 address, or an IPv6 one's /64, the least one
+    # customer is given, any of whose addresses its holder can send from.
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return host
+    if isinstance(address, ipaddress.IPv4Address):
+        return str(address)
+    if address.ipv4_mapped:
+        return str(address.ipv4_mapped)
+    return str(ipaddress.ip_network((int(address), 64), strict=False))
+
+
 class LoginThrottle:
-    # Failed logins per (client address, email) in a sliding window. Keyed on both so an
+    # Failed logins per (client network, email) in a sliding window. Keyed on both so an
     # attacker can't lock a victim out from another address. In-process: each API replica
     # keeps its own budget and a restart clears it.
     def __init__(self, max_failures: int = 5, window_seconds: float = 900, clock=time.monotonic):
