@@ -238,3 +238,30 @@ Not built: emptying the destination first, rewinding CDC to an earlier LSN (the 
   - Found while testing these: the stream opens with an event naming its own file, which counted as a place, so a run already out of time stopped there and never moved. It runs out of time only once past where it began. And the table's name was matched inside a statement's string literals (`'\t'` named a table `t`); strings are taken out before the match.
   - The reader doesn't parse a logged `LOAD DATA`'s statement, only its header. `_loads_into` reads it from the packet by the header's lengths, and a statement it can't get counts as naming the table.
 - **Not verified:** MySQL before 8.4, MariaDB before 11.4, and every managed service. The tests run on `mysql:8.4` and `mariadb:11.4` containers only.
+
+## PostgreSQL: changes read wrongly or never, and marks on a real (2026-12-24)
+
+A review of the whole project found nine faults in `PostgresSource`. In each, runs succeeded while the destination was wrong. Each was reproduced against a real server, and all are fixed. The CDC tests ran on PostgreSQL 16.16 with wal2json 2.6.
+
+**The values a change carries:**
+
+- **A `bytea` arrived as text.** wal2json writes its hex without the `\x`, and `_change_value` had no case for it, so `\xdeadbeef` was written as the eight characters `deadbeef`. A row from the snapshot was right, and turned wrong at its first change. It is bytes now. A `bytea[]` and a domain over `bytea` keep their `\x` in wal2json, and stay text.
+- **Dates and intervals took the database's style.** psycopg2 sets `DateStyle` when it connects, but not on a replication connection. Under `SQL, DMY`, 5 December left as `05/12/2026`, which a destination reads as 12 May. Under `sql_standard`, an interval changed its sign. `bytea_output = escape` cost a `bytea` its first two characters. The replication connection sets all three (`_CHANGE_TEXT`).
+
+**Changes that never came:**
+
+- **A checkpoint from another server.** After a move to a new server, the pipeline snapshotted (its slot was missing), then streamed from the old server's higher position and confirmed it to the new slot. Nothing was delivered until the new log grew past that position. A run that snapshots now streams from its slot's own place. A checkpoint past the end of the log is a snapshot even when the slot exists, and a slot confirmed past the end is made again, which repairs what the fault left behind. A checkpoint of another server that is behind this log's end can't be told apart when a slot of the same name exists: restart the pipeline after such a move.
+- **A partitioned table, and one others inherit from.** The log names the table that holds the row. The snapshot read every row through the parent, and no change followed. Both are refused. Following the partitions was not built: the filter would have to change as partitions come and go.
+- **A deferrable primary key** is no replica identity: the server logs no old key for it, so deletes were lost. **An `INCLUDE` column** is in the identity's index but not in what a delete carries, so a key that used one staged deletes that matched nothing. Both are left out of `replica_identity_columns`, and the existing refusal names the fix.
+- **A virtual generated column** (PostgreSQL 18) is decoded as NULL, so a change wrote NULL over the snapshot's value. It is refused only when the pipeline copies it. That needs `copied_columns` before `validate_source_stream`, so the executor and pre-flight both set it first.
+
+**Incremental reads and batches:**
+
+- **A `real` cursor or key.** A record carries 0.7 as the double nearest to `0.7`. The server widens the stored `real` to 0.699999988, so `c >= 0.7` missed the row the mark came from, and every later row that tied with it. For a value that widens upward (1.1), `>` read the row again on every run. The mark is cast to `real`. No other type is cast: a cast to `character` or to a type with a length cuts the mark.
+- **A byte order mark at the start of a batch** was dropped from the first value, because Arrow's CSV reader takes it for the file's own. It is doubled first, so one is left.
+
+**Rows already copied stay as they are.** A pipeline that met the `bytea`, style or missed-change faults needs a restart from the beginning.
+
+**Correction:** the section at the top of this file says `numeric-data-types-as-string` needs wal2json 2.3. It needs 2.6: Ubuntu 24.04's 2.5 refuses the option.
+
+**Not verified:** a virtual column under wal2json itself. PostgreSQL 18's own `test_decoding` showed the NULL, and the refusal is tested on PostgreSQL 18. MySQL's `FLOAT` cursor has the same fault as `real` and is not fixed here.
