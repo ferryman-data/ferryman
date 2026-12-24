@@ -80,6 +80,7 @@ _OP_MAP = {
 
 _INTEGER_TYPES = frozenset({"smallint", "integer", "bigint", "oid"})
 _DECIMAL_TYPES = frozenset({"real", "double precision", "numeric"})
+_REAL_OID = 700
 
 
 def _wal2json_name(name: str) -> str:
@@ -212,6 +213,13 @@ def _read_as_text(cur, kind: int) -> bool:
     if kind in _TEXT_OIDS:
         return True
     return cur.connection.string_types.get(kind) is None and extensions.string_types.get(kind) is None
+
+
+def _mark(kinds: dict[str, int], column: str, value: sql.Composable) -> sql.Composable:
+    # A watermark, or a capped run's position, as its column compares with it. A real reaches a
+    # record as the double nearest its text, which is not the double the server widens it to:
+    # compared as that, 0.7 is past the very row it was read from.
+    return sql.SQL("CAST({} AS real)").format(value) if kinds.get(column) == _REAL_OID else value
 
 
 def _where(conditions: list[sql.Composable]) -> sql.Composable:
@@ -521,13 +529,13 @@ class PostgresSource(BaseSource):
         if read is not None and read.cursor_value is not None:
             refused = _not_a_watermark(read.cursor_value, f"{schema_name}.{table}'s {read.cursor_column}")
             self._check_marks(schema_name, table, [(read.cursor_column, read.cursor_value)], refused)
-            self._conn.rollback()
+            kinds = self._kinds(schema_name, table)
             # As _extract_query: NULL never compares past a watermark, and is read again.
             conditions.append(
                 sql.SQL("({col} {op} {mark} OR {col} IS NULL)").format(
                     col=sql.Identifier(read.cursor_column),
                     op=sql.SQL(">=") if read.inclusive else sql.SQL(">"),
-                    mark=sql.Literal(read.cursor_value),
+                    mark=_mark(kinds, read.cursor_column, sql.Literal(read.cursor_value)),
                 )
             )
         rows = sql.SQL("FROM {}.{}").format(sql.Identifier(schema_name), sql.Identifier(table))
@@ -627,25 +635,29 @@ class PostgresSource(BaseSource):
     def highest_cursor(self):
         return self._highest
 
-    def carried_as_text(self, stream: str, columns: list[str]) -> set[str]:
-        schema_name, table = self._locate(stream)
+    def _kinds(self, schema_name: str, table: str) -> dict[str, int]:
+        # Each column's type, a domain's taken back to the type it is over, which is the type
+        # psycopg2 is told a value has.
         try:
             with self._conn.cursor() as cur:
-                # Each column's type, a domain's taken back to the type it is over, which is the
-                # type psycopg2 is told a value has.
                 cur.execute(
                     "WITH RECURSIVE kinds AS ("
                     "SELECT a.attname, a.atttypid AS kind FROM pg_attribute a "
-                    "WHERE a.attrelid = %s::regclass AND a.attnum > 0 AND NOT a.attisdropped "
+                    "JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace "
+                    "WHERE n.nspname = %s AND c.relname = %s AND a.attnum > 0 AND NOT a.attisdropped "
                     "UNION ALL SELECT k.attname, t.typbasetype FROM kinds k JOIN pg_type t ON t.oid = k.kind "
                     "WHERE t.typtype = 'd') "
                     "SELECT k.attname, k.kind FROM kinds k JOIN pg_type t ON t.oid = k.kind WHERE t.typtype <> 'd'",
-                    (sql.SQL("{}.{}").format(sql.Identifier(schema_name), sql.Identifier(table)).as_string(cur),),
+                    (schema_name, table),
                 )
-                kinds = dict(cur.fetchall())
-                return {c for c in columns if c in kinds and _read_as_text(cur, kinds[c])}
+                return dict(cur.fetchall())
         finally:
             self._conn.rollback()
+
+    def carried_as_text(self, stream: str, columns: list[str]) -> set[str]:
+        kinds = self._kinds(*self._locate(stream))
+        with self._conn.cursor() as cur:
+            return {c for c in columns if c in kinds and _read_as_text(cur, kinds[c])}
 
     @classmethod
     def row_cap_problem(cls, read_options: dict) -> str | None:
@@ -667,21 +679,25 @@ class PostgresSource(BaseSource):
         key_list = sql.SQL(", ").join(sql.Identifier(k) for k in keys)
         resume = state.resume
         params: list = []
+        read_from = resume is not None or state.cursor_value is not None
+        kinds = self._kinds(schema_name, table) if read_from else {}
+
+        def marks_of(names: list[str]) -> sql.Composable:
+            return sql.SQL(", ").join(_mark(kinds, n, sql.Placeholder()) for n in names)
+
         if resume is None:
             where = None
             if state.cursor_value is not None:
                 operator = sql.SQL(">=") if state.inclusive else sql.SQL(">")
-                where = sql.SQL("({c} {op} %s OR {c} IS NULL)").format(c=c, op=operator)
+                where = sql.SQL("({c} {op} {mark} OR {c} IS NULL)").format(c=c, op=operator, mark=marks_of([cursor]))
                 params.append(state.cursor_value)
         elif resume["cursor"] is None:
-            where = sql.SQL("({c} IS NULL AND ({keys}) > ({marks}))").format(
-                c=c, keys=key_list, marks=sql.SQL(", ").join(sql.Placeholder() * len(keys))
-            )
+            where = sql.SQL("({c} IS NULL AND ({keys}) > ({marks}))").format(c=c, keys=key_list, marks=marks_of(keys))
             params.extend(resume["key"])
         else:
             columns = sql.SQL(", ").join(sql.Identifier(n) for n in [cursor, *keys])
             where = sql.SQL("(({columns}) > ({marks}) OR {c} IS NULL)").format(
-                columns=columns, c=c, marks=sql.SQL(", ").join(sql.Placeholder() * (1 + len(keys)))
+                columns=columns, c=c, marks=marks_of([cursor, *keys])
             )
             params.extend([resume["cursor"], *resume["key"]])
         order = sql.SQL(", ").join([sql.SQL("{} NULLS LAST").format(c)] + [sql.Identifier(k) for k in keys])
@@ -766,8 +782,10 @@ class PostgresSource(BaseSource):
             operator = sql.SQL(">=") if state.inclusive else sql.SQL(">")
             # NULL never compares past a watermark; re-reading such rows is harmless (writes
             # dedup on the PK) and is the only way they ever get synced.
-            query = query + sql.SQL(" WHERE ({col} {op} %s OR {col} IS NULL)").format(
-                col=sql.Identifier(state.cursor_column), op=operator
+            query = query + sql.SQL(" WHERE ({col} {op} {mark} OR {col} IS NULL)").format(
+                col=sql.Identifier(state.cursor_column),
+                op=operator,
+                mark=_mark(self._kinds(schema_name, table), state.cursor_column, sql.Placeholder()),
             )
             params.append(state.cursor_value)
             refused = _not_a_watermark(state.cursor_value, f"{schema_name}.{table}'s {state.cursor_column}")

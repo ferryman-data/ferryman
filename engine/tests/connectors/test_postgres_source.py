@@ -551,6 +551,25 @@ def test_a_capped_read_without_a_position_starts_at_the_watermark(pg_config, inc
     assert rows == expected
 
 
+@pytest.mark.parametrize("kind", ["real", "double precision", "small_real"])
+def test_a_capped_read_of_a_real_cursor_and_key_reads_each_row_once(pg_config, kind):
+    # A real's mark was compared as a double: 1.1 was read again on every run, and what tied with
+    # 0.7 was passed over.
+    _exec(pg_config, f"CREATE DOMAIN small_real AS real; CREATE TABLE events (id {kind} PRIMARY KEY, t {kind})")
+    _exec(
+        pg_config, "INSERT INTO events VALUES (0.1, 0.7), (0.7, 0.7), (1.1, 0.7), (1.3, 1.1), (2.3, NULL), (3.3, NULL)"
+    )
+    chunks, resume = [], None
+    for _ in range(8):
+        rows, resume = _read_capped(pg_config, _capped_state(limit=1, resume=resume))
+        chunks += rows
+        if resume is None:
+            break
+    assert chunks == [0.1, 0.7, 1.1, 1.3, 2.3, 3.3]
+    rows, _ = _read_capped(pg_config, _capped_state(cursor_value=1.1, limit=9))
+    assert rows == [1.3, 2.3, 3.3]
+
+
 def test_a_row_updated_after_its_chunk_is_read_again_later_in_the_pass(pg_config):
     # Why the order is the cursor's: in key order, row 1 moved past the pass's final watermark
     # would never be read again.

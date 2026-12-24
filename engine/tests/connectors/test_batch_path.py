@@ -657,6 +657,9 @@ _CURSORS = {
     "integer": ["-5", "0", "7", "2147483647"],
     "bigint": ["1", "2", "9007199254740993", "9223372036854775807"],
     "numeric(20,4)": ["1.5000", "2.2500", "1234567890123456.7891", "1234567890123456.7892"],
+    # Neither 0.7 nor 1.1 is a real: compared as a double, one was past its own row, the other short of it.
+    "real": ["0.3", "0.5", "0.7", "1.1"],
+    "double precision": ["0.3", "0.5", "0.7", "1.1"],
     "uuid": [f"'0000000{n}-9c0b-4ef8-bb6d-6bb9bd380a11'" for n in (1, 2, 3, 4)],
     "text": ["'a'", "'b'", "'c'", "'d'"],
 }
