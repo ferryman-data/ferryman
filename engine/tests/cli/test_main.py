@@ -287,3 +287,14 @@ def test_apply_interrupted_says_what_was_done_before(api, client, tmp_path, caps
     assert err == "ferryman: interrupted: what is listed above was done, and nothing after it is known\n"
     assert main(["apply", "--yes", "--json", str(tmp_path)], connect=lambda: api) == 1
     assert json.loads(capsys.readouterr().out)["outcomes"] == []
+
+
+def test_apply_prune_of_a_directory_with_no_documents_deletes_nothing(api, client, tmp_path, capsys):
+    _connection(client, "crm")
+    assert main(["apply", "--prune", "--yes", str(tmp_path)], connect=lambda: api) == 1
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert err == (
+        f"ferryman: nothing was applied: --prune deletes what no file has, and {tmp_path} has no documents\n"
+    )
+    assert [c["name"] for c in client.get("/connections").json()] == ["crm"]
