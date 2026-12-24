@@ -5,13 +5,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-import jsonschema
 import yaml
 from pydantic import TypeAdapter, ValidationError
 
 from ferryman.api.schemas import ConnectionCreate, Name, PipelineCreate
 from ferryman.connectors.registry import get_registry
-from ferryman.connectors.validation import connection_schema, role_connectors, validate_connector_config
+from ferryman.connectors.validation import connection_schema, connector_config_problem, role_connectors
 from ferryman.errors import PipelineConfigError
 from ferryman.secret_stores import SECRET_NAME
 from ferryman.secrets import check_sign_in, secret_fields
@@ -295,31 +294,15 @@ def _connection_problems(name: str, spec: dict) -> list[str]:
     if problems:
         return problems
     connector = next(iter(connectors.values()))
+    problem = connector_config_problem(config, schema)
+    if problem is not None:
+        path, words = problem
+        return [f"{'.'.join(['spec', 'config', *path])}: {words}"]
     try:
-        validate_connector_config(connector, config, schema)
         check_sign_in(connector, config, by_cloud=by_cloud)
     except PipelineConfigError as exc:
-        return [_config_problem(exc)]
+        return [f"spec.config: {exc}"]
     return []
-
-
-def _config_problem(exc: PipelineConfigError) -> str:
-    # Never jsonschema's own words for a value: they quote it, and a secret pasted on the wrong
-    # line would be printed back. Its words for a key (missing, unknown) quote only the key.
-    cause = exc.__cause__
-    if not isinstance(cause, jsonschema.ValidationError):
-        return f"spec.config: {exc}"
-    where = ".".join(["spec", "config", *(str(part) for part in cause.absolute_path)])
-    rule, wanted = cause.validator, cause.validator_value
-    if rule in ("required", "additionalProperties"):
-        return f"{where}: {cause.message}"
-    if rule == "type":
-        return f"{where}: must be of type {' or '.join(wanted) if isinstance(wanted, list) else wanted}"
-    if rule == "enum":
-        return f"{where}: must be one of {', '.join(str(choice) for choice in wanted)}"
-    if rule in ("minimum", "maximum"):
-        return f"{where}: must be at {'least' if rule == 'minimum' else 'most'} {wanted}"
-    return f"{where}: does not meet the connector's rule for it ({rule})"
 
 
 def _pipeline_problems(name: str, spec: dict) -> list[str]:

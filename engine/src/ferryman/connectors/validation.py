@@ -1,4 +1,4 @@
-from typing import cast
+from typing import Any, cast
 
 import jsonschema
 
@@ -99,11 +99,34 @@ def validate_connector_config(connector, config: dict, schema: dict | None = Non
         schema = getattr(connector, "config_schema", None)
     if not isinstance(schema, dict) or not schema:
         return
+    problem = connector_config_problem(config, schema)
+    if problem is not None:
+        path, words = problem
+        raise PipelineConfigError(f"{connector.name} config invalid: {words} (at {'.'.join(path) or '<root>'})")
+
+
+def connector_config_problem(config: dict, schema: dict) -> tuple[list[str], str] | None:
+    # Where a config breaks its schema, and how. Never jsonschema's own words for a value, nor its
+    # exception, which a run's stored traceback would print: both quote the value, and it may be a
+    # secret. Its words for a key (missing, unknown) quote only the key.
     try:
         jsonschema.validate(instance=config, schema=schema)
     except jsonschema.ValidationError as exc:
-        where = ".".join(str(p) for p in exc.absolute_path) or "<root>"
-        raise PipelineConfigError(f"{connector.name} config invalid: {exc.message} (at {where})") from exc
+        return [str(part) for part in exc.absolute_path], _broken_rule(exc)
+    return None
+
+
+def _broken_rule(exc: jsonschema.ValidationError) -> str:
+    rule, wanted = str(exc.validator), cast(Any, exc.validator_value)
+    if rule in ("required", "additionalProperties"):
+        return exc.message
+    if rule == "type":
+        return f"must be of type {' or '.join(wanted) if isinstance(wanted, list) else wanted}"
+    if rule == "enum":
+        return f"must be one of {', '.join(str(choice) for choice in wanted)}"
+    if rule in ("minimum", "maximum"):
+        return f"must be at {'least' if rule == 'minimum' else 'most'} {wanted}"
+    return f"does not meet the connector's rule for it ({rule})"
 
 
 def apply_namespace(source, config: dict, namespace: str | None) -> dict:

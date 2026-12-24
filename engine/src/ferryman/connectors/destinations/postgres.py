@@ -6,6 +6,7 @@ import json
 import logging
 import re
 from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from datetime import date, datetime, time
 from decimal import Decimal
 from typing import Any, cast
@@ -199,6 +200,18 @@ def _is_widening(current: str, target: str) -> bool:
     if (c.timestamp or c.time) and c.zone is not None and (c.name, c.zone) == (t.name, t.zone):
         return (t.fraction or 0) >= (c.fraction or 0)
     return False
+
+
+@contextmanager
+def _without_row_values() -> Iterator[None]:
+    # A constraint's refusal (NOT NULL, a check, another unique index, a foreign key) holds the
+    # row in its DETAIL, which would become the run's error and its alert. Its first line names
+    # only the column or the constraint.
+    try:
+        yield
+    except psycopg2.IntegrityError as exc:
+        refused = exc.diag.message_primary or "a constraint of the table"
+        raise RuntimeError(f"The destination refused a row: {refused}. The row's values aren't shown.") from None
 
 
 def _copy_failed_column(exc, staging_table: str, columns: list[str]) -> str | None:
@@ -928,7 +941,7 @@ class PostgresDestination(BaseDestination):
                 raise PipelineConfigError(
                     f"Final table {schema}.{table} has duplicate primary keys; "
                     f"cannot create the unique index required for MERGE/CDC"
-                )
+                ) from None
             except errors.FeatureNotSupported:
                 # A partitioned table takes a unique index only on columns that include its
                 # partition key.
@@ -986,7 +999,7 @@ class PostgresDestination(BaseDestination):
                 f"{schema}.{table}'s primary key ({', '.join(old_cols)}) rejects rows the pipeline's key "
                 f"({', '.join(pk_cols)}) allows, and something depends on it (a foreign key), so Ferryman "
                 f"won't drop it. Drop or change that primary key yourself, then run the pipeline again."
-            )
+            ) from None
         cur.execute("RELEASE SAVEPOINT dr_key")
         return {
             "column": ", ".join(pk_cols),
@@ -1026,29 +1039,27 @@ class PostgresDestination(BaseDestination):
                 f"rows the pipeline's key ({', '.join(pk_cols)}) allows, and something depends on it (a "
                 f"foreign key), so Ferryman won't drop it. Drop or change it yourself, then run the "
                 f"pipeline again."
-            )
+            ) from None
         cur.execute("RELEASE SAVEPOINT dr_key_index")
 
     def _refuse_null_keys(self, cur, schema, table, staging_ident, pk_cols) -> None:
-        # A key column of a table made here is NOT NULL, its primary key's, so a row without a
-        # key fails. Once an edited key replaced that primary key, the unique index on the new key
-        # takes any number of NULLs and ON CONFLICT never matches them: a row with no key (from a
-        # view, whose key pre-flight can only trust) was inserted again on every run. Rows already
-        # in the table, as in a key column added to it, are left alone.
-        not_null = self._final_not_null(cur, schema, table)
-        nullable = [c for c in pk_cols if c not in not_null]
-        if not nullable:
+        # Asked whatever the table's key columns are. One that is NOT NULL would refuse the row
+        # itself, in words that hold all the row's values. One that is not (the unique index on an
+        # edited key) takes any number of NULLs and ON CONFLICT never matches them: a row with no
+        # key (from a view, whose key pre-flight can only trust) was inserted again on every run.
+        # Rows already in the table, as in a key column added to it, are left alone.
+        if not pk_cols:
             return
         cur.execute(
             sql.SQL("SELECT {} FROM {} WHERE ({}) AND _dr_operation IS DISTINCT FROM 'TRUNCATE' LIMIT 1").format(
-                sql.SQL(", ").join(sql.SQL("{} IS NULL").format(sql.Identifier(c)) for c in nullable),
+                sql.SQL(", ").join(sql.SQL("{} IS NULL").format(sql.Identifier(c)) for c in pk_cols),
                 staging_ident,
-                sql.SQL(" OR ").join(sql.SQL("{} IS NULL").format(sql.Identifier(c)) for c in nullable),
+                sql.SQL(" OR ").join(sql.SQL("{} IS NULL").format(sql.Identifier(c)) for c in pk_cols),
             )
         )
         row = cur.fetchone()
         if row is not None:
-            empty = [c for c, is_null in zip(nullable, row) if is_null]
+            empty = [c for c, is_null in zip(pk_cols, row) if is_null]
             raise PipelineConfigError(
                 f"A row has no value in {', '.join(empty)}, part of the pipeline's key, so it can't be told "
                 f"apart from other rows in {schema}.{table}. Fill the key at the source, or choose other "
@@ -1406,6 +1417,7 @@ class PostgresDestination(BaseDestination):
             "SELECT DISTINCT ON ({keys}) {select} FROM {staging} {where} ORDER BY {keys}, _dr_seq DESC"
         ).format(keys=keys, select=select_sql, staging=staging_ident, where=where_sql or sql.SQL(""))
 
+    @_without_row_values()
     def merge_to_final(
         self,
         staging_table: str,
@@ -1518,6 +1530,7 @@ class PostgresDestination(BaseDestination):
         self._conn.commit()
         return merged(staged, inserted, updated, deleted)
 
+    @_without_row_values()
     def apply_changes(
         self,
         staging_table: str,

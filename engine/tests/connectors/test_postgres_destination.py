@@ -1,3 +1,4 @@
+import traceback
 from datetime import datetime, timezone
 from decimal import Decimal
 
@@ -3319,3 +3320,52 @@ def test_a_row_another_writer_adds_to_an_empty_table_sends_the_load_to_the_upser
 
     assert dict(_rows(pg_config, "SELECT id, name FROM users")) == {1: landed, 2: "Bob"}
     assert result.records_written == (2 if mode == WriteMode.MERGE else 1)
+
+
+def _told(act) -> tuple[BaseException, str]:
+    # What a run would store of its failure.
+    try:
+        act()
+    except Exception as exc:
+        return exc, traceback.format_exc()
+    raise AssertionError("nothing was refused")
+
+
+def test_a_row_without_a_key_is_refused_without_its_values(pg_config):
+    # The table's own primary key refused it in words that hold the whole row. The row is named
+    # first: a traceback prints the line that called.
+    row = {"id": None, "region": "eu", "name": "private-name"}
+    exc, told = _told(lambda: _key_merge(pg_config, ["id"], [row], not_null={"id"}))
+    assert isinstance(exc, PipelineConfigError)
+    assert "A row has no value in id, part of the pipeline's key" in told
+    assert "private-name" not in told
+
+
+@pytest.mark.parametrize(
+    "constraint, names",
+    [
+        ("ADD CONSTRAINT only_eu CHECK (region = 'eu')", "only_eu"),
+        ("ADD CONSTRAINT one_region UNIQUE (region)", "one_region"),
+    ],
+)
+def test_a_constraint_s_refusal_is_told_without_the_row_s_values(pg_config, constraint, names):
+    _key_merge(pg_config, ["id"], [{"id": 1, "region": "eu", "name": "a"}], not_null={"id"})
+    _exec(pg_config, f"ALTER TABLE users {constraint}")
+    bad = {"id": 2, "region": "private-region", "name": "b"}
+    if names == "one_region":
+        _exec(pg_config, "INSERT INTO users (id, region, name) VALUES (9, 'private-region', 'z')")
+    exc, told = _told(lambda: _key_merge(pg_config, ["id"], [bad], not_null={"id"}))
+    assert not isinstance(exc, PipelineConfigError)
+    assert "The destination refused a row" in told and names in told
+    assert "private-region" not in told
+
+
+def test_duplicate_keys_are_told_without_the_key(pg_config):
+    _exec(
+        pg_config,
+        "CREATE TABLE users (id int, region text, name text)",
+        "INSERT INTO users VALUES (1, 'private-key', 'a'), (2, 'private-key', 'b')",
+    )
+    exc, told = _told(lambda: _prepare(pg_config, "users", ["region"]))
+    assert isinstance(exc, PipelineConfigError)
+    assert "duplicate primary keys" in told and "private-key" not in told
