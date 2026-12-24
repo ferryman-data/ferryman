@@ -449,31 +449,21 @@ def test_cdc_prerequisites_report_a_server_without_logical_decoding(pg_config):
     assert any("wal_level" in p and "logical" in p for p in problems)
 
 
-def test_cdc_refuses_a_virtual_column_the_pipeline_copies():
+def test_cdc_refuses_a_virtual_column_the_pipeline_copies(pg18_config):
     # The log holds nothing for one, so each change wrote NULL over the value the snapshot read.
-    from testcontainers.postgres import PostgresContainer
-
-    from tests.conftest import started
-    from tests.connectors.conftest import _container_config
-
-    container = started(PostgresContainer("postgres:18-alpine"))
+    _exec(
+        pg18_config,
+        "CREATE TABLE t (id int PRIMARY KEY, twice int GENERATED ALWAYS AS (id * 2) VIRTUAL, "
+        "thrice int GENERATED ALWAYS AS (id * 3) STORED)",
+    )
+    src = PostgresSource()
+    src.connect(pg18_config)
     try:
-        config = _container_config(container)
-        _exec(
-            config,
-            "CREATE TABLE t (id int PRIMARY KEY, twice int GENERATED ALWAYS AS (id * 2) VIRTUAL, "
-            "thrice int GENERATED ALWAYS AS (id * 3) STORED)",
-        )
-        src = PostgresSource()
-        src.connect(config)
-        try:
-            every = src.cdc_prerequisite_problems("t")
-            src.copied_columns = ["id", "thrice"]
-            without = src.cdc_prerequisite_problems("t")
-        finally:
-            src.close()
+        every = src.cdc_prerequisite_problems("t")
+        src.copied_columns = ["id", "thrice"]
+        without = src.cdc_prerequisite_problems("t")
     finally:
-        container.stop()
+        src.close()
     assert [p for p in every if "virtual" in p and "(twice)" in p]
     assert not [p for p in without if "virtual" in p]
 

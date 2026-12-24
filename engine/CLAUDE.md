@@ -309,7 +309,7 @@ SNOWFLAKE_TEST_ACCOUNT=orgname-accountname SNOWFLAKE_TEST_PRIVATE_KEY_B64=... \
 ## CDC and incremental reads (why: `docs/decisions/engine-cdc-incremental.md`)
 
 - CDC is wal2json format-version 2 with `numeric-data-types-as-string` (wal2json 2.6 or later) and a server-side `add-tables` filter (`_wal2json_name` escaping). One slot per pipeline: `dr_slot_<id.hex>`.
-- The replication connection sets the styles its text is written in (`_CHANGE_TEXT`) before it streams: psycopg2 sets none there, so it would take the database's.
+- The replication connection sets the styles its text is written in (`_CHANGE_TEXT`) before it streams: psycopg2 sets none there, so it would take the database's. The snapshot's connection takes the same `bytea_output`: a composite that holds a `bytea` is text on both, and may be the key.
 - PostgreSQL's CDC refuses, at pre-flight and on every run, a table whose rows are in other tables (partitioned, or inherited from) and a copied virtual generated column. `copied_columns` is set before `validate_source_stream` for that.
 - `replica_identity_columns` counts only what a delete carries: never a deferrable key or an index's `INCLUDE` columns.
 - **Delta CDC** (`AzureBlobSource`) reads `load_cdf(since + 1, version)`, its checkpoint `{"version": …}`; the executor passes the whole checkpoint in the CDC read (`ChangeRead.checkpoint`).

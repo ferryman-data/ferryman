@@ -502,6 +502,33 @@ def test_a_change_s_text_ignores_the_database_s_own_styles(cdc_pg_config):
 _STYLES = ("DateStyle", "IntervalStyle", "bytea_output")
 
 
+def test_a_composite_key_that_holds_bytes_is_one_text_to_the_snapshot_and_the_stream(cdc_pg_config):
+    # Review of #668: the stream wrote its bytes as hex and the snapshot in the database's escape
+    # form, so an update or a delete matched no row the snapshot had loaded.
+    database = cdc_pg_config["dbname"]
+    _exec(
+        cdc_pg_config,
+        "CREATE TYPE public.part AS (n int, b bytea)",
+        "CREATE TABLE public.t (id public.part PRIMARY KEY, v text)",
+        "INSERT INTO public.t VALUES (ROW(1, convert_to('ab', 'UTF8')), 'a'), (ROW(2, convert_to('cd', 'UTF8')), 'b')",
+        f"ALTER DATABASE \"{database}\" SET bytea_output = 'escape'",
+    )
+    try:
+        first, cp = _drain(cdc_pg_config, {"slot": SLOT}, stream="t")
+        _exec(
+            cdc_pg_config,
+            "UPDATE public.t SET v = 'changed' WHERE (id).n = 1",
+            "DELETE FROM public.t WHERE (id).n = 2",
+        )
+        changes, _ = _drain(cdc_pg_config, {"slot": SLOT, "lsn": cp["lsn"]}, stream="t")
+    finally:
+        _exec(cdc_pg_config, f'ALTER DATABASE "{database}" RESET bytea_output')
+    assert [(r.operation, r.data["id"]) for r in changes] == [
+        (Operation.UPDATE, first[0].data["id"]),
+        (Operation.DELETE, first[1].data["id"]),
+    ]
+
+
 def _drained_after(config, cp):
     _exec(config, "INSERT INTO public.users VALUES (2, 'later')")
     records, _, full = _drain_full(config, {"slot": SLOT, "lsn": cp["lsn"]})

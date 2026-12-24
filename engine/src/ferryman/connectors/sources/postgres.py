@@ -338,10 +338,12 @@ class PostgresSource(BaseSource):
     default_namespace = "public"
     cdc_prerequisites = [
         "wal_level = logical on the source server (changing it needs a restart).",
-        "The wal2json output plugin installed on the source server.",
+        "The wal2json output plugin, version 2.6 or later, installed on the source server.",
         "From Postgres 16.15, wal2json listed in output_plugin_libraries.",
         "A source user with the REPLICATION attribute.",
         "A table that is not partitioned and that no other table inherits from.",
+        "A primary key covered by the table's replica identity.",
+        "No virtual generated column (Postgres 18) among the columns copied.",
     ]
     cloud_database = cloud.POSTGRES
     cloud_needs = {
@@ -815,6 +817,11 @@ class PostgresSource(BaseSource):
         # Before the slot's position is read: a reader still holding the slot can confirm past
         # the checkpoint as it lets go, and the snapshot decision below must see that.
         self._wait_for_slot(slot)
+        # As _CHANGE_TEXT: a bytea inside a composite is text to the snapshot too, and a row's key
+        # must be the same text from either. Committed: a SET rolls back with its transaction.
+        with self._conn.cursor() as cur:
+            cur.execute("SET bytea_output = 'hex'")
+        self._conn.commit()
         with self._conn.cursor() as cur:
             cur.execute(
                 "SELECT (pg_current_wal_lsn() - '0/0'::pg_lsn)::bigint, s.slot_name IS NOT NULL, "
