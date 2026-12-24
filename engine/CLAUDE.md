@@ -361,7 +361,7 @@ SNOWFLAKE_TEST_ACCOUNT=orgname-accountname SNOWFLAKE_TEST_PRIVATE_KEY_B64=... \
   - `from: run` is INCREMENTAL only;
   - an edit that would strand a pending `from: run` restart is refused (409);
   - a connection edit that moves the pipeline sets `from: start` with `because: connection` (above), replacing any pending one; that restart can't be canceled or replaced by `from: run`;
-  - a delete that drops the destination table commits the same with `because: table` before the drop, so that a pipeline a refused delete leaves behind loads its new table whole.
+  - a delete that drops the destination table commits the same with `because: table` before the drop and again after it, so that a pipeline a refused delete leaves behind loads its new table whole.
 
 ## Execution and concurrency (why: `docs/decisions/engine-execution.md`)
 
