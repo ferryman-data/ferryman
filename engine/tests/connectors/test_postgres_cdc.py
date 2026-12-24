@@ -555,3 +555,51 @@ def test_a_slot_told_another_server_s_position_is_made_again(cdc_pg_config):
     assert [r.data["id"] for r in records] == [1]
     assert _lsn_to_int(_confirmed_flush(cdc_pg_config, SLOT)) <= _current_lsn(cdc_pg_config)
     assert _drained_after(cdc_pg_config, cp) == ([2], False)
+
+
+def _problems(config, stream, copied=None):
+    src = PostgresSource()
+    src.connect(config)
+    src.copied_columns = copied
+    try:
+        return src.cdc_prerequisite_problems(stream)
+    finally:
+        src.close()
+
+
+def test_cdc_refuses_a_table_whose_rows_are_in_other_tables(cdc_pg_config):
+    # The log names a partition, or a child table, never its parent: the snapshot read every row
+    # and no change ever followed, under runs that succeeded.
+    _exec(
+        cdc_pg_config,
+        "CREATE TABLE public.parted (id int PRIMARY KEY) PARTITION BY RANGE (id)",
+        "CREATE TABLE public.parted_1 PARTITION OF public.parted FOR VALUES FROM (0) TO (10)",
+        "CREATE TABLE public.parent (id int PRIMARY KEY)",
+        "CREATE TABLE public.child (PRIMARY KEY (id)) INHERITS (public.parent)",
+    )
+    [parted] = _problems(cdc_pg_config, "parted")
+    assert "partitions" in parted and "FULL_LOAD or INCREMENTAL" in parted
+    [parent] = _problems(cdc_pg_config, "parent")
+    assert "inherit from it" in parent
+    # The tables that hold the rows are read as any other.
+    assert _problems(cdc_pg_config, "parted_1") == _problems(cdc_pg_config, "child") == []
+
+
+def test_the_identity_is_what_a_delete_carries(cdc_pg_config):
+    _exec(
+        cdc_pg_config,
+        "CREATE TABLE public.late (id int PRIMARY KEY DEFERRABLE, v text)",
+        "CREATE TABLE public.wide (a int NOT NULL, b int NOT NULL, PRIMARY KEY (a) INCLUDE (b))",
+        "INSERT INTO public.wide VALUES (1, 2)",
+    )
+    src = PostgresSource()
+    src.connect(cdc_pg_config)
+    try:
+        assert src.replica_identity_columns("late") == set()
+        identity = src.replica_identity_columns("wide")
+    finally:
+        src.close()
+    _, cp = _drain(cdc_pg_config, {"slot": SLOT}, stream="wide")
+    _exec(cdc_pg_config, "DELETE FROM public.wide")
+    changes, _ = _drain(cdc_pg_config, {"slot": SLOT, "lsn": cp["lsn"]}, stream="wide")
+    assert [set(r.data) for r in changes] == [identity] == [{"a"}]

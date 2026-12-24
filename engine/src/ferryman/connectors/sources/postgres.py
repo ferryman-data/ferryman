@@ -328,6 +328,7 @@ class PostgresSource(BaseSource):
         "The wal2json output plugin installed on the source server.",
         "From Postgres 16.15, wal2json listed in output_plugin_libraries.",
         "A source user with the REPLICATION attribute.",
+        "A table that is not partitioned and that no other table inherits from.",
     ]
     cloud_database = cloud.POSTGRES
     cloud_needs = {
@@ -1016,7 +1017,25 @@ class PostgresSource(BaseSource):
                 "(SELECT rolreplication OR rolsuper FROM pg_roles WHERE rolname = current_user)"
             )
             wal_level, plugins, can_replicate = cur.fetchone()
+            schema_name, table = self._locate(stream)
+            cur.execute(
+                "SELECT c.oid, c.relkind = 'p', EXISTS (SELECT 1 FROM pg_inherits i WHERE i.inhparent = c.oid) "
+                "FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+                "WHERE n.nspname = %s AND c.relname = %s",
+                (schema_name, table),
+            )
+            oid, partitioned, has_children = cur.fetchone() or (None, False, False)
+            virtual = []
+            if self._conn.server_version >= 180000:
+                cur.execute(
+                    "SELECT attname FROM pg_attribute WHERE attrelid = %s AND attnum > 0 AND NOT attisdropped "
+                    "AND attgenerated = 'v' ORDER BY attnum",
+                    (oid,),
+                )
+                virtual = [name for (name,) in cur.fetchall()]
         self._conn.rollback()
+        if self.copied_columns is not None:
+            virtual = [c for c in virtual if c in self.copied_columns]
         problems = []
         if wal_level != "logical":
             problems.append(
@@ -1028,6 +1047,18 @@ class PostgresSource(BaseSource):
             )
         if not can_replicate:
             problems.append("the source user needs the REPLICATION attribute for CDC")
+        if partitioned or has_children:
+            # The log names the table that holds the row, so none of its changes name this one.
+            parts = "partitions" if partitioned else "the tables that inherit from it"
+            problems.append(
+                f"{stream} keeps rows in {parts}, whose changes the log records under their own names; "
+                "read it with FULL_LOAD or INCREMENTAL, or give each of those tables a CDC pipeline"
+            )
+        if virtual:
+            problems.append(
+                f"the log doesn't hold the values of virtual generated columns ({', '.join(virtual)}); leave them "
+                "out of the columns the pipeline copies, or make them STORED"
+            )
         return problems
 
     def replica_identity_columns(self, stream: str) -> set[str] | None:
@@ -1053,13 +1084,15 @@ class PostgresSource(BaseSource):
                 )
                 columns = {name for (name,) in cur.fetchall()}
             else:
-                # 'd' (default) is the primary key, empty without one; 'i' is the index
-                # chosen with REPLICA IDENTITY USING INDEX.
+                # 'd' (default) is the primary key, empty without one or with a deferrable one,
+                # which the server never logs; 'i' is the index chosen with REPLICA IDENTITY
+                # USING INDEX. Either logs its key columns only, never its INCLUDE columns.
                 index = "i.indisprimary" if identity == "d" else "i.indisreplident"
                 cur.execute(
                     "SELECT a.attname FROM pg_index i "
-                    "JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey) "
-                    f"WHERE i.indrelid = %s AND {index}",
+                    "CROSS JOIN LATERAL unnest(i.indkey::int2[]) WITH ORDINALITY AS k(attnum, ord) "
+                    "JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum "
+                    f"WHERE i.indrelid = %s AND {index} AND i.indimmediate AND k.ord <= i.indnkeyatts",
                     (oid,),
                 )
                 columns = {name for (name,) in cur.fetchall()}

@@ -725,6 +725,7 @@ def _source_stream_problem(
             discovery_mode=DiscoveryMode.SAMPLE,
         )
         schema = src.discover(payload.stream)
+        src.copied_columns = chosen_columns(payload.read_config)
         validate_source_stream(pipeline, src, schema)
         missing = chosen_columns_problem(pipeline, schema)
         if missing:

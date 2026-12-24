@@ -405,6 +405,21 @@ def test_replica_identity_using_index(pg_config):
     assert _identity(pg_config, "u") == {"email"}
 
 
+def test_replica_identity_without_the_index_s_include_columns(pg_config):
+    # A delete carries the index's key columns alone: a pipeline keyed by an INCLUDE column staged
+    # deletes that matched no row.
+    _exec(pg_config, "CREATE TABLE u (id int, v int, PRIMARY KEY (id) INCLUDE (v))")
+    assert _identity(pg_config, "u") == {"id"}
+
+
+def test_replica_identity_of_a_deferrable_primary_key_is_empty(pg_config):
+    # The server never logs one: an update or a delete of such a table names no row.
+    _exec(pg_config, "CREATE TABLE u (id int PRIMARY KEY DEFERRABLE)")
+    assert _identity(pg_config, "u") == set()
+    _exec(pg_config, "ALTER TABLE u REPLICA IDENTITY FULL")
+    assert _identity(pg_config, "u") == {"id"}
+
+
 def test_replica_identity_nothing_is_empty(pg_config):
     _exec(pg_config, "CREATE TABLE u (id int PRIMARY KEY); ALTER TABLE u REPLICA IDENTITY NOTHING")
     assert _identity(pg_config, "u") == set()
@@ -432,6 +447,35 @@ def test_cdc_prerequisites_report_a_server_without_logical_decoding(pg_config):
     finally:
         src.close()
     assert any("wal_level" in p and "logical" in p for p in problems)
+
+
+def test_cdc_refuses_a_virtual_column_the_pipeline_copies():
+    # The log holds nothing for one, so each change wrote NULL over the value the snapshot read.
+    from testcontainers.postgres import PostgresContainer
+
+    from tests.conftest import started
+    from tests.connectors.conftest import _container_config
+
+    container = started(PostgresContainer("postgres:18-alpine"))
+    try:
+        config = _container_config(container)
+        _exec(
+            config,
+            "CREATE TABLE t (id int PRIMARY KEY, twice int GENERATED ALWAYS AS (id * 2) VIRTUAL, "
+            "thrice int GENERATED ALWAYS AS (id * 3) STORED)",
+        )
+        src = PostgresSource()
+        src.connect(config)
+        try:
+            every = src.cdc_prerequisite_problems("t")
+            src.copied_columns = ["id", "thrice"]
+            without = src.cdc_prerequisite_problems("t")
+        finally:
+            src.close()
+    finally:
+        container.stop()
+    assert [p for p in every if "virtual" in p and "(twice)" in p]
+    assert not [p for p in without if "virtual" in p]
 
 
 def _read_capped(pg_config, state):
