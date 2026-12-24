@@ -205,13 +205,22 @@ def _is_widening(current: str, target: str) -> bool:
 @contextmanager
 def _without_row_values() -> Iterator[None]:
     # A constraint's refusal (NOT NULL, a check, another unique index, a foreign key) holds the
-    # row in its DETAIL, which would become the run's error and its alert. Its first line names
-    # only the column or the constraint.
+    # row in its DETAIL, and a trigger's may hold it in its message, under a constraint's SQLSTATE
+    # or its own: either would become the run's error and its alert. So none of the server's words
+    # are kept, only the names it gives apart from them.
     try:
         yield
-    except psycopg2.IntegrityError as exc:
-        refused = exc.diag.message_primary or "a constraint of the table"
-        raise RuntimeError(f"The destination refused a row: {refused}. The row's values aren't shown.") from None
+    except (psycopg2.IntegrityError, errors.RaiseException) as exc:
+        if exc.diag.constraint_name:
+            by = f"constraint {exc.diag.constraint_name}"
+        elif exc.diag.column_name:
+            by = f"column {exc.diag.column_name}"
+        else:
+            by = "a constraint or a trigger of the table"
+        raise RuntimeError(
+            f"The destination refused a row: {by} (SQLSTATE {exc.pgcode}). The row's values aren't shown; "
+            f"the database's own log may hold them."
+        ) from None
 
 
 def _copy_failed_column(exc, staging_table: str, columns: list[str]) -> str | None:
