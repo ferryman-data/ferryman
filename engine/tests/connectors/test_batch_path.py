@@ -968,6 +968,13 @@ def test_copy_text_is_read_as_the_values_it_stands_for():
     }
 
 
+def test_a_byte_order_mark_that_starts_a_batch_is_kept():
+    # Arrow's reader takes it for a file's own and dropped it from the first value.
+    lines = "\ufeffa\t1\n\ufeffb\t2\n".encode()
+    assert _text_table(lines, ["a", "b"]).to_pydict() == {"a": ["\ufeffa", "\ufeffb"], "b": ["1", "2"]}
+    assert _text_table("\ufeff\n".encode(), ["a"]).to_pydict() == {"a": ["\ufeff"]}
+
+
 def test_a_value_the_staging_column_refuses_is_named_by_column(pg_config):
     conn = _connect(pg_config)
     with conn.cursor() as cur:

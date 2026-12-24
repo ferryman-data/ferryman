@@ -45,6 +45,7 @@ _BATCH_BYTES = 8 * 1024 * 1024
 # What COPY's text format writes for a character it can't write as itself, less the backslash,
 # which goes first and comes back last (_unescaped).
 _COPY_ESCAPES = (("\\b", "\b"), ("\\f", "\f"), ("\\n", "\n"), ("\\r", "\r"), ("\\t", "\t"), ("\\v", "\v"))
+_BOM = b"\xef\xbb\xbf"
 # How a server writes a value as text is its session's choice, which a database or a role may
 # have set. A read by batches sets, for its transaction, only the form a record never sees: a
 # date's, which psycopg2 asks for as ISO when it connects, so a session it didn't open is the
@@ -278,6 +279,10 @@ def _text_table(lines: bytes, columns: list[str]):
     import pyarrow as pa
     import pyarrow.csv as pcsv
 
+    # Arrow's reader takes a byte order mark at the start for the file's own and drops it: here
+    # it is the first value's.
+    if lines.startswith(_BOM):
+        lines = _BOM + lines
     table = pcsv.read_csv(
         pa.BufferReader(lines),
         read_options=pcsv.ReadOptions(column_names=columns, block_size=max(len(lines), 1024) + 1),
