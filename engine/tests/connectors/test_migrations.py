@@ -888,3 +888,21 @@ def test_0061_copies_the_schema_changes_of_the_runs_still_kept(pg_config, monkey
     command.downgrade(cfg, "0060")
     assert "schema_change_events" not in _tables(pg_config)
     conn.close()
+
+
+def test_a_percent_sign_in_the_password_neither_stops_migrations_nor_is_printed(pg_config, monkeypatch):
+    conn = psycopg2.connect(**pg_config)
+    conn.autocommit = True
+    with conn.cursor() as cur:
+        cur.execute("DROP ROLE IF EXISTS percent")
+        cur.execute("CREATE ROLE percent SUPERUSER LOGIN PASSWORD 'p%w@d'")
+    conn.close()
+    monkeypatch.setenv(
+        "FERRYMAN_DB_URL",
+        f"postgresql+psycopg2://percent:p%25w%40d@{pg_config['host']}:{pg_config['port']}/{pg_config['dbname']}",
+    )
+    engine_dir = Path(__file__).resolve().parents[1].parent
+    cfg = Config(str(engine_dir / "alembic.ini"))
+    cfg.set_main_option("script_location", str(engine_dir / "alembic"))
+
+    command.current(cfg)

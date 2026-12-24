@@ -32,7 +32,8 @@ def run_migrations_online() -> None:
     refuse_old_names()
     db_url = os.environ.get("FERRYMAN_DB_URL")
     if db_url:
-        config.set_main_option("sqlalchemy.url", db_url)
+        # ConfigParser reads a % as its own, and its error for one prints the URL, password and all.
+        config.set_main_option("sqlalchemy.url", db_url.replace("%", "%%"))
     connectable = engine_from_config(
         config.get_section(config.config_ini_section, {}),
         prefix="sqlalchemy.",
