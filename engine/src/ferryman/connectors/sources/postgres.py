@@ -53,6 +53,10 @@ _COPY_ESCAPES = (("\\b", "\b"), ("\\f", "\f"), ("\\n", "\n"), ("\\r", "\r"), ("\
 # as that session wrote them, and rows loaded before hold that. A bytea column itself reads
 # back from either form as the same bytes.
 _SERVER_TEXT = "SET LOCAL DateStyle = 'ISO, YMD'"
+# What a change carries is written by the replication connection's own session, which psycopg2
+# sets nothing on: in the database's or the role's DateStyle a day could be read as a month, and
+# wal2json cuts two characters off a bytea, right only of the hex form's \x.
+_CHANGE_TEXT = ("SET DateStyle = 'ISO, YMD'", "SET IntervalStyle = 'postgres'", "SET bytea_output = 'hex'")
 _CDC_POLL_TIMEOUT = 1.0
 # A batch CDC run streams until it reads back the marker it wrote when it started. The
 # deadline only bounds a run whose decoding has stalled (e.g. a huge transaction on another
@@ -305,6 +309,9 @@ def _change_value(column: dict):
         return int(value)
     if kind in _DECIMAL_TYPES:
         return Decimal(value)
+    # wal2json writes a bytea's hex without its \x, which as text is another value.
+    if kind == "bytea":
+        return bytes.fromhex(value.removeprefix("\\x"))
     return value
 
 
@@ -799,6 +806,8 @@ class PostgresSource(BaseSource):
         check_server(repl, self._endpoint, replication=True)
         try:
             rcur = repl.cursor()
+            for setting in _CHANGE_TEXT:
+                rcur.execute(setting)
             if not slot_exists:
                 rcur.create_replication_slot(slot, slot_type=REPLICATION_LOGICAL, output_plugin="wal2json")
             # Bootstrap: no prior checkpoint => snapshot the pre-existing rows (op=INSERT)

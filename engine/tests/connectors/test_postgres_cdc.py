@@ -446,3 +446,57 @@ def test_cdc_prerequisites_pass_on_a_ready_server(cdc_pg_config):
         assert src.cdc_prerequisite_problems("t") == []
     finally:
         src.close()
+
+
+def test_a_change_carries_bytes_as_the_snapshot_reads_them(cdc_pg_config):
+    # wal2json writes a bytea without its \x, and the text went on as the value: 'deadbeef', eight
+    # characters where the row holds four bytes.
+    _exec(
+        cdc_pg_config,
+        "CREATE TABLE public.t (id bytea PRIMARY KEY, b bytea)",
+        r"INSERT INTO public.t VALUES ('\x01', '\xdeadbeef')",
+    )
+    first, cp = _drain(cdc_pg_config, {"slot": SLOT}, stream="t")
+    _exec(
+        cdc_pg_config,
+        r"INSERT INTO public.t VALUES ('\x02', '\xdeadbeef'), ('\x03', ''), ('\x04', NULL)",
+        r"DELETE FROM public.t WHERE id = '\x02'",
+    )
+    changes, _ = _drain(cdc_pg_config, {"slot": SLOT, "lsn": cp["lsn"]}, stream="t")
+
+    assert bytes(first[0].data["b"]) == b"\xde\xad\xbe\xef"
+    assert [(r.operation, r.data) for r in changes] == [
+        (Operation.INSERT, {"id": b"\x02", "b": b"\xde\xad\xbe\xef"}),
+        (Operation.INSERT, {"id": b"\x03", "b": b""}),
+        (Operation.INSERT, {"id": b"\x04", "b": None}),
+        (Operation.DELETE, {"id": b"\x02"}),
+    ]
+
+
+def test_a_change_s_text_ignores_the_database_s_own_styles(cdc_pg_config):
+    # The replication connection took the database's styles: 5 December left as 05/12/2026, which
+    # the destination reads as 12 May, and a bytea in escape form lost its first two characters.
+    database = cdc_pg_config["dbname"]
+    _exec(
+        cdc_pg_config,
+        "CREATE TABLE public.t (id int PRIMARY KEY, d date, ts timestamp, span interval, b bytea)",
+        f"ALTER DATABASE \"{database}\" SET DateStyle = 'SQL, DMY'",
+        f"ALTER DATABASE \"{database}\" SET IntervalStyle = 'sql_standard'",
+        f"ALTER DATABASE \"{database}\" SET bytea_output = 'escape'",
+    )
+    try:
+        _, cp = _drain(cdc_pg_config, {"slot": SLOT}, stream="t")
+        _exec(
+            cdc_pg_config,
+            "INSERT INTO public.t VALUES (1, make_date(2026, 12, 5), make_timestamp(2026, 12, 5, 1, 2, 3), "
+            "make_interval(days => -1, hours => -2), convert_to('abcd', 'UTF8'))",
+        )
+        changes, _ = _drain(cdc_pg_config, {"slot": SLOT, "lsn": cp["lsn"]}, stream="t")
+    finally:
+        _exec(cdc_pg_config, *(f'ALTER DATABASE "{database}" RESET {n}' for n in _STYLES))
+    assert [r.data for r in changes] == [
+        {"id": 1, "d": "2026-12-05", "ts": "2026-12-05 01:02:03", "span": "-1 days -02:00:00", "b": b"abcd"}
+    ]
+
+
+_STYLES = ("DateStyle", "IntervalStyle", "bytea_output")
