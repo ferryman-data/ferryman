@@ -3371,16 +3371,26 @@ def test_duplicate_keys_are_told_without_the_key(pg_config):
     assert "duplicate primary keys" in told and "private-key" not in told
 
 
-@pytest.mark.parametrize("code", ["23514", "P0001"])
-def test_a_trigger_s_refusal_is_told_without_its_words(pg_config, code):
+@pytest.mark.parametrize(
+    "act",
+    [
+        "RAISE EXCEPTION 'bad region %', NEW.region USING ERRCODE = '23514'",
+        "RAISE EXCEPTION 'bad region %', NEW.region",
+        "RAISE EXCEPTION 'bad region %', NEW.region USING ERRCODE = '42501'",
+        "RAISE EXCEPTION 'no' USING ERRCODE = '23514', CONSTRAINT = NEW.region",
+        "RAISE EXCEPTION 'no' USING ERRCODE = '23502', COLUMN = NEW.region",
+        "NEW.id := NEW.region::int",
+    ],
+)
+def test_a_trigger_s_refusal_is_told_without_its_words(pg_config, act):
+    # A trigger can put a row's value in any part of its error, under any SQLSTATE.
     _key_merge(pg_config, ["id"], [{"id": 1, "region": "eu", "name": "a"}], not_null={"id"})
     _exec(
         pg_config,
-        "CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS "
-        f"$$ BEGIN RAISE EXCEPTION 'bad region %', NEW.region USING ERRCODE = '{code}'; END $$",
+        f"CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN {act}; RETURN NEW; END $$",
         "CREATE TRIGGER refuse BEFORE INSERT ON users FOR EACH ROW EXECUTE FUNCTION refuse()",
     )
     bad = {"id": 2, "region": "private-region", "name": "b"}
     _, told = _told(lambda: _key_merge(pg_config, ["id"], [bad], not_null={"id"}))
-    assert f"a constraint or a trigger of the table (SQLSTATE {code})" in told
+    assert "The destination refused a row: a constraint, a trigger or a column's type" in told
     assert "private-region" not in told

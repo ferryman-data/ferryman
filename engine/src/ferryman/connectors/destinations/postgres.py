@@ -1,12 +1,12 @@
 import dataclasses
+import functools
 import hashlib
 import io
 import itertools
 import json
 import logging
 import re
-from collections.abc import Iterator, Mapping
-from contextlib import contextmanager
+from collections.abc import Callable, Iterator, Mapping
 from datetime import date, datetime, time
 from decimal import Decimal
 from typing import Any, cast
@@ -202,25 +202,27 @@ def _is_widening(current: str, target: str) -> bool:
     return False
 
 
-@contextmanager
-def _without_row_values() -> Iterator[None]:
-    # A constraint's refusal (NOT NULL, a check, another unique index, a foreign key) holds the
-    # row in its DETAIL, and a trigger's may hold it in its message, under a constraint's SQLSTATE
-    # or its own: either would become the run's error and its alert. So none of the server's words
-    # are kept, only the names it gives apart from them.
-    try:
-        yield
-    except (psycopg2.IntegrityError, errors.RaiseException) as exc:
-        if exc.diag.constraint_name:
-            by = f"constraint {exc.diag.constraint_name}"
-        elif exc.diag.column_name:
-            by = f"column {exc.diag.column_name}"
-        else:
-            by = "a constraint or a trigger of the table"
-        raise RuntimeError(
-            f"The destination refused a row: {by} (SQLSTATE {exc.pgcode}). The row's values aren't shown; "
-            f"the database's own log may hold them."
-        ) from None
+def _without_row_values[**P, R](write: Callable[P, R]) -> Callable[P, R]:
+    # A write into the final table. A constraint's refusal holds the row in its DETAIL, a value
+    # that doesn't fit is quoted, and a trigger may put any of them anywhere, under any SQLSTATE:
+    # each would become the run's error and its alert. So none of the server's words are kept. An
+    # error with a CONTEXT came from a function, such as a trigger's; any other kind (a missing
+    # column, a lost connection) speaks of the statement, never of a row.
+    @functools.wraps(write)
+    def told(*args: P.args, **kwargs: P.kwargs) -> R:
+        try:
+            return write(*args, **kwargs)
+        except psycopg2.Error as exc:
+            if not (isinstance(exc, (psycopg2.IntegrityError, psycopg2.DataError)) or exc.diag.context):
+                raise
+            destination = cast("PostgresDestination", args[0])
+            by = destination._refused_by(exc, cast(str, kwargs.get("stream", args[2] if len(args) > 2 else None)))
+            raise RuntimeError(
+                f"The destination refused a row: {by} ({type(exc).__name__}, SQLSTATE {exc.pgcode}). The row's "
+                f"values aren't shown; the database's own log may hold them."
+            ) from None
+
+    return told
 
 
 def _copy_failed_column(exc, staging_table: str, columns: list[str]) -> str | None:
@@ -1242,6 +1244,29 @@ class PostgresDestination(BaseDestination):
                 raise self._refused(exc, staging_table, all_cols) from None
         self._conn.commit()
 
+    def _refused_by(self, exc: psycopg2.Error, stream: str) -> str:
+        # The constraint or the column the error names, only when the table has one of that name:
+        # a trigger can put a row's value in either field (RAISE ... USING CONSTRAINT).
+        kept = "a constraint, a trigger or a column's type"
+        constraint, column = exc.diag.constraint_name, exc.diag.column_name
+        if self._conn.closed or not (constraint or column):
+            return kept
+        self._conn.rollback()
+        with self._conn.cursor() as cur:
+            cur.execute("SELECT to_regclass(format('%%I.%%I', %s::text, %s::text))::oid", self._locate(stream))
+            table = cur.fetchone()[0]
+            cur.execute(
+                "SELECT EXISTS (SELECT FROM pg_constraint WHERE conrelid = %(t)s AND conname = %(constraint)s) "
+                "OR EXISTS (SELECT FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid "
+                "WHERE i.indrelid = %(t)s AND c.relname = %(constraint)s), "
+                "EXISTS (SELECT FROM pg_attribute WHERE attrelid = %(t)s AND attname = %(column)s AND attnum > 0)",
+                {"t": table, "constraint": constraint, "column": column},
+            )
+            has_constraint, has_column = cur.fetchone()
+        if has_constraint:
+            return f"constraint {constraint}"
+        return f"column {column}" if has_column else kept
+
     def _refused(self, exc, staging_table: str, columns: list[str]) -> PipelineConfigError:
         # Postgres names the value in the message and in its CONTEXT ("invalid input syntax
         # for type integer: ..."), which would become the run's error and its alert: named
@@ -1426,7 +1451,7 @@ class PostgresDestination(BaseDestination):
             "SELECT DISTINCT ON ({keys}) {select} FROM {staging} {where} ORDER BY {keys}, _dr_seq DESC"
         ).format(keys=keys, select=select_sql, staging=staging_ident, where=where_sql or sql.SQL(""))
 
-    @_without_row_values()
+    @_without_row_values
     def merge_to_final(
         self,
         staging_table: str,
@@ -1539,7 +1564,7 @@ class PostgresDestination(BaseDestination):
         self._conn.commit()
         return merged(staged, inserted, updated, deleted)
 
-    @_without_row_values()
+    @_without_row_values
     def apply_changes(
         self,
         staging_table: str,
