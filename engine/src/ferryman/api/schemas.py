@@ -510,8 +510,9 @@ class RestartOut(BaseModel):
     completed_at: str | None = None
     set_at: str
     # "connection": set because the pipeline's connection moved (#130), and kept until a run
-    # succeeds: neither cancelable nor replaceable by a run from the old place.
-    because: Literal["connection"] | None = None
+    # succeeds: neither cancelable nor replaceable by a run from the old place. "table": set
+    # because a delete that did not finish may have dropped the destination table, and kept the same.
+    because: Literal["connection", "table"] | None = None
 
     model_config = {"populate_by_name": True}
 

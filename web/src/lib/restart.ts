@@ -2,9 +2,14 @@ import type { Restart } from '../api/client'
 import { CHANGE_READS } from '../wizard/matrix'
 import { shortWhen } from './runs'
 
+const WHY = {
+  connection: ', since its connection now points somewhere else',
+  table: ', since a delete that did not finish may have dropped its destination table',
+}
+
 // What the next run reads, said the same way in the notice and the dialog.
 export function restartText(restart: Restart, readStrategy: string): string {
-  const why = restart.because === 'connection' ? ', since its connection now points somewhere else' : ''
+  const why = restart.because ? WHY[restart.because] : ''
   if (restart.from === 'start')
     return CHANGE_READS.includes(readStrategy)
       ? `The next run starts from the beginning${why}: it snapshots the table again, then streams changes.`
