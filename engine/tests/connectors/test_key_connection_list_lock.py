@@ -1,5 +1,6 @@
 import threading
 import uuid
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -114,9 +115,12 @@ def test_a_delete_and_a_save_at_once_leave_the_key_s_list_right(pg_config):
             with Session(engine) as s:
                 made.append(connections_service.create_connection(s, None, actor, _restricted(f"n{n}"))["id"])
 
-        def delete(actor=actor, old=old):
+        # The key as its next request reads it: "old" is on its list.
+        holder = replace(actor, connection_ids=frozenset({old}))
+
+        def delete(holder=holder, old=old):
             with Session(engine) as s:
-                connections_service.delete_connection(s, actor.tenant_id, uuid.UUID(old))
+                connections_service.delete_connection(s, holder, uuid.UUID(old))
 
         assert _together([delete, *[lambda n=n: create(n) for n in range(WRITERS - 1)]]) == []
         with Session(engine) as s:
