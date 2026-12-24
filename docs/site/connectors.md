@@ -580,8 +580,8 @@ When you change a pipeline's key, the next run gives the PostgreSQL or SQL Serve
 - The run drops the table's old primary key if that key could refuse rows that the new key allows, and the run's history says so.
 - If something depends on the old primary key (a foreign key), the run stops with a configuration error instead, and you have to change the key by hand.
 - On SQL Server, a text column that joins the key is changed to a key column's type and case-sensitive collation, the same as a new key column gets. If the column already holds values longer than 450 characters, the run stops.
-- On PostgreSQL, once the old primary key is gone, a row with no value in a key column stops the run with a configuration error. Otherwise the row would be added again on every run.
-- On a Delta table, such a row always stops the run. A column that leaves the key allows nulls again.
+- On PostgreSQL and on a Delta table, a row with no value in a key column always stops the run with a configuration error, because the row can't be told apart from others. The error names the column and never shows the row.
+- On a Delta table, a column that leaves the key allows nulls again.
 
 **The columns Ferryman adds**
 

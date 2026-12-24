@@ -259,7 +259,7 @@ When the latest rated run is an anomaly, the page says so above the pipeline's s
 
 **Disable / Enable.** If a run is already queued when you disable the pipeline, Ferryman cancels the run when a worker picks it up.
 
-**Delete.** If Ferryman couldn't clean something up (the pipeline's CDC replication slot, its staging table), a message names it and stays until you close it.
+**Delete.** If Ferryman couldn't clean something up (the pipeline's CDC replication slot, its staging table), a message names it and stays until you close it. If you chose to drop the destination table and the delete then could not finish, the pipeline stays, and its next run reads from the beginning, because its table may be gone. You can't cancel that restart.
 
 #### Restart from…
 
@@ -268,7 +268,7 @@ After a restart, the next run reads from the beginning. A `CDC` or `CHANGE_TRACK
 For `INCREMENTAL`, the next run can instead read from the watermark that a past successful run left, rather than from where the last run stopped. The dialog lists the latest 20 watermarks, each once and as stored.
 
 - You can optionally have the pipeline run at once.
-- The restart shows on the page until a run succeeds, and you can cancel it until then.
+- The restart shows on the page until a run succeeds, and you can cancel it until then, unless Ferryman set it.
 - Rows already in the destination are matched on the primary key, so nothing is duplicated. Nothing is emptied first.
 - You can't restart while a run is in progress. If a retry is waiting out its backoff, Ferryman cancels the retry instead of refusing the restart.
 
@@ -867,7 +867,7 @@ An API key is never in a team. It uses a restricted connection only when the key
 
 ### Signing in and passwords
 
-You sign in with an email and password. An email's case and surrounding spaces don't matter, so `Ann@Example.com` and `ann@example.com` are one user. After 5 failed attempts for one email from one address, Ferryman refuses further attempts for 15 minutes.
+You sign in with an email and password. An email's case and surrounding spaces don't matter, so `Ann@Example.com` and `ann@example.com` are one user. After 5 failed attempts for one email from one address, Ferryman refuses further attempts for 15 minutes. IPv6 addresses that share their first 64 bits count as one address.
 
 **Single sign-on.** With [single sign-on](./deployment.md#single-sign-on) set up, the sign-in page offers the organization's identity provider, and a user signs in there when their email matches.
 
@@ -935,7 +935,7 @@ Under **API keys**, choose a name, the permissions the key gets and when it expi
 
 **Allowed addresses.** You can limit a key to addresses and ranges (`203.0.113.0/24`, one per line). From anywhere else, the key gets `403`. With an empty list, it works from any address.
 
-- Unlike the key's permissions, the list can be changed later, with the key's **Edit addresses** button, by anyone who could make the key.
+- Unlike the key's permissions, the list can be changed later, with the key's **Edit addresses** button, by anyone who could make the key. That includes the use of every connection the key lists.
 - The address is the client's, as forwarded by the proxies in `FERRYMAN_TRUSTED_PROXIES`.
 
 **Rate limit.** Each key may make `FERRYMAN_API_KEY_RATE_LIMIT` requests a minute (600 by default). Past that, it gets `429` with `Retry-After`.

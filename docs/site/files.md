@@ -209,7 +209,7 @@ Some things `apply` does only when you pass a flag:
 |---|---|---|
 | `--allow-restarts` | `apply` refuses a connection's change that would restart pipelines, and names them. | It saves the change and restarts exactly the pipelines the plan named. If the server would restart any other, it refuses. |
 | `--replace` | `apply` refuses to replace a pipeline. | It deletes the pipeline and creates it again. The pipeline's table in the destination is kept, and the pipeline starts from the beginning. See the conditions below. |
-| `--prune` | Unmanaged objects are left alone. | `apply` deletes unmanaged pipelines, then unmanaged connections that no pipeline in the files uses. It deletes only those the plan showed, never one created while it ran. It never drops a table. |
+| `--prune` | Unmanaged objects are left alone. | `apply` deletes unmanaged pipelines, then unmanaged connections that no pipeline in the files uses. It deletes only those the plan showed, never one created while it ran. It never drops a table. It refuses a directory with no documents, which would delete everything. |
 | `--rotate-secrets` | Stored secrets are kept. | `apply` sends every connection's secrets again from their variables. |
 
 With `--replace`, `apply` deletes a pipeline only when it is sure that it can create the pipeline again as the files describe it:

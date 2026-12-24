@@ -304,3 +304,10 @@ The reproduction was `DATAROUTE_WORKER_HEARTBEAT_SECONDS=9999 DATAROUTE_SECRET_K
 - **So the pin is `2022-CU27-GDR2-ubuntu-22.04`,** what `2022-latest` names, in `docker-compose.yml` and the test fixture. It stays a version tag, for the reason in "Base images are pinned by digest": the next move is a pull request, not whichever build ran next.
 - **What it means:** the suites now run one cumulative update behind the one they ran on since 2026-11-14. The measurements recorded on CU28 were not repeated.
 - **Checked:** the three manifests and the tag list, over HTTPS. Not pulled or run here: this session has no Docker; CI's `azure-sql` job is the check.
+
+
+## A percent sign in the database password, and pruning with no files (2026-12-24)
+
+- **Where it came from:** the whole-project review of 2026-12-24 (its items 32 and 44).
+- **Migrations** hand `FERRYMAN_DB_URL` to Alembic's configuration, which reads `%` as its own. A password with a character that a URL encodes (`%40`) stopped them, and the error printed the URL. `alembic/env.py` doubles the sign.
+- **`ferryman apply --prune`** of a directory with no documents planned to delete every pipeline and connection. It is refused, with or without `--yes`: an empty directory is a wrong path or a failed checkout far more often than a wish. Someone who does want an empty deployment deletes in the app.
