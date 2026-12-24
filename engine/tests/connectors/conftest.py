@@ -84,6 +84,26 @@ def pg_config(_pg_container):
     return config
 
 
+@pytest.fixture
+def pg18_config():
+    # What only PostgreSQL 18 has (a virtual generated column).
+    try:
+        from testcontainers.postgres import PostgresContainer
+    except ImportError:
+        unavailable("DOCKER", "testcontainers not installed")
+
+    try:
+        container = PostgresContainer("postgres:18-alpine")
+        started(container)
+    except Exception as exc:
+        unavailable("DOCKER", f"Postgres 18 container unavailable (is Docker running?): {exc}", broken=True)
+
+    try:
+        yield _container_config(container)
+    finally:
+        container.stop()
+
+
 @pytest.fixture(scope="session")
 def _cdc_container():
     from pathlib import Path

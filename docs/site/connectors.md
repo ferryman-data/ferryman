@@ -650,9 +650,15 @@ If the source really is empty and the run keeps failing, clear the destination t
 On the source server, you need:
 
 - `wal_level = logical` (changing it needs a restart).
-- The `wal2json` output plugin installed.
+- The `wal2json` output plugin installed, version 2.6 or later. Ferryman asks it for `numeric-data-types-as-string`, an option that version 2.5 refuses. Ubuntu 24.04's own package is 2.5, so install the package from the PostgreSQL project's repository (`apt.postgresql.org`) there.
 - From Postgres 16.15, `wal2json` listed in `output_plugin_libraries`.
 - A source user with the `REPLICATION` attribute.
+
+The table has to be one whose changes the server logs in full:
+
+- It isn't partitioned, and no other table inherits from it. The log records a change under the name of the table that holds the row, so none would name the parent. Read the parent with `FULL_LOAD` or `INCREMENTAL`, or give each partition its own `CDC` pipeline.
+- The pipeline's primary key columns are in the table's replica identity, because a logged delete carries only those columns. By default, the replica identity is the table's primary key. A deferrable primary key doesn't count, and neither do an index's `INCLUDE` columns. `REPLICA IDENTITY FULL` covers every column.
+- The pipeline copies no virtual generated column (Postgres 18), because the log holds no value for one. Leave the column out of the pipeline, or make it `STORED`.
 
 The wizard shows this list when you pick CDC, and its pre-flight check verifies it against the live source.
 

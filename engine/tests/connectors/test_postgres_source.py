@@ -405,6 +405,21 @@ def test_replica_identity_using_index(pg_config):
     assert _identity(pg_config, "u") == {"email"}
 
 
+def test_replica_identity_without_the_index_s_include_columns(pg_config):
+    # A delete carries the index's key columns alone: a pipeline keyed by an INCLUDE column staged
+    # deletes that matched no row.
+    _exec(pg_config, "CREATE TABLE u (id int, v int, PRIMARY KEY (id) INCLUDE (v))")
+    assert _identity(pg_config, "u") == {"id"}
+
+
+def test_replica_identity_of_a_deferrable_primary_key_is_empty(pg_config):
+    # The server never logs one: an update or a delete of such a table names no row.
+    _exec(pg_config, "CREATE TABLE u (id int PRIMARY KEY DEFERRABLE)")
+    assert _identity(pg_config, "u") == set()
+    _exec(pg_config, "ALTER TABLE u REPLICA IDENTITY FULL")
+    assert _identity(pg_config, "u") == {"id"}
+
+
 def test_replica_identity_nothing_is_empty(pg_config):
     _exec(pg_config, "CREATE TABLE u (id int PRIMARY KEY); ALTER TABLE u REPLICA IDENTITY NOTHING")
     assert _identity(pg_config, "u") == set()
@@ -432,6 +447,25 @@ def test_cdc_prerequisites_report_a_server_without_logical_decoding(pg_config):
     finally:
         src.close()
     assert any("wal_level" in p and "logical" in p for p in problems)
+
+
+def test_cdc_refuses_a_virtual_column_the_pipeline_copies(pg18_config):
+    # The log holds nothing for one, so each change wrote NULL over the value the snapshot read.
+    _exec(
+        pg18_config,
+        "CREATE TABLE t (id int PRIMARY KEY, twice int GENERATED ALWAYS AS (id * 2) VIRTUAL, "
+        "thrice int GENERATED ALWAYS AS (id * 3) STORED)",
+    )
+    src = PostgresSource()
+    src.connect(pg18_config)
+    try:
+        every = src.cdc_prerequisite_problems("t")
+        src.copied_columns = ["id", "thrice"]
+        without = src.cdc_prerequisite_problems("t")
+    finally:
+        src.close()
+    assert [p for p in every if "virtual" in p and "(twice)" in p]
+    assert not [p for p in without if "virtual" in p]
 
 
 def _read_capped(pg_config, state):
@@ -505,6 +539,25 @@ def test_a_capped_read_without_a_position_starts_at_the_watermark(pg_config, inc
     _exec(pg_config, "INSERT INTO events VALUES (1, 10), (2, 20), (3, 30), (4, NULL)")
     rows, _ = _read_capped(pg_config, _capped_state(cursor_value=20, inclusive=inclusive, limit=2))
     assert rows == expected
+
+
+@pytest.mark.parametrize("kind", ["real", "double precision", "small_real"])
+def test_a_capped_read_of_a_real_cursor_and_key_reads_each_row_once(pg_config, kind):
+    # A real's mark was compared as a double: 1.1 was read again on every run, and what tied with
+    # 0.7 was passed over.
+    _exec(pg_config, f"CREATE DOMAIN small_real AS real; CREATE TABLE events (id {kind} PRIMARY KEY, t {kind})")
+    _exec(
+        pg_config, "INSERT INTO events VALUES (0.1, 0.7), (0.7, 0.7), (1.1, 0.7), (1.3, 1.1), (2.3, NULL), (3.3, NULL)"
+    )
+    chunks, resume = [], None
+    for _ in range(8):
+        rows, resume = _read_capped(pg_config, _capped_state(limit=1, resume=resume))
+        chunks += rows
+        if resume is None:
+            break
+    assert chunks == [0.1, 0.7, 1.1, 1.3, 2.3, 3.3]
+    rows, _ = _read_capped(pg_config, _capped_state(cursor_value=1.1, limit=9))
+    assert rows == [1.3, 2.3, 3.3]
 
 
 def test_a_row_updated_after_its_chunk_is_read_again_later_in_the_pass(pg_config):

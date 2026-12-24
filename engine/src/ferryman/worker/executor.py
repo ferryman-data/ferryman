@@ -481,13 +481,13 @@ class RunExecutor:
         # committed with the run's RUNNING status.
         source, destination = work.source, work.destination
         schema = source.discover(pipeline.stream)
-        validate_source_stream(pipeline, source, schema)
         # Only the chosen columns are staged, so the destination writes no other (#210): a
         # column left out keeps the values it has, and a row inserted from now on has none.
         work.keep = keep = chosen_columns(pipeline.read_config)
         copied = _copied(schema, keep)
         work.columns = dict(copied.columns)
         source.copied_columns = list(copied.columns) if keep is not None else None
+        validate_source_stream(pipeline, source, schema)
         check_column_names(destination, copied.columns)
         # What the destination's types cut of these columns (#264), before its table is touched.
         # Read with no lock on the pipeline's row, which preparing the table must never wait under:

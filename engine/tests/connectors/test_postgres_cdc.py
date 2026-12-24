@@ -119,7 +119,7 @@ def test_cdc_passes_add_tables_to_wal2json(monkeypatch):
 
     normal = MagicMock()
     ncur = normal.cursor.return_value.__enter__.return_value
-    ncur.fetchone.side_effect = [(False,), (1,)]  # the slot is free, and exists
+    ncur.fetchone.side_effect = [(False,), (99999, True, 1)]  # the slot is free, and exists
     src._conn = normal
 
     nonce = MagicMock(hex="n")
@@ -158,7 +158,7 @@ def _mocked_drain(monkeypatch, active, start_error=None):
             asked.append("active")
             return (active[min(asked.count("active"), len(active)) - 1],)
         asked.append("position")
-        return (1,)
+        return (99999, True, 1)
 
     ncur.fetchone.side_effect = fetchone
     src._conn = normal
@@ -446,3 +446,187 @@ def test_cdc_prerequisites_pass_on_a_ready_server(cdc_pg_config):
         assert src.cdc_prerequisite_problems("t") == []
     finally:
         src.close()
+
+
+def test_a_change_carries_bytes_as_the_snapshot_reads_them(cdc_pg_config):
+    # wal2json writes a bytea without its \x, and the text went on as the value: 'deadbeef', eight
+    # characters where the row holds four bytes.
+    _exec(
+        cdc_pg_config,
+        "CREATE TABLE public.t (id bytea PRIMARY KEY, b bytea)",
+        r"INSERT INTO public.t VALUES ('\x01', '\xdeadbeef')",
+    )
+    first, cp = _drain(cdc_pg_config, {"slot": SLOT}, stream="t")
+    _exec(
+        cdc_pg_config,
+        r"INSERT INTO public.t VALUES ('\x02', '\xdeadbeef'), ('\x03', ''), ('\x04', NULL)",
+        r"DELETE FROM public.t WHERE id = '\x02'",
+    )
+    changes, _ = _drain(cdc_pg_config, {"slot": SLOT, "lsn": cp["lsn"]}, stream="t")
+
+    assert bytes(first[0].data["b"]) == b"\xde\xad\xbe\xef"
+    assert [(r.operation, r.data) for r in changes] == [
+        (Operation.INSERT, {"id": b"\x02", "b": b"\xde\xad\xbe\xef"}),
+        (Operation.INSERT, {"id": b"\x03", "b": b""}),
+        (Operation.INSERT, {"id": b"\x04", "b": None}),
+        (Operation.DELETE, {"id": b"\x02"}),
+    ]
+
+
+def test_a_change_s_text_ignores_the_database_s_own_styles(cdc_pg_config):
+    # The replication connection took the database's styles: 5 December left as 05/12/2026, which
+    # the destination reads as 12 May, and a bytea in escape form lost its first two characters.
+    database = cdc_pg_config["dbname"]
+    _exec(
+        cdc_pg_config,
+        "CREATE TABLE public.t (id int PRIMARY KEY, d date, ts timestamp, span interval, b bytea)",
+        f"ALTER DATABASE \"{database}\" SET DateStyle = 'SQL, DMY'",
+        f"ALTER DATABASE \"{database}\" SET IntervalStyle = 'sql_standard'",
+        f"ALTER DATABASE \"{database}\" SET bytea_output = 'escape'",
+    )
+    try:
+        _, cp = _drain(cdc_pg_config, {"slot": SLOT}, stream="t")
+        _exec(
+            cdc_pg_config,
+            "INSERT INTO public.t VALUES (1, make_date(2026, 12, 5), make_timestamp(2026, 12, 5, 1, 2, 3), "
+            "make_interval(days => -1, hours => -2), convert_to('abcd', 'UTF8'))",
+        )
+        changes, _ = _drain(cdc_pg_config, {"slot": SLOT, "lsn": cp["lsn"]}, stream="t")
+    finally:
+        _exec(cdc_pg_config, *(f'ALTER DATABASE "{database}" RESET {n}' for n in _STYLES))
+    assert [r.data for r in changes] == [
+        {"id": 1, "d": "2026-12-05", "ts": "2026-12-05 01:02:03", "span": "-1 days -02:00:00", "b": b"abcd"}
+    ]
+
+
+_STYLES = ("DateStyle", "IntervalStyle", "bytea_output")
+
+
+def test_a_composite_key_that_holds_bytes_is_one_text_to_the_snapshot_and_the_stream(cdc_pg_config):
+    # Review of #668: the stream wrote its bytes as hex and the snapshot in the database's escape
+    # form, so an update or a delete matched no row the snapshot had loaded.
+    database = cdc_pg_config["dbname"]
+    _exec(
+        cdc_pg_config,
+        "CREATE TYPE public.part AS (n int, b bytea)",
+        "CREATE TABLE public.t (id public.part PRIMARY KEY, v text)",
+        "INSERT INTO public.t VALUES (ROW(1, convert_to('ab', 'UTF8')), 'a'), (ROW(2, convert_to('cd', 'UTF8')), 'b')",
+        f"ALTER DATABASE \"{database}\" SET bytea_output = 'escape'",
+    )
+    try:
+        first, cp = _drain(cdc_pg_config, {"slot": SLOT}, stream="t")
+        _exec(
+            cdc_pg_config,
+            "UPDATE public.t SET v = 'changed' WHERE (id).n = 1",
+            "DELETE FROM public.t WHERE (id).n = 2",
+        )
+        changes, _ = _drain(cdc_pg_config, {"slot": SLOT, "lsn": cp["lsn"]}, stream="t")
+    finally:
+        _exec(cdc_pg_config, f'ALTER DATABASE "{database}" RESET bytea_output')
+    assert [(r.operation, r.data["id"]) for r in changes] == [
+        (Operation.UPDATE, first[0].data["id"]),
+        (Operation.DELETE, first[1].data["id"]),
+    ]
+
+
+def _drained_after(config, cp):
+    _exec(config, "INSERT INTO public.users VALUES (2, 'later')")
+    records, _, full = _drain_full(config, {"slot": SLOT, "lsn": cp["lsn"]})
+    return [r.data["id"] for r in records], full
+
+
+def test_a_checkpoint_from_another_server_never_moves_this_one_s_slot(cdc_pg_config):
+    # A pipeline whose database moved to a new server kept the old one's higher position: the
+    # stream began there, the slot was told it, and no change was ever delivered again.
+    _exec(
+        cdc_pg_config,
+        "CREATE TABLE public.users (id int PRIMARY KEY, name text)",
+        "INSERT INTO public.users VALUES (1, 'a')",
+    )
+    elsewhere = _current_lsn(cdc_pg_config) + (1 << 40)
+    records, cp, full = _drain_full(cdc_pg_config, {"slot": SLOT, "lsn": elsewhere})
+
+    assert full is True
+    assert [r.data["id"] for r in records] == [1]
+    assert cp["lsn"] <= _current_lsn(cdc_pg_config)
+    assert _drained_after(cdc_pg_config, cp) == ([2], False)
+
+
+def test_a_checkpoint_past_the_log_s_end_is_a_snapshot_though_the_slot_exists(cdc_pg_config):
+    _exec(cdc_pg_config, "CREATE TABLE public.users (id int PRIMARY KEY, name text)")
+    _drain(cdc_pg_config, {"slot": SLOT})
+    _exec(cdc_pg_config, "INSERT INTO public.users VALUES (1, 'a')")
+    elsewhere = _current_lsn(cdc_pg_config) + (1 << 40)
+    records, cp, full = _drain_full(cdc_pg_config, {"slot": SLOT, "lsn": elsewhere})
+
+    assert full is True
+    assert {r.data["id"] for r in records} == {1}
+    assert cp["lsn"] <= _current_lsn(cdc_pg_config)
+    assert _drained_after(cdc_pg_config, cp) == ([2], False)
+
+
+def test_a_slot_told_another_server_s_position_is_made_again(cdc_pg_config):
+    # What such a run left behind: a slot confirmed past the end of the log.
+    _exec(
+        cdc_pg_config,
+        "CREATE TABLE public.users (id int PRIMARY KEY, name text)",
+        "INSERT INTO public.users VALUES (1, 'a')",
+    )
+    elsewhere = _current_lsn(cdc_pg_config) + (1 << 40)
+    holder, cur, _ = _hold_new_slot(cdc_pg_config, SLOT)
+    cur.send_feedback(flush_lsn=elsewhere, force=True)
+    holder.close()
+    records, cp, full = _drain_full(cdc_pg_config, {"slot": SLOT, "lsn": elsewhere})
+
+    assert full is True
+    assert [r.data["id"] for r in records] == [1]
+    assert _lsn_to_int(_confirmed_flush(cdc_pg_config, SLOT)) <= _current_lsn(cdc_pg_config)
+    assert _drained_after(cdc_pg_config, cp) == ([2], False)
+
+
+def _problems(config, stream, copied=None):
+    src = PostgresSource()
+    src.connect(config)
+    src.copied_columns = copied
+    try:
+        return src.cdc_prerequisite_problems(stream)
+    finally:
+        src.close()
+
+
+def test_cdc_refuses_a_table_whose_rows_are_in_other_tables(cdc_pg_config):
+    # The log names a partition, or a child table, never its parent: the snapshot read every row
+    # and no change ever followed, under runs that succeeded.
+    _exec(
+        cdc_pg_config,
+        "CREATE TABLE public.parted (id int PRIMARY KEY) PARTITION BY RANGE (id)",
+        "CREATE TABLE public.parted_1 PARTITION OF public.parted FOR VALUES FROM (0) TO (10)",
+        "CREATE TABLE public.parent (id int PRIMARY KEY)",
+        "CREATE TABLE public.child (PRIMARY KEY (id)) INHERITS (public.parent)",
+    )
+    [parted] = _problems(cdc_pg_config, "parted")
+    assert "partitions" in parted and "FULL_LOAD or INCREMENTAL" in parted
+    [parent] = _problems(cdc_pg_config, "parent")
+    assert "inherit from it" in parent
+    # The tables that hold the rows are read as any other.
+    assert _problems(cdc_pg_config, "parted_1") == _problems(cdc_pg_config, "child") == []
+
+
+def test_the_identity_is_what_a_delete_carries(cdc_pg_config):
+    _exec(
+        cdc_pg_config,
+        "CREATE TABLE public.late (id int PRIMARY KEY DEFERRABLE, v text)",
+        "CREATE TABLE public.wide (a int NOT NULL, b int NOT NULL, PRIMARY KEY (a) INCLUDE (b))",
+        "INSERT INTO public.wide VALUES (1, 2)",
+    )
+    src = PostgresSource()
+    src.connect(cdc_pg_config)
+    try:
+        assert src.replica_identity_columns("late") == set()
+        identity = src.replica_identity_columns("wide")
+    finally:
+        src.close()
+    _, cp = _drain(cdc_pg_config, {"slot": SLOT}, stream="wide")
+    _exec(cdc_pg_config, "DELETE FROM public.wide")
+    changes, _ = _drain(cdc_pg_config, {"slot": SLOT, "lsn": cp["lsn"]}, stream="wide")
+    assert [set(r.data) for r in changes] == [identity] == [{"a"}]

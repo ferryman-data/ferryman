@@ -45,6 +45,7 @@ _BATCH_BYTES = 8 * 1024 * 1024
 # What COPY's text format writes for a character it can't write as itself, less the backslash,
 # which goes first and comes back last (_unescaped).
 _COPY_ESCAPES = (("\\b", "\b"), ("\\f", "\f"), ("\\n", "\n"), ("\\r", "\r"), ("\\t", "\t"), ("\\v", "\v"))
+_BOM = b"\xef\xbb\xbf"
 # How a server writes a value as text is its session's choice, which a database or a role may
 # have set. A read by batches sets, for its transaction, only the form a record never sees: a
 # date's, which psycopg2 asks for as ISO when it connects, so a session it didn't open is the
@@ -53,6 +54,10 @@ _COPY_ESCAPES = (("\\b", "\b"), ("\\f", "\f"), ("\\n", "\n"), ("\\r", "\r"), ("\
 # as that session wrote them, and rows loaded before hold that. A bytea column itself reads
 # back from either form as the same bytes.
 _SERVER_TEXT = "SET LOCAL DateStyle = 'ISO, YMD'"
+# What a change carries is written by the replication connection's own session, which psycopg2
+# sets nothing on: in the database's or the role's DateStyle a day could be read as a month, and
+# wal2json cuts two characters off a bytea, right only of the hex form's \x.
+_CHANGE_TEXT = ("SET DateStyle = 'ISO, YMD'", "SET IntervalStyle = 'postgres'", "SET bytea_output = 'hex'")
 _CDC_POLL_TIMEOUT = 1.0
 # A batch CDC run streams until it reads back the marker it wrote when it started. The
 # deadline only bounds a run whose decoding has stalled (e.g. a huge transaction on another
@@ -76,6 +81,7 @@ _OP_MAP = {
 
 _INTEGER_TYPES = frozenset({"smallint", "integer", "bigint", "oid"})
 _DECIMAL_TYPES = frozenset({"real", "double precision", "numeric"})
+_REAL_OID = 700
 
 
 def _wal2json_name(name: str) -> str:
@@ -210,6 +216,13 @@ def _read_as_text(cur, kind: int) -> bool:
     return cur.connection.string_types.get(kind) is None and extensions.string_types.get(kind) is None
 
 
+def _mark(kinds: dict[str, int], column: str, value: sql.Composable) -> sql.Composable:
+    # A watermark, or a capped run's position, as its column compares with it. A real reaches a
+    # record as the double nearest its text, which is not the double the server widens it to:
+    # compared as that, 0.7 is past the very row it was read from.
+    return sql.SQL("CAST({} AS real)").format(value) if kinds.get(column) == _REAL_OID else value
+
+
 def _where(conditions: list[sql.Composable]) -> sql.Composable:
     return sql.SQL(" WHERE ") + sql.SQL(" AND ").join(conditions) if conditions else sql.SQL("")
 
@@ -266,6 +279,10 @@ def _text_table(lines: bytes, columns: list[str]):
     import pyarrow as pa
     import pyarrow.csv as pcsv
 
+    # Arrow's reader takes a byte order mark at the start for the file's own and drops it: here
+    # it is the first value's.
+    if lines.startswith(_BOM):
+        lines = _BOM + lines
     table = pcsv.read_csv(
         pa.BufferReader(lines),
         read_options=pcsv.ReadOptions(column_names=columns, block_size=max(len(lines), 1024) + 1),
@@ -305,6 +322,9 @@ def _change_value(column: dict):
         return int(value)
     if kind in _DECIMAL_TYPES:
         return Decimal(value)
+    # wal2json writes a bytea's hex without its \x, which as text is another value.
+    if kind == "bytea":
+        return bytes.fromhex(value.removeprefix("\\x"))
     return value
 
 
@@ -318,9 +338,12 @@ class PostgresSource(BaseSource):
     default_namespace = "public"
     cdc_prerequisites = [
         "wal_level = logical on the source server (changing it needs a restart).",
-        "The wal2json output plugin installed on the source server.",
+        "The wal2json output plugin, version 2.6 or later, installed on the source server.",
         "From Postgres 16.15, wal2json listed in output_plugin_libraries.",
         "A source user with the REPLICATION attribute.",
+        "A table that is not partitioned and that no other table inherits from.",
+        "A primary key covered by the table's replica identity.",
+        "No virtual generated column (Postgres 18) among the columns copied.",
     ]
     cloud_database = cloud.POSTGRES
     cloud_needs = {
@@ -513,13 +536,13 @@ class PostgresSource(BaseSource):
         if read is not None and read.cursor_value is not None:
             refused = _not_a_watermark(read.cursor_value, f"{schema_name}.{table}'s {read.cursor_column}")
             self._check_marks(schema_name, table, [(read.cursor_column, read.cursor_value)], refused)
-            self._conn.rollback()
+            kinds = self._kinds(schema_name, table)
             # As _extract_query: NULL never compares past a watermark, and is read again.
             conditions.append(
                 sql.SQL("({col} {op} {mark} OR {col} IS NULL)").format(
                     col=sql.Identifier(read.cursor_column),
                     op=sql.SQL(">=") if read.inclusive else sql.SQL(">"),
-                    mark=sql.Literal(read.cursor_value),
+                    mark=_mark(kinds, read.cursor_column, sql.Literal(read.cursor_value)),
                 )
             )
         rows = sql.SQL("FROM {}.{}").format(sql.Identifier(schema_name), sql.Identifier(table))
@@ -619,25 +642,29 @@ class PostgresSource(BaseSource):
     def highest_cursor(self):
         return self._highest
 
-    def carried_as_text(self, stream: str, columns: list[str]) -> set[str]:
-        schema_name, table = self._locate(stream)
+    def _kinds(self, schema_name: str, table: str) -> dict[str, int]:
+        # Each column's type, a domain's taken back to the type it is over, which is the type
+        # psycopg2 is told a value has.
         try:
             with self._conn.cursor() as cur:
-                # Each column's type, a domain's taken back to the type it is over, which is the
-                # type psycopg2 is told a value has.
                 cur.execute(
                     "WITH RECURSIVE kinds AS ("
                     "SELECT a.attname, a.atttypid AS kind FROM pg_attribute a "
-                    "WHERE a.attrelid = %s::regclass AND a.attnum > 0 AND NOT a.attisdropped "
+                    "JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace "
+                    "WHERE n.nspname = %s AND c.relname = %s AND a.attnum > 0 AND NOT a.attisdropped "
                     "UNION ALL SELECT k.attname, t.typbasetype FROM kinds k JOIN pg_type t ON t.oid = k.kind "
                     "WHERE t.typtype = 'd') "
                     "SELECT k.attname, k.kind FROM kinds k JOIN pg_type t ON t.oid = k.kind WHERE t.typtype <> 'd'",
-                    (sql.SQL("{}.{}").format(sql.Identifier(schema_name), sql.Identifier(table)).as_string(cur),),
+                    (schema_name, table),
                 )
-                kinds = dict(cur.fetchall())
-                return {c for c in columns if c in kinds and _read_as_text(cur, kinds[c])}
+                return dict(cur.fetchall())
         finally:
             self._conn.rollback()
+
+    def carried_as_text(self, stream: str, columns: list[str]) -> set[str]:
+        kinds = self._kinds(*self._locate(stream))
+        with self._conn.cursor() as cur:
+            return {c for c in columns if c in kinds and _read_as_text(cur, kinds[c])}
 
     @classmethod
     def row_cap_problem(cls, read_options: dict) -> str | None:
@@ -659,21 +686,25 @@ class PostgresSource(BaseSource):
         key_list = sql.SQL(", ").join(sql.Identifier(k) for k in keys)
         resume = state.resume
         params: list = []
+        read_from = resume is not None or state.cursor_value is not None
+        kinds = self._kinds(schema_name, table) if read_from else {}
+
+        def marks_of(names: list[str]) -> sql.Composable:
+            return sql.SQL(", ").join(_mark(kinds, n, sql.Placeholder()) for n in names)
+
         if resume is None:
             where = None
             if state.cursor_value is not None:
                 operator = sql.SQL(">=") if state.inclusive else sql.SQL(">")
-                where = sql.SQL("({c} {op} %s OR {c} IS NULL)").format(c=c, op=operator)
+                where = sql.SQL("({c} {op} {mark} OR {c} IS NULL)").format(c=c, op=operator, mark=marks_of([cursor]))
                 params.append(state.cursor_value)
         elif resume["cursor"] is None:
-            where = sql.SQL("({c} IS NULL AND ({keys}) > ({marks}))").format(
-                c=c, keys=key_list, marks=sql.SQL(", ").join(sql.Placeholder() * len(keys))
-            )
+            where = sql.SQL("({c} IS NULL AND ({keys}) > ({marks}))").format(c=c, keys=key_list, marks=marks_of(keys))
             params.extend(resume["key"])
         else:
             columns = sql.SQL(", ").join(sql.Identifier(n) for n in [cursor, *keys])
             where = sql.SQL("(({columns}) > ({marks}) OR {c} IS NULL)").format(
-                columns=columns, c=c, marks=sql.SQL(", ").join(sql.Placeholder() * (1 + len(keys)))
+                columns=columns, c=c, marks=marks_of([cursor, *keys])
             )
             params.extend([resume["cursor"], *resume["key"]])
         order = sql.SQL(", ").join([sql.SQL("{} NULLS LAST").format(c)] + [sql.Identifier(k) for k in keys])
@@ -758,8 +789,10 @@ class PostgresSource(BaseSource):
             operator = sql.SQL(">=") if state.inclusive else sql.SQL(">")
             # NULL never compares past a watermark; re-reading such rows is harmless (writes
             # dedup on the PK) and is the only way they ever get synced.
-            query = query + sql.SQL(" WHERE ({col} {op} %s OR {col} IS NULL)").format(
-                col=sql.Identifier(state.cursor_column), op=operator
+            query = query + sql.SQL(" WHERE ({col} {op} {mark} OR {col} IS NULL)").format(
+                col=sql.Identifier(state.cursor_column),
+                op=operator,
+                mark=_mark(self._kinds(schema_name, table), state.cursor_column, sql.Placeholder()),
             )
             params.append(state.cursor_value)
             refused = _not_a_watermark(state.cursor_value, f"{schema_name}.{table}'s {state.cursor_column}")
@@ -784,21 +817,33 @@ class PostgresSource(BaseSource):
         # Before the slot's position is read: a reader still holding the slot can confirm past
         # the checkpoint as it lets go, and the snapshot decision below must see that.
         self._wait_for_slot(slot)
+        # As _CHANGE_TEXT: a bytea inside a composite is text to the snapshot too, and a row's key
+        # must be the same text from either. Committed: a SET rolls back with its transaction.
+        with self._conn.cursor() as cur:
+            cur.execute("SET bytea_output = 'hex'")
+        self._conn.commit()
         with self._conn.cursor() as cur:
             cur.execute(
-                "SELECT (confirmed_flush_lsn - '0/0'::pg_lsn)::bigint FROM pg_replication_slots WHERE slot_name = %s",
+                "SELECT (pg_current_wal_lsn() - '0/0'::pg_lsn)::bigint, s.slot_name IS NOT NULL, "
+                "(s.confirmed_flush_lsn - '0/0'::pg_lsn)::bigint "
+                "FROM (SELECT 1) one LEFT JOIN pg_replication_slots s ON s.slot_name = %s",
                 (slot,),
             )
-            row = cur.fetchone()
+            log_end, slot_exists, confirmed = cur.fetchone()
         self._conn.rollback()
-        slot_exists = row is not None
-        confirmed = row[0] if row else None
 
         repl = psycopg2.connect(connection_factory=LogicalReplicationConnection, **self._connect_kwargs())
         # A second connection to the checked address is not thereby to the checked server.
         check_server(repl, self._endpoint, replication=True)
         try:
             rcur = repl.cursor()
+            for setting in _CHANGE_TEXT:
+                rcur.execute(setting)
+            # A position past the end of the server's log is another server's (the database was
+            # moved or restored). A slot told it delivers nothing until the log grows past it.
+            if confirmed is not None and confirmed > log_end:
+                rcur.drop_replication_slot(slot)
+                slot_exists, confirmed = False, None
             if not slot_exists:
                 rcur.create_replication_slot(slot, slot_type=REPLICATION_LOGICAL, output_plugin="wal2json")
             # Bootstrap: no prior checkpoint => snapshot the pre-existing rows (op=INSERT)
@@ -809,11 +854,18 @@ class PostgresSource(BaseSource):
             # Snapshot whenever the slot can't replay from the checkpoint, not only on the
             # first run: a missing slot (failover, a manual drop, Ferryman's own cleanup after
             # the pipeline left CDC) is recreated at "now", and a slot confirmed past the
-            # checkpoint has discarded what lies between. Streaming alone would silently skip
-            # that gap; extracted_full_snapshot() lets the destination drop keys deleted in it.
+            # checkpoint has discarded what lies between, and a checkpoint past the end of the
+            # log is another server's. Streaming alone would silently skip that gap;
+            # extracted_full_snapshot() lets the destination drop keys deleted in it.
             self._full_snapshot = (
-                prior_lsn is None or not slot_exists or (confirmed is not None and confirmed > prior_lsn)
+                prior_lsn is None
+                or not slot_exists
+                or prior_lsn > log_end
+                or (confirmed is not None and confirmed > prior_lsn)
             )
+            # A checkpoint the slot can't replay from says nothing of this log: the stream begins
+            # where the slot does, and that checkpoint is never confirmed or saved again.
+            resume_lsn = 0 if self._full_snapshot else cast(int, prior_lsn)
             if self._full_snapshot:
                 yield from self._snapshot(stream)
             # Non-transactional, so it is decoded where it sits in the WAL rather than at a
@@ -829,7 +881,7 @@ class PostgresSource(BaseSource):
             rcur.start_replication(
                 slot_name=slot,
                 decode=True,
-                start_lsn=prior_lsn or 0,
+                start_lsn=resume_lsn,
                 options={
                     "format-version": "2",
                     "add-tables": f"{_wal2json_name(schema_name)}.{_wal2json_name(table)}",
@@ -837,14 +889,14 @@ class PostgresSource(BaseSource):
                 },
             )
             # Confirm everything through the last applied LSN AFTER the stream is
-            # started, so the slot's confirmed_flush advances and WAL ≤ prior_lsn is
+            # started, so the slot's confirmed_flush advances and WAL ≤ resume_lsn is
             # released. (Sent before start_replication it silently does nothing.)
-            if prior_lsn is not None:
-                rcur.send_feedback(flush_lsn=prior_lsn, force=True)
+            if resume_lsn:
+                rcur.send_feedback(flush_lsn=resume_lsn, force=True)
             # Changes arrive in commit order, so any position received (a message's
             # data_start, or a keepalive's wal_end) is a safe resume point: every transaction
             # committing before it has already been delivered. Only those are checkpointed.
-            reached = max(prior_lsn or 0, confirmed or 0)
+            reached = max(resume_lsn, confirmed or 0)
             deadline = time.monotonic() + _CDC_DRAIN_TIMEOUT
             while time.monotonic() < deadline:
                 msg = rcur.read_message()
@@ -995,7 +1047,25 @@ class PostgresSource(BaseSource):
                 "(SELECT rolreplication OR rolsuper FROM pg_roles WHERE rolname = current_user)"
             )
             wal_level, plugins, can_replicate = cur.fetchone()
+            schema_name, table = self._locate(stream)
+            cur.execute(
+                "SELECT c.oid, c.relkind = 'p', EXISTS (SELECT 1 FROM pg_inherits i WHERE i.inhparent = c.oid) "
+                "FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+                "WHERE n.nspname = %s AND c.relname = %s",
+                (schema_name, table),
+            )
+            oid, partitioned, has_children = cur.fetchone() or (None, False, False)
+            virtual = []
+            if self._conn.server_version >= 180000:
+                cur.execute(
+                    "SELECT attname FROM pg_attribute WHERE attrelid = %s AND attnum > 0 AND NOT attisdropped "
+                    "AND attgenerated = 'v' ORDER BY attnum",
+                    (oid,),
+                )
+                virtual = [name for (name,) in cur.fetchall()]
         self._conn.rollback()
+        if self.copied_columns is not None:
+            virtual = [c for c in virtual if c in self.copied_columns]
         problems = []
         if wal_level != "logical":
             problems.append(
@@ -1007,6 +1077,18 @@ class PostgresSource(BaseSource):
             )
         if not can_replicate:
             problems.append("the source user needs the REPLICATION attribute for CDC")
+        if partitioned or has_children:
+            # The log names the table that holds the row, so none of its changes name this one.
+            parts = "partitions" if partitioned else "the tables that inherit from it"
+            problems.append(
+                f"{stream} keeps rows in {parts}, whose changes the log records under their own names; "
+                "read it with FULL_LOAD or INCREMENTAL, or give each of those tables a CDC pipeline"
+            )
+        if virtual:
+            problems.append(
+                f"the log doesn't hold the values of virtual generated columns ({', '.join(virtual)}); leave them "
+                "out of the columns the pipeline copies, or make them STORED"
+            )
         return problems
 
     def replica_identity_columns(self, stream: str) -> set[str] | None:
@@ -1032,13 +1114,15 @@ class PostgresSource(BaseSource):
                 )
                 columns = {name for (name,) in cur.fetchall()}
             else:
-                # 'd' (default) is the primary key, empty without one; 'i' is the index
-                # chosen with REPLICA IDENTITY USING INDEX.
+                # 'd' (default) is the primary key, empty without one or with a deferrable one,
+                # which the server never logs; 'i' is the index chosen with REPLICA IDENTITY
+                # USING INDEX. Either logs its key columns only, never its INCLUDE columns.
                 index = "i.indisprimary" if identity == "d" else "i.indisreplident"
                 cur.execute(
                     "SELECT a.attname FROM pg_index i "
-                    "JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey) "
-                    f"WHERE i.indrelid = %s AND {index}",
+                    "CROSS JOIN LATERAL unnest(i.indkey::int2[]) WITH ORDINALITY AS k(attnum, ord) "
+                    "JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum "
+                    f"WHERE i.indrelid = %s AND {index} AND i.indimmediate AND k.ord <= i.indnkeyatts",
                     (oid,),
                 )
                 columns = {name for (name,) in cur.fetchall()}

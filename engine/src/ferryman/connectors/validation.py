@@ -480,8 +480,9 @@ def validate_source_primary_key(pipeline, source: BaseSource, schema: SourceSche
             raise PipelineConfigError(
                 f"CDC primary_key_columns {pk} are not covered by the replica identity of "
                 f"{pipeline.stream} ({sorted(identity) or 'none'}), so deletes could not be "
-                f"applied. Set REPLICA IDENTITY FULL (or USING INDEX on a unique index over "
-                f"{pk}), or use the table's replica-identity key as primary_key_columns."
+                f"applied. A deferrable key and an index's INCLUDE columns are not part of it. Set "
+                f"REPLICA IDENTITY FULL (or USING INDEX on a unique index over {pk}), or use the "
+                f"table's replica-identity key as primary_key_columns."
             )
     # Change tracking reports a deleted row by the table's primary key alone. A table without one
     # can't be tracked at all, which its prerequisites say.

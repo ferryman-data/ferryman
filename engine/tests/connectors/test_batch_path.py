@@ -657,6 +657,9 @@ _CURSORS = {
     "integer": ["-5", "0", "7", "2147483647"],
     "bigint": ["1", "2", "9007199254740993", "9223372036854775807"],
     "numeric(20,4)": ["1.5000", "2.2500", "1234567890123456.7891", "1234567890123456.7892"],
+    # Neither 0.7 nor 1.1 is a real: compared as a double, one was past its own row, the other short of it.
+    "real": ["0.3", "0.5", "0.7", "1.1"],
+    "double precision": ["0.3", "0.5", "0.7", "1.1"],
     "uuid": [f"'0000000{n}-9c0b-4ef8-bb6d-6bb9bd380a11'" for n in (1, 2, 3, 4)],
     "text": ["'a'", "'b'", "'c'", "'d'"],
 }
@@ -963,6 +966,13 @@ def test_copy_text_is_read_as_the_values_it_stands_for():
         "a": [None, "\\N", "NULL"],
         "b": ["a\tb", "", "back\\slash\nline\\n"],
     }
+
+
+def test_a_byte_order_mark_that_starts_a_batch_is_kept():
+    # Arrow's reader takes it for a file's own and dropped it from the first value.
+    lines = "\ufeffa\t1\n\ufeffb\t2\n".encode()
+    assert _text_table(lines, ["a", "b"]).to_pydict() == {"a": ["\ufeffa", "\ufeffb"], "b": ["1", "2"]}
+    assert _text_table("\ufeff\n".encode(), ["a"]).to_pydict() == {"a": ["\ufeff"]}
 
 
 def test_a_value_the_staging_column_refuses_is_named_by_column(pg_config):
