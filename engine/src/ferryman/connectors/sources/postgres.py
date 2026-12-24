@@ -793,13 +793,13 @@ class PostgresSource(BaseSource):
         self._wait_for_slot(slot)
         with self._conn.cursor() as cur:
             cur.execute(
-                "SELECT (confirmed_flush_lsn - '0/0'::pg_lsn)::bigint FROM pg_replication_slots WHERE slot_name = %s",
+                "SELECT (pg_current_wal_lsn() - '0/0'::pg_lsn)::bigint, s.slot_name IS NOT NULL, "
+                "(s.confirmed_flush_lsn - '0/0'::pg_lsn)::bigint "
+                "FROM (SELECT 1) one LEFT JOIN pg_replication_slots s ON s.slot_name = %s",
                 (slot,),
             )
-            row = cur.fetchone()
+            log_end, slot_exists, confirmed = cur.fetchone()
         self._conn.rollback()
-        slot_exists = row is not None
-        confirmed = row[0] if row else None
 
         repl = psycopg2.connect(connection_factory=LogicalReplicationConnection, **self._connect_kwargs())
         # A second connection to the checked address is not thereby to the checked server.
@@ -808,6 +808,11 @@ class PostgresSource(BaseSource):
             rcur = repl.cursor()
             for setting in _CHANGE_TEXT:
                 rcur.execute(setting)
+            # A position past the end of the server's log is another server's (the database was
+            # moved or restored). A slot told it delivers nothing until the log grows past it.
+            if confirmed is not None and confirmed > log_end:
+                rcur.drop_replication_slot(slot)
+                slot_exists, confirmed = False, None
             if not slot_exists:
                 rcur.create_replication_slot(slot, slot_type=REPLICATION_LOGICAL, output_plugin="wal2json")
             # Bootstrap: no prior checkpoint => snapshot the pre-existing rows (op=INSERT)
@@ -818,11 +823,18 @@ class PostgresSource(BaseSource):
             # Snapshot whenever the slot can't replay from the checkpoint, not only on the
             # first run: a missing slot (failover, a manual drop, Ferryman's own cleanup after
             # the pipeline left CDC) is recreated at "now", and a slot confirmed past the
-            # checkpoint has discarded what lies between. Streaming alone would silently skip
-            # that gap; extracted_full_snapshot() lets the destination drop keys deleted in it.
+            # checkpoint has discarded what lies between, and a checkpoint past the end of the
+            # log is another server's. Streaming alone would silently skip that gap;
+            # extracted_full_snapshot() lets the destination drop keys deleted in it.
             self._full_snapshot = (
-                prior_lsn is None or not slot_exists or (confirmed is not None and confirmed > prior_lsn)
+                prior_lsn is None
+                or not slot_exists
+                or prior_lsn > log_end
+                or (confirmed is not None and confirmed > prior_lsn)
             )
+            # A checkpoint the slot can't replay from says nothing of this log: the stream begins
+            # where the slot does, and that checkpoint is never confirmed or saved again.
+            resume_lsn = 0 if self._full_snapshot else cast(int, prior_lsn)
             if self._full_snapshot:
                 yield from self._snapshot(stream)
             # Non-transactional, so it is decoded where it sits in the WAL rather than at a
@@ -838,7 +850,7 @@ class PostgresSource(BaseSource):
             rcur.start_replication(
                 slot_name=slot,
                 decode=True,
-                start_lsn=prior_lsn or 0,
+                start_lsn=resume_lsn,
                 options={
                     "format-version": "2",
                     "add-tables": f"{_wal2json_name(schema_name)}.{_wal2json_name(table)}",
@@ -846,14 +858,14 @@ class PostgresSource(BaseSource):
                 },
             )
             # Confirm everything through the last applied LSN AFTER the stream is
-            # started, so the slot's confirmed_flush advances and WAL ≤ prior_lsn is
+            # started, so the slot's confirmed_flush advances and WAL ≤ resume_lsn is
             # released. (Sent before start_replication it silently does nothing.)
-            if prior_lsn is not None:
-                rcur.send_feedback(flush_lsn=prior_lsn, force=True)
+            if resume_lsn:
+                rcur.send_feedback(flush_lsn=resume_lsn, force=True)
             # Changes arrive in commit order, so any position received (a message's
             # data_start, or a keepalive's wal_end) is a safe resume point: every transaction
             # committing before it has already been delivered. Only those are checkpointed.
-            reached = max(prior_lsn or 0, confirmed or 0)
+            reached = max(resume_lsn, confirmed or 0)
             deadline = time.monotonic() + _CDC_DRAIN_TIMEOUT
             while time.monotonic() < deadline:
                 msg = rcur.read_message()

@@ -119,7 +119,7 @@ def test_cdc_passes_add_tables_to_wal2json(monkeypatch):
 
     normal = MagicMock()
     ncur = normal.cursor.return_value.__enter__.return_value
-    ncur.fetchone.side_effect = [(False,), (1,)]  # the slot is free, and exists
+    ncur.fetchone.side_effect = [(False,), (99999, True, 1)]  # the slot is free, and exists
     src._conn = normal
 
     nonce = MagicMock(hex="n")
@@ -158,7 +158,7 @@ def _mocked_drain(monkeypatch, active, start_error=None):
             asked.append("active")
             return (active[min(asked.count("active"), len(active)) - 1],)
         asked.append("position")
-        return (1,)
+        return (99999, True, 1)
 
     ncur.fetchone.side_effect = fetchone
     src._conn = normal
@@ -500,3 +500,58 @@ def test_a_change_s_text_ignores_the_database_s_own_styles(cdc_pg_config):
 
 
 _STYLES = ("DateStyle", "IntervalStyle", "bytea_output")
+
+
+def _drained_after(config, cp):
+    _exec(config, "INSERT INTO public.users VALUES (2, 'later')")
+    records, _, full = _drain_full(config, {"slot": SLOT, "lsn": cp["lsn"]})
+    return [r.data["id"] for r in records], full
+
+
+def test_a_checkpoint_from_another_server_never_moves_this_one_s_slot(cdc_pg_config):
+    # A pipeline whose database moved to a new server kept the old one's higher position: the
+    # stream began there, the slot was told it, and no change was ever delivered again.
+    _exec(
+        cdc_pg_config,
+        "CREATE TABLE public.users (id int PRIMARY KEY, name text)",
+        "INSERT INTO public.users VALUES (1, 'a')",
+    )
+    elsewhere = _current_lsn(cdc_pg_config) + (1 << 40)
+    records, cp, full = _drain_full(cdc_pg_config, {"slot": SLOT, "lsn": elsewhere})
+
+    assert full is True
+    assert [r.data["id"] for r in records] == [1]
+    assert cp["lsn"] <= _current_lsn(cdc_pg_config)
+    assert _drained_after(cdc_pg_config, cp) == ([2], False)
+
+
+def test_a_checkpoint_past_the_log_s_end_is_a_snapshot_though_the_slot_exists(cdc_pg_config):
+    _exec(cdc_pg_config, "CREATE TABLE public.users (id int PRIMARY KEY, name text)")
+    _drain(cdc_pg_config, {"slot": SLOT})
+    _exec(cdc_pg_config, "INSERT INTO public.users VALUES (1, 'a')")
+    elsewhere = _current_lsn(cdc_pg_config) + (1 << 40)
+    records, cp, full = _drain_full(cdc_pg_config, {"slot": SLOT, "lsn": elsewhere})
+
+    assert full is True
+    assert {r.data["id"] for r in records} == {1}
+    assert cp["lsn"] <= _current_lsn(cdc_pg_config)
+    assert _drained_after(cdc_pg_config, cp) == ([2], False)
+
+
+def test_a_slot_told_another_server_s_position_is_made_again(cdc_pg_config):
+    # What such a run left behind: a slot confirmed past the end of the log.
+    _exec(
+        cdc_pg_config,
+        "CREATE TABLE public.users (id int PRIMARY KEY, name text)",
+        "INSERT INTO public.users VALUES (1, 'a')",
+    )
+    elsewhere = _current_lsn(cdc_pg_config) + (1 << 40)
+    holder, cur, _ = _hold_new_slot(cdc_pg_config, SLOT)
+    cur.send_feedback(flush_lsn=elsewhere, force=True)
+    holder.close()
+    records, cp, full = _drain_full(cdc_pg_config, {"slot": SLOT, "lsn": elsewhere})
+
+    assert full is True
+    assert [r.data["id"] for r in records] == [1]
+    assert _lsn_to_int(_confirmed_flush(cdc_pg_config, SLOT)) <= _current_lsn(cdc_pg_config)
+    assert _drained_after(cdc_pg_config, cp) == ([2], False)
