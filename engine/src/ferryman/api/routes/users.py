@@ -55,6 +55,6 @@ def delete_user(
     user_id: uuid.UUID, actor: Principal = Depends(require("users:delete")), db: Session = Depends(get_session)
 ):
     before = svc.get_user(db, actor.tenant_id, user_id)
-    svc.delete_user(db, actor.tenant_id, user_id, user_of(actor))
+    svc.delete_user(db, user_of(actor), user_id)
     audit.record(db, actor, "user.delete", "user", user_id, before["email"])
     return Response(status_code=204)
