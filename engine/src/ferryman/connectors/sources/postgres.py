@@ -29,6 +29,7 @@ from ferryman.connectors.base import (
     Read,
     ServerText,
     SourceSchema,
+    can_be_a_watermark,
 )
 from ferryman.connectors.endpoints import CONNECT_TIMEOUT_SECONDS, Endpoint, check_endpoint
 from ferryman.connectors.json_values import _kind
@@ -225,12 +226,6 @@ def _mark(kinds: dict[str, int], column: str, value: sql.Composable) -> sql.Comp
 
 def _where(conditions: list[sql.Composable]) -> sql.Composable:
     return sql.SQL(" WHERE ") + sql.SQL(" AND ").join(conditions) if conditions else sql.SQL("")
-
-
-def _can_be_a_watermark(value) -> bool:
-    if isinstance(value, ServerText):
-        return False
-    return not (isinstance(value, (float, Decimal)) and value != value)
 
 
 def _read_as_a_list(cur, kind: int) -> bool:
@@ -616,9 +611,9 @@ class PostgresSource(BaseSource):
 
     def _highest_cursor(self, column: str, rows: sql.Composable, conditions: list[sql.Composable]):
         # The highest cursor value among the rows a read by batches hands over, as a record
-        # would carry it, by the column's own order. Never a value that can't be a watermark: a
-        # ServerText (an infinite time), which would be past every later value, nor a NaN, which
-        # a column orders past every number.
+        # would carry it, by the column's own order. Never a value that can't be a watermark: an
+        # infinite time or number, which would be past every later value, nor a NaN, which a
+        # column orders past every number.
         name = sql.Identifier(column)
         query = sql.SQL("SELECT {c} {rows}{where} ORDER BY {c} DESC").format(
             c=name, rows=rows, where=_where([*conditions, sql.SQL("{} IS NOT NULL").format(name)])
@@ -628,14 +623,14 @@ class PostgresSource(BaseSource):
             row = cur.fetchone()
         if row is None:
             return None
-        if _can_be_a_watermark(row[0]):
+        if can_be_a_watermark(row[0]):
             return row[0]
         # Rare: the highest is such a value. The next ones, in order, until one that can.
         with self._conn.cursor(name="dr_highest") as cur:
             cur.itersize = _EXTRACT_ITERSIZE
             cur.execute(query)
             for (value,) in cur:
-                if _can_be_a_watermark(value):
+                if can_be_a_watermark(value):
                     return value
         return None
 

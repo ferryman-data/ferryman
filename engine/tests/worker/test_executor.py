@@ -1081,6 +1081,22 @@ def test_incremental_server_text_never_becomes_the_watermark(session, tenant, or
     assert run.checkpoint_data["cursor_value"] == expected
 
 
+@pytest.mark.parametrize("kind", [float, Decimal])
+@pytest.mark.parametrize("odd", ["nan", "inf", "-inf"])
+@pytest.mark.parametrize("first", [True, False])
+def test_a_nan_or_an_infinite_number_never_becomes_the_watermark(session, tenant, kind, odd, first):
+    # As a float each was written as JSON no Postgres takes, so the run failed at its last commit
+    # and on every retry; an infinite one would be past every later value.
+    pipeline, run, sc, dc = _make_incremental_pipeline(session, tenant)
+    recs = [_ts_rec(1, "a", kind(odd)), _ts_rec(2, "b", kind("2.5")), _ts_rec(3, "c", kind("1.5"))]
+    recs = recs if first else [*recs[1:], recs[0]]
+    registry, _, _ = _inc_registry(recs, WriteResult(3, 0))
+    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0").execute(run.id)
+    session.refresh(run)
+    assert run.status == RunStatus.SUCCEEDED, run.error_message
+    assert run.checkpoint_data["cursor_value"] == (2.5 if kind is float else "2.5")
+
+
 def test_incremental_unserializable_cursor_is_a_config_error_before_merge(session, tenant):
     # psycopg2 returns bytea as memoryview, which can't be stored as a watermark.
     pipeline, run, sc, dc = _make_incremental_pipeline(session, tenant)
@@ -3014,6 +3030,41 @@ def test_a_failing_cleanup_keeps_the_columns_no_longer_in_the_source(session, te
     session.refresh(pipeline)
     assert run.status == RunStatus.SUCCEEDED, run.error_message
     assert pipeline.columns_not_in_source == ["legacy"]
+
+
+def test_no_cleanup_runs_while_the_pipelines_row_is_written(session, tenant):
+    # A cleanup waits on the customer's databases; an edit, a pause or a cancel waited on the
+    # pipeline's row for as long.
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    seen = []
+
+    def spy(conn, cursor, statement, *_):
+        if statement.startswith("UPDATE pipelines"):
+            seen.append("write")
+
+    fake_dst = fake_destination(written=WriteResult(records_written=1, records_skipped=0))
+    fake_dst.prepare_staging_table.return_value = SchemaChanges(not_in_source=["legacy"])
+    fake_dst.cleanup_stale_staging_tables.side_effect = lambda _: seen.append("cleanup")
+    fake_src = _make_fake_source()
+    fake_src.drop_slots.side_effect = lambda _: seen.append("cleanup")
+    sa.event.listen(session.get_bind(), "before_cursor_execute", spy)
+    try:
+        RunExecutor(session=session, registry=fake_registry(fake_src, fake_dst), worker_id="w").execute(run.id)
+    finally:
+        sa.event.remove(session.get_bind(), "before_cursor_execute", spy)
+
+    assert seen[:3] == ["cleanup", "cleanup", "write"]
+
+
+def test_a_failure_whose_message_holds_a_nul_is_recorded(session, tenant):
+    # The driver refuses it with a ValueError, which left the run active until the sweep.
+    pipeline, run, sc, dc = _make_full_pipeline(session, tenant)
+    fake_src = _make_fake_source()
+    fake_src.connect.side_effect = RuntimeError("bad \x00 byte")
+    RunExecutor(session=session, registry=fake_registry(fake_src), worker_id="w").execute(run.id)
+    session.refresh(run)
+    assert run.status == RunStatus.FAILED
+    assert "bad \ufffd byte" in run.error_message and "\x00" not in run.error_message
 
 
 def test_a_full_read_drops_the_watermark_or_the_cdc_position():

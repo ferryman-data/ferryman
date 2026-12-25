@@ -1663,6 +1663,33 @@ def test_a_capped_backfill_runs_in_chunks_until_it_reaches_the_end_end_to_end(pg
     assert _ids(pg_config, "dst") == _ids(pg_config, "src")
 
 
+def test_a_capped_read_passes_infinities_and_nan_end_to_end(pg_config, session, tenant):
+    src = psycopg2.connect(**pg_config)
+    src.autocommit = True
+    with src.cursor() as cur:
+        cur.execute("CREATE SCHEMA src; CREATE SCHEMA dst")
+        cur.execute("CREATE TABLE src.items (id int PRIMARY KEY, name text, c double precision)")
+        cur.execute(
+            "INSERT INTO src.items VALUES (1, 'a', '-Infinity'), (2, 'b', 1.5), (3, 'c', 'Infinity'), "
+            "(4, 'd', 'Infinity'), (5, 'e', 'NaN'), (6, 'f', 'NaN'), (7, 'g', NULL)"
+        )
+    run = _pipeline(session, tenant, pg_config, ReadStrategy.INCREMENTAL, "capped-nan", stream="items")
+    pipeline = session.scalars(sa.select(Pipeline).where(Pipeline.name == "capped-nan")).one()
+    pipeline.read_config = {"cursor_column": "c"}
+    pipeline.max_rows_per_run = 1
+    session.commit()
+
+    stops = [run().checkpoint_data.get("resume") for _ in range(8)]
+    assert [stop and stop["cursor"] for stop in stops] == [
+        *("-inf", 1.5, "inf", "inf", "nan", "nan", None),
+        None,
+    ]
+    assert stops[-1] is None
+    src.close()
+    assert _ids(pg_config, "dst") == _ids(pg_config, "src")
+    assert run().checkpoint_data["cursor_value"] == 1.5
+
+
 def test_removing_the_cap_inside_a_tie_skips_no_row_under_append_end_to_end(pg_config, session, tenant):
     src = psycopg2.connect(**pg_config)
     src.autocommit = True

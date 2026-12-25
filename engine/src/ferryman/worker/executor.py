@@ -1,6 +1,7 @@
 import dataclasses
 import json
 import logging
+import math
 import time as time_module
 import traceback
 import uuid
@@ -17,7 +18,7 @@ from sqlalchemy.orm import Session
 from ferryman import data_loss
 from ferryman.alerts import record_run_finished
 from ferryman.checkpoints import latest_checkpoint
-from ferryman.connectors.base import ChangeRead, IncrementalRead, Read, SchemaChanges, ServerText, WriteResult
+from ferryman.connectors.base import ChangeRead, IncrementalRead, Read, SchemaChanges, WriteResult, can_be_a_watermark
 from ferryman.connectors.registry import ConnectorRegistry
 from ferryman.connectors.validation import (
     accepted_key,
@@ -122,6 +123,10 @@ def _serialize_cursor(value: object) -> object:
     if isinstance(value, (date, time)):
         return value.isoformat()
     if isinstance(value, (Decimal, uuid.UUID)):
+        return str(value)
+    if isinstance(value, float) and not math.isfinite(value):
+        # Where a capped read stopped, never a watermark: JSON has no NaN or infinity, and
+        # Postgres refuses the ones Python writes.
         return str(value)
     if isinstance(value, bytes):
         # Postgres's bytea hex literal; a source with binary cursors converts it back.
@@ -709,14 +714,9 @@ class RunExecutor:
             self._stop_if_shutting_down()
             if cursor_column is not None:
                 value = raw_record.data.get(cursor_column)
-                # ServerText (e.g. an infinite timestamp) would freeze the watermark past
-                # every later row; it compares past any finite one, so the row is simply
-                # re-read each run.
-                if (
-                    value is not None
-                    and not isinstance(value, ServerText)
-                    and (max_cursor is None or value > max_cursor)
-                ):
+                # An infinity would freeze the watermark past every later row, and a NaN would
+                # leave it on whatever came first; a row with one is simply re-read each run.
+                if value is not None and can_be_a_watermark(value) and (max_cursor is None or value > max_cursor):
                     max_cursor = value
             if seen is not None:
                 seen.add(raw_record.data)

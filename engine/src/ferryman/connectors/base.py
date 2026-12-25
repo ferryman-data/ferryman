@@ -1,8 +1,10 @@
+import math
 import re
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Collection, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timezone
+from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
 from ferryman.enums import DataLossKind, DeleteStrategy, DiscoveryMode, TypeChangePolicy, WriteMode
@@ -26,6 +28,14 @@ class ServerText(str):
     # months), carried as the source's own text. Destinations write it verbatim, and it never
     # becomes an incremental watermark: "infinity" would compare past every later value.
     pass
+
+
+def can_be_a_watermark(value) -> bool:
+    # Not a value past every later one (an infinity, as text or as a number) nor one no number
+    # compares with (NaN): the rows that hold one are read again each run instead.
+    if isinstance(value, ServerText):
+        return False
+    return not isinstance(value, (float, Decimal)) or math.isfinite(value)
 
 
 class ExactDatetime(datetime):

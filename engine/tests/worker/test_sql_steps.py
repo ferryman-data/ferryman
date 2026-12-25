@@ -222,6 +222,18 @@ def test_any_other_error_is_a_failure(session, tenant, dest_config):
     destination.run_sql.assert_not_called()
 
 
+def test_an_error_holding_a_nul_is_recorded_without_it(session, tenant, dest_config):
+    run = _queued(session, tenant, dest_config)
+    destination = _destination()
+    destination.run_sql.side_effect = RuntimeError("bad \x00 byte")
+
+    with patch("ferryman.worker.sql_steps.log"):
+        _run_claimed(session, destination)
+
+    session.refresh(run)
+    assert (run.status, run.error_message) == (RunStatus.FAILED, "RuntimeError: bad \ufffd byte")
+
+
 def test_a_destination_with_no_engine_is_refused_before_it_connects(session, tenant, dest_config):
     run = _queued(session, tenant, dest_config)
     destination = _destination(runs_sql=False)
