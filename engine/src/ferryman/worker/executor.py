@@ -516,6 +516,16 @@ class RunExecutor:
             # and the merge fills it. Nothing has been read yet.
             work.read = _full_read(pipeline, work.read)
             source.discovery_position = None
+        # Before anything here writes to the pipeline's row: a cleanup waits on the customer's
+        # databases, and an edit, a pause or a cancel would wait on that row meanwhile.
+        self._housekeep(
+            "stale staging tables",
+            lambda: destination.cleanup_stale_staging_tables(self._get_active_pipeline_ids()),
+        )
+        self._housekeep(
+            "stale replication slots",
+            lambda: source.drop_slots(unused_slots(self._session)),
+        )
         # And what it found against the table as it is: a key column kept narrower. The run stops
         # on it below, once what preparing changed is recorded with its RUNNING status.
         found = data_loss.found(destination, copied.columns, pipeline.primary_key_columns, prepared.data_loss)
@@ -532,14 +542,6 @@ class RunExecutor:
         # page: committed the same way.
         if set(prepared.not_written) != set(pipeline.columns_not_written or []):
             self._set_pipeline(pipeline, columns_not_written=sorted(prepared.not_written) or None)
-        self._housekeep(
-            "stale staging tables",
-            lambda: destination.cleanup_stale_staging_tables(self._get_active_pipeline_ids()),
-        )
-        self._housekeep(
-            "stale replication slots",
-            lambda: source.drop_slots(unused_slots(self._session)),
-        )
 
         started_at = datetime.now(timezone.utc)
         if schema_changes:
@@ -945,8 +947,8 @@ class RunExecutor:
 
     def _housekeep(self, what: str, cleanup) -> None:
         # Cleanup of leftovers, this run's or other pipelines'; its failure (a table another
-        # role owns, a lock timeout) is not this run's failure. A savepoint, so the run's pending
-        # writes (columns_not_in_source) survive it.
+        # role owns, a lock timeout) is not this run's failure. A savepoint, so a read of the
+        # control plane that fails in it leaves the session usable.
         try:
             with self._session.begin_nested():
                 cleanup()
