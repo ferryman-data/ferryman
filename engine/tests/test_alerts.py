@@ -829,7 +829,7 @@ def test_a_429_brings_its_retry_after(mocker):
     assert (exc.value.retry, exc.value.retry_after) == (True, 120)
 
 
-def _pending_for(session, tenant, channel, pipeline_id, event, created_at):
+def _pending_for(session, tenant, channel, pipeline_id, event, created_at, job_id=None):
     d = AlertDelivery(
         tenant_id=tenant.id,
         channel_id=channel.id,
@@ -837,7 +837,7 @@ def _pending_for(session, tenant, channel, pipeline_id, event, created_at):
         pipeline_id=pipeline_id,
         pipeline_name="orders",
         event=event,
-        payload={"event": event, "text": event, "pipeline": None},
+        payload={"event": event, "text": event, "pipeline": None, **({"job": {"id": job_id}} if job_id else {})},
         status="pending",
         attempts=0,
         next_attempt_at=datetime.now(timezone.utc) - timedelta(seconds=1),
@@ -848,24 +848,31 @@ def _pending_for(session, tenant, channel, pipeline_id, event, created_at):
     return d.id
 
 
-def test_a_recovery_waits_for_the_failure_still_in_its_backoff(session, tenant):
+@pytest.mark.parametrize("of_a_job", [False, True])
+def test_a_recovery_waits_for_the_failure_still_in_its_backoff(session, tenant, of_a_job):
+    # A job's alerts name no pipeline, only the job in their payload.
     c = _channel(session, tenant)
-    p = uuid.uuid4()
-    failed = _pending_for(session, tenant, c, p, RUN_FAILED, NOW - timedelta(minutes=2))
+    p, job_id = (None, "a-job") if of_a_job else (uuid.uuid4(), None)
+    failed = _pending_for(session, tenant, c, p, RUN_FAILED, NOW - timedelta(minutes=2), job_id)
     session.execute(
         sa.update(AlertDelivery)
         .where(AlertDelivery.id == failed)
         .values(attempts=1, next_attempt_at=datetime.now(timezone.utc) + timedelta(minutes=5))
     )
     session.commit()
-    recovered = _pending_for(session, tenant, c, p, RECOVERED, NOW - timedelta(minutes=1))
-    elsewhere = _pending_for(session, tenant, c, uuid.uuid4(), RUN_FAILED, NOW - timedelta(minutes=1))
+    recovered = _pending_for(session, tenant, c, p, RECOVERED, NOW - timedelta(minutes=1), job_id)
+    elsewhere = _pending_for(
+        session, tenant, c, None if of_a_job else uuid.uuid4(), RUN_FAILED, NOW, "another" if of_a_job else None
+    )
+    # One about neither (an API key) waits behind nothing.
+    neither = _pending_for(session, tenant, c, None, "api_key_expiring", NOW)
     send = MagicMock()
 
     _deliver(session, send)
 
     assert session.get(AlertDelivery, recovered).status == "pending"
     assert session.get(AlertDelivery, elsewhere).status == "sent"
+    assert session.get(AlertDelivery, neither).status == "sent"
 
     session.execute(
         sa.update(AlertDelivery)
@@ -881,6 +888,32 @@ def test_a_recovery_waits_for_the_failure_still_in_its_backoff(session, tenant):
     _deliver(session, send)
     session.expire_all()
     assert session.get(AlertDelivery, recovered).status == "sent"
+
+
+def test_a_lease_lasts_from_when_it_is_taken_however_long_the_sends_before_it_took(session, tenant, monkeypatch):
+    # Counted from the pass's start, the last of a slow pass was leased for a time already past,
+    # and a second scheduler sent it too.
+    c = _channel(session, tenant)
+    for minutes in (3, 2):
+        _pending_for(session, tenant, c, uuid.uuid4(), RUN_FAILED, NOW - timedelta(minutes=minutes))
+    clock = [datetime.now(timezone.utc)]
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return clock[0]
+
+    monkeypatch.setattr(alerts, "datetime", Clock)
+    leases = []
+
+    def send(url, body):
+        current = sa.select(sa.func.max(AlertDelivery.next_attempt_at)).where(AlertDelivery.status == "pending")
+        leases.append((aware(session.scalar(current)) - clock[0]).total_seconds())
+        clock[0] += timedelta(seconds=alerts.LEASE_SECONDS + 30)
+
+    _deliver(session, send)
+
+    assert leases == [alerts.LEASE_SECONDS] * 2
 
 
 def test_retry_after_paces_the_whole_channel_without_spending_attempts(session, tenant):
