@@ -142,11 +142,26 @@ def test_keeps_the_run_holding_the_checkpoint_the_next_run_reads(session, tenant
     )
 
 
+def test_keeps_the_latest_success_an_sla_is_measured_from(session, tenant):
+    # Purged, an SLA pipeline whose runs since all failed was measured from the day it was made.
+    p = _pipeline(session, tenant)
+    _run(session, p, 300)
+    success = _run(session, p, 200)
+    _run(session, p, 150, RunStatus.FAILED)
+    latest = _run(session, p, 1, RunStatus.FAILED)
+    session.commit()
+
+    purge_runs(session, CUTOFF)
+
+    assert _left(session, p) == {success, latest}
+
+
 def test_a_checkpoint_from_before_a_move_is_not_kept(session, tenant):
     # The next run doesn't read it (#161), as executor._load_checkpoint finds it, so it is purged
     # like any old run.
     p = _pipeline(session, tenant)
     _run(session, p, 300, checkpoint={"cursor_column": "u", "cursor_value": "1"})
+    success = _run(session, p, 280)
     latest = _run(session, p, 200, RunStatus.FAILED)
     p.moved_at = NOW - timedelta(days=250)
     session.commit()
@@ -155,7 +170,7 @@ def test_a_checkpoint_from_before_a_move_is_not_kept(session, tenant):
 
     purge_runs(session, CUTOFF)
 
-    assert _left(session, p) == {latest}
+    assert _left(session, p) == {success, latest}
 
 
 def test_never_purges_an_active_run(session, tenant):

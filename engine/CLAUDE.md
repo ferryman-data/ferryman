@@ -462,7 +462,7 @@ SNOWFLAKE_TEST_ACCOUNT=orgname-accountname SNOWFLAKE_TEST_PRIVATE_KEY_B64=... \
   - Bind ids with `log_context` / `bind_log_context`.
   - The executor logs each run's start and end, and a FAILED run's traceback.
 - **Control-plane connections** are bounded by `POSTGRES_CONNECT_ARGS` (connect timeout, `tcp_user_timeout`, keepalives).
-- **Retention** (`retention.py`): `purge_job_runs` runs after `purge_runs` and never deletes a job run still going, a job's latest, or one a pipeline run still names (`job_run_id`). `purge_runs` never deletes an active run, a pipeline's latest run, or its latest checkpoint run, the same rule as `executor._load_checkpoint`. Change one, change the other.
+- **Retention** (`retention.py`): `purge_job_runs` runs after `purge_runs` and never deletes a job run still going, a job's latest, or one a pipeline run still names (`job_run_id`). `purge_runs` never deletes an active run, a pipeline's latest run, its latest success (the SLA check reads it), or its latest checkpoint run, the same rule as `executor._load_checkpoint`. Change one, change the other.
 - **A move's boundary:** every read of a past run's checkpoint (`executor._load_checkpoint`, retention's kept run, `restarts.restart_points` and `set_restart`, the edit form's saved discovery, the scheduler's `continue`) takes only runs queued since the pipeline's `moved_at` (`checkpoints.since_move`). Never read one without it.
 - **Alerts** (`alerts.py`):
   - One alert per incident, through guarded updates of `alert_failure_at` / `alert_sla_at`.

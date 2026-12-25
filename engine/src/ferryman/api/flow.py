@@ -16,8 +16,8 @@ WINDOWS = {"24h": timedelta(hours=24), "7d": timedelta(days=7), "30d": timedelta
 
 
 def _history_from(db: Session, tenant_id: uuid.UUID):
-    # Where the run history still kept starts. Retention keeps each pipeline's latest run and its
-    # latest checkpoint run whatever their age (retention._protected_runs), so an idle pipeline's
+    # Where the run history still kept starts. Retention keeps each pipeline's latest run, latest
+    # success and latest checkpoint run whatever their age (retention._protected_runs), so an idle pipeline's
     # can be far older than what was purged; the oldest of the other runs is where purging
     # stopped. With only those runs left, the oldest of them (a young deployment's first run).
     def oldest(*also):

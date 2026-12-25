@@ -10,7 +10,7 @@ from ferryman.db.models.job import Job, JobRun, SqlStepRun
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.schema_change import SchemaChangeEvent
-from ferryman.enums import TERMINAL_JOB_RUN_STATUSES, TERMINAL_RUN_STATUSES, JobRunStatus
+from ferryman.enums import TERMINAL_JOB_RUN_STATUSES, TERMINAL_RUN_STATUSES, JobRunStatus, RunStatus
 from ferryman.latest import latest_of_each
 from ferryman.run_limits import holding
 
@@ -18,12 +18,13 @@ PURGE_BATCH = 1000
 
 
 def _protected_runs():
-    # Kept whatever their age: each pipeline's latest run, which the scheduler, the retry rule
-    # and "Last run" read, and its latest run holding checkpoint_data, which is where the next
-    # run takes its watermark or CDC position (executor._load_checkpoint, same order and test,
-    # since the pipeline last moved).
+    # Kept whatever their age, three runs of each pipeline: its latest, which the scheduler, the
+    # retry rule and "Last run" read; its latest successful one, whose read its SLA is measured
+    # from (alerts._check_one_sla: without it a pipeline alerts as if it had never run); and its
+    # latest holding checkpoint_data, which is where the next run takes its watermark or CDC
+    # position (executor._load_checkpoint, same order and test, since the pipeline last moved).
     # Purging that one would turn an incremental pipeline's next run into a full reload and a
-    # CDC pipeline's into a re-snapshot, silently. Two index probes per pipeline; asking of
+    # CDC pipeline's into a re-snapshot, silently. Three index probes per pipeline; asking of
     # every old run whether a newer one existed hashed the whole table per batch (25 s and
     # more a batch at 3 million runs).
     def newest(*also):
@@ -31,6 +32,7 @@ def _protected_runs():
 
     return sa.union_all(
         sa.select(newest().label("id")).select_from(Pipeline),
+        sa.select(newest(PipelineRun.status == RunStatus.SUCCEEDED).label("id")).select_from(Pipeline),
         sa.select(newest(*holds_checkpoint(Pipeline.moved_at)).label("id")).select_from(Pipeline),
     ).subquery()
 
