@@ -547,7 +547,7 @@ def test_a_job_with_a_run_in_progress_is_not_deleted(client, user, seeded, api_e
     with Session(api_engine) as s:
         # Its pipelines and their runs stay, no longer a job's.
         kept = s.scalars(sa.select(PipelineRun)).one()
-        assert kept.job_run_id is None
+        assert (kept.job_run_id, kept.job_deleted) == (None, True)
         assert s.scalar(sa.select(sa.func.count()).select_from(JobRun)) == 0
     assert client.get(f"/pipelines/{seeded['orders']}").json()["job"] is None
 
@@ -721,6 +721,11 @@ def test_a_failed_step_of_a_job_run_that_ended_promises_no_retry(client, user, s
         s.get(JobRun, uuid.UUID(run["id"])).status = JobRunStatus.FAILED
         s.commit()
     assert client.get(f"/runs/{step_id}").json()["retry"] is None
+
+    # And none once the job is gone, whose going took what named the job run.
+    assert client.delete(f"/jobs/{job['id']}").status_code == 204
+    assert client.get(f"/runs/{step_id}").json()["retry"] is None
+    assert client.get(f"/pipelines/{seeded['orders']}").json()["next_run"] is None
 
 
 @pytest.mark.parametrize("ended", [JobRunStatus.FAILED, JobRunStatus.CANCELED])

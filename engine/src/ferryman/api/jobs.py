@@ -516,7 +516,7 @@ def delete_job(db: Session, tenant_id: uuid.UUID, job_id: uuid.UUID) -> None:
     db.execute(
         sa.update(PipelineRun)
         .where(PipelineRun.job_run_id.in_(runs))
-        .values(job_run_id=None)
+        .values(job_run_id=None, job_deleted=True)
         .execution_options(synchronize_session=False)
     )
     db.execute(sa.delete(SqlStepRun).where(SqlStepRun.job_run_id.in_(runs)))

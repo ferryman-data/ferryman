@@ -209,7 +209,7 @@ def _serialize_page(db: Session, runs: Sequence[PipelineRun], names: bool) -> li
             p,
             *(
                 (None, None)
-                if r.job_run_id in ended_job_runs
+                if r.job_deleted or r.job_run_id in ended_job_runs
                 else _retry_state(r, p, following.get(r.id), held=r.pipeline_id in held_now)
             ),
             connector=connectors.get(p.source_config_id),

@@ -312,10 +312,6 @@ class SchedulerService:
         plan = upcoming_run(pipeline, last_run)
         if plan is None:
             return
-        # A failed step of a job run (#213) is retried by that job run (jobs.advance), which
-        # knows whether it is still going.
-        if plan.kind == "retry" and last_run is not None and last_run.job_run_id is not None:
-            return
         # A retry is queued at once, waiting out its backoff in scheduled_for, so the API sees it
         # (#126); a scheduled run or a next part only once it is due.
         if plan.kind != "retry" and plan.at > datetime.now(timezone.utc):

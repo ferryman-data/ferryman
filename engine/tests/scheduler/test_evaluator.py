@@ -177,8 +177,10 @@ def _run(
     checkpoint_data=None,
     scheduled_for=None,
     job_run_id=None,
+    job_deleted=False,
 ):
     return SimpleNamespace(
+        job_deleted=job_deleted,
         job_run_id=job_run_id,
         scheduled_for=scheduled_for,
         status=status,
@@ -347,3 +349,22 @@ def test_a_capped_run_that_was_a_jobs_step_is_not_carried_on_by_the_schedule():
     capped = dict(completed_at=_FIRST, checkpoint_data={"resume": {"cursor": 1}})
     assert upcoming_run(pipeline, _run(RunStatus.SUCCEEDED, **capped)).kind == "continue"
     assert upcoming_run(pipeline, _run(RunStatus.SUCCEEDED, job_run_id=uuid.uuid4(), **capped)) is None
+
+
+@pytest.mark.parametrize("of_a_job", [{"job_run_id": uuid.uuid4()}, {"job_deleted": True}])
+def test_a_pipeline_taken_out_of_its_job_goes_on_by_its_own_schedule(of_a_job):
+    # Its last run, a failed step with retries left, was planned a retry that only the job run may
+    # queue, and nothing else was ever planned after it.
+    failed = _run(RunStatus.FAILED, completed_at=_FIRST + timedelta(minutes=1), **of_a_job)
+
+    plan = upcoming_run(_pipeline(config={"interval_seconds": 600}), failed)
+
+    assert plan == UpcomingRun(at=_FIRST + timedelta(minutes=11), attempt=1, kind="scheduled")
+    assert upcoming_run(_pipeline(ScheduleType.MANUAL), failed) is None
+
+
+def test_a_step_of_a_job_since_deleted_is_not_carried_on():
+    capped = _run(
+        RunStatus.SUCCEEDED, completed_at=_FIRST, checkpoint_data={"resume": {"cursor": 1}}, job_deleted=True
+    )
+    assert upcoming_run(_pipeline(ScheduleType.MANUAL), capped) is None

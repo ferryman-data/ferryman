@@ -32,7 +32,7 @@ from ferryman.enums import (
 from ferryman.latest import latest
 from ferryman.parameters import for_run, step_label
 from ferryman.run_limits import hold
-from ferryman.scheduler.evaluator import left_more, next_run_time, retry_after, upcoming_run
+from ferryman.scheduler.evaluator import left_more, next_run_time, retry_after
 from ferryman.utc import aware, iso
 
 # A job (#213) is an ordered list of steps. A job run works through the copy of them it was queued
@@ -883,8 +883,8 @@ def _cancel_pipeline_step(
     last = _latest_pipeline_run(session, run.id, pipeline_id)
     if pipeline is None or last is None:
         return
-    plan = upcoming_run(pipeline, last)
-    if plan is not None and plan.kind == "retry":
+    plan = retry_after(pipeline, last) if pipeline.status == PipelineStatus.ACTIVE else None
+    if plan is not None:
         _insert_pipeline_run(
             session,
             pipeline,

@@ -110,6 +110,12 @@ def stopped_at_cap(pipeline, last_run) -> bool:
     )
 
 
+def a_jobs_step(run) -> bool:
+    # A run its job run queued, which alone retries it and queues what follows it (jobs.owed): the
+    # pipeline's own rule never does, once that job run has ended or its job is deleted either.
+    return run.job_run_id is not None or run.job_deleted
+
+
 def upcoming_run(pipeline, last_run) -> UpcomingRun | None:
     # The one rule for what the scheduler queues next, read by both of its passes and by the
     # API's "next run": a second copy would drift, and a wrong prediction is worse than none.
@@ -119,8 +125,10 @@ def upcoming_run(pipeline, last_run) -> UpcomingRun | None:
     # A failure with retries left belongs to the retry pass and its backoff, anchored on the
     # failure (not on now) so every scheduler computes the same slot, and also for MANUAL
     # pipelines. The scheduled pass must leave it alone: with the SLA already breached it used
-    # to queue attempt 1 at once, so backoff and max_retries never applied.
-    retry = retry_after(pipeline, last_run)
+    # to queue attempt 1 at once, so backoff and max_retries never applied. Not a job's step: its
+    # job run retries it, and a pipeline taken out of the job since goes on by its own schedule.
+    own = last_run is not None and not a_jobs_step(last_run)
+    retry = retry_after(pipeline, last_run) if own else None
     if retry is not None:
         return retry
 
@@ -128,7 +136,7 @@ def upcoming_run(pipeline, last_run) -> UpcomingRun | None:
     # included, until a run reads to the end. Anchored on that run's end, so every scheduler
     # computes the same slot. Not after a job's step (#213): its job run queues what follows
     # (jobs._pipeline_step), so that none is queued for a job run that has ended.
-    if last_run is not None and last_run.job_run_id is None and stopped_at_cap(pipeline, last_run):
+    if own and stopped_at_cap(pipeline, last_run):
         return UpcomingRun(at=in_utc(last_run.completed_at or last_run.queued_at), attempt=1, kind="continue")
 
     if pipeline.schedule_type == ScheduleType.MANUAL:
