@@ -22,7 +22,7 @@ from ferryman.latest import latest
 from ferryman.ops import Progress
 from ferryman.processes import purge_silent
 from ferryman.retention import PURGE_BATCH, purge_audit, purge_deliveries, purge_job_runs, purge_runs
-from ferryman.run_limits import may_start
+from ferryman.run_limits import may_start, waiting_since
 from ferryman.scheduler.evaluator import upcoming_run
 from ferryman.utc import aware
 from ferryman.worker.cleanup import reclaim_run
@@ -212,7 +212,7 @@ class SchedulerService:
         # limit holds back, is queued but not yet claimable, and counting it would read as workers
         # falling behind.
         oldest = self._session.scalar(
-            sa.select(sa.func.min(PipelineRun.queued_at)).where(
+            sa.select(sa.func.min(waiting_since(PipelineRun))).where(
                 PipelineRun.status == RunStatus.QUEUED,
                 sa.or_(PipelineRun.scheduled_for.is_(None), PipelineRun.scheduled_for <= now),
                 may_start(),

@@ -13,7 +13,7 @@ from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.process import Process
 from ferryman.db.session import database_now
 from ferryman.enums import HELD_RUN_STATUSES, ProcessRole, RunStatus
-from ferryman.run_limits import may_start
+from ferryman.run_limits import may_start, waiting_since
 from ferryman.utc import aware, iso
 from ferryman.worker.sql_steps import _held as sql_step_is_held
 
@@ -121,7 +121,7 @@ def _queue(db: Session, tenant_id: uuid.UUID, now: datetime) -> dict:
     # and a run its connection holds back are queued but not waiting on a worker.
     due = sa.or_(PipelineRun.scheduled_for.is_(None), PipelineRun.scheduled_for <= now)
     waiting, oldest = db.execute(
-        sa.select(sa.func.count(), sa.func.min(PipelineRun.queued_at)).where(
+        sa.select(sa.func.count(), sa.func.min(waiting_since(PipelineRun))).where(
             PipelineRun.tenant_id == tenant_id, PipelineRun.status == RunStatus.QUEUED, due, may_start(now)
         )
     ).one()
@@ -132,7 +132,7 @@ def _queue(db: Session, tenant_id: uuid.UUID, now: datetime) -> dict:
     )
     sql_due = sa.or_(SqlStepRun.scheduled_for.is_(None), SqlStepRun.scheduled_for <= now)
     sql_waiting, sql_oldest = db.execute(
-        sa.select(sa.func.count(), sa.func.min(SqlStepRun.queued_at)).where(
+        sa.select(sa.func.count(), sa.func.min(waiting_since(SqlStepRun))).where(
             SqlStepRun.tenant_id == tenant_id, SqlStepRun.status == RunStatus.QUEUED, sql_due, ~sql_step_is_held()
         )
     ).one()

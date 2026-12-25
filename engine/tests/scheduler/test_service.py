@@ -1201,6 +1201,16 @@ def test_the_queue_gauges_count_active_runs_and_age_the_oldest_claimable_one(ses
     assert 120 <= _metric("ferryman_oldest_queued_run_age_seconds") < 130
 
 
+def test_the_queue_age_counts_a_retry_from_when_it_was_due(session, tenant):
+    # Its backoff is no wait for a worker: an hour's looked like workers an hour behind.
+    p = _make_pipeline(session, tenant, name="queue-retry")
+    _queued(session, tenant, p, age_seconds=3600, scheduled_in_seconds=-20)
+
+    SchedulerService(session=session, stale_claim_threshold_seconds=600).observe_queue()
+
+    assert 20 <= _metric("ferryman_oldest_queued_run_age_seconds") < 30
+
+
 def _on_one_limited_source(session, tenant, limit):
     held = _make_pipeline(session, tenant, name="limit-held")
     waiting = _make_pipeline(session, tenant, name="limit-waiting")
