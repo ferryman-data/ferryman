@@ -83,22 +83,28 @@ def restart_points(db: Session, tenant_id: uuid.UUID, pipeline_id: uuid.UUID) ->
     return list(points.values())
 
 
-def _moved(row: Pipeline) -> bool:
-    # A restart from the beginning set because the pipeline's connection moved (#130): its
-    # checkpoint, and every run before it, describe the old place.
-    return (row.restart_from or {}).get("because") == "connection"
+# Why a restart from the beginning is kept until a run succeeds: the pipeline's checkpoint, and
+# every run before it, describe a place it reads from no longer (#130) or a table that is gone.
+_KEPT = {
+    "connection": "Its connection moved",
+    "table": "A delete that did not finish may have dropped its destination table",
+}
+
+
+def _kept(row: Pipeline) -> str | None:
+    return _KEPT.get((row.restart_from or {}).get("because", ""))
 
 
 def set_restart(db: Session, tenant_id: uuid.UUID, pipeline_id: uuid.UUID, payload: RestartRequest) -> dict:
     # Locked like the status changes, so a delete in progress isn't given a restart.
     row = _pipeline(db, tenant_id, pipeline_id, lock=True)
-    if _moved(row):
+    kept = _kept(row)
+    if kept is not None:
         if payload.from_ == "start":
             return _one(db, row)
         raise HTTPException(
             status_code=409,
-            detail="Its connection moved, so it restarts from the beginning: no run before that read "
-            "from where it reads now",
+            detail=f"{kept}, so it restarts from the beginning: no run before that can be read past",
         )
     if row.read_strategy == ReadStrategy.FULL_LOAD:
         raise HTTPException(
@@ -165,11 +171,11 @@ def cancel_restart(db: Session, tenant_id: uuid.UUID, pipeline_id: uuid.UUID) ->
     row = _pipeline(db, tenant_id, pipeline_id, lock=True)
     if row.restart_from is None:
         raise HTTPException(status_code=404, detail="No restart is pending")
-    if _moved(row):
+    kept = _kept(row)
+    if kept is not None:
         raise HTTPException(
             status_code=409,
-            detail="Its connection moved, so it restarts from the beginning: its checkpoint describes the "
-            "old place and can't be kept",
+            detail=f"{kept}, so it restarts from the beginning: its checkpoint no longer holds and can't be kept",
         )
     # A run already under way keeps the start it read; clearing restart_id means its success
     # can't clear a restart set after this one.

@@ -638,8 +638,8 @@ export interface Restart {
   completed_at?: string | null
   set_at: string
   // 'connection': set because its connection moved; it can't be canceled, the old checkpoint
-  // describing the old place.
-  because?: 'connection' | null
+  // describing the old place. 'table': set because a delete that did not finish may have dropped its table, the same.
+  because?: 'connection' | 'table' | null
 }
 
 // A watermark past runs left, once, and the run a restart from it names.

@@ -83,6 +83,9 @@ def _refused(why: str) -> int:
 
 def _apply(args: argparse.Namespace, connect: Callable[[], Api]) -> int:
     documents = files.load(args.directory)
+    if args.prune and not documents:
+        # A wrong directory or a checkout that failed, far more often than a wish to delete it all.
+        return _refused(f"--prune deletes what no file has, and {args.directory} has no documents")
     api = connect()
     options = apply.Options(
         allow_restarts=args.allow_restarts, replace=args.replace, prune=args.prune, rotate_secrets=args.rotate_secrets

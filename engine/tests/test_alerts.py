@@ -985,3 +985,11 @@ def test_a_job_alert_links_to_the_job_run_it_is_about():
     assert render("slack", {"text": "t", "job": {"id": "j1"}}, "https://dr.example.com") == {
         "text": "t https://dr.example.com/jobs/j1"
     }
+
+
+def test_slack_reads_no_mention_or_link_out_of_a_name():
+    text = "Pipeline <!channel> <https://evil.example|orders> & co failed"
+    assert render("slack", {"text": text}, None) == {
+        "text": "Pipeline &lt;!channel&gt; &lt;https://evil.example|orders&gt; &amp; co failed"
+    }
+    assert render("json", {"text": text}, None)["text"] == text

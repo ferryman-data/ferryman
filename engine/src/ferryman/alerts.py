@@ -488,7 +488,9 @@ def render(fmt: str, payload: dict, public_url: str | None) -> dict:
         link = f"{public_url.rstrip('/')}/admin/api-keys"
     text = f"{payload['text']} {link}" if link else payload["text"]
     if fmt == "slack":
-        return {"text": text}
+        # Slack's own escapes: a name or an error holding <!channel> or <url|words> is otherwise a
+        # mention or a disguised link.
+        return {"text": text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")}
     return {**payload, "text": text, **({"url": link} if link else {})}
 
 

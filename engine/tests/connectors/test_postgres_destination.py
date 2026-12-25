@@ -1,3 +1,4 @@
+import traceback
 from datetime import datetime, timezone
 from decimal import Decimal
 
@@ -3319,3 +3320,132 @@ def test_a_row_another_writer_adds_to_an_empty_table_sends_the_load_to_the_upser
 
     assert dict(_rows(pg_config, "SELECT id, name FROM users")) == {1: landed, 2: "Bob"}
     assert result.records_written == (2 if mode == WriteMode.MERGE else 1)
+
+
+def _told(act) -> tuple[BaseException, str]:
+    # What a run would store of its failure.
+    try:
+        act()
+    except Exception as exc:
+        return exc, traceback.format_exc()
+    raise AssertionError("nothing was refused")
+
+
+def test_a_row_without_a_key_is_refused_without_its_values(pg_config):
+    # The table's own primary key refused it in words that hold the whole row. The row is named
+    # first: a traceback prints the line that called.
+    row = {"id": None, "region": "eu", "name": "private-name"}
+    exc, told = _told(lambda: _key_merge(pg_config, ["id"], [row], not_null={"id"}))
+    assert isinstance(exc, PipelineConfigError)
+    assert "A row has no value in id, part of the pipeline's key" in told
+    assert "private-name" not in told
+
+
+@pytest.mark.parametrize(
+    "constraint, names",
+    [
+        ("ADD CONSTRAINT only_eu CHECK (region = 'eu')", "only_eu"),
+        ("ADD CONSTRAINT one_region UNIQUE (region)", "one_region"),
+    ],
+)
+def test_a_constraint_s_refusal_is_told_without_the_row_s_values(pg_config, constraint, names):
+    _key_merge(pg_config, ["id"], [{"id": 1, "region": "eu", "name": "a"}], not_null={"id"})
+    _exec(pg_config, f"ALTER TABLE users {constraint}")
+    bad = {"id": 2, "region": "private-region", "name": "b"}
+    if names == "one_region":
+        _exec(pg_config, "INSERT INTO users (id, region, name) VALUES (9, 'private-region', 'z')")
+    exc, told = _told(lambda: _key_merge(pg_config, ["id"], [bad], not_null={"id"}))
+    assert not isinstance(exc, PipelineConfigError)
+    assert "The destination refused a row" in told and names in told
+    assert "private-region" not in told
+
+
+def test_duplicate_keys_are_told_without_the_key(pg_config):
+    _exec(
+        pg_config,
+        "CREATE TABLE users (id int, region text, name text)",
+        "INSERT INTO users VALUES (1, 'private-key', 'a'), (2, 'private-key', 'b')",
+    )
+    exc, told = _told(lambda: _prepare(pg_config, "users", ["region"]))
+    assert isinstance(exc, PipelineConfigError)
+    assert "duplicate primary keys" in told and "private-key" not in told
+
+
+@pytest.mark.parametrize(
+    "act",
+    [
+        "RAISE EXCEPTION 'bad region %', NEW.region USING ERRCODE = '23514'",
+        "RAISE EXCEPTION 'bad region %', NEW.region",
+        "RAISE EXCEPTION 'bad region %', NEW.region USING ERRCODE = '42501'",
+        "RAISE EXCEPTION 'no' USING ERRCODE = '23514', CONSTRAINT = NEW.region",
+        "RAISE EXCEPTION 'no' USING ERRCODE = '23502', COLUMN = NEW.region",
+        "NEW.id := NEW.region::int",
+    ],
+)
+def test_a_trigger_s_refusal_is_told_without_its_words(pg_config, act):
+    # A trigger can put a row's value in any part of its error, under any SQLSTATE.
+    _key_merge(pg_config, ["id"], [{"id": 1, "region": "eu", "name": "a"}], not_null={"id"})
+    _exec(
+        pg_config,
+        f"CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN {act}; RETURN NEW; END $$",
+        "CREATE TRIGGER refuse BEFORE INSERT ON users FOR EACH ROW EXECUTE FUNCTION refuse()",
+    )
+    bad = {"id": 2, "region": "private-region", "name": "b"}
+    _, told = _told(lambda: _key_merge(pg_config, ["id"], [bad], not_null={"id"}))
+    assert "The destination refused a row: a constraint, a trigger or a column's type" in told
+    assert "private-region" not in told
+
+
+@pytest.mark.parametrize("lost", [psycopg2.OperationalError("connection lost"), KeyboardInterrupt()])
+def test_a_refusal_whose_name_can_t_be_looked_up_is_told_without_the_row_s_values(pg_config, monkeypatch, lost):
+    _key_merge(pg_config, ["id"], [{"id": 1, "region": "eu", "name": "a"}], not_null={"id"})
+    _exec(pg_config, "ALTER TABLE users ADD CONSTRAINT only_eu CHECK (region = 'eu')")
+
+    class Lost:
+        closed = 0
+
+        def rollback(self):
+            raise lost
+
+    looked_up = PostgresDestination._refused_by
+
+    def lose(self, exc, stream):
+        held, self._conn = self._conn, Lost()
+        try:
+            return looked_up(self, exc, stream)
+        finally:
+            self._conn = held
+
+    monkeypatch.setattr(PostgresDestination, "_refused_by", lose)
+    bad = {"id": 2, "region": "private-region", "name": "b"}
+    with pytest.raises(BaseException) as caught:
+        _key_merge(pg_config, ["id"], [bad], not_null={"id"})
+    told = "".join(traceback.format_exception(caught.value))
+    assert type(caught.value) is (RuntimeError if isinstance(lost, psycopg2.Error) else KeyboardInterrupt)
+    assert "private-region" not in told
+
+
+def test_a_first_load_that_loses_its_connection_is_told_without_the_row_s_values(pg_config, monkeypatch):
+    # The plain insert was refused, in words that hold the value, and the upsert after it failed.
+    _key_merge(pg_config, ["id"], [], not_null={"id"})
+    _exec(pg_config, "CREATE UNIQUE INDEX one_region ON users (region)")
+
+    def lose(self, cur, upsert):
+        raise psycopg2.OperationalError("connection lost")
+
+    monkeypatch.setattr(PostgresDestination, "_upsert_counted", lose)
+    rows = [{"id": n, "region": "private-region", "name": "a"} for n in (1, 2)]
+    exc, told = _told(lambda: _key_merge(pg_config, ["id"], rows, not_null={"id"}))
+    assert isinstance(exc, psycopg2.OperationalError)
+    assert "private-region" not in told
+
+
+def test_a_copy_that_loses_its_connection_is_told_without_the_value(pg_config, monkeypatch):
+    def lose(self, staging_table, column):
+        raise psycopg2.OperationalError("connection lost")
+
+    monkeypatch.setattr(PostgresDestination, "_column_type", lose)
+    row = {"id": "private-id", "region": "eu", "name": "a"}
+    exc, told = _told(lambda: _key_merge(pg_config, ["id"], [row], not_null={"id"}))
+    assert isinstance(exc, psycopg2.OperationalError)
+    assert "private-id" not in told

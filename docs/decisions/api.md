@@ -749,3 +749,14 @@ Issue #636. A connection's secret can be a reference to a secret in the organiza
 - **One transaction for one request** (Copilot's review of #658): the theme and the background were each committed on their own, so a failure after the first kept half a request, and two requests could leave one's theme beside the other's background. `auth.set_preferences` writes both and commits once.
 - **`CURRENT` is `WAVES`** (2026-12-21, the same day): the maintainer renamed the background, and the stored name follows the name on screen (`enums.Background.WAVES`; migration `0064` rewrites the rows that held `CURRENT`).
 
+
+
+## Access is judged under the lock (2026-12-24)
+
+- **Where it came from:** the whole-project review of 2026-12-24 (its items 33 to 36, 38 and 39).
+- **Two Admins could leave none.** Each demoted or deleted the other in the same moment, and each passed on the role it held when it signed in. `set_role` and `delete_user` now lock both rows in id order and read them again (`users._locked`). The one that waited finds its own role changed and gets a 403. `teams._member_ids` takes its locks in the same order. A count of Admins was not added: whoever acts still holds what the target holds, under the lock, so one remains.
+- **A key's allowed addresses** could be lifted by someone outside the team whose connection the key lists. The change now needs the use of every connection on the list. Rotating still drops such a connection instead, because the list becomes the rotator's; a change of addresses hands nobody the secret, so there is no list to rewrite.
+- **A connection's delete** checks access again on the locked row, as an edit and a status change do.
+- **Sign-in limit:** an IPv6 caller is counted by its /64, the least a provider gives one customer. The API keys' `allowed_ips` and the audit log keep the whole address.
+- **A NUL in an email** is a 422. PostgreSQL refuses one in a string, which was a 500.
+- **Slack messages** escape `&`, `<` and `>`, the three characters Slack asks a sender to escape. A pipeline named `<!channel>` mentioned everyone.

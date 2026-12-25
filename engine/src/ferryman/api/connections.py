@@ -858,11 +858,14 @@ def _refuse_sql_steps(db: Session, row: Connection, otherwise: str) -> None:
         )
 
 
-def delete_connection(db: Session, tenant_id: uuid.UUID, conn_id: uuid.UUID) -> None:
+def delete_connection(db: Session, actor: Principal, conn_id: uuid.UUID) -> None:
     # Pipelines reference connections by foreign key, so a delete would otherwise surface
     # as a raw 500 from the database.
     # Locked, and before any key: connection, then keys, the order a save takes them.
+    tenant_id = actor.tenant_id
     row = _find_row(db, tenant_id, conn_id, lock=True)
+    # Again, on the row as locked, as an edit checks it.
+    require_use(db, actor, conn_id)
     in_use = {name for role in row.roles for name in _pipelines_using(db, role, row.id)}
     if in_use:
         raise HTTPException(

@@ -330,3 +330,9 @@ def test_only_a_known_background_is_taken(client, member, body):
     _login_body(client, member)
     assert client.patch("/me", json=body).status_code == 422
     assert client.get("/me").json()["background"] is None
+
+
+def test_a_nul_in_an_email_is_refused_not_a_500(client, user):
+    r = client.post("/auth/login", json={"email": "a\x00@b.com", "password": "x"})
+    assert r.status_code == 422
+    assert "NUL" in r.text

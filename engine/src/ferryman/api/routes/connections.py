@@ -140,7 +140,7 @@ def delete_connection(
 ):
     access.require_use(db, actor, conn_id)
     before = svc.get_connection(db, actor.tenant_id, conn_id)
-    svc.delete_connection(db, actor.tenant_id, conn_id)
+    svc.delete_connection(db, actor, conn_id)
     audit.record(db, actor, "connection.delete", "connection", conn_id, before["name"])
     return Response(status_code=204)
 

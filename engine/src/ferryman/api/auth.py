@@ -8,6 +8,7 @@ from ferryman import VERSION
 from ferryman.api import roles
 from ferryman.api.schemas import LoginRequest, OwnPasswordChange
 from ferryman.api.security import DUMMY_HASH, hash_password, verify_password
+from ferryman.api.throttle import caller_network
 from ferryman.db.models.tenant import Tenant
 from ferryman.db.models.user import User
 from ferryman.db.session import rows_changed
@@ -17,7 +18,7 @@ from ferryman.enums import Background, Theme
 def authenticate(
     db: Session, throttle, client_host: str, payload: LoginRequest, password_emails: frozenset[str] | None = None
 ) -> User:
-    key = (client_host, payload.email)
+    key = (caller_network(client_host), payload.email)
     retry_after = throttle.take(key)
     if retry_after is not None:
         raise HTTPException(
@@ -40,7 +41,7 @@ def authenticate(
 
 def change_password(db: Session, throttle, client_host: str, user: User, payload: OwnPasswordChange) -> None:
     # The sign-in limit's own key: a wrong current password is a password guess too.
-    key = (client_host, user.email)
+    key = (caller_network(client_host), user.email)
     retry_after = throttle.take(key)
     if retry_after is not None:
         raise HTTPException(

@@ -1,8 +1,10 @@
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
+import pytest
+
 from ferryman.api import throttle
-from ferryman.api.throttle import KeyRateLimit, LoginThrottle
+from ferryman.api.throttle import KeyRateLimit, LoginThrottle, caller_network
 
 
 class _Clock:
@@ -126,3 +128,18 @@ def test_keys_are_counted_apart_and_zero_means_no_limit():
     assert limit.take("a") == 60
     unlimited = KeyRateLimit(per_minute=0, clock=clock)
     assert all(unlimited.take("a") is None for _ in range(1000))
+
+
+@pytest.mark.parametrize(
+    "host, counted",
+    [
+        ("203.0.113.7", "203.0.113.7"),
+        ("::ffff:203.0.113.7", "203.0.113.7"),
+        ("2001:db8:1:2:aaaa::1", "2001:db8:1:2::/64"),
+        ("2001:db8:1:2:bbbb::9", "2001:db8:1:2::/64"),
+        ("testclient", "testclient"),
+        ("", ""),
+    ],
+)
+def test_an_ipv6_caller_is_counted_by_network(host, counted):
+    assert caller_network(host) == counted

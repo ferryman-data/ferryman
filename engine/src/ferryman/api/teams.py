@@ -63,9 +63,10 @@ def _clean_name(db: Session, tenant_id: uuid.UUID, name: str, ignore: uuid.UUID 
 def _member_ids(db: Session, tenant_id: uuid.UUID, member_ids) -> set[uuid.UUID]:
     # Only the organization's own users: any other id is unknown here. Their rows are locked
     # until the commit, so deleting one waits and then takes them out of this team too
-    # (users.delete_user), never leaving a member behind.
+    # (users.delete_user), never leaving a member behind. In the order users._locked takes them.
     wanted = set(member_ids)
-    known = set(db.scalars(select(User.id).where(User.tenant_id == tenant_id, User.id.in_(wanted)).with_for_update()))
+    rows = select(User.id).where(User.tenant_id == tenant_id, User.id.in_(wanted)).order_by(User.id)
+    known = set(db.scalars(rows.with_for_update()))
     if wanted - known:
         raise HTTPException(status_code=400, detail="Unknown users in the team's members")
     return wanted

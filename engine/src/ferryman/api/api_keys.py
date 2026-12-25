@@ -263,9 +263,13 @@ def rotate_key(db: Session, actor: Principal, key_id: uuid.UUID, payload: ApiKey
 
 def update_key(db: Session, actor: Principal, key_id: uuid.UUID, payload: ApiKeyUpdate) -> dict:
     # Widening where a key works is acting on it, so it takes what rotating does: nobody
-    # opens up a key that holds more than they do.
-    key = _key_in_tenant(db, actor.tenant_id, key_id)
+    # opens up a key that holds more than they do, or lists a connection they may not use. A
+    # connection deleted since stands in nobody's way.
+    key = _key_in_tenant(db, actor.tenant_id, key_id, lock=True)
     _clean_permissions(actor, key.permissions)
+    for conn_id in key.connection_ids or []:
+        if connection_exists(db, actor.tenant_id, conn_id):
+            require_use(db, actor, uuid.UUID(str(conn_id)))
     key.allowed_ips = _clean_ips(payload.allowed_ips)
     db.commit()
     return _serialize(key, datetime.now(timezone.utc))

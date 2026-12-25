@@ -208,6 +208,20 @@ describe('RestartNotice', () => {
     expect(cancel).toHaveBeenCalledWith('p1')
   })
 
+  it('offers no cancel for a restart set because a delete may have dropped the table', () => {
+    signInAs('ADMIN')
+    const left = pipeline({ restart: { from: 'start', set_at: '2026-10-31T10:00:00Z', because: 'table' } })
+    render(
+      <ToastProvider>
+        <RestartNotice pipeline={left} onChanged={vi.fn()} />
+      </ToastProvider>,
+    )
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'since a delete that did not finish may have dropped its destination table',
+    )
+    expect(screen.queryByRole('button', { name: 'Cancel restart' })).not.toBeInTheDocument()
+  })
+
   it('offers no cancel for a restart set because the connection moved', () => {
     signInAs('ADMIN')
     const moved = pipeline({

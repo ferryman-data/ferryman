@@ -3,9 +3,12 @@ from types import SimpleNamespace
 
 import pytest
 import sqlalchemy as sa
+from fastapi import HTTPException
 from sqlalchemy.orm import Session
 from tests.api.conftest import login, new_user
 
+from ferryman.api import connections as connections_service
+from ferryman.api.principal import Principal
 from ferryman.api.security import hash_password
 from ferryman.db.models.audit import AuditEvent
 
@@ -721,3 +724,34 @@ def test_an_editor_who_cannot_create_pre_flights_only_the_pipeline_they_edit(new
     role = _role(admin, "viewers", ["pipelines:view", "runs:view", "connections:view", "connections:use"])
     login(viewer, _user_with_role(api_engine, tenant.id, role, "viewer@b.com"))
     assert viewer.post("/pipelines/validate", json={**body, "pipeline_id": pipeline["id"]}).status_code == 403
+
+
+def test_a_key_s_addresses_are_changed_only_by_who_may_use_its_connections(admin, new_client, api_engine, tenant):
+    # Lifting them opens the team's connection to anyone holding the key.
+    role = _role(admin, "keymakers", ["api_keys:view", "api_keys:create", "connections:view", "connections:use"])
+    maker = _user_with_role(api_engine, tenant.id, role, "maker@b.com")
+    session = new_client()
+    login(session, maker)
+    closed = _connection(admin, access_teams=[_team(admin, "Analysts")])
+    key = _key(admin, [closed["id"]], permissions=("connections:view", "connections:use"))
+    body = {"allowed_ips": ["10.0.0.0/8"]}
+    assert admin.patch(f"/api-keys/{key['id']}", json=body).status_code == 200
+
+    assert session.patch(f"/api-keys/{key['id']}", json={"allowed_ips": []}).status_code == 403
+    assert admin.get("/api-keys").json()[0]["allowed_ips"] == ["10.0.0.0/8"]
+
+    _team(admin, "Makers", [maker.email])
+    open_ = _key(admin, [_connection(admin)["id"]], permissions=("connections:view",))
+    assert session.patch(f"/api-keys/{open_['id']}", json=body).status_code == 200
+
+
+def test_a_delete_checks_access_again_on_the_locked_connection(api_engine, admin, tenant):
+    # The route's own check can pass a moment before an Admin restricts the connection.
+    conn = _connection(admin, access_teams=[])
+    outsider = Principal(
+        kind="user", id=uuid.uuid4(), tenant_id=tenant.id, name="m", permissions=frozenset({"connections:delete"})
+    )
+    with Session(api_engine) as s, pytest.raises(HTTPException) as refused:
+        connections_service.delete_connection(s, outsider, uuid.UUID(conn["id"]))
+    assert refused.value.status_code == 403
+    assert admin.get(f"/connections/{conn['id']}").status_code == 200

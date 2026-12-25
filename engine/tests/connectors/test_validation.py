@@ -1,3 +1,4 @@
+import traceback
 import uuid
 from types import SimpleNamespace
 
@@ -1216,3 +1217,19 @@ def test_config_schema_help_says_more_than_its_title(connector):
         "Password for the",
     }
     assert not [k for k, p in props.items() if any(s in p.get("description", "") for s in said)]
+
+
+@pytest.mark.parametrize(
+    "rule", [{"type": "string", "maxLength": 3}, {"type": "integer"}, {"enum": ["a"]}, {"pattern": "^x$"}]
+)
+def test_a_config_problem_never_holds_the_value(rule):
+    # The error is stored with the run as a traceback, which prints its cause and its context too.
+    connector = _connector({"type": "object", "properties": {"password": rule}})
+    # Named here: a traceback prints the line that called.
+    config = {"password": "hunter2-secret"}
+    try:
+        validate_connector_config(connector, config)
+    except PipelineConfigError:
+        told = traceback.format_exc()
+    assert "fake config invalid" in told and "at password" in told
+    assert "hunter2" not in told
