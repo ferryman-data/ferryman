@@ -6,7 +6,15 @@ from typing import cast
 from ferryman import cloud
 from ferryman.config import Settings
 from ferryman.connectors import changefeed
-from ferryman.connectors.blob import _BlobService, _Refused, connection_schema, delta_options, parse_account, parse_sas
+from ferryman.connectors.blob import (
+    _BlobService,
+    _Refused,
+    connection_schema,
+    delta_options,
+    delta_uri,
+    parse_account,
+    parse_sas,
+)
 from ferryman.connectors.endpoints import check_endpoint
 from ferryman.connectors.folder_source import (
     _FORMAT_ORDER,
@@ -27,6 +35,10 @@ from ferryman.errors import PipelineConfigError
 # hours before the last run's place: the hour before a record's time, and those 15 minutes.
 _FEED_SETTLE = timedelta(minutes=30)
 _FEED_LOOKBACK = timedelta(hours=2)
+# Azure writes the feed's segments only while blobs change, and keeps its container once the feed
+# is turned off: a newest segment older than the feed's usual hour or two says either that nothing
+# changed since or that the changes aren't being recorded, which only a listing tells apart.
+_FEED_STALE = timedelta(hours=3)
 
 log = logging.getLogger(__name__)
 
@@ -118,7 +130,7 @@ class AzureBlobSource(FolderSource):
 
     def _delta_location(self, container: str, folder: str) -> tuple[str, dict]:
         # The table's URI and how delta-rs signs in.
-        return f"az://{container}/{folder}", delta_options(cast(str, self._account), self._sas, self.cloud_token)
+        return delta_uri(container, folder), delta_options(cast(str, self._account), self._sas, self.cloud_token)
 
     def _from_feed(self, container: str, stream: str) -> _Found | None:
         # The files the change feed says changed since the last run's place in it, with their
@@ -135,13 +147,15 @@ class AzureBlobSource(FolderSource):
         if state.last_consumable is None or state.earliest is None or state.earliest > since:
             log.info("The change feed doesn't reach back to %s: listing the folder instead", since.isoformat())
             return None
+        if state.server_time is not None and state.server_time - state.last_consumable > _FEED_STALE:
+            log.info("The change feed ends at %s: listing the folder instead", state.last_consumable.isoformat())
+            return None
         prefix, _ = self._folder(container, stream)
         contains = self.read_options.get("file_name_contains") or None
+        created = changefeed.created(cast(_BlobService, self._service), container, prefix, since, state.last_consumable)
         names = [
             name
-            for name in changefeed.created(
-                cast(_BlobService, self._service), container, prefix, since, state.last_consumable
-            )
+            for name in dict.fromkeys([*created, *position.get("appending", [])])
             if _format_of(name) == chosen
             and not _hidden(name[len(prefix) :])
             and (not contains or contains in posixpath.basename(name))

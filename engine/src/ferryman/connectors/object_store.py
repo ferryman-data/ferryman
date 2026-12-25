@@ -19,6 +19,8 @@ class StoredFile:
     modified: datetime
     size: int
     etag: str
+    # Written to by appending, which Azure's change feed doesn't record.
+    appends: bool = False
 
 
 class FileStore(Protocol):

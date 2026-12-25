@@ -891,6 +891,31 @@ def test_rebuild_converts_in_place_when_every_value_round_trips(lake):
     assert _rows(lake) == [(1, 7), (2, None), (3, 8)]
 
 
+@pytest.mark.parametrize(
+    "old, value, new, refilled",
+    [
+        ("timestamp without time zone", datetime(2026, 1, 2, 3, 4), "bigint", 7),
+        ("date", date(2026, 1, 2), "integer", 7),
+        ("bigint", 1_700_000_000_000_000, "timestamp without time zone", datetime(2026, 1, 2)),
+        ("integer", 20_000, "date", date(2026, 1, 2)),
+    ],
+)
+def test_rebuild_never_turns_a_date_or_time_into_a_number_or_back(lake, old, value, new, refilled):
+    # pyarrow casts between them as microseconds or days since 1970, and back to the same value.
+    _load(
+        lake, [_rec({"id": 1, "at": value})], schema=SourceSchema(stream="users", columns={"id": "integer", "at": old})
+    )
+    _, changes = _load(
+        lake,
+        [_rec({"id": 1, "at": refilled})],
+        policy=REBUILD,
+        schema=SourceSchema(stream="users", columns={"id": "integer", "at": new}),
+    )
+    (change,) = changes.changes
+    assert change["change"] == "kept_as" and changes.refill == ["at"]
+    assert _rows(lake, columns=("id", "at", change["kept_as"])) == [(1, refilled, value)]
+
+
 @pytest.mark.parametrize("stored", ["abc", "007"])
 def test_rebuild_keeps_values_it_cannot_convert_and_refills_under_append(lake, stored):
     _load(lake, [_rec({"id": 1, "name": stored})], write_mode=WriteMode.APPEND)

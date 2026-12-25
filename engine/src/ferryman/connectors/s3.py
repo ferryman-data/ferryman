@@ -27,6 +27,9 @@ _EXPIRED = ("ExpiredToken", "TokenRefreshRequired")
 # A bucket's name, as S3 has allowed since 2018 (lowercase, 3 to 63, no IP-like or reserved forms
 # checked here: S3 refuses those itself).
 BUCKET = r"^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$"
+# The environment variables, in any case, delta-rs takes for an S3 session token (measured on
+# deltalake 1.6.6).
+_SESSION_TOKEN_ENV = ("aws_session_token", "session_token", "aws_token", "token")
 
 
 class _Refused(ConnectionError):
@@ -351,12 +354,14 @@ def delta_uri(bucket: str, folder: str) -> str:
 
 
 def delta_options(region: str, keys: cloud.AwsKeys | None) -> dict:
-    # How delta-rs, which makes its own connections, signs in. The endpoint and region are set so
-    # environment variables can't send it elsewhere; without keys it is skip_signature, or
-    # delta-rs would look for some in the environment and at the cloud metadata address.
+    # How delta-rs, which makes its own connections, signs in. The endpoint, by both of the names it
+    # reads (AWS_ENDPOINT_URL_S3 wins over the other), the region and whether to sign are set so
+    # environment variables can't send it elsewhere or unsigned; without keys it is skip_signature,
+    # or delta-rs would look for some in the environment and at the cloud metadata address.
     options = {
         "aws_region": region,
         "aws_endpoint": f"https://{host_of(region)}",
+        "aws_endpoint_url_s3": f"https://{host_of(region)}",
         "aws_virtual_hosted_style_request": "false",
         "aws_imdsv1_fallback": "false",
         "connect_timeout": f"{CONNECT_TIMEOUT_SECONDS}s",
@@ -364,13 +369,17 @@ def delta_options(region: str, keys: cloud.AwsKeys | None) -> dict:
     if keys is None:
         options["aws_skip_signature"] = "true"
         return options
-    if not keys.session_token and any(name.upper() == "AWS_SESSION_TOKEN" for name in os.environ):
-        # delta-rs takes the key from here and a session token from the environment: the two
-        # together are no sign-in S3 knows.
-        raise PipelineConfigError(
-            "This deployment sets AWS_SESSION_TOKEN in its environment, which the Delta reader would "
-            "send with the connection's own access key; remove it"
-        )
+    options["aws_skip_signature"] = "false"
+    if not keys.session_token:
+        # delta-rs takes the key from here and a session token from the environment, by any of its
+        # names for one: the two together are no sign-in S3 knows, and the token isn't S3's to see.
+        # An empty one set here is sent as an empty token.
+        found = next((name for name in os.environ if name.lower() in _SESSION_TOKEN_ENV), None)
+        if found is not None:
+            raise PipelineConfigError(
+                f"This deployment sets {found} in its environment, which the Delta reader would "
+                f"send with the connection's own access key; remove it"
+            )
     options["aws_access_key_id"] = keys.access_key_id
     options["aws_secret_access_key"] = keys.secret_access_key
     if keys.session_token:

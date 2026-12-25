@@ -1,9 +1,11 @@
+import re
+from datetime import timedelta
 from typing import cast
 
 from ferryman import cloud
 from ferryman.config import Settings
 from ferryman.connectors.endpoints import check_endpoint
-from ferryman.connectors.folder_source import FolderSource, folder_read_schema
+from ferryman.connectors.folder_source import FolderSource, _etag, folder_read_schema
 from ferryman.connectors.s3 import (
     BUCKET,
     STORE,
@@ -18,6 +20,12 @@ from ferryman.connectors.s3 import (
 
 # Amazon S3's folders of files and Delta tables: the reading is FolderSource's; this is the
 # region's host and the sign-in.
+
+# S3 dates an object uploaded in parts from the start of its upload, not its end, so one that took
+# longer than _LOOKBACK appears behind files already read. Its ETag ends in the number of its
+# parts. Looked back for only those: "seen" would hold a day of a busy folder's every file.
+_MULTIPART_LOOKBACK = timedelta(days=1)
+_MULTIPART_ETAG = re.compile(r"-\d+$")
 
 
 class S3Source(FolderSource):
@@ -105,6 +113,9 @@ class S3Source(FolderSource):
             self._service.probe(self._container)
         except _Refused as exc:
             raise (exc if self._container else self._cant_list(exc)) from exc
+
+    def _lookback(self, etag: str) -> timedelta:
+        return _MULTIPART_LOOKBACK if _MULTIPART_ETAG.search(_etag(etag)) else super()._lookback(etag)
 
     def list_namespaces(self) -> list[str]:
         try:

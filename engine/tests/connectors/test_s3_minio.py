@@ -88,7 +88,8 @@ def bucket(minio, mocker):
 
     def emulated(self, container, folder):
         uri, options = location(self, container, folder)
-        return uri, {**options, "aws_endpoint": f"http://{minio.host}:{minio.port}", "aws_allow_http": "true"}
+        here = {k: f"http://{minio.host}:{minio.port}" for k in options if k.startswith("aws_endpoint")}
+        return uri, {**options, **here, "aws_allow_http": "true"}
 
     mocker.patch.object(S3Source, "_delta_location", emulated)
     return SimpleNamespace(

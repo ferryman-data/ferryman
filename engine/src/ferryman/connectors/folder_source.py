@@ -96,6 +96,8 @@ _JSON_FILE_BYTES = 64 << 20
 # only past the newest time seen would skip it for good. A file rewritten under its name has a new
 # ETag, and is read again.
 _LOOKBACK = timedelta(minutes=10)
+# How long an append blob is asked after by name, where a change feed finds the files (_place).
+_APPENDING_FOR = timedelta(days=1)
 # Setting a pipeline up samples the first page of a folder's names (by name, not the newest):
 # listing a folder of 465,000 files took 4.5 minutes, and the wizard asked for it on every change.
 _SETUP_NAMES = 5000
@@ -267,6 +269,20 @@ def _within(column, low: int, high: int) -> bool:
 
     ends = pc.min_max(column).as_py()
     return ends["min"] is None or (low <= ends["min"] and ends["max"] <= high)
+
+
+class _SameName(Exception):
+    pass
+
+
+def _named_once(schema):
+    # A Parquet file may name two columns alike; a row has one place for the name.
+    seen: set[str] = set()
+    for name in schema.names:
+        if name in seen:
+            raise _SameName(name)
+        seen.add(name)
+    return schema
 
 
 def _column_text(column, pg_type: str):
@@ -511,6 +527,10 @@ class FolderSource(BaseSource):
     reads_in_parts = True
     store_name: str
 
+    def _lookback(self, etag: str) -> timedelta:
+        # How far behind the newest file read a file may first be listed and still be read.
+        return _LOOKBACK
+
     @property
     def _top(self) -> str:
         # The store's word for what holds the folders, in messages: a container, a bucket.
@@ -526,6 +546,8 @@ class FolderSource(BaseSource):
         self._canceled = False
         self._full_snapshot = False
         self._version: int | None = None
+        # The Delta table's own id, which a table made again in the folder doesn't have.
+        self._table_id: str | None = None
         self._resume: dict | None = None
         # The newest file a read by batches took a row from: its watermark (highest_cursor).
         self._highest: datetime | None = None
@@ -904,28 +926,42 @@ class FolderSource(BaseSource):
                 return [f for f in fresh if (f.modified, f.name) > after], 0
             if state.cursor_value is None:
                 return fresh, 0
-            since = _watermark_time(state.cursor_value, found, self._top) - _LOOKBACK
-            return [f for f in fresh if f.modified > since], 0
+            since = _watermark_time(state.cursor_value, found, self._top)
+            start = min(
+                ((f.modified, f.name) for f in fresh if f.modified > since - self._lookback(f.etag)), default=None
+            )
+            if start is None:
+                return [], 0
+            # With every file after the first of them, and no stop before the watermark, as for a
+            # late file below: one looked back for further than the rest (S3Source._lookback) would
+            # else end with its older rows over theirs.
+            again = [f for f in fresh if (f.modified, f.name) >= start]
+            return again, sum(1 for f in again if f.modified <= since)
         newest = datetime.fromisoformat(position["newest"])
         read = _seen(position)
         seen = {(name, _etag(etag)) for name, etag, _ in read}
         # The last file read, in the read's order: a file of its time with a name before it is late
         # too. Only a watermark's time when the record began without the file at it.
         last = max([(modified, name) for name, _, modified in read] + [(newest, "")])
-        unread = [f for f in fresh if f.modified > newest - _LOOKBACK and (f.name, _etag(f.etag)) not in seen]
+        unread = [
+            f for f in fresh if f.modified > newest - self._lookback(f.etag) and (f.name, _etag(f.etag)) not in seen
+        ]
         late = [f for f in unread if (f.modified, f.name) < last]
         if not late:
             return unread, 0
         # A file listed behind one already read: it and every file after it in the window, read
         # again in order, so a key both hold ends with the newer file's row, as in one run. A capped
         # run doesn't stop among them, or the older row would stand. The files already read are
-        # taken as they are now, from the listing, or for the feed, whose candidates and cut-off
+        # taken as they are now: from the listing, which holds every one of them, whether "seen"
+        # still names it or not (S3Source._lookback), or for the feed, whose candidates and cut-off
         # can leave them out, by their names, less those a Delta table has taken in since.
         first = (late[0].modified, late[0].name)
-        names = {f.name for f in unread if (f.modified, f.name) >= first}
-        names |= {name for name, _, modified in read if (modified, name) >= first}
-        now = {f.name: f for f in files if f.name in names}
-        if found.by_feed:
+        if not found.by_feed:
+            now = {f.name: f for f in files if (f.modified, f.name) >= first}
+        else:
+            names = {f.name for f in unread if (f.modified, f.name) >= first}
+            names |= {name for name, _, modified in read if (modified, name) >= first}
+            now = {f.name: f for f in files if f.name in names}
             missing = self._outside_tables(container, found.prefix, sorted(names - now.keys()))
             now |= {b.name: b for b in self._properties(container, missing)}
         replay = sorted(now.values(), key=lambda b: (b.modified, b.name))
@@ -953,12 +989,12 @@ class FolderSource(BaseSource):
         )
         seen: dict[tuple[str, str], datetime] = {}
         if newest is not None:
-            # Kept while within _LOOKBACK of newest, and any past it.
+            # Kept while within the look-back of newest, and any past it.
             for name, etag, modified in [
                 *_seen(self.discovery_position),
                 *((b.name, b.etag, b.modified) for b in read),
             ]:
-                if modified > newest - _LOOKBACK:
+                if modified > newest - self._lookback(etag):
                     seen[(name, _etag(etag))] = modified
         # With the folder's columns, which the next run's discover starts from.
         place: dict = {
@@ -968,6 +1004,22 @@ class FolderSource(BaseSource):
         }
         if self.read_options.get("file_discovery") != "change_feed":
             return place
+        # The feed records an append blob's creation and none of its appends: one not yet read, or
+        # still being written to, is asked after by its name each run.
+        now = found.cutoff or found.listed_at
+        appending = [
+            f.name
+            for f in found.files
+            if f.appends
+            and (
+                newest is None
+                or (f.modified > newest - self._lookback(f.etag) and (f.name, _etag(f.etag)) not in seen)
+                or now is None
+                or f.modified > now - _APPENDING_FOR
+            )
+        ]
+        if appending:
+            place["appending"] = appending
         # Before the feed place, every file was read or was at or below the watermark. After a
         # capped run's last file, since its pass carries on there; else after this run's cut-off
         # (a listing's start), never before the last run's place.
@@ -1104,7 +1156,7 @@ class FolderSource(BaseSource):
         seen = discovery.get("seen")
         if not isinstance(seen, list):
             return discovery
-        return {**{k: v for k, v in discovery.items() if k != "seen"}, "seen_files": len(seen)}
+        return {**{k: v for k, v in discovery.items() if k not in ("seen", "appending")}, "seen_files": len(seen)}
 
     @classmethod
     def stream_place(cls, stream: str) -> str:
@@ -1208,7 +1260,7 @@ class FolderSource(BaseSource):
         if fmt == "parquet":
             import pyarrow.parquet as pq
 
-            (schema,) = self._parquet(container, blob, lambda f: [pq.read_schema(f)])
+            (schema,) = self._parquet(container, blob, lambda f: [_named_once(pq.read_schema(f))])
             return [(field.name, _arrow_type(field.type)) for field in schema]
         if fmt == "csv":
             header: Any = next(self._rows(container, blob, fmt, options, header_only=True), [])
@@ -1346,6 +1398,8 @@ class FolderSource(BaseSource):
                 yield from read(f)
             except _Canceled:
                 raise RuntimeError("The read was canceled") from None
+            except _SameName as exc:
+                raise PipelineConfigError(f"{blob.name} has more than one column named {exc}") from None
             except pa.ArrowInvalid as exc:
                 raise PipelineConfigError(f"{blob.name} isn't readable as Parquet: {exc}") from exc
 
@@ -1353,14 +1407,18 @@ class FolderSource(BaseSource):
     def _parquet_rows(f) -> Iterator[dict]:
         import pyarrow.parquet as pq
 
-        for batch in pq.ParquetFile(f).iter_batches(batch_size=_PARQUET_BATCH_ROWS):
+        file = pq.ParquetFile(f)
+        _named_once(file.schema_arrow)
+        for batch in file.iter_batches(batch_size=_PARQUET_BATCH_ROWS):
             yield from _microseconds(batch).to_pylist()
 
     @staticmethod
     def _parquet_chunks(f) -> Iterator:
         import pyarrow.parquet as pq
 
-        yield from pq.ParquetFile(f).iter_batches(batch_size=_PARQUET_BATCH_ROWS)
+        file = pq.ParquetFile(f)
+        _named_once(file.schema_arrow)
+        yield from file.iter_batches(batch_size=_PARQUET_BATCH_ROWS)
 
     def _is_delta(self, container: str, folder: str) -> bool:
         # Whether the folder is a Delta table; refused when it is inside one (a partition folder),
@@ -1423,9 +1481,14 @@ class FolderSource(BaseSource):
                 problems = _change_feed_problems(folder, table)
                 if problems:
                     raise PipelineConfigError("; ".join(problems))
+                place = cast(ChangeRead, changed).checkpoint or {}
+                self._table_id = str(table.metadata().id)
+                # Another table's version says nothing of this one's changes. A checkpoint from
+                # before the id was kept names none.
+                same = place.get("table") in (None, self._table_id)
                 changes = _changes(
                     table,
-                    (cast(ChangeRead, changed).checkpoint or {}).get("version"),
+                    place.get("version") if same else None,
                     version,
                     cast(ChangeRead, changed).key_columns,
                 )
@@ -1508,7 +1571,7 @@ class FolderSource(BaseSource):
 
     def checkpoint(self) -> dict | None:
         # The version a CDC run read the table or its changes up to; the next reads from after it.
-        return None if self._version is None else {"version": self._version}
+        return None if self._version is None else {"version": self._version, "table": self._table_id}
 
     def cancel(self) -> None:
         # Seen between chunks of a read, each bounded by the request timeout.
@@ -1652,7 +1715,7 @@ def _changes(table, since: int | None, version: int, key_columns: list[str] | No
     # The changes after version `since` up to `version`, in the order to apply them: by version,
     # deletes first. All of them are read before any is returned, so a run that finds them gone
     # reads the table whole instead, never half of each. None when they can't be read: no
-    # version yet, a table replaced by one with fewer versions, the feed off for part of the
+    # version yet or another table's, one with fewer versions than that, the feed off for part of the
     # range or its log gone (a DeltaError), or a change file vacuumed. An update that changed a
     # row's key deletes the old key (_left_keys).
     import pyarrow as pa

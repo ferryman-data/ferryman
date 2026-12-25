@@ -28,6 +28,7 @@ _API_VERSION = "2023-11-03"
 _RENEW_BEFORE = timedelta(minutes=5)
 _RENEW_UNREADABLE_AFTER = timedelta(minutes=45)
 _RANGES_EACH = 8
+_APPEND_BLOB = "AppendBlob"
 _EMPTY_EACH = 32
 
 
@@ -285,6 +286,7 @@ class _BlobService:
             modified=parsedate_to_datetime(headers["Last-Modified"]),
             size=int(headers.get("Content-Length") or 0),
             etag=headers.get("ETag") or "",
+            appends=headers.get("x-ms-blob-type") == _APPEND_BLOB,
         )
 
     def get_range(self, container: str, blob: StoredFile, start: int, end: int) -> bytes:
@@ -336,6 +338,7 @@ def _blob_of(element: ET.Element) -> StoredFile:
         modified=parsedate_to_datetime(cast(str, props.findtext("Last-Modified"))),
         size=int(props.findtext("Content-Length") or 0),
         etag=props.findtext("Etag") or "",
+        appends=props.findtext("BlobType") == _APPEND_BLOB,
     )
 
 
@@ -565,6 +568,19 @@ def parse_sas(config: dict) -> str | None:
                 "The SAS token must be a shared access signature's query string, from sv= to sig="
             )
     return sas
+
+
+def delta_uri(container: str, folder: str) -> str:
+    # The table's place as delta-rs takes it: a URL, so the folder's name is percent-encoded, or a #
+    # or ? in it ends the path and another folder's table is opened. A name that is itself
+    # percent-encoded (a%20b) can't be said: delta-rs decodes it once more, to another name
+    # (measured on deltalake 1.6.6).
+    if urllib.parse.unquote(folder) != folder:
+        raise PipelineConfigError(
+            f"{folder} can't be read as a Delta table: the Delta reader takes the % code in its name for "
+            f"the character it stands for, which is another folder. Rename the folder"
+        )
+    return f"az://{container}/{urllib.parse.quote(folder, safe='/')}"
 
 
 def delta_options(account: str, sas: str | None, token: str | None, what: str = "Delta reader") -> dict:

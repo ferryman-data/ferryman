@@ -106,8 +106,11 @@ The change feed has these requirements and limits:
 
 - The feed must be turned on, with **Enable blob change feed** under the account's **Data protection**. An account with a hierarchical namespace has no feed.
 - The sign-in must be able to read the feed's `$blobchangefeed` container. Use an account SAS with Read and List on the blob service, or Storage Blob Data Reader on the account or on that container.
-- If the feed is off, the run fails as a configuration error that says so. Creating the pipeline fails the same way.
+- If the feed was never turned on, the run fails as a configuration error that says so. Creating the pipeline fails the same way.
+- If the feed's newest segment is more than three hours old, the run lists the folder. Azure writes no segment while no blob in the account changes, and none once the feed is turned off, so the feed alone can't say whether files are missing from it.
+- If the feed was turned off and on again while the pipeline was paused, the files created in between aren't in it. Restart the pipeline to read them.
 - A file is found an hour or two after it lands, once the feed's published segments are 30 minutes past it.
+- The feed doesn't record appends. A run asks for each append blob by name while it is still being written to, and reads it again whole when it has grown. An append blob that has been quiet for more than a day is no longer checked, so choose **Listing the folder** if files are appended to later than that.
 - The feed finds only created and rewritten files. If only a file's metadata or properties changed, the file isn't read again, although a listing would read it.
 - Some runs list the folder once instead of reading the feed. These are the first run, a run after a Restart, a refill, and a run whose saved position the feed no longer covers. The feed stops covering a position because of its retention, or because the feed was turned on less than about two hours before.
 - A `FULL_LOAD` always lists.
@@ -120,6 +123,7 @@ Columns and types come from the folder's 20 newest files:
 - JSON Lines and JSON types follow the values. Numbers are kept exactly, and nested values become `jsonb`.
 - With **Columns: The whole object**, each JSON object lands whole in one `jsonb` column, `payload`, whatever fields it has. Key the pipeline by `_file` for `.json`, and by `_file` and `_file_row` for JSON Lines.
 - Parquet files keep their own columns and types.
+- If files disagree on a column's type, the column takes a type that holds every value of both. Doubles beside `bigint` or decimal values become `numeric` without a fixed precision, so no digit is lost.
 
 The files have no primary key for Ferryman to take, so you pick one. `_file` and `_file_row` together identify a row by its place.
 
@@ -159,6 +163,7 @@ The S3 connector reads a bucket's folders the same way the Blob Storage connecto
   - nothing, for a bucket that allows anonymous reads. The connection must then name the bucket.
 - **Permissions.** The key or role needs `s3:ListBucket` on the bucket and `s3:GetObject` on its objects. If you leave Bucket blank on the connection to choose a bucket per pipeline, it also needs `s3:ListAllMyBuckets`.
 - **Finding new files.** An `INCREMENTAL` run always lists the folder. S3 has no change feed, so the **Find new files by** setting isn't offered.
+- **Large uploads.** S3 dates an object uploaded in parts from the start of its upload, so it can appear hours behind files already read. A run therefore looks back one day for objects uploaded in parts, and 10 minutes for the others. If a run finds such an object, it also reads every file after it again, so that the newer file's rows are kept. An upload that took longer than a day isn't read.
 - **Archived objects.** An object can't be read if it is in S3 Glacier Flexible Retrieval or Deep Archive, or if S3 Intelligent-Tiering has archived it. The run ends with an error that names the object. Restore the object, or move it out of the folder. Glacier Instant Retrieval reads like any other class.
 - **Listing speed.** S3 lists 1,000 files per request, one request after another. A folder of several hundred thousand files takes minutes to list on every run.
 - **Not supported:** writing to S3, S3-compatible services at other addresses (MinIO, Cloudflare R2), the AWS China and GovCloud regions, and a key taken from the worker's own environment or instance role.
@@ -713,7 +718,7 @@ When a run can't read its changes, it reads the table whole. Under `HARD_DELETE`
 - there is no run yet;
 - the feed was turned off for part of the range;
 - the log or change files were vacuumed;
-- the table was replaced by one with fewer versions.
+- the folder holds another Delta table than the one last read, because the table was deleted and written again.
 
 A run holds the changes since the last run in memory, as Arrow, before it writes them.
 

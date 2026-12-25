@@ -20,7 +20,7 @@ from ferryman.enums import DeleteStrategy, PipelineStatus, ReadStrategy, RunStat
 from ferryman.records import Batch
 from ferryman.worker.executor import RunExecutor
 from tests.connectors.test_azure_blob import NOW, SAS, storage  # noqa: F401 (a fixture)
-from tests.made import claimed_run
+from tests.made import accept_found_loss, claimed_run
 
 # A folder's Parquet files go two ways: as records, each value a Python object Arrow made, and as
 # batches of text in the forms a PostgreSQL server writes, made by Arrow from the file's own
@@ -251,6 +251,8 @@ def _run(session, pipeline, source=AzureBlobSource):
     run = claimed_run(session, pipeline)
     RunExecutor(session=session, registry=registry, worker_id="w0", batch_size=7).execute(run.id)
     session.refresh(run)
+    if run.status is RunStatus.CONFIG_ERROR and accept_found_loss(session, pipeline):
+        return _run(session, pipeline, source)
     return run, set(_WAYS)
 
 
@@ -419,14 +421,14 @@ def test_a_file_of_another_type_goes_as_records_among_the_batches(session, tenan
     _put(
         storage,
         "facts/c.parquet",
-        pa.table({"n": pa.array([Decimal("7")], pa.decimal128(5, 0))}),
+        pa.table({"r": pa.array([0.5], pa.float32())}),
         NOW - timedelta(hours=3),
     )
     _put(storage, "facts/d.parquet", pa.table({"t": ["only t"]}), NOW - timedelta(hours=2))
     _put(
         storage,
         "facts/e.parquet",
-        pa.table({"n": pa.array([5.5]), "t": pa.array([7], pa.int64())}),
+        pa.table({"r": pa.array([5.5]), "t": pa.array([7], pa.int64())}),
         NOW - timedelta(hours=1),
     )
 
@@ -434,6 +436,17 @@ def test_a_file_of_another_type_goes_as_records_among_the_batches(session, tenan
 
     assert landed
     assert ways == {"batches", "records"}
+
+
+def test_files_of_whole_numbers_decimals_and_doubles_land_alike(session, tenant, places):
+    # Their column is numeric with no precision, which SQL Server holds less of: accepted (_run), and
+    # staged from records there, as every such column is.
+    storage = places[3]  # noqa: F811
+    decimals = pa.array([Decimal("7.25")], pa.decimal128(9, 2))
+    for hours, n in ((3, pa.array([2**53 + 1], pa.int64())), (2, decimals), (1, pa.array([5.5, 0.1]))):
+        _put(storage, f"facts/{hours}.parquet", pa.table({"n": n}), NOW - timedelta(hours=hours))
+    landed, _ = _lands_the_same(session, tenant, places)
+    assert landed
 
 
 def test_a_column_the_folder_lacks_is_refused_as_a_record_read_refuses_it(session, tenant, places, monkeypatch):

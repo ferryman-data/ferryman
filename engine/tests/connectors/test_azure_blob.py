@@ -5,6 +5,7 @@ import gzip
 import http.server
 import io
 import json
+import shutil
 import socketserver
 import ssl
 import threading
@@ -117,6 +118,8 @@ class FakeStorage:
         self.expired: set[str] = set()
         # Names that are directories of a hierarchical namespace: listed as blobs with no length.
         self.directories: set[str] = set()
+        # Names of append blobs; every other is a block blob.
+        self.appended: set[str] = set()
 
     def put(self, name: str, body: bytes, modified: datetime, container: str = "data") -> None:
         self.containers.setdefault(container, {})[name] = (body, modified, f"0x{uuid.uuid4().hex[:12].upper()}")
@@ -168,9 +171,10 @@ class FakeStorage:
             size = min(self.page_size, int(query.get("maxresults", 5000)))
             page = names[start : start + size]
             items = "".join(
-                f"<Blob><Name>{n}</Name><Properties><Last-Modified>{format_datetime(blobs[n][1], usegmt=True)}"
+                f"<Blob><Name>{xml_escape(n)}</Name><Properties><Last-Modified>{format_datetime(blobs[n][1], usegmt=True)}"
                 f"</Last-Modified><Etag>{blobs[n][2]}</Etag><Content-Length>{len(blobs[n][0])}</Content-Length>"
                 f"{'<ResourceType>directory</ResourceType>' if n in self.directories else ''}"
+                f"<BlobType>{'AppendBlob' if n in self.appended else 'BlockBlob'}</BlobType>"
                 f"</Properties></Blob>"
                 if n in blobs
                 else f"<BlobPrefix><Name>{n}</Name></BlobPrefix>"
@@ -195,6 +199,7 @@ class FakeStorage:
                     "Last-Modified": format_datetime(modified, usegmt=True),
                     "Content-Length": str(len(body)),
                     "ETag": f'"{etag}"',
+                    "x-ms-blob-type": "AppendBlob" if blob in self.appended else "BlockBlob",
                 },
             )
         if self.on_get:
@@ -1354,6 +1359,56 @@ def test_parquet_types_and_values_read_in_ranges_or_fetched_whole(storage, mocke
         assert all("x-ms-range" in h for h in reading)
 
 
+def _decimals(storage, *files):
+    for age, (value, scale) in enumerate(files):
+        table = pa.table({"id": [age], "amount": pa.array([Decimal(value)], pa.decimal128(18, scale))})
+        storage.put(f"facts/part-{age}.parquet", _parquet(table), NOW - timedelta(hours=1 + age))
+
+
+@pytest.mark.parametrize("batches", [False, True])
+def test_a_finer_decimal_than_its_column_is_refused_never_rounded(storage, mocker, batches):
+    mocker.patch.object(folder_source, "_SAMPLE_FILES", 1)
+    _decimals(storage, ("1.25", 2), ("1.2345", 4))
+    source = _source()
+    with pytest.raises(PipelineConfigError, match=r"part-1.parquet, row 1: amount holds a decimal .*numeric\(18,2\)"):
+        if batches:
+            source.discover("facts")
+            list(source.extract_batches("facts", None, ["id", "amount", "_file", "_file_row", "_file_modified_at"]))
+        else:
+            _rows(source, "facts")
+
+
+def test_files_of_whole_numbers_and_doubles_share_a_column_that_holds_both(storage):
+    # Typed as a double, the whole number would arrive as 9007199254740992.
+    storage.put("facts/a.parquet", _parquet(pa.table({"n": pa.array([2**53 + 1])})), NOW - timedelta(hours=2))
+    storage.put("facts/b.parquet", _parquet(pa.table({"n": pa.array([0.1])})), NOW - timedelta(hours=1))
+    source = _source()
+    assert source.discover("facts").columns["n"] == "numeric"
+    assert [r["n"] for r in _rows(source, "facts")] == [2**53 + 1, Decimal("0.1")]
+
+
+def test_a_parquet_uuid_is_its_text(storage):
+    ids = pa.array([uuid.UUID(int=1).bytes], pa.uuid())
+    storage.put("facts/a.parquet", _parquet(pa.table({"id": ids})), NOW - timedelta(hours=1))
+    source = _source()
+    assert source.discover("facts").columns["id"] == "text"
+    assert [r["id"] for r in _rows(source, "facts")] == ["00000000-0000-0000-0000-000000000001"]
+
+
+@pytest.mark.parametrize("sampled", [True, False])
+def test_a_parquet_file_with_two_columns_of_one_name_is_a_config_error(storage, mocker, sampled):
+    # A row has one place for the name: the first column's values were dropped.
+    mocker.patch.object(folder_source, "_SAMPLE_FILES", 1)
+    twice = pa.table([pa.array([1]), pa.array([2]), pa.array([3])], names=["id", "v", "v"])
+    storage.put("facts/twice.parquet", _parquet(twice), NOW - timedelta(hours=1 if sampled else 3))
+    storage.put("facts/once.parquet", _parquet(pa.table({"id": [1], "v": [2]})), NOW - timedelta(hours=2))
+    source = _source()
+    with pytest.raises(PipelineConfigError, match="facts/twice.parquet has more than one column named v"):
+        if not sampled:
+            source.discover("facts")
+        _rows(source, "facts")
+
+
 def test_a_file_that_isnt_parquet_is_a_config_error(storage):
     storage.put("facts/part-0.parquet", b"not parquet at all", NOW - timedelta(hours=1))
     with pytest.raises(PipelineConfigError, match="isn't readable as Parquet"):
@@ -2068,6 +2123,52 @@ def test_a_candidate_is_taken_as_it_is_now(storage):
     assert [(r["id"], r["_file_modified_at"]) for r in rows] == [("2", t + timedelta(minutes=5))]
 
 
+@pytest.mark.parametrize("listed", [True, False], ids=["found-by-listing", "found-by-feed"])
+def test_an_append_blob_is_read_again_as_it_grows(storage, listed):
+    # The feed has one record of it, its creation; its appends have none.
+    storage.appended.add("sales/log.csv")
+    t = NOW - timedelta(hours=1)
+    storage.put("sales/log.csv", b"id\n1\n", t)
+    storage.put("sales/plain.csv", b"id\n9\n", t)
+    created = [(t, "BlobCreated", "sales/log.csv"), (t, "BlobCreated", "sales/plain.csv")]
+    storage.feed(created, CONSUMABLE)
+    source = _by_feed(None if listed else PLACE)
+    assert [r["id"] for r in _rows(source, state=_incremental())] == ["1", "9"]
+    place = source.discovery_checkpoint()
+    assert place["appending"] == ["sales/log.csv"]
+    assert "appending" not in source.discovery_summary(place)
+    for hours in (4, 20):
+        # Appended to past the feed's cut-off, then taken once the cut-off passes it.
+        storage.now = NOW + timedelta(hours=hours)
+        storage.put("sales/log.csv", b"id\n1\n2\n", storage.now)
+        storage.feed(created, storage.now - timedelta(minutes=10))
+        source = _by_feed(place)
+        assert _rows(source, state=_incremental(t.isoformat())) == []
+        storage.now += timedelta(hours=1)
+        storage.feed(created, storage.now - timedelta(minutes=10))
+        source = _by_feed(source.discovery_checkpoint())
+        assert [r["id"] for r in _rows(source, state=_incremental(t.isoformat()))] == ["1", "2"]
+        place = source.discovery_checkpoint()
+    # Quiet for a day, it is no longer asked after.
+    storage.now += timedelta(days=2)
+    storage.feed([(storage.now, "BlobCreated", "other")], storage.now)
+    source = _by_feed({**place, "from": (storage.now - timedelta(hours=1)).isoformat()})
+    assert _rows(source, state=_incremental(t.isoformat())) == []
+    assert "appending" not in source.discovery_checkpoint()
+
+
+@pytest.mark.parametrize("after", [timedelta(days=1), timedelta(0)], ids=["later", "same-time"])
+def test_an_append_blob_a_capped_run_left_is_not_lost(storage, after):
+    storage.appended |= {"sales/a.csv", "sales/log.csv"}
+    storage.put("sales/a.csv", b"id\n1\n", NOW - timedelta(days=9))
+    storage.put("sales/log.csv", b"id\n2\n", NOW - timedelta(days=9) + after)
+    storage.feed([], CONSUMABLE)
+    source = _by_feed()
+    state = {**_incremental(), "row_limit": 1, "key_columns": ["_file"]}
+    assert [r["id"] for r in _rows(source, state=state)] == ["1"]
+    assert source.discovery_checkpoint()["appending"] == ["sales/log.csv"]
+
+
 def test_the_feed_s_files_are_filtered_as_a_listing_s_are(storage):
     t = NOW - timedelta(hours=1)
     names = ["sales/a.csv", "sales/_tmp/b.csv", "sales/c.json", "sales/table/d.csv", "sales/e_skip.csv"]
@@ -2099,6 +2200,18 @@ def test_a_feed_that_no_longer_reaches_back_to_the_place_means_a_listing(storage
     assert [r["id"] for r in _rows(_by_feed(PLACE), state=_incremental())] == ["0"]
     assert _folder_listings(storage)
     log.info.assert_called_once()
+
+
+@pytest.mark.parametrize("behind, listed", [(timedelta(hours=2), False), (timedelta(hours=4), True)])
+def test_a_feed_that_stopped_means_a_listing(storage, behind, listed):
+    # Turned off, the feed keeps its container and its last segment; with no blob changed in the
+    # account, it writes no segment either, and the last files before that never left the cut-off.
+    t = NOW - timedelta(hours=1)
+    storage.put("sales/a.csv", b"id\n1\n", t)
+    storage.feed([], NOW - behind)
+    source = _by_feed({**PLACE, "from": (NOW - timedelta(hours=5)).isoformat()})
+    assert [r["id"] for r in _rows(source, state=_incremental())] == (["1"] if listed else [])
+    assert bool(_folder_listings(storage)) == listed
 
 
 def test_a_feed_that_is_off_is_a_config_error_saying_how_to_turn_it_on(storage):
@@ -2431,7 +2544,26 @@ def _cdc(source, stream="sales", checkpoint=None):
     order = [(version, _KINDS.index(kind)) for kind, _, _, version in rows]
     assert order == sorted(order)
     rows.sort(key=lambda r: (r[3], _KINDS.index(r[0]), r[1]))
-    return rows, source.extracted_full_snapshot(), source.checkpoint()
+    after = source.checkpoint()
+    assert after.pop("table")
+    return rows, source.extracted_full_snapshot(), after
+
+
+def test_cdc_reads_a_table_made_again_in_the_folder_whole(delta):
+    # Deleted and written again up to the version last read, it was read as a table with no change.
+    path = str(delta("sales"))
+    write_deltalake(path, pa.table({"id": [1], "v": ["a"]}), configuration=FEED)
+    source = _source()
+    _cdc(source)
+    place = source.checkpoint()
+    shutil.rmtree(path)
+    write_deltalake(path, pa.table({"id": [2], "v": ["b"]}), configuration=FEED)
+    assert _cdc(source, checkpoint=place) == ([("INSERT", 2, "b", 0)], True, {"version": 0})
+    assert source.checkpoint()["table"] != place["table"]
+    # Its next changes are read as changes, and so are those of an overwrite, which keeps the table.
+    place = source.checkpoint()
+    write_deltalake(path, pa.table({"id": [3], "v": ["c"]}), mode="overwrite")
+    assert _cdc(source, checkpoint=place) == ([("DELETE", 2, "b", 1), ("INSERT", 3, "c", 1)], False, {"version": 1})
 
 
 def test_cdc_reads_the_table_whole_first_then_its_changes_in_order(delta):
@@ -2772,8 +2904,8 @@ def emulator(storage, azurite, mocker):
 
     def emulated(self, folder_container, folder):
         found, options = location(self, folder_container, folder)
-        assert (found, options["sas_token"]) == (f"az://data/{folder}", sas)
-        return f"az://{container}/{folder}", {**options, **on_storage}
+        assert found.startswith("az://data/") and options["sas_token"] == sas
+        return found.replace("az://data/", f"az://{container}/", 1), {**options, **on_storage}
 
     mocker.patch.object(AzureBlobSource, "_delta_location", emulated)
     return SimpleNamespace(
@@ -2781,6 +2913,25 @@ def emulator(storage, azurite, mocker):
         uri=lambda folder: f"az://{container}/{folder}",
         writing={**on_storage, "account_key": key},
     )
+
+
+def test_a_delta_folders_odd_name_opens_that_folder(storage, emulator):
+    # Sent as it is, "orders#old" ends at the # and the table in "orders" is read in its place.
+    names = ["orders", "orders#old", "orders?old", "ord ers", "100%", "é+a&b=c"]
+    for n, folder in enumerate(names):
+        uri = emulator.uri(urllib.parse.quote(folder))
+        write_deltalake(uri, pa.table({"id": [n]}), storage_options=emulator.writing)
+        storage.put(f"{folder}/_delta_log/00000000000000000000.json", b"{}", NOW)
+    source = _source({"account": "acct", "container": "data", "sas_token": emulator.sas})
+    assert {folder: [r["id"] for r in _rows(source, folder)] for folder in names} == {
+        folder: [n] for n, folder in enumerate(names)
+    }
+
+
+def test_a_delta_folder_named_with_a_percent_code_is_refused(storage):
+    storage.put("ord%20ers/_delta_log/00000000000000000000.json", b"{}", NOW)
+    with pytest.raises(PipelineConfigError, match="ord%20ers can't be read as a Delta table.*Rename the folder"):
+        _source().discover("ord%20ers")
 
 
 def test_a_delta_table_on_storage_lands_in_postgres_and_the_next_run_reads_from_its_watermark(
@@ -2921,7 +3072,7 @@ def test_cdc_from_a_delta_table_lands_in_postgres_with_its_deletes(delta, pg_con
         executor.execute(run.id)
         session.refresh(run)
         assert run.status == RunStatus.SUCCEEDED, run.error_message
-        return run.records_extracted, run.checkpoint_data
+        return run.records_extracted, {"version": run.checkpoint_data["version"]}
 
     def _rows():
         with dst.cursor() as cur:

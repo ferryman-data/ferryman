@@ -400,6 +400,12 @@ def _my_as_iso_time(column: Any) -> Any:
 _READERS = {"postgres": _from_postgres, "sqlserver": _from_sqlserver, "mysql": _from_mysql}
 
 
+def _is_number(t) -> bool:
+    import pyarrow as pa
+
+    return pa.types.is_integer(t) or pa.types.is_floating(t) or pa.types.is_decimal(t)
+
+
 def _kept_name(column: str, taken: set[str], day: date | None = None) -> str:
     return kept_name(column, taken, day=day)
 
@@ -729,11 +735,16 @@ class DeltaDestination(BaseDestination):
     @staticmethod
     def _converts(table, name: str, current, target) -> bool:
         # Converted in place only when no stored value changes: every value converts and back to
-        # itself (1.50 into an integer is 2, '007' is 7). A cast pyarrow refuses is a keep.
+        # itself (1.50 into an integer is 2, '007' is 7). A cast pyarrow refuses is a keep. So is a
+        # date or time and a number, which pyarrow turns into each other as a count since 1970.
         import pyarrow as pa
         import pyarrow.compute as pc
         from deltalake import QueryBuilder
 
+        if pa.types.is_temporal(current) != pa.types.is_temporal(target) and (
+            _is_number(current) or _is_number(target)
+        ):
+            return False
         reader = QueryBuilder().register("f", table).execute(f"SELECT {_q(name)} FROM f WHERE {_q(name)} IS NOT NULL")
         for raw in reader:
             column = pa.record_batch(raw).column(0).cast(current)

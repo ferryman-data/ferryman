@@ -109,6 +109,47 @@ def test_an_incremental_run_reads_only_files_changed_since(s3):
     assert "from" not in source.discovery_checkpoint()
 
 
+def _incremental(place=None, watermark=None, **state):
+    source = _source(options={"file_format": "csv"})
+    source.discovery_position = place
+    state = {"cursor_column": "_file_modified_at", "cursor_value": watermark, "inclusive": True, **state}
+    return _rows(source, state=state), source.discovery_checkpoint()
+
+
+def test_an_upload_that_took_longer_than_the_look_back_is_read_with_every_file_after_it(s3):
+    # S3 dates it from its start: it appears hours behind files already read, and the newer files'
+    # rows are read again after it, or its older row would stand.
+    s3.put("sales/before.csv", b"id,v\n1,before\n", NOW - timedelta(hours=8))
+    s3.put("sales/plain.csv", b"id,v\n1,plain\n", NOW - timedelta(hours=3))
+    s3.put("sales/new.csv", b"id,v\n2,new\n", NOW - timedelta(minutes=1))
+    rows, place = _incremental()
+    assert [r["v"] for r in rows] == ["before", "plain", "new"]
+    s3.put("sales/large.csv", b"id,v\n1,large\n", NOW - timedelta(hours=5), parts=40)
+    rows, place = _incremental(place, NOW.isoformat())
+    assert [r["v"] for r in rows] == ["large", "plain", "new"]
+    # Read, it is remembered for as long as it is looked back for; the plain files are not.
+    assert [name for name, _, _ in place["seen"]] == ["sales/large.csv", "sales/new.csv"]
+    assert _incremental(place, NOW.isoformat())[0] == []
+
+
+@pytest.mark.parametrize("cap", [{}, {"row_limit": 1, "key_columns": ["_file"]}], ids=["whole", "capped"])
+def test_a_restart_from_a_watermark_reads_every_file_after_a_large_upload_it_goes_back_to(s3, cap):
+    # A restart keeps no record of the files read. The large file alone would leave its older row.
+    s3.put("sales/large.csv", b"id,v\n1,large\n", NOW - timedelta(hours=7), parts=40)
+    s3.put("sales/plain.csv", b"id,v\n1,plain\n", NOW - timedelta(hours=5))
+    s3.put("sales/new.csv", b"id,v\n2,new\n", NOW - timedelta(minutes=1))
+    rows, _ = _incremental(None, (NOW - timedelta(hours=2)).isoformat(), **cap)
+    assert [r["v"] for r in rows] == ["large", "plain", *([] if cap else ["new"])]
+
+
+def test_a_file_that_was_not_uploaded_in_parts_keeps_the_short_look_back(s3):
+    s3.put("sales/new.csv", b"id\n1\n", NOW)
+    _, place = _incremental()
+    s3.put("sales/late.csv", b"id\n2\n", NOW - timedelta(hours=5))
+    s3.put("sales/older.csv", b"id\n3\n", NOW - timedelta(days=2), parts=2)
+    assert _incremental(place, NOW.isoformat())[0] == []
+
+
 def test_the_folder_picker_lists_one_level(s3):
     for name in ("sales/2026/a.csv", "sales/2025/b.csv", "returns/c.csv", "_tmp/x.csv", "top.csv"):
         s3.put(name, b"id\n1\n", NOW)
@@ -127,11 +168,13 @@ def test_a_delta_table_is_found_and_located_for_delta_rs(s3):
     assert options == {
         "aws_region": REGION,
         "aws_endpoint": f"https://{HOST}",
+        "aws_endpoint_url_s3": f"https://{HOST}",
         "aws_virtual_hosted_style_request": "false",
         "aws_imdsv1_fallback": "false",
         "connect_timeout": "10s",
         "aws_access_key_id": KEY_ID,
         "aws_secret_access_key": KEY_SECRET,
+        "aws_skip_signature": "false",
     }
 
 
@@ -278,7 +321,8 @@ def served(s3, mocker, tmp_path):
         def emulated(self, container, folder):
             uri, options = location(self, container, folder)
             assert options["aws_endpoint"] == f"https://{HOST}"
-            return uri, {**options, "aws_endpoint": f"http://{local}", "aws_allow_http": "true"}
+            here = {k: f"http://{local}" for k in options if k.startswith("aws_endpoint")}
+            return uri, {**options, **here, "aws_allow_http": "true"}
 
         mocker.patch.object(S3Source, "_delta_location", emulated)
 
@@ -349,7 +393,7 @@ def test_a_delta_tables_changes_are_read_from_its_checkpoint(s3, served, tmp_pat
     assert source.cdc_prerequisite_problems("lake/orders") == []
     first = list(source.extract("lake/orders", read_of({"checkpoint": None, "key_columns": ["id"]})))
     assert sorted(r.data["id"] for r in first) == [1, 2] and source.extracted_full_snapshot()
-    assert source.checkpoint() == {"version": 0}
+    assert source.checkpoint()["version"] == 0
 
     write_deltalake(path, pa.table({"id": pa.array([3], pa.int64()), "name": ["c"]}), mode="append")
     DeltaTable(path).delete("id = 1")
@@ -357,7 +401,7 @@ def test_a_delta_tables_changes_are_read_from_its_checkpoint(s3, served, tmp_pat
     source = _source(options={"file_format": "delta"})
     changes = list(source.extract("lake/orders", read_of({"checkpoint": {"version": 0}, "key_columns": ["id"]})))
     assert sorted((r.operation.value, r.data["id"]) for r in changes) == [("DELETE", 1), ("INSERT", 3)]
-    assert not source.extracted_full_snapshot() and source.checkpoint() == {"version": 2}
+    assert not source.extracted_full_snapshot() and source.checkpoint()["version"] == 2
 
 
 def test_a_public_buckets_delta_table_is_read_by_delta_rs_unsigned(s3, served, tmp_path):
@@ -426,12 +470,35 @@ def test_a_delta_folder_delta_rs_cant_address_is_refused_not_looked_for_elsewher
     assert served.requests() == []
 
 
-def test_a_session_token_in_the_environment_never_rides_with_the_connections_key(s3, monkeypatch):
+@pytest.mark.parametrize(
+    "name, value",
+    [
+        ("AWS_ENDPOINT_URL_S3", "http://127.0.0.1:9"),
+        ("AWS_ENDPOINT_URL", "http://127.0.0.1:9"),
+        ("AWS_SKIP_SIGNATURE", "true"),
+        ("SKIP_SIGNATURE", "true"),
+    ],
+)
+def test_the_environment_never_moves_a_delta_read_or_leaves_it_unsigned(s3, served, tmp_path, monkeypatch, name, value):
+    import pyarrow as pa
+    from deltalake import write_deltalake
+
+    write_deltalake(str(tmp_path / "t"), pa.table({"id": [1]}))
+    served.start()
+    served.upload(tmp_path / "t", "lake/orders")
+    monkeypatch.setenv(name, value)
+    source = _source(options={"file_format": "delta"})
+    assert [r["id"] for r in _rows(source, "lake/orders")] == [1]
+    assert all("authorization" in h for h in served.requests())
+
+
+@pytest.mark.parametrize("name", ["AWS_SESSION_TOKEN", "SESSION_TOKEN", "AWS_TOKEN", "TOKEN", "token"])
+def test_a_session_token_in_the_environment_never_rides_with_the_connections_key(s3, monkeypatch, name):
     # delta-rs would take it from there and send it with the connection's long-lived key.
     s3.put("lake/orders/_delta_log/00000000000000000000.json", b"{}", NOW)
-    monkeypatch.setenv("AWS_SESSION_TOKEN", "someone-elses")
+    monkeypatch.setenv(name, "someone-elses")
     source = _source(options={"file_format": "delta"})
-    with pytest.raises(PipelineConfigError, match="sets AWS_SESSION_TOKEN in its environment.*remove it"):
+    with pytest.raises(PipelineConfigError, match=f"sets {name} in its environment.*remove it"):
         source.discover("lake/orders")
     # A role's keys carry their own token, and a public bucket's read is unsigned: neither minds.
     role = cloud.AwsKeys("ASIAROLE", "role-secret", "its-own")

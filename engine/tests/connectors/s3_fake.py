@@ -50,8 +50,10 @@ class FakeS3:
         # Buckets that live in another region.
         self.elsewhere: set[str] = set()
 
-    def put(self, name: str, body: bytes, modified: datetime, bucket: str = "data") -> None:
-        self.buckets.setdefault(bucket, {})[name] = (body, modified, f'"{uuid.uuid4().hex}"')
+    def put(self, name: str, body: bytes, modified: datetime, bucket: str = "data", parts: int = 0) -> None:
+        # Uploaded in parts, an object's ETag ends in how many.
+        etag = f"{uuid.uuid4().hex}-{parts}" if parts else uuid.uuid4().hex
+        self.buckets.setdefault(bucket, {})[name] = (body, modified, f'"{etag}"')
 
     def _fail(self, status: int, code: str, message: str = "refused") -> _Response:
         body = f"<Error><Code>{code}</Code><Message>{message}</Message></Error>".encode()
