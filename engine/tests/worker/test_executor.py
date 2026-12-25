@@ -1097,6 +1097,16 @@ def test_a_nan_or_an_infinite_number_never_becomes_the_watermark(session, tenant
     assert run.checkpoint_data["cursor_value"] == (2.5 if kind is float else "2.5")
 
 
+def test_a_numeric_past_a_floats_range_becomes_the_watermark(session, tenant):
+    pipeline, run, sc, dc = _make_incremental_pipeline(session, tenant)
+    registry, _, _ = _inc_registry(
+        [_ts_rec(1, "a", Decimal("1.5")), _ts_rec(2, "b", Decimal("1e400"))], WriteResult(2, 0)
+    )
+    RunExecutor(session=session, registry=registry, worker_id="batch-worker-0").execute(run.id)
+    session.refresh(run)
+    assert Decimal(run.checkpoint_data["cursor_value"]) == Decimal("1e400")
+
+
 def test_incremental_unserializable_cursor_is_a_config_error_before_merge(session, tenant):
     # psycopg2 returns bytea as memoryview, which can't be stored as a watermark.
     pipeline, run, sc, dc = _make_incremental_pipeline(session, tenant)

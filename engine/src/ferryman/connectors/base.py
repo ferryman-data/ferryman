@@ -35,7 +35,10 @@ def can_be_a_watermark(value) -> bool:
     # compares with (NaN): the rows that hold one are read again each run instead.
     if isinstance(value, ServerText):
         return False
-    return not isinstance(value, (float, Decimal)) or math.isfinite(value)
+    if isinstance(value, Decimal):
+        # Never math.isfinite, which reads it as a float: a numeric past a float's range is finite.
+        return value.is_finite()
+    return not isinstance(value, float) or math.isfinite(value)
 
 
 class ExactDatetime(datetime):
