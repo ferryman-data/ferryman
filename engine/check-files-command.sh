@@ -86,6 +86,11 @@ rows = [r for r in json.load(sys.stdin) if r["name"] == sys.argv[1]]
 print(rows[0][sys.argv[2]] if rows else "(none)")' "$2" "$3"
 }
 
+# One object deleted by its id: <connections|pipelines> <name>.
+remove() {
+  curl -sS -o /dev/null -X DELETE -H "Authorization: Bearer $FERRYMAN_API_KEY" "$api/$1/$(stored "$1" "$2" id)"
+}
+
 is() {
   local what=$1 want=$2 got=$3
   if [ "$got" = "$want" ]; then
@@ -180,19 +185,22 @@ expect "with --replace it is deleted and made again" 0 "replaced   Pipeline $pip
 is "the pipeline reads the other table" demo_orders "$(stored pipelines "$pipeline" stream)"
 
 if [ "${FILES_CHECK_PRUNE:-}" = 1 ]; then
-  # Everything but this run's three objects, so that --prune deletes those three. Safe only
-  # where nobody else is making objects meanwhile.
+  # Everything but this run's pipeline and destination, so that --prune deletes those two. The
+  # source stays among the files, since --prune refuses to run on none, which is what a fresh
+  # stack would leave. Safe only where nobody else is making objects meanwhile.
   rm -rf "$all"
   expect "an export for the prune" 0 "connections/$src.yaml" -- ferryman export /work/all
-  rm "$all/connections/$src.yaml" "$all/connections/$dst.yaml" "$all/pipelines/$pipeline.yaml"
+  rm "$all/connections/$dst.yaml" "$all/pipelines/$pipeline.yaml"
   expect "without --prune what no file has is left" 0 "Nothing to apply." -- ferryman apply --yes /work/all
   is "the pipeline is still there" demo_orders "$(stored pipelines "$pipeline" stream)"
   expect "with --prune it is deleted, pipeline first" 0 "deleted    Connection $dst" -- ferryman apply --yes --prune /work/all
+  is "the source, which has a file, is left" "$src" "$(stored connections "$src" name)"
+  remove connections "$src"
 else
   echo "skip --prune: set FILES_CHECK_PRUNE=1 on a stack nothing else is using"
   for object in "pipelines $pipeline" "connections $src" "connections $dst"; do
     read -r kind name <<<"$object"
-    curl -sS -o /dev/null -X DELETE -H "Authorization: Bearer $FERRYMAN_API_KEY" "$api/$kind/$(stored "$kind" "$name" id)"
+    remove "$kind" "$name"
   done
 fi
 is "the pipeline is gone" "(none)" "$(stored pipelines "$pipeline" id)"
