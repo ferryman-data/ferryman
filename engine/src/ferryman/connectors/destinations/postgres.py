@@ -1241,10 +1241,13 @@ class PostgresDestination(BaseDestination):
                 self._staging_ident(staging_table),
                 sql.SQL(", ").join(sql.Identifier(c) for c in all_cols),
             )
+            refusal = None
             try:
                 cur.copy_expert(copy_sql.as_string(cur), _CopyLineReader(_lines()))
             except psycopg2.errors.DataError as exc:
-                raise self._refused(exc, staging_table, all_cols) from None
+                refusal = exc
+            if refusal is not None:
+                raise self._refused(refusal, staging_table, all_cols)
         self._conn.commit()
 
     def _refused_by(self, exc: psycopg2.Error, stream: str) -> str:
@@ -1277,6 +1280,7 @@ class PostgresDestination(BaseDestination):
         # Postgres names the value in the message and in its CONTEXT ("invalid input syntax
         # for type integer: ..."), which would become the run's error and its alert: named
         # by column, never by value, as the other destinations do (#434).
+        # Called past the handler that caught it, as _without_row_values' lookup is.
         self._conn.rollback()
         column = _copy_failed_column(exc, staging_table, columns)
         return PipelineConfigError(
@@ -1326,10 +1330,13 @@ class PostgresDestination(BaseDestination):
                 self._staging_ident(staging_table),
                 sql.SQL(", ").join(sql.Identifier(c) for c in all_cols),
             )
+            refusal = None
             try:
                 cur.copy_expert(copy_sql.as_string(cur), written)
             except psycopg2.errors.DataError as exc:
-                raise self._refused(exc, staging_table, all_cols) from None
+                refusal = exc
+            if refusal is not None:
+                raise self._refused(refusal, staging_table, all_cols)
         self._conn.commit()
 
     def _staging_types(self, table: str) -> dict[str, str]:
@@ -1885,9 +1892,13 @@ class PostgresDestination(BaseDestination):
         try:
             cur.execute(insert)
         except psycopg2.errors.UniqueViolation:
+            inserted = None
+        else:
+            inserted = cur.rowcount
+        if inserted is None:
+            # Past the handler: the refusal names the row's key (_without_row_values).
             cur.execute("ROLLBACK TO SAVEPOINT dr_first_load")
             return self._upsert_counted(cur, upsert)
-        inserted = cur.rowcount
         cur.execute("RELEASE SAVEPOINT dr_first_load")
         return inserted, 0
 

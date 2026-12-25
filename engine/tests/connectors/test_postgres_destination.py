@@ -3423,3 +3423,29 @@ def test_a_refusal_whose_name_can_t_be_looked_up_is_told_without_the_row_s_value
     told = "".join(traceback.format_exception(caught.value))
     assert type(caught.value) is (RuntimeError if isinstance(lost, psycopg2.Error) else KeyboardInterrupt)
     assert "private-region" not in told
+
+
+def test_a_first_load_that_loses_its_connection_is_told_without_the_row_s_values(pg_config, monkeypatch):
+    # The plain insert was refused, in words that hold the value, and the upsert after it failed.
+    _key_merge(pg_config, ["id"], [], not_null={"id"})
+    _exec(pg_config, "CREATE UNIQUE INDEX one_region ON users (region)")
+
+    def lose(self, cur, upsert):
+        raise psycopg2.OperationalError("connection lost")
+
+    monkeypatch.setattr(PostgresDestination, "_upsert_counted", lose)
+    rows = [{"id": n, "region": "private-region", "name": "a"} for n in (1, 2)]
+    exc, told = _told(lambda: _key_merge(pg_config, ["id"], rows, not_null={"id"}))
+    assert isinstance(exc, psycopg2.OperationalError)
+    assert "private-region" not in told
+
+
+def test_a_copy_that_loses_its_connection_is_told_without_the_value(pg_config, monkeypatch):
+    def lose(self, staging_table, column):
+        raise psycopg2.OperationalError("connection lost")
+
+    monkeypatch.setattr(PostgresDestination, "_column_type", lose)
+    row = {"id": "private-id", "region": "eu", "name": "a"}
+    exc, told = _told(lambda: _key_merge(pg_config, ["id"], [row], not_null={"id"}))
+    assert isinstance(exc, psycopg2.OperationalError)
+    assert "private-id" not in told

@@ -997,6 +997,8 @@ def test_a_value_the_staging_column_refuses_is_named_by_column(pg_config):
 
     assert str(refused.value) == "A value of column n doesn't fit the destination column's type, integer."
     assert refused.value.__cause__ is None
+    # Nor the context, which an error raised instead of this one would print.
+    assert refused.value.__context__ is None
 
 
 def test_an_empty_batch_writes_nothing():
