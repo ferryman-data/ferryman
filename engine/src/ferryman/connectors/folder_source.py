@@ -269,6 +269,20 @@ def _within(column, low: int, high: int) -> bool:
     return ends["min"] is None or (low <= ends["min"] and ends["max"] <= high)
 
 
+class _SameName(Exception):
+    pass
+
+
+def _named_once(schema):
+    # A Parquet file may name two columns alike; a row has one place for the name.
+    seen: set[str] = set()
+    for name in schema.names:
+        if name in seen:
+            raise _SameName(name)
+        seen.add(name)
+    return schema
+
+
 def _column_text(column, pg_type: str):
     # One column of a Parquet file's rows as text, each value as a PostgreSQL server writes a
     # value of the folder's type for it: None when this column has no such text, or holds a
@@ -1219,7 +1233,7 @@ class FolderSource(BaseSource):
         if fmt == "parquet":
             import pyarrow.parquet as pq
 
-            (schema,) = self._parquet(container, blob, lambda f: [pq.read_schema(f)])
+            (schema,) = self._parquet(container, blob, lambda f: [_named_once(pq.read_schema(f))])
             return [(field.name, _arrow_type(field.type)) for field in schema]
         if fmt == "csv":
             header: Any = next(self._rows(container, blob, fmt, options, header_only=True), [])
@@ -1357,6 +1371,8 @@ class FolderSource(BaseSource):
                 yield from read(f)
             except _Canceled:
                 raise RuntimeError("The read was canceled") from None
+            except _SameName as exc:
+                raise PipelineConfigError(f"{blob.name} has more than one column named {exc}") from None
             except pa.ArrowInvalid as exc:
                 raise PipelineConfigError(f"{blob.name} isn't readable as Parquet: {exc}") from exc
 
@@ -1364,14 +1380,18 @@ class FolderSource(BaseSource):
     def _parquet_rows(f) -> Iterator[dict]:
         import pyarrow.parquet as pq
 
-        for batch in pq.ParquetFile(f).iter_batches(batch_size=_PARQUET_BATCH_ROWS):
+        file = pq.ParquetFile(f)
+        _named_once(file.schema_arrow)
+        for batch in file.iter_batches(batch_size=_PARQUET_BATCH_ROWS):
             yield from _microseconds(batch).to_pylist()
 
     @staticmethod
     def _parquet_chunks(f) -> Iterator:
         import pyarrow.parquet as pq
 
-        yield from pq.ParquetFile(f).iter_batches(batch_size=_PARQUET_BATCH_ROWS)
+        file = pq.ParquetFile(f)
+        _named_once(file.schema_arrow)
+        yield from file.iter_batches(batch_size=_PARQUET_BATCH_ROWS)
 
     def _is_delta(self, container: str, folder: str) -> bool:
         # Whether the folder is a Delta table; refused when it is inside one (a partition folder),

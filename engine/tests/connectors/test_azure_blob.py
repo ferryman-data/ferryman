@@ -1391,6 +1391,20 @@ def test_a_parquet_uuid_is_its_text(storage):
     assert [r["id"] for r in _rows(source, "facts")] == ["00000000-0000-0000-0000-000000000001"]
 
 
+@pytest.mark.parametrize("sampled", [True, False])
+def test_a_parquet_file_with_two_columns_of_one_name_is_a_config_error(storage, mocker, sampled):
+    # A row has one place for the name: the first column's values were dropped.
+    mocker.patch.object(folder_source, "_SAMPLE_FILES", 1)
+    twice = pa.table([pa.array([1]), pa.array([2]), pa.array([3])], names=["id", "v", "v"])
+    storage.put("facts/twice.parquet", _parquet(twice), NOW - timedelta(hours=1 if sampled else 3))
+    storage.put("facts/once.parquet", _parquet(pa.table({"id": [1], "v": [2]})), NOW - timedelta(hours=2))
+    source = _source()
+    with pytest.raises(PipelineConfigError, match="facts/twice.parquet has more than one column named v"):
+        if not sampled:
+            source.discover("facts")
+        _rows(source, "facts")
+
+
 def test_a_file_that_isnt_parquet_is_a_config_error(storage):
     storage.put("facts/part-0.parquet", b"not parquet at all", NOW - timedelta(hours=1))
     with pytest.raises(PipelineConfigError, match="isn't readable as Parquet"):
