@@ -170,7 +170,7 @@ This page lists what Ferryman doesn't do, and where it behaves in a way you migh
 delta-rs, which reads and writes Delta tables, prefers credentials from the environment to a connection's own. A worker or API therefore refuses the following, with a message that names the variable:
 
 - Delta reads and writes signed with a SAS, while `AZURE_STORAGE_ACCOUNT_KEY` (or `_ACCESS_KEY`, `_MASTER_KEY`) is set;
-- a Delta read on S3 through a connection's own access key, while `AWS_SESSION_TOKEN` is set.
+- a Delta read on S3 through a connection's own access key, while `AWS_SESSION_TOKEN`, `AWS_TOKEN`, `SESSION_TOKEN` or `TOKEN` is set, in upper or lower case.
 
 ## Jobs
 

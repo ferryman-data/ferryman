@@ -158,11 +158,13 @@ def test_a_delta_table_is_found_and_located_for_delta_rs(s3):
     assert options == {
         "aws_region": REGION,
         "aws_endpoint": f"https://{HOST}",
+        "aws_endpoint_url_s3": f"https://{HOST}",
         "aws_virtual_hosted_style_request": "false",
         "aws_imdsv1_fallback": "false",
         "connect_timeout": "10s",
         "aws_access_key_id": KEY_ID,
         "aws_secret_access_key": KEY_SECRET,
+        "aws_skip_signature": "false",
     }
 
 
@@ -309,7 +311,8 @@ def served(s3, mocker, tmp_path):
         def emulated(self, container, folder):
             uri, options = location(self, container, folder)
             assert options["aws_endpoint"] == f"https://{HOST}"
-            return uri, {**options, "aws_endpoint": f"http://{local}", "aws_allow_http": "true"}
+            here = {k: f"http://{local}" for k in options if k.startswith("aws_endpoint")}
+            return uri, {**options, **here, "aws_allow_http": "true"}
 
         mocker.patch.object(S3Source, "_delta_location", emulated)
 
@@ -457,12 +460,35 @@ def test_a_delta_folder_delta_rs_cant_address_is_refused_not_looked_for_elsewher
     assert served.requests() == []
 
 
-def test_a_session_token_in_the_environment_never_rides_with_the_connections_key(s3, monkeypatch):
+@pytest.mark.parametrize(
+    "name, value",
+    [
+        ("AWS_ENDPOINT_URL_S3", "http://127.0.0.1:9"),
+        ("AWS_ENDPOINT_URL", "http://127.0.0.1:9"),
+        ("AWS_SKIP_SIGNATURE", "true"),
+        ("SKIP_SIGNATURE", "true"),
+    ],
+)
+def test_the_environment_never_moves_a_delta_read_or_leaves_it_unsigned(s3, served, tmp_path, monkeypatch, name, value):
+    import pyarrow as pa
+    from deltalake import write_deltalake
+
+    write_deltalake(str(tmp_path / "t"), pa.table({"id": [1]}))
+    served.start()
+    served.upload(tmp_path / "t", "lake/orders")
+    monkeypatch.setenv(name, value)
+    source = _source(options={"file_format": "delta"})
+    assert [r["id"] for r in _rows(source, "lake/orders")] == [1]
+    assert all("authorization" in h for h in served.requests())
+
+
+@pytest.mark.parametrize("name", ["AWS_SESSION_TOKEN", "SESSION_TOKEN", "AWS_TOKEN", "TOKEN", "token"])
+def test_a_session_token_in_the_environment_never_rides_with_the_connections_key(s3, monkeypatch, name):
     # delta-rs would take it from there and send it with the connection's long-lived key.
     s3.put("lake/orders/_delta_log/00000000000000000000.json", b"{}", NOW)
-    monkeypatch.setenv("AWS_SESSION_TOKEN", "someone-elses")
+    monkeypatch.setenv(name, "someone-elses")
     source = _source(options={"file_format": "delta"})
-    with pytest.raises(PipelineConfigError, match="sets AWS_SESSION_TOKEN in its environment.*remove it"):
+    with pytest.raises(PipelineConfigError, match=f"sets {name} in its environment.*remove it"):
         source.discover("lake/orders")
     # A role's keys carry their own token, and a public bucket's read is unsigned: neither minds.
     role = cloud.AwsKeys("ASIAROLE", "role-secret", "its-own")
