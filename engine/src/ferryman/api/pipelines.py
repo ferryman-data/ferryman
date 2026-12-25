@@ -1,3 +1,4 @@
+import logging
 import re
 import uuid
 from collections.abc import Iterable
@@ -10,7 +11,7 @@ from zoneinfo import available_timezones
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from sqlalchemy import delete as sa_delete
-from sqlalchemy import select
+from sqlalchemy import exists, select
 from sqlalchemy import update as sa_update
 from sqlalchemy.orm import Session
 
@@ -21,7 +22,7 @@ from ferryman.api.principal import Principal
 from ferryman.api.queued import cancel_queued
 from ferryman.api.schemas import COLUMN_NAME, PipelineCreate, PipelineUpdate, PipelineValidateRequest
 from ferryman.connection_state import disabled_reason, holders
-from ferryman.connectors.base import close_quietly
+from ferryman.connectors.base import BaseSource, close_quietly
 from ferryman.connectors.registry import get_registry
 from ferryman.connectors.validation import (
     accepted_key,
@@ -74,6 +75,8 @@ from ferryman.secrets import Keys, resolve_stored
 from ferryman.slots import unused_slots
 from ferryman.utc import iso
 from ferryman.worker.executor import staging_table_name
+
+log = logging.getLogger(__name__)
 
 
 def _config_row(db: Session, tenant_id: uuid.UUID, cid, role):
@@ -1193,6 +1196,23 @@ def _slot_left(name: str, reason) -> str:
     return f"Replication slot for {name} could not be dropped: {reason}"
 
 
+def _source_keeps_slots(db: Session, row: Pipeline) -> bool:
+    src_row = cast(Connection, db.get(Connection, row.source_config_id))
+    try:
+        return get_registry().source_type(src_row.connector).drop_slots is not BaseSource.drop_slots
+    except KeyError:
+        return row.read_strategy == ReadStrategy.CDC
+
+
+def _read_by_cdc(db: Session, row: Pipeline) -> bool:
+    # Now, or in a run still kept: one switched off CDC keeps its slot until a run after the edit
+    # drops it, and a slot nothing reads holds its source's WAL until the disk is full.
+    if row.read_strategy == ReadStrategy.CDC:
+        return True
+    read_from = PipelineRun.checkpoint_data["lsn"].as_string()
+    return db.scalar(select(exists().where(PipelineRun.pipeline_id == row.id, read_from.is_not(None)))) or False
+
+
 def _cleanup_slots(db: Session, fernet: Keys, row: Pipeline) -> list[str]:
     # Runs after the row is deleted, so this pipeline's own slot is reclaimed, with any other this
     # deployment no longer reads.
@@ -1288,7 +1308,6 @@ def delete_pipeline(
     db.commit()
 
     staging = staging_table_name(row.id)
-    is_cdc = row.read_strategy == ReadStrategy.CDC
     dest = None
     warnings: list[str] = []
     try:
@@ -1344,13 +1363,20 @@ def delete_pipeline(
 
     try:
         _lock_and_recheck(db, pid)
+        keeps_slots = _source_keeps_slots(db, row)
+        had_slot = keeps_slots and _read_by_cdc(db, row)
         _delete_rows(db, row)
     except Exception:
         _restore_status(db, pid, original_status)
         raise
 
-    if is_cdc:
-        warnings.extend(_cleanup_slots(db, fernet, row))
+    if keeps_slots:
+        left = _cleanup_slots(db, fernet, row)
+        if had_slot:
+            warnings.extend(left)
+        elif left:
+            # Most likely one that never was: said to the operator, not to whoever deleted it.
+            log.warning("%s; it has never read by change capture, so it may have none", left[0])
     return warnings
 
 

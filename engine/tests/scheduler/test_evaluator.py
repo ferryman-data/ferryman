@@ -368,9 +368,7 @@ def test_a_pipeline_taken_out_of_its_job_goes_on_by_its_own_schedule(of_a_job):
 
 
 def test_a_step_of_a_job_since_deleted_is_not_carried_on():
-    capped = _run(
-        RunStatus.SUCCEEDED, completed_at=_FIRST, checkpoint_data={"resume": {"cursor": 1}}, job_deleted=True
-    )
+    capped = _run(RunStatus.SUCCEEDED, completed_at=_FIRST, checkpoint_data={"resume": {"cursor": 1}}, job_deleted=True)
     assert upcoming_run(_pipeline(ScheduleType.MANUAL), capped) is None
 
 

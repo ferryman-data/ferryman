@@ -693,8 +693,9 @@ def test_delete_other_tenant_pipeline_is_404(client, user, mocker):
     assert client.delete(f"/pipelines/{uuid.uuid4()}").status_code == 404
 
 
-def test_non_cdc_delete_does_not_touch_the_source(client, user, mocker):
+def test_a_delete_of_a_pipeline_whose_source_keeps_no_slots_does_not_touch_it(client, user, mocker):
     _fake_dest(mocker)
+    mocker.patch("ferryman.api.pipelines._source_keeps_slots", return_value=False)
     src = mocker.patch("ferryman.api.pipelines._cleanup_slots", return_value=[])
     login(client, user)
     s, d = _connections(client)
@@ -702,6 +703,45 @@ def test_non_cdc_delete_does_not_touch_the_source(client, user, mocker):
 
     assert client.delete(f"/pipelines/{created['id']}").status_code == 204
     src.assert_not_called()
+
+
+@pytest.mark.parametrize("ran", [True, False])
+def test_deleting_a_pipeline_switched_off_cdc_drops_the_slot_it_left(client, user, mocker, api_engine, ran):
+    # The run after the edit would have dropped it, and never comes. Left, it holds the source's WAL.
+    from sqlalchemy.orm import Session
+
+    from ferryman.db.models.pipeline import Pipeline
+    from ferryman.db.models.pipeline_run import PipelineRun
+    from ferryman.enums import RunStatus
+
+    _fake_dest(mocker)
+    fake_src = mocker.Mock()
+    mocker.patch("ferryman.api.pipelines._connected_source", return_value=fake_src)
+    login(client, user)
+    s, d = _connections(client)
+    cdc = _payload(s, d, read_strategy="CDC", write_mode="MERGE", read_config=None)
+    created = client.post("/pipelines", json=cdc).json()
+    pid = uuid.UUID(created["id"])
+    if ran:
+        with Session(api_engine) as db:
+            row = db.get(Pipeline, pid)
+            db.add(
+                PipelineRun(
+                    tenant_id=row.tenant_id,
+                    pipeline_id=pid,
+                    status=RunStatus.SUCCEEDED,
+                    checkpoint_data={"lsn": "0/16B3748"},
+                )
+            )
+            db.commit()
+    assert client.patch(f"/pipelines/{pid}", json={"read_strategy": "FULL_LOAD"}).status_code == 200
+    fake_src.drop_slots = mocker.Mock(return_value={pid.hex: "permission denied"})
+
+    r = client.delete(f"/pipelines/{pid}")
+
+    fake_src.drop_slots.assert_called_once_with([pid.hex])
+    # A slot that couldn't be dropped is only a warning for a pipeline known to have had one.
+    assert (r.status_code, "permission denied" in r.text) == ((200, True) if ran else (204, False))
 
 
 def test_cdc_delete_reclaims_the_replication_slot(client, user, mocker):
