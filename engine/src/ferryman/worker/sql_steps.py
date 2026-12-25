@@ -15,7 +15,7 @@ from ferryman.connectors.registry import ConnectorRegistry
 from ferryman.connectors.validation import validate_connector_config
 from ferryman.db.models.connection import Connection
 from ferryman.db.models.job import JobRun, SqlStepRun
-from ferryman.db.session import rows_changed
+from ferryman.db.session import rows_changed, storable
 from ferryman.enums import ConnectionStatus, RunStatus
 from ferryman.errors import PipelineConfigError
 from ferryman.logs import log_context
@@ -256,7 +256,7 @@ class SqlStepExecutor:
         if heartbeat is not None and heartbeat.lost:
             return "claim_lost"
         try:
-            self._record(run_id, token, status=status, error_message=message)
+            self._record(run_id, token, status=status, error_message=storable(message))
         except ClaimLost:
             return "claim_lost"
         return outcome

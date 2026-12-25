@@ -40,7 +40,7 @@ from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.run_claim import RunClaim
 from ferryman.db.models.schema_change import SchemaChangeEvent
-from ferryman.db.session import rows_changed
+from ferryman.db.session import rows_changed, storable
 from ferryman.enums import (
     ACTIVE_RUN_STATUSES,
     CHANGE_READS,
@@ -1008,7 +1008,7 @@ class RunExecutor:
                     run_id,
                     token,
                     status=status,
-                    error_message=message,
+                    error_message=storable(message),
                     completed_at=datetime.now(timezone.utc),
                     **more,
                 )

@@ -25,7 +25,7 @@ from ferryman.db.models.alert import AlertChannel, AlertDelivery
 from ferryman.db.models.api_key import ApiKey
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
-from ferryman.db.session import rows_changed
+from ferryman.db.session import rows_changed, storable
 from ferryman.enums import PipelineStatus, RunStatus, ScheduleType
 from ferryman.errors import PipelineConfigError, SendError
 from ferryman.latest import latest
@@ -581,7 +581,7 @@ def _deliver(session: Session, delivery_id, resolver, public_url, send) -> None:
         error = None
     if error is not None:
         d.attempts += 1
-        d.last_error = str(error)
+        d.last_error = storable(str(error))
         if error.retry and d.attempts < MAX_ATTEMPTS:
             wait = backoff_seconds(d.attempts)
             if error.retry_after is not None:

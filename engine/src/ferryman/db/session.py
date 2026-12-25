@@ -47,6 +47,13 @@ def rows_changed(result: Result[Any]) -> int:
     return cast(CursorResult[Any], result).rowcount
 
 
+def storable(text: str) -> str:
+    # Text from outside (a driver's error, a server's answer) as Postgres takes it: it refuses a
+    # NUL, and the driver a lone surrogate, each with a ValueError no caller waiting on the
+    # database expects.
+    return text.replace("\x00", "\ufffd").encode("utf-8", "replace").decode("utf-8")
+
+
 def is_unique_violation(exc: IntegrityError) -> bool:
     # A unique index's refusal, as Postgres and SQLite each say it: the one IntegrityError a
     # caller that lost a race may take for an answer.
