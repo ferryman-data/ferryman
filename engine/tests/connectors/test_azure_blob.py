@@ -5,6 +5,7 @@ import gzip
 import http.server
 import io
 import json
+import shutil
 import socketserver
 import ssl
 import threading
@@ -2431,7 +2432,26 @@ def _cdc(source, stream="sales", checkpoint=None):
     order = [(version, _KINDS.index(kind)) for kind, _, _, version in rows]
     assert order == sorted(order)
     rows.sort(key=lambda r: (r[3], _KINDS.index(r[0]), r[1]))
-    return rows, source.extracted_full_snapshot(), source.checkpoint()
+    after = source.checkpoint()
+    assert after.pop("table")
+    return rows, source.extracted_full_snapshot(), after
+
+
+def test_cdc_reads_a_table_made_again_in_the_folder_whole(delta):
+    # Deleted and written again up to the version last read, it was read as a table with no change.
+    path = str(delta("sales"))
+    write_deltalake(path, pa.table({"id": [1], "v": ["a"]}), configuration=FEED)
+    source = _source()
+    _cdc(source)
+    place = source.checkpoint()
+    shutil.rmtree(path)
+    write_deltalake(path, pa.table({"id": [2], "v": ["b"]}), configuration=FEED)
+    assert _cdc(source, checkpoint=place) == ([("INSERT", 2, "b", 0)], True, {"version": 0})
+    assert source.checkpoint()["table"] != place["table"]
+    # Its next changes are read as changes, and so are those of an overwrite, which keeps the table.
+    place = source.checkpoint()
+    write_deltalake(path, pa.table({"id": [3], "v": ["c"]}), mode="overwrite")
+    assert _cdc(source, checkpoint=place) == ([("DELETE", 2, "b", 1), ("INSERT", 3, "c", 1)], False, {"version": 1})
 
 
 def test_cdc_reads_the_table_whole_first_then_its_changes_in_order(delta):
@@ -2921,7 +2941,7 @@ def test_cdc_from_a_delta_table_lands_in_postgres_with_its_deletes(delta, pg_con
         executor.execute(run.id)
         session.refresh(run)
         assert run.status == RunStatus.SUCCEEDED, run.error_message
-        return run.records_extracted, run.checkpoint_data
+        return run.records_extracted, {"version": run.checkpoint_data["version"]}
 
     def _rows():
         with dst.cursor() as cur:

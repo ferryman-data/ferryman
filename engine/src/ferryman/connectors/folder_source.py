@@ -530,6 +530,8 @@ class FolderSource(BaseSource):
         self._canceled = False
         self._full_snapshot = False
         self._version: int | None = None
+        # The Delta table's own id, which a table made again in the folder doesn't have.
+        self._table_id: str | None = None
         self._resume: dict | None = None
         # The newest file a read by batches took a row from: its watermark (highest_cursor).
         self._highest: datetime | None = None
@@ -1432,9 +1434,14 @@ class FolderSource(BaseSource):
                 problems = _change_feed_problems(folder, table)
                 if problems:
                     raise PipelineConfigError("; ".join(problems))
+                place = cast(ChangeRead, changed).checkpoint or {}
+                self._table_id = str(table.metadata().id)
+                # Another table's version says nothing of this one's changes. A checkpoint from
+                # before the id was kept names none.
+                same = place.get("table") in (None, self._table_id)
                 changes = _changes(
                     table,
-                    (cast(ChangeRead, changed).checkpoint or {}).get("version"),
+                    place.get("version") if same else None,
                     version,
                     cast(ChangeRead, changed).key_columns,
                 )
@@ -1517,7 +1524,7 @@ class FolderSource(BaseSource):
 
     def checkpoint(self) -> dict | None:
         # The version a CDC run read the table or its changes up to; the next reads from after it.
-        return None if self._version is None else {"version": self._version}
+        return None if self._version is None else {"version": self._version, "table": self._table_id}
 
     def cancel(self) -> None:
         # Seen between chunks of a read, each bounded by the request timeout.
@@ -1661,7 +1668,7 @@ def _changes(table, since: int | None, version: int, key_columns: list[str] | No
     # The changes after version `since` up to `version`, in the order to apply them: by version,
     # deletes first. All of them are read before any is returned, so a run that finds them gone
     # reads the table whole instead, never half of each. None when they can't be read: no
-    # version yet, a table replaced by one with fewer versions, the feed off for part of the
+    # version yet or another table's, one with fewer versions than that, the feed off for part of the
     # range or its log gone (a DeltaError), or a change file vacuumed. An update that changed a
     # row's key deletes the old key (_left_keys).
     import pyarrow as pa

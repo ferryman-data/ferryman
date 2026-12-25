@@ -714,7 +714,7 @@ When a run can't read its changes, it reads the table whole. Under `HARD_DELETE`
 - there is no run yet;
 - the feed was turned off for part of the range;
 - the log or change files were vacuumed;
-- the table was replaced by one with fewer versions.
+- the folder holds another Delta table than the one last read, because the table was deleted and written again.
 
 A run holds the changes since the last run in memory, as Arrow, before it writes them.
 

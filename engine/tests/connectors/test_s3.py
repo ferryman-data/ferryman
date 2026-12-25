@@ -380,7 +380,7 @@ def test_a_delta_tables_changes_are_read_from_its_checkpoint(s3, served, tmp_pat
     assert source.cdc_prerequisite_problems("lake/orders") == []
     first = list(source.extract("lake/orders", read_of({"checkpoint": None, "key_columns": ["id"]})))
     assert sorted(r.data["id"] for r in first) == [1, 2] and source.extracted_full_snapshot()
-    assert source.checkpoint() == {"version": 0}
+    assert source.checkpoint()["version"] == 0
 
     write_deltalake(path, pa.table({"id": pa.array([3], pa.int64()), "name": ["c"]}), mode="append")
     DeltaTable(path).delete("id = 1")
@@ -388,7 +388,7 @@ def test_a_delta_tables_changes_are_read_from_its_checkpoint(s3, served, tmp_pat
     source = _source(options={"file_format": "delta"})
     changes = list(source.extract("lake/orders", read_of({"checkpoint": {"version": 0}, "key_columns": ["id"]})))
     assert sorted((r.operation.value, r.data["id"]) for r in changes) == [("DELETE", 1), ("INSERT", 3)]
-    assert not source.extracted_full_snapshot() and source.checkpoint() == {"version": 2}
+    assert not source.extracted_full_snapshot() and source.checkpoint()["version"] == 2
 
 
 def test_a_public_buckets_delta_table_is_read_by_delta_rs_unsigned(s3, served, tmp_path):
