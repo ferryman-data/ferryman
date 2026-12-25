@@ -3394,3 +3394,32 @@ def test_a_trigger_s_refusal_is_told_without_its_words(pg_config, act):
     _, told = _told(lambda: _key_merge(pg_config, ["id"], [bad], not_null={"id"}))
     assert "The destination refused a row: a constraint, a trigger or a column's type" in told
     assert "private-region" not in told
+
+
+@pytest.mark.parametrize("lost", [psycopg2.OperationalError("connection lost"), KeyboardInterrupt()])
+def test_a_refusal_whose_name_can_t_be_looked_up_is_told_without_the_row_s_values(pg_config, monkeypatch, lost):
+    _key_merge(pg_config, ["id"], [{"id": 1, "region": "eu", "name": "a"}], not_null={"id"})
+    _exec(pg_config, "ALTER TABLE users ADD CONSTRAINT only_eu CHECK (region = 'eu')")
+
+    class Lost:
+        closed = 0
+
+        def rollback(self):
+            raise lost
+
+    looked_up = PostgresDestination._refused_by
+
+    def lose(self, exc, stream):
+        held, self._conn = self._conn, Lost()
+        try:
+            return looked_up(self, exc, stream)
+        finally:
+            self._conn = held
+
+    monkeypatch.setattr(PostgresDestination, "_refused_by", lose)
+    bad = {"id": 2, "region": "private-region", "name": "b"}
+    with pytest.raises(BaseException) as caught:
+        _key_merge(pg_config, ["id"], [bad], not_null={"id"})
+    told = "".join(traceback.format_exception(caught.value))
+    assert type(caught.value) is (RuntimeError if isinstance(lost, psycopg2.Error) else KeyboardInterrupt)
+    assert "private-region" not in told

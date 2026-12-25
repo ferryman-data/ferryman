@@ -215,12 +215,15 @@ def _without_row_values[**P, R](write: Callable[P, R]) -> Callable[P, R]:
         except psycopg2.Error as exc:
             if not (isinstance(exc, (psycopg2.IntegrityError, psycopg2.DataError)) or exc.diag.context):
                 raise
-            destination = cast("PostgresDestination", args[0])
-            by = destination._refused_by(exc, cast(str, kwargs.get("stream", args[2] if len(args) > 2 else None)))
-            raise RuntimeError(
-                f"The destination refused a row: {by} ({type(exc).__name__}, SQLSTATE {exc.pgcode}). The row's "
-                f"values aren't shown; the database's own log may hold them."
-            ) from None
+            refused = exc
+        # Past the handler, so that nothing raised from here on has the refusal as its context,
+        # which a traceback prints.
+        destination = cast("PostgresDestination", args[0])
+        by = destination._refused_by(refused, cast(str, kwargs.get("stream", args[2] if len(args) > 2 else None)))
+        raise RuntimeError(
+            f"The destination refused a row: {by} ({type(refused).__name__}, SQLSTATE {refused.pgcode}). The row's "
+            f"values aren't shown; the database's own log may hold them."
+        )
 
     return told
 
@@ -1251,18 +1254,21 @@ class PostgresDestination(BaseDestination):
         constraint, column = exc.diag.constraint_name, exc.diag.column_name
         if self._conn.closed or not (constraint or column):
             return kept
-        self._conn.rollback()
-        with self._conn.cursor() as cur:
-            cur.execute("SELECT to_regclass(format('%%I.%%I', %s::text, %s::text))::oid", self._locate(stream))
-            table = cur.fetchone()[0]
-            cur.execute(
-                "SELECT EXISTS (SELECT FROM pg_constraint WHERE conrelid = %(t)s AND conname = %(constraint)s) "
-                "OR EXISTS (SELECT FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid "
-                "WHERE i.indrelid = %(t)s AND c.relname = %(constraint)s), "
-                "EXISTS (SELECT FROM pg_attribute WHERE attrelid = %(t)s AND attname = %(column)s AND attnum > 0)",
-                {"t": table, "constraint": constraint, "column": column},
-            )
-            has_constraint, has_column = cur.fetchone()
+        try:
+            self._conn.rollback()
+            with self._conn.cursor() as cur:
+                cur.execute("SELECT to_regclass(format('%%I.%%I', %s::text, %s::text))::oid", self._locate(stream))
+                table = cur.fetchone()[0]
+                cur.execute(
+                    "SELECT EXISTS (SELECT FROM pg_constraint WHERE conrelid = %(t)s AND conname = %(constraint)s) "
+                    "OR EXISTS (SELECT FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid "
+                    "WHERE i.indrelid = %(t)s AND c.relname = %(constraint)s), "
+                    "EXISTS (SELECT FROM pg_attribute WHERE attrelid = %(t)s AND attname = %(column)s AND attnum > 0)",
+                    {"t": table, "constraint": constraint, "column": column},
+                )
+                has_constraint, has_column = cur.fetchone()
+        except psycopg2.Error:
+            return kept
         if has_constraint:
             return f"constraint {constraint}"
         return f"column {column}" if has_column else kept
