@@ -158,14 +158,16 @@ HELD_RUN_STATUSES = ACTIVE_RUN_STATUSES - {RunStatus.QUEUED}
 
 class CancelCause(str, enum.Enum):
     # What canceled a queued run that no person asked to cancel (api/queued.cancel_queued, and the
-    # worker for a pause it lost to). A job run reads it for its step (jobs._pipeline_step): after
-    # a pause, an edit, a restart or a move the attempt is still owed; Run now and a delete end it.
+    # worker for a pause or a disable that came first). A job run reads it for its step
+    # (jobs._pipeline_step): after a pause, an edit, a restart or a move the attempt is still owed;
+    # Run now and a delete end it, and a disable fails the job run.
     PAUSE = "PAUSE"
     EDIT = "EDIT"
     RESTART = "RESTART"
     MOVE = "MOVE"
     RUN_NOW = "RUN_NOW"
     DELETE = "DELETE"
+    DISABLE = "DISABLE"
 
 
 class JobStatus(str, enum.Enum):

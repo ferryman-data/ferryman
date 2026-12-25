@@ -249,6 +249,27 @@ def test_a_step_whose_pipeline_is_disabled_fails_the_job(session, tenant, two):
     assert runs_of(session, orders) == []
 
 
+def test_a_step_disabled_while_it_was_queued_fails_the_job_and_alerts(session, tenant, two, channel):
+    # Its worker cancels the queued run: the job run ended canceled, which no alert says.
+    from ferryman.worker.executor import RunExecutor
+    from tests.worker.conftest import fake_registry
+
+    orders, _ = two
+    run = advance(session, start(session, make_job(session, tenant, two)))
+    (queued,) = runs_of(session, orders)
+    orders.status = PipelineStatus.DISABLED
+    queued.status, queued.claim_token = RunStatus.CLAIMED, uuid.uuid4()
+    session.commit()
+    RunExecutor(session=session, registry=fake_registry(None), worker_id="w").execute(queued.id)
+    session.refresh(queued)
+    assert (queued.status, queued.cancel_cause) == (RunStatus.CANCELED, CancelCause.DISABLE)
+
+    run = advance(session, run)
+    assert run.status == JobRunStatus.FAILED
+    assert run.error_message == "Step 1 (orders): the pipeline was disabled."
+    assert events(session) == ["job_failed"]
+
+
 def test_a_step_whose_pipeline_is_paused_waits_until_it_is_resumed(session, tenant, two, channel):
     orders, customers = two
     orders.status = PipelineStatus.PAUSED

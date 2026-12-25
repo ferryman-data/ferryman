@@ -112,7 +112,7 @@ class _ShuttingDown(Exception):
 class _PipelineDisabled(Exception):
     # The pipeline doesn't take this run any more (disabled, or paused for a scheduled one): its
     # message says which, and `cause` what the run keeps of it (CancelCause).
-    def __init__(self, message: str, cause: CancelCause | None = None) -> None:
+    def __init__(self, message: str, cause: CancelCause) -> None:
         super().__init__(message)
         self.cause = cause
 
@@ -414,7 +414,7 @@ class RunExecutor:
         # this one was queued by a scheduler that read the pipeline before the pause
         # committed. A manual run still runs while paused.
         if pipeline.status == PipelineStatus.DISABLED:
-            raise _PipelineDisabled("The pipeline was disabled before this run started.")
+            raise _PipelineDisabled("The pipeline was disabled before this run started.", CancelCause.DISABLE)
         if pipeline.status == PipelineStatus.PAUSED and (run.scheduled_for is not None or run.job_run_id is not None):
             raise _PipelineDisabled("The pipeline was paused before this run started.", CancelCause.PAUSE)
         return pipeline

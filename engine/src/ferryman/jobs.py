@@ -595,6 +595,10 @@ def runs_pipeline(session: Session, pipeline: Pipeline) -> tuple[str, bool] | No
 def _ended(name: str, pipeline: Pipeline, last: PipelineRun):
     if last.status == RunStatus.SUCCEEDED:
         return _DONE
+    if last.status == RunStatus.CANCELED and last.cancel_cause == CancelCause.DISABLE:
+        # As a step reached while its pipeline is disabled (_pipeline_step): never a quiet cancel.
+        message = f"{name}: the pipeline was disabled."
+        return _Ended(JobRunStatus.FAILED, message, message)
     if last.status == RunStatus.CANCELED:
         # A cancel that leaves nothing owed: a person's, or one from before a cause was kept,
         # which says what canceled it in Ferryman's own words (api/queued.cancel_queued's
