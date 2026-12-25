@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from ferryman.enums import ACTIVE_RUN_STATUSES, PipelineStatus, RunStatus, ScheduleType
+from ferryman.enums import ACTIVE_RUN_STATUSES, CancelCause, PipelineStatus, RunStatus, ScheduleType
 from ferryman.scheduler.evaluator import UpcomingRun, next_run_time, upcoming_run
 
 _FIRST = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -154,6 +154,7 @@ def _pipeline(
     max_retries=2,
     retry_delay_seconds=60,
     schedule_since=None,
+    backfill=None,
 ):
     return SimpleNamespace(
         schedule_type=schedule_type,
@@ -165,6 +166,7 @@ def _pipeline(
         restart_id=None,
         moved_at=None,
         schedule_since=schedule_since,
+        backfill=backfill,
     )
 
 
@@ -178,9 +180,11 @@ def _run(
     scheduled_for=None,
     job_run_id=None,
     job_deleted=False,
+    cancel_cause=None,
 ):
     return SimpleNamespace(
         job_deleted=job_deleted,
+        cancel_cause=cancel_cause,
         job_run_id=job_run_id,
         scheduled_for=scheduled_for,
         status=status,
@@ -389,3 +393,26 @@ def test_a_first_attempt_canceled_just_before_its_slot_is_not_planned_again():
     canceled = _run(RunStatus.CANCELED, queued_at=early, completed_at=early, scheduled_for=slot)
 
     assert upcoming_run(_timed(), canceled).at == slot + timedelta(days=1)
+
+
+@pytest.mark.parametrize("cause", ["PAUSE", "EDIT", "DISABLE"])
+@pytest.mark.parametrize("schedule", [ScheduleType.MANUAL, ScheduleType.FIXED_INTERVAL])
+def test_a_part_canceled_before_it_ran_is_queued_again_until_the_pass_is_finished(schedule, cause):
+    # Pausing a manual pipeline cancels the queued next part, and nothing queued one after a resume.
+    canceled = _run(RunStatus.CANCELED, attempt=2, completed_at=_FIRST, cancel_cause=CancelCause(cause))
+    begun = {"rows": 4, "since": _FIRST.isoformat()}
+
+    assert upcoming_run(_pipeline(schedule, backfill=begun), canceled) == UpcomingRun(
+        at=_FIRST, attempt=2, kind="continue"
+    )
+    for ends_it in (
+        _run(RunStatus.CANCELED, completed_at=_FIRST),  # a person's cancel
+        _run(RunStatus.CANCELED, completed_at=_FIRST, cancel_cause=CancelCause.RUN_NOW),
+    ):
+        plan = upcoming_run(_pipeline(schedule, backfill=begun), ends_it)
+        assert plan is None if schedule == ScheduleType.MANUAL else plan.kind == "scheduled"
+    # No pass under way: a manual run asked for once isn't asked for again.
+    assert upcoming_run(_pipeline(ScheduleType.MANUAL), canceled) is None
+    restarting = _pipeline(ScheduleType.MANUAL, backfill=begun)
+    restarting.restart_id = uuid.uuid4()
+    assert upcoming_run(restarting, canceled) is None

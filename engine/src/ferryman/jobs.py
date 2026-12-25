@@ -32,7 +32,7 @@ from ferryman.enums import (
 from ferryman.latest import latest
 from ferryman.parameters import for_run, step_label
 from ferryman.run_limits import hold
-from ferryman.scheduler.evaluator import left_more, next_run_time, retry_after
+from ferryman.scheduler.evaluator import PUT_OFF, left_more, next_run_time, retry_after
 from ferryman.utc import aware, iso
 
 # A job (#213) is an ordered list of steps. A job run works through the copy of them it was queued
@@ -504,10 +504,6 @@ def _latest_pipeline_run(session: Session, run_id: uuid.UUID, pipeline_id: uuid.
     )
 
 
-# What canceled a step's queued run without ending the step: the attempt is still owed.
-_OWED = frozenset({CancelCause.PAUSE, CancelCause.EDIT, CancelCause.RESTART, CancelCause.MOVE})
-
-
 def _pipeline_step(session: Session, run: JobRun, position: int, step: dict):
     name = _numbered(position, step)
     pipeline = session.get(Pipeline, uuid.UUID(step["pipeline_id"]), populate_existing=True)
@@ -557,7 +553,7 @@ def owed(pipeline: Pipeline, last: PipelineRun | None) -> tuple[int, datetime | 
     if last.status == RunStatus.SUCCEEDED:
         return (1, None) if left_more(last) else None
     if last.status == RunStatus.CANCELED:
-        return (last.attempt, None) if last.cancel_cause in _OWED else None
+        return (last.attempt, None) if last.cancel_cause in PUT_OFF else None
     retry = retry_after(pipeline, last)
     return (retry.attempt, retry.at) if retry is not None else None
 

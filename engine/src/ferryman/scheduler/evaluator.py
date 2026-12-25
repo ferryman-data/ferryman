@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import assert_never
 
-from ferryman.enums import ACTIVE_RUN_STATUSES, PipelineStatus, RunStatus, ScheduleType
+from ferryman.enums import ACTIVE_RUN_STATUSES, CancelCause, PipelineStatus, RunStatus, ScheduleType
 from ferryman.scheduler.times import next_time
 from ferryman.utc import in_utc
 
@@ -110,6 +110,21 @@ def stopped_at_cap(pipeline, last_run) -> bool:
     )
 
 
+# What cancels a queued run without anyone meaning to end what it was part of.
+PUT_OFF = frozenset({CancelCause.PAUSE, CancelCause.EDIT, CancelCause.RESTART, CancelCause.MOVE})
+
+
+def part_put_off(pipeline, last_run) -> bool:
+    # Whether the run a pause (an edit, a disable) canceled while it was queued was to carry on a
+    # pass that capped runs have begun (Pipeline.backfill) and none has finished.
+    return (
+        pipeline.restart_id is None
+        and pipeline.backfill is not None
+        and last_run.status == RunStatus.CANCELED
+        and last_run.cancel_cause in PUT_OFF | {CancelCause.DISABLE}
+    )
+
+
 def a_jobs_step(run) -> bool:
     # A run its job run queued, which alone retries it and queues what follows it (jobs.owed): the
     # pipeline's own rule never does, once that job run has ended or its job is deleted either.
@@ -148,6 +163,11 @@ def upcoming_run(pipeline, last_run) -> UpcomingRun | None:
     # (jobs._pipeline_step), so that none is queued for a job run that has ended.
     if own and stopped_at_cap(pipeline, last_run):
         return UpcomingRun(at=in_utc(last_run.completed_at or last_run.queued_at), attempt=1, kind="continue")
+    # And so is a part canceled before it ran, once the pipeline is back: under MANUAL nothing else
+    # would ever finish the pass. Its attempt is the one it was, which it never spent.
+    if own and part_put_off(pipeline, last_run):
+        at = in_utc(last_run.completed_at or last_run.queued_at)
+        return UpcomingRun(at=at, attempt=last_run.attempt, kind="continue")
 
     if pipeline.schedule_type == ScheduleType.MANUAL:
         return None
