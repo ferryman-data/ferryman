@@ -2152,6 +2152,18 @@ def test_a_feed_that_no_longer_reaches_back_to_the_place_means_a_listing(storage
     log.info.assert_called_once()
 
 
+@pytest.mark.parametrize("behind, listed", [(timedelta(hours=2), False), (timedelta(hours=4), True)])
+def test_a_feed_that_stopped_means_a_listing(storage, behind, listed):
+    # Turned off, the feed keeps its container and its last segment; with no blob changed in the
+    # account, it writes no segment either, and the last files before that never left the cut-off.
+    t = NOW - timedelta(hours=1)
+    storage.put("sales/a.csv", b"id\n1\n", t)
+    storage.feed([], NOW - behind)
+    source = _by_feed({**PLACE, "from": (NOW - timedelta(hours=5)).isoformat()})
+    assert [r["id"] for r in _rows(source, state=_incremental())] == (["1"] if listed else [])
+    assert bool(_folder_listings(storage)) == listed
+
+
 def test_a_feed_that_is_off_is_a_config_error_saying_how_to_turn_it_on(storage):
     storage.put("sales/a.csv", b"id\n1\n", NOW - timedelta(hours=1))
     with pytest.raises(PipelineConfigError, match="change feed is off.*Enable blob change feed"):

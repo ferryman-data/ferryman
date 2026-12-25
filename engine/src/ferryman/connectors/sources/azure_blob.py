@@ -27,6 +27,10 @@ from ferryman.errors import PipelineConfigError
 # hours before the last run's place: the hour before a record's time, and those 15 minutes.
 _FEED_SETTLE = timedelta(minutes=30)
 _FEED_LOOKBACK = timedelta(hours=2)
+# Azure writes the feed's segments only while blobs change, and keeps its container once the feed
+# is turned off: a newest segment older than the feed's usual hour or two says either that nothing
+# changed since or that the changes aren't being recorded, which only a listing tells apart.
+_FEED_STALE = timedelta(hours=3)
 
 log = logging.getLogger(__name__)
 
@@ -134,6 +138,9 @@ class AzureBlobSource(FolderSource):
         since = datetime.fromisoformat(position["from"]) - _FEED_LOOKBACK
         if state.last_consumable is None or state.earliest is None or state.earliest > since:
             log.info("The change feed doesn't reach back to %s: listing the folder instead", since.isoformat())
+            return None
+        if state.server_time is not None and state.server_time - state.last_consumable > _FEED_STALE:
+            log.info("The change feed ends at %s: listing the folder instead", state.last_consumable.isoformat())
             return None
         prefix, _ = self._folder(container, stream)
         contains = self.read_options.get("file_name_contains") or None
