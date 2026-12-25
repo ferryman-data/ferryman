@@ -369,6 +369,10 @@ class SchedulerService:
             self._session.rollback()
 
     def _reclaim_stale_claim(self, run_id, cutoff: datetime) -> bool:
+        # The run's row first, then its claim: the order a cancel and a time limit take them in.
+        # Claim first, a cancel of a dead worker's run and this sweep each held what the other
+        # waited for. (No-op on SQLite, which the control-plane tests use.)
+        run = self._session.get(PipelineRun, run_id, with_for_update=True, populate_existing=True)
         # Re-checks staleness in the delete itself: a heartbeat can refresh the claim after
         # the select, and the loaded row still says it is stale. The delete also locks the
         # row, so a heartbeat landing next sees no claim and stops.
@@ -379,7 +383,6 @@ class SchedulerService:
         )
         if rows_changed(won) != 1:
             return False
-        run = self._session.get(PipelineRun, run_id)
         if run and run.status in ACTIVE_RUN_STATUSES:
             reclaim_run(self._session, run)
             return True

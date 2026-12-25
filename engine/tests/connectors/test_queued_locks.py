@@ -1,7 +1,9 @@
 import threading
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 
+import pytest
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
@@ -13,6 +15,7 @@ from ferryman.db.base import Base
 from ferryman.db.models.connection import Connection
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
+from ferryman.db.models.run_claim import RunClaim
 from ferryman.db.models.tenant import Tenant
 from ferryman.enums import (
     DeleteStrategy,
@@ -22,6 +25,8 @@ from ferryman.enums import (
     ScheduleType,
     WriteMode,
 )
+from ferryman.scheduler.service import SchedulerService
+from ferryman.worker.cleanup import startup_cleanup
 
 
 def _seed(engine):
@@ -117,4 +122,58 @@ def test_a_delete_and_a_restart_cancel_a_waiting_retry_without_deadlocking(pg_co
     assert "restart" not in outcome, outcome.get("restart")
     with Session(engine) as s:
         assert s.get(Pipeline, pipeline_id) is None
+    engine.dispose()
+
+
+@pytest.mark.parametrize("taker", ["sweep", "startup"])
+def test_a_cancel_and_the_reclaim_of_a_dead_workers_run_do_not_deadlock(pg_config, mocker, taker):
+    # The reclaim deleted the claim and then updated the run; a cancel updates the run and then
+    # deletes the claim. Postgres aborted one of the two: a cancel answered with a 500.
+    engine = sa.create_engine(
+        f"postgresql+psycopg2://{pg_config['user']}:{pg_config['password']}"
+        f"@{pg_config['host']}:{pg_config['port']}/{pg_config['dbname']}"
+    )
+    Base.metadata.create_all(engine)
+    _seed(engine)
+    with Session(engine) as s:
+        run = s.scalars(sa.select(PipelineRun)).one()
+        run_id = run.id
+        run.status, run.worker_id, run.claim_token = RunStatus.RUNNING, "gone", uuid.uuid4()
+        s.add(RunClaim(run_id=run_id, worker_id="gone", claimed_at=datetime.now(timezone.utc) - timedelta(hours=1)))
+        s.commit()
+    log = mocker.patch("ferryman.scheduler.service.log")
+    outcome: dict = {}
+
+    def reclaim():
+        try:
+            with Session(engine) as s:
+                if taker == "sweep":
+                    SchedulerService(s, stale_claim_threshold_seconds=60)._sweep_stale_claims()
+                else:
+                    startup_cleanup(s, "gone", grace_seconds=60)
+        except BaseException as exc:  # reported through the assertions below
+            outcome["reclaim"] = exc
+
+    def waiting():
+        with engine.connect() as c:
+            return c.scalar(sa.text("SELECT count(*) FROM pg_locks WHERE NOT granted"))
+
+    thread = threading.Thread(target=reclaim)
+    with Session(engine) as canceling:
+        canceling.execute(sa.update(PipelineRun).values(status=RunStatus.CANCELED, claim_token=None))
+        thread.start()
+        for _ in range(100):
+            if waiting():
+                break
+            time.sleep(0.05)
+        else:
+            raise AssertionError("the reclaim never came to wait on the cancel")
+        canceling.execute(sa.delete(RunClaim).where(RunClaim.run_id == run_id))
+        canceling.commit()
+    thread.join(15)
+
+    assert outcome == {}
+    log.exception.assert_not_called()
+    with Session(engine) as s:
+        assert s.get(PipelineRun, run_id).status == RunStatus.CANCELED
     engine.dispose()

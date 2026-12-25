@@ -42,6 +42,10 @@ def reclaim_run(session: Session, run: PipelineRun) -> None:
         record_run_finished(session, run.id)
 
 
+def _owned_by(worker_id: str) -> sa.ColumnElement[bool]:
+    return sa.and_(PipelineRun.worker_id == worker_id, PipelineRun.status.in_(list(ACTIVE_RUN_STATUSES)))
+
+
 def startup_cleanup(session: Session, worker_id: str, grace_seconds: float) -> None:
     # On pod start: release this worker's stale claims and reclaim the runs it owned. Only
     # claims older than grace_seconds count as stale: worker_id defaults to the hostname, so
@@ -50,12 +54,19 @@ def startup_cleanup(session: Session, worker_id: str, grace_seconds: float) -> N
     # live sibling; the heartbeat can. A predecessor that died within the grace period is
     # left to the stale-claim sweep.
     cutoff = datetime.now(timezone.utc) - timedelta(seconds=grace_seconds)
+    stale_claims = sa.select(RunClaim.run_id).where(RunClaim.worker_id == worker_id, RunClaim.claimed_at < cutoff)
+    # Runs, then claims, as every writer of both takes them, and the runs in id order.
+    session.scalars(
+        sa.select(PipelineRun.id)
+        .where(sa.or_(PipelineRun.id.in_(stale_claims), _owned_by(worker_id)))
+        .order_by(PipelineRun.id)
+        .with_for_update()
+    ).all()
     session.execute(sa.delete(RunClaim).where(RunClaim.worker_id == worker_id, RunClaim.claimed_at < cutoff))
     fresh_claim = sa.exists().where(RunClaim.run_id == PipelineRun.id, RunClaim.claimed_at >= cutoff)
     stale_runs = session.scalars(
         sa.select(PipelineRun).where(
-            PipelineRun.worker_id == worker_id,
-            PipelineRun.status.in_(list(ACTIVE_RUN_STATUSES)),
+            _owned_by(worker_id),
             ~fresh_claim,
         )
     ).all()
