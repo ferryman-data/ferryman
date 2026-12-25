@@ -109,6 +109,37 @@ def test_an_incremental_run_reads_only_files_changed_since(s3):
     assert "from" not in source.discovery_checkpoint()
 
 
+def _incremental(place=None, watermark=None, **state):
+    source = _source(options={"file_format": "csv"})
+    source.discovery_position = place
+    state = {"cursor_column": "_file_modified_at", "cursor_value": watermark, "inclusive": True, **state}
+    return _rows(source, state=state), source.discovery_checkpoint()
+
+
+def test_an_upload_that_took_longer_than_the_look_back_is_read_with_every_file_after_it(s3):
+    # S3 dates it from its start: it appears hours behind files already read, and the newer files'
+    # rows are read again after it, or its older row would stand.
+    s3.put("sales/before.csv", b"id,v\n1,before\n", NOW - timedelta(hours=8))
+    s3.put("sales/plain.csv", b"id,v\n1,plain\n", NOW - timedelta(hours=3))
+    s3.put("sales/new.csv", b"id,v\n2,new\n", NOW - timedelta(minutes=1))
+    rows, place = _incremental()
+    assert [r["v"] for r in rows] == ["before", "plain", "new"]
+    s3.put("sales/large.csv", b"id,v\n1,large\n", NOW - timedelta(hours=5), parts=40)
+    rows, place = _incremental(place, NOW.isoformat())
+    assert [r["v"] for r in rows] == ["large", "plain", "new"]
+    # Read, it is remembered for as long as it is looked back for; the plain files are not.
+    assert [name for name, _, _ in place["seen"]] == ["sales/large.csv", "sales/new.csv"]
+    assert _incremental(place, NOW.isoformat())[0] == []
+
+
+def test_a_file_that_was_not_uploaded_in_parts_keeps_the_short_look_back(s3):
+    s3.put("sales/new.csv", b"id\n1\n", NOW)
+    _, place = _incremental()
+    s3.put("sales/late.csv", b"id\n2\n", NOW - timedelta(hours=5))
+    s3.put("sales/older.csv", b"id\n3\n", NOW - timedelta(days=2), parts=2)
+    assert _incremental(place, NOW.isoformat())[0] == []
+
+
 def test_the_folder_picker_lists_one_level(s3):
     for name in ("sales/2026/a.csv", "sales/2025/b.csv", "returns/c.csv", "_tmp/x.csv", "top.csv"):
         s3.put(name, b"id\n1\n", NOW)

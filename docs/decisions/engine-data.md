@@ -1571,3 +1571,9 @@ Every destination table matched its source, row for row and value for value, bef
 - **A delete refused after its drop.** The checks that can refuse a delete run again after the destination work, under the pipeline's lock. By then the table was gone, and the restored pipeline kept its watermark: its next run made a new table with only the later rows. The restart is committed before the drop, because the process can also stop between the two. A drop that fails leaves the restart too: whether it dropped the table is not always known, and reading again only costs time.
 - **The restart is set again after the drop** (Copilot's review of #669): someone can enable the pipeline during the destination work, and a run that succeeds before the drop lands clears the first restart. The second has an id of its own, so a run still going can't clear it either. Blocking an enable for as long as a delete lasts was not chosen: it needs a stored state that a process stopped halfway would leave behind. What is left is a process that stops between the drop and the second restart, after such an enable and run.
 - **Not checked:** whether SQL Server's or Snowflake's constraint errors quote a value in the same way.
+
+## Files and Delta tables: what was skipped or changed without a word (2026-12-25)
+
+From the review of the whole codebase (2026-12-24). Each was shown by a test that fails on the code before it.
+
+- **An S3 object uploaded in parts is dated from the start of its upload** (S3's reference for `Last-Modified`), so one that took over 10 minutes appeared behind `_LOOKBACK` and was skipped for good. The S3 source looks back a day for those alone, told by the part count that ends their ETag. A day for every file would keep a day of a busy folder's files in each checkpoint. Because `seen` no longer names every file in the window, a late file's replay from a listing takes every file after it from the listing itself.

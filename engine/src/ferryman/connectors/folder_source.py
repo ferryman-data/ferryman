@@ -511,6 +511,10 @@ class FolderSource(BaseSource):
     reads_in_parts = True
     store_name: str
 
+    def _lookback(self, etag: str) -> timedelta:
+        # How far behind the newest file read a file may first be listed and still be read.
+        return _LOOKBACK
+
     @property
     def _top(self) -> str:
         # The store's word for what holds the folders, in messages: a container, a bucket.
@@ -904,28 +908,33 @@ class FolderSource(BaseSource):
                 return [f for f in fresh if (f.modified, f.name) > after], 0
             if state.cursor_value is None:
                 return fresh, 0
-            since = _watermark_time(state.cursor_value, found, self._top) - _LOOKBACK
-            return [f for f in fresh if f.modified > since], 0
+            since = _watermark_time(state.cursor_value, found, self._top)
+            return [f for f in fresh if f.modified > since - self._lookback(f.etag)], 0
         newest = datetime.fromisoformat(position["newest"])
         read = _seen(position)
         seen = {(name, _etag(etag)) for name, etag, _ in read}
         # The last file read, in the read's order: a file of its time with a name before it is late
         # too. Only a watermark's time when the record began without the file at it.
         last = max([(modified, name) for name, _, modified in read] + [(newest, "")])
-        unread = [f for f in fresh if f.modified > newest - _LOOKBACK and (f.name, _etag(f.etag)) not in seen]
+        unread = [
+            f for f in fresh if f.modified > newest - self._lookback(f.etag) and (f.name, _etag(f.etag)) not in seen
+        ]
         late = [f for f in unread if (f.modified, f.name) < last]
         if not late:
             return unread, 0
         # A file listed behind one already read: it and every file after it in the window, read
         # again in order, so a key both hold ends with the newer file's row, as in one run. A capped
         # run doesn't stop among them, or the older row would stand. The files already read are
-        # taken as they are now, from the listing, or for the feed, whose candidates and cut-off
+        # taken as they are now: from the listing, which holds every one of them, whether "seen"
+        # still names it or not (S3Source._lookback), or for the feed, whose candidates and cut-off
         # can leave them out, by their names, less those a Delta table has taken in since.
         first = (late[0].modified, late[0].name)
-        names = {f.name for f in unread if (f.modified, f.name) >= first}
-        names |= {name for name, _, modified in read if (modified, name) >= first}
-        now = {f.name: f for f in files if f.name in names}
-        if found.by_feed:
+        if not found.by_feed:
+            now = {f.name: f for f in files if (f.modified, f.name) >= first}
+        else:
+            names = {f.name for f in unread if (f.modified, f.name) >= first}
+            names |= {name for name, _, modified in read if (modified, name) >= first}
+            now = {f.name: f for f in files if f.name in names}
             missing = self._outside_tables(container, found.prefix, sorted(names - now.keys()))
             now |= {b.name: b for b in self._properties(container, missing)}
         replay = sorted(now.values(), key=lambda b: (b.modified, b.name))
@@ -953,12 +962,12 @@ class FolderSource(BaseSource):
         )
         seen: dict[tuple[str, str], datetime] = {}
         if newest is not None:
-            # Kept while within _LOOKBACK of newest, and any past it.
+            # Kept while within the look-back of newest, and any past it.
             for name, etag, modified in [
                 *_seen(self.discovery_position),
                 *((b.name, b.etag, b.modified) for b in read),
             ]:
-                if modified > newest - _LOOKBACK:
+                if modified > newest - self._lookback(etag):
                     seen[(name, _etag(etag))] = modified
         # With the folder's columns, which the next run's discover starts from.
         place: dict = {
