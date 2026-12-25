@@ -181,7 +181,7 @@ SNOWFLAKE_TEST_ACCOUNT=orgname-accountname SNOWFLAKE_TEST_PRIVATE_KEY_B64=... \
   - A capped read orders by (cursor, key), NULL cursors first, and resumes with a row comparison; an `ENUM` or `SET` among them is ordered and compared as text (`CAST … AS CHAR`), never one by number and the other by text.
   - `sslmode` is MySQL's five; the verifying two use the host's trust store. No CA on the connection, and no cloud credential.
   - PyMySQL and `mysql-replication` are the optional `mysql` extra, imported when a connection is made; the API and worker images install it. Its tests run on `mysql:8.4` and `mariadb:11.4` containers (`mysql_config`, `mariadb_config`).
-- The JSON typing shared by Blob Storage and Cosmos DB (`_json_type`, `_wider`, `_fit`, `_json_text`) lives in `connectors/json_values.py`.
+- The JSON typing shared by Blob Storage and Cosmos DB (`_json_type`, `_wider`, `_fit`, `_json_text`) lives in `connectors/json_values.py`. `_wider` gives a type that holds every value of both, and `_fit` refuses a number its type would round.
 - **Streams and namespaces:**
   - A stream is a bare table name in the connection's namespace. A dot is part of the name; there is no `schema.table`.
   - Never name "schema" outside a connector: namespaces go through `namespace_key`/`namespace_label`/`default_namespace`, and `namespace_separator` joins one to a stream for display (`.`, or `/` for a container), published on the catalog's `namespace` and on `reads_from`/`writes_to`.

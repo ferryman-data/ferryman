@@ -1355,6 +1355,34 @@ def test_parquet_types_and_values_read_in_ranges_or_fetched_whole(storage, mocke
         assert all("x-ms-range" in h for h in reading)
 
 
+def _decimals(storage, *files):
+    for age, (value, scale) in enumerate(files):
+        table = pa.table({"id": [age], "amount": pa.array([Decimal(value)], pa.decimal128(18, scale))})
+        storage.put(f"facts/part-{age}.parquet", _parquet(table), NOW - timedelta(hours=1 + age))
+
+
+@pytest.mark.parametrize("batches", [False, True])
+def test_a_finer_decimal_than_its_column_is_refused_never_rounded(storage, mocker, batches):
+    mocker.patch.object(folder_source, "_SAMPLE_FILES", 1)
+    _decimals(storage, ("1.25", 2), ("1.2345", 4))
+    source = _source()
+    with pytest.raises(PipelineConfigError, match=r"part-1.parquet, row 1: amount holds a decimal .*numeric\(18,2\)"):
+        if batches:
+            source.discover("facts")
+            list(source.extract_batches("facts", None, ["id", "amount", "_file", "_file_row", "_file_modified_at"]))
+        else:
+            _rows(source, "facts")
+
+
+def test_files_of_whole_numbers_and_doubles_share_a_column_that_holds_both(storage):
+    # Typed as a double, the whole number would arrive as 9007199254740992.
+    storage.put("facts/a.parquet", _parquet(pa.table({"n": pa.array([2**53 + 1])})), NOW - timedelta(hours=2))
+    storage.put("facts/b.parquet", _parquet(pa.table({"n": pa.array([0.1])})), NOW - timedelta(hours=1))
+    source = _source()
+    assert source.discover("facts").columns["n"] == "numeric"
+    assert [r["n"] for r in _rows(source, "facts")] == [2**53 + 1, Decimal("0.1")]
+
+
 def test_a_file_that_isnt_parquet_is_a_config_error(storage):
     storage.put("facts/part-0.parquet", b"not parquet at all", NOW - timedelta(hours=1))
     with pytest.raises(PipelineConfigError, match="isn't readable as Parquet"):

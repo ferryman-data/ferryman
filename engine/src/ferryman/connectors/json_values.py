@@ -1,7 +1,10 @@
+import functools
 import json
 import math
+import struct
 from datetime import date, datetime, time
 from decimal import Decimal
+from typing import cast
 
 from ferryman.connectors.base import JsonText
 
@@ -43,7 +46,8 @@ _FLOATS = ("real", "double precision")
 
 
 def _wider(a: str | None, b: str | None) -> str | None:
-    # The type that holds both, when files disagree; text when nothing narrower does.
+    # The type that holds every value of both, when files disagree; text when nothing narrower does.
+    # A double holds no more than 53 bits of a whole number, so it holds an integer and not a bigint.
     if a is None or a == b:
         return b
     if b is None:
@@ -55,7 +59,7 @@ def _wider(a: str | None, b: str | None) -> str | None:
     if ba in numbers and bb in numbers:
         return "numeric"
     if ba in (*numbers, *_FLOATS) and bb in (*numbers, *_FLOATS):
-        return "double precision"
+        return "numeric" if {"bigint", "numeric"} & {ba, bb} else "double precision"
     return "text"
 
 
@@ -99,6 +103,41 @@ def _kind(value) -> str:
     return "a value"
 
 
+@functools.lru_cache(maxsize=256)
+def _digits(pg_type: str) -> tuple[int, int] | None:
+    # A numeric's precision and scale; None for one with neither, which holds any number.
+    if "(" not in pg_type:
+        return None
+    precision, _, scale = pg_type[pg_type.index("(") + 1 : -1].partition(",")
+    return int(precision), int(scale or 0)
+
+
+def _numeric_holds(value: Decimal, digits: tuple[int, int]) -> bool:
+    # Whether a numeric of this precision and scale holds the value whole. Zeros past the scale
+    # are no loss.
+    if not value.is_finite() or not value:
+        return True
+    precision, scale = digits
+    past = -scale - cast(int, value.as_tuple().exponent)
+    return value.adjusted() < precision - scale and (past <= 0 or not any(value.as_tuple().digits[-past:]))
+
+
+def _float_holds(value: int | float | Decimal, base: str) -> bool:
+    # Whether a float of this width holds the value: a whole number or a real's exactly, a decimal
+    # as the double's shortest text gives it back.
+    if isinstance(value, float) and (base == "double precision" or not math.isfinite(value)):
+        return True
+    try:
+        held = float(value)
+        if base == "real":
+            return struct.unpack("f", struct.pack("f", held))[0] == value
+    except OverflowError:
+        return False
+    if isinstance(value, Decimal):
+        return not value.is_finite() or Decimal(repr(held)) == value
+    return held == value
+
+
 def _fit(value, pg_type: str):
     # The value as the column's type takes it; ValueError when it doesn't fit, which a file
     # outside the sampled ones can do.
@@ -123,9 +162,14 @@ def _fit(value, pg_type: str):
         if isinstance(value, int) and -_INT_RANGES[base] <= value < _INT_RANGES[base]:
             return value
         raise ValueError
-    if base == "numeric" and isinstance(value, (int, Decimal)):
-        return value
-    if base in _FLOATS and isinstance(value, (int, float, Decimal)):
+    if base == "numeric" and isinstance(value, (int, float, Decimal)):
+        if isinstance(value, float):
+            value = Decimal(repr(value))
+        digits = _digits(pg_type)
+        if digits is None or _numeric_holds(Decimal(value), digits):
+            return value
+        raise ValueError
+    if base in _FLOATS and isinstance(value, (int, float, Decimal)) and _float_holds(value, base):
         return value
     if base == "timestamp with time zone" and isinstance(value, datetime) and value.tzinfo is not None:
         return value

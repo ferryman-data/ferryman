@@ -120,6 +120,7 @@ Columns and types come from the folder's 20 newest files:
 - JSON Lines and JSON types follow the values. Numbers are kept exactly, and nested values become `jsonb`.
 - With **Columns: The whole object**, each JSON object lands whole in one `jsonb` column, `payload`, whatever fields it has. Key the pipeline by `_file` for `.json`, and by `_file` and `_file_row` for JSON Lines.
 - Parquet files keep their own columns and types.
+- If files disagree on a column's type, the column takes a type that holds every value of both. Doubles beside `bigint` or decimal values become `numeric` without a fixed precision, so no digit is lost.
 
 The files have no primary key for Ferryman to take, so you pick one. `_file` and `_file_row` together identify a row by its place.
 
