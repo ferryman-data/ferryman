@@ -5,14 +5,18 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 import sqlalchemy as sa
+from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 import ferryman.db.models  # noqa: F401  (registers every model)
 from ferryman.api import pipelines as pipelines_service
 from ferryman.api import restarts as restarts_service
-from ferryman.api.schemas import RestartRequest
+from ferryman.api.principal import USER, Principal
+from ferryman.api.routes import jobs as jobs_routes
+from ferryman.api.schemas import JobCreate, RestartRequest
 from ferryman.db.base import Base
 from ferryman.db.models.connection import Connection
+from ferryman.db.models.job import Job
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.run_claim import RunClaim
@@ -176,4 +180,48 @@ def test_a_cancel_and_the_reclaim_of_a_dead_workers_run_do_not_deadlock(pg_confi
     log.exception.assert_not_called()
     with Session(engine) as s:
         assert s.get(PipelineRun, run_id).status == RunStatus.CANCELED
+    engine.dispose()
+
+
+def test_a_job_saved_while_its_sql_steps_connection_stops_being_a_destination_is_refused(pg_config):
+    # The edit looks for SQL steps on the connection under its lock and found none; the save read
+    # the connection as it was. Both committed: a step on a connection that takes no writes.
+    engine = sa.create_engine(
+        f"postgresql+psycopg2://{pg_config['user']}:{pg_config['password']}"
+        f"@{pg_config['host']}:{pg_config['port']}/{pg_config['dbname']}"
+    )
+    Base.metadata.create_all(engine)
+    tenant_id, _ = _seed(engine)
+    with Session(engine) as s:
+        connection_id = s.scalars(sa.select(Connection.id)).one()
+    actor = Principal(
+        kind=USER,
+        id=uuid.uuid4(),
+        tenant_id=tenant_id,
+        name="a@example.com",
+        permissions=frozenset({"jobs:create", "jobs:sql", "connections:use"}),
+    )
+    step = {"kind": "SQL", "name": "refresh", "connection_id": str(connection_id), "statement": "SELECT 1"}
+    outcome: dict = {}
+
+    def save():
+        try:
+            with Session(engine) as s:
+                jobs_routes.create_job(JobCreate.model_validate({"name": "j", "steps": [step]}), actor, s)
+        except BaseException as exc:  # reported through the assertions below
+            outcome["save"] = exc
+
+    saver = threading.Thread(target=save)
+    with Session(engine) as editing:
+        editing.get(Connection, connection_id, with_for_update=True).is_destination = False
+        editing.flush()
+        saver.start()
+        saver.join(1)
+        assert saver.is_alive(), outcome
+        editing.commit()
+    saver.join(15)
+
+    assert isinstance(outcome.get("save"), HTTPException) and "not a destination" in outcome["save"].detail
+    with Session(engine) as s:
+        assert s.scalar(sa.select(sa.func.count()).select_from(Job)) == 0
     engine.dispose()

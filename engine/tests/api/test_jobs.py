@@ -592,6 +592,27 @@ def test_a_sql_step_is_not_added_on_a_disabled_connection(client, user, seeded, 
     assert client.post("/jobs", json={"name": "sql", "steps": [_sql(seeded)]}).status_code == 409
 
 
+def test_a_job_with_a_sql_step_on_a_disabled_connection_can_still_be_edited(client, user, seeded, api_engine):
+    login(client, user)
+    job = _create(client, seeded)
+    with Session(api_engine) as s:
+        s.get(Connection, uuid.UUID(seeded["warehouse"])).status = ConnectionStatus.DISABLED
+        s.commit()
+
+    kept = [_sql(seeded, max_retries=0), {"kind": "PIPELINE", "pipeline_id": seeded["orders"]}]
+    assert client.patch(f"/jobs/{job['id']}", json={"steps": kept}).status_code == 200
+    assert client.patch(f"/jobs/{job['id']}", json={"steps": [*kept, _sql(seeded)]}).status_code == 409
+
+
+def test_a_sql_steps_last_retry_waits_at_most_a_day_as_a_pipelines_does(client, user, seeded):
+    login(client, user)
+    step = _sql(seeded, max_retries=10, retry_delay_seconds=3600)
+    r = client.post("/jobs", json={"name": "sql", "steps": [step]})
+    assert r.status_code == 400 and "24 hours" in r.json()["detail"]
+    step["retry_delay_seconds"] = 60
+    assert client.post("/jobs", json={"name": "sql", "steps": [step]}).status_code == 201
+
+
 def test_the_audit_log_keeps_the_sql_and_who_ran_what(client, user, seeded, api_engine):
     login(client, user)
     job = _create(client, seeded)
