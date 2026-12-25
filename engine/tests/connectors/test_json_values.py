@@ -87,6 +87,8 @@ def test_a_number_its_type_holds_whole_is_passed_on_as_it_is(value, pg_type):
     [
         (Decimal("1.2345"), "numeric(18,2)"),
         (Decimal("0.001"), "numeric(2,2)"),
+        (float("inf"), "numeric(18,2)"),
+        (Decimal("-Infinity"), "numeric(18,2)"),
         (Decimal("10000"), "numeric(6,2)"),
         (10000, "numeric(6,2)"),
         (Decimal("1250"), "numeric(2,-2)"),
@@ -106,6 +108,7 @@ def test_a_number_its_type_would_round_doesnt_fit(value, pg_type):
 def test_a_double_in_a_numeric_column_is_the_number_it_is_written_as():
     assert _fit(0.1, "numeric") == Decimal("0.1") and _fit(123.0, "numeric") == 123
     assert _fit(1.25, "numeric(18,2)") == Decimal("1.25")
+    assert _fit(float("-inf"), "numeric") == Decimal("-Infinity")
 
 
 def test_a_value_with_no_json_form_is_text_without_quotes():

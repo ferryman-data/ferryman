@@ -114,9 +114,9 @@ def _digits(pg_type: str) -> tuple[int, int] | None:
 
 def _numeric_holds(value: Decimal, digits: tuple[int, int]) -> bool:
     # Whether a numeric of this precision and scale holds the value whole. Zeros past the scale
-    # are no loss.
+    # are no loss. PostgreSQL's holds NaN and no infinity, which only one without them does.
     if not value.is_finite() or not value:
-        return True
+        return not value.is_infinite()
     precision, scale = digits
     past = -scale - cast(int, value.as_tuple().exponent)
     return value.adjusted() < precision - scale and (past <= 0 or not any(value.as_tuple().digits[-past:]))

@@ -927,7 +927,16 @@ class FolderSource(BaseSource):
             if state.cursor_value is None:
                 return fresh, 0
             since = _watermark_time(state.cursor_value, found, self._top)
-            return [f for f in fresh if f.modified > since - self._lookback(f.etag)], 0
+            start = min(
+                ((f.modified, f.name) for f in fresh if f.modified > since - self._lookback(f.etag)), default=None
+            )
+            if start is None:
+                return [], 0
+            # With every file after the first of them, and no stop before the watermark, as for a
+            # late file below: one looked back for further than the rest (S3Source._lookback) would
+            # else end with its older rows over theirs.
+            again = [f for f in fresh if (f.modified, f.name) >= start]
+            return again, sum(1 for f in again if f.modified <= since)
         newest = datetime.fromisoformat(position["newest"])
         read = _seen(position)
         seen = {(name, _etag(etag)) for name, etag, _ in read}
@@ -1001,7 +1010,13 @@ class FolderSource(BaseSource):
         appending = [
             f.name
             for f in found.files
-            if f.appends and (newest is None or f.modified > newest or now is None or f.modified > now - _APPENDING_FOR)
+            if f.appends
+            and (
+                newest is None
+                or (f.modified > newest - self._lookback(f.etag) and (f.name, _etag(f.etag)) not in seen)
+                or now is None
+                or f.modified > now - _APPENDING_FOR
+            )
         ]
         if appending:
             place["appending"] = appending

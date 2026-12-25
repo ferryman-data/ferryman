@@ -2157,10 +2157,11 @@ def test_an_append_blob_is_read_again_as_it_grows(storage, listed):
     assert "appending" not in source.discovery_checkpoint()
 
 
-def test_an_append_blob_a_capped_run_left_is_not_lost(storage):
-    storage.appended.add("sales/log.csv")
+@pytest.mark.parametrize("after", [timedelta(days=1), timedelta(0)], ids=["later", "same-time"])
+def test_an_append_blob_a_capped_run_left_is_not_lost(storage, after):
+    storage.appended |= {"sales/a.csv", "sales/log.csv"}
     storage.put("sales/a.csv", b"id\n1\n", NOW - timedelta(days=9))
-    storage.put("sales/log.csv", b"id\n2\n", NOW - timedelta(days=8))
+    storage.put("sales/log.csv", b"id\n2\n", NOW - timedelta(days=9) + after)
     storage.feed([], CONSUMABLE)
     source = _by_feed()
     state = {**_incremental(), "row_limit": 1, "key_columns": ["_file"]}

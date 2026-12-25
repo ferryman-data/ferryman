@@ -132,6 +132,16 @@ def test_an_upload_that_took_longer_than_the_look_back_is_read_with_every_file_a
     assert _incremental(place, NOW.isoformat())[0] == []
 
 
+@pytest.mark.parametrize("cap", [{}, {"row_limit": 1, "key_columns": ["_file"]}], ids=["whole", "capped"])
+def test_a_restart_from_a_watermark_reads_every_file_after_a_large_upload_it_goes_back_to(s3, cap):
+    # A restart keeps no record of the files read. The large file alone would leave its older row.
+    s3.put("sales/large.csv", b"id,v\n1,large\n", NOW - timedelta(hours=7), parts=40)
+    s3.put("sales/plain.csv", b"id,v\n1,plain\n", NOW - timedelta(hours=5))
+    s3.put("sales/new.csv", b"id,v\n2,new\n", NOW - timedelta(minutes=1))
+    rows, _ = _incremental(None, (NOW - timedelta(hours=2)).isoformat(), **cap)
+    assert [r["v"] for r in rows] == ["large", "plain", *([] if cap else ["new"])]
+
+
 def test_a_file_that_was_not_uploaded_in_parts_keeps_the_short_look_back(s3):
     s3.put("sales/new.csv", b"id\n1\n", NOW)
     _, place = _incremental()
