@@ -108,6 +108,12 @@ def test_a_double_in_a_numeric_column_is_the_number_it_is_written_as():
     assert _fit(1.25, "numeric(18,2)") == Decimal("1.25")
 
 
+def test_a_value_with_no_json_form_is_text_without_quotes():
+    assert _fit(uuid.UUID(int=1), "text") == "00000000-0000-0000-0000-000000000001"
+    assert _fit(timedelta(hours=1), "text") == "1:00:00"
+    assert _fit([uuid.UUID(int=1)], "jsonb") == JsonText('["00000000-0000-0000-0000-000000000001"]')
+
+
 def test_json_text_keeps_decimals_exact_and_drops_nul():
     assert _json_text({"n": Decimal("0.1"), "s": "a\x00b", "x": None}) == '{"n":0.1,"s":"ab","x":null}'
 

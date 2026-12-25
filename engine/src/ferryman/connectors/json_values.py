@@ -151,7 +151,10 @@ def _fit(value, pg_type: str):
             return value.isoformat()
         if isinstance(value, bytes):
             return "\\x" + value.hex()
-        return _json_text(value)
+        if isinstance(value, (bool, int, float, Decimal, dict, list, tuple)):
+            return _json_text(value)
+        # A Parquet UUID or duration: its own text, never JSON's, which puts it in quotes.
+        return str(value)
     if base == "jsonb":
         return JsonText(_json_text(value))
     if isinstance(value, bool):

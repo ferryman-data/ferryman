@@ -1383,6 +1383,14 @@ def test_files_of_whole_numbers_and_doubles_share_a_column_that_holds_both(stora
     assert [r["n"] for r in _rows(source, "facts")] == [2**53 + 1, Decimal("0.1")]
 
 
+def test_a_parquet_uuid_is_its_text(storage):
+    ids = pa.array([uuid.UUID(int=1).bytes], pa.uuid())
+    storage.put("facts/a.parquet", _parquet(pa.table({"id": ids})), NOW - timedelta(hours=1))
+    source = _source()
+    assert source.discover("facts").columns["id"] == "text"
+    assert [r["id"] for r in _rows(source, "facts")] == ["00000000-0000-0000-0000-000000000001"]
+
+
 def test_a_file_that_isnt_parquet_is_a_config_error(storage):
     storage.put("facts/part-0.parquet", b"not parquet at all", NOW - timedelta(hours=1))
     with pytest.raises(PipelineConfigError, match="isn't readable as Parquet"):
