@@ -7,6 +7,7 @@ import sqlalchemy as sa
 from prometheus_client import Counter, Gauge, Histogram
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.exc import ObjectDeletedError
 
 from ferryman import jobs
 from ferryman.alerts import check_key_expiry, check_sla
@@ -298,13 +299,17 @@ class SchedulerService:
             sa.select(Pipeline).where(Pipeline.status == PipelineStatus.ACTIVE, ~pipeline_is_held())
         ).all()
 
-        for pipeline in pipelines:
+        # Each id kept apart: a commit expires every row, and one deleted since then raises on any
+        # attribute, its id in the handler below included, which ended the pass for every tenant.
+        for pipeline_id, pipeline in [(p.id, p) for p in pipelines]:
             try:
                 self._enqueue_if_due(pipeline)
+            except ObjectDeletedError:
+                self._session.rollback()
             except Exception:
                 # One pipeline's bad row (e.g. a schedule_config written before the API
                 # validated it) must not stop every other tenant's schedule.
-                log.exception("Could not schedule pipeline %s", pipeline.id)
+                log.exception("Could not schedule pipeline %s", pipeline_id)
                 self._session.rollback()
 
     def _enqueue_if_due(self, pipeline: Pipeline) -> None:
